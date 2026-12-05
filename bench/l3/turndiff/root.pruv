@@ -1,0 +1,346 @@
+// LMAP-FK: the decision half of Lair src/backend/turn-diff.ts (d4ba65e3) with the constants of src/shared/turn-diff.ts.
+// The host keeps turnSignature (one sig per item and the order sig), the SigFn cache, the prototype / typeof checks
+// (type codes per entry) and the result assembly. Same fns in the same order as hand/turndiff.rs. The known tables are
+// local HashMap<String, String> / HashSet<String> built from key / value columns (owned copies where the hand borrows:
+// LMAPDO-G1, LMAPEX-P1). Text elements and their lengths cannot be named in a contract (LMAPDK-C1 / LMAPEI-C3): those
+// results are pinned by cases + mutants (run.py).
+
+// TURN_DIFF_KNOWN_MAX (shared/turn-diff.ts:7)
+pub fn turn_diff_known_max() -> i64
+  ensures result == 1000
+{
+  return 1000;
+}
+
+// TURN_DIFF_TEXT_MAX (shared/turn-diff.ts:9)
+pub fn turn_diff_text_max() -> i64
+  ensures result == 128
+{
+  return 128;
+}
+
+// TURN_DIFF_SIG_LENGTH (shared/turn-diff.ts:11), used by the host's turnSignature
+pub fn turn_diff_sig_length() -> i64
+  ensures result == 22
+{
+  return 22;
+}
+
+// RECORD_DIFF_KNOWN_MAX (shared/turn-diff.ts:17)
+pub fn record_diff_known_max() -> i64
+  ensures result == 5000
+{
+  return 5000;
+}
+
+// SNAPSHOT_DIFF_FIELDS (shared/turn-diff.ts:36): 0 engines, 1 engine, 2 worktrees
+pub fn snapshot_diff_field_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+// SNAPSHOT_KNOWN_SESSIONS_MAX (shared/turn-diff.ts:39)
+pub fn snapshot_known_sessions_max() -> i64
+  ensures result == 5000
+{
+  return 5000;
+}
+
+// SNAPSHOT_KNOWN_TEXT_MAX (shared/turn-diff.ts:41)
+pub fn snapshot_known_text_max() -> i64
+  ensures result == 64
+{
+  return 64;
+}
+
+// whether `s` is longer than `max` UTF-16 units: counted from the UTF-8 bytes (every non-continuation byte is one
+// unit, a 4-byte lead one more); a text of at most `max` bytes has at most `max` units
+fn units_over(s: str, max: i64) -> bool
+  ensures len(s) <= max ==> !result
+  ensures result ==> len(s) > max
+{
+  if len(s) <= max {
+    return false;
+  }
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= n && n <= 2 * i
+    decreases len(s) - i
+  {
+    let x: i64 = s[i];
+    if x < 128 || x >= 192 {
+      n = n + 1;
+    }
+    if x >= 240 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n > max;
+}
+
+// checkedKnown (turn-diff.ts:15) and one checkedRecords column (52): at most `max_count` entries, every value a text
+// (kind 0) and every key and value at most `max_text` units; false -> the host uses the empty table
+pub fn known_ok(kinds: Vec<i64>, keys: Vec<String>, values: Vec<String>, max_count: i64, max_text: i64) -> bool
+  requires len(keys) == len(kinds) && len(values) == len(kinds)
+  ensures len(kinds) > max_count ==> !result
+  ensures result ==> forall k in 0..len(kinds): kinds[k] == 0
+  ensures len(kinds) == 0 && max_count >= 0 ==> result
+{
+  if len(kinds) > max_count {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(kinds)
+    invariant 0 <= i && i <= len(kinds)
+    invariant forall k in 0..i: kinds[k] == 0
+    decreases len(kinds) - i
+  {
+    if vec_get::<i64>(kinds, i) != 0 || units_over(vec_get::<String>(keys, i), max_text) || units_over(vec_get::<String>(values, i), max_text) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// an owned copy of a borrowed text (the known table / set keep owned keys and values: LMAPDO-G1, LMAPEX-P1)
+fn own(w: str) -> String ! alloc
+  ensures len(result) == len(w)
+{
+  return string_from(w);
+}
+
+// diffSessionState (turn-diff.ts:33): the indexes of the turns to send (not in the known table with the same sig)
+pub fn diff_sent(ids: Vec<String>, sigs: Vec<String>, known_keys: Vec<String>, known_values: Vec<String>) -> Vec<i64> ! alloc
+  requires len(sigs) == len(ids) && len(known_values) == len(known_keys)
+  requires len(ids) < 1073741824 && len(known_keys) < 1073741824
+  ensures len(result) <= len(ids)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(ids)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut table: HashMap<String, String> = map_new::<String, String>();
+  let mut k: i64 = 0;
+  while k < len(known_keys)
+    invariant 0 <= k && k <= len(known_keys) && len(table) <= k
+    decreases len(known_keys) - k
+  {
+    table = map_insert::<String, String>(move table, own(vec_get::<String>(known_keys, k)), own(vec_get::<String>(known_values, k)));
+    k = k + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids) && len(out) <= i
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
+    invariant forall j in 1..len(out): out[j - 1] < out[j]
+    decreases len(ids) - i
+  {
+    match map_get::<String, String>(table, vec_get::<String>(ids, i)) {
+      Some(v) => {
+        if !string_eq(v, vec_get::<String>(sigs, i)) {
+          out = vec_push::<i64>(move out, i);
+        }
+      },
+      None => { out = vec_push::<i64>(move out, i); }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// diffRecordArray (turn-diff.ts:67): `[0]` when an element id is not a text (null: the whole array), else `[1]` and
+// the indexes of the elements to send (LMAPEZ-C2: a status-prefixed Vec<i64>)
+pub fn record_diff(id_is_text: Vec<bool>, ids: Vec<String>, sigs: Vec<String>, known_keys: Vec<String>, known_values: Vec<String>) -> Vec<i64> ! alloc
+  requires len(ids) == len(id_is_text) && len(sigs) == len(id_is_text) && len(known_values) == len(known_keys)
+  requires len(ids) < 1073741824 && len(known_keys) < 1073741824
+  ensures len(result) >= 1 && len(result) <= len(ids) + 1
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 0 ==> len(result) == 1
+  ensures (exists k in 0..len(ids): !id_is_text[k]) ==> result[0] == 0
+  ensures (forall k in 0..len(ids): id_is_text[k]) ==> result[0] == 1
+  ensures forall k in 1..len(result): 0 <= result[k] && result[k] < len(ids)
+  ensures forall k in 2..len(result): result[k - 1] < result[k]
+{
+  let mut table: HashMap<String, String> = map_new::<String, String>();
+  let mut k: i64 = 0;
+  while k < len(known_keys)
+    invariant 0 <= k && k <= len(known_keys) && len(table) <= k
+    decreases len(known_keys) - k
+  {
+    table = map_insert::<String, String>(move table, own(vec_get::<String>(known_keys, k)), own(vec_get::<String>(known_values, k)));
+    k = k + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, 1);
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids) && len(out) >= 1 && len(out) <= i + 1 && out[0] == 1
+    invariant forall j in 0..i: id_is_text[j]
+    invariant forall j in 1..len(out): 0 <= out[j] && out[j] < i
+    invariant forall j in 2..len(out): out[j - 1] < out[j]
+    decreases len(ids) - i
+  {
+    if !vec_get::<bool>(id_is_text, i) {
+      let mut whole: Vec<i64> = vec_new::<i64>();
+      whole = vec_push::<i64>(move whole, 0);
+      return move whole;
+    }
+    match map_get::<String, String>(table, vec_get::<String>(ids, i)) {
+      Some(v) => {
+        if !string_eq(v, vec_get::<String>(sigs, i)) {
+          out = vec_push::<i64>(move out, i);
+        }
+      },
+      None => { out = vec_push::<i64>(move out, i); }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// applyKnownDiff (turn-diff.ts:103) and the turns / records part of diffSnapshot (189): 0 unchanged, 1 the turn diff
+// only, 2 the turn diff then the record diff
+pub fn apply_plan(known_given: bool, has_session: bool, records_given: bool) -> i64
+  ensures (!known_given || !has_session) ==> result == 0
+  ensures known_given && has_session && !records_given ==> result == 1
+  ensures known_given && has_session && records_given ==> result == 2
+{
+  if !known_given || !has_session {
+    return 0;
+  }
+  if !records_given {
+    return 1;
+  }
+  return 2;
+}
+
+// isSignatureText (turn-diff.ts:122)
+pub fn sig_text_ok(is_text: bool, s: str) -> bool
+  ensures !is_text ==> !result
+  ensures is_text && len(s) <= 64 ==> result
+  ensures result ==> is_text
+{
+  return is_text && !units_over(s, snapshot_known_text_max());
+}
+
+// checkedSnapshotKnown (turn-diff.ts:127): false when the whole known is the empty one. Kinds: 0 absent, 1 an array /
+// text / plain object, 2 any other value; field kinds 0 absent, 1 text, 2 any other value; session kinds 0 text.
+pub fn snapshot_known_ok(sessions_kind: i64, session_kinds: Vec<i64>, sessions: Vec<String>, order_kind: i64, order: str, fields_kind: i64, field_kinds: Vec<i64>, fields: Vec<String>) -> bool
+  requires len(sessions) == len(session_kinds) && len(fields) == len(field_kinds)
+  ensures sessions_kind == 2 || order_kind == 2 || fields_kind == 2 ==> !result
+  ensures sessions_kind == 1 && len(session_kinds) > 5000 ==> !result
+  ensures sessions_kind == 1 && result ==> forall k in 0..len(session_kinds): session_kinds[k] == 0
+  ensures fields_kind == 1 && result ==> forall k in 0..len(field_kinds): field_kinds[k] != 2
+  ensures sessions_kind == 0 && order_kind == 0 && fields_kind == 0 ==> result
+  ensures (sessions_kind == 0 || sessions_kind == 1 && len(session_kinds) == 0) && (order_kind == 0 || order_kind == 1 && len(order) <= 64) && (fields_kind == 0 || fields_kind == 1 && len(field_kinds) == 0) ==> result
+{
+  if sessions_kind == 2 {
+    return false;
+  }
+  if sessions_kind == 1 {
+    if len(session_kinds) > snapshot_known_sessions_max() {
+      return false;
+    }
+    let mut i: i64 = 0;
+    while i < len(session_kinds)
+      invariant 0 <= i && i <= len(session_kinds)
+      invariant forall k in 0..i: session_kinds[k] == 0
+      decreases len(session_kinds) - i
+    {
+      if !sig_text_ok(vec_get::<i64>(session_kinds, i) == 0, vec_get::<String>(sessions, i)) {
+        return false;
+      }
+      i = i + 1;
+    }
+  }
+  if order_kind == 2 {
+    return false;
+  }
+  if order_kind == 1 && !sig_text_ok(true, order) {
+    return false;
+  }
+  if fields_kind == 2 {
+    return false;
+  }
+  if fields_kind == 1 {
+    let mut j: i64 = 0;
+    while j < len(field_kinds)
+      invariant 0 <= j && j <= len(field_kinds)
+      invariant forall k in 0..j: field_kinds[k] != 2
+      decreases len(field_kinds) - j
+    {
+      if vec_get::<i64>(field_kinds, j) != 0 && !sig_text_ok(vec_get::<i64>(field_kinds, j) == 1, vec_get::<String>(fields, j)) {
+        return false;
+      }
+      j = j + 1;
+    }
+  }
+  return true;
+}
+
+// diffSnapshot (turn-diff.ts:170): the indexes of the session items to send (sig not in the known list)
+pub fn snapshot_sent(sigs: Vec<String>, have: Vec<String>) -> Vec<i64> ! alloc
+  requires len(sigs) < 1073741824 && len(have) < 1073741824
+  ensures len(result) <= len(sigs)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(sigs)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut set: HashSet<String> = set_new::<String>();
+  let mut k: i64 = 0;
+  while k < len(have)
+    invariant 0 <= k && k <= len(have) && len(set) <= k
+    decreases len(have) - k
+  {
+    let _a: bool = set_insert::<String>(inout set, own(vec_get::<String>(have, k)));
+    k = k + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(sigs)
+    invariant 0 <= i && i <= len(sigs) && len(out) <= i
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
+    invariant forall j in 1..len(out): out[j - 1] < out[j]
+    decreases len(sigs) - i
+  {
+    if !set_contains::<String>(set, vec_get::<String>(sigs, i)) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// diffSnapshot (turn-diff.ts:181): the field numbers to omit (present, and the known sig equals its sig)
+pub fn fields_omitted(present: Vec<bool>, sigs: Vec<String>, known_present: Vec<bool>, known: Vec<String>) -> Vec<i64> ! alloc
+  requires len(sigs) == len(present) && len(known_present) == len(present) && len(known) == len(present)
+  requires len(present) < 1073741824
+  ensures len(result) <= len(present)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(present) && present[result[k]] && known_present[result[k]]
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(present)
+    invariant 0 <= i && i <= len(present) && len(out) <= i
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i && present[out[j]] && known_present[out[j]]
+    invariant forall j in 1..len(out): out[j - 1] < out[j]
+    decreases len(present) - i
+  {
+    if vec_get::<bool>(present, i) && vec_get::<bool>(known_present, i) && string_eq(vec_get::<String>(known, i), vec_get::<String>(sigs, i)) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// diffSnapshot (turn-diff.ts:200): whether `sessionOrder` is sent (the known order sig is absent or differs)
+pub fn order_sent(known_given: bool, known: str, sig: str) -> bool
+  ensures !known_given ==> result
+  ensures len(known) != len(sig) ==> result
+{
+  return !known_given || !string_eq(known, sig);
+}
