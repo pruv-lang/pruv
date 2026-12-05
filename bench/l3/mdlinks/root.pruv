@@ -1,0 +1,498 @@
+fn max_text() -> usize
+  ensures result == 1000
+{ return 1000; }
+fn max_target() -> usize
+  ensures result == 1024
+{ return 1024; }
+
+fn byte(s: str, i: usize) -> u8
+  ensures i < len(s) ==> i64(result) == s[i64(i)]
+  ensures i >= len(s) ==> result == 0
+{
+    let bytes: ref [u8] = str_bytes(s);
+    if i < usize(len(bytes)) { return u8(bytes[i]); }
+    return 0;
+}
+
+fn units(b: u8) -> usize
+  ensures b >= 240 ==> result == 2
+  ensures 128 <= b && b < 192 ==> result == 0
+  ensures b < 128 || (192 <= b && b < 240) ==> result == 1
+{
+    if b >= 240 { return 2; }
+    if 128 <= b && b < 192 { return 0; }
+    return 1;
+}
+
+// Advance past one UTF-8 scalar after an escape.
+fn skip_scalar(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures i < result && result <= len(s)
+{
+    let n: usize = usize(len(s));
+    let b: u8 = byte(s, i);
+    let width: usize = if b >= 240 { 4 } else { if b >= 224 { 3 } else { if b >= 192 { 2 } else { 1 } } };
+    if width <= n - i { return i + width; }
+    return n;
+}
+
+fn letter(b: u8) -> bool {
+    return (65 <= b && b <= 90) || (97 <= b && b <= 122);
+}
+
+fn escape(b: u8) -> bool {
+    return b == 40 || b == 41 || b == 92;
+}
+
+fn local(s: str, i: usize) -> bool
+  requires i <= 1099511627780
+  ensures i < len(s) && s[i64(i)] == 47 && (i + 1 >= len(s) || s[i64(i) + 1] != 47) ==> result
+{
+    let a: u8 = byte(s, i);
+    let b: u8 = byte(s, i + 1);
+    let c: u8 = byte(s, i + 2);
+    return (a == 47 && b != 47) || (a == 126 && b == 47)
+        || (letter(a) && b == 58 && (c == 47 || c == 92));
+}
+
+fn ws(s: str, i: usize) -> usize
+  requires i <= 1099511627780
+  ensures result <= 3
+  ensures result == 1 ==> i < len(s) && (s[i64(i)] == 32 || (9 <= s[i64(i)] && s[i64(i)] <= 13))
+  ensures result == 2 ==> i + 1 < len(s) && s[i64(i)+1] == 160
+  ensures result == 3 ==> i + 2 < len(s) && s[i64(i)+2] >= 128
+{
+    let a: u8 = byte(s, i);
+    let b: u8 = byte(s, i + 1);
+    let c: u8 = byte(s, i + 2);
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if a == 194 && b == 160 { return 2; }
+    if (a == 225 && b == 154 && c == 128)
+        || (a == 226 && b == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+        || (a == 226 && b == 129 && c == 159) || (a == 227 && b == 128 && c == 128)
+        || (a == 239 && b == 187 && c == 191) { return 3; }
+    return 0;
+}
+
+fn ws_before(s: str, lo: usize, hi: usize) -> usize
+  requires hi <= len(s)
+  ensures result <= 3
+  ensures hi >= lo ==> result <= hi - lo
+  ensures hi > lo && 33 <= s[i64(hi)-1] && s[i64(hi)-1] < 128 ==> result == 0
+{
+    if hi > lo && ws(s, hi - 1) == 1 { return 1; }
+    if hi >= lo && hi - lo >= 2 && ws(s, hi - 2) == 2 { return 2; }
+    if hi >= lo && hi - lo >= 3 && ws(s, hi - 3) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_end(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+  ensures hi > lo && 33 <= s[i64(hi)-1] && s[i64(hi)-1] < 128 ==> result == hi
+{
+    let mut j: usize = hi;
+    while j > lo
+      invariant lo <= j && j <= hi
+      invariant hi > lo && 33 <= s[i64(hi)-1] && s[i64(hi)-1] < 128 ==> j == hi
+      decreases j-lo
+    {
+        let width: usize = ws_before(s, lo, j);
+        if width == 0 { break; }
+        j = j - width;
+    }
+    return j;
+}
+
+fn space(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= 1099511627780 && hi <= len(s)
+  ensures result == (exists q in i64(lo)..i64(hi): s[q] == 32)
+{
+    let mut i: usize = lo;
+    while i < hi
+      invariant lo <= i && i <= 1099511627780
+      invariant forall q in i64(lo)..i64(i): s[q] != 32
+      decreases 1099511627780 - i
+    {
+        if byte(s, i) == 32 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn extension(s: str, lo: usize, hi: usize) -> bool
+  requires hi <= len(s)
+{
+    let mut j: usize = hi;
+    while j > lo && hi - j < 8
+      invariant j <= hi
+      decreases j
+    {
+        let b: u8 = byte(s, j - 1);
+        if !(letter(b) || (48 <= b && b <= 57)) { break; }
+        j = j - 1;
+    }
+    return j < hi && j > lo && byte(s, j - 1) == 46;
+}
+
+fn paren_title(s: str, lo: usize, hi: usize) -> bool
+  requires hi <= len(s)
+  ensures result ==> lo < hi && s[i64(hi)-1] == 41
+{
+    if hi <= lo || byte(s, hi - 1) != 41 { return false; }
+    let mut j: usize = hi - 1;
+    while j > lo
+      invariant j <= hi
+      decreases j
+    {
+        let b: u8 = byte(s, j - 1);
+        if b == 41 { return false; }
+        if b == 40 { return ws_before(s, lo, j - 1) > 0; }
+        j = j - 1;
+    }
+    return false;
+}
+
+pub fn link_prefix(s: str) -> i64
+  ensures (result == 1) == (len(s) >= 2 && s[0] == 33 && s[1] == 91)
+  ensures (result == 0) == (len(s) >= 1 && s[0] == 91)
+  ensures result == -1 || result == 0 || result == 1
+{
+    if byte(s, 0) == 33 && byte(s, 1) == 91 { return 1; }
+    if byte(s, 0) == 91 { return 0; }
+    return -1;
+}
+
+pub fn link_start(s: str) -> i64
+  ensures -1 <= result && result < len(s)
+  ensures result >= 0 ==> (s[result] == 91 || s[result] == 33)
+  ensures len(s) >= 4 && s[0] == 91 && s[1] == 93 && s[2] == 40 && s[3] == 47 && (len(s) == 4 || s[4] != 47) ==> result == 0
+{
+    let n: usize = usize(len(s));
+    let mut open: usize = n;
+    let mut k: usize = 0;
+    while k < n
+      invariant k <= n && open <= n && (open < n ==> (open < k && s[i64(open)] == 91))
+      invariant len(s) >= 4 && s[0] == 91 && s[1] == 93 && s[2] == 40 && s[3] == 47 && (len(s) == 4 || s[4] != 47) ==> (k <= 1 && (k == 1 ==> open == 0))
+      decreases n-k
+    {
+        let b: u8 = byte(s, k);
+        if b == 10 { open = n; }
+        else if b == 91 { open = k; }
+        else if b == 93 && open < n && byte(s, k + 1) == 40 && local(s, k + 2) {
+            if open > 0 && byte(s, open - 1) == 33 { return i64(open - 1); }
+            return i64(open);
+        }
+        k = k + 1;
+    }
+    return -1;
+}
+
+fn miss() -> Vec<i64> ! alloc
+  ensures len(result) == 1 && result[0] == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+}
+
+fn read_ok(lo: i64, text_end: i64, target: i64, hi: i64, end: i64, posix: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 7 && result[0] == 1 && result[1] == lo && result[2] == text_end && result[3] == target && result[4] == hi && result[5] == end && result[6] == posix
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 1);
+    out = vec_push::<i64>(move out, lo);
+    out = vec_push::<i64>(move out, text_end);
+    out = vec_push::<i64>(move out, target);
+    out = vec_push::<i64>(move out, hi);
+    out = vec_push::<i64>(move out, end);
+    out = vec_push::<i64>(move out, posix);
+    return move out;
+}
+
+fn tail_ok(start: i64, lo: i64, hi: i64, zero: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 5 && result[0] == 1 && result[1] == start && result[2] == lo && result[3] == hi && result[4] == zero
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 1);
+    out = vec_push::<i64>(move out, start);
+    out = vec_push::<i64>(move out, lo);
+    out = vec_push::<i64>(move out, hi);
+    out = vec_push::<i64>(move out, zero);
+    return move out;
+}
+
+pub fn link_read(s: str, open: i64) -> Vec<i64> ! alloc
+  ensures (len(result) == 1 && result[0] == 0) || (len(result) == 7 && result[0] == 1)
+  ensures len(result) == 7 ==> result[1] == open + 1 && result[2] + 2 == result[3] && result[3] < result[4] && result[4] < result[5] && result[5] <= len(s)
+  ensures (open < 0 || open > 1) ==> len(result) == 1
+  ensures len(s) == 7 && open == 0 && s[0] == 91 && s[1] == 93 && s[2] == 40 && s[3] == 47 && s[4] == 32 && s[5] == 97 && s[6] == 41 ==> len(result) == 7 && result[1] == 1 && result[2] == 1 && result[3] == 3 && result[4] == 6 && result[5] == 7 && result[6] == 1
+{
+    if open < 0 || open != link_prefix(s) { return miss(); }
+    let n: usize = usize(len(s));
+    let lo: usize = usize(open) + 1;
+    let mut i: usize = lo;
+    let mut used: usize = 0;
+    while i < n && used < max_text()
+      invariant lo <= i && i <= n && used <= 1003
+      invariant len(s) == 7 && open == 0 && s[0] == 91 && s[1] == 93 && s[2] == 40 && s[3] == 47 && s[4] == 32 && s[5] == 97 && s[6] == 41 ==> i == 1 && used == 0
+      decreases n-i
+    {
+        let b: u8 = byte(s, i);
+        if b == 10 || b == 91 { return miss(); }
+        if b == 93 { break; }
+        i = i + 1;
+        used = used + units(b);
+        if b == 92 && i < n {
+            used = used + units(byte(s, i));
+            i = skip_scalar(s, i);
+        }
+    }
+    if i >= n || used >= max_text() || byte(s, i) != 93 || byte(s, i + 1) != 40 { return miss(); }
+    let target: usize = i + 2;
+    if !local(s, target) { return miss(); }
+    let posix: bool = byte(s, target) == 47 || byte(s, target) == 126;
+    let mut depth: usize = 0;
+    let mut has_space: bool = false;
+    let mut end: usize = n;
+    let mut first: usize = n;
+    let mut moved: bool = false;
+    let mut sep: bool = false;
+    let mut piece: usize = target;
+    let mut no_ext: bool = false;
+    let mut j: usize = target;
+    let mut taken: usize = 0;
+    while j < n && taken < max_target()
+      invariant target <= j && j <= n && depth <= j && taken <= 1025 && target <= piece && piece <= j && end <= n && first <= n && (end < n ==> target <= first && first <= end && end < j)
+      invariant len(s) == 7 && open == 0 && s[0] == 91 && s[1] == 93 && s[2] == 40 && s[3] == 47 && s[4] == 32 && s[5] == 97 && s[6] == 41 ==> (target == 3 && taken == j - 3 && depth == 0 && (has_space == (j >= 5)) && (j < 7 ==> end == n && first == n && !moved) && (j == 7 ==> end == 6 && first == 6 && !moved))
+      decreases n-j
+    {
+        let b: u8 = byte(s, j);
+        if b == 10 || b == 13 || b == 60 || b == 62 {
+            if end == n { return miss(); }
+            break;
+        }
+        if end < n && (b == 91 || b == 96) { break; }
+        if end < n {
+            if b == 58 && byte(s, j + 1) == 47 && byte(s, j + 2) == 47 { break; }
+            if b == 32 && local(s, j + 1) { break; }
+        }
+        if end == n && posix && b == 92 && j + 1 < n && escape(byte(s, j + 1)) {
+            j = j + 2;
+            taken = taken + 2;
+            continue;
+        }
+        if end == n && b == 32 {
+            has_space = true;
+            let next: u8 = byte(s, j + 1);
+            if next == 34 || next == 39 { return miss(); }
+        }
+        if b == 40 { depth = depth + 1; }
+        else if b == 41 {
+            if depth > 0 { depth = depth - 1; }
+            else if end == n {
+                end = j;
+                first = j;
+                no_ext = !extension(s, piece, j);
+            } else if sep && no_ext {
+                end = j;
+                moved = true;
+                sep = false;
+                no_ext = !extension(s, piece, j);
+            } else { break; }
+        } else if b == 47 || b == 92 {
+            piece = j + 1;
+            if end < n { sep = true; }
+        }
+        j = j + 1;
+        taken = taken + units(b);
+    }
+    if end == n { return miss(); }
+    let after: u8 = byte(s, first + 1);
+    let keep_a: bool = after == 47;
+    let keep_b: bool = has_space && after == 32;
+    let keep_c: bool = !no_ext && !space(s, first + 1, end);
+    if moved && !keep_a && !keep_b && !keep_c {
+        end = first;
+        moved = false;
+    }
+    if !moved && !has_space { return miss(); }
+    let hi: usize = trim_end(s, target, end);
+    if hi <= target || (!moved && !space(s, target, hi)) { return miss(); }
+    if paren_title(s, target, hi) { return miss(); }
+    return read_ok(i64(lo), i64(i), i64(target), i64(hi), i64(end + 1), if posix { 1 } else { 0 });
+}
+
+fn push_range(s: str, lo: usize, hi: usize, take out: String) -> String ! alloc
+  requires len(out) <= 1099511627776
+  ensures lo <= hi && hi <= len(s) ==> len(result) <= len(out) + i64(hi) - i64(lo)
+  ensures lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) && len(out) + i64(hi) - i64(lo) <= 1099511627776 ==> len(result) == len(out) + i64(hi) - i64(lo)
+  ensures len(out) <= len(result)
+{
+    let mut builder: String = move out;
+    if lo <= hi && hi <= usize(len(s)) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi)) && len(builder) + i64(hi) - i64(lo) <= 1099511627776 {
+        builder = string_push_str(move builder, subview(s, i64(lo), i64(hi)));
+    }
+    return move builder;
+}
+
+pub fn link_href(s: str, href_start: i64, href_end: i64, posix: i64) -> String ! alloc
+  ensures href_start == href_end ==> len(result) == 0
+  ensures 0 <= href_start && href_start <= href_end && href_end <= len(s) && posix != 1 && is_char_boundary(s, href_start) && is_char_boundary(s, href_end) ==> len(result) == href_end - href_start
+{
+    let mut out: String = string_new();
+    if href_start < 0 || href_end < href_start || usize(href_end) > usize(len(s)) { return move out; }
+    let mut lo: usize = usize(href_start);
+    let hi: usize = usize(href_end);
+    let mut i: usize = lo;
+    while posix == 1 && i + 1 < hi
+      invariant lo <= i && i <= hi && hi == href_end && hi <= len(s) && len(out) <= i64(lo) - href_start
+      invariant posix != 1 ==> (lo == href_start && len(out) == 0)
+      decreases hi-i
+    {
+        if byte(s, i) == 92 && escape(byte(s, i + 1)) {
+            out = push_range(s, lo, i, move out);
+            lo = i + 1;
+            i = i + 2;
+        } else { i = i + 1; }
+    }
+    return push_range(s, lo, hi, move out);
+}
+
+fn skip_ws(s: str, start: usize) -> usize
+  requires start <= len(s)
+  ensures start <= result && result <= len(s)
+{
+    let n: usize = usize(len(s));
+    let mut i: usize = start;
+    while i < n
+      invariant start <= i && i <= n
+      decreases n-i
+    {
+        let width: usize = ws(s, i);
+        if width == 0 || width > n - i { break; }
+        i = i + width;
+    }
+    return i;
+}
+
+fn angle_closed(s: str, target: usize) -> bool
+  requires target <= len(s)
+{
+    let n: usize = usize(len(s));
+    let mut i: usize = target;
+    while i < n && byte(s, i) != 62
+      invariant target <= i && i <= n
+      decreases n-i
+    {
+        i = i + 1;
+    }
+    if i == n { return false; }
+    let mut j: usize = skip_ws(s, i + 1);
+    let b: u8 = byte(s, j);
+    if b == 34 || b == 39 || b == 40 {
+        let close: u8 = if b == 40 { 41 } else { b };
+        j = j + 1;
+        while j < n && byte(s, j) != close
+          invariant j <= n + 1
+          decreases n + 1 - j
+        {
+            if b == 40 && byte(s, j) == 40 { return false; }
+            j = j + 1;
+        }
+        if j >= n { return false; }
+        j = skip_ws(s, j + 1);
+    }
+    return byte(s, j) == 41;
+}
+
+pub fn open_tail(s: str) -> Vec<i64> ! alloc
+  ensures len(s) == 3 && s[0] == 91 && s[1] == 93 && s[2] == 40 ==> len(result) == 5 && result[1] == 0 && result[2] == 1 && result[3] == 1 && result[4] == 1
+  ensures (len(result) == 1 && result[0] == 0) || (len(result) == 5 && result[0] == 1)
+  ensures len(result) == 5 ==> 0 <= result[1] && result[1] < result[2] && result[2] <= result[3] && result[3] + 2 <= len(s) && ((result[2] == result[3] && result[4] == 1) || (result[2] < result[3] && result[4] == 0))
+{
+    let n: usize = usize(len(s));
+    let mut line: usize = n;
+    while line > 0 && byte(s, line - 1) != 10
+      invariant line <= n
+      decreases line
+    {
+        line = line - 1;
+    }
+    let mut mid: usize = n;
+    while mid > line
+      invariant line <= mid && mid <= n
+      invariant len(s) == 3 && s[0] == 91 && s[1] == 93 && s[2] == 40 ==> line == 0 && mid >= 2
+      decreases mid-line
+    {
+        mid = mid - 1;
+        if byte(s, mid) == 93 && byte(s, mid + 1) == 40 { break; }
+    }
+    if byte(s, mid) != 93 || byte(s, mid + 1) != 40 { return miss(); }
+    let target: usize = mid + 2;
+    if byte(s, target) == 60 {
+        if angle_closed(s, target) { return miss(); }
+    } else {
+        let mut depth: usize = 0;
+        let mut i: usize = target;
+        while i < n
+          invariant target <= i && i <= n && depth <= i
+          decreases n-i
+        {
+            let b: u8 = byte(s, i);
+            if b == 92 && i + 1 < n { i = skip_scalar(s, i + 1); continue; }
+            if b == 40 { depth = depth + 1; }
+            else if b == 41 {
+                if depth == 0 { return miss(); }
+                depth = depth - 1;
+            }
+            i = i + 1;
+        }
+    }
+    let mut nested: usize = 0;
+    let mut open: usize = mid;
+    let mut j: usize = mid;
+    while j > line
+      invariant line <= j && j <= mid && open == mid && nested <= mid - j
+      invariant len(s) == 3 && s[0] == 91 && s[1] == 93 && s[2] == 40 ==> mid == 1 && j == 1
+      decreases j-line
+    {
+        j = j - 1;
+        if j > line && byte(s, j - 1) == 92 { continue; }
+        let b: u8 = byte(s, j);
+        if b == 93 { nested = nested + 1; }
+        else if b == 91 {
+            if nested == 0 { open = j; break; }
+            nested = nested - 1;
+        }
+    }
+    if open == mid { return miss(); }
+    let mut odd: bool = false;
+    let mut k: usize = line;
+    while k < open
+      invariant line <= k && k <= open
+      invariant len(s) == 3 && s[0] == 91 && s[1] == 93 && s[2] == 40 ==> open == 0 && !odd
+      decreases open-k
+    {
+        if byte(s, k) == 96 { odd = !odd; }
+        k = k + 1;
+    }
+    if odd { return miss(); }
+    let mut start: usize = open;
+    if open > line && (byte(s, open - 1) == 64 || byte(s, open - 1) == 33) { start = open - 1; }
+    return tail_ok(i64(start), i64(open + 1), i64(mid), if open + 1 == mid { 1 } else { 0 });
+}
+
+pub fn without_open_tail(s: str) -> String ! alloc
+  ensures len(s) == 0 ==> len(result) == 0
+  ensures len(s) == 1 ==> len(result) == 1
+  ensures len(s) == 3 && s[0] == 91 && s[1] == 93 && s[2] == 40 ==> len(result) == 3
+{
+    let plan: Vec<i64> = open_tail(s);
+    let mut out: String = string_new();
+    if len(plan) == 1 { return push_range(s, 0, usize(len(s)), move out); }
+    out = push_range(s, 0, usize(vec_get::<i64>(plan, 1)), move out);
+    if vec_get::<i64>(plan, 4) == 1 { out = string_push_str(move out, "​"); }
+    else { out = push_range(s, usize(vec_get::<i64>(plan, 2)), usize(vec_get::<i64>(plan, 3)), move out); }
+    return move out;
+}
