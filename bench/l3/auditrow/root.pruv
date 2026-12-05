@@ -1,0 +1,323 @@
+pub fn text_max() -> i64
+    ensures result == 200
+{ return 200; }
+pub fn list_max() -> i64
+    ensures result == 20
+{ return 20; }
+pub fn page_max() -> i64
+    ensures result == 200
+{ return 200; }
+
+fn letter(b: i64) -> bool
+    ensures result == ((65 <= b && b <= 90) || (97 <= b && b <= 122))
+{
+    return (65 <= b && b <= 90) || (97 <= b && b <= 122);
+}
+
+fn digit(b: i64) -> bool
+    ensures result == (48 <= b && b <= 57)
+{
+    return 48 <= b && b <= 57;
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (1 <= len(s) && len(s) <= 120 && (forall j in 0..len(s): (65 <= s[j] && s[j] <= 90) || (97 <= s[j] && s[j] <= 122) || (48 <= s[j] && s[j] <= 57) || s[j] == 46 || s[j] == 95 || s[j] == 58 || s[j] == 45))
+{
+    let n: usize = usize(len(s));
+    if n == 0 || n > 120 { return false; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && i64(n) == len(s)
+        invariant forall j in 0..i64(i): (65 <= s[j] && s[j] <= 90) || (97 <= s[j] && s[j] <= 122) || (48 <= s[j] && s[j] <= 57) || s[j] == 46 || s[j] == 95 || s[j] == 58 || s[j] == 45
+        decreases n - i
+    {
+        let b: i64 = s[i64(i)];
+        if !(letter(b) || digit(b) || b == 46 || b == 95 || b == 58 || b == 45) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn key_ok(s: str) -> bool
+    ensures result == (1 <= len(s) && len(s) <= 40 && ((65 <= s[0] && s[0] <= 90) || (97 <= s[0] && s[0] <= 122)) &&
+        (forall j in 1..len(s): (65 <= s[j] && s[j] <= 90) || (97 <= s[j] && s[j] <= 122) || (48 <= s[j] && s[j] <= 57)))
+{
+    let n: usize = usize(len(s));
+    if n == 0 || n > 40 { return false; }
+    if !letter(s[0]) { return false; }
+    let mut i: usize = 1;
+    while i < n
+        invariant 1 <= i && i <= n && i64(n) == len(s)
+        invariant forall j in 1..i64(i): (65 <= s[j] && s[j] <= 90) || (97 <= s[j] && s[j] <= 122) || (48 <= s[j] && s[j] <= 57)
+        decreases n - i
+    {
+        let b: i64 = s[i64(i)];
+        if !(letter(b) || digit(b)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn text_cut(s: str) -> i64
+    ensures 0 <= result && result <= len(s)
+    ensures is_char_boundary(s, result)
+    ensures len(s) <= 200 ==> result == len(s)
+    ensures result < len(s) ==> result >= 199
+    ensures result <= 600
+{
+    let n: usize = usize(len(s));
+    if n <= 200 { return i64(n); }
+    let mut i: usize = 0;
+    let mut units: i64 = 0;
+    while i < n
+        invariant i <= n && i64(n) == len(s) && is_char_boundary(s, i64(i))
+        invariant 0 <= units && units <= 200 && units <= i64(i) && i64(i) <= 3 * units
+        decreases n - i
+    {
+        let b: i64 = s[i64(i)];
+        let mut width: usize = 0;
+        let mut unit_count: i64 = 0;
+        if b < 128 {
+            width = 1;
+            unit_count = 1;
+        } else if b < 224 {
+            width = 2;
+            unit_count = 1;
+        } else if b < 240 {
+            width = 3;
+            unit_count = 1;
+        } else {
+            width = 4;
+            unit_count = 2;
+        }
+        if units + unit_count > 200 { return i64(i); }
+        i = i + width;
+        units = units + unit_count;
+    }
+    return i64(i);
+}
+
+pub fn value_code(kind: i64, finite: bool) -> i64
+    ensures kind == 1 || kind == 2 || (kind == 3 && finite) ==> result == 1
+    ensures kind == 3 && !finite ==> result == 2
+    ensures kind == 4 ==> result == 3
+    ensures kind == 5 ==> result == 4
+    ensures kind < 1 || kind > 5 ==> result == 0
+{
+    if kind == 1 || kind == 2 { return 1; }
+    if kind == 3 {
+        if finite { return 1; }
+        return 2;
+    }
+    if kind == 4 { return 3; }
+    if kind == 5 { return 4; }
+    return 0;
+}
+
+pub fn actor_code(kind: i64, id_ok: bool, device_ok: bool, via_desktop: bool) -> i64
+    ensures kind == 0 ==> result == 0
+    ensures kind == 1 && device_ok ==> result == 1
+    ensures kind == 2 && id_ok && !device_ok ==> result == 2
+    ensures kind == 2 && id_ok && device_ok ==> result == 3
+    ensures kind == 3 && via_desktop ==> result == 4
+    ensures kind == 3 && !via_desktop ==> result == 5
+    ensures kind < 0 || kind > 3 || (kind == 1 && !device_ok) || (kind == 2 && !id_ok) ==> result == 6
+{
+    if kind == 0 { return 0; }
+    if kind == 1 && device_ok { return 1; }
+    if kind == 2 && id_ok {
+        if device_ok { return 3; }
+        return 2;
+    }
+    if kind == 3 {
+        if via_desktop { return 4; }
+        return 5;
+    }
+    return 6;
+}
+
+pub fn cutoff_of(retention_days: i64, now_ms: i64) -> i64
+    requires 0 <= retention_days && retention_days <= 100000000
+    requires 0 <= now_ms && now_ms <= 8640000000000000
+    ensures result == now_ms - retention_days * 86400000
+{
+    return now_ms - retention_days * 86400000;
+}
+
+fn matches_at(s: str, at: usize, pattern: str) -> bool
+    requires i64(at) + len(pattern) <= len(s)
+    ensures result == (forall j in 0..len(pattern): s[i64(at) + j] == pattern[j])
+{
+    let mut i: usize = 0;
+    while i64(i) < len(pattern)
+        invariant i64(i) <= len(pattern)
+        invariant forall j in 0..i64(i): s[i64(at) + j] == pattern[j]
+        decreases len(pattern) - i64(i)
+    {
+        if s[i64(at + i)] != pattern[i64(i)] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn civil_month_ms(year: i64, month: i64) -> i64
+    requires 100 <= year && year <= 9999 && 0 <= month && month <= 99
+    ensures month % 12 < 2 ==> result == (((year + month / 12 - 1) / 400) * 146097 + ((year + month / 12 - 1) % 400) * 365 + ((year + month / 12 - 1) % 400) / 4 - ((year + month / 12 - 1) % 400) / 100 + (153 * (month % 12 + 10) + 2) / 5 - 719468) * 86400000
+    ensures month % 12 >= 2 ==> result == (((year + month / 12) / 400) * 146097 + ((year + month / 12) % 400) * 365 + ((year + month / 12) % 400) / 4 - ((year + month / 12) % 400) / 100 + (153 * (month % 12 - 2) + 2) / 5 - 719468) * 86400000
+    ensures year == 1970 && month == 0 ==> result == 0
+    ensures year == 2000 && month == 1 ==> result == 949363200000
+{
+    // Date.UTC accepts a zero-based month beyond December.
+    let mut y: i64 = year + month / 12;
+    let m: i64 = month % 12;
+    let mut march_month: i64 = 0;
+    if m < 2 {
+        y = y - 1;
+        march_month = m + 10;
+    } else {
+        march_month = m - 2;
+    }
+    let era: i64 = y / 400;
+    let yoe: i64 = y % 400;
+    let days: i64 = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100
+        + (153 * march_month + 2) / 5 - 719468;
+    return days * 86400000;
+}
+
+pub fn month_expired(name: str, source: i64, cutoff_ms: i64) -> bool
+    ensures source < 0 || source > 3 ==> !result
+    ensures len(name) != 17 && len(name) != 18 && len(name) != 21 ==> !result
+    ensures string_eq(name, "app-2000-01.jsonl") && (source == 0 || source == 1) ==> result == (949363200000 <= cutoff_ms)
+    ensures string_eq(name, "door-2000-01.jsonl") && (source == 0 || source == 2) ==> result == (949363200000 <= cutoff_ms)
+    ensures string_eq(name, "backend-2000-01.jsonl") && (source == 0 || source == 3) ==> result == (949363200000 <= cutoff_ms)
+{
+    let n: usize = usize(len(name));
+    let mut start: usize = 0;
+    let mut actual: i64 = 0;
+    if n == 17 && matches_at(name, 0, "app-") {
+        start = 4;
+        actual = 1;
+    } else if n == 18 && matches_at(name, 0, "door-") {
+        start = 5;
+        actual = 2;
+    } else if n == 21 && matches_at(name, 0, "backend-") {
+        start = 8;
+        actual = 3;
+    } else {
+        return false;
+    }
+    if source != 0 && source != actual { return false; }
+    if name[i64(start + 4)] != 45 || !matches_at(name, start + 7, ".jsonl") {
+        return false;
+    }
+    let mut year: i64 = 0;
+    let mut i: usize = 0;
+    while i < 4
+        invariant i <= 4 && i64(n) == len(name) && i64(start) + 13 == len(name)
+        invariant 0 <= year && year <= 9999
+        invariant i == 0 ==> year == 0
+        invariant i == 1 ==> year <= 9
+        invariant i == 2 ==> year <= 99
+        invariant i == 3 ==> year <= 999
+        invariant i == 1 ==> year == i64(name[i64(start)]) - 48
+        invariant i == 2 ==> year == (i64(name[i64(start)]) - 48) * 10 + i64(name[i64(start) + 1]) - 48
+        invariant i == 3 ==> year == (i64(name[i64(start)]) - 48) * 100 + (i64(name[i64(start) + 1]) - 48) * 10 + i64(name[i64(start) + 2]) - 48
+        invariant i == 4 ==> year == (i64(name[i64(start)]) - 48) * 1000 + (i64(name[i64(start) + 1]) - 48) * 100 + (i64(name[i64(start) + 2]) - 48) * 10 + i64(name[i64(start) + 3]) - 48
+        decreases 4 - i
+    {
+        let b: i64 = name[i64(start + i)];
+        if !digit(b) { return false; }
+        year = year * 10 + i64(b) - 48;
+        i = i + 1;
+    }
+    let tens: i64 = name[i64(start + 5)];
+    let ones: i64 = name[i64(start + 6)];
+    if !digit(tens) || !digit(ones) { return false; }
+    let month: i64 = (i64(tens) - 48) * 10 + i64(ones) - 48;
+    if year < 100 { year = year + 1900; }
+    return civil_month_ms(year, month) <= cutoff_ms;
+}
+
+fn descending(a: str, b: str) -> i64
+    ensures -1 <= result && result <= 1
+    ensures (result == 0) == string_eq(a, b)
+{
+    let mut i: usize = 0;
+    while i64(i) < len(a) && i64(i) < len(b)
+        invariant i64(i) <= len(a) && i64(i) <= len(b)
+        invariant forall j in 0..i64(i): a[j] == b[j]
+        decreases len(a) - i64(i)
+    {
+        if a[i64(i)] < b[i64(i)] { return 1; }
+        if a[i64(i)] > b[i64(i)] { return -1; }
+        i = i + 1;
+    }
+    if len(a) < len(b) { return 1; }
+    if len(a) > len(b) { return -1; }
+    return 0;
+}
+
+pub fn newer_first(a_at: str, a_id: str, b_at: str, b_id: str) -> i64
+    ensures -1 <= result && result <= 1
+    ensures (result == 0) == (string_eq(a_at, b_at) && string_eq(a_id, b_id))
+{
+    let at_order: i64 = descending(a_at, b_at);
+    if at_order != 0 { return at_order; }
+    return descending(a_id, b_id);
+}
+
+pub fn keep_event(
+    already_seen: bool, at: str, id: str, cutoff: str, before: str,
+    category: str, want_category: str, want_person: str,
+    target_person: str, actor_person: str,
+) -> bool
+    ensures already_seen ==> !result
+    ensures !already_seen && len(before) == 0 && len(want_category) == 0 && len(want_person) == 0 && string_eq(at, cutoff) ==> result
+    ensures len(want_category) != 0 && !string_eq(category, want_category) ==> !result
+    ensures len(want_person) != 0 && !string_eq(target_person, want_person) && !string_eq(actor_person, want_person) ==> !result
+{
+    if already_seen { return false; }
+    if descending(at, cutoff) > 0 { return false; }
+    if len(before) != 0 {
+        let n: usize = usize(len(before));
+        let mut split: usize = 0;
+        while split < n && before[i64(split)] != 124
+            invariant split <= n && i64(n) == len(before)
+            decreases n - split
+    {
+            split = split + 1;
+        }
+        if split + 1 < n {
+            if newer_first(at, id, subview(before, 0, i64(split)), subview(before, i64(split) + 1, i64(n))) <= 0 {
+                return false;
+            }
+        } else if descending(at, subview(before, 0, i64(split))) <= 0 {
+            return false;
+        }
+    }
+    if len(want_category) != 0 && !string_eq(category, want_category) { return false; }
+    if len(want_person) != 0 && !string_eq(target_person, want_person) && !string_eq(actor_person, want_person) {
+        return false;
+    }
+    return true;
+}
+
+pub fn page_limit(has_limit: bool, limit: i64) -> i64
+    ensures 1 <= result && result <= 200
+    ensures !has_limit || limit > 200 ==> result == 200
+    ensures has_limit && limit < 1 ==> result == 1
+    ensures has_limit && 1 <= limit && limit <= 200 ==> result == limit
+{
+    if !has_limit { return 200; }
+    if limit < 1 { return 1; }
+    if limit > 200 { return 200; }
+    return limit;
+}
+
+pub fn page_more(count: i64, limit: i64) -> bool
+    ensures result == (count > limit)
+{
+    return count > limit;
+}
