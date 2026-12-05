@@ -94,7 +94,7 @@ back to back was 2–3x slower whichever code it was). Two runs; ratio = Pruv / 
 `reorder_plan` on rs/llvm is ≥ 1.5x: the extra allocations are the owned table keys (LMAPDO-G1), two per folder id on
 rs/llvm (one on rs/rust). Everything else is under 1.5x: smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-3, K=5)
+## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 31.4-36.8 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -109,3 +109,19 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | sorted n=1000 | 0.896 (0.872-1.328) | noise band (under median) |
 | rs/llvm | plan n=100000 | 1.078 (0.954-1.093) | noise band (over median) |
 | rs/llvm | sorted n=100000 | 0.985 (0.942-1.095) | noise band (under median) |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 0.9-0.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | plan n=1000 | 0.794 (0.784-0.812) | at or under hand |
+| rs/rust | sorted n=1000 | 0.586 (0.576-0.617) | at or under hand |
+| rs/rust | plan n=100000 | 0.847 (0.841-0.850) | at or under hand |
+| rs/rust | sorted n=100000 | 0.740 (0.731-0.748) | at or under hand |
+| rs/llvm | plan n=1000 | 1.355 (1.329-1.385) | over hand in every run |
+| rs/llvm | sorted n=1000 | 0.926 (0.902-0.969) | at or under hand |
+| rs/llvm | plan n=100000 | 1.198 (1.177-1.246) | over hand in every run |
+| rs/llvm | sorted n=100000 | 1.045 (1.042-1.054) | over hand in every run |

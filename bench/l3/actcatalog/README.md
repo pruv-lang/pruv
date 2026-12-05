@@ -80,3 +80,19 @@ Perf, smoke, loaded (Mac, 1-min load ~3-15; median of 7; ratio Pruv / hand; allo
 | action_index L 100,000 | 1.113 | 0 / 0 | 1.349 | 0 / 0 |
 
 No cell at 1.5x: smoke only, counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 4.3-9.6 at run start (loaded: 2 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | find n=400 | 0.794 (0.791-0.800) | at or under hand |
+| rs/rust | find n=4000 | 0.781 (0.774-1.459) | noise band (under median) |
+| rs/rust | outcome n=100000 | 1.028 (1.005-1.154) | over hand in every run |
+| rs/rust | index n=100000 | 0.974 (0.956-1.862) | noise band (under median) |
+| rs/llvm | find n=400 | 0.794 (0.768-0.834) | at or under hand |
+| rs/llvm | find n=4000 | 0.794 (0.589-0.811) | at or under hand |
+| rs/llvm | outcome n=100000 | 1.077 (1.038-1.120) | over hand in every run |
+| rs/llvm | index n=100000 | 1.487 (1.470-1.507) | over hand in every run |

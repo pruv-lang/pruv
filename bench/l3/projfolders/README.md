@@ -100,7 +100,7 @@ bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/projfolders/run.py
 ```
 The PC lane has no Lair checkout: put an untracked copy of the two files inside the worktree and pass `--lair-copy`.
 
-## Perf (PC Linux, REMEAS-3, K=5)
+## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 6.6-19.8 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -113,3 +113,17 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | settle_folders 1000 | 1.300 (1.101-1.514) | over hand in every run |
 | rs/llvm | run_folder_check 100000 | 1.376 (1.180-2.648) | over hand in every run |
 | rs/llvm | pin_names 100000 | 0.991 (0.562-1.055) | noise band (under median) |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.1-1.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | settle_folders 1000 | 1.014 (0.943-1.028) | noise band (over median) |
+| rs/rust | run_folder_check 100000 | 1.009 (0.881-1.015) | noise band (over median) |
+| rs/rust | pin_names 100000 | 0.944 (0.902-0.973) | at or under hand |
+| rs/llvm | settle_folders 1000 | 1.176 (1.167-1.188) | over hand in every run |
+| rs/llvm | run_folder_check 100000 | 1.193 (1.179-1.213) | over hand in every run |
+| rs/llvm | pin_names 100000 | 0.999 (0.956-1.019) | noise band (under median) |

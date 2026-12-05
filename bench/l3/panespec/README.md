@@ -97,7 +97,7 @@ pub fn test() -> i64 ! alloc
 }
 ```
 
-## Perf (PC Linux, REMEAS-3, K=4)
+## Perf (PC Linux, REMEAS-3, K=4) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.3-24.4 at run start (loaded: 2 of 4 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -194,3 +194,17 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | L / whitespace / round 13 | 0.994 (0.815-1.008) | noise band (under median) |
 | rs/llvm | L / whitespace / round 14 | 0.984 (0.914-1.007) | noise band (under median) |
 | rs/llvm | L / whitespace / round 15 | 1.004 (0.982-1.665) | noise band (over median) |
+
+## Perf (PC Linux, REMEAS-4, K=4)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.1-37.8 at run start (loaded: 1 of 4 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. Rounds are pooled per shape (median within each run). These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M / 16 panes | 0.986 (0.970-1.013) | noise band (under median) |
+| rs/rust | L / nesting | 1.035 (1.017-1.059) | over hand in every run |
+| rs/rust | L / whitespace | 0.998 (0.970-1.027) | noise band (under median) |
+| rs/llvm | M / 16 panes | 0.900 (0.871-0.911) | at or under hand |
+| rs/llvm | L / nesting | 1.158 (1.128-1.178) | over hand in every run |
+| rs/llvm | L / whitespace | 1.014 (0.985-1.031) | noise band (over median) |

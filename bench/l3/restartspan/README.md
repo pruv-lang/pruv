@@ -96,7 +96,7 @@ copies too. rs/llvm keeps a 1.9-2.1x remainder with equal key ownership; it is
 in the native map family (LGMAPL2-M1 / LMAPDJ-M1, compare LMAPFU-P1) and was
 not profiled further.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## Perf (PC Linux, REMEAS-2, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -107,3 +107,15 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/rust | length_of | 0.730 (0.689-0.757) | at or under hand |
 | rs/llvm | boundary | 2.134 (2.024-2.630) | over hand in every run |
 | rs/llvm | length_of | 0.741 (0.727-0.784) | at or under hand |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 7.4-8.5 at run start (loaded: 2 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | boundary | 0.993 (0.965-1.026) | noise band (under median) |
+| rs/rust | length_of | 0.748 (0.689-0.760) | at or under hand |
+| rs/llvm | boundary | 3.653 (3.135-7.859) | over hand in every run |
+| rs/llvm | length_of | 0.739 (0.688-0.762) | at or under hand |

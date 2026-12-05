@@ -70,3 +70,15 @@ done + 10,000 verify ×20.
 | rs/rust | L | 2006084 | 2555958 | 0.79 |
 | rs/llvm | M | 4997084 | 5463125 | 0.92 |
 | rs/llvm | L | 2407750 | 1998209 | 1.21 |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 16.6-19.3 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | text cell=L | 1.036 (1.006-1.053) | over hand in every run |
+| rs/rust | text cell=M | 1.171 (1.161-1.194) | over hand in every run |
+| rs/llvm | text cell=L | 0.837 (0.823-0.889) | at or under hand |
+| rs/llvm | text cell=M | 0.579 (0.574-0.591) | at or under hand |

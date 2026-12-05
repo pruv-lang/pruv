@@ -32,7 +32,7 @@ The Lair judge and mutants cover set membership and last-write semantics.
 PC Linux: 4,443 fixtures (seed 1) and 27,065 (seed 77, random 3000) per backend,
 0 differences; 5/5 mutants killed. Performance is smoke only, owed to REMEAS-n.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## Perf (PC Linux, REMEAS-2, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -45,3 +45,17 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | unlisted-L | 4.354 (4.308-5.039) | over hand in every run |
 | rs/llvm | unlisted-M | 1.929 (1.910-1.953) | over hand in every run |
 | rs/llvm | shown-M | 0.996 (0.993-1.006) | noise band (under median) |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 9.4-10.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | unlisted-L | 1.001 (0.998-1.009) | noise band (over median) |
+| rs/rust | unlisted-M | 1.517 (1.486-1.523) | over hand in every run |
+| rs/rust | shown-M | 0.996 (0.982-1.017) | noise band (under median) |
+| rs/llvm | unlisted-L | 3.534 (3.388-4.151) | over hand in every run |
+| rs/llvm | unlisted-M | 1.946 (1.933-1.967) | over hand in every run |
+| rs/llvm | shown-M | 1.002 (0.997-1.009) | noise band (over median) |

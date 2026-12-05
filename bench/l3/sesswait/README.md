@@ -108,7 +108,7 @@ runs of the same input). Every cell is under 1.5x: smoke only, counted in REMEAS
 - `waiting_kind`'s kind mapping is pinned by `ensures` only for a pending first approval; a pending one later in the list
   is pinned by cases (`kind_first_only` mutant).
 
-## Perf (PC Linux, REMEAS-3, K=5)
+## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 15.1-16.2 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -131,3 +131,27 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | wkind L calls 100 | 1.015 (0.978-1.101) | noise band (over median) |
 | rs/llvm | block L calls 1000000 | 1.086 (1.077-1.099) | over hand in every run |
 | rs/llvm | slots L calls 1000000 | 1.222 (1.205-1.238) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.4-1.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | live M calls 1000 | 0.998 (0.995-1.003) | noise band (under median) |
+| rs/rust | wkind M calls 1000 | 1.000 (0.998-1.005) | noise band (under median) |
+| rs/rust | block M calls 1000000 | 1.096 (1.094-1.109) | over hand in every run |
+| rs/rust | slots M calls 1000000 | 1.224 (1.209-1.244) | over hand in every run |
+| rs/rust | live L calls 100 | 0.982 (0.976-1.024) | noise band (under median) |
+| rs/rust | wkind L calls 100 | 0.997 (0.982-1.046) | noise band (under median) |
+| rs/rust | block L calls 1000000 | 1.097 (1.082-1.113) | over hand in every run |
+| rs/rust | slots L calls 1000000 | 1.216 (1.199-1.227) | over hand in every run |
+| rs/llvm | live M calls 1000 | 1.000 (0.972-1.015) | noise band (under median) |
+| rs/llvm | wkind M calls 1000 | 1.002 (0.990-1.012) | noise band (over median) |
+| rs/llvm | block M calls 1000000 | 1.100 (1.089-1.112) | over hand in every run |
+| rs/llvm | slots M calls 1000000 | 1.223 (1.220-1.226) | over hand in every run |
+| rs/llvm | live L calls 100 | 0.992 (0.958-1.014) | noise band (under median) |
+| rs/llvm | wkind L calls 100 | 0.999 (0.963-1.008) | noise band (under median) |
+| rs/llvm | block L calls 1000000 | 1.102 (1.076-1.112) | over hand in every run |
+| rs/llvm | slots L calls 1000000 | 1.222 (1.200-1.236) | over hand in every run |

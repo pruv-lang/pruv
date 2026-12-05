@@ -74,7 +74,7 @@ is asserted equal to the source line by line. `PRUVC_RS` picks the compiler.
   hand): rs/rust block M 1.021, kept M 1.007, block L 1.016, kept L 1.009; rs/llvm block M 0.989, kept M 1.089,
   block L 1.025, kept L 1.229 (allocs per round 1,125,220 vs 750,320). No cell at 1.5x: smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-3, K=5)
+## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 13.4-46.8 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -89,3 +89,19 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | kept M calls 1000 | 0.906 (0.466-1.558) | noise band (under median) |
 | rs/llvm | block L calls 100 | 0.983 (0.962-1.194) | noise band (under median) |
 | rs/llvm | kept L calls 10 | 1.352 (0.952-2.456) | noise band (over median) |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.6-1.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | block M calls 1000 | 1.002 (0.993-1.005) | noise band (over median) |
+| rs/rust | kept M calls 1000 | 0.992 (0.985-1.006) | noise band (under median) |
+| rs/rust | block L calls 100 | 1.005 (0.990-1.011) | noise band (over median) |
+| rs/rust | kept L calls 10 | 0.992 (0.970-1.018) | noise band (under median) |
+| rs/llvm | block M calls 1000 | 1.007 (1.001-1.009) | over hand in every run |
+| rs/llvm | kept M calls 1000 | 0.911 (0.888-0.926) | at or under hand |
+| rs/llvm | block L calls 100 | 0.999 (0.987-1.025) | noise band (under median) |
+| rs/llvm | kept L calls 10 | 1.280 (1.124-1.313) | over hand in every run |

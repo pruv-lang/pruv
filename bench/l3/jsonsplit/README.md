@@ -41,7 +41,7 @@ push bound). Contracts also pin the error result (one event, kind 5), the
 last event of a closed array (kind 4) and the last event of an open element
 that is still being collected (kind 6, ending at the chunk length).
 
-## Perf (PC Linux, REMEAS-2, K=4)
+## Perf (PC Linux, REMEAS-2, K=4) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 4 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -54,3 +54,17 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | M | 0.938 (0.800-1.013) | noise band (under median) |
 | rs/llvm | L | 1.196 (1.126-1.259) | over hand in every run |
 | rs/llvm | X | 1.187 (1.174-1.269) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, 4 runs from REMEAS-2 (tree 9b1fc918) and 1 run on tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.1-16.3 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M | 1.092 (1.067-1.113) | over hand in every run |
+| rs/rust | L | 0.965 (0.880-1.008) | noise band (under median) |
+| rs/rust | X | 1.010 (0.988-1.171) | noise band (over median) |
+| rs/llvm | M | 0.961 (0.800-1.013) | noise band (under median) |
+| rs/llvm | L | 1.194 (1.126-1.259) | over hand in every run |
+| rs/llvm | X | 1.183 (1.174-1.269) | over hand in every run |

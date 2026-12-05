@@ -65,3 +65,17 @@ verification or differ from a judged case. Cell M measures a million calls per
 round for each of `box_head`, version-0 `duration_ms`, and version-1
 `duration_ms`. Runs alternate hand-first and Pruv-first order, verify checksums,
 and report the median time ratio (Pruv divided by hand) and allocations per round.
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 20.8-24.1 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M box_head | 1.014 (1.004-1.021) | over hand in every run |
+| rs/rust | M duration_v0 | 1.002 (0.992-1.125) | noise band (over median) |
+| rs/rust | M duration_v1 | 1.021 (1.017-1.049) | over hand in every run |
+| rs/llvm | M box_head | 1.044 (1.023-1.050) | over hand in every run |
+| rs/llvm | M duration_v0 | 1.056 (1.050-1.072) | over hand in every run |
+| rs/llvm | M duration_v1 | 1.238 (1.217-1.245) | over hand in every run |
