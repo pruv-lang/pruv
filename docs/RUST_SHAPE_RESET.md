@@ -627,6 +627,8 @@ Tightened after the debate (`0d3535db`):
   structure diff 0 vs hand Rust; smoke 0.83-1.03x (rs/llvm find-L 1.025x owed to REMEAS-n).
 - e65 LMAP-JB: bench/l3/installlog ports engine-install-view.ts log cleanup and phase choice (Lair 8bd72631); 3,328 cases per backend,
   0 unexplained (KD-1), mutants 8/8, structure diff 0; smoke 0.72-0.95x owed to REMEAS-n; searched_text entry pass (LMAPGH-P1) unmeasured.
+- e65 LMAP-JE: bench/l3/taskportable ports automation/task-transfer.ts portability planning (Lair 8bd72631); 9,868 cases 0 diff,
+  mutants 5/5, structure diff 0; smoke rs/rust 0.92-1.12x, rs/llvm tiny cells up to 2.69x (LMAPJE-P1, owed to REMEAS-n).
 
 ## 9. Toward replacing Lair
 
