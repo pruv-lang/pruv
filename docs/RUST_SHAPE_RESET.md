@@ -531,6 +531,7 @@ Tightened after the debate (`0d3535db`):
 - e64 (cont.): LMAP-GA boardclip (board-media.ts clip bundle verdicts, Lair 2572645e; 6,415 cases, 0 differences on rs/rust and rs/llvm, 5/5 mutants, structure diff 0). Digit values of file_name are checked by the judge only. Perf smoke only (PC Linux), owed to REMEAS-2: at most 1.07x.
 - e65: LMAP-FZ schedmarks (schedule-marks.ts decision half, Lair 2572645e: pick / mark_kind / group_marks / group_linked; 30,789 calls, 0 differences on rs/rust and rs/llvm, 6/6 mutants, structure diff 0). Counting-sort group closed with a rows-below-k invariant and two erased lemmas. Perf smoke only (PC Linux), owed to REMEAS-2: rs/rust pick 1.76-1.78x (LMAPFM-P1 vec capacity, 1.26x remainder unexplained); other cells <= 1.06x.
 - e65 (cont.): LMAP-GB actionmerge (action-requests.ts settings merge and range checks, Lair 2572645e; 4,468 cases, 0 differences on rs/rust and rs/llvm, 5/5 mutants, structure diff 0). KD-1: ASCII trim. Perf smoke only (PC Linux), owed to REMEAS-2: at most 1.11x (rs/rust merge_pick, rs/llvm command_L).
+- e65 (cont.): LMAP-FY projfilter (project-view.ts stats and filter verdicts, Lair 2572645e; 7,121 cases, 0 unexplained differences on rs/rust and rs/llvm, KD-1 column-length mismatch, KD-2 since(0) = 0; 6/6 mutants). Perf smoke only (PC Linux), owed to REMEAS-2: rs/llvm stats 1.83x (native String table and key copies, LMAPFU-P1 / LGMAPL2-M1) and kept_groups 1.63-1.67x (native table rebuilt per entry call over the host map, LG16-L2); rs/rust <= 1.07x.
 
 ## 9. Toward replacing Lair
 
