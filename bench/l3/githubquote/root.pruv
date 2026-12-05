@@ -1,0 +1,635 @@
+// Units a byte adds (copied unchanged from bench/l3/chunks `width`): 0 for a continuation byte (128..=191), 2 for a
+// 4-byte lead (a surrogate pair), else 1.
+fn width(c: i64) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// JS `\s` at byte `i`: the byte length of the char there if it is one of TAB, LF, VT, FF, CR, SP, U+00A0, U+1680,
+// U+2000..=U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF, else 0.
+fn space_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures (result == 1) == (s[i] == 32 || (s[i] >= 9 && s[i] <= 13))
+  ensures (result == 2) == (s[i] == 194 && i + 1 < len(s) && s[i + 1] == 160)
+  ensures (result == 3) == (i + 2 < len(s) && ((s[i] == 226 && s[i + 1] == 128 && ((s[i + 2] >= 128 && s[i + 2] <= 138) || s[i + 2] == 168 || s[i + 2] == 169 || s[i + 2] == 175)) || (s[i] == 226 && s[i + 1] == 129 && s[i + 2] == 159) || (s[i] == 225 && s[i + 1] == 154 && s[i + 2] == 128) || (s[i] == 227 && s[i + 1] == 128 && s[i + 2] == 128) || (s[i] == 239 && s[i + 1] == 187 && s[i + 2] == 191)))
+{
+  let n: i64 = len(s);
+  let c: i64 = s[i];
+  if c < 128 {
+    if c == 32 || (c >= 9 && c <= 13) {
+      return 1;
+    }
+    return 0;
+  }
+  if c == 194 {
+    if i + 1 < n && s[i + 1] == 160 {
+      return 2;
+    }
+    return 0;
+  }
+  if i + 2 >= n {
+    return 0;
+  }
+  let d: i64 = s[i + 1];
+  let e: i64 = s[i + 2];
+  if c == 226 {
+    if d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) {
+      return 3;
+    }
+    if d == 129 && e == 159 {
+      return 3;
+    }
+    return 0;
+  }
+  if (c == 225 && d == 154 && e == 128) || (c == 227 && d == 128 && e == 128) || (c == 239 && d == 187 && e == 191) {
+    return 3;
+  }
+  return 0;
+}
+
+
+pub fn composer_max() -> i64
+  ensures result == 50000
+{
+  return 50000;
+}
+
+fn control_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures result > 0 ==> is_char_boundary(s, i) && is_char_boundary(s, i + result)
+  ensures (result == 1) == (s[i] <= 8 || (s[i] >= 10 && s[i] <= 31) || s[i] == 127)
+  ensures (result == 2) == (s[i] == 194 && i + 1 < len(s) && s[i + 1] == 133)
+  ensures (result == 3) == (s[i] == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169))
+{
+  let c: i64 = s[i];
+  if c <= 8 || (c >= 10 && c <= 31) || c == 127 { return 1; }
+  if c == 194 && i + 1 < len(s) && s[i + 1] == 133 { return 2; }
+  if c == 226 && i + 2 < len(s) && s[i + 1] == 128
+    && (s[i + 2] == 168 || s[i + 2] == 169) { return 3; }
+  return 0;
+}
+
+fn run_at(s: str, i: i64, controls: bool) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures result > 0 ==> is_char_boundary(s, i) && is_char_boundary(s, i + result)
+  ensures result > 0 ==> s[i] < 33 || s[i] > 126
+  ensures result > 0 ==> s[i] <= 32 || s[i] == 127 || (s[i] == 194 && i + 1 < len(s) && (s[i + 1] == 160 || s[i + 1] == 133)) || (i + 2 < len(s) && ((s[i] == 226 && s[i + 1] == 128 && ((s[i + 2] >= 128 && s[i + 2] <= 138) || s[i + 2] == 168 || s[i + 2] == 169 || s[i + 2] == 175)) || (s[i] == 226 && s[i + 1] == 129 && s[i + 2] == 159) || (s[i] == 225 && s[i + 1] == 154 && s[i + 2] == 128) || (s[i] == 227 && s[i + 1] == 128 && s[i + 2] == 128) || (s[i] == 239 && s[i + 1] == 187 && s[i + 2] == 191)))
+  ensures result == 2 ==> i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] < 192
+  ensures result == 3 ==> i + 2 < len(s) && s[i + 1] >= 128 && s[i + 1] < 192 && s[i + 2] >= 128 && s[i + 2] < 192
+{
+  let w: i64 = space_at(s, i);
+  if w == 0 && controls { return control_at(s, i); }
+  return w;
+}
+
+fn trim_end(s: str, lo: i64, hi: i64, controls: bool) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  requires is_char_boundary(s, lo) && is_char_boundary(s, hi)
+  ensures lo <= result && result <= hi && is_char_boundary(s, result)
+  ensures lo < hi && s[lo] >= 33 && s[lo] <= 126 ==> result > lo
+{
+  let mut end: i64 = hi;
+  while end > lo
+    invariant lo <= end && end <= hi && is_char_boundary(s, end)
+    invariant lo < hi && s[lo] >= 33 && s[lo] <= 126 ==> end > lo
+    decreases end - lo
+  {
+    let mut i: i64 = end - 1;
+    while i > lo && width(s[i]) == 0
+      invariant lo <= i && i < end
+      decreases i - lo
+    { i = i - 1; }
+    if run_at(s, i, controls) == 0 { break; }
+    end = i;
+  }
+  return end;
+}
+
+fn skip_space(s: str, start: i64, end: i64) -> i64
+  requires 0 <= start && start <= end && end <= len(s)
+  requires is_char_boundary(s, start) && is_char_boundary(s, end)
+  ensures start <= result && result <= end && is_char_boundary(s, result)
+{
+  let mut i: i64 = start;
+  while i < end
+    invariant start <= i && i <= end && is_char_boundary(s, i)
+    decreases end - i
+  {
+    let w: i64 = space_at(s, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+pub fn one_line(text: str) -> String ! alloc
+  requires len(text) <= 1073741824
+  ensures len(result) <= len(text)
+  ensures len(text) == 1 && text[0] >= 33 && text[0] <= 126 ==> len(result) == 1
+  ensures len(text) > 0 && text[0] >= 33 && text[0] <= 126 ==> len(result) > 0 && result[0] == text[0]
+{
+  let end: i64 = trim_end(text, 0, len(text), true);
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= i && i <= end && is_char_boundary(text, i)
+    invariant len(text) > 0 && text[0] >= 33 && text[0] <= 126 ==> i == 0 && end > 0
+    decreases end - i
+  {
+    let w: i64 = run_at(text, i, true);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  let mut out: String = string_new();
+  while i < end
+    invariant 0 <= i && i <= end && is_char_boundary(text, i) && len(out) <= i
+    invariant len(text) > 0 && text[0] >= 33 && text[0] <= 126 ==> end > 0 && (i == 0 ==> len(out) == 0)
+    invariant len(text) > 0 && text[0] >= 33 && text[0] <= 126 && i > 0 ==> len(out) > 0 && out[0] == text[0]
+    decreases end - i
+  {
+    let start: i64 = i;
+    if run_at(text, i, true) == 0 {
+      i = i + 1;
+      while i < end && run_at(text, i, true) == 0
+        invariant start < i && i <= end
+        decreases end - i
+      { i = i + 1; }
+      out = string_push_str(move out, subview(text, start, i));
+    } else {
+      let mut has_control: bool = false;
+      while i < end
+        invariant start <= i && i <= end && is_char_boundary(text, i)
+        decreases end - i
+      {
+        let w: i64 = space_at(text, i);
+        if w == 0 { break; }
+        if control_at(text, i) > 0 { has_control = true; }
+        i = i + w;
+      }
+      if i < end && control_at(text, i) > 0 {
+        has_control = true;
+        while i < end
+          invariant start <= i && i <= end && is_char_boundary(text, i)
+          invariant i == start ==> text[start] <= 8 || (text[start] >= 10 && text[start] <= 31) || text[start] == 127 || (text[start] == 194 && start + 1 < len(text) && text[start + 1] == 133) || (text[start] == 226 && start + 2 < len(text) && text[start + 1] == 128 && (text[start + 2] == 168 || text[start + 2] == 169))
+          decreases end - i
+        {
+          let w: i64 = control_at(text, i);
+          if w == 0 { break; }
+          i = i + w;
+        }
+        i = skip_space(text, i, end);
+      }
+      if has_control { out = string_push_char(move out, 32); }
+      else { out = string_push_str(move out, subview(text, start, i)); }
+    }
+  }
+  return move out;
+}
+
+fn line_break_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && i + result <= len(s)
+  ensures result > 0 ==> is_char_boundary(s, i) && is_char_boundary(s, i + result)
+{
+  let c: i64 = s[i];
+  if c == 13 && i + 1 < len(s) && s[i + 1] == 10 { return 2; }
+  if c == 13 || c == 10 { return 1; }
+  if c == 194 || c == 226 { return control_at(s, i); }
+  return 0;
+}
+
+pub fn clip(text: str, max: i64) -> String ! alloc
+  requires 0 <= max && len(text) <= 1073741824
+  ensures len(result) <= len(text) + 3
+  ensures max >= 2 * len(text) && len(text) > 0 && text[0] >= 33 && text[0] <= 126 ==> len(result) > 0
+  ensures max == 0 && len(text) > 0 && text[0] >= 33 && text[0] <= 126 ==> string_eq(result, "…")
+{
+  let mut flat: String = one_line(text);
+  let mut units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(flat)
+    invariant 0 <= i && i <= len(flat) && 0 <= units && units <= max && units <= 2 * i
+    invariant max == 0 && len(text) > 0 && text[0] >= 33 && text[0] <= 126 ==> i == 0
+    decreases len(flat) - i
+  {
+    let w: i64 = width(string_byte(flat, i));
+    if units + w > max { break; }
+    units = units + w;
+    i = i + 1;
+  }
+  if i < len(flat) {
+    flat = string_truncate(move flat, i);
+    flat = string_push_char(move flat, 8230);
+  }
+  return move flat;
+}
+
+fn windows(s: str) -> bool
+  ensures len(s) < 2 ==> !result
+{
+  return len(s) >= 2 && (((s[0] >= 65 && s[0] <= 90 || s[0] >= 97 && s[0] <= 122) && s[1] == 58)
+    || (s[0] == 92 && s[1] == 92) || (s[0] == 47 && s[1] == 47));
+}
+
+fn path_byte(c: i64, win: bool) -> i64
+  ensures !win ==> result == c
+{
+  if win && c == 92 { return 47; }
+  if win && c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn has_prefix(s: str, p: str) -> bool
+  ensures result ==> (len(p) <= len(s) && (len(p) > 0 ==> s[0] == p[0]))
+{
+  if len(s) < len(p) { return false; }
+  let mut i: i64 = 0;
+  while i < len(p)
+    invariant 0 <= i && i <= len(p)
+    invariant i > 0 ==> s[0] == p[0]
+    decreases len(p) - i
+  {
+    if s[i] != p[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn path_range(path: str, win: bool) -> (i64, i64)
+  ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(path)
+  ensures !win && len(path) == 1 && path[0] != 47 ==> result.0 == 0 && result.1 == 1
+  ensures !win && len(path) == 1 && path[0] == 47 ==> result.0 == 0 && result.1 == 0
+{
+  let mut end: i64 = len(path);
+  while end > 0 && path_byte(path[end - 1], win) == 47
+    invariant 0 <= end && end <= len(path)
+    invariant !win && len(path) == 1 && path[0] != 47 ==> end == 1
+    decreases end
+  { end = end - 1; }
+  let mut start: i64 = 0;
+  if !win && end >= 12 && (has_prefix(path, "/private/tmp") || has_prefix(path, "/private/var")
+    || has_prefix(path, "/private/etc")) && (end == 12 || path[12] == 47) { start = 8; }
+  return (start, end);
+}
+
+pub fn same_folder_path(a: str, b: str) -> bool
+  ensures (len(a) == 0 || len(b) == 0) ==> !result
+  ensures len(a) == 1 && len(b) == 1 && a[0] == b[0] ==> result
+{
+  if len(a) == 0 || len(b) == 0 { return false; }
+  let aw: bool = windows(a);
+  let bw: bool = windows(b);
+  let (lo, hi): (i64, i64) = path_range(a, aw);
+  let (start, end): (i64, i64) = path_range(b, bw);
+  if hi - lo != end - start { return false; }
+  let mut i: i64 = 0;
+  while i < hi - lo
+    invariant 0 <= i && i <= hi - lo
+    decreases hi - lo - i
+  {
+    if path_byte(a[lo + i], aw) != path_byte(b[start + i], bw) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn quote_line(take input: String, line: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(line)
+  requires is_char_boundary(line, lo) && is_char_boundary(line, hi)
+  requires len(input) + hi - lo + 6 <= 1099511627776
+  ensures len(input) + 2 <= len(result) && len(result) <= len(input) + hi - lo + 3
+{
+  let mut out: String = move input;
+  let end: i64 = trim_end(line, lo, hi, false);
+  out = string_push_str(move out, "\n>");
+  if end > lo {
+    out = string_push_char(move out, 32);
+    out = string_push_str(move out, subview(line, lo, end));
+  }
+  return move out;
+}
+
+fn quote_block_into(
+  take input: String, h0: str, h1: str, h2: str, h3: str, source: str,
+  author: str, unknown: str, url: str, no_url: str, notice: str,
+  title: str, kind_text: str, body: str
+) -> String ! alloc
+  requires len(author) <= 1073741824 && len(url) <= 1073741824 && len(title) <= 1073741824
+  requires len(input) + len(h0) + len(h1) + len(h2) + len(h3) + len(source) + len(author) + len(unknown)
+    + len(url) + len(no_url) + len(notice) + len(title) + len(kind_text) + 4 * len(body) + 16 <= 1099511627776
+  ensures len(result) >= len(input) + len(h0) + len(source) + len(h1) + len(h2) + len(h3) + len(notice) + 5
+{
+  let flat_author: String = one_line(author);
+  let flat_url: String = one_line(url);
+  let mut out: String = move input;
+  out = string_push_str(move out, h0);
+  out = string_push_str(move out, source);
+  out = string_push_str(move out, h1);
+  if len(flat_author) == 0 { out = string_push_str(move out, unknown); }
+  else { out = string_push_str(move out, string_to_str(flat_author)); }
+  out = string_push_str(move out, h2);
+  if len(flat_url) == 0 { out = string_push_str(move out, no_url); }
+  else { out = string_push_str(move out, string_to_str(flat_url)); }
+  out = string_push_str(move out, h3);
+  out = string_push_char(move out, 10);
+  out = string_push_str(move out, notice);
+  if len(title) == 0 { out = quote_line(move out, kind_text, 0, len(kind_text)); }
+  else {
+    let first: String = one_line(title);
+    out = quote_line(move out, first, 0, len(first));
+  }
+  let initial: i64 = len(out);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(body)
+    invariant 0 <= start && start <= i && i <= len(body) && is_char_boundary(body, start)
+    invariant initial <= len(out) && len(out) <= initial + 4 * start
+    decreases len(body) - i
+  {
+    let w: i64 = line_break_at(body, i);
+    if w == 0 { i = i + 1; }
+    else {
+      out = quote_line(move out, body, start, i);
+      i = i + w;
+      start = i;
+    }
+  }
+  return quote_line(move out, body, start, len(body));
+}
+
+pub fn quote_block(
+  h0: str, h1: str, h2: str, h3: str, source: str, author: str, unknown: str,
+  url: str, no_url: str, notice: str, title: str, kind_text: str, body: str
+) -> String ! alloc
+  requires len(author) <= 1073741824 && len(url) <= 1073741824 && len(title) <= 1073741824
+  requires len(h0) + len(h1) + len(h2) + len(h3) + len(source) + len(author) + len(unknown)
+    + len(url) + len(no_url) + len(notice) + len(title) + len(kind_text) + 4 * len(body) + 16 <= 1099511627776
+  ensures len(result) >= len(h0) + len(source) + len(h1) + len(h2) + len(h3) + len(notice) + 5
+{
+  return quote_block_into(string_new(), h0, h1, h2, h3, source, author, unknown, url,
+    no_url, notice, title, kind_text, body);
+}
+
+fn push_number(take input: String, n: i64) -> String ! alloc
+  requires len(input) + 20 <= 1099511627776
+  ensures len(input) < len(result) && len(result) <= len(input) + 20
+{
+  let mut out: String = move input;
+  out = string_push_int(move out, n);
+  return move out;
+}
+
+pub fn fit_to_composer(existing: str, text: str, drop_pre: str, drop_post: str) -> Option<String> ! alloc
+  requires len(existing) <= 1073741824 && len(text) <= 1073741824
+  requires len(drop_pre) <= 1073741824 && len(drop_post) <= 1073741824
+  ensures 2 * (len(existing) + len(text)) + 2 <= 50000
+    ==> is_some(result) && len(some_val(result)) == len(text)
+  ensures len(existing) == 0 && len(text) == 0 ==> is_some(result) && len(some_val(result)) == 0
+{
+  let mut base: i64 = 0;
+  let end: i64 = trim_end(existing, 0, len(existing), false);
+  if end > 0 {
+    base = 2;
+    let mut i: i64 = 0;
+    while i < end
+      invariant 0 <= i && i <= end && 0 <= base && base <= 2 * i + 2
+      decreases end - i
+    {
+      base = base + width(existing[i]);
+      i = i + 1;
+    }
+  }
+  let mut first: i64 = len(text);
+  let mut rest: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text) && rest == 0
+    invariant first == len(text) || (0 <= first && first < i && text[first] == 10)
+    decreases len(text) - i
+  {
+    if text[i] == 10 {
+      if first < len(text) { rest = i + 1; break; }
+      first = i;
+    }
+    i = i + 1;
+  }
+  if rest == 0 { first = 0; }
+  let mut keep_units: i64 = 0;
+  i = 0;
+  while i + 1 < rest
+    invariant 0 <= i && i <= len(text) && 0 <= keep_units && keep_units <= 2 * i
+    invariant rest > 0 ==> i < rest
+    invariant rest == 0 ==> i == 0
+    decreases len(text) - i
+  {
+    keep_units = keep_units + width(text[i]);
+    i = i + 1;
+  }
+  let room: i64 = composer_max() - base - keep_units - 40;
+  let mut units: i64 = 0;
+  let mut tail: i64 = len(text);
+  let mut tail_units: i64 = 0;
+  let mut after_newline: i64 = 0;
+  let mut suffix_units: i64 = 0;
+  i = len(text);
+  while i > rest
+    invariant 0 <= rest && rest <= i && i <= tail && tail <= len(text) && is_char_boundary(text, tail)
+    invariant 0 <= units && units <= 2 * (len(text) - i) && 0 <= tail_units && tail_units <= units
+    invariant 0 <= after_newline && after_newline <= len(text) && is_char_boundary(text, after_newline)
+    invariant 0 <= suffix_units && suffix_units <= units
+    decreases i - rest
+  {
+    i = i - 1;
+    let w: i64 = width(text[i]);
+    units = units + w;
+    if w > 0 && units <= room {
+      tail = i;
+      tail_units = units;
+      if text[i] == 10 {
+        after_newline = i + 1;
+        suffix_units = units - 1;
+      }
+    }
+  }
+  let separator: i64 = if rest > 0 { 1 } else { 0 };
+  if base + keep_units + separator + units <= composer_max() { return Some(string_from(text)); }
+  if room < 200 { return None; }
+  if after_newline > 0 && after_newline < len(text) {
+    tail = after_newline;
+    tail_units = suffix_units;
+  }
+  let mut out: String = string_new();
+  out = string_push_str(move out, subview(text, 0, first));
+  out = string_push_char(move out, 10);
+  out = string_push_str(move out, drop_pre);
+  out = push_number(move out, units - tail_units);
+  out = string_push_str(move out, drop_post);
+  if rest > 0 {
+    out = string_push_char(move out, 10);
+    out = string_push_str(move out, subview(text, first + 1, rest - 1));
+  }
+  out = string_push_char(move out, 10);
+  out = string_push_str(move out, subview(text, tail, len(text)));
+  return Some(move out);
+}
+
+pub fn review_state_code(state: str) -> i64
+  ensures -1 <= result && result <= 4
+  ensures (result == 0) == string_eq(state, "APPROVED")
+  ensures (result == 1) == string_eq(state, "CHANGES_REQUESTED")
+  ensures (result == 2) == string_eq(state, "COMMENTED")
+  ensures (result == 3) == string_eq(state, "DISMISSED")
+  ensures (result == 4) == string_eq(state, "PENDING")
+{
+  if string_eq(state, "APPROVED") { return 0; }
+  if string_eq(state, "CHANGES_REQUESTED") { return 1; }
+  if string_eq(state, "COMMENTED") { return 2; }
+  if string_eq(state, "DISMISSED") { return 3; }
+  if string_eq(state, "PENDING") { return 4; }
+  return -1;
+}
+
+fn review_block(
+  take input: String, words: Vec<String>, author: str, url: str, pr_url: str,
+  title: str, body: str
+) -> String ! alloc
+  requires len(words) >= 18
+{
+  let mut out: String = move input;
+  if len(out) > 274877906944 || len(author) > 1073741824 || len(url) > 1073741824
+    || len(pr_url) > 1073741824 || len(title) > 1073741824 || len(body) > 1073741824 {
+    return string_new();
+  }
+  let h0: ref str = vec_get::<String>(words, 0);
+  let h1: ref str = vec_get::<String>(words, 1);
+  let h2: ref str = vec_get::<String>(words, 2);
+  let h3: ref str = vec_get::<String>(words, 3);
+  let unknown: ref str = vec_get::<String>(words, 4);
+  let no_url: ref str = vec_get::<String>(words, 5);
+  let notice: ref str = vec_get::<String>(words, 6);
+  let kind: ref str = vec_get::<String>(words, 7);
+  if len(h0) + len(h1) + len(h2) + len(h3) + len(unknown) + len(no_url) + len(notice) + len(kind)
+    > 1073741824 { return string_new(); }
+  if len(out) > 0 { out = string_push_str(move out, "\n\n"); }
+  if len(url) == 0 {
+    return quote_block_into(move out, h0, h1, h2, h3, "GitHub", author, unknown, pr_url,
+      no_url, notice, title, kind, body);
+  }
+  return quote_block_into(move out, h0, h1, h2, h3, "GitHub", author, unknown, url,
+    no_url, notice, title, kind, body);
+}
+
+pub fn review_text(
+  words: Vec<String>, pr_url: str,
+  path: Vec<String>, line: [i64], original_line: [i64], outdated: [bool], ends: [i64],
+  picked: [bool], author: Vec<String>, body: Vec<String>, url: Vec<String>, truncated: [bool],
+  r_author: Vec<String>, r_url: Vec<String>, state: Vec<String>, r_body: Vec<String>,
+  r_truncated: [bool], r_picked: [bool]
+) -> String ! alloc
+  requires len(path) <= 1073741824 && len(author) <= 1073741824 && len(r_author) <= 1073741824
+  ensures len(words) >= 18 && len(path) == 0 && len(line) == 0 && len(original_line) == 0
+    && len(outdated) == 0 && len(ends) == 0 && len(picked) == 0 && len(author) == 0 && len(body) == 0
+    && len(url) == 0 && len(truncated) == 0 && len(r_author) == 0 && len(r_url) == 0 && len(state) == 0
+    && len(r_body) == 0 && len(r_truncated) == 0 && len(r_picked) == 0
+    && len(words[8]) <= 1073741824 && len(words[9]) <= 1073741824 && len(words[10]) <= 1073741824
+    && len(words[11]) <= 1073741824 && len(words[12]) <= 1073741824
+    ==> len(result) == len(words[12]) + 2
+{
+  let n: i64 = len(path);
+  let m: i64 = len(author);
+  let r: i64 = len(r_author);
+  let mut out: String = string_new();
+  if len(words) < 18 || len(line) != n || len(original_line) != n || len(outdated) != n
+    || len(ends) != n || len(picked) != n || len(body) != m || len(url) != m
+    || len(truncated) != m || len(r_url) != r || len(state) != r || len(r_body) != r
+    || len(r_truncated) != r || len(r_picked) != r { return move out; }
+  let old: ref str = vec_get::<String>(words, 8);
+  let trunc: ref str = vec_get::<String>(words, 9);
+  let pre: ref str = vec_get::<String>(words, 10);
+  let post: ref str = vec_get::<String>(words, 11);
+  let apply: ref str = vec_get::<String>(words, 12);
+  if len(old) > 1073741824 || len(trunc) > 1073741824 || len(pre) > 1073741824
+    || len(post) > 1073741824 || len(apply) > 1073741824 { return move out; }
+  let mut lo: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= lo && lo <= m
+    invariant i == 0 ==> len(out) == 0
+    decreases n - i
+  {
+    let hi: i64 = ends[i];
+    if hi < lo || hi > m { return string_new(); }
+    if picked[i] && lo < hi {
+      let p: ref str = vec_get::<String>(path, i);
+      if len(p) > 1073741824 { return string_new(); }
+      let mut title: String = string_from(p);
+      let effective: i64 = if line[i] == -1 { original_line[i] } else { line[i] };
+      if effective > 0 {
+        title = string_push_char(move title, 58);
+        title = push_number(move title, effective);
+      }
+      if outdated[i] { title = string_push_str(move title, old); }
+      let mut joined: String = string_new();
+      let mut j: i64 = lo;
+      while j < hi
+        invariant lo <= j && j <= hi
+        decreases hi - j
+      {
+        let a: ref str = vec_get::<String>(author, j);
+        let b: ref str = vec_get::<String>(body, j);
+        if len(joined) + len(a) + len(b) > 1073741824 { return string_new(); }
+        if j > lo { joined = string_push_str(move joined, "\n\n"); }
+        joined = string_push_str(move joined, a);
+        joined = string_push_str(move joined, ": ");
+        joined = string_push_str(move joined, b);
+        if truncated[j] { joined = string_push_str(move joined, trunc); }
+        j = j + 1;
+      }
+      out = review_block(move out, words, vec_get::<String>(author, lo),
+        vec_get::<String>(url, lo), pr_url, title, joined);
+    }
+    lo = hi;
+    i = i + 1;
+  }
+  let initial: i64 = len(out);
+  i = 0;
+  while i < r
+    invariant 0 <= i && i <= r
+    invariant i == 0 ==> len(out) == initial
+    decreases r - i
+  {
+    if r_picked[i] {
+      let mut title: String = string_from(pre);
+      let st: ref str = vec_get::<String>(state, i);
+      let code: i64 = review_state_code(st);
+      let b: ref str = vec_get::<String>(r_body, i);
+      if len(st) > 1073741824 || len(b) > 1073741824 { return string_new(); }
+      if code >= 0 {
+        let label: ref str = vec_get::<String>(words, 13 + code);
+        if len(label) > 1073741824 { return string_new(); }
+        title = string_push_str(move title, label);
+      } else { title = string_push_str(move title, st); }
+      title = string_push_str(move title, post);
+      let mut joined: String = string_from(b);
+      if r_truncated[i] { joined = string_push_str(move joined, trunc); }
+      out = review_block(move out, words, vec_get::<String>(r_author, i),
+        vec_get::<String>(r_url, i), pr_url, title, joined);
+    }
+    i = i + 1;
+  }
+  if len(out) > 274877906944 { return string_new(); }
+  out = string_push_str(move out, "\n\n");
+  out = string_push_str(move out, apply);
+  return move out;
+}
