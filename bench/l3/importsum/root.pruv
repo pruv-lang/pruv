@@ -1,0 +1,256 @@
+const ENGINES: i64 = 10;
+
+pub fn engine_id(k: i64) -> String ! alloc
+  requires 0 <= k && k < ENGINES
+  ensures len(result) >= 3 && len(result) <= 8
+{
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  return string_from(names[k]);
+}
+
+pub fn thread_slot(engine: i64, account: Option<String>) -> String ! alloc
+  requires 0 <= engine && engine < ENGINES
+  requires is_some(account) ==> len(some_val(account)) <= 1099511627000
+  ensures len(result) >= 3
+  ensures (!is_some(account) || len(some_val(account)) == 0) ==> len(result) <= 8
+  ensures (is_some(account) && len(some_val(account)) > 0) ==> (len(result) >= len(some_val(account)) + 4
+    && result[len(result) - len(some_val(account)) - 1] == 58
+    && (forall q in 0..len(some_val(account)): result[len(result) - len(some_val(account)) + q] == some_val(account)[q]))
+{
+  let mut s: String = engine_id(engine);
+  match account {
+    Some(a) => {
+      if len(a) > 0 {
+        s = string_push_char(move s, 58);
+        s = string_push_str(move s, a);
+      }
+    },
+    None => {}
+  }
+  return move s;
+}
+
+fn target_of(has_account: bool, account: str) -> ref str from(account)
+  ensures has_account ==> (len(result) == len(account) && string_eq(result, account))
+  ensures !has_account ==> (len(result) == 4 && string_eq(result, "home"))
+{
+  if has_account {
+    return account;
+  }
+  return "home";
+}
+
+pub fn imported_left(has_external: bool, any_imported: bool, external_engine: i64, source: str,
+                     to_engine: i64, has_account: bool, account: str) -> bool
+  ensures (!has_external || !any_imported) ==> !result
+  ensures (has_external && any_imported && external_engine != to_engine) ==> result
+  ensures (has_external && any_imported && external_engine == to_engine && len(source) == 0) ==> result == (!has_account || len(account) != 0)
+{
+  if !has_external || !any_imported {
+    return false;
+  }
+  if external_engine != to_engine {
+    return true;
+  }
+  let target: ref str = target_of(has_account, account);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(source)
+    invariant 0 <= i && i <= len(source)
+    invariant start == 0
+    decreases len(source) - i
+  {
+    if source[i] == 58 {
+      start = i + 1;
+      break;
+    }
+    i = i + 1;
+  }
+  assert 0 <= start && start <= len(source);
+  if len(source) - start != len(target) {
+    return true;
+  }
+  let mut j: i64 = 0;
+  while j < len(target)
+    invariant 0 <= j && j <= len(target)
+    decreases len(target) - j
+  {
+    if source[start + j] != target[j] {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+pub fn summary_record(has_summary: [bool], discarded: [bool]) -> i64
+  requires len(has_summary) == len(discarded)
+  ensures -1 <= result && result < len(has_summary)
+  ensures result >= 0 ==> has_summary[result] && !discarded[result]
+  ensures forall j in result + 1..len(has_summary): !(has_summary[j] && !discarded[j])
+{
+  let mut i: i64 = len(has_summary);
+  while i > 0
+    invariant 0 <= i && i <= len(has_summary)
+    invariant forall j in i..len(has_summary): !(has_summary[j] && !discarded[j])
+    decreases i
+  {
+    i = i - 1;
+    if has_summary[i] && !discarded[i] {
+      return i;
+    }
+  }
+  return -1;
+}
+
+fn has_confirmation(engine: i64, has_account: bool, account: str, record: i64,
+                    conf_engine: [i64], conf_has_account: [bool], conf_account: Vec<String>, ends: [i64]) -> bool
+  requires 0 <= record && record < len(ends)
+  requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
+  requires forall k in 0..len(conf_account): len(conf_account[k]) <= 1099511627000
+  requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
+  requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
+  ensures result == (exists k in 0..ends[record]:
+    (record == 0 || k >= ends[record - 1]) && conf_engine[k] == engine
+    && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
+{
+  let mut i: i64 = 0;
+  if record > 0 {
+    i = ends[record - 1];
+  }
+  let end: i64 = ends[record];
+  while i < end
+    invariant 0 <= i && i <= end
+    invariant record > 0 ==> ends[record - 1] <= i
+    invariant forall k in 0..i:
+      (record == 0 || k >= ends[record - 1]) ==> !(conf_engine[k] == engine
+      && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
+    decreases end - i
+  {
+    if conf_engine[i] == engine && conf_has_account[i] == has_account {
+      if !has_account {
+        return true;
+      }
+      let entry: ref str = vec_get::<String>(conf_account, i);
+      if string_eq(entry, account) {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn state_pair(state: i64, record: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 2 && result[0] == state && result[1] == record
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, state);
+  out = vec_push::<i64>(move out, record);
+  return move out;
+}
+
+pub fn state_for(has_external: bool, any_imported: bool, external_engine: i64, source: str,
+                 to_engine: i64, has_account: bool, account: str, thread_slots: Vec<String>,
+                 has_summary: [bool], discarded: [bool], status: [i64],
+                 conf_engine: [i64], conf_has_account: [bool], conf_account: Vec<String>, ends: [i64]) -> Vec<i64> ! alloc
+  requires 0 <= to_engine && to_engine < ENGINES
+  requires len(account) <= 1099511627000
+  requires forall k in 0..len(thread_slots): len(thread_slots[k]) <= 1099511627000
+  requires len(has_summary) == len(discarded) && len(status) == len(has_summary) && len(ends) == len(has_summary)
+  requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
+  requires forall k in 0..len(conf_account): len(conf_account[k]) <= 1099511627000
+  requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
+  requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
+  ensures len(result) == 2
+  ensures 0 <= result[0] && result[0] <= 4
+  ensures -1 <= result[1] && result[1] < len(has_summary)
+  ensures result[0] == 0 ==> result[1] == -1
+  ensures has_external && any_imported && external_engine != to_engine && len(thread_slots) == 0 ==> result[0] != 0
+  ensures result[1] == -1 && result[0] != 0 ==> result[0] == 1
+  ensures (!has_external || !any_imported) ==> result[0] == 0
+  ensures result[0] != 0 && len(has_summary) == 0 ==> result[0] == 1
+  ensures result[0] != 0 ==> (forall j in result[1] + 1..len(has_summary): !(has_summary[j] && !discarded[j]))
+  ensures result[1] >= 0 ==> has_summary[result[1]] && !discarded[result[1]]
+  ensures result[1] >= 0 && status[result[1]] == 0 ==> result[0] == 2
+  ensures result[0] >= 3 ==> result[1] >= 0 && status[result[1]] == 1
+  ensures result[0] != 0 && result[1] >= 0 && status[result[1]] == 1 ==> result[0] >= 3
+  ensures result[1] >= 0 && status[result[1]] != 0 && status[result[1]] != 1 ==> result[0] == 1
+  ensures result[0] == 4 ==> (exists k in 0..ends[result[1]]:
+    (result[1] == 0 || k >= ends[result[1] - 1]) && conf_engine[k] == to_engine
+    && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
+  ensures result[0] == 3 ==> !(exists k in 0..ends[result[1]]:
+    (result[1] == 0 || k >= ends[result[1] - 1]) && conf_engine[k] == to_engine
+    && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
+{
+  if !imported_left(has_external, any_imported, external_engine, source, to_engine, has_account, account) {
+    return state_pair(0, -1);
+  }
+  let mut owned_account: Option<String> = None;
+  if has_account {
+    owned_account = Some(string_from(account));
+  }
+  let slot: String = thread_slot(to_engine, owned_account);
+  let mut i: i64 = 0;
+  while i < len(thread_slots)
+    invariant 0 <= i && i <= len(thread_slots)
+    decreases len(thread_slots) - i
+  {
+    let e: ref str = vec_get::<String>(thread_slots, i);
+    if string_eq(e, slot) {
+      return state_pair(0, -1);
+    }
+    i = i + 1;
+  }
+  let record: i64 = summary_record(has_summary, discarded);
+  if record < 0 {
+    return state_pair(1, -1);
+  }
+  if status[record] == 0 {
+    return state_pair(2, record);
+  }
+  if status[record] != 1 {
+    return state_pair(1, record);
+  }
+  if has_confirmation(to_engine, has_account, account, record, conf_engine, conf_has_account, conf_account, ends) {
+    return state_pair(4, record);
+  }
+  return state_pair(3, record);
+}
+
+pub fn confirmed_record(engine: i64, has_account: bool, account: str,
+                        has_summary: [bool], discarded: [bool], status: [i64], has_text: [bool],
+                        conf_engine: [i64], conf_has_account: [bool], conf_account: Vec<String>, ends: [i64]) -> i64
+  requires len(has_summary) == len(discarded) && len(status) == len(has_summary) && len(ends) == len(has_summary)
+  requires len(has_text) == len(has_summary)
+  requires len(conf_engine) == len(conf_has_account) && len(conf_engine) == len(conf_account)
+  requires forall k in 0..len(conf_account): len(conf_account[k]) <= 1099511627000
+  requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(conf_engine)
+  requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
+  ensures -1 <= result && result < len(has_summary)
+  ensures result >= 0 ==> has_summary[result] && !discarded[result] && status[result] == 1 && has_text[result]
+  ensures len(conf_engine) == 0 ==> result == -1
+  ensures result >= 0 ==> (exists k in 0..ends[result]:
+    (result == 0 || k >= ends[result - 1]) && conf_engine[k] == engine
+    && conf_has_account[k] == has_account && (!has_account || string_eq(conf_account[k], account)))
+  ensures len(has_summary) == 1 && has_summary[0] && !discarded[0] && status[0] == 1 && has_text[0]
+    && (exists k in 0..ends[0]: conf_engine[k] == engine && conf_has_account[k] == has_account
+    && (!has_account || string_eq(conf_account[k], account))) ==> result == 0
+{
+  let mut i: i64 = len(has_summary);
+  while i > 0
+    invariant 0 <= i && i <= len(has_summary)
+    invariant len(has_summary) == 1 && has_summary[0] && !discarded[0] && status[0] == 1 && has_text[0]
+      && (exists k in 0..ends[0]: conf_engine[k] == engine && conf_has_account[k] == has_account
+      && (!has_account || string_eq(conf_account[k], account))) ==> i == 1
+    decreases i
+  {
+    i = i - 1;
+    if has_summary[i] && !discarded[i] && status[i] == 1 && has_text[i] {
+      if has_confirmation(engine, has_account, account, i, conf_engine, conf_has_account, conf_account, ends) {
+        return i;
+      }
+    }
+  }
+  return -1;
+}
