@@ -2048,6 +2048,8 @@ pub struct Mod {
     resize_params: HashSet<(String, usize)>,
     /// LG-LLVM-9: (function, parameter) pairs of read host Vec<String> parameters checked where read (lazy_elem_params)
     pub(crate) lazy_elems: HashSet<(String, String)>,
+    /// R-6f-9a: lazy pairs whose equality-only reads need no length check.
+    eq_elems: HashSet<(String, String)>,
     /// the host entry parameters among lazy_elems whose own walk succeeded: only their entry scan goes
     pub(crate) lazy_roots: HashSet<(String, String)>,
 }
@@ -2116,6 +2118,7 @@ impl Mod {
             fn_disp: HashMap::new(),
             resize_params: HashSet::new(),
             lazy_elems: HashSet::new(),
+            eq_elems: HashSet::new(),
             lazy_roots: HashSet::new(),
         }
     }
@@ -9043,14 +9046,21 @@ impl<'a> FnGen<'a> {
                         else { Ok(V::new(vkind(elem), value)) };
                 }
                 if elem == "string" {
-                    let lazy = matches!(arg(&e.args, 0)?, Expr::Var(x) if self.m.lazy_elems.contains(&(self.f.name.clone(), x.name.clone())))
-                        || matches!(arg(&e.args, 0)?, Expr::Move(x) if self.m.lazy_elems.contains(&(self.f.name.clone(), x.name.clone())));
+                    let needs_check = |name: &str| {
+                        let key = (self.f.name.clone(), name.to_owned());
+                        self.m.lazy_elems.contains(&key) && !self.m.eq_elems.contains(&key)
+                    };
+                    let lazy_check = match arg(&e.args, 0)? {
+                        Expr::Var(x) => needs_check(&x.name),
+                        Expr::Move(x) => needs_check(&x.name),
+                        _ => false,
+                    };
                     // LMAPAU-P1: the ptr and len words only; a read host Vec<String> is the host buffer read from 8
                     // bytes in (bindings STRINGS_VIEW), whose third word is not this element's (past the buffer for the last)
                     let data = self.op(format!("load ptr, ptr {p}"))?;
                     let lp = self.op(format!("getelementptr inbounds {ARR}, ptr {p}, i32 0, i32 1"))?;
                     let len = self.op(format!("load i64, ptr {lp}"))?;
-                    if lazy {
+                    if lazy_check {
                         // LG-LLVM-9 (PERFRM4-E1 on LLVM): the `__typed` entry skipped this element's 2^40 bound; check it
                         // here, through the guard failure path so live owners and pending temporaries are released first
                         let big = self.op(format!("icmp ugt i64 {len}, {}", 1u64 << 40))?;
@@ -14023,7 +14033,7 @@ fn requires_bound_elems(f: &Function, q: &str) -> bool {
     })
 }
 
-fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bool) -> (HashSet<(String, String)>, HashSet<(String, String)>) {
+fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bool) -> (HashSet<(String, String)>, HashSet<(String, String)>, HashSet<(String, String)>) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let plain = |f: &Function, q: &str| -> bool {
@@ -14033,7 +14043,8 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
     // `bounded`: the root entry's checked requires bounds every element (requires_bound_elems), so contracts may read
     // `q[k]` too
-    let local = |f: &Function, q: &str, bounded: bool| -> Option<Vec<(String, String)>> {
+    let local = |f: &Function, q: &str, bounded: bool| -> Option<(Vec<(String, String)>, bool)> {
+        let (eq_indices, eq_only) = crate::codegen::eq_elem_reads(f, q, &fns);
         let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
         let mut edges = Vec::new();
         let in_contract = std::cell::Cell::new(true);
@@ -14043,6 +14054,7 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
             Node::Expr(e) => match e {
                 Expr::Var(v) if v.name == q => total += 1,
                 Expr::Move(v) if v.name == q => total += 1,
+                Expr::Index(_) if eq_indices.contains(&(e as *const Expr)) => ok += 1,
                 Expr::Index(x) if bounded && in_contract.get() && matches!(&*x.array, Expr::Var(v) if v.name == q) => ok += 1,
                 Expr::Call(c) => {
                     let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q);
@@ -14074,9 +14086,10 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
         }
         in_contract.set(false);
         walk_stmts(&f.body, &mut visit);
-        (!bad && ok == total).then_some(edges)
+        (!bad && ok == total).then_some((edges, eq_only))
     };
     let (mut out, mut roots) = (HashSet::new(), HashSet::new());
+    let mut eq_elems = HashSet::new();
     for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
         for p in &f.params {
             if !plain(f, &p.name) || !host_vec_string(f, p) {
@@ -14084,13 +14097,17 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
             }
             let bounded = !trust_callers && requires_bound_elems(f, &p.name);
             let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
+            let mut eq = Vec::new();
             let mut i = 0;
             let mut fine = true;
             while i < closure.len() {
                 let (fname, q) = closure[i].clone();
                 i += 1;
                 match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q, bounded)) {
-                    Some(edges) => {
+                    Some((edges, eq_only)) => {
+                        if eq_only {
+                            eq.push((fname, q));
+                        }
                         for e in edges {
                             if !closure.contains(&e) {
                                 closure.push(e);
@@ -14105,13 +14122,14 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
             }
             if fine {
                 // only the root loses its entry scan: another host entry in the closure is judged by its own walk,
-                // since the host can call it directly without the root's requires (its reads stay vec_get checked)
+                // since the host can call it directly without the root's requires.
                 roots.insert(closure[0].clone());
                 out.extend(closure);
+                eq_elems.extend(eq);
             }
         }
     }
-    (out, roots)
+    (out, roots, eq_elems)
 }
 
 fn gen_llvm_body(
@@ -14179,7 +14197,7 @@ fn gen_llvm_body(
     };
     if verified {
         let entries: HashSet<String> = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).map(|(f, _)| f.name.clone()).collect();
-        (m.lazy_elems, m.lazy_roots) = lazy_elem_params(prog, &entries, trust_callers);
+        (m.lazy_elems, m.lazy_roots, m.eq_elems) = lazy_elem_params(prog, &entries, trust_callers);
     }
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector

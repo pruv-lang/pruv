@@ -2476,6 +2476,26 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [entry reached from a bounded one](tests/spec/lgllvmdebt3_bounded_direct.pruv)). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
   [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
   [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
+- R-6f-9a **Equality-only reads of `Vec<String>` elements.** In verified Rust and LLVM output, a string
+  `vec_get(q, i)` or `q[i]` directly used as an argument of `string_eq` is an equality operand (strings have no
+  `==`/`!=`). An equality index qualifies for the R-6f-9 lazy walk in any contract or loop invariant the back end
+  accepts, without a checked element bound. A string `vec_get` also qualifies as an equality operand when it
+  initializes an immutable `ref str` let whose name is bound once in the function and whose uses are all direct
+  `string_eq` arguments (an owned `let e: str = vec_get::<String>(..)` is `type/foreign_owned_type`).
+  For each function and parameter in a passing lazy walk, omit the per-read `vec_get` string-length check
+  if all its element reads are equality operands. Passing the whole vector is allowed by R-6f-9, and each
+  callee's reads are judged separately. The entry still checks the vector length.
+  Why this is sound (for the whole call, not one function): every read of an element that is not an equality
+  operand, in any function the vector reaches, keeps its check, so a run that reads an overlong element that way
+  still stops with `pruv: invalid representation` (later than before, as under R-6f-9). A run that ends normally
+  observed every overlong element only through equality. Replace each distinct overlong string, everywhere in the
+  input, with its own fresh string of length at most 2^40 that is none of the strings the run compared. Fresh
+  strings exist: there are more than 2^(2^43) strings of length at most 2^40, and a run that compared that many
+  distinct values would take more than 2^(2^43) steps. The renaming is injective and avoids every compared value,
+  so every equality outcome, and with it the run, the result and the contracts (which see the elements only through
+  equality), is the same as on the renamed input, which satisfies the model's 2^40 bound. `string_eq` operands
+  include `[u8]` views, which the renaming treats the same way.
+  Tests: [equality scan](tests/spec/lgvecstr_eq_scan.pruv), [owned let](tests/spec/lgvecstr_eq_owned_let.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
@@ -6529,8 +6549,9 @@ docs/RUST_PARITY_SPEC.md section 17.
 6. Array parameters have `0 <= len(a) <= 2^40` and elements in i64 range (assumed; guaranteed for Pruv callers because every alloc is proven <= 2^40;
    for host callers every boundary checks the length at run time, see "Length bound at host boundaries" below; a read
    `Vec<i64>` / `Vec<bool>` passed through the LLVM `__typed` entry gets the bound from the binding's `PruvOwned<T>`
-   type instead, R-6p-12; in verified output a read `Vec<String>` that meets R-6f-9's lazy conditions, including its
-   checked `requires` element bound `<= 2^40`, gets its string lengths from that requires or the `vec_get` check).
+   type instead, R-6p-12; in verified output a read `Vec<String>` that meets R-6f-9's lazy conditions gets its
+   string-length bound from a checked `requires` element bound `<= 2^40`, the `vec_get` check, or, for elements a
+   function sees only through equality, R-6f-9a, which gives no real length bound but a renamed input that meets it).
 Variables not assigned in a loop keep their values across it; assigned ones are only known through invariants.
 A variable counts as assigned if the loop body assigns it, stores into its elements, or passes it as an `inout`
 argument (section 6g); an `inout` array keeps only its length across the loop.

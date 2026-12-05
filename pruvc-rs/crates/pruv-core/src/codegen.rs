@@ -1779,6 +1779,8 @@ struct Gen<'a> {
     /// PERFRM4-E1: (function, parameter) whose `Vec<String>` elements are length-checked where they are read
     /// (vec_get) instead of by a per-call loop in the entry glue (see lazy_elem_params)
     lazy_elems: HashSet<(String, String)>,
+    /// R-6f-9a: lazy pairs whose equality-only reads need no length check.
+    eq_elems: HashSet<(String, String)>,
     /// G4 A2: some function needs the runtime contract helpers (explicit mode)
     checks_needed: bool,
     /// G4 A2: function name -> its explicit-mode attributes (empty outside explicit mode)
@@ -1957,10 +1959,11 @@ impl<'a> Gen<'a> {
             diag: None,
             lg: HashSet::new(),
             lazy_elems: HashSet::new(),
+            eq_elems: HashSet::new(),
             body_named: HashSet::new(),
         };
         if verified {
-            g.lazy_elems = lazy_elem_params(prog, &g.entries);
+            (g.lazy_elems, g.eq_elems) = lazy_elem_params(prog, &g.entries);
         }
         // T0 (TIDY_SPEC 4.8 item 4): `lg` = functions without a requires whose public Rust item takes an array or str
         // (legacy: every non-private function; explicit mode: host entries). Like a function with a requires, such a
@@ -6054,10 +6057,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// executable catalog operation -> call of its private boundary helper
     fn catalog_call(&mut self, x: &Call) -> R<String> {
         let base = self.catalog_call_base(x)?;
-        // PERFRM4-E1: an element of a host `Vec<String>` (lazy_elem_params) is checked against 2^40 where it is read
+        // PERFRM4-E1: check the length at the read, except for equality-only pairs (R-6f-9a).
         if x.name == "vec_get" && x.ty.as_deref() == Some("str") {
             if let Some(Expr::Var(v)) = x.args.first() {
-                if self.lazy_elems.contains(&(self.function_name.clone(), v.name.clone())) {
+                let key = (self.function_name.clone(), v.name.clone());
+                if self.lazy_elems.contains(&key) && !self.eq_elems.contains(&key) {
                     return Ok(format!("(match {base} {{ pruv_e => {{ if (pruv_e.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (str length)\", pruv_e.len()); }} pruv_e }} }})"));
                 }
             }
@@ -8597,14 +8601,103 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     lines
 }
 
+/// R-6f-9a: classify direct equality operands by AST identity, so the same
+/// expression written in two different contexts is classified independently.
+pub(crate) fn eq_elem_reads(
+    f: &Function, q: &str, fns: &HashMap<&str, &Function>,
+) -> (HashSet<*const Expr>, bool) {
+    use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+
+    let vec_get = |e: &Expr| matches!(e, Expr::Call(c) if c.name == "vec_get"
+        && c.ty.as_deref() == Some("str") && !fns.contains_key(c.name.as_str())
+        && match c.args.first() {
+            Some(Expr::Var(v)) => v.name == q,
+            Some(Expr::Move(v)) => v.name == q,
+            _ => false,
+        });
+    let index = |e: &Expr| matches!(e, Expr::Index(x)
+        if matches!(&*x.array, Expr::Var(v) if v.name == q));
+    let mut reads = 0;
+    let mut eq_reads = 0;
+    let mut eq_indices = HashSet::new();
+    let mut lets = Vec::new();
+    let mut bindings = HashMap::new();
+    let mut uses = HashMap::new();
+    let mut eq_uses = HashMap::new();
+    for p in &f.params {
+        *bindings.entry(p.name.clone()).or_insert(0) += 1;
+    }
+    let mut visit = |node: Node<'_>| {
+        let e = match node {
+            Node::Let(l) => {
+                *bindings.entry(l.name.clone()).or_insert(0) += 1;
+                if !l.mutable && matches!(l.ty.as_str(), "str" | "ref str") && vec_get(&l.value) {
+                    lets.push(l.name.clone());
+                }
+                return;
+            }
+            Node::ForMap(w) => {
+                *bindings.entry(w.key.clone()).or_insert(0) += 1;
+                *bindings.entry(w.val.clone()).or_insert(0) += 1;
+                return;
+            }
+            Node::Expr(e) => e,
+        };
+        if vec_get(e) || index(e) {
+            reads += 1;
+        }
+        match e {
+            Expr::Var(v) => *uses.entry(v.name.clone()).or_insert(0) += 1,
+            Expr::Move(v) => *uses.entry(v.name.clone()).or_insert(0) += 1,
+            Expr::Quant(x) => *bindings.entry(x.var.clone()).or_insert(0) += 1,
+            _ => {}
+        }
+        let mut operand = |a: &Expr| {
+            if vec_get(a) || index(a) {
+                eq_reads += 1;
+            }
+            if index(a) {
+                eq_indices.insert(a as *const Expr);
+            }
+            if let Expr::Var(v) = a {
+                *eq_uses.entry(v.name.clone()).or_insert(0) += 1;
+            }
+        };
+        match e {
+            Expr::Call(c) if c.name == "string_eq" && !fns.contains_key(c.name.as_str()) => {
+                c.args.iter().for_each(operand);
+            }
+            Expr::Binary(b) if matches!(b.op.as_str(), "==" | "!=") => {
+                operand(&b.left);
+                operand(&b.right);
+            }
+            _ => {}
+        }
+    };
+    for e in f.requires.iter().chain(&f.ensures) {
+        walk_expr(e, &mut visit);
+    }
+    walk_stmts(&f.body, &mut visit);
+    // Match binders cannot shadow a let in scope. The assignment walk also
+    // excludes a reused name assigned elsewhere in the function.
+    crate::check::walk_assignments(&f.body, &mut |name, _| {
+        bindings.insert(name.to_owned(), 2);
+    });
+    for name in lets {
+        if bindings[&name] == 1 && uses.get(&name) == eq_uses.get(&name) {
+            eq_reads += 1;
+        }
+    }
+    (eq_indices, reads == eq_reads)
+}
+
 /// PERFRM4-E1: the `Vec<String>` parameters of host entries whose elements need no per-call loop in the entry glue.
 /// The model bounds every str by 2^40, and the entry glue used to establish that for each element of a host vector with
 /// an O(n) loop that hand Rust does not have. An element that the program never reads cannot change its result, so it
 /// is enough to check each element where it is read. A parameter qualifies when every mention of it (requires, ensures,
-/// body) is `len(p)`, `vec_get(p, i)` (a str read), or the whole `p` passed to a user function parameter that qualifies
-/// in turn; then every function in that closure checks its `vec_get` reads (codegen catalog_call). Any other mention (a
-/// whole-vector catalog call, a shadowing `let`, an index, a struct field) keeps the loop.
-fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(String, String)> {
+/// body) is `len(p)`, `vec_get(p, i)` (a str read), an equality index, or the whole `p` passed to a user function
+/// parameter that qualifies in turn. Every function in the closure checks its `vec_get` reads unless R-6f-9a applies.
+fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> (HashSet<(String, String)>, HashSet<(String, String)>) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let plain = |f: &Function, q: &str| -> bool {
@@ -8612,7 +8705,8 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(Strin
             && f.params.iter().any(|p| p.name == q && p.ty == "vec<string>" && !p.take && p.mode_pos.is_none() && !p.by_ref)
     };
     // the callee parameters `q` is passed to whole, or None when some mention does not qualify
-    let local = |f: &Function, q: &str| -> Option<Vec<(String, String)>> {
+    let local = |f: &Function, q: &str| -> Option<(Vec<(String, String)>, bool)> {
+        let (eq_indices, eq_only) = eq_elem_reads(f, q, &fns);
         let (mut total, mut ok, mut bad) = (0usize, 0usize, false);
         let mut edges = Vec::new();
         let mut visit = |n: Node<'_>| match n {
@@ -8621,6 +8715,7 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(Strin
             Node::Expr(e) => match e {
                 Expr::Var(v) if v.name == q => total += 1,
                 Expr::Move(v) if v.name == q => total += 1,
+                Expr::Index(_) if eq_indices.contains(&(e as *const Expr)) => ok += 1,
                 Expr::Call(c) => {
                     let whole = |a: &Expr| matches!(a, Expr::Var(v) if v.name == q) || matches!(a, Expr::Move(v) if v.name == q);
                     if (c.name == "len" && c.args.len() == 1 || c.name == "vec_get" && c.ty.as_deref() == Some("str"))
@@ -8650,22 +8745,27 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(Strin
             walk_expr(e, &mut visit);
         }
         walk_stmts(&f.body, &mut visit);
-        (!bad && ok == total).then_some(edges)
+        (!bad && ok == total).then_some((edges, eq_only))
     };
     let mut out = HashSet::new();
+    let mut eq_elems = HashSet::new();
     for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
         for p in &f.params {
             if !plain(f, &p.name) {
                 continue;
             }
             let mut closure: Vec<(String, String)> = vec![(f.name.clone(), p.name.clone())];
+            let mut eq = Vec::new();
             let mut i = 0;
             let mut fine = true;
             while i < closure.len() {
                 let (fname, q) = closure[i].clone();
                 i += 1;
                 match fns.get(fname.as_str()).filter(|g| plain(g, &q)).and_then(|g| local(g, &q)) {
-                    Some(edges) => {
+                    Some((edges, eq_only)) => {
+                        if eq_only {
+                            eq.push((fname, q));
+                        }
                         for e in edges {
                             if !closure.contains(&e) {
                                 closure.push(e);
@@ -8680,10 +8780,11 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>) -> HashSet<(Strin
             }
             if fine {
                 out.extend(closure);
+                eq_elems.extend(eq);
             }
         }
     }
-    out
+    (out, eq_elems)
 }
 
 /// T0: the parameters whose length the public entry checks against 2^40 (arrays, including inout arrays, and str)
