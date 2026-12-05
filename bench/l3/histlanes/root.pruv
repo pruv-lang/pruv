@@ -1,0 +1,262 @@
+// Lair 85998d42, src/renderer/history-graph.ts.
+// active / colors are growable [i64] (hand: Vec<i64>); counts in the output are patched with replace.
+pub fn lane_gap() -> i64 ensures result == 12 { return 12; }
+pub fn lane_colors() -> i64 ensures result == 8 { return 8; }
+pub fn pad_left() -> i64 ensures result == 14 { return 14; }
+pub fn pad_right() -> i64 ensures result == 10 { return 10; }
+
+pub fn lane_color(color: i64) -> i64
+  requires color >= 0
+  ensures result == color % 8 && 0 <= result && result < 8
+{
+  return color % lane_colors();
+}
+
+pub fn graph_width(lanes: [i64], cap: i64) -> i64
+  requires -281474976710656 <= cap && cap <= 281474976710656
+  ensures len(lanes) == 0 && cap >= 1 ==> result == 24
+  ensures cap <= 1 ==> result == 24 + (cap - 1) * 12
+  ensures cap >= 1 ==> 24 <= result && result <= 24 + (cap - 1) * 12
+{
+  let mut most: i64 = 1;
+  let mut i: i64 = 0;
+  while i < len(lanes)
+    invariant 0 <= i && i <= len(lanes) && most >= 1
+    invariant forall k in 0..i: lanes[k] <= most
+    invariant most == 1 || (exists k in 0..i: lanes[k] == most)
+    decreases len(lanes) - i
+  {
+    let count: i64 = lanes[i];
+    if count > most { most = count; }
+    i = i + 1;
+  }
+  if most > cap { most = cap; }
+  return pad_left() + (most - 1) * lane_gap() + pad_right();
+}
+
+fn fresh(inout next_color: i64) -> i64
+  requires 0 <= next_color && next_color < 8
+  ensures result == old(next_color) && 0 <= result && result < 8
+  ensures next_color == (result + 1) % 8 && 0 <= next_color && next_color < 8
+{
+  let color: i64 = next_color;
+  next_color = lane_color(color + 1);
+  return color;
+}
+
+fn free(active: [i64], reserved: bool) -> i64
+  ensures 0 <= result && (result <= 1 || result <= len(active))
+  ensures reserved ==> result >= 1
+{
+  let mut at: i64 = 0;
+  if reserved { at = 1; }
+  while at < len(active)
+    invariant 0 <= at && (at <= 1 || at <= len(active))
+    invariant reserved ==> at >= 1
+    decreases len(active) - at
+  {
+    if active[at] == -1 { return at; }
+    at = at + 1;
+  }
+  return at;
+}
+
+fn put(inout active: [i64], inout colors: [i64], lane: i64, parent: i64, color: i64) -> () ! alloc
+  requires len(active) == len(colors) && 0 <= lane && lane <= 1000001
+  requires 0 <= color && color < 8 && parent >= 0
+  ensures len(active) == len(colors) && lane < len(active)
+  ensures len(old(active)) <= lane ==> len(active) == lane + 1
+  ensures lane < len(old(active)) ==> len(active) == len(old(active))
+  ensures active[lane] == parent && colors[lane] == color
+  ensures forall k in 0..len(active): k != lane && k < len(old(active)) ==> active[k] == old(active[k]) && colors[k] == old(colors[k])
+  ensures forall k in 0..len(active): k != lane && len(old(active)) <= k ==> active[k] == -1 && colors[k] == 0
+{
+  while len(active) <= lane
+    invariant len(active) == len(colors) && len(old(active)) == len(old(colors)) && len(old(active)) <= len(active)
+    invariant len(active) == len(old(active)) || len(active) <= lane + 1
+    invariant forall k in 0..len(old(active)): active[k] == old(active[k]) && colors[k] == old(colors[k])
+    invariant forall k in len(old(active))..len(active): active[k] == -1 && colors[k] == 0
+    decreases lane + 1 - len(active)
+  {
+    arr_push(inout active, -1);
+    arr_push(inout colors, 0);
+  }
+  active[lane] = parent;
+  colors[lane] = color;
+}
+
+fn find(active: [i64], parents: Vec<String>, oid: str) -> i64
+  requires len(parents) <= 1000000
+  requires forall k in 0..len(active): -1 <= active[k] && active[k] < len(parents)
+  ensures -1 <= result && result < len(active)
+{
+  let mut at: i64 = 0;
+  while at < len(active)
+    invariant 0 <= at && at <= len(active)
+    decreases len(active) - at
+  {
+    let p: i64 = active[at];
+    if p >= 0 {
+      let awaited: ref str = vec_get::<String>(parents, p);
+      if string_eq(awaited, oid) { return at; }
+    }
+    at = at + 1;
+  }
+  return -1;
+}
+
+pub fn layout(oids: Vec<String>, parents: Vec<String>, parent_ends: [i64], head: str, has_head: bool, more: bool) -> Vec<i64> ! alloc
+  // bounds keep the packed stream under 2^40: one row is at most 12 + 4 * len(parents) words
+  requires len(oids) <= 500000 && len(parents) <= 500000
+  requires len(parent_ends) == len(oids)
+  requires forall k in 0..len(parent_ends): 0 <= parent_ends[k] && parent_ends[k] <= len(parents)
+  requires forall k in 1..len(parent_ends): parent_ends[k - 1] <= parent_ends[k]
+  ensures len(oids) == 0 ==> len(result) == 0
+  ensures len(result) >= 8 * len(oids)
+{
+  let n: i64 = len(oids);
+  let mut output: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout output, 10 * n + 2 * len(parents));
+  let mut active: [i64] = alloc(0, 0);
+  let mut colors: [i64] = alloc(0, 0);
+  let mut reserved: bool = has_head;
+  let mut next_color: i64 = 0;
+  if has_head { next_color = 1; }
+  let mut i: i64 = 0;
+  let mut start: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(output) >= 8 * i && len(output) <= 2000012 * i
+    invariant i == 0 ==> len(output) == 0 && start == 0
+    invariant i > 0 ==> start == parent_ends[i - 1]
+    invariant 0 <= start && start <= len(parents)
+    invariant len(active) == len(colors) && len(active) <= start + 1
+    invariant 0 <= next_color && next_color < 8
+    invariant forall k in 0..len(active): -1 <= active[k] && active[k] < len(parents) && 0 <= colors[k] && colors[k] < 8
+    decreases n - i
+  {
+    let oid: ref str = vec_get::<String>(oids, i);
+    let is_head: bool = has_head && string_eq(oid, head);
+    let mut lane: i64 = 0;
+    let mut color: i64 = 0;
+    if is_head {
+      reserved = false;
+    } else {
+      lane = find(active, parents, oid);
+      if lane < 0 {
+        lane = free(active, reserved);
+        color = fresh(inout next_color);
+      } else {
+        color = colors[lane];
+      }
+    }
+
+    let end: i64 = parent_ends[i];
+    let row: i64 = len(output);
+    let mut max_lane: i64 = lane;
+    output = vec_push::<i64>(move output, lane);
+    output = vec_push::<i64>(move output, color);
+    output = vec_push::<i64>(move output, 0);
+    let mut merge: i64 = 0;
+    if end - start > 1 { merge = 1; }
+    output = vec_push::<i64>(move output, merge);
+    let mut ends: i64 = 0;
+    if i == n - 1 && !more { ends = 1; }
+    output = vec_push::<i64>(move output, ends);
+
+    let join_slot: i64 = len(output);
+    output = vec_push::<i64>(move output, 0);
+    let mut joins: i64 = 0;
+    let mut at: i64 = 0;
+    while at < len(active)
+      invariant 0 <= at && at <= len(active) && 0 <= joins && joins <= at
+      invariant len(active) == len(colors) && len(active) <= start + 1
+      invariant forall k in 0..len(active): -1 <= active[k] && active[k] < len(parents)
+      invariant len(output) == join_slot + 1 + 2 * joins
+      invariant join_slot == row + 5 && row <= 2000012 * i && start <= len(parents)
+      invariant 0 <= max_lane && max_lane <= len(parents) + 1
+      decreases len(active) - at
+    {
+      let p: i64 = active[at];
+      if p >= 0 {
+        let awaited: ref str = vec_get::<String>(parents, p);
+        if string_eq(awaited, oid) {
+          output = vec_push::<i64>(move output, at);
+          output = vec_push::<i64>(move output, colors[at]);
+          joins = joins + 1;
+          active[at] = -1;
+          if at > max_lane { max_lane = at; }
+        }
+      }
+      at = at + 1;
+    }
+    let blank_join: i64 = replace(inout output[join_slot], joins);
+
+    let through_slot: i64 = len(output);
+    output = vec_push::<i64>(move output, 0);
+    let mut through: i64 = 0;
+    at = 0;
+    while at < len(active)
+      invariant 0 <= at && at <= len(active) && 0 <= through && through <= at
+      invariant len(output) == through_slot + 1 + 2 * through
+      invariant through_slot <= row + 6 + 2 * (start + 1) && row <= 2000012 * i && start <= len(parents) && len(active) <= start + 1
+      invariant 0 <= max_lane && max_lane <= len(parents) + 1
+      decreases len(active) - at
+    {
+      if active[at] >= 0 {
+        output = vec_push::<i64>(move output, at);
+        output = vec_push::<i64>(move output, colors[at]);
+        through = through + 1;
+        if at > max_lane { max_lane = at; }
+      }
+      at = at + 1;
+    }
+    let blank_through: i64 = replace(inout output[through_slot], through);
+
+    output = vec_push::<i64>(move output, end - start);
+    let out_base: i64 = len(output);
+    let mut p: i64 = start;
+    while p < end
+      invariant start <= p && p <= end && len(active) == len(colors) && len(active) <= p + 1
+      invariant forall k in 0..len(active): -1 <= active[k] && active[k] < len(parents) && 0 <= colors[k] && colors[k] < 8
+      invariant 0 <= next_color && next_color < 8 && 0 <= color && color < 8
+      invariant 0 <= lane && lane <= len(parents) + 1
+      invariant p == start ==> lane <= len(active) || lane <= 1
+      invariant len(output) == out_base + 2 * (p - start)
+      invariant out_base <= row + 8 + 4 * (start + 1) && row <= 2000012 * i && start <= len(parents) && end <= len(parents)
+      invariant 0 <= max_lane && max_lane <= len(parents) + 1
+      decreases end - p
+    {
+      let mut target: i64 = lane;
+      let mut line_color: i64 = color;
+      if p > start {
+        let parent: ref str = vec_get::<String>(parents, p);
+        target = find(active, parents, parent);
+        if target < 0 {
+          target = free(active, reserved);
+          line_color = fresh(inout next_color);
+        } else {
+          line_color = colors[target];
+        }
+      }
+      put(inout active, inout colors, target, p, line_color);
+      output = vec_push::<i64>(move output, target);
+      output = vec_push::<i64>(move output, line_color);
+      if target > max_lane { max_lane = target; }
+      p = p + 1;
+    }
+
+    let mut kept: i64 = len(active);
+    while kept > 0 && active[kept - 1] == -1
+      invariant 0 <= kept && kept <= len(active)
+      decreases kept
+    {
+      kept = kept - 1;
+    }
+    active = truncate(active, kept);
+    colors = truncate(colors, kept);
+    let blank_lanes: i64 = replace(inout output[row + 2], max_lane + 1);
+    start = end;
+    i = i + 1;
+  }
+  return move output;
+}
