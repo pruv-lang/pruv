@@ -1,0 +1,302 @@
+fn key_set(text: str, ends: [i64]) -> HashSet<ref str> from(text) ! alloc
+  requires len(ends) < 1073741824
+  requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(text) && is_char_boundary(text, ends[k])
+  requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
+{
+  let mut keys: HashSet<ref str> = set_new::<ref str>();
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(ends)
+    invariant 0 <= i && i <= len(ends)
+    invariant i == 0 ==> start == 0
+    invariant i > 0 ==> start == ends[i - 1]
+    invariant 0 <= start && start <= len(text) && is_char_boundary(text, start)
+    invariant len(keys) <= i
+    decreases len(ends) - i
+  {
+    let end: i64 = ends[i];
+    let key: ref str = subview(text, start, end);
+    let _fresh: bool = set_insert::<ref str>(inout keys, key);
+    start = end;
+    i = i + 1;
+  }
+  return move keys;
+}
+
+pub fn merge_first_plan(old: str, old_ends: [i64], new: str, new_ends: [i64],
+                        old_next: i64, old_has: bool, new_next: i64, new_has: bool) -> Vec<i64> ! alloc
+  requires len(old_ends) < 1073741824
+  requires forall k in 0..len(old_ends): 0 <= old_ends[k] && old_ends[k] <= len(old) && is_char_boundary(old, old_ends[k])
+  requires forall k in 1..len(old_ends): old_ends[k - 1] <= old_ends[k]
+  requires len(new_ends) < 1073741824
+  requires forall k in 0..len(new_ends): 0 <= new_ends[k] && new_ends[k] <= len(new) && is_char_boundary(new, new_ends[k])
+  requires forall k in 1..len(new_ends): new_ends[k - 1] <= new_ends[k]
+  ensures 2 <= len(result) && len(result) <= len(old_ends) + 2
+  ensures forall k in 0..len(result) - 2: 0 <= result[k] && result[k] < len(old_ends)
+  ensures len(old_ends) <= 1 ==> len(result) == 2
+  ensures len(result) > 2 ==> result[0] > 0
+  ensures forall k in 0..len(result) - 2: result[k] == len(old_ends) - (len(result) - 2) + k
+  ensures len(result) > 2 && old_has ==> result[len(result) - 1] == 1 && result[len(result) - 2] == old_next
+  ensures len(result) > 2 && !old_has ==> result[len(result) - 1] == 0 && result[len(result) - 2] == 0
+  ensures len(result) == 2 && new_has ==> result[len(result) - 1] == 1 && result[len(result) - 2] == new_next
+  ensures len(result) == 2 && !new_has ==> result[len(result) - 1] == 0 && result[len(result) - 2] == 0
+{
+  let keys: HashSet<ref str> = key_set(new, new_ends);
+  let mut keep: i64 = len(old_ends);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(old_ends)
+    invariant 0 <= i && i <= len(old_ends)
+    invariant i == 0 ==> start == 0
+    invariant i > 0 ==> start == old_ends[i - 1]
+    invariant 0 <= start && start <= len(old) && is_char_boundary(old, start)
+    invariant 0 <= keep && keep <= len(old_ends)
+    invariant len(old_ends) > 0 ==> keep > 0
+    invariant len(old_ends) <= 1 ==> keep == len(old_ends)
+    decreases len(old_ends) - i
+  {
+    let end: i64 = old_ends[i];
+    let key: ref str = subview(old, start, end);
+    if set_contains::<ref str>(keys, key) {
+      keep = i + 1;
+    }
+    start = end;
+    i = i + 1;
+  }
+  let mut next: i64 = new_next;
+  let mut has: bool = new_has;
+  if keep < len(old_ends) {
+    next = old_next;
+    has = old_has;
+  }
+  let first: i64 = keep;
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(old_ends) - keep + 2);
+  while keep < len(old_ends)
+    invariant 0 <= first && first <= keep && keep <= len(old_ends)
+    invariant len(out) == keep - first
+    invariant forall k in 0..len(out): out[k] == first + k
+    decreases len(old_ends) - keep
+  {
+    out = vec_push::<i64>(move out, keep);
+    keep = keep + 1;
+  }
+  out = vec_push::<i64>(move out, if has { next } else { 0 });
+  out = vec_push::<i64>(move out, if has { 1 } else { 0 });
+  return move out;
+}
+
+pub fn merge_more_plan(old: str, old_ends: [i64], new: str, new_ends: [i64],
+                       new_next: i64, new_has: bool) -> Vec<i64> ! alloc
+  requires len(old_ends) < 1073741824
+  requires forall k in 0..len(old_ends): 0 <= old_ends[k] && old_ends[k] <= len(old) && is_char_boundary(old, old_ends[k])
+  requires forall k in 1..len(old_ends): old_ends[k - 1] <= old_ends[k]
+  requires len(new_ends) < 1073741824
+  requires forall k in 0..len(new_ends): 0 <= new_ends[k] && new_ends[k] <= len(new) && is_char_boundary(new, new_ends[k])
+  requires forall k in 1..len(new_ends): new_ends[k - 1] <= new_ends[k]
+  ensures 2 <= len(result) && len(result) <= len(new_ends) + 2
+  ensures forall k in 0..len(result) - 2: 0 <= result[k] && result[k] < len(new_ends)
+  ensures len(new_ends) == 0 ==> len(result) == 2
+  ensures forall k in 1..len(result) - 2: result[k - 1] < result[k]
+  ensures new_has ==> result[len(result) - 1] == 1 && result[len(result) - 2] == new_next
+  ensures !new_has ==> result[len(result) - 1] == 0 && result[len(result) - 2] == 0
+{
+  let keys: HashSet<ref str> = key_set(old, old_ends);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(new_ends) + 2);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(new_ends)
+    invariant 0 <= i && i <= len(new_ends)
+    invariant i == 0 ==> start == 0
+    invariant i > 0 ==> start == new_ends[i - 1]
+    invariant 0 <= start && start <= len(new) && is_char_boundary(new, start)
+    invariant len(out) <= i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases len(new_ends) - i
+  {
+    let end: i64 = new_ends[i];
+    let key: ref str = subview(new, start, end);
+    if !set_contains::<ref str>(keys, key) {
+      out = vec_push::<i64>(move out, i);
+    }
+    start = end;
+    i = i + 1;
+  }
+  out = vec_push::<i64>(move out, if new_has { new_next } else { 0 });
+  out = vec_push::<i64>(move out, if new_has { 1 } else { 0 });
+  return move out;
+}
+
+// An absent floor is inclusive at every i64 timestamp.
+const MIN_TIME: i64 = -9223372036854775807 - 1;
+
+fn held_from(at: [i64], has_next: bool) -> i64
+  ensures has_next && len(at) > 0 ==> result == at[len(at) - 1]
+  ensures !has_next || len(at) == 0 ==> result == MIN_TIME
+{
+  if has_next && len(at) > 0 {
+    return at[len(at) - 1];
+  }
+  return MIN_TIME;
+}
+
+pub pred fn above_floor(at: i64, runs: [i64], rn: bool, re: bool,
+                        effects: [i64], en: bool, ee: bool) -> bool {
+  return at >= MIN_TIME && (re || !rn || len(runs) == 0 || at >= runs[len(runs) - 1])
+    && (ee || !en || len(effects) == 0 || at >= effects[len(effects) - 1]);
+}
+
+fn floor_of(run_at: [i64], runs_has_next: bool, runs_error: bool,
+            eff_at: [i64], eff_has_next: bool, eff_error: bool) -> i64
+  ensures (!runs_has_next || runs_error || len(run_at) == 0) && (!eff_has_next || eff_error || len(eff_at) == 0) ==> result == MIN_TIME
+  ensures above_floor(result, run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error)
+  ensures result == MIN_TIME
+    || (runs_has_next && !runs_error && len(run_at) > 0 && result == run_at[len(run_at) - 1])
+    || (eff_has_next && !eff_error && len(eff_at) > 0 && result == eff_at[len(eff_at) - 1])
+{
+  let run_floor: i64 = held_from(run_at, runs_has_next && !runs_error);
+  let effect_floor: i64 = held_from(eff_at, eff_has_next && !eff_error);
+  if effect_floor > run_floor {
+    return effect_floor;
+  }
+  return run_floor;
+}
+
+fn row_at(run_at: [i64], eff_at: [i64], row: i64) -> i64
+  requires 0 <= row && row < len(run_at) + len(eff_at)
+  ensures row < len(run_at) ==> result == run_at[row]
+  ensures row >= len(run_at) ==> result == eff_at[row - len(run_at)]
+{
+  if row < len(run_at) {
+    return run_at[row];
+  }
+  return eff_at[row - len(run_at)];
+}
+
+pred fn row_at_least(runs: [i64], effects: [i64], row: i64, floor: i64) -> bool {
+  return 0 <= row && row < len(runs) + len(effects)
+    && (row < len(runs) ==> runs[row] >= floor)
+    && (row >= len(runs) ==> effects[row - len(runs)] >= floor);
+}
+
+pub pred fn row_visible_at_floor(runs: [i64], rn: bool, re: bool,
+                                 effects: [i64], en: bool, ee: bool, row: i64) -> bool {
+  return 0 <= row && row < len(runs) + len(effects)
+    && (row < len(runs) ==> above_floor(runs[row], runs, rn, re, effects, en, ee))
+    && (row >= len(runs) ==> above_floor(effects[row - len(runs)], runs, rn, re, effects, en, ee));
+}
+
+// The bottom-up merge loop follows clipnotice. The left run wins ties.
+fn stable_order(take order: Vec<i64>, run_at: [i64], eff_at: [i64], floor: i64) -> Vec<i64> ! alloc
+  requires len(run_at) + len(eff_at) < 1073741824 && len(order) <= len(run_at) + len(eff_at)
+  requires forall k in 0..len(order): row_at_least(run_at, eff_at, order[k], floor)
+  ensures len(result) == len(order)
+  ensures forall k in 0..len(result): row_at_least(run_at, eff_at, result[k], floor)
+{
+  let n: i64 = len(order);
+  let mut src: Vec<i64> = move order;
+  let mut width: i64 = 1;
+  while width < n
+    invariant 1 <= width && width <= 2147483648 && len(src) == n
+    invariant forall k in 0..n: row_at_least(run_at, eff_at, src[k], floor)
+    decreases n - width
+  {
+    let mut dst: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout dst, n);
+    let mut lo: i64 = 0;
+    while lo < n
+      invariant 0 <= lo && lo <= n && len(dst) == lo && len(src) == n
+      invariant forall k in 0..lo: row_at_least(run_at, eff_at, dst[k], floor)
+      decreases n - lo
+    {
+      let mid: i64 = if lo + width < n { lo + width } else { n };
+      let hi: i64 = if mid + width < n { mid + width } else { n };
+      let mut i: i64 = lo;
+      let mut j: i64 = mid;
+      while i < mid || j < hi
+        invariant 0 <= lo && len(src) == n && lo <= i && i <= mid && mid <= j && j <= hi && hi <= n && len(dst) == i + j - mid
+        invariant forall k in 0..len(dst): row_at_least(run_at, eff_at, dst[k], floor)
+        decreases (mid - i) + (hi - j)
+      {
+        if j >= hi || (i < mid && row_at(run_at, eff_at, vec_get::<i64>(src, i)) >= row_at(run_at, eff_at, vec_get::<i64>(src, j))) {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, i));
+          i = i + 1;
+        } else {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, j));
+          j = j + 1;
+        }
+      }
+      lo = hi;
+    }
+    src = move dst;
+    width = width * 2;
+  }
+  return move src;
+}
+
+pub fn visible_rows(effects_only: bool, run_at: [i64], runs_has_next: bool, runs_error: bool,
+                    eff_at: [i64], eff_local: [bool], eff_unknown: [bool], eff_has_next: bool, eff_error: bool) -> Vec<i64> ! alloc
+  requires len(run_at) + len(eff_at) < 1073741824
+  requires len(eff_at) == len(eff_local) && len(eff_at) == len(eff_unknown)
+  ensures len(result) <= len(run_at) + len(eff_at)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(run_at) + len(eff_at)
+  ensures effects_only ==> len(result) == len(eff_at)
+  ensures effects_only ==> (forall k in 0..len(result): result[k] == len(run_at) + k)
+  ensures !effects_only ==> (forall k in 0..len(result):
+    row_visible_at_floor(run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error, result[k]))
+  ensures !effects_only ==> len(result) ==
+    count(k in 0..len(run_at): above_floor(run_at[k], run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error))
+    + count(k in 0..len(eff_at): (!eff_local[k] || eff_unknown[k])
+      && above_floor(eff_at[k], run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error))
+  ensures !effects_only && len(eff_at) == 0 && (!runs_has_next || runs_error) ==> len(result) == len(run_at)
+{
+  let runs: i64 = len(run_at);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  if effects_only {
+    vec_reserve::<i64>(inout out, len(eff_at));
+    while i < len(eff_at)
+      invariant 0 <= i && i <= len(eff_at) && len(out) == i
+      invariant forall k in 0..i: out[k] == runs + k
+      decreases len(eff_at) - i
+    {
+      out = vec_push::<i64>(move out, runs + i);
+      i = i + 1;
+    }
+    return move out;
+  }
+  let floor: i64 = floor_of(run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error);
+  vec_reserve::<i64>(inout out, runs + len(eff_at));
+  while i < runs
+    invariant 0 <= i && i <= runs && len(out) <= i
+    invariant len(out) == count(k in 0..i: above_floor(run_at[k], run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error))
+    invariant floor == MIN_TIME ==> len(out) == i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < runs && run_at[out[k]] >= floor
+    decreases runs - i
+  {
+    assert (run_at[i] >= floor) == above_floor(run_at[i], run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error);
+    if run_at[i] >= floor {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  ghost let run_count: i64 = len(out);
+  let mut j: i64 = 0;
+  while j < len(eff_at)
+    invariant 0 <= j && j <= len(eff_at) && len(out) <= runs + j
+    invariant len(out) == run_count + count(k in 0..j: (!eff_local[k] || eff_unknown[k])
+      && above_floor(eff_at[k], run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error))
+    invariant floor == MIN_TIME && len(eff_at) == 0 ==> len(out) == runs
+    invariant forall k in 0..len(out): row_at_least(run_at, eff_at, out[k], floor)
+    decreases len(eff_at) - j
+  {
+    assert (eff_at[j] >= floor) == above_floor(eff_at[j], run_at, runs_has_next, runs_error, eff_at, eff_has_next, eff_error);
+    if (!eff_local[j] || eff_unknown[j]) && eff_at[j] >= floor {
+      out = vec_push::<i64>(move out, runs + j);
+    }
+    j = j + 1;
+  }
+  return stable_order(move out, run_at, eff_at, floor);
+}
