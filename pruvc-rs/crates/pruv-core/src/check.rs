@@ -9950,7 +9950,16 @@ impl Checker {
                     } else {
                         self.x_walk(sl, sc, n, f, rest, scope.clone(), env.clone())?
                     };
-                    let j = x_join(st.line, st.col, cond, t, el);
+                    let j = if f.ret == boolt() {
+                        x_join(st.line, st.col, cond, t, el)
+                    } else {
+                        // LMAPEI-C1: the i64 result of a branching body is the guarded choice of the two arms
+                        let mut v = crate::ast::ValueIf::expr(st.line, st.col, cond, t, el);
+                        if let Expr::Call(c) = &mut v {
+                            c.ty = Some(f.ret.to_key());
+                        }
+                        v
+                    };
                     x_sized(sl, sc, n, &j)?;
                     return Ok(j);
                 }
@@ -10644,7 +10653,7 @@ impl Checker {
                         if n == "map_lookup" { "use map_get in code" } else { "state the update in ensures" },
                     ));
                 }
-            } else if c && n != "set_contains" && n != "map_contains" && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
+            } else if c && n != "set_contains" && n != "map_contains" && n != "string_eq" && !is_file_observer(&n) && !is_proc_observer(&n) && !is_net_observer(&n) && !is_async_observer(&n) {
                 return Err(terr(
                     line,
                     col,
@@ -11254,7 +11263,8 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
         return Some("it has an inout or take parameter".into());
     }
     // R-6p-5b (SD-LANG-1): a `usize` parameter expands like an `i64` one (R-6p-5a compares mix the two in contracts)
-    let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool()];
+    // LMAPEI-C2: a `str` parameter expands like a `[u8]` one (its length and bytes; R-6-5)
+    let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool(), strt()];
     if f.params.iter().any(|p| {
         let ty = GType::from_key(&p.ty);
         !ok.contains(&ty) && !x_record(&ty, decls)
@@ -11297,9 +11307,8 @@ fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<Strin
                 };
             }
             Stmt::If(x) => {
-                if GType::from_key(&f.ret) != boolt() {
-                    return Some("it returns i64 through an if (only bool functions may branch)".into());
-                }
+                // LMAPEI-C1: an `i64` function may branch too; its branches fold into a contract-only choice
+                // (`@value_if`, encoded as a z3 `ite`), a `bool` function's into `&&`/`||`
                 if let Some(r) = x_scan_expr(&x.cond, checker).or_else(|| x_scan_block(f, &x.then, checker)) {
                     return Some(r);
                 }
@@ -11326,10 +11335,11 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::Call(c) => {
             // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
             if checker.funcs.contains_key(&c.name) || c.name == "len" || is_bit_builtin(&c.name)
-                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val") {
+                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq") {
                 c.args.iter().enumerate().find_map(|(i, a)| {
                     let literal_bytes = matches!(a, Expr::StrLit(_)) && checker.funcs.get(&c.name).is_some_and(|f| {
-                        !f.foreign && f.params.get(i) == Some(&GType::array_u8()) && !f.inout[i] && !checker.takes[&c.name][i]
+                        !f.foreign && f.params.get(i).is_some_and(|p| *p == GType::array_u8() || *p == strt())
+                            && !f.inout[i] && !checker.takes[&c.name][i]
                     });
                     if literal_bytes { None } else { x_scan_expr(a, checker) }
                 })

@@ -1165,7 +1165,7 @@ must_reject|tests/must_reject/l3_cx_calls_eq_range.pruv	1 case: error type/call_
 must_reject|tests/must_reject/l3_cx_cost.pruv	1 case: error type/call_in_contract 1	check=dfe3950a9070
 must_reject|tests/must_reject/l3_cx_cost_call.pruv	1 case: error type/call_in_contract 1	check=26fd5fe0d5ef
 must_reject|tests/must_reject/l3_cx_decreases.pruv	1 case: error type/call_in_contract 1	check=f57b82c78756
-must_reject|tests/must_reject/l3_cx_decreases_reason.pruv	1 case: error type/call_in_contract 1	check=4ab79e94bf71
+must_reject|tests/must_reject/l3_cx_decreases_reason.pruv	1 case: error type/call_in_contract 1	check=c8e1f3c97d94
 must_reject|tests/must_reject/l3_cx_dom_div.pruv	1 case: ok 1	check=9a749b781d35
 must_reject|tests/must_reject/l3_cx_dom_index.pruv	1 case: ok 1	check=5e7e4f334eee
 must_reject|tests/must_reject/l3_cx_ensures_reason.pruv	1 case: error type/call_in_contract 1	check=a6a8bf8adb93
@@ -1174,7 +1174,7 @@ must_reject|tests/must_reject/l3_cx_field_expr.pruv	1 case: error type/call_in_c
 must_reject|tests/must_reject/l3_cx_generic.pruv	1 case: error type/call_in_contract 1	check=38ed85e454b2
 must_reject|tests/must_reject/l3_cx_header_meaning.pruv	1 case: ok 1	check=d378a2e8955a
 must_reject|tests/must_reject/l3_cx_i64_as_bool.pruv	1 case: error type/type_mismatch 1	check=05278e1f59be
-must_reject|tests/must_reject/l3_cx_i64_branch.pruv	1 case: error type/call_in_contract 1	check=320e91dca1bd
+must_reject|tests/must_reject/l3_cx_i64_branch.pruv	1 case: error type/call_in_contract 1	check=c8e1f3c97d94
 must_reject|tests/must_reject/l3_cx_inout.pruv	1 case: error type/call_in_contract 1	check=f19a16f36585
 must_reject|tests/must_reject/l3_cx_invariant_reason.pruv	1 case: error type/call_in_contract 1	check=87da74271522
 must_reject|tests/must_reject/l3_cx_let_meaning.pruv	1 case: ok 1	check=f923a258675d
@@ -3415,7 +3415,7 @@ mutate|tests/must_reject/l3_cx_calls_eq_range.pruv	6 cases: error parse/syntax 4
 mutate|tests/must_reject/l3_cx_cost.pruv	6 cases: error type/call_in_contract 4, error parse/syntax 2	0/check=084a102ccebc	1/check=dfe3950a9070	2/check=dfe3950a9070	3/check=dfe3950a9070	4/check=8c5f4f6a2cd6	5/check=dfe3950a9070
 mutate|tests/must_reject/l3_cx_cost_call.pruv	6 cases: error parse/syntax 4, error parse/cost_syntax 1, ok 1	0/check=d1df24e629c9	1/check=f773dc54accd	2/check=6b1cdcfdd1b5	3/check=fd914019f86a	4/check=b9b338d1cece	5/check=55aac24ae602
 mutate|tests/must_reject/l3_cx_decreases.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error parse/bad_ch	0/check=d71fe728f2f8	1/check=2ace88ae7510	2/check=f57b82c78756	3/check=f57b82c78756	4/check=5e2a383606ec	5/check=5bf4b56fa576
-mutate|tests/must_reject/l3_cx_decreases_reason.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 3	0/check=4bc9507bda4d	1/check=304ac3553ca7	2/check=4ab79e94bf71	3/check=4ab79e94bf71	4/check=4ab79e94bf71	5/check=b7edfe0de796
+mutate|tests/must_reject/l3_cx_decreases_reason.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 3	0/check=c8e1f3c97d94	1/check=07eea76c10ed	2/check=c8e1f3c97d94	3/check=c8e1f3c97d94	4/check=8fd52c2f6131	5/check=b9c7e4c0d139
 mutate|tests/must_reject/l3_cx_dom_div.pruv	6 cases: ok 3, error parse/syntax 2, error parse/bad_char 1	0/check=717b0684f88e	1/check=fd914019f86a	2/check=c6aaf4db307d	3/check=9a749b781d35	4/check=9a749b781d35	5/check=afcc7724d43a
 mutate|tests/must_reject/l3_cx_dom_index.pruv	6 cases: error parse/syntax 3, ok 3	0/check=d8a4ed672549	1/check=5e7e4f334eee	2/check=dc9b84e78ba4	3/check=76c2b9320a56	4/check=5e7e4f334eee	5/check=5e7e4f334eee
 mutate|tests/must_reject/l3_cx_ensures_reason.pruv	6 cases: error parse/syntax 3, error type/call_in_contract 2, error parse/bad_ch	0/check=a6a8bf8adb93	1/check=73a2236c5bfb	2/check=f17240a689a5	3/check=a6a8bf8adb93	4/check=22a57a2e0c49	5/check=3109aff50ba8
@@ -3424,7 +3424,7 @@ mutate|tests/must_reject/l3_cx_field_expr.pruv	6 cases: error type/call_in_contr
 mutate|tests/must_reject/l3_cx_generic.pruv	6 cases: error parse/syntax 2, error type/call_in_contract 2, error type/type_pa	0/check=38ed85e454b2	1/check=fd914019f86a	2/check=38ed85e454b2	3/check=3153cfa7a8bc	4/check=403d93913b5b	5/check=9c9a8aaaee90
 mutate|tests/must_reject/l3_cx_header_meaning.pruv	6 cases: error parse/syntax 3, ok 3	0/check=d378a2e8955a	1/check=0299e1077dc7	2/check=d378a2e8955a	3/check=8b2bdc37f1e1	4/check=b0a6499e96e6	5/check=be63747ab791
 mutate|tests/must_reject/l3_cx_i64_as_bool.pruv	6 cases: error parse/syntax 3, error type/type_mismatch 2, error type/unknown_ty	0/check=b4de52b6ea21	1/check=2186349a2224	2/check=05278e1f59be	3/check=13d05c2511d9	4/check=1dd1c9906f01	5/check=05278e1f59be
-mutate|tests/must_reject/l3_cx_i64_branch.pruv	6 cases: error parse/syntax 5, error type/call_in_contract 1	0/check=909f4c346e78	1/check=e1557230a5c8	2/check=d72047971c95	3/check=8450d26e4ff3	4/check=320e91dca1bd	5/check=875ba351d7b0
+mutate|tests/must_reject/l3_cx_i64_branch.pruv	6 cases: error parse/syntax 4, error type/call_in_contract 1, ok 1	0/check=0d5d80e0c14b	1/check=7ec2ce92e3d2	2/check=e6110b117420	3/check=e44fdeebec91	4/check=c8e1f3c97d94	5/check=fd914019f86a
 mutate|tests/must_reject/l3_cx_inout.pruv	6 cases: error parse/syntax 5, ok 1	0/check=fd914019f86a	1/check=2a2aef590803	2/check=ac14fd2ba27e	3/check=2295ab604f64	4/check=dd51ed28a7c8	5/check=1d20d9166df8
 mutate|tests/must_reject/l3_cx_invariant_reason.pruv	6 cases: error parse/syntax 6	0/check=c7756fcd2d5f	1/check=885ae110ea89	2/check=92b679413c9a	3/check=a4d4302029fb	4/check=dca9cef59336	5/check=a6dfe2c15cfb
 mutate|tests/must_reject/l3_cx_let_meaning.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, ok 1	0/check=3e10f2f71881	1/check=0913c11122c2	2/check=f923a258675d	3/check=7447347733fb	4/check=2fb6e9223f66	5/check=19aac9c56ca9

@@ -331,6 +331,9 @@ impl ForeignGen {
             } else if t.to_key() == "array_u16" {
                 // SD-LANG-31 R-6e-5a: a [u16] map key
                 name.push_str("u16s");
+            } else if t.owner.is_none() && t.name == "option" && t.args.len() == 1 && t.args[0].to_key() == "string" {
+                // LGMAPL3-F2: an Option<String> map value (`o` + the String spelling; encode has no String)
+                name.push_str("ostring");
             } else {
                 name.push_str(&encode(&safe_type_cow(t))?);
             }

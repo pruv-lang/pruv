@@ -111,10 +111,12 @@ fn lower(b: i64) -> i64
 // Whether name[at..at + len(lit)] equals the lower-case ASCII `lit` after lower-casing.
 fn ext_is(name: str, at: i64, lit: str) -> bool
   requires 0 <= at && at + len(lit) <= len(name)
+  ensures result == (forall q in 0..len(lit): lower(name[at + q]) == lit[q])
 {
   let mut k: i64 = 0;
   while k < len(lit)
     invariant 0 <= k && k <= len(lit)
+    invariant forall q in 0..k: lower(name[at + q]) == lit[q]
     decreases len(lit) - k
   {
     if lower(name[at + k]) != lit[k] {
