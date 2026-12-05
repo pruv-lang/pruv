@@ -124,7 +124,7 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
             for i in 0..p.t.len() {
                 if p.t[i].kind == Kind::Kw && matches!(p.t[i].val.as_str(), "struct" | "enum") {
                     if let Some(t) = p.t.get(i + 1).filter(|t| t.kind == Kind::Id) {
-                        nominals.push((t.val.clone(), i > 0 && p.t[i-1].val == "pub"));
+                        nominals.push((t.val.clone(), i > 0 && (p.t[i-1].val == "pub" || p.t[i-1].val == "sealed" && i > 1 && p.t[i-2].val == "pub")));
                     }
                 }
                 if p.t[i].kind == Kind::Kw && p.t[i].val == "mod" {
@@ -157,7 +157,7 @@ pub(crate) fn parse_with_shapes(src: &str, tag: usize, shapes: Option<&ResolveSh
         let fields = comps.iter().enumerate().map(|(i, k)| FieldDecl {
             borrowed: false, line, col, name: i.to_string(), ty: k.to_key(),
         }).collect();
-        prog.types.push(TypeDecl::Struct(StructDecl { line, col, name, fields, tparams: Vec::new(),
+        prog.types.push(TypeDecl::Struct(StructDecl { sealed: false, line, col, name, fields, tparams: Vec::new(),
             invariants: Vec::new(), invariant_lines: Vec::new(), host: None }));
         p.ty_pub.push(false);
         p.items.push(Item::Ty(prog.types.len() - 1));
@@ -1913,8 +1913,12 @@ impl Parser<'_> {
             if self.at("mod", 0) {
                 let m = self.mod_decl()?;
                 self.mods.push(m);
-            } else if self.at("struct", 0) {
-                let d = TypeDecl::Struct(self.struct_decl()?);
+            } else if self.at("struct", 0) || self.at_ident("sealed", 0) && self.at("struct", 1) {
+                let sealed = self.at_ident("sealed", 0);
+                if sealed { self.bump(); }
+                let mut record = self.struct_decl()?;
+                record.sealed = sealed;
+                let d = TypeDecl::Struct(record);
                 self.ty_pub.push(is_pub);
                 p.types.push(d);
                 self.items.push(Item::Ty(p.types.len() - 1));
@@ -2562,7 +2566,7 @@ impl Parser<'_> {
         }
         self.expect("}")?;
         self.scope = HashMap::new();
-        Ok(StructDecl { line: kw.line, col: kw.col, name: n.val, fields, tparams, invariants, invariant_lines, host: None })
+        Ok(StructDecl { sealed: false, line: kw.line, col: kw.col, name: n.val, fields, tparams, invariants, invariant_lines, host: None })
     }
 
     fn enum_decl(&mut self) -> R<EnumDecl> {

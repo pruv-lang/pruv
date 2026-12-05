@@ -75,7 +75,7 @@ pub(crate) fn has_narrow_scalar_sig(f: &Function, tt: &TypeTable) -> bool {
 /// Scalar widths, struct integer fields and read/result u16 buffers have an LLVM host layout.
 pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool {
     fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>) -> bool {
-        if crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() { return false; }
+        if crate::llvmgen::sealed_record(tt, ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(ty)).is_some() || crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() { return false; }
         if let Some(width) = crate::intwidth::of(ty) {
             return width.is_char();
         }
@@ -572,10 +572,11 @@ pub(crate) fn emit_record_types(prog: &Program, tt: &TypeTable, float_records: &
             "#[allow(dead_code, non_camel_case_types, non_snake_case{})]",
             if explicit.is_some() { ", private_interfaces" } else { "" }
         ));
-        if float_records.contains(d.name()) {
+        let sealed = matches!(d, TypeDecl::Struct(s) if s.sealed);
+        if !sealed && float_records.contains(d.name()) {
             out.push("#[repr(C)]".into());
         }
-        if ext.contains(d.name()) {
+        if sealed || ext.contains(d.name()) {
             out.push("#[derive(Clone, Debug)]".to_string());
         } else if fp.contains(d.name()) {
             // P18a-2 (RUST_PARITY §16.3): an f64 field has no `Eq`; hand Rust derives `PartialEq` only
@@ -597,13 +598,17 @@ pub(crate) fn emit_record_types(prog: &Program, tt: &TypeTable, float_records: &
                             } else {
                                 fty(&f.ty, &format!("{}.{}", s.name, f.name))
                             };
-                            format!("{}{}: {}", pv, f.name, ty)
+                            format!("{}{}: {}", if sealed { "" } else { pv }, f.name, ty)
                         })
                         .collect();
                     let lifetime = if crate::borrowed::borrowing_struct(d) { "<'a>" } else { "" };
                     out.push(format!("{}struct {}{} {{ {} }}", pv, s.name, lifetime, body.join(", ")));
                 } else {
-                    out.push(format!("{}struct {} {{}}", pv, s.name));
+                    if sealed {
+                        out.push(format!("{}struct {} {{ pruv_seal: () }}", pv, s.name));
+                    } else {
+                        out.push(format!("{}struct {} {{}}", pv, s.name));
+                    }
                 }
             }
             TypeDecl::Enum(e) => {

@@ -1,5 +1,10 @@
 # Settings-topic decisions
 
+`topic_rows_new` validates the input columns once and stores them in `TopicRows`. `topic_done`
+borrows the record. Each lane constructs it once inside each timed round, including the cost of
+preparing owned inputs. The ten topic lookups borrow the same record. The sealed record entry uses
+the Rust backend. Earlier measurements below describe the previous entry shape.
+
 Ports the decision functions in Lair commit `85998d42` from
 `src/logic/settings-topics.ts` and the fixed table in `src/shared/settings-topics.ts`.
 
@@ -8,7 +13,7 @@ Ports the decision functions in Lair commit `85998d42` from
 - `judge.mjs` pins both TypeScript files byte for byte, asserts the import-only rewrite
   line by line, strips types, and runs the original functions.
 - `harness.rs` compares both implementations with the oracle. `run.py` builds with
-  the Rust compiler and runs the Rust and LLVM backends, mutants, and smoke timings.
+  the Rust compiler and runs the Rust backend, mutants, and smoke timings.
 
 ```sh
 python3 bench/l3/settopics/run.py --only cases --random 300

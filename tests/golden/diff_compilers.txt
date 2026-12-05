@@ -1370,6 +1370,17 @@ must_reject|must_reject/lg_ownout_result_match_twice.pruv	2 cases: exit 2	llvm=6
 must_reject|must_reject/lg_ownout_result_view.pruv	2 cases: exit 2	llvm=e011b8702a57	rust=e011b8702a57
 must_reject|must_reject/lg_ownout_slice.pruv	2 cases: exit 2	llvm=dca071bc21d1	rust=dca071bc21d1
 must_reject|must_reject/lg_ownout_wrong_error.pruv	2 cases: exit 2	llvm=228309d97acf	rust=228309d97acf
+must_reject|must_reject/lg_sealed_field_struct.pruv	2 cases: exit 2	llvm=435dfce0e056	rust=435dfce0e056
+must_reject|must_reject/lg_sealed_field_view.pruv	2 cases: exit 2	llvm=aa440019e586	rust=aa440019e586
+must_reject|must_reject/lg_sealed_generic.pruv	2 cases: exit 2	llvm=dac3e7b56292	rust=dac3e7b56292
+must_reject|must_reject/lg_sealed_inout_entry.pruv	2 cases: exit 2	llvm=4ecb146fed15	rust=4ecb146fed15
+must_reject|must_reject/lg_sealed_nested_record.pruv	2 cases: exit 2	llvm=0e0cc58283e8	rust=0e0cc58283e8
+must_reject|must_reject/lg_sealed_option_param.pruv	2 cases: exit 2	llvm=b247dc6f2563	rust=b247dc6f2563
+must_reject|must_reject/lg_sealed_result_bool.pruv	2 cases: exit 2	llvm=eb970de179bb	rust=eb970de179bb
+must_reject|must_reject/lg_sealed_result_ctor.pruv	2 cases: exit 2	llvm=def60eda57bb	rust=def60eda57bb
+must_reject|must_reject/lg_sealed_result_err.pruv	2 cases: exit 2	llvm=582a5a24b1ab	rust=582a5a24b1ab
+must_reject|must_reject/lg_sealed_tuple_param.pruv	2 cases: exit 2	llvm=d3b78ceb9d30	rust=d3b78ceb9d30
+must_reject|must_reject/lg_sealed_vec_param.pruv	2 cases: exit 2	llvm=35ec1d3ce545	rust=35ec1d3ce545
 must_reject|must_reject/lgaps10_into_bytes_borrowed.pruv	2 cases: exit 2	llvm=a25c64662793	rust=a25c64662793
 must_reject|must_reject/lgaps10_into_bytes_no_move.pruv	2 cases: exit 2	llvm=4ee534764c30	rust=4ee534764c30
 must_reject|must_reject/lgaps10_into_bytes_ref_local.pruv	2 cases: exit 2	llvm=76e2b2defbbe	rust=76e2b2defbbe

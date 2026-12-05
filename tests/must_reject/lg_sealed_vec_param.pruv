@@ -1,0 +1,2 @@
+pub sealed struct S { n: i64 }
+pub fn bad(items: Vec<S>) -> i64 { return 0; }

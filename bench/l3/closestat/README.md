@@ -1,5 +1,10 @@
 # LMAP-GL close status
 
+`ending_rows_new` validates the input columns once and stores them in `EndingRows`. `ending` borrows
+the record. Each lane constructs it once inside each timed round, including the cost of preparing
+owned inputs. The ending count borrows the validated turn and run columns. The sealed record entry
+uses the Rust backend. Earlier measurements below describe the previous entry shape.
+
 `hand/closestat.rs` and `root.pruv` use the same borrowed columns and loops. The four
 entries implement ending runs, the active total, temporary sessions, and stricter
 approval overrides. The host flattens session ranges and converts JavaScript

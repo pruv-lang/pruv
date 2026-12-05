@@ -1035,7 +1035,7 @@ fn run(prog: &mut Program, g4: &mut G4) -> Res<()> {
         type_by_id.insert(name.clone(), TyIface { is_pub: true,
             fields: fields.iter().zip(components).map(|(f, t)| (f.name.clone(), t)).collect() });
         let i = prog.types.len();
-        prog.types.push(TypeDecl::Struct(StructDecl { line, col, name: name.clone(), fields,
+        prog.types.push(TypeDecl::Struct(StructDecl { sealed: false, line, col, name: name.clone(), fields,
             invariants: vec![], invariant_lines: vec![], tparams: vec![], host: None }));
         g4.ty_meta.push(ItemMeta { module: 0, src_name: name, is_pub: false, host_entry: false, pkg: None });
         g4.items.push(Item::Ty(i));

@@ -114,7 +114,7 @@ impl<'a> Words<'a> {
     /// Reads a value of type ty from the words at ptr[off..]; returns the SSA name of type st(ty).
     /// `act` gates representation checks in inactive payloads. `in_tuple` enables strict bool words.
     pub fn de(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
-        if crate::llvmgen::tuple_descriptor(self.tt, ty) {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
             let slot = self.gep(ptr, off);
             return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
         }
@@ -189,6 +189,10 @@ impl<'a> Words<'a> {
     /// nonzero-to-true, and the ordinal of every active nominal enum must be < the variant count (recorded in
     /// `checks`; the wrapper rejects before requires/body).
     pub fn de_new(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) {
+            let slot = self.gep(ptr, off);
+            return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
+        }
         if ty == "f64" {
             let bits = self.de_new("i64", ptr, off, act, in_tuple)?;
             return Ok(self.op(format!("bitcast i64 {bits} to double")));
@@ -332,7 +336,7 @@ impl<'a> Words<'a> {
     /// value may carry dirty inactive storage), propagating the activity recursively: an Option payload is active when
     /// the tag is set, a Result error word when it is not, an enum payload when the tag selects its variant.
     pub fn ser_new(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
-        if crate::llvmgen::tuple_descriptor(self.tt, ty) || ty == "vec<string>" {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
             let dtype = lty(ty);
             let descriptor = match act {
                 Some(a) => self.op(format!("select i1 {a}, {dtype} {x}, {dtype} zeroinitializer")),
@@ -462,7 +466,7 @@ impl<'a> Words<'a> {
     /// legacy ABI output stays byte-identical); a G3 application and everything nested in it goes through ser_new,
     /// also when it hangs below a legacy struct/enum (`act`: whether that legacy value is active).
     pub fn ser(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
-        if crate::llvmgen::tuple_descriptor(self.tt, ty) || ty == "vec<string>" {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
             let slot = self.gep(ptr, off);
             self.lines.push(format!("store {} {x}, ptr {slot}", lty(ty)));
             return Ok(());
@@ -718,7 +722,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     for (p, field) in &inputs {
         let q = mangle(&p.name);
-        if crate::llvmgen::host_tuple(tt,&p.ty).is_some() {
+        if crate::llvmgen::sealed_record(tt, &p.ty).is_some() || crate::llvmgen::host_tuple(tt,&p.ty).is_some() {
             ext.push(format!("ptr %a.{q}"));
             let ty = lty(&p.ty);
             let value = w.de(&p.ty, &format!("%a.{q}"), 0, None, false)?;
@@ -1082,6 +1086,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let x = w.de(&p.ty, &format!("%a.{}", q), 0, None, false)?;
             args.push(format!("{} {}", lty(&p.ty), x));
             pre.extend(w.lines.drain(..));
+        } else if p.ty == "f64" {
+            let arg = format!("double %a.{q}");
+            ext.push(arg.clone());
+            args.push(arg);
         } else if let Some(width) = crate::intwidth::of(&p.ty) {
             let arg = format!("{} %a.{}", width.llvm(), q);
             let attr = integer_extension(target, &p.ty);

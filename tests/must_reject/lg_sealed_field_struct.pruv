@@ -1,0 +1,3 @@
+pub struct T { n: i64 }
+pub sealed struct S { t: T }
+pub fn main() -> () { return; }

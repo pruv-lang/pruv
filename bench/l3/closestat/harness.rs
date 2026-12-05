@@ -66,14 +66,16 @@ fn cases(path: &str) {
         assert!(words.next().is_none());
 
         macro_rules! evaluate {
-            ($implementation:ident) => {
+            ($implementation:ident) => {{
+                let rows = $implementation::ending_rows_new(turn_ids.clone(), &completed,
+                    &run_from, &run_to, run_turn.clone(), &compaction);
                 [
-                    $implementation::ending(&turn_ids, &completed, &run_from, &run_to, &run_turn, &compaction),
+                    $implementation::ending(&rows),
                     $implementation::active_total(active, preparing, exporting),
                     $implementation::temporary_count(&temporary),
                     $implementation::stricter_count(&override_code, &run_as, &assistant),
                 ]
-            };
+            }};
         }
         println!("{:?}\t{:?}", evaluate!(hand), evaluate!(sol));
     }
@@ -109,11 +111,12 @@ fn perf(rounds: usize) {
     let run_turn: Vec<_> = run_to.iter().map(|&end| turn_ids[(end - 1) as usize].clone()).collect();
     let compaction = [false; 20];
     macro_rules! ending {
-        ($implementation:ident) => {
-            $implementation::ending(black_box(&turn_ids), black_box(&completed),
-                                    black_box(&run_from), black_box(&run_to),
-                                    black_box(&run_turn), black_box(&compaction))
-        };
+        ($implementation:ident) => {{
+            let rows = $implementation::ending_rows_new(black_box(&turn_ids).clone(),
+                black_box(&completed), black_box(&run_from), black_box(&run_to),
+                black_box(&run_turn).clone(), black_box(&compaction));
+            $implementation::ending(black_box(&rows))
+        }};
     }
     perf_cell("ending M", rounds, 20, || ending!(hand), || ending!(sol));
 

@@ -1,0 +1,4 @@
+// spec: R-6f-20 reject
+pub sealed struct S { a: i64 }
+pub fn mk(a: i64) -> S { return S { a: a }; }
+pub fn count(s: S, v: Vec<f64>) -> i64 { return len(v); }

@@ -1290,6 +1290,17 @@ must_reject|tests/must_reject/lg_ownout_result_match_twice.pruv	1 case: obl=0 1	
 must_reject|tests/must_reject/lg_ownout_result_view.pruv	1 case: obl=0 1	--infer=676dae611609
 must_reject|tests/must_reject/lg_ownout_slice.pruv	1 case: obl=0 1	--infer=4d52d2c89934
 must_reject|tests/must_reject/lg_ownout_wrong_error.pruv	1 case: obl=0 1	--infer=d69938d72335
+must_reject|tests/must_reject/lg_sealed_field_struct.pruv	1 case: obl=0 1	--infer=05f436b742f1
+must_reject|tests/must_reject/lg_sealed_field_view.pruv	1 case: obl=0 1	--infer=3782a5eebb7d
+must_reject|tests/must_reject/lg_sealed_generic.pruv	1 case: obl=0 1	--infer=cd6ff68010c4
+must_reject|tests/must_reject/lg_sealed_inout_entry.pruv	1 case: obl=0 1	--infer=5ddb4f16fb36
+must_reject|tests/must_reject/lg_sealed_nested_record.pruv	1 case: obl=0 1	--infer=2dac949c4363
+must_reject|tests/must_reject/lg_sealed_option_param.pruv	1 case: obl=0 1	--infer=2ea2ae8ebc4f
+must_reject|tests/must_reject/lg_sealed_result_bool.pruv	1 case: obl=0 1	--infer=00356e0f1bc4
+must_reject|tests/must_reject/lg_sealed_result_ctor.pruv	1 case: obl=0 1	--infer=b77ba3d5369f
+must_reject|tests/must_reject/lg_sealed_result_err.pruv	1 case: obl=0 1	--infer=93d2b5149e6f
+must_reject|tests/must_reject/lg_sealed_tuple_param.pruv	1 case: obl=0 1	--infer=1d588e4d2e42
+must_reject|tests/must_reject/lg_sealed_vec_param.pruv	1 case: obl=0 1	--infer=6ac17a19856d
 must_reject|tests/must_reject/lgaps10_into_bytes_borrowed.pruv	1 case: obl=0 1	--infer=b7a7c9f3429b
 must_reject|tests/must_reject/lgaps10_into_bytes_no_move.pruv	1 case: obl=0 1	--infer=5a700a951189
 must_reject|tests/must_reject/lgaps10_into_bytes_ref_local.pruv	1 case: obl=0 1	--infer=89aed7d43f0d

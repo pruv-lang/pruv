@@ -1,0 +1,3 @@
+// spec: R-6f-20 reject
+pub sealed struct Token { n: i64 }
+pub fn mint(n: i64) -> Token { return Token { n: n }; }

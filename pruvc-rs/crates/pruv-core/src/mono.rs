@@ -955,7 +955,7 @@ impl<'a> Mono<'a> {
         self.set_map(mapping);
         self.pos = (d.line(), d.col());
         Ok(match d {
-            TypeDecl::Struct(s) => TypeDecl::Struct(StructDecl {
+            TypeDecl::Struct(s) => TypeDecl::Struct(StructDecl { sealed: s.sealed,
                 line: s.line,
                 col: s.col,
                 name: stem.to_string(),

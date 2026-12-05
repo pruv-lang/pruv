@@ -1,0 +1,39 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "alloc_balance": true,
+    "alloc_adopted": 5,
+    "bindings_contains": [
+      "pruv__strings_view(pruv__w_s_field_0_src)",
+      "#[derive(Clone, Debug)]\npub struct Names { names:"
+    ],
+    "ll_absent": [
+      "scan.start.s:",
+      "vlen.ok.s:"
+    ],
+    "stdout_lines": [
+      "3 0"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ],
+      [
+        "--trust-callers"
+      ]
+    ]
+  },
+  "gen_contains": [
+    "#[derive(Clone, Debug)]\npub struct Names { names:",
+    "pub struct Names { names:",
+    "pub fn name_len(s: &Names"
+  ],
+  "gen_regex_absent": [
+    "(?s)fn name_len(?:__pruv_body)?\\([^\\n]*\\) -> i64 \\{(?:(?!\\n\\}).)*(?:1u64 << 40|invalid representation)"
+  ]
+}

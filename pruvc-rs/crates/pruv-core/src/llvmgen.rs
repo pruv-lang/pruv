@@ -125,7 +125,7 @@ pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructD
 
 pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a StructDecl> {
     let TypeDecl::Struct(s) = tt.decl(elem)? else { return None };
-    (s.tparams.is_empty() && !s.fields.is_empty() && s.invariants.is_empty() && s.fields.iter().all(|f|
+    (!s.sealed && s.tparams.is_empty() && !s.fields.is_empty() && s.invariants.is_empty() && s.fields.iter().all(|f|
         !f.borrowed && (matches!(f.ty.as_str(), "bool" | "array_u8" | "string")
             || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))).then_some(s)
 }
@@ -1718,9 +1718,22 @@ pub(crate) fn host_plain_record_vector<'a>(tt: &'a TypeTable, ty: &str) -> Optio
     host_vec_struct(tt, ty).filter(|s| s.host.is_none() && s.fields.iter().all(|f| !matches!(f.ty.as_str(), "string" | "array_u8")))
 }
 
+pub(crate) fn sealed_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    match tt.decl(ty) {
+        Some(TypeDecl::Struct(s)) if s.sealed => Some(s),
+        _ => None,
+    }
+}
+
+pub(crate) fn sealed_signature(f: &Function, tt: &TypeTable) -> bool {
+    let result = f.ret.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(&f.ret);
+    sealed_record(tt, result).is_some() || f.params.iter().any(|p| sealed_record(tt, &p.ty).is_some())
+}
+
 pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
     let ty = if is_gopt(ty) && (ty.starts_with("option<") || g_error(ty) == "i64") { g_arg(ty) } else { ty };
     let Some(TypeDecl::Struct(s)) = tt.decl(ty) else { return false };
+    if s.sealed { return true; }
     let owned = |t: &str| matches!(t, "string" | "option<string>" | "vec<i64>" | "vec<bool>" | "vec<string>")
         || host_plain_record_vector(tt, t).is_some();
     !crate::gtype::is_tuple_name(ty) && s.tparams.is_empty()
@@ -1731,7 +1744,7 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
+        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -1813,7 +1826,7 @@ fn field_index(tt: &TypeTable, ty: &str, variant: Option<&str>, i: usize, c: boo
 /// W(T): number of i64 words in the external (pruv_abi_*) form.  Memoized per type table (a nested generic value
 /// would otherwise recompute every subtree: quadratic).
 pub fn words(tt: &TypeTable, ty: &str) -> R<usize> {
-    if tuple_descriptor(tt, ty) || ty == "vec<string>" { return Ok(3); }
+    if tuple_descriptor(tt, ty) || matches!(ty, "vec<string>" | "array_bool") { return Ok(3); }
     if crate::intwidth::is_narrow(ty) {
         return Ok(1);
     }
@@ -13235,6 +13248,12 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     }
     for (i, f) in prog.functions.iter().enumerate() {
         let types = std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str()));
+        // R-6f-20: a sealed host entry takes the general adapter, which has no f64 slice or vector form
+        if types.clone().any(|k| matches!(k, ARRAY_F64 | "vec<f64>")) && sealed_signature(f, table.get_or_insert_with(|| new_tt(prog)))
+            // legacy: the same test bindings.rs uses to export a pruv_abi_* wrapper
+            && prog.explicit.as_ref().map_or_else(|| is_host_abi_fn(f, table.get_or_insert_with(|| new_tt(prog)), false, false), |m| m.fns[i].host_entry) {
+            note(f.line, f.col);
+        }
         if types.clone().any(|k| holds(&crate::gtype::GType::from_key(k), &records)) {
             let host = prog.explicit.as_ref().map_or_else(|| {
                 !is_internal_fn(f, table.get_or_insert_with(|| new_tt(prog))) && !is_coll_fn(f)
@@ -13252,7 +13271,7 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                     p.mode_pos.is_none() && scalar(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_bool" | "str")
                 ))
             } else {
-                !host || (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
+                !host || sealed_signature(f, table.get_or_insert_with(|| new_tt(prog))) || (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
                     && f.params.iter().all(|p| {
                         if p.take { return p.ty == "vec<f64>" && p.mode_pos.is_none(); }
                         flat(&p.ty) || p.mode_pos.is_none() && (scalar(&p.ty)
@@ -13497,7 +13516,7 @@ fn is_coll_fn(f: &Function) -> bool {
 }
 
 pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
-    std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty|
+    !sealed_signature(f, tt) && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty|
         matches!(ty.as_str(), "f64" | ARRAY_F64 | "vec<f64>") || tt.decl(ty).is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls)))
 }
 
@@ -13984,7 +14003,7 @@ pub fn gen_llvm_with_specializations(
         // P12a: only a host entry or a foreign fn is a host boundary; a module `pub` function is internal
         // An owned Rust entry has no C layout even when a record also contains narrow fields.
         let owned_host = mark.is_some_and(|m| m.host_entry)
-            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() })
+            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() })
                 || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
