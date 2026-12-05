@@ -1,0 +1,771 @@
+// LMAP-EU: Lair 5ee126a9 src/backend/restore.ts (the decision halves of safeEntry, inspectRecordsBackup's manifest shape,
+// file list and table compare, findJobUpgradeBackup, applied / applyRestorePlan, leftoverContents, listRestoreLeftovers'
+// order, removeRestoreLeftover, readLastRestore) and src/backend/backup.ts (tagOutcome, backupOutcomeOf, UPDATE_JOB_ID,
+// upgradeBackupFolder, upgradeBackupName), in the shape of hand/restorerec.rs. The host passes per-field values and flags
+// (README.md "Entries"). `Date.parse` is `ms_from_iso` of the shared isotime lib (bench/l3/lib/isotime.pruv, README KD-1).
+mod isotime;
+
+const LIST_LIMIT: i64 = 1073741824;
+const TWO31: i64 = 2147483648;
+
+// STORE_VERSION (store.ts:6066)
+pub fn store_version() -> i64
+  ensures result == 66
+{
+  return 66;
+}
+
+// ARCHIVE_VERSION (migrate/archive-db.ts:10)
+pub fn archive_version() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+// MANIFEST_LIMIT (restore.ts:20), in UTF-16 units of the manifest text
+pub fn manifest_limit() -> i64
+  ensures result == 52428800
+{
+  return 50 * 1024 * 1024;
+}
+
+// the UTF-16 length of a UTF-8 text: one unit per non-continuation byte, two for a 4-byte lead
+fn utf16_len(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= n && n <= 2 * i
+    decreases len(s) - i
+  {
+    if s[i] < 128 || s[i] >= 192 {
+      n = n + 1;
+    }
+    if s[i] >= 240 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn hex_lower(c: i64) -> bool
+  ensures result == ((48 <= c && c <= 57) || (97 <= c && c <= 102))
+{
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+}
+
+// `/^[a-f\d]{64}$/` on s[at..at + n] when n == 64
+fn hex64(s: str, at: i64, n: i64) -> bool
+  requires 0 <= at && 0 <= n && at + n <= len(s)
+  ensures result ==> n == 64
+  ensures result ==> (forall q in 0..64: hex_lower(s[at + q]))
+{
+  if n != 64 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < 64
+    invariant 0 <= k && k <= 64
+    invariant forall q in 0..k: hex_lower(s[at + q])
+    decreases 64 - k
+  {
+    if !hex_lower(s[at + k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// safeEntry: a manifest file path under archive/ (when the manifest has an archive) or the four data folders
+pub fn safe_entry(path: str, archive: bool) -> bool
+  ensures len(path) == 0 ==> !result
+  ensures len(path) > 0 && path[0] == 47 ==> !result
+  ensures result ==> len(path) >= 8
+  ensures result ==> (forall q in 0..len(path): path[q] != 0 && path[q] != 92)
+{
+  let n: i64 = len(path);
+  if n == 0 || utf16_len(path) > 4096 || path[0] == 47 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall q in 0..i: path[q] != 0 && path[q] != 92
+    decreases n - i
+  {
+    if path[i] == 0 || path[i] == 92 {
+      return false;
+    }
+    i = i + 1;
+  }
+  // the first part
+  let mut e: i64 = 0;
+  while e < n && path[e] != 47
+    invariant 0 <= e && e <= n
+    decreases n - e
+  {
+    e = e + 1;
+  }
+  if e == 7 && eq_range(path, 0, "archive", 0, 7) {
+    if !archive {
+      return false;
+    }
+    if n == 22 && eq_range(path, 0, "archive/archive.sqlite", 0, 22) {
+      return true;
+    }
+    // archive/files/<2 hex>/<64 hex starting with those 2>, exactly four parts
+    if n != 8 + 6 + 3 + 64 || !eq_range(path, 8, "files/", 0, 6) || path[16] != 47 {
+      return false;
+    }
+    return hex_lower(path[14]) && hex_lower(path[15]) && hex64(path, 17, 64) && path[17] == path[14]
+      && path[18] == path[15];
+  }
+  if !(e == 11 && eq_range(path, 0, "attachments", 0, 11)) && !(e == 8 && eq_range(path, 0, "outcomes", 0, 8))
+    && !(e == 15 && eq_range(path, 0, "project-sources", 0, 15)) && !(e == 6 && eq_range(path, 0, "boards", 0, 6)) {
+    return false;
+  }
+  if e == n {
+    return false;
+  }
+  // every later part non-empty and not starting with '.'
+  let mut s: i64 = e + 1;
+  while s <= n
+    invariant 7 <= s && s <= n
+    decreases n + 1 - s
+  {
+    if s == n || path[s] == 47 || path[s] == 46 {
+      return false;
+    }
+    let mut t: i64 = s;
+    while t < n && path[t] != 47
+      invariant s <= t && t <= n
+      decreases n - t
+    {
+      t = t + 1;
+    }
+    if t == n {
+      return true;
+    }
+    s = t + 1;
+  }
+  return true;
+}
+
+// one manifest file item (restore.ts:127): the host passes "" for a non-string path or sha256
+pub fn file_item_ok(path: str, size_safe: bool, sha: str, archive: bool) -> bool
+  ensures !size_safe ==> !result
+  ensures len(sha) != 64 ==> !result
+  ensures result ==> len(path) >= 8
+{
+  return safe_entry(path, archive) && !(archive && len(path) == 22 && eq_range(path, 0, "archive/archive.sqlite", 0, 22))
+    && size_safe && hex64(sha, 0, len(sha));
+}
+
+// `bytes += file.size` over the checked files; -1 past 2^62 (README KD-3)
+pub fn bytes_sum(sizes: [i64]) -> i64
+  requires forall q in 0..len(sizes): 0 <= sizes[q] && sizes[q] <= 9007199254740992
+  ensures -1 <= result && result <= 4611686018427387904
+  ensures len(sizes) == 0 ==> result == 0
+{
+  let mut s: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(sizes)
+    invariant 0 <= k && k <= len(sizes) && 0 <= s && s <= 4611686018427387904 && (k == 0 ==> s == 0)
+    decreases len(sizes) - k
+  {
+    s = s + sizes[k];
+    if s > 4611686018427387904 {
+      return -1;
+    }
+    k = k + 1;
+  }
+  return s;
+}
+
+// inspectRecordsBackup's manifest checks in the TS order. Codes: 0 ok, 1 notManifest, 2 notOurManifest,
+// 3 backupUnverified, 4 attachmentsShape, 5 newerBackup, 6 archiveShape, 7 archiveNewer, 8 TypeError (a `null` manifest).
+// Texts are "" when the field is not a string; `uv_ceil` is ceil(database.userVersion) clamped to i64.
+pub fn manifest_code(raw_units: i64, parsed: bool, is_null: bool, format: str, version_one: bool, db_truthy: bool,
+                     db_file: str, uv_is_num: bool, tables_truthy: bool, files_array: bool, created_is_str: bool,
+                     integrity: str, matches_true: bool, missing_array: bool, uv_ceil: i64, ar_present: bool,
+                     ar_object: bool, ar_file: str, ar_uv_safe: bool, ar_uv: i64, ar_integrity_is_str: bool,
+                     ar_integrity: str, ar_size_safe: bool, ar_sha: str, ar_files_safe: bool) -> i64
+  ensures 0 <= result && result <= 8
+  ensures (raw_units > 52428800 || !parsed) ==> result == 1
+  ensures result == 1 ==> (raw_units > 52428800 || !parsed)
+  ensures (raw_units <= 52428800 && parsed && is_null) ==> result == 8
+  ensures result == 8 ==> is_null
+  ensures (result != 1 && result != 8 && (!version_one || !db_truthy || !uv_is_num || !tables_truthy || !files_array
+           || !created_is_str)) ==> result == 2
+  ensures result == 0 ==> (matches_true && missing_array && uv_ceil <= 66)
+  ensures (result == 0 && ar_present) ==> (ar_object && ar_uv_safe && 0 <= ar_uv && ar_uv <= 1 && ar_integrity_is_str
+                                          && ar_size_safe && ar_files_safe && len(ar_sha) == 64)
+  ensures result == 5 ==> uv_ceil > 66
+  ensures result == 7 ==> ar_uv > 1
+{
+  if raw_units > manifest_limit() || !parsed {
+    return 1;
+  }
+  if is_null {
+    return 8;
+  }
+  if !string_eq(format, "lair-next-records-backup") || !version_one || !db_truthy || !string_eq(db_file, "lair.sqlite")
+    || !uv_is_num || !tables_truthy || !files_array || !created_is_str {
+    return 2;
+  }
+  if !string_eq(integrity, "ok") || !matches_true {
+    return 3;
+  }
+  if !missing_array {
+    return 4;
+  }
+  if uv_ceil > store_version() {
+    return 5;
+  }
+  if ar_present {
+    if !ar_object || !string_eq(ar_file, "archive/archive.sqlite") || !ar_uv_safe || ar_uv < 0 || !ar_integrity_is_str
+      || !ar_size_safe || !hex64(ar_sha, 0, len(ar_sha)) || !ar_files_safe {
+      return 6;
+    }
+    if !string_eq(ar_integrity, "ok") {
+      return 3;
+    }
+    if ar_uv > archive_version() {
+      return 7;
+    }
+  }
+  return 0;
+}
+
+// the table digest compare (restore.ts:146 and :420): every name of either side has the same rows and sha256.
+// a side: rows (i64::MIN undefined, i64::MIN + 1 a non-integer), sha kind (0 undefined, 1 string, 2 other) + text.
+// b (the digest) has integer rows and string sha256 for every name it lists.
+pub fn tables_match(a_names: Vec<String>, a_rows: [i64], a_sha_kind: [i64], a_sha: Vec<String>, b_names: Vec<String>,
+                    b_rows: [i64], b_sha: Vec<String>) -> bool
+  requires len(a_rows) == len(a_names) && len(a_sha_kind) == len(a_names) && len(a_sha) == len(a_names)
+  requires len(b_rows) == len(b_names) && len(b_sha) == len(b_names)
+  ensures (len(a_names) == 0 && len(b_names) == 0) ==> result
+  ensures (len(a_names) == 0 && len(b_names) > 0) ==> !result
+  ensures (len(a_names) > 0 && len(b_names) == 0 && (a_rows[0] != 0 - 9223372036854775807 - 1 || a_sha_kind[0] != 0))
+          ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(a_names)
+    invariant 0 <= i && i <= len(a_names)
+    invariant (len(b_names) == 0 && i > 0) ==> (a_rows[0] == 0 - 9223372036854775807 - 1 && a_sha_kind[0] == 0)
+    decreases len(a_names) - i
+  {
+    let mut j: i64 = 0;
+    while j < len(b_names) && !string_eq(vec_get::<String>(b_names, j), vec_get::<String>(a_names, i))
+      invariant 0 <= j && j <= len(b_names)
+      decreases len(b_names) - j
+    {
+      j = j + 1;
+    }
+    if j == len(b_names) {
+      if a_rows[i] != 0 - 9223372036854775807 - 1 || a_sha_kind[i] != 0 {
+        return false;
+      }
+    } else if a_rows[i] != b_rows[j] || a_sha_kind[i] != 1
+      || !string_eq(vec_get::<String>(a_sha, i), vec_get::<String>(b_sha, j)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  let mut v: i64 = 0;
+  while v < len(b_names)
+    invariant 0 <= v && v <= len(b_names) && (len(a_names) == 0 ==> v == 0)
+    decreases len(b_names) - v
+  {
+    let mut u: i64 = 0;
+    while u < len(a_names) && !string_eq(vec_get::<String>(a_names, u), vec_get::<String>(b_names, v))
+      invariant 0 <= u && u <= len(a_names)
+      decreases len(a_names) - u
+    {
+      u = u + 1;
+    }
+    if u == len(a_names) {
+      return false;
+    }
+    v = v + 1;
+  }
+  return true;
+}
+
+// UPDATE_JOB_ID (backup.ts:520): 8-4-4-4-12 ASCII hex, either case
+pub fn update_job_id(id: str) -> bool
+  ensures len(id) != 36 ==> !result
+  ensures result ==> (id[8] == 45 && id[13] == 45 && id[18] == 45 && id[23] == 45)
+  ensures result ==> (forall q in 0..36: (q == 8 || q == 13 || q == 18 || q == 23 || id[q] != 45))
+{
+  if len(id) != 36 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < 36
+    invariant 0 <= k && k <= 36
+    invariant forall q in 0..k: (((q == 8 || q == 13 || q == 18 || q == 23) && id[q] == 45)
+                                 || (q != 8 && q != 13 && q != 18 && q != 23 && id[q] != 45))
+    decreases 36 - k
+  {
+    let c: i64 = id[k];
+    if k == 8 || k == 13 || k == 18 || k == 23 {
+      if c != 45 {
+        return false;
+      }
+    } else if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70)) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// the end of the digit run starting at `at` (== at when there is none)
+fn run_end(s: str, at: i64) -> i64
+  requires 0 <= at && at <= len(s)
+  ensures at <= result && result <= len(s)
+  ensures result < len(s) ==> (s[result] < 48 || s[result] > 57)
+{
+  let mut k: i64 = at;
+  while k < len(s) && s[k] >= 48 && s[k] <= 57
+    invariant at <= k && k <= len(s)
+    decreases len(s) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// the value of the digit run starting at `at`, saturated at 2^31 - 1
+fn run_value(s: str, at: i64) -> i64
+  requires 0 <= at && at <= len(s)
+  ensures 0 <= result && result <= 2147483647
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = at;
+  while k < len(s) && s[k] >= 48 && s[k] <= 57
+    invariant at <= k && k <= len(s) && 0 <= v && v <= 2147483647
+    decreases len(s) - k
+  {
+    v = v * 10 + (s[k] - 48);
+    if v > 2147483647 {
+      v = 2147483647;
+    }
+    k = k + 1;
+  }
+  return v;
+}
+
+// upgradeBackupName: `^lair-backup-\d{8}-\d{6}-format(\d+)-to-(\d+)(?:-\d+)?$` -> from * 2^31 + to, or -1 (README KD-4)
+pub fn upgrade_name(name: str) -> i64
+  ensures -1 <= result && result <= 2147483647 * 2147483648 + 2147483647
+  ensures len(name) < 39 ==> result == -1
+  ensures result >= 0 ==> (name[0] == 108 && name[11] == 45 && name[20] == 45 && name[27] == 45)
+{
+  let n: i64 = len(name);
+  if n < 12 + 8 + 1 + 6 + 7 || !eq_range(name, 0, "lair-backup-", 0, 12) || name[20] != 45
+    || !eq_range(name, 27, "-format", 0, 7) {
+    return -1;
+  }
+  if run_end(name, 12) != 20 {
+    return -1;
+  }
+  if run_end(name, 21) != 27 {
+    return -1;
+  }
+  let e: i64 = run_end(name, 34);
+  if e == 34 || e + 4 > n || !eq_range(name, e, "-to-", 0, 4) {
+    return -1;
+  }
+  let f: i64 = run_end(name, e + 4);
+  if f == e + 4 {
+    return -1;
+  }
+  if f < n {
+    if name[f] != 45 {
+      return -1;
+    }
+    let g: i64 = run_end(name, f + 1);
+    if g == f + 1 || g != n {
+      return -1;
+    }
+  }
+  return run_value(name, 34) * TWO31 + run_value(name, e + 4);
+}
+
+// upgradeBackupFolder of a normalized path (no trailing '/', no '.' / '..' part): join(dirname, basename + suffix)
+pub fn upgrade_backup_folder(dir: str) -> String ! alloc
+  requires len(dir) < LIST_LIMIT
+  ensures len(result) == len(dir) + 18
+{
+  let mut s: String = string_with_capacity(len(dir) + 24);
+  s = string_push_str(move s, dir);
+  s = string_push_str(move s, " 갱신 전 백업");
+  return move s;
+}
+
+// findJobUpgradeBackup over the readdir entries in order: the index of the picked backup, or -1.
+// `kinds` / `created` / `updates` are "" when not a string; has_manifest 0 when readManifestObject gave null or threw.
+pub fn job_backup_pick(job_id: str, format: i64, names: Vec<String>, is_dir: [i64], has_manifest: [i64],
+                       kinds: Vec<String>, created: Vec<String>, created_str: [i64], updates: Vec<String>,
+                       update_str: [i64]) -> i64
+  requires len(is_dir) == len(names) && len(has_manifest) == len(names) && len(kinds) == len(names)
+  requires len(created) == len(names) && len(created_str) == len(names) && len(updates) == len(names)
+  requires len(update_str) == len(names)
+  ensures -1 <= result && result < len(names)
+  ensures len(job_id) != 36 ==> result == -1
+  ensures result >= 0 ==> (is_dir[result] == 1 && has_manifest[result] == 1 && created_str[result] == 1
+                           && update_str[result] == 1)
+{
+  if !update_job_id(job_id) {
+    return -1;
+  }
+  let mut best: i64 = -1;
+  let mut best_at: i64 = 0;
+  let mut has_other: bool = false;
+  let mut newest_other: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && -1 <= best && best < i
+    invariant best >= 0 ==> (is_dir[best] == 1 && has_manifest[best] == 1 && created_str[best] == 1
+                             && update_str[best] == 1)
+    decreases len(names) - i
+  {
+    if is_dir[i] == 1 {
+      let nm: i64 = upgrade_name(vec_get::<String>(names, i));
+      if nm >= 0 && nm % TWO31 == format && has_manifest[i] == 1
+        && string_eq(vec_get::<String>(kinds, i), "lair-next-records-backup") && created_str[i] == 1 {
+        match crate::isotime::ms_from_iso(vec_get::<String>(created, i)) {
+          Some(at) => {
+            if update_str[i] != 1 || !string_eq(vec_get::<String>(updates, i), job_id) {
+              if !has_other || at > newest_other {
+                newest_other = at;
+              }
+              has_other = true;
+            } else if nm / TWO31 <= store_version() && (best < 0 || at > best_at) {
+              best = i;
+              best_at = at;
+            }
+          },
+          None => {}
+        }
+      }
+    }
+    i = i + 1;
+  }
+  if best >= 0 && (!has_other || newest_other <= best_at) {
+    return best;
+  }
+  return -1;
+}
+
+// applyRestorePlan's plan.backup check: posix `isAbsolute(p) && normalize(p) === p`
+pub fn plan_path_ok(path: str) -> bool
+  ensures len(path) == 0 ==> !result
+  ensures len(path) > 0 && path[0] != 47 ==> !result
+  ensures (len(path) == 1 && path[0] == 47) ==> result
+  ensures (len(path) >= 2 && path[1] == 47) ==> !result
+{
+  let n: i64 = len(path);
+  if n == 0 || path[0] != 47 {
+    return false;
+  }
+  let mut s: i64 = 1;
+  while s < n
+    invariant 1 <= s && s <= n + 1
+    invariant s <= n ==> path[s - 1] == 47
+    invariant (n >= 2 && path[1] == 47) ==> s == 1
+    decreases n + 1 - s
+  {
+    let mut t: i64 = s;
+    while t < n && path[t] != 47
+      invariant s <= t && t <= n
+      invariant forall q in s..t: path[q] != 47
+      decreases n - t
+    {
+      t = t + 1;
+    }
+    let w: i64 = t - s;
+    if w == 0 || (w == 1 && path[s] == 46) || (w == 2 && path[s] == 46 && path[s + 1] == 46) {
+      return false;
+    }
+    s = t + 1;
+  }
+  return true;
+}
+
+// `backup.path === data || backup.path.startsWith(data + sep)` (posix sep)
+pub fn inside_data(path: str, data: str) -> bool
+  ensures len(path) < len(data) ==> !result
+  ensures (len(path) > len(data) && path[len(data)] != 47) ==> !result
+{
+  if len(path) == len(data) && eq_range(path, 0, data, 0, len(data)) {
+    return true;
+  }
+  return len(path) > len(data) && eq_range(path, 0, data, 0, len(data)) && path[len(data)] == 47;
+}
+
+// applyRestorePlan's result: -1 null (no plan), else key * 8 + outcome * 2 + ok.
+// read: 0 ENOENT, 1 unreadable, 2 parsed; fail_at: 0 none, 1 before the swap, 2 after it.
+// keys: 1 planUnreadable, 2 interruptedStuck, 3 interruptedRolledBack, 4 restored, 5 failedRolledBack, 6 failedStuck;
+// outcomes: 0 restored, 1 rolled-back, 2 stuck.
+pub fn apply_result(read: i64, swapping_phase: bool, fail_at: i64, rollback_failed: bool) -> i64
+  ensures read == 0 ==> result == -1
+  ensures read == 1 ==> result == 10
+  ensures (read != 0 && read != 1 && swapping_phase && rollback_failed) ==> result == 20
+  ensures (read != 0 && read != 1 && swapping_phase && !rollback_failed) ==> result == 26
+  ensures (read != 0 && read != 1 && !swapping_phase && fail_at == 0) ==> result == 33
+  ensures (read != 0 && read != 1 && !swapping_phase && fail_at == 2 && rollback_failed) ==> result == 52
+  ensures (read != 0 && read != 1 && !swapping_phase && fail_at != 0 && !(fail_at == 2 && rollback_failed))
+          ==> result == 42
+{
+  if read == 0 {
+    return -1;
+  }
+  if read == 1 {
+    return 1 * 8 + 1 * 2;
+  }
+  if swapping_phase {
+    if rollback_failed {
+      return 2 * 8 + 2 * 2;
+    }
+    return 3 * 8 + 1 * 2;
+  }
+  if fail_at == 0 {
+    return 4 * 8 + 0 * 2 + 1;
+  }
+  if fail_at == 2 && rollback_failed {
+    return 6 * 8 + 2 * 2;
+  }
+  return 5 * 8 + 1 * 2;
+}
+
+// LEFTOVER: `^\.restore-(old|staging)-(\d{8})-(\d{6})$` -> stamp (14 digits as one number) * 2 + kind (0 old, 1 staging).
+// The clamp never fires on 14 digits; it gives the loop its bound.
+pub fn leftover_parse(name: str) -> i64
+  ensures -1 <= result && result <= 2 * 99999999999999 + 1
+  ensures (len(name) != 28 && len(name) != 32) ==> result == -1
+  ensures result >= 0 ==> (name[0] == 46 && name[len(name) - 7] == 45)
+{
+  let n: i64 = len(name);
+  if n < 9 || !eq_range(name, 0, ".restore-", 0, 9) {
+    return -1;
+  }
+  let mut kind: i64 = 0;
+  let mut at: i64 = 13;
+  if n >= 13 && eq_range(name, 9, "old-", 0, 4) {
+    kind = 0;
+    at = 13;
+  } else if n >= 17 && eq_range(name, 9, "staging-", 0, 8) {
+    kind = 1;
+    at = 17;
+  } else {
+    return -1;
+  }
+  if n != at + 15 || name[at + 8] != 45 {
+    return -1;
+  }
+  let mut v: i64 = 0;
+  let mut k: i64 = at;
+  while k < n
+    invariant at <= k && k <= n && 0 <= v && v <= 99999999999999
+    decreases n - k
+  {
+    if k != at + 8 {
+      if name[k] < 48 || name[k] > 57 {
+        return -1;
+      }
+      v = v * 10 + (name[k] - 48);
+      if v > 99999999999999 {
+        v = 99999999999999;
+      }
+    }
+    k = k + 1;
+  }
+  return v * 2 + kind;
+}
+
+fn has_prefix(s: str, p: str) -> bool
+  ensures result ==> len(s) >= len(p)
+{
+  let n: i64 = len(s);
+  let m: i64 = len(p);
+  if n == m && eq_range(s, 0, p, 0, m) {
+    return true;
+  }
+  if n > m && eq_range(s, 0, p, 0, m) && s[m] == 45 {
+    return true;
+  }
+  return n >= m + 5 && eq_range(s, 0, p, 0, m) && eq_range(s, m, ".new-", 0, 5);
+}
+
+// leftoverContents' `has` per part of one name: bit 0 lair.sqlite, 1 attachments, 2 outcomes, 3 project-sources,
+// 4 boards, 5 archive
+pub fn leftover_bits(name: str) -> i64
+  ensures 0 <= result && result <= 63
+  ensures len(name) < 6 ==> result == 0
+{
+  let mut bits: i64 = 0;
+  if has_prefix(name, "lair.sqlite") {
+    bits = bits + 1;
+  }
+  if has_prefix(name, "attachments") {
+    bits = bits + 2;
+  }
+  if has_prefix(name, "outcomes") {
+    bits = bits + 4;
+  }
+  if has_prefix(name, "project-sources") {
+    bits = bits + 8;
+  }
+  if has_prefix(name, "boards") {
+    bits = bits + 16;
+  }
+  if has_prefix(name, "archive") {
+    bits = bits + 32;
+  }
+  return bits;
+}
+
+// leftoverContents: the parts any name of the folder has
+pub fn leftover_contents(names: Vec<String>) -> i64
+  ensures 0 <= result && result <= 63
+  ensures len(names) == 0 ==> result == 0
+{
+  let mut bits: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(names)
+    invariant 0 <= k && k <= len(names) && 0 <= bits && bits <= 63 && (k == 0 ==> bits == 0)
+    decreases len(names) - k
+  {
+    bits = bits | leftover_bits(vec_get::<String>(names, k));
+    k = k + 1;
+  }
+  return bits;
+}
+
+// listRestoreLeftovers' order: indices newest first, ties keep the earlier (stable bottom-up merge sort, README KD-2)
+pub fn leftover_order(ms: [i64]) -> Vec<i64> ! alloc
+  requires len(ms) < LIST_LIMIT
+  ensures len(result) == len(ms)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ms)
+{
+  let n: i64 = len(ms);
+  let mut src: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout src, n);
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(src) == k
+    invariant forall q in 0..len(src): 0 <= src[q] && src[q] < n
+    decreases n - k
+  {
+    src = vec_push::<i64>(move src, k);
+    k = k + 1;
+  }
+  let mut width: i64 = 1;
+  while width < n
+    invariant 1 <= width && len(src) == n
+    invariant forall q in 0..len(src): 0 <= src[q] && src[q] < n
+    decreases n - width
+  {
+    let mut dst: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout dst, n);
+    let mut lo: i64 = 0;
+    while lo < n
+      invariant 0 <= lo && lo <= n && len(dst) == lo && len(src) == n
+      invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < n
+      decreases n - lo
+    {
+      let mut mid: i64 = n;
+      if lo + width < n {
+        mid = lo + width;
+      }
+      let mut hi: i64 = n;
+      if mid + width < n {
+        hi = mid + width;
+      }
+      let mut a: i64 = lo;
+      let mut b: i64 = mid;
+      while a < mid || b < hi
+        invariant lo <= a && a <= mid && mid <= b && b <= hi && hi <= n && len(dst) == a + b - mid && len(src) == n
+        invariant forall q in 0..len(dst): 0 <= dst[q] && dst[q] < n
+        decreases (mid - a) + (hi - b)
+      {
+        if b >= hi || (a < mid && ms[vec_get::<i64>(src, a)] >= ms[vec_get::<i64>(src, b)]) {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, a));
+          a = a + 1;
+        } else {
+          dst = vec_push::<i64>(move dst, vec_get::<i64>(src, b));
+          b = b + 1;
+        }
+      }
+      lo = hi;
+    }
+    src = move dst;
+    width = width * 2;
+  }
+  return move src;
+}
+
+// removeRestoreLeftover's checks: 1 pick, 2 planned, 3 gone, 4 rethrow, 5 notLeftover, 0 go on.
+// lstat_state: 0 ok, 1 ENOENT, 2 another error; the name is "" when it is not a string.
+pub fn remove_code(name: str, plan_exists: bool, lstat_state: i64, is_dir: bool, is_link: bool, real_same: bool) -> i64
+  ensures 0 <= result && result <= 5
+  ensures (len(name) != 28 && len(name) != 32) ==> result == 1
+  ensures (result != 1 && plan_exists) ==> result == 2
+  ensures (result != 1 && !plan_exists && lstat_state == 1) ==> result == 3
+  ensures result == 0 ==> (lstat_state == 0 && is_dir && !is_link && real_same)
+  ensures (result != 1 && !plan_exists && lstat_state == 0 && (!is_dir || is_link || !real_same)) ==> result == 5
+{
+  if leftover_parse(name) < 0 {
+    return 1;
+  }
+  if plan_exists {
+    return 2;
+  }
+  if lstat_state == 1 {
+    return 3;
+  }
+  if lstat_state != 0 {
+    return 4;
+  }
+  if !is_dir || is_link || !real_same {
+    return 5;
+  }
+  return 0;
+}
+
+// readLastRestore's outcome: restored 0, rolled-back 1, stuck 2, else -1 (left out)
+pub fn restore_outcome(text: str) -> i64
+  ensures -1 <= result && result <= 2
+  ensures (len(text) != 8 && len(text) != 11 && len(text) != 5) ==> result == -1
+{
+  if len(text) == 8 && eq_range(text, 0, "restored", 0, 8) {
+    return 0;
+  }
+  if len(text) == 11 && eq_range(text, 0, "rolled-back", 0, 11) {
+    return 1;
+  }
+  if len(text) == 5 && eq_range(text, 0, "stuck", 0, 5) {
+    return 2;
+  }
+  return -1;
+}
+
+// tagOutcome: tag a non-null object that has no `backupOutcome` key yet
+pub fn tag_outcome(is_object: bool, has_key: bool) -> bool
+  ensures result == (is_object && !has_key)
+{
+  return is_object && !has_key;
+}
+
+// backupOutcomeOf: the value is used when its `kind` is a string
+pub fn outcome_of(kind_is_str: bool) -> bool
+  ensures result == kind_is_str
+{
+  return kind_is_str;
+}
