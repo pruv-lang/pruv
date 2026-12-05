@@ -1,0 +1,330 @@
+pub fn compare_w() -> i64
+  ensures result == 96
+{ return 96; }
+pub fn compare_h() -> i64
+  ensures result == 54
+{ return 54; }
+pub fn cell_diff() -> i64
+  ensures result == 24
+{ return 24; }
+pub fn cell_count() -> i64
+  ensures result == 6
+{ return 6; }
+pub fn candidate_gap_ms() -> i64
+  ensures result == 500
+{ return 500; }
+pub fn interval_ms() -> i64
+  ensures result == 5000
+{ return 5000; }
+pub fn candidate_pool() -> usize
+  ensures result == 24
+{ return 24; }
+pub fn scene_slices() -> i64
+  ensures result == 6
+{ return 6; }
+pub fn clip_frames() -> usize
+  ensures result == 8
+{ return 8; }
+
+fn inner_kind(kind: i64) -> bool
+  ensures result == (kind != 0 && kind != 3)
+{ return kind != 0 && kind != 3; }
+
+fn clamp_ms(ms: i64) -> i64
+  ensures 0 <= result && result <= 1099511627776
+  ensures ms < 0 ==> result == 0
+  ensures ms > 1099511627776 ==> result == 1099511627776
+  ensures 0 <= ms && ms <= 1099511627776 ==> result == ms
+{
+    if ms < 0 { return 0; }
+    if ms > 1099511627776 { return 1099511627776; }
+    return ms;
+}
+
+pub fn trim_plan(ms: [i64], score: [i64], kind: [i64]) -> i64 ! alloc
+  requires len(ms) == len(score) && len(ms) == len(kind)
+  ensures len(ms) <= 24 ==> result == -1
+  ensures result == -1 || (0 <= result && result < len(ms) && kind[result] != 0 && kind[result] != 3)
+  ensures len(ms) > 24 && result == -1 ==> (forall a in 0..len(kind): forall b in a + 1..len(kind): kind[a] == 0 || kind[a] == 3 || kind[b] == 0 || kind[b] == 3)
+{
+    let n: i64 = len(ms);
+    if n <= i64(candidate_pool()) { return -1; }
+    let mut inner: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(inner) <= i
+      invariant forall k in 0..len(inner): 0 <= inner[k] && inner[k] < n && kind[inner[k]] != 0 && kind[inner[k]] != 3
+      invariant len(inner) == 0 ==> (forall k in 0..i: kind[k] == 0 || kind[k] == 3)
+      invariant len(inner) == 1 ==> (forall k in 0..i: kind[k] == 0 || kind[k] == 3 || k == inner[0])
+      decreases n - i
+    {
+        if inner_kind(kind[i]) { inner = vec_push::<i64>(move inner, i); }
+        i = i + 1;
+    }
+    let m: i64 = len(inner);
+    if m < 2 {
+        assert forall a in 0..n: forall b in a + 1..n: kind[a] == 0 || kind[a] == 3 || kind[b] == 0 || kind[b] == 3;
+        return -1;
+    }
+    i = 1;
+    while i < m
+      invariant 1 <= i && i <= m && len(inner) == m
+      invariant forall k in 0..len(inner): 0 <= inner[k] && inner[k] < n && kind[inner[k]] != 0 && kind[inner[k]] != 3
+      decreases m - i
+    {
+        let mut j: i64 = i;
+        while j > 0 && ms[vec_get::<i64>(inner, j - 1)] > ms[vec_get::<i64>(inner, j)]
+          invariant 0 <= j && j <= i && len(inner) == m
+          invariant forall k in 0..len(inner): 0 <= inner[k] && inner[k] < n && kind[inner[k]] != 0 && kind[inner[k]] != 3
+          decreases j
+        {
+            swap(inout inner[j - 1], inout inner[j]);
+            j = j - 1;
+        }
+        i = i + 1;
+    }
+    let mut pair: i64 = 0;
+    let mut gap: i64 = clamp_ms(ms[vec_get::<i64>(inner, 1)]) - clamp_ms(ms[vec_get::<i64>(inner, 0)]);
+    i = 1;
+    while i < m - 1
+      invariant 1 <= i && i <= m - 1 && 0 <= pair && pair < i
+      decreases m - 1 - i
+    {
+        let next_gap: i64 = clamp_ms(ms[vec_get::<i64>(inner, i + 1)]) - clamp_ms(ms[vec_get::<i64>(inner, i)]);
+        if next_gap < gap {
+            pair = i;
+            gap = next_gap;
+        }
+        i = i + 1;
+    }
+    let first: i64 = vec_get::<i64>(inner, pair);
+    let second: i64 = vec_get::<i64>(inner, pair + 1);
+    if score[second] < score[first] { return second; }
+    return first;
+}
+
+fn frame_slice(ms: i64, d: i64) -> i64
+  requires 1 <= d && d <= 1099511627776
+{
+    if ms < 0 { return -1; }
+    if ms >= d { return scene_slices() - 1; }
+    return ms * scene_slices() / d;
+}
+
+pub fn select_plan(ms: [i64], score: [i64], kind: [i64], dur: i64) -> Vec<i64> ! alloc
+  requires len(ms) == len(score) && len(ms) == len(kind)
+  requires dur <= 1099511627776
+  ensures len(result) <= 8
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(ms)
+  ensures forall a in 0..len(result): forall b in a + 1..len(result): result[a] != result[b]
+  ensures len(ms) <= 8 ==> len(result) == len(ms)
+  ensures forall a in 0..len(result): forall b in a + 1..len(result): ms[result[a]] <= ms[result[b]]
+{
+    let n: i64 = len(ms);
+    let limit: i64 = i64(clip_frames());
+    let mut order: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(order) == i
+      invariant forall k in 0..len(order): 0 <= order[k] && order[k] < i
+      invariant forall a in 0..len(order): forall b in a + 1..len(order): order[a] != order[b]
+      invariant forall a in 0..len(order): forall b in a + 1..len(order): ms[order[a]] <= ms[order[b]]
+      decreases n - i
+    {
+        order = vec_push::<i64>(move order, i);
+        let mut j: i64 = i;
+        while j > 0 && ms[vec_get::<i64>(order, j - 1)] > ms[vec_get::<i64>(order, j)]
+          invariant 0 <= j && j <= i && len(order) == i + 1
+          invariant forall k in 0..len(order): 0 <= order[k] && order[k] < i + 1
+          invariant forall a in 0..len(order): forall b in a + 1..len(order): order[a] != order[b]
+          invariant forall a in 0..len(order): forall b in a + 1..len(order): (a != j && b != j) ==> ms[order[a]] <= ms[order[b]]
+          invariant forall b in j + 1..len(order): ms[order[j]] <= ms[order[b]]
+          decreases j
+        {
+            swap(inout order[j - 1], inout order[j]);
+            j = j - 1;
+        }
+        if j > 0 {
+            assert ms[order[j - 1]] <= ms[order[j]];
+            assert forall a in 0..j: ms[order[a]] <= ms[order[j]];
+        }
+        i = i + 1;
+    }
+    if n <= limit { return move order; }
+    let mut chosen: Vec<bool> = vec_new::<bool>();
+    let mut count: i64 = 0;
+    i = 0;
+    while i < n
+      invariant 0 <= count && count <= limit && 0 <= i && i <= n && len(chosen) == i
+      decreases n - i
+    {
+        let keep: bool = count < limit && !inner_kind(kind[i]);
+        chosen = vec_push::<bool>(move chosen, keep);
+        if keep { count = count + 1; }
+        i = i + 1;
+    }
+    let mut d: i64 = dur;
+    if d < 1 { d = 1; }
+    let mut slice: i64 = 0;
+    while slice < scene_slices() && count < limit
+      invariant 0 <= slice && slice <= 6 && 0 <= count && count <= limit && len(chosen) == n
+      decreases 6 - slice
+    {
+        let mut best: i64 = -1;
+        i = 0;
+        while i < n
+          invariant 0 <= i && i <= n && -1 <= best && best < i
+          decreases n - i
+        {
+            if !vec_get::<bool>(chosen, i) && inner_kind(kind[i]) && frame_slice(ms[i], d) == slice &&
+                (best < 0 || score[i] > score[best]) {
+                best = i;
+            }
+            i = i + 1;
+        }
+        if best >= 0 {
+            let was: bool = replace(inout chosen[best], true);
+            count = count + 1;
+        }
+        slice = slice + 1;
+    }
+    let mut left: Vec<i64> = vec_new::<i64>();
+    i = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(left) <= i
+      invariant forall k in 0..len(left): 0 <= left[k] && left[k] < i
+      decreases n - i
+    {
+        if !vec_get::<bool>(chosen, i) && inner_kind(kind[i]) {
+            let mut j: i64 = len(left);
+            left = vec_push::<i64>(move left, i);
+            let size: i64 = len(left);
+            while j > 0
+              invariant 0 <= j && j < size && len(left) == size
+              invariant forall k in 0..len(left): 0 <= left[k] && left[k] <= i
+              decreases j
+            {
+                let a: i64 = vec_get::<i64>(left, j - 1);
+                let b: i64 = vec_get::<i64>(left, j);
+                if score[a] > score[b] ||
+                    (score[a] == score[b] && ms[a] <= ms[b]) { break; }
+                swap(inout left[j - 1], inout left[j]);
+                j = j - 1;
+            }
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(left) && count < limit
+      invariant 0 <= i && i <= len(left) && len(chosen) == n && 0 <= count && count <= limit
+      decreases len(left) - i
+    {
+        let idx: i64 = vec_get::<i64>(left, i);
+        let was: bool = replace(inout chosen[idx], true);
+        count = count + 1;
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    i = 0;
+    while i < n && len(out) < limit
+      invariant 0 <= i && i <= n && len(out) <= limit
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < n
+      invariant forall a in 0..len(out): forall b in a + 1..len(out): out[a] != out[b]
+      invariant forall a in 0..len(out): forall b in i..n: out[a] != order[b] && ms[out[a]] <= ms[order[b]]
+      invariant forall a in 0..len(out): forall b in a + 1..len(out): ms[out[a]] <= ms[out[b]]
+      decreases n - i
+    {
+        let idx: i64 = vec_get::<i64>(order, i);
+        if vec_get::<bool>(chosen, idx) { out = vec_push::<i64>(move out, idx); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn gray_value(r: u8, g: u8, b: u8) -> i64
+  ensures 0 <= result && result <= 255
+  ensures result == ((i64(r) * 77 + i64(g) * 150 + i64(b) * 29) >> 8)
+{
+    return (i64(r) * 77 + i64(g) * 150 + i64(b) * 29) >> 8;
+}
+
+pub fn frame_score(data: [u8], previous: [u8], inout current: [u8], has_previous: bool) -> i64
+  requires len(previous) == len(current)
+  requires len(data) == 4 * len(current)
+  ensures 0 <= result && result <= len(current)
+  ensures !has_previous ==> result == 0
+  ensures forall k in 0..len(current): i64(current[k]) == ((i64(data[4 * k]) * 77 + i64(data[4 * k + 1]) * 150 + i64(data[4 * k + 2]) * 29) >> 8)
+  ensures has_previous && (forall k in 0..len(current): (i64(current[k]) - i64(previous[k]) >= 24 || i64(current[k]) - i64(previous[k]) <= -24)) ==> result == len(current)
+  ensures (forall k in 0..len(current): !(i64(current[k]) - i64(previous[k]) >= 24 || i64(current[k]) - i64(previous[k]) <= -24)) ==> result == 0
+{
+    let n: usize = usize(len(current));
+    let mut i: usize = 0;
+    let mut score: i64 = 0;
+    while i < n
+      invariant i <= n && len(current) == i64(n)
+      invariant 0 <= score && score <= i64(i)
+      invariant !has_previous ==> score == 0
+      invariant forall k in 0..i64(i): i64(current[k]) == ((i64(data[4 * k]) * 77 + i64(data[4 * k + 1]) * 150 + i64(data[4 * k + 2]) * 29) >> 8)
+      invariant has_previous && (forall k in 0..i64(i): (i64(current[k]) - i64(previous[k]) >= 24 || i64(current[k]) - i64(previous[k]) <= -24)) ==> score == i64(i)
+      invariant (forall k in 0..i64(i): !(i64(current[k]) - i64(previous[k]) >= 24 || i64(current[k]) - i64(previous[k]) <= -24)) ==> score == 0
+      decreases n - i
+    {
+        let pixel: usize = 4 * i;
+        let gray: i64 = gray_value(u8(data[pixel]), u8(data[pixel + 1]), u8(data[pixel + 2]));
+        current[i] = gray;
+        let diff: i64 = gray - i64(previous[i]);
+        if has_previous && (diff >= cell_diff() || diff <= -cell_diff()) { score = score + 1; }
+        i = i + 1;
+    }
+    return score;
+}
+
+pub fn candidate_kind(score: i64, ms: i64, last_ms: i64) -> i64
+  requires 0 <= ms && ms <= 1099511627776 && 0 <= last_ms && last_ms <= 1099511627776
+  ensures (result == 1) == (score >= 6 && ms - last_ms >= 500)
+  ensures (result == 2) == (!(score >= 6 && ms - last_ms >= 500) && ms - last_ms >= 5000)
+  ensures (result == -1) == (!(score >= 6 && ms - last_ms >= 500) && ms - last_ms < 5000)
+{
+    let gap: i64 = ms - last_ms;
+    if score >= cell_count() && gap >= candidate_gap_ms() { return 1; }
+    if gap >= interval_ms() { return 2; }
+    return -1;
+}
+
+pub fn candidate_score(kind: i64, score: i64) -> i64
+  ensures kind == 1 ==> result == score
+  ensures kind != 1 ==> result == 0
+{
+    if kind == 1 { return score; }
+    return 0;
+}
+
+pub fn poster_pick(score: [i64], kind: [i64]) -> i64
+  requires len(score) == len(kind)
+  ensures (result == -1) == (len(score) == 0)
+  ensures len(score) > 0 ==> (0 <= result && result < len(score))
+  ensures result >= 0 && score[result] > 0 ==> ((forall k in 0..len(score): score[k] <= score[result]) && (forall k in 0..result: score[k] < score[result]))
+  ensures result >= 0 && score[result] <= 0 ==> ((forall k in 0..len(score): score[k] <= 0) &&
+    ((kind[result] == 0 && (forall k in 0..result: kind[k] != 0)) || (result == 0 && (forall k in 0..len(kind): kind[k] != 0))))
+{
+    let n: i64 = len(score);
+    if n == 0 { return -1; }
+    let mut best: i64 = -1;
+    let mut start: i64 = -1;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && -1 <= best && best < i && -1 <= start && start < i
+      invariant best == -1 ==> (forall k in 0..i: score[k] <= 0)
+      invariant best >= 0 ==> (score[best] > 0 && (forall k in 0..i: score[k] <= score[best]) && (forall k in 0..best: score[k] < score[best]))
+      invariant start == -1 ==> (forall k in 0..i: kind[k] != 0)
+      invariant start >= 0 ==> (kind[start] == 0 && (forall k in 0..start: kind[k] != 0))
+      decreases n - i
+    {
+        if start < 0 && kind[i] == 0 { start = i; }
+        if score[i] > 0 && (best < 0 || score[i] > score[best]) { best = i; }
+        i = i + 1;
+    }
+    if best >= 0 { return best; }
+    if start >= 0 { return start; }
+    return 0;
+}
