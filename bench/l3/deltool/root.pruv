@@ -1,0 +1,182 @@
+// LMAP-FM: Lair d4ba65e3 src/backend/delegation/tool.ts (`workerMinutes`, `requestedInput`, `remainingMs`, the deadline
+// decision of `deadlineGuard`, `delegationMinutes`) and the constants of src/shared/contracts.ts:1085-1087 and
+// src/shared/delegation-write-limits.ts:4, in the shape of hand/deltool.rs. Records are per-field params with i64 mode /
+// kind codes (README "Entries"); `Date.parse(at)` + `Number.isFinite` is the isotime lib `ms_from_iso` (R-6k-1,
+// README KD-1). `now_ms` is a JS time value (|now| <= 8.64e15 ms) the host passes in place of `Date.now()`.
+mod isotime;
+
+const JS_TIME_MAX: i64 = 8640000000000000;
+// stored timeoutMinutes bound: minutes * 60000 + an ISO stamp + now stays below 2^53 (exact in a JS number)
+const MINUTES_BOUND: i64 = 1000000000;
+// mode codes: research 0, generate 1, write 2, check 3, command 4, any other text / absent 5
+const WRITE: i64 = 2;
+const CHECK: i64 = 3;
+const OTHER_MODE: i64 = 5;
+// value kind codes (host `typeof` / `Number.isInteger`): absent 0, integer 1, other number 2, not a number 3
+const ABSENT: i64 = 0;
+const INTEGER: i64 = 1;
+const OTHER_NUMBER: i64 = 2;
+const NOT_A_NUMBER: i64 = 3;
+// delegation_minutes error codes
+const NO_ERROR: i64 = 0;
+const RANGE_ERROR: i64 = 1;
+const MINUTE_MS: i64 = 60000;
+
+// ---------------------------------------------------------------- constants (contracts.ts:1085-1087, delegation-write-limits.ts:4)
+
+pub fn delegation_timeout_default() -> i64
+  ensures result == 15
+{
+  return 15;
+}
+
+pub fn check_timeout_default() -> i64
+  ensures result == 30
+{
+  return 30;
+}
+
+pub fn delegation_timeout_max() -> i64
+  ensures result == 120
+{
+  return 120;
+}
+
+pub fn write_timeout_default() -> i64
+  ensures result == 30
+{
+  return 30;
+}
+
+// ---------------------------------------------------------------- tool.ts
+
+// `workerMinutes` (tool.ts:38): the stored minutes, else the mode default
+pub fn worker_minutes(mode: i64, has_timeout: bool, timeout: i64) -> i64
+  ensures has_timeout ==> result == timeout
+  ensures !has_timeout && mode == WRITE ==> result == 30
+  ensures !has_timeout && mode == CHECK ==> result == 30
+  ensures !has_timeout && mode != WRITE && mode != CHECK ==> result == 15
+{
+  if has_timeout {
+    return timeout;
+  }
+  if mode == WRITE {
+    return write_timeout_default();
+  }
+  if mode == CHECK {
+    return check_timeout_default();
+  }
+  return delegation_timeout_default();
+}
+
+// `requestedInput` (tool.ts:41): keep mask [target, role, mode code or -1, folder, timeoutMinutes]
+pub fn requested_mask(mode: i64, has_target: bool, has_role: bool, folder: str, has_folder_text: bool, timeout_kind: i64) -> Vec<i64> ! alloc
+  requires 0 <= mode && mode <= OTHER_MODE
+  requires ABSENT <= timeout_kind && timeout_kind <= NOT_A_NUMBER
+  ensures len(result) == 5
+  ensures has_target ==> result[0] == 1
+  ensures !has_target ==> result[0] == 0
+  ensures has_role ==> result[1] == 1
+  ensures !has_role ==> result[1] == 0
+  ensures mode <= CHECK ==> result[2] == mode
+  ensures mode > CHECK ==> result[2] == -1
+  ensures has_folder_text && len(folder) > 0 ==> result[3] == 1
+  ensures !(has_folder_text && len(folder) > 0) ==> result[3] == 0
+  ensures (timeout_kind == INTEGER || timeout_kind == OTHER_NUMBER) ==> result[4] == 1
+  ensures !(timeout_kind == INTEGER || timeout_kind == OTHER_NUMBER) ==> result[4] == 0
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 5);
+  if has_target {
+    out = vec_push::<i64>(move out, 1);
+  } else {
+    out = vec_push::<i64>(move out, 0);
+  }
+  if has_role {
+    out = vec_push::<i64>(move out, 1);
+  } else {
+    out = vec_push::<i64>(move out, 0);
+  }
+  if mode <= CHECK {
+    out = vec_push::<i64>(move out, mode);
+  } else {
+    out = vec_push::<i64>(move out, -1);
+  }
+  if has_folder_text && len(folder) > 0 {
+    out = vec_push::<i64>(move out, 1);
+  } else {
+    out = vec_push::<i64>(move out, 0);
+  }
+  if timeout_kind == INTEGER || timeout_kind == OTHER_NUMBER {
+    out = vec_push::<i64>(move out, 1);
+  } else {
+    out = vec_push::<i64>(move out, 0);
+  }
+  return move out;
+}
+
+// `remainingMs` (tool.ts:48): None when the date is unreadable (NaN in TS)
+pub fn remaining_ms(deadline_at: str, has_deadline: bool, created_at: str, mode: i64, has_timeout: bool, timeout: i64, now_ms: i64) -> Option<i64>
+  requires 0 - JS_TIME_MAX <= now_ms && now_ms <= JS_TIME_MAX
+  requires 0 - MINUTES_BOUND <= timeout && timeout <= MINUTES_BOUND
+{
+  if has_deadline && len(deadline_at) > 0 {
+    match crate::isotime::ms_from_iso(deadline_at) {
+      None => { return None; },
+      Some(d) => { return Some(d - now_ms); }
+    }
+  }
+  match crate::isotime::ms_from_iso(created_at) {
+    None => { return None; },
+    Some(c) => { return Some(c + worker_minutes(mode, has_timeout, timeout) * MINUTE_MS - now_ms); }
+  }
+}
+
+// the deadline decision of `deadlineGuard` (tool.ts:56): -1 never fires, else the timer delay
+pub fn guard_delay(deadline_at: str, has_deadline: bool, now_ms: i64) -> i64
+  requires 0 - JS_TIME_MAX <= now_ms && now_ms <= JS_TIME_MAX
+  ensures !(has_deadline && len(deadline_at) > 0) ==> result == -1
+  ensures result >= -1
+{
+  if !has_deadline || len(deadline_at) == 0 {
+    return -1;
+  }
+  match crate::isotime::ms_from_iso(deadline_at) {
+    None => { return -1; },
+    Some(d) => {
+      if d - now_ms > 0 {
+        return d - now_ms;
+      }
+      return 0;
+    }
+  }
+}
+
+// `delegationMinutes` (tool.ts:74): [minutes, error code]
+pub fn delegation_minutes(mode: i64, kind: i64, value: i64) -> Vec<i64> ! alloc
+  requires ABSENT <= kind && kind <= NOT_A_NUMBER
+  ensures len(result) == 2
+  ensures kind == ABSENT ==> result[1] == NO_ERROR
+  ensures kind == INTEGER && 1 <= value && value <= 120 ==> result[0] == value && result[1] == NO_ERROR
+  ensures kind != ABSENT && !(kind == INTEGER && 1 <= value && value <= 120) ==> result[1] == RANGE_ERROR
+  ensures !(kind == INTEGER && 1 <= value && value <= 120) && mode == WRITE ==> result[0] == 30
+  ensures !(kind == INTEGER && 1 <= value && value <= 120) && mode == CHECK ==> result[0] == 30
+  ensures !(kind == INTEGER && 1 <= value && value <= 120) && mode != WRITE && mode != CHECK ==> result[0] == 15
+{
+  let fallback: i64 = worker_minutes(mode, false, 0);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 2);
+  if kind == ABSENT {
+    out = vec_push::<i64>(move out, fallback);
+    out = vec_push::<i64>(move out, NO_ERROR);
+    return move out;
+  }
+  if kind != INTEGER || value < 1 || value > delegation_timeout_max() {
+    out = vec_push::<i64>(move out, fallback);
+    out = vec_push::<i64>(move out, RANGE_ERROR);
+    return move out;
+  }
+  out = vec_push::<i64>(move out, value);
+  out = vec_push::<i64>(move out, NO_ERROR);
+  return move out;
+}
