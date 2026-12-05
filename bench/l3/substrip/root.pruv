@@ -1,0 +1,229 @@
+// Pure decisions from Lair 8bd72631, in the order of hand/substrip.rs.
+pub fn status_running() -> i64 ensures result == 0 { return 0; }
+pub fn status_waiting_approval() -> i64 ensures result == 1 { return 1; }
+pub fn status_stopping() -> i64 ensures result == 2 { return 2; }
+pub fn status_completed() -> i64 ensures result == 3 { return 3; }
+pub fn status_failed() -> i64 ensures result == 4 { return 4; }
+pub fn status_interrupted() -> i64 ensures result == 5 { return 5; }
+pub fn status_unknown() -> i64 ensures result == 6 { return 6; }
+pub fn status_idle() -> i64 ensures result == 7 { return 7; }
+
+pub fn kind_worktree() -> i64 ensures result == 0 { return 0; }
+pub fn kind_copy() -> i64 ensures result == 1 { return 1; }
+
+pub fn stage_creating() -> i64 ensures result == 0 { return 0; }
+pub fn stage_preparing() -> i64 ensures result == 1 { return 1; }
+pub fn stage_setup_failed() -> i64 ensures result == 2 { return 2; }
+pub fn stage_ready() -> i64 ensures result == 3 { return 3; }
+pub fn stage_merging() -> i64 ensures result == 4 { return 4; }
+pub fn stage_recovery_needed() -> i64 ensures result == 5 { return 5; }
+pub fn stage_removed() -> i64 ensures result == 6 { return 6; }
+pub fn stage_broken() -> i64 ensures result == 7 { return 7; }
+
+pub fn dot_neutral() -> i64 ensures result == 0 { return 0; }
+pub fn dot_warn() -> i64 ensures result == 1 { return 1; }
+pub fn dot_live() -> i64 ensures result == 2 { return 2; }
+pub fn dot_info() -> i64 ensures result == 3 { return 3; }
+pub fn dot_danger() -> i64 ensures result == 4 { return 4; }
+pub fn dot_success() -> i64 ensures result == 5 { return 5; }
+
+pub fn text_ask_wait() -> i64 ensures result == 0 { return 0; }
+pub fn text_approval_wait() -> i64 ensures result == 1 { return 1; }
+pub fn text_browser_wait() -> i64 ensures result == 2 { return 2; }
+pub fn text_plan() -> i64 ensures result == 3 { return 3; }
+pub fn text_compact_summary() -> i64 ensures result == 4 { return 4; }
+pub fn text_compact_context() -> i64 ensures result == 5 { return 5; }
+pub fn text_replying() -> i64 ensures result == 6 { return 6; }
+pub fn text_stopping() -> i64 ensures result == 7 { return 7; }
+pub fn text_deleg_plain() -> i64 ensures result == 8 { return 8; }
+pub fn text_chip_queued() -> i64 ensures result == 9 { return 9; }
+pub fn text_held() -> i64 ensures result == 10 { return 10; }
+pub fn text_failed() -> i64 ensures result == 11 { return 11; }
+pub fn text_unknown() -> i64 ensures result == 12 { return 12; }
+pub fn text_stopped() -> i64 ensures result == 13 { return 13; }
+pub fn text_chip_idle() -> i64 ensures result == 14 { return 14; }
+pub fn text_chip_merged() -> i64 ensures result == 15 { return 15; }
+pub fn text_chip_done() -> i64 ensures result == 16 { return 16; }
+
+pub fn attention_plan() -> i64 ensures result == 1 { return 1; }
+pub fn attention_question() -> i64 ensures result == 2 { return 2; }
+pub fn attention_approval() -> i64 ensures result == 4 { return 4; }
+pub fn attention_browser_wait() -> i64 ensures result == 8 { return 8; }
+
+pub fn child_rows(parent_ids: Vec<String>, temporary: [bool], parent: str) -> Vec<i64> ! alloc
+    ensures (len(parent_ids) != len(temporary) || len(parent) == 0) ==> len(result) == 0
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(parent_ids) && result[q] < len(temporary) && string_eq(parent_ids[result[q]], parent) && !temporary[result[q]]
+    ensures forall q in 1..len(result): result[q - 1] < result[q]
+    ensures len(parent_ids) == len(temporary) && len(parent) > 0 ==> (forall k in 0..len(parent_ids): string_eq(parent_ids[k], parent) && !temporary[k] ==> (exists q in 0..len(result): result[q] == k))
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if len(parent_ids) != len(temporary) || len(parent) == 0 {
+        return move out;
+    }
+    let mut i: i64 = 0;
+    while i < len(parent_ids)
+        invariant len(out) <= i
+        invariant 0 <= i && i <= len(parent_ids) && len(parent_ids) == len(temporary) && len(parent) > 0
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i && string_eq(parent_ids[out[q]], parent) && !temporary[out[q]]
+        invariant forall q in 1..len(out): out[q - 1] < out[q]
+        invariant forall k in 0..i: string_eq(parent_ids[k], parent) && !temporary[k] ==> (exists q in 0..len(out): out[q] == k)
+        decreases len(parent_ids) - i
+    {
+        if string_eq(vec_get::<String>(parent_ids, i), parent) && !temporary[i] {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn attention_mask(item_sessions: Vec<String>, kinds: [i64], session: str) -> i64
+    ensures 0 <= result && result <= 15
+    ensures (len(item_sessions) != len(kinds) || len(session) == 0) ==> result == 0
+    ensures len(item_sessions) == len(kinds) && len(session) > 0 ==> (((result & 1) != 0) == (exists k in 0..len(item_sessions): string_eq(item_sessions[k], session) && kinds[k] == 0))
+    ensures len(item_sessions) == len(kinds) && len(session) > 0 ==> (((result & 2) != 0) == (exists k in 0..len(item_sessions): string_eq(item_sessions[k], session) && kinds[k] == 1))
+    ensures len(item_sessions) == len(kinds) && len(session) > 0 ==> (((result & 4) != 0) == (exists k in 0..len(item_sessions): string_eq(item_sessions[k], session) && kinds[k] == 2))
+    ensures len(item_sessions) == len(kinds) && len(session) > 0 ==> (((result & 8) != 0) == (exists k in 0..len(item_sessions): string_eq(item_sessions[k], session) && kinds[k] == 3))
+{
+    if len(item_sessions) != len(kinds) || len(session) == 0 {
+        return 0;
+    }
+    let mut mask: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(item_sessions)
+        invariant 0 <= i && i <= len(item_sessions) && len(item_sessions) == len(kinds) && len(session) > 0
+        invariant 0 <= mask && mask <= 15
+        invariant ((mask & 1) != 0) == (exists k in 0..i: string_eq(item_sessions[k], session) && kinds[k] == 0)
+        invariant ((mask & 2) != 0) == (exists k in 0..i: string_eq(item_sessions[k], session) && kinds[k] == 1)
+        invariant ((mask & 4) != 0) == (exists k in 0..i: string_eq(item_sessions[k], session) && kinds[k] == 2)
+        invariant ((mask & 8) != 0) == (exists k in 0..i: string_eq(item_sessions[k], session) && kinds[k] == 3)
+        decreases len(item_sessions) - i
+    {
+        if string_eq(vec_get::<String>(item_sessions, i), session) {
+            let kind: i64 = kinds[i];
+            if kind == 0 { mask = mask | attention_plan(); }
+            if kind == 1 { mask = mask | attention_question(); }
+            if kind == 2 { mask = mask | attention_approval(); }
+            if kind == 3 { mask = mask | attention_browser_wait(); }
+        }
+        i = i + 1;
+    }
+    return mask;
+}
+
+pub fn worktree_pick(record_ids: Vec<String>, id: str) -> i64
+    ensures -1 <= result && result < len(record_ids)
+    ensures result == -1 ==> (forall k in 0..len(record_ids): !string_eq(record_ids[k], id))
+    ensures result >= 0 ==> string_eq(record_ids[result], id) && (forall k in result + 1..len(record_ids): !string_eq(record_ids[k], id))
+{
+    let mut i: i64 = len(record_ids);
+    while i > 0
+        invariant 0 <= i && i <= len(record_ids)
+        invariant forall k in i..len(record_ids): !string_eq(record_ids[k], id)
+        decreases i
+    {
+        i = i - 1;
+        if string_eq(vec_get::<String>(record_ids, i), id) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+pub fn sub_running(status: i64, compacting: bool) -> bool
+    ensures result == (status == status_running() || status == status_stopping() || compacting)
+{
+    return status == status_running() || status == status_stopping() || compacting;
+}
+
+pub fn mergeable(kind: i64, out_of_root: bool, stage: i64) -> bool
+    ensures result == (kind == kind_worktree() && !out_of_root && stage == stage_ready())
+{
+    return kind == kind_worktree() && !out_of_root && stage == stage_ready();
+}
+
+pub fn chip_state(
+    status: i64, asking: bool, open_question: bool, compacting: bool, summarizing: bool,
+    has_attention: bool, has_worktrees: bool, kinds: i64, delegating: i64,
+    queued: i64, held: i64, merged_len: i64
+) -> i64
+    ensures (status == status_waiting_approval() && asking) ==> result == dot_warn() * 100 + text_ask_wait()
+    ensures !((status == status_waiting_approval() && asking)) && (status == status_waiting_approval()) ==> result == dot_warn() * 100 + text_approval_wait()
+    ensures !((status == status_waiting_approval())) && (open_question) ==> result == dot_warn() * 100 + text_ask_wait()
+    ensures !((status == status_waiting_approval()) || (open_question)) && (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) ==> result == dot_warn() * 100 + text_browser_wait()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting)) && (has_attention && (kinds & attention_plan()) != 0) ==> result == dot_warn() * 100 + text_plan()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0)) && (has_attention && (kinds & attention_question()) != 0) ==> result == dot_warn() * 100 + text_ask_wait()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0)) && (has_attention && (kinds & attention_approval()) != 0) ==> result == dot_warn() * 100 + text_approval_wait()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0)) && (compacting && summarizing) ==> result == dot_live() * 100 + text_compact_summary()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting && summarizing)) && (compacting) ==> result == dot_live() * 100 + text_compact_context()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting)) && (status == status_running()) ==> result == dot_live() * 100 + text_replying()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running())) && (status == status_stopping()) ==> result == dot_live() * 100 + text_stopping()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping())) && (delegating != 0) ==> result == dot_live() * 100 + text_deleg_plain()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0)) && (queued != 0) ==> result == dot_info() * 100 + text_chip_queued()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0) || (queued != 0)) && (held != 0) ==> result == dot_info() * 100 + text_held()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0) || (queued != 0) || (held != 0)) && (status == status_failed()) ==> result == dot_danger() * 100 + text_failed()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0) || (queued != 0) || (held != 0) || (status == status_failed())) && (status == status_unknown()) ==> result == dot_danger() * 100 + text_unknown()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0) || (queued != 0) || (held != 0) || (status == status_failed()) || (status == status_unknown())) && (status == status_interrupted()) ==> result == dot_neutral() * 100 + text_stopped()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0) || (queued != 0) || (held != 0) || (status == status_failed()) || (status == status_unknown()) || (status == status_interrupted())) && (status == status_idle()) ==> result == dot_neutral() * 100 + text_chip_idle()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0) || (queued != 0) || (held != 0) || (status == status_failed()) || (status == status_unknown()) || (status == status_interrupted()) || (status == status_idle())) && (has_worktrees && merged_len > 0) ==> result == dot_success() * 100 + text_chip_merged()
+    ensures !((status == status_waiting_approval()) || (open_question) || (has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting) || (has_attention && (kinds & attention_plan()) != 0) || (has_attention && (kinds & attention_question()) != 0) || (has_attention && (kinds & attention_approval()) != 0) || (compacting) || (status == status_running()) || (status == status_stopping()) || (delegating != 0) || (queued != 0) || (held != 0) || (status == status_failed()) || (status == status_unknown()) || (status == status_interrupted()) || (status == status_idle()) || (has_worktrees && merged_len > 0)) ==> result == dot_neutral() * 100 + text_chip_done()
+{
+    if status == status_waiting_approval() && asking {
+        return dot_warn() * 100 + text_ask_wait();
+    }
+    if status == status_waiting_approval() {
+        return dot_warn() * 100 + text_approval_wait();
+    }
+    if open_question {
+        return dot_warn() * 100 + text_ask_wait();
+    }
+    if has_attention && (kinds & attention_browser_wait()) != 0 && status != status_running() && status != status_stopping() && !compacting {
+        return dot_warn() * 100 + text_browser_wait();
+    }
+    if has_attention && (kinds & attention_plan()) != 0 {
+        return dot_warn() * 100 + text_plan();
+    }
+    if has_attention && (kinds & attention_question()) != 0 {
+        return dot_warn() * 100 + text_ask_wait();
+    }
+    if has_attention && (kinds & attention_approval()) != 0 {
+        return dot_warn() * 100 + text_approval_wait();
+    }
+    if compacting && summarizing {
+        return dot_live() * 100 + text_compact_summary();
+    }
+    if compacting {
+        return dot_live() * 100 + text_compact_context();
+    }
+    if status == status_running() {
+        return dot_live() * 100 + text_replying();
+    }
+    if status == status_stopping() {
+        return dot_live() * 100 + text_stopping();
+    }
+    if delegating != 0 {
+        return dot_live() * 100 + text_deleg_plain();
+    }
+    if queued != 0 {
+        return dot_info() * 100 + text_chip_queued();
+    }
+    if held != 0 {
+        return dot_info() * 100 + text_held();
+    }
+    if status == status_failed() {
+        return dot_danger() * 100 + text_failed();
+    }
+    if status == status_unknown() {
+        return dot_danger() * 100 + text_unknown();
+    }
+    if status == status_interrupted() {
+        return dot_neutral() * 100 + text_stopped();
+    }
+    if status == status_idle() {
+        return dot_neutral() * 100 + text_chip_idle();
+    }
+    if has_worktrees && merged_len > 0 {
+        return dot_success() * 100 + text_chip_merged();
+    }
+    return dot_neutral() * 100 + text_chip_done();
+}
