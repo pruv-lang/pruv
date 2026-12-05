@@ -251,7 +251,7 @@ start:
   ret { ptr, i64, i64 } %t19
 }
 
-define internal { ptr, i64, i64 } @cut__pruv_entry(ptr noalias nocapture readonly %p.s.a, i64 %p.s.n, i64 %p.i) {
+define internal { ptr, i64, i64 } @cut__pruv_entry(ptr noalias nocapture readonly %p.s.a, i64 %p.s.n, i64 %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -313,7 +313,7 @@ shr.same:
   ret void
 }
 
-define void @pruv_abi_cut__typed(ptr %a.s.a, i64 %a.s.n, i64 %a.i, ptr %out) {
+define void @pruv_abi_cut__typed(ptr %a.s.a, i64 %a.s.n, i64 %a.i, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.s.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0

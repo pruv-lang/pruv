@@ -125,6 +125,20 @@ pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a Struc
             || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))).then_some(s)
 }
 
+/// LG-LLVM-DEBT-2: when the host ABI has an alwaysinline `__typed` entry (abi.rs), its checked `__pruv_entry` is
+/// inlined too, so an LTO-linked binding call runs the entry's requires and the body in the caller's frame instead of a
+/// tail call that spills the arguments again.
+fn typed_entry_inline(entry: &mut String, abi: &str) {
+    if !abi.contains("__typed(") {
+        return;
+    }
+    let Some(head) = entry.lines().next().filter(|l| l.starts_with("define internal ") && l.contains("__pruv_entry(") && l.ends_with(" {") && !l.contains("alwaysinline")) else {
+        return;
+    };
+    let n = head.len() - 2;
+    entry.insert_str(n, " alwaysinline");
+}
+
 pub(crate) fn host_descriptor(tt: &TypeTable, ty: &str) -> bool {
     crate::gtype::key_is_owned_descriptor(ty) || host_vec_struct(tt, ty).is_some()
 }
@@ -14094,6 +14108,7 @@ fn gen_llvm_body(
             // The host boundary calls the checked wrapper unless trust_callers skips the check (or there is no requires).
             let host = hosts.get(fi).copied().unwrap_or(false);
             let checked = checked_entry(f, host);
+            let entry_at = chunks.len();
             if checked {
                 chunks.push(entry_of(&mut m, &tt, &funcs, f, false, budget, false, verified)?);
             }
@@ -14111,10 +14126,14 @@ fn gen_llvm_body(
                     &mut m,
                     if checked && !trust_callers { "entry" } else { "body" },
                 )?;
+                if checked && !trust_callers {
+                    typed_entry_inline(&mut chunks[entry_at], &abi);
+                }
                 chunks.push(prefix_abi_defs(&abi, &m.sym_pre));
             }
             continue;
         }
+        let entry_at = (!(coll && verified)).then_some(chunks.len());
         if !(coll && verified) {
             // verified callers call the body; the entry only serves safe-mode callers
             // G5 A3: the entry of an inout function is internal and always checked (trust_callers does not waive it)
@@ -14138,6 +14157,9 @@ fn gen_llvm_body(
                 continue;
             }
             let abi = abi_of(f, &tt, target, &mut m)?;
+            if let Some(at) = entry_at {
+                typed_entry_inline(&mut chunks[at], &abi);
+            }
             chunks.push(prefix_abi_defs(&abi, &m.sym_pre));
         }
     }

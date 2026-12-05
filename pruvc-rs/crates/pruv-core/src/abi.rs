@@ -1505,7 +1505,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
     }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some()) {
+    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some() || typed_owned_scalar(p)) {
         // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
         // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
         // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
@@ -1517,13 +1517,22 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             // LG-MAP-L3: the binding's views are a Rust map's own Strings (valid UTF-8)
             let q = mangle(&p.name);
             [format!("  call void @pruv_check_utf8(ptr %mk.{q}, i64 %mkl.{q})"), format!("  call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})")]
+        })).chain(f.params.iter().filter(|p| typed_owned_scalar(p)).flat_map(|p| {
+            // LG-LLVM-DEBT-2: the binding passes `&PruvOwned<bool|i64>.as_raw()`, whose fields are private and kept by
+            // the safe API (pruv_owned_alloc_v1 bounds cap <= 2^40 and checks the byte size; push keeps len <= cap;
+            // data is null exactly when cap is 0; the only foreign way in, unsafe from_raw, runs pruv_owned_check_v1
+            // and requires valid T values), so the descriptor check and the per-byte 0/1 scan add nothing
+            let q = mangle(&p.name);
+            let (size, align) = owned_layout(&p.ty, tt);
+            [format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
+             format!("  call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})")]
         })).collect();
         // LMAPAU-P1: the binding hands the host `&[String]` buffer itself (Rust's { cap, ptr, len } String read from
         // 8 bytes in), so an element's third word is the next String's cap or, for the last one, past the buffer: the
         // typed scan reads only the length word (one scalar load), never the whole element
         // LG-LLVM-7: the outer descriptor is the binding's own (non-null data exactly when n > 0, 8-aligned, len == cap
         // == n), so the out-of-line runtime check becomes the one bound it can still miss, inline: cap <= 2^40
-        let cap_msg = if typed_vs.is_empty() { String::new() } else { m.uses_repr = true; m.string("cap of owned buffer") };
+        let cap_msg = if !f.params.iter().any(|p| !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some()) { String::new() } else { m.uses_repr = true; m.string("cap of owned buffer") };
         let typed_ld: Vec<(String, Option<String>)> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
             let q = mangle(&p.name);
             let e = format!("%field.{q}.0");
@@ -1584,9 +1593,17 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 // safe PruvOwned<u8> holding any bytes, so its UTF-8 check stays
                 !x.starts_with("  call void @pruv_check_bool(ptr %a.") && !x.starts_with("  call void @pruv_check_utf8(ptr %a.")})
             .collect();
-        out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
+        // LG-LLVM-DEBT-2: only the generated binding calls this entry; alwaysinline lets an LTO-linked host inline it
+        // (its 14-argument glue was over the inline threshold, so every call paid a frame and spilled its arguments)
+        out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     }
     Ok(out)
+}
+
+/// LG-LLVM-DEBT-2: a read top-level `Vec<bool>` / `Vec<i64>` the binding passes as `&PruvOwned<T>`; it goes through
+/// `__typed` (also bindings::typed_abi_name), which drops the checks the PruvOwned API already guarantees.
+pub(crate) fn typed_owned_scalar(p: &Param) -> bool {
+    !p.take && p.mode_pos.is_none() && crate::gtype::key_is_scalar_vec(&p.ty)
 }
 
 #[cfg(test)]

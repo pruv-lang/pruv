@@ -140,27 +140,27 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_fold(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_bits(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_fold__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_bits__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
     fn pruv_abi_keep(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_checked(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw) -> i64;
     fn pruv_abi_made(p0: *mut pruv_owned::PruvOwnedRaw);
-    fn pruv_abi_sum(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_sum__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
     fn pruv_abi_keep_bits(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
-    fn pruv_abi_checked_bits(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_checked_bits__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn fold(v: &pruv_owned::PruvOwned<i64>) -> i64 {
     unsafe {
-        pruv_abi_fold(v.as_raw())
+        pruv_abi_fold__typed(v.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn bits(v: &pruv_owned::PruvOwned<bool>) -> i64 {
     unsafe {
-        pruv_abi_bits(v.as_raw())
+        pruv_abi_bits__typed(v.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -192,7 +192,7 @@ pub fn made() -> pruv_owned::PruvOwned<i64> {
 #[inline]
 pub fn sum(v: &pruv_owned::PruvOwned<i64>) -> i64 {
     unsafe {
-        pruv_abi_sum(v.as_raw())
+        pruv_abi_sum__typed(v.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -209,6 +209,6 @@ pub fn keep_bits(v: pruv_owned::PruvOwned<bool>) -> pruv_owned::PruvOwned<bool> 
 pub fn checked_bits(v: &pruv_owned::PruvOwned<bool>) -> i64 {
     unsafe {
         ::std::io::Write::flush(&mut ::std::io::stdout());
-        pruv_abi_checked_bits(v.as_raw())
+        pruv_abi_checked_bits__typed(v.as_raw())
     }
 }
