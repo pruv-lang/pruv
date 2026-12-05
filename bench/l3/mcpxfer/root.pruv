@@ -1,0 +1,1344 @@
+// LMAP-EZ: Lair 67a8cfa4 src/backend/transfer/mcp.ts (MAX_LABEL, commandFound, definitionOf, TOKEN_SHAPE, SECRET_NAME,
+// hasSecretArg, collectMcp, validateMcp, sameKey, copyServerLabel, previewMcp, applyMcp) and i18n.ts copyTitle, the
+// decision half of the MCP server transfer. Ported from hand/mcpxfer.rs with the same structure. The host keeps the file
+// probes, process.env / platform, readMcpServers, projectOfScope, randomUUID, mcpSave and the result objects; entries
+// take per-field columns (LMAPAM-P1). `trim()` / `\s` / `toLowerCase()` are ASCII (KD-1..KD-3), win32 join applies the
+// plain rule (KD-4). README.md has the table and the known differences.
+
+// Texts shorter than this (string room).
+const MAX_TEXT: i64 = 1073741824;
+
+// an owned copy of a borrowed text
+fn own(w: str) -> String ! alloc
+  ensures len(result) == len(w)
+{
+  return string_from(w);
+}
+
+// out + t (a String place cannot feed a builtin `str` argument, R-6d-3)
+fn push_text(take out: String, t: str) -> String ! alloc
+  ensures len(t) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(t)
+{
+  if len(t) > 1099511627776 - len(out) {
+    return move out;
+  }
+  return string_push_str(move out, t);
+}
+
+pub fn max_label() -> i64
+  ensures result == 40
+{
+  return 40;
+}
+
+// copyTitle: `<title> (from <computer>)` in English, `<title> (<computer>에서)` otherwise.
+pub fn copy_title(title: str, computer: str, en: bool) -> String ! alloc
+  requires len(title) < MAX_TEXT && len(computer) < MAX_TEXT
+  ensures en ==> len(result) == len(title) + len(computer) + 8
+  ensures !en ==> len(result) == len(title) + len(computer) + 9
+{
+  let mut out: String = string_with_capacity(len(title) + len(computer) + 9);
+  out = string_push_str(move out, title);
+  if en {
+    out = string_push_str(move out, " (from ");
+    out = string_push_str(move out, computer);
+    out = string_push_char(move out, 41);
+  } else {
+    out = string_push_str(move out, " (");
+    out = string_push_str(move out, computer);
+    out = string_push_str(move out, "에서)");
+  }
+  return move out;
+}
+
+// ` (from <c[lo..hi]>)` / ` (<c[lo..hi]>에서)`, or the machine `PC` when the range is empty.
+fn push_from(take out: String, c: str, lo: i64, hi: i64, en: bool) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(c)
+  requires is_char_boundary(c, lo) && is_char_boundary(c, hi)
+  requires len(out) < MAX_TEXT
+  requires len(c) < MAX_TEXT
+  ensures len(result) >= len(out) + 5 && result[len(result) - 1] == 41
+{
+  let mut o: String = move out;
+  if en {
+    o = string_push_str(move o, " (from ");
+  } else {
+    o = string_push_str(move o, " (");
+  }
+  if lo < hi {
+    o = string_push_str(move o, subview(c, lo, hi));
+  } else {
+    o = string_push_str(move o, "PC");
+  }
+  if en {
+    o = string_push_char(move o, 41);
+  } else {
+    o = string_push_str(move o, "에서)");
+  }
+  return move o;
+}
+
+// ---------------------------------------------------------------- copyServerLabel
+// ASCII white space of trim() (KD-1: Unicode spaces are not trimmed).
+fn is_space(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// A byte that starts a char.
+fn is_lead(c: i64) -> bool
+  ensures result == (c < 128 || c >= 192)
+{
+  return c < 128 || c >= 192;
+}
+
+// The byte end of the first `max` chars of t.
+fn cp_end(t: str, max: i64) -> i64
+  ensures 0 <= result && result <= len(t) && is_char_boundary(t, result)
+{
+  let mut k: i64 = 0;
+  let mut seen: i64 = 0;
+  while k < len(t)
+    invariant 0 <= k && k <= len(t) && 0 <= seen && seen <= k
+    decreases len(t) - k
+  {
+    if is_lead(t[k]) {
+      if seen >= max {
+        return k;
+      }
+      seen = seen + 1;
+    }
+    k = k + 1;
+  }
+  return len(t);
+}
+
+fn trim_lo(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a <= result && result <= b
+  ensures result == b || !is_space(t[result])
+  ensures is_char_boundary(t, a) ==> is_char_boundary(t, result)
+{
+  let mut i: i64 = a;
+  while i < b && is_space(t[i])
+    invariant a <= i && i <= b
+    invariant is_char_boundary(t, a) ==> is_char_boundary(t, i)
+    decreases b - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a <= result && result <= b
+  ensures result == a || !is_space(t[result - 1])
+  ensures is_char_boundary(t, b) ==> is_char_boundary(t, result)
+{
+  let mut i: i64 = b;
+  while i > a && is_space(t[i - 1])
+    invariant a <= i && i <= b
+    invariant is_char_boundary(t, b) ==> is_char_boundary(t, i)
+    decreases i - a
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+fn cp_count(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures 0 <= result && result <= b - a
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b && 0 <= n && n <= k - a
+    decreases b - k
+  {
+    if is_lead(t[k]) {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+// Chars copyTitle adds around the title and the machine: ` (from ` + `)` is 8, ` (` + `에서)` is 5.
+fn title_extra(en: bool) -> i64
+  ensures en ==> result == 8
+  ensures !en ==> result == 5
+{
+  if en {
+    return 8;
+  }
+  return 5;
+}
+
+// The label room: MAX_LABEL - [...copyTitle('', machine)].length. The machine is at most 12 chars, so it is >= 20.
+fn label_room(machine_chars: i64, en: bool) -> i64
+  requires 0 <= machine_chars && machine_chars < MAX_TEXT
+  ensures en ==> result == 32 - machine_chars
+  ensures !en ==> result == 35 - machine_chars
+  ensures machine_chars <= 12 ==> result >= 20
+{
+  return max_label() - title_extra(en) - machine_chars;
+}
+
+fn digits(n: i64) -> i64
+  ensures n < 10 ==> result == 1
+  ensures n >= 10 ==> result == 2
+{
+  if n < 10 {
+    return 1;
+  }
+  return 2;
+}
+
+// copyTitle(clip(label, width) [+ ` n` when n >= 2], machine)
+fn copy_name(label: str, width: i64, n: i64, computer: str, mlo: i64, mhi: i64, en: bool) -> String ! alloc
+  requires 0 <= n && n < 100
+  requires 0 <= mlo && mlo <= mhi && mhi <= len(computer) && is_char_boundary(computer, mlo) && is_char_boundary(computer, mhi)
+  requires len(label) < MAX_TEXT - 4 && len(computer) < MAX_TEXT
+  ensures len(result) >= 5 && result[len(result) - 1] == 41
+{
+  let end: i64 = cp_end(label, width);
+  let lo: i64 = trim_lo(label, 0, end);
+  let hi: i64 = trim_hi(label, lo, end);
+  let mut out: String = string_with_capacity(hi - lo + mhi - mlo + 16);
+  out = string_push_str(move out, subview(label, lo, hi));
+  assert len(out) == hi - lo;
+  if n >= 2 {
+    out = string_push_char(move out, 32);
+    if n >= 10 {
+      out = string_push_char(move out, 48 + n / 10);
+    }
+    out = string_push_char(move out, 48 + n % 10);
+  }
+  assert len(out) <= hi - lo + 3;
+  return push_from(move out, computer, mlo, mhi, en);
+}
+
+// the name is in the taken set (the set holds owned copies, the name is a borrowed text)
+fn taken_has(taken: HashSet<String>, name: str) -> bool
+{
+  return set_contains::<String>(taken, name);
+}
+
+// copyServerLabel over a taken set.
+fn copy_label_in(label: str, computer: str, en: bool, taken: HashSet<String>) -> String ! alloc
+  requires len(label) < MAX_TEXT - 4 && len(computer) < MAX_TEXT
+  ensures len(result) >= 5 && result[len(result) - 1] == 41
+{
+  let mend: i64 = cp_end(computer, 12);
+  let mlo: i64 = trim_lo(computer, 0, mend);
+  let mhi: i64 = trim_hi(computer, mlo, mend);
+  let mut machine_chars: i64 = 2;
+  if mlo < mhi {
+    machine_chars = cp_count(computer, mlo, mhi);
+  }
+  let room: i64 = label_room(machine_chars, en);
+  let mut name: String = copy_name(label, room, 0, computer, mlo, mhi, en);
+  let mut n: i64 = 2;
+  while n < 100 && taken_has(taken, name)
+    invariant 2 <= n && n <= 100 && len(name) >= 5 && name[len(name) - 1] == 41
+    decreases 100 - n
+  {
+    name = copy_name(label, room - digits(n) - 1, n, computer, mlo, mhi, en);
+    n = n + 1;
+  }
+  return move name;
+}
+
+// copyServerLabel: the copy title clipped to MAX_LABEL chars, numbered 2..99 while the name is taken.
+pub fn copy_server_label(label: str, computer: str, en: bool, taken: Vec<String>) -> String ! alloc
+  requires len(label) < MAX_TEXT - 4 && len(computer) < MAX_TEXT && len(taken) < 1000000000
+  ensures len(result) >= 5 && result[len(result) - 1] == 41
+{
+  let mut set: HashSet<String> = set_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(taken)
+    invariant 0 <= i && i <= len(taken) && len(set) <= i
+    decreases len(taken) - i
+  {
+    let _f: bool = set_insert::<String>(inout set, own(vec_get::<String>(taken, i)));
+    i = i + 1;
+  }
+  return copy_label_in(label, computer, en, set);
+}
+
+// ---------------------------------------------------------------- hasSecretArg
+// A regex word char (`\b`, non-u: ASCII only).
+fn is_word(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95)
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95;
+}
+
+// The run class of one TOKEN_SHAPE alternative: 0 [A-Za-z0-9_-], 1 [A-Za-z0-9], 2 [A-Za-z0-9_], 3 [A-Za-z0-9-].
+pub fn in_class(c: i64, kind: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+    || (c == 95 && (kind == 0 || kind == 2)) || (c == 45 && (kind == 0 || kind == 3)))
+{
+  let alnum: bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+  if alnum {
+    return true;
+  }
+  if c == 95 {
+    return kind == 0 || kind == 2;
+  }
+  if c == 45 {
+    return kind == 0 || kind == 3;
+  }
+  return false;
+}
+
+// At least 8 class bytes from `from`.
+fn run8(a: str, from: i64, kind: i64) -> bool
+  requires 0 <= from && from <= len(a) + 16 && len(a) < MAX_TEXT
+  ensures result == (from + 8 <= len(a) && (forall q in from..from + 8: in_class(a[q], kind)))
+{
+  let mut k: i64 = from;
+  while k < len(a) && k < from + 8 && in_class(a[k], kind)
+    invariant from <= k && k <= from + 8 && (k <= len(a) || k == from)
+    invariant forall q in from..k: in_class(a[q], kind)
+    decreases from + 8 - k
+  {
+    k = k + 1;
+  }
+  return k == from + 8;
+}
+
+fn starts_at(a: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(a) + 16 && len(a) < MAX_TEXT && len(lit) <= 16
+  ensures result == (i + len(lit) <= len(a) && (forall q in 0..len(lit): a[i + q] == lit[q]))
+{
+  if i + len(lit) > len(a) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    invariant forall q in 0..k: a[i + q] == lit[q]
+    decreases len(lit) - k
+  {
+    if a[i + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// UTF-16 units of the char a byte starts: 2 for a 4-byte lead, 1 for any other lead, 0 for a continuation byte.
+fn unit_size(c: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures c < 128 ==> result == 1
+{
+  if c >= 240 {
+    return 2;
+  } else if c >= 128 && c < 192 {
+    return 0;
+  }
+  return 1;
+}
+
+// `\s+\S{4,}` from j (KD-2: `\s` is ASCII here).
+fn bearer_tail(a: str, j: i64) -> bool
+  requires 0 <= j && j <= len(a) + 16 && len(a) < MAX_TEXT
+  ensures (j + 5 <= len(a) && is_space(a[j]) && !is_space(a[j + 1]) && a[j + 1] < 128 && !is_space(a[j + 2]) && a[j + 2] < 128
+    && !is_space(a[j + 3]) && a[j + 3] < 128 && !is_space(a[j + 4]) && a[j + 4] < 128) ==> result
+  ensures (j >= len(a) || !is_space(a[j])) ==> !result
+{
+  let mut k: i64 = j;
+  while k < len(a) && is_space(a[k])
+    invariant j <= k && (k <= len(a) || k == j)
+    invariant forall q in j..k: is_space(a[q])
+    invariant (j + 5 <= len(a) && is_space(a[j]) && !is_space(a[j + 1]) && a[j + 1] < 128 && !is_space(a[j + 2]) && a[j + 2] < 128
+    && !is_space(a[j + 3]) && a[j + 3] < 128 && !is_space(a[j + 4]) && a[j + 4] < 128) ==> k <= j + 1
+    decreases len(a) + 1 - k
+  {
+    k = k + 1;
+  }
+  if k == j {
+    return false;
+  }
+  let s: i64 = k;
+  let mut units: i64 = 0;
+  while k < len(a) && units < 4 && !is_space(a[k])
+    invariant s <= k && k <= len(a) && 0 <= units && units <= 2 * (k - s) && units < 6
+    invariant (j + 5 <= len(a) && is_space(a[j]) && !is_space(a[j + 1]) && a[j + 1] < 128 && !is_space(a[j + 2]) && a[j + 2] < 128
+    && !is_space(a[j + 3]) && a[j + 3] < 128 && !is_space(a[j + 4]) && a[j + 4] < 128) ==> (s == j + 1 && k <= s + 4 && units == k - s)
+    decreases len(a) - k
+  {
+    units = units + unit_size(a[k]);
+    k = k + 1;
+  }
+  return units >= 4;
+}
+
+// gh[pousr]
+fn is_gh_kind(c: i64) -> bool
+  ensures result == (c == 112 || c == 111 || c == 117 || c == 115 || c == 114)
+{
+  return c == 112 || c == 111 || c == 117 || c == 115 || c == 114;
+}
+
+// xox[abprs]
+fn is_xox_kind(c: i64) -> bool
+  ensures result == (c == 97 || c == 98 || c == 112 || c == 114 || c == 115)
+{
+  return c == 97 || c == 98 || c == 112 || c == 114 || c == 115;
+}
+
+// TOKEN_SHAPE.test(a). Every alternative starts with a word char, so `\b` there is: no word char before.
+fn token_shape(a: str) -> bool
+  requires len(a) < MAX_TEXT
+  ensures (len(a) >= 11 && a[0] == 115 && a[1] == 107 && a[2] == 45 && (forall q in 3..11: in_class(a[q], 0))) ==> result
+  ensures len(a) < 3 ==> !result
+{
+  let n: i64 = len(a);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant (len(a) >= 11 && a[0] == 115 && a[1] == 107 && a[2] == 45 && (forall q in 3..11: in_class(a[q], 0))) ==> i == 0
+    decreases n - i
+  {
+    if i == 0 || !is_word(a[i - 1]) {
+      let c: i64 = a[i];
+      if c == 115 && starts_at(a, i, "sk-") && run8(a, i + 3, 0) {
+        return true;
+      }
+      if c == 103 && starts_at(a, i, "gh") && i + 3 < n && is_gh_kind(a[i + 2]) && a[i + 3] == 95 && run8(a, i + 4, 1) {
+        return true;
+      }
+      if c == 103 && starts_at(a, i, "github_pat_") && run8(a, i + 11, 2) {
+        return true;
+      }
+      if c == 120 && starts_at(a, i, "xox") && i + 4 < n && is_xox_kind(a[i + 3]) && a[i + 4] == 45 && run8(a, i + 5, 3) {
+        return true;
+      }
+      if (c == 66 || c == 98) && starts_at(a, i + 1, "earer") && bearer_tail(a, i + 6) {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// x and y are equal after ASCII case folding.
+fn fold_eq(x: i64, y: i64) -> bool
+{
+  return x == y || (x >= 65 && x <= 90 && x + 32 == y) || (y >= 65 && y <= 90 && y + 32 == x);
+}
+
+// a[i..] starts with w, ASCII case folded (`/i` without `u`).
+fn fold_at(a: str, i: i64, end: i64, w: str) -> bool
+  requires 0 <= i && i <= end && end <= len(a) && len(a) < MAX_TEXT && len(w) <= 16
+  ensures result == (i + len(w) <= end && (forall q in 0..len(w): fold_eq(a[i + q], w[q])))
+{
+  if i + len(w) > end {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(w)
+    invariant 0 <= k && k <= len(w)
+    invariant forall q in 0..k: fold_eq(a[i + q], w[q])
+    decreases len(w) - k
+  {
+    if !fold_eq(a[i + k], w[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// SECRET_NAME.test(a[0..end])
+fn secret_name(a: str, end: i64) -> bool
+  requires 0 <= end && end <= len(a) && len(a) < MAX_TEXT
+  ensures (end >= 3 && fold_eq(a[0], 107) && fold_eq(a[1], 101) && fold_eq(a[2], 121)) ==> result
+  ensures end < 3 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= i && i <= end
+    invariant (end >= 3 && fold_eq(a[0], 107) && fold_eq(a[1], 101) && fold_eq(a[2], 121)) ==> i == 0
+    decreases end - i
+  {
+    if fold_at(a, i, end, "token") || fold_at(a, i, end, "key") || fold_at(a, i, end, "secret")
+      || fold_at(a, i, end, "password") || fold_at(a, i, end, "passwd") || fold_at(a, i, end, "auth")
+      || fold_at(a, i, end, "credential") {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// arg.indexOf('=') as a byte index, -1 when absent.
+fn eq_at(a: str) -> i64
+  ensures -1 <= result && result < len(a)
+  ensures result >= 0 ==> a[result] == 61 && (forall q in 0..result: a[q] != 61)
+  ensures result == -1 ==> (forall q in 0..len(a): a[q] != 61)
+{
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a)
+    invariant forall q in 0..k: a[q] != 61
+    decreases len(a) - k
+  {
+    if a[k] == 61 {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// One arg of hasSecretArg with the next arg (has_next false: no next arg; next is then ignored).
+fn secret_pair(a: str, next: str, has_next: bool) -> bool
+  ensures (len(a) < MAX_TEXT && len(a) >= 11 && a[0] == 115 && a[1] == 107 && a[2] == 45 && (forall q in 3..11: in_class(a[q], 0))) ==> result
+  ensures len(a) < 3 ==> !result
+{
+  // the length guard (never taken below 2^30 bytes; LMAPBC-G1: no Vec<String> element length in a pub requires)
+  if len(a) >= MAX_TEXT {
+    return false;
+  }
+  if token_shape(a) {
+    return true;
+  }
+  let eq: i64 = eq_at(a);
+  let mut end: i64 = len(a);
+  if eq > 0 {
+    end = eq;
+  }
+  if secret_name(a, end) {
+    if eq > 0 {
+      return len(a) > end + 1;
+    }
+    return len(a) > 0 && a[0] == 45 && has_next && len(next) > 0 && next[0] != 45;
+  }
+  return false;
+}
+
+// hasSecretArg
+pub fn has_secret_arg(args: Vec<String>) -> bool
+  ensures len(args) == 0 ==> !result
+  ensures (len(args) >= 1 && (len(args[0]) < MAX_TEXT && len(args[0]) >= 11 && args[0][0] == 115 && args[0][1] == 107 && args[0][2] == 45 && (forall q in 3..11: in_class(args[0][q], 0))))
+    ==> result
+{
+  let n: i64 = len(args);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant (len(args) >= 1 && (len(args[0]) < MAX_TEXT && len(args[0]) >= 11 && args[0][0] == 115 && args[0][1] == 107 && args[0][2] == 45 && (forall q in 3..11: in_class(args[0][q], 0))))
+      ==> i == 0
+    decreases n - i
+  {
+    let mut j: i64 = i;
+    if i + 1 < n {
+      j = i + 1;
+    }
+    if secret_pair(vec_get::<String>(args, i), vec_get::<String>(args, j), i + 1 < n) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- commandFound
+fn is_sep(b: i64, win: bool) -> bool
+  ensures result == (b == 47 || (win && b == 92))
+{
+  return b == 47 || (win && b == 92);
+}
+
+fn is_letter(c: i64) -> bool
+  ensures result == ((c >= 65 && c <= 90) || (c >= 97 && c <= 122))
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// 0 an absolute path (probe its variants), 1 a relative path with a separator (found, not probed), 2 a PATH search.
+pub fn command_mode(command: str, win: bool) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (len(command) > 0 && command[0] == 47) ==> result == 0
+  ensures (len(command) >= 2 && command[0] == 46 && command[1] == 47) ==> result == 1
+  ensures result == 2 ==> (forall q in 0..len(command): command[q] != 47 && command[q] != 92)
+  ensures (forall q in 0..len(command): command[q] != 47 && command[q] != 92) ==> result == 2
+{
+  let n: i64 = len(command);
+  let mut abs: bool = n > 0 && command[0] == 47;
+  if win {
+    abs = n > 0 && (is_sep(command[0], true) || (n > 2 && is_letter(command[0]) && command[1] == 58 && is_sep(command[2], true)));
+  }
+  if abs {
+    return 0;
+  }
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: command[q] != 47 && command[q] != 92
+    decreases n - k
+  {
+    if command[k] == 47 || command[k] == 92 {
+      return 1;
+    }
+    k = k + 1;
+  }
+  return 2;
+}
+
+// path.toLowerCase().endsWith(ext.toLowerCase()) (KD-3: ASCII fold).
+fn ends_with_ext(p: str, e: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(e)
+  ensures result == (b - a <= len(p) && (forall q in 0..b - a: fold_eq(p[len(p) - (b - a) + q], e[a + q])))
+{
+  if b - a > len(p) {
+    return false;
+  }
+  let base: i64 = len(p) - (b - a);
+  let mut k: i64 = 0;
+  while k < b - a
+    invariant 0 <= k && k <= b - a
+    invariant forall q in 0..k: fold_eq(p[base + q], e[a + q])
+    decreases b - a - k
+  {
+    if !fold_eq(p[base + k], e[a + k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// The end of the delimited part of e from a.
+fn part_end(e: str, a: i64, delim: i64) -> i64
+  requires 0 <= a && a <= len(e) && delim < 128
+  ensures a <= result && result <= len(e)
+  ensures result == len(e) || e[result] == delim
+  ensures forall q in a..result: e[q] != delim
+  ensures is_char_boundary(e, result)
+{
+  let mut k: i64 = a;
+  while k < len(e) && e[k] != delim
+    invariant a <= k && k <= len(e)
+    invariant forall q in a..k: e[q] != delim
+    decreases len(e) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// variants(path): posix [path]; win32 [path if it ends with an ext] + path + each ext lowered.
+fn push_variants(take out: Vec<String>, base: str, win: bool, pathext: str) -> Vec<String> ! alloc
+  requires len(base) < MAX_TEXT && len(pathext) < 65536 && len(out) < 1000000000000
+  ensures !win ==> len(result) == len(out) + 1
+  ensures len(out) <= len(result) && len(result) <= len(out) + len(pathext) + 2
+{
+  let mut o: Vec<String> = move out;
+  if !win {
+    o = vec_push::<String>(move o, own(base));
+    return move o;
+  }
+  let mut any: bool = false;
+  let mut a: i64 = 0;
+  while a <= len(pathext) && !any
+    invariant 0 <= a && a <= len(pathext) + 1
+    decreases len(pathext) + 1 - a
+  {
+    let b: i64 = part_end(pathext, a, 59);
+    if b > a && ends_with_ext(base, pathext, a, b) {
+      any = true;
+    }
+    a = b + 1;
+  }
+  if any {
+    o = vec_push::<String>(move o, own(base));
+  }
+  a = 0;
+  while a <= len(pathext)
+    invariant 0 <= a && a <= len(pathext) + 1 && len(o) >= len(out) && len(o) <= len(out) + 1 + a
+    invariant a == 0 || a == len(pathext) + 1 || pathext[a - 1] == 59
+    decreases len(pathext) + 1 - a
+  {
+    let b: i64 = part_end(pathext, a, 59);
+    if b > a {
+      let mut v: String = string_with_capacity(len(base) + b - a);
+      v = string_push_str(move v, base);
+      let mut k: i64 = a;
+      while k < b
+        invariant a <= k && k <= b && is_char_boundary(pathext, k) && len(v) <= len(base) + k - a
+        decreases b - k
+      {
+        if pathext[k] >= 65 && pathext[k] <= 90 {
+          v = string_push_char(move v, pathext[k] + 32);
+          k = k + 1;
+        } else {
+          let s: i64 = k;
+          while k < b && !(pathext[k] >= 65 && pathext[k] <= 90)
+            invariant s < k + 1 && k <= b
+            decreases b - k
+          {
+            k = k + 1;
+          }
+          v = push_text(move v, subview(pathext, s, k));
+        }
+      }
+      o = vec_push::<String>(move o, move v);
+    }
+    a = b + 1;
+  }
+  return move o;
+}
+
+// normalizeString(t[a..b], allow_above, win ? '\' : '/') of Node v26.4.0 (copied from bench/l3/enginever).
+fn normalize_string(t: str, a: i64, b: i64, allow_above: bool, win: bool) -> String ! alloc
+  requires 0 <= a && a <= b && b == len(t) && (a == 0 || t[a - 1] < 128)
+  requires len(t) < MAX_TEXT
+  ensures len(result) <= b - a + 1
+{
+  let mut sep: i64 = 47;
+  if win {
+    sep = 92;
+  }
+  let mut res: String = string_with_capacity(b - a);
+  let mut last_seg: i64 = 0;
+  let mut last_slash: i64 = a;
+  let mut dots: i64 = 0;
+  let end_sep: bool = b > a && is_sep(t[b - 1], win);
+  let mut i: i64 = a;
+  while i < b || (i == b && !end_sep)
+    invariant a <= i && i <= b + 1 && a <= last_slash && last_slash <= i
+    invariant last_slash <= b ==> is_char_boundary(t, last_slash)
+    invariant len(res) <= last_slash - a
+    invariant -1 <= dots && (dots >= 0 ==> dots == i - last_slash)
+    invariant i > b ==> !end_sep
+    decreases b + 1 - i
+  {
+    let mut code: i64 = 47;
+    if i < b {
+      code = t[i];
+    }
+    if is_sep(code, win) {
+      if last_slash == i || dots == 1 {
+        // a run of separators or a `.` part
+      } else if dots == 2 {
+        let rl: i64 = len(res);
+        let mut above: bool = true;
+        if rl < 2 || last_seg != 2 || string_byte(res, rl - 1) != 46 || string_byte(res, rl - 2) != 46 {
+          if rl > 2 {
+            let mut j: i64 = rl;
+            while j > 0 && string_byte(res, j - 1) != sep
+              invariant 0 <= j && j <= rl && rl == len(res)
+              decreases j
+            {
+              j = j - 1;
+            }
+            if j == 0 {
+              res = string_truncate(move res, 0);
+              last_seg = 0;
+            } else {
+              res = string_truncate(move res, j - 1);
+              let mut m: i64 = len(res);
+              while m > 0 && string_byte(res, m - 1) != sep
+                invariant 0 <= m && m <= len(res)
+                decreases m
+              {
+                m = m - 1;
+              }
+              last_seg = len(res) - m;
+            }
+            above = false;
+          } else if rl != 0 {
+            res = string_truncate(move res, 0);
+            last_seg = 0;
+            above = false;
+          }
+        }
+        if above && allow_above {
+          if len(res) > 0 {
+            res = string_push_char(move res, sep);
+          }
+          res = string_push_str(move res, "..");
+          last_seg = 2;
+        }
+      } else {
+        if len(res) > 0 {
+          res = string_push_char(move res, sep);
+        }
+        res = string_push_str(move res, subview(t, last_slash, i));
+        last_seg = i - last_slash;
+      }
+      last_slash = i + 1;
+      dots = 0;
+    } else if code == 46 && dots != -1 {
+      dots = dots + 1;
+    } else {
+      dots = -1;
+    }
+    i = i + 1;
+  }
+  return move res;
+}
+
+// api.join(folder, command) for a folder that is not empty and a command with no separator. win32: the plain rule
+// (KD-4: a UNC first part, `:` past the drive, reserved names).
+fn join_path(folder: str, command: str, win: bool) -> String ! alloc
+  requires len(folder) > 0 && len(folder) < MAX_TEXT - 16 && len(command) < MAX_TEXT - 16 && len(folder) + len(command) < MAX_TEXT - 16
+  ensures len(result) >= 1 && len(result) <= len(folder) + len(command) + 5
+{
+  let mut joined: String = string_with_capacity(len(folder) + len(command) + 1);
+  joined = string_push_str(move joined, folder);
+  if win {
+    joined = string_push_char(move joined, 92);
+  } else {
+    joined = string_push_char(move joined, 47);
+  }
+  joined = string_push_str(move joined, command);
+  let n: i64 = len(joined);
+  if !win {
+    let abs: bool = string_byte(joined, 0) == 47;
+    let res: String = normalize_string(joined, 0, n, !abs, false);
+    if abs {
+      let mut out: String = string_with_capacity(len(res) + 1);
+      out = string_push_char(move out, 47);
+      out = push_text(move out, res);
+      return move out;
+    }
+    if len(res) == 0 {
+      return string_from(".");
+    }
+    return move res;
+  }
+  let first: i64 = len(folder);
+  let mut replace: bool = true;
+  let mut slashes: i64 = 0;
+  if is_sep(string_byte(joined, 0), true) {
+    slashes = 1;
+    if first > 1 && is_sep(string_byte(joined, 1), true) {
+      slashes = 2;
+      if first > 2 {
+        if is_sep(string_byte(joined, 2), true) {
+          slashes = 3;
+        } else {
+          replace = false;
+        }
+      }
+    }
+  }
+  let mut start: i64 = 0;
+  if replace {
+    while slashes < n && is_sep(string_byte(joined, slashes), true)
+      invariant 0 <= slashes && slashes <= n
+      invariant slashes == 0 || is_sep(joined[slashes - 1], true)
+      decreases n - slashes
+    {
+      slashes = slashes + 1;
+    }
+    if slashes >= 2 {
+      start = slashes - 1;
+    }
+  }
+  let mut out: String = string_with_capacity(n - start + 2);
+  let mut root: i64 = start;
+  let mut abs: bool = false;
+  if start > 0 || is_sep(string_byte(joined, 0), true) {
+    abs = true;
+    root = start + 1;
+    out = string_push_char(move out, 92);
+  } else if n > 2 && string_byte(joined, 1) == 58 && is_letter(string_byte(joined, 0)) {
+    out = string_push_char(move out, string_byte(joined, 0));
+    out = string_push_char(move out, 58);
+    root = 2;
+    if is_sep(string_byte(joined, 2), true) {
+      abs = true;
+      root = 3;
+      out = string_push_char(move out, 92);
+    }
+  }
+  let res: String = normalize_string(joined, root, n, !abs, true);
+  out = push_text(move out, res);
+  if len(res) == 0 && !abs {
+    out = string_push_char(move out, 46);
+  }
+  return move out;
+}
+
+// The paths commandFound probes, in probe order (the host stops at the first executable one).
+pub fn command_candidates(command: str, win: bool, pathext: str, path: str) -> Vec<String> ! alloc
+  requires len(command) > 0 && len(command) < 65536 && len(pathext) < 65536 && len(path) < 65536
+  ensures (len(command) >= 2 && command[0] == 46 && command[1] == 47) ==> len(result) == 0
+  ensures (command[0] == 47 && !win) ==> len(result) == 1
+  ensures ((forall q in 0..len(command): command[q] != 47 && command[q] != 92) && len(path) == 0) ==> len(result) == 0
+{
+  let mode: i64 = command_mode(command, win);
+  let mut out: Vec<String> = vec_new::<String>();
+  if mode == 1 {
+    return move out;
+  }
+  if mode == 0 {
+    return push_variants(move out, command, win, pathext);
+  }
+  let mut delim: i64 = 58;
+  if win {
+    delim = 59;
+  }
+  let mut a: i64 = 0;
+  while a <= len(path) && len(path) > 0
+    invariant 0 <= a && a <= len(path) + 1 && len(out) <= a * 65537 && (len(path) == 0 ==> len(out) == 0)
+    invariant a == 0 || a == len(path) + 1 || path[a - 1] == delim
+    decreases len(path) + 1 - a
+  {
+    let b: i64 = part_end(path, a, delim);
+    let mut lo: i64 = a;
+    let mut hi: i64 = b;
+    if hi > lo && path[lo] == 34 {
+      lo = lo + 1;
+    }
+    if hi > lo && path[hi - 1] == 34 {
+      hi = hi - 1;
+    }
+    if lo < hi {
+      let j: String = join_path(subview(path, lo, hi), command, win);
+      out = push_variants(move out, j, win, pathext);
+    }
+    a = b + 1;
+  }
+  return move out;
+}
+
+// commandFound from the mode and the host's probe answers (1 executable) for the candidates.
+pub fn command_found(mode: i64, answers: [i64]) -> bool
+  ensures mode == 1 ==> result
+  ensures mode != 1 ==> (result == (exists q in 0..len(answers): answers[q] == 1))
+{
+  if mode == 1 {
+    return true;
+  }
+  let mut k: i64 = 0;
+  while k < len(answers)
+    invariant 0 <= k && k <= len(answers)
+    invariant forall q in 0..k: answers[q] != 1
+    decreases len(answers) - k
+  {
+    if answers[k] == 1 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- definitionOf / collectMcp / validateMcp
+// The index of a key in MCP_ENGINE_IDS (claude codex grok, then ACP_ENGINE_IDS), -1 for any other key.
+pub fn engine_index(name: str) -> i64
+  ensures -1 <= result && result <= 8
+  ensures (len(name) == 6 && name[0] == 99 && name[1] == 108 && name[2] == 97 && name[3] == 117 && name[4] == 100 && name[5] == 101) ==> result == 0
+  ensures (len(name) == 6 && name[0] == 99 && name[1] == 117 && name[2] == 114 && name[3] == 115 && name[4] == 111 && name[5] == 114) ==> result == 8
+  ensures len(name) == 0 ==> result == -1
+{
+  if string_eq(name, "claude") {
+    return 0;
+  } else if string_eq(name, "codex") {
+    return 1;
+  } else if string_eq(name, "grok") {
+    return 2;
+  } else if string_eq(name, "opencode") {
+    return 3;
+  } else if string_eq(name, "kiro") {
+    return 4;
+  } else if string_eq(name, "qwen") {
+    return 5;
+  } else if string_eq(name, "gemini") {
+    return 6;
+  } else if string_eq(name, "copilot") {
+    return 7;
+  } else if string_eq(name, "cursor") {
+    return 8;
+  }
+  return -1;
+}
+
+// The first index of x in list, -1 when absent.
+pub fn find_str(x: str, list: Vec<String>) -> i64
+  ensures -1 <= result && result < len(list)
+  ensures result >= 0 ==> (len(list[result]) == len(x) && (forall z in 0..len(list[result]): list[result][z] == x[z]))
+  ensures result == -1 ==> (forall q in 0..len(list): !(len(list[q]) == len(x) && (forall z in 0..len(list[q]): list[q][z] == x[z])))
+{
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    invariant forall q in 0..i: !(len(list[q]) == len(x) && (forall z in 0..len(list[q]): list[q][z] == x[z]))
+    decreases len(list) - i
+  {
+    if string_eq(vec_get::<String>(list, i), x) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// A project scope by name: -1 for an empty name (absent or ''), else the first project of that name or -1.
+pub fn scope_project(name: str, names: Vec<String>) -> i64
+  ensures -1 <= result && result < len(names)
+  ensures len(name) == 0 ==> result == -1
+  ensures result >= 0 ==> (len(names[result]) == len(name) && (forall z in 0..len(names[result]): names[result][z] == name[z]))
+  ensures (len(name) > 0 && result == -1) ==> (forall q in 0..len(names): !(len(names[q]) == len(name) && (forall z in 0..len(names[q]): names[q][z] == name[z])))
+{
+  if len(name) == 0 {
+    return -1;
+  }
+  return find_str(name, names);
+}
+
+// A failed collect: [code] (Result<Vec<i64>, i64> cannot be a Pruv return type: Vec<i64> is not a type argument).
+fn fail_code(code: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 1 && result[0] == code
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, code);
+  return move out;
+}
+
+// collectMcp: [0, picks...] where per unique selected id (first occurrence order) a pick is the server index (kept)
+// or -1 - index (a stdio server with a secret arg, excluded); [1] transfer-missing-server (no id or an unknown id),
+// [2] transfer-invalid-mcp (nothing kept). secret[k] is the host's `stdio && has_secret_arg(args)` of server k.
+pub fn collect_pick(sel: Vec<String>, ids: Vec<String>, secret: [i64]) -> Vec<i64> ! alloc
+  requires len(secret) == len(ids) && len(sel) < 1000000000
+  ensures len(result) >= 1 && 0 <= result[0] && result[0] <= 2
+  ensures result[0] != 0 ==> len(result) == 1
+  ensures len(sel) == 0 ==> result[0] == 1
+  ensures result[0] == 0 ==> (2 <= len(result) && len(result) <= len(sel) + 1)
+  ensures forall q in 1..len(result): -len(ids) <= result[q] && result[q] < len(ids)
+  ensures (len(sel) == 1 && len(ids) == 1 && (len(sel[0]) == len(ids[0]) && (forall z in 0..len(sel[0]): sel[0][z] == ids[0][z])) && secret[0] == 1)
+    ==> result[0] == 2
+  ensures (len(sel) == 1 && len(ids) == 1 && (len(sel[0]) == len(ids[0]) && (forall z in 0..len(sel[0]): sel[0][z] == ids[0][z])) && secret[0] == 0)
+    ==> (len(result) == 2 && result[0] == 0 && result[1] == 0)
+{
+  if len(sel) == 0 {
+    return fail_code(1);
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, 0);
+  let mut kept: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(sel)
+    invariant 0 <= i && i <= len(sel) && 0 <= kept && kept <= len(out) - 1 && len(out) <= i + 1 && len(out) >= 1 && out[0] == 0
+    invariant forall q in 1..len(out): -len(ids) <= out[q] && out[q] < len(ids)
+    invariant (len(sel) == 1 && len(ids) == 1 && (len(sel[0]) == len(ids[0]) && (forall z in 0..len(sel[0]): sel[0][z] == ids[0][z])))
+      ==> ((i == 0 && len(out) == 1 && kept == 0) || (i == 1 && len(out) == 2 && (secret[0] == 1 ==> kept == 0)
+        && (secret[0] == 0 ==> (kept == 1 && out[1] == 0))))
+    decreases len(sel) - i
+  {
+    let mut dup: bool = false;
+    let mut j: i64 = 0;
+    while j < i && !dup
+      invariant 0 <= j && j <= i && (i == 0 ==> !dup)
+      decreases i - j
+    {
+      if string_eq(vec_get::<String>(sel, j), vec_get::<String>(sel, i)) {
+        dup = true;
+      }
+      j = j + 1;
+    }
+    if !dup {
+      let k: i64 = find_str(vec_get::<String>(sel, i), ids);
+      if k < 0 {
+        return fail_code(1);
+      }
+      if secret[k] == 1 {
+        out = vec_push::<i64>(move out, -1 - k);
+      } else {
+        out = vec_push::<i64>(move out, k);
+        kept = kept + 1;
+      }
+    }
+    i = i + 1;
+  }
+  if kept == 0 {
+    return fail_code(2);
+  }
+  return move out;
+}
+
+// needsValue line `<label>: <name>`
+pub fn need_line(label: str, name: str) -> String ! alloc
+  requires len(label) < MAX_TEXT && len(name) < MAX_TEXT
+  ensures len(result) == len(label) + len(name) + 2
+  ensures result[len(label)] == 58 && result[len(label) + 1] == 32
+{
+  let mut out: String = string_with_capacity(len(label) + len(name) + 2);
+  out = string_push_str(move out, label);
+  out = string_push_str(move out, ": ");
+  out = string_push_str(move out, name);
+  return move out;
+}
+
+// validateMcp: no label and no slug repeats (false = transfer-invalid-mcp).
+pub fn validate_ok(labels: Vec<String>, slugs: Vec<String>) -> bool
+  requires len(slugs) == len(labels)
+  ensures len(labels) <= 1 ==> result
+  ensures (len(labels) == 2 && (len(labels[0]) == len(labels[1]) && (forall z in 0..len(labels[0]): labels[0][z] == labels[1][z]))) ==> !result
+  ensures (len(labels) == 2 && (len(slugs[0]) == len(slugs[1]) && (forall z in 0..len(slugs[0]): slugs[0][z] == slugs[1][z]))) ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(labels)
+    invariant 0 <= i && i <= len(labels)
+    invariant (len(labels) == 2 && i == 2) ==> (!(len(labels[0]) == len(labels[1]) && (forall z in 0..len(labels[0]): labels[0][z] == labels[1][z]))
+      && !(len(slugs[0]) == len(slugs[1]) && (forall z in 0..len(slugs[0]): slugs[0][z] == slugs[1][z])))
+    decreases len(labels) - i
+  {
+    let mut j: i64 = 0;
+    while j < i
+      invariant 0 <= j && j <= i
+      invariant (len(labels) == 2 && i == 1 && j == 1) ==> (!(len(labels[0]) == len(labels[1]) && (forall z in 0..len(labels[0]): labels[0][z] == labels[1][z]))
+        && !(len(slugs[0]) == len(slugs[1]) && (forall z in 0..len(slugs[0]): slugs[0][z] == slugs[1][z])))
+      decreases i - j
+    {
+      if string_eq(vec_get::<String>(labels, j), vec_get::<String>(labels, i)) || string_eq(vec_get::<String>(slugs, j), vec_get::<String>(slugs, i)) {
+        return false;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- sameKey
+fn same_list(a: Vec<String>, b: Vec<String>) -> bool
+  ensures result == (len(a) == len(b) && (forall q in 0..len(a): (len(a[q]) == len(b[q]) && (forall z in 0..len(a[q]): a[q][z] == b[q][z]))))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a)
+    invariant forall q in 0..k: (len(a[q]) == len(b[q]) && (forall z in 0..len(a[q]): a[q][z] == b[q][z]))
+    decreases len(a) - k
+  {
+    if !string_eq(vec_get::<String>(a, k), vec_get::<String>(b, k)) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn count_of(x: str, v: Vec<String>) -> i64
+  ensures 0 <= result && result <= len(v)
+{
+  let mut n: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(v)
+    invariant 0 <= k && k <= len(v) && 0 <= n && n <= k
+    decreases len(v) - k
+  {
+    if string_eq(vec_get::<String>(v, k), x) {
+      n = n + 1;
+    }
+    k = k + 1;
+  }
+  return n;
+}
+
+// [...a].sort() equals [...b].sort(): the same names the same number of times.
+fn same_multiset(a: Vec<String>, b: Vec<String>) -> bool
+  ensures len(a) != len(b) ==> !result
+  ensures len(a) == 0 && len(b) == 0 ==> result
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a)
+    decreases len(a) - k
+  {
+    if count_of(vec_get::<String>(a, k), a) != count_of(vec_get::<String>(a, k), b) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// sameKey(a, scope a) === sameKey(b, scope b). Per side: http flag, url or command, args (stdio), engine mask
+// (bit k = MCP_ENGINE_IDS[k] is exactly true), defaultPolicy, confirmWrites === true, scope (project flag + name),
+// env names, header names.
+pub fn same_def(a_http: bool, a_target: str, a_args: Vec<String>, a_mask: i64, a_policy: str, a_cw: bool,
+    a_proj: bool, a_scope: str, a_env: Vec<String>, a_head: Vec<String>,
+    b_http: bool, b_target: str, b_args: Vec<String>, b_mask: i64, b_policy: str, b_cw: bool,
+    b_proj: bool, b_scope: str, b_env: Vec<String>, b_head: Vec<String>) -> bool
+  ensures (a_http != b_http || !(len(a_target) == len(b_target) && (forall z in 0..len(a_target): a_target[z] == b_target[z])) || a_mask != b_mask || a_cw != b_cw || a_proj != b_proj) ==> !result
+  ensures (a_http && b_http && (len(a_target) == len(b_target) && (forall z in 0..len(a_target): a_target[z] == b_target[z])) && a_mask == b_mask && (len(a_policy) == len(b_policy) && (forall z in 0..len(a_policy): a_policy[z] == b_policy[z]))
+    && a_cw == b_cw && !a_proj && !b_proj && len(a_env) == 0 && len(b_env) == 0 && len(a_head) == 0 && len(b_head) == 0) ==> result
+{
+  if a_http != b_http || !string_eq(a_target, b_target) {
+    return false;
+  }
+  if !a_http && !same_list(a_args, b_args) {
+    return false;
+  }
+  if a_mask != b_mask || !string_eq(a_policy, b_policy) || a_cw != b_cw || a_proj != b_proj {
+    return false;
+  }
+  if a_proj && !string_eq(a_scope, b_scope) {
+    return false;
+  }
+  return same_multiset(a_env, b_env) && same_multiset(a_head, b_head);
+}
+
+// ---------------------------------------------------------------- previewMcp
+// local.find(label === label || slug === slug)
+pub fn existing_index(label: str, slug: str, l_labels: Vec<String>, l_slugs: Vec<String>) -> i64
+  requires len(l_slugs) == len(l_labels)
+  ensures -1 <= result && result < len(l_labels)
+  ensures result >= 0 ==> ((len(l_labels[result]) == len(label) && (forall z in 0..len(l_labels[result]): l_labels[result][z] == label[z])) || (len(l_slugs[result]) == len(slug) && (forall z in 0..len(l_slugs[result]): l_slugs[result][z] == slug[z])))
+  ensures result == -1 ==> (forall q in 0..len(l_labels): !(len(l_labels[q]) == len(label) && (forall z in 0..len(l_labels[q]): l_labels[q][z] == label[z]))
+    && !(len(l_slugs[q]) == len(slug) && (forall z in 0..len(l_slugs[q]): l_slugs[q][z] == slug[z])))
+{
+  let mut i: i64 = 0;
+  while i < len(l_labels)
+    invariant 0 <= i && i <= len(l_labels)
+    invariant forall q in 0..i: !(len(l_labels[q]) == len(label) && (forall z in 0..len(l_labels[q]): l_labels[q][z] == label[z])) && !(len(l_slugs[q]) == len(slug) && (forall z in 0..len(l_slugs[q]): l_slugs[q][z] == slug[z]))
+    decreases len(l_labels) - i
+  {
+    if string_eq(vec_get::<String>(l_labels, i), label) || string_eq(vec_get::<String>(l_slugs, i), slug) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// 0 new (create, skip), 1 identical (skip), 2 same-name (copy, skip).
+pub fn preview_state(existing: i64, same: bool) -> i64
+  ensures existing < 0 ==> result == 0
+  ensures (existing >= 0 && same) ==> result == 1
+  ensures (existing >= 0 && !same) ==> result == 2
+{
+  if existing < 0 {
+    return 0;
+  } else if same {
+    return 1;
+  }
+  return 2;
+}
+
+// The copyTitle column: the copy label of a same-name row (it joins the taken names), else the label.
+pub fn preview_copies(m_labels: Vec<String>, l_labels: Vec<String>, states: [i64], computer: str, en: bool) -> Vec<String> ! alloc
+  requires len(states) == len(m_labels) && len(m_labels) < 1000000000 && len(l_labels) < 1000000000
+  requires len(computer) < MAX_TEXT
+  ensures len(result) == len(m_labels)
+{
+  let mut taken: HashSet<String> = set_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(l_labels)
+    invariant 0 <= i && i <= len(l_labels) && len(taken) <= i
+    decreases len(l_labels) - i
+  {
+    let _f: bool = set_insert::<String>(inout taken, own(vec_get::<String>(l_labels, i)));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(m_labels)
+    invariant 0 <= i && i <= len(m_labels) && len(taken) <= len(l_labels) + i
+    decreases len(m_labels) - i
+  {
+    let _f: bool = set_insert::<String>(inout taken, own(vec_get::<String>(m_labels, i)));
+    i = i + 1;
+  }
+  let mut out: Vec<String> = vec_new::<String>();
+  i = 0;
+  while i < len(m_labels)
+    invariant 0 <= i && i <= len(m_labels) && len(out) == i && len(taken) <= len(l_labels) + len(m_labels) + i
+    decreases len(m_labels) - i
+  {
+    // the length guard (never taken below 2^30 bytes; LMAPBC-G1): an over-long label is kept as is
+    if states[i] == 2 && len(vec_get::<String>(m_labels, i)) < MAX_TEXT - 4 {
+      let copy: String = copy_label_in(vec_get::<String>(m_labels, i), computer, en, taken);
+      let _f: bool = set_insert::<String>(inout taken, own(copy));
+      out = vec_push::<String>(move out, move copy);
+    } else {
+      out = vec_push::<String>(move out, own(vec_get::<String>(m_labels, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// warning 'command-missing'
+pub fn preview_warn(stdio: bool, state: i64, found: bool) -> bool
+  ensures result == (stdio && state != 1 && !found)
+{
+  return stdio && state != 1 && !found;
+}
+
+// ---------------------------------------------------------------- applyMcp
+// Choice codes: 0 absent, 1 create, 2 copy, 3 skip, 4 overwrite, 5 append, 6 any other value.
+// 0 skip, 1 save as create, 2 save as copy, 3 write-failed.
+pub fn apply_action(sel: i64, def: i64) -> i64
+  ensures sel == 3 ==> result == 0
+  ensures sel == 1 ==> result == 1
+  ensures sel == 2 ==> result == 2
+  ensures (sel == 0 && def == 3) ==> result == 0
+  ensures (sel == 0 && def == 1) ==> result == 1
+  ensures (sel >= 4 || (sel == 0 && (def == 0 || def >= 4))) ==> result == 3
+{
+  let mut choice: i64 = def;
+  if sel != 0 {
+    choice = sel;
+  }
+  if choice == 3 {
+    return 0;
+  } else if choice == 1 {
+    return 1;
+  } else if choice == 2 {
+    return 2;
+  }
+  return 3;
+}
+
+// counts [create, copy, skip, overwrite, append] from the actions and the host's save outcome (1 saved).
+pub fn apply_counts(actions: [i64], saved: [i64]) -> Vec<i64> ! alloc
+  requires len(saved) == len(actions) && len(actions) < 1000000000
+  ensures len(result) == 5 && result[3] == 0 && result[4] == 0
+  ensures result[0] + result[1] + result[2] <= len(actions)
+  ensures (forall q in 0..len(actions): actions[q] == 0) ==> result[2] == len(actions)
+{
+  let mut create: i64 = 0;
+  let mut copy: i64 = 0;
+  let mut skip: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(actions)
+    invariant 0 <= i && i <= len(actions) && 0 <= create && 0 <= copy && 0 <= skip && create + copy + skip <= i
+    invariant (forall q in 0..i: actions[q] == 0) ==> skip == i
+    decreases len(actions) - i
+  {
+    if actions[i] == 0 {
+      skip = skip + 1;
+    } else if actions[i] == 1 && saved[i] == 1 {
+      create = create + 1;
+    } else if actions[i] == 2 && saved[i] == 1 {
+      copy = copy + 1;
+    }
+    i = i + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, create);
+  out = vec_push::<i64>(move out, copy);
+  out = vec_push::<i64>(move out, skip);
+  out = vec_push::<i64>(move out, 0);
+  out = vec_push::<i64>(move out, 0);
+  return move out;
+}
