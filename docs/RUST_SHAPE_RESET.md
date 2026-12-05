@@ -625,6 +625,8 @@ Tightened after the debate (`0d3535db`):
   ends (KD-1/KD-2), 14/14 mutants; smoke 0.79-0.90x rs/rust, rs/llvm 0.97-1.14x (one_line M, quote_block L over 1.0), owed to REMEAS-n.
 - e65 LMAP-JC: bench/l3/reviewattach ports review-comments.ts comment reattach (Lair 8bd72631); 279 cases 0 diff, mutants 5/5,
   structure diff 0 vs hand Rust; smoke 0.83-1.03x (rs/llvm find-L 1.025x owed to REMEAS-n).
+- e65 LMAP-JB: bench/l3/installlog ports engine-install-view.ts log cleanup and phase choice (Lair 8bd72631); 3,328 cases per backend,
+  0 unexplained (KD-1), mutants 8/8, structure diff 0; smoke 0.72-0.95x owed to REMEAS-n; searched_text entry pass (LMAPGH-P1) unmeasured.
 
 ## 9. Toward replacing Lair
 
