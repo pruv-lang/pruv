@@ -60,3 +60,17 @@ PRUVC_RS=<pruvc> python3 bench/l3/delusage/run.py                 # cases, mutan
 PRUVC_RS=<pruvc> python3 bench/l3/delusage/run.py --only cases    # or mutants / perf
 python3 bench/l3/delusage/run.py --only cases --lair-copy DIR     # DIR holds the four src/ files at 67a8cfa4
 ```
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.9-3.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | usage_sum n=100000 | 0.999 (0.987-1.038) | noise band (under median) |
+| rs/rust | cost_sum n=100000 | 1.028 (1.027-1.080) | over hand in every run |
+| rs/rust | group_slots n=1000x200 | 1.000 (0.970-1.026) | noise band (under median) |
+| rs/llvm | usage_sum n=100000 | 0.990 (0.978-1.023) | noise band (under median) |
+| rs/llvm | cost_sum n=100000 | 1.030 (1.010-1.032) | over hand in every run |
+| rs/llvm | group_slots n=1000x200 | 0.997 (0.991-1.016) | noise band (under median) |

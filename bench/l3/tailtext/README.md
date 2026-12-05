@@ -81,3 +81,27 @@ lossy decode, and dropping it changes nothing a reader needs; the port matches t
 | clip4k M / L | 0.809 / 0.974 | 1.048 / 1.041 | 10,000 / 1,000,000 |
 
 All cells are under 1.5x: smoke only, counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.0-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | clip4k cell=L | 0.996 (0.985-1.028) | noise band (under median) |
+| rs/rust | clip64 cell=L | 0.980 (0.915-0.985) | at or under hand |
+| rs/rust | one200 cell=L | 0.923 (0.919-0.934) | at or under hand |
+| rs/rust | one4k cell=L | 0.925 (0.921-1.111) | noise band (under median) |
+| rs/rust | clip4k cell=M | 0.995 (0.984-1.029) | noise band (under median) |
+| rs/rust | clip64 cell=M | 0.979 (0.979-0.979) | at or under hand |
+| rs/rust | one200 cell=M | 0.931 (0.898-0.941) | at or under hand |
+| rs/rust | one4k cell=M | 0.935 (0.909-0.938) | at or under hand |
+| rs/llvm | clip4k cell=L | 0.422 (0.386-0.434) | at or under hand |
+| rs/llvm | clip64 cell=L | 0.974 (0.908-0.987) | at or under hand |
+| rs/llvm | one200 cell=L | 1.130 (1.050-1.137) | over hand in every run |
+| rs/llvm | one4k cell=L | 1.155 (1.124-1.185) | over hand in every run |
+| rs/llvm | clip4k cell=M | 0.383 (0.376-0.474) | at or under hand |
+| rs/llvm | clip64 cell=M | 0.978 (0.916-0.978) | at or under hand |
+| rs/llvm | one200 cell=M | 1.125 (1.098-1.132) | over hand in every run |
+| rs/llvm | one4k cell=M | 1.131 (1.096-1.442) | over hand in every run |

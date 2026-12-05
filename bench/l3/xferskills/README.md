@@ -102,3 +102,17 @@ Case kinds:
 - **P**: `planSkills` on random worlds, plus the copy-loop end: `-2`..`-k` taken, past `-99` the name stays `-99`.
 
 Work files go to `xferskills/work/` (not committed).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.3-1.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | skills_problem 100 | 0.952 (0.944-0.959) | at or under hand |
+| rs/rust | hash_order 10000 | 0.967 (0.942-0.980) | at or under hand |
+| rs/rust | secret_file 100000 | 0.909 (0.882-0.927) | at or under hand |
+| rs/llvm | skills_problem 100 | 1.005 (0.995-1.011) | noise band (over median) |
+| rs/llvm | hash_order 10000 | 0.941 (0.811-0.974) | at or under hand |
+| rs/llvm | secret_file 100000 | 0.863 (0.851-0.878) | at or under hand |

@@ -136,3 +136,17 @@ Delete it afterwards. A local `_lair/` directory is also used when present.
 The smoke command alternates hand/Pruv order each round on both back ends:
 50,000 nodes for render and 4 MiB each for escape and decode. Measurements
 are smoke only and owed to REMEAS-n. There is no performance gate.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.4-4.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | render_html L 50000 nodes | 0.814 (0.770-0.823) | at or under hand |
+| rs/rust | escape_html M 4 MiB | 0.862 (0.837-0.869) | at or under hand |
+| rs/rust | decode_entities M 4 MiB | 0.985 (0.963-1.026) | noise band (under median) |
+| rs/llvm | render_html L 50000 nodes | 0.803 (0.799-0.853) | at or under hand |
+| rs/llvm | escape_html M 4 MiB | 1.087 (1.070-1.092) | over hand in every run |
+| rs/llvm | decode_entities M 4 MiB | 1.295 (1.281-1.297) | over hand in every run |

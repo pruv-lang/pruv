@@ -67,3 +67,17 @@ queues through the entries. It builds rs/rust and rs/llvm and compares hand and 
   `target_ctime` gives `verify_unknown`, and its unverified build is caught by 6 cases.
 - Structure: the same 21 pub fns in the same order as hand, with the same loops and branch order.
 - Perf: smoke, loaded. Every cell is under 1.5x hand (smoke only, counted in REMEAS-n).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.2-2.4 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | decimal_ok n=100000 | 1.091 (1.068-1.103) | over hand in every run |
+| rs/rust | target_code n=100000 | 1.075 (1.068-1.095) | over hand in every run |
+| rs/rust | replace_code n=1000 | 1.058 (0.966-1.085) | noise band (over median) |
+| rs/llvm | decimal_ok n=100000 | 1.053 (1.029-1.058) | over hand in every run |
+| rs/llvm | target_code n=100000 | 1.076 (1.056-1.094) | over hand in every run |
+| rs/llvm | replace_code n=1000 | 0.899 (0.866-0.946) | at or under hand |

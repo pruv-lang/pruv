@@ -53,3 +53,15 @@ which is ignored. Every run also checks the structure: the fn names in `root.pru
 |---|---|---|
 | M | 0.692 | 0.754 |
 | L | 0.848 | 1.029 |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.3-1.4 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | decide cell=L | 1.001 (0.985-1.011) | noise band (over median) |
+| rs/rust | decide cell=M | 0.989 (0.945-0.995) | at or under hand |
+| rs/llvm | decide cell=L | 0.974 (0.952-0.979) | at or under hand |
+| rs/llvm | decide cell=M | 0.920 (0.900-0.937) | at or under hand |

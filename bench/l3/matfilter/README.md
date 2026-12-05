@@ -88,3 +88,15 @@ order every round and reports median ratios for a filtered 100,000-item
 - LMAPHE-S1 records the native `u8`/ `usize` hand walk and Pruv byte/index
   representation. LMAPGH-P1 / LMAPGE-P1 apply to the name length precondition
   required by the unchanged matcher. Its runtime cost is unmeasured.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 15.0-18.0 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | visible_indexes L: median | 1.180 (1.157-1.198) | over hand in every run |
+| rs/rust | relative_in M: median | 1.049 (1.044-1.053) | over hand in every run |
+| rs/llvm | visible_indexes L: median | 0.950 (0.931-0.980) | at or under hand |
+| rs/llvm | relative_in M: median | 1.102 (1.099-1.113) | over hand in every run |

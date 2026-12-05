@@ -88,3 +88,19 @@ Perf (smoke, loaded; Mac, load average 12-15, 9 rounds, median, Pruv / hand):
 | stamp L (1,000,000 calls) | 1.013 | 0.766 | 1,000,000 / 1,000,000 |
 
 All cells are under 1.5x: smoke only, counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.8-2.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | order cell=L | 0.937 (0.914-0.955) | at or under hand |
+| rs/rust | stamp cell=L | 0.558 (0.553-0.565) | at or under hand |
+| rs/rust | order cell=M | 0.914 (0.896-0.923) | at or under hand |
+| rs/rust | stamp cell=M | 0.551 (0.548-0.557) | at or under hand |
+| rs/llvm | order cell=L | 0.857 (0.849-0.858) | at or under hand |
+| rs/llvm | stamp cell=L | 0.586 (0.577-0.594) | at or under hand |
+| rs/llvm | order cell=M | 0.910 (0.893-0.917) | at or under hand |
+| rs/llvm | stamp cell=M | 0.580 (0.569-0.710) | at or under hand |

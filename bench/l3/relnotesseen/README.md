@@ -79,3 +79,19 @@ Every cell is under 1.5x: smoke only, counted in REMEAS-n.
   result yet (LG-REC-OUT-F not on main); port: the kind code + the seen field entry.
 - `release_version_ok` cannot be named in another fn's contract (`call_in_contract`: str params are not expandable), so
   `seen_kept` / `read_kind` / `read_seen` pin the five-byte `d.d.d` case and the length bounds inline.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.0-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | ok 100s | 1.101 (1.057-1.111) | over hand in every run |
+| rs/rust | kind 100s | 1.175 (1.142-1.182) | over hand in every run |
+| rs/rust | ok 100000s | 1.025 (1.005-1.040) | over hand in every run |
+| rs/rust | kind 100000s | 1.113 (1.084-1.172) | over hand in every run |
+| rs/llvm | ok 100s | 0.946 (0.917-0.960) | at or under hand |
+| rs/llvm | kind 100s | 0.970 (0.933-0.993) | at or under hand |
+| rs/llvm | ok 100000s | 0.880 (0.874-0.917) | at or under hand |
+| rs/llvm | kind 100000s | 0.946 (0.925-0.967) | at or under hand |

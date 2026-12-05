@@ -36,3 +36,15 @@ item_key M (100,000 fallback calls) and has_files L (100,000 all-zero turns).
 | --- | --- | --- |
 | KD-1 | Inherited extension keys such as `constructor` and `__proto__` resolve on the kind table. | Kind lookup uses only its explicit entries. |
 | KD-2 | Unicode lowercasing maps U+212A to `k`, so `x.MKV` qualifies for a thumbnail. | The copied classifier lowercases ASCII only. |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 0.9-1.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | item_key M: median | 1.045 (1.031-1.095) | over hand in every run |
+| rs/rust | has_files L: median | 0.750 (0.750-0.751) | at or under hand |
+| rs/llvm | item_key M: median | 0.913 (0.897-0.946) | at or under hand |
+| rs/llvm | has_files L: median | 0.750 (0.750-0.751) | at or under hand |

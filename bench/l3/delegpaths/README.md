@@ -82,3 +82,27 @@ Every cell under 1.5: smoke only, counted in REMEAS-n. No perf gate.
 |---|---|
 | CS-G1 | `safe_parts` cannot `requires safe_parts_ok(path, win)`: a fn with a `str` parameter cannot be called in a contract (`call_in_contract`), so the list entry returns an empty `Vec` on a bad path and the flag entry decides. The head check's `ensures` spells the drive test inline for the same reason. |
 | CS-G2 | A `str` counterexample may be invalid UTF-8, so the part cuts in `safe_parts` are guarded by a run-time `is_char_boundary` and `unit_cut` proves its result is a char boundary (the hand gets the same checks from `&path[a..i]` / `&text[..c]`). |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.9-6.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | parts M | 0.913 (0.908-0.939) | at or under hand |
+| rs/rust | ok M | 1.013 (0.980-1.047) | noise band (over median) |
+| rs/rust | scope M | 0.930 (0.928-0.956) | at or under hand |
+| rs/rust | clip M | 0.997 (0.992-1.006) | noise band (under median) |
+| rs/rust | parts L | 0.976 (0.963-0.987) | at or under hand |
+| rs/rust | ok L | 0.978 (0.963-0.980) | at or under hand |
+| rs/rust | scope L | 0.999 (0.992-1.002) | noise band (under median) |
+| rs/rust | clip L | 1.006 (0.996-1.013) | noise band (over median) |
+| rs/llvm | parts M | 1.064 (1.045-1.090) | over hand in every run |
+| rs/llvm | ok M | 0.926 (0.924-0.933) | at or under hand |
+| rs/llvm | scope M | 0.986 (0.970-0.992) | at or under hand |
+| rs/llvm | clip M | 0.878 (0.868-0.887) | at or under hand |
+| rs/llvm | parts L | 1.031 (1.014-1.037) | over hand in every run |
+| rs/llvm | ok L | 1.046 (1.039-1.059) | over hand in every run |
+| rs/llvm | scope L | 1.092 (1.088-1.097) | over hand in every run |
+| rs/llvm | clip L | 0.969 (0.959-0.978) | at or under hand |

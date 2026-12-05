@@ -101,3 +101,23 @@ python3 bench/l3/pagemenu/run.py --lair-copy DIR   # DIR holds src/shared/previe
 
 Needs Node (≥ 22.6 type stripping) for `judge.mjs`. The run asserts each judged Lair line range against 74dc1179 by
 line number, first line and hash. Build output goes to `work/` (ignored).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.1-1.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | link cell=L | 0.998 (0.995-1.006) | noise band (under median) |
+| rs/rust | sel cell=L | 0.808 (0.798-0.810) | at or under hand |
+| rs/rust | web cell=L | 0.920 (0.900-0.920) | at or under hand |
+| rs/rust | link cell=M | 1.112 (1.110-1.136) | over hand in every run |
+| rs/rust | sel cell=M | 0.815 (0.805-0.816) | at or under hand |
+| rs/rust | web cell=M | 0.906 (0.895-0.907) | at or under hand |
+| rs/llvm | link cell=L | 1.003 (1.000-1.006) | noise band (over median) |
+| rs/llvm | sel cell=L | 0.803 (0.797-0.813) | at or under hand |
+| rs/llvm | web cell=L | 0.910 (0.899-0.921) | at or under hand |
+| rs/llvm | link cell=M | 1.113 (1.113-1.114) | over hand in every run |
+| rs/llvm | sel cell=M | 0.819 (0.807-0.836) | at or under hand |
+| rs/llvm | web cell=M | 0.907 (0.896-0.919) | at or under hand |

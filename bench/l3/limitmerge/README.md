@@ -81,3 +81,15 @@ Smoke, PC Linux (2026-12-05, 5 rounds). Not a counted measurement; owed to a REM
 
 An earlier run on the same lane gave rs/llvm M 1.217x and L 1.220x (its rs/rust harness did not
 compile, so it has no rs/rust numbers).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.2-41.5 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M merge_keep | 1.128 (1.061-1.408) | over hand in every run |
+| rs/rust | L reset_credits_earliest | 1.000 (0.954-1.046) | noise band (under median) |
+| rs/llvm | M merge_keep | 1.332 (1.014-1.456) | over hand in every run |
+| rs/llvm | L reset_credits_earliest | 1.207 (0.897-1.956) | noise band (over median) |

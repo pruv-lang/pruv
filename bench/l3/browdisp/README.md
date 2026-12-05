@@ -100,3 +100,17 @@ decision of a 20-step run, 100,000 times: `input_forms` for the run call, `run_s
 | B6 | An unknown run-step tool shows no args (the recursion returns undefined) | intent (allow list) | same (host lookup) |
 
 KD rows: KD-1 only (B4).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.1-1.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | decide cell=D | 0.950 (0.940-0.951) | at or under hand |
+| rs/rust | spans cell=L | 0.778 (0.771-0.782) | at or under hand |
+| rs/rust | spans cell=M | 0.709 (0.707-0.717) | at or under hand |
+| rs/llvm | decide cell=D | 0.864 (0.858-0.867) | at or under hand |
+| rs/llvm | spans cell=L | 0.948 (0.932-0.972) | at or under hand |
+| rs/llvm | spans cell=M | 0.890 (0.881-0.897) | at or under hand |

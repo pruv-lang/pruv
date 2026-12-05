@@ -62,3 +62,19 @@ arithmetic, and bounds item count by the Pruv vector length limit divided by
 12. The element-wise precondition adds a linear entry scan to generated
 code (LMAPGH-P1 and LMAPGE-P1). The `usize` indices avoid the signed-counter
 shape noted in LMAPEH-P1.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 9.0-10.2 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | plan L | 0.459 (0.445-0.473) | at or under hand |
+| rs/rust | del L | 0.929 (0.910-0.983) | at or under hand |
+| rs/rust | add L | 0.950 (0.931-0.954) | at or under hand |
+| rs/rust | chip M | 0.928 (0.926-0.957) | at or under hand |
+| rs/llvm | plan L | 0.381 (0.378-0.392) | at or under hand |
+| rs/llvm | del L | 0.944 (0.916-0.979) | at or under hand |
+| rs/llvm | add L | 0.926 (0.893-0.977) | at or under hand |
+| rs/llvm | chip M | 1.092 (1.011-1.132) | over hand in every run |

@@ -43,3 +43,17 @@ python3 bench/l3/browargs/run.py --only structure
 With no `--only`, run structure, cases and mutants. `--seed` and `--random` control random generation. The supplied `--lair-copy` directory must contain the pinned files under `src/`. Without it the runner reads the pinned Git objects from the local Lair checkout.
 
 `--only perf --rounds N` explicitly enables a smoke comparison for 10,000 history IDs × 200 calls, UUIDs, and short code inputs. These cells carry no performance gate.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.6-4.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | history_ids_ok L calls=200 | 1.473 (1.446-1.477) | over hand in every run |
+| rs/rust | session_id_ok M calls=100000 | 0.995 (0.974-1.008) | noise band (under median) |
+| rs/rust | code_input_code S calls=1000 | 0.993 (0.924-0.994) | at or under hand |
+| rs/llvm | history_ids_ok L calls=200 | 1.642 (1.589-1.737) | over hand in every run |
+| rs/llvm | session_id_ok M calls=100000 | 0.951 (0.917-0.968) | at or under hand |
+| rs/llvm | code_input_code S calls=1000 | 1.081 (1.079-1.084) | over hand in every run |

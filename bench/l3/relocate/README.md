@@ -95,3 +95,17 @@ Perf (smoke, loaded; Mac, load average ~10; median of 9 alternating rounds, rati
 | `dispatched` L (10,000 turns, 100 queries) | 1.004 | 1.003 |
 
 All under 1.5x: smoke only, counted in REMEAS-n. The `string_eq` pick loop of LMAPBZ-P1 did not show on rs/llvm here.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.4-1.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | plan M n=1000 | 0.903 (0.895-0.921) | at or under hand |
+| rs/rust | plan L n=100000 | 0.950 (0.946-0.978) | at or under hand |
+| rs/rust | disp L n=10000 | 1.011 (0.989-1.029) | noise band (over median) |
+| rs/llvm | plan M n=1000 | 0.849 (0.832-0.860) | at or under hand |
+| rs/llvm | plan L n=100000 | 0.940 (0.930-0.954) | at or under hand |
+| rs/llvm | disp L n=10000 | 1.006 (0.960-1.049) | noise band (over median) |

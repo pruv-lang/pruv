@@ -83,3 +83,17 @@ With no selector the driver runs all cells. Performance cells are smoke
 measurements with alternating implementation order. Each round includes
 2,000 calls over 500 targets, a 1 MiB prompt with whitespace-only lines before
 the usable line, and a small event-name normalization workload.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.8-6.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | targets | 0.884 (0.880-0.927) | at or under hand |
+| rs/rust | prompt | 0.591 (0.588-0.595) | at or under hand |
+| rs/rust | normalize | 1.076 (1.067-1.085) | over hand in every run |
+| rs/llvm | targets | 1.088 (1.067-1.094) | over hand in every run |
+| rs/llvm | prompt | 0.580 (0.577-0.584) | at or under hand |
+| rs/llvm | normalize | 1.160 (1.135-1.168) | over hand in every run |

@@ -49,3 +49,17 @@ Status: the Node judge reports 0 failures for the handwritten Rust and Pruv on
 rs/rust and rs/llvm (2468 cases at seed 1, 4468 at seed 77), and 5 of 5 mutants
 are killed by proof. Perf is a smoke run only; counted numbers are owed to a
 quiet remeasure.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.1-1.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | command_L | 0.932 (0.931-0.935) | at or under hand |
+| rs/rust | check_all_M | 0.866 (0.858-0.896) | at or under hand |
+| rs/rust | merge_pick | 1.168 (1.134-1.176) | over hand in every run |
+| rs/llvm | command_L | 1.065 (1.063-1.066) | over hand in every run |
+| rs/llvm | check_all_M | 0.857 (0.831-0.866) | at or under hand |
+| rs/llvm | merge_pick | 0.921 (0.919-0.928) | at or under hand |

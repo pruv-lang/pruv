@@ -64,3 +64,17 @@ Use `--hand-only` with `--only cases` or `--only perf` to exercise the hand impl
 | layout L | 1.021 | 1.034 | 3/3, 3/1 |
 | layout M | 1.015 | 1.076 | 11/11, 11/11 |
 | graph_width L | 0.999 | 1.001 | 0/0, 0/0 |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 6.6-20.8 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | layout L | 1.025 (1.018-1.034) | over hand in every run |
+| rs/rust | layout M | 1.021 (1.005-1.031) | over hand in every run |
+| rs/rust | graph_width L | 1.000 (0.999-1.003) | noise band (under median) |
+| rs/llvm | layout L | 1.017 (1.009-1.030) | over hand in every run |
+| rs/llvm | layout M | 1.046 (1.044-1.066) | over hand in every run |
+| rs/llvm | graph_width L | 0.998 (0.993-1.004) | noise band (under median) |

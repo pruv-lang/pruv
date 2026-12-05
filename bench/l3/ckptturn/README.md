@@ -41,3 +41,16 @@ python3 bench/l3/ckptturn/run.py --only perf --cells M,L --rounds 11
 
 The default runs cases and mutants. Cases include fixed boundaries and 3,000 seeded random inputs. Both case backends verify by default. `--no-verify` skips this step. Mutants compile without verification so each kill requires an oracle difference. Cell M makes 1,000,000 calls each to `walk_step` and `change_kind`. Cell L makes 10,000 calls to `merge_holds` with 50 known and 50 incoming IDs that all match. The timing lanes alternate order by round and count allocation and reallocation calls. Generated outputs go under ignored `work/`.
 
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.0-1.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | walk_step M | 1.007 (0.986-1.020) | noise band (over median) |
+| rs/rust | change_kind M | 1.125 (1.096-1.174) | over hand in every run |
+| rs/rust | merge_holds L | 1.047 (1.032-1.066) | over hand in every run |
+| rs/llvm | walk_step M | 1.002 (0.981-1.030) | noise band (over median) |
+| rs/llvm | change_kind M | 1.145 (1.133-1.164) | over hand in every run |
+| rs/llvm | merge_holds L | 0.978 (0.968-0.984) | at or under hand |

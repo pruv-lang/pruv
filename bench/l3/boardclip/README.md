@@ -48,3 +48,17 @@ times each.
 | signatures | 1.041x | 0.772x |
 | layout | 1.068x | 0.934x |
 | frame_code | 1.005x | 1.017x |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.7-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | signatures | 1.048 (1.046-1.068) | over hand in every run |
+| rs/rust | layout | 1.061 (1.053-1.067) | over hand in every run |
+| rs/rust | frame_code | 0.999 (0.997-1.002) | noise band (under median) |
+| rs/llvm | signatures | 1.043 (1.041-1.064) | over hand in every run |
+| rs/llvm | layout | 0.926 (0.907-0.930) | at or under hand |
+| rs/llvm | frame_code | 1.008 (0.995-1.016) | noise band (over median) |

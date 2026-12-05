@@ -51,3 +51,17 @@ root's `run_end` / `run_value`), `harness.rs` (cases + perf), `judge.mjs` (Node 
   against the hand Rust only, so KD-2 and KD-3 are shown by the hand lane, not by a ts / spec pair.
 - upgradeBackupFolder is judged only on normalized absolute dirs without a trailing '/' (the host passes realpath
   output; `join` / `basename` differ on other texts).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.4-2.4 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | safe_entry n=100000 | 0.970 (0.956-0.987) | at or under hand |
+| rs/rust | upgrade_name n=100000 | 1.321 (1.314-1.380) | over hand in every run |
+| rs/rust | job_backup_pick n=1000 | 0.885 (0.875-0.896) | at or under hand |
+| rs/llvm | safe_entry n=100000 | 0.965 (0.926-0.990) | at or under hand |
+| rs/llvm | upgrade_name n=100000 | 0.957 (0.929-1.018) | noise band (under median) |
+| rs/llvm | job_backup_pick n=1000 | 0.884 (0.873-0.909) | at or under hand |

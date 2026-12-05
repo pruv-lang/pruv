@@ -44,3 +44,21 @@ The host computes `display = displayText(turnDisplay(turn, streaming(status)))`.
 Build `pruvc-rs` with `cargo build --release`. Put Rust, Node and a compatible LLVM toolchain on PATH. Run `python3 bench/l3/rowtailpick/run.py --only cases`, then repeat with `--only mutants` and `--only perf`. `PRUVC_RS` can select the compiler executable. The judge checks the pinned executable source lines before running them with host stubs in Node. `--lair-copy PATH` points to a tree with the pinned source file and avoids the default local Lair Git lookup.
 
 Both back ends run the same generated fixtures against the hand and Pruv implementations. Mutants count as killed only if verification rejects them or the judge sees a differing result. Performance smoke alternates lane order and reports median nanoseconds and the Pruv/hand ratio, with no performance gate.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 7.1-8.5 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | drop_fence_lines n=1048576 | 0.951 (0.929-0.970) | at or under hand |
+| rs/rust | earliest_pending n=100000 | 0.625 (0.613-0.689) | at or under hand |
+| rs/rust | preview_code n=1000000 | 1.007 (0.991-1.012) | noise band (over median) |
+| rs/rust | last_running n=100000 | 1.024 (0.962-1.063) | noise band (over median) |
+| rs/rust | deepest_project n=100000 | 0.904 (0.868-0.915) | at or under hand |
+| rs/llvm | drop_fence_lines n=1048576 | 0.987 (0.954-1.038) | noise band (under median) |
+| rs/llvm | earliest_pending n=100000 | 0.824 (0.792-0.856) | at or under hand |
+| rs/llvm | preview_code n=1000000 | 0.988 (0.986-0.997) | at or under hand |
+| rs/llvm | last_running n=100000 | 0.983 (0.959-1.067) | noise band (under median) |
+| rs/llvm | deepest_project n=100000 | 0.908 (0.867-0.918) | at or under hand |
