@@ -48,3 +48,17 @@ python3 bench/l3/broadscope/run.py --only perf
 
 Without `--lair-copy` run.py reads the files with `git show` from `/Users/spica4345/Projects/lair`. The compiler is
 `$PRUVC_RS` or the default of `bench/l3/json/run_a2.py`. Outputs go to `bench/l3/broadscope/work/` (not committed).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.0-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | inside L calls=100000 | 0.961 (0.936-0.996) | at or under hand |
+| rs/rust | broad_kind L calls=100000 | 0.819 (0.803-0.851) | at or under hand |
+| rs/rust | blocked L calls=100000 | 0.991 (0.962-1.007) | noise band (under median) |
+| rs/llvm | inside L calls=100000 | 1.019 (0.997-1.056) | noise band (over median) |
+| rs/llvm | broad_kind L calls=100000 | 1.061 (1.060-1.103) | over hand in every run |
+| rs/llvm | blocked L calls=100000 | 1.038 (0.990-1.093) | noise band (over median) |

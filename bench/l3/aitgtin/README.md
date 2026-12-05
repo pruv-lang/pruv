@@ -84,3 +84,19 @@ accounts). Allocations equal on every cell.
 
 All under 1.5x: smoke only, counted in REMEAS-n. rs/llvm cells stay off the gate (LMAPDD-P1, LGLLVM7-O1 / LMAPAN-P2
 per-push, LG-LLVM-9).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.1-2.4 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | with_model n=1000 | 1.042 (1.030-1.058) | over hand in every run |
+| rs/rust | extra n=1000 | 0.235 (0.228-0.312) | at or under hand |
+| rs/rust | with_model n=100000 | 1.045 (1.020-1.069) | over hand in every run |
+| rs/rust | extra n=100000 | 0.268 (0.263-0.280) | at or under hand |
+| rs/llvm | with_model n=1000 | 1.106 (1.066-1.111) | over hand in every run |
+| rs/llvm | extra n=1000 | 0.340 (0.316-0.619) | at or under hand |
+| rs/llvm | with_model n=100000 | 1.155 (1.126-1.193) | over hand in every run |
+| rs/llvm | extra n=100000 | 0.355 (0.345-0.378) | at or under hand |

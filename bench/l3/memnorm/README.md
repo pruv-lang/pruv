@@ -111,3 +111,23 @@ candidates (kept, repeated key, bad scope, unreadable expiry, rule, ...), `item`
 | version L 100,000 | 1.011 | 0.974 | 0 / 0 |
 
 All under 1.5x: smoke only, counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.1-9.0 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | cands calls=1000 | 1.000 (0.953-1.691) | noise band (under median) |
+| rs/rust | item calls=1000 | 1.058 (1.004-1.078) | over hand in every run |
+| rs/rust | version calls=1000 | 0.991 (0.833-1.004) | noise band (under median) |
+| rs/rust | cands calls=100000 | 0.976 (0.935-1.046) | noise band (under median) |
+| rs/rust | item calls=100000 | 1.024 (1.004-1.041) | over hand in every run |
+| rs/rust | version calls=100000 | 0.999 (0.990-1.021) | noise band (under median) |
+| rs/llvm | cands calls=1000 | 0.930 (0.754-1.005) | noise band (under median) |
+| rs/llvm | item calls=1000 | 1.148 (1.100-1.174) | over hand in every run |
+| rs/llvm | version calls=1000 | 1.011 (0.997-1.015) | noise band (over median) |
+| rs/llvm | cands calls=100000 | 0.920 (0.879-0.941) | at or under hand |
+| rs/llvm | item calls=100000 | 1.141 (0.939-1.159) | noise band (over median) |
+| rs/llvm | version calls=100000 | 1.010 (0.854-1.241) | noise band (over median) |

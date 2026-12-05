@@ -67,3 +67,15 @@ of allocation and reallocation calls.
   Label and exit-code flag are still judged against the source.
 - No cell is blocked on rs/rust or rs/llvm. Because of LMAPGS-E1 (GAPS.md), no `ensures` calls a loop fn. Calling
   `ended_code` would also carry its preconditions, so the `state_parts` contract spells out the label branches.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 19.2-21.9 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | delivery_code L | 0.836 (0.826-0.854) | at or under hand |
+| rs/rust | split_tag_range M | 0.828 (0.811-0.842) | at or under hand |
+| rs/llvm | delivery_code L | 0.916 (0.892-0.927) | at or under hand |
+| rs/llvm | split_tag_range M | 1.067 (1.041-1.077) | over hand in every run |

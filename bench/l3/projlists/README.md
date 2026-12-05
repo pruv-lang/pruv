@@ -66,3 +66,17 @@ Perf smoke, PC Linux, smoke only, owed to REMEAS-n (median ns over 7 rounds, rat
 | rs/llvm | `home_L` | 2945990 | 2948340 | 1.001 |
 | rs/llvm | `sessions_L` | 3429860 | 3223230 | 0.940 |
 | rs/llvm | `projects_M` | 220362 | 119197 | 0.541 |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.2-4.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | home_L n=1000x1000 | 1.104 (1.080-1.179) | over hand in every run |
+| rs/rust | sessions_L n=200x10000 | 0.927 (0.925-0.931) | at or under hand |
+| rs/rust | projects_M n=32x500 | 1.018 (1.003-1.022) | over hand in every run |
+| rs/llvm | home_L n=1000x1000 | 1.190 (1.175-1.208) | over hand in every run |
+| rs/llvm | sessions_L n=200x10000 | 0.923 (0.898-0.939) | at or under hand |
+| rs/llvm | projects_M n=32x500 | 0.536 (0.527-0.539) | at or under hand |

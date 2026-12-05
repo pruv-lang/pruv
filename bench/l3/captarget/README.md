@@ -58,3 +58,17 @@ alternating hand and Pruv order. Counted numbers are left to REMEAS-3.
   per-pixel results, label x and number box width are checked by the Node judge.
   No public `requires` checks string element lengths or `string_eq` at run time
   (LMAPEZ-C1, LMAPGH-P1, LGCFD3-F1).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.9-5.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | fill_rect L | 0.153 (0.152-0.153) | at or under hand |
+| rs/rust | draw_text M | 0.597 (0.591-0.604) | at or under hand |
+| rs/rust | parse_target S | 0.985 (0.983-1.006) | noise band (under median) |
+| rs/llvm | fill_rect L | 0.152 (0.149-0.154) | at or under hand |
+| rs/llvm | draw_text M | 0.395 (0.393-0.398) | at or under hand |
+| rs/llvm | parse_target S | 1.596 (1.574-1.622) | over hand in every run |

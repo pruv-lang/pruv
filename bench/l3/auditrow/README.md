@@ -45,3 +45,15 @@ Perf smoke (PC Linux, 5 rounds, median Pruv/hand; counted numbers are owed to a 
 | --- | --- | --- |
 | `keep_event` | 1.03 | 0.77 |
 | `month_expired` | 1.02 | 0.91 |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.4-2.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | keep_event | 0.986 (0.976-0.989) | at or under hand |
+| rs/rust | month_expired | 1.020 (1.019-1.021) | over hand in every run |
+| rs/llvm | keep_event | 0.745 (0.739-0.764) | at or under hand |
+| rs/llvm | month_expired | 0.914 (0.910-0.917) | at or under hand |

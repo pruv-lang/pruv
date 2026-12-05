@@ -103,3 +103,17 @@ Perf, smoke only (PC Linux, 5 rounds, median Pruv / hand time; not a gate):
 
 The two cells above 1.0x are owed to the quiet remeasure. The Pruv numbers include the run-time
 `requires` checks of the public entry.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.0-4.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | compare_blocks L | 1.450 (1.406-1.463) | over hand in every run |
+| rs/rust | label_indexes L | 1.175 (1.163-1.176) | over hand in every run |
+| rs/rust | find_document_anchor L | 0.773 (0.769-0.775) | at or under hand |
+| rs/llvm | compare_blocks L | 1.352 (1.346-1.360) | over hand in every run |
+| rs/llvm | label_indexes L | 1.114 (1.109-1.118) | over hand in every run |
+| rs/llvm | find_document_anchor L | 0.693 (0.691-0.697) | at or under hand |

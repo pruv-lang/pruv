@@ -89,3 +89,20 @@ dedup is pinned by cases and the `merge_no_dedup` mutant.
 
 LMAPDO-G1, LMAPDT-G2 (dedup by cases and mutants), LMAPDK-C1, LMAPEA-G1, LMAPDF-M1, the LMAP-DX notes, LMAPAR-G2,
 LG16-L1 (String map values on rs/llvm: the maps cells are off the rs/llvm gate).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.4-1.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | branch_refusal_code_L n=100000 | 0.720 (0.680-0.730) | at or under hand |
+| rs/rust | branch_title_M n=1000 | 0.780 (0.760-0.780) | at or under hand |
+| rs/rust | branch_title_L n=100000 | 0.970 (0.950-0.980) | at or under hand |
+| rs/rust | merge_session_ids_L n=10000 | 1.000 (0.990-1.010) | noise band (under median) |
+| rs/rust | remap_cites_L n=10000 | 1.040 (1.000-1.050) | noise band (over median) |
+| rs/llvm | branch_refusal_code_L n=100000 | 0.830 (0.780-0.900) | at or under hand |
+| rs/llvm | branch_title_M n=1000 | 0.800 (0.780-0.820) | at or under hand |
+| rs/llvm | branch_title_L n=100000 | 0.970 (0.960-0.990) | at or under hand |
+| rs/llvm | merge_session_ids_L n=10000 | 0.710 (0.680-0.730) | at or under hand |

@@ -101,3 +101,17 @@ reports smoke timings for 100,000 dedup texts, 1,000,000 link scans, and 1,000,0
   Smoke ratios are not counted numbers.
 - LMAPEZ-C1 / LGCF-L1. Dedup checks source ends at runtime, with no per-string runtime contract.
   LMAPEU-J1 is covered by the Node oracle.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.0-2.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | dedup_pick L | 0.989 (0.971-1.009) | noise band (under median) |
+| rs/rust | has_link L | 0.834 (0.805-0.843) | at or under hand |
+| rs/rust | apply_verdict M | 0.922 (0.878-0.994) | at or under hand |
+| rs/llvm | dedup_pick L | 0.870 (0.857-0.914) | at or under hand |
+| rs/llvm | has_link L | 1.186 (1.172-1.234) | over hand in every run |
+| rs/llvm | apply_verdict M | 0.984 (0.921-1.004) | noise band (under median) |

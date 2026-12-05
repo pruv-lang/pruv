@@ -72,3 +72,17 @@ python3 bench/l3/updowner/run.py --only perf        # smoke: mac_start_ms L, bti
 - A fn with a `str` param cannot be called in a contract, and contracts have no if-expression (implications instead).
 - `mac_start_ms` pins only its range (`no_ms()` or the years 0000..9999 span); the exact ms is pinned by the cases and
   the month / day / year mutants.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.2-1.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | mac_start_ms_L | 0.760 (0.740-0.780) | at or under hand |
+| rs/rust | btime_of_L | 0.610 (0.610-0.620) | at or under hand |
+| rs/rust | linux_claim_code_L | 1.000 (1.000-1.040) | noise band (under median) |
+| rs/llvm | mac_start_ms_L | 0.750 (0.750-0.760) | at or under hand |
+| rs/llvm | btime_of_L | 0.590 (0.590-0.600) | at or under hand |
+| rs/llvm | linux_claim_code_L | 1.020 (1.000-1.040) | noise band (over median) |

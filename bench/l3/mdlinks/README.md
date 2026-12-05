@@ -66,3 +66,23 @@ alternating hand and Pruv order each round. --rounds defaults to 3.
 | without_open_tail | 16 KiB final line | 1 MiB final line |
 
 The smoke cells have no performance gate. Timing is owed to REMEAS-3.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.0-4.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | link_read M | 0.995 (0.991-0.996) | at or under hand |
+| rs/rust | link_start M | 1.001 (0.997-1.004) | noise band (over median) |
+| rs/rust | without_open_tail M | 0.991 (0.984-0.998) | at or under hand |
+| rs/rust | link_read L | 1.009 (1.004-1.019) | over hand in every run |
+| rs/rust | link_start L | 1.000 (0.981-1.009) | noise band (under median) |
+| rs/rust | without_open_tail L | 1.002 (0.987-1.019) | noise band (over median) |
+| rs/llvm | link_read M | 1.264 (1.260-1.264) | over hand in every run |
+| rs/llvm | link_start M | 1.001 (0.998-1.004) | noise band (over median) |
+| rs/llvm | without_open_tail M | 1.017 (1.009-1.028) | over hand in every run |
+| rs/llvm | link_read L | 1.258 (1.251-1.277) | over hand in every run |
+| rs/llvm | link_start L | 0.993 (0.989-1.004) | noise band (under median) |
+| rs/llvm | without_open_tail L | 1.017 (0.991-1.050) | noise band (over median) |

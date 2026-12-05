@@ -94,3 +94,17 @@ Perf, smoke, loaded (Mac 1-min load 4; 9 rounds, median ns; ratio Pruv / hand; a
 | `origin_allowed_in` L 10,000 origins (64 calls) | 1.087 | 0.993 |
 
 Every cell under 1.5x: smoke only, counted in REMEAS-n.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 34.6-43.3 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | nav n=1000 | 1.038 (0.975-1.070) | noise band (over median) |
+| rs/rust | nav n=100000 | 1.267 (0.916-1.845) | noise band (over median) |
+| rs/rust | oai n=10000 | 1.074 (0.903-1.228) | noise band (over median) |
+| rs/llvm | nav n=1000 | 1.285 (1.123-1.474) | over hand in every run |
+| rs/llvm | nav n=100000 | 1.113 (0.454-1.460) | noise band (over median) |
+| rs/llvm | oai n=10000 | 1.041 (0.887-1.394) | noise band (over median) |

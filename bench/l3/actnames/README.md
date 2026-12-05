@@ -80,3 +80,14 @@ builds rs/rust and rs/llvm, and compares every case line of hand and Pruv agains
 log). rs/llvm refuses the root: `String` map values run on llvm since LG-MAP-L3, but `bench/l3/lib/ordset` keeps a native
 `HashSet<String>` / `HashMap<String, String>` in a record field, which llvm has no layout for yet; run.py records that
 refusal and keeps the llvm cells off the gate (LMAPVALF-L1).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 29.3-39.7 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | target_names M calls 1000 | 1.004 (0.969-1.113) | noise band (over median) |
+| rs/rust | target_names L calls 100000 | 0.955 (0.934-0.965) | at or under hand |
+| rs/rust | board_names L calls 10000 | 1.023 (0.982-1.030) | noise band (over median) |

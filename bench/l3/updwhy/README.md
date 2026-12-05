@@ -95,3 +95,15 @@ and 1,024 bytes (L, 1,000,000 calls). Depth-4 chains are `None` by the depth rul
 | rs/rust | L | 269250792 | 254122666 | 1.06 |
 | rs/llvm | M | 1679959 | 2158250 | 0.78 |
 | rs/llvm | L | 266527083 | 255127083 | 1.05 |
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.3-1.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | why cell=L | 1.011 (0.998-1.036) | noise band (over median) |
+| rs/rust | why cell=M | 1.017 (0.992-1.028) | noise band (over median) |
+| rs/llvm | why cell=L | 0.939 (0.929-0.956) | at or under hand |
+| rs/llvm | why cell=M | 0.953 (0.914-0.964) | at or under hand |

@@ -47,3 +47,15 @@ A mutant counts as killed when the verifier rejects it or its results differ fro
 the oracle. Perf mode calls `accept_code` and `identifier_ok` 1,000,000 times per
 lane and round, alternating hand and Pruv, and prints median time, ratio and
 allocation counts.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.0-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | accept_code M | 1.036 (1.030-1.040) | over hand in every run |
+| rs/rust | identifier_ok M | 1.019 (1.007-1.023) | over hand in every run |
+| rs/llvm | accept_code M | 1.079 (1.064-1.091) | over hand in every run |
+| rs/llvm | identifier_ok M | 1.162 (1.155-1.183) | over hand in every run |

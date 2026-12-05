@@ -123,3 +123,17 @@ cell runs 100,000 calls. There is no performance gate.
 loop while the Pruv entry is called in another object. With `#[inline(never)]` on
 the hand function (diagnostic run only) the ratio is 1.130 (hand 200,232 ns). Keep
 that cell off any gate. The same source on rs/rust is 0.994.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 4.5-4.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | collect_file_rows L (10000 activities, 1000 paths) | 0.786 (0.782-0.799) | at or under hand |
+| rs/rust | kind_group M (100000 calls) | 0.989 (0.980-0.991) | at or under hand |
+| rs/rust | activity_path M (100000 calls) | 0.542 (0.535-0.545) | at or under hand |
+| rs/llvm | collect_file_rows L (10000 activities, 1000 paths) | 0.795 (0.783-0.815) | at or under hand |
+| rs/llvm | kind_group M (100000 calls) | 1.622 (1.606-1.635) | over hand in every run |
+| rs/llvm | activity_path M (100000 calls) | 0.582 (0.564-0.585) | at or under hand |

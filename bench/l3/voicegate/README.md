@@ -52,3 +52,15 @@ but does not recount the cells.
 On rs/llvm the generated bindings return `sol::Gate` from `new_gate` but take
 `sol::pruv_elements::Gate` in `reset` and `feed`, so a host copies the two
 fields between them (the harness does).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 40.3-43.5 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | feed M | 0.966 (0.933-1.035) | noise band (under median) |
+| rs/rust | run L | 0.894 (0.881-0.903) | at or under hand |
+| rs/llvm | feed M | 0.974 (0.831-1.019) | noise band (under median) |
+| rs/llvm | run L | 0.875 (0.858-0.940) | at or under hand |

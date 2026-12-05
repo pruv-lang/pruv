@@ -96,3 +96,19 @@ Perf, smoke, loaded (Mac 1-min load 47; 9 rounds, median ns; ratio Pruv / hand; 
 
 Every cell is under 1.5x: smoke only, counted in REMEAS-2. On rs/llvm `load_plan` makes about one extra allocation per
 known id: the `HashSet<String>` is the native string table, one node per new key (LMAPDJ-M1); the time stays near hand.
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 0.9-0.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | load n=1000 | 0.977 (0.965-0.982) | at or under hand |
+| rs/rust | saved n=1000 | 0.909 (0.880-0.968) | at or under hand |
+| rs/rust | load n=100000 | 0.968 (0.962-0.989) | at or under hand |
+| rs/rust | saved n=100000 | 0.963 (0.939-0.985) | at or under hand |
+| rs/llvm | load n=1000 | 1.432 (1.389-1.500) | over hand in every run |
+| rs/llvm | saved n=1000 | 1.088 (1.021-1.320) | over hand in every run |
+| rs/llvm | load n=100000 | 0.838 (0.838-0.881) | at or under hand |
+| rs/llvm | saved n=100000 | 1.103 (1.089-1.133) | over hand in every run |

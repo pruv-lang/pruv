@@ -31,3 +31,21 @@ python3 bench/l3/browsetgt/run.py --only cases --lair-copy <dir>         # dir h
 the case's flags in call order and `isNeutralFolder` with false, and prints the Lair answer and the harness line per
 case. Perf is a smoke only (M = 1,000 / L = 100,000 entries with mixed ASCII, Hangul and emoji paths, about 10^6
 entries per round; extras = 10^6 calls at M).
+
+## Perf (PC Linux, REMEAS-5, K=5)
+
+Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 29.1-34.7 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | deep entries=1000 | 0.960 (0.878-1.050) | noise band (under median) |
+| rs/rust | extras entries=1000 | 0.891 (0.803-0.973) | at or under hand |
+| rs/rust | pick entries=1000 | 0.945 (0.740-1.153) | noise band (under median) |
+| rs/rust | deep entries=100000 | 1.027 (0.945-1.120) | noise band (over median) |
+| rs/rust | pick entries=100000 | 1.057 (0.950-1.088) | noise band (over median) |
+| rs/llvm | deep entries=1000 | 0.966 (0.920-1.719) | noise band (under median) |
+| rs/llvm | extras entries=1000 | 1.014 (0.979-1.065) | noise band (over median) |
+| rs/llvm | pick entries=1000 | 1.037 (0.989-1.468) | noise band (over median) |
+| rs/llvm | deep entries=100000 | 0.902 (0.872-0.942) | at or under hand |
+| rs/llvm | pick entries=100000 | 0.967 (0.931-1.034) | noise band (under median) |
