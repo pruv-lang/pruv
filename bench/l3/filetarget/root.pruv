@@ -1,0 +1,253 @@
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+// out + t[lo..hi] with ASCII upper case lowered (KD-2)
+fn push_lower(take out: String, t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
+  requires len(out) + hi - lo <= 1099511627000
+  ensures len(result) == len(out) + hi - lo
+{
+  let mut res: String = move out;
+  let base: i64 = len(res);
+  let mut a: i64 = lo;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= a && a <= k && k <= hi && is_char_boundary(t, a)
+    invariant len(res) == base + a - lo
+    decreases hi - k
+  {
+    if is_upper(t[k]) {
+      res = string_push_str(move res, subview(t, a, k));
+      res = string_push_char(move res, t[k] + 32);
+      a = k + 1;
+    }
+    k = k + 1;
+  }
+  return string_push_str(move res, subview(t, a, hi));
+}
+
+// split('.').pop(): the start of the text after the last '.', 0 when there is none
+fn ext_start(name: str) -> i64
+  ensures 0 <= result && result <= len(name)
+  ensures result == 0 || name[result - 1] == 46
+{
+  let mut k: i64 = len(name);
+  while k > 0 && name[k - 1] != 46
+    invariant 0 <= k && k <= len(name)
+    decreases k
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+// fileExt (l15)
+pub fn file_ext(name: str) -> String ! alloc
+  requires len(name) <= 1099511627000
+  ensures len(result) <= len(name)
+{
+  let lo: i64 = ext_start(name);
+  return push_lower(string_with_capacity(len(name) - lo), name, lo, len(name));
+}
+
+// name[lo..].toLowerCase() === entry for a lower-case ASCII entry
+fn ext_is(name: str, lo: i64, entry: str) -> bool
+  requires 0 <= lo && lo <= len(name)
+  ensures !result || len(name) - lo == len(entry)
+{
+  if len(name) - lo != len(entry) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(entry)
+    invariant 0 <= k && k <= len(entry) && len(name) - lo == len(entry)
+    decreases len(entry) - k
+  {
+    let mut c: i64 = name[lo + k];
+    if is_upper(c) {
+      c = c + 32;
+    }
+    if c != entry[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn listed<const N: i64>(table: [str; N], name: str, lo: i64) -> bool
+  requires 0 <= lo && lo <= len(name)
+{
+  let mut i: i64 = 0;
+  while i < len(table)
+    invariant 0 <= i && i <= len(table)
+    decreases len(table) - i
+  {
+    if ext_is(name, lo, table[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// fileKind (l19) over KIND_BY_EXT (l2), one table per kind in the TS order
+pub fn file_kind(name: str) -> String ! alloc
+  ensures 3 <= len(result) && len(result) <= 5
+{
+  let image: [str; 13] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "tif", "jfif"];
+  let video: [str; 7] = ["mp4", "mov", "webm", "mkv", "avi", "m4v", "ogv"];
+  let audio: [str; 9] = ["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "oga", "weba"];
+  let doc: [str; 12] = ["md", "txt", "pdf", "docx", "doc", "csv", "xlsx", "xls", "rtf", "odt", "ppt", "pptx"];
+  let code: [str; 30] = [
+    "js", "ts", "jsx", "tsx", "py", "go", "rs", "rb", "java", "c", "cpp", "h", "hpp", "sh", "zsh", "bash", "json",
+    "yaml", "yml", "toml", "html", "css", "scss", "sql", "xml", "php", "swift", "kt", "dart", "lua"
+  ];
+  let lo: i64 = ext_start(name);
+  if listed(image, name, lo) {
+    return string_from("image");
+  }
+  if listed(video, name, lo) {
+    return string_from("video");
+  }
+  if listed(audio, name, lo) {
+    return string_from("audio");
+  }
+  if listed(doc, name, lo) {
+    return string_from("doc");
+  }
+  if listed(code, name, lo) {
+    return string_from("code");
+  }
+  return string_from("other");
+}
+
+pub fn has_files(attach_counts: [i64], result_counts: [i64]) -> bool
+  requires len(attach_counts) == len(result_counts)
+  ensures result == !(forall j in 0..len(attach_counts): attach_counts[j] <= 0 && result_counts[j] <= 0)
+{
+  let mut i: i64 = 0;
+  while i < len(attach_counts)
+    invariant 0 <= i && i <= len(attach_counts)
+    invariant forall j in 0..i: attach_counts[j] <= 0 && result_counts[j] <= 0
+    decreases len(attach_counts) - i
+  {
+    if attach_counts[i] > 0 || result_counts[i] > 0 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn item_key(has_key: bool, key: str, session_id: str, turn_id: str, kind: str,
+                attachment_id: str, path: str) -> String ! alloc
+  requires has_key ==> len(key) <= 1099511627000
+  requires !has_key ==> len(session_id) + len(turn_id) + len(kind) + len(attachment_id) + len(path) + 4 <= 1099511627000
+  ensures has_key ==> len(result) == len(key)
+  ensures !has_key ==> len(result) == len(session_id) + len(turn_id) + len(kind) + len(attachment_id) + len(path) + 4
+{
+  if has_key {
+    return string_from(key);
+  }
+  let size: i64 = len(session_id) + len(turn_id) + len(kind) + len(attachment_id) + len(path) + 4;
+  let mut s: String = string_with_capacity(size);
+  s = string_push_str(move s, session_id);
+  s = string_push_str(move s, "\n");
+  s = string_push_str(move s, turn_id);
+  s = string_push_str(move s, "\n");
+  s = string_push_str(move s, kind);
+  s = string_push_str(move s, "\n");
+  s = string_push_str(move s, attachment_id);
+  s = string_push_str(move s, "\n");
+  s = string_push_str(move s, path);
+  return move s;
+}
+
+pub fn broken_code(has_note: bool, denied: bool) -> i64
+  ensures has_note ==> result == 0
+  ensures !has_note && denied ==> result == 1
+  ensures !has_note && !denied ==> result == 2
+{
+  if has_note { return 0; }
+  if denied { return 1; }
+  return 2;
+}
+
+pub fn origin_codes(via: i64, is_attachment: bool, is_reference: bool, is_changed: bool, change: i64) -> i64
+  requires 0 <= via && via <= 4 && 0 <= change && change <= 2
+  ensures via == 4 ==> result == 0
+  ensures via == 1 ==> result == 1
+  ensures via == 2 ==> result == 2
+  ensures via == 3 ==> result == 3
+  ensures via == 0 && is_attachment && is_reference ==> result == 4
+  ensures via == 0 && is_attachment && !is_reference ==> result == 5
+  ensures via == 0 && !is_attachment && is_changed ==> result == 6 + 16 * change
+  ensures via == 0 && !is_attachment && !is_changed ==> result == 7 + 16 * change
+{
+  if via == 4 { return 0; }
+  if via == 1 { return 1; }
+  if via == 2 { return 2; }
+  if via == 3 { return 3; }
+  if is_attachment {
+    if is_reference { return 4; }
+    return 5;
+  }
+  if is_changed { return 6 + 16 * change; }
+  return 7 + 16 * change;
+}
+
+pub fn steer_jump_applies(unused: bool, via: i64, has_steer_id: bool, has_turn_id: bool) -> bool
+  ensures result == (!unused && via == 1 && has_steer_id && has_turn_id)
+{
+  return !unused && via == 1 && has_steer_id && has_turn_id;
+}
+
+pub fn context_code(unused: bool, loose: bool, is_result: bool) -> i64
+  ensures unused && loose ==> result == 0
+  ensures unused && !loose ==> result == 1
+  ensures !unused && is_result ==> result == 2
+  ensures !unused && !is_result ==> result == 3
+{
+  if unused {
+    if loose { return 0; }
+    return 1;
+  }
+  if is_result { return 2; }
+  return 3;
+}
+
+pub fn show_follow_up(unused: bool, is_result: bool, is_reference: bool) -> bool
+  ensures result == (!unused && (is_result || is_reference))
+{
+  return !unused && (is_result || is_reference);
+}
+
+pub fn target_code(via: i64, is_result: bool, has_turn_id: bool, loose: bool) -> i64
+  ensures via == 4 && has_turn_id ==> result == 0
+  ensures via != 4 && is_result && has_turn_id ==> result == 1
+  ensures loose && (!has_turn_id || (via != 4 && !is_result)) ==> result == 2
+  ensures !loose && (via == 2 || via == 3) && !has_turn_id ==> result == 3
+  ensures !loose && ((has_turn_id && via != 4 && !is_result) || (!has_turn_id && via != 2 && via != 3)) ==> result == 4
+{
+  if via == 4 && has_turn_id { return 0; }
+  if is_result && has_turn_id { return 1; }
+  if loose { return 2; }
+  if (via == 2 || via == 3) && !has_turn_id { return 3; }
+  return 4;
+}
+
+// The copied classifiers expose only length facts. The oracle checks the extension decision.
+pub fn wants_thumb(available: bool, loose: bool, name: str) -> bool ! alloc
+  requires len(name) <= 1099511627000
+  ensures result ==> available && !loose
+{
+  if !available || loose { return false; }
+  let kind: String = file_kind(name);
+  if string_eq(kind, "image") || string_eq(kind, "video") || string_eq(kind, "audio") { return true; }
+  let ext: String = file_ext(name);
+  return string_eq(ext, "pdf");
+}
