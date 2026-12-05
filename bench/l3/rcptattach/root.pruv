@@ -1,0 +1,146 @@
+// Receipt attachment decisions from Lair 85998d42, src/backend/receipt-dispatch.ts.
+const LIMIT: i64 = 1000000000;
+
+// Kind 1 is a null sha256, kind 2 throws on property access, and other kinds miss.
+pub fn legacy_null_sha(parse_ok: bool, is_array: bool, entry_kind: [i64]) -> bool
+  ensures result == (parse_ok && is_array && (exists k in 0..len(entry_kind):
+    entry_kind[k] == 1 && (forall j in 0..k: entry_kind[j] != 2)))
+{
+    if !parse_ok || !is_array { return false; }
+    let mut i: i64 = 0;
+    while i < len(entry_kind)
+      invariant 0 <= i && i <= len(entry_kind)
+      invariant forall k in 0..i: entry_kind[k] != 1 && entry_kind[k] != 2
+      decreases len(entry_kind) - i
+    {
+        if entry_kind[i] == 2 { return false; }
+        if entry_kind[i] == 1 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn first(ids: Vec<String>, id: str) -> i64
+  requires len(ids) < LIMIT
+  ensures -1 <= result && result < len(ids)
+  ensures result == -1 ==> (forall k in 0..len(ids): !string_eq(ids[k], id))
+  ensures result >= 0 ==> (string_eq(ids[result], id) && (forall k in 0..result: !string_eq(ids[k], id)))
+{
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant forall k in 0..i: !string_eq(ids[k], id)
+      decreases len(ids) - i
+    {
+        if string_eq(vec_get::<String>(ids, i), id) { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn pick(code: i64, index: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 2 && result[0] == code && result[1] == index
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 2);
+    out = vec_push::<i64>(move out, code);
+    out = vec_push::<i64>(move out, index);
+    return move out;
+}
+
+pub fn find_attachment(batch_ids: Vec<String>, spec_ids: Vec<String>, pending_ids: Vec<String>, id: str) -> Vec<i64> ! alloc
+  requires len(batch_ids) < LIMIT
+  requires len(spec_ids) < LIMIT
+  requires len(pending_ids) < LIMIT
+  ensures len(result) == 0 || len(result) == 2
+  ensures ((exists k in 0..len(batch_ids): string_eq(batch_ids[k], id))) ==>
+    (len(result) == 2 && result[0] == 0 && 0 <= result[1] && result[1] < len(batch_ids) &&
+     string_eq(batch_ids[result[1]], id) && (forall k in 0..result[1]: !string_eq(batch_ids[k], id)))
+  ensures ((forall k in 0..len(batch_ids): !string_eq(batch_ids[k], id)) && (exists k in 0..len(spec_ids): string_eq(spec_ids[k], id))) ==>
+    (len(result) == 2 && result[0] == 1 && 0 <= result[1] && result[1] < len(spec_ids) &&
+     string_eq(spec_ids[result[1]], id) && (forall k in 0..result[1]: !string_eq(spec_ids[k], id)))
+  ensures ((forall k in 0..len(batch_ids): !string_eq(batch_ids[k], id)) && (forall k in 0..len(spec_ids): !string_eq(spec_ids[k], id)) && (exists k in 0..len(pending_ids): string_eq(pending_ids[k], id))) ==>
+    (len(result) == 2 && result[0] == 2 && 0 <= result[1] && result[1] < len(pending_ids) &&
+     string_eq(pending_ids[result[1]], id) && (forall k in 0..result[1]: !string_eq(pending_ids[k], id)))
+  ensures ((forall k in 0..len(batch_ids): !string_eq(batch_ids[k], id)) &&
+           (forall k in 0..len(spec_ids): !string_eq(spec_ids[k], id)) &&
+           (forall k in 0..len(pending_ids): !string_eq(pending_ids[k], id))) ==> len(result) == 0
+{
+    let batch: i64 = first(batch_ids, id);
+    if batch >= 0 { return pick(0, batch); }
+    let spec: i64 = first(spec_ids, id);
+    if spec >= 0 { return pick(1, spec); }
+    let pending: i64 = first(pending_ids, id);
+    if pending >= 0 { return pick(2, pending); }
+    return vec_new::<i64>();
+}
+
+fn sequential(code: i64, n: i64) -> Vec<i64> ! alloc
+  requires 0 <= n && n < LIMIT
+  ensures len(result) == 2 * n
+  ensures forall k in 0..n: result[2 * k] == code && result[2 * k + 1] == k
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 2 * n);
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(out) == 2 * i
+      invariant forall k in 0..i: out[2 * k] == code && out[2 * k + 1] == k
+      decreases n - i
+    {
+        out = vec_push::<i64>(move out, code);
+        out = vec_push::<i64>(move out, i);
+        i = i + 1;
+    }
+    return move out;
+}
+
+// A new id claims a slot. A repeated id updates only the index in that slot.
+pub fn source(has_batch: bool, batch_ids: Vec<String>, spec_len: i64, pending_len: i64) -> Vec<i64> ! alloc
+  requires len(batch_ids) < LIMIT
+  requires 0 <= spec_len && spec_len < LIMIT
+  requires 0 <= pending_len && pending_len < LIMIT
+  ensures !has_batch && spec_len > 0 ==> (len(result) == 2 * spec_len &&
+    (forall k in 0..spec_len: result[2 * k] == 1 && result[2 * k + 1] == k))
+  ensures !has_batch && spec_len == 0 ==> (len(result) == 2 * pending_len &&
+    (forall k in 0..pending_len: result[2 * k] == 2 && result[2 * k + 1] == k))
+  ensures has_batch && len(batch_ids) == 0 ==> len(result) == 0
+  ensures has_batch && len(batch_ids) == 1 ==> (len(result) == 2 && result[0] == 0 && result[1] == 0)
+  ensures has_batch && len(batch_ids) > 0 ==> (len(result) >= 2 && len(result) <= 2 * len(batch_ids) &&
+    len(result) % 2 == 0 &&
+    (forall k in 0..len(result) / 2: result[2 * k] == 0 && 0 <= result[2 * k + 1] && result[2 * k + 1] < len(batch_ids)) &&
+    (exists k in 0..len(result) / 2: result[2 * k + 1] == len(batch_ids) - 1))
+{
+    if !has_batch {
+        if spec_len != 0 { return sequential(1, spec_len); }
+        return sequential(2, pending_len);
+    }
+
+    let mut slots: HashMap<String, i64> = map_new::<String, i64>();
+    let mut order: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout order, 2 * len(batch_ids));
+    let mut i: i64 = 0;
+    while i < len(batch_ids)
+      invariant 0 <= i && i <= len(batch_ids) && len(slots) <= i && len(order) == 2 * len(slots)
+      invariant i == 0 ==> (forall k in 0..len(batch_ids): !map_contains::<String, i64>(slots, batch_ids[k]))
+      invariant forall k in 0..len(batch_ids): is_some(map_lookup::<String, i64>(slots, batch_ids[k])) ==>
+        (0 <= some_val(map_lookup::<String, i64>(slots, batch_ids[k])) &&
+         some_val(map_lookup::<String, i64>(slots, batch_ids[k])) % 2 == 0 &&
+         some_val(map_lookup::<String, i64>(slots, batch_ids[k])) + 1 < len(order))
+      invariant forall k in 0..len(slots): order[2 * k] == 0 && 0 <= order[2 * k + 1] && order[2 * k + 1] < i
+      invariant i > 0 ==> (exists k in 0..len(slots): order[2 * k + 1] == i - 1)
+      decreases len(batch_ids) - i
+    {
+        let id: ref str = vec_get::<String>(batch_ids, i);
+        match map_get::<String, i64>(slots, id) {
+            Some(slot) => { let old_index: i64 = replace(inout order[slot + 1], i); }
+            None => {
+                slots = map_insert::<String, i64>(move slots, string_from(id), len(order));
+                order = vec_push::<i64>(move order, 0);
+                order = vec_push::<i64>(move order, i);
+            }
+        }
+        i = i + 1;
+    }
+    return move order;
+}
