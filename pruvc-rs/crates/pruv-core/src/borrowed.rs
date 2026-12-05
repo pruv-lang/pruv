@@ -36,6 +36,45 @@ pub(crate) fn is_view_base(ty: &str) -> bool {
     crate::typeinfo::is_array_name(ty) || ty == "str"
 }
 
+/// R-6g9-22 models text keys by their bytes during verification.
+fn key_table_type(ty: &str) -> Option<String> {
+    let t = GType::from_key(ty);
+    if t.owner.is_some() || t.args.first()?.to_key() != "@ref<str>" { return None; }
+    // the builtin spelling only (exact case, like the checker's type names)
+    match (t.name.as_str(), t.args.as_slice()) {
+        ("HashSet", [_]) => Some("hashset<string>".into()),
+        ("HashMap", [_, v]) if matches!(v.to_key().as_str(), "bool" | "f64") || v.int_width().is_some() =>
+            Some(format!("hashmap<string,{}>", v.to_key())),
+        _ => None,
+    }
+}
+
+pub(crate) fn table_type(ty: &str) -> bool {
+    ty.starts_with("hashmap<string,") || ty == "hashset<string>"
+}
+
+pub(crate) fn key_table(l: &Let) -> bool { l.borrowed && table_type(&l.ty) }
+
+pub(crate) fn key_call(c: &Call) -> bool {
+    (c.name.starts_with("map_") || c.name.starts_with("set_"))
+        && c.targs.as_ref().and_then(|ts| ts.first()).is_some_and(|k| k.to_key() == "@ref<str>")
+}
+
+fn table_args(c: &Call, ty: &str) -> bool {
+    if !key_call(c) { return false; }
+    let t = GType::from_key(ty);
+    c.targs.as_ref().is_some_and(|args| args.len() == t.args.len() && args[1..] == t.args[1..])
+}
+
+fn table_receiver(e: &Expr) -> Option<&str> {
+    match e {
+        Expr::Var(v) => Some(&v.name),
+        Expr::Move(m) if m.fields.is_empty() => Some(&m.name),
+        Expr::InoutArg(x) => place_root(&x.expr),
+        _ => None,
+    }
+}
+
 /// R-6g9-10: the element base of a view list, `str` or (L3-VB) `array_u8`.
 fn view_list_base(t: &GType) -> Option<&'static str> {
     match t.view_base()?.name.as_str() {
@@ -174,6 +213,10 @@ fn prepare_block(body: &mut [Stmt], permitted: bool, structs: &HashSet<String>, 
                 s.ty = struct_ref(&s.ty, records).unwrap();
                 s.borrowed = true;
             }
+            Stmt::Let(s) if permitted && !s.is_place() && key_table_type(&s.ty).is_some() => {
+                s.ty = key_table_type(&s.ty).unwrap();
+                s.borrowed = true;
+            }
             // R-6g9-10: a local `Vec<ref str>` is a view list: `vec<string>` to the checker and the verifier (they see the
             // text of its elements), `Vec<&str>` in Rust; `borrowed` marks it.
             Stmt::Let(s) if permitted && !s.is_place() && view_list_type_base(&s.ty).is_some() => {
@@ -294,6 +337,12 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         let host_view = host && f.tparams.is_empty() && f.foreign.is_none()
             && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>");
         for p in &mut f.params {
+            if let Some(ty) = key_table_type(&p.ty) {
+                if !permitted || p.take || p.mode_pos.is_some() { return Err(signature(f.line, f.col)); }
+                p.ty = ty;
+                p.borrowed_keys = true;
+                continue;
+            }
             // SD-LANG-16 (R-6g9-21): a read `ref S` parameter of a plain user struct is a read parameter that Rust
             // passes as `&S`; the checker and the verifier see `S`.
             if let Some(base) = struct_ref(&p.ty, &records) {
@@ -328,7 +377,10 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             prepare_block(&mut f.body, true, &borrowing, &enums, &records)?;
             continue;
         }
-        if !(permitted && borrowing.contains(&f.ret)) {
+        if permitted && key_table_type(&f.ret).is_some() {
+            f.ret = key_table_type(&f.ret).unwrap();
+            f.borrowed_result = true;
+        } else if !(permitted && borrowing.contains(&f.ret)) {
             f.borrowed_result = annotation(&mut f.ret, f.line, f.col, permitted, true, &borrowing)?;
         }
         let borrowed_result = f.borrowed_result || borrowing.contains(&f.ret);
@@ -350,7 +402,7 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                         }
                         continue;
                     }
-                    if p.take || !(is_view_base(&p.ty) || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
+                    if p.take || !(is_view_base(&p.ty) || (table_type(&f.ret) && matches!(p.ty.as_str(), "vec<string>" | "Vec<String>") && p.mode_pos.is_none()) || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
                         return Err(signature(f.line, f.col));
                     }
                 }
@@ -366,6 +418,172 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             _ => return Err(signature(f.line, f.col)),
         }
         prepare_block(&mut f.body, f.tparams.is_empty(), &borrowing, &enums, &records)?;
+    }
+    let functions = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
+    for f in &prog.functions {
+        let mut names: HashMap<_, _> = f.params.iter().filter(|p| p.borrowed_keys)
+            .map(|p| (p.name.clone(), TableBinding::read(&p.ty))).collect();
+        let mut contract_names = names.clone();
+        if f.borrowed_result && table_type(&f.ret) {
+            contract_names.insert("result".into(), TableBinding::read(&f.ret));
+        }
+        for e in f.requires.iter().chain(&f.ensures) {
+            table_uses(e, &contract_names, &functions)?;
+        }
+        for e in f.decreases.iter().chain(&f.cost) {
+            table_uses(e, &names, &functions)?;
+        }
+        // R-6g9-22: a `from` Vec<String> parameter of a table result is a Rust `&'a [String]`; it reaches another
+        // user function only as the same kind of parameter.
+        let slice_param = |g: &Function, n: &str| g.borrowed_result && table_type(&g.ret)
+            && g.borrow_from.as_ref().is_some_and(|from| from.iter().any(|x| x == n))
+            && g.params.iter().any(|p| p.name == n && matches!(p.ty.as_str(), "vec<string>" | "Vec<String>"));
+        let mut bad = None;
+        let mut visit = |n: Node<'_>| {
+            let Node::Expr(Expr::Call(c)) = n else { return };
+            let Some(callee) = functions.get(c.name.as_str()) else { return };
+            for (i, a) in c.args.iter().enumerate() {
+                if let Expr::Var(v) = a {
+                    if bad.is_none() && slice_param(f, &v.name)
+                        && !callee.params.get(i).is_some_and(|q| slice_param(callee, &q.name)) {
+                        bad = Some((v.line, v.col));
+                    }
+                }
+            }
+        };
+        crate::foreign_shim::walk_stmts(&f.body, &mut visit);
+        for e in f.requires.iter().chain(&f.ensures).chain(&f.decreases).chain(&f.cost) {
+            walk_expr(e, &mut visit);
+        }
+        if let Some((line, col)) = bad { return Err(signature(line, col)); }
+        check_tables(&f.body, &mut names, f, &functions)?;
+    }
+    Ok(())
+}
+
+/// R-6g9-22: the names `match` arms bind (one entry per arm binder), for the one-name-per-function rule.
+fn arm_binders(stmts: &[Stmt], out: &mut Vec<(String, i64, i64)>) {
+    for s in stmts {
+        match s {
+            Stmt::If(x) => { arm_binders(&x.then, out); arm_binders(&x.els, out); }
+            Stmt::While(x) => arm_binders(&x.body, out),
+            Stmt::ForMap(x) => arm_binders(&x.body, out),
+            Stmt::Match(m) => {
+                for a in &m.arms {
+                    let mut names = HashSet::new();
+                    a.binders.iter().for_each(|b| crate::check::pat_slot_names(b, &mut names));
+                    out.extend(names.into_iter().map(|n| (n, a.line, a.col)));
+                    arm_binders(&a.body, out);
+                }
+                arm_binders(&m.els, out);
+            }
+            _ => {}
+        }
+    }
+}
+
+#[derive(Clone)]
+struct TableBinding {
+    ty: String,
+    read_only: bool,
+}
+
+impl TableBinding {
+    fn read(ty: &str) -> Self {
+        Self { ty: ty.to_owned(), read_only: true }
+    }
+}
+
+fn table_call_args(c: &Call, callee: &Function, names: &HashMap<String, TableBinding>, funcs: &HashMap<&str, &Function>) -> Res<()> {
+    for (i, arg) in c.args.iter().enumerate() {
+        if let Some(p) = callee.params.get(i).filter(|p| p.borrowed_keys) {
+            if !matches!(arg, Expr::Var(v) if names.get(&v.name).is_some_and(|binding| binding.ty == p.ty)) {
+                return Err(error(arg.line(), arg.col(), "borrow_escape", "expected a read borrow of the same borrowed-key table type"));
+            }
+        } else {
+            table_uses(arg, names, funcs)?;
+        }
+    }
+    Ok(())
+}
+
+fn table_uses(e: &Expr, names: &HashMap<String, TableBinding>, funcs: &HashMap<&str, &Function>) -> Res<()> {
+    let escape = || error(e.line(), e.col(), "borrow_escape", "borrowed table escapes its permitted operations");
+    if let Expr::Call(c) = e {
+        if let Some(callee) = funcs.get(c.name.as_str()) {
+            if callee.borrowed_result && table_type(&callee.ret) { return Err(escape()); }
+            return table_call_args(c, callee, names, funcs);
+        }
+        if let Some(binding) = c.args.first().and_then(table_receiver).and_then(|n| names.get(n)) {
+            let ok = match c.name.as_str() {
+                "len" => matches!(c.args[0], Expr::Var(_)),
+                "map_lookup" | "map_get" | "map_contains" | "set_contains" => table_args(c, &binding.ty) && matches!(c.args[0], Expr::Var(_)),
+                "set_insert" => !binding.read_only && table_args(c, &binding.ty) && matches!(c.args[0], Expr::InoutArg(_)),
+                _ => false,
+            };
+            if ok { return c.args[1..].iter().try_for_each(|a| table_uses(a, names, funcs)); }
+            if c.name == "map_insert" && table_args(c, &binding.ty) { return Err(escape()); }
+            if c.name.starts_with("map_") || c.name.starts_with("set_") {
+                return Err(signature(c.line, c.col));
+            }
+            return Err(escape());
+        }
+        if key_call(c) {
+            return Err(escape());
+        }
+    }
+    if table_receiver(e).is_some_and(|n| names.contains_key(n)) { return Err(escape()); }
+    crate::refine::kids(e).into_iter().try_for_each(|a| table_uses(a, names, funcs))
+}
+
+fn check_tables(body: &[Stmt], names: &mut HashMap<String, TableBinding>, f: &Function, funcs: &HashMap<&str, &Function>) -> Res<()> {
+    for st in body {
+        let escape = || {
+            let (line, col) = st.position();
+            error(line, col, "borrow_escape", "borrowed table needs a local binding or same-local insert")
+        };
+        match st {
+            Stmt::Let(l) if l.is_place() => {
+                table_uses(&l.value, names, funcs)?;
+                continue;
+            }
+            Stmt::Let(l) if key_table(l) => {
+                let Expr::Call(c) = &l.value else { return Err(escape()); };
+                if !(table_args(c, &l.ty) && matches!(c.name.as_str(), "map_new" | "set_new") && !funcs.contains_key(c.name.as_str())
+                    || funcs.get(c.name.as_str()).is_some_and(|g| g.borrowed_result && g.ret == l.ty)) {
+                    return Err(signature(c.line, c.col));
+                }
+                if let Some(callee) = funcs.get(c.name.as_str()) {
+                    table_call_args(c, callee, names, funcs)?;
+                } else {
+                    for a in &c.args { table_uses(a, names, funcs)?; }
+                }
+                names.insert(l.name.clone(), TableBinding { ty: l.ty.clone(), read_only: false });
+                continue;
+            }
+            Stmt::Assign(s) if names.contains_key(&s.name) => {
+                if names[&s.name].read_only { return Err(escape()); }
+                let Expr::Call(c) = &s.value else { return Err(escape()); };
+                if c.name != "map_insert" || !matches!(c.args.first(), Some(Expr::Move(m)) if m.name == s.name && m.fields.is_empty()) {
+                    return Err(escape());
+                }
+                if !table_args(c, &names[&s.name].ty) || funcs.contains_key(c.name.as_str()) {
+                    return Err(signature(c.line, c.col));
+                }
+                for a in &c.args[1..] { table_uses(a, names, funcs)?; }
+                continue;
+            }
+            Stmt::Return(s) if f.borrowed_result && table_type(&f.ret) => {
+                if !matches!(&s.value, Some(Expr::Move(m)) if names.get(&m.name).is_some_and(|binding| !binding.read_only) && m.fields.is_empty()) { return Err(escape()); }
+                continue;
+            }
+            Stmt::ForMap(s) if place_root(&s.place).is_some_and(|n| names.contains_key(n)) => return Err(signature(s.line, s.col)),
+            _ => {}
+        }
+        let (mut exprs, mut blocks) = (Vec::new(), Vec::new());
+        walk_statement(st, &mut |e| exprs.push(e), &mut |_, _, _, _| {}, &mut |b| blocks.push(b));
+        for e in exprs { table_uses(e, names, funcs)?; }
+        for b in blocks { check_tables(b, &mut names.clone(), f, funcs)?; }
     }
     Ok(())
 }
@@ -780,10 +998,14 @@ impl Analysis<'_> {
         }
     }
 
-    /// R-6g9-18: `v = vec_push::<B>(move v, x)` of a document list `v`.
-    fn doc_self_push(&self, s: &Assign) -> bool {
-        self.doc_lists.borrow().contains(&s.name) && matches!(&s.value, Expr::Call(c) if c.name == "vec_push"
-            && c.args.len() == 2 && matches!(&c.args[0], Expr::Move(m) if m.name == s.name && m.fields.is_empty()))
+    /// A same-local insert or push retains the collection's existing loans.
+    fn preserves_collection_loans(&self, s: &Assign) -> bool {
+        let Expr::Call(c) = &s.value else { return false };
+        if !matches!(c.args.first(), Some(Expr::Move(m)) if m.name == s.name && m.fields.is_empty()) {
+            return false;
+        }
+        (c.name == "map_insert" && key_call(c))
+            || (c.name == "vec_push" && c.args.len() == 2 && self.doc_lists.borrow().contains(&s.name))
     }
 
     /// R-6g9-10: `vec_get(l, i)` of a view list `l`.
@@ -864,7 +1086,7 @@ impl Analysis<'_> {
         } else {
             match e {
                 Expr::Move(m) if m.fields.is_empty() && expr_ty(e).as_deref().is_some_and(|ty|
-                    self.records.contains_key(ty) || self.enums.contains_key(ty)) => match locals.get(&m.name) {
+                    self.records.contains_key(ty) || self.enums.contains_key(ty) || table_type(ty)) => match locals.get(&m.name) {
                     Some(Origin::View(held)) => roots = held.clone(),
                     _ => merge(&mut roots, Source::direct(&m.name), Access::Read),
                 },
@@ -996,6 +1218,9 @@ impl Analysis<'_> {
                     }
                 }
                 let result = match e {
+                    Expr::Call(c) if key_call(c) && matches!(c.name.as_str(), "set_insert" | "map_insert") => {
+                        self.list_push(table_receiver(&c.args[0]).unwrap(), &c.args[1], locals)
+                    }
                     Expr::Call(c) if c.name == "vec_push" && !self.functions.contains_key("vec_push")
                         && c.args.len() == 2 && self.list_name(&c.args[0]).is_some() =>
                     {
@@ -1056,9 +1281,12 @@ impl Analysis<'_> {
         }
         match st {
             Stmt::Let(s) if s.is_place() => {}
-            Stmt::Let(s) if is_view_list(s) || self.doc_lists.borrow().contains(&s.name) => {
+            Stmt::Let(s) if key_table(s) || is_view_list(s) || self.doc_lists.borrow().contains(&s.name) => {
                 let names = self.visible.borrow().iter().cloned().collect();
                 self.list_scope.borrow_mut().insert(s.name.clone(), names);
+                if key_table(s) && matches!(&s.value, Expr::Call(c) if !key_call(c)) {
+                    self.list_push(&s.name, &s.value, locals)?;
+                }
                 let roots = self.lists.borrow().get(&s.name).cloned().unwrap_or_default();
                 undo.push((s.name.clone(), locals.insert(s.name.clone(), Origin::View(roots))));
             }
@@ -1068,7 +1296,7 @@ impl Analysis<'_> {
             }
             Stmt::Let(s) => self.owned(&s.value, locals)?,
             // R-6g9-18: the push already added the element's provenance to the list.
-            Stmt::Assign(s) if self.doc_self_push(s) => {}
+            Stmt::Assign(s) if self.preserves_collection_loans(s) => {}
             Stmt::Assign(s) => return self.check_store(&s.name, &s.value, true, st.position(), locals),
             Stmt::FieldAssign(s) => {
                 if self.holds_host(&s.value, locals) {
@@ -1179,7 +1407,7 @@ impl Analysis<'_> {
             // R-6g9-6: a whole rebind kills the old loan. Its target still counts as a write.
             if let Stmt::Assign(s) = st {
                 // R-6g9-18: a self push keeps the list's loans (they only grow).
-                if matches!(locals.get(&s.name), Some(Origin::View(_))) && !self.doc_self_push(s) {
+                if matches!(locals.get(&s.name), Some(Origin::View(_))) && !self.preserves_collection_loans(s) {
                     point.kill = scope.get(s.name.as_str()).copied();
                 }
             }
@@ -1354,6 +1582,27 @@ pub(crate) fn check(prog: &Program, place_functions: &PlaceFunctions) -> Res<()>
                 .then(|| (p.name.clone(), Origin::Param))
         }).collect();
         let mut lists = view_lists(f, analysis.functions.contains_key("vec_join"))?;
+        // R-6g9-22: like a view list, a borrowed table's name is declared once in its function (provenance is per name)
+        let (mut tables, mut declared): (Vec<String>, Vec<(String, i64, i64)>) = (Vec::new(), Vec::new());
+        crate::foreign_shim::walk_stmts(&f.body, &mut |n| match n {
+            Node::Let(l) => {
+                if key_table(l) { tables.push(l.name.clone()); }
+                declared.push((l.name.clone(), l.line, l.col));
+            }
+            Node::ForMap(m) => {
+                declared.push((m.key.clone(), m.line, m.col));
+                declared.push((m.val.clone(), m.line, m.col));
+            }
+            _ => {}
+        });
+        arm_binders(&f.body, &mut declared);
+        for t in &tables {
+            if let Some((_, line, col)) = declared.iter().filter(|(n, _, _)| n == t).nth(1) {
+                return Err(signature(*line, *col));
+            }
+            if f.params.iter().any(|p| &p.name == t) { return Err(signature(f.line, f.col)); }
+        }
+        lists.extend(tables);
         let docs = doc_lists(f, &analysis)?;
         *analysis.doc_lists.borrow_mut() = docs.iter().cloned().collect();
         lists.extend(docs);

@@ -3167,9 +3167,13 @@ impl Checker {
         for f in &prog.functions {
             self.enter(&fn_owner(&f.name), &f.tparams);
             for p in &f.params {
-                self.check_type(f.line, f.col, &GType::from_key(&p.ty))?;
+                if !p.borrowed_keys {
+                    self.check_type(f.line, f.col, &GType::from_key(&p.ty))?;
+                }
             }
-            self.check_type(f.line, f.col, &GType::from_key(&f.ret))?;
+            if !(f.borrowed_result && crate::borrowed::table_type(&f.ret)) {
+                self.check_type(f.line, f.col, &GType::from_key(&f.ret))?;
+            }
         }
         Ok(())
     }
@@ -5283,7 +5287,9 @@ impl Checker {
                 if sty == unitt() {
                     return Err(terr(s.line, s.col, "unit_let", "cannot bind a () value", ""));
                 }
-                self.check_type(s.line, s.col, &sty)?;
+                if !crate::borrowed::key_table(s) {
+                    self.check_type(s.line, s.col, &sty)?;
+                }
                 self.ext_misuse(s.line, s.col, &sty, None)?; // G9 A0
                 self.boundary = boundary_of(&s.value);
                 if !s.borrowed { self.want_alloc(&s.value, &sty); }
@@ -5293,7 +5299,9 @@ impl Checker {
                 };
                 let list = crate::borrowed::is_view_list(s);
                 let bytes = crate::borrowed::is_byte_view_list(s);
-                let checked = if list {
+                let checked = if crate::borrowed::key_table(s) {
+                    self.expect(&mut s.value, &sty, scope, false, None).map(|_| ())
+                } else if list {
                     // R-6g9-10: a view list starts empty.
                     match &mut s.value {
                         Expr::Call(x) if x.name == "vec_new" && x.args.is_empty() && !self.funcs.contains_key("vec_new")
@@ -5337,7 +5345,7 @@ impl Checker {
                 if !s.borrowed {
                     self.own(&s.value, scope)?;
                 }
-                let kind = if bytes { "view_list_u8" } else if list { "view_list" } else if s.borrowed { "ref_local" } else { "local" };
+                let kind = if crate::borrowed::key_table(s) { "local" } else if bytes { "view_list_u8" } else if list { "view_list" } else if s.borrowed { "ref_local" } else { "local" };
                 scope.insert(s.name.clone(), Entry { ty: sty, mutable: s.mutable, kind });
             }
             Stmt::Assign(s) => {
@@ -5642,7 +5650,7 @@ impl Checker {
                             return Err(terr(s.line, s.col, "return_type", "function returns (); use `return;`", ""));
                         }
                         self.boundary = boundary_of(v);
-                        let checked = if self.borrowed_result && ret.view_payload().is_none() {
+                        let checked = if self.borrowed_result && !crate::borrowed::table_type(&ret.to_key()) && ret.view_payload().is_none() {
                             self.view_value(v, &ret, scope, false)
                         } else {
                             self.want_alloc(v, &ret);
@@ -7263,6 +7271,10 @@ impl Checker {
 
     /// `expect_user_arg`, answering whether a `Vec` place was taken as an array slice argument.
     fn user_arg_slices(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool) -> Res<bool> {
+        self.user_arg_slices_inner(e, ty, scope, c, borrow_vector, false)
+    }
+
+    fn user_arg_slices_inner(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool, borrow_vector: bool, string_key: bool) -> Res<bool> {
         let fixed_borrow = std::mem::take(&mut self.fixed_borrow);
         if let Expr::Call(x) = e {
             if x.name == "subview" {
@@ -7285,7 +7297,7 @@ impl Checker {
                         if !source_is_place {
                             return Err(Self::view_context(x));
                         }
-                        if got != GType::array_u8() {
+                        if got != GType::array_u8() && !(string_key && got.to_key() == "string") {
                             self.check_expected_type(&x.args[0], ty, None, got)?;
                         }
                     } else {
@@ -8953,6 +8965,14 @@ impl Checker {
         }
     }
 
+    fn borrowed_insert_key(&mut self, arg: &mut Expr, scope: &Scope, c: bool) -> Res<()> {
+        if matches!(arg, Expr::Call(x) if x.name == "subview") {
+            return self.user_arg_slices_inner(arg, &strt(), scope, c, true, true).map(|_| ());
+        }
+        self.check_text_key(arg, scope, c, None).map_err(|_| terr(arg.line(), arg.col(), "borrow_signature",
+            "a borrowed table key must be a text view", ""))
+    }
+
     /// map_lookup / map_updated arguments: a key whose type differs from a map argument's key type is a
     /// foreign_contract error; any other mismatch is the ordinary type_mismatch.
     fn check_text_key(&mut self, arg: &mut Expr, scope: &Scope, c: bool, actual: Option<GType>) -> Res<()> {
@@ -9044,7 +9064,9 @@ impl Checker {
                         format!("remove `inout`, or declare the parameter `inout {}: ...`", pname),
                     ));
                 }
-                if n == "set_insert" && want.to_key() == "string" && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_)) {
+                if crate::borrowed::key_call(e) && n == "set_insert" && i == 1 {
+                    self.borrowed_insert_key(&mut e.args[i], scope, c)?;
+                } else if n == "set_insert" && want.to_key() == "string" && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_)) {
                     self.expect(&mut e.args[i], &want, scope, c, None)?;
                 } else if collection_place && want.to_key() == "string" {
                     self.check_text_key(&mut e.args[i], scope, c, None)?;
@@ -10116,7 +10138,9 @@ impl Checker {
             return self.array_lit(e, None, scope, c);
         }
         let n = e.name.clone();
-        let targs = e.targs.clone();
+        let mut targs = e.targs.clone();
+        let key_table = crate::borrowed::key_call(e);
+        if key_table { targs.as_mut().unwrap()[0] = GType::from_key("string"); }
         let (line, col) = (e.line, e.col);
         let alen = e.args.len();
         let arity = |k: usize| -> Res<()> {
@@ -10196,6 +10220,9 @@ impl Checker {
             };
             if let Expr::Call(x) = arg {
                 if x.name == "subview" {
+                    if key_table && matches!(n.as_str(), "map_insert" | "set_insert") && e.args.get(1).is_some_and(|k| std::ptr::eq(k,arg)) {
+                        continue;
+                    }
                     // LG8: copy(subview(a, lo, hi))
                     if n == "copy" && alen == 1 && !c && !self.in_view && !self.funcs.contains_key(&n) {
                         continue;
@@ -10720,7 +10747,11 @@ impl Checker {
         } else {
             targs
         };
-        let m = self.instantiate(line, col, &format!("function {}", n), &fn_owner(&n), &f.tparams, &targs)?;
+        let m = if key_table && targs.as_deref().is_some_and(|ts| matches!(ts, [_, v] if v.int_width().is_some() || v.to_key() == "f64")) {
+            let ts = targs.as_deref().unwrap();
+            Some(bind_args(&fn_owner(&n), f.tparams.len(), ts)
+                .map_err(|_| terr(line, col, "borrow_signature", "incorrect borrowed table type arguments", ""))?)
+        } else { self.instantiate(line, col, &format!("function {}", n), &fn_owner(&n), &f.tparams, &targs)? };
         if let Some(m) = &m {
             e.inst = Some(inst_of(fn_owner(&n), targs.as_deref().unwrap_or(&[]), m));
         }
@@ -10800,7 +10831,9 @@ impl Checker {
             _ => {
                 for (i, (arg, p)) in e.args.iter_mut().zip(f.params.iter()).enumerate() {
                     let want = substitute(p, &m);
-                    if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.to_key() == "string" {
+                    if key_table && n == "map_insert" && i == 1 {
+                        self.borrowed_insert_key(arg, scope, c)?;
+                    } else if cat.is_some() && matches!(n.as_str(), "map_get" | "set_contains" | "map_contains") && want.to_key() == "string" {
                         self.check_text_key(arg, scope, c, None)?;
                     } else if cat.is_some() && is_text_view_op(&n) && want == strt() && matches!(arg, Expr::Call(x) if x.name == "subview") {
                         self.expect_user_arg(arg, &want, scope, c, true)?; // LB7 (R-6g6-3): a borrowed str range, no copy
@@ -10879,7 +10912,7 @@ impl Checker {
             return Ok(strt());
         }
         if cat.is_some() && matches!(n.as_str(), "vec_push" | "map_insert") {
-            if targs.as_ref().unwrap()[0].to_key() == "string" {
+            if !key_table && targs.as_ref().unwrap()[0].to_key() == "string" {
                 let arg = &e.args[1];
                 if !matches!(arg, Expr::Call(_)) && !matches!(arg, Expr::Move(v) if v.fields.is_empty()) {
                     return Err(terr(arg.line(), arg.col(), "foreign_move", "an owned String argument needs a call result or move", ""));
@@ -11811,7 +11844,7 @@ fn pat_names_node(n: crate::foreign_shim::Node<'_>, out: &mut HashSet<String>) {
 }
 
 /// The names a match sub-pattern slot binds (nested variants included).
-fn pat_slot_names(slot: &str, out: &mut HashSet<String>) {
+pub(crate) fn pat_slot_names(slot: &str, out: &mut HashSet<String>) {
     fn go(p: &crate::ast::SubPat, out: &mut HashSet<String>) {
         match p {
             crate::ast::SubPat::Bind(n) => { out.insert(n.clone()); }

@@ -1,7 +1,7 @@
 pub const LIMIT: i64 = 1073741824;
 
-fn own(id: str) -> String ! alloc {
-  return string_from(id);
+fn own(id: str) -> ref str from(id) {
+  return id;
 }
 
 pub fn migrate_plan(ok: Vec<bool>, ids: Vec<String>, texts: Vec<String>) -> Vec<i64> ! alloc
@@ -14,7 +14,7 @@ pub fn migrate_plan(ok: Vec<bool>, ids: Vec<String>, texts: Vec<String>) -> Vec<
   ensures forall q in 0..((len(result) - 1) / 2): (result[1 + 2 * q] == 0 || result[1 + 2 * q] == 1) && 0 <= result[2 + 2 * q] && result[2 + 2 * q] < len(ids)
 {
   let n: i64 = len(ids);
-  let mut seen: HashMap<String, i64> = map_new::<String, i64>();
+  let mut seen: HashMap<ref str, i64> = map_new::<ref str, i64>();
   let mut out: Vec<i64> = vec_new::<i64>();
   out = vec_push::<i64>(move out, 0);
   let mut i: i64 = 0;
@@ -26,8 +26,8 @@ pub fn migrate_plan(ok: Vec<bool>, ids: Vec<String>, texts: Vec<String>) -> Vec<
   {
     if vec_get::<bool>(ok, i) {
       let mut kind: i64 = 0;
-      match map_get::<String, i64>(seen, vec_get::<String>(ids, i)) {
-        None => { seen = map_insert::<String, i64>(move seen, own(vec_get::<String>(ids, i)), i); }
+      match map_get::<ref str, i64>(seen, vec_get::<String>(ids, i)) {
+        None => { seen = map_insert::<ref str, i64>(move seen, own(vec_get::<String>(ids, i)), i); }
         Some(first) => {
           if first < 0 || first >= n || !string_eq(vec_get::<String>(texts, first), vec_get::<String>(texts, i)) {
             return vec_push::<i64>(vec_new::<i64>(), 1);
@@ -101,14 +101,14 @@ pub fn write_plan(item_ids: Vec<String>, item_prints: Vec<String>, known_ids: Ve
 {
   let n: i64 = len(item_ids);
   let k: i64 = len(known_ids);
-  let mut last: HashMap<String, i64> = map_new::<String, i64>();
-  let mut known: HashMap<String, i64> = map_new::<String, i64>();
+  let mut last: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut known: HashMap<ref str, i64> = map_new::<ref str, i64>();
   let mut i: i64 = 0;
   while i < n
     invariant 0 <= i && i <= n && len(last) <= i
     decreases n - i
   {
-    last = map_insert::<String, i64>(move last, own(vec_get::<String>(item_ids, i)), i);
+    last = map_insert::<ref str, i64>(move last, own(vec_get::<String>(item_ids, i)), i);
     i = i + 1;
   }
   i = 0;
@@ -116,7 +116,7 @@ pub fn write_plan(item_ids: Vec<String>, item_prints: Vec<String>, known_ids: Ve
     invariant 0 <= i && i <= k && len(known) <= i
     decreases k - i
   {
-    known = map_insert::<String, i64>(move known, own(vec_get::<String>(known_ids, i)), i);
+    known = map_insert::<ref str, i64>(move known, own(vec_get::<String>(known_ids, i)), i);
     i = i + 1;
   }
 
@@ -127,7 +127,7 @@ pub fn write_plan(item_ids: Vec<String>, item_prints: Vec<String>, known_ids: Ve
     invariant forall q in 0..len(list): 0 <= list[q] && list[q] < n
     decreases n - i
   {
-    match map_get::<String, i64>(last, vec_get::<String>(item_ids, i)) {
+    match map_get::<ref str, i64>(last, vec_get::<String>(item_ids, i)) {
       None => {}
       Some(at) => {
         if at == i {
@@ -149,10 +149,10 @@ pub fn write_plan(item_ids: Vec<String>, item_prints: Vec<String>, known_ids: Ve
     decreases m - p
   {
     let at: i64 = vec_get::<i64>(list, p);
-    if !map_contains::<String, i64>(known, vec_get::<String>(item_ids, at)) {
+    if !map_contains::<ref str, i64>(known, vec_get::<String>(item_ids, at)) {
       saw_new = true;
     } else {
-      while cursor < k && !map_contains::<String, i64>(last, vec_get::<String>(known_ids, cursor))
+      while cursor < k && !map_contains::<ref str, i64>(last, vec_get::<String>(known_ids, cursor))
         invariant 0 <= cursor && cursor <= k + p
         decreases k - cursor
       {
@@ -188,7 +188,7 @@ pub fn write_plan(item_ids: Vec<String>, item_prints: Vec<String>, known_ids: Ve
     let at: i64 = vec_get::<i64>(list, p);
     let mut present: bool = false;
     let mut equal: bool = false;
-    match map_get::<String, i64>(known, vec_get::<String>(item_ids, at)) {
+    match map_get::<ref str, i64>(known, vec_get::<String>(item_ids, at)) {
       None => {}
       Some(previous) => {
         present = true;
@@ -224,7 +224,7 @@ pub fn write_plan(item_ids: Vec<String>, item_prints: Vec<String>, known_ids: Ve
     invariant forall q in 0..n_del: 0 <= details[3 * n_ops + q] && details[3 * n_ops + q] < k
     decreases k - i
   {
-    if !map_contains::<String, i64>(last, vec_get::<String>(known_ids, i)) {
+    if !map_contains::<ref str, i64>(last, vec_get::<String>(known_ids, i)) {
       details = vec_push::<i64>(move details, i);
       n_del = n_del + 1;
     }

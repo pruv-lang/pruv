@@ -1,0 +1,12 @@
+// spec: R-6g9-22 reject
+fn f(o: Option<i64>) -> i64 ! alloc {
+  match o {
+    Some(m) => { return m; }
+    None => {}
+  }
+  let m: HashSet<ref str> = set_new::<ref str>();
+  return len(m);
+}
+fn main() -> i64 ! alloc {
+  return f(None);
+}

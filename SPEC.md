@@ -1100,7 +1100,7 @@ fn tree_count(t: Tree) -> i64
   wherever the corresponding `HashMap<i64, V>` is allowed. `map_get`, `map_get_mut`, `map_remove`, `map_take`
   and contract-only `map_lookup` borrow a key of type `str` or a read of a `String` binding or field.
   Rust passes the `&str` directly or uses `.as_str()` for a `String` read. A borrowed literal allocates
-  no buffer. Read-only iteration is specified by R-6e-13. `map_insert` takes an
+  no buffer. R-6g9-22 also permits tables with borrowed keys. Read-only iteration is specified by R-6e-13. `map_insert` takes an
   owned `String` from a call or `move`; a `str` value there is an argument type mismatch and a borrowed
   `String` read is `type/foreign_move`.
   A Rust state entry under R-6f-2 with the new collection fields may also borrow `String` parameters
@@ -1259,7 +1259,8 @@ fn tree_count(t: Tree) -> i64
 - R-6e-9 **Borrowing a String vector element.** `vec_get::<String>(v, i)` borrows a `str` from a
   `Vec<String>` local, parameter or field. It is allowed only as a direct argument to a user
   function's `str` parameter, as the text key of `map_get`, `map_get_mut`, `map_remove`, `map_take`,
-  `map_contains`, `set_contains` or `set_remove` (looked up by `&str`, no copy), as an operand of `string_eq`,
+  `map_contains`, `set_contains` or `set_remove` (looked up by `&str`, no copy), as the inserted key of a
+  borrowed-key table (R-6g9-22), as an operand of `string_eq`,
   `len` or `str_bytes`, as a `ref str` view value (the pushed value of `vec_push::<ref str>(inout parts, ...)`, the
   separator of `vec_join::<ref str>(parts, ...)`, R-6g9-10), or as the value of a borrowed local `let e: ref str = vec_get::<String>(P, i)`. Every other use, including an owned
   `String` or `str` local (`let e: str = vec_get::<String>(P, i)`) and an owned argument, is
@@ -1531,7 +1532,7 @@ fn tree_count(t: Tree) -> i64
   [unproven length](tests/spec/r6e_26_insert_unbounded.pruv)
   and [a boxed field on the path](tests/spec/r6e_26_insert_boxed_prefix.pruv), which keeps the helper.
 - R-6e-27 **Hash sets (LG1 G5).** `HashSet<K>` with `K` `i64` or `String` (any other key is
-  `type/foreign_owned_type`) is a set of keys. `set_new::<K>() -> HashSet<K>` needs `! alloc`.
+  `type/foreign_owned_type`; the borrowed `HashSet<ref str>` is R-6g9-22) is a set of keys. `set_new::<K>() -> HashSet<K>` needs `! alloc`.
   `set_insert::<K>(inout P, k) -> bool` needs `! alloc`, returns true when `k` was not in the set, and proves
   `k in P || len(P) < 2^40` at the call. `set_remove::<K>(inout P, k) -> bool` returns true when `k` was in the set.
   `set_contains::<K>(s, k) -> bool` is pure and may appear in contracts; `len(s)` counts the keys. `P` is a
@@ -3618,7 +3619,7 @@ borrowed value is live.
   `par`, `let mut`, `inout`, `take` and partial moves from the borrowing binder are `type/borrow_signature`.
   Tests: [conversion](tests/spec/r6g9_2_enum_payload.pruv), [exit paths](tests/spec/r6g9_17_exit_drop.pruv),
   [binder liveness](tests/spec/r6g9_17_binder_live.pruv), [invalid document](tests/spec/r6g9_17_bad_doc.pruv), [free result](tests/spec/r6g9_17_free_result.pruv);
-  rejects: [escape](tests/spec/r6g9_17_escape.pruv), [tape escape](tests/spec/r6g9_17_tape_escape.pruv), [no from](tests/spec/r6g9_17_no_from.pruv), [free result escape](tests/spec/r6g9_17_free_escape.pruv), [free struct](tests/spec/r6g9_17_free_struct.pruv), [mut](tests/spec/r6g9_17_mut.pruv), [inout](tests/spec/r6g9_17_inout.pruv), [vec](tests/spec/r6g9_17_vec.pruv), [nested](tests/spec/r6g9_17_nested.pruv), [partial move](tests/spec/r6g9_17_partial_move.pruv), [partial source](tests/spec/r6g9_17_partial_source.pruv), [partial param](tests/spec/r6g9_17_partial_param.pruv), [read move](tests/spec/r6g9_17_read_move.pruv), [use after move](tests/spec/r6g9_17_use_after_move.pruv).
+  rejects: [escape](tests/spec/r6g9_17_enum_escape.pruv), [tape escape](tests/spec/r6g9_17_tape_escape.pruv), [no from](tests/spec/r6g9_17_no_from.pruv), [free result escape](tests/spec/r6g9_17_free_escape.pruv), [free struct](tests/spec/r6g9_17_free_struct.pruv), [mut](tests/spec/r6g9_17_mut.pruv), [inout](tests/spec/r6g9_17_inout.pruv), [vec](tests/spec/r6g9_17_vec.pruv), [nested](tests/spec/r6g9_17_nested.pruv), [partial move](tests/spec/r6g9_17_partial_move.pruv), [partial source](tests/spec/r6g9_17_partial_source.pruv), [partial param](tests/spec/r6g9_17_partial_param.pruv), [read move](tests/spec/r6g9_17_read_move.pruv), [use after move](tests/spec/r6g9_17_use_after_move.pruv).
 - R-6g9-18 **Lists of borrowing structs (4.4zh-VB, P11-zh).** For a borrowing struct `B` (not a borrowing enum), a
   non-generic function body (a host function's body too; only signatures are limited) may declare
   `let mut v: Vec<B> = vec_new::<B>()` (exactly this initializer; `vec_new::<B>()` anywhere else is
@@ -3698,6 +3699,36 @@ borrowed value is live.
   The LLVM shallow copy of a `ref S` local is sound because no write to the source (a field, a nested field, a
   buffer push, an `inout` pass) is accepted while `d` is live (SD-LANG-17, [field write](tests/must_reject/sdl17_ref_local_field_write.pruv),
   [buffer push](tests/must_reject/sdl17_ref_local_buf_push.pruv), [runtime](tests/runtime/sdl17_ref_local_buf.pruv)).
+- R-6g9-22 **Borrowed text keys.** A non-generic function may declare a local
+  `HashMap<ref str, V>` with scalar values or a `HashSet<ref str>`.
+  - **Operations.** Construct an empty table, reassign a map with
+    `m = map_insert::<ref str, V>(move m, k, v)`, or use `set_insert::<ref str>(inout s, k)`.
+    Read with `len`, `map_get`, `map_contains`, `set_contains` or contract-only `map_lookup`.
+    Typed operations use the declared key and value arguments.
+  - **Parameters.** An unmarked parameter accepts a shared borrow of a local or read parameter of the same
+    borrowed-key type. The callee may read the table or forward it to another identical read parameter.
+    Moving, returning or inserting into a read parameter is forbidden. `inout` and `take` parameter
+    declarations are `type/borrow_signature`. [Read parameter](tests/spec/r6g9_22_param.pruv).
+  - **Values.** Insert a text view, including a literal, subview, borrowed result or direct
+    `vec_get::<String>(p, i)` element read.
+  - **Provenance.** Insertions accumulate the key roots under R-6g9-10. Each root must outlive the table.
+    A live table prevents writes, moves and `inout` passes of its roots (`type/borrow_conflict`); lookup keys
+    add no provenance. Like a view list, a table's name is declared once in its function (no other `let`, `for` or `match` binder) and is not a
+    parameter name (`type/borrow_signature`). A function may return `move m` with a
+    `from(...)` result covering every root. A `from` `Vec<String>` parameter of such a function (Rust `&'a [String]`)
+    reaches another user function, in the body or a contract, only as the same kind of parameter
+    (`type/borrow_signature`, [pass](tests/spec/r6g9_22_from_pass.pruv),
+    [contract](tests/spec/r6g9_22_from_contract.pruv)). The caller binds the result to a borrowed table local.
+    Other escapes are `type/borrow_escape`; unsupported operations are `type/borrow_signature`.
+  - **Proof.** Keys retain the owned table's bytewise equality and lookup encoding.
+  - **Code.** Rust stores `&str`. LLVM stores the pointer and byte length with zero capacity.
+  - **Tests.** [Map](tests/spec/r6g9_22_map.pruv), [set](tests/spec/r6g9_22_set.pruv),
+    [result](tests/spec/r6g9_22_result.pruv), [live root](tests/spec/r6g9_22_write_while_live.pruv),
+    [inout root](tests/spec/r6g9_22_inout_root.pruv), [one name](tests/spec/r6g9_22_dup_name.pruv),
+    [arm binder](tests/spec/r6g9_22_arm_name.pruv),
+    [decreases](tests/spec/r6g9_22_decreases_targ.pruv), [exact spelling](tests/spec/r6g9_22_type_case.pruv),
+    [f64, bool and u8 values](tests/spec/r6g9_22_values.pruv).
+
 ## 6h. Files (G10)
 
 `fs` is the file-system effect, independent of `io` (stdout) and `alloc`. Direct and transitive calls

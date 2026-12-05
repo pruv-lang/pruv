@@ -7,12 +7,6 @@
 // Lists shorter than this (vec_push room).
 pub const LIST_LIMIT: i64 = 1073741824;
 
-// an owned copy of a borrowed id: the table key (no borrowed-key map, LMAPDO-G1)
-fn own(w: str) -> String ! alloc
-{
-  return string_from(w);
-}
-
 // x.cmp(y) on the bytes as -1 / 0 / 1 (no str ordering builtin, LMAPDR-G1: the same byte loop on both sides)
 fn cmp_text(x: str, y: str) -> i64
   ensures result == -1 || result == 0 || result == 1
@@ -159,13 +153,13 @@ fn check(ids: Vec<String>, folder_ids: Vec<String>, inout seen: [bool]) -> Check
   ensures len(folder_ids) == 0 ==> (result.code == 0 && (forall q in 0..len(seen): !seen[q]))
 {
   let n: i64 = len(ids);
-  let mut index: HashMap<String, i64> = map_new::<String, i64>();
+  let mut index: HashMap<ref str, i64> = map_new::<ref str, i64>();
   let mut i: i64 = 0;
   while i < n
     invariant 0 <= i && i <= n && len(index) <= i
     decreases n - i
   {
-    index = map_insert::<String, i64>(move index, own(vec_get::<String>(ids, i)), i);
+    index = map_insert::<ref str, i64>(move index, vec_get::<String>(ids, i), i);
     i = i + 1;
   }
   let mut picked: Vec<i64> = vec_new::<i64>();
@@ -178,7 +172,7 @@ fn check(ids: Vec<String>, folder_ids: Vec<String>, inout seen: [bool]) -> Check
     invariant k == 0 ==> (forall q in 0..n: !seen[q])
     decreases k - p
   {
-    match map_get::<String, i64>(index, vec_get::<String>(folder_ids, p)) {
+    match map_get::<ref str, i64>(index, vec_get::<String>(folder_ids, p)) {
       None => {
         return Check { code: 1, at: p, picked: vec_new::<i64>() };
       }

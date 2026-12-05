@@ -8161,10 +8161,14 @@ impl<'a> FnGen<'a> {
         if n == "subview" {
             let source = arg(a, 0)?;
             let mut base = self.ev(source, false)?;
+            if expr_ty(source).as_deref() == Some("string") {
+                base = self.map_key_parts(base)?;
+                base.ty = Some(STR.into());
+            }
             let lo = self.ev(arg(a, 1)?, false)?;
             let hi = self.ev(arg(a, 2)?, false)?;
             let string_view = e.ty.as_deref() == Some(STR);
-            let string_source = string_view && expr_ty(source).as_deref() == Some(STR);
+            let string_source = string_view && matches!(expr_ty(source).as_deref(), Some("str" | "string"));
             if !self.verified {
                 let nonneg = self.op(format!("icmp sge i64 {}, 0", lo.a))?;
                 let ordered = self.op(format!("icmp sle i64 {}, {}", lo.a, hi.a))?;
@@ -9481,7 +9485,8 @@ impl<'a> FnGen<'a> {
                 // A moved String or a call result moves in; any other key (a `str`, a String place) is borrowed
                 // and its bytes are copied after the check, as Rust `s.insert(k.to_string())`.
                 let key_arg = arg(&e.args, 1)?;
-                let moved = matches!(key_arg, Expr::Move(_) | Expr::Call(_));
+                let borrowed = crate::borrowed::key_call(e);
+                let moved = !borrowed && matches!(key_arg, Expr::Move(_) | Expr::Call(_));
                 let key = self.ev(key_arg, moved)?;
                 // A moved key waits in the temporary region, so a failed check below frees it.
                 let pending = if moved {
@@ -9508,7 +9513,7 @@ impl<'a> FnGen<'a> {
                     self.br(&pass)?;
                     self.place(&pass);
                 }
-                let (data, cap) = if moved {
+                let (data, cap) = if borrowed { (key.a.clone(), "0".into()) } else if moved {
                     if let (Some(region), Some(index)) = (self.temps.last_mut(), pending) {
                         region.remove(index);
                     }
@@ -9532,8 +9537,9 @@ impl<'a> FnGen<'a> {
                     region.push(map.clone());
                     region.len() - 1
                 });
-                let key = self.ev(arg(&e.args, 1)?, true)?;
-                let key_pending = self.temps.last_mut().map(|region| {
+                let borrowed = crate::borrowed::key_call(e);
+                let key = self.ev(arg(&e.args, 1)?, !borrowed)?;
+                let key_pending = self.temps.last_mut().filter(|_| !borrowed).map(|region| {
                     region.push(key.clone());
                     region.len() - 1
                 });
@@ -9555,7 +9561,7 @@ impl<'a> FnGen<'a> {
                 let key = self.map_key_parts(key)?;
                 // The table owns the moved key and text value from here: drop their host handoff records so a later
                 // failure exit does not free them a second time.
-                if self.m.track_handoffs {
+                if self.m.track_handoffs && !borrowed {
                     self.ins(format!("call void @pruv_handoff_update(ptr {}, ptr null, i64 0)", key.a))?;
                     if text {
                         let path = if unit == "strs" { "0" } else { "1, 0" };
@@ -9566,7 +9572,7 @@ impl<'a> FnGen<'a> {
                 let checks = self.m.foreign_requires || self.m.foreign_budget.is_some();
                 let old = if checks { Some(self.op(format!("load i64, ptr {}", map.a))?) } else { None };
                 let slot = self.op(format!("call ptr @pruv_{unit}_map_insert(ptr {}, ptr {}, i64 {}, i64 {})",
-                    map.a, key.a, key.b, capof(&key)))?;
+                    map.a, key.a, key.b, if borrowed { "0".into() } else { capof(&key) }))?;
                 self.ins(format!("store {lt} {}, ptr {slot}", value.a))?;
                 if let Some(old) = old {
                     // SD-LANG-40L audit: the checks of the Rust map_insert shim. The new length tells whether k was
@@ -12589,7 +12595,8 @@ fn native_map(ty: &str) -> Option<(&'static str, &str)> {
     // L-2 (plan_map_string step 1): String keys with i64 / bool values; other values stay on the Rust backend
     let value = ty.strip_prefix("hashmap<string,")?.strip_suffix('>')?;
     match value {
-        "i64" | "bool" => Some(("str", value)),
+        "bool" | "f64" => Some(("str", value)),
+        _ if crate::intwidth::of(value).is_some() => Some(("str", value)),
         // LG-MAP-L3 (LG16-L1): owned text values live in the entry; the table frees them with the key
         "string" => Some(("strs", value)),
         "option<string>" => Some(("stro", value)),
@@ -12662,7 +12669,9 @@ fn native_map_ir(unit: &str, src: &str) -> String {
         .replace("%bytes = mul i64 %len, 2", "%bytes = mul i64 %len, 1")
         .replace("i64 %cap, i64 2, i64 2", "i64 %cap, i64 1, i64 1");
     if unit == "str" {
-        return ir;
+        // A zero-capacity key borrows its bytes, including on duplicate insertion.
+        return ir.replace("call void @pruv_free_v2_nn(ptr %key, i64 %cap",
+            "%owned = icmp ne i64 %cap, 0\n  %owned_key = select i1 %owned, ptr %key, ptr null\n  call void @pruv_free_v2_nn(ptr %owned_key, i64 %cap");
     }
     // LG-MAP-L3 (LG16-L1): the same table with an owned text value in the entry (`strs`: String, 7 words;
     // `stro`: Option<String>, 8 words). The table owns the value buffer: a replacing insert frees the old value

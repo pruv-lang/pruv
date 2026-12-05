@@ -1,0 +1,24 @@
+{
+  "gen_contains": [
+    "fn lookup(s: &::std::collections::HashSet<&str>, m: &::std::collections::HashMap<&str, i32>, key: &str)",
+    "lookup(s, m, key)",
+    "forward(\"ab\", &s, &m)"
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "7"
+    ],
+    "alloc_balance": true
+  }
+}

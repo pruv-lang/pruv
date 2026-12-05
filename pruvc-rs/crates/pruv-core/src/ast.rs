@@ -586,6 +586,8 @@ pub struct Param {
     pub mode_pos: Option<(i64, i64)>,
     /// SD-LANG-16 (R-6g9-21): a read `ref S` parameter of a user struct (Rust `&S`; the checker sees `S`)
     pub by_ref: bool,
+    /// Read table parameter with borrowed text keys (checker type has owned keys).
+    pub borrowed_keys: bool,
 }
 
 /// G6 A0: the declaration data of a `trusted rust fn` (Python `Function.foreign`): the Rust path and the

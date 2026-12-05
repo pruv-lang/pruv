@@ -1,0 +1,13 @@
+// spec: R-6g9-22 reject
+fn run(p: str, q: str, flag: bool) -> i64 ! alloc
+{
+  if flag {
+    let mut m: HashSet<ref str> = set_new::<ref str>();
+    let a: bool = set_insert::<ref str>(inout m, p);
+    return len(m);
+  }
+  let mut m: HashSet<ref str> = set_new::<ref str>();
+  let b: bool = set_insert::<ref str>(inout m, q);
+  return len(m);
+}
+fn main() -> i64 ! alloc { return run("a", "b", true); }

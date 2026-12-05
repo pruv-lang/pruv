@@ -1,0 +1,7 @@
+// spec: R-6g9-22 reject
+fn main() -> i64 ! alloc
+{
+  let mut s: HASHSET<ref str> = set_new::<ref str>();
+  let a: bool = set_insert::<ref str>(inout s, "ab");
+  return len(s);
+}

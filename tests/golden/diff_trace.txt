@@ -1774,6 +1774,11 @@ must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: obl=2 1	default=8b
 must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	default=76795a8fe0d8
 must_reject|tests/must_reject/r6f_8_string_error.pruv	1 case: obl=0 1	default=9c7171c1e816
 must_reject|tests/must_reject/r6f_9_inout_vec_string.pruv	1 case: obl=0 1	default=00830f758e47
+must_reject|tests/must_reject/r6g9_22_arm_name.pruv	1 case: obl=0 1	default=3a8340f8e470
+must_reject|tests/must_reject/r6g9_22_decreases_targ.pruv	1 case: obl=0 1	default=0e26f0440972
+must_reject|tests/must_reject/r6g9_22_dup_name.pruv	1 case: obl=0 1	default=09e194d1a6bb
+must_reject|tests/must_reject/r6g9_22_late_local.pruv	1 case: obl=0 1	default=78a5e2b9fd9e
+must_reject|tests/must_reject/r6g9_22_owned_key.pruv	1 case: obl=0 1	default=c5fb2a07382c
 must_reject|tests/must_reject/r6p19_arg.pruv	1 case: obl=0 1	default=78c4c713bb2f
 must_reject|tests/must_reject/r6p19_arg_order.pruv	1 case: obl=0 1	default=48683ab0b9ff
 must_reject|tests/must_reject/r6p19_array_result.pruv	1 case: obl=0 1	default=6f2706b10bd9

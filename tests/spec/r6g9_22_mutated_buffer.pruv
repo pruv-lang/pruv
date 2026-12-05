@@ -1,0 +1,10 @@
+// spec: R-6g9-22 reject
+fn run() -> i64 ! alloc
+{
+  let mut key: String = string_from("ab");
+  let mut m: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  m = map_insert::<ref str, i64>(move m, subview(key, 0, 0), 7);
+  key = string_push_str(move key, "c");
+  return len(m);
+}
+fn main() -> i64 ! alloc { return run(); }

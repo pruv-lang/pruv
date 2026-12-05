@@ -4893,8 +4893,8 @@ impl<'a> FnVerifier<'a> {
                 let ob = self.z.and(&[lo.ge_i(0), lo.le(hi), hi.le(&base.n)]);
                 let string_view = x.ty.as_deref() == Some("str");
                 let string_source = string_view && match &x.args[0] {
-                    Expr::Var(v) => v.ty.as_deref() == Some("str"),
-                    Expr::FieldAccess(f) => f.ty.as_deref() == Some("str"),
+                    Expr::Var(v) => matches!(v.ty.as_deref(), Some("str" | "string")),
+                    Expr::FieldAccess(f) => matches!(f.ty.as_deref(), Some("str" | "string")),
                     _ => false,
                 };
                 let range_code = if string_source { "string_slice_range" } else { "index_oob" };

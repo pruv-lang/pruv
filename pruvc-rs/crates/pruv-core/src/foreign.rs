@@ -1298,7 +1298,7 @@ impl<'a> Ownership<'a> {
                 }
                 Ok(Some(st))
             }
-            Stmt::Let(l) if l.borrowed && !key_is_array(&l.ty) && l.ty != "str" => {
+            Stmt::Let(l) if l.borrowed && !crate::borrowed::key_table(l) && !key_is_array(&l.ty) && l.ty != "str" => {
                 // SD-LANG-16 (R-6g9-21): a `ref S` local reads a record place (LB2 checks the place and its liveness):
                 // nothing is consumed, and the local is a borrowed name like a read parameter (no move out of it);
                 // the place is read, so a moved place is a use after move
@@ -2138,6 +2138,7 @@ impl<'a> Ownership<'a> {
         }
         match if self.funcs.contains_key(&e.name) { None } else { catalog_fn(&e.name) } {
             Some(f) => f.params.iter().enumerate().map(|(i, p)| {
+                if i == 1 && crate::borrowed::key_call(e) { return false; }
                 p.take || (e.name == "set_insert" && i == 1 && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_))) || (e.name == "map_insert" && i == 1 && matches!(crate::llvmgen::expr_ty(&e.args[i]).as_deref(), Some("string" | "array_u16"))) || (i + 1 == e.args.len() && matches!(e.name.as_str(), "vec_push" | "map_insert")
                     && crate::llvmgen::expr_ty(&e.args[i]).as_ref().is_some_and(|t| t == "string" || self.aggregates.contains(t)))
             }).collect(),

@@ -1616,8 +1616,8 @@ mod tests {
             col: 1,
             name: "f".into(),
             params: vec![
-                Param { by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None },
-                Param { by_ref: false, name: "b".into(), ty: "bool".into(), refine: None, take: false, mode_pos: None },
+                Param { borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None },
+                Param { borrowed_keys: false, by_ref: false, name: "b".into(), ty: "bool".into(), refine: None, take: false, mode_pos: None },
             ],
             ret: "bool".into(),
             effects: vec![],
@@ -1645,7 +1645,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: "option".into(),
             effects: vec![],
             requires: vec![],
@@ -1678,7 +1678,7 @@ mod tests {
     /// `inout a: [i64]` host entry returning `ret` (explicit mode)
     fn inout_arr_fn(ret: &str) -> Function {
         let mut f = opt_fn();
-        f.params = vec![Param { by_ref: false, name: "a".into(), ty: "array".into(), refine: None, take: false, mode_pos: Some((1, 1)) }];
+        f.params = vec![Param { borrowed_keys: false, by_ref: false, name: "a".into(), ty: "array".into(), refine: None, take: false, mode_pos: Some((1, 1)) }];
         f.ret = ret.into();
         f
     }

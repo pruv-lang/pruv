@@ -676,7 +676,6 @@ pub fn keep_not(ids: Vec<String>, id: str) -> Vec<i64> ! alloc
 }
 
 // ---------------------------------------------------------------- markDeliveryCanceled (288), pruneDeliveryQueue (293)
-// An owned copy of a text (a `Vec<String>` element is only a borrowed argument; the set takes owned keys).
 fn own(s: str) -> String ! alloc
   requires len(s) <= TEXT_MAX
   ensures len(result) == len(s)
@@ -687,18 +686,18 @@ fn own(s: str) -> String ! alloc
 }
 
 // A set of the canceled ids.
-fn gone_set(canceled: Vec<String>) -> HashSet<String> ! alloc
+fn gone_set(canceled: Vec<String>) -> HashSet<ref str> from(canceled) ! alloc
   requires len(canceled) < 1073741824
 {
-  let mut gone: HashSet<String> = set_new::<String>();
+  let mut gone: HashSet<ref str> = set_new::<ref str>();
   let mut k: i64 = 0;
   while k < len(canceled)
     invariant 0 <= k && k <= len(canceled)
     invariant len(gone) <= k
     decreases len(canceled) - k
   {
-    let w: String = own(vec_get::<String>(canceled, k));
-    let _fresh: bool = set_insert::<String>(inout gone, move w);
+    let w: ref str = vec_get::<String>(canceled, k);
+    let _fresh: bool = set_insert::<ref str>(inout gone, w);
     k = k + 1;
   }
   return move gone;
@@ -710,7 +709,7 @@ pub fn id_mask(ids: Vec<String>, canceled: Vec<String>) -> Vec<i64> ! alloc
   ensures len(result) == len(ids)
   ensures forall q in 0..len(result): result[q] == 0 || result[q] == 1
 {
-  let gone: HashSet<String> = gone_set(canceled);
+  let gone: HashSet<ref str> = gone_set(canceled);
   let mut out: Vec<i64> = vec_new::<i64>();
   let mut k: i64 = 0;
   while k < len(ids)
@@ -719,8 +718,8 @@ pub fn id_mask(ids: Vec<String>, canceled: Vec<String>) -> Vec<i64> ! alloc
     invariant forall q in 0..len(out): out[q] == 0 || out[q] == 1
     decreases len(ids) - k
   {
-    let e: String = own(vec_get::<String>(ids, k));
-    if set_contains::<String>(gone, e) {
+    let e: ref str = vec_get::<String>(ids, k);
+    if set_contains::<ref str>(gone, e) {
       out = vec_push::<i64>(move out, 1);
     } else {
       out = vec_push::<i64>(move out, 0);
@@ -747,7 +746,7 @@ pub fn prune_queue(delivery_ids: Vec<String>, item_starts: Vec<i64>, has_deliver
     out = vec_push::<i64>(move out, 0);
     return move out;
   }
-  let gone: HashSet<String> = gone_set(canceled);
+  let gone: HashSet<ref str> = gone_set(canceled);
   out = vec_push::<i64>(move out, 1);
   let mut i: i64 = 0;
   while i < len(has_delivery)
@@ -767,8 +766,8 @@ pub fn prune_queue(delivery_ids: Vec<String>, item_starts: Vec<i64>, has_deliver
         invariant a <= j && j <= b && 0 <= left && left <= j - a
         decreases b - j
       {
-        let e: String = own(vec_get::<String>(delivery_ids, j));
-        if !set_contains::<String>(gone, e) {
+        let e: ref str = vec_get::<String>(delivery_ids, j);
+        if !set_contains::<ref str>(gone, e) {
           left = left + 1;
         }
         j = j + 1;
@@ -790,8 +789,8 @@ pub fn prune_queue(delivery_ids: Vec<String>, item_starts: Vec<i64>, has_deliver
     invariant forall q in 1..len(out): 0 <= out[q] && out[q] <= 2
     decreases len(delivery_ids) - j
   {
-    let e: String = own(vec_get::<String>(delivery_ids, j));
-    if set_contains::<String>(gone, e) {
+    let e: ref str = vec_get::<String>(delivery_ids, j);
+    if set_contains::<ref str>(gone, e) {
       out = vec_push::<i64>(move out, 0);
     } else {
       out = vec_push::<i64>(move out, 1);

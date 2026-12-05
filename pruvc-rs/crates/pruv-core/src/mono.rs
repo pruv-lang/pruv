@@ -654,7 +654,7 @@ impl<'a> Mono<'a> {
                     name = r.clone(); // G4 A2: a nongeneric user function -> its Rust stem
                 }
                 // L3-VB: a `[u8]` view list's `vec_new::<ref [u8]>()` keeps its element type argument for the code generators
-                let targs = if crate::borrowed::view_list_targ(&x.targs).is_some() { x.targs.clone() } else { None };
+                let targs = if crate::borrowed::key_call(x) || crate::borrowed::view_list_targ(&x.targs).is_some() { x.targs.clone() } else { None };
                 Expr::Call(Call { line: x.line, col: x.col, name, args, ty, targs, inst: new_inst, old: x.old.clone(), opaque_c: x.opaque_c })
             }
             Expr::Index(x) => {
@@ -916,7 +916,7 @@ impl<'a> Mono<'a> {
         let mut params = Vec::with_capacity(f.params.len());
         for p in &f.params {
             // G5 A0: the mode survives specialization
-            params.push(Param { by_ref: p.by_ref, name: p.name.clone(), ty: self.ty_key(&p.ty)?, refine: p.refine.clone(), take: p.take, mode_pos: p.mode_pos });
+            params.push(Param { borrowed_keys: p.borrowed_keys, by_ref: p.by_ref, name: p.name.clone(), ty: self.ty_key(&p.ty)?, refine: p.refine.clone(), take: p.take, mode_pos: p.mode_pos });
         }
         let ret = self.ty_key(&f.ret)?;
         let requires = self.cp_es(&f.requires)?;

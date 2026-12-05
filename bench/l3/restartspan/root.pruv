@@ -34,9 +34,9 @@ pub fn next_ok(kind: i64, unit_len: i64) -> bool
   return unit_len <= restart_next_limit() && (unit_len > 0 || kind == 0);
 }
 
-fn map_key(text: str) -> String ! alloc
+fn map_key(text: str) -> ref str from(text)
 {
-  return string_from(text);
+  return text;
 }
 
 pub fn boundary(turn_ids: Vec<String>, rec_after: Vec<String>, rec_completed: [i64],
@@ -51,13 +51,13 @@ pub fn boundary(turn_ids: Vec<String>, rec_after: Vec<String>, rec_completed: [i
 {
   let n: i64 = len(turn_ids);
   let m: i64 = len(rec_after);
-  let mut positions: HashMap<String, i64> = map_new::<String, i64>();
+  let mut positions: HashMap<ref str, i64> = map_new::<ref str, i64>();
   let mut i: i64 = 0;
   while i < n
     invariant 0 <= i && i <= n && len(positions) <= i
     decreases n - i
   {
-    positions = map_insert::<String, i64>(move positions, map_key(vec_get::<String>(turn_ids, i)), i);
+    positions = map_insert::<ref str, i64>(move positions, map_key(vec_get::<String>(turn_ids, i)), i);
     i = i + 1;
   }
   let mut turn: i64 = -1;
@@ -72,7 +72,7 @@ pub fn boundary(turn_ids: Vec<String>, rec_after: Vec<String>, rec_completed: [i
   {
     if rec_completed[j] == 1 && len(vec_get::<String>(rec_after, j)) > 0
        && (rec_restart[j] == 1 || rec_compact_same_slot[j] == 1) {
-      match map_get::<String, i64>(positions, vec_get::<String>(rec_after, j)) {
+      match map_get::<ref str, i64>(positions, vec_get::<String>(rec_after, j)) {
         Some(index) => {
           if 0 <= index && index < n && index >= turn {
             turn = index;

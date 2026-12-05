@@ -2441,7 +2441,8 @@ impl Parser<'_> {
             // SD-LANG-2 R-6p-5d: `Option<u16>` (the only narrow type argument); the checker gates the position
             // SD-LANG-7 R-6e-31d: `Option<[u16]>` (an owned UTF-16 buffer payload); the checker gates the position
             let key_slot = u16_key_ok && out.is_empty();
-            if (intwidth::is_narrow(&arg.name) && arg.name != "u16") || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
+            let borrowed_map_value = u16_key_ok && matches!(out.as_slice(), [k] if k.to_key() == "@ref<str>");
+            if (intwidth::is_narrow(&arg.name) && arg.name != "u16" && !borrowed_map_value) || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
                 || arg.view_base().is_some_and(|base| base.name == "array_u16")
             {
                 return Err(self.small_int_unsupported(&at, "non-i64 integer and [u16] type arguments require P11"));
@@ -2733,7 +2734,7 @@ impl Parser<'_> {
             while !self.at(")",0) {
                 let mode_pos = self.closure_mode()?;
                 let ty = self.type_()?;
-                params.push(Param { by_ref: false, name: format!("p{}",params.len()), ty, mode_pos, take:false, refine:None });
+                params.push(Param { borrowed_keys: false, by_ref: false, name: format!("p{}",params.len()), ty, mode_pos, take:false, refine:None });
                 if !self.at(",",0) { break; }
                 self.bump();
             }
@@ -2984,7 +2985,7 @@ impl Parser<'_> {
                 }
                 let recv = if !moded { Receiver::Read } else if t0.val == "inout" { Receiver::Inout } else { Receiver::Take };
                 self.last_recv = recv;
-                params.push(Param { by_ref: false, name: "self".to_string(), ty: owner, refine: None, take: recv == Receiver::Take,
+                params.push(Param { borrowed_keys: false, by_ref: false, name: "self".to_string(), ty: owner, refine: None, take: recv == Receiver::Take,
                     mode_pos: if recv == Receiver::Inout { Some((t0.line, t0.col)) } else { None } });
                 if !self.at(")", 0) {
                     self.expect(",")?;
@@ -3031,7 +3032,7 @@ impl Parser<'_> {
             self.expect(":")?;
             self.fixed_ok = true; // P7-1 B: a fixed-length array parameter is passed by value
             let (ty, refine) = self.type_r(true)?;
-            params.push(Param { by_ref: false, name: pn, ty, refine, take, mode_pos: mode_tok.map(|t| (t.line, t.col)) });
+            params.push(Param { borrowed_keys: false, by_ref: false, name: pn, ty, refine, take, mode_pos: mode_tok.map(|t| (t.line, t.col)) });
             if !self.at(")", 0) {
                 self.expect(",")?;
             }
@@ -4828,7 +4829,7 @@ impl Parser<'_> {
                     self.closure_param_type = true;
                     let ty = self.type_()?;
                     self.closure_param_type = false;
-                    params.push(Param { by_ref: false, name, mode_pos, ty, take: false, refine: None });
+                    params.push(Param { borrowed_keys: false, by_ref: false, name, mode_pos, ty, take: false, refine: None });
                     if !self.at(",",0) {break}
                     self.bump();
                 }

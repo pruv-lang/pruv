@@ -2470,7 +2470,11 @@ impl<'a> Gen<'a> {
         });
         let param_types: Vec<String> = f.params.iter().map(|p| {
             if let Some(t)=self.closure_type(f,p){return t}
-            let ty = if p.mode_pos.is_some() {
+            let ty = if p.borrowed_keys {
+                format!("&{}", Self::key_table_rty(&p.ty, "&str"))
+            } else if f.borrowed_result && crate::borrowed::table_type(&f.ret) && p.ty == "vec<string>" && f.borrow_from.as_ref().is_some_and(|from| from.contains(&p.name)) {
+                "&[::std::string::String]".into()
+            } else if p.mode_pos.is_some() {
                 // G5 A2: resizable arrays borrow the Vec; other arrays borrow its slice
                 if self.resizable_inouts.contains(&p.name) {
                     format!("&mut {}", rty(&p.ty, false))
@@ -2524,6 +2528,8 @@ impl<'a> Gen<'a> {
         let result = GType::from_key(&f.ret);
         let ret = if let Some(base) = result.view_payload() {
             format!(" -> {}", crate::emit_common::view_wrapper_rty(&result, base, "'a "))
+        } else if f.borrowed_result && crate::borrowed::table_type(&f.ret) {
+            format!(" -> {}", Self::key_table_rty(&f.ret, "&'a str"))
         } else if f.borrowed_result {
             format!(" -> &'a {}", &rty(&f.ret, true)[1..])
         } else if f.borrow_from.is_some() {
@@ -5144,6 +5150,16 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 self.vars.insert(x.name.clone(), x.ty.clone());
                 self.refs.insert(x.name.clone());
             }
+            Stmt::Let(x) if crate::borrowed::key_table(x) => {
+                let ty = Self::key_table_rty(&x.ty, "&str");
+                let value = if matches!(&x.value, Expr::Call(c) if crate::borrowed::key_call(c)) {
+                    "::std::default::Default::default()".into()
+                } else { self.e(&x.value)? };
+                let mutable = if x.mutable { "mut " } else { "" };
+                self.emit(ind, &format!("let {mutable}{}: {ty} = {value};", x.name));
+                self.vars.insert(x.name.clone(), x.ty.clone());
+                self.refs.remove(&x.name);
+            }
             Stmt::Let(x) if crate::borrowed::is_view_list(x) => {
                 // R-6g9-10 (4.4b-NV): a local list of borrowed str views is the hand `Vec<&str>`
                 let elem = if crate::borrowed::is_byte_view_list(x) { "[u8]" } else { "str" };
@@ -5995,14 +6011,22 @@ pruv_hi <= (pruv_b.len() as i128) && \
             && !self.prog.functions.iter().any(|f| f.trusted())
     }
 
+    fn key_table_rty(ty: &str, key: &str) -> String {
+        let t = GType::from_key(ty);
+        if t.name == "hashmap" {
+            format!("::std::collections::HashMap<{key}, {}>", rty_g(&t.args[1], false))
+        } else { format!("::std::collections::HashSet<{key}>") }
+    }
+
     /// LG1 MI (R-6e-26): `P = map_insert::<K, V>(move P, k, v)` on one place emits `P.insert(k, v)` on the place
     /// instead of moving the map through the by-value catalog helper. Without the R-6d-2 condition the
     /// `k in m || len(m) < 2^40` requires is checked inline (length first, as the helper does). Mode `all`
     /// keeps the helper (it snapshots the map for the postconditions).
     fn map_insert_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
-        if self.cost || call.name != "map_insert" || call.args.len() != 3 || self.fmap.contains_key(&call.name)
+        let borrowed = crate::borrowed::key_call(call);
+        if (self.cost && !borrowed) || call.name != "map_insert" || call.args.len() != 3 || self.fmap.contains_key(&call.name)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
-            || !self.fg.as_ref().is_some_and(|fg| fg.mode != "all")
+            || (!borrowed && !self.fg.as_ref().is_some_and(|fg| fg.mode != "all"))
             || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
             return Ok(false);
@@ -6011,14 +6035,14 @@ pruv_hi <= (pruv_b.len() as i128) && \
         let string_key = src.first().is_some_and(|k| k.to_key() == "string");
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
         let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
-        let key = self.e(&call.args[1])?;
+        let key = if borrowed { self.borrowed_map_key(&call.args[1])? } else { self.e(&call.args[1])? };
         let value = self.e(&call.args[2])?;
         let checked = !self.unchecked_collections() && self.fg.as_ref().is_some_and(|fg| fg.req);
         if !checked {
             self.emit(ind, &format!("let _ = {place}.insert({key}, {value});"));
             return Ok(true);
         }
-        let kref = if string_key { "pruv_k.as_str()" } else { "&pruv_k" };
+        let kref = if borrowed { "pruv_k" } else if string_key { "pruv_k.as_str()" } else { "&pruv_k" };
         self.emit(ind, &format!(
             "{{ let pruv_k = {key}; let pruv_v = {value}; if !(({place}.len() as u64) < (1u64 << 40) || {place}.contains_key({kref})) {{ pruv_g6_req(\"map_insert\", \"k in m || len(m) < 2^40\"); }} let _ = {place}.insert(pruv_k, pruv_v); }}"
         ));
@@ -6086,6 +6110,11 @@ pruv_hi <= (pruv_b.len() as i128) && \
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::vec::Vec::from({})", self.e(arg(&x.args, 0)?)?));
         }
+        if x.name == "map_get" && crate::borrowed::key_call(x) {
+            let map = self.e(&x.args[0])?;
+            let key = self.borrowed_map_key(&x.args[1])?;
+            return Ok(format!("({map}).get({key}).copied()"));
+        }
         if x.name == "set_new" {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             return Ok(format!("::std::collections::HashSet::<{}>::new()", rty_g(&low[0], false)));
@@ -6108,12 +6137,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
             let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()) };
             let s = self.e(&place.expr)?;
             let text = low[0].to_key() == "string";
-            let k = if text && !matches!(&x.args[1], Expr::Move(_) | Expr::Call(_)) {
+            let borrowed = crate::borrowed::key_call(x);
+            let k = if borrowed { self.borrowed_map_key(&x.args[1])? } else if text && !matches!(&x.args[1], Expr::Move(_) | Expr::Call(_)) {
                 format!("({}).to_owned()", self.borrowed_map_key(&x.args[1])?)
             } else { self.e(&x.args[1])? };
             let checked = !self.unchecked_collections() && self.fg.as_ref().is_some_and(|fg| fg.req);
             if !checked { return Ok(format!("{s}.insert({k})")); }
-            let kr = if text { "pruv_k.as_str()" } else { "&pruv_k" };
+            let kr = if borrowed { "pruv_k" } else if text { "pruv_k.as_str()" } else { "&pruv_k" };
             return Ok(format!(r#"{{ let pruv_k = {k}; if !(({s}.len() as u64) < (1u64 << 40) || {s}.contains({kr})) {{ pruv_g6_req("set_insert", "k in s || len(s) < 2^40"); }} {s}.insert(pruv_k) }}"#));
         }
         if matches!(x.name.as_str(), "map_remove" | "set_remove") {
@@ -7497,7 +7527,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     let lo = self.e(arg(a, 1)?)?;
                     let hi = self.e(arg(a, 2)?)?;
                     if x.ty.as_deref() == Some("str") {
-                        let string_source = expr_ty(source).as_deref() == Some("str");
+                        let string_source = matches!(expr_ty(source).as_deref(), Some("str" | "string"));
                         if self.verified && !string_source {
                             return Ok(format!("unsafe {{ ::core::str::from_utf8_unchecked(({}).get_unchecked((({}) as usize)..(({}) as usize))) }}", b, lo, hi));
                         }
@@ -9035,7 +9065,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires,
@@ -9086,7 +9116,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "g".into(),
-            params: vec![Param { by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { borrowed_keys: false, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires: vec![],
@@ -9320,7 +9350,7 @@ mod tests {
             line: 1,
             col: 1,
             name: name.into(),
-            params: vec![Param { by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { borrowed_keys: false, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: ret.into(),
             effects: vec![],
             requires: vec![],

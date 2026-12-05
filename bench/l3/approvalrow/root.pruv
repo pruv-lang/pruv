@@ -33,51 +33,46 @@ pub fn shown(has_item: bool, in_tools: bool, last_index: i64, index: i64) -> boo
   return has_item && in_tools && last_index == index;
 }
 
-fn own(id: str) -> String ! alloc
-{
-  return string_from(id);
-}
-
-fn approval_row_tools(act_ids: Vec<String>, tool_kind: Vec<bool>) -> HashSet<String> ! alloc
+fn approval_row_tools(act_ids: Vec<String>, tool_kind: Vec<bool>) -> HashSet<ref str> from(act_ids) ! alloc
   requires len(act_ids) == len(tool_kind)
 {
-  let mut tools: HashSet<String> = set_new::<String>();
+  let mut tools: HashSet<ref str> = set_new::<ref str>();
   let mut i: i64 = 0;
   while i < len(act_ids)
     invariant 0 <= i && i <= len(act_ids) && len(tools) <= i
     decreases len(act_ids) - i
   {
     if vec_get::<bool>(tool_kind, i) {
-      let _added: bool = set_insert::<String>(inout tools, own(vec_get::<String>(act_ids, i)));
+      let _added: bool = set_insert::<ref str>(inout tools, vec_get::<String>(act_ids, i));
     }
     i = i + 1;
   }
   return move tools;
 }
 
-fn approval_row_index(item_ids: Vec<String>) -> HashMap<String, i64> ! alloc
+fn approval_row_index(item_ids: Vec<String>) -> HashMap<ref str, i64> from(item_ids) ! alloc
 {
-  let mut last: HashMap<String, i64> = map_new::<String, i64>();
+  let mut last: HashMap<ref str, i64> = map_new::<ref str, i64>();
   let mut i: i64 = 0;
   while i < len(item_ids)
     invariant 0 <= i && i <= len(item_ids) && len(last) <= i
     decreases len(item_ids) - i
   {
     if len(vec_get::<String>(item_ids, i)) > 0 {
-      last = map_insert::<String, i64>(move last, own(vec_get::<String>(item_ids, i)), i);
+      last = map_insert::<ref str, i64>(move last, vec_get::<String>(item_ids, i), i);
     }
     i = i + 1;
   }
   return move last;
 }
 
-fn approval_shown_in_row(tools: HashSet<String>, last: HashMap<String, i64>, item: str, index: i64) -> bool
+fn approval_shown_in_row(tools: HashSet<ref str>, last: HashMap<ref str, i64>, item: str, index: i64) -> bool
   ensures len(item) == 0 ==> !result
 {
-  if len(item) == 0 || !set_contains::<String>(tools, item) {
+  if len(item) == 0 || !set_contains::<ref str>(tools, item) {
     return false;
   }
-  match map_get::<String, i64>(last, item) {
+  match map_get::<ref str, i64>(last, item) {
     Some(last_index) => { return shown(true, true, last_index, index); },
     None => { return false; },
   }
@@ -95,8 +90,8 @@ pub fn unlisted(act_ids: Vec<String>, tool_kind: Vec<bool>, item_ids: Vec<String
   if len(pending) == 0 {
     return move pending;
   }
-  let tools: HashSet<String> = approval_row_tools(act_ids, tool_kind);
-  let last: HashMap<String, i64> = approval_row_index(item_ids);
+  let tools: HashSet<ref str> = approval_row_tools(act_ids, tool_kind);
+  let last: HashMap<ref str, i64> = approval_row_index(item_ids);
   let mut out: Vec<i64> = vec_new::<i64>();
   let mut i: i64 = 0;
   while i < len(pending)

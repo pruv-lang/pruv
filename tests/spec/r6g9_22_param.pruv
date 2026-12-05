@@ -1,0 +1,23 @@
+// spec: R-6g9-22 accept
+fn lookup(s: HashSet<ref str>, m: HashMap<ref str, i32>, key: str) -> i32
+  ensures !is_some(map_lookup::<ref str, i32>(m, key)) ==> result == 0
+{
+  if len(s) == 1 && set_contains::<ref str>(s, key) && map_contains::<ref str, i32>(m, key) {
+    match map_get::<ref str, i32>(m, key) {
+      Some(v) => { return v; },
+      None => {}
+    }
+  }
+  return 0;
+}
+fn forward(key: str, s: HashSet<ref str>, m: HashMap<ref str, i32>) -> i32 {
+  return lookup(s, m, key);
+}
+fn checksum() -> i64 ! alloc {
+  let mut s: HashSet<ref str> = set_new::<ref str>();
+  let mut m: HashMap<ref str, i32> = map_new::<ref str, i32>();
+  let fresh: bool = set_insert::<ref str>(inout s, "ab");
+  m = map_insert::<ref str, i32>(move m, "ab", 7);
+  if forward("ab", s, m) == 7 { return 7; }
+  return 0;
+}
