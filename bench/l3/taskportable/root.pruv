@@ -1,0 +1,138 @@
+pub struct TriggerPlan { needs: i64, use_link: bool }
+pub struct DefinitionPlan { keep: i64, needs: i64, chat_same: bool }
+pub struct ActionPlan { needs: i64, deliver: i64 }
+
+pub fn need_code(name: str) -> i64
+  ensures (result == 0) == string_eq(name, "projectPath")
+  ensures (result == 1) == string_eq(name, "on.sessionId")
+  ensures (result == 2) == string_eq(name, "on.scheduleId")
+  ensures (result == 3) == string_eq(name, "on.cwd")
+  ensures (result == 4) == string_eq(name, "deliver.sessionId")
+  ensures -1 <= result && result <= 4
+{
+    if string_eq(name, "projectPath") { return 0; }
+    if string_eq(name, "on.sessionId") { return 1; }
+    if string_eq(name, "on.scheduleId") { return 2; }
+    if string_eq(name, "on.cwd") { return 3; }
+    if string_eq(name, "deliver.sessionId") { return 4; }
+    return -1;
+}
+
+fn need_name(code: i64) -> str {
+    if code == 0 { return "projectPath"; }
+    if code == 1 { return "on.sessionId"; }
+    if code == 2 { return "on.scheduleId"; }
+    if code == 3 { return "on.cwd"; }
+    return "deliver.sessionId";
+}
+
+fn seen_name(seen: HashSet<ref str>, name: str) -> bool {
+    return set_contains::<ref str>(seen, name);
+}
+
+pub fn needs_list(carried: Vec<String>, added: i64) -> Vec<i64> ! alloc
+  requires 0 <= added && added < 32
+  requires len(carried) + 5 <= 1099511627776
+  ensures len(result) <= len(carried) + 5
+  ensures forall j in 0..len(result): -5 <= result[j] && result[j] < len(carried)
+{
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(carried)
+      invariant 0 <= i && i <= len(carried) && len(out) <= i && len(seen) <= i
+      invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
+      decreases len(carried) - i
+    {
+        let fresh: bool = set_insert::<ref str>(inout seen, vec_get::<String>(carried, i));
+        if fresh {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    let mut code: i64 = 0;
+    let mut bit: i64 = 1;
+    while code < 5
+      invariant 0 <= code && code <= 5 && 1 <= bit && bit <= 32
+      invariant (code == 0 && bit == 1) || (code == 1 && bit == 2) || (code == 2 && bit == 4) || (code == 3 && bit == 8) || (code == 4 && bit == 16) || (code == 5 && bit == 32)
+      invariant len(out) <= len(carried) + code
+      invariant forall j in 0..len(out): -5 <= out[j] && out[j] < len(carried)
+      decreases 5 - code
+    {
+        let name: str = need_name(code);
+        if (added / bit) % 2 == 1 && !seen_name(seen, name) {
+            out = vec_push::<i64>(move out, -(code + 1));
+        }
+        code = code + 1;
+        bit = bit * 2;
+    }
+    return move out;
+}
+
+pub fn portable_trigger(source: i64, has_session: bool, schedule_id: str, link_found: bool, has_cwd: bool) -> TriggerPlan
+  requires 0 <= source && source <= 3
+  ensures result.use_link == (source == 1 && len(schedule_id) > 0 && link_found)
+  ensures (result.needs == 2) == (source == 0 && has_session)
+  ensures (result.needs == 4) == (source == 1 && !(len(schedule_id) > 0 && link_found))
+  ensures (result.needs == 8) == (source == 2 && has_cwd)
+  ensures result.needs == 0 || result.needs == 2 || result.needs == 4 || result.needs == 8
+{
+    let use_link: bool = source == 1 && len(schedule_id) > 0 && link_found;
+    let needs: i64 = if source == 0 && has_session { 2 }
+        else if source == 1 && !use_link { 4 }
+        else if source == 2 && has_cwd { 8 }
+        else { 0 };
+    return TriggerPlan { needs: needs, use_link: use_link };
+}
+
+pub fn script_mask(url: str, profile: str, has_on: bool) -> i64
+  ensures 0 <= result && result < 8
+  ensures ((result / 1) % 2 == 1) == (len(url) > 0)
+  ensures ((result / 2) % 2 == 1) == (len(profile) > 0)
+  ensures ((result / 4) % 2 == 1) == (has_on)
+{
+    return (if len(url) > 0 { 1 } else { 0 }) + (if len(profile) > 0 { 2 } else { 0 }) + (if has_on { 4 } else { 0 });
+}
+
+pub fn definition_mask(has_effort: bool, has_account: bool, has_project_id: bool, isolation: bool,
+                       precheck: bool, local: bool, script: bool, stop: bool, chat: bool, has_notify_parent: bool) -> i64
+  ensures 0 <= result && result < 1024
+  ensures ((result / 1) % 2 == 1) == (has_effort)
+  ensures ((result / 2) % 2 == 1) == (has_account)
+  ensures ((result / 4) % 2 == 1) == (has_project_id)
+  ensures ((result / 8) % 2 == 1) == (isolation)
+  ensures ((result / 16) % 2 == 1) == (precheck)
+  ensures ((result / 32) % 2 == 1) == (local)
+  ensures ((result / 64) % 2 == 1) == (script)
+  ensures ((result / 128) % 2 == 1) == (stop)
+  ensures ((result / 256) % 2 == 1) == (chat)
+  ensures ((result / 512) % 2 == 1) == (has_notify_parent)
+{
+    return (if has_effort { 1 } else { 0 }) + (if has_account { 2 } else { 0 }) + (if has_project_id { 4 } else { 0 })
+        + (if isolation { 8 } else { 0 }) + (if precheck { 16 } else { 0 }) + (if local { 32 } else { 0 })
+        + (if script { 64 } else { 0 }) + (if stop { 128 } else { 0 }) + (if chat { 256 } else { 0 })
+        + (if has_notify_parent { 512 } else { 0 });
+}
+
+pub fn portable_definition(keys: i64, project_path: str, chat_same: bool) -> DefinitionPlan
+  requires 0 <= keys && keys < 2048
+  ensures result.keep == keys - 4 * ((keys / 4) % 2) - 1024 * ((keys / 1024) % 2)
+  ensures 0 <= result.needs && result.needs <= 1
+  ensures (result.needs == 1) == (len(project_path) > 0)
+  ensures result.chat_same == ((keys / 256) % 2 == 1 && chat_same)
+{
+    let keep: i64 = keys - 4 * ((keys / 4) % 2) - 1024 * ((keys / 1024) % 2);
+    let needs: i64 = if len(project_path) > 0 { 1 } else { 0 };
+    return DefinitionPlan { keep: keep, needs: needs, chat_same: (keys / 256) % 2 == 1 && chat_same };
+}
+
+pub fn portable_action(has_deliver: bool, has_prefix: bool) -> ActionPlan
+  ensures has_deliver ==> result.needs == 16
+  ensures !has_deliver ==> result.needs == 0
+  ensures !has_deliver ==> result.deliver == 0
+  ensures has_deliver && has_prefix ==> result.deliver == 2
+  ensures has_deliver && !has_prefix ==> result.deliver == 1
+{
+    if !has_deliver { return ActionPlan { needs: 0, deliver: 0 }; }
+    return ActionPlan { needs: 16, deliver: if has_prefix { 2 } else { 1 } };
+}
