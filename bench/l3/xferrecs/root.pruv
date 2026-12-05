@@ -1,0 +1,381 @@
+// LMAP-FL: Lair d4ba65e3 src/backend/transfer/records.ts, the decision half of the chat copy record allow-lists, in the
+// shape of hand/xferrecs.rs. The 16 field tables are one fixed spec array (check code + 16 * required + 32 * oneOf
+// size); the host reads every own field of the `unknown` record into a kind code and a member value (README.md
+// "Entries") and builds the output objects from the returned keep flags.
+
+// ENGINE_IDS (src/shared/contracts.ts:472): codex, claude, agy, grok, opencode, kiro, qwen, gemini, copilot, cursor
+pub fn engine_count() -> i64
+  ensures result == 10
+{
+  return 10;
+}
+
+// WORKER_MODE (records.ts:119): research, generate, write, check
+pub fn worker_mode_count() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+// tables: 0 ATTACHMENT, 1 EXECUTION, 2 TURN_DELIVERY, 3 AUTO_CONTINUE, 4 STEER, 5 STEER_CUT, 6 TURN, 7 TARGET,
+// 8 REQUESTED, 9 DIRECT, 10 PRIOR_USAGE, 11 RUN, 12 LAUNCH, 13 CONTRACT, 14 TIMES, 15 DELEGATION
+pub fn table_count() -> i64
+  ensures result == 16
+{
+  return 16;
+}
+
+fn table_start(t: i64) -> i64
+  requires 0 <= t && t <= 16
+  ensures 0 <= result && result <= 216
+{
+  let start: [i64; 17] = [0, 9, 22, 26, 28, 37, 40, 98, 102, 107, 118, 123, 145, 147, 151, 156, 216];
+  return start[t];
+}
+
+// one word per field, in the TS key order of each table: check + 16 * required + 32 * oneOf size. Checks: 1 isString,
+// 2 isNumber, 3 isBoolean, 4 isTrue, 5 isObject, 6 oneOf, 7 listOf(isString), 8 listOf(isObject),
+// 9 listOf(activityItem), 10 orNull(isString), 11 orNull(isObject), 12 orNull(isNumber); 0 past the tables
+fn field_spec(i: i64) -> i64
+  ensures 0 <= result && result < 512
+  ensures (i < 0 || i >= 216) ==> result == 0
+{
+  if i < 0 || i >= 216 {
+    return 0;
+  }
+  let spec: [i64; 216] = [
+    17, 17, 17, 86, 18, 1, 17, 2, 5, 342, 17, 17, 54, 150, 1, 10, 1, 1, 4, 1,
+    5, 7, 23, 18, 1, 7, 17, 18, 17, 17, 17, 150, 7, 3, 8, 5, 4, 17, 1, 1,
+    17, 150, 17, 17, 17, 1, 11, 1, 1, 5, 5, 230, 70, 38, 1, 1, 70, 1, 8, 8,
+    8, 5, 8, 8, 8, 5, 5, 4, 5, 5, 5, 5, 1, 1, 7, 2, 5, 5, 5, 5,
+    5, 5, 8, 8, 8, 9, 8, 2, 5, 5, 1, 8, 2, 7, 5, 5, 8, 1, 326, 1,
+    1, 1, 5, 1, 134, 1, 2, 17, 17, 17, 17, 17, 5, 1, 134, 1, 2, 1, 342, 17,
+    11, 7, 2, 17, 150, 1, 17, 21, 342, 17, 1, 1, 1, 1, 5, 3, 21, 24, 11, 5,
+    1, 2, 5, 7, 2, 17, 86, 1, 23, 86, 1, 17, 1, 1, 1, 1, 17, 17, 214, 182,
+    17, 17, 17, 326, 1, 1, 1, 2, 12, 3, 1, 5, 1, 1, 5, 102, 1, 2, 1, 1,
+    2, 134, 1, 1, 3, 3, 5, 1, 8, 1, 5, 11, 7, 2, 1, 1, 1, 1, 1, 1,
+    1, 1, 5, 5, 4, 38, 70, 5, 1, 5, 8, 1, 5, 8, 8, 166
+  ];
+  return spec[i];
+}
+
+pub fn field_count(table: i64) -> i64
+  ensures 0 <= result && result <= 216
+  ensures (table < 0 || table >= 16) ==> result == 0
+{
+  if table < 0 || table >= 16 {
+    return 0;
+  }
+  let n: i64 = table_start(table + 1) - table_start(table);
+  if n < 0 {
+    return 0;
+  }
+  return n;
+}
+
+// kinds: 0 absent / undefined, 1 string, 2 finite number, 3 other number, 4 boolean, 5 object, 6 array, 7 null.
+// member: string -> index in the field's oneOf list (-1 none); boolean -> 1 for true; array -> element bits
+// (1 all strings, 2 all plain objects, 4 all activity items; an empty array is 7).
+fn check_ok(spec: i64, kind: i64, member: i64) -> bool
+  requires spec >= 0
+  ensures kind == 0 ==> !result
+  ensures spec % 16 == 0 ==> !result
+{
+  let c: i64 = spec % 16;
+  if c == 1 {
+    return kind == 1;
+  }
+  if c == 2 {
+    return kind == 2;
+  }
+  if c == 3 {
+    return kind == 4;
+  }
+  if c == 4 {
+    return kind == 4 && member == 1;
+  }
+  if c == 5 {
+    return kind == 5;
+  }
+  if c == 6 {
+    return kind == 1 && member >= 0 && member < spec / 32;
+  }
+  if c == 7 {
+    return kind == 6 && member >= 0 && member % 2 == 1;
+  }
+  if c == 8 {
+    return kind == 6 && member >= 0 && member / 2 % 2 == 1;
+  }
+  if c == 9 {
+    return kind == 6 && member >= 0 && member / 4 % 2 == 1;
+  }
+  if c == 10 {
+    return kind == 7 || kind == 1;
+  }
+  if c == 11 {
+    return kind == 7 || kind == 5;
+  }
+  if c == 12 {
+    return kind == 7 || kind == 2;
+  }
+  return false;
+}
+
+// the keep flag of field f of the record at kinds[0..] (field spec words from a); 0 past the record
+fn flag(a: i64, kinds: [i64], members: [i64], f: i64) -> i64
+  requires 0 <= a && a <= 216 && len(kinds) <= 1099511627776
+  ensures result == 0 || result == 1
+  ensures (0 <= f && f < len(kinds) && f < len(members) && kinds[f] == 0) ==> result == 0
+{
+  if f < 0 || f >= len(kinds) || f >= len(members) {
+    return 0;
+  }
+  if check_ok(field_spec(a + f), kinds[f], members[f]) {
+    return 1;
+  }
+  return 0;
+}
+
+// pick's early return: false when a required field is missing or fails its check (n fields at kinds[base..])
+fn pick_ok(a: i64, n: i64, kinds: [i64], members: [i64], base: i64) -> bool
+  requires 0 <= a && a <= 216 && n <= 1099511627776
+  requires 0 <= base && 0 <= n && base + n <= len(kinds) && len(members) == len(kinds)
+{
+  let mut f: i64 = 0;
+  while f < n
+    invariant 0 <= f && f <= n
+    decreases n - f
+  {
+    let spec: i64 = field_spec(a + f);
+    if spec / 16 % 2 == 1 && !check_ok(spec, kinds[base + f], members[base + f]) {
+      return false;
+    }
+    f = f + 1;
+  }
+  return true;
+}
+
+// pick's copy loop: one keep flag per field (present and passing its check)
+fn push_flags(a: i64, n: i64, kinds: [i64], members: [i64], base: i64, take acc: Vec<i64>) -> Vec<i64> ! alloc
+  requires 0 <= a && a <= 216 && n <= 274877906944 && len(acc) <= 274877906944
+  requires 0 <= base && 0 <= n && base + n <= len(kinds) && len(members) == len(kinds)
+  ensures len(result) == len(acc) + n
+  ensures len(acc) > 0 ==> result[0] == acc[0]
+  ensures forall k in 0..n: (result[len(acc) + k] == 0 || result[len(acc) + k] == 1)
+  ensures forall k in 0..n: kinds[base + k] == 0 ==> result[len(acc) + k] == 0
+{
+  let mut out: Vec<i64> = move acc;
+  let start: i64 = len(out);
+  let mut first: i64 = 0;
+  if start > 0 {
+    first = vec_get::<i64>(out, 0);
+  }
+  let mut f: i64 = 0;
+  while f < n
+    invariant 0 <= f && f <= n && len(out) == start + f && start <= 274877906944
+    invariant start > 0 ==> out[0] == first
+    invariant forall k in 0..f: (out[start + k] == 0 || out[start + k] == 1)
+    invariant forall k in 0..f: kinds[base + k] == 0 ==> out[start + k] == 0
+    decreases n - f
+  {
+    let mut keep: i64 = 0;
+    if check_ok(field_spec(a + f), kinds[base + f], members[base + f]) {
+      keep = 1;
+    }
+    out = vec_push::<i64>(move out, keep);
+    f = f + 1;
+  }
+  return move out;
+}
+
+// a nested group behind the outer field flag `top`: its flags, then its keep flag (`if (x) out.x = x; else delete`)
+fn push_group(a: i64, kinds: [i64], members: [i64], top: i64, take acc: Vec<i64>) -> Vec<i64> ! alloc
+  requires 0 <= a && a <= 216 && len(kinds) <= 274877906944 && len(acc) <= 274877906944
+  requires len(members) == len(kinds)
+  ensures len(result) == len(acc) + len(kinds) + 1
+  ensures len(acc) > 0 ==> result[0] == acc[0]
+  ensures top != 1 ==> result[len(acc) + len(kinds)] == 0
+{
+  let mut out: Vec<i64> = move acc;
+  out = push_flags(a, len(kinds), kinds, members, 0, move out);
+  let mut keep: i64 = 0;
+  if top == 1 && pick_ok(a, len(kinds), kinds, members, 0) {
+    keep = 1;
+  }
+  out = vec_push::<i64>(move out, keep);
+  return move out;
+}
+
+// pick: [0, flags..], [-1] when a required field fails, [-2] when the field count is not the table's
+pub fn pick_mask(table: i64, kinds: [i64], members: [i64]) -> Vec<i64> ! alloc
+  ensures len(result) >= 1
+  ensures result[0] == 0 || result[0] == -1 || result[0] == -2
+  ensures result[0] != 0 ==> len(result) == 1
+  ensures (table < 0 || table >= 16 || len(members) != len(kinds)) ==> result[0] == -2
+  ensures result[0] == 0 ==> len(result) == len(kinds) + 1
+  ensures result[0] == 0 ==> forall k in 0..len(kinds): (result[k + 1] == 0 || result[k + 1] == 1)
+  ensures result[0] == 0 ==> forall k in 0..len(kinds): kinds[k] == 0 ==> result[k + 1] == 0
+{
+  let n: i64 = field_count(table);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if n == 0 || len(kinds) != n || len(members) != n {
+    out = vec_push::<i64>(move out, -2);
+    return move out;
+  }
+  let a: i64 = table_start(table);
+  if !pick_ok(a, len(kinds), kinds, members, 0) {
+    out = vec_push::<i64>(move out, -1);
+    return move out;
+  }
+  out = vec_push::<i64>(move out, 0);
+  out = push_flags(a, len(kinds), kinds, members, 0, move out);
+  return move out;
+}
+
+// pickEach over elements of n fields each: per kept element its index and its n flags, in order; [-2] on a bad count
+pub fn pick_each(table: i64, kinds: [i64], members: [i64]) -> Vec<i64> ! alloc
+  requires len(kinds) <= 1073741824
+  ensures (table < 0 || table >= 16 || len(members) != len(kinds)) ==> (len(result) == 1 && result[0] == -2)
+{
+  let n: i64 = field_count(table);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if n == 0 || len(kinds) % n != 0 || len(members) != len(kinds) {
+    out = vec_push::<i64>(move out, -2);
+    return move out;
+  }
+  let a: i64 = table_start(table);
+  let mut base: i64 = 0;
+  let mut e: i64 = 0;
+  while base + n <= len(kinds)
+    invariant 0 <= base && base <= len(kinds) && 0 <= e && e <= base && n > 0 && len(out) <= 2 * base
+    decreases len(kinds) - base
+  {
+    if pick_ok(a, n, kinds, members, base) {
+      out = vec_push::<i64>(move out, e);
+      out = push_flags(a, n, kinds, members, base, move out);
+    }
+    base = base + n;
+    e = e + 1;
+  }
+  return move out;
+}
+
+// transferTurn: [0, 58 turn flags, progress default, usage default, 13 execution flags, execution keep, 4 delivery
+// flags, delivery keep, 2 autoContinue flags, autoContinue keep]; [-1] = 'transfer-invalid-record'; [-2] bad counts.
+// Turn field indexes: progress 5, usage 6, execution 25, delivery 38, autoContinue 49.
+pub fn turn_plan(turn_kinds: [i64], turn_members: [i64], exec_kinds: [i64], exec_members: [i64],
+                 delivery_kinds: [i64], delivery_members: [i64], auto_kinds: [i64], auto_members: [i64]) -> Vec<i64> ! alloc
+  ensures len(result) >= 1
+  ensures result[0] == 0 || result[0] == -1 || result[0] == -2
+  ensures result[0] != 0 ==> len(result) == 1
+  ensures result[0] == 0 ==> len(result) == len(turn_kinds) + len(exec_kinds) + len(delivery_kinds) + len(auto_kinds) + 6
+  ensures len(turn_members) != len(turn_kinds) ==> result[0] == -2
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(turn_kinds) != field_count(6) || len(turn_members) != len(turn_kinds)
+    || len(exec_kinds) != field_count(1) || len(exec_members) != len(exec_kinds)
+    || len(delivery_kinds) != field_count(2) || len(delivery_members) != len(delivery_kinds)
+    || len(auto_kinds) != field_count(3) || len(auto_members) != len(auto_kinds) {
+    out = vec_push::<i64>(move out, -2);
+    return move out;
+  }
+  let a: i64 = table_start(6);
+  if !pick_ok(a, len(turn_kinds), turn_kinds, turn_members, 0) {
+    out = vec_push::<i64>(move out, -1);
+    return move out;
+  }
+  out = vec_push::<i64>(move out, 0);
+  out = push_flags(a, len(turn_kinds), turn_kinds, turn_members, 0, move out);
+  out = vec_push::<i64>(move out, 1 - flag(a, turn_kinds, turn_members, 5));
+  out = vec_push::<i64>(move out, 1 - flag(a, turn_kinds, turn_members, 6));
+  out = push_group(table_start(1), exec_kinds, exec_members, flag(a, turn_kinds, turn_members, 25), move out);
+  out = push_group(table_start(2), delivery_kinds, delivery_members, flag(a, turn_kinds, turn_members, 38), move out);
+  out = push_group(table_start(3), auto_kinds, auto_members, flag(a, turn_kinds, turn_members, 49), move out);
+  return move out;
+}
+
+// transferDelegation: [0, 60 delegation flags, 5 requested flags, requested keep, 4 target flags, target keep,
+// 11 direct flags, direct keep, 4 target flags, target keep]; [-1] = 'transfer-invalid-record'; [-2] bad counts.
+// Delegation field indexes: requested 47, direct 51; target is field 0 of REQUESTED and field 5 of DIRECT. withTarget's
+// target pick has no required field, so the target group is kept whenever its record is kept with a target object.
+pub fn delegation_plan(d_kinds: [i64], d_members: [i64], r_kinds: [i64], r_members: [i64], rt_kinds: [i64],
+                       rt_members: [i64], x_kinds: [i64], x_members: [i64], xt_kinds: [i64], xt_members: [i64]) -> Vec<i64> ! alloc
+  ensures len(result) >= 1
+  ensures result[0] == 0 || result[0] == -1 || result[0] == -2
+  ensures result[0] != 0 ==> len(result) == 1
+  ensures result[0] == 0 ==> len(result) == len(d_kinds) + len(r_kinds) + len(rt_kinds) + len(x_kinds) + len(xt_kinds) + 5
+  ensures len(d_members) != len(d_kinds) ==> result[0] == -2
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(d_kinds) != field_count(15) || len(d_members) != len(d_kinds)
+    || len(r_kinds) != field_count(8) || len(r_members) != len(r_kinds)
+    || len(rt_kinds) != field_count(7) || len(rt_members) != len(rt_kinds)
+    || len(x_kinds) != field_count(9) || len(x_members) != len(x_kinds)
+    || len(xt_kinds) != field_count(7) || len(xt_members) != len(xt_kinds) {
+    out = vec_push::<i64>(move out, -2);
+    return move out;
+  }
+  let a: i64 = table_start(15);
+  if !pick_ok(a, len(d_kinds), d_kinds, d_members, 0) {
+    out = vec_push::<i64>(move out, -1);
+    return move out;
+  }
+  out = vec_push::<i64>(move out, 0);
+  out = push_flags(a, len(d_kinds), d_kinds, d_members, 0, move out);
+  let r: i64 = table_start(8);
+  let x: i64 = table_start(9);
+  let r_keep: bool = flag(a, d_kinds, d_members, 47) == 1 && pick_ok(r, len(r_kinds), r_kinds, r_members, 0);
+  let x_keep: bool = flag(a, d_kinds, d_members, 51) == 1 && pick_ok(x, len(x_kinds), x_kinds, x_members, 0);
+  let mut r_top: i64 = 0;
+  if r_keep {
+    r_top = 1;
+  }
+  let mut rt_top: i64 = 0;
+  if r_keep && flag(r, r_kinds, r_members, 0) == 1 {
+    rt_top = 1;
+  }
+  let mut x_top: i64 = 0;
+  if x_keep {
+    x_top = 1;
+  }
+  let mut xt_top: i64 = 0;
+  if x_keep && flag(x, x_kinds, x_members, 5) == 1 {
+    xt_top = 1;
+  }
+  out = push_group(r, r_kinds, r_members, r_top, move out);
+  out = push_group(table_start(7), rt_kinds, rt_members, rt_top, move out);
+  out = push_group(x, x_kinds, x_members, x_top, move out);
+  out = push_group(table_start(7), xt_kinds, xt_members, xt_top, move out);
+  return move out;
+}
+
+// the runs flatMap: a run stays when it, its contract and its times all pass; kept run indexes in order
+pub fn run_keep(run_ok: [bool], contract_ok: [bool], times_ok: [bool]) -> Vec<i64> ! alloc
+  ensures len(result) <= len(run_ok)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(run_ok)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures forall k in 0..len(result): run_ok[result[k]] && contract_ok[result[k]] && times_ok[result[k]]
+  ensures (len(contract_ok) == len(run_ok) && len(times_ok) == len(run_ok)) ==>
+          forall i in 0..len(run_ok): (run_ok[i] && contract_ok[i] && times_ok[i]) ==> exists k in 0..len(result): result[k] == i
+{
+  let n: i64 = len(run_ok);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(contract_ok) != n || len(times_ok) != n {
+    return move out;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) <= i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    invariant forall k in 0..len(out): run_ok[out[k]] && contract_ok[out[k]] && times_ok[out[k]]
+    invariant forall j in 0..i: (run_ok[j] && contract_ok[j] && times_ok[j]) ==> exists k in 0..len(out): out[k] == j
+    decreases n - i
+  {
+    if run_ok[i] && contract_ok[i] && times_ok[i] {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
