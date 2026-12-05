@@ -1,0 +1,420 @@
+// space and next are copied unchanged from bench/l0/chat_ref.pruv.
+// Whitespace class of the character starting at byte i: 0 other, 1 whitespace, 2 CR or LF.
+fn space(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 2
+{
+  let b: i64 = s[i];
+  if b == 10 || b == 13 { return 2; }
+  if b == 9 || b == 11 || b == 12 || b == 32 { return 1; }
+  if i + 1 >= len(s) { return 0; }
+  let c: i64 = s[i + 1];
+  if b == 194 && c == 160 { return 1; }
+  if i + 2 >= len(s) { return 0; }
+  let d: i64 = s[i + 2];
+  if b == 225 && c == 154 && d == 128 { return 1; }
+  if b == 226 && c == 128 && ((128 <= d && d <= 138) || d == 168 || d == 169 || d == 175) { return 1; }
+  if b == 226 && c == 129 && d == 159 { return 1; }
+  if b == 227 && c == 128 && d == 128 { return 1; }
+  if b == 239 && c == 187 && d == 191 { return 1; }
+  return 0;
+}
+// End of the character starting at boundary i.
+fn next(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures i < result && result <= len(s)
+  ensures is_char_boundary(s, result)
+{
+  let mut j: i64 = i + 1;
+  while j < len(s) && !is_char_boundary(s, j)
+    invariant i < j && j <= len(s)
+    decreases len(s) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+pub fn same_spans(
+    a_start: Vec<i64>, a_end: Vec<i64>, a_n: Vec<i64>, a_id: Vec<String>, a_title: Vec<String>,
+    b_start: Vec<i64>, b_end: Vec<i64>, b_n: Vec<i64>, b_id: Vec<String>, b_title: Vec<String>
+) -> bool
+    ensures len(a_start) != len(a_end) || len(a_start) != len(a_n) || len(a_start) != len(a_id)
+        || len(a_start) != len(a_title) || len(a_start) != len(b_start) || len(a_start) != len(b_end)
+        || len(a_start) != len(b_n) || len(a_start) != len(b_id) || len(a_start) != len(b_title) ==> !result
+    ensures len(a_start) == 0 && len(a_end) == 0 && len(a_n) == 0 && len(a_id) == 0 && len(a_title) == 0
+        && len(b_start) == 0 && len(b_end) == 0 && len(b_n) == 0 && len(b_id) == 0 && len(b_title) == 0 ==> result
+    ensures len(a_start) == 1 && len(a_end) == 1 && len(a_n) == 1 && len(a_id) == 1 && len(a_title) == 1
+        && len(b_start) == 1 && len(b_end) == 1 && len(b_n) == 1 && len(b_id) == 1 && len(b_title) == 1
+        ==> result == (a_start[0] == b_start[0] && a_end[0] == b_end[0]
+            && string_eq(a_id[0], b_id[0]) && string_eq(a_title[0], b_title[0]) && a_n[0] == b_n[0])
+{
+    let size: i64 = len(a_start);
+    if size != len(a_end) || size != len(a_n) || size != len(a_id) || size != len(a_title)
+        || size != len(b_start) || size != len(b_end) || size != len(b_n)
+        || size != len(b_id) || size != len(b_title) { return false; }
+    let mut i: i64 = 0;
+    while i < size
+        invariant 0 <= i && i <= size
+        invariant size == 1 && i == 1 ==> a_start[0] == b_start[0] && a_end[0] == b_end[0]
+            && string_eq(a_id[0], b_id[0]) && string_eq(a_title[0], b_title[0]) && a_n[0] == b_n[0]
+        decreases size - i
+    {
+        if vec_get::<i64>(a_start, i) != vec_get::<i64>(b_start, i) || vec_get::<i64>(a_end, i) != vec_get::<i64>(b_end, i)
+            || !string_eq(vec_get::<String>(a_id, i), vec_get::<String>(b_id, i))
+            || !string_eq(vec_get::<String>(a_title, i), vec_get::<String>(b_title, i))
+            || vec_get::<i64>(a_n, i) != vec_get::<i64>(b_n, i) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn pick_number(used: Vec<i64>) -> i64 ! alloc
+    requires len(used) <= 1_000_000_000_000
+    ensures 1 <= result && result <= len(used) + 1
+    ensures len(used) == 0 ==> result == 1
+{
+    let mut set: HashSet<i64> = set_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(used)
+        invariant 0 <= i && i <= len(used) && len(set) <= i
+        decreases len(used) - i
+    {
+        let _fresh: bool = set_insert::<i64>(inout set, vec_get::<i64>(used, i));
+        i = i + 1;
+    }
+    let mut n: i64 = 1;
+    while n <= len(used)
+        invariant 1 <= n && n <= len(used) + 1
+        decreases len(used) + 1 - n
+    {
+        if !set_contains::<i64>(set, n) { return n; }
+        n = n + 1;
+    }
+    return n;
+}
+
+pub fn visible_title(title: str) -> String ! alloc
+    ensures len(result) <= len(title)
+    ensures len(title) > 0 ==> len(result) > 0
+    ensures len(title) == 1 ==> len(result) == 1
+{
+    let mut out: String = string_new();
+    let mut run: i64 = 0;
+    let mut nl: bool = false;
+    let mut i: i64 = 0;
+    while i < len(title)
+        invariant 0 <= run && run <= i && i <= len(title)
+        invariant is_char_boundary(title, run) && is_char_boundary(title, i)
+        invariant len(out) <= run
+        invariant run > 0 ==> len(out) > 0
+        invariant !nl || run < i
+        decreases len(title) - i
+    {
+        let j: i64 = next(title, i);
+        let k: i64 = space(title, i);
+        if k > 0 {
+            if k == 2 { nl = true; }
+        } else {
+            if run < i {
+                if nl { out = string_push_str(move out, " "); }
+                else {
+                    let gap: str = substr(title, run, i);
+                    out = string_push_str(move out, gap);
+                }
+            }
+            let piece: str = substr(title, i, j);
+            out = string_push_str(move out, piece);
+            run = j;
+            nl = false;
+        }
+        i = j;
+    }
+    if run < i {
+        if nl { out = string_push_str(move out, " "); }
+        else {
+            let gap: str = substr(title, run, i);
+            out = string_push_str(move out, gap);
+        }
+    }
+    return move out;
+}
+
+pub fn visible_numbers(
+    kinds: Vec<i64>, texts: Vec<String>, ids: Vec<String>, used: Vec<i64>,
+    known_n: Vec<i64>, known_id: Vec<String>, known_title: Vec<String>
+) -> Vec<i64> ! alloc
+    requires len(used) + len(known_n) + len(kinds) <= 1_000_000_000_000
+    requires len(kinds) <= 500_000_000_000
+    ensures len(result) == 2 * count(i in 0..len(kinds): kinds[i] == 1)
+        || len(kinds) != len(texts) || len(kinds) != len(ids)
+        || len(known_n) != len(known_id) || len(known_n) != len(known_title)
+    ensures len(result) <= 2 * len(kinds)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if len(kinds) != len(texts) || len(kinds) != len(ids)
+        || len(known_n) != len(known_id) || len(known_n) != len(known_title) { return move out; }
+    let mut taken: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(used)
+        invariant 0 <= i && i <= len(used) && len(taken) == i
+        decreases len(used) - i
+    {
+        taken = vec_push::<i64>(move taken, vec_get::<i64>(used, i));
+        i = i + 1;
+    }
+    let mut j: i64 = 0;
+    while j < len(known_n)
+        invariant 0 <= j && j <= len(known_n) && len(taken) == len(used) + j
+        decreases len(known_n) - j
+    {
+        taken = vec_push::<i64>(move taken, vec_get::<i64>(known_n, j));
+        j = j + 1;
+    }
+    let mut from: i64 = 0;
+    let mut p: i64 = 0;
+    while p < len(kinds)
+        invariant 0 <= p && p <= len(kinds)
+        invariant 0 <= from && from <= len(known_n)
+        invariant len(taken) <= len(used) + len(known_n) + p
+        invariant len(out) <= 2 * p
+        invariant len(out) == 2 * count(q in 0..p: kinds[q] == 1)
+        decreases len(kinds) - p
+    {
+        if vec_get::<i64>(kinds, p) == 1 {
+            let title: String = visible_title(vec_get::<String>(texts, p));
+            let id: ref str = vec_get::<String>(ids, p);
+            let mut k: i64 = from;
+            while k < len(known_n)
+                && !(string_eq(vec_get::<String>(known_id, k), id)
+                    && string_eq(vec_get::<String>(known_title, k), title))
+                invariant 0 <= k && k <= len(known_n)
+                decreases len(known_n) - k
+            {
+                k = k + 1;
+            }
+            if k < len(known_n) {
+                from = k + 1;
+                out = vec_push::<i64>(move out, k);
+                out = vec_push::<i64>(move out, vec_get::<i64>(known_n, k));
+            } else {
+                let n: i64 = pick_number(taken);
+                taken = vec_push::<i64>(move taken, n);
+                out = vec_push::<i64>(move out, -1);
+                out = vec_push::<i64>(move out, n);
+            }
+        }
+        p = p + 1;
+    }
+    return move out;
+}
+
+pub fn visible_value(kinds: Vec<i64>, texts: Vec<String>, labels: Vec<String>) -> String ! alloc
+    ensures len(kinds) == 0 || len(kinds) != len(texts) ==> len(result) == 0
+    ensures len(kinds) == 1 && len(texts) == 1 && kinds[0] == 1 && len(labels) == 1
+        ==> len(result) == len(labels[0])
+    ensures len(kinds) == 1 && len(texts) == 1 && kinds[0] != 1 && len(labels) == 0
+        ==> len(result) == len(texts[0])
+{
+    let mut out: String = string_new();
+    if len(kinds) != len(texts) { return move out; }
+    let mut r: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(kinds)
+        invariant 0 <= i && i <= len(kinds)
+        invariant 0 <= r && r <= len(labels)
+        invariant i == 0 ==> r == 0 && len(out) == 0
+        invariant len(kinds) == 1 && i == 1 && kinds[0] == 1 && len(labels) == 1
+            ==> r == 1 && len(out) == len(labels[0])
+        invariant len(kinds) == 1 && i == 1 && kinds[0] != 1 && len(labels) == 0
+            ==> r == 0 && len(out) == len(texts[0])
+        decreases len(kinds) - i
+    {
+        if vec_get::<i64>(kinds, i) == 1 {
+            if r >= len(labels) { return string_new(); }
+            let label: ref str = vec_get::<String>(labels, r);
+            if len(out) + len(label) > 1099511627776 { return string_new(); }
+            out = string_push_str(move out, label);
+            r = r + 1;
+        } else {
+            let text: ref str = vec_get::<String>(texts, i);
+            if len(out) + len(text) > 1099511627776 { return string_new(); }
+            out = string_push_str(move out, text);
+        }
+        i = i + 1;
+    }
+    if r != len(labels) { return string_new(); }
+    return move out;
+}
+
+// A complete four-byte character contributes two units. Its continuation bytes contribute zero.
+fn units(s: str, start: i64, end: i64) -> i64
+    requires 0 <= start && start <= end && end <= len(s)
+    ensures 0 <= result && result <= end - start
+    ensures end == start + 1 && s[start] < 128 ==> result == 1
+{
+    let mut count: i64 = 0;
+    let mut i: i64 = start;
+    while i < end
+        invariant start <= i && i <= end
+        invariant 0 <= count && count <= i - start
+        invariant end == start + 1 && s[start] < 128 ==> count == i - start
+        decreases end - i
+    {
+        let b: i64 = s[i];
+        if b >= 240 && i + 4 <= end {
+            count = count + 2;
+            i = i + 4;
+        } else {
+            if b < 128 || b >= 192 { count = count + 1; }
+            i = i + 1;
+        }
+    }
+    return count;
+}
+
+pub fn visible_spans(kinds: Vec<i64>, texts: Vec<String>, labels: Vec<String>) -> Vec<i64> ! alloc
+    requires len(kinds) <= 1_000_000
+    ensures len(kinds) != len(texts) || len(labels) != count(i in 0..len(kinds): kinds[i] == 1)
+        ==> len(result) == 0
+    ensures len(kinds) == len(texts) && len(labels) == count(i in 0..len(kinds): kinds[i] == 1)
+        ==> len(result) == 2 * len(labels)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if len(kinds) != len(texts) { return move out; }
+    let mut pos: i64 = 0;
+    let mut r: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(kinds)
+        invariant 0 <= i && i <= len(kinds)
+        invariant 0 <= r && r <= i && r <= len(labels)
+        invariant 0 <= pos && pos <= 1099511627776 * i
+        invariant len(out) == 2 * r
+        invariant r == count(q in 0..i: kinds[q] == 1)
+        decreases len(kinds) - i
+    {
+        if vec_get::<i64>(kinds, i) == 1 {
+            if r >= len(labels) {
+                assert count(q in 0..len(kinds): kinds[q] == 1) ==
+                    count(q in 0..i + 1: kinds[q] == 1) + count(q in i + 1..len(kinds): kinds[q] == 1);
+                assert count(q in 0..i + 1: kinds[q] == 1) == r + 1;
+                assert 0 <= count(q in i + 1..len(kinds): kinds[q] == 1);
+                return vec_new::<i64>();
+            }
+            let label: ref str = vec_get::<String>(labels, r);
+            let width: i64 = units(label, 0, len(label));
+            out = vec_push::<i64>(move out, pos);
+            pos = pos + width;
+            out = vec_push::<i64>(move out, pos);
+            r = r + 1;
+        } else {
+            let text: ref str = vec_get::<String>(texts, i);
+            pos = pos + units(text, 0, len(text));
+        }
+        i = i + 1;
+    }
+    if r != len(labels) { return vec_new::<i64>(); }
+    return move out;
+}
+
+pub fn shift_plan(starts: Vec<i64>, ends: Vec<i64>, a: i64, b: i64, ins: i64) -> Vec<i64> ! alloc
+    requires 0 <= a && a <= 1_000_000_000_000
+    requires 0 <= b && b <= 1_000_000_000_000
+    requires 0 <= ins && ins <= 1_000_000_000_000
+    requires len(starts) == len(ends)
+    requires len(starts) <= 366_503_875_925
+    ensures len(result) == 3 * len(starts)
+    ensures len(starts) > 0 && ends[0] <= a
+        ==> result[0] == 0 && result[1] == starts[0] && result[2] == ends[0]
+    ensures len(starts) > 0 && ends[0] > a && starts[0] < b
+        ==> result[0] == 2 && result[1] == starts[0] && result[2] == ends[0]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let delta: i64 = ins - (b - a);
+    let mut i: i64 = 0;
+    while i < len(starts)
+        invariant 0 <= i && i <= len(starts)
+        invariant len(out) == 3 * i
+        invariant i > 0 && ends[0] <= a ==> out[0] == 0 && out[1] == starts[0] && out[2] == ends[0]
+        invariant i > 0 && ends[0] > a && starts[0] < b
+            ==> out[0] == 2 && out[1] == starts[0] && out[2] == ends[0]
+        decreases len(starts) - i
+    {
+        let start: i64 = vec_get::<i64>(starts, i);
+        let end: i64 = vec_get::<i64>(ends, i);
+        if end <= a {
+            out = vec_push::<i64>(move out, 0);
+            out = vec_push::<i64>(move out, start);
+            out = vec_push::<i64>(move out, end);
+        } else if start >= b && (delta <= 0 || (start <= 9223372036854775807 - delta && end <= 9223372036854775807 - delta)) {
+            out = vec_push::<i64>(move out, 1);
+            out = vec_push::<i64>(move out, start + delta);
+            out = vec_push::<i64>(move out, end + delta);
+        } else {
+            out = vec_push::<i64>(move out, 2);
+            out = vec_push::<i64>(move out, start);
+            out = vec_push::<i64>(move out, end);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub struct Region { a: i64, b: i64, ins: i64 }
+
+pub fn compare_region(prev: str, value: str) -> Region
+    ensures 0 <= result.a && result.a <= result.b && result.b <= len(prev)
+    ensures 0 <= result.ins && result.ins <= len(value)
+    ensures len(prev) == 0 ==> result.a == 0 && result.b == 0
+    ensures len(value) == 0 ==> result.a == 0 && result.ins == 0
+    ensures len(prev) == 0 && len(value) == 1 && value[0] < 128 ==> result.ins == 1
+{
+    let n: i64 = if len(prev) < len(value) { len(prev) } else { len(value) };
+    let mut h: i64 = 0;
+    while h < n && prev[h] == value[h]
+        invariant 0 <= h && h <= n
+        decreases n - h
+    {
+        h = h + 1;
+    }
+    while h > 0 && (!is_char_boundary(prev, h) || !is_char_boundary(value, h))
+        invariant 0 <= h && h <= n
+        decreases h
+    {
+        h = h - 1;
+    }
+    let prefix: i64 = units(prev, 0, h);
+    let mut high: i64 = 0;
+    if h + 4 <= n && prev[h] >= 240 && prev[h] == value[h] && prev[h + 1] == value[h + 1]
+        && prev[h + 2] / 16 == value[h + 2] / 16 { high = 1; }
+    let mut t: i64 = 0;
+    while t < n - h && prev[len(prev) - 1 - t] == value[len(value) - 1 - t]
+        invariant 0 <= t && t <= n - h
+        decreases n - h - t
+    {
+        t = t + 1;
+    }
+    while t > 0 && !is_char_boundary(prev, len(prev) - t)
+        invariant 0 <= t && t <= n - h
+        decreases t
+    {
+        t = t - 1;
+    }
+    let pe: i64 = len(prev) - t;
+    let ve: i64 = len(value) - t;
+    let suffix: i64 = units(prev, pe, len(prev));
+    let mut low: i64 = 0;
+    if pe - h >= 4 && ve - h >= 4 && prev[pe - 4] >= 240 && value[ve - 4] >= 240
+        && prev[pe - 2] % 16 == value[ve - 2] % 16 && prev[pe - 1] == value[ve - 1] { low = 1; }
+    let pm: i64 = units(prev, h, pe);
+    let vm: i64 = units(value, h, ve);
+    let inner: i64 = if pm < vm { pm } else { vm };
+    let max: i64 = inner + suffix;
+    // The shared high surrogate can overlap a whole character in the common suffix.
+    if high > max { high = max; }
+    let mut tail: i64 = suffix + low;
+    if tail > max - high { tail = max - high; }
+    let pu: i64 = prefix + pm + suffix;
+    let vu: i64 = prefix + vm + suffix;
+    return Region { a: prefix + high, b: pu - tail, ins: vu - prefix - tail - high };
+}
