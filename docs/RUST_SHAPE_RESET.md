@@ -541,6 +541,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GF importsum (logic/import-summary.ts imported-history summary verdicts, Lair 85998d42; 6,550 cases, 0 differences on rs/rust and rs/llvm, 6/6 mutants, structure diff 0). Perf smoke only (PC Linux), owed to REMEAS-2: state_for M 11.0x both back ends and confirmed_record L 1.50x / 1.48x (pub entry re-checks per-element requires: LMAPI-N2 / CE-F1..F3, LMAPEN-P1), imported_left M 1.005x / 1.02x. A set cannot be a pub entry param (R-6e-27), so slots are passed as Vec<String>.
 - e65 (cont.): LMAP-GD histlanes (history-graph.ts lane layout, width and color, Lair 85998d42; 3,099 cases, 0 unexplained differences on rs/rust and rs/llvm, known difference: color > 2^53; 10/10 mutants, structure diff 0). Perf smoke only (PC Linux), owed to REMEAS-2: at most 1.08x (rs/llvm layout M).
 - e65 (cont.): LMAP-GJ diffpieces (md-changes/code-diff.ts planPieces / hunkKind / chip label scan, Lair 85998d42; 4,490 cases, 0 differences on rs/rust and rs/llvm, 6/6 mutants, structure diff 0). Perf smoke only (PC Linux), owed to REMEAS-2: chip_label M rs/llvm 1.08x; other cells 0.36-0.93x (plan_pieces 0.36-0.45x likely because hand push_piece is not inlined; recheck the hand baseline).
+- e65 (cont.): LMAP-GM voice start gate: bench/l3/voicegate (newVoiceGate / resetVoiceGate / feedVoiceGate), Node judge 4187 cases 0 differences on rs/rust and rs/llvm, structure diff 0, smoke under 1.5x, owed to REMEAS.
 
 ## 9. Toward replacing Lair
 
