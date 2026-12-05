@@ -615,6 +615,8 @@ Tightened after the debate (`0d3535db`):
   rs/rust+rs/llvm 0 unexplained over 9189 cases, 3/3 mutants, KD-1/KD-2; LG-15 wrapper; smoke <= 1.47x owed to REMEAS-n.
 - e65 LMAP-IW bench/l3/workerphrasebook: Lair 8bd72631 delegation text table; structure diff 0 (43 fns), 9527 cases 0 unexplained (KD-1),
   mutants 5/5; PC Linux smoke 0.64-1.12 except constant lookup 9.6-26.5x (owned String at the pub entry, LMAPIW-P1).
+- e65 LMAP-IX bench/l3/ocmessagefold: Lair 8bd72631 OpenCode request-list folding judgments; structure diff 0 (12 fns);
+  rs/rust+rs/llvm 6,280 cases each 0 unexplained (KD-1), 14/14 mutants; smoke 0.52-0.96x owed to REMEAS-n; win32 byte-preservation contract unproved (LMAPIX-V1).
 
 ## 9. Toward replacing Lair
 
