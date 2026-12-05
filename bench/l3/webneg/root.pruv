@@ -1,0 +1,275 @@
+fn space(b: u8) -> bool
+    ensures result == (b == 32 || (9 <= b && b <= 13))
+{
+    return b == 32 || (9 <= b && b <= 13);
+}
+
+fn fold(b: u8) -> u8
+    ensures (65 <= b && b <= 90) ==> result == b + 32
+    ensures (b < 65 || b > 90) ==> result == b
+{
+    if 65 <= b && b <= 90 { return b + 32; }
+    return b;
+}
+
+fn skip_space(s: [u8], a: i64, b: i64) -> i64
+    requires 0 <= a && a <= b && b <= len(s)
+    ensures a <= result && result <= b
+    ensures a < b && s[a] == 42 ==> result == a
+    ensures a < b && s[a] == 98 ==> result == a
+{
+    let mut i: i64 = a;
+    while i < b && space(u8(s[i]))
+        invariant a <= i && i <= b
+        invariant a < b && (s[a] == 42 || s[a] == 98) ==> i == a
+        decreases b - i
+    { i = i + 1; }
+    return i;
+}
+
+fn trim_end(s: [u8], a: i64, b: i64) -> i64
+    requires 0 <= a && a <= b && b <= len(s)
+    ensures a <= result && result <= b
+    ensures a < b && (s[b - 1] == 42 || s[b - 1] == 114) ==> result == b
+{
+    let mut i: i64 = b;
+    while i > a && space(u8(s[i - 1]))
+        invariant a <= i && i <= b
+        invariant a < b && (s[b - 1] == 42 || s[b - 1] == 114) ==> i == b
+        decreases i - a
+    { i = i - 1; }
+    return i;
+}
+
+fn find_delimiter(s: [u8], a: i64, b: i64, mark: u8) -> i64
+    requires 0 <= a && a <= b && b <= len(s)
+    ensures a <= result && result <= b
+    ensures b == a + 1 && s[a] != i64(mark) ==> result == b
+    ensures b == a + 2 && s[a] != i64(mark) && s[a + 1] != i64(mark) ==> result == b
+{
+    let mut i: i64 = a;
+    while i < b && u8(s[i]) != mark
+        invariant a <= i && i <= b
+        decreases b - i
+    { i = i + 1; }
+    return i;
+}
+
+pub fn cache_control(rel_key: str, has_hash: bool) -> i64
+    ensures result == 0 || result == 1
+    ensures !has_hash ==> result == 0
+    ensures (result == 1) == (has_hash && !((len(rel_key) >= 4 && rel_key[len(rel_key)-4] == 46 && (rel_key[len(rel_key)-3] == 104 || rel_key[len(rel_key)-3] == 72) && (rel_key[len(rel_key)-2] == 116 || rel_key[len(rel_key)-2] == 84) && (rel_key[len(rel_key)-1] == 109 || rel_key[len(rel_key)-1] == 77)) || (len(rel_key) >= 5 && rel_key[len(rel_key)-5] == 46 && (rel_key[len(rel_key)-4] == 104 || rel_key[len(rel_key)-4] == 72) && (rel_key[len(rel_key)-3] == 116 || rel_key[len(rel_key)-3] == 84) && (rel_key[len(rel_key)-2] == 109 || rel_key[len(rel_key)-2] == 77) && (rel_key[len(rel_key)-1] == 108 || rel_key[len(rel_key)-1] == 76))))
+{
+    let s: ref [u8] = str_bytes(rel_key);
+    let n: i64 = len(s);
+    let htm: bool = n >= 4 && s[n - 4] == 46 && fold(u8(s[n - 3])) == 104
+        && fold(u8(s[n - 2])) == 116 && fold(u8(s[n - 1])) == 109;
+    let html: bool = n >= 5 && s[n - 5] == 46 && fold(u8(s[n - 4])) == 104
+        && fold(u8(s[n - 3])) == 116 && fold(u8(s[n - 2])) == 109 && fold(u8(s[n - 1])) == 108;
+    if !has_hash || htm || html { return 0; }
+    return 1;
+}
+
+pub fn compressible_ext(ext: str) -> bool
+    ensures result == (string_eq(ext, ".js") || string_eq(ext, ".css") || string_eq(ext, ".html") || string_eq(ext, ".svg") || string_eq(ext, ".json") || string_eq(ext, ".ttf") || string_eq(ext, ".txt"))
+{
+    return string_eq(ext, ".js") || string_eq(ext, ".css") || string_eq(ext, ".html")
+        || string_eq(ext, ".svg") || string_eq(ext, ".json") || string_eq(ext, ".ttf")
+        || string_eq(ext, ".txt");
+}
+
+// Kinds 0, 1, 2 and 3 denote unset, zero, one and a positive decimal.
+// Integer digits have no leading zeros. Fraction digits have no trailing zeros.
+struct Weight { kind: i64, whole: i64, whole_end: i64, frac: i64, frac_end: i64 }
+
+fn literal_weight(kind: i64) -> Weight
+    ensures result.kind == kind && result.whole == 0 && result.whole_end == 0 && result.frac == 0 && result.frac_end == 0
+{
+    return Weight { kind: kind, whole: 0, whole_end: 0, frac: 0, frac_end: 0 };
+}
+
+fn parse_weight(s: [u8], a: i64, b: i64) -> Weight
+    requires 0 <= a && a <= b && b <= len(s)
+    ensures 0 <= result.whole && result.whole <= result.whole_end && result.whole_end <= len(s)
+    ensures 0 <= result.frac && result.frac <= result.frac_end && result.frac_end <= len(s)
+{
+    let q: i64 = skip_space(s, a, b);
+    if q == b || fold(u8(s[q])) != 113 { return literal_weight(0); }
+    let eq: i64 = skip_space(s, q + 1, b);
+    if eq == b || s[eq] != 61 { return literal_weight(0); }
+    let digits: i64 = skip_space(s, eq + 1, b);
+    let mut i: i64 = digits;
+    let mut dot: i64 = b;
+    let mut many_dots: bool = false;
+    let mut whole: i64 = digits;
+    let mut frac_end: i64 = digits;
+    while i < b
+        invariant digits <= i && i <= b && digits <= dot && dot <= b
+        invariant dot == b || dot < i
+        invariant digits <= whole && whole <= dot && whole <= i
+        invariant digits <= frac_end && frac_end <= i
+        decreases b - i
+    {
+        let byte: u8 = u8(s[i]);
+        if byte == 46 {
+            if dot == b { dot = i; frac_end = i + 1; }
+            else { many_dots = true; }
+        } else if 48 <= byte && byte <= 57 {
+            if dot == b && i == whole && byte == 48 { whole = i + 1; }
+            if dot != b && byte != 48 { frac_end = i + 1; }
+        } else { break; }
+        i = i + 1;
+    }
+    if i == digits || skip_space(s, i, b) != b { return literal_weight(0); }
+    if many_dots { return literal_weight(1); }
+    let whole_end: i64 = if dot == b { i } else { dot };
+    let frac: i64 = if dot == b { i } else { dot + 1 };
+    if whole == whole_end && frac_end <= frac { return literal_weight(1); }
+    if frac_end < frac { frac_end = frac; }
+    return Weight { kind: 3, whole: whole, whole_end: whole_end, frac: frac, frac_end: frac_end };
+}
+
+fn coding(s: [u8], a: i64, b: i64) -> i64
+    requires 0 <= a && a <= b && b <= len(s)
+    ensures b == a + 2 && s[a] == 98 && s[a + 1] == 114 ==> result == 1
+{
+    if b - a == 2 && fold(u8(s[a])) == 98 && fold(u8(s[a + 1])) == 114 { return 1; }
+    if b - a == 4 && fold(u8(s[a])) == 103 && fold(u8(s[a + 1])) == 122
+        && fold(u8(s[a + 2])) == 105 && fold(u8(s[a + 3])) == 112 { return 2; }
+    if b - a == 1 && s[a] == 42 { return 3; }
+    return 0;
+}
+
+fn br_at_least(s: [u8], br: Weight, gzip: Weight) -> bool
+    requires 0 <= br.whole && br.whole <= br.whole_end && br.whole_end <= len(s)
+    requires 0 <= gzip.whole && gzip.whole <= gzip.whole_end && gzip.whole_end <= len(s)
+    requires 0 <= br.frac && br.frac <= br.frac_end && br.frac_end <= len(s)
+    requires 0 <= gzip.frac && gzip.frac <= gzip.frac_end && gzip.frac_end <= len(s)
+    ensures br.kind == 2 && gzip.kind == 1 && gzip.whole == gzip.whole_end ==> result
+{
+    let a: i64 = if br.kind == 2 { 1 } else { br.whole_end - br.whole };
+    let b: i64 = if gzip.kind == 2 { 1 } else { gzip.whole_end - gzip.whole };
+    if a != b { return a > b; }
+    let mut i: i64 = 0;
+    while i < a
+        invariant 0 <= i && i <= a
+        decreases a - i
+    {
+        let x: u8 = if br.kind == 2 { 49 } else { u8(s[br.whole + i]) };
+        let y: u8 = if gzip.kind == 2 { 49 } else { u8(s[gzip.whole + i]) };
+        if x != y { return x > y; }
+        i = i + 1;
+    }
+    let x_len: i64 = br.frac_end - br.frac;
+    let y_len: i64 = gzip.frac_end - gzip.frac;
+    i = 0;
+    while i < x_len && i < y_len
+        invariant 0 <= i && i <= x_len && i <= y_len
+        decreases x_len - i
+    {
+        let x: u8 = s[br.frac + i];
+        let y: u8 = s[gzip.frac + i];
+        if x != y { return x > y; }
+        i = i + 1;
+    }
+    // With trailing zeros removed, the longer equal-prefix fraction is larger.
+    return x_len >= y_len;
+}
+
+pub fn pick_encoding(header: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures len(header) == 0 ==> result == 0
+    ensures len(header) == 2 && header[0] == 98 && header[1] == 114 ==> result == 1
+{
+    let s: ref [u8] = str_bytes(header);
+    let n: i64 = len(s);
+    let mut br: Weight = literal_weight(0);
+    let mut gzip: Weight = literal_weight(0);
+    let mut star: Weight = literal_weight(1);
+    let mut part: i64 = 0;
+    while part < n
+        invariant 0 <= part && part <= n
+        invariant 0 <= br.whole && br.whole <= br.whole_end && br.whole_end <= n && 0 <= br.frac && br.frac <= br.frac_end && br.frac_end <= n
+        invariant 0 <= gzip.whole && gzip.whole <= gzip.whole_end && gzip.whole_end <= n && 0 <= gzip.frac && gzip.frac <= gzip.frac_end && gzip.frac_end <= n
+        invariant 0 <= star.whole && star.whole <= star.whole_end && star.whole_end <= n && 0 <= star.frac && star.frac <= star.frac_end && star.frac_end <= n
+        invariant n == 0 ==> br.kind == 0 && gzip.kind == 0 && star.kind == 1
+        invariant n == 2 && s[0] == 98 && s[1] == 114 ==> (part == 0 || (part == n && br.kind == 2)) && gzip.kind == 0 && star.kind == 1 && star.whole == star.whole_end
+        decreases n - part
+    {
+        let comma: i64 = find_delimiter(s, part, n, 44);
+        let start: i64 = skip_space(s, part, comma);
+        let end: i64 = trim_end(s, start, comma);
+        let mut semi: i64 = find_delimiter(s, start, end, 59);
+        if semi != start {
+            let name_end: i64 = trim_end(s, start, semi);
+            let code: i64 = coding(s, start, name_end);
+            if code != 0 {
+                let mut weight: Weight = literal_weight(2);
+                while semi < end
+                    invariant start <= semi && semi <= end
+                    invariant 0 <= weight.whole && weight.whole <= weight.whole_end && weight.whole_end <= n && 0 <= weight.frac && weight.frac <= weight.frac_end && weight.frac_end <= n
+                    invariant n == 2 && s[0] == 98 && s[1] == 114 ==> semi == end && weight.kind == 2
+                    decreases end - semi
+                {
+                    let next: i64 = find_delimiter(s, semi + 1, end, 59);
+                    let parsed: Weight = parse_weight(s, semi + 1, next);
+                    if parsed.kind != 0 { weight = move parsed; }
+                    semi = next;
+                }
+                if code == 1 { br = move weight; }
+                else if code == 2 { gzip = move weight; }
+                else { star = move weight; }
+            }
+        }
+        part = if comma == n { n } else { comma + 1 };
+    }
+    if br.kind == 0 {
+        br = Weight { kind: star.kind, whole: star.whole, whole_end: star.whole_end, frac: star.frac, frac_end: star.frac_end };
+    }
+    if gzip.kind == 0 { gzip = move star; }
+    if br.kind == 1 && gzip.kind == 1 { return 0; }
+    if br_at_least(s, br, gzip) { return 1; }
+    return 2;
+}
+
+fn quoted_hash(s: [u8], a: i64, b: i64, hash: [u8]) -> bool
+    requires 0 <= a && a <= b && b <= len(s)
+{
+    if b - a < 2 { return false; }
+    if b - a - 2 != len(hash) || s[a] != 34 || s[b - 1] != 34 { return false; }
+    let mut i: i64 = 0;
+    while i < len(hash)
+        invariant 0 <= i && i <= len(hash)
+        decreases len(hash) - i
+    {
+        if s[a + 1 + i] != hash[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn etag_matches(header: str, hash: str) -> bool
+    ensures len(header) == 0 ==> !result
+    ensures len(header) == 1 && header[0] == 42 ==> result
+{
+    let s: ref [u8] = str_bytes(header);
+    let digest: ref [u8] = str_bytes(hash);
+    let n: i64 = len(s);
+    let mut part: i64 = 0;
+    while part < n
+        invariant 0 <= part && part <= n
+        invariant n == 1 && s[0] == 42 ==> part == 0
+        decreases n - part
+    {
+        let comma: i64 = find_delimiter(s, part, n, 44);
+        let mut start: i64 = skip_space(s, part, comma);
+        let end: i64 = trim_end(s, start, comma);
+        if end - start == 1 && s[start] == 42 { return true; }
+        if end - start >= 2 && s[start] == 87 && s[start + 1] == 47 {
+            start = start + 2;
+        }
+        if quoted_hash(s, start, end, digest) { return true; }
+        part = if comma == n { n } else { comma + 1 };
+    }
+    return false;
+}
