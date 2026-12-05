@@ -114,7 +114,7 @@ impl<'a> Words<'a> {
     /// Reads a value of type ty from the words at ptr[off..]; returns the SSA name of type st(ty).
     /// `act` gates representation checks in inactive payloads. `in_tuple` enables strict bool words.
     pub fn de(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
-        if crate::llvmgen::tuple_descriptor(self.tt, ty) || ty == "array_bool" {
+        if crate::llvmgen::tuple_descriptor(self.tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
             let slot = self.gep(ptr, off);
             return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
         }

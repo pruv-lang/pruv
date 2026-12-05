@@ -13248,6 +13248,11 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
     }
     for (i, f) in prog.functions.iter().enumerate() {
         let types = std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str()));
+        // R-6f-20: a sealed host entry takes the general adapter, which has no f64 slice or vector form
+        if types.clone().any(|k| matches!(k, ARRAY_F64 | "vec<f64>")) && sealed_signature(f, table.get_or_insert_with(|| new_tt(prog)))
+            && prog.explicit.as_ref().map_or_else(|| !is_internal_fn(f, table.get_or_insert_with(|| new_tt(prog))), |m| m.fns[i].host_entry) {
+            note(f.line, f.col);
+        }
         if types.clone().any(|k| holds(&crate::gtype::GType::from_key(k), &records)) {
             let host = prog.explicit.as_ref().map_or_else(|| {
                 !is_internal_fn(f, table.get_or_insert_with(|| new_tt(prog))) && !is_coll_fn(f)

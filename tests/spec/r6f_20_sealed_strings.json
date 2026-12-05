@@ -1,9 +1,20 @@
 {
   "run": {
     "backends": [
-      "rust"
+      "rust",
+      "llvm"
     ],
     "exit": 0,
+    "alloc_balance": true,
+    "alloc_adopted": 5,
+    "bindings_contains": [
+      "pruv__strings_view(pruv__w_s_field_0_src)",
+      "#[derive(Clone, Debug)]\npub struct Names { names:"
+    ],
+    "ll_absent": [
+      "scan.start.s:",
+      "vlen.ok.s:"
+    ],
     "stdout_lines": [
       "3 0"
     ],
@@ -18,6 +29,7 @@
     ]
   },
   "gen_contains": [
+    "#[derive(Clone, Debug)]\npub struct Names { names:",
     "pub struct Names { names:",
     "pub fn name_len(s: &Names"
   ],

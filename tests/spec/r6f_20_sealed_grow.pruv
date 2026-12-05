@@ -1,0 +1,12 @@
+// spec: R-6f-20 accept
+pub sealed struct G { label: String, xs: Vec<i64> }
+pub fn mk() -> G ! alloc { return G { label: string_new(), xs: vec_new::<i64>() }; }
+pub fn grow(take g: G) -> G ! alloc
+  requires len(g.label) < 1000 && len(g.xs) < 1000
+{
+  let mut h: G = move g;
+  let label: String = string_push_str(move h.label, "xy");
+  let xs: Vec<i64> = vec_push::<i64>(move h.xs, 5);
+  return G { label: move label, xs: move xs };
+}
+pub fn sizes(g: G) -> i64 { return len(g.label) * 10 + len(g.xs); }

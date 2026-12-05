@@ -216,6 +216,24 @@ fn pruv__strings_view(xs: &[::std::string::String]) -> ::std::option::Option<pru
     ::std::option::Option::Some(pruv_owned::PruvOwnedRaw { data, len: n, cap: n })
 }"##;
 
+fn strings_param(pre: &mut Vec<String>, w: &str, value: &str, take: bool) {
+    let view = |s: &str| format!("if {s}.is_empty() {{ [0i64; 3] }} else {{ [{s}.as_ptr() as i64, {s}.len() as i64, {s}.len() as i64] }}");
+    if take {
+        // capacity >= 1: the take handoff finds its buffer by address, so a later reserve must not start from null
+        pre.push(format!("let mut {w} = pruv_owned::PruvOwned::<[i64; 3]>::with_capacity({}.len().max(1));", value));
+        pre.push(format!("for pruv_elem in {}.iter() {{ let r = pruv_owned::PruvOwned::<u8>::from_str(pruv_elem).into_raw(); {w}.push([r.data as i64, r.len, r.cap]); }}", value));
+        pre.push(format!("::std::mem::drop({});", value));
+        pre.push(format!("let mut {w} = {w}.into_raw();"));
+    } else {
+        // LMAPAU-P1 / C3: the host buffer itself when String is { cap, ptr, len } (checked once per process,
+        // pruv__strings_view); otherwise PERFRM4-E3 / LMAPV views (up to 32 on the stack)
+        // LG-LLVM-7: the stack array is written only on the fallback path (no 768-byte fill per call)
+        pre.push(format!("let mut {w}_s: [[i64; 3]; 32];"));
+        pre.push(format!("let {w}_h: ::std::vec::Vec<[i64; 3]>;"));
+        pre.push(format!("let {w} = if let ::std::option::Option::Some(pruv_v) = pruv__strings_view({0}) {{ pruv_v }} else {{ let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ {w}_s = [[0i64; 3]; 32]; for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }}; pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }} }};", value, view("pruv_elem")));
+    }
+}
+
 const HOST_FLUSH: &str = r##"#[no_mangle]
 pub extern "C" fn pruv_host_flush() {
     let _ = ::std::io::Write::flush(&mut ::std::io::stdout());
@@ -631,9 +649,6 @@ pub fn owned_collection_abi_error(
     let map_records = crate::emit_common::f64_map_records(prog);
     let vec_elems = crate::llvmgen::recursive_vec_elements(prog);
     for d in &prog.types {
-        if matches!(d, TypeDecl::Struct(s) if s.sealed && s.fields.iter().any(|f| f.ty == "vec<string>")) {
-            return Some(err(d.line(), d.col(), "sealed Vec<String> fields need the Rust backend".to_string()));
-        }
         if let Some(tuple) = crate::llvmgen::host_tuple(&tt, d.name()) {
             // R-6s-3 already admits arrays and scalar vectors internally.
             if tuple.fields.iter().any(|f| f.ty == "string" || crate::llvmgen::host_vec_struct(&tt, &f.ty).is_some()) {
@@ -1038,7 +1053,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         o.push(helper);
     }
-    if prog.functions.iter().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::host_vec_string(f, p))) {
+    let sealed_strings = |p: &crate::ast::Param| crate::llvmgen::sealed_record(&tt, &p.ty)
+        .is_some_and(|s| s.fields.iter().any(|field| field.ty == "vec<string>"));
+    if prog.functions.iter().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && (crate::llvmgen::host_vec_string(f, p) || sealed_strings(p)))) {
         o.push("impl pruv_owned::PruvOwned<u8> {
     pub fn from_str(s: &str) -> Self { Self::from_slice(s.as_bytes()) }
     // PERFRM4-E3: the owned bytes become the String's buffer (same Rust layout cap / 1); only the UTF-8 check remains
@@ -1048,11 +1065,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     }
 }".into());
     }
-    let adopts = prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&f.ret).is_some() || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::host_vec_string(f, p)));
+    let adopts = prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&f.ret).is_some() || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && (crate::llvmgen::host_vec_string(f, p) || sealed_strings(p))));
     if adopts {
         o.push(ADOPT.to_string());
     }
-    if prog.functions.iter().any(|f| f.params.iter().any(|p| !p.take && crate::llvmgen::host_vec_string(f, p))) {
+    if prog.functions.iter().any(|f| f.params.iter().any(|p| !p.take && (crate::llvmgen::host_vec_string(f, p) || sealed_strings(p)))) {
         o.push(STRINGS_VIEW.to_string());
     }
     // G3: specializations of generic functions are private (no ABI symbol, not callable from the bindings)
@@ -1249,23 +1266,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 // L-LG13: a read borrows the host bytes through views (no copy of the text); a `take` moves Pruv
                 // copies of each String into a Pruv-owned outer buffer that the entry then owns
                 let w = format!("pruv__w_{}", p.name);
-                let view = |s: &str| format!("if {s}.is_empty() {{ [0i64; 3] }} else {{ [{s}.as_ptr() as i64, {s}.len() as i64, {s}.len() as i64] }}");
-                if p.take {
-                    // capacity >= 1: the take handoff finds its buffer by address, so a later reserve must not start from null
-                    pre.push(format!("let mut {w} = pruv_owned::PruvOwned::<[i64; 3]>::with_capacity({}.len().max(1));", p.name));
-                    pre.push(format!("for pruv_elem in {}.iter() {{ let r = pruv_owned::PruvOwned::<u8>::from_str(pruv_elem).into_raw(); {w}.push([r.data as i64, r.len, r.cap]); }}", p.name));
-                    pre.push(format!("::std::mem::drop({});", p.name));
-                    pre.push(format!("let mut {w} = {w}.into_raw();"));
-                    args.push(format!("&mut {w}"));
-                } else {
-                    // LMAPAU-P1 / C3: the host buffer itself when String is { cap, ptr, len } (checked once per process,
-                    // pruv__strings_view); otherwise PERFRM4-E3 / LMAPV views (up to 32 on the stack)
-                    // LG-LLVM-7: the stack array is written only on the fallback path (no 768-byte fill per call)
-                    pre.push(format!("let mut {w}_s: [[i64; 3]; 32];"));
-                    pre.push(format!("let {w}_h: ::std::vec::Vec<[i64; 3]>;"));
-                    pre.push(format!("let {w} = if let ::std::option::Option::Some(pruv_v) = pruv__strings_view({0}) {{ pruv_v }} else {{ let {w}: &[[i64; 3]] = if {0}.len() <= 32 {{ {w}_s = [[0i64; 3]; 32]; for (pruv_slot, pruv_elem) in {w}_s.iter_mut().zip({0}.iter()) {{ *pruv_slot = {1}; }} &{w}_s[..{0}.len()] }} else {{ {w}_h = {0}.iter().map(|pruv_elem| {1}).collect(); &{w}_h }}; pruv_owned::PruvOwnedRaw {{ data: if {w}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {w}.as_ptr() as *mut u8 }}, len: {w}.len() as i64, cap: {w}.len() as i64 }} }};", p.name, view("pruv_elem")));
-                    args.push(format!("&{w}"));
-                }
+                strings_param(&mut pre, &w, &p.name, p.take);
+                args.push(if p.take { format!("&mut {w}") } else { format!("&{w}") });
             } else if enums.contains_key(&p.ty) {
                 if p.take {
                     pre.push(format!("let mut pruv__take_{0} = ::std::mem::ManuallyDrop::new({0});", p.name));
@@ -1305,14 +1307,31 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 pre.push(format!("let mut {} = [0i64; {}];", w, words(&tt, &p.ty)?));
                 let mut ctr = 0i64;
                 if let Some(s) = crate::llvmgen::sealed_record(&tt, &p.ty) {
+                    if p.take && sealed_strings(p) {
+                        pre.push(format!("let mut {0} = {0};", p.name));
+                    }
                     let mut off = 0;
                     for field in &s.fields {
                         let value = format!("{}.{}", p.name, field.name);
                         let cap = if p.take { "v.capacity() as i64" } else { "0" };
+                        // a taken buffer with no capacity goes over as null: Pruv grows an empty buffer from null,
+                        // and Rust's dangling pointer for capacity 0 is not an allocation
+                        let ptr = if p.take { "if v.capacity() == 0 { 0 } else { v.as_ptr() as i64 }" } else { "v.as_ptr() as i64" };
                         let descriptor = |at| format!(
-                            "{w}[{at}..{at}+3].copy_from_slice(&[v.as_ptr() as i64, v.len() as i64, {cap}]);"
+                            "{w}[{at}..{at}+3].copy_from_slice(&[{ptr}, v.len() as i64, {cap}]);"
                         );
                         match field.ty.as_str() {
+                            "vec<string>" => {
+                                let raw = format!("{w}_field_{off}");
+                                let source = format!("{raw}_src");
+                                if p.take {
+                                    pre.push(format!("let {source} = ::std::mem::take(&mut {value});"));
+                                } else {
+                                    pre.push(format!("let {source} = &{value};"));
+                                }
+                                strings_param(&mut pre, &raw, &source, p.take);
+                                pre.push(format!("{w}[{off}..{off}+3].copy_from_slice(&[{raw}.data as i64, {raw}.len, {raw}.cap]);"));
+                            }
                             "option<string>" => {
                                 let body = descriptor(off + 1);
                                 pre.push(format!("if let Some(v) = &{value} {{ {w}[{off}] = 1; {body} }}"));

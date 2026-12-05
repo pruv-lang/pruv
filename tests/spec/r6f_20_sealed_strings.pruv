@@ -4,3 +4,7 @@ pub fn mk(take names: Vec<String>) -> Names { return Names { names: move names }
 pub fn name_len(s: Names, i: i64) -> i64
   requires 0 <= i && i < len(s.names)
 { return len(vec_get::<String>(s.names, i)); }
+pub fn maybe(take s: Names, keep: bool) -> Option<Names> {
+  if keep { return Some(move s); }
+  return None;
+}

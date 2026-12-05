@@ -2619,12 +2619,16 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Its fields may be plain scalars, `String`, `Option<String>`, arrays of i64, u8 or bool, or vectors of i64, bool or String.
   Only Pruv constructs values. Both Rust host interfaces expose private fields and derive only Clone and Debug.
   An entry may borrow or take S and return S or Option<S>. LG16/LG23 prove the invariant at return, under
-  `is_some` for Option. Result payload invariants are not proved, so Result is excluded. Nested boundary types
-  and inout parameters are excluded. Private ownership preserves representation facts established at construction,
+  `is_some` for Option. An entry result of Result with S in either payload (any error type) is `type/entry_signature`.
+  Nested boundary types and inout parameters are excluded; a private legacy function may still take or return `Vec<S>`.
+  On LLVM, a sealed entry whose signature also has `[f64]` or `Vec<f64>` is `codegen/unsupported_type`, and a taken
+  field buffer with no capacity crosses as null. Private ownership preserves representation facts established at construction,
   allowing consumers to omit field representation checks while still checking their requires clauses.
-  The raw C ABI excludes sealed records. The LLVM host adapter currently reports `codegen/unsupported_type` for
-  a sealed record with a `Vec<String>` field. Tests cover [field bounds](tests/spec/r6f_20_sealed_basic.pruv),
-  [string lengths](tests/spec/r6f_20_sealed_strings.pruv) and [optional results](tests/spec/r6f_20_sealed_option.pruv).
+  The raw C ABI excludes sealed records. On LLVM, a sealed `Vec<String>` field borrows the host element buffer in constant time
+  when the host String layout supports the descriptor view. Tests cover [field bounds](tests/spec/r6f_20_sealed_basic.pruv),
+  [string lengths](tests/spec/r6f_20_sealed_strings.pruv), [optional results](tests/spec/r6f_20_sealed_option.pruv),
+  [empty taken fields](tests/spec/r6f_20_sealed_grow.pruv), [private sealed types](tests/spec/r6f_20_sealed_internal.pruv),
+  [direct invalid result](tests/spec/r6f_20_sealed_bad_direct.pruv) and [f64 slices on LLVM](tests/spec/r6f_20_sealed_f64_llvm.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
