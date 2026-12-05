@@ -2,42 +2,6 @@
   "seed": 12345,
   "random_cases": 20000,
   "runs": {
-    "py/rust": {
-      "status": "ok",
-      "verification": {
-        "rc": 0,
-        "errors": [
-          {
-            "ok": true
-          }
-        ],
-        "rs": "bench/l0/work/term_plain_py_rust/term_plain_gen.rs",
-        "ll": null,
-        "stderr": "{\"ok\": true}\n"
-      },
-      "cases": 28748,
-      "pruv_oracle_pass": 28748,
-      "ts_oracle_pass": 28748,
-      "pruv_ts_pass": 28748
-    },
-    "py/llvm": {
-      "status": "ok",
-      "verification": {
-        "rc": 0,
-        "errors": [
-          {
-            "ok": true
-          }
-        ],
-        "rs": "bench/l0/work/term_plain_py_llvm/term_plain_gen.rs",
-        "ll": "bench/l0/work/term_plain_py_llvm/term_plain_gen.ll",
-        "stderr": "{\"ok\": true}\n"
-      },
-      "cases": 28748,
-      "pruv_oracle_pass": 28748,
-      "ts_oracle_pass": 28748,
-      "pruv_ts_pass": 28748
-    },
     "rs/rust": {
       "status": "ok",
       "verification": {
@@ -78,15 +42,15 @@
   "tools": {
     "commands": {
       "py": [
-        "python",
+        "python3",
         "pruvc.py"
       ],
       "rs": [
         "pruvc"
       ]
     },
-    "rust_source_sha256": "f35d77adb6a2c267a8123df8809f21a7bb46e8d550c5553c9ecdec81fb2da819",
-    "rust_binary_sha256": "0c6a873fafff14f8770fecbb1084c307e62d7f125b8507d31cd708f016a4d7d2",
+    "rust_source_sha256": "ac39aabc3ed86edb9886684dcc6cadee43aaae38bb421663e87112ab0e8c3a9a",
+    "rust_binary_sha256": "07348eedddde6796d5a9bbb9cae5deed9424bdcbbc772ab908ba1e566bcb62ad",
     "node": "v26.4.0"
   },
   "edge_cases": 8748,

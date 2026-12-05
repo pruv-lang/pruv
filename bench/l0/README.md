@@ -86,10 +86,18 @@ plus 6 while an LF right after a CR is skipped).
 `0 <= state < 12` and `len(data) <= 10^12`. Proved: UTF-8 boundary slicing, `len(result) <= len(data)`,
 the state stays in 0..11, arithmetic safety and termination. Exact behaviour is checked against an
 independent whole-text Python oracle (a mode machine and a regex CR/LF fold), so chunking is also checked.
+The output string is preallocated to the input byte length, and each kept character is appended
+directly from a borrowed subview of the input. The finished string is returned without copying.
+These borrowed views exist only in pruvc-rs (the Python compiler is frozen), so the driver builds with
+pruvc-rs alone.
 
-Recorded seed 12345: 8,748 edge cases plus 20,000 random chunked cases = 28,748. All four
-compiler/backend combinations verified (exit 0). Pruv and TS both matched 28,748/28,748 in text and
+Recorded seed 12345: 8,748 edge cases plus 20,000 random chunked cases = 28,748. Both pruvc-rs
+backends verified (exit 0). Pruv and TS both matched 28,748/28,748 in text and
 final state. `results/term_plain_summary.json` records the counts; `results/term_plain_differences.jsonl` is empty.
+
+Perf smoke (PC Linux, two runs of 7 rounds, ANSI and plain log text of about 12 KB and 200 KB, Pruv / hand
+Rust with the same shape): 1.59-2.70x before the borrowed shape on rs/rust (1.15-2.74x rs/llvm), 0.89-1.31x
+after on rs/rust (0.37-1.31x rs/llvm; the 0.37x cell is an outlier of a noisy hand run). Not counted numbers.
 
 ## decodeBytes + looksBinary (L2 second bundle)
 

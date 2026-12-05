@@ -132,7 +132,8 @@ def main():
         assert len(ts) == len(inputs)
         # Chunks are prefixed with 'x' so an empty chunk is still a separate field.
         payload = ''.join(str(st)+''.join(' x'+c.encode().hex() for c in ch)+'\n' for st, ch in inputs)
-        for compiler in ('py', 'rs'):
+        # The frozen Python compiler has no borrowed string views, so this piece builds with pruvc-rs only.
+        for compiler in ('rs',):
             for backend in ('rust', 'llvm'):
                 key = compiler+'/'+backend
                 row = summary['runs'][key] = dict(status='error')
