@@ -562,6 +562,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HA rewindgate (rewind / restore input gates, Lair 16373fdf): ported on both back ends, 3,604 cases 0 unexplained, 8/8 mutants, structure 0; smoke PC Linux 0.96-1.03x, owed to REMEAS-n; proof gap LMAPHA-G1.
 - e65 (cont.): LMAP-HB ported participant-send, attention order, hidden-window and schedule-origin gates to bench/l3/sendgates (7fbbb6ec): 3,351 cases 0 unexplained diffs on rs/rust and rs/llvm, mutants 5/5; smoke 0.74-1.34 rs/rust, rs/llvm participant_code 4.4x (non-inlined entry, LMAPEH-P1/LMAPEN-P1 family); cells over 1.0x owed to REMEAS-n.
 - e65 (cont.): LMAP-HE ported the five views.ts input readers (source change/view, session image, browser capture) to bench/l3/viewinput (62e15699): 2,441 cases 0 differences on rs/rust and rs/llvm, mutants 5/5; smoke 0.94-1.06x (PC Linux), cells over 1.0x owed to REMEAS-n.
+- e65 (cont.): LMAP-HC ported the delivery-text and direct-request gates to bench/l3/deliverytext (8a805123): 2,175 and 9,675 cases 0 unexplained diffs on rs/rust and rs/llvm (KD-1: a cut inside a supplementary character drops the whole character, 111 cases), mutants 3/3, structure diff 0; smoke mostly <=1.0x, rs/llvm M up to 1.48x (non-inlined entry, LMAPEH-P1/LMAPHB-P1 family), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
