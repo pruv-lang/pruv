@@ -79,16 +79,16 @@ fn pruv_g6_charge(budget: &mut i64, n: usize) { let n: i64 = if n > (i64::MAX as
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
-fn pruv_g6_string_new() -> ::std::string::String {
-    let pruv_r: ::std::string::String = ::std::string::String::new();
+fn pruv_g6_string_with_capacity(n: i64) -> ::std::string::String {
+    if !(n >= 0 && n <= (1i64 << 40)) { pruv_g6_req("string_with_capacity", "0 <= n && n <= 2^40"); }
+    let pruv_r: ::std::string::String = ::std::string::String::with_capacity(if n >= 0 && n <= (1i64 << 40) { n as usize } else { pruv_g6_repr("capacity") });
     pruv_r
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
-fn pruv_g6_string_to_str(s: &::std::string::String) -> ::std::string::String {
-    let pruv_r: ::std::string::String = s.clone();
-    pruv_r
+fn pruv_g6_string_into_str(s: ::std::string::String) -> ::std::string::String {
+    s
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
@@ -247,7 +247,7 @@ pub fn next(s: &str, i: i64) -> i64 {
 #[inline(always)]
 fn term_plain__pruv_body(state: i64, data: &str) -> ::std::string::String {
     let mut st: i64 = state;
-    let mut out: ::std::string::String = pruv_g6_string_new();
+    let mut out: ::std::string::String = pruv_g6_string_with_capacity((data.len() as i64));
     let mut i: i64 = 0i64;
     while (i < (data.len() as i64)) {
         let j: i64 = next__pruv_body(data, i);
@@ -255,15 +255,14 @@ fn term_plain__pruv_body(state: i64, data: &str) -> ::std::string::String {
         st = (t / 4i64);
         let e: i64 = (t % 4i64);
         if (e == 1i64) {
-            let piece: ::std::string::String = { let pruv_s: &str = data; let pruv_lo: i64 = i; let pruv_hi: i64 = j; ::std::string::String::from(unsafe { pruv_s.get_unchecked((pruv_lo as usize)..(pruv_hi as usize)) }) };
-            out.push_str(&piece);
+            out.push_str(unsafe { (data).get_unchecked(((i) as usize)..((j) as usize)) });
         }
         if (e == 2i64) {
             out.push_str("\u{a}");
         }
         i = j;
     }
-    return pruv_g6_string_to_str(&out);
+    return pruv_g6_string_into_str(out);
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
