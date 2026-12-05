@@ -1,0 +1,293 @@
+// Decision kernels from Lair project-view.ts at 2572645e.
+fn own(text: str) -> String ! alloc
+  ensures string_eq(result, text)
+{
+    return string_from(text);
+}
+
+fn slot(slots: HashMap<String, i64>, key: str, size: i64) -> i64
+  requires size >= 0
+  ensures result == -1 || (0 <= result && result < size)
+{
+    match map_get::<String, i64>(slots, key) {
+        Some(index) => {
+            if 0 <= index && index < size { return index; }
+        },
+        None => {}
+    }
+    return -1;
+}
+
+pub fn stats(
+    session_ids: Vec<String>, home_ids: Vec<String>, temporary: [bool], busy: [bool],
+    unread: [bool], failed: [bool], updated: [i64], updated_ok: [bool],
+    att_sessions: Vec<String>, att_is_result: [bool], project_ids: Vec<String>,
+    created: [i64], created_ok: [bool]
+) -> Vec<i64> ! alloc
+  requires len(session_ids) < 1000000000 && len(att_sessions) < 1000000000 && len(project_ids) < 1000000000
+  ensures len(result) <= 7 * (len(session_ids) + len(project_ids))
+  ensures (len(session_ids) != len(home_ids) || len(session_ids) != len(temporary) || len(session_ids) != len(busy) ||
+        len(session_ids) != len(unread) || len(session_ids) != len(failed) || len(session_ids) != len(updated) ||
+        len(session_ids) != len(updated_ok) || len(att_sessions) != len(att_is_result) ||
+        len(project_ids) != len(created) || len(project_ids) != len(created_ok)) ==> len(result) == 0
+  ensures len(project_ids) == 0 && (forall k in 0..len(temporary): temporary[k]) ==> len(result) == 0
+  ensures len(session_ids) == 0 && len(home_ids) == 0 && len(temporary) == 0 && len(busy) == 0 && len(unread) == 0 &&
+      len(failed) == 0 && len(updated) == 0 && len(updated_ok) == 0 && len(att_sessions) == len(att_is_result) &&
+      len(project_ids) == 1 && len(created) == 1 && len(created_ok) == 1 ==>
+      (len(result) == 7 && result[0] == 0 && result[1] == 0 && result[2] == 0 && result[3] == 0 &&
+       result[4] == 0 && result[5] == 0 &&
+       (created_ok[0] ==> result[6] == created[0]) &&
+       (!created_ok[0] ==> result[6] == 0))
+{
+    let n: i64 = len(session_ids);
+    let a: i64 = len(att_sessions);
+    let p: i64 = len(project_ids);
+    let mut rows: Vec<i64> = vec_new::<i64>();
+    if n != len(home_ids) || n != len(temporary) || n != len(busy) ||
+        n != len(unread) || n != len(failed) || n != len(updated) ||
+        n != len(updated_ok) || a != len(att_is_result) ||
+        p != len(created) || p != len(created_ok) {
+        return move rows;
+    }
+    let cap: i64 = n + p;
+    let mut key: [i64] = alloc(cap, 0);
+    let mut count: [i64] = alloc(cap, 0);
+    let mut attention: [i64] = alloc(cap, 0);
+    let mut running: [i64] = alloc(cap, 0);
+    let mut unread_count: [i64] = alloc(cap, 0);
+    let mut failed_count: [i64] = alloc(cap, 0);
+    let mut last: [i64] = alloc(cap, 0);
+    let mut slots: HashMap<String, i64> = map_new::<String, i64>();
+    let mut homes: HashMap<String, i64> = map_new::<String, i64>();
+    let mut size: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 0 <= size && size <= i && len(rows) == 0
+      invariant len(slots) <= size && len(homes) <= i
+      invariant len(key) == cap && len(count) == cap && len(attention) == cap && len(running) == cap && len(unread_count) == cap && len(failed_count) == cap && len(last) == cap
+      invariant n == len(home_ids) && n == len(session_ids) && n == len(temporary) && n == len(busy)
+      invariant n == len(unread) && n == len(failed) && n == len(updated) && n == len(updated_ok)
+      invariant (size == 0) == (forall k in 0..i: temporary[k])
+      decreases n - i
+    {
+        if !temporary[i] {
+            let mut index: i64 = slot(slots, vec_get::<String>(home_ids, i), size);
+            if index < 0 {
+                index = size;
+                slots = map_insert::<String, i64>(move slots, own(vec_get::<String>(home_ids, i)), index);
+                key[index] = i;
+                count[index] = 0;
+                attention[index] = 0;
+                running[index] = 0;
+                unread_count[index] = 0;
+                failed_count[index] = 0;
+                last[index] = 0;
+                size = size + 1;
+            }
+            homes = map_insert::<String, i64>(move homes, own(vec_get::<String>(session_ids, i)), index);
+            if count[index] < 1000000000 { count[index] = count[index] + 1; }
+            if busy[i] && running[index] < 1000000000 { running[index] = running[index] + 1; }
+            if unread[i] && unread_count[index] < 1000000000 { unread_count[index] = unread_count[index] + 1; }
+            if failed[i] && failed_count[index] < 1000000000 { failed_count[index] = failed_count[index] + 1; }
+            if updated_ok[i] && updated[i] > last[index] { last[index] = updated[i]; }
+        }
+        i = i + 1;
+    }
+    let mut j: i64 = 0;
+    while j < a
+      invariant 0 <= j && j <= a && a == len(att_sessions) && a == len(att_is_result)
+      invariant 0 <= size && size <= n && len(rows) == 0 && len(slots) <= size
+      invariant len(key) == cap && len(count) == cap && len(attention) == cap && len(running) == cap && len(unread_count) == cap && len(failed_count) == cap && len(last) == cap
+      invariant n == 0 ==> size == 0
+      invariant n == len(temporary) && (p == 0 ==> ((size == 0) == (forall k in 0..len(temporary): temporary[k])))
+      decreases a - j
+    {
+        if !att_is_result[j] {
+            let index: i64 = slot(homes, vec_get::<String>(att_sessions, j), size);
+            if index >= 0 {
+                if attention[index] < 1000000000 { attention[index] = attention[index] + 1; }
+            }
+        }
+        j = j + 1;
+    }
+    let mut q: i64 = 0;
+    while q < p
+      invariant 0 <= q && q <= p && 0 <= size && size <= n + q && len(rows) == 0 && len(slots) <= size
+      invariant len(key) == cap && len(count) == cap && len(attention) == cap && len(running) == cap && len(unread_count) == cap && len(failed_count) == cap && len(last) == cap
+      invariant p == len(project_ids) && p == len(created) && p == len(created_ok)
+      invariant n == 0 && p == 1 && q == 0 ==> size == 0
+      invariant n == 0 && p == 1 && q == 1 ==> (size == 1 && key[0] == 0 && count[0] == 0 && attention[0] == 0 && running[0] == 0 && unread_count[0] == 0 && failed_count[0] == 0 && (created_ok[0] ==> last[0] == created[0]) && (!created_ok[0] ==> last[0] == 0))
+      invariant n == len(temporary) && (p == 0 ==> ((size == 0) == (forall k in 0..len(temporary): temporary[k])))
+      decreases p - q
+    {
+        let mut index: i64 = slot(slots, vec_get::<String>(project_ids, q), size);
+        if index < 0 {
+            index = size;
+            slots = map_insert::<String, i64>(move slots, own(vec_get::<String>(project_ids, q)), index);
+            key[index] = n + q;
+            count[index] = 0;
+            attention[index] = 0;
+            running[index] = 0;
+            unread_count[index] = 0;
+            failed_count[index] = 0;
+            last[index] = 0;
+            size = size + 1;
+        }
+        if count[index] == 0 {
+            last[index] = 0;
+            if created_ok[q] { last[index] = created[q]; }
+        }
+        q = q + 1;
+    }
+    let mut s: i64 = 0;
+    while s < size
+      invariant 0 <= s && s <= size && size <= cap && len(rows) == 7 * s
+      invariant len(key) == cap && len(count) == cap && len(attention) == cap && len(running) == cap && len(unread_count) == cap && len(failed_count) == cap && len(last) == cap
+      invariant s >= 1 ==> (rows[0] == key[0] && rows[1] == count[0] && rows[2] == attention[0] && rows[3] == running[0] && rows[4] == unread_count[0] && rows[5] == failed_count[0] && rows[6] == last[0])
+      invariant n == len(temporary) && (p == 0 ==> ((size == 0) == (forall k in 0..len(temporary): temporary[k])))
+      decreases size - s
+    {
+        rows = vec_push::<i64>(move rows, key[s]);
+        rows = vec_push::<i64>(move rows, count[s]);
+        rows = vec_push::<i64>(move rows, attention[s]);
+        rows = vec_push::<i64>(move rows, running[s]);
+        rows = vec_push::<i64>(move rows, unread_count[s]);
+        rows = vec_push::<i64>(move rows, failed_count[s]);
+        rows = vec_push::<i64>(move rows, last[s]);
+        s = s + 1;
+    }
+    return move rows;
+}
+
+pub fn group_code(has_group: bool, known: bool) -> i64
+  ensures has_group && known ==> result == 1
+  ensures !has_group || !known ==> result == 0
+{
+    if has_group && known { return 1; }
+    return 0;
+}
+
+pub fn rule_empty(n_states: i64, activity: i64, n_groups: i64) -> bool
+  ensures result == (n_states == 0 && activity == 0 && n_groups == 0)
+{
+    return n_states == 0 && activity == 0 && n_groups == 0;
+}
+
+fn keep(group: str, group_ids: HashMap<String, bool>) -> bool
+  ensures result == (string_eq(group, "none") || map_contains::<String, bool>(group_ids, group))
+{
+    return string_eq(group, "none") || map_contains::<String, bool>(group_ids, group);
+}
+
+pub fn kept_groups(rule_groups: Vec<String>, group_ids: HashMap<String, bool>) -> Vec<i64> ! alloc
+  requires len(rule_groups) < 1000000000
+  ensures len(result) <= len(rule_groups)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(rule_groups)
+  ensures forall k in 0..len(result): string_eq(rule_groups[result[k]], "none") ||
+      map_contains::<String, bool>(group_ids, rule_groups[result[k]])
+  ensures len(rule_groups) > 0 && (string_eq(rule_groups[len(rule_groups) - 1], "none") ||
+      map_contains::<String, bool>(group_ids, rule_groups[len(rule_groups) - 1])) ==>
+      (len(result) > 0 && result[len(result) - 1] == len(rule_groups) - 1)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(rule_groups));
+    let mut i: i64 = 0;
+    while i < len(rule_groups)
+      invariant 0 <= i && i <= len(rule_groups) && len(out) <= i
+      invariant forall k in 1..len(out): out[k - 1] < out[k]
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+      invariant forall k in 0..len(out): string_eq(rule_groups[out[k]], "none") ||
+          map_contains::<String, bool>(group_ids, rule_groups[out[k]])
+      invariant i > 0 && (string_eq(rule_groups[i - 1], "none") ||
+          map_contains::<String, bool>(group_ids, rule_groups[i - 1])) ==>
+          (len(out) > 0 && out[len(out) - 1] == i - 1)
+      decreases len(rule_groups) - i
+    {
+        if keep(vec_get::<String>(rule_groups, i), group_ids) {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn since(activity: i64, now: i64, day_start: i64) -> i64
+  requires activity == 2 ==> now >= 0 - 9223372036854775807 - 1 + 604800000
+  requires activity != 0 && activity != 1 && activity != 2 ==> now >= 0 - 9223372036854775807 - 1 + 2592000000
+  ensures activity == 0 ==> result == 0
+  ensures activity == 1 ==> result == day_start
+  ensures activity == 2 ==> result == now - 604800000
+  ensures activity != 0 && activity != 1 && activity != 2 ==> result == now - 2592000000
+{
+    if activity == 0 { return 0; }
+    if activity == 1 { return day_start; }
+    if activity == 2 { return now - 604800000; }
+    return now - 2592000000;
+}
+
+fn listed(rule_groups: Vec<String>, group: str) -> bool
+  ensures result == (exists k in 0..len(rule_groups): string_eq(rule_groups[k], group))
+{
+    let mut i: i64 = 0;
+    while i < len(rule_groups)
+      invariant 0 <= i && i <= len(rule_groups)
+      invariant forall k in 0..i: !string_eq(rule_groups[k], group)
+      decreases len(rule_groups) - i
+    {
+        if string_eq(vec_get::<String>(rule_groups, i), group) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn group_listed(rule_groups: Vec<String>, project_group: str, has_group: bool, known: bool) -> bool
+  ensures has_group && known ==> (result == (exists k in 0..len(rule_groups): string_eq(rule_groups[k], project_group)))
+  ensures (!has_group || !known) ==> (result == (exists k in 0..len(rule_groups): string_eq(rule_groups[k], "none")))
+{
+    if group_code(has_group, known) == 0 { return listed(rule_groups, "none"); }
+    return listed(rule_groups, project_group);
+}
+
+pub fn matches(states: [i64], has_stat: bool, attention: i64, running: i64, unread: i64,
+               failed: i64, activity: i64, last_active: i64, now: i64, day_start: i64,
+               n_groups: i64, group_hit: bool) -> bool
+  requires activity == 2 ==> now >= 0 - 9223372036854775807 - 1 + 604800000
+  requires activity != 0 && activity != 1 && activity != 2 ==> now >= 0 - 9223372036854775807 - 1 + 2592000000
+  ensures result == (
+    (len(states) == 0 || (has_stat && (exists k in 0..len(states): (states[k] == 0 && attention > 0 || states[k] == 1 && running > 0 ||
+            states[k] == 2 && unread > 0 || (states[k] < 0 || states[k] > 2) && failed > 0)))) &&
+    (activity == 0 || 
+       (activity == 1 && ((has_stat && last_active >= day_start) || (!has_stat && 0 >= day_start))) ||
+       (activity == 2 && ((has_stat && last_active >= now - 604800000) || (!has_stat && 0 >= now - 604800000))) ||
+       (activity != 0 && activity != 1 && activity != 2 && ((has_stat && last_active >= now - 2592000000) || (!has_stat && 0 >= now - 2592000000)))) &&
+    (n_groups == 0 || group_hit))
+{
+    if len(states) != 0 {
+        if !has_stat { return false; }
+        let mut hit: bool = false;
+        let mut i: i64 = 0;
+        while i < len(states) && !hit
+          invariant 0 <= i && i <= len(states)
+          invariant hit == (exists k in 0..i: (states[k] == 0 && attention > 0 || states[k] == 1 && running > 0 ||
+            states[k] == 2 && unread > 0 || (states[k] < 0 || states[k] > 2) && failed > 0))
+          decreases len(states) - i
+        {
+            let state: i64 = states[i];
+            if state == 0 { hit = attention > 0; }
+            else if state == 1 { hit = running > 0; }
+            else if state == 2 { hit = unread > 0; }
+            else { hit = failed > 0; }
+            i = i + 1;
+        }
+        if !hit { return false; }
+    }
+    if activity != 0 {
+        let cutoff: i64 = since(activity, now, day_start);
+        let mut at: i64 = 0;
+        if has_stat { at = last_active; }
+        if at < cutoff { return false; }
+    }
+    if n_groups != 0 && !group_hit { return false; }
+    return true;
+}
