@@ -1,0 +1,601 @@
+pub fn group_code(kind: str) -> i64
+    ensures (string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "plan") || string_eq(kind, "delegation")) ==> result == 0
+    ensures (string_eq(kind, "result") || string_eq(kind, "ended")) ==> result == 2
+    ensures !((string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "plan") || string_eq(kind, "delegation")) || (string_eq(kind, "result") || string_eq(kind, "ended"))) ==> result == 1
+{
+    if string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "plan") || string_eq(kind, "delegation") { return 0; }
+    if string_eq(kind, "result") || string_eq(kind, "ended") { return 2; }
+    return 1;
+}
+
+fn space(text: str, i: usize) -> usize
+    requires i < len(text)
+    ensures result <= 3 && result <= len(text) - i64(i)
+    ensures result != 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i) + i64(result))
+    ensures 33 <= text[i64(i)] && text[i64(i)] <= 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let x: u8 = b[i];
+    if (9 <= x && x <= 13) || x == 32 { return 1; }
+    if i + 1 >= usize(len(b)) { return 0; }
+    let y: u8 = b[i + 1];
+    if x == 194 && y == 160 { return 2; }
+    if i + 2 >= usize(len(b)) { return 0; }
+    let z: u8 = b[i + 2];
+    if x == 225 && y == 154 && z == 128 { return 3; }
+    if x == 226 && y == 128 && ((128 <= z && z <= 138) || z == 168 || z == 169 || z == 175) { return 3; }
+    if x == 226 && y == 129 && z == 159 { return 3; }
+    if x == 227 && y == 128 && z == 128 { return 3; }
+    if x == 239 && y == 187 && z == 191 { return 3; }
+    return 0;
+}
+
+fn skip_space(text: str, start: usize) -> usize
+    requires start <= len(text) && is_char_boundary(text, i64(start))
+    ensures start <= result && result <= len(text)
+    ensures is_char_boundary(text, i64(result))
+    ensures start < len(text) && 33 <= text[i64(start)] && text[i64(start)] <= 127 ==> result == start
+{
+    let mut i: usize = start;
+    while i < usize(len(text))
+        invariant start <= i && i <= len(text) && is_char_boundary(text, i64(i))
+        invariant start < len(text) && 33 <= text[i64(start)] && text[i64(start)] <= 127 ==> i == start
+        decreases len(text) - i64(i)
+    {
+        let width: usize = space(text, i);
+        if width == 0 { break; }
+        i = i + width;
+    }
+    return i;
+}
+
+fn cut_end(text: str, limit: usize, utf16: bool) -> usize
+    requires limit <= 80
+    ensures result <= len(text) && result <= 4 * i64(limit)
+    ensures is_char_boundary(text, i64(result))
+    ensures len(text) == 0 || limit == 0 ==> result == 0
+    ensures (forall k in 0..len(text): text[k] < 128) && len(text) <= limit ==> result == len(text)
+    ensures (forall k in 0..len(text): text[k] < 128) && len(text) >= limit ==> result == limit
+    ensures 2 * len(text) <= limit ==> result == len(text)
+{
+    let b: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut left: usize = limit;
+    while i < usize(len(b))
+        invariant i <= len(b) && len(b) == len(text) && left <= limit
+        invariant is_char_boundary(text, i64(i))
+        invariant i64(i) <= 4 * (i64(limit) - i64(left))
+        invariant i64(limit) - i64(left) <= 2 * i64(i)
+        invariant (forall k in 0..len(text): text[k] < 128) ==> i == limit - left
+        decreases len(b) - i64(i)
+    {
+        let x: u8 = b[i];
+        let mut units: usize = 1;
+        if utf16 && x >= 240 { units = 2; }
+        if left < units { return i; }
+        left = left - units;
+        let mut width: usize = 1;
+        if x >= 240 { width = 4; }
+        else if x >= 224 { width = 3; }
+        else if x >= 192 { width = 2; }
+        i = i + width;
+    }
+    return i;
+}
+
+fn find(b: [u8], start: usize, needle: u8) -> usize
+    requires start <= usize(len(b))
+    ensures start <= result && result <= usize(len(b))
+    ensures result < len(b) ==> b[result] == i64(needle)
+{
+    let mut i: usize = start;
+    while i < usize(len(b))
+        invariant start <= i && i <= usize(len(b))
+        decreases len(b) - i64(i)
+    {
+        if u8(b[i]) == needle { return i; }
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn clip_chars(text: str) -> String ! alloc
+    requires len(text) <= 1099511627775
+    ensures len(result) <= len(text)
+    ensures len(result) <= 320
+    ensures len(text) == 1 && 33 <= text[0] && text[0] <= 127 ==> len(result) == 1
+{
+    let b: ref [u8] = str_bytes(text);
+    let start: usize = skip_space(text, 0);
+    let mut end: usize = start;
+    let mut i: usize = start;
+    while i < usize(len(b))
+        invariant start <= end && end <= i && i <= usize(len(b)) && len(b) == len(text)
+        invariant end == i || is_char_boundary(text, i64(end))
+        invariant len(text) == 1 && 33 <= text[0] && text[0] <= 127 ==> end == i
+        decreases len(b) - i64(i)
+    {
+        let width: usize = space(text, i);
+        if width != 0 {
+            i = i + width;
+        } else {
+            i = i + 1;
+            end = i;
+        }
+    }
+    let trimmed: ref str = subview(text, i64(start), i64(end));
+    let cut: usize = cut_end(trimmed, 80, false);
+    return string_from(subview(trimmed, i64(0), i64(cut)));
+}
+
+fn links(line: str, take buffer: String) -> String ! alloc
+    requires len(line) <= 1099511627775
+    ensures len(result) <= len(line)
+    ensures len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> len(result) == 1 && result[0] == line[0]
+{
+    let mut out: String = move buffer;
+    let b: ref [u8] = str_bytes(line);
+    let n: usize = usize(len(b));
+    let mut i: usize = 0;
+    let mut run: usize = 0;
+    // Cache the next closing delimiters so failed openings never rescan a suffix.
+    let mut bracket: usize = 0;
+    let mut paren: usize = 0;
+    out = string_truncate(move out, 0);
+    while i < n
+        invariant run <= i && i <= n && bracket <= n && paren <= n && len(out) <= run && n == len(line)
+        invariant is_char_boundary(line, i64(run))
+        invariant len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> run == 0
+        invariant bracket < n && bracket != 0 ==> b[bracket] == 93
+        invariant paren < n && paren != 0 ==> b[paren] == 41
+        decreases n - i
+    {
+        let mut open: usize = i;
+        if b[i] == 33 && i + 1 < n && b[i + 1] == 91 { open = i + 1; }
+        if b[open] == 91 {
+            if bracket <= open { bracket = find(b, open + 1, 93); }
+            if bracket + 1 < n && b[bracket + 1] == 40 {
+                if paren <= bracket + 1 { paren = find(b, bracket + 2, 41); }
+                if paren < n {
+                    out = string_push_str(move out, subview(line, i64(run), i64(i)));
+                    out = string_push_str(move out, subview(line, i64(open + 1), i64(bracket)));
+                    i = paren + 1;
+                    run = i;
+                    continue;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    out = string_push_str(move out, subview(line, i64(run), i64(n)));
+    return move out;
+}
+
+fn digit(byte: u8) -> bool
+    ensures result == (48 <= byte && byte <= 57)
+{
+    return 48 <= byte && byte <= 57;
+}
+
+fn marker_end(line: str) -> usize
+    ensures len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> result == 0
+    ensures result <= len(line)
+    ensures is_char_boundary(line, i64(result))
+{
+    let b: ref [u8] = str_bytes(line);
+    let n: usize = usize(len(b));
+    let mut start: usize = skip_space(line, 0);
+    let mut end: usize = 0;
+    while start < n
+        invariant end <= start && start <= n && n == len(line)
+        invariant is_char_boundary(line, i64(end)) && is_char_boundary(line, i64(start))
+        invariant len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> end == 0 && start == 0
+        decreases n - start
+    {
+        let x: u8 = b[start];
+        let mut i: usize = start;
+        if x == 62 {
+            while i < n && b[i] == 62
+                invariant start <= i && i <= n && (i > start ==> b[i - 1] < 128)
+                decreases n - i
+            {
+                i = i + 1;
+            }
+            i = skip_space(line, i);
+        } else {
+            if x == 35 {
+                while i < n && b[i] == 35
+                    invariant start <= i && i <= n && (i > start ==> b[i - 1] < 128)
+                    decreases n - i
+                {
+                    i = i + 1;
+                }
+                if i - start > 6 { break; }
+            } else if x == 45 || x == 42 || x == 43 {
+                i = i + 1;
+            } else if digit(x) {
+                while i < n && digit(u8(b[i]))
+                    invariant start <= i && i <= n && (i > start ==> b[i - 1] < 128)
+                    decreases n - i
+                {
+                    i = i + 1;
+                }
+                if i == n || (b[i] != 46 && b[i] != 41) { break; }
+                i = i + 1;
+            } else {
+                break;
+            }
+            let after: usize = skip_space(line, i);
+            if after == i { break; }
+            i = after;
+        }
+        end = i;
+        start = i;
+    }
+    return end;
+}
+
+fn clean(line: str, start: usize, take buffer: String) -> String ! alloc
+    requires start <= len(line) && is_char_boundary(line, i64(start)) && len(line) <= 1099511627775
+    ensures len(result) <= len(line)
+    ensures start == 0 && len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> len(result) == 1 && result[0] == line[0]
+{
+    let mut out: String = move buffer;
+    let b: ref [u8] = str_bytes(line);
+    let n: usize = usize(len(b));
+    let mut i: usize = start;
+    let mut run: usize = start;
+    // Delay whitespace until a kept byte follows it, including across removed markup.
+    let mut pending: bool = false;
+    out = string_truncate(move out, 0);
+    while i < n
+        invariant start <= run && run <= i && i <= n && n == len(line) && len(out) <= run - start
+        invariant pending ==> len(out) < run - start
+        invariant start == 0 && len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> run == 0
+        invariant is_char_boundary(line, i64(run))
+        decreases n - i
+    {
+        let x: u8 = b[i];
+        let mut width: usize = space(line, i);
+        let whitespace: bool = width != 0;
+        if x == 96 || x == 42 || x == 126 || x == 124 {
+            width = 1;
+        } else if x == 95 && i + 1 < n && b[i + 1] == 95 {
+            let mut end: usize = i + 2;
+            while end < n && b[end] == 95
+                invariant i + 2 <= end && end <= n && b[end - 1] == 95
+                decreases n - end
+            {
+                end = end + 1;
+            }
+            width = end - i;
+        }
+        if width != 0 {
+            out = string_push_str(move out, subview(line, i64(run), i64(i)));
+            if whitespace && len(out) != 0 { pending = true; }
+            i = i + width;
+            run = i;
+        } else {
+            if pending {
+                out = string_push_str(move out, " ");
+                pending = false;
+            }
+            i = i + 1;
+        }
+    }
+    out = string_push_str(move out, subview(line, i64(run), i64(n)));
+    return move out;
+}
+
+fn counts(line: str) -> bool
+    ensures len(line) == 0 ==> !result
+    ensures len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> result
+{
+    let b: ref [u8] = str_bytes(line);
+    let mut i: usize = 0;
+    while i < usize(len(b))
+        invariant i <= usize(len(b))
+        invariant len(line) == 1 && 65 <= line[0] && line[0] <= 90 ==> i == 0
+        decreases len(b) - i64(i)
+    {
+        let x: u8 = b[i];
+        if digit(x) || (65 <= x && x <= 90) || (97 <= x && x <= 122) || x >= 128 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn line_end(b: [u8], start: usize, stop: usize) -> usize
+    requires start <= stop && stop <= usize(len(b))
+    ensures start <= result && result <= stop
+    ensures result < stop ==> b[result] == 13
+{
+    if stop < usize(len(b)) && stop > start && b[stop - 1] == 13 { return stop - 1; }
+    return stop;
+}
+
+pub fn reply_line(text: str) -> String ! alloc
+    requires len(text) <= 1099511627775
+    ensures len(result) <= len(text)
+    ensures len(result) <= 320
+    ensures len(text) == 1 && 65 <= text[0] && text[0] <= 90 ==> len(result) == 1
+{
+    let b: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(b));
+    let mut start: usize = 0;
+    let mut fenced: bool = false;
+    let mut linked: String = string_new();
+    let mut cleaned: String = string_new();
+    while start < n
+        invariant start <= n && n == len(text) && is_char_boundary(text, i64(start))
+        invariant len(text) == 1 && 65 <= text[0] && text[0] <= 90 ==> start == 0 && !fenced
+        decreases n - start
+    {
+        let stop: usize = find(b, start, 10);
+        let end: usize = line_end(b, start, stop);
+        let raw: ref str = subview(text, i64(start), i64(end));
+        let raw_bytes: ref [u8] = str_bytes(raw);
+        let prefix: usize = skip_space(raw, 0);
+        if prefix + 2 < usize(len(raw_bytes)) &&
+            ((raw_bytes[prefix] == 96 && raw_bytes[prefix + 1] == 96 && raw_bytes[prefix + 2] == 96) ||
+             (raw_bytes[prefix] == 126 && raw_bytes[prefix + 1] == 126 && raw_bytes[prefix + 2] == 126)) {
+            fenced = !fenced;
+        } else if !fenced {
+            linked = links(raw, move linked);
+            cleaned = clean(linked, marker_end(linked), move cleaned);
+            if counts(cleaned) { return clip_chars(cleaned); }
+        }
+        if stop == n { break; }
+        start = stop + 1;
+    }
+    return string_new();
+}
+
+pub fn error_line(text: str) -> String ! alloc
+    requires len(text) <= 1099511627775
+    ensures len(result) <= len(text)
+    ensures len(result) <= 320
+    ensures len(text) == 1 && 33 <= text[0] && text[0] <= 127 ==> len(result) == 1
+{
+    let b: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(b));
+    let mut start: usize = 0;
+    while start < n
+        invariant start <= n && n == len(text) && is_char_boundary(text, i64(start))
+        invariant len(text) == 1 && 33 <= text[0] && text[0] <= 127 ==> start == 0
+        decreases n - start
+    {
+        let stop: usize = find(b, start, 10);
+        let end: usize = line_end(b, start, stop);
+        let raw: ref str = subview(text, i64(start), i64(end));
+        if skip_space(raw, 0) < usize(len(raw)) { return clip_chars(raw); }
+        if stop == n { break; }
+        start = stop + 1;
+    }
+    return string_new();
+}
+
+fn suffix_text(suffix: i64) -> str
+    ensures suffix == 1 ==> len(result) == 6
+    ensures suffix != 1 ==> len(result) == 4
+{
+    if suffix == 1 { return "checks"; }
+    return "done";
+}
+
+fn key_fits(host_end: usize, session_id: str, tail: str) -> bool
+    requires host_end <= 32 && len(tail) <= 6
+    ensures result == (7 + i64(host_end) + len(session_id) + len(tail) <= 64)
+{
+    return len(session_id) <= 64 - (7 + i64(host_end) + len(tail));
+}
+
+pub fn done_key_fits(host_id: str, session_id: str, suffix: i64) -> bool
+    ensures (forall k in 0..len(host_id): host_id[k] < 128) && len(host_id) <= 8 && suffix != 1 ==> result == (len(session_id) + len(host_id) <= 53)
+    ensures (forall k in 0..len(host_id): host_id[k] < 128) && len(host_id) <= 8 && suffix == 1 ==> result == (len(session_id) + len(host_id) <= 51)
+    ensures (forall k in 0..len(host_id): host_id[k] < 128) && len(host_id) >= 8 && suffix != 1 ==> result == (len(session_id) <= 45)
+    ensures (forall k in 0..len(host_id): host_id[k] < 128) && len(host_id) >= 8 && suffix == 1 ==> result == (len(session_id) <= 43)
+    ensures len(session_id) > 53 ==> !result
+    ensures len(session_id) + len(host_id) <= 51 ==> result
+    ensures result ==> len(session_id) <= 53
+{
+    let host_end: usize = cut_end(host_id, 8, true);
+    let tail: str = suffix_text(suffix);
+    return key_fits(host_end, session_id, tail);
+}
+
+fn key_session(fits: bool, session_id: str, digest: str) -> ref str from(session_id, digest)
+    requires len(digest) >= 16 && is_char_boundary(digest, 16)
+    ensures fits ==> len(result) == len(session_id)
+    ensures !fits ==> len(result) == 16
+{
+    if fits { return session_id; }
+    return subview(digest, 0, 16);
+}
+
+pub fn done_key(host_id: str, session_id: str, suffix: i64, digest: str) -> String ! alloc
+    requires len(digest) >= 16 && is_char_boundary(digest, 16)
+    ensures 11 <= len(result) && len(result) <= 64
+{
+    let host_end: usize = cut_end(host_id, 8, true);
+    let tail: str = suffix_text(suffix);
+    let session: ref str = key_session(key_fits(host_end, session_id, tail), session_id, digest);
+    let mut out: String = string_with_capacity(7 + i64(host_end) + len(session) + len(tail));
+    out = string_push_str(move out, "lair:");
+    out = string_push_str(move out, subview(host_id, i64(0), i64(host_end)));
+    out = string_push_str(move out, ":");
+    out = string_push_str(move out, session);
+    out = string_push_str(move out, ":");
+    out = string_push_str(move out, tail);
+    return move out;
+}
+
+pub fn passes_prefs(kind: str, approvals_off: bool, questions_off: bool, issues: bool, minor: bool,
+                    result_mode: i64, participated: bool) -> bool
+    ensures string_eq(kind, "approval") ==> result == !approvals_off
+    ensures string_eq(kind, "question") ==> result == !questions_off
+    ensures (string_eq(kind, "checks") || string_eq(kind, "failed") || string_eq(kind, "unknown") || string_eq(kind, "budget")) ==> result == issues
+    ensures (string_eq(kind, "held") || string_eq(kind, "ended")) ==> result == minor
+    ensures string_eq(kind, "result") ==> result == (result_mode == 0 || (result_mode == 1 && participated))
+    ensures !(string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "checks") || string_eq(kind, "failed") || string_eq(kind, "unknown") || string_eq(kind, "budget") || string_eq(kind, "held") || string_eq(kind, "ended") || string_eq(kind, "result")) ==> result
+{
+    if string_eq(kind, "approval") { return !approvals_off; }
+    if string_eq(kind, "question") { return !questions_off; }
+    if string_eq(kind, "checks") || string_eq(kind, "failed") || string_eq(kind, "unknown") || string_eq(kind, "budget") { return issues; }
+    if string_eq(kind, "held") || string_eq(kind, "ended") { return minor; }
+    if string_eq(kind, "result") { return result_mode == 0 || (result_mode == 1 && participated); }
+    return true;
+}
+
+pub fn body_key_code(kind: str, has_prefs: bool) -> i64
+    ensures string_eq(kind, "approval") ==> result == 0
+    ensures string_eq(kind, "question") ==> result == 1
+    ensures string_eq(kind, "failed") ==> result == 2
+    ensures string_eq(kind, "unknown") ==> result == 3
+    ensures string_eq(kind, "result") ==> result == 4
+    ensures string_eq(kind, "held") ==> result == 5
+    ensures string_eq(kind, "delegation") ==> result == 6
+    ensures string_eq(kind, "ended") ==> result == 7
+    ensures string_eq(kind, "plan") ==> result == 8
+    ensures string_eq(kind, "budget") ==> result == 9
+    ensures string_eq(kind, "checks") && has_prefs ==> result == 10
+    ensures !((string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "failed") || string_eq(kind, "unknown") || string_eq(kind, "result") || string_eq(kind, "held") || string_eq(kind, "delegation") || string_eq(kind, "ended") || string_eq(kind, "plan") || string_eq(kind, "budget")) || (string_eq(kind, "checks") && has_prefs)) ==> result == 11
+{
+    if string_eq(kind, "approval") { return 0; }
+    if string_eq(kind, "question") { return 1; }
+    if string_eq(kind, "failed") { return 2; }
+    if string_eq(kind, "unknown") { return 3; }
+    if string_eq(kind, "result") { return 4; }
+    if string_eq(kind, "held") { return 5; }
+    if string_eq(kind, "delegation") { return 6; }
+    if string_eq(kind, "ended") { return 7; }
+    if string_eq(kind, "plan") { return 8; }
+    if string_eq(kind, "budget") { return 9; }
+    if string_eq(kind, "checks") && has_prefs { return 10; }
+    return 11;
+}
+
+pub fn push_plan(kind: str, has_prefs: bool, content: i64, channels_one: bool,
+                 has_session_id: bool, has_line: bool, has_event_id: bool, has_outcome: bool) -> Vec<i64> ! alloc
+    ensures len(result) == 11
+    ensures string_eq(kind, "approval") ==> result[7] == 0
+    ensures string_eq(kind, "question") ==> result[7] == 1
+    ensures string_eq(kind, "failed") ==> result[7] == 2
+    ensures string_eq(kind, "unknown") ==> result[7] == 3
+    ensures string_eq(kind, "result") ==> result[7] == 4
+    ensures string_eq(kind, "held") ==> result[7] == 5
+    ensures string_eq(kind, "delegation") ==> result[7] == 6
+    ensures string_eq(kind, "ended") ==> result[7] == 7
+    ensures string_eq(kind, "plan") ==> result[7] == 8
+    ensures string_eq(kind, "budget") ==> result[7] == 9
+    ensures string_eq(kind, "checks") && has_prefs ==> result[7] == 10
+    ensures !(string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "failed") || string_eq(kind, "unknown") || string_eq(kind, "result") || string_eq(kind, "held") || string_eq(kind, "delegation") || string_eq(kind, "ended") || string_eq(kind, "plan") || string_eq(kind, "budget") || (string_eq(kind, "checks") && has_prefs)) ==> result[7] == 11
+    ensures !has_prefs ==> result[1] == 0 && result[2] == 0 && result[3] == 1 && result[4] == 0 && result[5] == 0 && result[6] == 0 && result[8] == 0 && result[9] == 0 && result[10] == 1
+    ensures !has_prefs && (string_eq(kind, "approval") || string_eq(kind, "question")) ==> result[0] == 0
+    ensures !has_prefs && !(string_eq(kind, "approval") || string_eq(kind, "question")) ==> result[0] == 1
+    ensures has_prefs ==> result[4] == 1 && result[10] == 0
+    ensures has_prefs && channels_one && (string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "plan") || string_eq(kind, "delegation")) ==> result[1] == 1
+    ensures has_prefs && channels_one && !(string_eq(kind, "approval") || string_eq(kind, "question") || string_eq(kind, "plan") || string_eq(kind, "delegation") || string_eq(kind, "result") || string_eq(kind, "ended")) ==> result[1] == 2
+    ensures has_prefs && channels_one && (string_eq(kind, "result") || string_eq(kind, "ended")) ==> result[1] == 3
+    ensures has_prefs && !channels_one ==> result[1] == 0
+    ensures has_prefs && (string_eq(kind, "result") || string_eq(kind, "ended")) ==> result[0] == 2 && result[2] == 1 && result[3] == 0
+    ensures has_prefs && !(string_eq(kind, "result") || string_eq(kind, "ended")) ==> result[0] == 0 && result[2] == 2 && result[3] == 1
+    ensures has_prefs && ((string_eq(kind, "result") || string_eq(kind, "ended")) && has_session_id) ==> result[5] == 1
+    ensures has_prefs && !((string_eq(kind, "result") || string_eq(kind, "ended")) && has_session_id) ==> result[5] == 0
+    ensures has_prefs && (content == 2 && has_line) ==> result[6] == 1
+    ensures has_prefs && !(content == 2 && has_line) ==> result[6] == 0
+    ensures has_prefs && (has_event_id) ==> result[8] == 1
+    ensures has_prefs && !(has_event_id) ==> result[8] == 0
+    ensures has_prefs && (string_eq(kind, "checks") && has_outcome) ==> result[9] == 1
+    ensures has_prefs && !(string_eq(kind, "checks") && has_outcome) ==> result[9] == 0
+{
+    let body: i64 = body_key_code(kind, has_prefs);
+    if !has_prefs {
+        let mut priority: i64 = 1;
+        if string_eq(kind, "approval") || string_eq(kind, "question") { priority = 0; }
+        let mut out: Vec<i64> = vec_new::<i64>();
+        vec_reserve::<i64>(inout out, 11);
+        out = vec_push::<i64>(move out, priority);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, body);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 1);
+        return move out;
+    }
+    let group: i64 = group_code(kind);
+    let mut channel: i64 = 0;
+    if channels_one { channel = group + 1; }
+    let mut line: i64 = 0;
+    if content == 2 && has_line { line = 1; }
+    let mut event: i64 = 0;
+    if has_event_id { event = 1; }
+    let mut outcome: i64 = 0;
+    if string_eq(kind, "checks") && has_outcome { outcome = 1; }
+    if group == 2 {
+        let mut tag: i64 = 0;
+        if has_session_id { tag = 1; }
+        let mut out: Vec<i64> = vec_new::<i64>();
+        vec_reserve::<i64>(inout out, 11);
+        out = vec_push::<i64>(move out, 2);
+        out = vec_push::<i64>(move out, channel);
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, tag);
+        out = vec_push::<i64>(move out, line);
+        out = vec_push::<i64>(move out, body);
+        out = vec_push::<i64>(move out, event);
+        out = vec_push::<i64>(move out, outcome);
+        out = vec_push::<i64>(move out, 0);
+        return move out;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 11);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, channel);
+    out = vec_push::<i64>(move out, 2);
+    out = vec_push::<i64>(move out, 1);
+    out = vec_push::<i64>(move out, 1);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, line);
+    out = vec_push::<i64>(move out, body);
+    out = vec_push::<i64>(move out, event);
+    out = vec_push::<i64>(move out, outcome);
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+}
+
+pub fn push_title(title: str, has_prefs: bool, include_title: bool, content: i64) -> String ! alloc
+    requires len(title) <= 1099511627775
+    ensures len(result) <= len(title)
+    ensures len(result) <= 320
+    ensures (has_prefs && content == 0) || (!has_prefs && !include_title) ==> len(result) == 0
+    ensures !has_prefs && include_title && len(title) == 1 ==> len(result) == 1
+{
+    if has_prefs {
+        if content == 0 { return string_new(); }
+        let end: usize = cut_end(title, 80, true);
+        return clip_chars(subview(title, i64(0), i64(end)));
+    }
+    if !include_title { return string_new(); }
+    let end: usize = cut_end(title, 80, true);
+    return string_from(subview(title, i64(0), i64(end)));
+}
+
+pub fn progress_fields(has_steps: bool, step: str) -> i64
+    ensures !has_steps && len(step) == 0 ==> result == 0
+    ensures has_steps && len(step) == 0 ==> result == 1
+    ensures !has_steps && len(step) != 0 ==> result == 2
+    ensures has_steps && len(step) != 0 ==> result == 3
+{
+    let mut bits: i64 = 0;
+    if has_steps { bits = 1; }
+    if len(step) != 0 { bits = bits + 2; }
+    return bits;
+}
