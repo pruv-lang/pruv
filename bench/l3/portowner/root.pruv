@@ -1,0 +1,264 @@
+fn field_end(text: str, start: usize, end: usize, delimiter: u8) -> usize
+  requires start <= end && end <= usize(len(text))
+  ensures start <= result && result <= end
+  ensures result < end ==> text[i64(result)] == i64(delimiter)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut at: usize = start;
+    while at < end && u8(bytes[at]) != delimiter
+      invariant start <= at && at <= end
+      decreases end - at
+    {
+        at = at + 1;
+    }
+    return at;
+}
+
+fn pid_value(text: str, start: usize, end: usize) -> i64
+  requires start <= end && end <= usize(len(text))
+  ensures -1 <= result && result < 1000000000000000
+  ensures start == end ==> result == 0
+  ensures (end == start + 1 && text[i64(start)] == 48) ==> result == 0
+{
+    if end - start > 15 { return -1; }
+    let bytes: ref [u8] = str_bytes(text);
+    let mut pid: i64 = 0;
+    let mut at: usize = start;
+    while at < end
+      invariant start <= at && at <= end
+      invariant 0 <= pid
+      invariant (at == start + 1 && text[i64(start)] == 48) ==> pid == 0
+      invariant (at - start == 0 ==> pid < 1)
+      invariant (at - start == 1 ==> pid < 10)
+      invariant (at - start == 2 ==> pid < 100)
+      invariant (at - start == 3 ==> pid < 1000)
+      invariant (at - start == 4 ==> pid < 10000)
+      invariant (at - start == 5 ==> pid < 100000)
+      invariant (at - start == 6 ==> pid < 1000000)
+      invariant (at - start == 7 ==> pid < 10000000)
+      invariant (at - start == 8 ==> pid < 100000000)
+      invariant (at - start == 9 ==> pid < 1000000000)
+      invariant (at - start == 10 ==> pid < 10000000000)
+      invariant (at - start == 11 ==> pid < 100000000000)
+      invariant (at - start == 12 ==> pid < 1000000000000)
+      invariant (at - start == 13 ==> pid < 10000000000000)
+      invariant (at - start == 14 ==> pid < 100000000000000)
+      invariant (at - start == 15 ==> pid < 1000000000000000)
+      decreases end - at
+    {
+        let byte: u8 = u8(bytes[at]);
+        if byte < 48 || byte > 57 { return -1; }
+        pid = pid * 10 + (i64(byte) - 48);
+        at = at + 1;
+    }
+    return pid;
+}
+
+pub fn parse_lsof(text: str) -> Vec<i64> ! alloc
+  requires len(text) <= 219902325555
+  ensures len(result) % 5 == 0
+  ensures forall j in 0..len(result): 0 <= result[j] && (j % 5 != 0 ==> result[j] <= len(text)) && (j % 5 != 0 && j % 5 % 2 == 1 && j + 1 < len(result) ==> result[j] <= result[j + 1])
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures (len(text) == 1 && text[0] == 112) ==> len(result) == 5 && result[0] == 0 && result[1] == 0 && result[2] == 0 && result[3] == 0 && result[4] == 0
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(text));
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut at: usize = 0;
+    while at < n
+      invariant at <= n
+      invariant at == 0 ==> len(out) == 0
+      invariant len(out) <= 5 * i64(at)
+      invariant len(out) % 5 == 0
+      invariant forall j in 0..len(out): 0 <= out[j] && (j % 5 != 0 ==> out[j] <= len(text)) && (j % 5 != 0 && j % 5 % 2 == 1 && j + 1 < len(out) ==> out[j] <= out[j + 1])
+      invariant (len(text) == 1 && text[0] == 112 && at > 0) ==> len(out) == 5 && out[0] == 0 && out[1] == 0 && out[2] == 0 && out[3] == 0 && out[4] == 0
+      decreases n - at
+    {
+        let end: usize = field_end(text, at, n, 10);
+        let tag: u8 = u8(bytes[at]);
+        let value: usize = at + 1;
+        at = end;
+        if at < n { at = at + 1; }
+        if tag != 112 { continue; }
+        let pid: i64 = pid_value(text, value, end);
+        if pid < 0 { continue; }
+
+        // Consume this record up to the next p line, leaving that line unread.
+        let mut ns: usize = 0;
+        let mut ne: usize = 0;
+        let mut us: usize = 0;
+        let mut ue: usize = 0;
+        while at < n && bytes[at] != 112
+          invariant value <= end && end <= at && at <= n
+          invariant at > 0 && len(out) <= 5 * (i64(value) - 1)
+          invariant ns <= ne && ne <= n && us <= ue && ue <= n
+          invariant n == 1 ==> ns == 0 && ne == 0 && us == 0 && ue == 0
+          decreases n - at
+        {
+            let stop: usize = field_end(text, at, n, 10);
+            let key: u8 = u8(bytes[at]);
+            if key == 99 {
+                ns = 0;
+                ne = 0;
+                if at + 1 < stop {
+                    ns = at + 1;
+                    ne = stop;
+                }
+            }
+            if key == 117 {
+                us = 0;
+                ue = 0;
+                if at + 1 < stop {
+                    us = at + 1;
+                    ue = stop;
+                }
+            }
+            at = stop;
+            if at < n { at = at + 1; }
+        }
+        out = vec_push::<i64>(move out, pid);
+        out = vec_push::<i64>(move out, i64(ns));
+        out = vec_push::<i64>(move out, i64(ne));
+        out = vec_push::<i64>(move out, i64(us));
+        out = vec_push::<i64>(move out, i64(ue));
+    }
+    return move out;
+}
+
+fn name_end(text: str, start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(text))
+  ensures start <= result && result <= end
+{
+    let bytes: ref [u8] = str_bytes(text);
+    if end - start >= 4 && bytes[end - 4] == 46
+        && (bytes[end - 3] == 101 || bytes[end - 3] == 69)
+        && (bytes[end - 2] == 120 || bytes[end - 2] == 88)
+        && (bytes[end - 1] == 101 || bytes[end - 1] == 69)
+    {
+        return end - 4;
+    }
+    return end;
+}
+
+pub fn parse_windows(text: str) -> Vec<i64> ! alloc
+  requires len(text) <= 157073089682
+  ensures len(result) % 7 == 0
+  ensures forall j in 0..len(result): 0 <= result[j] && (j % 7 != 0 ==> result[j] <= len(text)) && (j % 7 != 0 && j % 7 % 2 == 1 && j + 1 < len(result) ==> result[j] <= result[j + 1])
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures (len(text) == 1 && text[0] == 48) ==> len(result) == 7 && result[0] == 0 && result[1] == 0 && result[2] == 0 && result[3] == 0 && result[4] == 0 && result[5] == 0 && result[6] == 0
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(text));
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut at: usize = 0;
+    while at < n
+      invariant at <= n
+      invariant at == 0 ==> len(out) == 0
+      invariant len(out) <= 7 * i64(at)
+      invariant len(out) % 7 == 0
+      invariant forall j in 0..len(out): 0 <= out[j] && (j % 7 != 0 ==> out[j] <= len(text)) && (j % 7 != 0 && j % 7 % 2 == 1 && j + 1 < len(out) ==> out[j] <= out[j + 1])
+      invariant (len(text) == 1 && text[0] == 48 && at > 0) ==> len(out) == 7 && out[0] == 0 && out[1] == 0 && out[2] == 0 && out[3] == 0 && out[4] == 0 && out[5] == 0 && out[6] == 0
+      decreases n - at
+    {
+        let start: usize = at;
+        let mut end: usize = field_end(text, start, n, 10);
+        at = end;
+        if end < n {
+            at = end + 1;
+            if end > start && bytes[end - 1] == 13 { end = end - 1; }
+        }
+        let pe: usize = field_end(text, start, end, 9);
+        if pe == start { continue; }
+        let pid: i64 = pid_value(text, start, pe);
+        if pid < 0 { continue; }
+
+        let mut ns: usize = 0;
+        let mut ne: usize = 0;
+        let mut ds: usize = 0;
+        let mut de: usize = 0;
+        let mut us: usize = 0;
+        let mut ue: usize = 0;
+        if pe < end {
+            let name: usize = pe + 1;
+            let name_stop: usize = field_end(text, name, end, 9);
+            let trimmed: usize = name_end(text, name, name_stop);
+            if name < trimmed {
+                ns = name;
+                ne = trimmed;
+            }
+            if name_stop < end {
+                let domain: usize = name_stop + 1;
+                let domain_stop: usize = field_end(text, domain, end, 9);
+                if domain < domain_stop {
+                    ds = domain;
+                    de = domain_stop;
+                }
+                if domain_stop < end {
+                    let user: usize = domain_stop + 1;
+                    let user_stop: usize = field_end(text, user, end, 9);
+                    if user < user_stop {
+                        us = user;
+                        ue = user_stop;
+                    }
+                }
+            }
+        }
+        out = vec_push::<i64>(move out, pid);
+        out = vec_push::<i64>(move out, i64(ns));
+        out = vec_push::<i64>(move out, i64(ne));
+        out = vec_push::<i64>(move out, i64(ds));
+        out = vec_push::<i64>(move out, i64(de));
+        out = vec_push::<i64>(move out, i64(us));
+        out = vec_push::<i64>(move out, i64(ue));
+    }
+    return move out;
+}
+
+fn uppercase(b: u8) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+    return b >= 65 && b <= 90;
+}
+
+fn append_lower(take initial: String, text: str) -> String ! alloc
+  requires len(initial) + len(text) < 1099511627772
+  ensures len(result) == len(initial) + len(text)
+{
+    ghost let base: i64 = len(initial);
+    let mut out: String = move initial;
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(text));
+    let mut at: usize = 0;
+    while at < n
+      invariant at <= n && is_char_boundary(text, i64(at)) && len(out) == base + i64(at)
+      decreases n - at
+    {
+        let mut stop: usize = at;
+        while stop < n && !uppercase(u8(bytes[stop]))
+          invariant at <= stop && stop <= n
+          decreases n - stop
+        {
+            stop = stop + 1;
+        }
+        out = string_push_str(move out, subview(text, i64(at), i64(stop)));
+        if stop < n {
+            out = string_push_char(move out, i64(bytes[stop]) + 32);
+            stop = stop + 1;
+        }
+        at = stop;
+    }
+    return move out;
+}
+
+pub fn windows_user(domain: str, user: str) -> String ! alloc
+  requires len(user) > 0 ==> len(domain) + 1 + len(user) < 1099511627772
+  ensures len(user) == 0 ==> len(result) == 0
+  ensures len(user) > 0 ==> len(result) == len(domain) + 1 + len(user)
+{
+    if len(user) == 0 { return string_new(); }
+    let mut out: String = string_with_capacity(len(domain) + 1 + len(user));
+    out = append_lower(move out, domain);
+    out = string_push_char(move out, 92);
+    out = append_lower(move out, user);
+    return move out;
+}
