@@ -1,0 +1,390 @@
+fn tail_width() -> i64
+  ensures result == 44
+{ return 44; }
+fn uuid_width() -> i64
+  ensures result == 36
+{ return 36; }
+
+fn escape_byte(b: i64) -> bool {
+    return b == 92 || b == 91 || b == 93;
+}
+
+fn title_end(text: str, at: i64) -> i64
+  requires 0 <= at
+  ensures result == -1 || (at + 2 <= result && result < len(text))
+  ensures result >= 0 ==> text[at] == 64 && text[at + 1] == 91 && text[result] == 93
+  ensures at + 2 < len(text) && text[at] == 64 && text[at + 1] == 91 && text[at + 2] == 93 ==> result == at + 2
+{
+    let n: i64 = len(text);
+    if at >= n || n - at < 2 || text[at] != 64 || text[at + 1] != 91 {
+        return -1;
+    }
+    let mut i: i64 = at + 2;
+    while i < n
+      invariant at + 2 <= i && i <= n
+      invariant at + 2 < n && text[at + 2] == 93 ==> i == at + 2
+      decreases n - i
+    {
+        let b: i64 = text[i];
+        if b == 93 { return i; }
+        if b == 91 || b == 10 { return -1; }
+        if b == 92 {
+            if i + 1 >= n || !escape_byte(text[i + 1]) { return -1; }
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn ref_at(text: str, at: i64) -> i64
+  requires 0 <= at
+  ensures result == -1 || (at + 46 <= result && result <= len(text))
+  ensures result >= 0 ==> text[at] == 64 && text[at + 1] == 91 && text[result - 44] == 93 && text[result - 1] == 41
+  ensures result >= 0 ==> is_char_boundary(text, at) && is_char_boundary(text, at + 2) && is_char_boundary(text, result - 44) && is_char_boundary(text, result)
+  ensures 0 <= at && at + 1 < len(text) && text[at] == 64 && text[at + 1] == 91 && at + 46 == len(text)
+    && text[at + 2] == 93 && text[at + 3] == 40 && text[at + 4] == 99 && text[at + 5] == 104
+    && text[at + 6] == 97 && text[at + 7] == 116 && text[at + 8] == 58 && text[at + 45] == 41
+    && (forall j in 0..36: ((j == 8 || j == 13 || j == 18 || j == 23) && text[at + 9 + j] == 45)
+        || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= text[at + 9 + j] && text[at + 9 + j] <= 57)
+        || (97 <= text[at + 9 + j] && text[at + 9 + j] <= 102)))) ==> result == len(text)
+{
+    let close: i64 = title_end(text, at);
+    if close < 0 { return -1; }
+    if len(text) - close < tail_width()
+        || text[close + 1] != 40 || text[close + 2] != 99
+        || text[close + 3] != 104 || text[close + 4] != 97
+        || text[close + 5] != 116 || text[close + 6] != 58
+        || text[close + 43] != 41
+    {
+        return -1;
+    }
+    let mut j: i64 = 0;
+    while j < uuid_width()
+      invariant 0 <= j && j <= 36
+      decreases 36 - j
+    {
+        let b: i64 = text[close + 7 + j];
+        if j == 8 || j == 13 || j == 18 || j == 23 {
+            if b != 45 { return -1; }
+        } else if !(48 <= b && b <= 57 || 97 <= b && b <= 102) {
+            return -1;
+        }
+        j = j + 1;
+    }
+    return (close + tail_width());
+}
+
+pub fn ref_open(text: str, from: i64) -> i64
+  requires 0 <= from
+  ensures result == -1 || (from <= result && result + 1 < len(text))
+  ensures result >= 0 ==> text[result] == 64 && text[result + 1] == 91
+  ensures forall k in 0..len(text): from <= k && k + 1 < len(text) && (result == -1 || k < result) ==> text[k] != 64 || text[k + 1] != 91
+{
+    let mut i: i64 = from;
+    while i < len(text)
+      invariant from <= i && (i <= len(text) || i == from)
+      invariant forall k in 0..len(text): from <= k && k < i && k + 1 < len(text) ==> text[k] != 64 || text[k + 1] != 91
+      decreases len(text) - i
+    {
+        if text[i] == 64 && i + 1 < len(text) && text[i + 1] == 91 {
+            return i;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn has_open(text: str) -> bool
+  ensures result == (exists k in 0..len(text): k + 1 < len(text) && text[k] == 64 && text[k + 1] == 91)
+{
+    return ref_open(text, 0) >= 0;
+}
+
+pub fn ref_candidates(text: str) -> Vec<i64> ! alloc
+  ensures len(result) % 3 == 0
+  ensures len(result) / 3 * 46 <= len(text)
+  ensures string_eq(text, "@[](chat:01234567-89ab-cdef-0123-456789abcdef)") ==> len(result) == 3 && result[0] == 0 && result[1] == 2 && result[2] == 46
+  ensures forall k in 0..(len(result) / 3): 0 <= result[3*k] && result[3*k] + 2 <= result[3*k+1] && result[3*k+1] + 44 == result[3*k+2] && result[3*k+2] <= len(text) && (k == 0 || result[3*k-1] <= result[3*k]) && is_char_boundary(text, result[3*k]) && is_char_boundary(text, result[3*k] + 2) && is_char_boundary(text, result[3*k+1]) && is_char_boundary(text, result[3*k+2])
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= i && i <= len(text)
+      invariant len(out) % 3 == 0 && len(out) / 3 * 46 <= i
+      invariant string_eq(text, "@[](chat:01234567-89ab-cdef-0123-456789abcdef)") && i > 0 ==> i == 46 && len(out) == 3 && out[0] == 0 && out[1] == 2 && out[2] == 46
+      invariant forall k in 0..(len(out) / 3): 0 <= out[3*k] && out[3*k] + 2 <= out[3*k+1] && out[3*k+1] + 44 == out[3*k+2] && out[3*k+2] <= i && (k == 0 || out[3*k-1] <= out[3*k]) && is_char_boundary(text, out[3*k]) && is_char_boundary(text, out[3*k] + 2) && is_char_boundary(text, out[3*k+1]) && is_char_boundary(text, out[3*k+2])
+      decreases len(text) - i
+    {
+        let end: i64 = ref_at(text, i);
+        if end < 0 {
+            i = i + 1;
+        } else {
+            let mut left: i64 = i;
+            while left > 0 && text[left - 1] == 92
+              invariant 0 <= left && left <= i
+              decreases left
+            {
+                left = left - 1;
+            }
+            if (i - left) % 2 == 0 {
+                out = vec_push::<i64>(move out, i);
+                out = vec_push::<i64>(move out, end - tail_width());
+                out = vec_push::<i64>(move out, end);
+            }
+            i = end;
+        }
+    }
+    return move out;
+}
+
+// Inputs are candidate triples from ref_candidates and one flag per triple.
+pub fn split_pieces(text: str, cands: [i64], accept: [i64]) -> Vec<i64> ! alloc
+  requires len(cands) % 3 == 0 && 2 * len(cands) + 3 <= 1099511627776
+  requires forall k in 0..(len(cands) / 3): 0 <= cands[3*k] && cands[3*k] + 2 <= cands[3*k+1] && cands[3*k+1] + 44 == cands[3*k+2] && cands[3*k+2] <= len(text) && (k == 0 || cands[3*k-1] <= cands[3*k]) && is_char_boundary(text, cands[3*k]) && is_char_boundary(text, cands[3*k] + 2) && is_char_boundary(text, cands[3*k+1]) && is_char_boundary(text, cands[3*k+2])
+  ensures len(result) % 3 == 0
+  ensures len(cands) == 0 && len(text) == 0 ==> len(result) == 0
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures len(text) > 0 ==> len(result) > 0
+  ensures len(text) > 0 && (len(cands) == 0 || (forall k in 0..len(accept): accept[k] == 0))
+    ==> len(result) == 3 && result[0] == 0 && result[1] == 0 && result[2] == len(text)
+  ensures forall k in 0..(len(result) / 3): 0 <= result[3*k+1] && result[3*k+1] < result[3*k+2] && result[3*k+2] <= len(text) && (result[3*k] == 0 || result[3*k+1] + 46 <= result[3*k+2]) && (k == 0 || result[3*k-1] == result[3*k+1]) && is_char_boundary(text, result[3*k+1]) && is_char_boundary(text, result[3*k+2]) && (result[3*k] == 0 || (is_char_boundary(text, result[3*k+1] + 2) && is_char_boundary(text, result[3*k+2] - 44)))
+  ensures len(result) > 0 ==> result[1] == 0 && result[len(result)-1] == len(text)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut cursor: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(accept) && i < len(cands) / 3
+      invariant 0 <= i && i <= len(accept) && i <= len(cands) / 3
+      invariant len(out) % 3 == 0 && len(out) <= 6 * i
+      invariant 0 <= cursor && cursor <= len(text) && (i == 0 || cursor <= cands[3*i-1])
+      invariant is_char_boundary(text, cursor)
+      invariant len(out) == 0 ==> cursor == 0
+      invariant (forall k in 0..len(accept): accept[k] == 0) ==> len(out) == 0 && cursor == 0
+      invariant len(out) > 0 ==> out[1] == 0 && out[len(out)-1] == cursor
+      invariant forall k in 0..(len(out) / 3): 0 <= out[3*k+1] && out[3*k+1] < out[3*k+2] && out[3*k+2] <= len(text) && (out[3*k] == 0 || out[3*k+1] + 46 <= out[3*k+2]) && (k == 0 || out[3*k-1] == out[3*k+1]) && is_char_boundary(text, out[3*k+1]) && is_char_boundary(text, out[3*k+2]) && (out[3*k] == 0 || (is_char_boundary(text, out[3*k+1] + 2) && is_char_boundary(text, out[3*k+2] - 44)))
+      decreases len(accept) - i
+    {
+        if accept[i] != 0 {
+            let at: i64 = cands[3 * i];
+            let end: i64 = cands[3 * i + 2];
+            if at > cursor {
+                out = vec_push::<i64>(move out, 0);
+                out = vec_push::<i64>(move out, cursor);
+                out = vec_push::<i64>(move out, at);
+            }
+            out = vec_push::<i64>(move out, 1);
+            out = vec_push::<i64>(move out, at);
+            out = vec_push::<i64>(move out, end);
+            cursor = end;
+        }
+        i = i + 1;
+    }
+    if cursor < len(text) {
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, cursor);
+        out = vec_push::<i64>(move out, len(text));
+    }
+    return move out;
+}
+
+pub fn unescape_title(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) > 0 ==> len(result) > 0
+{
+    return unescape_into(string_from(""), text);
+}
+
+fn unescape_into(take original: String, text: str) -> String ! alloc
+  requires len(original) + len(text) <= 1099511627776
+  ensures len(original) <= len(result) && len(result) <= len(original) + len(text)
+  ensures len(text) > 0 ==> len(result) > len(original)
+{
+    let mut out: String = move original;
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= start && start <= i && i <= len(text)
+      invariant len(original) <= len(out) && len(out) <= len(original) + start
+      invariant start > 0 ==> start < i
+      invariant is_char_boundary(text, start)
+      decreases len(text) - i
+    {
+        if text[i] == 92 && i + 1 < len(text) && escape_byte(text[i + 1]) {
+            out = string_push_str(move out, subview(text, start, i));
+            start = i + 1;
+            i = i + 1;
+        }
+        i = i + 1;
+    }
+    out = string_push_str(move out, subview(text, start, len(text)));
+    return move out;
+}
+
+// Whitespace matcher body from bench/l3/crsession/root.pruv, space_at.
+fn space_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures result == 1 ==> s[i] < 128
+  ensures result >= 2 ==> s[i] >= 192
+  ensures result > 0 ==> is_char_boundary(s, i + result)
+  ensures s[i] == 38 || s[i] == 35 || s[i] == 61 || s[i] == 63 ==> result == 0
+{
+    let n: i64 = len(s);
+    let c: i64 = s[i];
+    if (9 <= c && c <= 13) || c == 32 {
+        return 1;
+    }
+    if c == 194 && i + 1 < n && s[i + 1] == 160 {
+        return 2;
+    }
+    if i + 2 < n {
+        let d: i64 = s[i + 1];
+        let e: i64 = s[i + 2];
+        if (c == 225 && d == 154 && e == 128)
+            || (c == 226 && d == 128 && (e <= 138 || e == 168 || e == 169 || e == 175))
+            || (c == 226 && d == 129 && e == 159)
+            || (c == 227 && d == 128 && e == 128)
+            || (c == 239 && d == 187 && e == 191)
+        {
+            return 3;
+        }
+    }
+    return 0;
+}
+
+pub fn chat_ref_text(title: str, id: str) -> String ! alloc
+  requires 2 * len(title) + len(id) + 10 <= 1099511627776
+  ensures len(result) >= len(id) + 10
+{
+    let mut out: String = string_from("");
+    out = string_push_str(move out, "@[");
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(title)
+      invariant 0 <= start && start <= i && i <= len(title)
+      invariant 2 <= len(out) && len(out) <= 2 + 2 * i - (i - start)
+      invariant is_char_boundary(title, start)
+      decreases len(title) - i
+    {
+        let width: i64 = space_at(title, i);
+        if width > 0 {
+            let lo: i64 = i;
+            let mut newline: bool = title[i] == 13 || title[i] == 10;
+            i = i + width;
+            while i < len(title)
+              invariant lo < i && i <= len(title)
+              invariant is_char_boundary(title, i)
+              decreases len(title) - i
+            {
+                let step: i64 = space_at(title, i);
+                if step == 0 { break; }
+                newline = newline || title[i] == 13 || title[i] == 10;
+                i = i + step;
+            }
+            if newline {
+                out = string_push_str(move out, subview(title, start, lo));
+                out = string_push_char(move out, ' ');
+                start = i;
+            }
+        } else {
+            if escape_byte(title[i]) {
+                out = string_push_str(move out, subview(title, start, i));
+                out = string_push_char(move out, '\\');
+                start = i;
+            }
+            i = i + 1;
+        }
+    }
+    out = string_push_str(move out, subview(title, start, len(title)));
+    out = string_push_str(move out, "](chat:");
+    out = string_push_str(move out, id);
+    out = string_push_str(move out, ")");
+    return move out;
+}
+
+fn mcp_at(text: str, close: i64) -> i64
+  requires -1 <= close && close < len(text)
+  ensures result == -1 || (close + 15 <= result && result <= len(text))
+  ensures result >= 0 ==> close >= 0 && text[result - 1] == 41
+{
+    if close < 0 { return -1; }
+    if len(text) - close < 15
+        || text[close + 1] != 40 || text[close + 2] != 109
+        || text[close + 3] != 99 || text[close + 4] != 112
+        || text[close + 5] != 58
+    {
+        return -1;
+    }
+    let mut i: i64 = close + 6;
+    while i < len(text) && i - (close + 6) <= 64
+      invariant close + 6 <= i && i <= len(text)
+      decreases len(text) - i
+    {
+        let b: i64 = text[i];
+        if b == 41 && i - (close + 6) >= 8 {
+            return (i + 1);
+        }
+        if !(65 <= b && b <= 90 || 97 <= b && b <= 122 || 48 <= b && b <= 57 || b == 45) {
+            return -1;
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn replace_mcp(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) > 0 ==> len(result) > 0
+{
+    let mut out: String = string_from("");
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= start && start <= i && i <= len(text)
+      invariant len(out) <= start && (start > 0 ==> len(out) > 0)
+      invariant is_char_boundary(text, start)
+      decreases len(text) - i
+    {
+        let close: i64 = title_end(text, i);
+        let end: i64 = mcp_at(text, close);
+        if end < 0 {
+            i = i + 1;
+        } else {
+            out = string_push_str(move out, subview(text, start, i));
+            out = string_push_char(move out, '@');
+            out = unescape_into(move out, subview(text, i + 2, close));
+            i = end;
+            start = i;
+        }
+    }
+    out = string_push_str(move out, subview(text, start, len(text)));
+    return move out;
+}
+
+pub fn chat_ref_plain(text: str, accept: [i64]) -> String ! alloc
+  ensures len(text) == 0 ==> len(result) == 0
+  ensures len(text) > 0 ==> len(result) > 0
+{
+    let cands: Vec<i64> = ref_candidates(text);
+    let pieces: Vec<i64> = split_pieces(text, cands, accept);
+    let mut joined: String = string_from("");
+    let mut i: i64 = 0;
+    while i < len(pieces)
+      invariant 0 <= i && i <= len(pieces) && i % 3 == 0
+      invariant i == 0 ==> len(joined) == 0
+      invariant i > 0 ==> 0 < len(joined) && len(joined) <= pieces[i - 1]
+      decreases len(pieces) - i
+    {
+        let start: i64 = vec_get::<i64>(pieces, i + 1);
+        let end: i64 = vec_get::<i64>(pieces, i + 2);
+        if vec_get::<i64>(pieces, i) == 0 {
+            joined = string_push_str(move joined, subview(text, start, end));
+        } else {
+            joined = string_push_char(move joined, '@');
+            joined = unescape_into(move joined, subview(text, start + 2, end - tail_width()));
+        }
+        i = i + 3;
+    }
+    return replace_mcp(joined);
+}
