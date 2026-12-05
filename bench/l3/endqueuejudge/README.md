@@ -80,3 +80,17 @@ Cases and mutants cover what the contracts do not state.
 
 rs/rust and rs/llvm verify and build; 21,408 fixtures pass on both lanes with 0 unexplained differences; 4 of 4 mutants
 are killed.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | origin_chain n=10000 | 1.117 (1.107-1.341) | over hand in every run |
+| rs/rust | batch n=100000 | 1.041 (0.961-1.113) | noise band (over median) |
+| rs/rust | attach_dedup n=100000 | 1.040 (0.934-1.098) | noise band (over median) |
+| rs/llvm | origin_chain n=10000 | 1.108 (1.104-1.177) | over hand in every run |
+| rs/llvm | batch n=100000 | 1.058 (0.964-1.091) | noise band (over median) |
+| rs/llvm | attach_dedup n=100000 | 1.388 (1.307-1.737) | over hand in every run |

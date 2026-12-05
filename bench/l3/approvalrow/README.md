@@ -31,3 +31,17 @@ The Lair judge and mutants cover set membership and last-write semantics.
 
 PC Linux: 4,443 fixtures (seed 1) and 27,065 (seed 77, random 3000) per backend,
 0 differences; 5/5 mutants killed. Performance is smoke only, owed to REMEAS-n.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | unlisted-L | 2.059 (2.034-2.086) | over hand in every run |
+| rs/rust | unlisted-M | 1.537 (1.507-1.545) | over hand in every run |
+| rs/rust | shown-M | 0.998 (0.995-1.007) | noise band (under median) |
+| rs/llvm | unlisted-L | 4.354 (4.308-5.039) | over hand in every run |
+| rs/llvm | unlisted-M | 1.929 (1.910-1.953) | over hand in every run |
+| rs/llvm | shown-M | 0.996 (0.993-1.006) | noise band (under median) |

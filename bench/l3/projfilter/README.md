@@ -67,3 +67,17 @@ For a local run use `python3 bench/l3/projfilter/run.py`. By default the runner 
 - **LMAPDT-G1/G2**. Stats contracts pin the empty-result boundaries (mismatch; no projects and only temporary sessions), bound the result length, and pin all seven values of the one-project, no-session row. General map ordering and aggregate values are checked by fixtures. The kept-index contract proves valid ordered indices, membership of returned indices, and retention of a qualifying final index. The general completeness invariant hit a solver limit.
 - **L-LG13** (worked around). The first shape returned key text and filled `inout [i64]` columns; rs/llvm rejects borrowed `Vec<String>` columns next to `inout` arrays. The flat result avoids the mix.
 - **LG1-2** (worked around). A root entry cannot take `HashSet<String>` (`type/entry_signature`), so the group ID set crosses as `HashMap<String, bool>` keys.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | stats n=100000 | 0.988 (0.975-0.998) | at or under hand |
+| rs/rust | kept_groups n=2048 | 0.762 (0.747-0.806) | at or under hand |
+| rs/rust | matches n=1000000 | 0.991 (0.950-1.000) | at or under hand |
+| rs/llvm | stats n=100000 | 1.456 (1.358-1.477) | over hand in every run |
+| rs/llvm | kept_groups n=2048 | 1.680 (1.471-1.748) | over hand in every run |
+| rs/llvm | matches n=1000000 | 0.987 (0.884-0.999) | at or under hand |

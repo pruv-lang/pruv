@@ -127,3 +127,27 @@ passes the `String` to the `str` param directly (borrowed). Open cells (causes n
   with a different fingerprint.
 - `name_span`: none, or a span 13+ bytes in with an opening `"`, `'` or `.` before it and `"`, `'`, `.` or `]` at its end;
   a line under 15 bytes ⇒ none. `codex_table_names`: text under 15 bytes ⇒ no names.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | verdict M | 1.170 (1.138-1.988) | over hand in every run |
+| rs/rust | codex M | 0.994 (0.986-1.038) | noise band (under median) |
+| rs/rust | label M | 0.983 (0.961-1.002) | noise band (under median) |
+| rs/rust | keysof M | 1.010 (0.803-1.024) | noise band (over median) |
+| rs/rust | verdict L | 1.154 (1.148-1.255) | over hand in every run |
+| rs/rust | codex L | 1.008 (0.965-1.014) | noise band (over median) |
+| rs/rust | label L | 1.015 (0.987-1.037) | noise band (over median) |
+| rs/rust | keysof L | 0.965 (0.936-1.024) | noise band (under median) |
+| rs/llvm | verdict M | 1.380 (1.279-2.473) | over hand in every run |
+| rs/llvm | codex M | 1.024 (0.996-1.064) | noise band (over median) |
+| rs/llvm | label M | 1.163 (1.109-1.496) | over hand in every run |
+| rs/llvm | keysof M | 0.832 (0.552-0.845) | at or under hand |
+| rs/llvm | verdict L | 1.269 (1.252-1.346) | over hand in every run |
+| rs/llvm | codex L | 1.026 (1.008-1.034) | over hand in every run |
+| rs/llvm | label L | 1.113 (1.099-1.135) | over hand in every run |
+| rs/llvm | keysof L | 0.879 (0.855-0.952) | at or under hand |

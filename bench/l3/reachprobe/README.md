@@ -63,3 +63,19 @@ Case tags (harness.rs `case`, judge.mjs `one`): `RD` (reasonItem), `CV` (classif
 | classify L 100000 | 0.924 | 0.975 |
 | reason M 100 | 1.000 | 1.027 |
 | reason L 100000 | 1.017 | 1.026 |
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | classify 100 | 0.842 (0.838-0.893) | at or under hand |
+| rs/rust | reason 100 | 1.035 (0.997-1.044) | noise band (over median) |
+| rs/rust | classify 100000 | 0.868 (0.860-0.937) | at or under hand |
+| rs/rust | reason 100000 | 1.014 (1.009-1.029) | over hand in every run |
+| rs/llvm | classify 100 | 0.676 (0.649-0.705) | at or under hand |
+| rs/llvm | reason 100 | 0.966 (0.942-0.970) | at or under hand |
+| rs/llvm | classify 100000 | 0.722 (0.712-0.743) | at or under hand |
+| rs/llvm | reason 100000 | 0.950 (0.936-0.963) | at or under hand |

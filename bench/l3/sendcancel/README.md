@@ -60,3 +60,19 @@ bash work/gate/linuxrun.sh -C <checkout> -- 'python3 bench/l3/sendcancel/run.py 
 `cases` needs Node 26 (type stripping) and the Lair checkout (`git show d4ba65e3:src/backend/send-cancel.ts`), or
 `--lair-copy DIR` holding `src/backend/send-cancel.ts`. The range l14-436 (423 lines) is asserted by line number, first
 line and sha256 before `lair.ts` is written. Perf is smoke only (Mac).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | prune cell=L | 1.927 (1.920-1.939) | over hand in every run |
+| rs/rust | since cell=L | 1.199 (1.192-1.238) | over hand in every run |
+| rs/rust | title cell=L | 0.806 (0.803-0.813) | at or under hand |
+| rs/rust | previous cell=M | 1.015 (1.004-1.037) | over hand in every run |
+| rs/llvm | prune cell=L | 1.742 (1.714-1.769) | over hand in every run |
+| rs/llvm | since cell=L | 1.206 (1.156-1.258) | over hand in every run |
+| rs/llvm | title cell=L | 0.825 (0.816-0.828) | at or under hand |
+| rs/llvm | previous cell=M | 1.005 (0.975-1.006) | noise band (over median) |

@@ -49,3 +49,17 @@ public contracts. Neither port needs branch-local static text bindings.
 Both backend cells are enabled. The default seed produced 4,235 cases with
 zero differences in the hand baseline and in both compiled backends. All four
 mutations were rejected by the verifier.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | start M | 1.158 (1.148-1.163) | over hand in every run |
+| rs/rust | write L | 1.027 (1.021-1.048) | over hand in every run |
+| rs/rust | start L | 1.171 (1.088-1.342) | over hand in every run |
+| rs/llvm | start M | 1.455 (1.437-1.466) | over hand in every run |
+| rs/llvm | write L | 1.354 (1.326-1.401) | over hand in every run |
+| rs/llvm | start L | 1.418 (1.393-1.475) | over hand in every run |

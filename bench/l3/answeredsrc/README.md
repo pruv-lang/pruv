@@ -108,3 +108,19 @@ There is no KD. The port matches the TS on every case, and there is no spec copy
 | B-5 | intent | `undefined` and `''` are the same for `answeredBy` / `answeredDevice` | plain `str` |
 | B-6 | accident | `hostText` is only the text compare: a real device named `호스트 창`, or a legacy record with only a device id, cannot be told apart | kept |
 | B-7 | accident | `hostText` needs the exact text: `호스트 창 ` (trailing space), a no-break space or a double space are not host | kept: whole-byte compare |
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | kind cell=L | 0.321 (0.293-0.334) | at or under hand |
+| rs/rust | name cell=L | 0.961 (0.939-0.986) | at or under hand |
+| rs/rust | kind cell=M | 1.448 (1.316-1.533) | over hand in every run |
+| rs/rust | name cell=M | 1.011 (0.997-1.022) | noise band (over median) |
+| rs/llvm | kind cell=L | 0.322 (0.317-0.343) | at or under hand |
+| rs/llvm | name cell=L | 1.047 (1.005-1.058) | over hand in every run |
+| rs/llvm | kind cell=M | 1.546 (1.537-1.557) | over hand in every run |
+| rs/llvm | name cell=M | 1.028 (1.022-1.038) | over hand in every run |

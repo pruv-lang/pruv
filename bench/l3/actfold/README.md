@@ -82,3 +82,15 @@ runner; the same runner run again read 0.94-0.99 three times (same generated bod
 is not a Pruv cost. rs/llvm L >= 1.5x: one extra allocation per new key (20,020 vs 10,036), the native string table's
 node per entry — LMAPDJ-M1 / LMAPDO-G1, being fixed by LG-MAP-L2; off the gate. rs/llvm M 1.37-1.39 (< 1.5x, same
 cause): smoke only.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | fold n=10000 | 0.986 (0.959-1.276) | noise band (under median) |
+| rs/rust | fold n=1000000 | 1.086 (1.064-1.102) | over hand in every run |
+| rs/llvm | fold n=10000 | 1.233 (0.867-1.246) | noise band (over median) |
+| rs/llvm | fold n=1000000 | 0.991 (0.977-1.026) | noise band (under median) |

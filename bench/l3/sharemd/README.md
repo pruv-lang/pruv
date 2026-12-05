@@ -108,3 +108,19 @@ runs: it is recorded here, cites LG-LLVM-8 and stays off the gate.
 - LMAPBB-G1: no `HashSet`.
 - LG-11: the throwing decoders cross as flag + bytes entries.
 - LG-LLVM-8: rs/llvm blocks M, inline M and inline L over 1.05 are recorded and off the gate; the rs/rust cells stay on.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | blocks M | 0.954 (0.922-0.988) | at or under hand |
+| rs/rust | inline M | 0.856 (0.839-0.867) | at or under hand |
+| rs/rust | blocks L | 0.968 (0.955-0.983) | at or under hand |
+| rs/rust | inline L | 0.926 (0.913-0.937) | at or under hand |
+| rs/llvm | blocks M | 0.958 (0.956-0.973) | at or under hand |
+| rs/llvm | inline M | 1.076 (1.074-1.090) | over hand in every run |
+| rs/llvm | blocks L | 1.003 (0.992-1.006) | noise band (over median) |
+| rs/llvm | inline L | 0.996 (0.956-1.005) | noise band (under median) |

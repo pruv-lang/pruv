@@ -104,3 +104,19 @@ hand speed on rs/rust, so hand and Pruv split only on rs/llvm, where the String 
 (`pruv_str_map_*`), a chained table: `pruv_str_map_insert` takes the `own()` key without a copy but allocates a 48-byte
 node per new entry (`pruv_raw_alloc_v3(6, 8, 8)`), where hand's std `HashSet` / `HashMap` store entries inline; so every
 new key costs two allocations instead of one, plus the chain walk on lookups. Row LMAPDJ-M1 (rs/llvm set / list runtime allocs); the rs/llvm cells stay off the gate.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | comp n=1000 | 0.989 (0.939-1.034) | noise band (under median) |
+| rs/rust | dele n=1000 | 0.976 (0.927-1.007) | noise band (under median) |
+| rs/rust | comp n=100000 | 0.969 (0.950-1.006) | noise band (under median) |
+| rs/rust | dele n=100000 | 0.971 (0.924-1.035) | noise band (under median) |
+| rs/llvm | comp n=1000 | 0.647 (0.577-0.686) | at or under hand |
+| rs/llvm | dele n=1000 | 0.568 (0.517-0.657) | at or under hand |
+| rs/llvm | comp n=100000 | 0.835 (0.823-0.899) | at or under hand |
+| rs/llvm | dele n=100000 | 1.009 (0.969-1.070) | noise band (over median) |

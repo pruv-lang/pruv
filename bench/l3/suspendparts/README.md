@@ -87,3 +87,23 @@ gone with R-6f-13 / R-6f-14; the earlier table also timed every hand lane before
 - LG-11: an entry result `Option<Vec<String>>` is refused (same message, "in the result"). Port: internal
   `reply_parts` + entries `reply_parts_some` (bool) and `reply_parts_list` (empty for null).
 - LMAPI-N2: rs/rust plan perf above.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | plan 100t/131072b | 0.840 (0.836-0.850) | at or under hand |
+| rs/rust | parts 100t/131072b | 0.960 (0.958-0.963) | at or under hand |
+| rs/rust | config 100t/131072b | 0.909 (0.884-0.932) | at or under hand |
+| rs/rust | plan 100000t/8388608b | 0.831 (0.807-0.844) | at or under hand |
+| rs/rust | parts 100000t/8388608b | 0.973 (0.961-0.981) | at or under hand |
+| rs/rust | config 100000t/8388608b | 0.922 (0.874-0.931) | at or under hand |
+| rs/llvm | plan 100t/131072b | 0.885 (0.865-0.897) | at or under hand |
+| rs/llvm | parts 100t/131072b | 1.018 (1.011-1.026) | over hand in every run |
+| rs/llvm | config 100t/131072b | 0.777 (0.771-0.789) | at or under hand |
+| rs/llvm | plan 100000t/8388608b | 0.897 (0.885-0.911) | at or under hand |
+| rs/llvm | parts 100000t/8388608b | 1.029 (1.025-1.030) | over hand in every run |
+| rs/llvm | config 100000t/8388608b | 0.774 (0.765-0.789) | at or under hand |

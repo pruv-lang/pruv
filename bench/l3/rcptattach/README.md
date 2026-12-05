@@ -59,3 +59,17 @@ Smoke cells interleave hand and Pruv and time the complete call and result drop.
 | Legacy M, 10,000 nondecisive entries | 1.292 | 1.490 | 1.494 | 1.493 |
 
 The rs/llvm cells stay off the gate. Allocation counts and peak RSS were not measured.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | source L (100000) | 1.030 (1.012-1.039) | over hand in every run |
+| rs/rust | find_attachment M (10000, miss) | 0.997 (0.972-1.002) | noise band (under median) |
+| rs/rust | legacy_null_sha M (10000) | 1.495 (1.007-1.499) | over hand in every run |
+| rs/llvm | source L (100000) | 1.647 (1.567-1.683) | over hand in every run |
+| rs/llvm | find_attachment M (10000, miss) | 2.060 (2.027-2.067) | over hand in every run |
+| rs/llvm | legacy_null_sha M (10000) | 1.488 (1.482-1.493) | over hand in every run |

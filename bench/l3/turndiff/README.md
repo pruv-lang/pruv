@@ -108,3 +108,17 @@ Perf (smoke, loaded; Mac, load average 40, 11 rounds, median, Pruv / hand):
 
 diff_sent and snapshot_sent: the `own` copies of every known key and value / every known sig before the map / set
 insert (owned-key tables, GAPS LMAPDO-G1 / LMAPEX-P1), both back ends. known_ok rs/rust: smoke only, owed to REMEAS-n.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | diff cell=L | 2.302 (2.237-2.322) | over hand in every run |
+| rs/rust | knownok cell=L | 1.000 (0.948-1.011) | noise band (under median) |
+| rs/rust | snap cell=M | 1.968 (1.741-1.994) | over hand in every run |
+| rs/llvm | diff cell=L | 3.127 (2.930-3.257) | over hand in every run |
+| rs/llvm | knownok cell=L | 0.998 (0.995-1.033) | noise band (under median) |
+| rs/llvm | snap cell=M | 3.193 (3.170-3.198) | over hand in every run |

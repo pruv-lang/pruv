@@ -82,3 +82,31 @@ Two cells are above 1.05:
 - **rs/rust keep L (1.11-1.20)** is new row LMAPBG-P1, cause not split.
   - Same structure and allocations as hand.
   - `link` uses the same `find_in` and `push_block` and is at 0.97-0.98.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with the harness's fixed rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | append bytes=8339 | 0.843 (0.734-0.914) | at or under hand |
+| rs/rust | contains bytes=8339 | 1.025 (0.901-1.527) | noise band (over median) |
+| rs/rust | hidden bytes=8339 | 0.992 (0.807-1.464) | noise band (under median) |
+| rs/rust | keep bytes=8339 | 0.992 (0.912-1.122) | noise band (under median) |
+| rs/rust | link bytes=8339 | 1.025 (0.879-1.192) | noise band (over median) |
+| rs/rust | append bytes=2097299 | 0.948 (0.705-1.498) | noise band (under median) |
+| rs/rust | contains bytes=2097299 | 1.024 (0.955-1.044) | noise band (over median) |
+| rs/rust | hidden bytes=2097299 | 1.022 (0.503-1.143) | noise band (over median) |
+| rs/rust | keep bytes=2097299 | 0.862 (0.517-1.117) | noise band (under median) |
+| rs/rust | link bytes=2097299 | 0.930 (0.674-1.155) | noise band (under median) |
+| rs/llvm | append bytes=8339 | 1.148 (0.605-1.231) | noise band (over median) |
+| rs/llvm | contains bytes=8339 | 1.095 (1.006-1.276) | over hand in every run |
+| rs/llvm | hidden bytes=8339 | 2.589 (2.039-3.262) | over hand in every run |
+| rs/llvm | keep bytes=8339 | 0.866 (0.642-0.931) | at or under hand |
+| rs/llvm | link bytes=8339 | 1.014 (0.656-1.302) | noise band (over median) |
+| rs/llvm | append bytes=2097299 | 0.969 (0.893-1.099) | noise band (under median) |
+| rs/llvm | contains bytes=2097299 | 1.017 (0.836-1.048) | noise band (over median) |
+| rs/llvm | hidden bytes=2097299 | 2.553 (2.279-2.691) | over hand in every run |
+| rs/llvm | keep bytes=2097299 | 0.872 (0.675-1.077) | noise band (under median) |
+| rs/llvm | link bytes=2097299 | 1.065 (0.953-1.307) | noise band (over median) |

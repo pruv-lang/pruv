@@ -70,3 +70,19 @@ every case line (`keys|indices`) against the judge. The judge also checks that t
 Same functions (`excluded_from_bound`, `colon_at`, `key`, `cli_key`, `slot_key`, `walk` returning `Bound { keys, at }`,
 the two entries), same loops (one scan in `colon_at`; in `walk` the session loop with the fork and slot loops inside),
 same branches in the same order. `is_empty(s)` in Pruv is `String::is_empty` in hand Rust.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | at n=1000 | 1.007 (1.006-1.037) | over hand in every run |
+| rs/rust | keys n=1000 | 0.985 (0.936-1.066) | noise band (under median) |
+| rs/rust | at n=100000 | 1.017 (1.009-1.194) | over hand in every run |
+| rs/rust | keys n=100000 | 1.023 (1.003-1.054) | over hand in every run |
+| rs/llvm | at n=1000 | 1.050 (0.914-1.082) | noise band (over median) |
+| rs/llvm | keys n=1000 | 1.063 (0.883-1.228) | noise band (over median) |
+| rs/llvm | at n=100000 | 0.953 (0.945-0.986) | at or under hand |
+| rs/llvm | keys n=100000 | 0.942 (0.709-1.000) | at or under hand |

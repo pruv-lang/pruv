@@ -40,3 +40,19 @@ python3 bench/l3/compseqplan/run.py --only perf --rounds 7 --lair-copy DIR
 
 Perf cells have fixed row counts (10,000 known rows: drop-front plus append, middle insert, swap; 100,000 migration
 elements with duplicates). `--size` is the print width and the migration payload width in bytes.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | drop_append | 1.556 (1.510-1.651) | over hand in every run |
+| rs/rust | insert_middle | 1.455 (1.434-1.489) | over hand in every run |
+| rs/rust | swap | 1.448 (1.380-1.562) | over hand in every run |
+| rs/rust | migrate | 1.431 (1.392-1.456) | over hand in every run |
+| rs/llvm | drop_append | 2.713 (2.595-2.894) | over hand in every run |
+| rs/llvm | insert_middle | 2.388 (2.318-2.428) | over hand in every run |
+| rs/llvm | swap | 2.536 (2.452-2.558) | over hand in every run |
+| rs/llvm | migrate | 1.891 (1.851-1.938) | over hand in every run |

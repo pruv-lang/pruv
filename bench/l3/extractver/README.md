@@ -87,3 +87,19 @@ as hand (one `with_capacity`, the same `push_str`s, three `write!`s through `str
 the extra work is the entry `requires` checks (in `i128`), the `string_push_int` length guard ×3 and the
 `with_capacity` range guard, a few compares per call. The same code gave M 0.54 and 1.35 and rs/llvm L 0.82, so the cause
 is not isolated under this load. Smoke only; remeasure in the next REMEAS round.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | input cell=L | 0.728 (0.720-0.755) | at or under hand |
+| rs/rust | ok cell=L | 0.925 (0.922-0.930) | at or under hand |
+| rs/rust | input cell=M | 0.703 (0.700-0.720) | at or under hand |
+| rs/rust | ok cell=M | 1.005 (0.996-1.011) | noise band (over median) |
+| rs/llvm | input cell=L | 0.508 (0.501-0.513) | at or under hand |
+| rs/llvm | ok cell=L | 1.092 (1.091-1.100) | over hand in every run |
+| rs/llvm | input cell=M | 0.372 (0.369-0.378) | at or under hand |
+| rs/llvm | ok cell=M | 0.994 (0.990-1.007) | noise band (under median) |

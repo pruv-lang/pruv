@@ -87,3 +87,19 @@ The rs/rust cells stay on the gate (usable M straddles 1.0 across runs: 0.972 / 
 rs/llvm usable M cell is over 1.05 in both runs and usable L in one: recorded here, cites LG-LLVM-9, off the gate.
 Hot loops compare entries directly (the local table in `engine_id_of`, `string_eq` on the column in
 `usable_mcp_servers`); no text-constant fn is called per element (STR-COPY-1).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | usable n=20 | 1.046 (1.025-1.050) | over hand in every run |
+| rs/rust | engine_id_of n=100 | 0.915 (0.902-0.942) | at or under hand |
+| rs/rust | usable n=10000 | 1.027 (1.012-1.035) | over hand in every run |
+| rs/rust | engine_id_of n=100000 | 0.912 (0.876-0.954) | at or under hand |
+| rs/llvm | usable n=20 | 0.975 (0.949-0.995) | at or under hand |
+| rs/llvm | engine_id_of n=100 | 0.598 (0.586-0.604) | at or under hand |
+| rs/llvm | usable n=10000 | 0.975 (0.955-0.993) | at or under hand |
+| rs/llvm | engine_id_of n=100000 | 0.605 (0.591-0.623) | at or under hand |

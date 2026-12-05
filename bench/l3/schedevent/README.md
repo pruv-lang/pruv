@@ -94,3 +94,23 @@ Gate:
 ## Gaps cited
 
 - **LMAPAH-G1:** there is no struct result holding a host record. `scheduleRunEvent` returns a kind code, and the host rebuilds `{event, pending}`.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | kind cell=L | 1.015 (0.998-1.075) | noise band (over median) |
+| rs/rust | opt cell=L | 1.065 (1.035-1.166) | over hand in every run |
+| rs/rust | pair cell=L | 1.050 (1.045-1.054) | over hand in every run |
+| rs/rust | kind cell=M | 1.002 (0.992-1.108) | noise band (over median) |
+| rs/rust | opt cell=M | 1.356 (1.248-1.394) | over hand in every run |
+| rs/rust | pair cell=M | 0.992 (0.921-1.091) | noise band (under median) |
+| rs/llvm | kind cell=L | 0.667 (0.544-0.793) | at or under hand |
+| rs/llvm | opt cell=L | 1.021 (0.825-1.055) | noise band (over median) |
+| rs/llvm | pair cell=L | 1.021 (0.957-1.089) | noise band (over median) |
+| rs/llvm | kind cell=M | 1.292 (1.147-1.394) | over hand in every run |
+| rs/llvm | opt cell=M | 1.223 (1.153-1.383) | over hand in every run |
+| rs/llvm | pair cell=M | 1.143 (1.117-1.366) | over hand in every run |

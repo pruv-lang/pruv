@@ -103,3 +103,23 @@ Hand and Pruv are timed in alternation, round by round, on the Mac. The numbers 
 - `ssh_forbidden_remote_port` is 47881. `forbidden_remote_port`: exact both ways.
 - `pid_at`: -1 or a digit at 24 or later. `pid_same`: false for a negative pid or a leading `0` in a run longer than one digit. `xprop_verdict`: 0..2; a negative pid gives 1; under 25 bytes gives 1.
 - `has_fullscreen` / `xprop_fullscreen`: true only with at least 24 bytes. `xprop_atoms`: no longer than stdout.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | keyscan cell=L | 0.750 (0.745-0.753) | at or under hand |
+| rs/rust | known cell=L | 0.951 (0.931-0.955) | at or under hand |
+| rs/rust | xprop cell=L | 0.958 (0.928-0.996) | at or under hand |
+| rs/rust | keyscan cell=M | 0.819 (0.799-0.844) | at or under hand |
+| rs/rust | known cell=M | 0.964 (0.961-0.975) | at or under hand |
+| rs/rust | xprop cell=M | 0.958 (0.951-0.982) | at or under hand |
+| rs/llvm | keyscan cell=L | 0.828 (0.826-0.837) | at or under hand |
+| rs/llvm | known cell=L | 0.687 (0.680-0.687) | at or under hand |
+| rs/llvm | xprop cell=L | 0.836 (0.819-0.901) | at or under hand |
+| rs/llvm | keyscan cell=M | 0.833 (0.808-0.844) | at or under hand |
+| rs/llvm | known cell=M | 0.748 (0.739-0.749) | at or under hand |
+| rs/llvm | xprop cell=M | 0.878 (0.865-0.886) | at or under hand |

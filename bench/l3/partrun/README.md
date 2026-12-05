@@ -120,3 +120,19 @@ No TS bug was found.
   bare struct instead.
 - **LG-REC-OUT-F:** the struct entry is rs/rust only.
 - **LMAPDD-P1:** rs/llvm problem perf.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | home n=10000 | 1.215 (1.175-1.293) | over hand in every run |
+| rs/rust | problem n=10000 | 1.122 (0.747-1.178) | noise band (over median) |
+| rs/rust | home n=1000000 | 1.244 (1.220-1.280) | over hand in every run |
+| rs/rust | problem n=1000000 | 1.032 (1.017-1.064) | over hand in every run |
+| rs/llvm | home n=10000 | 0.743 (0.674-0.750) | at or under hand |
+| rs/llvm | problem n=10000 | 1.134 (1.103-1.161) | over hand in every run |
+| rs/llvm | home n=1000000 | 0.714 (0.713-0.731) | at or under hand |
+| rs/llvm | problem n=1000000 | 1.102 (1.082-1.165) | over hand in every run |

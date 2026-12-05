@@ -99,3 +99,19 @@ Hand and Pruv are timed in alternation, round by round. Allocations are 0 per ro
 - `is_official_skill_source`: an engine outside 0-3 gives false; codex + system gives true; without a path the result is exactly codex + system; claude with a kind other than plugin gives false; a true result needs at least 39 (claude), 16 (codex without system), 16 (grok) or 40 (agy) path bytes.
 - `listed`: an empty list gives false.
 - `pick_catalog_entry`: -1 exactly for an empty entry list; else 0 ≤ result < len; with no names, 0.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick cell=L | 0.901 (0.857-0.917) | at or under hand |
+| rs/rust | source cell=L | 0.765 (0.718-0.772) | at or under hand |
+| rs/rust | pick cell=M | 0.931 (0.885-0.946) | at or under hand |
+| rs/rust | source cell=M | 0.548 (0.516-0.554) | at or under hand |
+| rs/llvm | pick cell=L | 1.001 (0.977-1.094) | noise band (over median) |
+| rs/llvm | source cell=L | 0.732 (0.700-0.743) | at or under hand |
+| rs/llvm | pick cell=M | 1.080 (1.054-1.141) | over hand in every run |
+| rs/llvm | source cell=M | 0.495 (0.491-0.501) | at or under hand |

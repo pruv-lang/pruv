@@ -68,3 +68,17 @@ difference kills one.
   `Vec::new()` + `reserve(n)` (grow path, push capacity checks kept). With the hand in the same reserve shape (probe,
   not kept): 1.00 / 1.37 on rs/rust, 0.89 / 0.87 on rs/llvm. Row LMAPFM-P1 (no capacity constructor in Pruv). Every
   number here is a smoke, owed to REMEAS-2.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | remaining_ms 1000000 | 0.837 (0.833-0.866) | at or under hand |
+| rs/rust | delegation_minutes 1000000 | 0.999 (0.988-1.014) | noise band (under median) |
+| rs/rust | requested_mask 1000000 | 1.997 (1.981-2.007) | over hand in every run |
+| rs/llvm | remaining_ms 1000000 | 0.806 (0.787-0.853) | at or under hand |
+| rs/llvm | delegation_minutes 1000000 | 0.998 (0.994-1.013) | noise band (under median) |
+| rs/llvm | requested_mask 1000000 | 1.001 (0.995-1.006) | noise band (over median) |

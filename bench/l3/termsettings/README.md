@@ -103,3 +103,13 @@ test shows up.
   An 11-round run before gave rs/rust look L 1.062 (Mac load average near 40-90 at the time). rs/llvm is over 1.05 in
   every cell: open gaps LG-LLVM-9 (rs/llvm per-loop cost) and LMAPBZ-P1 (`string_eq` pick loop, 1.10-1.13x). The rs/llvm
   cells are recorded and kept off the gate.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | read cell=L | 1.027 (1.015-1.042) | over hand in every run |
+| rs/rust | read cell=M | 1.407 (1.389-1.467) | over hand in every run |

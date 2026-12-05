@@ -81,3 +81,19 @@ The rs/llvm card_ids L cell over 1.5x is load (Mac 1-min load 35 then): the hand
 lane in the rs/rust runner, and two reruns of the same binary give 0.962 and 1.000. The entry glue does not split hand
 and Pruv there: `Vec<String>` params are O(1) views (`pruv__strings_view`), the result is adopted in place, allocations
 are equal (311,760 per round both).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | board_changes n=1000 | 0.876 (0.865-0.957) | at or under hand |
+| rs/rust | card_ids n=1000 | 0.969 (0.935-0.998) | at or under hand |
+| rs/rust | board_changes n=100000 | 0.858 (0.841-0.888) | at or under hand |
+| rs/rust | card_ids n=100000 | 0.980 (0.970-0.990) | at or under hand |
+| rs/llvm | board_changes n=1000 | 0.838 (0.817-0.895) | at or under hand |
+| rs/llvm | card_ids n=1000 | 1.137 (1.110-1.168) | over hand in every run |
+| rs/llvm | board_changes n=100000 | 0.805 (0.720-0.818) | at or under hand |
+| rs/llvm | card_ids n=100000 | 1.064 (0.984-1.100) | noise band (over median) |

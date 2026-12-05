@@ -92,3 +92,19 @@ refuses. On the PC Linux lane use `work/gate/linuxrun.sh` with `--lair-copy` and
 run on the Mac). run.py asserts the three import lines, lines 5-146 and engine-model.ts line 29 at 590e20c4, writes
 `work/lair/lair.ts` (prelude + those lines) and `spec.ts`, builds rs/rust and rs/llvm, and compares every case line of
 hand and Pruv against the judge. Perf is a smoke run on a loaded machine (README of the batch: smoke only).
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | provider_entries_code L calls 100000 | 1.050 (1.042-1.075) | over hand in every run |
+| rs/rust | base_url_ok L calls 100000 | 0.967 (0.957-1.346) | noise band (under median) |
+| rs/rust | model_info_index M calls 1000 | 1.189 (1.172-1.204) | over hand in every run |
+| rs/rust | model_info_index L calls 10000 | 1.205 (1.202-1.212) | over hand in every run |
+| rs/llvm | provider_entries_code L calls 100000 | 0.977 (0.972-0.998) | at or under hand |
+| rs/llvm | base_url_ok L calls 100000 | 1.122 (1.096-1.128) | over hand in every run |
+| rs/llvm | model_info_index M calls 1000 | 1.334 (1.315-1.347) | over hand in every run |
+| rs/llvm | model_info_index L calls 10000 | 1.329 (1.325-1.342) | over hand in every run |

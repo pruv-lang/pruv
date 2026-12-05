@@ -44,3 +44,17 @@ Lair answer and the harness line per case. Cases: fixed boundaries (every marker
 names at 128 / 129 bytes and odd first bytes, account ids, every engine x kind x base x api) plus 6,000 random (seed 1).
 Perf is a smoke only: clean_L one 1 MiB text with the marker 200 bytes from the end, clean_M 10,000 calls over 2 KiB
 texts, prompt_L 64 calls with a 192 KiB prefix + 64 KiB suffix.
+
+## Perf (PC Linux, REMEAS-2, K=5)
+
+Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | clean_L calls=1 | 0.849 (0.804-0.901) | at or under hand |
+| rs/rust | clean_M calls=10000 | 0.858 (0.815-0.919) | at or under hand |
+| rs/rust | prompt_L calls=64 | 1.004 (0.982-1.022) | noise band (over median) |
+| rs/llvm | clean_L calls=1 | 0.700 (0.644-0.710) | at or under hand |
+| rs/llvm | clean_M calls=10000 | 0.857 (0.760-0.869) | at or under hand |
+| rs/llvm | prompt_L calls=64 | 0.997 (0.973-1.022) | noise band (under median) |
