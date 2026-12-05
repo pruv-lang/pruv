@@ -1,0 +1,153 @@
+pub fn restart_ask_document_limit() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+pub fn restart_next_limit() -> i64
+  ensures result == 8000
+{
+  return 8000;
+}
+
+pub fn restart_chain_limit() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+pub fn restart_new_work_tokens() -> i64
+  ensures result == 100000
+{
+  return 100000;
+}
+
+pub fn restart_new_work_requests() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+pub fn next_ok(kind: i64, unit_len: i64) -> bool
+  ensures result == (unit_len <= 8000 && (unit_len > 0 || kind == 0))
+{
+  return unit_len <= restart_next_limit() && (unit_len > 0 || kind == 0);
+}
+
+fn map_key(text: str) -> String ! alloc
+{
+  return string_from(text);
+}
+
+pub fn boundary(turn_ids: Vec<String>, rec_after: Vec<String>, rec_completed: [i64],
+                rec_restart: [i64], rec_compact_same_slot: [i64]) -> Vec<i64> ! alloc
+  requires len(rec_completed) == len(rec_after) && len(rec_restart) == len(rec_after) && len(rec_compact_same_slot) == len(rec_after)
+  ensures len(result) == 2
+  ensures -1 <= result[0] && result[0] < len(turn_ids)
+  ensures -1 <= result[1] && result[1] < len(rec_after)
+  ensures (result[0] == -1) == (result[1] == -1)
+  ensures result[1] >= 0 ==> (rec_completed[result[1]] == 1 && (rec_restart[result[1]] == 1 || rec_compact_same_slot[result[1]] == 1))
+  ensures result[1] >= 0 ==> len(rec_after[result[1]]) > 0
+{
+  let n: i64 = len(turn_ids);
+  let m: i64 = len(rec_after);
+  let mut positions: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(positions) <= i
+    decreases n - i
+  {
+    positions = map_insert::<String, i64>(move positions, map_key(vec_get::<String>(turn_ids, i)), i);
+    i = i + 1;
+  }
+  let mut turn: i64 = -1;
+  let mut record: i64 = -1;
+  let mut j: i64 = 0;
+  while j < m
+    invariant 0 <= j && j <= m && -1 <= turn && turn < n && -1 <= record && record < j
+    invariant (turn == -1) == (record == -1)
+    invariant record >= 0 ==> (rec_completed[record] == 1 && (rec_restart[record] == 1 || rec_compact_same_slot[record] == 1))
+    invariant record >= 0 ==> len(rec_after[record]) > 0
+    decreases m - j
+  {
+    if rec_completed[j] == 1 && len(vec_get::<String>(rec_after, j)) > 0
+       && (rec_restart[j] == 1 || rec_compact_same_slot[j] == 1) {
+      match map_get::<String, i64>(positions, vec_get::<String>(rec_after, j)) {
+        Some(index) => {
+          if 0 <= index && index < n && index >= turn {
+            turn = index;
+            record = j;
+          }
+        },
+        None => {},
+      }
+    }
+    j = j + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, turn);
+  out = vec_push::<i64>(move out, record);
+  return move out;
+}
+
+pub fn length_of(boundary: i64, has_exec: [i64], same_slot: [i64], tokens_has: [i64],
+                 tokens: [i64], is_user: [i64], boundary_restart: i64, post_has: i64, post: i64) -> Vec<i64> ! alloc
+  requires -1 <= boundary && boundary < len(has_exec)
+  requires len(same_slot) == len(has_exec) && len(tokens_has) == len(has_exec) && len(tokens) == len(has_exec) && len(is_user) == len(has_exec)
+  ensures len(result) == 3
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 0 ==> result[1] == 0
+  ensures 0 <= result[2] && result[2] <= (len(has_exec) - 1) - boundary
+  ensures result[2] == count(k in boundary + 1..len(has_exec): has_exec[k] == 1 && same_slot[k] == 1 && is_user[k] == 1)
+  ensures (forall k in boundary + 1..len(has_exec): !(has_exec[k] == 1 && same_slot[k] == 1 && tokens_has[k] == 1))
+    ==> ((result[0] == 1) == (boundary_restart == 0 && post_has == 1) && (result[0] == 1 ==> result[1] == post))
+  ensures (forall k in boundary + 1..len(has_exec):
+    (has_exec[k] == 1 && same_slot[k] == 1 && tokens_has[k] == 1 &&
+     (forall q in k + 1..len(has_exec): !(has_exec[q] == 1 && same_slot[q] == 1 && tokens_has[q] == 1)))
+    ==> (result[0] == 1 && result[1] == tokens[k]))
+  ensures boundary_restart == 0 && post_has == 1 ==> result[0] == 1
+  ensures boundary + 1 == len(has_exec) ==> (result[0] == 1) == (boundary_restart == 0 && post_has == 1)
+  ensures boundary + 1 == len(has_exec) && result[0] == 1 ==> result[1] == post
+{
+  let n: i64 = len(has_exec);
+  let start: i64 = boundary + 1;
+  let mut requests: i64 = 0;
+  let mut i: i64 = start;
+  while i < n
+    invariant start <= i && i <= n && 0 <= requests && requests <= i - start
+    invariant requests == count(k in start..i: has_exec[k] == 1 && same_slot[k] == 1 && is_user[k] == 1)
+    decreases n - i
+  {
+    if has_exec[i] == 1 && same_slot[i] == 1 && is_user[i] == 1 {
+      requests = requests + 1;
+    }
+    i = i + 1;
+  }
+  let mut has_tokens: i64 = 0;
+  let mut value: i64 = 0;
+  let mut j: i64 = n;
+  while j > start && has_tokens == 0
+    invariant start <= j && j <= n
+    invariant has_tokens == 0 || has_tokens == 1
+    invariant has_tokens == 0 ==> value == 0
+    invariant j == n ==> has_tokens == 0
+    invariant has_tokens == 1 ==> (j < n && has_exec[j] == 1 && same_slot[j] == 1 && tokens_has[j] == 1 && value == tokens[j])
+    invariant forall k in j..n: (has_tokens == 0 || k > j) ==> !(has_exec[k] == 1 && same_slot[k] == 1 && tokens_has[k] == 1)
+    decreases j - start
+  {
+    j = j - 1;
+    if has_exec[j] == 1 && same_slot[j] == 1 && tokens_has[j] == 1 {
+      has_tokens = 1;
+      value = tokens[j];
+    }
+  }
+  if has_tokens == 0 && boundary_restart == 0 && post_has == 1 {
+    has_tokens = 1;
+    value = post;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, has_tokens);
+  out = vec_push::<i64>(move out, value);
+  out = vec_push::<i64>(move out, requests);
+  return move out;
+}
