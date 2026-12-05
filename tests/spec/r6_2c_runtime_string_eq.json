@@ -1,9 +1,19 @@
 {
+  "backend": "llvm",
   "run": {
-    "backends": ["llvm"],
+    "backends": [
+      "llvm"
+    ],
     "exit": 0,
-    "flags_matrix": [[], ["--no-verify"]],
-    "stdout_lines": ["72"],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "72"
+    ],
     "alloc_balance": true
   }
 }

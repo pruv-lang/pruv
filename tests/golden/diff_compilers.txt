@@ -3428,11 +3428,11 @@ runtime|runtime/lgaps11_pop_checks_all [--foreign-checks all]	2 cases: exit 2	ll
 runtime|runtime/lgaps11_pop_checks_all [default]	2 cases: exit 2	llvm=703784555225	rust=6e19197cac2c
 runtime|runtime/lgaps11_str_bytes_paths [--no-verify]	2 cases: exit 2	llvm=4ac9ed46fc04	rust=550845f50db3
 runtime|runtime/lgaps11_str_bytes_paths [default]	2 cases: exit 2	llvm=7a499bee2bdd	rust=34836b4db5a5
-runtime|runtime/lgaps12_view_checks [--foreign-checks all]	2 cases: exit 2	llvm=37d86f5ab870	rust=b3a08bba11bc
-runtime|runtime/lgaps12_view_checks [default]	2 cases: exit 2	llvm=19ae14ae5f9e	rust=b3a08bba11bc
+runtime|runtime/lgaps12_view_checks [--foreign-checks all]	2 cases: exit 2	llvm=37d86f5ab870	rust=d496ce579567
+runtime|runtime/lgaps12_view_checks [default]	2 cases: exit 2	llvm=19ae14ae5f9e	rust=d496ce579567
 runtime|runtime/lgaps12_view_checks_nv [--no-verify]	2 cases: exit 2	llvm=d42acec2b7d0	rust=71d515d35ffa
-runtime|runtime/lgaps12_view_checks_trusted [--foreign-checks all]	2 cases: exit 2	llvm=48986d2e277a	rust=1b70fc975b81
-runtime|runtime/lgaps12_view_checks_trusted [default]	2 cases: exit 2	llvm=e1a9c23d9da1	rust=0b02b3896ae8
+runtime|runtime/lgaps12_view_checks_trusted [--foreign-checks all]	2 cases: exit 2	llvm=48986d2e277a	rust=df0efa61580b
+runtime|runtime/lgaps12_view_checks_trusted [default]	2 cases: exit 2	llvm=e1a9c23d9da1	rust=720e0c755346
 runtime|runtime/lgaps13_take_then_fail [--no-verify]	2 cases: exit 2	llvm=e2f5c883addf	rust=ac4f51767747
 runtime|runtime/lgaps13_vec_nested_field [--no-verify]	2 cases: exit 2	llvm=b5a526a2e326	rust=8c6b8c279963
 runtime|runtime/lgaps13_vec_nested_field [default]	2 cases: exit 2	llvm=80eb10e3c2dc	rust=03daeec14340
