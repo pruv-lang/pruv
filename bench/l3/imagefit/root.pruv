@@ -1,0 +1,392 @@
+// LMAP-GQ: image fitting decisions. Limit and extension callees copied from engimages.
+
+const MIB20: i64 = 20971520;
+// Sizes and totals the contracts take (bytes; a JS safe integer).
+const SIZE_LIMIT: i64 = 9007199254740992;
+// Attachments per pick (the pick total then stays below 2^45).
+const LIST_LIMIT: i64 = 1048576;
+// Whether the engine has an `ENGINE_IMAGE_INPUT` entry.
+pub fn has_limit(engine: i64) -> bool
+  ensures result == (engine >= 1 && engine <= 6)
+{
+  return engine >= 1 && engine <= 6;
+}
+
+// The entry's `maxBytes`, -1 without an entry.
+pub fn max_bytes(engine: i64) -> i64
+  ensures engine == 1 ==> result == 3700000
+  ensures (engine == 2 || engine == 4) ==> result == 20971520
+  ensures engine == 3 ==> result == 9999999
+  ensures (engine == 5 || engine == 6) ==> result == 5000000
+  ensures (engine < 1 || engine > 6) ==> result == -1
+{
+  if engine == 1 {
+    return 3700000;
+  }
+  if engine == 2 || engine == 4 {
+    return MIB20;
+  }
+  if engine == 3 {
+    return 9999999;
+  }
+  if engine == 5 || engine == 6 {
+    return 5000000;
+  }
+  return -1;
+}
+
+// The entry's `maxTotal`, -1 when absent.
+pub fn max_total(engine: i64) -> i64
+  ensures engine == 1 ==> result == 15000000
+  ensures engine == 4 ==> result == 20971520
+  ensures (engine == 5 || engine == 6) ==> result == 20000000
+  ensures (engine != 1 && engine != 4 && engine != 5 && engine != 6) ==> result == -1
+{
+  if engine == 1 {
+    return 15000000;
+  }
+  if engine == 4 {
+    return MIB20;
+  }
+  if engine == 5 || engine == 6 {
+    return 20000000;
+  }
+  return -1;
+}
+
+// The entry's `maxCount`, -1 when absent.
+pub fn max_count(engine: i64) -> i64
+  ensures engine == 3 ==> result == 10
+  ensures engine != 3 ==> result == -1
+{
+  if engine == 3 {
+    return 10;
+  }
+  return -1;
+}
+
+// The entry's `byPath`.
+pub fn by_path(engine: i64) -> bool
+  ensures result == (engine == 2)
+{
+  return engine == 2;
+}
+
+// The entry's `sureVision`.
+pub fn sure_vision(engine: i64) -> bool
+  ensures result == (engine == 1 || engine == 2)
+{
+  return engine == 1 || engine == 2;
+}
+
+// PNG_JPEG_WEBP_GIF (l23) for claude, codex, kiro, opencode; PNG_JPEG (l24) for qwen, grok.
+fn wide_types(engine: i64) -> bool
+  ensures result == (engine >= 1 && engine <= 4)
+{
+  return engine >= 1 && engine <= 4;
+}
+
+// ASCII lower case of a byte (`toLowerCase` on the extension: no non-ASCII char lower-cases to a letter of the table
+// extensions, README "Unit choice").
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures (b < 65 || b > 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// Whether name[at..at + len(lit)] equals the lower-case ASCII `lit` after lower-casing.
+fn ext_is(name: str, at: i64, lit: str) -> bool
+  requires 0 <= at && at + len(lit) <= len(name)
+  ensures result == (forall q in 0..len(lit): lower(name[at + q]) == lit[q])
+{
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    invariant forall q in 0..k: lower(name[at + q]) == lit[q]
+    decreases len(lit) - k
+  {
+    if lower(name[at + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// A byte range [a, b) of a text.
+struct Span { a: i64, b: i64 }
+
+// Node posix `path.extname(name)` as a byte range of name (a == b: ''): the last `.` after the last `/` (trailing `/`
+// ignored), not when the dot opens the base name (only dots before it) or the base is `..`.
+fn ext_span(name: str) -> Span
+  ensures 0 <= result.a && result.a <= result.b && result.b <= len(name)
+  ensures result.a < result.b ==> name[result.a] == 46
+{
+  let mut start_dot: i64 = -1;
+  let mut start_part: i64 = 0;
+  let mut end: i64 = -1;
+  let mut matched_slash: bool = true;
+  let mut pre_dot: i64 = 0;
+  let mut i: i64 = len(name) - 1;
+  while i >= 0
+    invariant -1 <= i && i < len(name)
+    invariant -1 <= start_dot && start_dot < len(name) && (start_dot >= 0 ==> name[start_dot] == 46)
+    invariant -1 <= end && end <= len(name) && (end == -1 || i < end) && (start_dot >= 0 ==> (end >= 0 && start_dot < end))
+    invariant 0 <= start_part && start_part <= len(name)
+    decreases i + 1
+  {
+    let c: i64 = name[i];
+    if c == 47 {
+      if !matched_slash {
+        start_part = i + 1;
+        break;
+      }
+      i = i - 1;
+      continue;
+    }
+    if end == -1 {
+      matched_slash = false;
+      end = i + 1;
+    }
+    if c == 46 {
+      if start_dot == -1 {
+        start_dot = i;
+      } else if pre_dot != 1 {
+        pre_dot = 1;
+      }
+    } else if start_dot != -1 {
+      pre_dot = -1;
+    }
+    i = i - 1;
+  }
+  if start_dot == -1 || end == -1 || pre_dot == 0 || (pre_dot == 1 && start_dot == end - 1 && start_dot == start_part + 1) {
+    return Span { a: 0, b: 0 };
+  }
+  return Span { a: start_dot, b: end };
+}
+
+// The table mime code of the extension of name over both tables (0: not an image extension).
+fn ext_code(name: str) -> i64
+  ensures 0 <= result && result <= 4
+{
+  let s: Span = ext_span(name);
+  let a: i64 = s.a;
+  let n: i64 = s.b - s.a;
+  if n == 4 {
+    if ext_is(name, a, ".png") {
+      return 1;
+    }
+    if ext_is(name, a, ".jpg") {
+      return 2;
+    }
+    if ext_is(name, a, ".gif") {
+      return 4;
+    }
+    return 0;
+  }
+  if n == 5 {
+    if ext_is(name, a, ".jpeg") {
+      return 2;
+    }
+    if ext_is(name, a, ".webp") {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// `limit.types[extname(name).toLowerCase()]` as a mime code, 0 without an entry or outside the engine's table.
+pub fn image_mime(engine: i64, name: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (engine < 1 || engine > 6) ==> result == 0
+  ensures (engine == 5 || engine == 6) ==> result <= 2
+{
+  if !has_limit(engine) {
+    return 0;
+  }
+  let m: i64 = ext_code(name);
+  if m >= 3 && !wide_types(engine) {
+    return 0;
+  }
+  return m;
+}
+
+// takesImage (l58)
+pub fn takes_image(engine: i64, name: str) -> bool
+  ensures (engine < 1 || engine > 6) ==> !result
+{
+  return image_mime(engine, name) != 0;
+}
+
+
+pub fn shrinkable_name(engine: i64, name: str, has_shrinker: bool) -> bool
+  ensures (!has_shrinker || engine == 2 || engine < 1 || engine > 6) ==> !result
+{
+  return has_shrinker && has_limit(engine) && !by_path(engine) && ext_code(name) == 2;
+}
+
+pub fn first_pass(engine: i64, sizes: [i64], shrinkable: [bool]) -> Vec<i64> ! alloc
+  requires len(shrinkable) == len(sizes)
+  ensures len(result) <= len(sizes)
+  ensures !has_limit(engine) ==> len(result) == 0
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(sizes) && shrinkable[result[j]] && sizes[result[j]] > max_bytes(engine)
+  ensures forall j in 1..len(result): result[j - 1] < result[j]
+  ensures forall k in 0..len(sizes): (has_limit(engine) && shrinkable[k] && sizes[k] > max_bytes(engine)) ==> (exists j in 0..len(result): result[j] == k)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if !has_limit(engine) {
+    return move out;
+  }
+  let limit: i64 = max_bytes(engine);
+  let mut i: i64 = 0;
+  while i < len(sizes)
+    invariant 0 <= i && i <= len(sizes) && len(out) <= i
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i && shrinkable[out[j]] && sizes[out[j]] > limit
+    invariant forall j in 1..len(out): out[j - 1] < out[j]
+    invariant forall k in 0..i: (shrinkable[k] && sizes[k] > limit) ==> (exists j in 0..len(out): out[j] == k)
+    decreases len(sizes) - i
+  {
+    if shrinkable[i] && sizes[i] > limit {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn next_shrink(engine: i64, sizes: [i64], tried: [bool], shrinkable: [bool]) -> i64
+  requires len(tried) == len(sizes) && len(shrinkable) == len(sizes) && len(sizes) <= LIST_LIMIT
+  requires forall q in 0..len(sizes): 0 <= sizes[q] && sizes[q] <= SIZE_LIMIT
+  ensures -1 <= result && result < len(sizes)
+  ensures max_total(engine) < 0 ==> result == -1
+  ensures result >= 0 ==> (!tried[result] && shrinkable[result] && sizes[result] <= max_bytes(engine))
+  ensures result >= 0 ==> (forall q in 0..len(sizes): (!tried[q] && shrinkable[q] && sizes[q] <= max_bytes(engine)) ==> sizes[q] <= sizes[result])
+  ensures result >= 0 ==> (forall q in 0..result: (!tried[q] && shrinkable[q] && sizes[q] <= max_bytes(engine)) ==> sizes[q] < sizes[result])
+{
+  let cap: i64 = max_total(engine);
+  if cap < 0 {
+    return -1;
+  }
+  let limit: i64 = max_bytes(engine);
+  let mut total: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(sizes)
+    invariant 0 <= i && i <= len(sizes)
+    invariant 0 <= total && total <= i * MIB20
+    decreases len(sizes) - i
+  {
+    if sizes[i] <= limit {
+      total = total + sizes[i];
+    }
+    i = i + 1;
+  }
+  if total <= cap {
+    return -1;
+  }
+  let mut best: i64 = -1;
+  i = 0;
+  while i < len(sizes)
+    invariant 0 <= i && i <= len(sizes) && -1 <= best && best < i
+    invariant best >= 0 ==> (!tried[best] && shrinkable[best] && sizes[best] <= limit)
+    invariant forall q in 0..i: (!tried[q] && shrinkable[q] && sizes[q] <= limit) ==> (best >= 0 && sizes[q] <= sizes[best])
+    invariant best >= 0 ==> (forall q in 0..best: (!tried[q] && shrinkable[q] && sizes[q] <= limit) ==> sizes[q] < sizes[best])
+    decreases len(sizes) - i
+  {
+    if !tried[i] && shrinkable[i] && sizes[i] <= limit {
+      if best < 0 || sizes[i] > sizes[best] {
+        best = i;
+      }
+    }
+    i = i + 1;
+  }
+  return best;
+}
+
+pub fn reduced_size(old: i64, copy_ok: bool, copy_len: i64) -> i64
+  ensures (copy_ok && copy_len < old) ==> result == copy_len
+  ensures (!copy_ok || copy_len >= old) ==> result == old
+{
+  if copy_ok && copy_len < old {
+    return copy_len;
+  }
+  return old;
+}
+
+pub fn admit(engine: i64, sizes: [i64]) -> Vec<i64> ! alloc
+  requires len(sizes) <= LIST_LIMIT
+  requires forall q in 0..len(sizes): 0 <= sizes[q] && sizes[q] <= SIZE_LIMIT
+  ensures !has_limit(engine) ==> len(result) == 0
+  ensures has_limit(engine) ==> len(result) == len(sizes)
+  ensures forall q in 0..len(result): result[q] == 0 || result[q] == 1
+  ensures forall q in 0..len(result): result[q] == 1 ==> (sizes[q] <= max_bytes(engine) && (max_total(engine) >= 0 ==> sizes[q] <= max_total(engine)))
+  ensures forall q in 0..len(result): sizes[q] > max_bytes(engine) ==> result[q] == 0
+  ensures forall q in 0..len(result): (engine == 2 && sizes[q] <= max_bytes(engine)) ==> result[q] == 1
+  ensures (has_limit(engine) && len(sizes) > 0 && sizes[0] <= max_bytes(engine) && (max_total(engine) < 0 || sizes[0] <= max_total(engine))) ==> result[0] == 1
+  ensures max_count(engine) >= 0 ==> count(k in 0..len(result): result[k] == 1) <= max_count(engine)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if !has_limit(engine) {
+    return move out;
+  }
+  vec_reserve::<i64>(inout out, len(sizes));
+  let limit: i64 = max_bytes(engine);
+  let cap_count: i64 = max_count(engine);
+  let cap_total: i64 = max_total(engine);
+  let mut used: i64 = 0;
+  let mut total: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(sizes)
+    invariant 0 <= i && i <= len(sizes) && len(out) == i
+    invariant 0 <= used && used <= i && (cap_count >= 0 ==> used <= cap_count)
+    invariant used == count(k in 0..i: out[k] == 1)
+    invariant 0 <= total && total <= i * MIB20 && (cap_total >= 0 ==> total <= cap_total)
+    invariant i == 0 ==> total == 0
+    invariant forall q in 0..i: out[q] == 0 || out[q] == 1
+    invariant forall q in 0..i: out[q] == 1 ==> (sizes[q] <= limit && (cap_total >= 0 ==> sizes[q] <= cap_total))
+    invariant forall q in 0..i: sizes[q] > limit ==> out[q] == 0
+    invariant forall q in 0..i: (engine == 2 && sizes[q] <= limit) ==> out[q] == 1
+    invariant (i > 0 && sizes[0] <= limit && (cap_total < 0 || sizes[0] <= cap_total)) ==> out[0] == 1
+    decreases len(sizes) - i
+  {
+    let size: i64 = sizes[i];
+    if size > limit || (cap_count >= 0 && used >= cap_count) || (cap_total >= 0 && total + size > cap_total) {
+      out = vec_push::<i64>(move out, 0);
+    } else {
+      used = used + 1;
+      total = total + size;
+      out = vec_push::<i64>(move out, 1);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn activity_limit() -> i64
+  ensures result == 200
+{
+  return 200;
+}
+
+pub fn note_code(unsent: i64, activity_len: i64) -> i64
+  ensures unsent <= 0 ==> result == 0
+  ensures (unsent > 0 && activity_len >= activity_limit()) ==> result == 1
+  ensures (unsent > 0 && activity_len < activity_limit()) ==> result == 2
+{
+  if unsent <= 0 {
+    return 0;
+  }
+  if activity_len >= activity_limit() {
+    return 1;
+  }
+  return 2;
+}
+
+pub fn turn_gate(run_as: bool, engine: i64) -> bool
+  ensures result == (!run_as && has_limit(engine))
+{
+  return !run_as && has_limit(engine);
+}
