@@ -552,6 +552,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-GN `bench/l3/panespec` (Lair 85998d42 pane layout text parser, read + checks): 4,077 cases 0 differences on rs/rust and rs/llvm, 6/6 mutants; smoke owed to REMEAS-n (max rs/llvm L nesting 1.23x).
 - e65 (cont.): LMAP-GR `bench/l3/threadbind` (Lair 85998d42 engine-thread-binding.ts + summary-plan.ts decisions): hand/rs-rust/rs-llvm 44,235 cases 0 differences, 6/6 mutants; smoke (PC Linux) max 1.43x (fork_keep M rs/llvm), owed to REMEAS-n.
 - e65 (cont.): LMAP-GS `bench/l3/modelpick` (Lair 7ef7449c listed-model.ts + find-requests.ts): 3,434 cases 0 differences on rs/rust and rs/llvm, 11/11 mutants rejected; smoke (PC Linux) max 1.43x (listed M rs/rust), owed to REMEAS-n.
+- e65 (cont.): LMAP-GT `bench/l3/ckptturn` (Lair 7ef7449c checkpoint-turn.ts decision half): 7,083 cases 0 differences on rs/rust and rs/llvm, 10/10 mutants, structure diff 0; smoke (PC Linux) max 1.12x (change_kind M), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
