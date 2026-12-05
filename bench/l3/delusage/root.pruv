@@ -1,0 +1,309 @@
+// LMAP-FD: Lair 67a8cfa4 src/backend/delegation/usage.ts (usageExecutions l18, addUsage l29, delegationUsageTotal l44,
+// usageRowOf l59, addUsageRow l78, usageOf l94), ported from hand/delusage.rs with the same fns in the same order.
+// The host reads the records into per-field columns, resolves attemptAccount (delegation-write.ts, not ported) and
+// assembles the result objects. Copied unchanged: copied_turn (bench/l3/threadslot), turn_* + is_running
+// (bench/l3/sesswait), attempt_live (bench/l3/delrestore). README.md has the code tables.
+
+// delegation / attempt status codes (delrestore): running 0, completed 1, ..., preparing 7
+const RUNNING: i64 = 0;
+const COMPLETED: i64 = 1;
+const PREPARING: i64 = 7;
+// mode codes: other 0, write 1, command 2
+const WRITE: i64 = 1;
+const COMMAND: i64 = 2;
+// bounds: rows / slots and one token / count / micro-dollar value
+const ROWS: i64 = 1000000;
+const TOK: i64 = 1000000000;
+
+// ---------------------------------------------------------------- copied: threadslot copiedTurn
+pub fn copied_turn(has_copied_from: bool, has_imported: bool) -> bool
+  ensures result == (has_copied_from || has_imported)
+{
+  return has_copied_from || has_imported;
+}
+
+// ---------------------------------------------------------------- copied: sesswait RUNNING.has(status)
+fn turn_running() -> i64
+  ensures result == 0
+{
+  return 0;
+}
+
+fn turn_waiting_approval() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+fn turn_stopping() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn is_running(status: i64) -> bool
+  ensures result == (status == 0 || status == 1 || status == 2)
+{
+  return status == turn_running() || status == turn_waiting_approval() || status == turn_stopping();
+}
+
+// ---------------------------------------------------------------- copied: delrestore attemptLive
+pub fn attempt_live(status: i64) -> bool
+  ensures result == (status == PREPARING || status == RUNNING)
+{
+  return status == PREPARING || status == RUNNING;
+}
+
+// ---------------------------------------------------------------- usageExecutions (l18)
+// `ran` (l20): worker started, usage, a cost, any engine model, or completed
+fn ran(started: i64, usage: i64, costed: i64, models: i64, status: i64) -> bool
+  ensures result == (started != 0 || usage != 0 || costed != 0 || models > 0 || status == COMPLETED)
+{
+  return started != 0 || usage != 0 || costed != 0 || models > 0 || status == COMPLETED;
+}
+
+// command: none; write: a 0/1 flag per attempt (not live and ran); else one flag for the item (not running). The host
+// lists each attempt's / the item's priorUsage before its flag.
+pub fn executions_of(mode: i64, item_status: i64, att_status: [i64], att_started: [i64], att_usage: [i64],
+                     att_cost: [i64], att_models: [i64]) -> Vec<i64> ! alloc
+  requires len(att_status) <= ROWS && len(att_started) == len(att_status) && len(att_usage) == len(att_status)
+  requires len(att_cost) == len(att_status) && len(att_models) == len(att_status)
+  ensures mode == COMMAND ==> len(result) == 0
+  ensures mode != COMMAND && mode != WRITE ==> len(result) == 1 && (result[0] == 0 || result[0] == 1) && ((result[0] == 1) == (item_status != RUNNING))
+  ensures mode == WRITE ==> len(result) == len(att_status)
+  ensures mode == WRITE ==> forall q in 0..len(result): (result[q] == 0 || result[q] == 1)
+    && ((result[q] == 1) == (!(att_status[q] == PREPARING || att_status[q] == RUNNING) && (att_started[q] != 0
+    || att_usage[q] != 0 || att_cost[q] != 0 || att_models[q] > 0 || att_status[q] == COMPLETED)))
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if mode == COMMAND {
+    return move out;
+  }
+  if mode == WRITE {
+    vec_reserve::<i64>(inout out, len(att_status));
+    let mut i: i64 = 0;
+    while i < len(att_status)
+      invariant 0 <= i && i <= len(att_status) && len(out) == i
+      invariant forall q in 0..i: (out[q] == 0 || out[q] == 1)
+        && ((out[q] == 1) == (!(att_status[q] == PREPARING || att_status[q] == RUNNING) && (att_started[q] != 0
+        || att_usage[q] != 0 || att_cost[q] != 0 || att_models[q] > 0 || att_status[q] == COMPLETED)))
+      decreases len(att_status) - i
+    {
+      let mut f: i64 = 0;
+      if !attempt_live(att_status[i]) && ran(att_started[i], att_usage[i], att_cost[i], att_models[i], att_status[i]) {
+        f = 1;
+      }
+      out = vec_push::<i64>(move out, f);
+      i = i + 1;
+    }
+    return move out;
+  }
+  let mut g: i64 = 0;
+  if item_status != RUNNING {
+    g = 1;
+  }
+  out = vec_push::<i64>(move out, g);
+  return move out;
+}
+
+// ---------------------------------------------------------------- delegationUsageTotal (l44)
+pub fn has_total(mode: i64) -> bool
+  ensures result == (mode != COMMAND)
+{
+  return mode != COMMAND;
+}
+
+// ---------------------------------------------------------------- addUsage tokens (l29) / addUsageRow (l78)
+// per slot [count, known, input, cached, output, cw present, cw sum]; slot -1 skips the row; a reset row replaces its
+// slot (`rows.set(engine, { ...saved })`)
+pub fn usage_sum(slots: [i64], nslots: i64, reset: [i64], count: [i64], known: [i64], input: [i64], cached: [i64],
+                 output: [i64], has_cw: [i64], cw: [i64]) -> [i64] ! alloc
+  requires 0 <= nslots && nslots <= ROWS && len(slots) <= ROWS && len(reset) == len(slots) && len(count) == len(slots)
+  requires len(known) == len(slots) && len(input) == len(slots) && len(cached) == len(slots)
+  requires len(output) == len(slots) && len(has_cw) == len(slots) && len(cw) == len(slots)
+  requires forall q in 0..len(slots): -1 <= slots[q] && slots[q] < nslots && 0 <= count[q] && count[q] <= TOK
+    && 0 <= known[q] && known[q] <= TOK && 0 <= input[q] && input[q] <= TOK && 0 <= cached[q] && cached[q] <= TOK
+    && 0 <= output[q] && output[q] <= TOK && 0 <= has_cw[q] && has_cw[q] <= 1 && 0 <= cw[q] && cw[q] <= TOK
+  ensures len(result) == nslots * 7
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] <= len(slots) * TOK
+{
+  let mut acc: [i64] = alloc(nslots * 7, 0);
+  let n: i64 = len(slots);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(acc) == nslots * 7
+    invariant forall q in 0..len(acc): 0 <= acc[q] && acc[q] <= i * TOK
+    decreases n - i
+  {
+    let s: i64 = slots[i];
+    if s >= 0 {
+      let b: i64 = s * 7;
+      if reset[i] != 0 {
+        acc[b] = count[i];
+        acc[b + 1] = known[i];
+        acc[b + 2] = input[i];
+        acc[b + 3] = cached[i];
+        acc[b + 4] = output[i];
+        acc[b + 5] = has_cw[i];
+        acc[b + 6] = cw[i];
+      } else {
+        acc[b] = acc[b] + count[i];
+        acc[b + 1] = acc[b + 1] + known[i];
+        acc[b + 2] = acc[b + 2] + input[i];
+        acc[b + 3] = acc[b + 3] + cached[i];
+        acc[b + 4] = acc[b + 4] + output[i];
+        if has_cw[i] != 0 {
+          acc[b + 5] = 1;
+          acc[b + 6] = acc[b + 6] + cw[i];
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return move acc;
+}
+
+// ---------------------------------------------------------------- addUsage / addUsageRow cost (micro-dollars)
+// per slot [cost present, micros, costKnown present, costKnown]
+pub fn cost_sum(slots: [i64], nslots: i64, reset: [i64], has_cost: [i64], micros: [i64], has_ck: [i64], ck: [i64]) -> [i64] ! alloc
+  requires 0 <= nslots && nslots <= ROWS && len(slots) <= ROWS && len(reset) == len(slots)
+  requires len(has_cost) == len(slots) && len(micros) == len(slots) && len(has_ck) == len(slots) && len(ck) == len(slots)
+  requires forall q in 0..len(slots): -1 <= slots[q] && slots[q] < nslots && 0 <= has_cost[q] && has_cost[q] <= 1
+    && 0 <= micros[q] && micros[q] <= TOK && 0 <= has_ck[q] && has_ck[q] <= 1 && 0 <= ck[q] && ck[q] <= TOK
+  ensures len(result) == nslots * 4
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] <= len(slots) * TOK
+{
+  let mut acc: [i64] = alloc(nslots * 4, 0);
+  let n: i64 = len(slots);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(acc) == nslots * 4
+    invariant forall q in 0..len(acc): 0 <= acc[q] && acc[q] <= i * TOK
+    decreases n - i
+  {
+    let s: i64 = slots[i];
+    if s >= 0 {
+      let b: i64 = s * 4;
+      if reset[i] != 0 {
+        acc[b] = has_cost[i];
+        acc[b + 1] = micros[i];
+        acc[b + 2] = has_ck[i];
+        acc[b + 3] = ck[i];
+      } else {
+        if has_cost[i] != 0 {
+          acc[b] = 1;
+          acc[b + 1] = acc[b + 1] + micros[i];
+        }
+        if has_ck[i] != 0 {
+          acc[b + 2] = 1;
+          acc[b + 3] = acc[b + 3] + ck[i];
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return move acc;
+}
+
+// ---------------------------------------------------------------- usageRowOf (l59)
+pub fn row_of(has_copied_from: bool, has_imported: bool, has_engine: bool, pending: bool, app_exit: bool, status: i64) -> bool
+  ensures result == (!(has_copied_from || has_imported) && has_engine && !pending && !app_exit
+    && !(status == 0 || status == 1 || status == 2))
+{
+  if copied_turn(has_copied_from, has_imported) {
+    return false;
+  }
+  return has_engine && !pending && !app_exit && !is_running(status);
+}
+
+// ---------------------------------------------------------------- usageOf maps (l96, l105-107)
+// slot index per row in first-seen order of the (code, text) key; -1 for a row not present (no engine)
+pub fn group_slots(present: [i64], codes: [i64], texts: Vec<String>) -> Vec<i64> ! alloc
+  requires len(codes) <= ROWS && len(present) == len(codes) && len(texts) == len(codes)
+  ensures len(result) == len(codes)
+  ensures forall q in 0..len(result): (result[q] == -1) == (present[q] == 0) && -1 <= result[q] && result[q] <= q
+{
+  let n: i64 = len(codes);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n);
+  let mut firsts: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i && len(firsts) <= i
+    invariant forall q in 0..len(firsts): 0 <= firsts[q] && firsts[q] < i
+    invariant forall q in 0..i: (out[q] == -1) == (present[q] == 0) && -1 <= out[q] && out[q] <= q
+    decreases n - i
+  {
+    if present[i] == 0 {
+      out = vec_push::<i64>(move out, -1);
+    } else {
+      let m: i64 = len(firsts);
+      let mut slot: i64 = m;
+      let mut s: i64 = 0;
+      while s < m
+        invariant 0 <= s && s <= m && 0 <= slot && slot <= m && m == len(firsts)
+        decreases m - s
+      {
+        let f: i64 = vec_get::<i64>(firsts, s);
+        if codes[f] == codes[i] && string_eq(vec_get::<String>(texts, f), vec_get::<String>(texts, i)) {
+          slot = s;
+          s = m;
+        } else {
+          s = s + 1;
+        }
+      }
+      if slot == m {
+        firsts = vec_push::<i64>(move firsts, i);
+      }
+      out = vec_push::<i64>(move out, slot);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- usageOf summaries filter (l127)
+pub fn summaries_of(is_summary: [i64], completed: [i64], reused: [i64], new_work: [i64]) -> Vec<i64> ! alloc
+  requires len(is_summary) <= ROWS && len(completed) == len(is_summary) && len(reused) == len(is_summary)
+  requires len(new_work) == len(is_summary)
+  ensures len(result) == len(is_summary)
+  ensures forall q in 0..len(result): (result[q] == 0 || result[q] == 1)
+    && ((result[q] == 1) == (is_summary[q] != 0 && completed[q] != 0 && reused[q] == 0 && new_work[q] == 0))
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(is_summary));
+  let mut i: i64 = 0;
+  while i < len(is_summary)
+    invariant 0 <= i && i <= len(is_summary) && len(out) == i
+    invariant forall q in 0..i: (out[q] == 0 || out[q] == 1)
+      && ((out[q] == 1) == (is_summary[q] != 0 && completed[q] != 0 && reused[q] == 0 && new_work[q] == 0))
+    decreases len(is_summary) - i
+  {
+    let mut f: i64 = 0;
+    if is_summary[i] != 0 && completed[i] != 0 && reused[i] == 0 && new_work[i] == 0 {
+      f = 1;
+    }
+    out = vec_push::<i64>(move out, f);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- usageOf compactions count (l144)
+pub fn compactions_of(is_summary: [i64], completed: [i64]) -> i64
+  requires len(is_summary) <= ROWS && len(completed) == len(is_summary)
+  ensures 0 <= result && result <= len(is_summary)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(is_summary)
+    invariant 0 <= i && i <= len(is_summary) && 0 <= n && n <= i
+    decreases len(is_summary) - i
+  {
+    if completed[i] != 0 && is_summary[i] == 0 {
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return n;
+}
