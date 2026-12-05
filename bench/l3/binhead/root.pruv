@@ -1,0 +1,192 @@
+// Byte weights are written explicitly in both ports.
+fn le16(bytes: [u8], at: usize) -> i64
+  requires at <= usize(len(bytes)) && usize(len(bytes)) - at >= 2
+  ensures result == bytes[at] + bytes[at + 1] * 256
+  ensures 0 <= result && result <= 65535
+{
+    return bytes[at] + bytes[at + 1] * 256;
+}
+
+fn le32(bytes: [u8], at: usize) -> i64
+  requires at <= usize(len(bytes)) && usize(len(bytes)) - at >= 4
+  ensures result == bytes[at] + bytes[at + 1] * 256 + bytes[at + 2] * 65536 + bytes[at + 3] * 16777216
+  ensures 0 <= result && result <= 4294967295
+{
+    return bytes[at] + bytes[at + 1] * 256 + bytes[at + 2] * 65536 + bytes[at + 3] * 16777216;
+}
+
+fn le53(bytes: [u8], at: usize) -> i64
+  requires at <= usize(len(bytes)) && usize(len(bytes)) - at >= 7 && bytes[at + 6] <= 31
+  ensures result == bytes[at] + bytes[at + 1] * 256 + bytes[at + 2] * 65536 + bytes[at + 3] * 16777216 + bytes[at + 4] * 4294967296 + bytes[at + 5] * 1099511627776 + bytes[at + 6] * 281474976710656
+  ensures 0 <= result && result <= 9007199254740991
+{
+    return bytes[at] + bytes[at + 1] * 256 + bytes[at + 2] * 65536 + bytes[at + 3] * 16777216 + bytes[at + 4] * 4294967296 + bytes[at + 5] * 1099511627776 + bytes[at + 6] * 281474976710656;
+}
+
+fn be16(bytes: [u8], at: usize) -> i64
+  requires at <= usize(len(bytes)) && usize(len(bytes)) - at >= 2
+  ensures result == bytes[at] * 256 + bytes[at + 1]
+  ensures 0 <= result && result <= 65535
+{
+    return bytes[at] * 256 + bytes[at + 1];
+}
+
+fn be32(bytes: [u8], at: usize) -> i64
+  requires at <= usize(len(bytes)) && usize(len(bytes)) - at >= 4
+  ensures result == bytes[at] * 16777216 + bytes[at + 1] * 65536 + bytes[at + 2] * 256 + bytes[at + 3]
+  ensures 0 <= result && result <= 4294967295
+{
+    return bytes[at] * 16777216 + bytes[at + 1] * 65536 + bytes[at + 2] * 256 + bytes[at + 3];
+}
+
+pub struct Zip64 {
+    status: i64,
+    has_size: bool,
+    size: i64,
+    has_csize: bool,
+    csize: i64,
+    has_offset: bool,
+    offset: i64,
+    has_disk: bool,
+    disk: i64,
+}
+
+fn zip_result(status: i64) -> Zip64
+  ensures result.status == status
+  ensures !result.has_size && result.size == 0 && !result.has_csize && result.csize == 0 && !result.has_offset && result.offset == 0 && !result.has_disk && result.disk == 0
+{
+    return Zip64 {
+        status: status,
+        has_size: false, size: 0,
+        has_csize: false, csize: 0,
+        has_offset: false, offset: 0,
+        has_disk: false, disk: 0,
+    };
+}
+
+pub fn zip64_extra(bytes: [u8], want_size: bool, want_csize: bool, want_offset: bool, want_disk: bool) -> Zip64
+  ensures 0 <= result.status && result.status <= 4
+  ensures result.status != 0 ==> !result.has_size && result.size == 0 && !result.has_csize && result.csize == 0 && !result.has_offset && result.offset == 0 && !result.has_disk && result.disk == 0
+  ensures !result.has_size ==> result.size == 0
+  ensures result.status == 0 ==> result.has_size == want_size
+  ensures 0 <= result.size && result.size <= 9007199254740991
+  ensures !result.has_csize ==> result.csize == 0
+  ensures result.status == 0 ==> result.has_csize == want_csize
+  ensures 0 <= result.csize && result.csize <= 9007199254740991
+  ensures !result.has_offset ==> result.offset == 0
+  ensures result.status == 0 ==> result.has_offset == want_offset
+  ensures 0 <= result.offset && result.offset <= 9007199254740991
+  ensures !result.has_disk ==> result.disk == 0
+  ensures result.status == 0 ==> result.has_disk == want_disk
+  ensures 0 <= result.disk && result.disk <= 4294967295
+  ensures len(bytes) < 4 && !want_size && !want_csize && !want_offset && !want_disk ==> result.status == 0
+  ensures len(bytes) < 4 && (want_size || want_csize || want_offset || want_disk) ==> result.status == 3
+  ensures len(bytes) >= 4 && bytes[0] == 1 && bytes[1] == 0 && (bytes[2] + bytes[3] * 256) <= len(bytes) - 4 &&
+    !want_size && !want_csize && !want_offset && !want_disk ==> result.status == 0
+  ensures len(bytes) >= 4 && bytes[0] == 1 && bytes[1] == 0 && 8 <= (bytes[2] + bytes[3] * 256) && (bytes[2] + bytes[3] * 256) <= len(bytes) - 4 &&
+    want_size && !want_csize && !want_offset && !want_disk && bytes[11] == 0 && bytes[10] <= 31 ==>
+    result.status == 0 && result.size == bytes[4] + bytes[5] * 256 + bytes[6] * 65536 + bytes[7] * 16777216 + bytes[8] * 4294967296 + bytes[9] * 1099511627776 + bytes[10] * 281474976710656
+{
+    let n: usize = usize(len(bytes));
+    let wanted: bool = want_size || want_csize || want_offset || want_disk;
+    let mut p: usize = 0;
+    while n - p >= 4
+      invariant n == usize(len(bytes)) && p <= n
+      invariant p == 0 || (n >= 4 && (bytes[0] != 1 || bytes[1] != 0))
+      decreases n - p
+    {
+        let id: i64 = le16(bytes, p);
+        let length: usize = usize(le16(bytes, p + 2));
+        let start: usize = p + 4;
+        if length > n - start { return zip_result(1); }
+        let end: usize = start + length;
+        if id == 1 {
+            let mut q: usize = start;
+            let mut out: Zip64 = zip_result(0);
+            if want_size {
+                if end - q < 8 { return zip_result(2); }
+                if u8(bytes[q + 7]) != 0 || u8(bytes[q + 6]) > 31 { return zip_result(4); }
+                out.has_size = true;
+                out.size = le53(bytes, q);
+                q = q + 8;
+            }
+            if want_csize {
+                if end - q < 8 { return zip_result(2); }
+                if u8(bytes[q + 7]) != 0 || u8(bytes[q + 6]) > 31 { return zip_result(4); }
+                out.has_csize = true;
+                out.csize = le53(bytes, q);
+                q = q + 8;
+            }
+            if want_offset {
+                if end - q < 8 { return zip_result(2); }
+                if u8(bytes[q + 7]) != 0 || u8(bytes[q + 6]) > 31 { return zip_result(4); }
+                out.has_offset = true;
+                out.offset = le53(bytes, q);
+                q = q + 8;
+            }
+            if want_disk {
+                if end - q < 4 { return zip_result(2); }
+                out.has_disk = true;
+                out.disk = le32(bytes, q);
+            }
+            return out;
+        }
+        p = end;
+    }
+    if wanted { return zip_result(3); }
+    return zip_result(0);
+}
+
+pub struct ImageSize {
+    found: bool,
+    width: i64,
+    height: i64,
+}
+
+fn no_size() -> ImageSize
+  ensures !result.found && result.width == 0 && result.height == 0
+{
+    return ImageSize { found: false, width: 0, height: 0 };
+}
+
+pub fn read_size(head: [u8]) -> ImageSize
+  ensures !result.found ==> result.width == 0 && result.height == 0
+  ensures result.found ==> len(head) >= 11
+  ensures 0 <= result.width && result.width <= 4294967295
+  ensures 0 <= result.height && result.height <= 4294967295
+  ensures len(head) >= 24 && head[0] * 16777216 + head[1] * 65536 + head[2] * 256 + head[3] == 2303741511 &&
+    head[4] * 16777216 + head[5] * 65536 + head[6] * 256 + head[7] == 218765834 &&
+    head[12] == 73 && head[13] == 72 && head[14] == 68 && head[15] == 82 ==>
+    result.found && result.width == head[16] * 16777216 + head[17] * 65536 + head[18] * 256 + head[19] &&
+    result.height == head[20] * 16777216 + head[21] * 65536 + head[22] * 256 + head[23]
+  ensures len(head) >= 11 && head[0] == 255 && head[1] == 216 &&
+    head[2] == 255 && head[3] == 192 && head[4] * 256 + head[5] >= 2 ==>
+    result.found && result.width == head[9] * 256 + head[10] && result.height == head[7] * 256 + head[8]
+{
+    let n: usize = usize(len(head));
+    if n >= 24 && be32(head, 0) == 2303741511 && be32(head, 4) == 218765834 &&
+        u8(head[12]) == 73 && u8(head[13]) == 72 && u8(head[14]) == 68 && u8(head[15]) == 82 {
+        return ImageSize { found: true, width: be32(head, 16), height: be32(head, 20) };
+    }
+    if n < 4 || u8(head[0]) != 255 || u8(head[1]) != 216 { return no_size(); }
+    let mut at: usize = 2;
+    while at + 4 <= n
+      invariant n == usize(len(head)) && 4 <= n && 2 <= at && at <= n + 65536
+      invariant at == 2 || head[2] != 255 || head[3] != 192
+      decreases n + 65536 - at
+    {
+        if u8(head[at]) != 255 { return no_size(); }
+        let marker: u8 = u8(head[at + 1]);
+        if marker == 255 { at = at + 1; continue; }
+        if marker == 1 || (208 <= marker && marker <= 216) { at = at + 2; continue; }
+        if marker == 217 || marker == 218 { return no_size(); }
+        let length: usize = usize(be16(head, at + 2));
+        if length < 2 { return no_size(); }
+        if 192 <= marker && marker <= 207 && marker != 196 && marker != 200 && marker != 204 {
+            if at + 9 > n { return no_size(); }
+            return ImageSize { found: true, width: be16(head, at + 7), height: be16(head, at + 5) };
+        }
+        at = at + 2 + length;
+    }
+    return no_size();
+}
