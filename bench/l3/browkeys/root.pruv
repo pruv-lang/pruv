@@ -1,0 +1,158 @@
+fn is_composing(composing: bool, key_code: i64) -> bool
+    ensures result == (composing || key_code == 229)
+{
+    return composing || key_code == 229;
+}
+
+fn fold_eq(key: str, literal: str) -> bool
+    ensures result == (len(key) == len(literal) && (forall k in 0..len(key): ((65 <= key[k] && key[k] <= 90 && key[k] + 32 == literal[k]) || ((key[k] < 65 || key[k] > 90) && key[k] == literal[k]))))
+{
+    let bytes: ref [u8] = str_bytes(key);
+    let expected: ref [u8] = str_bytes(literal);
+    if len(bytes) != len(expected) { return false; }
+    let mut i: usize = 0;
+    while i < usize(len(expected))
+        invariant i <= len(expected) && len(bytes) == len(expected)
+        invariant forall k in 0..i64(i): ((65 <= key[k] && key[k] <= 90 && key[k] + 32 == literal[k]) || ((key[k] < 65 || key[k] > 90) && key[k] == literal[k]))
+        decreases len(expected) - i64(i)
+    {
+        let mut byte: u8 = u8(bytes[i]);
+        if 65 <= byte && byte <= 90 { byte = byte + 32; }
+        if byte != u8(expected[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn browser_key_action(
+    key: str, code: str, mac: bool, meta: bool, ctrl: bool, alt: bool,
+    shift: bool, composing: bool, key_code: i64, typing: bool
+) -> i64
+    ensures 0 <= result && result <= 10
+    ensures (composing || key_code == 229) ==> result == 0
+    ensures !composing && key_code != 229 && !meta && !ctrl && !alt && !shift && len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 ==> result == 1
+{
+    if is_composing(composing, key_code) { return 0; }
+    let command: bool = (mac && meta && !ctrl) || (!mac && ctrl && !meta);
+    let primary: bool = command && !alt;
+    let primary_alt: bool = command && alt;
+    let control: bool = ctrl && !meta && !alt;
+    let none: bool = !ctrl && !meta && !alt;
+    let alt_only: bool = alt && !ctrl && !meta && !typing;
+    if primary && !shift && fold_eq(key, "r") { return 1; }
+    if none && !shift && fold_eq(key, "f5") { return 1; }
+    if primary && shift && fold_eq(key, "r") { return 2; }
+    if none && shift && fold_eq(key, "f5") { return 2; }
+    if !mac && primary && !shift && fold_eq(key, "f5") { return 2; }
+    if primary && !shift && fold_eq(key, "l") { return 3; }
+    if mac && primary && !shift && fold_eq(key, "[") { return 4; }
+    if !mac && alt_only && !shift && fold_eq(key, "arrowleft") { return 4; }
+    if mac && primary && !shift && fold_eq(key, "]") { return 5; }
+    if !mac && alt_only && !shift && fold_eq(key, "arrowright") { return 5; }
+    if primary && !shift && fold_eq(key, "t") { return 6; }
+    if primary && !shift && fold_eq(key, "w") { return 7; }
+    if control && !shift && fold_eq(key, "tab") { return 8; }
+    if primary && shift && string_eq(code, "BracketRight") { return 8; }
+    if control && shift && fold_eq(key, "tab") { return 9; }
+    if primary && shift && string_eq(code, "BracketLeft") { return 9; }
+    if mac && primary_alt && !shift && string_eq(code, "KeyI") { return 10; }
+    if !mac && primary && shift && fold_eq(key, "i") { return 10; }
+    if none && !shift && fold_eq(key, "f12") { return 10; }
+    return 0;
+}
+
+fn modifier_only(key: str) -> bool
+    ensures result == (string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS"))
+{
+    return string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta")
+        || string_eq(key, "AltGraph") || string_eq(key, "OS");
+}
+
+fn key_name(code: str) -> ref str from(code)
+    ensures len(result) <= 9
+    ensures string_eq(code, "Space") ==> string_eq(result, "Space")
+    ensures len(code) == 0 ==> len(result) == 0
+{
+    if string_eq(code, "Space") { return "Space"; }
+    if string_eq(code, "Enter") { return "Return"; }
+    if string_eq(code, "Tab") { return "Tab"; }
+    if string_eq(code, "Backspace") { return "Backspace"; }
+    if string_eq(code, "Delete") { return "Delete"; }
+    if string_eq(code, "Insert") { return "Insert"; }
+    if string_eq(code, "Home") { return "Home"; }
+    if string_eq(code, "End") { return "End"; }
+    if string_eq(code, "PageUp") { return "PageUp"; }
+    if string_eq(code, "PageDown") { return "PageDown"; }
+    if string_eq(code, "ArrowUp") { return "Up"; }
+    if string_eq(code, "ArrowDown") { return "Down"; }
+    if string_eq(code, "ArrowLeft") { return "Left"; }
+    if string_eq(code, "ArrowRight") { return "Right"; }
+    if string_eq(code, "Minus") { return "-"; }
+    if string_eq(code, "Equal") { return "="; }
+    if string_eq(code, "Comma") { return ","; }
+    if string_eq(code, "Period") { return "."; }
+    if string_eq(code, "Slash") { return "/"; }
+    if string_eq(code, "Semicolon") { return ";"; }
+    if string_eq(code, "Quote") { return "'"; }
+    if string_eq(code, "BracketLeft") { return "["; }
+    if string_eq(code, "BracketRight") { return "]"; }
+    if string_eq(code, "Backslash") { return "\\"; }
+    if string_eq(code, "Backquote") { return "`"; }
+    let bytes: ref [u8] = str_bytes(code);
+    let n: usize = usize(len(bytes));
+    if n == 4 && bytes[0] == 75 && bytes[1] == 101 && bytes[2] == 121
+        && 65 <= bytes[3] && bytes[3] <= 90 {
+        return subview(code, 3, 4);
+    }
+    if n == 6 && bytes[0] == 68 && bytes[1] == 105 && bytes[2] == 103
+        && bytes[3] == 105 && bytes[4] == 116 && 48 <= bytes[5] && bytes[5] <= 57 {
+        return subview(code, 5, 6);
+    }
+    if n == 2 && bytes[0] == 70 && 49 <= bytes[1] && bytes[1] <= 57 {
+        return code;
+    }
+    if n == 3 && bytes[0] == 70
+        && ((bytes[1] == 49 && 48 <= bytes[2] && bytes[2] <= 57)
+         || (bytes[1] == 50 && 48 <= bytes[2] && bytes[2] <= 52)) {
+        return code;
+    }
+    if n == 7 && bytes[0] == 78 && bytes[1] == 117 && bytes[2] == 109
+        && bytes[3] == 112 && bytes[4] == 97 && bytes[5] == 100
+        && 48 <= bytes[6] && bytes[6] <= 57 {
+        return subview(code, 6, 7);
+    }
+    return "";
+}
+
+pub fn accelerator_of(
+    code: str, key: str, mac: bool, meta: bool, ctrl: bool, alt: bool, shift: bool
+) -> Result<String, i64> ! alloc
+    ensures (string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) == (!is_ok(result) && err_val(result) == 0)
+    ensures !(string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) && len(code) == 0 ==> !is_ok(result) && err_val(result) == 1
+    ensures !(string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) && string_eq(code, "Space") && !meta && !ctrl && !alt && !shift ==> !is_ok(result) && err_val(result) == 2
+    ensures !(string_eq(key, "Control") || string_eq(key, "Shift") || string_eq(key, "Alt") || string_eq(key, "Meta") || string_eq(key, "AltGraph") || string_eq(key, "OS")) && string_eq(code, "Space") && (meta || ctrl || alt || shift) ==> is_ok(result)
+    ensures !is_ok(result) ==> 0 <= err_val(result) && err_val(result) <= 2
+    ensures !meta && !ctrl && !alt && !shift ==> !is_ok(result)
+    ensures is_ok(result) ==> 5 <= len(ok_val(result)) && len(ok_val(result)) <= 36
+    ensures string_eq(code, "Space") && !meta && ctrl && !alt && !shift && is_ok(result) ==> string_eq(ok_val(result), "Control+Space")
+{
+    if modifier_only(key) { return Err(0); }
+    let name: ref str = key_name(code);
+    if len(name) == 0 { return Err(1); }
+    if !meta && !ctrl && !alt && !shift { return Err(2); }
+
+    let mut out: String = string_with_capacity(37);
+    if mac {
+        if meta { out = string_push_str(move out, "Command+"); }
+        if ctrl { out = string_push_str(move out, "Control+"); }
+    } else {
+        if ctrl { out = string_push_str(move out, "Control+"); }
+        if meta { out = string_push_str(move out, "Super+"); }
+    }
+    if alt { out = string_push_str(move out, "Alt+"); }
+    if shift { out = string_push_str(move out, "Shift+"); }
+    // Only the numpad branch yields a one-byte name from a seven-byte code.
+    if len(name) == 1 && len(code) == 7 { out = string_push_str(move out, "num"); }
+    out = string_push_str(move out, name);
+    return Ok(move out);
+}
