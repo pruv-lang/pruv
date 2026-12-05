@@ -1,0 +1,940 @@
+// LMAP-FJ: the decision half of Lair d4ba65e3 src/backend/send-cancel.ts (withdrawStopped, planEngineRewind,
+// markSteerCut, markSteerCancelled, sendCancelWay, titleOf, planSentCancel, markDeliveryCanceled, pruneDeliveryQueue,
+// stillTarget, cancelSent, completeSendCancel, afterSendCancel, adoptCancel), ported from hand/sendcancel.rs with the
+// same fns in the same order. No IO, no clone of the session: the host reads the records and rebuilds `next`.
+// Codes (as the hand header): engine = the ENGINE_IDS position; capability 0 none, 1 'message', 2 'turn'; receipt state
+// 0 other, 1 dispatching, 2 running, 3 completed; steer status 0 other, 1 'sending', 2 'delivered'; cut kind 0
+// undefined, 1 'unconfirmed', 2 a SteerCut; refusal codes 1 sessionNotFound, 2 savePending, 3 notTarget, 4 tooLong,
+// 5 stop, 6 cancelUnknown, 7 draftChanged. LG-CONTRACT-F is not on the base: facts over `Vec<String>` elements and
+// `str` fns stay out of contracts (LMAPEI-C1 / C2, LMAPDK-C1 / LMAPEI-C3) and are pinned by cases and mutants.
+
+const ENGINES: i64 = 10;
+const TEXT_MAX: i64 = 1099511627776;
+
+// ---------------------------------------------------------------- copied unchanged from bench/l3/turns/root.pruv
+// (l7-25, l64-92: same, same_steer, same_send_cancel_target)
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `(a.steerId ?? '') === (b.steerId ?? '')`: a missing steer id is the empty string.
+fn same_steer(a_has: bool, a_steer: str, b_has: bool, b_steer: str) -> bool
+  ensures result == ((a_has && b_has && len(a_steer) == len(b_steer) && (forall k in 0..len(a_steer): a_steer[k] == b_steer[k])) || (a_has && !b_has && len(a_steer) == 0) || (!a_has && b_has && len(b_steer) == 0) || (!a_has && !b_has))
+{
+  if a_has && b_has {
+    return same(a_steer, b_steer);
+  }
+  if a_has {
+    return len(a_steer) == 0;
+  }
+  if b_has {
+    return len(b_steer) == 0;
+  }
+  return true;
+}
+
+// `sameSendCancelTarget(a, b)`: both present, the same turn, the same steer id (missing = "").
+pub fn same_send_cancel_target(a_present: bool, a_turn: str, a_has_steer: bool, a_steer: str, b_present: bool, b_turn: str, b_has_steer: bool, b_steer: str) -> bool
+  ensures !result || (a_present && b_present && len(a_turn) == len(b_turn) && (forall k in 0..len(a_turn): a_turn[k] == b_turn[k]))
+  ensures !(a_present && b_present && len(a_turn) == len(b_turn) && (forall k in 0..len(a_turn): a_turn[k] == b_turn[k])) || result == ((a_has_steer && b_has_steer && len(a_steer) == len(b_steer) && (forall k in 0..len(a_steer): a_steer[k] == b_steer[k])) || (a_has_steer && !b_has_steer && len(a_steer) == 0) || (!a_has_steer && b_has_steer && len(b_steer) == 0) || (!a_has_steer && !b_has_steer))
+{
+  if !a_present || !b_present {
+    return false;
+  }
+  return same(a_turn, b_turn) && same_steer(a_has_steer, a_steer, b_has_steer, b_steer);
+}
+
+// ---------------------------------------------------------------- copied unchanged from bench/l3/threadslot/root.pruv
+// (l18-24, l77-104: engine_id, copied_turn, thread_slot)
+// ENGINE_IDS[k]
+pub fn engine_id(k: i64) -> String ! alloc
+  requires 0 <= k && k < ENGINES
+  ensures len(result) >= 3 && len(result) <= 8
+{
+  let names: [str; 10] = ["codex", "claude", "agy", "grok", "opencode", "kiro", "qwen", "gemini", "copilot", "cursor"];
+  return string_from(names[k]);
+}
+
+// Boolean(turn.copiedFrom || turn.imported): the host passes the JS truthiness of each `unknown` field
+pub fn copied_turn(has_copied_from: bool, has_imported: bool) -> bool
+  ensures result == (has_copied_from || has_imported)
+{
+  return has_copied_from || has_imported;
+}
+
+// `account ? `${engine}:${account}` : engine` (an empty account is falsy and adds no suffix)
+pub fn thread_slot(engine: i64, account: Option<String>) -> String ! alloc
+  requires 0 <= engine && engine < ENGINES
+  requires is_some(account) ==> len(some_val(account)) <= 1099511627000
+  ensures len(result) >= 3
+  ensures (!is_some(account) || len(some_val(account)) == 0) ==> len(result) <= 8
+  ensures (is_some(account) && len(some_val(account)) > 0) ==> (len(result) >= len(some_val(account)) + 4
+    && result[len(result) - len(some_val(account)) - 1] == 58
+    && (forall q in 0..len(some_val(account)): result[len(result) - len(some_val(account)) + q] == some_val(account)[q]))
+{
+  let mut s: String = engine_id(engine);
+  match account {
+    Some(a) => {
+      if len(a) > 0 {
+        s = string_push_char(move s, 58);
+        s = string_push_str(move s, a);
+      }
+    },
+    None => {}
+  }
+  return move s;
+}
+
+// ---------------------------------------------------------------- withdrawStopped (36)
+// The guard chain before the plan; a receipt state 1..3 (dispatching / running / completed) stops it.
+pub fn withdraw_ok(has_live: bool, closing: bool, storage_failed: bool, interrupted: bool, sent: bool, is_last: bool, pending: bool, states: Vec<i64>) -> bool
+  ensures result ==> (has_live && !closing && !storage_failed && interrupted && !sent && is_last && !pending)
+  ensures result ==> (forall q in 0..len(states): states[q] < 1 || states[q] > 3)
+  ensures (has_live && !closing && !storage_failed && interrupted && !sent && is_last && !pending && (forall q in 0..len(states): states[q] < 1 || states[q] > 3)) ==> result
+{
+  if !has_live || closing || storage_failed || !interrupted || sent || !is_last || pending {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(states)
+    invariant 0 <= k && k <= len(states)
+    invariant forall q in 0..k: states[q] < 1 || states[q] > 3
+    decreases len(states) - k
+  {
+    let s: i64 = vec_get::<i64>(states, k);
+    if s >= 1 && s <= 3 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// After planWithdraw / withdrawTurn: -1 the too-long report, 0 nothing, else 1 (+2 pendingAttachments, +4 relocations).
+pub fn withdraw_apply(plan_ok: bool, saved: bool, has_attachments: bool, has_cleared: bool) -> i64
+  ensures !plan_ok ==> result == -1
+  ensures (plan_ok && !saved) ==> result == 0
+  ensures (plan_ok && saved) ==> (result >= 1 && result <= 7 && result % 2 == 1)
+  ensures (plan_ok && saved) ==> ((result % 4 >= 2) == has_attachments && (result >= 4) == has_cleared)
+{
+  if !plan_ok {
+    return -1;
+  }
+  if !saved {
+    return 0;
+  }
+  let mut r: i64 = 1;
+  if has_attachments {
+    r = r + 2;
+  }
+  if has_cleared {
+    r = r + 4;
+  }
+  return r;
+}
+
+// `host && !live.temporary ? {...} : undefined`
+pub fn tombstones(has_host: bool, temporary: bool) -> bool
+  ensures result == (has_host && !temporary)
+{
+  return has_host && !temporary;
+}
+
+// ---------------------------------------------------------------- planEngineRewind (94)
+// The last earlier turn (index < before) not copied, sent, same engine code and same account ('' = absent), or -1.
+pub fn previous_index(engines: Vec<i64>, accounts: Vec<String>, copied: Vec<bool>, sent: Vec<bool>, engine: i64, account: str, before: i64) -> i64
+  requires len(accounts) == len(engines) && len(copied) == len(engines) && len(sent) == len(engines)
+  requires 0 <= before && before <= len(engines)
+  ensures -1 <= result && result < before
+  ensures result >= 0 ==> (!copied[result] && sent[result] && engines[result] == engine)
+{
+  let mut k: i64 = before;
+  while k > 0
+    invariant 0 <= k && k <= before
+    decreases k
+  {
+    k = k - 1;
+    if !vec_get::<bool>(copied, k) && vec_get::<bool>(sent, k) && vec_get::<i64>(engines, k) == engine {
+      if same(vec_get::<String>(accounts, k), account) {
+        return k;
+      }
+    }
+  }
+  return -1;
+}
+
+// kind * 2 + fresh: kind 0 unchanged, 1 clear the slot (fresh = earlier turns exist), 2 set messageId = previous end +
+// lastTurnId, 3 set beforeTurnId + lastTurnId, 4 set messageId = turn end, 5 set messageId = cut.messageId + engineEndId.
+pub fn rewind_plan(cut_kind: i64, capability: i64, sent: bool, temporary: bool, has_thread: bool, pending_rewind: bool, has_previous: bool, previous_end: bool, engine_turn: bool, turn_end: bool, cut_message: bool, earlier: bool) -> i64
+  ensures (temporary || !sent || !has_thread) ==> result == 0
+  ensures result == 0 || result == 2 || result == 3 || result == 4 || result == 6 || result == 8 || result == 10
+  ensures (result == 2 || result == 3) ==> (result == 3) == earlier
+  ensures result == 4 ==> (cut_kind == 0 && capability == 1 && has_previous && previous_end)
+  ensures result == 6 ==> (capability == 2 && engine_turn && has_previous)
+  ensures result == 8 ==> (cut_kind == 1 && capability == 1 && turn_end && !pending_rewind)
+  ensures result == 10 ==> (cut_kind != 0 && cut_kind != 1 && capability == 1 && cut_message && !pending_rewind)
+{
+  if temporary || !sent || !has_thread {
+    return 0;
+  }
+  let mut clear: i64 = 2;
+  if earlier {
+    clear = 3;
+  }
+  if cut_kind == 0 {
+    if !has_previous {
+      return clear;
+    }
+    if capability == 1 {
+      if previous_end {
+        return 4;
+      }
+      return clear;
+    }
+    if capability == 2 {
+      if engine_turn {
+        return 6;
+      }
+      return clear;
+    }
+    return clear;
+  }
+  if pending_rewind {
+    return clear;
+  }
+  let mut before_turn: i64 = clear;
+  if engine_turn && has_previous {
+    before_turn = 6;
+  }
+  if cut_kind == 1 {
+    if capability == 1 {
+      if turn_end {
+        return 8;
+      }
+      return clear;
+    }
+    if capability == 2 {
+      return before_turn;
+    }
+    return clear;
+  }
+  if capability == 1 {
+    if cut_message {
+      return 10;
+    }
+    return clear;
+  }
+  if capability == 2 {
+    return before_turn;
+  }
+  return clear;
+}
+
+// ---------------------------------------------------------------- UTF-16 units over UTF-8 bytes
+// UTF-16 units of the char a byte starts: 2 for a 4-byte lead, 1 for any other lead, 0 for a continuation byte.
+fn unit_size(c: i64) -> i64
+  ensures (c >= 240) ==> result == 2
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures (c < 128 || (c >= 192 && c < 240)) ==> result == 1
+{
+  if c >= 240 {
+    return 2;
+  } else if c >= 128 && c < 192 {
+    return 0;
+  }
+  return 1;
+}
+
+// `s.length <= cap` in UTF-16 units.
+fn units_at_most(s: str, cap: i64) -> bool
+  requires 0 <= cap && cap <= 1000000
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(s) && units <= cap
+    invariant 0 <= k && k <= len(s) && 0 <= units && units <= 2 * k
+    decreases len(s) - k
+  {
+    units = units + unit_size(s[k]);
+    k = k + 1;
+  }
+  return units <= cap;
+}
+
+// ---------------------------------------------------------------- markSteerCut (134), markSteerCancelled (141)
+// -1 no cut, else 1 (+2 reply kept, at most 20,000 UTF-16 units; +4 messageId set). message 0 undefined, 1 '', 2 text.
+pub fn steer_cut(message_kind: i64, has_execution: bool, capability: i64, reply: str) -> i64
+  ensures (message_kind == 0 && !(has_execution && capability != 1)) ==> result == -1
+  ensures !(message_kind == 0 && !(has_execution && capability != 1)) ==> (result >= 1 && result <= 7 && result % 2 == 1)
+  ensures result >= 4 ==> message_kind == 2
+  ensures (result >= 1 && message_kind == 2) ==> result >= 4
+{
+  if message_kind == 0 && !(has_execution && capability != 1) {
+    return -1;
+  }
+  let mut r: i64 = 1;
+  if units_at_most(reply, 20000) {
+    r = r + 2;
+  }
+  if message_kind == 2 {
+    r = r + 4;
+  }
+  return r;
+}
+
+pub fn steer_cancel(found: bool, has_delivery: bool, delivered: bool, cancelled: bool) -> bool
+  ensures result == (found && !has_delivery && !delivered && !cancelled)
+{
+  return found && !has_delivery && !delivered && !cancelled;
+}
+
+// The first index whose id equals `id` among rows not skipped, or -1.
+pub fn find_id(ids: Vec<String>, skip: Vec<bool>, id: str) -> i64
+  requires len(skip) == len(ids)
+  ensures -1 <= result && result < len(ids)
+  ensures result >= 0 ==> !skip[result]
+{
+  let mut k: i64 = 0;
+  while k < len(ids)
+    invariant 0 <= k && k <= len(ids)
+    decreases len(ids) - k
+  {
+    if !vec_get::<bool>(skip, k) {
+      if same(vec_get::<String>(ids, k), id) {
+        return k;
+      }
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- sendCancelWay (156)
+// -1 undefined, 0 turn, 1 queued from the queue item, 2 queued from the turn steer, 3 cut, 4 unconfirmed.
+pub fn cancel_way(has_steer_id: bool, steer_found: bool, has_delivery: bool, status: i64, cut_reply: bool, capability: i64, turn_end: bool, queue_found: bool) -> i64
+  ensures !has_steer_id ==> result == 0
+  ensures (has_steer_id && !steer_found && queue_found) ==> result == 1
+  ensures (has_steer_id && !steer_found && !queue_found) ==> result == -1
+  ensures (has_steer_id && steer_found && has_delivery) ==> result == -1
+  ensures result == 2 ==> (steer_found && !has_delivery && status == 1)
+  ensures result == 3 ==> (status == 2 && cut_reply)
+  ensures result == 4 ==> (status != 1 && status != 2 && !(capability == 1 && !turn_end))
+  ensures -1 <= result && result <= 4
+{
+  if !has_steer_id {
+    return 0;
+  }
+  if !steer_found {
+    if queue_found {
+      return 1;
+    }
+    return -1;
+  }
+  if has_delivery {
+    return -1;
+  }
+  if status == 1 {
+    return 2;
+  }
+  if status == 2 {
+    if cut_reply {
+      return 3;
+    }
+    return 0;
+  }
+  if capability == 1 && !turn_end {
+    return 0;
+  }
+  return 4;
+}
+
+// ---------------------------------------------------------------- titleOf (174)
+// Whether the char starting at byte k is ECMAScript WhiteSpace or LineTerminator (what String.prototype.trim drops).
+fn is_space(t: str, k: i64) -> bool
+  requires 0 <= k && k < len(t)
+  ensures (t[k] == 9 || t[k] == 10 || t[k] == 11 || t[k] == 12 || t[k] == 13 || t[k] == 32) ==> result
+  ensures (t[k] < 128 && t[k] != 9 && t[k] != 10 && t[k] != 11 && t[k] != 12 && t[k] != 13 && t[k] != 32) ==> !result
+{
+  let c: i64 = t[k];
+  if c == 9 || c == 10 || c == 11 || c == 12 || c == 13 || c == 32 {
+    return true;
+  }
+  if c == 194 && k + 1 < len(t) {
+    return t[k + 1] == 160;
+  }
+  if k + 2 >= len(t) {
+    return false;
+  }
+  let c1: i64 = t[k + 1];
+  let c2: i64 = t[k + 2];
+  if c == 225 {
+    return c1 == 154 && c2 == 128;
+  }
+  if c == 226 {
+    return (c1 == 128 && ((c2 >= 128 && c2 <= 138) || c2 == 168 || c2 == 169 || c2 == 175)) || (c1 == 129 && c2 == 159);
+  }
+  if c == 227 {
+    return c1 == 128 && c2 == 128;
+  }
+  if c == 239 {
+    return c1 == 187 && c2 == 191;
+  }
+  return false;
+}
+
+// The first line (split on '\n') not empty after trim, its first 80 UTF-16 units; '' when none. A pair across unit 80 is
+// dropped whole (the TS keeps a lone high surrogate, KD-1).
+pub fn title_of(t: str) -> String ! alloc
+  requires len(t) <= TEXT_MAX
+  ensures len(result) <= len(t)
+{
+  let n: i64 = len(t);
+  let mut start: i64 = -1;
+  let mut end: i64 = 0;
+  let mut cut: i64 = -1;
+  let mut units: i64 = 0;
+  let mut prev_text: bool = false;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant start == -1 || (0 <= start && start < k && is_char_boundary(t, start))
+    invariant start == -1 ==> (units == 0 && cut == -1 && !prev_text)
+    invariant 0 <= units && units <= 82
+    invariant prev_text ==> start >= 0
+    invariant start >= 0 ==> (start <= end && end <= k && is_char_boundary(t, end))
+    invariant cut == -1 || (start >= 0 && start <= cut && cut <= k && is_char_boundary(t, cut))
+    invariant cut == -1 ==> units <= 80
+    decreases n - k
+  {
+    let c: i64 = t[k];
+    if c == 10 && start >= 0 {
+      break;
+    }
+    if c != 10 {
+      let size: i64 = unit_size(c);
+      if size != 0 {
+        if prev_text {
+          end = k;
+        }
+        let space: bool = is_space(t, k);
+        if start < 0 && !space {
+          start = k;
+          end = k;
+        }
+        if start >= 0 && cut < 0 {
+          if units + size > 80 {
+            cut = k;
+          }
+          units = units + size;
+        }
+        prev_text = !space;
+      }
+    }
+    k = k + 1;
+  }
+  if start < 0 {
+    return string_new();
+  }
+  if prev_text {
+    end = k;
+  }
+  if cut >= 0 && cut < end {
+    end = cut;
+  }
+  let mut o: String = string_new();
+  o = string_push_str(move o, subview(t, start, end));
+  return move o;
+}
+
+// Whether trim leaves some text.
+fn has_text(t: str) -> bool
+{
+  let mut k: i64 = 0;
+  while k < len(t)
+    invariant 0 <= k && k <= len(t)
+    decreases len(t) - k
+  {
+    if unit_size(t[k]) != 0 && !is_space(t, k) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// `[prompt, ...steer texts].find(item => item.trim())`: the index, or -1.
+pub fn first_filled(texts: Vec<String>) -> i64
+  ensures -1 <= result && result < len(texts)
+{
+  let mut k: i64 = 0;
+  while k < len(texts)
+    invariant 0 <= k && k <= len(texts)
+    decreases len(texts) - k
+  {
+    if has_text(vec_get::<String>(texts, k)) {
+      return k;
+    }
+    k = k + 1;
+  }
+  return -1;
+}
+
+// ---------------------------------------------------------------- planSentCancel (195)
+// Bit 1: drop the previous lastCanceled id (truthy); bit 2: drop the turn itself (turn way, not sent).
+pub fn drop_turns(has_previous_id: bool, way: i64, sent: bool) -> i64
+  ensures (result % 2 == 1) == has_previous_id
+  ensures (result >= 2) == (way == 0 && !sent)
+  ensures 0 <= result && result <= 3
+{
+  let mut r: i64 = 0;
+  if has_previous_id {
+    r = 1;
+  }
+  if way == 0 && !sent {
+    r = r + 2;
+  }
+  return r;
+}
+
+// lastCanceled.files of the turn way.
+pub fn turn_files(sent: bool, changed_no: bool, files_len: i64, changes_len: i64) -> i64
+  requires 0 <= files_len && 0 <= changes_len
+  ensures !sent ==> result == 0
+  ensures sent ==> (result >= changes_len && (changed_no || result >= files_len))
+  ensures sent ==> (result == changes_len || (!changed_no && result == files_len))
+{
+  if !sent {
+    return 0;
+  }
+  let mut f: i64 = files_len;
+  if changed_no {
+    f = 0;
+  }
+  if f > changes_len {
+    return f;
+  }
+  return changes_len;
+}
+
+// `a >= b` over UTF-8 bytes (ISO times; LMAPDR-G1).
+fn at_least(a: str, b: str) -> bool
+{
+  let mut k: i64 = 0;
+  while k < len(a) && k < len(b)
+    invariant 0 <= k && k <= len(a) && k <= len(b)
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return a[k] > b[k];
+    }
+    k = k + 1;
+  }
+  return len(a) >= len(b);
+}
+
+// 1 where `at[k] >= cut_at` (after the cut), else 0 (kept).
+pub fn since_cut(at: Vec<String>, cut_at: str) -> Vec<i64> ! alloc
+  requires len(at) < 1073741824
+  ensures len(result) == len(at)
+  ensures forall q in 0..len(result): result[q] == 0 || result[q] == 1
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < len(at)
+    invariant 0 <= k && k <= len(at)
+    invariant len(out) == k
+    invariant forall q in 0..len(out): out[q] == 0 || out[q] == 1
+    decreases len(at) - k
+  {
+    if at_least(vec_get::<String>(at, k), cut_at) {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// file-change rows after the cut.
+pub fn count_files(is_file: Vec<bool>, since: Vec<i64>) -> i64
+  requires len(since) == len(is_file)
+  ensures 0 <= result && result <= len(is_file)
+{
+  let mut c: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(is_file)
+    invariant 0 <= k && k <= len(is_file)
+    invariant 0 <= c && c <= k
+    decreases len(is_file) - k
+  {
+    if vec_get::<bool>(is_file, k) && vec_get::<i64>(since, k) == 1 {
+      c = c + 1;
+    }
+    k = k + 1;
+  }
+  return c;
+}
+
+// `steers.slice(0, Math.max(0, position))`: how many steers stay.
+pub fn cut_keep(position: i64) -> i64
+  ensures position > 0 ==> result == position
+  ensures position <= 0 ==> result == 0
+{
+  if position > 0 {
+    return position;
+  }
+  return 0;
+}
+
+// Indices of the delegations of this turn created at or after `from` (any time when `has_from` is false).
+pub fn delegations_since(turn_ids: Vec<String>, created: Vec<String>, turn: str, has_from: bool, from: str) -> Vec<i64> ! alloc
+  requires len(created) == len(turn_ids) && len(turn_ids) < 1073741824
+  ensures len(result) <= len(turn_ids)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(turn_ids)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < len(turn_ids)
+    invariant 0 <= k && k <= len(turn_ids)
+    invariant len(out) <= k
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < k
+    decreases len(turn_ids) - k
+  {
+    if same(vec_get::<String>(turn_ids, k), turn) {
+      if !has_from || at_least(vec_get::<String>(created, k), from) {
+        out = vec_push::<i64>(move out, k);
+      }
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// settingsProposals kept: another turn, or some item applied.
+pub fn proposal_keep(turn_ids: Vec<String>, applied: Vec<bool>, turn: str) -> Vec<i64> ! alloc
+  requires len(applied) == len(turn_ids) && len(turn_ids) < 1073741824
+  ensures len(result) == len(turn_ids)
+  ensures forall q in 0..len(result): (result[q] == 0 || result[q] == 1) && (applied[q] ==> result[q] == 1)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < len(turn_ids)
+    invariant 0 <= k && k <= len(turn_ids)
+    invariant len(out) == k
+    invariant forall q in 0..len(out): (out[q] == 0 || out[q] == 1) && (applied[q] ==> out[q] == 1)
+    decreases len(turn_ids) - k
+  {
+    if vec_get::<bool>(applied, k) || !same(vec_get::<String>(turn_ids, k), turn) {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// `filter(item => item.id !== id)`: 1 kept.
+pub fn keep_not(ids: Vec<String>, id: str) -> Vec<i64> ! alloc
+  requires len(ids) < 1073741824
+  ensures len(result) == len(ids)
+  ensures forall q in 0..len(result): result[q] == 0 || result[q] == 1
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < len(ids)
+    invariant 0 <= k && k <= len(ids)
+    invariant len(out) == k
+    invariant forall q in 0..len(out): out[q] == 0 || out[q] == 1
+    decreases len(ids) - k
+  {
+    if same(vec_get::<String>(ids, k), id) {
+      out = vec_push::<i64>(move out, 0);
+    } else {
+      out = vec_push::<i64>(move out, 1);
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- markDeliveryCanceled (288), pruneDeliveryQueue (293)
+// An owned copy of a text (a `Vec<String>` element is only a borrowed argument; the set takes owned keys).
+fn own(s: str) -> String ! alloc
+  requires len(s) <= TEXT_MAX
+  ensures len(result) == len(s)
+{
+  let mut o: String = string_new();
+  o = string_push_str(move o, s);
+  return move o;
+}
+
+// A set of the canceled ids.
+fn gone_set(canceled: Vec<String>) -> HashSet<String> ! alloc
+  requires len(canceled) < 1073741824
+{
+  let mut gone: HashSet<String> = set_new::<String>();
+  let mut k: i64 = 0;
+  while k < len(canceled)
+    invariant 0 <= k && k <= len(canceled)
+    invariant len(gone) <= k
+    decreases len(canceled) - k
+  {
+    let w: String = own(vec_get::<String>(canceled, k));
+    let _fresh: bool = set_insert::<String>(inout gone, move w);
+    k = k + 1;
+  }
+  return move gone;
+}
+
+// `canceled.includes(id)` per id: 1 marked.
+pub fn id_mask(ids: Vec<String>, canceled: Vec<String>) -> Vec<i64> ! alloc
+  requires len(ids) < 1073741824 && len(canceled) < 1073741824
+  ensures len(result) == len(ids)
+  ensures forall q in 0..len(result): result[q] == 0 || result[q] == 1
+{
+  let gone: HashSet<String> = gone_set(canceled);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut k: i64 = 0;
+  while k < len(ids)
+    invariant 0 <= k && k <= len(ids)
+    invariant len(out) == k
+    invariant forall q in 0..len(out): out[q] == 0 || out[q] == 1
+    decreases len(ids) - k
+  {
+    let e: String = own(vec_get::<String>(ids, k));
+    if set_contains::<String>(gone, e) {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      out = vec_push::<i64>(move out, 0);
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// [0] when nothing is canceled; else [1, per item 0 drop / 1 keep as is / 2 keep filtered, then per delivery id 1 kept /
+// 0 gone]. Item i holds the ids item_starts[i] .. item_starts[i + 1]; an item without `delivery` is kept as is.
+pub fn prune_queue(delivery_ids: Vec<String>, item_starts: Vec<i64>, has_delivery: Vec<bool>, canceled: Vec<String>) -> Vec<i64> ! alloc
+  requires len(item_starts) == len(has_delivery) + 1
+  requires len(delivery_ids) < 1073741824 && len(has_delivery) < 1073741824 && len(canceled) < 1073741824
+  requires item_starts[0] == 0 && item_starts[len(has_delivery)] == len(delivery_ids)
+  requires forall q in 0..len(has_delivery): item_starts[q] <= item_starts[q + 1]
+  requires forall q in 0..len(item_starts): 0 <= item_starts[q] && item_starts[q] <= len(delivery_ids)
+  ensures len(canceled) == 0 ==> (len(result) == 1 && result[0] == 0)
+  ensures len(canceled) > 0 ==> (len(result) == 1 + len(has_delivery) + len(delivery_ids) && result[0] == 1)
+  ensures forall q in 1..len(result): 0 <= result[q] && result[q] <= 2
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(canceled) == 0 {
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+  }
+  let gone: HashSet<String> = gone_set(canceled);
+  out = vec_push::<i64>(move out, 1);
+  let mut i: i64 = 0;
+  while i < len(has_delivery)
+    invariant 0 <= i && i <= len(has_delivery)
+    invariant len(out) == 1 + i && out[0] == 1
+    invariant forall q in 1..len(out): 0 <= out[q] && out[q] <= 2
+    decreases len(has_delivery) - i
+  {
+    if !vec_get::<bool>(has_delivery, i) {
+      out = vec_push::<i64>(move out, 1);
+    } else {
+      let a: i64 = vec_get::<i64>(item_starts, i);
+      let b: i64 = vec_get::<i64>(item_starts, i + 1);
+      let mut left: i64 = 0;
+      let mut j: i64 = a;
+      while j < b
+        invariant a <= j && j <= b && 0 <= left && left <= j - a
+        decreases b - j
+      {
+        let e: String = own(vec_get::<String>(delivery_ids, j));
+        if !set_contains::<String>(gone, e) {
+          left = left + 1;
+        }
+        j = j + 1;
+      }
+      if left == 0 {
+        out = vec_push::<i64>(move out, 0);
+      } else if left == b - a {
+        out = vec_push::<i64>(move out, 1);
+      } else {
+        out = vec_push::<i64>(move out, 2);
+      }
+    }
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(delivery_ids)
+    invariant 0 <= j && j <= len(delivery_ids)
+    invariant len(out) == 1 + len(has_delivery) + j && out[0] == 1
+    invariant forall q in 1..len(out): 0 <= out[q] && out[q] <= 2
+    decreases len(delivery_ids) - j
+  {
+    let e: String = own(vec_get::<String>(delivery_ids, j));
+    if set_contains::<String>(gone, e) {
+      out = vec_push::<i64>(move out, 0);
+    } else {
+      out = vec_push::<i64>(move out, 1);
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- stillTarget (322)
+// The current target (from sendCancelTarget, host) is the asked one, or the asked steer went back to the queue.
+pub fn still_target(now_present: bool, now_turn: str, now_has_steer: bool, now_steer: str, turn: str, has_steer: bool, steer: str, last_has: bool, queue_has: bool) -> bool
+  ensures !now_present ==> !result
+  ensures (now_present && !(len(now_turn) == len(turn) && (forall k in 0..len(turn): now_turn[k] == turn[k]))) ==> !result
+{
+  if same_send_cancel_target(now_present, now_turn, now_has_steer, now_steer, true, turn, has_steer, steer) {
+    return true;
+  }
+  return has_steer && now_present && same(now_turn, turn) && !last_has && queue_has;
+}
+
+// ---------------------------------------------------------------- cancelSent (335), completeSendCancel (359)
+// cancelSent's first checks: 0 go, 1 sessionNotFound, 2 savePending, 3 notTarget.
+pub fn cancel_gate(has_live: bool, storage_failed: bool, pending: bool, turn_found: bool, is_last: bool, still: bool) -> i64
+  ensures !has_live ==> result == 1
+  ensures (has_live && (storage_failed || pending)) ==> result == 2
+  ensures (has_live && !storage_failed && !pending && (!turn_found || !is_last || !still)) ==> result == 3
+  ensures (has_live && !storage_failed && !pending && turn_found && is_last && still) ==> result == 0
+{
+  if !has_live {
+    return 1;
+  }
+  if storage_failed || pending {
+    return 2;
+  }
+  if !turn_found || !is_last || !still {
+    return 3;
+  }
+  return 0;
+}
+
+// The plan answer (0 a plan, 1 'too-long', 2 'gone') -> 0 go, 4 tooLong, 3 notTarget.
+pub fn plan_refusal(plan: i64) -> i64
+  ensures plan == 1 ==> result == 4
+  ensures plan == 2 ==> result == 3
+  ensures (plan != 1 && plan != 2) ==> result == 0
+{
+  if plan == 1 {
+    return 4;
+  }
+  if plan == 2 {
+    return 3;
+  }
+  return 0;
+}
+
+// cancelSent with a run: 0 none (complete now), 5 set cancelSent and stop, 3 notTarget.
+pub fn cancel_active(has_active: bool, has_compaction: bool, active_turn: str, turn: str) -> i64
+  ensures !has_active ==> result == 0
+  ensures (has_active && has_compaction) ==> result == 3
+  ensures has_active ==> (result == 5) == (!has_compaction && len(active_turn) == len(turn) && (forall k in 0..len(turn): active_turn[k] == turn[k]))
+  ensures result == 0 || result == 3 || result == 5
+{
+  if !has_active {
+    return 0;
+  }
+  if has_compaction || !same(active_turn, turn) {
+    return 3;
+  }
+  return 5;
+}
+
+// completeSendCancel's checks: -1 false without a report, 0 go, 3 notTarget, 6 cancelUnknown, 2 savePending. status 0
+// other, 1 'unknown', 2 one of RUNNING.
+pub fn complete_gate(has_live: bool, closing: bool, has_last: bool, last_id: str, target_turn: str, turn_id: str, status: i64, storage_failed: bool, pending: bool, still: bool) -> i64
+  ensures (!has_live || closing) ==> result == -1
+  ensures (has_live && !closing && !has_last) ==> result == 3
+  ensures result == 6 ==> status == 1
+  ensures result == 2 ==> (storage_failed || pending) && status != 1
+  ensures result == 0 ==> (has_live && !closing && has_last && status != 1 && status != 2 && !storage_failed && !pending && still)
+  ensures result == -1 || result == 0 || result == 2 || result == 3 || result == 6
+{
+  if !has_live || closing {
+    return -1;
+  }
+  if !has_last || !same(last_id, target_turn) || !same(last_id, turn_id) {
+    return 3;
+  }
+  if status == 1 {
+    return 6;
+  }
+  if storage_failed || pending {
+    return 2;
+  }
+  if status == 2 || !still {
+    return 3;
+  }
+  return 0;
+}
+
+// cancelSentTurn's answer: 0 saved, 7 draftChanged.
+pub fn saved_code(saved: bool) -> i64
+  ensures saved ==> result == 0
+  ensures !saved ==> result == 7
+{
+  if saved {
+    return 0;
+  }
+  return 7;
+}
+
+// Per canceled delegation: 0 not in the live list, 1 mark, 2 mark and stop (running).
+pub fn delegation_step(found: bool, running: bool) -> i64
+  ensures !found ==> result == 0
+  ensures (found && !running) ==> result == 1
+  ensures (found && running) ==> result == 2
+{
+  if !found {
+    return 0;
+  }
+  if running {
+    return 2;
+  }
+  return 1;
+}
+
+// ---------------------------------------------------------------- afterSendCancel (421), adoptCancel (430)
+pub fn after_report(closing: bool) -> bool
+  ensures result == !closing
+{
+  return !closing;
+}
+
+pub fn adopt_key_count() -> i64
+  ensures result == 8
+{
+  return 8;
+}
+
+pub fn adopt_key(k: i64) -> String ! alloc
+  requires 0 <= k && k < 8
+  ensures len(result) >= 5 && len(result) <= 18
+{
+  let keys: [str; 8] = ["turns", "pendingAttachments", "relocations", "queue", "engineThreads", "canceledUsage", "lastCanceled", "settingsProposals"];
+  return string_from(keys[k]);
+}
