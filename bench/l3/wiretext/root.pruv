@@ -1,0 +1,493 @@
+fn unit_width(byte: u8) -> usize
+    ensures byte >= 240 ==> result == 2
+    ensures 128 <= byte && byte < 192 ==> result == 0
+    ensures (byte < 128 || (192 <= byte && byte < 240)) ==> result == 1
+{
+    if byte >= 240 { return 2; }
+    if byte >= 128 && byte < 192 { return 0; }
+    return 1;
+}
+
+pub fn valid_wire(is_object: bool, key_is_string: bool, key: str, args_kind: i64, arg_kinds: Vec<i64>) -> bool
+    ensures (!is_object || !key_is_string || len(key) == 0 || (args_kind != 0 && args_kind != 1)) ==> !result
+    ensures (forall k in 0..len(key): key[k] < 128) ==> (result == (is_object && key_is_string && 0 < len(key) && len(key) <= 200 && (args_kind == 0 || (args_kind == 1 && (forall k in 0..len(arg_kinds): arg_kinds[k] == 0 || arg_kinds[k] == 1)))))
+{
+    if !is_object || !key_is_string || len(key) == 0 { return false; }
+    let bytes: ref [u8] = str_bytes(key);
+    let mut i: usize = 0;
+    let mut left: usize = 200;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(key)
+        invariant (forall k in 0..len(key): key[k] < 128) ==> left == 200 - i64(i)
+        decreases len(bytes) - i64(i)
+    {
+        let width: usize = unit_width(u8(bytes[i]));
+        if left < width { return false; }
+        left = left - width;
+        i = i + 1;
+    }
+    if args_kind == 0 { return true; }
+    if args_kind != 1 { return false; }
+    let mut j: usize = 0;
+    while j < usize(len(arg_kinds))
+        invariant j <= len(arg_kinds)
+        invariant (forall k in 0..i64(j): arg_kinds[k] == 0 || arg_kinds[k] == 1)
+        decreases len(arg_kinds) - i64(j)
+    {
+        if vec_get::<i64>(arg_kinds, i64(j)) != 0 && vec_get::<i64>(arg_kinds, i64(j)) != 1 { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn find(name: str, names: Vec<String>) -> i64
+    ensures -1 <= result && result < len(names)
+{
+    let mut i: usize = 0;
+    while i < usize(len(names))
+        invariant i <= len(names)
+        decreases len(names) - i64(i)
+    {
+        if string_eq(name, vec_get::<String>(names, i64(i))) { return i64(i); }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn legacy_pick(key: str, names: Vec<String>) -> Vec<i64> ! alloc
+    ensures len(result) >= 1
+    ensures result[0] == 0 || result[0] == 1
+    ensures len(key) == 0 ==> len(result) == 1 && result[0] == 0
+    ensures len(names) == 0 ==> len(result) == 1
+    ensures string_eq(key, "wireRemote.blocked.restart") ==> result[0] == 1
+{
+    let row: i64 = legacy_row(key);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if row < 0 {
+        out = vec_push::<i64>(move out, 0);
+        return move out;
+    }
+    out = vec_push::<i64>(move out, 1);
+    let count: i64 = pair_count(row);
+    let mut pair: i64 = 0;
+    while pair < count
+        invariant 0 <= pair && pair <= count
+        invariant len(out) >= 1 && out[0] == 1
+        invariant len(out) <= 1 + 2 * pair
+        invariant len(names) == 0 ==> len(out) == 1
+        decreases count - pair
+    {
+        let new: str = new_name(row + pair);
+        if find(new, names) < 0 {
+            let old: str = old_name(row + pair);
+            let src: i64 = find(old, names);
+            if src >= 0 {
+                out = vec_push::<i64>(move out, pair);
+                out = vec_push::<i64>(move out, src);
+            }
+        }
+        pair = pair + 1;
+    }
+    return move out;
+}
+
+fn lookup(name: str, row: i64, names: Vec<String>) -> i64
+    requires -1 <= row && row < 101
+    ensures -1 <= result && result < len(names)
+{
+    let direct: i64 = find(name, names);
+    if direct >= 0 { return direct; }
+    let count: i64 = pair_count(row);
+    let mut pair: i64 = 0;
+    while pair < count
+        invariant 0 <= pair && pair <= count
+        decreases count - pair
+    {
+        let new: str = new_name(row + pair);
+        if string_eq(name, new) {
+            let old: str = old_name(row + pair);
+            return find(old, names);
+        }
+        pair = pair + 1;
+    }
+    return -1;
+}
+
+pub fn render(valid: bool, known: bool, key: str, template: str, names: Vec<String>, values: Vec<String>) -> Option<String> ! alloc
+    ensures (!valid || !known || len(names) != len(values)) ==> !is_some(result)
+    ensures valid && known && len(names) == len(values) && (forall k in 0..len(template): template[k] != 123) ==> is_some(result) && len(some_val(result)) == len(template) && string_eq(some_val(result), template)
+{
+    if !valid || !known || len(names) != len(values) { return None; }
+    let row: i64 = legacy_row(key);
+    let bytes: ref [u8] = str_bytes(template);
+    let mut out: String = string_new();
+    let mut i: usize = 0;
+    // open is the byte after the most recent opening brace, or zero.
+    let mut open: usize = 0;
+    let mut literal: usize = 0;
+    while i < usize(len(bytes))
+        invariant literal <= i && i <= len(bytes) && len(bytes) == len(template)
+        invariant open == 0 || (literal < open && open <= i && is_char_boundary(template, i64(open)) && is_char_boundary(template, i64(open) - 1))
+        invariant is_char_boundary(template, i64(literal))
+        invariant (forall k in 0..len(template): template[k] != 123) ==> open == 0 && literal == 0 && len(out) == 0
+        decreases len(bytes) - i64(i)
+    {
+        let byte: u8 = u8(bytes[i]);
+        if byte == 123 {
+            open = i + 1;
+        } else if byte == 125 && open > 0 {
+            if open < i {
+                let src: i64 = lookup(subview(template, i64(open), i64(i)), row, names);
+                if src < 0 { return None; }
+                let value: ref str = vec_get::<String>(values, src);
+                if len(out) + (i64(open) - 1 - i64(literal)) + len(value) > 1099511627776 { return None; }
+                out = string_push_str(move out, subview(template, i64(literal), i64(open) - 1));
+                out = string_push_str(move out, value);
+                literal = i + 1;
+            }
+            open = 0;
+        }
+        i = i + 1;
+    }
+    if len(out) + (len(template) - i64(literal)) > 1099511627776 { return None; }
+    out = string_push_str(move out, subview(template, i64(literal), len(template)));
+    return Some(move out);
+}
+
+pub fn wire_ko(valid: bool, known: bool, key: str, template: str, names: Vec<String>, values: Vec<String>) -> String ! alloc
+    ensures (!valid || !known || len(names) != len(values)) ==> len(result) == len(key) && string_eq(result, key)
+    ensures valid && known && len(names) == len(values) && (forall k in 0..len(template): template[k] != 123) ==> len(result) == len(template) && string_eq(result, template)
+{
+    match render(valid, known, key, template, names, values) {
+        Some(text) => { return move text; }
+        None => { return string_from(key); }
+    }
+}
+
+pub fn wire_local(valid: bool, known: bool, key: str, template: str, names: Vec<String>, values: Vec<String>, fallback: str) -> String ! alloc
+    ensures (!valid || !known || len(names) != len(values)) ==> len(result) == len(fallback) && string_eq(result, fallback)
+    ensures valid && known && len(names) == len(values) && (forall k in 0..len(template): template[k] != 123) ==> len(result) == len(template) && string_eq(result, template)
+{
+    match render(valid, known, key, template, names, values) {
+        Some(text) => { return move text; }
+        None => { return string_from(fallback); }
+    }
+}
+
+// Generated from Lair 8bd72631 wire.ts lines 52–144.
+
+fn legacy_row(key: str) -> i64
+    ensures -1 <= result && result < 101
+    ensures len(key) == 0 ==> result == -1
+    ensures string_eq(key, "wireRemote.blocked.restart") ==> result == 0
+{
+    if string_eq(key, "wireRemote.blocked.restart") { return 0; }
+    if string_eq(key, "wireRemote.blocked.backup") { return 2; }
+    if string_eq(key, "wireRemote.blocked.restore") { return 4; }
+    if string_eq(key, "wireRemote.blocked.import") { return 6; }
+    if string_eq(key, "wireWork.held.nextStartFailed") { return 8; }
+    if string_eq(key, "wireWork.policy.reason.accountBlocked") { return 9; }
+    if string_eq(key, "wireWork.sync.failed") { return 10; }
+    if string_eq(key, "wireEngine.detail.accountUnknown") { return 11; }
+    if string_eq(key, "wireEngine.detail.agyLoginUnknown") { return 12; }
+    if string_eq(key, "wireWork.change.copyRemoveRecordFailed") { return 13; }
+    if string_eq(key, "wireWork.change.discardRecordFailed") { return 14; }
+    if string_eq(key, "wireWork.change.scheduleSaveFailed") { return 15; }
+    if string_eq(key, "wireRequests.service.compareNotRecorded") { return 16; }
+    if string_eq(key, "wireWork.held.folderWaitStartFailed") { return 17; }
+    if string_eq(key, "wireDoor.web.providerConnectFailed") { return 18; }
+    if string_eq(key, "wireWork.worktree.err.undoOutside") { return 19; }
+    if string_eq(key, "wireWork.worktree.err.undoCommand") { return 20; }
+    if string_eq(key, "wireWork.worktree.err.createFailed") { return 22; }
+    if string_eq(key, "wireWork.worktree.err.compareFailed") { return 23; }
+    if string_eq(key, "wireWork.worktree.err.removeFailed") { return 24; }
+    if string_eq(key, "wireWork.worktree.err.branchListFailed") { return 25; }
+    if string_eq(key, "wireWork.worktree.err.statusReadFailed") { return 26; }
+    if string_eq(key, "wireWork.worktree.err.branchCreateFailed") { return 27; }
+    if string_eq(key, "wireWork.worktree.err.branchSwitchFailed") { return 28; }
+    if string_eq(key, "wireWork.worktree.err.branchRenameFailed") { return 29; }
+    if string_eq(key, "wireWork.worktree.err.mergeBaseNotFound") { return 30; }
+    if string_eq(key, "wireWork.worktree.err.baseDiffReadFailed") { return 31; }
+    if string_eq(key, "wireWork.worktree.err.fileReadFailed") { return 32; }
+    if string_eq(key, "wireWork.worktree.err.plannedReadFailed") { return 33; }
+    if string_eq(key, "wireWork.worktree.err.incomingReadFailed") { return 34; }
+    if string_eq(key, "wireWork.worktree.err.sourceSameNameFailed") { return 35; }
+    if string_eq(key, "wireWork.worktree.cleanedBranchFailed") { return 36; }
+    if string_eq(key, "wireWork.deleg.prepare.worktreeFailed") { return 37; }
+    if string_eq(key, "wireWork.deleg.prepare.filesFailed") { return 38; }
+    if string_eq(key, "wireRequests.service.restoreSkipped") { return 39; }
+    if string_eq(key, "wireWork.worktree.err.undoHeadMoved") { return 40; }
+    if string_eq(key, "wireWork.worktree.err.undoLeftover") { return 41; }
+    if string_eq(key, "wireWork.worktree.err.undoUnverified") { return 42; }
+    if string_eq(key, "wireWork.worktree.err.manifestSaveFailed") { return 44; }
+    if string_eq(key, "wireWork.worktree.note.includeFailed") { return 45; }
+    if string_eq(key, "wireWork.worktree.copy.reasonCopyFailed") { return 46; }
+    if string_eq(key, "wireWork.worktree.copy.msgStopped") { return 47; }
+    if string_eq(key, "wireWork.worktree.copy.msgStoppedBackup") { return 48; }
+    if string_eq(key, "wireRecords.restore.result.interruptedStuck") { return 49; }
+    if string_eq(key, "wireRecords.restore.result.failedStuck") { return 50; }
+    if string_eq(key, "wireRecords.restore.result.failedRolledBack") { return 51; }
+    if string_eq(key, "wireEngine.detail.versionFailed") { return 52; }
+    if string_eq(key, "wireEngine.detail.grokPrepareApp") { return 53; }
+    if string_eq(key, "wireEngine.detail.grokPrepareAccount") { return 54; }
+    if string_eq(key, "wireEngine.detail.grokLoginUnknown") { return 55; }
+    if string_eq(key, "wireEngine.notice.grokNoAppTools") { return 56; }
+    if string_eq(key, "wireWork.deleg.item.snapshotUnreadable") { return 57; }
+    if string_eq(key, "wireEngine.detail.readyWho") { return 58; }
+    if string_eq(key, "wireEngine.detail.readyNoLogin") { return 59; }
+    if string_eq(key, "wireEngine.detail.readyApiKey") { return 60; }
+    if string_eq(key, "wireEngine.detail.readyOther") { return 61; }
+    if string_eq(key, "wireEngine.detail.loginSignedOut") { return 62; }
+    if string_eq(key, "wireEngine.detail.codexDamaged") { return 63; }
+    if string_eq(key, "wireEngine.detail.codexUnsupportedFile") { return 64; }
+    if string_eq(key, "wireEngine.detail.usageLimit") { return 65; }
+    if string_eq(key, "wireEngine.detail.usageLimitUntil") { return 66; }
+    if string_eq(key, "wireEngine.detail.modelsUnknownReason") { return 67; }
+    if string_eq(key, "wireEngine.detail.accountUnknownReason") { return 69; }
+    if string_eq(key, "wireEngine.detail.codexAccountCheckFailedReason") { return 71; }
+    if string_eq(key, "wireRecords.sync.keyNotKept") { return 73; }
+    if string_eq(key, "wireEngine.mcp.connectFailed") { return 74; }
+    if string_eq(key, "wireRequests.service.storageIncomplete") { return 75; }
+    if string_eq(key, "wireWork.unused.storageFailed") { return 76; }
+    if string_eq(key, "wireExtra.import.storageError") { return 77; }
+    if string_eq(key, "wireWork.undo.storageFailed") { return 78; }
+    if string_eq(key, "wireWork.worktree.err.recordSaveFailed") { return 79; }
+    if string_eq(key, "wireWork.worktree.note.setupRecordFailed") { return 80; }
+    if string_eq(key, "wireWork.notice.worktreePrepNotSaved") { return 81; }
+    if string_eq(key, "wireWork.notice.branchDraftNotFilled") { return 82; }
+    if string_eq(key, "wireWork.notice.scheduleCleanFailed") { return 83; }
+    if string_eq(key, "wireWork.schedule.endFailed") { return 84; }
+    if string_eq(key, "wireRecords.backup.upgradeFailed") { return 85; }
+    if string_eq(key, "wireWork.deleg.prepare.failed") { return 86; }
+    if string_eq(key, "wireWork.rules.projectFolder") { return 87; }
+    if string_eq(key, "wireWork.notice.memoryAutoSaveFailed") { return 88; }
+    if string_eq(key, "wireWork.notice.memoryAutoSaveResumeFailed") { return 89; }
+    if string_eq(key, "wireGithub.create.readFail") { return 90; }
+    if string_eq(key, "wireWork.held.engineNotReady") { return 91; }
+    if string_eq(key, "wireWork.appAction.approvalBody") { return 92; }
+    if string_eq(key, "wireWork.attention.appAction") { return 93; }
+    if string_eq(key, "wireWork.appAction.planLineAll") { return 94; }
+    if string_eq(key, "wireWork.appAction.planLineAllSkipped") { return 96; }
+    if string_eq(key, "wireWork.appAction.planLineUser") { return 98; }
+    if string_eq(key, "wireWork.appAction.planLineAborted") { return 99; }
+    if string_eq(key, "wireWork.appAction.planLineStopped") { return 100; }
+    return -1;
+}
+
+fn pair_count(row: i64) -> i64
+    ensures 0 <= result && result <= 2
+{
+    if row < 0 { return 0; }
+    if row == 0 || row == 2 || row == 4 || row == 6 || row == 20 || row == 42 || row == 67 || row == 69 || row == 71 || row == 94 || row == 96 { return 2; }
+    return 1;
+}
+
+fn new_name(pair: i64) -> str {
+    if pair == 0 { return "listKo"; }
+    if pair == 1 { return "listEn"; }
+    if pair == 2 { return "listKo"; }
+    if pair == 3 { return "listEn"; }
+    if pair == 4 { return "listKo"; }
+    if pair == 5 { return "listEn"; }
+    if pair == 6 { return "listKo"; }
+    if pair == 7 { return "listEn"; }
+    if pair == 8 { return "reasonEn"; }
+    if pair == 9 { return "blockedEn"; }
+    if pair == 10 { return "reasonEn"; }
+    if pair == 11 { return "reasonEn"; }
+    if pair == 12 { return "reasonEn"; }
+    if pair == 13 { return "detailEn"; }
+    if pair == 14 { return "detailEn"; }
+    if pair == 15 { return "detailEn"; }
+    if pair == 16 { return "reasonEn"; }
+    if pair == 17 { return "reasonEn"; }
+    if pair == 18 { return "reasonEn"; }
+    if pair == 19 { return "reasonEn"; }
+    if pair == 20 { return "reasonEn"; }
+    if pair == 21 { return "detailEn"; }
+    if pair == 22 { return "reasonEn"; }
+    if pair == 23 { return "reasonEn"; }
+    if pair == 24 { return "reasonEn"; }
+    if pair == 25 { return "reasonEn"; }
+    if pair == 26 { return "reasonEn"; }
+    if pair == 27 { return "reasonEn"; }
+    if pair == 28 { return "reasonEn"; }
+    if pair == 29 { return "reasonEn"; }
+    if pair == 30 { return "reasonEn"; }
+    if pair == 31 { return "reasonEn"; }
+    if pair == 32 { return "reasonEn"; }
+    if pair == 33 { return "reasonEn"; }
+    if pair == 34 { return "reasonEn"; }
+    if pair == 35 { return "reasonEn"; }
+    if pair == 36 { return "reasonEn"; }
+    if pair == 37 { return "detailEn"; }
+    if pair == 38 { return "detailEn"; }
+    if pair == 39 { return "listEn"; }
+    if pair == 40 { return "reasonEn"; }
+    if pair == 41 { return "reasonEn"; }
+    if pair == 42 { return "reasonEn"; }
+    if pair == 43 { return "detailEn"; }
+    if pair == 44 { return "reasonEn"; }
+    if pair == 45 { return "reasonEn"; }
+    if pair == 46 { return "reasonEn"; }
+    if pair == 47 { return "reasonEn"; }
+    if pair == 48 { return "reasonEn"; }
+    if pair == 49 { return "reasonEn"; }
+    if pair == 50 { return "reasonEn"; }
+    if pair == 51 { return "reasonEn"; }
+    if pair == 52 { return "reasonEn"; }
+    if pair == 53 { return "reasonEn"; }
+    if pair == 54 { return "reasonEn"; }
+    if pair == 55 { return "reasonEn"; }
+    if pair == 56 { return "reasonEn"; }
+    if pair == 57 { return "detailEn"; }
+    if pair == 58 { return "headEn"; }
+    if pair == 59 { return "headEn"; }
+    if pair == 60 { return "headEn"; }
+    if pair == 61 { return "headEn"; }
+    if pair == 62 { return "headEn"; }
+    if pair == 63 { return "headEn"; }
+    if pair == 64 { return "headEn"; }
+    if pair == 65 { return "headEn"; }
+    if pair == 66 { return "headEn"; }
+    if pair == 67 { return "headEn"; }
+    if pair == 68 { return "reasonEn"; }
+    if pair == 69 { return "headEn"; }
+    if pair == 70 { return "reasonEn"; }
+    if pair == 71 { return "headEn"; }
+    if pair == 72 { return "reasonEn"; }
+    if pair == 73 { return "reasonEn"; }
+    if pair == 74 { return "reasonEn"; }
+    if pair == 75 { return "reasonEn"; }
+    if pair == 76 { return "detailEn"; }
+    if pair == 77 { return "errorEn"; }
+    if pair == 78 { return "detailEn"; }
+    if pair == 79 { return "reasonEn"; }
+    if pair == 80 { return "reasonEn"; }
+    if pair == 81 { return "reasonEn"; }
+    if pair == 82 { return "reasonEn"; }
+    if pair == 83 { return "reasonEn"; }
+    if pair == 84 { return "reasonEn"; }
+    if pair == 85 { return "reasonEn"; }
+    if pair == 86 { return "detailEn"; }
+    if pair == 87 { return "detailEn"; }
+    if pair == 88 { return "reasonEn"; }
+    if pair == 89 { return "reasonEn"; }
+    if pair == 90 { return "reasonEn"; }
+    if pair == 91 { return "problemEn"; }
+    if pair == 92 { return "actionEn"; }
+    if pair == 93 { return "actionEn"; }
+    if pair == 94 { return "titleEn"; }
+    if pair == 95 { return "namesEn"; }
+    if pair == 96 { return "titleEn"; }
+    if pair == 97 { return "namesEn"; }
+    if pair == 98 { return "titleEn"; }
+    if pair == 99 { return "titleEn"; }
+    if pair == 100 { return "titleEn"; }
+    return "";
+}
+
+fn old_name(pair: i64) -> str {
+    if pair == 0 { return "list"; }
+    if pair == 1 { return "list"; }
+    if pair == 2 { return "list"; }
+    if pair == 3 { return "list"; }
+    if pair == 4 { return "list"; }
+    if pair == 5 { return "list"; }
+    if pair == 6 { return "list"; }
+    if pair == 7 { return "list"; }
+    if pair == 8 { return "reason"; }
+    if pair == 9 { return "blocked"; }
+    if pair == 10 { return "reason"; }
+    if pair == 11 { return "reason"; }
+    if pair == 12 { return "reason"; }
+    if pair == 13 { return "detail"; }
+    if pair == 14 { return "detail"; }
+    if pair == 15 { return "detail"; }
+    if pair == 16 { return "reason"; }
+    if pair == 17 { return "reason"; }
+    if pair == 18 { return "reason"; }
+    if pair == 19 { return "reason"; }
+    if pair == 20 { return "reason"; }
+    if pair == 21 { return "detail"; }
+    if pair == 22 { return "reason"; }
+    if pair == 23 { return "reason"; }
+    if pair == 24 { return "reason"; }
+    if pair == 25 { return "reason"; }
+    if pair == 26 { return "reason"; }
+    if pair == 27 { return "reason"; }
+    if pair == 28 { return "reason"; }
+    if pair == 29 { return "reason"; }
+    if pair == 30 { return "reason"; }
+    if pair == 31 { return "reason"; }
+    if pair == 32 { return "reason"; }
+    if pair == 33 { return "reason"; }
+    if pair == 34 { return "reason"; }
+    if pair == 35 { return "reason"; }
+    if pair == 36 { return "reason"; }
+    if pair == 37 { return "detail"; }
+    if pair == 38 { return "detail"; }
+    if pair == 39 { return "list"; }
+    if pair == 40 { return "reason"; }
+    if pair == 41 { return "reason"; }
+    if pair == 42 { return "reason"; }
+    if pair == 43 { return "detail"; }
+    if pair == 44 { return "reason"; }
+    if pair == 45 { return "reason"; }
+    if pair == 46 { return "reason"; }
+    if pair == 47 { return "reason"; }
+    if pair == 48 { return "reason"; }
+    if pair == 49 { return "reason"; }
+    if pair == 50 { return "reason"; }
+    if pair == 51 { return "reason"; }
+    if pair == 52 { return "reason"; }
+    if pair == 53 { return "reason"; }
+    if pair == 54 { return "reason"; }
+    if pair == 55 { return "reason"; }
+    if pair == 56 { return "reason"; }
+    if pair == 57 { return "detail"; }
+    if pair == 58 { return "head"; }
+    if pair == 59 { return "head"; }
+    if pair == 60 { return "head"; }
+    if pair == 61 { return "head"; }
+    if pair == 62 { return "head"; }
+    if pair == 63 { return "head"; }
+    if pair == 64 { return "head"; }
+    if pair == 65 { return "head"; }
+    if pair == 66 { return "head"; }
+    if pair == 67 { return "head"; }
+    if pair == 68 { return "reason"; }
+    if pair == 69 { return "head"; }
+    if pair == 70 { return "reason"; }
+    if pair == 71 { return "head"; }
+    if pair == 72 { return "reason"; }
+    if pair == 73 { return "reason"; }
+    if pair == 74 { return "reason"; }
+    if pair == 75 { return "reason"; }
+    if pair == 76 { return "detail"; }
+    if pair == 77 { return "error"; }
+    if pair == 78 { return "detail"; }
+    if pair == 79 { return "reason"; }
+    if pair == 80 { return "reason"; }
+    if pair == 81 { return "reason"; }
+    if pair == 82 { return "reason"; }
+    if pair == 83 { return "reason"; }
+    if pair == 84 { return "reason"; }
+    if pair == 85 { return "reason"; }
+    if pair == 86 { return "detail"; }
+    if pair == 87 { return "detail"; }
+    if pair == 88 { return "reason"; }
+    if pair == 89 { return "reason"; }
+    if pair == 90 { return "reason"; }
+    if pair == 91 { return "problem"; }
+    if pair == 92 { return "action"; }
+    if pair == 93 { return "action"; }
+    if pair == 94 { return "title"; }
+    if pair == 95 { return "names"; }
+    if pair == 96 { return "title"; }
+    if pair == 97 { return "names"; }
+    if pair == 98 { return "title"; }
+    if pair == 99 { return "title"; }
+    if pair == 100 { return "title"; }
+    return "";
+}
