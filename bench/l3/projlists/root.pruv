@@ -1,0 +1,513 @@
+pub pred fn contains_path(path: str, folder: str, win32: bool) -> bool {
+    return len(folder) <= len(path) && (forall k in 0..len(folder): path[k] == folder[k]) &&
+    (len(folder) == len(path) || (len(folder) < len(path) && (
+      ((!win32 || (len(folder) > 0 && folder[0] == 47)) &&
+        ((len(folder) > 0 && folder[len(folder) - 1] == 47) || path[len(folder)] == 47)) ||
+      ((win32 && (len(folder) == 0 || folder[0] != 47)) &&
+        ((len(folder) > 0 && folder[len(folder) - 1] == 92) || path[len(folder)] == 92)))));
+}
+
+pub fn inside_folder(path: str, folder: str, win32: bool) -> bool
+  ensures result == contains_path(path, folder, win32)
+{
+    if string_eq(path, folder) { return true; }
+    let p: ref [u8] = str_bytes(path);
+    let f: ref [u8] = str_bytes(folder);
+    let n: usize = usize(len(folder));
+    if len(path) <= len(folder) { return false; }
+    let mut sep: u8 = 47;
+    if win32 && (n == 0 || f[0] != 47) { sep = 92; }
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n
+      invariant forall k in 0..i64(i): p[k] == f[k]
+      decreases n - i
+    {
+        if p[i] != f[i] { return false; }
+        i = i + 1;
+    }
+    if n != 0 {
+        let last: usize = n - 1;
+        let tail: u8 = f[last];
+        if tail == sep { return true; }
+    }
+    let next: u8 = p[i];
+    return next == sep;
+}
+
+pub fn deepest_project(path: str, project_paths: Vec<String>, win32: bool) -> i64
+  ensures -1 <= result && result < len(project_paths)
+  ensures len(path) == 0 ==> result == -1
+  ensures result >= 0 ==> len(project_paths[result]) <= len(path)
+  ensures result >= 0 ==> (forall k in 0..len(project_paths[result]): path[k] == project_paths[result][k])
+
+{
+    if len(path) == 0 { return -1; }
+    let mut best: i64 = -1;
+    let mut longest: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(project_paths)
+      invariant 0 <= i && i <= len(project_paths)
+      invariant -1 <= best && best < i
+      invariant best >= 0 ==> len(project_paths[best]) <= len(path)
+      invariant best >= 0 ==> (forall k in 0..len(project_paths[best]): path[k] == project_paths[best][k])
+      decreases len(project_paths) - i
+    {
+        let folder: ref str = vec_get::<String>(project_paths, i);
+        if inside_folder(path, folder, win32) && (best < 0 || len(folder) > longest) {
+            best = i;
+            longest = len(folder);
+        }
+        i = i + 1;
+    }
+    return best;
+}
+
+fn find_id(id: str, ids: Vec<String>) -> i64
+  ensures -1 <= result && result < len(ids)
+{
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      decreases len(ids) - i
+    {
+        let entry: ref str = vec_get::<String>(ids, i);
+        if string_eq(entry, id) { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn home_project(project_id: str, project_path: str, worktree_id: str, source_root: str,
+    project_ids: Vec<String>, project_paths: Vec<String>, worktree_ids: Vec<String>,
+    worktree_project_ids: Vec<String>, worktree_source_roots: Vec<String>, host_knows: bool, win32: bool
+) -> i64
+  ensures -1 <= result && result < len(project_ids)
+  ensures host_knows && len(project_id) == 0 ==> result == -1
+  ensures len(project_ids) != len(project_paths) || len(worktree_ids) != len(worktree_project_ids) ||
+          len(worktree_ids) != len(worktree_source_roots) ==> result == -1
+{
+    if len(project_ids) != len(project_paths) || len(worktree_ids) != len(worktree_project_ids) ||
+       len(worktree_ids) != len(worktree_source_roots) { return -1; }
+    if host_knows {
+        if len(project_id) == 0 { return -1; }
+        return find_id(project_id, project_ids);
+    }
+    if len(worktree_id) != 0 {
+        let record: i64 = find_id(worktree_id, worktree_ids);
+        if record >= 0 {
+            let linked: ref str = vec_get::<String>(worktree_project_ids, record);
+            if len(linked) != 0 {
+                let at: i64 = find_id(linked, project_ids);
+                if at >= 0 { return at; }
+            }
+            let recorded: ref str = vec_get::<String>(worktree_source_roots, record);
+            if len(recorded) != 0 { return deepest_project(recorded, project_paths, win32); }
+        }
+        return deepest_project(source_root, project_paths, win32);
+    }
+    return deepest_project(project_path, project_paths, win32);
+}
+
+fn fav_fold_key() -> str ensures string_eq(result, "__fav__") { return "__fav__"; }
+fn unfiled_fold_key() -> str ensures string_eq(result, "__unfiled__") { return "__unfiled__"; }
+fn group_prefix() -> str ensures string_eq(result, "project-group:") && len(result) == 14 { return "project-group:"; }
+
+pub fn fold_key(group_id: str) -> String ! alloc
+  requires len(group_id) <= 1099511627762
+  ensures len(result) == 14 + len(group_id)
+{
+    let prefix: str = group_prefix();
+    let mut key: String = string_from(prefix);
+    key = string_push_str(move key, group_id);
+    return move key;
+}
+
+fn starts_with(key: str, prefix: str) -> bool
+  ensures result == (len(prefix) <= len(key) &&
+      (forall k in 0..len(prefix): key[k] == prefix[k]))
+{
+    return len(prefix) <= len(key) && eq_range(key, 0, prefix, 0, len(prefix));
+}
+
+pub fn group_id_of_key(key: str) -> i64
+  ensures result == -1 || result == 14
+  ensures (result == 14) == (len(key) >= 14 &&
+      (forall k in 0..14: key[k] == "project-group:"[k]))
+{
+    let prefix: str = group_prefix();
+    if starts_with(key, prefix) { return 14; }
+    return -1;
+}
+
+pub fn is_virtual_fold_key(key: str) -> bool
+  ensures result == (string_eq(key, "__fav__") || string_eq(key, "__unfiled__"))
+{
+    let fav: str = fav_fold_key();
+    let unfiled: str = unfiled_fold_key();
+    return string_eq(key, fav) || string_eq(key, unfiled);
+}
+
+fn id_set(ids: Vec<String>) -> HashSet<ref str> from(ids) ! alloc
+  requires len(ids) < 1073741824
+{
+    let mut set: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant len(set) <= i
+      decreases len(ids) - i
+    {
+        let id: ref str = vec_get::<String>(ids, i);
+        let _fresh: bool = set_insert::<ref str>(inout set, id);
+        i = i + 1;
+    }
+    return move set;
+}
+
+fn append_column(take prior: Vec<i64>, col: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(prior) + len(col) <= 1099511627776
+  ensures len(result) == len(prior) + len(col)
+  ensures forall k in 0..len(prior): result[k] == prior[k]
+  ensures forall k in 0..len(col): result[len(prior) + k] == col[k]
+{
+    let base: i64 = len(prior);
+    let mut out: Vec<i64> = move prior;
+    let mut i: i64 = 0;
+    while i < len(col)
+      invariant 0 <= i && i <= len(col)
+      invariant len(out) == base + i
+      invariant forall k in 0..base: out[k] == prior[k]
+      invariant forall k in 0..i: out[base + k] == col[k]
+      decreases len(col) - i
+    {
+        let value: i64 = vec_get::<i64>(col, i);
+        out = vec_push::<i64>(move out, value);
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn pack_session(favorites: Vec<i64>, shown_folders: Vec<i64>, members: Vec<i64>, member_ends: Vec<i64>, unfiled: Vec<i64>, dates: bool) -> Vec<i64> ! alloc
+  requires len(favorites) + len(shown_folders) + len(members) + len(member_ends) + len(unfiled) <= 1099511627770
+  ensures len(result) == 6 + len(favorites) + len(shown_folders) + len(members) + len(member_ends) + len(unfiled)
+  ensures result[0] == len(favorites)
+  ensures result[1] == len(shown_folders)
+  ensures result[2] == len(members)
+  ensures result[3] == len(member_ends)
+  ensures result[4] == len(unfiled)
+  ensures dates ==> result[5] == 1
+  ensures !dates ==> result[5] == 0
+  ensures forall k in 0..len(favorites): result[6 + k] == favorites[k]
+  ensures forall k in 0..len(shown_folders): result[6 + len(favorites) + k] == shown_folders[k]
+  ensures forall k in 0..len(unfiled): result[6 + len(favorites) + len(shown_folders) + len(members) + len(member_ends) + k] == unfiled[k]
+  ensures forall k in 0..len(members): result[6 + len(favorites) + len(shown_folders) + k] == members[k]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, len(favorites));
+    out = vec_push::<i64>(move out, len(shown_folders));
+    out = vec_push::<i64>(move out, len(members));
+    out = vec_push::<i64>(move out, len(member_ends));
+    out = vec_push::<i64>(move out, len(unfiled));
+    if dates { out = vec_push::<i64>(move out, 1); }
+    else { out = vec_push::<i64>(move out, 0); }
+    out = append_column(move out, favorites);
+    out = append_column(move out, shown_folders);
+    out = append_column(move out, members);
+    out = append_column(move out, member_ends);
+    out = append_column(move out, unfiled);
+    return move out;
+}
+
+pub fn session_list_model(pinned: [bool], folder_ids_of: Vec<String>, all_folder_ids_of: Vec<String>,
+    folder_ids: Vec<String>, scoped: bool
+) -> Vec<i64> ! alloc
+  requires len(folder_ids) < 524288 && len(pinned) < 524288
+  ensures len(result) >= 6
+  ensures result[1] == result[3]
+  ensures len(pinned) == len(folder_ids_of) && len(pinned) > 0 && pinned[len(pinned) - 1] ==> result[0] > 0
+  ensures len(pinned) != len(folder_ids_of) ==> len(result) == 6 &&
+          (forall k in 0..6: result[k] == 0)
+  ensures len(pinned) == len(folder_ids_of) && len(folder_ids) == 0 ==> result[5] == 1 &&
+          result[1] == 0 && result[2] == 0
+  ensures len(pinned) == 0 && len(folder_ids) == 0 && len(folder_ids_of) == 0 ==> len(result) == 6
+  ensures 0 <= result[0] && 0 <= result[1] && 0 <= result[2] && 0 <= result[3] && 0 <= result[4]
+  ensures len(result) == 6 + result[0] + result[1] + result[2] + result[3] + result[4]
+  ensures forall k in 0..result[0]: 0 <= result[6 + k] && result[6 + k] < len(pinned)
+  ensures forall a in 1..result[0]:
+    result[6 + a - 1] < result[6 + a]
+  ensures forall k in 0..result[1]: 0 <= result[6 + result[0] + k] && result[6 + result[0] + k] < len(folder_ids)
+  ensures forall a in 1..result[1]:
+    result[6 + result[0] + a - 1] < result[6 + result[0] + a]
+  ensures forall k in 0..result[4]: 0 <= result[6 + result[0] + result[1] + result[2] + result[3] + k] && result[6 + result[0] + result[1] + result[2] + result[3] + k] < len(pinned)
+  ensures forall k in 0..result[2]:
+    0 <= result[6 + result[0] + result[1] + k] && result[6 + result[0] + result[1] + k] < len(pinned)
+{
+    let mut favorites: Vec<i64> = vec_new::<i64>();
+    let mut shown_folders: Vec<i64> = vec_new::<i64>();
+    let mut members: Vec<i64> = vec_new::<i64>();
+    let mut member_ends: Vec<i64> = vec_new::<i64>();
+    let mut unfiled: Vec<i64> = vec_new::<i64>();
+    if len(pinned) != len(folder_ids_of) {
+        return pack_session(favorites, shown_folders, members, member_ends, unfiled, false);
+    }
+    let dates: bool = len(folder_ids) == 0;
+    let mut i: i64 = 0;
+    while i < len(pinned)
+      invariant 0 <= i && i <= len(pinned)
+      invariant len(favorites) <= i
+      invariant i > 0 && pinned[i - 1] ==> len(favorites) > 0
+      invariant forall k in 0..len(favorites): 0 <= favorites[k] && favorites[k] < i
+      invariant forall a in 1..len(favorites): favorites[a - 1] < favorites[a]
+      decreases len(pinned) - i
+    {
+        if pinned[i] { favorites = vec_push::<i64>(move favorites, i); }
+        i = i + 1;
+    }
+    let ids: HashSet<ref str> = id_set(folder_ids);
+    let mut f: i64 = 0;
+    while f < len(folder_ids)
+      invariant 0 <= f && f <= len(folder_ids)
+      invariant forall k in 0..len(members): 0 <= members[k] && members[k] < len(pinned)
+      invariant len(shown_folders) <= f && len(members) <= 524288 * f
+      invariant len(shown_folders) == len(member_ends)
+      invariant f == 0 ==> len(shown_folders) == 0 && len(members) == 0
+      invariant forall k in 0..len(shown_folders): 0 <= shown_folders[k] && shown_folders[k] < f
+      invariant forall a in 1..len(shown_folders): shown_folders[a - 1] < shown_folders[a]
+      decreases len(folder_ids) - f
+    {
+        let folder: ref str = vec_get::<String>(folder_ids, f);
+        let start: i64 = len(members);
+        let mut hide: bool = false;
+        if len(folder) != 0 {
+            let mut s: i64 = 0;
+            while s < len(folder_ids_of)
+              invariant 0 <= s && s <= len(folder_ids_of)
+          invariant forall k in 0..start: 0 <= members[k] && members[k] < len(pinned)
+              invariant start <= len(members) && len(members) <= start + s
+          invariant forall k in start..len(members): 0 <= members[k] && members[k] < s
+          invariant forall k in start+1..len(members): members[k - 1] < members[k]
+              decreases len(folder_ids_of) - s
+            {
+                let id: ref str = vec_get::<String>(folder_ids_of, s);
+                if !pinned[s] && string_eq(id, folder) { members = vec_push::<i64>(move members, s); }
+                s = s + 1;
+            }
+            if scoped && len(members) == start && find_id(folder, all_folder_ids_of) >= 0 { hide = true; }
+        }
+        if !hide {
+            shown_folders = vec_push::<i64>(move shown_folders, f);
+            member_ends = vec_push::<i64>(move member_ends, len(members));
+        }
+        f = f + 1;
+    }
+    let mut u: i64 = 0;
+    while u < len(folder_ids_of)
+      invariant 0 <= u && u <= len(folder_ids_of)
+      invariant len(unfiled) <= u
+      invariant forall k in 0..len(unfiled): 0 <= unfiled[k] && unfiled[k] < u
+      invariant forall a in 1..len(unfiled): unfiled[a - 1] < unfiled[a]
+      decreases len(folder_ids_of) - u
+    {
+        let id: ref str = vec_get::<String>(folder_ids_of, u);
+        if !pinned[u] && (len(id) == 0 || !set_contains::<ref str>(ids, id)) {
+            unfiled = vec_push::<i64>(move unfiled, u);
+        }
+        u = u + 1;
+    }
+    return pack_session(favorites, shown_folders, members, member_ends, unfiled, dates);
+}
+
+pub fn session_fold_groups(n_favorites: i64, shown_folders: [i64], unfiled_as_dates: bool,
+    n_unfiled: i64
+) -> Vec<i64> ! alloc
+  requires len(shown_folders) < 1073741824
+  ensures n_favorites <= 0 && (unfiled_as_dates || n_unfiled <= 0) ==>
+    len(result) == 2 * len(shown_folders)
+  ensures n_favorites > 0 && (unfiled_as_dates || n_unfiled <= 0) ==>
+    len(result) == 2 * len(shown_folders) + 2
+  ensures n_favorites <= 0 && !unfiled_as_dates && n_unfiled > 0 ==>
+    len(result) == 2 * len(shown_folders) + 2
+  ensures n_favorites > 0 && !unfiled_as_dates && n_unfiled > 0 ==>
+    len(result) == 2 * len(shown_folders) + 4
+  ensures n_favorites > 0 ==> result[0] == 0 && result[1] == -1
+  ensures n_favorites <= 0 && len(shown_folders) > 0 ==> result[0] == 1 && result[1] == shown_folders[0]
+  ensures n_favorites <= 0 && len(shown_folders) == 0 && !unfiled_as_dates && n_unfiled > 0 ==>
+    result[0] == 2 && result[1] == -1
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if n_favorites > 0 { out = vec_push::<i64>(move out, 0); out = vec_push::<i64>(move out, -1); }
+    let base: i64 = len(out);
+    let mut i: i64 = 0;
+    while i < len(shown_folders)
+      invariant 0 <= i && i <= len(shown_folders)
+      invariant len(out) == base + 2 * i
+      invariant n_favorites > 0 ==> out[0] == 0 && out[1] == -1
+      invariant n_favorites <= 0 && i > 0 ==> out[0] == 1 && out[1] == shown_folders[0]
+      decreases len(shown_folders) - i
+    {
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, shown_folders[i]);
+        i = i + 1;
+    }
+    if !unfiled_as_dates && n_unfiled > 0 { out = vec_push::<i64>(move out, 2); out = vec_push::<i64>(move out, -1); }
+    return move out;
+}
+
+// Copied unchanged from bench/l3/projfilter/root.pruv.
+pub fn group_code(has_group: bool, known: bool) -> i64
+  ensures has_group && known ==> result == 1
+  ensures !has_group || !known ==> result == 0
+{
+    if has_group && known { return 1; }
+    return 0;
+}
+
+fn effective_is(id: str, known: HashSet<ref str>, group: str) -> bool {
+    if group_code(len(id) != 0, set_contains::<ref str>(known, id)) == 1 {
+        return string_eq(id, group);
+    }
+    return string_eq("none", group);
+}
+
+fn pack_project(shown_groups: Vec<i64>, members: Vec<i64>, member_ends: Vec<i64>, shown: Vec<i64>, shown_ends: Vec<i64>, loose: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(shown_groups) + len(members) + len(member_ends) + len(shown) + len(shown_ends) + len(loose) <= 1099511627770
+  ensures len(result) == 6 + len(shown_groups) + len(members) + len(member_ends) + len(shown) + len(shown_ends) + len(loose)
+  ensures result[0] == len(shown_groups)
+  ensures result[1] == len(members)
+  ensures result[2] == len(member_ends)
+  ensures result[3] == len(shown)
+  ensures result[4] == len(shown_ends)
+  ensures result[5] == len(loose)
+  ensures forall k in 0..len(shown_groups): result[6 + k] == shown_groups[k]
+  ensures forall k in 0..len(loose): result[6 + len(shown_groups) + len(members) + len(member_ends) + len(shown) + len(shown_ends) + k] == loose[k]
+  ensures forall k in 0..len(members): result[6 + len(shown_groups) + k] == members[k]
+  ensures forall k in 0..len(shown): result[6 + len(shown_groups) + len(members) + len(member_ends) + k] == shown[k]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, len(shown_groups));
+    out = vec_push::<i64>(move out, len(members));
+    out = vec_push::<i64>(move out, len(member_ends));
+    out = vec_push::<i64>(move out, len(shown));
+    out = vec_push::<i64>(move out, len(shown_ends));
+    out = vec_push::<i64>(move out, len(loose));
+    out = append_column(move out, shown_groups);
+    out = append_column(move out, members);
+    out = append_column(move out, member_ends);
+    out = append_column(move out, shown);
+    out = append_column(move out, shown_ends);
+    out = append_column(move out, loose);
+    return move out;
+}
+
+pub fn project_list_model(project_group_ids: Vec<String>, group_ids: Vec<String>,
+    known_group_ids: Vec<String>, matches: [bool], active: bool
+) -> Vec<i64> ! alloc
+  requires len(known_group_ids) < 1073741824 && len(matches) < 524288 && len(group_ids) < 524288
+  ensures len(result) >= 6
+  ensures result[0] == result[2] && result[0] == result[4]
+  ensures len(project_group_ids) != len(matches) || len(project_group_ids) == 0 ==> len(result) == 6 &&
+          (forall k in 0..6: result[k] == 0)
+  ensures len(group_ids) == 0 ==> (forall k in 0..5: result[k] == 0)
+  ensures len(group_ids) == 0 && len(matches) == len(project_group_ids) && len(matches) > 0 &&
+    matches[len(matches) - 1] ==> result[5] > 0
+  ensures 0 <= result[0] && 0 <= result[1] && 0 <= result[2] && 0 <= result[3] && 0 <= result[4] && 0 <= result[5]
+  ensures len(result) == 6 + result[0] + result[1] + result[2] + result[3] + result[4] + result[5]
+  ensures forall k in 0..result[0]: 0 <= result[6 + k] && result[6 + k] < len(group_ids)
+  ensures forall a in 1..result[0]:
+    result[6 + a - 1] < result[6 + a]
+  ensures forall k in 0..result[5]: 0 <= result[6 + result[0] + result[1] + result[2] + result[3] + result[4] + k] && result[6 + result[0] + result[1] + result[2] + result[3] + result[4] + k] < len(matches)
+  ensures forall k in 0..result[1]:
+    0 <= result[6 + result[0] + k] && result[6 + result[0] + k] < len(matches)
+  ensures forall k in 0..result[3]:
+    0 <= result[6 + result[0] + result[1] + result[2] + k] && result[6 + result[0] + result[1] + result[2] + k] < len(matches)
+{
+    let mut shown_groups: Vec<i64> = vec_new::<i64>();
+    let mut members: Vec<i64> = vec_new::<i64>();
+    let mut member_ends: Vec<i64> = vec_new::<i64>();
+    let mut shown: Vec<i64> = vec_new::<i64>();
+    let mut shown_ends: Vec<i64> = vec_new::<i64>();
+    let mut loose: Vec<i64> = vec_new::<i64>();
+    if len(project_group_ids) != len(matches) { return pack_project(shown_groups, members, member_ends, shown, shown_ends, loose); }
+    if len(project_group_ids) == 0 || len(group_ids) == 0 {
+        let mut i: i64 = 0;
+        while i < len(matches)
+          invariant 0 <= i && i <= len(matches)
+          invariant len(loose) <= i
+          invariant i > 0 && matches[i - 1] ==> len(loose) > 0
+          invariant forall k in 0..len(loose): 0 <= loose[k] && loose[k] < i
+          invariant forall a in 1..len(loose): loose[a - 1] < loose[a]
+          decreases len(matches) - i
+        {
+            if matches[i] { loose = vec_push::<i64>(move loose, i); }
+            i = i + 1;
+        }
+        return pack_project(shown_groups, members, member_ends, shown, shown_ends, loose);
+    }
+
+    let known: HashSet<ref str> = id_set(known_group_ids);
+    let mut g: i64 = 0;
+    while g < len(group_ids)
+      invariant 0 <= g && g <= len(group_ids)
+      invariant forall k in 0..len(shown): 0 <= shown[k] && shown[k] < len(matches)
+      invariant forall k in 0..len(members): 0 <= members[k] && members[k] < len(matches)
+      invariant len(shown_groups) <= g
+      invariant len(members) <= 524288 * g && len(shown) <= 524288 * g
+      invariant len(shown_groups) == len(member_ends) && len(shown_groups) == len(shown_ends)
+      invariant forall k in 0..len(shown_groups): 0 <= shown_groups[k] && shown_groups[k] < g
+      invariant forall a in 1..len(shown_groups): shown_groups[a - 1] < shown_groups[a]
+      decreases len(group_ids) - g
+    {
+        let group: ref str = vec_get::<String>(group_ids, g);
+        let start: i64 = len(members);
+        let shown_start: i64 = len(shown);
+        let mut i: i64 = 0;
+        while i < len(project_group_ids)
+          invariant 0 <= i && i <= len(project_group_ids)
+          invariant start <= len(members) && len(members) <= start + i
+          invariant forall k in 0..start: 0 <= members[k] && members[k] < len(matches)
+          invariant forall k in start..len(members): 0 <= members[k] && members[k] < i
+          invariant forall a in start..len(members): forall b in a+1..len(members): members[a] < members[b]
+          decreases len(project_group_ids) - i
+        {
+            let id: ref str = vec_get::<String>(project_group_ids, i);
+            if effective_is(id, known, group) { members = vec_push::<i64>(move members, i); }
+            i = i + 1;
+        }
+        let mut m: i64 = start;
+        while m < len(members)
+          invariant start <= m && m <= len(members)
+          invariant forall k in 0..shown_start: 0 <= shown[k] && shown[k] < len(matches)
+          invariant shown_start <= len(shown) && len(shown) <= shown_start + (m - start)
+          invariant forall k in shown_start..len(shown): 0 <= shown[k] && shown[k] < len(matches)
+          invariant forall k in shown_start+1..len(shown): shown[k - 1] < shown[k]
+          invariant forall k in shown_start..len(shown): forall j in m..len(members): shown[k] < members[j]
+          decreases len(members) - m
+        {
+            let index: i64 = vec_get::<i64>(members, m);
+            if matches[index] { shown = vec_push::<i64>(move shown, index); }
+            m = m + 1;
+        }
+        if active && len(shown) == shown_start {
+            vec_truncate::<i64>(inout members, start);
+        } else {
+            shown_groups = vec_push::<i64>(move shown_groups, g);
+            member_ends = vec_push::<i64>(move member_ends, len(members));
+            shown_ends = vec_push::<i64>(move shown_ends, len(shown));
+        }
+        g = g + 1;
+    }
+    let mut i: i64 = 0;
+    while i < len(project_group_ids)
+      invariant 0 <= i && i <= len(project_group_ids)
+      invariant len(loose) <= i
+      invariant forall k in 0..len(loose): 0 <= loose[k] && loose[k] < i
+      invariant forall a in 1..len(loose): loose[a - 1] < loose[a]
+      decreases len(project_group_ids) - i
+    {
+        let id: ref str = vec_get::<String>(project_group_ids, i);
+        if effective_is(id, known, "none") && matches[i] { loose = vec_push::<i64>(move loose, i); }
+        i = i + 1;
+    }
+    return pack_project(shown_groups, members, member_ends, shown, shown_ends, loose);
+}
