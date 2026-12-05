@@ -1,0 +1,384 @@
+pub fn task_preview_chars() -> i64
+  ensures result == 300
+{ return 300; }
+
+// Copied unchanged from dqpreds.
+pub fn delivery_pending(canceled: bool, delivered: bool, corrected: bool, correction_delivered: bool) -> bool
+  ensures result == (!canceled && (!delivered || (corrected && !correction_delivered)))
+{
+  if canceled {
+    return false;
+  }
+  return !delivered || (corrected && !correction_delivered);
+}
+
+fn id_set(ids: Vec<String>) -> HashSet<ref str> from(ids) ! alloc
+  requires len(ids) < 1073741824
+  ensures len(result) <= len(ids)
+{
+    let mut set: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant len(set) <= i
+      decreases len(ids) - i
+    {
+        let _fresh: bool = set_insert::<ref str>(inout set, vec_get::<String>(ids, i));
+        i = i + 1;
+    }
+    return move set;
+}
+
+pub fn movable_mask(reply: str, partial: str) -> i64
+  ensures (len(reply) == 0 && len(partial) == 0) ==> result == 0
+  ensures (len(reply) > 0 && len(partial) == 0) ==> result == 1
+  ensures (len(reply) == 0 && len(partial) > 0) ==> result == 2
+  ensures (len(reply) > 0 && len(partial) > 0) ==> result == 3
+{
+    let mut mask: i64 = 0;
+    if len(reply) != 0 { mask = mask + 1; }
+    if len(partial) != 0 { mask = mask + 2; }
+    return mask;
+}
+
+fn movable_in(status: i64, flags: i64, id: str, delivered: str, correction: str,
+              delegations: HashSet<ref str>, turns: HashSet<ref str>) -> bool
+  ensures (status == 0 || status == 6 || (flags & 8) != 0) ==> !result
+{
+    if status == 0 || status == 6 ||
+        delivery_pending((flags & 1) != 0, len(delivered) != 0, (flags & 2) != 0, (flags & 4) != 0) ||
+        (flags & 8) != 0 { return false; }
+    if set_contains::<ref str>(delegations, id) { return false; }
+    if len(delivered) != 0 && set_contains::<ref str>(turns, delivered) { return false; }
+    if len(correction) != 0 && set_contains::<ref str>(turns, correction) { return false; }
+    return true;
+}
+
+pub fn movable(status: i64, flags: i64, id: str, delivered: str, correction: str,
+               running_delegations: Vec<String>, running_turns: Vec<String>) -> bool ! alloc
+  requires len(running_delegations) < 1073741824 && len(running_turns) < 1073741824
+  ensures (status == 0 || status == 6 || (flags & 8) != 0) ==> !result
+{
+    let delegations: HashSet<ref str> = id_set(running_delegations);
+    let turns: HashSet<ref str> = id_set(running_turns);
+    return movable_in(status, flags, id, delivered, correction, delegations, turns);
+}
+
+fn utf16_end(task: str, limit: i64) -> i64
+  requires 0 <= limit && limit <= 300
+  ensures 0 <= result && result <= len(task)
+  ensures 2 * len(task) <= limit ==> result == len(task)
+  ensures (forall k in 0..len(task): task[k] < 128) && len(task) <= limit ==> result == len(task)
+  ensures (forall k in 0..len(task): task[k] < 128) && len(task) > limit ==> result == limit
+{
+    let bytes: ref [u8] = str_bytes(task);
+    let mut units: i64 = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      invariant 0 <= units && units <= limit
+      invariant units <= 2 * i64(i)
+      invariant (forall k in 0..len(task): task[k] < 128) ==> units == i64(i)
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte < 128 || byte >= 192 {
+            units = units + 1;
+            if byte >= 240 { units = units + 1; }
+            if units > limit { return i64(i); }
+        }
+        i = i + 1;
+    }
+    return i64(i);
+}
+
+fn utf16_over(task: str, limit: i64) -> bool
+  requires 0 <= limit && limit <= 300
+  ensures 2 * len(task) <= limit ==> !result
+  ensures (forall k in 0..len(task): task[k] < 128) ==> (result == (len(task) > limit))
+{
+    return utf16_end(task, limit) < len(task);
+}
+
+pub fn task_preview_end(task: str) -> i64
+  ensures 0 <= result && result <= len(task)
+  ensures 2 * len(task) <= 300 ==> result == len(task)
+  ensures (forall k in 0..len(task): task[k] < 128) && len(task) <= 300 ==> result == len(task)
+  ensures (forall k in 0..len(task): task[k] < 128) && len(task) > 300 ==> result == 300
+{
+    return utf16_end(task, task_preview_chars());
+}
+
+pub fn running_turn_rows(turn_ids: Vec<String>, except: str) -> Vec<i64> ! alloc
+  requires len(turn_ids) < 1073741824
+  ensures len(result) <= len(turn_ids)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(turn_ids)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < len(turn_ids)
+      invariant 0 <= i && i <= len(turn_ids)
+      invariant len(out) <= i
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+      invariant forall k in 1..len(out): out[k - 1] < out[k]
+      invariant len(seen) <= i
+      decreases len(turn_ids) - i
+    {
+        let id: ref str = vec_get::<String>(turn_ids, i);
+        if len(id) != 0 && !string_eq(id, except) {
+            let fresh: bool = set_insert::<ref str>(inout seen, id);
+            if fresh { out = vec_push::<i64>(move out, i); }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn row_of(map: HashMap<ref str, i64>, id: str, n: i64) -> i64
+  ensures result == -1 || (0 <= result && result < n)
+{
+    match map_get::<ref str, i64>(map, id) {
+        Some(row) => { if 0 <= row && row < n { return row; } },
+        None => {},
+    }
+    return -1;
+}
+
+pub fn keep_delegation_rows(session_ids: Vec<String>, ends: [i64], delegation_ids: Vec<String>) -> Vec<i64> ! alloc
+  requires len(session_ids) < 524288 && len(delegation_ids) < 524288
+  requires len(ends) == len(session_ids) + 1
+  ensures len(session_ids) == 0 ==> len(result) == 0
+{
+    let mut last: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let mut i: i64 = 0;
+    while i < len(session_ids)
+      invariant 0 <= i && i <= len(session_ids)
+      invariant len(last) <= i
+      decreases len(session_ids) - i
+    {
+        last = map_insert::<ref str, i64>(move last, vec_get::<String>(session_ids, i), i);
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    i = 0;
+    while i < len(session_ids)
+      invariant 0 <= i && i <= len(session_ids)
+      invariant len(seen) <= i
+      invariant len(out) <= i * 524289
+      decreases len(session_ids) - i
+    {
+        let id: ref str = vec_get::<String>(session_ids, i);
+        let row: i64 = row_of(last, id, len(session_ids));
+        if row >= 0 {
+            let fresh: bool = set_insert::<ref str>(inout seen, id);
+            if fresh {
+                let start: i64 = ends[row];
+                let stop: i64 = ends[row + 1];
+                let mut ids: HashSet<ref str> = set_new::<ref str>();
+                let mut rows: Vec<i64> = vec_new::<i64>();
+                if 0 <= start && start <= stop && stop <= len(delegation_ids) {
+                    let mut j: i64 = start;
+                    while j < stop
+                      invariant start <= j && j <= stop
+                      invariant len(rows) <= j - start
+                      invariant len(ids) <= j - start
+                      decreases stop - j
+                    {
+                        let new_id: bool = set_insert::<ref str>(inout ids, vec_get::<String>(delegation_ids, j));
+                        if new_id { rows = vec_push::<i64>(move rows, j); }
+                        j = j + 1;
+                    }
+                }
+                let base: i64 = len(out);
+                out = vec_push::<i64>(move out, i);
+                out = vec_push::<i64>(move out, len(rows));
+                let mut j: i64 = 0;
+                while j < len(rows)
+                  invariant 0 <= j && j <= len(rows)
+                  invariant len(out) == base + 2 + j
+                  invariant base <= i * 524289
+                  invariant len(rows) <= len(delegation_ids)
+                  decreases len(rows) - j
+                {
+                    out = vec_push::<i64>(move out, vec_get::<i64>(rows, j));
+                    j = j + 1;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn pick(temporary: bool, storage_error: bool, status: [i64], flags: [i64], ids: Vec<String>,
+            delivered: Vec<String>, correction: Vec<String>, result_text: Vec<String>, partial: Vec<String>,
+            activity: [i64], att_off: [i64], att_reply: Vec<String>, att_partial: Vec<String>,
+            task: Vec<String>, running_delegations: Vec<String>, running_turns: Vec<String>) -> Vec<i64> ! alloc
+  requires len(ids) < 1073741824 && len(att_reply) < 1073741824
+  requires len(running_delegations) < 1073741824 && len(running_turns) < 1073741824
+  requires len(status) == len(ids) && len(flags) == len(ids) && len(delivered) == len(ids)
+  requires len(correction) == len(ids) && len(result_text) == len(ids) && len(partial) == len(ids)
+  requires len(activity) == len(ids) && len(task) == len(ids)
+  requires len(att_off) == len(ids) + 1 && len(att_reply) == len(att_partial)
+  ensures temporary || storage_error ==> len(result) == 0
+  ensures !temporary && !storage_error ==> len(result) == len(ids)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= 31
+  ensures forall k in 0..len(result): (status[k] == 0 || status[k] == 6) ==> result[k] == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if temporary || storage_error { return move out; }
+    let delegations: HashSet<ref str> = id_set(running_delegations);
+    let turns: HashSet<ref str> = id_set(running_turns);
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      invariant len(out) == i
+      invariant forall k in 0..i: 0 <= out[k] && out[k] <= 31
+      invariant forall k in 0..i: (status[k] == 0 || status[k] == 6) ==> out[k] == 0
+      decreases len(ids) - i
+    {
+        let mut mask: i64 = 0;
+        if movable_in(status[i], flags[i], vec_get::<String>(ids, i), vec_get::<String>(delivered, i), vec_get::<String>(correction, i), delegations, turns) {
+            if len(vec_get::<String>(result_text, i)) != 0 { mask = mask + 1; }
+            if len(vec_get::<String>(partial, i)) != 0 { mask = mask + 2; }
+            if activity[i] > 0 { mask = mask + 4; }
+            let start: i64 = att_off[i];
+            let stop: i64 = att_off[i + 1];
+            if 0 <= start && start <= stop && stop <= len(att_reply) {
+                let mut j: i64 = start;
+                while j < stop
+                  invariant start <= j && j <= stop
+                  invariant 0 <= mask && mask <= 7
+                  decreases stop - j
+                {
+                    if movable_mask(vec_get::<String>(att_reply, j), vec_get::<String>(att_partial, j)) != 0 {
+                        mask = mask + 8;
+                        break;
+                    }
+                    j = j + 1;
+                }
+            }
+            if (flags[i] & 16) == 0 && utf16_over(vec_get::<String>(task, i), task_preview_chars()) { mask = mask + 16; }
+        }
+        out = vec_push::<i64>(move out, mask);
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn read_before(mask: i64, has_archived: bool) -> bool
+  ensures result == (has_archived && (mask & 15) != 0)
+{
+    return has_archived && (mask & 15) != 0;
+}
+
+fn source(before: i64, texts: i64, bit: i64) -> i64
+  ensures (texts & bit) != 0 ==> result == 2
+  ensures (texts & bit) == 0 && (before & bit) != 0 ==> result == 1
+  ensures (texts & bit) == 0 && (before & bit) == 0 ==> result == 0
+{
+    if (texts & bit) != 0 { return 2; }
+    if (before & bit) != 0 { return 1; }
+    return 0;
+}
+
+pub fn merge_mask(before_fields: i64, before_att_ids: Vec<String>, before_att_mask: [i64],
+                  mask: i64, att_ids: Vec<String>, att_reply: Vec<String>, att_partial: Vec<String>) -> Vec<i64> ! alloc
+  requires len(before_att_ids) + len(att_ids) < 1073741824
+  requires len(before_att_ids) == len(before_att_mask)
+  requires len(att_ids) == len(att_reply) && len(att_ids) == len(att_partial)
+  ensures len(result) >= 4
+  ensures ((mask & 1) != 0 ==> result[0] == 2)
+  ensures ((mask & 1) == 0 && (before_fields & 1) != 0 ==> result[0] == 1)
+  ensures ((mask & 1) == 0 && (before_fields & 1) == 0 ==> result[0] == 0)
+  ensures ((mask & 2) != 0 ==> result[1] == 2)
+  ensures ((mask & 2) == 0 && (before_fields & 2) != 0 ==> result[1] == 1)
+  ensures ((mask & 2) == 0 && (before_fields & 2) == 0 ==> result[1] == 0)
+  ensures ((mask & 4) != 0 ==> result[2] == 2)
+  ensures ((mask & 4) == 0 && (before_fields & 4) != 0 ==> result[2] == 1)
+  ensures ((mask & 4) == 0 && (before_fields & 4) == 0 ==> result[2] == 0)
+  ensures (len(before_att_ids) > 0 ==> result[3] == 2)
+  ensures (len(before_att_ids) == 0 && len(att_ids) == 0 && (before_fields & 8) != 0 ==> result[3] == 1)
+  ensures (len(before_att_ids) == 0 && len(att_ids) == 0 && (before_fields & 8) == 0 ==> result[3] == 0)
+  ensures len(before_att_ids) == 0 && len(att_ids) == 0 ==> len(result) == 4
+{
+    let mut last: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let mut i: i64 = 0;
+    while i < len(att_ids)
+      invariant 0 <= i && i <= len(att_ids)
+      invariant len(last) <= i
+      decreases len(att_ids) - i
+    {
+        if movable_mask(vec_get::<String>(att_reply, i), vec_get::<String>(att_partial, i)) != 0 {
+            last = map_insert::<ref str, i64>(move last, vec_get::<String>(att_ids, i), i);
+        }
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let result_source: i64 = source(before_fields, mask, 1);
+    out = vec_push::<i64>(move out, result_source);
+    let partial_source: i64 = source(before_fields, mask, 2);
+    out = vec_push::<i64>(move out, partial_source);
+    let activity_source: i64 = source(before_fields, mask, 4);
+    out = vec_push::<i64>(move out, activity_source);
+    let mut attempts_source: i64 = source(before_fields, 0, 8);
+    if len(before_att_ids) != 0 || len(last) != 0 { attempts_source = 2; }
+    out = vec_push::<i64>(move out, attempts_source);
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    i = 0;
+    while i < len(before_att_ids)
+      invariant 0 <= i && i <= len(before_att_ids)
+      invariant len(out) == 4 + 4 * i
+      invariant out[0] == result_source && out[1] == partial_source && out[2] == activity_source && out[3] == attempts_source
+      invariant len(seen) <= i
+      decreases len(before_att_ids) - i
+    {
+        let id: ref str = vec_get::<String>(before_att_ids, i);
+        let _fresh: bool = set_insert::<ref str>(inout seen, id);
+        let j: i64 = row_of(last, id, len(att_ids));
+        let mut texts: i64 = 0;
+        if j >= 0 { texts = movable_mask(vec_get::<String>(att_reply, j), vec_get::<String>(att_partial, j)); }
+        out = vec_push::<i64>(move out, i);
+        out = vec_push::<i64>(move out, j);
+        out = vec_push::<i64>(move out, source(before_att_mask[i], texts, 1));
+        out = vec_push::<i64>(move out, source(before_att_mask[i], texts, 2));
+        i = i + 1;
+    }
+    i = 0;
+    while i < len(att_ids)
+      invariant 0 <= i && i <= len(att_ids)
+      invariant 4 + 4 * len(before_att_ids) <= len(out) && len(out) <= 4 + 4 * (len(before_att_ids) + i)
+      invariant out[0] == result_source && out[1] == partial_source && out[2] == activity_source && out[3] == attempts_source
+      invariant len(seen) <= len(before_att_ids) + i
+      decreases len(att_ids) - i
+    {
+        let id: ref str = vec_get::<String>(att_ids, i);
+        if movable_mask(vec_get::<String>(att_reply, i), vec_get::<String>(att_partial, i)) != 0 {
+            let fresh: bool = set_insert::<ref str>(inout seen, id);
+            if fresh {
+                let j: i64 = row_of(last, id, len(att_ids));
+                if j >= 0 {
+                    let texts: i64 = movable_mask(vec_get::<String>(att_reply, j), vec_get::<String>(att_partial, j));
+                    out = vec_push::<i64>(move out, -1);
+                    out = vec_push::<i64>(move out, j);
+                    out = vec_push::<i64>(move out, source(0, texts, 1));
+                    out = vec_push::<i64>(move out, source(0, texts, 2));
+                }
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn archived_flags(mask: i64, prior: i64) -> i64
+  ensures ((mask & 16) != 0 || (prior & 8) != 0) ==> result == ((mask | prior) & 7) + 8
+  ensures ((mask & 16) == 0 && (prior & 8) == 0) ==> result == ((mask | prior) & 7)
+{
+    let mut out: i64 = (mask | prior) & 7;
+    if (mask & 16) != 0 || (prior & 8) != 0 { out = out + 8; }
+    return out;
+}
