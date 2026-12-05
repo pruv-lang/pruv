@@ -1,0 +1,544 @@
+pub fn source_wait_ms() -> i64
+  ensures result == (20000)
+{
+  return 20000;
+}
+
+pub fn source_prepare_ms() -> i64
+  ensures result == (30000)
+{
+  return 30000;
+}
+
+pub fn project_share_max() -> i64
+  ensures result == (16000)
+{
+  return 16000;
+}
+
+pub fn project_max_hits() -> i64
+  ensures result == (12)
+{
+  return 12;
+}
+
+pub fn chunk_head_chars() -> i64
+  ensures result == (48)
+{
+  return 48;
+}
+
+pub fn project_min_score_tenths() -> i64
+  ensures result == (8)
+{
+  return 8;
+}
+
+pub fn keep_keys(texts_len: i64, has_pairs: bool, pairs_len: i64) -> bool
+  ensures result == (has_pairs && texts_len == pairs_len)
+{
+  return has_pairs && texts_len == pairs_len;
+}
+
+pub fn projects_on(project_on: bool, has_live: bool, sources_off: bool) -> bool
+  ensures result == (project_on && has_live && !sources_off)
+{
+  return project_on && has_live && !sources_off;
+}
+
+pub fn needs_front_fill(source_count: i64, found_chunks: i64, request_budget: i64) -> bool
+  ensures result == (source_count > 0 && found_chunks == 0 && request_budget > 0)
+{
+  return source_count > 0 && found_chunks == 0 && request_budget > 0;
+}
+
+pub fn project_search(use_count: i64, project_share: i64, has_query: bool) -> bool
+  ensures result == (use_count > 0 && project_share > 0 && has_query)
+{
+  return use_count > 0 && project_share > 0 && has_query;
+}
+
+pub fn summary_empty(ordered_count: i64, skipped_count: i64) -> bool
+  ensures result == (ordered_count == 0 && skipped_count == 0)
+{
+  return ordered_count == 0 && skipped_count == 0;
+}
+
+pub fn no_room(used: i64, budget_chars: i64) -> bool
+  ensures result == (used == 0 && budget_chars == 0)
+{
+  return used == 0 && budget_chars == 0;
+}
+
+pub fn search_budget(x: i64) -> i64
+  requires 0 <= x && x <= 1099511627776
+  ensures result == (x * 9 / 10)
+{
+  return x * 9 / 10;
+}
+
+pub fn partial_note(has_reason: bool) -> i64
+  ensures (has_reason) ==> result == 1
+  ensures (!(has_reason)) ==> result == 0
+{
+  if has_reason { return 1; }
+  return 0;
+}
+
+pub fn summary_head(requests: i64, projects: i64, chunks: i64) -> i64
+  ensures (chunks == 0) ==> result == 0
+  ensures (!(chunks == 0) && requests != 0 && projects != 0) ==> result == 1
+  ensures (!(chunks == 0) && !(requests != 0 && projects != 0) && requests != 0) ==> result == 2
+  ensures (!(chunks == 0) && !(requests != 0 && projects != 0) && !(requests != 0) && projects != 0) ==> result == 3
+  ensures (!(chunks == 0) && !(requests != 0 && projects != 0) && !(requests != 0) && !(projects != 0)) ==> result == 4
+{
+  if chunks == 0 { return 0; }
+  if requests != 0 && projects != 0 { return 1; }
+  if requests != 0 { return 2; }
+  if projects != 0 { return 3; }
+  return 4;
+}
+
+pub fn request_status(state_code: i64, has_status: bool, prior: bool, has_ref: bool, chunk_count: i64) -> i64
+  ensures (!has_status && prior) ==> result == 1
+  ensures (!(!has_status && prior) && !has_status) ==> result == 2
+  ensures (!(!has_status && prior) && !(!has_status) && (state_code == 0 || state_code == 1)) ==> result == 3
+  ensures (!(!has_status && prior) && !(!has_status) && !((state_code == 0 || state_code == 1)) && state_code == 2 && prior) ==> result == 1
+  ensures (!(!has_status && prior) && !(!has_status) && !((state_code == 0 || state_code == 1)) && !(state_code == 2 && prior) && state_code == 2) ==> result == 4
+  ensures (!(!has_status && prior) && !(!has_status) && !((state_code == 0 || state_code == 1)) && !(state_code == 2 && prior) && !(state_code == 2) && (state_code == 3 || !has_ref)) ==> result == 5
+  ensures (!(!has_status && prior) && !(!has_status) && !((state_code == 0 || state_code == 1)) && !(state_code == 2 && prior) && !(state_code == 2) && !((state_code == 3 || !has_ref)) && chunk_count == 0) ==> result == 6
+  ensures (!(!has_status && prior) && !(!has_status) && !((state_code == 0 || state_code == 1)) && !(state_code == 2 && prior) && !(state_code == 2) && !((state_code == 3 || !has_ref)) && !(chunk_count == 0)) ==> result == 0
+{
+  if !has_status && prior { return 1; }
+  if !has_status { return 2; }
+  if (state_code == 0 || state_code == 1) { return 3; }
+  if state_code == 2 && prior { return 1; }
+  if state_code == 2 { return 4; }
+  if (state_code == 3 || !has_ref) { return 5; }
+  if chunk_count == 0 { return 6; }
+  return 0;
+}
+
+pub fn project_health(over_limit: bool, checked: bool, health_code: i64, failed_same: bool, archived: bool, has_versions: bool) -> i64
+  ensures (over_limit) ==> result == 3
+  ensures (!(over_limit) && !checked) ==> result == 4
+  ensures (!(over_limit) && !(!checked) && health_code == 4) ==> result == 5
+  ensures (!(over_limit) && !(!checked) && !(health_code == 4) && health_code == 0 && has_versions) ==> result == 0
+  ensures (!(over_limit) && !(!checked) && !(health_code == 4) && !(health_code == 0 && has_versions) && health_code == 0) ==> result == 2
+  ensures (!(over_limit) && !(!checked) && !(health_code == 4) && !(health_code == 0 && has_versions) && !(health_code == 0) && failed_same) ==> result == 6
+  ensures (!(over_limit) && !(!checked) && !(health_code == 4) && !(health_code == 0 && has_versions) && !(health_code == 0) && !(failed_same) && health_code != 1 && archived && has_versions) ==> result == 1
+  ensures (!(over_limit) && !(!checked) && !(health_code == 4) && !(health_code == 0 && has_versions) && !(health_code == 0) && !(failed_same) && !(health_code != 1 && archived && has_versions) && health_code == 1) ==> result == 7
+  ensures (!(over_limit) && !(!checked) && !(health_code == 4) && !(health_code == 0 && has_versions) && !(health_code == 0) && !(failed_same) && !(health_code != 1 && archived && has_versions) && !(health_code == 1)) ==> result == 8
+{
+  if over_limit { return 3; }
+  if !checked { return 4; }
+  if health_code == 4 { return 5; }
+  if health_code == 0 && has_versions { return 0; }
+  if health_code == 0 { return 2; }
+  if failed_same { return 6; }
+  if health_code != 1 && archived && has_versions { return 1; }
+  if health_code == 1 { return 7; }
+  return 8;
+}
+
+pub fn summary_flags(has_title_key: bool, detail_count: i64) -> i64
+  ensures has_title_key && detail_count != 0 ==> result == 3
+  ensures has_title_key && detail_count == 0 ==> result == 1
+  ensures !has_title_key && detail_count != 0 ==> result == 2
+  ensures !has_title_key && detail_count == 0 ==> result == 0
+{
+  let mut flags: i64 = 0;
+  if has_title_key { flags = 1; }
+  if detail_count != 0 { flags = flags + 2; }
+  return flags;
+}
+
+pub fn keyed(has_key: [bool]) -> bool
+  ensures !result ==> (forall j in 0..len(has_key): !has_key[j])
+  ensures result ==> !(forall j in 0..len(has_key): !has_key[j])
+{
+  let mut i: i64 = 0;
+  while i < len(has_key)
+    invariant 0 <= i && i <= len(has_key)
+    invariant forall j in 0..i: !has_key[j]
+    decreases len(has_key) - i
+  {
+    if has_key[i] { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn first_line_end(summary: str) -> i64
+  ensures 0 <= result && result <= len(summary)
+  ensures result < len(summary) ==> summary[result] == 10
+  ensures forall j in 0..result: summary[j] != 10
+{
+  let mut at: i64 = 0;
+  while at < len(summary) && summary[at] != 10
+    invariant 0 <= at && at <= len(summary)
+    invariant forall j in 0..at: summary[j] != 10
+    decreases len(summary) - at
+  {
+    at = at + 1;
+  }
+  return at;
+}
+
+pub fn trim_step(chunk_counts: [i64]) -> i64
+  ensures len(chunk_counts) == 0 ==> result == -2
+  ensures len(chunk_counts) > 0 && result < 0 ==> result == -1
+  ensures result < 0 ==> (forall j in 0..len(chunk_counts): chunk_counts[j] == 0)
+  ensures result >= 0 ==> result < len(chunk_counts) && chunk_counts[result] != 0
+  ensures result >= 0 ==> (forall j in result + 1..len(chunk_counts): chunk_counts[j] == 0)
+{
+  let mut at: i64 = len(chunk_counts);
+  while at > 0
+    invariant 0 <= at && at <= len(chunk_counts)
+    invariant forall j in at..len(chunk_counts): chunk_counts[j] == 0
+    decreases at
+  {
+    at = at - 1;
+    if chunk_counts[at] != 0 { return at; }
+  }
+  if len(chunk_counts) == 0 { return -2; }
+  return -1;
+}
+
+pub fn split_budget(base_chars: i64, reserve: i64, has_project: bool) -> Vec<i64> ! alloc
+  requires 0 <= base_chars
+  ensures len(result) == 3
+  ensures reserve <= 0 ==> result[0] == base_chars
+  ensures 0 < reserve && reserve < base_chars ==> result[0] == base_chars - reserve
+  ensures 0 < reserve && base_chars <= reserve ==> result[0] == 0
+  ensures !has_project ==> result[1] == 0
+  ensures has_project && result[0] / 5 <= 16000 ==> result[1] == result[0] / 5
+  ensures has_project && result[0] / 5 > 16000 ==> result[1] == 16000
+  ensures result[2] == result[0] - result[1]
+{
+  let mut chars: i64 = base_chars;
+  if reserve > 0 {
+    chars = 0;
+    if base_chars > reserve { chars = base_chars - reserve; }
+  }
+  let mut share: i64 = 0;
+  if has_project {
+    share = chars / 5;
+    if share > project_share_max() { share = project_share_max(); }
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  out = vec_push::<i64>(move out, chars);
+  out = vec_push::<i64>(move out, share);
+  out = vec_push::<i64>(move out, chars - share);
+  return move out;
+}
+
+pub fn unit_cost(b: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures b < 128 ==> result == 1
+  ensures 128 <= b && b < 192 ==> result == 0
+  ensures 192 <= b && b < 240 ==> result == 1
+  ensures 240 <= b ==> result == 2
+{
+  if b < 128 { return 1; }
+  if b < 192 { return 0; }
+  if b < 240 { return 1; }
+  return 2;
+}
+
+pub fn u16_units(s: str) -> i64
+  ensures result == sum(j in 0..len(s): unit_cost(s[j]))
+{
+  let mut at: i64 = 0;
+  let mut units: i64 = 0;
+  while at < len(s)
+    invariant 0 <= at && at <= len(s)
+    invariant 0 <= units && units <= 2 * at
+    invariant units == sum(j in 0..at: unit_cost(s[j]))
+    decreases len(s) - at
+  {
+    units = units + unit_cost(s[at]);
+    at = at + 1;
+  }
+  return units;
+}
+
+pub fn raw_cut(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+  ensures result < len(s) ==> sum(j in 0..result: unit_cost(s[j])) + unit_cost(s[result]) > 500
+  ensures sum(j in 0..result: unit_cost(s[j])) <= 500
+{
+  let mut at: i64 = 0;
+  let mut units: i64 = 0;
+  while at < len(s)
+    invariant 0 <= at && at <= len(s)
+    invariant 0 <= units && units <= 500
+    invariant units == sum(j in 0..at: unit_cost(s[j]))
+    decreases len(s) - at
+  {
+    let charge: i64 = unit_cost(s[at]);
+    if units + charge > 500 { return at; }
+    units = units + charge;
+    at = at + 1;
+  }
+  return at;
+}
+
+pub fn detail_cost(raw: i64, at: i64) -> i64
+  ensures 0 <= result && result <= 501
+  ensures 0 <= raw && raw <= 500 && at == 0 ==> result == raw
+  ensures raw > 500 && at == 0 ==> result == 500
+  ensures 0 <= raw && raw <= 500 && at != 0 ==> result == raw + 1
+  ensures raw > 500 && at != 0 ==> result == 501
+{
+  if raw < 0 { return 0; }
+  if raw > 500 && at == 0 { return 500; }
+  if raw > 500 { return 501; }
+  if at == 0 { return raw; }
+  return raw + 1;
+}
+
+pub fn fit_detail(raw_units: [i64], has_text: [bool]) -> i64
+  requires len(raw_units) == len(has_text)
+  requires forall j in 0..len(raw_units): raw_units[j] >= 0
+  ensures 0 <= result && result <= 30 && result <= len(raw_units)
+  ensures result > 0 ==> !(forall j in 0..result: !has_text[j])
+  ensures result > 0 ==> sum(j in 0..result: detail_cost(raw_units[j], j)) <= 4000
+  ensures result > 0 && result < 30 && result < len(raw_units) ==> sum(j in 0..result: detail_cost(raw_units[j], j)) + detail_cost(raw_units[result], result) > 4000
+  ensures result == 0 ==> (exists k in 0..31: k <= len(raw_units) && sum(j in 0..k: detail_cost(raw_units[j], j)) <= 4000 && (k == 30 || k == len(raw_units) || sum(j in 0..k: detail_cost(raw_units[j], j)) + detail_cost(raw_units[k], k) > 4000) && (forall j in 0..k: !has_text[j]))
+{
+  let mut used: i64 = 0;
+  let mut kept: i64 = 0;
+  let mut has_key: bool = false;
+  while kept < len(raw_units) && kept < 30
+    invariant 0 <= kept && kept <= len(raw_units) && kept <= 30
+    invariant 0 <= used && used <= 4000 && used <= 501 * kept
+    invariant used == sum(j in 0..kept: detail_cost(raw_units[j], j))
+    invariant has_key == !(forall j in 0..kept: !has_text[j])
+    invariant len(raw_units) > 0 && has_text[0] && kept > 0 ==> has_key
+    decreases len(raw_units) - kept
+  {
+    let charge: i64 = detail_cost(raw_units[kept], kept);
+    if used + charge > 4000 {
+      if has_key { return kept; }
+      return 0;
+    }
+    used = used + charge;
+    has_key = has_key || has_text[kept];
+    kept = kept + 1;
+  }
+  if has_key { return kept; }
+  return 0;
+}
+
+pub fn wants_full(head_chars: [i64], request_budget: i64, reattached: bool) -> bool
+  requires len(head_chars) <= 1099511627776
+  requires forall j in 0..len(head_chars): 0 <= head_chars[j] && head_chars[j] <= 1048576
+  ensures result == (!reattached && sum(j in 0..len(head_chars): head_chars[j] + 48) <= request_budget)
+{
+  if reattached { return false; }
+  let mut charge: i64 = 0;
+  let mut at: i64 = 0;
+  while at < len(head_chars)
+    invariant 0 <= at && at <= len(head_chars)
+    invariant 0 <= charge && charge <= 1048624 * at
+    invariant charge == sum(j in 0..at: head_chars[j] + 48)
+    decreases len(head_chars) - at
+  {
+    charge = charge + head_chars[at] + chunk_head_chars();
+    at = at + 1;
+  }
+  return charge <= request_budget;
+}
+
+pub fn total_chunks(chunk_counts: [i64]) -> i64
+  requires len(chunk_counts) <= 1099511627776
+  requires forall j in 0..len(chunk_counts): 0 <= chunk_counts[j] && chunk_counts[j] <= 1048576
+  ensures result == sum(j in 0..len(chunk_counts): chunk_counts[j])
+{
+  let mut total: i64 = 0;
+  let mut at: i64 = 0;
+  while at < len(chunk_counts)
+    invariant 0 <= at && at <= len(chunk_counts)
+    invariant 0 <= total && total <= 1048576 * at
+    invariant total == sum(j in 0..at: chunk_counts[j])
+    decreases len(chunk_counts) - at
+  {
+    total = total + chunk_counts[at];
+    at = at + 1;
+  }
+  return total;
+}
+
+pub fn origin_match(value: i64, origin: i64) -> i64
+  ensures value == origin ==> result == 1
+  ensures value != origin ==> result == 0
+{
+  if value == origin { return 1; }
+  return 0;
+}
+
+pub fn count_origin(origins: [i64], origin: i64) -> i64
+  ensures result == sum(j in 0..len(origins): origin_match(origins[j], origin))
+{
+  let mut count: i64 = 0;
+  let mut at: i64 = 0;
+  while at < len(origins)
+    invariant 0 <= at && at <= len(origins)
+    invariant 0 <= count && count <= at
+    invariant count == sum(j in 0..at: origin_match(origins[j], origin))
+    decreases len(origins) - at
+  {
+    count = count + origin_match(origins[at], origin);
+    at = at + 1;
+  }
+  return count;
+}
+
+pub fn note_take(note_counts: [i64]) -> Vec<i64> ! alloc
+  requires forall j in 0..len(note_counts): note_counts[j] >= 0
+  ensures len(result) == len(note_counts)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= note_counts[j] && result[j] <= 5
+  ensures forall j in 0..len(result): result[j] <= 5 - sum(k in 0..j: result[k]) && (result[j] == note_counts[j] || result[j] == 5 - sum(k in 0..j: result[k]))
+{
+  let mut left: i64 = 5;
+  let mut at: i64 = 0;
+  let mut out: Vec<i64> = vec_new::<i64>();
+  while at < len(note_counts)
+    invariant 0 <= at && at <= len(note_counts) && len(out) == at
+    invariant 0 <= left && left <= 5 && (at == 0 ==> left == 5)
+    invariant forall j in 0..at: 0 <= out[j] && out[j] <= note_counts[j] && out[j] <= 5
+    invariant left == 5 - sum(k in 0..at: out[k])
+    invariant forall j in 0..at: out[j] <= 5 - sum(k in 0..j: out[k]) && (out[j] == note_counts[j] || out[j] == 5 - sum(k in 0..j: out[k]))
+    decreases len(note_counts) - at
+  {
+    let mut taken: i64 = note_counts[at];
+    if taken > left { taken = left; }
+    out = vec_push::<i64>(move out, taken);
+    left = left - taken;
+    at = at + 1;
+  }
+  return move out;
+}
+
+pub fn front_fill(chunk_chars: [i64], ends: [i64], cap: i64) -> Vec<i64> ! alloc
+  requires 0 <= cap && cap <= 1099511627776
+  requires forall j in 0..len(chunk_chars): 0 <= chunk_chars[j] && chunk_chars[j] <= 1099511627776
+  requires forall j in 0..len(ends): 0 <= ends[j] && ends[j] <= len(chunk_chars)
+  requires forall j in 1..len(ends): ends[j - 1] <= ends[j]
+  ensures len(result) == len(ends)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= ends[j]
+  ensures forall j in 1..len(result): result[j] <= ends[j] - ends[j - 1]
+  ensures len(ends) > 0 ==> sum(j in 0..result[0]: chunk_chars[j] + 48) <= cap / len(ends)
+  ensures len(ends) > 0 && result[0] < ends[0] ==> sum(j in 0..result[0]: chunk_chars[j] + 48) + chunk_chars[result[0]] + 48 > cap / len(ends)
+  ensures forall j in 1..len(result): sum(k in ends[j - 1]..ends[j - 1] + result[j]: chunk_chars[k] + 48) <= cap / len(ends)
+  ensures forall j in 1..len(result): result[j] < ends[j] - ends[j - 1] ==> sum(k in ends[j - 1]..ends[j - 1] + result[j]: chunk_chars[k] + 48) + chunk_chars[ends[j - 1] + result[j]] + 48 > cap / len(ends)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(ends) == 0 { return move out; }
+  let share: i64 = cap / len(ends);
+  let mut used_all: i64 = 0;
+  let mut start: i64 = 0;
+  let mut source: i64 = 0;
+  while source < len(ends)
+    invariant 0 <= source && source <= len(ends) && len(out) == source
+    invariant 0 <= used_all && used_all <= cap
+    invariant 0 <= start && start <= len(chunk_chars)
+    invariant source == 0 ==> start == 0 && used_all == 0
+    invariant used_all <= share * source
+    invariant source > 0 ==> start == ends[source - 1]
+    invariant forall j in 0..source: 0 <= out[j] && out[j] <= ends[j]
+    invariant forall j in 1..source: out[j] <= ends[j] - ends[j - 1]
+    invariant source > 0 ==> sum(j in 0..out[0]: chunk_chars[j] + 48) <= share
+    invariant source > 0 && out[0] < ends[0] ==> sum(j in 0..out[0]: chunk_chars[j] + 48) + chunk_chars[out[0]] + 48 > share
+    invariant forall j in 1..source: sum(k in ends[j - 1]..ends[j - 1] + out[j]: chunk_chars[k] + 48) <= share
+    invariant forall j in 1..source: out[j] < ends[j] - ends[j - 1] ==> sum(k in ends[j - 1]..ends[j - 1] + out[j]: chunk_chars[k] + 48) + chunk_chars[ends[j - 1] + out[j]] + 48 > share
+    decreases len(ends) - source
+  {
+    let end: i64 = ends[source];
+    let mut at: i64 = start;
+    let mut used: i64 = 0;
+    assert share * (source + 1) <= cap;
+    while at < end
+      invariant start <= at && at <= end && end <= len(chunk_chars)
+      invariant 0 <= used && used <= share && 0 <= used_all && used_all <= cap
+      invariant used_all <= share * source + used
+      invariant used == sum(j in start..at: chunk_chars[j] + 48)
+      invariant source == 0 && at == start ==> used == 0
+      decreases end - at
+    {
+      let charge: i64 = chunk_chars[at] + chunk_head_chars();
+      if used + charge > share || used_all + charge > cap { break; }
+      used = used + charge;
+      used_all = used_all + charge;
+      at = at + 1;
+    }
+    out = vec_push::<i64>(move out, at - start);
+    start = end;
+    source = source + 1;
+  }
+  return move out;
+}
+
+pub fn number_sources(prior_keys: Vec<String>, prior_ns: [i64], other_ns: [i64], want: Vec<String>) -> Vec<i64> ! alloc
+  requires len(prior_keys) == len(prior_ns)
+  requires len(prior_keys) + len(want) <= 1099511627776
+  requires forall j in 0..len(prior_ns): 0 <= prior_ns[j] && prior_ns[j] <= 1099511627776
+  requires forall j in 0..len(other_ns): 0 <= other_ns[j] && other_ns[j] <= 1099511627776
+  ensures len(result) == len(want)
+  ensures forall j in 0..len(result): result[j] != 0
+{
+  let mut numbered: HashMap<String, i64> = map_new::<String, i64>();
+  let mut max_n: i64 = 0;
+  let mut p: i64 = 0;
+  while p < len(prior_keys)
+    invariant 0 <= p && p <= len(prior_keys)
+    invariant 0 <= max_n && max_n <= 1099511627776 && (p == 0 ==> max_n == 0)
+    invariant len(numbered) <= p
+    decreases len(prior_keys) - p
+  {
+    let n: i64 = prior_ns[p];
+    numbered = map_insert::<String, i64>(move numbered, copy_key(vec_get::<String>(prior_keys, p)), n);
+    if n > max_n { max_n = n; }
+    p = p + 1;
+  }
+  let mut o: i64 = 0;
+  while o < len(other_ns)
+    invariant 0 <= o && o <= len(other_ns)
+    invariant 0 <= max_n && max_n <= 1099511627776
+    invariant len(prior_keys) == 0 && o == 0 ==> max_n == 0
+    decreases len(other_ns) - o
+  {
+    let n: i64 = other_ns[o];
+    if n > max_n { max_n = n; }
+    o = o + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut w: i64 = 0;
+  while w < len(want)
+    invariant 0 <= w && w <= len(want) && len(out) == w
+    invariant 0 <= max_n && max_n <= 1099511627776 + w
+    invariant len(numbered) <= len(prior_keys) + w
+    invariant forall j in 0..w: out[j] != 0
+    invariant len(prior_keys) == 0 && len(other_ns) == 0 && w == 0 ==> max_n == 0
+    decreases len(want) - w
+  {
+    let mut value: i64 = 0;
+    match map_get::<String, i64>(numbered, vec_get::<String>(want, w)) {
+      Some(n) => { value = n; }
+      None => {}
+    }
+    if value == 0 {
+      max_n = max_n + 1;
+      value = max_n;
+      numbered = map_insert::<String, i64>(move numbered, copy_key(vec_get::<String>(want, w)), value);
+    }
+    out = vec_push::<i64>(move out, value);
+    w = w + 1;
+  }
+  return move out;
+}
+
+fn copy_key(key: str) -> String ! alloc {
+  return string_push_str(string_new(), key);
+}
