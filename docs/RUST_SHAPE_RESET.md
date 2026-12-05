@@ -621,6 +621,8 @@ Tightened after the debate (`0d3535db`):
   0 unexplained (KD-1), 8/8 mutants; perf smoke only (PC Linux, 0.41-1.02x, taken under PC load), owed to REMEAS-n; LMAPIY-G1/G2.
 - e65 LMAP-IZ bench/l3/recorddialogtext (Lair 8bd72631 desktop/records-text.ts): hand + Pruv, 2,141 cases 0 differences on both
   back ends, 5/5 mutants; smoke 1.47-9.26x from the per-call Vec<String> entry length scan (LMAPIZ-P1, LMAPGF-P1 family), owed.
+- e65 LMAP-JA bench/l3/githubquote (Lair 8bd72631 renderer/github-issues.ts): hand + Pruv, 6,400 cases 0 differences on both back
+  ends (KD-1/KD-2), 14/14 mutants; smoke 0.79-0.90x rs/rust, rs/llvm 0.97-1.14x (one_line M, quote_block L over 1.0), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
