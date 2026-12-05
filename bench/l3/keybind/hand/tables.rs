@@ -99,146 +99,152 @@ fn numpad_alias(text: &str) -> i64 {
     return -1;
 }
 
-fn event_code_text(key: i64) -> &'static str {
-    if key == 0 { return "KeyA"; }
-    if key == 1 { return "KeyB"; }
-    if key == 2 { return "KeyC"; }
-    if key == 3 { return "KeyD"; }
-    if key == 4 { return "KeyE"; }
-    if key == 5 { return "KeyF"; }
-    if key == 6 { return "KeyG"; }
-    if key == 7 { return "KeyH"; }
-    if key == 8 { return "KeyI"; }
-    if key == 9 { return "KeyJ"; }
-    if key == 10 { return "KeyK"; }
-    if key == 11 { return "KeyL"; }
-    if key == 12 { return "KeyM"; }
-    if key == 13 { return "KeyN"; }
-    if key == 14 { return "KeyO"; }
-    if key == 15 { return "KeyP"; }
-    if key == 16 { return "KeyQ"; }
-    if key == 17 { return "KeyR"; }
-    if key == 18 { return "KeyS"; }
-    if key == 19 { return "KeyT"; }
-    if key == 20 { return "KeyU"; }
-    if key == 21 { return "KeyV"; }
-    if key == 22 { return "KeyW"; }
-    if key == 23 { return "KeyX"; }
-    if key == 24 { return "KeyY"; }
-    if key == 25 { return "KeyZ"; }
-    if key == 26 { return "Digit0"; }
-    if key == 27 { return "Digit1"; }
-    if key == 28 { return "Digit2"; }
-    if key == 29 { return "Digit3"; }
-    if key == 30 { return "Digit4"; }
-    if key == 31 { return "Digit5"; }
-    if key == 32 { return "Digit6"; }
-    if key == 33 { return "Digit7"; }
-    if key == 34 { return "Digit8"; }
-    if key == 35 { return "Digit9"; }
-    if key == 61 { return "Tab"; }
-    if key == 75 { return "Minus"; }
-    if key == 76 { return "Equal"; }
-    if key == 77 { return "Comma"; }
-    if key == 78 { return "Period"; }
-    if key == 79 { return "Slash"; }
-    if key == 80 { return "Semicolon"; }
-    if key == 81 { return "Quote"; }
-    if key == 82 { return "BracketLeft"; }
-    if key == 83 { return "BracketRight"; }
-    if key == 84 { return "Backslash"; }
-    if key == 85 { return "Backquote"; }
-    return "";
+fn push_event_code(mut out: String, key: i64) -> String {
+    match key {
+        0 => out.push_str("KeyA"),
+        1 => out.push_str("KeyB"),
+        2 => out.push_str("KeyC"),
+        3 => out.push_str("KeyD"),
+        4 => out.push_str("KeyE"),
+        5 => out.push_str("KeyF"),
+        6 => out.push_str("KeyG"),
+        7 => out.push_str("KeyH"),
+        8 => out.push_str("KeyI"),
+        9 => out.push_str("KeyJ"),
+        10 => out.push_str("KeyK"),
+        11 => out.push_str("KeyL"),
+        12 => out.push_str("KeyM"),
+        13 => out.push_str("KeyN"),
+        14 => out.push_str("KeyO"),
+        15 => out.push_str("KeyP"),
+        16 => out.push_str("KeyQ"),
+        17 => out.push_str("KeyR"),
+        18 => out.push_str("KeyS"),
+        19 => out.push_str("KeyT"),
+        20 => out.push_str("KeyU"),
+        21 => out.push_str("KeyV"),
+        22 => out.push_str("KeyW"),
+        23 => out.push_str("KeyX"),
+        24 => out.push_str("KeyY"),
+        25 => out.push_str("KeyZ"),
+        26 => out.push_str("Digit0"),
+        27 => out.push_str("Digit1"),
+        28 => out.push_str("Digit2"),
+        29 => out.push_str("Digit3"),
+        30 => out.push_str("Digit4"),
+        31 => out.push_str("Digit5"),
+        32 => out.push_str("Digit6"),
+        33 => out.push_str("Digit7"),
+        34 => out.push_str("Digit8"),
+        35 => out.push_str("Digit9"),
+        61 => out.push_str("Tab"),
+        75 => out.push_str("Minus"),
+        76 => out.push_str("Equal"),
+        77 => out.push_str("Comma"),
+        78 => out.push_str("Period"),
+        79 => out.push_str("Slash"),
+        80 => out.push_str("Semicolon"),
+        81 => out.push_str("Quote"),
+        82 => out.push_str("BracketLeft"),
+        83 => out.push_str("BracketRight"),
+        84 => out.push_str("Backslash"),
+        85 => out.push_str("Backquote"),
+        _ => {}
+    }
+    return out;
 }
 
-fn key_text(key: i64) -> &'static str {
-    if key == 0 { return "A"; }
-    if key == 1 { return "B"; }
-    if key == 2 { return "C"; }
-    if key == 3 { return "D"; }
-    if key == 4 { return "E"; }
-    if key == 5 { return "F"; }
-    if key == 6 { return "G"; }
-    if key == 7 { return "H"; }
-    if key == 8 { return "I"; }
-    if key == 9 { return "J"; }
-    if key == 10 { return "K"; }
-    if key == 11 { return "L"; }
-    if key == 12 { return "M"; }
-    if key == 13 { return "N"; }
-    if key == 14 { return "O"; }
-    if key == 15 { return "P"; }
-    if key == 16 { return "Q"; }
-    if key == 17 { return "R"; }
-    if key == 18 { return "S"; }
-    if key == 19 { return "T"; }
-    if key == 20 { return "U"; }
-    if key == 21 { return "V"; }
-    if key == 22 { return "W"; }
-    if key == 23 { return "X"; }
-    if key == 24 { return "Y"; }
-    if key == 25 { return "Z"; }
-    if key == 26 { return "0"; }
-    if key == 27 { return "1"; }
-    if key == 28 { return "2"; }
-    if key == 29 { return "3"; }
-    if key == 30 { return "4"; }
-    if key == 31 { return "5"; }
-    if key == 32 { return "6"; }
-    if key == 33 { return "7"; }
-    if key == 34 { return "8"; }
-    if key == 35 { return "9"; }
-    if key == 36 { return "F1"; }
-    if key == 37 { return "F2"; }
-    if key == 38 { return "F3"; }
-    if key == 39 { return "F4"; }
-    if key == 40 { return "F5"; }
-    if key == 41 { return "F6"; }
-    if key == 42 { return "F7"; }
-    if key == 43 { return "F8"; }
-    if key == 44 { return "F9"; }
-    if key == 45 { return "F10"; }
-    if key == 46 { return "F11"; }
-    if key == 47 { return "F12"; }
-    if key == 48 { return "F13"; }
-    if key == 49 { return "F14"; }
-    if key == 50 { return "F15"; }
-    if key == 51 { return "F16"; }
-    if key == 52 { return "F17"; }
-    if key == 53 { return "F18"; }
-    if key == 54 { return "F19"; }
-    if key == 55 { return "F20"; }
-    if key == 56 { return "F21"; }
-    if key == 57 { return "F22"; }
-    if key == 58 { return "F23"; }
-    if key == 59 { return "F24"; }
-    if key == 60 { return "Space"; }
-    if key == 61 { return "Tab"; }
-    if key == 62 { return "Enter"; }
-    if key == 63 { return "Backspace"; }
-    if key == 64 { return "Delete"; }
-    if key == 65 { return "Insert"; }
-    if key == 66 { return "Home"; }
-    if key == 67 { return "End"; }
-    if key == 68 { return "PageUp"; }
-    if key == 69 { return "PageDown"; }
-    if key == 70 { return "Up"; }
-    if key == 71 { return "Down"; }
-    if key == 72 { return "Left"; }
-    if key == 73 { return "Right"; }
-    if key == 74 { return "Escape"; }
-    if key == 75 { return "-"; }
-    if key == 76 { return "="; }
-    if key == 77 { return ","; }
-    if key == 78 { return "."; }
-    if key == 79 { return "/"; }
-    if key == 80 { return ";"; }
-    if key == 81 { return "'"; }
-    if key == 82 { return "["; }
-    if key == 83 { return "]"; }
-    if key == 84 { return "\\"; }
-    if key == 85 { return "`"; }
-    return "";
+fn push_key_text(mut out: String, key: i64) -> String {
+    match key {
+        0 => out.push_str("A"),
+        1 => out.push_str("B"),
+        2 => out.push_str("C"),
+        3 => out.push_str("D"),
+        4 => out.push_str("E"),
+        5 => out.push_str("F"),
+        6 => out.push_str("G"),
+        7 => out.push_str("H"),
+        8 => out.push_str("I"),
+        9 => out.push_str("J"),
+        10 => out.push_str("K"),
+        11 => out.push_str("L"),
+        12 => out.push_str("M"),
+        13 => out.push_str("N"),
+        14 => out.push_str("O"),
+        15 => out.push_str("P"),
+        16 => out.push_str("Q"),
+        17 => out.push_str("R"),
+        18 => out.push_str("S"),
+        19 => out.push_str("T"),
+        20 => out.push_str("U"),
+        21 => out.push_str("V"),
+        22 => out.push_str("W"),
+        23 => out.push_str("X"),
+        24 => out.push_str("Y"),
+        25 => out.push_str("Z"),
+        26 => out.push_str("0"),
+        27 => out.push_str("1"),
+        28 => out.push_str("2"),
+        29 => out.push_str("3"),
+        30 => out.push_str("4"),
+        31 => out.push_str("5"),
+        32 => out.push_str("6"),
+        33 => out.push_str("7"),
+        34 => out.push_str("8"),
+        35 => out.push_str("9"),
+        36 => out.push_str("F1"),
+        37 => out.push_str("F2"),
+        38 => out.push_str("F3"),
+        39 => out.push_str("F4"),
+        40 => out.push_str("F5"),
+        41 => out.push_str("F6"),
+        42 => out.push_str("F7"),
+        43 => out.push_str("F8"),
+        44 => out.push_str("F9"),
+        45 => out.push_str("F10"),
+        46 => out.push_str("F11"),
+        47 => out.push_str("F12"),
+        48 => out.push_str("F13"),
+        49 => out.push_str("F14"),
+        50 => out.push_str("F15"),
+        51 => out.push_str("F16"),
+        52 => out.push_str("F17"),
+        53 => out.push_str("F18"),
+        54 => out.push_str("F19"),
+        55 => out.push_str("F20"),
+        56 => out.push_str("F21"),
+        57 => out.push_str("F22"),
+        58 => out.push_str("F23"),
+        59 => out.push_str("F24"),
+        60 => out.push_str("Space"),
+        61 => out.push_str("Tab"),
+        62 => out.push_str("Enter"),
+        63 => out.push_str("Backspace"),
+        64 => out.push_str("Delete"),
+        65 => out.push_str("Insert"),
+        66 => out.push_str("Home"),
+        67 => out.push_str("End"),
+        68 => out.push_str("PageUp"),
+        69 => out.push_str("PageDown"),
+        70 => out.push_str("Up"),
+        71 => out.push_str("Down"),
+        72 => out.push_str("Left"),
+        73 => out.push_str("Right"),
+        74 => out.push_str("Escape"),
+        75 => out.push_str("-"),
+        76 => out.push_str("="),
+        77 => out.push_str(","),
+        78 => out.push_str("."),
+        79 => out.push_str("/"),
+        80 => out.push_str(";"),
+        81 => out.push_str("'"),
+        82 => out.push_str("["),
+        83 => out.push_str("]"),
+        84 => out.push_str("\\"),
+        85 => out.push_str("`"),
+        _ => {}
+    }
+    return out;
 }
 
 fn key_protected(code: i64, mac: bool) -> bool {

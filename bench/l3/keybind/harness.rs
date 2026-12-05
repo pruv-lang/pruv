@@ -83,12 +83,6 @@ struct Facts {
     web_modes: Vec<i64>,
     web_keys: Vec<String>,
     web_ends: Vec<i64>,
-    hand_base_ends: Vec<usize>,
-    hand_web_ends: Vec<usize>,
-}
-
-fn indexes(words: &[i64]) -> Vec<usize> {
-    words.iter().map(|n| usize::try_from(*n).unwrap()).collect()
 }
 
 impl Facts {
@@ -102,18 +96,16 @@ impl Facts {
         let web_modes = list(fields, number);
         let web_keys = list(fields, string);
         let web_ends = list(fields, number);
-        let hand_base_ends = indexes(&base_ends);
-        let hand_web_ends = indexes(&web_ends);
-        Self {mac, web, quit, fixed, base, base_ends, web_modes, web_keys, web_ends, hand_base_ends, hand_web_ends}
+        Self {mac, web, quit, fixed, base, base_ends, web_modes, web_keys, web_ends}
     }
     fn hand(&self) -> hand::BindFacts<'_> {
         hand::BindFacts {
             fixed: &self.fixed,
             base: &self.base,
-            base_ends: &self.hand_base_ends,
+            base_ends: &self.base_ends,
             web_modes: &self.web_modes,
             web: &self.web_keys,
-            web_ends: &self.hand_web_ends,
+            web_ends: &self.web_ends,
             quit: self.quit,
             mac: self.mac,
             on_web: self.web,
@@ -127,7 +119,6 @@ struct Overrides {
     statuses: Vec<i64>,
     keys: Vec<String>,
     ends: Vec<i64>,
-    hand_ends: Vec<usize>,
 }
 
 impl Overrides {
@@ -137,8 +128,7 @@ impl Overrides {
         let statuses = list(fields, number);
         let keys = list(fields, string);
         let ends = list(fields, number);
-        let hand_ends = indexes(&ends);
-        Self { record, commands, statuses, keys, ends, hand_ends }
+        Self { record, commands, statuses, keys, ends }
     }
     fn hand(&self) -> hand::OverrideInput<'_> {
         hand::OverrideInput {
@@ -146,7 +136,7 @@ impl Overrides {
             commands: &self.commands,
             statuses: &self.statuses,
             keys: &self.keys,
-            ends: &self.hand_ends,
+            ends: &self.ends,
         }
     }
 }

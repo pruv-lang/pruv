@@ -98,8 +98,7 @@ fn join_key(mods: i64, key: i64, concrete: bool) -> String {
     if mods & ALT != 0 { out.push_str("Alt+"); }
     if mods & SHIFT != 0 { out.push_str("Shift+"); }
     if concrete && mods & CMD != 0 { out.push_str("Cmd+"); }
-    out.push_str(key_text(key));
-    return out;
+    return push_key_text(out, key);
 }
 
 pub fn normalize_key(text: &str) -> Option<String> {
@@ -248,23 +247,22 @@ fn leader_allowed(code: &str) -> i64 {
 }
 
 pub fn parse_leader_token(token: &str) -> i64 {
-    let mut code = token;
-    let mut shift = 0;
-    if token.starts_with("Shift+") {
-        code = &token[6..];
-        shift = 86;
+    if let Some(code) = token.strip_prefix("Shift+") {
+        let shifted = leader_allowed(code);
+        if shifted < 0 { return -1; }
+        return KEY_COUNT + shifted;
     }
-    let key = leader_allowed(code);
+    let key = leader_allowed(token);
     if key < 0 { return -1; }
-    return shift + key;
+    return key;
 }
 
 fn leader_text(token: i64, label: bool) -> String {
     let key = token % 86;
     let mut out = String::with_capacity(18);
     if token >= 86 { out.push_str("Shift+"); }
-    if label { out.push_str(key_text(key)); }
-    else { out.push_str(event_code_text(key)); }
+    if label { out = push_key_text(out, key); }
+    else { out = push_event_code(out, key); }
     return out;
 }
 
@@ -294,16 +292,22 @@ pub fn leader_token_issue(token: &str, is_string: bool) -> i64 {
     return 0;
 }
 
+fn shifted_eq(token: &str, code: &str) -> bool {
+    let token = token.as_bytes();
+    return token.len() >= 6 && token.len() - 6 == code.len()
+        && token.starts_with(b"Shift+") && &token[6..] == code.as_bytes();
+}
+
 pub fn leader_command_for(keys: &[String], code: &str, shift: bool) -> i64 {
     if shift {
         let mut id = 0;
-        while id < keys.len() {
-            if keys[id].strip_prefix("Shift+") == Some(code) { return id as i64; }
+        while id < 7 {
+            if shifted_eq(&keys[id], code) { return id as i64; }
             id += 1;
         }
     }
     let mut id = 0;
-    while id < keys.len() {
+    while id < 7 {
         if keys[id] == code { return id as i64; }
         id += 1;
     }
@@ -316,37 +320,42 @@ pub fn leader_key(command: i64, token: &str) -> String {
     return leader_text(leader_default(command), false);
 }
 
-fn leader_changes(status: i64, commands: &[i64], strings: &[bool], tokens: &[String], sanitize: bool) -> Vec<i64> {
-    let mut changed = vec![-1; 7];
+fn leader_changes(status: i64, commands: &[i64], strings: &[bool], tokens: &[String], sanitize: bool) -> [i64; 7] {
+    let mut changed = [-1; 7];
     if status != 2 { return changed; }
     for entry in 0..commands.len() {
         let command = commands[entry];
-        if !is_leader_command(command) || leader_token_issue(&tokens[entry], strings[entry]) != 0 { continue; }
-        let parsed = parse_leader_token(&tokens[entry]);
-        if parsed != leader_default(command) { changed[command as usize] = parsed; }
+        if command >= 0 && command < 7 && leader_token_issue(&tokens[entry], strings[entry]) == 0 {
+            let parsed = parse_leader_token(&tokens[entry]);
+            if parsed != leader_default(command) { changed[command as usize] = parsed; }
+        }
     }
     if sanitize {
-        loop {
-            let mut removed = false;
-            for id in (0..7).rev() {
-                if changed[id] >= 0 && leader_duplicate(&changed, id) >= 0 {
-                    changed[id] = -1;
-                    removed = true;
+        // Each restart removes one changed slot.
+        let mut remaining = 7;
+        while remaining > 0 {
+            let mut id = 6;
+            while id >= 0 {
+                let slot = id as usize;
+                if changed[slot] >= 0 && leader_duplicate(&changed, slot) >= 0 {
+                    changed[slot] = -1;
                     break;
                 }
+                id -= 1;
             }
-            if !removed { break; }
+            if id < 0 { break; }
+            remaining -= 1;
         }
     }
     return changed;
 }
 
-fn effective_leader(changed: &[i64], id: usize) -> i64 {
+fn effective_leader(changed: &[i64; 7], id: usize) -> i64 {
     if changed[id] >= 0 { return changed[id]; }
     return leader_default(id as i64);
 }
 
-fn leader_duplicate(changed: &[i64], id: usize) -> i64 {
+fn leader_duplicate(changed: &[i64; 7], id: usize) -> i64 {
     let token = effective_leader(changed, id);
     for other in 0..7 {
         if other != id && effective_leader(changed, other) == token { return other as i64; }
@@ -360,17 +369,23 @@ fn reject(code: i64, command: i64, key: i64, owner: i64, leader: bool) -> Vec<i6
     return vec![code, command, key, owner, i64::from(leader)];
 }
 
+fn append_leader(mut out: Vec<i64>, changed: [i64; 7]) -> Vec<i64> {
+    for value in changed {
+        out.push(value);
+    }
+    return out;
+}
+
 pub fn validate_leader(status: i64, commands: &[i64], strings: &[bool], tokens: &[String]) -> Vec<i64> {
     if status == 1 { return reject(8, -1, -1, -1, true); }
-    if status == 2 {
-        for entry in 0..commands.len() {
-            let command = commands[entry];
-            if !is_leader_command(command) { return reject(1, -1, -1, -1, true); }
-            let issue = leader_token_issue(&tokens[entry], strings[entry]);
-            if issue != 0 {
-                let key = if strings[entry] { entry as i64 } else { -1 };
-                return reject(issue, command, key, -1, true);
-            }
+    if status != 2 { return append_leader(Vec::new(), [-1; 7]); }
+    for entry in 0..commands.len() {
+        let command = commands[entry];
+        if command < 0 || command >= 7 { return reject(1, -1, -1, -1, true); }
+        let issue = leader_token_issue(&tokens[entry], strings[entry]);
+        if issue != 0 {
+            let key = if strings[entry] { entry as i64 } else { -1 };
+            return reject(issue, command, key, -1, true);
         }
     }
     let changed = leader_changes(status, commands, strings, tokens, false);
@@ -380,11 +395,11 @@ pub fn validate_leader(status: i64, commands: &[i64], strings: &[bool], tokens: 
             return reject(10, id as i64, effective_leader(&changed, id), other, true);
         }
     }
-    return changed;
+    return append_leader(Vec::new(), changed);
 }
 
 pub fn sanitize_leader(status: i64, commands: &[i64], strings: &[bool], tokens: &[String]) -> Vec<i64> {
-    return leader_changes(status, commands, strings, tokens, true);
+    return append_leader(Vec::new(), leader_changes(status, commands, strings, tokens, true));
 }
 
 pub fn leader_token_text(token: i64) -> String {
