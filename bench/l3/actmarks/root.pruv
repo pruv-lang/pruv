@@ -1,0 +1,295 @@
+// Activity grouping and Git marks from Lair 08544590.
+pub fn kind_group(kind: i64, action: i64, has_title_key: bool) -> i64
+  ensures kind == 0 ==> result == 1
+  ensures kind == 1 ==> result == 5
+  ensures kind == 2 ==> result == 4
+  ensures kind == 3 ==> ((has_title_key && result == 3) || (!has_title_key && result == 0))
+  ensures (kind == 4 || kind == 5) && 0 <= action && action <= 2 ==> result == 0
+  ensures kind == 4 && (action < 0 || action > 2) ==> result == 2
+  ensures (kind == 5 && (action < 0 || action > 2)) || kind < 0 || kind > 5 ==> result == 3
+{
+  if kind == 0 { return 1; }
+  if kind == 1 { return 5; }
+  if kind == 2 { return 4; }
+  if kind == 3 && !has_title_key { return 0; }
+  if (kind == 4 || kind == 5) && 0 <= action && action <= 2 { return 0; }
+  if kind == 4 { return 2; }
+  return 3;
+}
+
+pub fn kind_order(i: i64) -> i64
+  ensures i == 0 ==> result == 1
+  ensures i == 1 ==> result == 2
+  ensures i == 2 ==> result == 0
+  ensures 3 <= i && i < 6 ==> result == i
+  ensures i < 0 || i >= 6 ==> result == -1
+{
+  if i < 0 || i >= 6 { return -1; }
+  let table: [i64; 6] = [1, 2, 0, 3, 4, 5];
+  return table[i];
+}
+
+pub fn open_by_default(group: i64) -> bool
+  ensures result == (group == 1)
+{
+  return group == 1;
+}
+
+fn space_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && result <= len(s) - i
+  ensures result > 0 ==> is_char_boundary(s, i + result)
+  ensures result > 0 ==> is_char_boundary(s, i)
+  ensures result == 1 ==> s[i] < 128
+  ensures result >= 2 ==> s[i] >= 192
+  ensures (s[i] == 32 || (9 <= s[i] && s[i] <= 13)) ==> result == 1
+  ensures s[i] == 47 ==> result == 0
+{
+  let n: i64 = len(s);
+  let c: i64 = s[i];
+  if (9 <= c && c <= 13) || c == 32 { return 1; }
+  if c == 194 && n - i >= 2 && s[i + 1] == 160 { return 2; }
+  if n - i >= 3 {
+    let d: i64 = s[i + 1];
+    let e: i64 = s[i + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((128 <= e && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+fn space_before(s: str, end: i64) -> i64
+  requires 0 <= end && end <= len(s)
+  ensures 0 <= result && result <= end
+  ensures result > 0 ==> is_char_boundary(s, end - result)
+  ensures end == 1 && s[0] == 47 ==> result == 0
+{
+  if end >= 1 && space_at(s, end - 1) == 1 { return 1; }
+  if end >= 2 && space_at(s, end - 2) == 2 { return 2; }
+  if end >= 3 && space_at(s, end - 3) == 3 { return 3; }
+  return 0;
+}
+
+fn absolute(s: str, start: i64, end: i64) -> bool
+  requires 0 <= start && start <= end && end <= len(s)
+  ensures result == (start < end && (s[start] == 47 || (end - start >= 3
+    && ((65 <= s[start] && s[start] <= 90) || (97 <= s[start] && s[start] <= 122))
+    && s[start + 1] == 58 && (s[start + 2] == 47 || s[start + 2] == 92))))
+{
+  if start == end { return false; }
+  let c: i64 = s[start];
+  if c == 47 { return true; }
+  return end - start >= 3
+    && ((65 <= c && c <= 90) || (97 <= c && c <= 122))
+    && s[start + 1] == 58 && (s[start + 2] == 47 || s[start + 2] == 92);
+}
+
+pub struct PathRange { code: i64, start: i64, end: i64 }
+
+pub fn activity_path(path: str, title: str) -> PathRange
+  ensures 0 <= result.code && result.code <= 2
+  ensures (result.code == 1) == (len(path) > 0)
+  ensures result.code < 2 ==> result.start == 0 && result.end == 0
+  ensures result.code == 2 ==> 0 <= result.start && result.start < result.end && result.end <= len(title)
+    && is_char_boundary(title, result.start) && is_char_boundary(title, result.end)
+  ensures len(path) == 0 && len(title) == 0 ==> result.code == 0
+  ensures len(path) == 0 && len(title) == 1 && title[0] == 47 ==>
+    result.code == 2 && result.start == 0 && result.end == 1
+{
+  if len(path) > 0 { return PathRange { code: 1, start: 0, end: 0 }; }
+  let mut start: i64 = 0;
+  let mut end: i64 = len(title);
+  while start < end
+    invariant 0 <= start && start <= end && end <= len(title) && is_char_boundary(title, start)
+    invariant len(title) == 1 && title[0] == 47 ==> start == 0
+    decreases end - start
+  {
+    let width: i64 = space_at(title, start);
+    if width == 0 { break; }
+    start = start + width;
+  }
+  while end > start
+    invariant start <= end && end <= len(title) && is_char_boundary(title, end)
+    invariant len(title) == 1 && title[0] == 47 ==> end == 1
+    decreases end - start
+  {
+    let tail: i64 = space_before(title, end);
+    if tail == 0 || tail > end - start { break; }
+    end = end - tail;
+  }
+  if absolute(title, start, end) {
+    let mut i: i64 = start;
+    while i < end
+      invariant start <= i && i <= end
+      decreases end - i
+    {
+      if (end - i >= 2 && title[i] == 44 && title[i + 1] == 32)
+        || (end - i >= 5 && title[i] == 32 && title[i + 1] == 226
+          && title[i + 2] == 134 && title[i + 3] == 146 && title[i + 4] == 32)
+      {
+        return PathRange { code: 0, start: 0, end: 0 };
+      }
+      i = i + 1;
+    }
+    return PathRange { code: 2, start: start, end: end };
+  }
+  return PathRange { code: 0, start: 0, end: 0 };
+}
+
+pub fn file_row_key(path: str) -> String ! alloc
+  requires len(path) <= 1099511627776 - 6
+  ensures len(result) == 6 + len(path)
+  ensures result[0] == 0 && result[1] == 102 && result[2] == 105
+    && result[3] == 108 && result[4] == 101 && result[5] == 0
+  ensures forall i in 0..len(path): result[i + 6] == path[i]
+{
+  let mut out: String = string_with_capacity(6 + len(path));
+  out = string_push_str(move out, "\0file\0");
+  out = string_push_str(move out, path);
+  return move out;
+}
+
+pub fn collect_file_rows(paths: Vec<String>, titles: Vec<String>, keys: Vec<String>,
+                         has_stat: [i64], added: [i64], removed: [i64]) -> Vec<i64> ! alloc
+  requires len(paths) <= 1000000
+  requires forall q in 0..len(added): 0 <= added[q] && added[q] <= 1000000000
+  requires forall q in 0..len(removed): 0 <= removed[q] && removed[q] <= 1000000000
+  ensures len(result) <= 7 * len(paths) && len(result) % 7 == 0
+  ensures len(titles) != len(paths) || len(keys) != len(paths) || len(has_stat) != len(paths)
+    || len(added) != len(paths) || len(removed) != len(paths) ==> len(result) == 0
+  ensures len(paths) == 1 && len(titles) == 1 && len(keys) == 1 && len(has_stat) == 1 && len(added) == 1 && len(removed) == 1
+    && len(paths[0]) > 0 ==> len(result) == 7 && result[0] == 0 && result[1] == 1 && result[2] == 0
+      && (has_stat[0] == 0 ==> result[3] == 0 && result[4] == 0 && result[5] == 0 && result[6] == 0)
+      && (has_stat[0] != 0 ==> result[3] == 1 && result[4] == 1 && result[5] == added[0] && result[6] == removed[0])
+{
+  let n: i64 = len(paths);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(titles) != n || len(keys) != n || len(has_stat) != n || len(added) != n || len(removed) != n {
+    return move out;
+  }
+  let mut index: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut first: [i64] = alloc(n, 0);
+  let mut calls: [i64] = alloc(n, 0);
+  let mut last: [i64] = alloc(n, 0);
+  let mut counted: [bool] = alloc(n, false);
+  let mut sum_added: [i64] = alloc(n, 0);
+  let mut sum_removed: [i64] = alloc(n, 0);
+  let mut rows: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= rows && rows <= i && i <= n
+    invariant len(first) == n && len(calls) == n && len(last) == n && len(counted) == n
+    invariant len(sum_added) == n && len(sum_removed) == n
+    invariant n == 1 && len(paths[0]) > 0 ==> rows == i && first[0] == 0 && last[0] == 0 && calls[0] == i
+      && (i == 1 ==> counted[0] == (has_stat[0] != 0)
+        && (counted[0] ==> sum_added[0] == added[0] && sum_removed[0] == removed[0])
+        && (!counted[0] ==> sum_added[0] == 0 && sum_removed[0] == 0))
+    invariant forall q in rows..n: calls[q] == 0 && sum_added[q] == 0 && sum_removed[q] == 0
+    invariant len(index) <= rows
+    invariant forall q in 0..n: is_some(map_lookup::<ref str, i64>(index, keys[q])) ==>
+      0 <= some_val(map_lookup::<ref str, i64>(index, keys[q]))
+        && some_val(map_lookup::<ref str, i64>(index, keys[q])) < rows
+    invariant forall q in 0..n: 0 <= calls[q] && calls[q] <= i
+    invariant forall q in 0..n: 0 <= sum_added[q] && sum_added[q] <= i * 1000000000
+    invariant forall q in 0..n: 0 <= sum_removed[q] && sum_removed[q] <= i * 1000000000
+    decreases n - i
+  {
+    let path: PathRange = activity_path(vec_get::<String>(paths, i), vec_get::<String>(titles, i));
+    if path.code != 0 {
+      let mut slot: i64 = rows;
+      match map_get::<ref str, i64>(index, vec_get::<String>(keys, i)) {
+        Some(found) => { slot = found; },
+        None => {
+          index = map_insert::<ref str, i64>(move index, vec_get::<String>(keys, i), rows);
+          first[slot] = i;
+          counted[slot] = true;
+          rows = rows + 1;
+        }
+      }
+      calls[slot] = calls[slot] + 1;
+      last[slot] = i;
+      counted[slot] = counted[slot] && has_stat[i] != 0;
+      if counted[slot] {
+        sum_added[slot] = sum_added[slot] + added[i];
+        sum_removed[slot] = sum_removed[slot] + removed[i];
+      } else {
+        sum_added[slot] = 0;
+        sum_removed[slot] = 0;
+      }
+    }
+    i = i + 1;
+  }
+  vec_reserve::<i64>(inout out, 7 * rows);
+  let mut row: i64 = 0;
+  while row < rows
+    invariant 0 <= row && row <= rows && len(out) == 7 * row
+    invariant n == 1 && len(paths[0]) > 0 && row == 1 ==> out[0] == 0 && out[1] == 1 && out[2] == 0
+      && (has_stat[0] == 0 ==> out[3] == 0 && out[4] == 0 && out[5] == 0 && out[6] == 0)
+      && (has_stat[0] != 0 ==> out[3] == 1 && out[4] == 1 && out[5] == added[0] && out[6] == removed[0])
+    decreases rows - row
+  {
+    let flag: i64 = if counted[row] { 1 } else { 0 };
+    out = vec_push::<i64>(move out, first[row]);
+    out = vec_push::<i64>(move out, calls[row]);
+    out = vec_push::<i64>(move out, last[row]);
+    out = vec_push::<i64>(move out, flag);
+    out = vec_push::<i64>(move out, flag);
+    out = vec_push::<i64>(move out, sum_added[row]);
+    out = vec_push::<i64>(move out, sum_removed[row]);
+    row = row + 1;
+  }
+  return move out;
+}
+
+pub fn mark_of(mark: i64, kind: i64, untracked: bool) -> i64
+  ensures mark != 0 ==> result == mark
+  ensures mark == 0 && kind == 0 ==> result == 6
+  ensures mark == 0 && kind == 1 ==> result == 4
+  ensures mark == 0 && kind == 2 && untracked ==> result == 2
+  ensures mark == 0 && kind == 2 && !untracked ==> result == 3
+  ensures mark == 0 && (kind < 0 || kind > 2) ==> result == 1
+{
+  if mark != 0 { return mark; }
+  if kind == 0 { return 6; }
+  if kind == 1 { return 4; }
+  if kind == 2 && untracked { return 2; }
+  if kind == 2 { return 3; }
+  return 1;
+}
+
+pub fn dir_mark_of(mark: i64) -> i64
+  ensures mark == 4 ==> result == 0
+  ensures mark == 6 ==> result == 3
+  ensures mark == 1 ==> result == 1
+  ensures mark != 4 && mark != 6 && mark != 1 ==> result == 2
+{
+  if mark == 4 { return 0; }
+  if mark == 6 { return 3; }
+  if mark == 1 { return 1; }
+  return 2;
+}
+
+pub fn rank(d: i64) -> i64
+  ensures d == 1 ==> result == 2
+  ensures d == 2 ==> result == 1
+  ensures d == 3 ==> result == 3
+  ensures d < 1 || d > 3 ==> result == 0
+{
+  if d < 0 || d >= 4 { return 0; }
+  let table: [i64; 4] = [0, 2, 1, 3];
+  return table[d];
+}
+
+pub fn stronger_dir(a: i64, b: i64) -> i64
+  ensures b == 3 || (a != 3 && b == 1) || (a != 3 && a != 1 && b == 2) ==> result == b
+  ensures (b < 1 || b > 3) || (a == 3 && b != 3) || (a == 1 && b == 2) ==> result == a
+{
+  if rank(b) > rank(a) { return b; }
+  return a;
+}
