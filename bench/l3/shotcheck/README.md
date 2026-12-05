@@ -1,0 +1,52 @@
+# Shotcheck
+
+A port of the PNG byte processing and capture input checks of Lair commit `8bd72631` to hand-written Rust and Pruv.
+
+| Lair source | Port |
+| --- | --- |
+| `board-png.ts`: strip pixel budget; in-worker CRC, chunk, filter and PNG assembly | `strip_pixels`, `crc32`, `png_chunk`, `filter_strip`, `png_ihdr`, `png_file` |
+| `board-png.ts`: DIP row count, bitmap check, final row count checks of the worker and the feed | `dip_rows`, `bitmap_rows`, `rows_complete` |
+| `capture-overlay.ts`: PNG signature, accelerator, capture result and recording region | `png_signature`, `valid_accelerator`, `parse_shot`, `parse_region` |
+| `contracts.ts`: original byte, side and pixel limits and the thumbnail byte limit | `board_image_max_bytes`, `board_image_max_side`, `board_image_max_pixels`, `board_thumb_max_bytes` |
+
+Not ported: deflate, the worker and Electron.
+
+## Running
+
+Needs Node.js 22.13 or later, Python 3, Rust, Clang, and Z3 for Pruv verification. Set `PRUVC_RS` to a built compiler; otherwise `pruvc-rs` is built offline in release mode. The default run checks both `rs/rust` and `rs/llvm`.
+
+```sh
+python3 bench/l3/shotcheck/run.py
+python3 bench/l3/shotcheck/run.py --lair-copy /path/to/pinned/lair --seed 1 --random 600 --bench 2
+```
+
+`--lair-copy` must hold `src/desktop/board-png.ts`, `src/desktop/capture-overlay.ts` and `src/shared/contracts.ts`. Without it, the pinned commit is read from `LAIR_REPO` or `~/Projects/lair`. The judge compares each source line it relies on, then runs the extracted code. CRC results are also checked against Node's `zlib.crc32`. Large original and thumbnail inputs are passed as prefix bytes plus a length. The integers next to the pixel limit of 40,000,000 are not products of two allowed sides, so the nearest products, 39,999,997 and 40,000,005, are checked.
+
+`--bench` measures a 4 MiB CRC, a one-million-pixel strip, a medium-length accelerator and a capture result with a thumbnail, alternating the order of Rust and Pruv.
+
+## Host boundary
+
+- The host handles Electron and worker calls, delivery of capture strips, and `deflateSync`. `png_file` takes compressed IDAT bytes. `dip_rows` is capped at one billion and treats NaN as 1. The host cuts strips to the remaining height.
+- The host checks the object, string, byte and number types of the inputs and whether sizes are integers. Large integers saturate to the i64 range. `parse_shot` returns 0 (rejected), 1 (original only) or 2 (original and thumbnail).
+- `filter_strip` and `bitmap_rows` take widths 1 to 16,384; the filter input is at most 2^32-1 bytes. `png_ihdr` and `png_file` take sides in the u32 range. The `png_chunk` name is 4 UTF-8 bytes and is written as Node's Latin-1 write would write it.
+
+## Known differences
+
+- **KD-1.** Lair accepts some regions that start on the far edge and then clips the width or height to 0 or less. Both ports reject `x >= 1` or `y >= 1`. For these cases the judge first confirms that the original accepts them, then uses a separate expected value from this rule.
+
+## Implementation notes
+
+Both implementations walk `u8` bytes with `usize` indexes. CRC uses a fixed `i64` table and a shared partial CRC. Pruv bit operators work on i64 only, so the chunk name arithmetic has explicit conversions.
+
+A Pruv host entry cannot return a fixed array, so the public signature and IHDR functions return owned byte buffers on both sides. PNG assembly uses fixed arrays internally and reserves one output buffer. A fixed string array cannot be returned from a Pruv function, so both implementations keep each name table inside its comparison function and compare by index.
+
+A postcondition for the general rounding and clamping result of `dip_rows` was left out because the verifier answered `verify_unknown`. The range, NaN handling and the minimum-width correction at scale 1 are proved; the other floating-point cases are covered by the judge.
+
+Compiler diagnostics met while porting:
+
+- Fixed-array public return: `crate::png_signature has a fixed-length array in its signature, which a host entry or trusted rust fn cannot have`
+- Fixed string array return: `a fixed str array is a by-value parameter or immutable local`
+- Returning an element of a fixed string array: `a str value here must come from a string literal, copy(), substr() or a function call`
+- Bit operators on small integers: ``operator `&` is unsupported on integer types other than i64``
+- Float-to-integer conversion in a contract: `i64(f) of an f64 is unsupported in contracts`
+- General `dip_rows` postcondition: `solver gave up proving postcondition (line 241) in crate::dip_rows (canceled); a contract over f64 arithmetic of two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite`
