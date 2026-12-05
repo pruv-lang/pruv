@@ -1,0 +1,100 @@
+pub fn id_ok(id: str) -> bool
+  ensures result == (10 <= len(id) && len(id) <= 66 && id[0] == 104 && id[1] == 45 && (forall k in 2..len(id): id[k] == 45 || (97 <= id[k] && id[k] <= 122) || (48 <= id[k] && id[k] <= 57)))
+{
+    if len(id) < 10 || len(id) > 66 || id[0] != 104 || id[1] != 45 { return false; }
+    let mut i: i64 = 2;
+    while i < len(id)
+      invariant 2 <= i && i <= len(id)
+      invariant (forall k in 2..i: id[k] == 45 || (97 <= id[k] && id[k] <= 122) || (48 <= id[k] && id[k] <= 57))
+      decreases len(id) - i
+    {
+        let b: i64 = id[i];
+        if !(b == 45 || (97 <= b && b <= 122) || (48 <= b && b <= 57)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn within_units(value: str, cap: i64) -> bool
+  ensures result == (len(value) <= cap || (count(k in 0..len(value): value[k] < 128 || value[k] >= 192) + count(k in 0..len(value): value[k] >= 240)) <= cap)
+{
+    if len(value) <= cap { return true; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(value)
+      invariant 0 <= i && i <= len(value)
+      invariant 0 <= units && units <= 2 * i
+      invariant units == (count(k in 0..i: value[k] < 128 || value[k] >= 192) + count(k in 0..i: value[k] >= 240))
+      decreases len(value) - i
+    {
+        let b: i64 = value[i];
+        if b < 128 || b >= 192 { units = units + 1; }
+        if b >= 240 { units = units + 1; }
+        i = i + 1;
+    }
+    return units <= cap;
+}
+
+pub fn request_verdict(
+    kind_ok: bool, id_is_str: bool, id: str, op: i64, d_is_str: bool, d: str,
+    file_is_str: bool, file: str, cwd_is_str: bool, cwd: str, args_is_array: bool,
+    args: Vec<String>, args_all_str: bool, env_is_object: bool, env_count: i64,
+    env_all_str: bool, cols_is_int: bool, cols: i64, rows_is_int: bool, rows: i64
+) -> i64
+  ensures result == 0 || (result == op && 1 <= result && result <= 3)
+  ensures (result == 1) == (kind_ok && id_is_str && 10 <= len(id) && len(id) <= 66 && id[0] == 104 && id[1] == 45 && (forall k in 2..len(id): id[k] == 45 || (97 <= id[k] && id[k] <= 122) || (48 <= id[k] && id[k] <= 57)) && op == 1)
+  ensures (result == 2) == (kind_ok && id_is_str && 10 <= len(id) && len(id) <= 66 && id[0] == 104 && id[1] == 45 && (forall k in 2..len(id): id[k] == 45 || (97 <= id[k] && id[k] <= 122) || (48 <= id[k] && id[k] <= 57)) && op == 2 && d_is_str && (len(d) <= 65536 || (count(k in 0..len(d): d[k] < 128 || d[k] >= 192) + count(k in 0..len(d): d[k] >= 240)) <= 65536))
+  ensures (result == 3) == (kind_ok && id_is_str && 10 <= len(id) && len(id) <= 66 && id[0] == 104 && id[1] == 45 && (forall k in 2..len(id): id[k] == 45 || (97 <= id[k] && id[k] <= 122) || (48 <= id[k] && id[k] <= 57)) && op == 3
+    && file_is_str && len(file) > 0 && (len(file) <= 4096 || (count(k in 0..len(file): file[k] < 128 || file[k] >= 192) + count(k in 0..len(file): file[k] >= 240)) <= 4096)
+    && cwd_is_str && len(cwd) > 0 && (len(cwd) <= 4096 || (count(k in 0..len(cwd): cwd[k] < 128 || cwd[k] >= 192) + count(k in 0..len(cwd): cwd[k] >= 240)) <= 4096)
+    && args_is_array && len(args) <= 64 && args_all_str && (forall a in 0..len(args): (len(args[a]) <= 4096 || (count(k in 0..len(args[a]): args[a][k] < 128 || args[a][k] >= 192) + count(k in 0..len(args[a]): args[a][k] >= 240)) <= 4096))
+    && env_is_object && env_count <= 1024 && env_all_str
+    && cols_is_int && rows_is_int && 2 <= cols && cols <= 1000 && 1 <= rows && rows <= 500)
+{
+    if !kind_ok || !id_is_str || !id_ok(id) { return 0; }
+    if op == 1 { return 1; }
+    if op == 2 {
+        if d_is_str && within_units(d, 65536) { return 2; }
+        return 0;
+    }
+    if op != 3 { return 0; }
+    if !file_is_str || len(file) == 0 || !within_units(file, 4096) { return 0; }
+    if !cwd_is_str || len(cwd) == 0 || !within_units(cwd, 4096) { return 0; }
+    if !args_is_array || len(args) > 64 || !args_all_str { return 0; }
+    let mut i: i64 = 0;
+    while i < len(args)
+      invariant 0 <= i && i <= len(args)
+      invariant (forall a in 0..i: (len(args[a]) <= 4096 || (count(k in 0..len(args[a]): args[a][k] < 128 || args[a][k] >= 192) + count(k in 0..len(args[a]): args[a][k] >= 240)) <= 4096))
+      decreases len(args) - i
+    {
+        if !within_units(vec_get::<String>(args, i), 4096) { return 0; }
+        i = i + 1;
+    }
+    if !env_is_object || env_count > 1024 || !env_all_str { return 0; }
+    if !cols_is_int || !rows_is_int || cols < 2 || cols > 1000 || rows < 1 || rows > 500 { return 0; }
+    return 3;
+}
+
+pub fn command_code(op: i64) -> i64
+  ensures op == 3 ==> result == 1
+  ensures op == 2 ==> result == 2
+  ensures op != 3 && op != 2 ==> result == 3
+{
+    if op == 3 { return 1; }
+    if op == 2 { return 2; }
+    return 3;
+}
+
+pub fn event_code(event_type: i64) -> i64
+  ensures 1 <= event_type && event_type <= 3 ==> result == event_type
+  ensures event_type < 1 || event_type > 3 ==> result == 0
+{
+    if 1 <= event_type && event_type <= 3 { return event_type; }
+    return 0;
+}
+
+pub fn keeps_reason(has_reason: bool, reason: str) -> bool
+  ensures result == (has_reason && len(reason) > 0)
+{
+    return has_reason && len(reason) > 0;
+}
