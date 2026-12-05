@@ -113,3 +113,23 @@ Spellings forced by the language, same structure: the tables are table fns + cou
 not exported, LMAPAL-G2; hand keeps `const` arrays next to their only user, `list.rs`); the list helpers take the list
 by value and return it in Pruv (`take prev` → `return move out`; `old()` is not allowed on an `inout Vec<String>`),
 `&mut Vec<String>` in hand; each static `str` binder of a table fn has its own name in its fn (codegen static-text rule).
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.1-1.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | folder n=10000 | 1.111 (1.062-1.132) | over hand in every run |
+| rs/rust | path n=10000 | 0.987 (0.979-0.998) | at or under hand |
+| rs/rust | toolres n=10000 | 0.815 (0.763-0.825) | at or under hand |
+| rs/rust | folder n=1000000 | 1.124 (1.107-1.129) | over hand in every run |
+| rs/rust | path n=1000000 | 0.989 (0.985-1.002) | noise band (under median) |
+| rs/rust | toolres n=1000000 | 0.841 (0.828-0.845) | at or under hand |
+| rs/llvm | folder n=10000 | 1.071 (1.044-1.090) | over hand in every run |
+| rs/llvm | path n=10000 | 1.018 (0.988-1.069) | noise band (over median) |
+| rs/llvm | toolres n=10000 | 0.937 (0.907-0.958) | at or under hand |
+| rs/llvm | folder n=1000000 | 1.073 (1.050-1.075) | over hand in every run |
+| rs/llvm | path n=1000000 | 1.017 (0.996-1.025) | noise band (over median) |
+| rs/llvm | toolres n=1000000 | 0.956 (0.948-0.961) | at or under hand |

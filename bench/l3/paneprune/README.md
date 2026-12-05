@@ -103,3 +103,15 @@ as gone.
 
 Smoke, PC Linux, median of 5 rounds, load not controlled. Ratios over 1.0x (rs/rust M 1.22, L 1.38;
 rs/llvm L 1.18) are owed to REMEAS-n; cause not measured.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.1-1.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | prune M | 1.207 (1.199-1.218) | over hand in every run |
+| rs/rust | prune L | 1.375 (1.367-1.388) | over hand in every run |
+| rs/llvm | prune M | 0.878 (0.875-0.882) | at or under hand |
+| rs/llvm | prune L | 1.239 (1.222-1.245) | over hand in every run |

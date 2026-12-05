@@ -79,3 +79,15 @@ python3 bench/l3/engblock/run.py --only perf --rounds 7
 
 Without the Lair repo (PC lanes), pass `--lair-copy DIR` holding src/shared/contracts.ts, src/logic/engines.ts,
 src/backend/engine-blocked.ts and src/backend/engine-active-count.ts at 74dc1179. Output goes to `work/` (not committed).
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 7.2-8.4 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | run_count n=1000 | 0.926 (0.921-0.978) | at or under hand |
+| rs/rust | run_count n=100000 | 0.930 (0.838-0.981) | at or under hand |
+| rs/llvm | run_count n=1000 | 1.117 (1.103-1.139) | over hand in every run |
+| rs/llvm | run_count n=100000 | 1.087 (1.009-1.160) | over hand in every run |

@@ -62,3 +62,19 @@ Cases: the count, the group order, all 182 rows, both run lists, both menu modes
 Perf cells (smoke only): `command_index` over M = 10,000 and L = 1,000,000 calls, drawn from all ids plus about one
 unknown in four. `menu_command_ids` runs over M = 10,000 and L = 1,000,000 calls, with the two modes alternating. Hand
 and Pruv are timed in alternating rounds.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.5-5.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | index M | 1.088 (1.061-1.111) | over hand in every run |
+| rs/rust | menu M | 0.900 (0.895-0.912) | at or under hand |
+| rs/rust | index L | 1.089 (1.081-1.096) | over hand in every run |
+| rs/rust | menu L | 0.898 (0.885-0.901) | at or under hand |
+| rs/llvm | index M | 1.073 (1.058-1.106) | over hand in every run |
+| rs/llvm | menu M | 0.856 (0.846-0.886) | at or under hand |
+| rs/llvm | index L | 1.079 (1.062-1.092) | over hand in every run |
+| rs/llvm | menu L | 0.867 (0.864-0.869) | at or under hand |

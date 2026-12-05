@@ -97,3 +97,19 @@ none / `''` / two accounts).
 All under 1.5x. rs/rust thread_slot allocates more than hand (27972 vs 18132 per M round): the generated entry's
 runtime `requires` check on the account length calls `account.clone()` (twice) per call; the body itself is the same
 in-place push as hand. Allocations are equal everywhere else.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.6-1.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | origin_label n=10000 | 0.952 (0.946-0.980) | at or under hand |
+| rs/rust | thread_slot n=10000 | 1.164 (1.149-1.206) | over hand in every run |
+| rs/rust | origin_label n=1000000 | 0.963 (0.934-0.971) | at or under hand |
+| rs/rust | thread_slot n=1000000 | 1.167 (1.117-1.206) | over hand in every run |
+| rs/llvm | origin_label n=10000 | 1.058 (1.025-1.089) | over hand in every run |
+| rs/llvm | thread_slot n=10000 | 0.783 (0.779-0.789) | at or under hand |
+| rs/llvm | origin_label n=1000000 | 1.073 (1.020-1.082) | over hand in every run |
+| rs/llvm | thread_slot n=1000000 | 0.783 (0.780-0.793) | at or under hand |

@@ -79,3 +79,17 @@ of the per-round Pruv/hand ratios. Smoke only, not a gate.
 
 Cells over 1.0x are smoke only, owed to REMEAS-n. `fork_keep M` on rs/llvm had one round at
 1.547x; its cause has not been split out.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 4.8-6.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | usage_delta M | 1.003 (1.000-1.021) | noise band (over median) |
+| rs/rust | last_sent L | 1.007 (0.992-1.008) | noise band (over median) |
+| rs/rust | fork_keep M | 0.970 (0.967-0.971) | at or under hand |
+| rs/llvm | usage_delta M | 0.618 (0.617-0.651) | at or under hand |
+| rs/llvm | last_sent L | 1.037 (1.034-1.041) | over hand in every run |
+| rs/llvm | fork_keep M | 1.186 (1.184-1.235) | over hand in every run |

@@ -79,3 +79,19 @@ M = 10,000 calls, L = 1,000,000 calls. Allocations 0/0 on every cell. Smoke only
 | always_ask M | 26.7 / 28.39 = 0.940 | 40.23 / 57.91 = 0.695 |
 | effect L | 96.29 / 106.04 = 0.908 | 53.24 / 74.3 = 0.717 |
 | always_ask L | 52.0 / 60.7 = 0.857 | 33.14 / 37.8 = 0.877 |
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 2.5-4.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | effect n=10000 | 0.872 (0.852-0.895) | at or under hand |
+| rs/rust | always_ask n=10000 | 1.063 (1.051-1.083) | over hand in every run |
+| rs/rust | effect n=1000000 | 0.847 (0.833-0.851) | at or under hand |
+| rs/rust | always_ask n=1000000 | 1.080 (1.076-1.096) | over hand in every run |
+| rs/llvm | effect n=10000 | 1.015 (0.982-1.048) | noise band (over median) |
+| rs/llvm | always_ask n=10000 | 0.863 (0.807-0.944) | at or under hand |
+| rs/llvm | effect n=1000000 | 0.987 (0.983-1.003) | noise band (under median) |
+| rs/llvm | always_ask n=1000000 | 0.880 (0.873-0.941) | at or under hand |

@@ -72,3 +72,15 @@ integer range.
 `select_M` measures 10,000 calls with 500 rows and 20 ended roots.
 Inputs are prepared before timing, and each cell alternates lane order
 by round. The driver reports median time for the full batch per lane.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 10.6-31.5 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | select_L median ms | 0.992 (0.944-1.024) | noise band (under median) |
+| rs/rust | select_M median ms | 0.992 (0.975-1.221) | noise band (under median) |
+| rs/llvm | select_L median ms | 1.150 (1.110-1.191) | over hand in every run |
+| rs/llvm | select_M median ms | 1.162 (0.992-1.197) | noise band (over median) |

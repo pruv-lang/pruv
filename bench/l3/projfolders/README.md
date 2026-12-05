@@ -99,3 +99,17 @@ python3 bench/l3/projfolders/run.py --hand-only --only cases   # dev: judge the 
 bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/projfolders/run.py --only cases --lair-copy <dir in tree>'
 ```
 The PC lane has no Lair checkout: put an untracked copy of the two files inside the worktree and pass `--lair-copy`.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 6.6-19.8 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | settle_folders 1000 | 1.016 (0.909-1.052) | noise band (over median) |
+| rs/rust | run_folder_check 100000 | 0.993 (0.929-1.037) | noise band (under median) |
+| rs/rust | pin_names 100000 | 0.932 (0.800-1.086) | noise band (under median) |
+| rs/llvm | settle_folders 1000 | 1.300 (1.101-1.514) | over hand in every run |
+| rs/llvm | run_folder_check 100000 | 1.376 (1.180-2.648) | over hand in every run |
+| rs/llvm | pin_names 100000 | 0.991 (0.562-1.055) | noise band (under median) |

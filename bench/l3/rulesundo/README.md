@@ -41,3 +41,17 @@ No case is excluded for differing behaviour.
 ## Gap notes
 
 String comparison passes vector elements directly as arguments (LMAPFA-G1). Runtime `requires` clauses use neither `string_eq` (LGCF-F2) nor the length of a string element (LMAPEZ-C1). No static strings with the same name are declared per branch (LMAPAR-G2).
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 25.2-38.9 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | propagate 10000 | 0.955 (0.917-1.026) | noise band (under median) |
+| rs/rust | judge_file 1000000 | 0.971 (0.833-1.017) | noise band (under median) |
+| rs/rust | undo_order 10000 | 0.785 (0.689-0.966) | at or under hand |
+| rs/llvm | propagate 10000 | 1.243 (1.033-1.319) | over hand in every run |
+| rs/llvm | judge_file 1000000 | 1.039 (1.012-1.122) | over hand in every run |
+| rs/llvm | undo_order 10000 | 0.887 (0.154-0.905) | at or under hand |

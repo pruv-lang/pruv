@@ -128,3 +128,19 @@ None blocks a function. rs/llvm needs LG-OPT-STR-L (merged from `lair/read-then-
 Every cell is under 1.5x: smoke only, counted in REMEAS-n. A first run under heavier load had rs/rust same 1M at 1.437
 (the second run 0.975; noise) and rs/llvm 0.98–1.33. The rs/llvm cells carry the open string-compare debt (LMAPBZ-P1
 `string_eq`, LGLLVM7-O1 / LG-LLVM-DEBT-1) and stay off the gate.
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.2-1.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | same n=10000 | 1.054 (0.998-1.064) | noise band (over median) |
+| rs/rust | steer n=10000 | 0.826 (0.455-0.857) | at or under hand |
+| rs/rust | same n=1000000 | 1.027 (0.530-1.112) | noise band (over median) |
+| rs/rust | steer n=1000000 | 0.852 (0.814-0.858) | at or under hand |
+| rs/llvm | same n=10000 | 1.154 (1.133-1.236) | over hand in every run |
+| rs/llvm | steer n=10000 | 0.861 (0.797-1.472) | noise band (under median) |
+| rs/llvm | same n=1000000 | 1.126 (1.086-1.147) | over hand in every run |
+| rs/llvm | steer n=1000000 | 0.887 (0.850-0.887) | at or under hand |

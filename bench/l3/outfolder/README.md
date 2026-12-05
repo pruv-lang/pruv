@@ -100,3 +100,21 @@ python3 bench/l3/outfolder/run.py --lair-copy <dir>  # a directory holding src/b
 python3 bench/l3/outfolder/run.py --hand-only --only cases   # dev: judge the hand alone
 bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/outfolder/run.py --only cases'   # PC Linux lane
 ```
+
+## Perf (PC Linux, REMEAS-3, K=5)
+
+Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.0-1.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | output_folder_path 100000 | 1.019 (1.009-1.058) | over hand in every run |
+| rs/rust | prepare_verdict 100000 | 1.039 (0.996-1.152) | noise band (over median) |
+| rs/rust | previous_output_index 1000 | 1.001 (0.997-1.046) | noise band (over median) |
+| rs/rust | previous_output_index 10000 | 0.983 (0.894-1.052) | noise band (under median) |
+| rs/rust | delegation_base_own 100000 | 1.018 (0.973-1.082) | noise band (over median) |
+| rs/llvm | output_folder_path 100000 | 1.056 (1.043-1.076) | over hand in every run |
+| rs/llvm | prepare_verdict 100000 | 0.973 (0.946-1.007) | noise band (under median) |
+| rs/llvm | previous_output_index 1000 | 1.566 (1.294-1.959) | over hand in every run |
+| rs/llvm | previous_output_index 10000 | 1.176 (1.133-1.220) | over hand in every run |
+| rs/llvm | delegation_base_own 100000 | 1.133 (1.123-1.229) | over hand in every run |
