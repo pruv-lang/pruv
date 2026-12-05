@@ -1,0 +1,650 @@
+pub fn phase_label_code(phase: i64, update: bool, waiting_terminals: i64) -> i64
+  ensures phase == 0 && update && waiting_terminals != 0 ==> result == 0
+  ensures phase == 0 && update && waiting_terminals == 0 ==> result == 1
+  ensures phase == 0 && !update ==> result == 2
+  ensures 1 <= phase && phase <= 3 && update ==> result == phase + 2
+  ensures 1 <= phase && phase <= 3 && !update ==> result == phase + 5
+  ensures (phase < 0 || phase > 3) && update ==> result == 9
+  ensures (phase < 0 || phase > 3) && !update ==> result == 10
+{
+    if phase == 0 {
+        if update && waiting_terminals != 0 { return 0; }
+        if update { return 1; }
+        return 2;
+    }
+    if 1 <= phase && phase <= 3 {
+        if update { return phase + 2; }
+        return phase + 5;
+    }
+    if update { return 9; }
+    return 10;
+}
+
+fn at(text: str, i: i64, needle: str) -> bool
+  requires 0 <= i && i <= len(text)
+  ensures result ==> len(needle) <= len(text) - i
+  ensures result && len(needle) > 0 ==> text[i] == needle[0] && text[i + len(needle) - 1] == needle[len(needle) - 1]
+{
+    if len(needle) > len(text) - i { return false; }
+    let mut j: i64 = 0;
+    while j < len(needle)
+      invariant 0 <= j && j <= len(needle)
+      invariant j > 0 ==> text[i] == needle[0]
+      invariant j > 0 ==> text[i + j - 1] == needle[j - 1]
+      decreases len(needle) - j
+    {
+        if text[i + j] != needle[j] { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn find(text: str, start: i64, needle: str) -> i64
+  requires 0 <= start && start <= len(text)
+  requires len(needle) > 0 && needle[0] < 128 && needle[len(needle) - 1] < 128
+  ensures start <= result && result <= len(text)
+  ensures is_char_boundary(text, result)
+  ensures result < len(text) ==> len(needle) <= len(text) - result && is_char_boundary(text, result + len(needle))
+  ensures len(text) < len(needle) ==> result == len(text)
+{
+    let mut i: i64 = start;
+    while i < len(text)
+      invariant start <= i && i <= len(text)
+      decreases len(text) - i
+    {
+        if at(text, i, needle) { return i; }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn replace_literal(text: str, needle: str, replacement: str) -> String ! alloc
+  requires len(needle) > 0 && needle[0] < 128 && needle[len(needle) - 1] < 128
+  requires len(replacement) <= len(needle)
+  ensures len(result) <= len(text)
+  ensures len(text) < len(needle) ==> string_eq(result, text)
+{
+    let mut out: String = string_with_capacity(len(text));
+    let mut copied: i64 = 0;
+    let mut i: i64 = find(text, copied, needle);
+    while i < len(text)
+      invariant 0 <= copied && copied <= i && i <= len(text)
+      invariant is_char_boundary(text, copied)
+      invariant len(out) <= copied
+      invariant is_char_boundary(text, i)
+      invariant i < len(text) ==> len(needle) <= len(text) - i && is_char_boundary(text, i + len(needle))
+      invariant len(text) < len(needle) ==> copied == 0 && len(out) == 0 && i == len(text)
+      decreases len(text) - i
+    {
+        out = string_push_str(move out, subview(text, copied, i));
+        out = string_push_str(move out, replacement);
+        copied = i + len(needle);
+        i = find(text, copied, needle);
+    }
+    out = string_push_str(move out, subview(text, copied, len(text)));
+    return move out;
+}
+
+fn hex_digit(byte: i64) -> i64
+  ensures 0 <= result && result <= 16
+{
+    if 48 <= byte && byte <= 57 { return byte - 48; }
+    if 65 <= byte && byte <= 70 { return (byte - 65) + 10; }
+    if 97 <= byte && byte <= 102 { return (byte - 97) + 10; }
+    return 16;
+}
+
+// 65536 signals a mismatch.
+fn escaped_unit(text: str, i: i64) -> i64
+  requires 0 <= i && i <= len(text)
+  ensures 0 <= result && result <= 65536
+  ensures result != 65536 ==> 7 <= len(text) - i && is_char_boundary(text, i) && is_char_boundary(text, i + 7)
+{
+    if len(text) - i < 7 || !at(text, i, "_x") || text[i + 6] != 95 {
+        return 65536;
+    }
+    let mut value: i64 = 0;
+    let mut j: i64 = 2;
+    while j < 6
+      invariant 2 <= j && j <= 6
+      invariant 0 <= value
+      invariant j == 2 ==> value == 0
+      invariant j == 3 ==> value <= 15
+      invariant j == 4 ==> value <= 255
+      invariant j == 5 ==> value <= 4095
+      invariant j == 6 ==> value <= 65535
+      decreases 6 - j
+    {
+        let digit: i64 = hex_digit(text[i + j]);
+        if digit == 16 { return 65536; }
+        value = value * 16 + digit;
+        j = j + 1;
+    }
+    return value;
+}
+
+fn decode_units(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) < 7 ==> string_eq(result, text)
+{
+    let mut out: String = string_with_capacity(len(text));
+    let mut copied: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= copied && copied <= i && i <= len(text)
+      invariant is_char_boundary(text, copied)
+      invariant len(out) <= copied
+      invariant len(text) < 7 ==> copied == 0 && len(out) == 0
+      decreases len(text) - i
+    {
+        let mut value: i64 = escaped_unit(text, i);
+        if value == 65536 {
+            i = i + 1;
+        } else {
+            out = string_push_str(move out, subview(text, copied, i));
+            i = i + 7;
+            if 55296 <= value && value <= 56319 {
+                let low: i64 = escaped_unit(text, i);
+                if 56320 <= low && low <= 57343 {
+                    value = 65536 + (value - 55296) * 1024 + low - 56320;
+                    i = i + 7;
+                }
+            }
+            if 55296 <= value && value <= 57343 { value = 65533; }
+            out = string_push_char(move out, value);
+            copied = i;
+        }
+    }
+    out = string_push_str(move out, subview(text, copied, len(text)));
+    return move out;
+}
+
+fn decode_entities(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) < 4 ==> string_eq(result, text)
+{
+    let mut out: String = string_with_capacity(len(text));
+    let mut copied: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= copied && copied <= i && i <= len(text)
+      invariant is_char_boundary(text, copied)
+      invariant len(out) <= copied
+      invariant len(text) < 4 ==> copied == 0 && len(out) == 0
+      decreases len(text) - i
+    {
+        let mut width: i64 = 0;
+        let mut value: i64 = 38;
+        if at(text, i, "&lt;") { width = 4; value = 60; }
+        if at(text, i, "&gt;") { width = 4; value = 62; }
+        if at(text, i, "&quot;") { width = 6; value = 34; }
+        if at(text, i, "&apos;") { width = 6; value = 39; }
+        if at(text, i, "&amp;") { width = 5; }
+        if width == 0 {
+            i = i + 1;
+        } else {
+            out = string_push_str(move out, subview(text, copied, i));
+            out = string_push_char(move out, value);
+            i = i + width;
+            copied = i;
+        }
+    }
+    out = string_push_str(move out, subview(text, copied, len(text)));
+    return move out;
+}
+
+pub fn unescape_clixml(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) < 4 ==> string_eq(result, text)
+{
+    let paired: String = replace_literal(text, "_x000D__x000A_", "\n");
+    let lf: String = replace_literal(paired, "_x000A_", "\n");
+    let cr: String = replace_literal(lf, "_x000D_", "");
+    let units: String = decode_units(cr);
+    return decode_entities(units);
+}
+
+fn whitespace_width(text: str, i: i64) -> i64
+  requires 0 <= i && i <= len(text)
+  ensures 0 <= result && result <= len(text) - i
+  ensures result != 0 ==> is_char_boundary(text, i) && is_char_boundary(text, i + result)
+  ensures i < len(text) && 33 <= text[i] && text[i] < 128 ==> result == 0
+{
+    if i == len(text) { return 0; }
+    let a: i64 = text[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if a == 194 && len(text) - i >= 2 && text[i + 1] == 160 { return 2; }
+    if 224 <= a && a <= 239 && len(text) - i >= 3 {
+        let b: i64 = text[i + 1];
+        let c: i64 = text[i + 2];
+        if (a == 225 && b == 154 && c == 128)
+            || (a == 226 && b == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && b == 129 && c == 159)
+            || (a == 227 && b == 128 && c == 128)
+            || (a == 239 && b == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn word(byte: i64) -> bool {
+    return (48 <= byte && byte <= 57) || (65 <= byte && byte <= 90)
+        || (97 <= byte && byte <= 122) || byte == 95;
+}
+
+fn has_attribute(open: str, start: i64, key: str) -> bool
+  requires 0 <= start
+{
+    let mut i: i64 = start;
+    while i < len(open)
+      invariant start <= i && (i == start || i <= len(open))
+      decreases len(open) - i
+    {
+        if (i == 0 || !word(open[i - 1])) && at(open, i, key) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn remove_progress(inner: str) -> String ! alloc
+  ensures len(result) <= len(inner)
+{
+    let mut out: String = string_with_capacity(len(inner));
+    let mut copied: i64 = 0;
+    let mut i: i64 = find(inner, copied, "<Obj");
+    while i < len(inner)
+      invariant 0 <= copied && copied <= i && i <= len(inner)
+      invariant is_char_boundary(inner, copied)
+      invariant len(out) <= copied
+      invariant is_char_boundary(inner, i)
+      invariant i < len(inner) ==> 4 <= len(inner) - i && is_char_boundary(inner, i + 4)
+      decreases len(inner) - i
+    {
+        let after: i64 = i + 4;
+        let mut next: i64 = i + 1;
+        let space: i64 = whitespace_width(inner, after);
+        if space != 0 {
+            let open: i64 = find(inner, after, ">");
+            if open < len(inner) && has_attribute(subview(inner, i, open), 4 + space, "S=\"progress\"") {
+                let close: i64 = find(inner, open + 1, "</Obj>");
+                if close < len(inner) {
+                    out = string_push_str(move out, subview(inner, copied, i));
+                    copied = close + 6;
+                    next = copied;
+                }
+            }
+        }
+        i = find(inner, next, "<Obj");
+    }
+    out = string_push_str(move out, subview(inner, copied, len(inner)));
+    return move out;
+}
+
+struct Element {
+    body: i64,
+    close: i64,
+    end: i64,
+}
+
+// Equal start and end signal a mismatch.
+fn s_element(inner: str, i: i64) -> Element
+  requires 0 <= i && i <= len(inner)
+  ensures i <= result.end && result.end <= len(inner)
+  ensures result.end > i ==> i + 3 <= result.body && result.body <= result.close && result.end == result.close + 4
+  ensures result.end > i ==> is_char_boundary(inner, result.body) && is_char_boundary(inner, result.close) && is_char_boundary(inner, result.end)
+{
+    if at(inner, i, "<S>") || (at(inner, i, "<S") && whitespace_width(inner, i + 2) != 0) {
+        let open: i64 = find(inner, i + 2, ">");
+        if open < len(inner) && inner[open - 1] != 47 {
+            let close: i64 = find(inner, open + 1, "</S>");
+            if close < len(inner) {
+                return Element { body: open + 1, close: close, end: close + 4 };
+            }
+        }
+    }
+    return Element { body: i, close: i, end: i };
+}
+
+fn without_s(inner: str) -> String ! alloc
+  ensures len(result) <= len(inner)
+{
+    let mut rest: String = string_with_capacity(len(inner));
+    let mut copied: i64 = 0;
+    let mut i: i64 = find(inner, copied, "<S");
+    while i < len(inner)
+      invariant 0 <= copied && copied <= i && i <= len(inner)
+      invariant is_char_boundary(inner, copied)
+      invariant len(rest) <= copied
+      invariant is_char_boundary(inner, i)
+      invariant i < len(inner) ==> 2 <= len(inner) - i && is_char_boundary(inner, i + 2)
+      decreases len(inner) - i
+    {
+        let element: Element = s_element(inner, i);
+        let mut next: i64 = i + 1;
+        if element.end != i {
+            rest = string_push_str(move rest, subview(inner, copied, i));
+            copied = element.end;
+            next = copied;
+        }
+        i = find(inner, next, "<S");
+    }
+    rest = string_push_str(move rest, subview(inner, copied, len(inner)));
+    return move rest;
+}
+
+fn only_tags_and_whitespace(rest: str) -> bool {
+    let mut i: i64 = 0;
+    while i < len(rest)
+      invariant 0 <= i && i <= len(rest)
+      decreases len(rest) - i
+    {
+        let width: i64 = whitespace_width(rest, i);
+        if width != 0 {
+            i = i + width;
+        } else {
+            if rest[i] != 60 { return false; }
+            let close: i64 = find(rest, i + 1, ">");
+            if close == len(rest) { return false; }
+            i = close + 1;
+        }
+    }
+    return true;
+}
+
+fn join_s(inner: str) -> String ! alloc
+  ensures len(result) <= len(inner)
+{
+    let mut out: String = string_with_capacity(len(inner));
+    let mut seen: bool = false;
+    let mut i: i64 = find(inner, 0, "<S");
+    while i < len(inner)
+      invariant 0 <= i && i <= len(inner)
+      invariant len(out) <= i
+      decreases len(inner) - i
+    {
+        let element: Element = s_element(inner, i);
+        let mut next: i64 = i + 1;
+        if element.end != i {
+            if seen { out = string_push_str(move out, "\n"); }
+            let decoded: String = unescape_clixml(subview(inner, element.body, element.close));
+            out = string_push_str(move out, string_into_str(move decoded));
+            seen = true;
+            next = element.end;
+        }
+        i = find(inner, next, "<S");
+    }
+    return move out;
+}
+
+fn clixml_block(block: str, open_end: i64) -> String ! alloc
+  requires 0 <= open_end && open_end <= len(block) - 7
+  requires is_char_boundary(block, open_end) && is_char_boundary(block, len(block) - 7)
+  ensures len(result) <= len(block)
+{
+    let open: ref str = subview(block, 0, open_end);
+    if !has_attribute(open, 0, "Version=")
+        || !has_attribute(open, 0, "xmlns=\"http://schemas.microsoft.com/powershell/2004/04\"") {
+        return string_from(block);
+    }
+    let inner: String = remove_progress(subview(block, open_end, len(block) - 7));
+    let rest: String = without_s(inner);
+    if !only_tags_and_whitespace(rest) { return unescape_clixml(block); }
+    return join_s(inner);
+}
+
+fn replace_blocks(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) < 5 ==> string_eq(result, text)
+{
+    let mut out: String = string_with_capacity(len(text));
+    let mut copied: i64 = 0;
+    let mut i: i64 = find(text, copied, "<Objs");
+    while i < len(text)
+      invariant 0 <= copied && copied <= i && i <= len(text)
+      invariant is_char_boundary(text, copied)
+      invariant len(out) <= copied
+      invariant is_char_boundary(text, i)
+      invariant i < len(text) ==> 5 <= len(text) - i && is_char_boundary(text, i + 5)
+      invariant len(text) < 5 ==> copied == 0 && len(out) == 0 && i == len(text)
+      decreases len(text) - i
+    {
+        let after: i64 = i + 5;
+        let mut next: i64 = i + 1;
+        if at(text, after, ">") || whitespace_width(text, after) != 0 {
+            let open: i64 = find(text, after, ">");
+            if open < len(text) {
+                let close: i64 = find(text, open + 1, "</Objs>");
+                if close < len(text) {
+                    out = string_push_str(move out, subview(text, copied, i));
+                    copied = close + 7;
+                    let block: String = clixml_block(subview(text, i, copied), open + 1 - i);
+                    out = string_push_str(move out, string_into_str(move block));
+                    next = copied;
+                }
+            }
+        }
+        i = find(text, next, "<Objs");
+    }
+    out = string_push_str(move out, subview(text, copied, len(text)));
+    return move out;
+}
+
+fn line_start(text: str, i: i64) -> bool
+  requires 0 <= i && i <= len(text)
+  ensures result ==> is_char_boundary(text, i)
+{
+    return i == 0 || text[i - 1] == 10 || text[i - 1] == 13
+        || (i >= 3 && (at(text, i - 3, " ") || at(text, i - 3, " ")));
+}
+
+fn horizontal_end(text: str, start: i64) -> i64
+  requires 0 <= start && start <= len(text)
+  ensures start <= result && result <= len(text)
+  ensures is_char_boundary(text, start) || result > start ==> is_char_boundary(text, result)
+  ensures result > start ==> is_char_boundary(text, start)
+{
+    let mut i: i64 = start;
+    while i < len(text) && (text[i] == 32 || text[i] == 9)
+      invariant start <= i && i <= len(text)
+      invariant is_char_boundary(text, start) || i > start ==> is_char_boundary(text, i)
+      invariant i > start ==> is_char_boundary(text, start)
+      decreases len(text) - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn remove_markers(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) < 9 ==> string_eq(result, text)
+{
+    let mut out: String = string_with_capacity(len(text));
+    let mut copied: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= copied && copied <= i && i <= len(text)
+      invariant is_char_boundary(text, copied)
+      invariant len(out) <= copied
+      invariant len(text) < 9 ==> copied == 0 && len(out) == 0
+      decreases len(text) - i
+    {
+        let mut next: i64 = i + 1;
+        if line_start(text, i) {
+            let marker: i64 = horizontal_end(text, i);
+            if at(text, marker, "#< CLIXML") {
+                out = string_push_str(move out, subview(text, copied, i));
+                copied = horizontal_end(text, marker + 9);
+                if at(text, copied, "\r") { copied = copied + 1; }
+                if at(text, copied, "\n") { copied = copied + 1; }
+                next = copied;
+            }
+        }
+        i = next;
+    }
+    out = string_push_str(move out, subview(text, copied, len(text)));
+    return move out;
+}
+
+fn collapse_newlines(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) < 3 ==> string_eq(result, text)
+{
+    let mut out: String = string_with_capacity(len(text));
+    let mut copied: i64 = 0;
+    let mut i: i64 = find(text, copied, "\n\n\n");
+    while i < len(text)
+      invariant 0 <= copied && copied <= i && i <= len(text)
+      invariant is_char_boundary(text, copied)
+      invariant len(out) <= copied
+      invariant is_char_boundary(text, i)
+      invariant i < len(text) ==> 3 <= len(text) - i && is_char_boundary(text, i + 3)
+      invariant len(text) < 3 ==> copied == 0 && len(out) == 0 && i == len(text)
+      decreases len(text) - i
+    {
+        out = string_push_str(move out, subview(text, copied, i));
+        out = string_push_str(move out, "\n\n");
+        copied = i + 3;
+        while at(text, copied, "\n")
+          invariant i + 3 <= copied && copied <= len(text)
+          invariant is_char_boundary(text, copied)
+          decreases len(text) - copied
+        {
+            copied = copied + 1;
+        }
+        i = find(text, copied, "\n\n\n");
+    }
+    out = string_push_str(move out, subview(text, copied, len(text)));
+    return move out;
+}
+
+fn trim_js(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures (len(text) == 1 && 33 <= text[0] && text[0] <= 126) ==> string_eq(result, text)
+{
+    let mut start: i64 = 0;
+    let mut width: i64 = whitespace_width(text, start);
+    while width != 0
+      invariant 0 <= start && start <= len(text)
+      invariant 0 <= width && width <= len(text) - start
+      invariant is_char_boundary(text, start)
+      invariant width > 0 ==> is_char_boundary(text, start + width)
+      invariant (len(text) == 1 && 33 <= text[0] && text[0] <= 126) ==> start == 0 && width == 0
+      decreases len(text) - start
+    {
+        start = start + width;
+        width = whitespace_width(text, start);
+    }
+    let mut end: i64 = start;
+    let mut i: i64 = start;
+    let mut in_text: bool = false;
+    while i < len(text)
+      invariant start <= end && end <= i && i <= len(text)
+      invariant is_char_boundary(text, end)
+      invariant (len(text) == 1 && 33 <= text[0] && text[0] <= 126) ==> start == 0 && (i == 0 || in_text)
+      decreases len(text) - i
+    {
+        width = whitespace_width(text, i);
+        if width == 0 {
+            in_text = true;
+            i = i + 1;
+        } else {
+            if in_text { end = i; }
+            in_text = false;
+            i = i + width;
+        }
+    }
+    if in_text { end = len(text); }
+    return string_from(subview(text, start, end));
+}
+
+pub fn readable_tail(raw: str) -> String ! alloc
+  ensures len(result) <= len(raw)
+  ensures (len(raw) == 1 && 33 <= raw[0] && raw[0] <= 126) ==> string_eq(result, raw)
+{
+    let blocks: String = replace_blocks(raw);
+    let markers: String = remove_markers(blocks);
+    let lf: String = replace_literal(markers, "\r\n", "\n");
+    let collapsed: String = collapse_newlines(lf);
+    return trim_js(collapsed);
+}
+
+pub fn install_tail(has_note: bool, has_body: bool, body: str, note_text: str, main_text: str) -> String ! alloc
+  requires !has_note || !has_body || len(body) + 1 + len(note_text) <= 1099511627776
+  ensures !has_note || !has_body ==> string_eq(result, main_text)
+  ensures has_note && has_body ==> len(result) == len(body) + 1 + len(note_text)
+  ensures has_note && has_body ==> result[len(body)] == 10
+  ensures has_note && has_body ==> (forall i in 0..len(body): result[i] == body[i])
+  ensures has_note && has_body ==> (forall i in 0..len(note_text): result[len(body) + 1 + i] == note_text[i])
+{
+    if has_note && has_body {
+        let mut out: String = string_with_capacity(len(body) + 1 + len(note_text));
+        out = string_push_str(move out, body);
+        out = string_push_str(move out, "\n");
+        out = string_push_str(move out, note_text);
+        return move out;
+    }
+    return string_from(main_text);
+}
+
+// Suffix sums of byte lengths are nonnegative by induction.
+lemma fn nonnegative_suffix(parts: Vec<String>, start: i64) -> ()
+  requires 0 <= start && start <= len(parts)
+  ensures sum(k in start..len(parts): len(parts[k]) + 2) >= 0
+{
+    let mut i: i64 = len(parts);
+    while start < i
+      invariant start <= i && i <= len(parts)
+      invariant sum(k in i..len(parts): len(parts[k]) + 2) >= 0
+      decreases i - start
+    {
+        let next: i64 = i - 1;
+        let part: ref str = vec_get::<String>(parts, next);
+        assert len(parts[next]) == len(part) && len(part) >= 0;
+        assert sum(k in next..len(parts): len(parts[k]) + 2) ==
+            len(parts[next]) + 2 + sum(k in i..len(parts): len(parts[k]) + 2);
+        assert sum(k in next..len(parts): len(parts[k]) + 2) >= 0;
+        i = next;
+    }
+}
+
+pub fn searched_text(parts: Vec<String>, fallback: str) -> String ! alloc
+  requires sum(k in 0..len(parts): len(parts[k]) + 2) <= 1099511627776 + 2
+  ensures len(parts) == 0 || (exists k in 0..len(parts): len(parts[k]) == 0) ==> string_eq(result, fallback)
+{
+    if len(parts) == 0 { return string_from(fallback); }
+    let mut capacity: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(parts)
+      invariant 0 <= i && i <= len(parts)
+      invariant i == 0 ==> capacity == 0
+      invariant i > 0 ==> capacity + 2 == sum(k in 0..i: len(parts[k]) + 2)
+      invariant capacity >= 0
+      invariant sum(k in 0..i: len(parts[k]) + 2) + sum(k in i..len(parts): len(parts[k]) + 2) == sum(k in 0..len(parts): len(parts[k]) + 2)
+      invariant forall k in 0..i: len(parts[k]) > 0
+      decreases len(parts) - i
+    {
+        nonnegative_suffix(parts, i + 1);
+        let part: ref str = vec_get::<String>(parts, i);
+        if len(part) == 0 { return string_from(fallback); }
+        capacity = capacity + len(part);
+        if i != 0 { capacity = capacity + 2; }
+        i = i + 1;
+    }
+    let mut out: String = string_with_capacity(capacity);
+    i = 0;
+    while i < len(parts)
+      invariant 0 <= i && i <= len(parts)
+      invariant i == 0 ==> len(out) == 0
+      invariant i > 0 ==> len(out) + 2 == sum(k in 0..i: len(parts[k]) + 2)
+      invariant sum(k in 0..i: len(parts[k]) + 2) + sum(k in i..len(parts): len(parts[k]) + 2) == sum(k in 0..len(parts): len(parts[k]) + 2)
+      invariant forall k in 0..len(parts): len(parts[k]) > 0
+      decreases len(parts) - i
+    {
+        nonnegative_suffix(parts, i + 1);
+        let part: ref str = vec_get::<String>(parts, i);
+        if i != 0 { out = string_push_str(move out, ", "); }
+        out = string_push_str(move out, part);
+        i = i + 1;
+    }
+    return move out;
+}
