@@ -1,0 +1,953 @@
+// LMAP-FG: the decision half of Lair efbc399e src/remote/tailscale-serve.ts (Tailscale serve on / off), ported from
+// hand/tsserve.rs with the same shape.
+//   SUGGEST_PORTS (21)                    -> suggest_count, suggest_port
+//   isApprovalUrl (26)                    -> is_approval_url (byte rule for `new URL`, LMAPBE-G1, KD-4)
+//   target (87), addressOf (89)           -> target (serveargs local_target), has_dns, address_of, serve_key
+//   baseState (93)                        -> tailscale_serve_command / tailscale_serve_off_command (serveargs copies)
+//   sameTarget (103)                      -> same_target (alloc-free byte compare)
+//   reason (115)                          -> reason, fail_reason
+//   usesPort (163), usedPorts (169), firstFreePort (183)
+//                                         -> uses_port, used_ports, free_port
+//   inspect (191-258)                     -> owned_here, pick_serve_port, serve_text_empty, inspect_phase, has_address
+//   serveOn (281), serveOff (308)         -> is_denied, serve_on_gate, serve_on_check, serve_on_after, serve_off_gate,
+//                                            serve_off_after
+// Phase codes: 0 missing, 1 error, 2 needs-login, 3 needs-machine-auth, 4 stopped, 5 conflict, 6 on, 7 ready,
+// 8 needs-approval, 9 denied. inspect_phase packs `phase | sub << 4 | flag << 8` (README.md). ASCII trim (KD-1), a lone
+// high surrogate dropped by reason (KD-2), strict Number (KD-3), URL byte rule (KD-4). The host keeps run, the binary,
+// exclusive, the mark file, JSON parsing and the key lookups, deniedHint and i18n.
+
+// ---------------------------------------------------------------- serveargs copies (bench/l3/serveargs/root.pruv, unchanged)
+// route-guide.ts isValidServePort (l38), DEFAULT_TAILSCALE_SERVE_PORT (l36)
+// typeof value === 'number' && Number.isInteger(value) && 1 <= value <= 65535 (the type checks are the i64 boundary, KD-4)
+pub fn is_valid_serve_port(value: i64) -> bool
+  ensures result == (value >= 1 && value <= 65535)
+{
+  return value >= 1 && value <= 65535;
+}
+
+// DEFAULT_TAILSCALE_SERVE_PORT (l36), the servePort default of the four fns below
+pub fn default_tailscale_serve_port() -> i64
+  ensures result == 443
+{
+  return 443;
+}
+
+// `--https=${servePort}`
+fn https_flag(serve_port: i64) -> String ! alloc
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 9 && len(result) <= 25
+{
+  let mut s: String = string_with_capacity(32);
+  s = string_push_str(move s, "--https=");
+  s = string_push_int(move s, serve_port);
+  return move s;
+}
+
+// `http://127.0.0.1:${port}`
+fn local_target(port: i64) -> String ! alloc
+  requires -9007199254740991 <= port && port <= 9007199254740991
+  ensures len(result) >= 18 && len(result) <= 34
+{
+  let mut s: String = string_with_capacity(40);
+  s = string_push_str(move s, "http://127.0.0.1:");
+  s = string_push_int(move s, port);
+  return move s;
+}
+
+pub fn tailscale_serve_args(port: i64, serve_port: i64) -> Vec<String> ! alloc
+  requires -9007199254740991 <= port && port <= 9007199254740991
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) == 4
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("serve"));
+  v = vec_push::<String>(move v, string_from("--bg"));
+  v = vec_push::<String>(move v, https_flag(serve_port));
+  v = vec_push::<String>(move v, local_target(port));
+  return move v;
+}
+
+pub fn tailscale_serve_off_args(serve_port: i64) -> Vec<String> ! alloc
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) == 4
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("serve"));
+  v = vec_push::<String>(move v, https_flag(serve_port));
+  v = vec_push::<String>(move v, string_from("--set-path=/"));
+  v = vec_push::<String>(move v, string_from("off"));
+  return move v;
+}
+
+// ` ${word}`. The words are at most 34 bytes; the 2^40 guard only bounds the text for the push requires (a Vec<String>
+// slot has no proved length).
+fn push_word(take s: String, w: str) -> String ! alloc
+  ensures len(result) >= len(s)
+{
+  if len(s) + 4 + len(w) > 1099511627776 {
+    return move s;
+  }
+  let mut o: String = move s;
+  o = string_push_char(move o, 32);
+  o = string_push_str(move o, w);
+  return move o;
+}
+
+// `tailscale ${args.join(' ')}`
+fn command_of(take args: Vec<String>) -> String ! alloc
+  ensures len(result) >= 9
+{
+  let words: Vec<String> = move args;
+  let mut s: String = string_with_capacity(96);
+  s = string_push_str(move s, "tailscale");
+  let mut i: i64 = 0;
+  while i < len(words)
+    invariant 0 <= i && i <= len(words) && len(s) >= 9
+    decreases len(words) - i
+  {
+    s = push_word(move s, vec_get::<String>(words, i));
+    i = i + 1;
+  }
+  return move s;
+}
+
+pub fn tailscale_serve_command(port: i64, serve_port: i64) -> String ! alloc
+  requires -9007199254740991 <= port && port <= 9007199254740991
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 9
+{
+  return command_of(tailscale_serve_args(port, serve_port));
+}
+
+pub fn tailscale_serve_off_command(serve_port: i64) -> String ! alloc
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 9
+{
+  return command_of(tailscale_serve_off_args(serve_port));
+}
+
+// ---------------------------------------------------------------- SUGGEST_PORTS (l21)
+pub fn suggest_count() -> i64
+  ensures result == 3
+{
+  return 3;
+}
+
+pub fn suggest_port(i: i64) -> i64
+  ensures i == 0 ==> result == 8443
+  ensures i == 1 ==> result == 4443
+  ensures i == 2 ==> result == 10000
+  ensures (i < 0 || i > 2) ==> result == 0
+{
+  if i == 0 {
+    return 8443;
+  } else if i == 1 {
+    return 4443;
+  } else if i == 2 {
+    return 10000;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- bytes
+// the ASCII trim set (KD-1: JS trim adds the Unicode spaces)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn lower(c: i64) -> i64
+  ensures (c >= 65 && c <= 90) ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+fn lit_at(s: str, k: i64) -> i64
+  requires 0 <= k && k < len(s)
+{
+  return s[k];
+}
+
+// the start of the trimmed span
+fn trim_lo(t: str) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures result == 0 || t[result - 1] < 128
+  ensures is_char_boundary(t, result)
+{
+  let mut k: i64 = 0;
+  while k < len(t) && is_space(t[k])
+    invariant 0 <= k && k <= len(t)
+    invariant k == 0 || t[k - 1] < 128
+    decreases len(t) - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// the end of the trimmed span from lo
+fn trim_hi(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+  ensures result == len(t) || t[result] < 128
+  ensures is_char_boundary(t, result)
+{
+  let mut k: i64 = len(t);
+  while k > lo && is_space(t[k - 1])
+    invariant lo <= k && k <= len(t)
+    invariant k == len(t) || t[k] < 128
+    decreases k
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+// t[lo..hi] ends with `${sign}${digits of |v|}` read through norm (localhost swap at `at`, -1 none): the start of that
+// text, or -1. Pruv walks the digits from the end (no integer text alloc).
+fn int_tail(t: str, lo: i64, hi: i64, v: i64, at: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  requires -9007199254740991 <= v && v <= 9007199254740991
+  ensures result == -1 || (lo <= result && result < hi)
+{
+  let mut a: i64 = v;
+  if a < 0 {
+    a = 0 - a;
+  }
+  let mut k: i64 = hi;
+  let mut first: bool = true;
+  while k > lo && (first || a > 0)
+    invariant lo <= k && k <= hi && 0 <= a
+    invariant first ==> k == hi
+    invariant !first ==> k < hi
+    decreases k
+  {
+    if norm_at(t, k - 1, at) != 48 + a % 10 {
+      return -1;
+    }
+    a = a / 10;
+    first = false;
+    k = k - 1;
+  }
+  if first || a > 0 {
+    return -1;
+  }
+  if v < 0 {
+    if k <= lo || norm_at(t, k - 1, at) != 45 {
+      return -1;
+    }
+    k = k - 1;
+  }
+  return k;
+}
+
+// lower-cased byte i, read as `//127.0.0.1` inside the swapped `//localhost` at `at`
+fn norm_at(t: str, i: i64, at: i64) -> i64
+  requires 0 <= i && i < len(t)
+{
+  if at >= 0 && at <= i && i < at + 11 {
+    return lit_at("//127.0.0.1", i - at);
+  }
+  return lower(t[i]);
+}
+
+// ---------------------------------------------------------------- isApprovalUrl (l26)
+fn url_end(c: i64) -> bool
+  ensures result == (c == 47 || c == 63 || c == 35 || c == 92)
+{
+  return c == 47 || c == 63 || c == 35 || c == 92;
+}
+
+// new URL(value): https: + login.tailscale.com; the WHATWG parse is a byte rule (LMAPBE-G1, KD-4)
+pub fn is_approval_url(value: str) -> bool
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(value);
+  while lo < hi && value[lo] <= 32
+    invariant 0 <= lo && lo <= hi && hi == len(value)
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && value[hi - 1] <= 32
+    invariant 0 <= lo && lo <= hi && hi <= len(value)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  let pre: str = "https://login.tailscale.com";
+  if hi - lo < len(pre) {
+    return false;
+  }
+  let mut j: i64 = 0;
+  while j < len(pre)
+    invariant 0 <= j && j <= len(pre) && lo + len(pre) <= hi
+    decreases len(pre) - j
+  {
+    if lower(value[lo + j]) != pre[j] {
+      return false;
+    }
+    j = j + 1;
+  }
+  let mut k: i64 = lo + len(pre);
+  if k == hi || url_end(value[k]) {
+    return true;
+  }
+  if value[k] != 58 {
+    return false;
+  }
+  k = k + 1;
+  let mut v: i64 = 0;
+  while k < hi && value[k] >= 48 && value[k] <= 57
+    invariant lo <= k && k <= hi && hi <= len(value) && 0 <= v && v <= 655359
+    decreases hi - k
+  {
+    if v <= 65535 {
+      v = v * 10 + value[k] - 48;
+    }
+    k = k + 1;
+  }
+  return v <= 65535 && (k == hi || url_end(value[k]));
+}
+
+// ---------------------------------------------------------------- target (l87), addressOf (l89)
+pub fn target(port: i64) -> String ! alloc
+  requires -9007199254740991 <= port && port <= 9007199254740991
+  ensures len(result) >= 18
+{
+  return local_target(port);
+}
+
+// DNSName.trim().replace(/\.+$/, ''): the end of the name (start = trim_lo)
+fn dns_hi(raw: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(raw)
+  ensures lo <= result && result <= len(raw)
+  ensures result == len(raw) || raw[result] < 128
+{
+  let mut hi: i64 = trim_hi(raw, lo);
+  while hi > lo && raw[hi - 1] == 46
+    invariant lo <= hi && hi <= len(raw)
+    invariant hi == len(raw) || raw[hi] < 128
+    decreases hi
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+pub fn has_dns(raw: str) -> bool
+{
+  let lo: i64 = trim_lo(raw);
+  return dns_hi(raw, lo) > lo;
+}
+
+// `https://${dns}` for 443, else `https://${dns}:${servePort}`
+pub fn address_of(raw: str, serve_port: i64) -> String ! alloc
+  requires len(raw) <= 1048576
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 8
+{
+  let lo: i64 = trim_lo(raw);
+  let hi: i64 = dns_hi(raw, lo);
+  let mut s: String = string_with_capacity(hi - lo + 32);
+  s = string_push_str(move s, "https://");
+  s = string_push_str(move s, subview(raw, lo, hi));
+  if serve_port != default_tailscale_serve_port() {
+    s = string_push_char(move s, 58);
+    s = string_push_int(move s, serve_port);
+  }
+  return move s;
+}
+
+// `${dns}:${servePort}`, the AllowFunnel / Web key the host looks up (l237, l244)
+pub fn serve_key(raw: str, serve_port: i64) -> String ! alloc
+  requires len(raw) <= 1048576
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures len(result) >= 2
+{
+  let lo: i64 = trim_lo(raw);
+  let hi: i64 = dns_hi(raw, lo);
+  let mut s: String = string_with_capacity(hi - lo + 24);
+  s = string_push_str(move s, subview(raw, lo, hi));
+  s = string_push_char(move s, 58);
+  s = string_push_int(move s, serve_port);
+  return move s;
+}
+
+// ---------------------------------------------------------------- sameTarget (l103)
+// the first `//localhost` (ASCII case-insensitive) in t[lo..hi], or -1
+fn find_localhost(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result == -1 || (lo <= result && result + 11 <= hi)
+{
+  let w: str = "//localhost";
+  let mut i: i64 = lo;
+  while i + 11 <= hi
+    invariant lo <= i && i <= hi && hi <= len(t) && len(w) == 11
+    decreases hi - i
+  {
+    let mut j: i64 = 0;
+    while j < 11 && lower(t[i + j]) == w[j]
+      invariant 0 <= j && j <= 11 && i + 11 <= hi
+      decreases 11 - j
+    {
+      j = j + 1;
+    }
+    if j == 11 {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// norm(value) === norm(target(port)): trim, lower case, strip trailing `/`, first `//localhost` -> `//127.0.0.1`
+pub fn same_target(value: str, port: i64) -> bool
+  requires -9007199254740991 <= port && port <= 9007199254740991
+{
+  let lo: i64 = trim_lo(value);
+  let mut hi: i64 = trim_hi(value, lo);
+  while hi > lo && value[hi - 1] == 47
+    invariant lo <= hi && hi <= len(value)
+    decreases hi
+  {
+    hi = hi - 1;
+  }
+  let at: i64 = find_localhost(value, lo, hi);
+  let k: i64 = int_tail(value, lo, hi, port, at);
+  let pre: str = "http://127.0.0.1:";
+  if k < 0 || k - lo != len(pre) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(pre)
+    invariant 0 <= i && i <= len(pre) && lo + len(pre) <= len(value)
+    decreases len(pre) - i
+  {
+    if norm_at(value, lo + i, at) != pre[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- reason (l115)
+// UTF-16 units of the char a byte starts: 2 for a 4-byte lead, 0 for a continuation byte, else 1.
+fn unit_size(c: i64) -> i64
+  ensures (c >= 240) ==> result == 2
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures (c < 128 || (c >= 192 && c < 240)) ==> result == 1
+{
+  if c >= 240 {
+    return 2;
+  } else if c >= 128 && c < 192 {
+    return 0;
+  }
+  return 1;
+}
+
+// the end of the first 200 UTF-16 units of t[lo..hi], whole chars only
+fn reason_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
+  ensures lo <= result && result <= hi && is_char_boundary(t, result)
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && 0 <= units && units <= 200 && is_char_boundary(t, lo) && is_char_boundary(t, hi)
+    decreases hi - k
+  {
+    let size: i64 = unit_size(t[k]);
+    if size != 0 {
+      if units + size > 200 {
+        return k;
+      }
+      units = units + size;
+    }
+    k = k + 1;
+  }
+  return hi;
+}
+
+// text.trim().slice(0, 200): a pair across the cut is dropped (KD-2)
+pub fn reason(text: str) -> String ! alloc
+  requires len(text) <= 1073741824
+  ensures len(result) <= len(text)
+{
+  let lo: i64 = trim_lo(text);
+  let hi: i64 = trim_hi(text, lo);
+  return string_from(subview(text, lo, reason_end(text, lo, hi)));
+}
+
+// reason(err || out) || (timedOut ? 'timeout' : `exit ${code}`) (l300, l326); has_code false = `exit null`
+pub fn fail_reason(err: str, out: str, timed_out: bool, has_code: bool, code: i64) -> String ! alloc
+  requires len(err) <= 1073741824 && len(out) <= 1073741824
+  requires -9007199254740991 <= code && code <= 9007199254740991
+{
+  let mut r: String = string_with_capacity(0);
+  if len(err) > 0 {
+    r = reason(err);
+  } else {
+    r = reason(out);
+  }
+  if len(r) > 0 {
+    return move r;
+  }
+  if timed_out {
+    return string_from("timeout");
+  }
+  let mut s: String = string_with_capacity(32);
+  s = string_push_str(move s, "exit ");
+  if has_code {
+    s = string_push_int(move s, code);
+  } else {
+    s = string_push_str(move s, "null");
+  }
+  return move s;
+}
+
+// ---------------------------------------------------------------- /Access denied|serve config denied/i (l291, l323)
+fn has_ci(t: str, w: str) -> bool
+  requires len(w) <= 64
+{
+  let m: i64 = len(w);
+  let mut i: i64 = 0;
+  while i + m <= len(t)
+    invariant 0 <= i && i <= len(t) && m == len(w)
+    decreases len(t) - i
+  {
+    let mut j: i64 = 0;
+    while j < m && lower(t[i + j]) == w[j]
+      invariant 0 <= j && j <= m && i + m <= len(t)
+      decreases m - j
+    {
+      j = j + 1;
+    }
+    if j == m {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `${err}\n${out}`: the pattern has no newline, so a match is inside one part; non-unicode /i folds no non-ASCII char
+// into ASCII, so ASCII folding is exact.
+pub fn is_denied(err: str, out: str) -> bool
+{
+  return has_ci(err, "access denied") || has_ci(err, "serve config denied") || has_ci(out, "access denied")
+    || has_ci(out, "serve config denied");
+}
+
+// text && text !== 'null' ? parseJson(text) : {} (l225-226): true = the empty config
+pub fn serve_text_empty(out: str) -> bool
+{
+  let lo: i64 = trim_lo(out);
+  let hi: i64 = trim_hi(out, lo);
+  return hi == lo || (hi - lo == 4 && eq_range(out, lo, "null", 0, 4));
+}
+
+// ---------------------------------------------------------------- usesPort (l163)
+// key.endsWith(`:${servePort}`)
+fn ends_with_port(key: str, serve_port: i64) -> bool
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+{
+  let k: i64 = int_tail(key, 0, len(key), serve_port, -1);
+  return k > 0 && key[k - 1] == 58;
+}
+
+// !!TCP[String(servePort)] (host lookup) || some Web key ends with `:${servePort}`
+pub fn uses_port(tcp_hit: bool, web_keys: Vec<String>, serve_port: i64) -> bool
+  requires -9007199254740991 <= serve_port && serve_port <= 9007199254740991
+  ensures tcp_hit ==> result
+{
+  if tcp_hit {
+    return true;
+  }
+  let mut i: i64 = 0;
+  while i < len(web_keys)
+    invariant 0 <= i && i <= len(web_keys)
+    decreases len(web_keys) - i
+  {
+    if ends_with_port(vec_get::<String>(web_keys, i), serve_port) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- usedPorts (l169), firstFreePort (l183)
+// Number(t[lo..hi]) in the strict form (KD-3): ASCII trim, '' -> 0, optional '+', digits; -1 = not 0..=65535
+fn port_number(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures -1 <= result && result <= 65535
+{
+  let mut a: i64 = lo;
+  while a < hi && is_space(t[a])
+    invariant lo <= a && a <= hi
+    decreases hi - a
+  {
+    a = a + 1;
+  }
+  let mut b: i64 = hi;
+  while b > a && is_space(t[b - 1])
+    invariant a <= b && b <= hi
+    decreases b
+  {
+    b = b - 1;
+  }
+  if a == b {
+    return 0;
+  }
+  if t[a] == 43 {
+    a = a + 1;
+  }
+  if a == b {
+    return -1;
+  }
+  let mut v: i64 = 0;
+  while a < b
+    invariant lo <= a && a <= b && b <= hi && 0 <= v && v <= 655359
+    decreases b - a
+  {
+    let c: i64 = t[a];
+    if c < 48 || c > 57 {
+      return -1;
+    }
+    if v <= 65535 {
+      v = v * 10 + c - 48;
+    }
+    a = a + 1;
+  }
+  if v > 65535 {
+    return -1;
+  }
+  return v;
+}
+
+// Number(key) for a TCP key (whole) or Web / AllowFunnel key (after the last ':')
+fn key_port(key: str, web: bool) -> i64
+  ensures -1 <= result && result <= 65535
+{
+  if web {
+    return port_number(key, after_colon(key), len(key));
+  }
+  return port_number(key, 0, len(key));
+}
+
+// key.slice(key.lastIndexOf(':') + 1): the start byte
+fn after_colon(key: str) -> i64
+  ensures 0 <= result && result <= len(key)
+{
+  let mut k: i64 = len(key);
+  while k > 0
+    invariant 0 <= k && k <= len(key)
+    decreases k
+  {
+    if key[k - 1] == 58 {
+      return k;
+    }
+    k = k - 1;
+  }
+  return 0;
+}
+
+// the ports of TCP keys (whole) and Web / AllowFunnel keys (after the last ':'); the host concatenates the keys of the
+// config and of every Foreground session (LMAPAM-P1)
+pub fn used_ports(tcp_keys: Vec<String>, web_keys: Vec<String>, funnel_keys: Vec<String>) -> Vec<i64> ! alloc
+  requires len(tcp_keys) <= 1048576 && len(web_keys) <= 1048576 && len(funnel_keys) <= 1048576
+  ensures len(result) <= len(tcp_keys) + len(web_keys) + len(funnel_keys)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] <= 65535
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(tcp_keys)
+    invariant 0 <= i && i <= len(tcp_keys) && len(out) <= i
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] <= 65535
+    decreases len(tcp_keys) - i
+  {
+    let v: i64 = key_port(vec_get::<String>(tcp_keys, i), false);
+    if v >= 0 {
+      out = vec_push::<i64>(move out, v);
+    }
+    i = i + 1;
+  }
+  let mut j: i64 = 0;
+  while j < len(web_keys)
+    invariant 0 <= j && j <= len(web_keys) && len(out) <= len(tcp_keys) + j
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] <= 65535
+    decreases len(web_keys) - j
+  {
+    let v: i64 = key_port(vec_get::<String>(web_keys, j), true);
+    if v >= 0 {
+      out = vec_push::<i64>(move out, v);
+    }
+    j = j + 1;
+  }
+  let mut f: i64 = 0;
+  while f < len(funnel_keys)
+    invariant 0 <= f && f <= len(funnel_keys) && len(out) <= len(tcp_keys) + len(web_keys) + f
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] <= 65535
+    decreases len(funnel_keys) - f
+  {
+    let v: i64 = key_port(vec_get::<String>(funnel_keys, f), true);
+    if v >= 0 {
+      out = vec_push::<i64>(move out, v);
+    }
+    f = f + 1;
+  }
+  return move out;
+}
+
+fn has_port(used: Vec<i64>, p: i64) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(used)
+    invariant 0 <= i && i <= len(used)
+    decreases len(used) - i
+  {
+    if vec_get::<i64>(used, i) == p {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// SUGGEST_PORTS.find(candidate => candidate !== current && !used.has(candidate)); 0 = none
+pub fn free_port(used: Vec<i64>, current: i64) -> i64
+  ensures result == 0 || result == 8443 || result == 4443 || result == 10000
+  ensures result != current || current == 0
+{
+  let mut i: i64 = 0;
+  while i < suggest_count()
+    invariant 0 <= i && i <= 3
+    decreases 3 - i
+  {
+    let p: i64 = suggest_port(i);
+    if p != current && !has_port(used, p) {
+      return p;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- inspect (l191-258)
+// mark && nodeId && mark.nodeId === nodeId (l204); a mark's nodeId is never empty (readOwnedMark)
+pub fn owned_here(has_mark: bool, mark_node: str, node: str) -> bool
+  ensures result ==> (has_mark && len(node) > 0)
+{
+  return has_mark && len(node) > 0 && string_eq(mark_node, node);
+}
+
+// options.viewPort ?? ownedHere?.servePort ?? options.settingsServePort ?? 443 (l192 with owned false, l205)
+pub fn pick_serve_port(has_view: bool, view: i64, owned: bool, mark_port: i64, has_settings: bool, settings: i64) -> i64
+  ensures has_view ==> result == view
+  ensures (!has_view && owned) ==> result == mark_port
+  ensures (!has_view && !owned && has_settings) ==> result == settings
+  ensures (!has_view && !owned && !has_settings) ==> result == 443
+{
+  if has_view {
+    return view;
+  } else if owned {
+    return mark_port;
+  } else if has_settings {
+    return settings;
+  }
+  return default_tailscale_serve_port();
+}
+
+// phase | sub << 4 | flag << 8. backend: 0 NeedsLogin, 1 NeedsMachineAuth, 2 Stopped, 3 Running, else another value.
+// sub for error: 1 status unparsable, 2 not Running, 3 no DNS name, 4 serve status failed, 5 serve text unparsable;
+// sub for conflict: 1 foreground, 2 funnel, 3 `TCP ${fwd}`, 4 TCP, 5 proxy, 6 Path, 7 'text', 8 '/'.
+// flag: on -> owned (mark here, same port, same target); ready -> remove the stale mark of this port.
+pub fn inspect_phase(file_ok: bool, status_ok: bool, backend: i64, dns_ok: bool, serve_ok: bool, config_ok: bool,
+                     fg_uses: bool, funnel_on: bool, tcp_present: bool, tcp_https: bool, tcp_fwd: bool, tcp_fwd_text: bool,
+                     handler: bool, proxy_set: bool, proxy_same: bool, path_set: bool, text_set: bool,
+                     owned: bool, mark_port: i64, serve_port: i64, mark_same: bool) -> i64
+  ensures !file_ok ==> result == 0
+  ensures (file_ok && !status_ok) ==> result == 17
+  ensures (file_ok && status_ok && backend == 0) ==> result == 2
+  ensures (file_ok && status_ok && backend == 3 && dns_ok && serve_ok && config_ok && !fg_uses && !funnel_on && !(tcp_present && (!tcp_https || tcp_fwd)) && !handler) ==> (result == 7 || result == 263)
+  ensures 0 <= result && result <= 511
+{
+  if !file_ok {
+    return 0;
+  }
+  if !status_ok {
+    return 1 + 16;
+  }
+  if backend == 0 {
+    return 2;
+  }
+  if backend == 1 {
+    return 3;
+  }
+  if backend == 2 {
+    return 4;
+  }
+  if backend != 3 {
+    return 1 + 32;
+  }
+  if !dns_ok {
+    return 1 + 48;
+  }
+  if !serve_ok {
+    return 1 + 64;
+  }
+  if !config_ok {
+    return 1 + 80;
+  }
+  if fg_uses {
+    return 5 + 16;
+  }
+  if funnel_on {
+    return 5 + 32;
+  }
+  if tcp_present && (!tcp_https || tcp_fwd) {
+    if tcp_fwd_text {
+      return 5 + 48;
+    }
+    return 5 + 64;
+  }
+  if handler {
+    if proxy_set && proxy_same {
+      if owned && mark_port == serve_port && mark_same {
+        return 6 + 256;
+      }
+      return 6;
+    }
+    if proxy_set {
+      return 5 + 80;
+    } else if path_set {
+      return 5 + 96;
+    } else if text_set {
+      return 5 + 112;
+    }
+    return 5 + 128;
+  }
+  if owned && mark_port == serve_port {
+    return 7 + 256;
+  }
+  return 7;
+}
+
+pub fn phase_of(code: i64) -> i64
+  requires 0 <= code
+  ensures 0 <= result && result <= 15
+{
+  return code % 16;
+}
+
+pub fn sub_of(code: i64) -> i64
+  requires 0 <= code
+  ensures 0 <= result && result <= 15
+{
+  return code / 16 % 16;
+}
+
+pub fn flag_of(code: i64) -> bool
+  requires 0 <= code
+{
+  return code / 256 % 2 == 1;
+}
+
+// shown = { address, httpsAllowed } is on every state after the DNS name check
+pub fn has_address(code: i64) -> bool
+  requires 0 <= code
+{
+  let p: i64 = phase_of(code);
+  return p == 5 || p == 6 || p == 7 || (p == 1 && sub_of(code) >= 4);
+}
+
+// ---------------------------------------------------------------- serveOn (l281), serveOff (l308)
+// -1 = go on; else the phase returned (before, or missing)
+pub fn serve_on_gate(before: i64, file_ok: bool) -> i64
+  ensures before != 7 ==> result == before
+  ensures (before == 7 && !file_ok) ==> result == 0
+  ensures (before == 7 && file_ok) ==> result == -1
+{
+  if before != 7 {
+    return before;
+  }
+  if !file_ok {
+    return 0;
+  }
+  return -1;
+}
+
+// result.approvalUrl -> needs-approval; the denied text -> denied; -1 = read again
+pub fn serve_on_check(has_approval: bool, denied: bool) -> i64
+  ensures has_approval ==> result == 8
+  ensures (!has_approval && denied) ==> result == 9
+  ensures (!has_approval && !denied) ==> result == -1
+{
+  if has_approval {
+    return 8;
+  }
+  if denied {
+    return 9;
+  }
+  return -1;
+}
+
+// after on: 6, + 256 = write the mark (a node id); else error
+pub fn serve_on_after(after: i64, has_node: bool) -> i64
+  ensures (after == 6 && has_node) ==> result == 262
+  ensures (after == 6 && !has_node) ==> result == 6
+  ensures after != 6 ==> result == 1
+{
+  if after == 6 {
+    if has_node {
+      return 6 + 256;
+    }
+    return 6;
+  }
+  return 1;
+}
+
+// -1 = go on; not on -> before; owned !== true && force !== true -> on + 256 (the notOwned detail); no binary -> missing
+pub fn serve_off_gate(before: i64, owned: bool, force: bool, file_ok: bool) -> i64
+  ensures before != 6 ==> result == before
+  ensures (before == 6 && !owned && !force) ==> result == 262
+  ensures (before == 6 && (owned || force) && !file_ok) ==> result == 0
+  ensures (before == 6 && (owned || force) && file_ok) ==> result == -1
+{
+  if before != 6 {
+    return before;
+  }
+  if !owned && !force {
+    return 6 + 256;
+  }
+  if !file_ok {
+    return 0;
+  }
+  return -1;
+}
+
+// after ready: 7, + 256 = remove the re-read mark (its port is servePort); denied text -> denied; else error
+pub fn serve_off_after(after: i64, denied: bool, mark_match: bool) -> i64
+  ensures (after == 7 && mark_match) ==> result == 263
+  ensures (after == 7 && !mark_match) ==> result == 7
+  ensures (after != 7 && denied) ==> result == 9
+  ensures (after != 7 && !denied) ==> result == 1
+{
+  if after == 7 {
+    if mark_match {
+      return 7 + 256;
+    }
+    return 7;
+  }
+  if denied {
+    return 9;
+  }
+  return 1;
+}
