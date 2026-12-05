@@ -1,0 +1,448 @@
+// LMAP-CD: Lair cabeafa5 src/shared/file-types.ts (whole file: KIND_BY_EXT, fileExt, fileKind, normalizeQuery,
+// matchesFileName) in Pruv, ported from hand/filetypes.rs with the same fns in the same order. Text is UTF-8 `str`
+// scanned as bytes; every table entry is ASCII. The lower case is ASCII (README KD-2), NFC stays on the host (LG-19).
+// KIND_BY_EXT is one fixed table per kind, its entries compared directly against the name bytes (STRCOPY-F1). The
+// substring search is a byte loop: `string_eq(subview(..), ..)` is refused (LMAPCA-G1), the same in hand.
+
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+// out + t[lo..hi] with ASCII upper case lowered (KD-2)
+fn push_lower(take out: String, t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo) && is_char_boundary(t, hi)
+  requires len(out) + hi - lo <= 1099511627000
+  ensures len(result) == len(out) + hi - lo
+{
+  let mut res: String = move out;
+  let base: i64 = len(res);
+  let mut a: i64 = lo;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= a && a <= k && k <= hi && is_char_boundary(t, a)
+    invariant len(res) == base + a - lo
+    decreases hi - k
+  {
+    if is_upper(t[k]) {
+      res = string_push_str(move res, subview(t, a, k));
+      res = string_push_char(move res, t[k] + 32);
+      a = k + 1;
+    }
+    k = k + 1;
+  }
+  return string_push_str(move res, subview(t, a, hi));
+}
+
+// split('.').pop(): the start of the text after the last '.', 0 when there is none
+fn ext_start(name: str) -> i64
+  ensures 0 <= result && result <= len(name)
+  ensures result == 0 || name[result - 1] == 46
+{
+  let mut k: i64 = len(name);
+  while k > 0 && name[k - 1] != 46
+    invariant 0 <= k && k <= len(name)
+    decreases k
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+// fileExt (l15)
+pub fn file_ext(name: str) -> String ! alloc
+  requires len(name) <= 1099511627000
+  ensures len(result) <= len(name)
+{
+  let lo: i64 = ext_start(name);
+  return push_lower(string_with_capacity(len(name) - lo), name, lo, len(name));
+}
+
+// name[lo..].toLowerCase() === entry for a lower-case ASCII entry
+fn ext_is(name: str, lo: i64, entry: str) -> bool
+  requires 0 <= lo && lo <= len(name)
+  ensures !result || len(name) - lo == len(entry)
+{
+  if len(name) - lo != len(entry) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(entry)
+    invariant 0 <= k && k <= len(entry) && len(name) - lo == len(entry)
+    decreases len(entry) - k
+  {
+    let mut c: i64 = name[lo + k];
+    if is_upper(c) {
+      c = c + 32;
+    }
+    if c != entry[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn listed<const N: i64>(table: [str; N], name: str, lo: i64) -> bool
+  requires 0 <= lo && lo <= len(name)
+{
+  let mut i: i64 = 0;
+  while i < len(table)
+    invariant 0 <= i && i <= len(table)
+    decreases len(table) - i
+  {
+    if ext_is(name, lo, table[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// fileKind (l19) over KIND_BY_EXT (l2), one table per kind in the TS order
+pub fn file_kind(name: str) -> String ! alloc
+  ensures 3 <= len(result) && len(result) <= 5
+{
+  let image: [str; 13] = ["png", "jpg", "jpeg", "gif", "webp", "svg", "bmp", "ico", "heic", "avif", "tiff", "tif", "jfif"];
+  let video: [str; 7] = ["mp4", "mov", "webm", "mkv", "avi", "m4v", "ogv"];
+  let audio: [str; 9] = ["mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "oga", "weba"];
+  let doc: [str; 12] = ["md", "txt", "pdf", "docx", "doc", "csv", "xlsx", "xls", "rtf", "odt", "ppt", "pptx"];
+  let code: [str; 30] = [
+    "js", "ts", "jsx", "tsx", "py", "go", "rs", "rb", "java", "c", "cpp", "h", "hpp", "sh", "zsh", "bash", "json",
+    "yaml", "yml", "toml", "html", "css", "scss", "sql", "xml", "php", "swift", "kt", "dart", "lua"
+  ];
+  let lo: i64 = ext_start(name);
+  if listed(image, name, lo) {
+    return string_from("image");
+  }
+  if listed(video, name, lo) {
+    return string_from("video");
+  }
+  if listed(audio, name, lo) {
+    return string_from("audio");
+  }
+  if listed(doc, name, lo) {
+    return string_from("doc");
+  }
+  if listed(code, name, lo) {
+    return string_from("code");
+  }
+  return string_from("other");
+}
+
+// normalizeQuery (l23): the host passes NFC text (LG-19), the lower case is ASCII (KD-2)
+pub fn normalize_query(value: str) -> String ! alloc
+  requires len(value) <= 1099511627000
+  ensures len(result) == len(value)
+{
+  return push_lower(string_with_capacity(len(value)), value, 0, len(value));
+}
+
+// text.includes(part) as a byte search (LMAPCA-G1)
+fn contains(text: str, part: str) -> bool
+  ensures result ==> len(part) <= len(text)
+{
+  if len(part) > len(text) {
+    return false;
+  }
+  let mut at: i64 = 0;
+  while at + len(part) <= len(text)
+    invariant 0 <= at && at <= len(text) + 1 && len(part) <= len(text)
+    decreases len(text) - at
+  {
+    let mut k: i64 = 0;
+    while k < len(part) && text[at + k] == part[k]
+      invariant 0 <= k && k <= len(part)
+      decreases len(part) - k
+    {
+      k = k + 1;
+    }
+    if k == len(part) {
+      return true;
+    }
+    at = at + 1;
+  }
+  return false;
+}
+
+// matchesFileName (l27)
+pub fn matches_file_name(name: str, query: str) -> bool ! alloc
+  requires len(name) <= 1099511627000 && len(query) <= 1099511627000
+  ensures len(query) == 0 ==> result
+  ensures result && len(query) > 0 ==> len(query) <= len(name)
+{
+  if len(query) == 0 {
+    return true;
+  }
+  let n: String = normalize_query(name);
+  let q: String = normalize_query(query);
+  return contains(n, q);
+}
+
+pub struct FilterCodes { source: i64, kind: i64, hide_broken: bool }
+
+pub fn base_filter() -> FilterCodes
+  ensures result.source == 0 && result.kind == 0 && !result.hide_broken
+{
+  return FilterCodes { source: 0, kind: 0, hide_broken: false };
+}
+
+pub fn search_filter_codes(kind: i64) -> FilterCodes
+  ensures (kind == 1 || kind == 2) ==> result.source == kind
+  ensures (kind != 1 && kind != 2) ==> result.source == 0
+  ensures (result.kind == 3) == (kind == 3)
+  ensures kind != 3 ==> result.kind == 0
+  ensures !result.hide_broken
+{
+  let mut source: i64 = 0;
+  let mut file_kind: i64 = 0;
+  if kind == 1 || kind == 2 { source = kind; }
+  if kind == 3 { file_kind = 3; }
+  return FilterCodes { source: source, kind: file_kind, hide_broken: false };
+}
+
+pub fn kind_matches(kind: i64, item_kind: i64, name: str) -> bool ! alloc
+  ensures kind == 1 ==> result == (item_kind == 0)
+  ensures kind == 2 ==> result == (item_kind == 1)
+  ensures (kind != 1 && kind != 2 && kind != 3) ==> result
+{
+  if kind == 1 { return item_kind == 0; }
+  if kind == 2 { return item_kind == 1; }
+  if kind == 3 { return string_eq(file_kind(name), "image"); }
+  return true;
+}
+
+fn ascii_space(byte: i64) -> bool
+  ensures result == (byte == 32 || (byte >= 9 && byte <= 13))
+{
+  return byte == 32 || (byte >= 9 && byte <= 13);
+}
+
+fn trim_start(query: str) -> i64
+  ensures 0 <= result && result <= len(query) && is_char_boundary(query, result)
+  ensures forall j in 0..result: ascii_space(query[j])
+  ensures result < len(query) ==> !ascii_space(query[result])
+{
+  let mut lo: i64 = 0;
+  while lo < len(query) && ascii_space(query[lo])
+    invariant 0 <= lo && lo <= len(query) && is_char_boundary(query, lo)
+    invariant forall j in 0..lo: ascii_space(query[j])
+    decreases len(query) - lo
+  {
+    lo = lo + 1;
+  }
+  return lo;
+}
+
+fn trim_end(query: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(query)
+  ensures lo <= result && result <= len(query) && is_char_boundary(query, result)
+  ensures forall j in result..len(query): ascii_space(query[j])
+  ensures result > lo ==> !ascii_space(query[result - 1])
+{
+  let mut hi: i64 = len(query);
+  while hi > lo && ascii_space(query[hi - 1])
+    invariant lo <= hi && hi <= len(query) && is_char_boundary(query, hi)
+    invariant forall j in hi..len(query): ascii_space(query[j])
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+pub fn filtering(query: str, kind: i64) -> bool
+  ensures result == (kind != 0 || !(forall j in 0..len(query): query[j] == 32 || (query[j] >= 9 && query[j] <= 13)))
+{
+  return trim_start(query) < len(query) || kind != 0;
+}
+
+pub fn search_key(query: str, kind: i64) -> String ! alloc
+  requires len(query) <= 1099511627000
+  ensures 1 <= len(result) && len(result) <= len(query) + 11
+  ensures len(query) == 0 && kind == 0 ==> string_eq(result, "\n")
+  ensures len(query) == 0 && kind == 1 ==> string_eq(result, "\nattachment")
+  ensures len(query) == 0 && kind == 2 ==> string_eq(result, "\nresult")
+  ensures len(query) == 0 && kind == 3 ==> string_eq(result, "\nimage")
+{
+  let lo: i64 = trim_start(query);
+  let hi: i64 = trim_end(query, lo);
+  let mut text: str = "";
+  if kind == 1 { text = "attachment"; }
+  if kind == 2 { text = "result"; }
+  if kind == 3 { text = "image"; }
+  let mut out: String = string_with_capacity(hi - lo + 1 + len(text));
+  out = string_push_str(move out, subview(query, lo, hi));
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, text);
+  return move out;
+}
+
+pub fn visible_indexes(names: Vec<String>, item_kinds: [i64], query: str, kind: i64, found_current: bool) -> Vec<i64> ! alloc
+  requires len(names) == len(item_kinds)
+  requires len(query) <= 1099511627000
+  requires forall j in 0..len(names): len(names[j]) <= 1099511627000
+  ensures len(result) <= len(names)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(names)
+  ensures forall j in 1..len(result): result[j - 1] < result[j]
+  ensures len(query) == 0 && kind == 0 ==> len(result) == len(names)
+{
+  let scan: bool = filtering(query, kind);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(names));
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && len(out) <= i
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
+    invariant forall j in 1..len(out): out[j - 1] < out[j]
+    invariant !scan ==> len(out) == i
+    decreases len(names) - i
+  {
+    if !scan || (kind_matches(kind, item_kinds[i], vec_get::<String>(names, i))
+        && (found_current || matches_file_name(vec_get::<String>(names, i), query))) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn bucket_of(via_code: i64, group_by_file: bool) -> i64
+  ensures (result == 0) == (via_code == 1)
+  ensures (result == 1) == (via_code == 2)
+  ensures (result == 2) == (via_code != 1 && via_code != 2 && !group_by_file)
+  ensures (result == 3) == (via_code != 1 && via_code != 2 && group_by_file)
+{
+  if via_code == 1 { return 0; }
+  if via_code == 2 { return 1; }
+  if group_by_file { return 3; }
+  return 2;
+}
+
+pub fn placeholder_needed(has_last: bool, filtering: bool, has_group: bool, last_active: bool) -> bool
+  ensures result == (has_last && !filtering && !has_group && last_active)
+{
+  return has_last && !filtering && !has_group && last_active;
+}
+
+pub fn last_fields_applied(has_last: bool, filtering: bool, has_group: bool, last_active: bool) -> bool
+  ensures result == (has_last && !filtering && (has_group || last_active))
+{
+  return has_last && !filtering && (has_group || last_active);
+}
+
+pub fn group_shown(position: i64, item_count: i64) -> bool
+  ensures result == (position == 0 || item_count > 0)
+{
+  return position == 0 || item_count > 0;
+}
+
+pub fn problem_code(problem_in: i64, available: bool, has_note: bool, item_kind: i64,
+                    has_turn_status: bool, turn_active: bool, name: str, has_size: bool, size: i64) -> i64 ! alloc
+  requires len(name) <= 1099511627000
+  ensures 0 <= result && result <= 4
+  ensures (result == 2) == (problem_in == 1 || (!available && has_note && problem_in != 2))
+  ensures (result == 1) == (problem_in != 1 && (!available || problem_in == 2)
+    && (problem_in == 2 || !has_note) && item_kind == 1 && has_turn_status && turn_active)
+  ensures (result == 3) == (problem_in != 1 && (!available || problem_in == 2)
+    && (problem_in == 2 || !has_note) && !(item_kind == 1 && has_turn_status && turn_active))
+  ensures (available && problem_in != 1 && problem_in != 2 && (!has_size || size <= 20971520)) ==> result == 0
+{
+  if problem_in == 1 { return 2; }
+  if !available && has_note && problem_in != 2 { return 2; }
+  if !available || problem_in == 2 {
+    if item_kind == 1 && has_turn_status && turn_active { return 1; }
+    return 3;
+  }
+  if string_eq(file_kind(name), "image") && !string_eq(file_ext(name), "svg")
+      && has_size && size > 20 * 1024 * 1024 {
+    return 4;
+  }
+  return 0;
+}
+
+fn separator(byte: i64) -> bool
+  ensures result == (byte == 47 || byte == 92)
+{
+  return byte == 47 || byte == 92;
+}
+
+fn has_prefix(root: str, base: i64, path: str) -> bool
+  requires 0 <= base && base <= len(root) && base <= len(path)
+  ensures result == (forall j in 0..base: root[j] == path[j])
+{
+  let mut i: i64 = 0;
+  while i < base
+    invariant 0 <= i && i <= base
+    invariant forall j in 0..i: root[j] == path[j]
+    decreases base - i
+  {
+    if root[i] != path[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn relative_in(root: str, path: str) -> String ! alloc
+  ensures len(result) <= len(path)
+  ensures len(root) == 0 ==> len(result) == 0
+  ensures forall k in 1..len(root) + 1: (k < len(path) && (path[k] == 47 || path[k] == 92)
+    && (root[k - 1] != 47 && root[k - 1] != 92)
+    && (forall j in 0..k: path[j] == root[j])
+    && (forall j in k..len(root): root[j] == 47 || root[j] == 92))
+    ==> len(result) == len(path) - k - 1
+{
+  let mut base: i64 = len(root);
+  while base > 0 && separator(root[base - 1])
+    invariant 0 <= base && base <= len(root)
+    invariant forall j in base..len(root): separator(root[j])
+    decreases base
+  {
+    base = base - 1;
+  }
+  if base == 0 || len(path) <= base || !separator(path[base]) || !has_prefix(root, base, path) {
+    return string_from("");
+  }
+  let start: i64 = base + 1;
+  let mut out: String = string_with_capacity(len(path) - start);
+  let mut lo: i64 = start;
+  let mut i: i64 = start;
+  while i < len(path)
+    invariant start <= lo && lo <= i && i <= len(path) && is_char_boundary(path, lo)
+    invariant len(out) == lo - start
+    decreases len(path) - i
+  {
+    if path[i] == 92 {
+      out = string_push_str(move out, subview(path, lo, i));
+      out = string_push_str(move out, "/");
+      lo = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(path, lo, len(path)));
+  return move out;
+}
+
+pub fn version_eligible(item_kind: i64, via_generated: bool, has_turn_id: bool,
+                        available: bool, change_code: i64) -> bool
+  ensures result == (item_kind == 1 && !via_generated && has_turn_id && available
+    && (change_code == 1 || change_code == 2))
+{
+  return item_kind == 1 && !via_generated && has_turn_id && available
+    && (change_code == 1 || change_code == 2);
+}
+
+pub fn version_key(folder: str, rel: str, turn_id: str) -> String ! alloc
+  requires len(folder) + len(rel) + len(turn_id) + 2 <= 1099511627000
+  ensures len(result) == len(folder) + len(rel) + len(turn_id) + 2
+  ensures result[len(folder)] == 10 && result[len(folder) + len(rel) + 1] == 10
+{
+  let mut out: String = string_with_capacity(len(folder) + len(rel) + len(turn_id) + 2);
+  out = string_push_str(move out, folder);
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, rel);
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, turn_id);
+  return move out;
+}
