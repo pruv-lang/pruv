@@ -619,6 +619,8 @@ Tightened after the debate (`0d3535db`):
   rs/rust+rs/llvm 6,280 cases each 0 unexplained (KD-1), 14/14 mutants; smoke 0.52-0.96x owed to REMEAS-n; win32 byte-preservation contract unproved (LMAPIX-V1).
 - e65 LMAP-IY bench/l3/budgetvoice (Lair 8bd72631 budget-display.ts, speech-text.ts): hand + Pruv, 31,740 cases per back end
   0 unexplained (KD-1), 8/8 mutants; perf smoke only (PC Linux, 0.41-1.02x, taken under PC load), owed to REMEAS-n; LMAPIY-G1/G2.
+- e65 LMAP-IZ bench/l3/recorddialogtext (Lair 8bd72631 desktop/records-text.ts): hand + Pruv, 2,141 cases 0 differences on both
+  back ends, 5/5 mutants; smoke 1.47-9.26x from the per-call Vec<String> entry length scan (LMAPIZ-P1, LMAPGF-P1 family), owed.
 
 ## 9. Toward replacing Lair
 
