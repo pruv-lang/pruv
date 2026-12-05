@@ -14,6 +14,8 @@ const LIST_LIMIT: i64 = 1048576;
 const TEXT_MAX: i64 = 1099511627776;
 const HALF: i64 = 549755813888;
 const TEXT_LIMIT: i64 = 68719476736;
+// Attachments per notice and bytes per attachment name / path (one JSON item then stays below 2^20 bytes).
+const ITEM_LIMIT: i64 = 65536;
 
 // Whether the engine has an `ENGINE_IMAGE_INPUT` entry.
 pub fn has_limit(engine: i64) -> bool
@@ -413,8 +415,9 @@ fn push_json(take out: String, value: str) -> String ! alloc
 fn push_group(take out: String, names: Vec<String>, paths: Vec<String>, modes: [i64], ai: [i64], group: i64, text: str)
   -> String ! alloc
   requires len(paths) == len(names) && len(modes) == len(names) && len(ai) == len(names)
-  requires len(out) <= HALF + 1 && len(text) < TEXT_LIMIT
-  ensures len(result) <= HALF + 1
+  requires len(names) <= ITEM_LIMIT && forall q in 0..len(names): (len(names[q]) <= ITEM_LIMIT && len(paths[q]) <= ITEM_LIMIT)
+  requires len(out) <= HALF && len(text) < TEXT_LIMIT
+  ensures len(result) <= len(out) + len(text) + 3 + 1048576 * len(names)
   ensures len(result) == len(out) || len(result) >= len(out) + len(text) + 36
 {
   let mut o: String = move out;
@@ -424,14 +427,10 @@ fn push_group(take out: String, names: Vec<String>, paths: Vec<String>, modes: [
   while i < len(names)
     invariant 0 <= i && i <= len(names) && len(o) >= start
     invariant first ==> len(o) == start
-    invariant !first ==> (len(o) >= start + len(text) + 36 && len(o) <= HALF)
+    invariant !first ==> (len(o) >= start + len(text) + 36 && len(o) <= start + len(text) + 2 + 1048576 * i)
     decreases len(names) - i
   {
     if (ai[i] != 0) == (group == 1) {
-      // the room guard (never taken below 2^39 bytes; the hand has no such check)
-      if len(o) + 6 * len(vec_get::<String>(names, i)) + 6 * len(vec_get::<String>(paths, i)) + len(text) + 64 > HALF {
-        return move o;
-      }
       if first {
         o = string_push_str(move o, text);
         o = string_push_char(move o, 91);
@@ -462,6 +461,7 @@ fn push_group(take out: String, names: Vec<String>, paths: Vec<String>, modes: [
 pub fn attachment_notice(names: Vec<String>, paths: Vec<String>, modes: [i64], ai: [i64], notice: str, notice_ai: str,
                          clips: str) -> String ! alloc
   requires len(paths) == len(names) && len(modes) == len(names) && len(ai) == len(names)
+  requires len(names) <= ITEM_LIMIT && forall q in 0..len(names): (len(names[q]) <= ITEM_LIMIT && len(paths[q]) <= ITEM_LIMIT)
   requires len(notice) < TEXT_LIMIT && len(notice_ai) < TEXT_LIMIT && len(clips) < TEXT_LIMIT
   ensures len(names) == 0 ==> len(result) == 0
   ensures len(names) > 0 && len(clips) > 0 ==> len(result) >= len(clips) + 2

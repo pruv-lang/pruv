@@ -1,0 +1,35 @@
+// spec: R-6-2b R-6-2d accept
+// runtime requires (`--no-verify`) on both back ends (LGCF-L1, LGCF-L2): a branching i64 callee (@value_if, only
+// the chosen arm runs) and len(v[i]) of a Vec<String> element read in place
+fn cap(engine: i64) -> i64 {
+  if engine == 1 {
+    return 4;
+  }
+  if engine == 2 {
+    return 8;
+  }
+  return 0;
+}
+
+fn total(engine: i64, names: Vec<String>) -> i64
+  requires len(names) <= 1000 && forall q in 0..len(names): len(names[q]) <= cap(engine)
+  ensures result >= 0 && result <= 8000
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && 0 <= t && t <= 8 * i
+    decreases len(names) - i
+  {
+    t = t + len(vec_get::<String>(names, i));
+    i = i + 1;
+  }
+  return t;
+}
+
+fn checksum() -> i64 ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("png"));
+  v = vec_push::<String>(move v, string_from("jpeg"));
+  return total(1, v) * 10 + 2;
+}

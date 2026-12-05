@@ -1,0 +1,21 @@
+// spec: R-6f-9 accept
+// LGLLVM6-V1: a bounded entry (`all_len`) that passes its Vec<String> to another host entry (`head_len`) does not
+// lend its requires to that entry: the host can call `head_len` directly, and its contract reads `items[0]` without
+// bounding every element, so `head_len`'s `__typed` entry keeps the per-element 2^40 loop.
+pub fn head_len(items: Vec<String>) -> i64
+  requires len(items) <= 1000 && (len(items) == 0 || len(items[0]) <= 100)
+  ensures result >= 0
+{
+  if len(items) == 0 {
+    return 0;
+  }
+  return len(vec_get::<String>(items, 0));
+}
+
+pub fn all_len(names: Vec<String>) -> i64
+  requires len(names) <= 1000
+  requires forall k in 0..len(names): len(names[k]) <= 16
+  ensures result >= 0
+{
+  return head_len(names);
+}

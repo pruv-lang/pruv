@@ -177,6 +177,18 @@ pub mod pruv_owned {
             unsafe { pruv_owned_check_v1(&raw, Self::SIZE, Self::ALIGN) };
             Self { raw, element: ::std::marker::PhantomData }
         }
+
+        /// # Safety
+        /// `raw` is a descriptor the linked Pruv code hands over (a result or result field). LG-LLVM-DEBT-3: the Pruv
+        /// runtime allocated it (cap <= 2^40, byte size checked) or it is a taken input that passed
+        /// pruv_owned_check_v1 on entry; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
+        /// ownership fact stays checked inline: a cap 0 descriptor owns nothing, so its data must be null (Drop frees
+        /// a non-null data).
+        #[doc(hidden)]
+        pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self {
+            assert!(raw.cap != 0 || raw.data.is_null(), "pruv: invalid representation: 0 (owned capacity with data)");
+            Self { raw, element: ::std::marker::PhantomData }
+        }
     }
 
     impl<T> Drop for PruvOwned<T> {
@@ -262,7 +274,7 @@ pub fn keep_arrays(p: (pruv_owned::PruvOwned<i64>, pruv_owned::PruvOwned<u16>)) 
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 6];
         pruv_abi_keep_arrays(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
-        (pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
+        (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -275,7 +287,7 @@ pub fn keep_rows(p: (pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::Pruv
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 6];
         pruv_abi_keep_rows(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
-        (pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
+        (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -308,7 +320,7 @@ pub fn keep_text(p: (pruv_owned::PruvOwned<u8>, i64)) -> (pruv_owned::PruvOwned<
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 4];
         pruv_abi_keep_text(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
-        (pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
+        (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -317,7 +329,7 @@ pub fn make_text() -> (pruv_owned::PruvOwned<u8>, i64) {
     unsafe {
         let mut pruv__out = [0i64; 4];
         pruv_abi_make_text(pruv__out.as_mut_ptr());
-        (pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
+        (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -340,7 +352,7 @@ pub fn keep_pair(p: (pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwned<i64>), ok:
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 6];
         pruv_abi_keep_pair(pruv__w_p.as_mut_ptr(), ok as i64, pruv__out.as_mut_ptr());
-        (pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
+        (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -382,7 +394,7 @@ pub fn make_mixed() -> (Coords, (i64, bool), pruv_owned::PruvOwned<u8>) {
     unsafe {
         let mut pruv__out = [0i64; 7];
         pruv_abi_make_mixed(pruv__out.as_mut_ptr());
-        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
+        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -441,7 +453,7 @@ pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> (Coord
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 7];
         pruv_abi_keep_mixed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
-        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_raw(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
+        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
