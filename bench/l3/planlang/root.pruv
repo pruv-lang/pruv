@@ -1,0 +1,73 @@
+pub fn latest_plan(plan_status: [i64]) -> i64
+  ensures -1 <= result && result < len(plan_status)
+  ensures (result == -1) == (forall k in 0..len(plan_status): plan_status[k] == -1)
+  ensures result >= 0 ==> plan_status[result] != -1
+  ensures forall k in result + 1..len(plan_status): plan_status[k] == -1
+{
+    let mut i: i64 = len(plan_status);
+    while i > 0
+        invariant 0 <= i && i <= len(plan_status)
+        invariant forall k in i..len(plan_status): plan_status[k] == -1
+        decreases i
+    {
+        i = i - 1;
+        if plan_status[i] != -1 { return i; }
+    }
+    return -1;
+}
+
+// The postconditions select the first matching id and, when it has a plan,
+// the last turn with a plan. That last turn exists and is at or after the first match.
+pub fn plan_problem(turn_ids: Vec<String>, plan_status: [i64], copied: [bool], plan_turn_id: str) -> i64
+  requires len(turn_ids) == len(plan_status) && len(turn_ids) == len(copied)
+  requires forall k in 0..len(turn_ids): len(turn_ids[k]) <= 1099511627776
+  ensures (forall k in 0..len(turn_ids): !string_eq(turn_ids[k], plan_turn_id)) ==> result == 1
+  ensures forall k in 0..len(turn_ids):
+    (string_eq(turn_ids[k], plan_turn_id) && (forall j in 0..k: !string_eq(turn_ids[j], plan_turn_id))) ==> (
+        (plan_status[k] == -1 ==> result == 1) &&
+        ((plan_status[k] != -1 && copied[k]) ==> result == 2) &&
+        ((plan_status[k] == 2 && !copied[k]) ==> result == 3) &&
+        ((plan_status[k] == 3 && !copied[k]) ==> result == 4) &&
+        ((plan_status[k] != -1 && plan_status[k] != 2 && plan_status[k] != 3 && !copied[k]) ==>
+          (forall j in k..len(turn_ids):
+            (plan_status[j] != -1 && (forall m in j + 1..len(turn_ids): plan_status[m] == -1)) ==> (
+              (!string_eq(turn_ids[j], plan_turn_id) ==> result == 4) &&
+              ((string_eq(turn_ids[j], plan_turn_id) && plan_status[k] != 0) ==> result == 5) &&
+              ((string_eq(turn_ids[j], plan_turn_id) && plan_status[k] == 0) ==> result == 0)))))
+{
+    let mut i: i64 = 0;
+    while i < len(turn_ids)
+        invariant 0 <= i && i <= len(turn_ids)
+        invariant forall k in 0..i: !string_eq(turn_ids[k], plan_turn_id)
+        decreases len(turn_ids) - i
+    {
+        if string_eq(vec_get::<String>(turn_ids, i), plan_turn_id) { break; }
+        i = i + 1;
+    }
+    if i == len(turn_ids) || plan_status[i] == -1 { return 1; }
+    if copied[i] { return 2; }
+    if plan_status[i] == 2 { return 3; }
+    if plan_status[i] == 3 { return 4; }
+    let latest: i64 = latest_plan(plan_status);
+    if latest == -1 || !string_eq(vec_get::<String>(turn_ids, latest), plan_turn_id) { return 4; }
+    if plan_status[i] != 0 { return 5; }
+    return 0;
+}
+
+pub fn previous_language(codes: [i64]) -> i64
+  ensures result == -1 || result >= 0
+  ensures (result == -1) == (forall k in 0..len(codes): codes[k] < 0)
+  ensures forall k in 0..len(codes):
+    (codes[k] >= 0 && (forall j in k + 1..len(codes): codes[j] < 0)) ==> result == codes[k]
+{
+    let mut i: i64 = len(codes);
+    while i > 0
+        invariant 0 <= i && i <= len(codes)
+        invariant forall k in i..len(codes): codes[k] < 0
+        decreases i
+    {
+        i = i - 1;
+        if codes[i] >= 0 { return codes[i]; }
+    }
+    return -1;
+}
