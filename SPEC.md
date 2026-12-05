@@ -2620,9 +2620,11 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Only Pruv constructs values. Both Rust host interfaces expose private fields and derive only Clone and Debug.
   An entry may borrow or take S and return S or Option<S>. LG16/LG23 prove the invariant at return, under
   `is_some` for Option. An entry result of Result with S in either payload (any error type) is `type/entry_signature`.
-  Nested boundary types and inout parameters are excluded; a private legacy function may still take or return `Vec<S>`.
+  Nested boundary types and inout parameters are excluded; in explicit mode a private function may still take or return
+  `Vec<S>` (without explicit mode every function is an entry, so `Vec<S>` is rejected).
   On LLVM, a sealed entry whose signature also has `[f64]` or `Vec<f64>` is `codegen/unsupported_type`, and a taken
-  field buffer with no capacity crosses as null. Private ownership preserves representation facts established at construction,
+  `String` or scalar-vector field buffer with no capacity crosses as null (a taken `Vec<String>` field is a fresh Pruv buffer
+  of capacity at least 1). Private ownership preserves representation facts established at construction,
   allowing consumers to omit field representation checks while still checking their requires clauses.
   The raw C ABI excludes sealed records. On LLVM, a sealed `Vec<String>` field borrows the host element buffer in constant time
   when the host String layout supports the descriptor view. Tests cover [field bounds](tests/spec/r6f_20_sealed_basic.pruv),
