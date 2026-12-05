@@ -584,6 +584,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HU ported activity kind grouping and Git mark rules (Lair 08544590) to bench/l3/actmarks (56152ab6): structure diff 0, 2,908 cases 0 unexplained on rs/rust and rs/llvm, mutants 3/3; smoke (PC Linux) kind_group M rs/llvm 1.65x (hand Rust inlined into the loop, LMAPHB-P1; 1.13x with hand inlining blocked), owed to REMEAS.
 - e65 (cont.): LMAP-HV ported the capture target shape checks and clip sheet drawing (Lair 08544590) to bench/l3/captarget (6fb9b83a): structure diff 0, 958 cases and 42 RGBA buffers 0 differences on rs/rust and rs/llvm, mutants 3/3; smoke (PC Linux) parse_target S rs/llvm 1.52x then 1.38x (cross-object inlining, LMAPHB-P1 family, not profiled), fill_rect/draw_text 0.14-0.72x; over-1.0x cells owed to REMEAS-3.
 - e65 (cont.): LMAP-HW ported the Lair 8bd72631 migration-pick and question-pick rules to bench/l3/pickstate (2dfc674a): rs/rust 2,963 and rs/llvm 2,359 cases 0 unexplained (KD-1), mutants 4/4; choose off on llvm (LMAPHM-G1); smoke, PC Linux: >=1.5x on rs picked_over/picked_counts (entry forall, LMAPHW-P1) and llvm picked_counts/picked_over/pick_thread/dedup (LMAPHW-P1..P3), owed to REMEAS-n.
+- e65 (cont.): LMAP-HY ported the Lair 8bd72631 AI result cuts and transfer paging budgets to bench/l3/pagefit (9fa1e5c9): 3,725 cases 0 mismatches on rs/rust and rs/llvm, 3/3 mutants; smoke (PC Linux) 0.72-1.06x, owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
