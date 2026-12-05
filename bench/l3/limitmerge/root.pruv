@@ -1,0 +1,305 @@
+mod isotime;
+
+pub const JS_TIME_MAX: i64 = 8640000000000000;
+
+pub fn evidence_alive(checked_at: str, minutes: Option<i64>, now: i64) -> bool
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  let mut m: i64 = 0;
+  match minutes {
+    None => { return false; },
+    Some(v) => { m = v; }
+  }
+  let mut checked: i64 = 0;
+  match crate::isotime::ms_from_iso(checked_at) {
+    None => { return false; },
+    Some(v) => { checked = v; }
+  }
+  if m > 200000000000 {
+    return true;
+  }
+  if m < 0 - 200000000000 {
+    return false;
+  }
+  return checked + m * 60000 > now;
+}
+
+pub fn request_only_count() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+pub fn request_only_id(k: i64) -> str ! alloc
+  ensures k == 0 ==> len(result) == 9
+{
+  if k == 0 {
+    return "grok-free";
+  }
+  return "";
+}
+
+fn is_request_only(id: str) -> bool ! alloc
+{
+  let mut k: i64 = 0;
+  while k < request_only_count()
+    invariant 0 <= k
+    decreases request_only_count() - k
+  {
+    if string_eq(id, request_only_id(k)) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// BEGIN PORT
+pub fn window_cap() -> i64
+  ensures result == 12
+{
+    return 12;
+}
+
+pub fn ready_code() -> i64
+  ensures result == 0
+{
+    return 0;
+}
+
+pub fn usage_limit_code() -> i64
+  ensures result == 1
+{
+    return 1;
+}
+
+pub fn safe_count_max() -> i64
+  ensures result == 9007199254740991
+{
+    return 9007199254740991;
+}
+
+pub fn merged_len(n_in: i64, n_kept: i64) -> i64
+  requires 0 <= n_in && 0 <= n_kept
+  ensures 0 <= result && result <= 12
+  ensures n_in >= 12 ==> result == 12
+  ensures n_in < 12 && n_kept >= 12 - n_in ==> result == 12
+  ensures n_in < 12 && n_kept < 12 - n_in ==> result == n_in + n_kept
+{
+    if n_in >= window_cap() {
+        return window_cap();
+    }
+    if n_kept >= window_cap() - n_in {
+        return window_cap();
+    }
+    return n_in + n_kept;
+}
+
+fn window_evidence(checked: str, has_minutes: bool, minutes: i64, now: i64) -> bool
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+    if has_minutes {
+        return evidence_alive(checked, Some(minutes), now);
+    }
+    return false;
+}
+
+fn same_window(id: str, scope: str, other_id: str, other_scope: str) -> bool
+  ensures result == (string_eq(id, other_id) && string_eq(scope, other_scope))
+{
+    return string_eq(id, other_id) && string_eq(scope, other_scope);
+}
+
+pub fn merge_keep(in_ids: Vec<String>, in_scopes: Vec<String>, prev_ids: Vec<String>,
+    prev_scopes: Vec<String>, prev_has_minutes: [bool], prev_minutes: [i64],
+    prev_checked: Vec<String>, full: bool, now: i64) -> Vec<i64> ! alloc
+  requires len(in_ids) == len(in_scopes)
+  requires len(prev_ids) == len(prev_scopes) && len(prev_ids) == len(prev_has_minutes)
+  requires len(prev_ids) == len(prev_minutes) && len(prev_ids) == len(prev_checked)
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+  ensures len(in_ids) >= 12 ==> len(result) == 0
+  ensures len(in_ids) < 12 ==> len(result) <= 12 - len(in_ids)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(prev_ids)
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures forall q in 0..len(result): (forall j in 0..len(in_ids): !string_eq(in_ids[j], prev_ids[result[q]]) || !string_eq(in_scopes[j], prev_scopes[result[q]]))
+  ensures !full && len(in_ids) == 0 && len(prev_ids) <= 12 ==> len(result) == len(prev_ids)
+  ensures !full && len(in_ids) == 0 && len(prev_ids) > 12 ==> len(result) == 12
+{
+    let mut kept: Vec<i64> = vec_new::<i64>();
+    let capacity: i64 = window_cap() - merged_len(len(in_ids), 0);
+    let mut i: i64 = 0;
+    while i < len(prev_ids) && len(kept) < capacity
+      invariant 0 <= i && i <= len(prev_ids)
+      decreases len(prev_ids) - i
+      invariant 0 <= capacity && len(kept) <= capacity
+      invariant forall q in 0..len(kept): 0 <= kept[q] && kept[q] < i
+      invariant forall q in 1..len(kept): kept[q - 1] < kept[q]
+      invariant forall q in 0..len(kept): (forall j in 0..len(in_ids): !string_eq(in_ids[j], prev_ids[kept[q]]) || !string_eq(in_scopes[j], prev_scopes[kept[q]]))
+      invariant !full && len(in_ids) == 0 ==> len(kept) == i
+    {
+        if !full || (is_request_only(vec_get::<String>(prev_ids, i))
+            && window_evidence(vec_get::<String>(prev_checked, i), prev_has_minutes[i], prev_minutes[i], now)) {
+            let mut j: i64 = 0;
+            while j < len(in_ids)
+              invariant 0 <= j && j <= len(in_ids)
+              invariant forall q in 0..j: !string_eq(in_ids[q], prev_ids[i]) || !string_eq(in_scopes[q], prev_scopes[i])
+              decreases len(in_ids) - j
+            {
+                if same_window(vec_get::<String>(in_ids, j), vec_get::<String>(in_scopes, j), vec_get::<String>(prev_ids, i), vec_get::<String>(prev_scopes, i)) {
+                    break;
+                }
+                j = j + 1;
+            }
+            if j == len(in_ids) {
+                kept = vec_push::<i64>(move kept, i);
+            }
+        }
+        i = i + 1;
+    }
+    return move kept;
+}
+
+pub fn has_request_only(ids: Vec<String>) -> bool ! alloc
+{
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      decreases len(ids) - i
+    {
+        if is_request_only(vec_get::<String>(ids, i)) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn without_request_only(ids: Vec<String>) -> Vec<i64> ! alloc
+  ensures len(result) <= len(ids)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(ids)
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+{
+    let mut kept: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      decreases len(ids) - i
+      invariant len(kept) <= i
+      invariant forall q in 0..len(kept): 0 <= kept[q] && kept[q] < i
+      invariant forall q in 1..len(kept): kept[q - 1] < kept[q]
+    {
+        if !is_request_only(vec_get::<String>(ids, i)) {
+            kept = vec_push::<i64>(move kept, i);
+        }
+        i = i + 1;
+    }
+    return move kept;
+}
+
+pub fn released(state: i64, has_reset_at: bool, had_evidence: bool, merged_request_only: bool) -> bool
+  ensures result == (state == 1 && !has_reset_at && had_evidence && !merged_request_only)
+{
+    return state == usage_limit_code() && !has_reset_at && had_evidence && !merged_request_only;
+}
+
+pub fn queried_state(state: i64, has_reset_at: bool, in_ids: Vec<String>, in_scopes: Vec<String>,
+    prev_ids: Vec<String>, prev_scopes: Vec<String>, prev_has_minutes: [bool], prev_minutes: [i64],
+    prev_checked: Vec<String>, now: i64) -> i64 ! alloc
+  requires len(in_ids) == len(in_scopes)
+  requires len(prev_ids) == len(prev_scopes) && len(prev_ids) == len(prev_has_minutes)
+  requires len(prev_ids) == len(prev_minutes) && len(prev_ids) == len(prev_checked)
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+  ensures result == 0 || result == state
+  ensures state != 1 || has_reset_at ==> result == state
+{
+    let kept: Vec<i64> = merge_keep(in_ids, in_scopes, prev_ids, prev_scopes, prev_has_minutes, prev_minutes, prev_checked, true, now);
+    let mut merged_request_only: bool = len(kept) > 0;
+    let mut i: i64 = 0;
+    while i < len(in_ids) && i < window_cap() && !merged_request_only
+      invariant 0 <= i && i <= len(in_ids)
+      decreases len(in_ids) - i
+    {
+        if is_request_only(vec_get::<String>(in_ids, i)) {
+            merged_request_only = true;
+        }
+        i = i + 1;
+    }
+    if released(state, has_reset_at, has_request_only(prev_ids), merged_request_only) {
+        return ready_code();
+    }
+    return state;
+}
+
+pub fn has_live_limit_evidence(ids: Vec<String>, used_full: [bool], has_minutes: [bool],
+    minutes: [i64], checked: Vec<String>, now: i64) -> bool ! alloc
+  requires len(ids) == len(used_full) && len(ids) == len(has_minutes)
+  requires len(ids) == len(minutes) && len(ids) == len(checked)
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+    let mut i: i64 = 0;
+    while i < len(ids)
+      invariant 0 <= i && i <= len(ids)
+      decreases len(ids) - i
+    {
+        if is_request_only(vec_get::<String>(ids, i)) && used_full[i]
+            && window_evidence(vec_get::<String>(checked, i), has_minutes[i], minutes[i], now) {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn state_with_evidence(state: i64, ids: Vec<String>, used_full: [bool], has_minutes: [bool],
+    minutes: [i64], checked: Vec<String>, prev_ids: Vec<String>, prev_used_full: [bool],
+    prev_has_minutes: [bool], prev_minutes: [i64], prev_checked: Vec<String>, now: i64) -> i64 ! alloc
+  requires len(ids) == len(used_full) && len(ids) == len(has_minutes)
+  requires len(ids) == len(minutes) && len(ids) == len(checked)
+  requires len(prev_ids) == len(prev_used_full) && len(prev_ids) == len(prev_has_minutes)
+  requires len(prev_ids) == len(prev_minutes) && len(prev_ids) == len(prev_checked)
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+  ensures result == state || (state == 0 && result == 1)
+{
+    if state == ready_code() && (has_live_limit_evidence(ids, used_full, has_minutes, minutes, checked, now)
+        || has_live_limit_evidence(prev_ids, prev_used_full, prev_has_minutes, prev_minutes, prev_checked, now)) {
+        return usage_limit_code();
+    }
+    return state;
+}
+
+pub fn reset_count_ok(is_int: bool, count: i64) -> bool
+  ensures result == (is_int && 0 <= count && count <= 9007199254740991)
+{
+    return is_int && 0 <= count && count <= safe_count_max();
+}
+
+pub fn usable_credit(status: str, reset_type: str, at_is_int: bool, at: i64) -> bool
+  ensures result == (string_eq(status, "available") && string_eq(reset_type, "codexRateLimits") && at_is_int && 0 < at && at <= 9007199254740991)
+{
+    return string_eq(status, "available") && string_eq(reset_type, "codexRateLimits") && at > 0 && reset_count_ok(at_is_int, at);
+}
+
+pub fn reset_credits_earliest(statuses: Vec<String>, reset_types: Vec<String>, at_is_int: [bool],
+    ats: [i64]) -> i64 ! alloc
+  requires len(statuses) == len(reset_types) && len(statuses) == len(at_is_int) && len(statuses) == len(ats)
+  ensures 0 <= result && result <= 9007199254740991
+  ensures forall q in 0..len(statuses): (string_eq(statuses[q], "available") && string_eq(reset_types[q], "codexRateLimits") && at_is_int[q] && 0 < ats[q] && ats[q] <= 9007199254740991) ==> 0 < result && result <= ats[q]
+  ensures result > 0 ==> (exists q in 0..len(statuses): string_eq(statuses[q], "available") && string_eq(reset_types[q], "codexRateLimits") && at_is_int[q] && 0 < ats[q] && ats[q] <= 9007199254740991 && ats[q] == result)
+{
+    let mut earliest: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(statuses)
+      invariant 0 <= i && i <= len(statuses)
+      decreases len(statuses) - i
+      invariant 0 <= earliest && earliest <= 9007199254740991
+      invariant forall q in 0..i: (string_eq(statuses[q], "available") && string_eq(reset_types[q], "codexRateLimits") && at_is_int[q] && 0 < ats[q] && ats[q] <= 9007199254740991) ==> 0 < earliest && earliest <= ats[q]
+      invariant earliest > 0 ==> (exists q in 0..i: string_eq(statuses[q], "available") && string_eq(reset_types[q], "codexRateLimits") && at_is_int[q] && 0 < ats[q] && ats[q] <= 9007199254740991 && ats[q] == earliest)
+    {
+        if usable_credit(vec_get::<String>(statuses, i), vec_get::<String>(reset_types, i), at_is_int[i], ats[i])
+            && (earliest == 0 || ats[i] < earliest) {
+            earliest = ats[i];
+        }
+        i = i + 1;
+    }
+    return earliest;
+}
