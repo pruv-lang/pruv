@@ -1,0 +1,446 @@
+pub fn sample_newest() -> i64 ensures result == 8 { return 8; }
+pub fn codex_scan_ms() -> i64 ensures result == 120000 { return 120000; }
+pub fn codex_page() -> i64 ensures result == 50 { return 50; }
+pub fn codex_head_bytes() -> i64 ensures result == 16384 { return 16384; }
+
+pub fn codex_fallback_code(code: str) -> bool
+  ensures result == (string_eq(code, "engine-missing") || string_eq(code, "codex-unsupported") || string_eq(code, "read-failed"))
+{
+  return string_eq(code, "engine-missing") || string_eq(code, "codex-unsupported") || string_eq(code, "read-failed");
+}
+
+pub fn keep_newest(inout times: [i64], inout ids: [i64], count: i64, mtime: i64, id: i64) -> i64
+  requires len(times) == len(ids) && 0 <= count && count <= len(times)
+  ensures count < len(times) ==> result == count + 1
+  ensures count == len(times) ==> result == count
+  ensures count == 0 && len(times) > 0 ==> times[0] == mtime && ids[0] == id
+{
+  let cap: i64 = len(times);
+  if cap == 0 { return 0; }
+  if count == cap && times[cap - 1] >= mtime { return cap; }
+  let start: i64 = min(count, cap - 1);
+  let mut at: i64 = start;
+  while at > 0 && times[at - 1] < mtime
+    invariant 0 <= at && at < cap && at <= count && cap == len(times) && cap == len(ids)
+    decreases at
+  {
+    times[at] = times[at - 1];
+    ids[at] = ids[at - 1];
+    at = at - 1;
+  }
+  times[at] = mtime;
+  ids[at] = id;
+  return start + 1;
+}
+
+fn min(a: i64, b: i64) -> i64 ensures (a <= b ==> result == a) && (a > b ==> result == b) {
+  if a <= b { return a; }
+  return b;
+}
+fn max(a: i64, b: i64) -> i64 ensures (a >= b ==> result == a) && (a < b ==> result == b) {
+  if a >= b { return a; }
+  return b;
+}
+
+pub fn share_out(total: i64, weights: [i64]) -> Vec<i64> ! alloc
+  ensures len(result) == 0 || len(result) == len(weights)
+  ensures (total < 0 || total > 1073741824 || len(weights) > 1048576) ==> len(result) == 0
+  ensures len(weights) == 1 && weights[0] > 0 && weights[0] <= 1048576 && 0 <= total && total <= 1073741824 ==> len(result) == 1 && result[0] == total
+{
+  let n: i64 = len(weights);
+  if total < 0 || total > 1073741824 || n > 1048576 { return vec_new::<i64>(); }
+  let mut sum: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= sum && sum <= 1048576 * i
+    invariant n == 1 && i == 1 ==> sum == weights[0]
+    decreases n - i
+  {
+    let w: i64 = weights[i];
+    if w < 0 || w > 1048576 { return vec_new::<i64>(); }
+    sum = sum + w;
+    i = i + 1;
+  }
+  if sum == 0 { return vec_new::<i64>(); }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n);
+  let mut given: i64 = 0;
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i && 0 <= given && given <= total
+    invariant n == 1 && i == 0 ==> given == 0
+    invariant n == 1 && i == 1 ==> out[0] == total
+    decreases n - i
+  {
+    let w: i64 = weights[i];
+    if w < 0 || w > 1048576 { return vec_new::<i64>(); }
+    let mut part: i64 = total - given;
+    if i + 1 < n {
+      part = min(part, (2 * total * w + sum) / (2 * sum));
+    }
+    out = vec_push::<i64>(move out, part);
+    given = given + part;
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn append_row(take out: Vec<i64>, first: i64, count: i64, lair: i64, human: i64,
+              has_last: i64, last_ms: i64) -> Vec<i64> ! alloc
+  requires len(out) <= 1099511627770
+  ensures len(result) == len(out) + 6
+  ensures result[len(out)] == first && result[len(out) + 1] == count && result[len(out) + 2] == lair
+  ensures result[len(out) + 3] == human && result[len(out) + 4] == has_last && result[len(out) + 5] == last_ms
+{
+  let mut row: Vec<i64> = move out;
+  row = vec_push::<i64>(move row, first);
+  row = vec_push::<i64>(move row, count);
+  row = vec_push::<i64>(move row, lair);
+  row = vec_push::<i64>(move row, human);
+  row = vec_push::<i64>(move row, has_last);
+  row = vec_push::<i64>(move row, last_ms);
+  return move row;
+}
+
+fn flag(value: bool) -> i64 ensures (value ==> result == 1) && (!value ==> result == 0) {
+  if value { return 1; }
+  return 0;
+}
+
+// Mode 0 samples, mode 1 Codex, mode 2 Opencode.
+fn grouped_rows(mode: i64, total: i64, lair_total: i64, folders: Vec<String>,
+                selected: [i64], human: [i64], has_time: [i64], times: [i64]) -> Vec<i64> ! alloc
+  requires len(folders) <= 183251937962 && len(folders) == len(selected) && len(folders) == len(times)
+  requires mode != 2 ==> len(folders) == len(human)
+  requires mode == 1 ==> len(folders) == len(has_time)
+  ensures len(result) % 6 == 0
+  ensures len(folders) == 0 && mode != 0 ==> len(result) == 0
+  ensures len(folders) == 0 && mode == 0 ==> len(result) == 6 && result[0] == -1 && result[1] == total && result[2] == lair_total && result[3] == 0 && result[4] == 0 && result[5] == 0
+{
+  let n: i64 = len(folders);
+  let mut groups: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut first: Vec<i64> = vec_new::<i64>();
+  let mut counts: Vec<i64> = vec_new::<i64>();
+  let mut lairs: Vec<i64> = vec_new::<i64>();
+  let mut humans: Vec<i64> = vec_new::<i64>();
+  let mut newest: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(groups) <= i && len(first) <= i
+    invariant len(counts) == len(first) && len(lairs) == len(first) && len(humans) == len(first) && len(newest) == len(first)
+    invariant forall j in 0..len(first): 0 <= counts[j] && counts[j] <= i && 0 <= lairs[j] && lairs[j] <= i && 0 <= humans[j] && humans[j] <= i
+    decreases n - i
+  {
+    if mode != 0 || selected[i] == 1 {
+      let bound: i64 = flag(mode != 0 && selected[i] == 1);
+      let person: i64 = flag(mode == 2 || human[i] == 1);
+      let mut last: i64 = 0;
+      if mode != 1 || has_time[i] == 1 { last = max(times[i], 0); }
+      match map_get::<ref str, i64>(groups, vec_get::<String>(folders, i)) {
+        None => {
+          groups = map_insert::<ref str, i64>(move groups, vec_get::<String>(folders, i), len(first));
+          first = vec_push::<i64>(move first, i);
+          counts = vec_push::<i64>(move counts, 1);
+          lairs = vec_push::<i64>(move lairs, bound);
+          humans = vec_push::<i64>(move humans, person);
+          newest = vec_push::<i64>(move newest, last);
+        }
+        Some(at) => {
+          if at < 0 || at >= len(first) { return vec_new::<i64>(); }
+          let count: i64 = vec_get::<i64>(counts, at) + 1;
+          let bound_count: i64 = vec_get::<i64>(lairs, at) + bound;
+          let human_count: i64 = vec_get::<i64>(humans, at) + person;
+          let latest: i64 = max(vec_get::<i64>(newest, at), last);
+          let old_count: i64 = replace(inout counts[at], count);
+          let old_bound: i64 = replace(inout lairs[at], bound_count);
+          let old_human: i64 = replace(inout humans[at], human_count);
+          let old_last: i64 = replace(inout newest[at], latest);
+        }
+      }
+    }
+    i = i + 1;
+  }
+  let m: i64 = len(first);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if mode == 0 && m == 0 {
+    let mut last: i64 = 0;
+    let mut people: i64 = 0;
+    i = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 0 <= people && people <= i && last >= 0
+      invariant i == 0 ==> last == 0
+      decreases n - i
+    {
+      last = max(last, times[i]);
+      people = people + flag(human[i] == 1);
+      i = i + 1;
+    }
+    vec_reserve::<i64>(inout out, 6);
+    return append_row(move out, -1, total, lair_total, people, flag(last > 0), last);
+  }
+  if mode == 0 {
+    lairs = share_out(lair_total, counts);
+    counts = share_out(total, counts);
+    if len(counts) != m || len(lairs) != m { return move out; }
+  }
+  vec_reserve::<i64>(inout out, 6 * m);
+  i = 0;
+  while i < m
+    invariant 0 <= i && i <= m && len(out) == 6 * i
+    decreases m - i
+  {
+    let last: i64 = vec_get::<i64>(newest, i);
+    out = append_row(move out, vec_get::<i64>(first, i), vec_get::<i64>(counts, i), min(vec_get::<i64>(lairs, i), vec_get::<i64>(counts, i)), vec_get::<i64>(humans, i),
+                     flag(mode == 0 || last > 0), last);
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn add_sampled(total: i64, lair_total: i64, has_cwd: [i64], cwds: Vec<String>,
+                   human: [i64], mtimes: [i64]) -> Vec<i64> ! alloc
+  requires len(cwds) <= 183251937962 && len(cwds) == len(has_cwd) && len(cwds) == len(human) && len(cwds) == len(mtimes)
+  ensures len(result) % 6 == 0
+  ensures len(cwds) == 0 ==> len(result) == 6 && result[0] == -1 && result[1] == total && result[2] == lair_total && result[3] == 0 && result[4] == 0 && result[5] == 0
+{
+  let empty: ref [i64] = [];
+  return grouped_rows(0, total, lair_total, cwds, has_cwd, human, empty, mtimes);
+}
+
+pub fn tally_rows(folders: Vec<String>, lair: [i64], human: [i64], has_time: [i64],
+                  times: [i64]) -> Vec<i64> ! alloc
+  requires len(folders) <= 183251937962 && len(folders) == len(lair) && len(folders) == len(human) && len(folders) == len(has_time) && len(folders) == len(times)
+  ensures len(result) % 6 == 0
+  ensures len(folders) == 0 ==> len(result) == 0
+{
+  return grouped_rows(1, 0, 0, folders, lair, human, has_time, times);
+}
+
+pub fn opencode_rows(directories: Vec<String>, bound: [i64], updated_ms: [i64]) -> Vec<i64> ! alloc
+  requires len(directories) <= 183251937962 && len(directories) == len(bound) && len(directories) == len(updated_ms)
+  ensures len(result) % 6 == 0
+  ensures len(directories) == 0 ==> len(result) == 0
+{
+  let empty: ref [i64] = [];
+  return grouped_rows(2, 0, 0, directories, bound, empty, empty, updated_ms);
+}
+
+fn matches_at(bytes: [u8], at: i64, needle: [u8]) -> bool
+  ensures result == (0 <= at && at <= len(bytes) && len(needle) <= len(bytes) - at &&
+    (forall k in 0..len(needle): bytes[at + k] == needle[k]))
+{
+  if at < 0 || at > len(bytes) || len(needle) > len(bytes) - at { return false; }
+  let mut i: i64 = 0;
+  while i < len(needle)
+    invariant 0 <= i && i <= len(needle)
+    invariant forall k in 0..i: bytes[at + k] == needle[k]
+    decreases len(needle) - i
+  {
+    if bytes[at + i] != needle[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn claude_human(has_entrypoint: bool, entrypoint: str) -> bool
+  ensures result == (!has_entrypoint || !(len(entrypoint) >= 3 && entrypoint[0] == 115 && entrypoint[1] == 100 && entrypoint[2] == 107))
+{
+  return !has_entrypoint || !matches_at(str_bytes(entrypoint), 0, str_bytes("sdk"));
+}
+
+pub fn codex_automated(has_originator: bool, originator: str, source_kind: i64, source: str) -> bool
+  ensures result == ((has_originator && len(originator) >= 4 && originator[0] == 108 && originator[1] == 97 && originator[2] == 105 && originator[3] == 114) ||
+    (source_kind == 1 && string_eq(source, "exec")) || source_kind == 2)
+{
+  return (has_originator && matches_at(str_bytes(originator), 0, str_bytes("lair")))
+    || (source_kind == 1 && string_eq(source, "exec")) || source_kind == 2;
+}
+
+pub fn server_thread_keep(is_record: bool, ephemeral_true: bool, id: str, id_valid: bool, cwd: str) -> bool
+  ensures result == (is_record && !ephemeral_true && len(id) > 0 && id_valid && len(cwd) > 0)
+{
+  return is_record && !ephemeral_true && len(id) > 0 && id_valid && len(cwd) > 0;
+}
+
+pub fn rollout_keep(session_meta: bool, id: str, id_valid: bool, cwd: str) -> bool
+  ensures result == (session_meta && len(id) > 0 && id_valid && len(cwd) > 0)
+{
+  return session_meta && len(id) > 0 && id_valid && len(cwd) > 0;
+}
+
+pub fn is_session_meta(head: str) -> bool
+  ensures len(head) < 21 ==> !result
+  ensures string_eq(head, "\"type\":\"session_meta\"") ==> result
+{
+  let bytes: ref [u8] = str_bytes(head);
+  let mut i: i64 = 0;
+  while i < len(bytes)
+    invariant 0 <= i && i <= len(bytes)
+    invariant string_eq(head, "\"type\":\"session_meta\"") ==> i == 0
+    decreases len(bytes) - i
+  {
+    if matches_at(bytes, i, str_bytes("\"type\":\"session_meta\"")) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn source_is_object(head: str) -> bool
+  ensures len(head) < 10 ==> !result
+  ensures string_eq(head, "\"source\":{") ==> result
+{
+  let bytes: ref [u8] = str_bytes(head);
+  let mut i: i64 = 0;
+  while i < len(bytes)
+    invariant 0 <= i && i <= len(bytes)
+    invariant string_eq(head, "\"source\":{") ==> i == 0
+    decreases len(bytes) - i
+  {
+    if matches_at(bytes, i, str_bytes("\"source\":")) {
+      let mut j: i64 = i + 9;
+      while j < len(bytes) && (bytes[j] == 32 || (9 <= bytes[j] && bytes[j] <= 13))
+        invariant i + 9 <= j && j <= len(bytes)
+        invariant string_eq(head, "\"source\":{") ==> j == 9
+        decreases len(bytes) - j
+      {
+        j = j + 1;
+      }
+      if j < len(bytes) && bytes[j] == 123 { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn quote_end(bytes: [u8], start: i64) -> i64
+  requires 0 <= start && start <= len(bytes)
+  ensures start <= result && result <= len(bytes)
+  ensures start < len(bytes) && bytes[start] == 34 ==> result == start
+{
+  let mut i: i64 = start;
+  while i < len(bytes)
+    invariant start <= i && i <= len(bytes)
+    invariant start < len(bytes) && bytes[start] == 34 ==> i == start
+    decreases len(bytes) - i
+  {
+    if bytes[i] == 34 { return i; }
+    if bytes[i] == 92 {
+      i = i + 1;
+      // U+2028 and U+2029 also terminate a JavaScript regex dot match.
+      if i == len(bytes) || bytes[i] == 10 || bytes[i] == 13
+        || (len(bytes) - i >= 3 && bytes[i] == 226 && bytes[i + 1] == 128
+          && (bytes[i + 2] == 168 || bytes[i + 2] == 169)) {
+        return len(bytes);
+      }
+    }
+    i = i + 1;
+  }
+  return len(bytes);
+}
+
+fn hex_quad(bytes: [u8], start: i64, end: i64) -> i64
+  requires 0 <= start
+  ensures -1 <= result && result <= 65535
+{
+  if end > len(bytes) || start > end || end - start < 4 { return -1; }
+  let mut value: i64 = 0;
+  let mut i: i64 = 0;
+  while i < 4
+    invariant 0 <= i && i <= 4
+    invariant 0 <= value && value <= 65535
+    invariant (i == 0 ==> value == 0) && (i == 1 ==> value <= 15) && (i == 2 ==> value <= 255) && (i == 3 ==> value <= 4095)
+    decreases 4 - i
+  {
+    let b: u8 = bytes[start + i];
+    let mut digit: i64 = 0;
+    if 48 <= b && b <= 57 { digit = i64(b) - 48; }
+    else if 97 <= b && b <= 102 { digit = i64(b) - 97 + 10; }
+    else if 65 <= b && b <= 70 { digit = i64(b) - 65 + 10; }
+    else { return -1; }
+    value = value * 16 + digit;
+    i = i + 1;
+  }
+  return value;
+}
+
+fn decode(head: str, start: i64, end: i64) -> Option<String> ! alloc
+  requires 4 <= start && start <= end && end < len(head)
+  ensures start == end ==> is_some(result)
+{
+  let bytes: ref [u8] = str_bytes(head);
+  let mut out: String = string_new();
+  let mut i: i64 = start;
+  while i < end
+    invariant start <= i && i <= end && len(out) <= i - start
+    decreases end - i
+  {
+    if bytes[i] < 32 { return None; }
+    if bytes[i] != 92 {
+      let lo: i64 = i;
+      i = i + 1;
+      while i < end && bytes[i] >= 32 && bytes[i] != 92
+        invariant lo < i && i <= end
+        decreases end - i
+      {
+        i = i + 1;
+      }
+      if !is_char_boundary(head, lo) || !is_char_boundary(head, i) { return None; }
+      out = string_push_str(move out, subview(head, lo, i));
+      continue;
+    }
+    i = i + 1;
+    if i == end { return None; }
+    let escape: u8 = bytes[i];
+    i = i + 1;
+    let mut scalar: i64 = i64(escape);
+    if escape == 98 { scalar = 8; }
+    else if escape == 102 { scalar = 12; }
+    else if escape == 110 { scalar = 10; }
+    else if escape == 114 { scalar = 13; }
+    else if escape == 116 { scalar = 9; }
+    else if escape == 117 {
+      scalar = hex_quad(bytes, i, end);
+      if scalar < 0 || end - i < 4 { return None; }
+      i = i + 4;
+      if 55296 <= scalar && scalar <= 56319 && end - i >= 6 && bytes[i] == 92 && bytes[i + 1] == 117 {
+        let low: i64 = hex_quad(bytes, i + 2, end);
+        if 56320 <= low && low <= 57343 {
+          scalar = 65536 + (scalar - 55296) * 1024 + low - 56320;
+          i = i + 6;
+        }
+      }
+      if 55296 <= scalar && scalar <= 57343 { scalar = 65533; }
+    } else if escape != 34 && escape != 92 && escape != 47 {
+      return None;
+    }
+    assert scalar < 128 || escape == 117;
+    out = string_push_char(move out, scalar);
+  }
+  return Some(move out);
+}
+
+pub fn head_field(head: str, key: str) -> Option<String> ! alloc
+  ensures len(head) < 5 ==> !is_some(result)
+  ensures string_eq(head, "\"id\":\"\"") && string_eq(key, "id") ==> is_some(result)
+{
+  let bytes: ref [u8] = str_bytes(head);
+  let key_bytes: ref [u8] = str_bytes(key);
+  let n: i64 = len(bytes);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant string_eq(head, "\"id\":\"\"") && string_eq(key, "id") ==> i == 0
+    decreases n - i
+  {
+    if bytes[i] == 34 && matches_at(bytes, i + 1, key_bytes) && n - i - 1 - len(key_bytes) >= 3 {
+      let suffix: i64 = i + 1 + len(key_bytes);
+      if matches_at(bytes, suffix, str_bytes("\":\"")) {
+        let start: i64 = suffix + 3;
+        let end: i64 = quote_end(bytes, start);
+        if end < n { return decode(head, start, end); }
+      }
+    }
+    i = i + 1;
+  }
+  return None;
+}
