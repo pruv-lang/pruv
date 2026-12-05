@@ -89,3 +89,14 @@ Perf is a smoke run only (not accepted, owed to REMEAS-n), median Pruv/hand:
 |---|---:|---:|
 | L walk, 10,000 messages | 0.984 | off (LMAPHM-G1) |
 | M files, 10,000 paths | 1.013 | 0.653 |
+
+## Perf (PC Linux, REMEAS-6, K=5)
+
+Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.5-1.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | L walk | 1.008 (0.969-1.026) | noise band (over median) |
+| rs/rust | M files | 1.020 (1.017-1.031) | over hand in every run |
+| rs/llvm | M files | 0.646 (0.630-0.677) | at or under hand |
