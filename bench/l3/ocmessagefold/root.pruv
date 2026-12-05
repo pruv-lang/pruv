@@ -1,0 +1,367 @@
+// Units a byte adds (copied unchanged from bench/l3/chunks `width`): 0 for a continuation byte (128..=191), 2 for a
+// 4-byte lead (a surrogate pair), else 1.
+fn width(c: i64) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// JS `\s` at byte `i`: the byte length of the char there if it is one of TAB, LF, VT, FF, CR, SP, U+00A0, U+1680,
+// U+2000..=U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF, else 0.
+fn space_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures (result == 1) == (s[i] == 32 || (s[i] >= 9 && s[i] <= 13))
+  ensures (result == 2) == (s[i] == 194 && i + 1 < len(s) && s[i + 1] == 160)
+  ensures (result == 3) == (i + 2 < len(s) && ((s[i] == 226 && s[i + 1] == 128 && ((s[i + 2] >= 128 && s[i + 2] <= 138) || s[i + 2] == 168 || s[i + 2] == 169 || s[i + 2] == 175)) || (s[i] == 226 && s[i + 1] == 129 && s[i + 2] == 159) || (s[i] == 225 && s[i + 1] == 154 && s[i + 2] == 128) || (s[i] == 227 && s[i + 1] == 128 && s[i + 2] == 128) || (s[i] == 239 && s[i + 1] == 187 && s[i + 2] == 191)))
+{
+  let n: i64 = len(s);
+  let c: i64 = s[i];
+  if c < 128 {
+    if c == 32 || (c >= 9 && c <= 13) {
+      return 1;
+    }
+    return 0;
+  }
+  if c == 194 {
+    if i + 1 < n && s[i + 1] == 160 {
+      return 2;
+    }
+    return 0;
+  }
+  if i + 2 >= n {
+    return 0;
+  }
+  let d: i64 = s[i + 1];
+  let e: i64 = s[i + 2];
+  if c == 226 {
+    if d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) {
+      return 3;
+    }
+    if d == 129 && e == 159 {
+      return 3;
+    }
+    return 0;
+  }
+  if (c == 225 && d == 154 && e == 128) || (c == 227 && d == 128 && e == 128) || (c == 239 && d == 187 && e == 191) {
+    return 3;
+  }
+  return 0;
+}
+
+// oneLine(text, max): `text.replace(/\s+/g, ' ').trim().slice(0, max)` in one pass. A non-space run is pushed as one
+// borrowed copy, a gap between runs as one ' ' (only once a later run starts: so no leading or trailing space), and
+// the pass stops at the first char that would pass `max` UTF-16 units (a 4-byte char that would split stops before
+// it: KD-1).
+pub fn one_line(text: str, max: i64) -> String ! alloc
+  requires 0 <= max && len(text) <= 1099511627772
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) <= max ==> len(result) == len(text))
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) > max ==> len(result) == max)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_new();
+  let mut units: i64 = 0;
+  let mut gap: bool = false;
+  let mut run: bool = false;
+  let mut end: i64 = n;
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= a && a <= i && i <= n && end <= n && 0 <= units && units <= max && units <= 2 * i && (gap ==> units + 2 <= 2 * i)
+    invariant end < n ==> (i == n && (text[end] < 128 || text[end] >= 192))
+    invariant run ==> (is_char_boundary(text, a) && a <= end && len(out) <= a && !gap)
+    invariant !run ==> len(out) <= i
+    invariant gap ==> len(out) < i
+    invariant (forall k in 0..n: text[k] > 32 && text[k] < 127) ==> (len(out) == 0 && !gap && (((i > 0 && end == n) || (0 < end && end < n)) ==> (run && a == 0)) && (end == n ==> units == i) && (end < n ==> (units == max && end == max)))
+    decreases n - i
+  {
+    let c: i64 = text[i];
+    if c >= 128 && c < 192 {
+      i = i + 1;
+    } else {
+      let w: i64 = space_at(text, i);
+      if w > 0 {
+        if run {
+          out = string_push_str(move out, subview(text, a, i));
+          run = false;
+          gap = true;
+        }
+        i = i + w;
+      } else if gap && units >= max {
+        end = i;
+        i = n;
+      } else {
+        if gap {
+          out = string_push_char(move out, 32);
+          units = units + 1;
+          gap = false;
+        }
+        let u: i64 = width(c);
+        if units + u > max {
+          end = i;
+          i = n;
+        } else {
+          if !run {
+            a = i;
+            run = true;
+          }
+          units = units + u;
+          i = i + 1;
+        }
+      }
+    }
+  }
+  if run {
+    out = string_push_str(move out, subview(text, a, end));
+  }
+  return move out;
+}
+
+
+pub fn open_window_ms() -> i64
+  ensures result == 120000
+{
+  return 120000;
+}
+
+pub fn maybe_open(updated_ms: i64, now: i64) -> bool
+  requires 0 <= now && now <= 9007199254740991 && updated_ms <= 9007199254740991
+  ensures result == (updated_ms > 0 && now - updated_ms < 120000)
+{
+  return updated_ms > 0 && now - updated_ms < open_window_ms();
+}
+
+pub fn folder_key(folder: str, win32: bool) -> String ! alloc
+  requires len(folder) <= 1099511627772
+  ensures len(result) <= len(folder)
+  ensures !win32 ==> (forall k in 0..len(result): result[k] == folder[k])
+  ensures win32 ==> (forall k in 0..len(result): (folder[k] == 47 ==> result[k] == 92))
+  ensures (forall k in 0..len(folder): folder[k] == 47 || (win32 && folder[k] == 92)) ==> len(result) == len(folder)
+  ensures (exists k in 0..len(folder): folder[k] != 47 && (!win32 || folder[k] != 92)) ==> (len(result) > 0 && result[len(result) - 1] != 47 && (!win32 || result[len(result) - 1] != 92) && (forall k in len(result)..len(folder): folder[k] == 47 || (win32 && folder[k] == 92)))
+{
+  let n: i64 = len(folder);
+  let mut end: i64 = n;
+  while end > 0 && (folder[end - 1] == 47 || (win32 && folder[end - 1] == 92))
+    invariant 0 <= end && end <= n && is_char_boundary(folder, end)
+    invariant forall k in end..n: folder[k] == 47 || (win32 && folder[k] == 92)
+    decreases end
+  {
+    end = end - 1;
+  }
+  if end == 0 { end = n; }
+  assert (forall k in 0..len(folder): folder[k] == 47 || (win32 && folder[k] == 92)) ==> end == n;
+  assert (exists k in 0..len(folder): folder[k] != 47 && (!win32 || folder[k] != 92)) ==> (end > 0 && folder[end - 1] != 47 && (!win32 || folder[end - 1] != 92) && (forall k in end..n: folder[k] == 47 || (win32 && folder[k] == 92)));
+  if !win32 {
+    return string_from(subview(folder, 0, end));
+  }
+  let mut out: String = string_with_capacity(end);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= start && start <= i && i <= end && len(out) == start
+    invariant is_char_boundary(folder, start)
+    invariant start > 0 ==> folder[start - 1] == 47
+    invariant forall k in start..i: folder[k] != 47
+    invariant forall k in 0..start: folder[k] == 47 ==> out[k] == 92
+    decreases end - i
+  {
+    if folder[i] == 47 {
+      out = string_push_str(move out, subview(folder, start, i));
+      assert forall k in 0..i: folder[k] == 47 ==> out[k] == 92;
+      out = string_push_char(move out, 92);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  assert (end > 0 && folder[end - 1] != 47) ==> start < end;
+  out = string_push_str(move out, subview(folder, start, end));
+  assert start < end ==> out[end - 1] == folder[end - 1];
+  assert forall k in 0..end: folder[k] == 47 ==> out[k] == 92;
+  return move out;
+}
+
+fn has_prefix(s: str, p: str) -> bool
+  ensures result ==> (len(p) <= len(s) && (len(p) > 0 ==> s[0] == p[0]))
+{
+  if len(s) < len(p) { return false; }
+  let mut i: i64 = 0;
+  while i < len(p)
+    invariant 0 <= i && i <= len(p)
+    invariant i > 0 ==> s[0] == p[0]
+    decreases len(p) - i
+  {
+    if s[i] != p[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn clean_title(title: str) -> String ! alloc
+  requires len(title) <= 1099511627772
+  ensures len(result) <= len(title)
+  ensures len(title) == 0 ==> len(result) == 0
+  ensures (len(title) > 0 && title[0] != 78 && title[0] != 67 && (forall k in 0..len(title): title[k] > 32 && title[k] < 127)) ==> ((len(title) <= 120 ==> len(result) == len(title)) && (len(title) > 120 ==> len(result) == 120))
+{
+  if len(title) == 0 || has_prefix(title, "New session - ") || has_prefix(title, "Child session - ") {
+    return string_new();
+  }
+  return one_line(title, 120);
+}
+
+pub fn is_blank(s: str) -> bool
+  ensures len(s) == 0 ==> result
+  ensures (len(s) > 0 && 33 <= s[0] && s[0] <= 126) ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    invariant (len(s) > 0 && 33 <= s[0] && s[0] <= 126) ==> i == 0
+    decreases len(s) - i
+  {
+    let w: i64 = space_at(s, i);
+    if w == 0 { return false; }
+    i = i + w;
+  }
+  return true;
+}
+
+fn part_picked(types: [i64], texts: Vec<String>, synthetic: [i64], ignored: [i64], i: i64, skip_marked: bool) -> bool
+  requires 0 <= i && i < len(types) && len(types) == len(texts) && len(types) == len(synthetic) && len(types) == len(ignored)
+  ensures result ==> len(texts[i]) > 0
+  ensures (types[i] == 1 && !skip_marked && len(texts[i]) > 0 && 33 <= texts[i][0] && texts[i][0] <= 126) ==> result
+{
+  return types[i] == 1 && !is_blank(vec_get::<String>(texts, i)) && !(skip_marked && (synthetic[i] == 1 || ignored[i] == 1));
+}
+
+pub fn text_of(types: [i64], texts: Vec<String>, synthetic: [i64], ignored: [i64], lo: i64, hi: i64, skip_marked: bool) -> String ! alloc
+  requires len(types) == len(texts) && len(types) == len(synthetic) && len(types) == len(ignored) && len(types) < 1073741824
+  requires 0 <= lo && lo <= hi && hi <= len(types)
+  ensures lo == hi ==> len(result) == 0
+  ensures (hi == lo + 1 && types[lo] == 1 && !skip_marked && len(texts[lo]) > 0 && 33 <= texts[lo][0] && texts[lo][0] <= 126) ==> len(result) == len(texts[lo])
+{
+  let limit: i64 = 1099511627776;
+  let mut size: i64 = 0;
+  let end: i64 = hi;
+  let mut i: i64 = lo;
+  while i < end
+    invariant lo <= i && i <= end && 0 <= size && size <= limit
+    invariant i == lo ==> size == 0
+    invariant (hi == lo + 1 && types[lo] == 1 && !skip_marked && len(texts[lo]) > 0 && 33 <= texts[lo][0] && texts[lo][0] <= 126 && i == hi) ==> size == len(texts[lo])
+    decreases end - i
+  {
+    if part_picked(types, texts, synthetic, ignored, i, skip_marked) {
+      let mut gap: i64 = 0;
+      if size > 0 { gap = 2; }
+      let text: ref str = vec_get::<String>(texts, i);
+      if size + gap > limit || len(text) > limit - size - gap {
+        return string_new();
+      }
+      size = size + gap + len(text);
+    }
+    i = i + 1;
+  }
+  let mut out: String = string_with_capacity(size);
+  i = lo;
+  while i < end
+    invariant lo <= i && i <= end && len(out) <= size
+    invariant i == lo ==> len(out) == 0
+    invariant (hi == lo + 1 && types[lo] == 1 && !skip_marked && len(texts[lo]) > 0 && 33 <= texts[lo][0] && texts[lo][0] <= 126 && i == hi) ==> len(out) == len(texts[lo])
+    decreases end - i
+  {
+    if part_picked(types, texts, synthetic, ignored, i, skip_marked) {
+      let text: ref str = vec_get::<String>(texts, i);
+      let mut gap: i64 = 0;
+      if len(out) > 0 { gap = 2; }
+      if len(out) + gap > size || len(text) > size - len(out) - gap {
+        return string_new();
+      }
+      if gap > 0 { out = string_push_str(move out, "\n\n"); }
+      out = string_push_str(move out, text);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub struct Fold { kinds: Vec<i64>, msgs: Vec<i64>, counts: Vec<i64>, texts: Vec<String>, model: i64 }
+
+pub fn fold(roles: [i64], summary: [i64], providers: Vec<String>, models: Vec<String>, ends: [i64],
+            types: [i64], texts: Vec<String>, synthetic: [i64], ignored: [i64]) -> Fold ! alloc
+  requires len(roles) == len(summary) && len(roles) == len(providers) && len(roles) == len(models) && len(roles) == len(ends) && len(roles) < 1073741824
+  requires len(types) == len(texts) && len(types) == len(synthetic) && len(types) == len(ignored) && len(types) < 1073741824
+  ensures len(result.kinds) == len(result.msgs) && len(result.kinds) == len(result.counts) && len(result.kinds) == len(result.texts)
+  ensures -1 <= result.model && result.model < len(roles)
+  ensures len(roles) == 0 ==> (len(result.kinds) == 0 && result.model == -1)
+  ensures (len(roles) == 1 && roles[0] == 2 && summary[0] != 1) ==> (len(result.kinds) > 0 && result.kinds[0] == 1)
+{
+  let mut kinds: Vec<i64> = vec_new::<i64>();
+  let mut msgs: Vec<i64> = vec_new::<i64>();
+  let mut counts: Vec<i64> = vec_new::<i64>();
+  let mut output: Vec<String> = vec_new::<String>();
+  let mut model: i64 = -1;
+  let mut open: bool = false;
+  let mut lo: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(roles)
+    invariant 0 <= i && i <= len(roles) && -1 <= model && model < i && 0 <= lo && lo <= len(types)
+    invariant len(kinds) == len(msgs) && len(kinds) == len(counts) && len(kinds) == len(output) && len(kinds) <= 3 * i
+    invariant (len(roles) == 1 && roles[0] == 2 && summary[0] != 1 && i == 1) ==> (len(kinds) > 0 && kinds[0] == 1)
+    decreases len(roles) - i
+  {
+    let mut hi: i64 = ends[i];
+    if hi < lo { hi = lo; }
+    if hi > len(types) { hi = len(types); }
+    if roles[i] == 1 {
+      let prompt: String = text_of(types, texts, synthetic, ignored, lo, hi, true);
+      open = len(prompt) > 0;
+      if open {
+        kinds = vec_push::<i64>(move kinds, 2);
+        msgs = vec_push::<i64>(move msgs, i);
+        counts = vec_push::<i64>(move counts, 0);
+        output = vec_push::<String>(move output, move prompt);
+      }
+    } else if roles[i] == 2 && summary[i] != 1 {
+      let provider: ref str = vec_get::<String>(providers, i);
+      let name: ref str = vec_get::<String>(models, i);
+      if len(provider) > 0 && len(name) > 0 { model = i; }
+      kinds = vec_push::<i64>(move kinds, 1);
+      msgs = vec_push::<i64>(move msgs, i);
+      counts = vec_push::<i64>(move counts, 0);
+      output = vec_push::<String>(move output, string_new());
+      if open {
+        let answer: String = text_of(types, texts, synthetic, ignored, lo, hi, false);
+        kinds = vec_push::<i64>(move kinds, 3);
+        msgs = vec_push::<i64>(move msgs, i);
+        counts = vec_push::<i64>(move counts, 0);
+        output = vec_push::<String>(move output, move answer);
+        let mut tools: i64 = 0;
+        let mut j: i64 = lo;
+        while j < hi
+          invariant lo <= j && j <= hi && 0 <= tools && tools <= j - lo
+          decreases hi - j
+        {
+          if types[j] == 2 { tools = tools + 1; }
+          j = j + 1;
+        }
+        if tools > 0 {
+          kinds = vec_push::<i64>(move kinds, 4);
+          msgs = vec_push::<i64>(move msgs, i);
+          counts = vec_push::<i64>(move counts, tools);
+          output = vec_push::<String>(move output, string_new());
+        }
+      }
+    }
+    lo = hi;
+    i = i + 1;
+  }
+  return Fold { kinds: move kinds, msgs: move msgs, counts: move counts, texts: move output, model: model };
+}
