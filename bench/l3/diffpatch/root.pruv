@@ -1,0 +1,357 @@
+const CONTEXT_LINES: i64 = 3;
+const FILE_SIZE_LIMIT: i64 = 9007199254740992;
+const TEXT_LIMIT: i64 = 1099511627776;
+
+fn min(a: i64, b: i64) -> i64
+    ensures result <= a && result <= b && (result == a || result == b)
+{
+    if a <= b { return a; }
+    return b;
+}
+
+fn max(a: i64, b: i64) -> i64
+    ensures a <= result && b <= result && (result == a || result == b)
+{
+    if a >= b { return a; }
+    return b;
+}
+
+fn line_starts(text: str) -> Vec<i64> ! alloc
+    requires len(text) < TEXT_LIMIT
+    ensures 1 <= len(result) && len(result) <= len(text) + 1
+        && result[0] == 0
+        && (forall j in 0..len(result): j <= result[j] && result[j] <= len(text) + 1)
+        && (forall j in 0..len(result) - 1:
+            result[j] < result[j + 1] && is_char_boundary(text, result[j])
+            && is_char_boundary(text, result[j + 1] - 1))
+        && (forall j in 0..len(result): forall k in j..len(result): result[j] <= result[k])
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut starts: Vec<i64> = vec_new::<i64>();
+    starts = vec_push::<i64>(move starts, 0);
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text) && len(text) < TEXT_LIMIT
+        invariant 1 <= len(starts) && len(starts) <= i64(i) + 1
+        invariant starts[0] == 0
+        invariant forall j in 0..len(starts): j <= starts[j] && starts[j] <= i64(i) && is_char_boundary(text, starts[j])
+        invariant forall j in 0..len(starts) - 1: starts[j] < starts[j + 1] && is_char_boundary(text, starts[j + 1] - 1)
+        invariant forall j in 0..len(starts): forall k in j..len(starts): starts[j] <= starts[k]
+        invariant i > 0 && bytes[i - 1] != 10 ==> len(starts) <= i64(i)
+        decreases len(bytes) - i64(i)
+    {
+        if bytes[i] == 10 {
+            starts = vec_push::<i64>(move starts, i64(i) + 1);
+        }
+        i = i + 1;
+    }
+    if i > 0 && bytes[i - 1] != 10 {
+        starts = vec_push::<i64>(move starts, i64(i) + 1);
+    }
+    return move starts;
+}
+
+fn clamp_range(from: i64, to: i64, previous: i64, limit: i64) -> (i64, i64)
+    requires 0 <= previous && previous <= limit
+    ensures previous <= result.0 && result.0 <= result.1 && result.1 <= limit
+    ensures from <= previous ==> result.0 == previous
+    ensures limit <= from ==> result.0 == limit
+    ensures previous <= from && from <= limit ==> result.0 == from
+    ensures to <= result.0 ==> result.1 == result.0
+    ensures limit <= to ==> result.1 == limit
+    ensures result.0 <= to && to <= limit ==> result.1 == to
+{
+    let start: i64 = min(max(from, previous), limit);
+    return (start, min(max(to, start), limit));
+}
+
+fn append_lines(
+    take initial: String, text: str, starts: Vec<i64>, from: i64, to: i64, marker: str
+) -> String ! alloc
+    requires 1 <= len(starts) && len(starts) <= len(text) + 1
+        && starts[0] == 0
+        && (forall j in 0..len(starts): j <= starts[j] && starts[j] <= len(text) + 1)
+        && (forall j in 0..len(starts) - 1:
+            starts[j] < starts[j + 1] && is_char_boundary(text, starts[j])
+            && is_char_boundary(text, starts[j + 1] - 1))
+        && (forall j in 0..len(starts): forall k in j..len(starts): starts[j] <= starts[k])
+    requires 0 <= from && from <= to && to < len(starts)
+    requires len(marker) == 2
+    requires len(initial) + (starts[to] - starts[from]) + (to - from) <= TEXT_LIMIT
+    ensures len(result) == len(initial) + (starts[to] - starts[from]) + (to - from)
+{
+    let mut out: String = move initial;
+    let mut i: i64 = from;
+    while i < to
+        invariant from <= i && i <= to
+        invariant len(out) == len(initial) + (starts[i] - starts[from]) + (i - from)
+        decreases to - i
+    {
+        let lo: i64 = vec_get::<i64>(starts, i);
+        let hi: i64 = vec_get::<i64>(starts, i + 1) - 1;
+        out = string_push_str(move out, marker);
+        out = string_push_str(move out, subview(text, lo, hi));
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn unified_diff(
+    label: str, old_label: str, before: str, after: str,
+    from_a: [i64], to_a: [i64], from_b: [i64], to_b: [i64], eol_note: str
+) -> String ! alloc
+    requires len(from_a) == 0 || len(to_a) == 0 || len(from_b) == 0 || len(to_b) == 0 ==>
+        16 + len(old_label) + len(label) + len(eol_note) <= TEXT_LIMIT
+    requires len(from_a) != 0 && len(to_a) != 0 && len(from_b) != 0 && len(to_b) != 0 ==>
+        15 + len(old_label) + len(label) + 2 * (len(before) + len(after))
+        + 92 * len(from_a) <= TEXT_LIMIT
+    ensures (len(result) == 0) ==
+        ((len(from_a) == 0 || len(to_a) == 0 || len(from_b) == 0 || len(to_b) == 0) && string_eq(before, after))
+    ensures (len(from_a) == 0 || len(to_a) == 0 || len(from_b) == 0 || len(to_b) == 0)
+        && !string_eq(before, after) ==> len(result) == 16 + len(label) + len(old_label) + len(eol_note)
+{
+    let count: i64 = min(min(min(len(from_a), len(to_a)), len(from_b)), len(to_b));
+    let mut out: String = string_new();
+    if count == 0 && string_eq(before, after) {
+        return move out;
+    }
+    out = string_push_str(move out, "--- a/");
+    out = string_push_str(move out, old_label);
+    out = string_push_str(move out, "\n+++ b/");
+    out = string_push_str(move out, label);
+    if count == 0 {
+        out = string_push_str(move out, "\n# ");
+        out = string_push_str(move out, eol_note);
+        return move out;
+    }
+
+    let a: Vec<i64> = line_starts(before);
+    let b: Vec<i64> = line_starts(after);
+    let len_a: i64 = len(a) - 1;
+    let len_b: i64 = len(b) - 1;
+    ghost let headers: i64 = len(out);
+    let mut i: i64 = 0;
+    let mut previous_a: i64 = 0;
+    let mut previous_b: i64 = 0;
+    let mut context_end: i64 = 0;
+    while i < count
+        invariant 0 <= i && i <= count
+        invariant 0 <= previous_a && previous_a <= context_end && context_end <= len_a
+        invariant previous_a + CONTEXT_LINES >= context_end
+        invariant 0 <= previous_b && previous_b <= len_b
+        invariant i == 0 ==> context_end == 0
+        invariant 0 < i && i < count ==> from_a[i] > previous_a + 2 * CONTEXT_LINES && len_a > previous_a + 2 * CONTEXT_LINES
+        invariant headers <= len(out)
+        invariant len(out) <= headers + a[context_end] + context_end + b[previous_b] + previous_b + 92 * i
+        decreases count - i
+    {
+        let (first_a, first_to_a): (i64, i64) = clamp_range(from_a[i], to_a[i], previous_a, len_a);
+        let (first_b, first_to_b): (i64, i64) = clamp_range(from_b[i], to_b[i], previous_b, len_b);
+        let mut last_a: i64 = first_to_a;
+        let mut last_b: i64 = first_to_b;
+        let mut removed: i64 = last_a - first_a;
+        let mut added: i64 = last_b - first_b;
+        let mut next: i64 = i + 1;
+        while next < count
+            invariant i < next && next <= count
+            invariant first_to_a <= last_a && last_a <= len_a
+            invariant first_to_b <= last_b && last_b <= len_b
+            invariant 0 <= removed && removed <= last_a - first_a
+            invariant 0 <= added && added <= last_b - first_b
+            decreases count - next
+        {
+            let (next_from_a, next_to_a): (i64, i64) = clamp_range(from_a[next], to_a[next], last_a, len_a);
+            if next_from_a - last_a > 2 * CONTEXT_LINES {
+                break;
+            }
+            let (next_from_b, next_to_b): (i64, i64) = clamp_range(from_b[next], to_b[next], last_b, len_b);
+            removed = removed + (next_to_a - next_from_a);
+            added = added + (next_to_b - next_from_b);
+            last_a = next_to_a;
+            last_b = next_to_b;
+            next = next + 1;
+        }
+
+        let start_a: i64 = max(0, first_a - CONTEXT_LINES);
+        let start_b: i64 = start_a + (first_b - first_a);
+        let end_a: i64 = min(last_a + CONTEXT_LINES, len_a);
+        let length_a: i64 = end_a - start_a;
+        ghost let hunk_base: i64 = headers + 92 * (i + 1);
+        assert context_end <= start_a;
+        assert hunk_base + a[start_a] + start_a + b[previous_b] + previous_b <= TEXT_LIMIT;
+        out = string_push_str(move out, "\n@@ -");
+        out = string_push_int(move out, start_a + 1);
+        out = string_push_str(move out, ",");
+        out = string_push_int(move out, length_a);
+        out = string_push_str(move out, " +");
+        out = string_push_int(move out, start_b + 1);
+        out = string_push_str(move out, ",");
+        out = string_push_int(move out, length_a - removed + added);
+        out = string_push_str(move out, " @@");
+
+        let mut at: i64 = start_a;
+        while i < next
+            invariant 0 <= i && i <= next
+            invariant 0 <= previous_a && previous_a <= last_a
+            invariant 0 <= previous_b && previous_b <= last_b
+            invariant start_a <= at && at <= last_a
+            invariant at == previous_a || (at == start_a && previous_a <= first_a && i < next && from_a[i] >= start_a)
+            invariant headers <= len(out)
+            invariant len(out) <= hunk_base + a[at] + at + b[previous_b] + previous_b
+            decreases next - i
+        {
+            let (remove_from, remove_to): (i64, i64) = clamp_range(from_a[i], to_a[i], previous_a, last_a);
+            let (add_from, add_to): (i64, i64) = clamp_range(from_b[i], to_b[i], previous_b, last_b);
+            out = append_lines(move out, before, a, at, remove_from, "\n ");
+            out = append_lines(move out, before, a, remove_from, remove_to, "\n-");
+            out = append_lines(move out, after, b, add_from, add_to, "\n+");
+            at = remove_to;
+            previous_a = remove_to;
+            previous_b = add_to;
+            i = i + 1;
+        }
+        out = append_lines(move out, before, a, at, end_a, "\n ");
+        previous_a = last_a;
+        previous_b = last_b;
+        context_end = end_a;
+    }
+    return move out;
+}
+
+fn digit(byte: u8) -> bool
+    ensures result == (48 <= byte && byte <= 57)
+{
+    return 48 <= byte && byte <= 57;
+}
+
+pub fn work_file_size(stamp: str, unstaged: bool) -> i64
+    ensures -1 <= result && result <= FILE_SIZE_LIMIT
+    ensures !unstaged || len(stamp) < 3 ==> result == -1
+    ensures unstaged && len(stamp) == 3 && 48 <= stamp[0] && stamp[0] <= 57
+        && stamp[1] == 58 && 48 <= stamp[2] && stamp[2] <= 57 ==> result == stamp[2] - 48
+{
+    if !unstaged { return -1; }
+    let bytes: ref [u8] = str_bytes(stamp);
+    let n: usize = usize(len(bytes));
+    let mut i: usize = 0;
+    while i < n && digit(u8(bytes[i]))
+        invariant i <= n && i64(n) == len(bytes) && len(bytes) == len(stamp)
+        invariant len(stamp) == 3 && 48 <= stamp[0] && stamp[0] <= 57 && stamp[1] == 58 ==> i <= 1
+        decreases n - i
+    {
+        i = i + 1;
+    }
+    if i == 0 || i == n || bytes[i] != 58 || i + 1 == n { return -1; }
+    i = i + 1;
+    let mut value: i64 = 0;
+    while i < n
+        invariant 2 <= i && i <= n && i64(n) == len(bytes) && len(bytes) == len(stamp)
+        invariant 0 <= value && value <= FILE_SIZE_LIMIT
+        invariant len(stamp) == 3 && 48 <= stamp[0] && stamp[0] <= 57 && stamp[1] == 58
+            && 48 <= stamp[2] && stamp[2] <= 57 ==> (i == 2 && value == 0) || (i == 3 && value == stamp[2] - 48)
+        decreases n - i
+    {
+        let byte: u8 = u8(bytes[i]);
+        if !digit(byte) { return -1; }
+        let amount: i64 = i64(byte) - 48;
+        value = min(value * 10 + amount, FILE_SIZE_LIMIT);
+        i = i + 1;
+    }
+    return value;
+}
+
+fn folder_root(folder: str) -> ref str from(folder)
+    ensures len(result) <= len(folder)
+{
+    let bytes: ref [u8] = str_bytes(folder);
+    let mut end: usize = usize(len(bytes));
+    while end > 0 && (bytes[end - 1] == 47 || bytes[end - 1] == 92)
+        invariant end <= len(bytes) && len(bytes) == len(folder)
+        invariant is_char_boundary(folder, i64(end))
+        decreases end
+    {
+        end = end - 1;
+    }
+    return subview(folder, 0, i64(end));
+}
+
+fn relative_path(path: str, root: str) -> ref str from(path)
+    ensures len(result) <= len(path)
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let end: i64 = len(root);
+    if end < len(bytes) && (bytes[end] == 47 || bytes[end] == 92) && eq_range(path, 0, root, 0, end) {
+        return subview(path, end + 1, len(path));
+    }
+    return path;
+}
+
+lemma fn nonnegative_suffix(paths: Vec<String>, start: i64, end: i64) -> ()
+    requires 0 <= start && start <= end && end <= len(paths)
+    ensures sum(k in start..end: len(paths[k]) + 51) >= 0
+{
+    let mut i: i64 = end;
+    while start < i
+        invariant start <= i && i <= end
+        invariant sum(k in i..end: len(paths[k]) + 51) >= 0
+        decreases i - start
+    {
+        let next: i64 = i - 1;
+        let path: ref str = vec_get::<String>(paths, next);
+        assert len(paths[next]) == len(path) && len(path) >= 0;
+        assert sum(k in next..end: len(paths[k]) + 51) ==
+            len(paths[next]) + 51 + sum(k in i..end: len(paths[k]) + 51);
+        i = next;
+    }
+}
+
+pub fn turn_files_md(
+    folder: str, paths: Vec<String>, counted: [bool], added: [i64], removed: [i64], title: str
+) -> String ! alloc
+    requires 5 + len(title) + sum(k in 0..len(paths): len(paths[k]) + 51) <= TEXT_LIMIT
+    ensures len(result) >= 5 + len(title)
+    ensures result[0] == 35 && result[1] == 32 && result[len(title) + 2] == 10 && result[len(title) + 3] == 10
+    ensures result[len(result) - 1] == 10
+    ensures len(paths) == 0 || len(counted) == 0 || len(added) == 0 || len(removed) == 0 ==>
+        len(result) == 5 + len(title)
+{
+    let count: i64 = min(min(min(len(paths), len(counted)), len(added)), len(removed));
+    let root: ref str = folder_root(folder);
+    let mut out: String = string_new();
+    nonnegative_suffix(paths, 0, len(paths));
+    out = string_push_str(move out, "# ");
+    out = string_push_str(move out, title);
+    out = string_push_str(move out, "\n\n");
+    let mut i: i64 = 0;
+    while i < count
+        invariant 0 <= i && i <= count
+        invariant len(out) >= 4 + len(title) + i
+        invariant i == 0 ==> len(out) == 4 + len(title)
+        invariant len(out) + 1 + sum(k in i..len(paths): len(paths[k]) + 51) <= TEXT_LIMIT
+        invariant out[0] == 35 && out[1] == 32 && out[len(title) + 2] == 10 && out[len(title) + 3] == 10
+        invariant out[len(out) - 1] == 10
+        decreases count - i
+    {
+        nonnegative_suffix(paths, i + 1, len(paths));
+        let path: ref str = vec_get::<String>(paths, i);
+        let relative: ref str = relative_path(path, root);
+        assert len(paths[i]) == len(path);
+        assert sum(k in i..len(paths): len(paths[k]) + 51) ==
+            len(path) + 51 + sum(k in i + 1..len(paths): len(paths[k]) + 51);
+        out = string_push_str(move out, "- ");
+        out = string_push_str(move out, relative);
+        if counted[i] {
+            out = string_push_str(move out, " (+");
+            out = string_push_int(move out, added[i]);
+            out = string_push_str(move out, " −");
+            out = string_push_int(move out, removed[i]);
+            out = string_push_str(move out, ")");
+        }
+        out = string_push_str(move out, "\n");
+        i = i + 1;
+    }
+    if count == 0 {
+        out = string_push_str(move out, "\n");
+    }
+    return move out;
+}
