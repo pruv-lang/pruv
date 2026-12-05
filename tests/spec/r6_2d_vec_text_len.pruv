@@ -1,0 +1,25 @@
+// spec: R-6-2d accept
+// a contract reads the length of a Vec<String> element (`len(v[i])`) inside a forall bound (LMAPEI-C3);
+// the Rust runtime requires check reads the element in place (rs/llvm: lane L follow-up LGCF-L1)
+fn total(names: Vec<String>) -> i64
+  requires len(names) <= 1000 && forall q in 0..len(names): len(names[q]) <= 1000
+  ensures result >= 0 && result <= 1000 * len(names)
+{
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && 0 <= t && t <= 1000 * i
+    decreases len(names) - i
+  {
+    t = t + len(vec_get::<String>(names, i));
+    i = i + 1;
+  }
+  return t;
+}
+
+fn checksum() -> i64 ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("png"));
+  v = vec_push::<String>(move v, string_from("jpeg"));
+  return total(v) * 10 + len(v);
+}

@@ -252,10 +252,11 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   call a user function whose body is a fixed-size formula, such as an O(1) header check `valid(st)`. The checker
   replaces the call by the function's body, so the contract means exactly what the body computes:
   - The function is not generic, has no `inout` parameter, no `requires`, `decreases` or `cost`, takes only `i64`,
-    `bool`, `[i64]`, `[u8]`, `[bool]` and returns `bool` or `i64`.
-  - Its body has only immutable `i64`/`bool` lets (no refinement), `if` and `return`; only a `bool` function may
-    branch, and every branch ends in `return`. Expressions are literals, names, operators, `a[i]`, and calls of
-    `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid` and other functions that follow these rules (no recursion).
+    `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c) and returns `bool` or `i64`.
+  - Its body has only immutable `i64`/`bool` lets (no refinement), `if` and `return`; every branch ends in `return`
+    (an `i64` function may branch too, R-6-2b). Expressions are literals, names, operators, `a[i]`, and calls of
+    `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` (R-6-2c) and other functions that follow
+    these rules (no recursion: a cycle is `type/call_in_contract`).
   - Lets are substituted into their uses and early returns become `&&`/`||`, so the result is one contract
     expression placed at the call (its diagnostics point at the call). It is at most 4096 nodes.
   - Contract domain and arithmetic apply to the result as to any contract (the guards of the body's own `if`s guard
@@ -298,6 +299,24 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     or a fact at the use; `--no-verify` skips this proof) is `verify/contract_domain`
     ([reject](tests/spec/r6_2a_pred_some_unguarded.pruv)); a Result observer in a pred is `type/pred_signature`
     ([reject](tests/spec/r6_2a_pred_result.pruv)) (SD-LANG-17).
+  - R-6-2b **Branching i64 functions** (LMAPEI-C1): an `i64` function's `if`/`return` body expands like a `bool` one,
+    except that the two arms of an `if` join as the contract-only choice `@value_if(c, then, else)` (a z3 `ite`)
+    instead of `&&`/`||`; so `max_bytes(engine)` with one `return` per engine is callable in a contract and means
+    exactly its table. A recursive function (directly or through another) is `type/call_in_contract`, and a wrong
+    `ensures` over the expansion is `verify/ensures` with a counterexample. Tests:
+    [accept](tests/spec/r6_2b_branch_i64.pruv), [wrong ensures](tests/spec/r6_2b_branch_i64_wrong.pruv),
+    [recursion](tests/spec/r6_2b_branch_i64_rec.pruv).
+  - R-6-2c **Text parameters** (LMAPEI-C2, LMAPBZ-C1): a `str` parameter of an expanded function (or a pred) is
+    the same sequence of bytes as a `[u8]` one: `len(s)`, `s[i]` (a byte, with the same domain rule) and quantified
+    prefix / suffix compares; `string_eq(a, b)` in a contract means `len(a) == len(b) && forall k: a[k] == b[k]` (no
+    fresh symbol, so it may sit under a quantifier or a negation). No new solver sort: z3's sequence theory is not
+    used, the text keeps the length-plus-byte-array model the code side already uses. Tests:
+    [accept](tests/spec/r6_2c_str_pred.pruv), [wrong ensures](tests/spec/r6_2c_str_pred_wrong.pruv), [binder capture](tests/spec/r6_2c_str_eq_binder_wrong.pruv).
+  - R-6-2d **Text element lengths** (LMAPEI-C3, LMAPDK-C1): a contract may read `len(v[i])` of a `Vec<String>`
+    element (with `0 <= i < len(v)` proved as for any index), so a bound such as
+    `forall q in 0..len(v): len(v[q]) <= N` in a `requires` bounds the code's `len(vec_get::<String>(v, i))`. A
+    run-time check (`--no-verify`, host entry) reads the element in place as a `&str`. Tests:
+    [accept](tests/spec/r6_2d_vec_text_len.pruv), [wrong ensures](tests/spec/r6_2d_vec_text_len_wrong.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never

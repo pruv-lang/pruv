@@ -3497,6 +3497,13 @@ impl<'a> Gen<'a> {
                 if aty.map_or(false, |t| key_name(t) == "vec") {
                     // G6: checked read of a vector element
                     let et = x.ty.as_deref().ok_or_else(|| "codegen: vector index without a type".to_string())?;
+                    if matches!(et, "str" | "string") {
+                        // LMAPEI-C3 (R-6-6): a text element is read in place as a `&str` (no copy)
+                        return Ok(format!(
+                            "({{ let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < ({}.len() as i128) {{ {}[pruv_i as usize].as_str() }} else {{ pruv_ud(\"vector index out of range\") }} }})",
+                            i, a, a
+                        ));
+                    }
                     return Ok(format!(
                         "({{ let pruv_i: i128 = {}; if pruv_i >= 0 && pruv_i < ({}.len() as i128) {{ let pruv_x: {} = {}[pruv_i as usize]; {} }} else {{ pruv_ud(\"vector index out of range\") }} }})",
                         i,
@@ -10803,19 +10810,17 @@ fn is_char_key(ty: Option<&str>) -> bool {
 }
 
 /// Catalog operations the LLVM backend has no lowering for yet. `pruvc --backend llvm` refuses them up front with
-/// codegen/unsupported_type instead of an internal error. map_contains is lowered since LG-MAP-L; LG-20 f64_floor /
-/// f64_round (LG20-L1) and String / Option<String> map values (LG16-L1) are Rust-backend only.
+/// codegen/unsupported_type instead of an internal error. map_contains is lowered since LG-MAP-L and String /
+/// Option<String> map values since LG-MAP-L3; LG-20 f64_floor / f64_round (LG20-L1) are Rust-backend only.
 pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
-    let mut hit: Option<(i64, i64, bool)> = None;
+    let mut hit: Option<(i64, i64)> = None;
     for f in &prog.functions {
         let mut see = |n: Node<'_>| {
             if let Node::Expr(Expr::Call(c)) = n {
-                // LG16-F2: a String / Option<String> map value (lane L follow-up LG16-L1)
-                let text = false;
-                if (text || matches!(c.name.as_str(), "f64_floor" | "f64_round"))
+                if matches!(c.name.as_str(), "f64_floor" | "f64_round")
                     && hit.is_none_or(|h| (c.line, c.col) < (h.0, h.1)) {
-                    hit = Some((c.line, c.col, text));
+                    hit = Some((c.line, c.col));
                 }
             }
         };
@@ -10824,14 +10829,9 @@ pub fn llvm_rust_only_catalog(prog: &Program) -> Option<PruvError> {
             walk_expr(e, &mut see);
         }
         walk_stmts(&f.body, &mut see);
-        if let Some((line, col, text)) = hit {
-            return Some(if text {
-                PruvError::new("codegen", line, col, "unsupported_type",
-                    "String and Option<String> map values (LG16-F2) need the Rust backend", "use the Rust backend")
-            } else {
-                PruvError::new("codegen", line, col, "unsupported_type",
-                    "f64_floor and f64_round (LG-20) need the Rust backend", "use the Rust backend")
-            });
+        if let Some((line, col)) = hit {
+            return Some(PruvError::new("codegen", line, col, "unsupported_type",
+                "f64_floor and f64_round (LG-20) need the Rust backend", "use the Rust backend"));
         }
     }
     None

@@ -1093,7 +1093,7 @@ must_reject|must_reject/l3_cx_calls_eq_range.pruv	2 cases: exit 2	llvm=fe44694bf
 must_reject|must_reject/l3_cx_cost.pruv	2 cases: exit 2	llvm=c13eb753ba93	rust=c13eb753ba93
 must_reject|must_reject/l3_cx_cost_call.pruv	2 cases: exit 2	llvm=6af12468e1ca	rust=6af12468e1ca
 must_reject|must_reject/l3_cx_decreases.pruv	2 cases: exit 2	llvm=67f76820fba8	rust=67f76820fba8
-must_reject|must_reject/l3_cx_decreases_reason.pruv	2 cases: exit 2	llvm=6f4d32c77761	rust=6f4d32c77761
+must_reject|must_reject/l3_cx_decreases_reason.pruv	2 cases: exit 2	llvm=d5160649ddc8	rust=d5160649ddc8
 must_reject|must_reject/l3_cx_dom_div.pruv	2 cases: exit 2	llvm=dccd0b5784ee	rust=dccd0b5784ee
 must_reject|must_reject/l3_cx_dom_index.pruv	2 cases: exit 2	llvm=e253802f67e3	rust=e253802f67e3
 must_reject|must_reject/l3_cx_ensures_reason.pruv	2 cases: exit 2	llvm=86af5c4c1c48	rust=86af5c4c1c48
@@ -1102,7 +1102,7 @@ must_reject|must_reject/l3_cx_field_expr.pruv	2 cases: exit 2	llvm=423c66c83112	
 must_reject|must_reject/l3_cx_generic.pruv	2 cases: exit 2	llvm=3b0f38b99df8	rust=3b0f38b99df8
 must_reject|must_reject/l3_cx_header_meaning.pruv	2 cases: exit 2	llvm=85489719d3bf	rust=85489719d3bf
 must_reject|must_reject/l3_cx_i64_as_bool.pruv	2 cases: exit 2	llvm=6d09aa53c2ae	rust=6d09aa53c2ae
-must_reject|must_reject/l3_cx_i64_branch.pruv	2 cases: exit 2	llvm=6f0ae79e4dfb	rust=6f0ae79e4dfb
+must_reject|must_reject/l3_cx_i64_branch.pruv	2 cases: exit 2	llvm=d5160649ddc8	rust=d5160649ddc8
 must_reject|must_reject/l3_cx_inout.pruv	2 cases: exit 2	llvm=c3f0357be3b1	rust=c3f0357be3b1
 must_reject|must_reject/l3_cx_invariant_reason.pruv	2 cases: exit 2	llvm=5d8d341a838e	rust=5d8d341a838e
 must_reject|must_reject/l3_cx_let_meaning.pruv	2 cases: exit 2	llvm=dee0997b12a8	rust=dee0997b12a8

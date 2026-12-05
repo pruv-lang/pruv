@@ -1,0 +1,26 @@
+// spec: R-6-2b reject
+// the expansion is exact: an ensures that misreads one arm fails with a counterexample
+fn cap(engine: i64) -> i64 {
+  if engine == 1 {
+    return 3700000;
+  }
+  if engine == 2 || engine == 4 {
+    return 20971520;
+  }
+  return -1;
+}
+
+fn fits(engine: i64, total: i64) -> bool
+  requires 0 <= total && total <= 100000000
+  ensures result == (total <= cap(engine) && engine != 4)
+{
+  if engine == 1 {
+    return total <= 3700000;
+  }
+  if engine == 2 || engine == 4 {
+    return total <= 20971520;
+  }
+  return false;
+}
+
+fn main() -> i64 { return 0; }

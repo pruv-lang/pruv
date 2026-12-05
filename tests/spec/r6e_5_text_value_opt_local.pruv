@@ -1,0 +1,18 @@
+// spec: R-6e-5 accept
+// LGMAPL3-F2: a local HashMap<String, Option<String>> (map_new / map_insert / map_get) builds on the Rust backend;
+// its catalog helpers spell the Option<String> value `ostring` (the specialization encoding has no String)
+fn local_opt() -> i64 ! alloc {
+  let mut m: HashMap<String, Option<String>> = map_new::<String, Option<String>>();
+  m = map_insert::<String, Option<String>>(move m, string_from("a"), Some(string_from("xy")));
+  m = map_insert::<String, Option<String>>(move m, string_from("b"), None);
+  let mut r: i64 = 0;
+  match map_get::<String, Option<String>>(m, "a") {
+    Some(o) => { match o { Some(t) => { r = r + len(t); }, None => { r = r + 10; } } },
+    None => { r = r + 100; }
+  }
+  match map_get::<String, Option<String>>(m, "b") {
+    Some(o) => { match o { Some(t) => { r = r + len(t); }, None => { r = r + 10; } } },
+    None => { r = r + 100; }
+  }
+  return r;
+}

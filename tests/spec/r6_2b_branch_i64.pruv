@@ -1,0 +1,38 @@
+// spec: R-6-2b accept
+// an i64 function whose body branches expands in a contract as a guarded choice (LMAPEI-C1)
+fn cap(engine: i64) -> i64 {
+  if engine == 1 {
+    return 3700000;
+  }
+  if engine == 2 || engine == 4 {
+    return 20971520;
+  }
+  return -1;
+}
+
+fn room(engine: i64, total: i64) -> i64 {
+  let c: i64 = cap(engine);
+  if c < 0 || total < 0 {
+    return 0;
+  }
+  return c - total;
+}
+
+fn fits(engine: i64, total: i64, length: i64) -> bool
+  requires 0 <= total && total <= 100000000 && 0 <= length && length <= 100000000
+  ensures result == (cap(engine) >= 0 && total + length <= cap(engine))
+  ensures result ==> length <= room(engine, total)
+{
+  if engine == 1 {
+    return total + length <= 3700000;
+  }
+  if engine == 2 || engine == 4 {
+    return total + length <= 20971520;
+  }
+  return false;
+}
+
+fn main() -> i64 {
+  assert cap(4) == 20971520 && room(3, 5) == 0;
+  return 0;
+}
