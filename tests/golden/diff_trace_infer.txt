@@ -2940,7 +2940,7 @@ runtime|tests/runtime/sdl14_drain_guard_stop.pruv	1 case: obl=3 1	--infer=665099
 runtime|tests/runtime/sdl14_opt_value_view.pruv	1 case: obl=28 1	--infer=3f2d161acc67
 runtime|tests/runtime/sdl14_opt_vec_view.pruv	1 case: obl=23 1	--infer=bbb7cba282e3
 runtime|tests/runtime/sdl14_some_take.pruv	1 case: obl=3 1	--infer=6eb5dafecd62
-runtime|tests/runtime/sdl14_some_take_content.pruv	1 case: obl=9 1	--infer=a72a3426232e
+runtime|tests/runtime/sdl14_some_take_content.pruv	1 case: obl=9 1	--infer=bfee7def97c5
 runtime|tests/runtime/sdl14_take_opt_shapes.pruv	1 case: obl=10 1	--infer=ac4f8bd6a5ec
 runtime|tests/runtime/sdl15_opt_move_binder.pruv	1 case: obl=4 1	--infer=3a15d3dd8e0e
 runtime|tests/runtime/sdl15_opt_move_cost.pruv	1 case: obl=7 1	--infer=ddfb4e5b6528
@@ -2950,7 +2950,7 @@ runtime|tests/runtime/sdl15_str_field_move.pruv	1 case: obl=3 1	--infer=65ca1f75
 runtime|tests/runtime/sdl15_str_into_string.pruv	1 case: obl=9 1	--infer=b07a2a923d4d
 runtime|tests/runtime/sdl17_append_sources.pruv	1 case: obl=33 1	--infer=65f78f2ac6cc
 runtime|tests/runtime/sdl17_drain_ring.pruv	1 case: obl=122 1	--infer=7462edc2461e
-runtime|tests/runtime/sdl17_opt_arm_reassign.pruv	1 case: obl=4 1	--infer=0156967bd7a5
+runtime|tests/runtime/sdl17_opt_arm_reassign.pruv	1 case: obl=4 1	--infer=a383c00999ce
 runtime|tests/runtime/sdl17_opt_drop.pruv	1 case: obl=8 1	--infer=16ef6abcc594
 runtime|tests/runtime/sdl17_opt_name_copy.pruv	1 case: obl=8 1	--infer=f0b8bfe52684
 runtime|tests/runtime/sdl17_opt_name_stmt.pruv	1 case: obl=7 1	--infer=64b63d44b396
@@ -2970,7 +2970,7 @@ runtime|tests/runtime/sdl18_opt_field_arm_reassign.pruv	1 case: obl=2 1	--infer=
 runtime|tests/runtime/sdl18_opt_match_move.pruv	1 case: obl=4 1	--infer=6ea5bfed04b7
 runtime|tests/runtime/sdl18_opt_str_handoff.pruv	1 case: obl=5 1	--infer=7610c0b5e08e
 runtime|tests/runtime/sdl18_opt_take.pruv	1 case: obl=1 1	--infer=06e69cc37250
-runtime|tests/runtime/sdl18_opt_temp.pruv	1 case: obl=8 1	--infer=dc0ab0b8769c
+runtime|tests/runtime/sdl18_opt_temp.pruv	1 case: obl=8 1	--infer=92a2c890004d
 runtime|tests/runtime/sdl18_opt_view_move.pruv	1 case: obl=3 1	--infer=7315caca165a
 runtime|tests/runtime/sdl18_reserve_budget.pruv	1 case: obl=4 1	--infer=d7640211fa28
 runtime|tests/runtime/sdl18_reserve_budget_edge.pruv	1 case: obl=4 1	--infer=34709a0664e7

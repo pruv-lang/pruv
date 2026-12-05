@@ -2940,7 +2940,7 @@ runtime|tests/runtime/sdl14_drain_guard_stop.pruv	1 case: obl=3 1	default=614b88
 runtime|tests/runtime/sdl14_opt_value_view.pruv	1 case: obl=28 1	default=e6972f5642d7
 runtime|tests/runtime/sdl14_opt_vec_view.pruv	1 case: obl=23 1	default=c2cba7749237
 runtime|tests/runtime/sdl14_some_take.pruv	1 case: obl=3 1	default=c402a03d8b7a
-runtime|tests/runtime/sdl14_some_take_content.pruv	1 case: obl=9 1	default=16e3c1f1bf78
+runtime|tests/runtime/sdl14_some_take_content.pruv	1 case: obl=9 1	default=4bd94e9d11e7
 runtime|tests/runtime/sdl14_take_opt_shapes.pruv	1 case: obl=10 1	default=cac0b40d4841
 runtime|tests/runtime/sdl15_opt_move_binder.pruv	1 case: obl=4 1	default=0e973e99652f
 runtime|tests/runtime/sdl15_opt_move_cost.pruv	1 case: obl=7 1	default=6fe7f8ceb4fa
@@ -2950,7 +2950,7 @@ runtime|tests/runtime/sdl15_str_field_move.pruv	1 case: obl=3 1	default=ee8d6586
 runtime|tests/runtime/sdl15_str_into_string.pruv	1 case: obl=9 1	default=e0189224e350
 runtime|tests/runtime/sdl17_append_sources.pruv	1 case: obl=21 1	default=76641e1f15af
 runtime|tests/runtime/sdl17_drain_ring.pruv	1 case: obl=52 1	default=f1604a622a66
-runtime|tests/runtime/sdl17_opt_arm_reassign.pruv	1 case: obl=4 1	default=3d971a0034b7
+runtime|tests/runtime/sdl17_opt_arm_reassign.pruv	1 case: obl=4 1	default=886d6b19392f
 runtime|tests/runtime/sdl17_opt_drop.pruv	1 case: obl=8 1	default=cce4a156fd53
 runtime|tests/runtime/sdl17_opt_name_copy.pruv	1 case: obl=8 1	default=7c89a0fdf7d0
 runtime|tests/runtime/sdl17_opt_name_stmt.pruv	1 case: obl=7 1	default=b5b5864f0e24
@@ -2970,7 +2970,7 @@ runtime|tests/runtime/sdl18_opt_field_arm_reassign.pruv	1 case: obl=2 1	default=
 runtime|tests/runtime/sdl18_opt_match_move.pruv	1 case: obl=4 1	default=1ec9624cf0be
 runtime|tests/runtime/sdl18_opt_str_handoff.pruv	1 case: obl=5 1	default=fdbf60828642
 runtime|tests/runtime/sdl18_opt_take.pruv	1 case: obl=1 1	default=7fa6d0c6975f
-runtime|tests/runtime/sdl18_opt_temp.pruv	1 case: obl=8 1	default=0dc08350a17e
+runtime|tests/runtime/sdl18_opt_temp.pruv	1 case: obl=8 1	default=792cd3d65e5a
 runtime|tests/runtime/sdl18_opt_view_move.pruv	1 case: obl=3 1	default=3c2842c97bc1
 runtime|tests/runtime/sdl18_reserve_budget.pruv	1 case: obl=4 1	default=edc8e02b6f81
 runtime|tests/runtime/sdl18_reserve_budget_edge.pruv	1 case: obl=4 1	default=fb158551279d

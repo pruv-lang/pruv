@@ -6504,7 +6504,9 @@ impl<'a> FnVerifier<'a> {
             "string_eq" => {
                 let a = argv(0)?.try_arr()?;
                 let b = argv(1)?.try_arr()?;
-                let k = z.int_const(&format!("string_eq!q{}", self.k));
+                // `!b`, not `!q`: a user quantifier variable named `string_eq` becomes `string_eq!qN`, and sharing
+                // that constant would capture the user's binder (LG-CONTRACT-F audit)
+                let k = z.int_const(&format!("string_eq!b{}", self.k));
                 self.k += 1;
                 let range = z.and(&[k.ge_i(0), k.lt(&a.n)]);
                 let body = range.implies(&a.a.select(&k).eq(&b.a.select(&k)));

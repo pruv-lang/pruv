@@ -311,7 +311,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     prefix / suffix compares; `string_eq(a, b)` in a contract means `len(a) == len(b) && forall k: a[k] == b[k]` (no
     fresh symbol, so it may sit under a quantifier or a negation). No new solver sort: z3's sequence theory is not
     used, the text keeps the length-plus-byte-array model the code side already uses. Tests:
-    [accept](tests/spec/r6_2c_str_pred.pruv), [wrong ensures](tests/spec/r6_2c_str_pred_wrong.pruv).
+    [accept](tests/spec/r6_2c_str_pred.pruv), [wrong ensures](tests/spec/r6_2c_str_pred_wrong.pruv), [binder capture](tests/spec/r6_2c_str_eq_binder_wrong.pruv).
   - R-6-2d **Text element lengths** (LMAPEI-C3, LMAPDK-C1): a contract may read `len(v[i])` of a `Vec<String>`
     element (with `0 <= i < len(v)` proved as for any index), so a bound such as
     `forall q in 0..len(v): len(v[q]) <= N` in a `requires` bounds the code's `len(vec_get::<String>(v, i))`. A
