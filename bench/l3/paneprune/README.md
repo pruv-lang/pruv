@@ -96,7 +96,10 @@ as gone.
 
 | Backend | Cell | Hand (ns/call) | Pruv (ns/call) |
 | --- | --- | ---: | ---: |
-| rs/rust | prune M | | |
-| rs/rust | prune L | | |
-| rs/llvm | prune M | | |
-| rs/llvm | prune L | | |
+| rs/rust | prune M | 345 | 423 |
+| rs/rust | prune L | 33,444 | 46,191 |
+| rs/llvm | prune M | 342 | 294 |
+| rs/llvm | prune L | 35,989 | 42,443 |
+
+Smoke, PC Linux, median of 5 rounds, load not controlled. Ratios over 1.0x (rs/rust M 1.22, L 1.38;
+rs/llvm L 1.18) are owed to REMEAS-n; cause not measured.
