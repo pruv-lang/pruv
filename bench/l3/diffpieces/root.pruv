@@ -1,0 +1,152 @@
+fn context_lines() -> i64
+  ensures result == 3
+{
+    return 3;
+}
+
+fn gap_min_lines() -> i64
+  ensures result == 4
+{
+    return 4;
+}
+
+fn push_piece(take prior: Vec<i64>, hunk: i64, first: i64, count: i64, gap: i64) -> Vec<i64> ! alloc
+  requires len(prior) <= 1099511627772
+  requires len(prior) % 4 == 0
+  requires first >= 0 && count >= 0
+  requires len(prior) == 0 ==> first == 0
+  requires len(prior) > 0 ==> prior[len(prior)-3] + prior[len(prior)-2] == first
+  requires len(prior) > 0 ==> prior[1] == 0
+  requires forall q in 1..(len(prior) / 4): prior[4*q+1] == prior[4*q-3] + prior[4*q-2]
+  requires gap == 0 || (gap == 1 && hunk == -1 && count >= 4)
+  requires forall q in 0..(len(prior) / 4): prior[4*q+1] >= 0 && prior[4*q+2] >= 0 && (prior[4*q+3] == 0 || (prior[4*q+3] == 1 && prior[4*q] == -1 && prior[4*q+2] >= 4))
+  ensures len(result) == len(prior) + 4
+  ensures result[len(prior)] == hunk && result[len(prior)+1] == first && result[len(prior)+2] == count && result[len(prior)+3] == gap
+  ensures forall q in 0..len(prior): result[q] == prior[q]
+  ensures result[1] == 0
+  ensures forall q in 1..(len(result) / 4): result[4*q+1] == result[4*q-3] + result[4*q-2]
+  ensures forall q in 0..(len(result) / 4): result[4*q+1] >= 0 && result[4*q+2] >= 0 && (result[4*q+3] == 0 || (result[4*q+3] == 1 && result[4*q] == -1 && result[4*q+2] >= 4))
+{
+    let mut out: Vec<i64> = move prior;
+    out = vec_push::<i64>(move out, hunk);
+    out = vec_push::<i64>(move out, first);
+    out = vec_push::<i64>(move out, count);
+    out = vec_push::<i64>(move out, gap);
+    return move out;
+}
+
+pub fn plan_pieces(item_hunks: [i64], item_rows: [i64], context: bool) -> Vec<i64> ! alloc
+  requires len(item_hunks) == len(item_rows)
+  requires len(item_hunks) <= 1099511627776 / 12
+  requires forall q in 0..len(item_rows): 0 <= item_rows[q] && item_rows[q] <= 1000000
+  ensures len(result) % 4 == 0
+  ensures 4 * len(item_hunks) <= len(result) && len(result) <= 12 * len(item_hunks)
+  ensures !context ==> len(result) == 4 * len(item_hunks)
+  ensures !context ==> (forall q in 0..len(item_hunks): result[4*q] == item_hunks[q] && result[4*q+2] == item_rows[q] && result[4*q+3] == 0)
+  ensures len(result) > 0 ==> result[1] == 0
+  ensures forall q in 1..(len(result) / 4): result[4*q+1] == result[4*q-3] + result[4*q-2]
+  ensures forall q in 0..(len(result) / 4): result[4*q+1] >= 0 && result[4*q+2] >= 0 && (result[4*q+3] == 0 || (result[4*q+3] == 1 && result[4*q] == -1 && result[4*q+2] >= 4))
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let n: usize = usize(len(item_hunks));
+    let mut first: i64 = 0;
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && n == len(item_hunks)
+      invariant 0 <= first && first <= 1000000 * i64(i)
+      invariant len(out) % 4 == 0
+      invariant 4 * i64(i) <= len(out) && len(out) <= 12 * i64(i)
+      invariant !context ==> len(out) == 4 * i64(i)
+      invariant !context ==> (forall q in 0..i64(i): out[4*q] == item_hunks[q] && out[4*q+2] == item_rows[q] && out[4*q+3] == 0)
+      invariant len(out) == 0 ==> first == 0
+      invariant len(out) > 0 ==> out[len(out)-3] + out[len(out)-2] == first
+      invariant len(out) > 0 ==> out[1] == 0
+      invariant forall q in 1..(len(out) / 4): out[4*q+1] == out[4*q-3] + out[4*q-2]
+      invariant forall q in 0..(len(out) / 4): out[4*q+1] >= 0 && out[4*q+2] >= 0 && (out[4*q+3] == 0 || (out[4*q+3] == 1 && out[4*q] == -1 && out[4*q+2] >= 4))
+      decreases n - i
+    {
+        let rows: i64 = item_rows[i];
+        let hunk: i64 = item_hunks[i];
+        if hunk >= 0 || !context {
+            out = push_piece(move out, hunk, first, rows, 0);
+        } else {
+            let head: i64 = if i > 0 { context_lines() } else { 0 };
+            let tail: i64 = if i + 1 < n { context_lines() } else { 0 };
+            let hidden: i64 = rows - head - tail;
+            if hidden < gap_min_lines() {
+                out = push_piece(move out, -1, first, rows, 0);
+            } else {
+                if head > 0 {
+                    out = push_piece(move out, -1, first, head, 0);
+                }
+                out = push_piece(move out, -1, first + head, hidden, 1);
+                if tail > 0 {
+                    out = push_piece(move out, -1, first + head + hidden, tail, 0);
+                }
+            }
+        }
+        first = first + rows;
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn hunk_kind(kinds: [i64], from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(kinds)
+  ensures (result == 2) == (forall q in from..to: kinds[q] == 2)
+  ensures (result == 3) == (!(forall q in from..to: kinds[q] == 2) && (forall q in from..to: kinds[q] == 3))
+  ensures result == 1 || result == 2 || result == 3
+{
+    let end: usize = usize(to);
+    let mut i: usize = usize(from);
+    while i < end && kinds[i] == 2
+      invariant from <= i && i <= end
+      invariant forall q in from..i64(i): kinds[q] == 2
+      decreases end - i
+    {
+        i = i + 1;
+    }
+    if i == end {
+        return 2;
+    }
+    let mut j: usize = usize(from);
+    while j < end && kinds[j] == 3
+      invariant from <= j && j <= end
+      invariant forall q in from..i64(j): kinds[q] == 3
+      decreases end - j
+    {
+        j = j + 1;
+    }
+    if j == end {
+        return 3;
+    }
+    return 1;
+}
+
+pub fn chip_label(ni: [i64], from: i64, to: i64, labels: [i64]) -> i64
+  requires 0 <= from && from <= to && to <= len(ni)
+  ensures result >= -1
+  ensures forall q in from..to: (0 <= ni[q] && ni[q] < len(labels) && labels[ni[q]] != -1) ==> labels[ni[q]] <= result
+  ensures result == -1 || (exists q in from..to: 0 <= ni[q] && ni[q] < len(labels) && labels[ni[q]] == result)
+{
+    let mut k: i64 = -1;
+    let end: usize = usize(to);
+    let mut i: usize = usize(from);
+    while i < end
+      invariant from <= i && i <= end
+      invariant k >= -1
+      invariant forall q in from..i64(i): (0 <= ni[q] && ni[q] < len(labels) && labels[ni[q]] != -1) ==> labels[ni[q]] <= k
+      invariant k == -1 || (exists q in from..i64(i): 0 <= ni[q] && ni[q] < len(labels) && labels[ni[q]] == k)
+      decreases end - i
+    {
+        let index: i64 = ni[i];
+        if index >= 0 && usize(index) < usize(len(labels)) {
+            let value: i64 = labels[usize(index)];
+            if value > k {
+                k = value;
+            }
+        }
+        i = i + 1;
+    }
+    return k;
+}
