@@ -1,0 +1,54 @@
+# Voice start gate
+
+This L3 benchmark ports `newVoiceGate`, `resetVoiceGate`, and
+`feedVoiceGate` from Lair commit `85998d42`, `src/renderer/voice-gate.ts`.
+The gate reports speech once at least 10 of the last 17 frames were voiced.
+`zeroCrossRate` and `medianLevel` (floating point) are not ported; the host
+computes `voiced`. The Node judge asserts the exact source lines and executes
+them with `stripTypeScriptTypes`.
+
+| File | Purpose |
+| --- | --- |
+| `hand/voicegate.rs` | Hand Rust reference and timing lane |
+| `root.pruv`, `pruv.json` | Pruv port, proof contracts, manifest |
+| `judge.mjs` | Pinned TypeScript oracle |
+| `harness.rs` | Case driver and alternating timing lanes |
+| `run.py` | Case generation, builds, comparison, mutants |
+
+## Running
+
+From the repository root, with Node (`stripTypeScriptTypes`), Rust, Clang,
+and a built `pruvc`:
+
+```sh
+python3 bench/l3/voicegate/run.py                 # cases and mutants
+python3 bench/l3/voicegate/run.py --smoke --rounds 3
+```
+
+`--lair-copy DIR` supplies `DIR/src/renderer/voice-gate.ts` from the pinned
+commit on a machine without the Lair checkout.
+
+## Port details
+
+The TypeScript object `{ spoken: Uint8Array(17), at, count }` becomes a plain
+`Gate { at: usize, count: i64 }` plus a 17-byte ring owned by the host and
+passed `inout`, because a struct with a buffer or fixed-array field cannot
+cross a host entry. Feeding a frame allocates nothing. Hand Rust has the same
+signatures and the same constant-time entry checks.
+
+Contracts state the exact ring write, index wrap, count change and result of
+one feed, and that the count stays equal to the number of set cells (and
+within 0..17) when it was so on entry. The latter is conditional so the entry
+does not scan the ring on every frame. `run` returns strictly increasing
+indices, none below 9, and exactly `9..len` for an all-voiced signal.
+
+## Known differences from the TypeScript
+
+None in the compared behaviour (feed result, index, count, ring contents,
+reset). The ring is a separate argument, so a host could pass a ring that does
+not belong to the gate; the entry rejects a wrong length, index or count range
+but does not recount the cells.
+
+On rs/llvm the generated bindings return `sol::Gate` from `new_gate` but take
+`sol::pruv_elements::Gate` in `reset` and `feed`, so a host copies the two
+fields between them (the harness does).

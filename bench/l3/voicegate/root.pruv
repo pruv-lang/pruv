@@ -1,0 +1,111 @@
+pub struct Gate { at: usize, count: i64 }
+
+fn window() -> i64
+  ensures result == 17
+{
+    return 17;
+}
+
+fn needed() -> i64
+  ensures result == 10
+{
+    return 10;
+}
+
+pub fn new_gate() -> Gate
+  ensures result.at == 0 && result.count == 0
+{
+    return Gate { at: 0, count: 0 };
+}
+
+pub fn new_ring() -> [u8] ! alloc
+  ensures len(result) == 17
+  ensures forall k in 0..17: result[k] == 0
+{
+    let spoken: [u8] = alloc(window(), 0);
+    return spoken;
+}
+
+pub fn reset(inout g: Gate, inout spoken: [u8]) -> ()
+  requires len(spoken) == 17
+  ensures g.at == 0 && g.count == 0
+  ensures len(spoken) == 17
+  ensures forall k in 0..17: spoken[k] == 0
+{
+    let n: usize = usize(len(spoken));
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && n == len(spoken) && len(spoken) == 17
+      invariant forall k in 0..i64(i): spoken[k] == 0
+      decreases n - i
+    {
+        spoken[i] = 0;
+        i = i + 1;
+    }
+    g.at = 0;
+    g.count = 0;
+}
+
+pub fn feed(inout g: Gate, inout spoken: [u8], voiced: bool) -> bool
+  requires len(spoken) == 17
+  requires g.at < 17
+  requires 0 <= g.count && g.count <= 17
+  ensures len(spoken) == 17
+  ensures g.at < 17
+  ensures old(g.at) == 16 ==> g.at == 0
+  ensures old(g.at) < 16 ==> g.at == old(g.at) + 1
+  ensures voiced ==> spoken[i64(old(g.at))] == 1
+  ensures !voiced ==> spoken[i64(old(g.at))] == 0
+  ensures forall k in 0..17: k != i64(old(g.at)) ==> spoken[k] == old(spoken)[k]
+  ensures voiced ==> g.count == old(g.count) + 1 - old(spoken)[i64(old(g.at))]
+  ensures !voiced ==> g.count == old(g.count) - old(spoken)[i64(old(g.at))]
+  ensures result == (g.count >= 10)
+  ensures (old(g.count) == old(spoken)[0] + old(spoken)[1] + old(spoken)[2] + old(spoken)[3] + old(spoken)[4] + old(spoken)[5] + old(spoken)[6] + old(spoken)[7] + old(spoken)[8] + old(spoken)[9] + old(spoken)[10] + old(spoken)[11] + old(spoken)[12] + old(spoken)[13] + old(spoken)[14] + old(spoken)[15] + old(spoken)[16] && (forall k in 0..17: old(spoken)[k] <= 1)) ==> (g.count == spoken[0] + spoken[1] + spoken[2] + spoken[3] + spoken[4] + spoken[5] + spoken[6] + spoken[7] + spoken[8] + spoken[9] + spoken[10] + spoken[11] + spoken[12] + spoken[13] + spoken[14] + spoken[15] + spoken[16] && (forall k in 0..17: spoken[k] <= 1) && 0 <= g.count && g.count <= 17)
+{
+    let value: i64 = if voiced { 1 } else { 0 };
+    let at: usize = g.at;
+    g.count = g.count + value - spoken[at];
+    spoken[at] = value;
+    g.at = if at + 1 == usize(window()) { 0 } else { at + 1 };
+    return g.count >= needed();
+}
+
+pub fn run(frames: [bool]) -> Vec<i64> ! alloc
+  requires len(frames) <= 1099511627776
+  ensures len(result) <= len(frames)
+  ensures forall q in 0..len(result): 9 <= result[q] && result[q] < len(frames)
+  ensures forall q in 1..len(result): result[q-1] < result[q]
+  ensures (forall k in 0..len(frames): !frames[k]) ==> len(result) == 0
+  ensures (forall k in 0..len(frames): frames[k]) && len(frames) >= 10 ==> len(result) == len(frames) - 9 && (forall q in 0..len(result): result[q] == q + 9)
+  ensures (forall k in 0..len(frames): frames[k]) && len(frames) < 10 ==> len(result) == 0
+{
+    let mut g: Gate = new_gate();
+    let mut spoken: [u8] = new_ring();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let n: usize = usize(len(frames));
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && n == len(frames)
+      invariant len(spoken) == 17 && g.at < 17
+      invariant 0 <= g.count && g.count <= 17 && g.count <= i64(i)
+      invariant forall k in 0..17: spoken[k] <= 1
+      invariant g.count == spoken[0] + spoken[1] + spoken[2] + spoken[3] + spoken[4] + spoken[5] + spoken[6] + spoken[7] + spoken[8] + spoken[9] + spoken[10] + spoken[11] + spoken[12] + spoken[13] + spoken[14] + spoken[15] + spoken[16]
+      invariant i < 17 ==> g.at == i
+      invariant i < 17 ==> (forall k in i64(i)..17: spoken[k] == 0)
+      invariant (forall j in 0..i64(i): !frames[j]) ==> g.count == 0 && (forall k in 0..17: spoken[k] == 0) && len(out) == 0
+      invariant (forall j in 0..i64(i): frames[j]) && i <= 17 ==> g.count == i64(i) && (forall k in 0..i64(i): spoken[k] == 1)
+      invariant (forall j in 0..i64(i): frames[j]) && i >= 17 ==> g.count == 17 && (forall k in 0..17: spoken[k] == 1)
+      invariant len(out) <= i64(i)
+      invariant forall q in 0..len(out): 9 <= out[q] && out[q] < i64(i)
+      invariant forall q in 1..len(out): out[q-1] < out[q]
+      invariant (forall j in 0..i64(i): frames[j]) && i < 10 ==> len(out) == 0
+      invariant (forall j in 0..i64(i): frames[j]) && i >= 10 ==> len(out) == i64(i) - 9 && (forall q in 0..len(out): out[q] == q + 9)
+      decreases n - i
+    {
+        if feed(inout g, inout spoken, frames[i]) {
+            out = vec_push::<i64>(move out, i64(i));
+        }
+        i = i + 1;
+    }
+    return move out;
+}
