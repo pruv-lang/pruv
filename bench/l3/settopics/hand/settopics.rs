@@ -19,19 +19,48 @@ pub fn topic_of_turn(turn_ids: &[String], topics: &[i64], turn_id: &str) -> i64 
     -1
 }
 
-pub fn topic_done(topic: i64, topics: &[i64], completed: &[bool], prop_topics: &[i64],
-                  item_states: &[i64], item_ends: &[i64]) -> bool {
+pub struct TopicRows {
+    topics: Vec<i64>,
+    completed: Vec<bool>,
+    prop_topics: Vec<i64>,
+    item_states: Vec<i64>,
+    item_ends: Vec<i64>,
+}
+
+pub fn topic_rows_new(
+    topics: &[i64],
+    completed: &[bool],
+    prop_topics: &[i64],
+    item_states: &[i64],
+    item_ends: &[i64],
+) -> TopicRows {
+    assert_eq!(topics.len(), completed.len());
+    assert_eq!(prop_topics.len(), item_ends.len());
+    assert!(item_ends.iter().enumerate().all(|(k, &end)| {
+        end >= 0 && end as u64 <= item_states.len() as u64 && (k == 0 || item_ends[k - 1] <= end)
+    }));
+    TopicRows {
+        topics: topics.to_vec(),
+        completed: completed.to_vec(),
+        prop_topics: prop_topics.to_vec(),
+        item_states: item_states.to_vec(),
+        item_ends: item_ends.to_vec(),
+    }
+}
+
+pub fn topic_done(rows: &TopicRows, topic: i64) -> bool {
+    assert!(topic >= 0);
     let mut found = false;
     let mut applied = false;
     let mut start = 0;
     let mut p = 0;
-    while p < prop_topics.len() {
-        let end = item_ends[p] as usize;
-        if prop_topics[p] == topic {
+    while p < rows.prop_topics.len() {
+        let end = rows.item_ends[p] as usize;
+        if rows.prop_topics[p] == topic {
             found = true;
             let mut item = start;
             while item < end {
-                let state = item_states[item];
+                let state = rows.item_states[item];
                 if state == 0 { return false; }
                 if state == 1 { applied = true; }
                 item += 1;
@@ -43,8 +72,8 @@ pub fn topic_done(topic: i64, topics: &[i64], completed: &[bool], prop_topics: &
     if found { return applied; }
     if review(topic) {
         let mut i = 0;
-        while i < topics.len() {
-            if topics[i] == topic && completed[i] { return true; }
+        while i < rows.topics.len() {
+            if rows.topics[i] == topic && rows.completed[i] { return true; }
             i += 1;
         }
     }

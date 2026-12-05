@@ -98,8 +98,10 @@ fn judge_case(line: &str) -> (String, String) {
             }
             let offset = number(t[1]);
             let from = number(t[2]);
-            let hand = hand::plan_read(&seqs, &data, &ends, offset, from);
-            let pruv = sol::plan_read(&seqs, &data, &ends, offset, from);
+            let hand_rows = hand::read_rows_new(&seqs, &data, &ends);
+            let pruv_rows = sol::read_rows_new(&seqs, &data, &ends);
+            let hand = hand::plan_read(&hand_rows, offset, from);
+            let pruv = sol::plan_read(&pruv_rows, offset, from);
             (read_output(hand.ints(), &seqs, &ends, &data),
              read_output(pruv.ints(), &seqs, &ends, &data))
         }
@@ -156,11 +158,12 @@ macro_rules! perf_lane {
     ($lane:ident, $rounds:expr, $seqs:expr, $data:expr, $ends:expr,
      $cut_calls:expr, $pieces:expr, $budget:expr, $page_calls:expr) => {{
         let read = time($rounds, "plan_read", stringify!($lane), || {
+            let rows = $lane::read_rows_new(black_box(&$seqs[..]),
+                black_box(&$data[..]), black_box(&$ends[..]));
             // Page through the whole conversation, one call per page.
             let (mut check, mut offset, mut from) = (0, 0, 0);
             loop {
-                let plan = $lane::plan_read(black_box($seqs), black_box($data), black_box($ends),
-                                            black_box(offset), black_box(from));
+                let plan = $lane::plan_read(black_box(&rows), black_box(offset), black_box(from));
                 let out = plan.ints();
                 check = mix(check, out);
                 let n = out.len();

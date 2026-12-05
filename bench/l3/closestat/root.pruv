@@ -1,35 +1,66 @@
 // LMAP-GL, Lair 85998d42.
-pub fn ending(turn_ids: Vec<String>, completed: [bool], run_from: [i64], run_to: [i64], run_turn: Vec<String>, compaction: [bool]) -> i64
+pub sealed struct EndingRows {
+    turn_ids: Vec<String>,
+    completed: [bool],
+    run_from: [i64],
+    run_to: [i64],
+    run_turn: Vec<String>,
+    compaction: [bool],
+    invariant len(turn_ids) == len(completed),
+    invariant len(run_from) == len(run_turn) && len(run_to) == len(run_turn) && len(compaction) == len(run_turn),
+    invariant forall r in 0..len(run_turn): 0 <= run_from[r] && run_from[r] <= run_to[r] && run_to[r] <= len(turn_ids)
+}
+
+pub fn ending_rows_new(
+    take turn_ids: Vec<String>,
+    completed: [bool],
+    run_from: [i64],
+    run_to: [i64],
+    take run_turn: Vec<String>,
+    compaction: [bool]
+) -> EndingRows ! alloc
   requires len(turn_ids) == len(completed)
   requires len(run_from) == len(run_turn) && len(run_to) == len(run_turn) && len(compaction) == len(run_turn)
   requires forall r in 0..len(run_turn): 0 <= run_from[r] && run_from[r] <= run_to[r] && run_to[r] <= len(turn_ids)
-  ensures 0 <= result && result <= len(run_turn)
-  ensures (result > 0) == (exists r in 0..len(run_turn): !compaction[r] &&
-    (exists k in run_from[r]..run_to[r]: completed[k] && string_eq(turn_ids[k], run_turn[r]) &&
-      (forall j in k + 1..run_to[r]: !string_eq(turn_ids[j], run_turn[r]))))
+{
+    return EndingRows {
+        turn_ids: move turn_ids,
+        completed: copy(completed),
+        run_from: copy(run_from),
+        run_to: copy(run_to),
+        run_turn: move run_turn,
+        compaction: copy(compaction)
+    };
+}
+
+pub fn ending(rows: EndingRows) -> i64
+  ensures 0 <= result && result <= len(rows.run_turn)
+  ensures (result > 0) == (exists r in 0..len(rows.run_turn): !rows.compaction[r] &&
+    (exists k in rows.run_from[r]..rows.run_to[r]: rows.completed[k] && string_eq(rows.turn_ids[k], rows.run_turn[r]) &&
+      (forall j in k + 1..rows.run_to[r]: !string_eq(rows.turn_ids[j], rows.run_turn[r]))))
 {
   let mut count: i64 = 0;
   let mut r: i64 = 0;
-  while r < len(run_turn)
-    invariant 0 <= r && r <= len(run_turn) && 0 <= count && count <= r
-    invariant (count > 0) == (exists q in 0..r: !compaction[q] &&
-      (exists k in run_from[q]..run_to[q]: completed[k] && string_eq(turn_ids[k], run_turn[q]) &&
-        (forall j in k + 1..run_to[q]: !string_eq(turn_ids[j], run_turn[q]))))
-    decreases len(run_turn) - r
+  while r < len(rows.run_turn)
+    invariant 0 <= r && r <= len(rows.run_turn) && 0 <= count && count <= r
+    invariant (count > 0) == (exists q in 0..r: !rows.compaction[q] &&
+      (exists k in rows.run_from[q]..rows.run_to[q]: rows.completed[k] && string_eq(rows.turn_ids[k], rows.run_turn[q]) &&
+        (forall j in k + 1..rows.run_to[q]: !string_eq(rows.turn_ids[j], rows.run_turn[q]))))
+    decreases len(rows.run_turn) - r
   {
-    if !compaction[r] {
-      let start: i64 = run_from[r];
-      let end: i64 = run_to[r];
+    if !rows.compaction[r] {
+      let start: i64 = rows.run_from[r];
+      let end: i64 = rows.run_to[r];
       let mut i: i64 = end;
-      let target: ref str = vec_get::<String>(run_turn, r);
-      while i > start && !string_eq(vec_get::<String>(turn_ids, i - 1), target)
+      let target: ref str = vec_get::<String>(rows.run_turn, r);
+      while i > start && !string_eq(vec_get::<String>(rows.turn_ids, i - 1), target)
         invariant start <= i && i <= end
-        invariant forall j in i..end: !string_eq(turn_ids[j], run_turn[r])
+        invariant forall j in i..end: !string_eq(rows.turn_ids[j], rows.run_turn[r])
         decreases i - start
       {
         i = i - 1;
       }
-      if i > start && completed[i - 1] {
+      if i > start && rows.completed[i - 1] {
         count = count + 1;
       }
     }

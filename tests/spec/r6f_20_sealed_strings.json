@@ -1,0 +1,27 @@
+{
+  "run": {
+    "backends": [
+      "rust"
+    ],
+    "exit": 0,
+    "stdout_lines": [
+      "3 0"
+    ],
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ],
+      [
+        "--trust-callers"
+      ]
+    ]
+  },
+  "gen_contains": [
+    "pub struct Names { names:",
+    "pub fn name_len(s: &Names"
+  ],
+  "gen_regex_absent": [
+    "(?s)fn name_len(?:__pruv_body)?\\([^\\n]*\\) -> i64 \\{(?:(?!\\n\\}).)*(?:1u64 << 40|invalid representation)"
+  ]
+}

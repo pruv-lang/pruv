@@ -17,10 +17,10 @@ LAIR = Path("/Users/spica4345/Projects/lair")
 COMMIT = "85998d42"
 SOURCES = ("src/backend/close-status.ts", "src/logic/approval-override.ts")
 MUTANTS = {
-    "include compaction": ("if !compaction[r] {", "if compaction[r] {"),
-    "accept any matching completion": ("if i > start && completed[i - 1] {", "if i > start {"),
-    "cap ending at one": ("if i > start && completed[i - 1] {\n        count = count + 1;",
-                          "if i > start && completed[i - 1] {\n        count = 1;"),
+    "include compaction": ("if !rows.compaction[r] {", "if rows.compaction[r] {"),
+    "accept any matching completion": ("if i > start && rows.completed[i - 1] {", "if i > start {"),
+    "cap ending at one": ("if i > start && rows.completed[i - 1] {\n        count = count + 1;",
+                          "if i > start && rows.completed[i - 1] {\n        count = 1;"),
     "skip export": ("return base + 1;", "return base;"),
     "count non-temporary": ("if temporary[i] {", "if !temporary[i] {"),
     "include full approval": ("if code != -1 && code != 0", "if code != -1"),

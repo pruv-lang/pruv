@@ -89,27 +89,50 @@ pub fn cut_piece(bytes: [u8], rest: i64, remaining: i64, used: i64) -> Vec<i64> 
     return move out;
 }
 
-pub fn plan_read(seqs: [i64], data: [u8], ends: [i64], offset: i64, from: i64) -> Vec<i64> ! alloc
+pub sealed struct ReadRows {
+    seqs: [i64],
+    data: [u8],
+    ends: [i64],
+    invariant len(seqs) == len(ends) && len(seqs) <= 274877906943,
+    invariant forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(data),
+    invariant forall k in 1..len(ends): ends[k - 1] <= ends[k],
+    invariant forall k in 0..len(seqs): 0 - 9007199254740992 <= seqs[k] && seqs[k] < 9007199254740992
+}
+
+pub fn read_rows_new(
+    seqs: [i64],
+    data: [u8],
+    ends: [i64]
+) -> ReadRows ! alloc
   // The maximum output is four fields per row plus the three-field tail.
   requires len(seqs) == len(ends) && len(seqs) <= 274877906943
   requires forall k in 0..len(ends): 0 <= ends[k] && ends[k] <= len(data)
   requires forall k in 1..len(ends): ends[k - 1] <= ends[k]
   requires forall k in 0..len(seqs): 0 - 9007199254740992 <= seqs[k] && seqs[k] < 9007199254740992
-  ensures 3 <= len(result) && len(result) <= 4 * len(seqs) + 3 && len(result) % 4 == 3
-  ensures (forall k in 0..len(seqs): seqs[k] < offset) ==> len(result) == 3
-  ensures (exists k in 0..len(seqs): seqs[k] >= offset) ==> len(result) >= 7
+{
+    return ReadRows {
+        seqs: copy(seqs),
+        data: copy(data),
+        ends: copy(ends)
+    };
+}
+
+pub fn plan_read(rows: ReadRows, offset: i64, from: i64) -> Vec<i64> ! alloc
+  ensures 3 <= len(result) && len(result) <= 4 * len(rows.seqs) + 3 && len(result) % 4 == 3
+  ensures (forall k in 0..len(rows.seqs): rows.seqs[k] < offset) ==> len(result) == 3
+  ensures (exists k in 0..len(rows.seqs): rows.seqs[k] >= offset) ==> len(result) >= 7
   ensures len(result) == 3 ==> result[0] == offset && result[2] == 0
   ensures len(result) == 3 && from < 0 ==> result[1] == 0
   ensures len(result) == 3 && from >= 0 ==> result[1] == from
-  ensures forall k in 0..len(seqs): seqs[k] >= offset &&
-    (forall j in 0..k: seqs[j] < offset) ==> result[0] == seqs[k]
+  ensures forall k in 0..len(rows.seqs): rows.seqs[k] >= offset &&
+    (forall j in 0..k: rows.seqs[j] < offset) ==> result[0] == rows.seqs[k]
   ensures len(result) >= 7 && from < 0 ==> result[1] == 0
   ensures len(result) >= 7 && from >= 0 ==> result[1] == from
-  ensures len(seqs) > 0 && seqs[0] >= offset && from <= 0 && ends[0] <= read_byte_budget() ==>
-    result[2] == ends[0] && result[3] == 0
-  ensures len(seqs) > 0 && seqs[0] >= offset && from >= ends[0] ==> result[2] == 0 && result[3] == 0
-  ensures len(seqs) > 1 && seqs[0] >= offset && from <= 0 && ends[0] == read_byte_budget() ==>
-    len(result) == 7 && result[4] == seqs[1] && result[5] == 0 && result[6] == 1
+  ensures len(rows.seqs) > 0 && rows.seqs[0] >= offset && from <= 0 && rows.ends[0] <= read_byte_budget() ==>
+    result[2] == rows.ends[0] && result[3] == 0
+  ensures len(rows.seqs) > 0 && rows.seqs[0] >= offset && from >= rows.ends[0] ==> result[2] == 0 && result[3] == 0
+  ensures len(rows.seqs) > 1 && rows.seqs[0] >= offset && from <= 0 && rows.ends[0] == read_byte_budget() ==>
+    len(result) == 7 && result[4] == rows.seqs[1] && result[5] == 0 && result[6] == 1
   ensures result[len(result) - 1] == 0 || result[len(result) - 1] == 1
   ensures len(result) >= 7 && result[len(result) - 1] == 0 ==>
     result[len(result) - 3] == result[len(result) - 7] + 1 && result[len(result) - 2] == 0
@@ -120,7 +143,7 @@ pub fn plan_read(seqs: [i64], data: [u8], ends: [i64], offset: i64, from: i64) -
     result[len(result) - 2] == result[len(result) - 6] + result[len(result) - 5]
 {
     let mut out: Vec<i64> = vec_new::<i64>();
-    let n: i64 = len(seqs);
+    let n: i64 = len(rows.seqs);
     let mut i: i64 = 0;
     let mut seq: i64 = offset;
     let mut pos: i64 = from;
@@ -131,9 +154,9 @@ pub fn plan_read(seqs: [i64], data: [u8], ends: [i64], offset: i64, from: i64) -
     let mut more: i64 = 0;
     let mut next_off: i64 = offset;
     let mut next_from: i64 = pos;
-    while i < n && seqs[i] < seq
+    while i < n && rows.seqs[i] < seq
       invariant 0 <= i && i <= n
-      invariant forall k in 0..i: seqs[k] < offset
+      invariant forall k in 0..i: rows.seqs[k] < offset
       decreases n - i
     {
         i = i + 1;
@@ -144,25 +167,25 @@ pub fn plan_read(seqs: [i64], data: [u8], ends: [i64], offset: i64, from: i64) -
       invariant pos >= 0 && 0 <= used && used <= read_byte_budget()
       invariant len(out) <= 4 * i && len(out) % 4 == 0
       invariant 0 <= first && first <= i
-      invariant forall k in 0..first: seqs[k] < offset
-      invariant first < n ==> seqs[first] >= offset
+      invariant forall k in 0..first: rows.seqs[k] < offset
+      invariant first < n ==> rows.seqs[first] >= offset
       invariant len(out) <= 4 * (i - first)
       invariant len(out) == 0 ==> i == first && used == 0 && next_off == offset && next_from == pos
       invariant len(out) == 0 && from >= 0 ==> pos == from
       invariant len(out) == 0 && from < 0 ==> pos == 0
-      invariant len(out) >= 4 ==> out[0] == seqs[first] && pos == 0
+      invariant len(out) >= 4 ==> out[0] == rows.seqs[first] && pos == 0
       invariant len(out) >= 4 && from >= 0 ==> out[1] == from
       invariant len(out) >= 4 && from < 0 ==> out[1] == 0
-      invariant len(out) >= 4 && first == 0 && from <= 0 && ends[0] <= read_byte_budget() ==> out[2] == ends[0] && out[3] == 0
-      invariant len(out) >= 4 && first == 0 && from >= ends[0] ==> out[2] == 0 && out[3] == 0
-      invariant len(seqs) > 1 && first == 0 && from <= 0 && ends[0] == read_byte_budget() && i > 0 ==>
+      invariant len(out) >= 4 && first == 0 && from <= 0 && rows.ends[0] <= read_byte_budget() ==> out[2] == rows.ends[0] && out[3] == 0
+      invariant len(out) >= 4 && first == 0 && from >= rows.ends[0] ==> out[2] == 0 && out[3] == 0
+      invariant len(rows.seqs) > 1 && first == 0 && from <= 0 && rows.ends[0] == read_byte_budget() && i > 0 ==>
         i == 1 && len(out) == 4 && used == read_byte_budget()
       invariant more == 0
       invariant len(out) >= 4 ==> next_off == out[len(out) - 4] + 1 && next_from == 0 && out[len(out) - 1] == 0
       decreases n - i
     {
         let remaining: i64 = read_byte_budget() - used;
-        let row_seq: i64 = seqs[i];
+        let row_seq: i64 = rows.seqs[i];
         if remaining <= 0 {
             more = 1;
             next_off = row_seq;
@@ -171,9 +194,9 @@ pub fn plan_read(seqs: [i64], data: [u8], ends: [i64], offset: i64, from: i64) -
         }
         let mut start: i64 = 0;
         if i > 0 {
-            start = ends[i - 1];
+            start = rows.ends[i - 1];
         }
-        let len: i64 = ends[i] - start;
+        let len: i64 = rows.ends[i] - start;
         let mut rest: i64 = 0;
         if pos < len {
             rest = len - pos;
@@ -188,7 +211,7 @@ pub fn plan_read(seqs: [i64], data: [u8], ends: [i64], offset: i64, from: i64) -
                 count = remaining + 1;
             }
             let lo: i64 = start + pos;
-            let bytes: ref [u8] = subview(data, lo, lo + count);
+            let bytes: ref [u8] = subview(rows.data, lo, lo + count);
             let piece: Vec<i64> = cut_piece(bytes, rest, remaining, used);
             taken = vec_get::<i64>(piece, 0);
             cut = vec_get::<i64>(piece, 1);

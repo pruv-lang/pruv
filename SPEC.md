@@ -481,7 +481,8 @@ match e {                                  // statement; every variant exactly o
   `type/foreign_export` in legacy mode.
   A failure is `verify/struct_invariant` ("invariant of S (line L) for parameter P of F", "... for result",
   "... for inout P at exit"); a partial operation in a clause proved at a handoff (index, `/`, `some_val`, ...) is
-  checked under the same code and message. A host entry may not take a parameter of such a struct
+  checked under the same code and message. R-6f-20 permits a read or take parameter of a sealed struct.
+  A host entry may not take a parameter of an unsealed struct with an effective invariant
   (`type/entry_signature`). In legacy single-file mode every function is public, so every ordinary function (not a
   `pred`, not a foreign declaration) counts as a host entry for this rule: one with a parameter of such a struct (by
   value, `inout` or `take`) is `type/entry_signature` with the same message (LG17); returning it stays allowed. To
@@ -2614,6 +2615,16 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Rust moves the vector into the public result. LLVM writes the tag, three vector descriptor words and the
   error word to the result buffer. The host receives `Result<PruvOwned<i64>, i64>` and takes ownership of
   the active vector. Tests: [runtime](tests/spec/r6f_18_vec_result.pruv), [internal result rejected](tests/spec/r6f_18_internal_vec.pruv).
+- R-6f-20 **Sealed records.** `sealed struct S` (optionally preceded by `pub`) is a non-generic LG16 struct.
+  Its fields may be plain scalars, `String`, `Option<String>`, arrays of i64, u8 or bool, or vectors of i64, bool or String.
+  Only Pruv constructs values. Both Rust host interfaces expose private fields and derive only Clone and Debug.
+  An entry may borrow or take S and return S or Option<S>. LG16/LG23 prove the invariant at return, under
+  `is_some` for Option. Result payload invariants are not proved, so Result is excluded. Nested boundary types
+  and inout parameters are excluded. Private ownership preserves representation facts established at construction,
+  allowing consumers to omit field representation checks while still checking their requires clauses.
+  The raw C ABI excludes sealed records. The LLVM host adapter currently reports `codegen/unsupported_type` for
+  a sealed record with a `Vec<String>` field. Tests cover [field bounds](tests/spec/r6f_20_sealed_basic.pruv),
+  [string lengths](tests/spec/r6f_20_sealed_strings.pruv) and [optional results](tests/spec/r6f_20_sealed_option.pruv).
 - **Proof.** Every function is verified, including private and unused ones; a caller sees the callee's contract and,
   for a function that can be expanded (section 6, L3 P07, R-6-1), the fact `result == <body>` at its call, from any
   module. It sees no other part of the body. Recursion and recursive types may span modules. Host entries check `requires` at run
@@ -7216,6 +7227,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/int_text_width` | type | the width of `string_push_int_pad` is not an integer literal from 1 to 19 (R-6e-28, P17) |
 | `type/int_range` | type | an integer literal outside the range of its type (R-6p-1, R-6p-5) |
 | `type/internal` | type | an unknown statement or expression reached the checker |
+| `type/sealed_field` | type | sealed struct has generic parameters or a field outside R-6f-20 |
 | `type/invariant_decl` | type | a struct invariant clause that is not bool, uses `old()` or `result`, sits on a generic struct, or a parameter `result` of that struct type |
 | `type/irrefutable_pattern` | type | an `if let` or `let else` pattern that matches every value, with a non-empty else block, or such a `while let` pattern (R-6u-3, R-6u-5, R-6u-9) |
 | `type/match_guard` | type | a guard on a slice or top tuple arm (R-6u-11) |

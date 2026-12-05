@@ -31,7 +31,7 @@ MUTANTS = (
      'while i < len(thread_slots) && i == 0'),
     ('ignore_account_presence', 'conf_engine[i] == engine && conf_has_account[i] == has_account',
      'conf_engine[i] == engine'),
-    ('ignore_text', 'status[i] == 1 && has_text[i] {', 'status[i] == 1 {'),
+    ('ignore_text', 'rows.status[i] == 1 && rows.has_text[i] {', 'rows.status[i] == 1 {'),
 )
 
 spec = importlib.util.spec_from_file_location('common', HERE.parent / 'supervisor/common.py')

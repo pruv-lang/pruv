@@ -530,6 +530,46 @@ struct Checker {
     fixed_borrow: bool,
 }
 
+/// Check R-6f-20 after catalog types and nominal identities have been resolved.
+fn check_sealed(prog: &Program, host: impl Fn(usize) -> bool) -> Res<()> {
+    let mut sealed = HashSet::new();
+    for d in &prog.types {
+        let TypeDecl::Struct(s) = d else { continue };
+        if !s.sealed { continue; }
+        sealed.insert(s.name.clone());
+        if !s.tparams.is_empty() {
+            return Err(terr(s.line, s.col, "sealed_field", "sealed structs cannot be generic", ""));
+        }
+        for f in &s.fields {
+            if f.borrowed || !(GType::from_key(&f.ty).int_width().is_some() || matches!(f.ty.as_str(),
+                "bool" | "f64" | "string" | "option<string>" | "array" | "array_bool" | "array_u8"
+                | "vec<i64>" | "vec<bool>" | "vec<string>")) {
+                return Err(terr(f.line, f.col, "sealed_field", format!("unsupported sealed field {}", f.name), ""));
+            }
+        }
+    }
+    if sealed.is_empty() { return Ok(()); }
+    let mut nested = sealed.clone();
+    loop {
+        let size = nested.len();
+        for d in &prog.types {
+            if d.all_fields().iter().any(|f| dependencies(&GType::from_key(&f.ty)).iter().any(|n| nested.contains(n))) {
+                nested.insert(d.name().to_string());
+            }
+        }
+        if nested.len() == size { break; }
+    }
+    let contains = |t: &GType| dependencies(t).iter().any(|n| nested.contains(n));
+    for (_, f) in prog.functions.iter().enumerate().filter(|(i, _)| host(*i)) {
+        let ret = GType::from_key(&f.ret);
+        if f.params.iter().any(|p| contains(&GType::from_key(&p.ty)) && (p.mode_pos.is_some() || !sealed.contains(&p.ty)))
+            || contains(&ret) && !sealed.contains(&f.ret) && !(ret.name == "option" && ret.args.first().is_some_and(|v| sealed.contains(&v.to_key()))) {
+            return Err(terr(f.line, f.col, "entry_signature", format!("unsupported sealed type in host entry {}", f.name), ""));
+        }
+    }
+    Ok(())
+}
+
 /// Reject foreign u16 buffers and host or foreign fixed-length arrays, including in nested types.
 fn check_u16_boundary(prog: &Program, host: impl Fn(usize) -> bool) -> Res<()> {
     fn contains(ty: &GType, decls: &HashMap<&str, &TypeDecl>, seen: &mut HashSet<String>, hit: fn(&GType) -> bool) -> bool {
@@ -1833,6 +1873,7 @@ impl Checker {
         crate::refine::expand(prog)?; // STAGE1 A: validate refinement annotations, then expand them into contracts/asserts
         self.declare_types(&prog.types)?;
         self.normalize_types(prog); // G6: Vec/HashMap/String become catalog types unless the program declares them
+        check_sealed(prog, |i| if self.explicit { self.host_entry.get(i) == Some(&true) } else { !prog.functions[i].pred && prog.functions[i].foreign.is_none() })?;
         // `decls` holds clones taken before normalization (Python shares the nodes): refresh them
         for d in &prog.types {
             self.decls.insert(d.name().to_string(), d.clone());
@@ -2043,7 +2084,7 @@ impl Checker {
         if !self.explicit {
             for f in prog.functions.iter().filter(|f| !f.pred && f.foreign.is_none()) {
                 if let Some((p, owner)) = f.params.iter()
-                    .find_map(|p| self.invariant_owner(&p.ty).map(|owner| (p, owner)))
+                    .find_map(|p| self.invariant_owner(&p.ty).filter(|owner| !owner.sealed || p.ty != owner.name).map(|owner| (p, owner)))
                 {
                     return Err(terr(f.line, f.col, "entry_signature",
                         format!("host entry {} cannot take parameter {} of struct {} with an invariant", f.name, p.name, owner.name), ""));
@@ -3384,7 +3425,7 @@ impl Checker {
         // R-6d-4: a host record is not `Copy`/`Eq` (only Clone, Debug, PartialEq are required) and is lent as `&T`
         for d in types {
             if let TypeDecl::Struct(sd) = d {
-                if sd.host.is_some() {
+                if sd.host.is_some() || sd.sealed {
                     ext.insert(sd.name.clone());
                 }
             }
@@ -3454,7 +3495,7 @@ impl Checker {
 
     fn owned_aggregate(&self, ty: &GType) -> bool {
         ty.owner.is_none() && ty.args.is_empty()
-            && (self.holder_records.contains(&ty.name)
+            && (self.struct_decl(&ty.name).is_some_and(|s| s.sealed) || self.holder_records.contains(&ty.name)
                 || matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d))
                 if d.tparams.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
                     && d.fields.iter().all(|f| {
@@ -3728,6 +3769,7 @@ impl Checker {
         if ty.owner.is_some() || !ty.args.is_empty() || !d.tparams.is_empty() {
             return false;
         }
+        if d.sealed { return strings; }
         // R-6f-16 (LMAPAH-G1): an owned `String` or `Option<String>` field also makes a result record
         // tuples are synthetic structs too; R-6f-16 widens declared struct fields only
         let strings = strings && crate::gtype::tuple_components(&ty.name).is_none();
@@ -3815,7 +3857,7 @@ impl Checker {
             }
             // LG16: a host entry cannot take a struct with an invariant (its callers are not proved)
             if let Some((p, owner)) = f.params.iter()
-                .find_map(|p| self.invariant_owner(&p.ty).map(|owner| (p, owner)))
+                .find_map(|p| self.invariant_owner(&p.ty).filter(|owner| !owner.sealed || p.ty != owner.name).map(|owner| (p, owner)))
             {
                 return Err(terr(f.line, f.col, "entry_signature",
                     format!("host entry {} cannot take parameter {} of struct {} with an invariant", f.name, p.name, owner.name), ""));
@@ -3865,7 +3907,7 @@ impl Checker {
                             && !v.contains_collection() && !v.has_buffer_value() && !self.holds_owned_option(v, &mut HashSet::new()))
             };
             let mut sig: Vec<(String, &str)> = f.params.iter().enumerate().filter(|(i, p)| {
-                !(*i == 0 && self.explicit && p.mode_pos.is_some()
+                !(self.struct_decl(&p.ty).is_some_and(|s| s.sealed) || *i == 0 && self.explicit && p.mode_pos.is_some()
                     && matches!(self.decls.get(&p.ty), Some(TypeDecl::Struct(_)))
                     || p.mode_pos.is_none() && (p.ty == "string" || host_vector(&p.ty))
                     // R-6f-9 (LG-13): a read or `take` `Vec<String>` parameter (Rust `&Vec<String>` / `Vec<String>`).
@@ -3897,7 +3939,7 @@ impl Checker {
             let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
             // R-6f-17: a host map's value was vetted by host_map (record fields included)
             let owned_option = f.params.iter().enumerate()
-                .filter(|(j, p)| !state_first(*j, p) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
+                .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
                     .filter(|_| !string_result && !self.is_result_record(record) && !host_map(&f.ret)))

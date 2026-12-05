@@ -97,12 +97,51 @@ fn state_pair(state: i64, record: i64) -> Vec<i64> {
     out
 }
 
+pub struct SummaryRows {
+    has_summary: Vec<bool>,
+    discarded: Vec<bool>,
+    status: Vec<i64>,
+    has_text: Vec<bool>,
+    conf_engine: Vec<i64>,
+    conf_has_account: Vec<bool>,
+    conf_account: Vec<String>,
+    ends: Vec<i64>,
+}
+
+pub fn summary_rows_new(
+    has_summary: &[bool],
+    discarded: &[bool],
+    status: &[i64],
+    has_text: &[bool],
+    conf_engine: &[i64],
+    conf_has_account: &[bool],
+    conf_account: Vec<String>,
+    ends: &[i64],
+) -> SummaryRows {
+    let len = has_summary.len();
+    assert!(discarded.len() == len && status.len() == len && ends.len() == len);
+    assert_eq!(has_text.len(), len);
+    assert!(conf_engine.len() == conf_has_account.len() && conf_engine.len() == conf_account.len());
+    assert!(ends.iter().all(|&end| end >= 0 && end as u64 <= conf_engine.len() as u64));
+    assert!(ends.windows(2).all(|pair| pair[0] <= pair[1]));
+    SummaryRows {
+        has_summary: has_summary.to_vec(),
+        discarded: discarded.to_vec(),
+        status: status.to_vec(),
+        has_text: has_text.to_vec(),
+        conf_engine: conf_engine.to_vec(),
+        conf_has_account: conf_has_account.to_vec(),
+        conf_account,
+        ends: ends.to_vec(),
+    }
+}
+
 pub fn state_for(
-    has_external: bool, any_imported: bool, external_engine: i64, source: &str,
+    rows: &SummaryRows, has_external: bool, any_imported: bool, external_engine: i64, source: &str,
     to_engine: i64, has_account: bool, account: &str, thread_slots: &[String],
-    has_summary: &[bool], discarded: &[bool], status: &[i64],
-    conf_engine: &[i64], conf_has_account: &[bool], conf_account: &[String], ends: &[i64],
 ) -> Vec<i64> {
+    assert!((0..10).contains(&to_engine));
+    assert!(account.len() as u64 <= 1099511627000);
     if !imported_left(has_external, any_imported, external_engine, source, to_engine, has_account, account) {
         return state_pair(0, -1);
     }
@@ -119,32 +158,28 @@ pub fn state_for(
         }
         i += 1;
     }
-    let record = summary_record(has_summary, discarded);
+    let record = summary_record(&rows.has_summary, &rows.discarded);
     if record < 0 {
         return state_pair(1, -1);
     }
-    if status[record as usize] == 0 {
+    if rows.status[record as usize] == 0 {
         return state_pair(2, record);
     }
-    if status[record as usize] != 1 {
+    if rows.status[record as usize] != 1 {
         return state_pair(1, record);
     }
-    if has_confirmation(to_engine, has_account, account, record, conf_engine, conf_has_account, conf_account, ends) {
+    if has_confirmation(to_engine, has_account, account, record, &rows.conf_engine, &rows.conf_has_account, &rows.conf_account, &rows.ends) {
         return state_pair(4, record);
     }
     state_pair(3, record)
 }
 
-pub fn confirmed_record(
-    engine: i64, has_account: bool, account: &str,
-    has_summary: &[bool], discarded: &[bool], status: &[i64], has_text: &[bool],
-    conf_engine: &[i64], conf_has_account: &[bool], conf_account: &[String], ends: &[i64],
-) -> i64 {
-    let mut i = has_summary.len();
+pub fn confirmed_record(rows: &SummaryRows, engine: i64, has_account: bool, account: &str) -> i64 {
+    let mut i = rows.has_summary.len();
     while i > 0 {
         i -= 1;
-        if has_summary[i] && !discarded[i] && status[i] == 1 && has_text[i] {
-            if has_confirmation(engine, has_account, account, i as i64, conf_engine, conf_has_account, conf_account, ends) {
+        if rows.has_summary[i] && !rows.discarded[i] && rows.status[i] == 1 && rows.has_text[i] {
+            if has_confirmation(engine, has_account, account, i as i64, &rows.conf_engine, &rows.conf_has_account, &rows.conf_account, &rows.ends) {
                 return i as i64;
             }
         }

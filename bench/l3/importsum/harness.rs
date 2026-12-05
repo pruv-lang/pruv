@@ -74,6 +74,8 @@ fn parse(line: &str) -> Case {
         c.status = list(next(), number);
         if c.kind == 'C' {
             c.has_text = list(next(), flag);
+        } else {
+            c.has_text = vec![false; c.has_summary.len()];
         }
         c.conf_engine = list(next(), number);
         c.conf_has_account = list(next(), flag);
@@ -84,24 +86,33 @@ fn parse(line: &str) -> Case {
     c
 }
 
-macro_rules! call {
+macro_rules! summary_rows {
     ($module:ident, $case:expr) => {{
+        let c = $case;
+        match c.kind {
+            'C' | 'S' => Some($module::summary_rows_new(&c.has_summary, &c.discarded,
+                &c.status, &c.has_text, &c.conf_engine, &c.conf_has_account,
+                c.conf_account.clone(), &c.ends)),
+            _ => None,
+        }
+    }};
+}
+
+macro_rules! call {
+    ($module:ident, $case:expr, $rows:expr) => {{
         let c = $case;
         match c.kind {
             'I' => ($module::imported_left(c.external, c.imported, c.from, &c.source,
                 c.to, c.has_account, &c.account) as i64, 0),
             'R' => ($module::summary_record(&c.has_summary, &c.discarded), 0),
             'S' => {
-                let out = $module::state_for(c.external, c.imported, c.from, &c.source, c.to,
-                    c.has_account, &c.account, &c.slots, &c.has_summary, &c.discarded, &c.status,
-                    &c.conf_engine, &c.conf_has_account, &c.conf_account, &c.ends);
+                let out = $module::state_for($rows.as_ref().unwrap(), c.external, c.imported, c.from,
+                    &c.source, c.to, c.has_account, &c.account, &c.slots);
                 let pair = out.codes();
                 assert_eq!(pair.len(), 2);
                 (pair[0], pair[1])
             }
-            'C' => ($module::confirmed_record(c.to, c.has_account, &c.account, &c.has_summary,
-                &c.discarded, &c.status, &c.has_text, &c.conf_engine, &c.conf_has_account,
-                &c.conf_account, &c.ends), 0),
+            'C' => ($module::confirmed_record($rows.as_ref().unwrap(), c.to, c.has_account, &c.account), 0),
             _ => panic!("unknown entry {}", c.kind),
         }
     }};
@@ -109,6 +120,21 @@ macro_rules! call {
 
 fn show(kind: char, (first, second): (i64, i64)) -> String {
     if kind == 'S' { format!("{first},{second}") } else { first.to_string() }
+}
+
+macro_rules! perf_lane {
+    ($module:ident, $inputs:expr, $calls:expr) => {{
+        // Each state_for input shares the same summary columns and varies only the thread slots.
+        let rows = summary_rows!($module, black_box(&$inputs[0]));
+        let mut check = (0, 0);
+        for i in 0..$calls {
+            let input = black_box(&$inputs[i % $inputs.len()]);
+            let (first, second) = black_box(call!($module, input, rows));
+            check.0 += first;
+            check.1 += second;
+        }
+        check
+    }};
 }
 
 fn perf(rounds: usize) {
@@ -149,12 +175,11 @@ fn perf(rounds: usize) {
             for offset in 0..2 {
                 let lane = (round + offset) % 2;
                 let start = Instant::now();
-                for i in 0..calls {
-                    let input = black_box(&inputs[i % inputs.len()]);
-                    let (first, second) = black_box(if lane == 0 { call!(hand, input) } else { call!(sol, input) });
-                    checks[lane].0 += first;
-                    checks[lane].1 += second;
-                }
+                checks[lane] = if lane == 0 {
+                    perf_lane!(hand, inputs, calls)
+                } else {
+                    perf_lane!(sol, inputs, calls)
+                };
                 times[lane].push(start.elapsed().as_nanos());
             }
             assert_eq!(checks[0], checks[1]);
@@ -175,7 +200,10 @@ fn main() {
             let input = std::fs::read_to_string(&args[2]).unwrap();
             for line in input.lines() {
                 let c = parse(line);
-                println!("{}\t{}", show(c.kind, call!(hand, &c)), show(c.kind, call!(sol, &c)));
+                let hand_rows = summary_rows!(hand, &c);
+                let sol_rows = summary_rows!(sol, &c);
+                println!("{}\t{}", show(c.kind, call!(hand, &c, hand_rows)),
+                    show(c.kind, call!(sol, &c, sol_rows)));
             }
         }
         "perf" => perf(args[2].parse().unwrap()),
