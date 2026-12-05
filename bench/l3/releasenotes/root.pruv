@@ -1,0 +1,320 @@
+pub struct Parsed { ok: bool, dot1: i64, dot2: i64 }
+struct Span { lo: i64, hi: i64 }
+
+pub fn sorted_items(kinds: [i64]) -> Vec<i64> ! alloc
+  requires len(kinds) <= 274877906944
+  ensures len(result) <= 4 * len(kinds)
+  ensures len(kinds) == 1 ==> ((0 <= kinds[0] && kinds[0] < 4 && len(result) == 1) || ((kinds[0] < 0 || kinds[0] >= 4) && len(result) == 0))
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(kinds)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut code: i64 = 0;
+    while code < 4
+      invariant 0 <= code && code <= 4 && len(out) <= code * len(kinds)
+      invariant len(kinds) == 1 ==> ((0 <= kinds[0] && kinds[0] < code && len(out) == 1) || ((kinds[0] < 0 || kinds[0] >= code) && len(out) == 0))
+      invariant forall j in 0..len(out): 0 <= out[j] && out[j] < len(kinds)
+      decreases 4 - code
+    {
+        let mut i: i64 = 0;
+        while i < len(kinds)
+          invariant 0 <= i && i <= len(kinds) && len(out) <= code * len(kinds) + i
+          invariant len(kinds) == 1 ==> ((0 <= kinds[0] && kinds[0] < code + i && len(out) == 1) || ((kinds[0] < 0 || kinds[0] >= code + i) && len(out) == 0))
+          invariant forall j in 0..len(out): 0 <= out[j] && out[j] < len(kinds)
+          decreases len(kinds) - i
+        {
+            if kinds[i] == code { out = vec_push::<i64>(move out, i); }
+            i = i + 1;
+        }
+        code = code + 1;
+    }
+    return move out;
+}
+
+fn trim_width(text: str, i: i64) -> i64
+  requires 0 <= i && i < len(text)
+  ensures 0 <= result && result <= 3 && i + result <= len(text)
+  ensures result > 0 ==> is_char_boundary(text, i + result)
+{
+    let a: i64 = text[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if i + 1 < len(text) && a == 194 && text[i + 1] == 160 { return 2; }
+    if i + 2 < len(text) {
+        let b: i64 = text[i + 1];
+        let c: i64 = text[i + 2];
+        if (a == 225 && b == 154 && c == 128) ||
+           (a == 226 && b == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175)) ||
+           (a == 226 && b == 129 && c == 159) ||
+           (a == 227 && b == 128 && c == 128) ||
+           (a == 239 && b == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn trim_span(text: str) -> Span
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(text)
+  ensures is_char_boundary(text, result.lo) && is_char_boundary(text, result.hi)
+{
+    let mut lo: i64 = 0;
+    let mut hi: i64 = len(text);
+    while lo < hi
+      invariant 0 <= lo && lo <= hi && hi == len(text) && is_char_boundary(text, lo)
+      decreases hi - lo
+    {
+        let width: i64 = trim_width(text, lo);
+        if width == 0 { break; }
+        lo = lo + width;
+    }
+    while lo < hi
+      invariant 0 <= lo && lo <= hi && hi <= len(text)
+      invariant is_char_boundary(text, lo) && is_char_boundary(text, hi)
+      decreases hi - lo
+    {
+        let mut start: i64 = hi - 1;
+        while start > lo && !is_char_boundary(text, start)
+          invariant lo <= start && start < hi
+          decreases start - lo
+        {
+            start = start - 1;
+        }
+        if trim_width(text, start) == 0 { break; }
+        hi = start;
+    }
+    return Span { lo: lo, hi: hi };
+}
+
+fn append_trimmed(take out: String, text: str) -> String ! alloc
+  requires len(out) + len(text) <= 1099511627776
+{
+    let span: Span = trim_span(text);
+    return string_push_str(move out, subview(text, span.lo, span.hi));
+}
+
+fn append_heading(take out: String, name: str) -> String ! alloc
+  requires len(out) + len(name) <= 1099511627776
+{
+    return string_push_str(move out, name);
+}
+
+pub fn plain_text(version: str, date: str, kinds: [i64], ko: Vec<String>,
+                  en: Vec<String>, english: bool, names: Vec<String>) -> String ! alloc
+  requires len(kinds) == len(ko) && len(kinds) == len(en) && len(names) == 4
+  ensures len(kinds) == 0 && len(version) == 0 && len(date) == 0 ==> string_eq(result, "Lair ")
+{
+    let mut out: String = string_new();
+    // A larger joined string cannot be represented by the Pruv runtime.
+    if len(out) + len(version) + 5 > 1099511627776 { return move out; }
+    out = string_push_str(move out, "Lair ");
+    out = string_push_str(move out, version);
+    if len(date) != 0 {
+        if len(out) + len(date) + 4 > 1099511627776 { return move out; }
+        out = string_push_str(move out, " · ");
+        out = string_push_str(move out, date);
+    }
+    let mut code: i64 = 0;
+    while code < 4
+      invariant 0 <= code && code <= 4
+      invariant len(kinds) == 0 && len(version) == 0 && len(date) == 0 ==> string_eq(out, "Lair ")
+      decreases 4 - code
+    {
+        let mut started: bool = false;
+        let mut i: i64 = 0;
+        while i < len(kinds)
+          invariant 0 <= i && i <= len(kinds)
+          invariant len(kinds) == 0 && len(version) == 0 && len(date) == 0 ==> string_eq(out, "Lair ")
+          decreases len(kinds) - i
+        {
+            if kinds[i] == code {
+                if !started {
+                    let name: ref str = vec_get::<String>(names, code);
+                    if len(out) + len(name) + 2 > 1099511627776 { return move out; }
+                    out = string_push_str(move out, "\n\n");
+                    out = append_heading(move out, name);
+                    started = true;
+                }
+                let korean: ref str = vec_get::<String>(ko, i);
+                let english_text: ref str = vec_get::<String>(en, i);
+                let use_english: bool = (english && len(english_text) != 0) || (!english && len(korean) == 0);
+                let item_len: i64 = if use_english { len(english_text) } else { len(korean) };
+                if len(out) + item_len + 3 > 1099511627776 { return move out; }
+                out = string_push_str(move out, "\n- ");
+                if use_english {
+                    out = append_trimmed(move out, english_text);
+                } else {
+                    out = append_trimmed(move out, korean);
+                }
+            }
+            i = i + 1;
+        }
+        code = code + 1;
+    }
+    return move out;
+}
+
+fn digit(byte: i64) -> bool
+  ensures result == (48 <= byte && byte <= 57)
+{
+    return 48 <= byte && byte <= 57;
+}
+
+pub fn parse_version(text: str) -> Parsed
+  ensures result.ok ==> 0 < result.dot1 && result.dot1 + 1 < result.dot2 && result.dot2 + 1 < len(text)
+  ensures !result.ok ==> result.dot1 == 0 && result.dot2 == 0
+  ensures len(text) < 5 ==> !result.ok
+  ensures len(text) == 5 && 48 <= text[0] && text[0] <= 57 && text[1] == 46 && 48 <= text[2] && text[2] <= 57 && text[3] == 46 && 48 <= text[4] && text[4] <= 57 ==> result.ok && result.dot1 == 1 && result.dot2 == 3
+{
+    let mut i: i64 = 0;
+    let mut dot1: i64 = 0;
+    let mut dot2: i64 = 0;
+    let mut part_start: i64 = 0;
+    while i < len(text)
+      invariant 0 <= part_start && part_start <= i && i <= len(text)
+      invariant (dot1 == 0 && dot2 == 0 && part_start == 0) ||
+                (0 < dot1 && dot2 == 0 && part_start == dot1 + 1) ||
+                (0 < dot1 && dot1 + 1 < dot2 && part_start == dot2 + 1)
+      invariant len(text) == 5 && 48 <= text[0] && text[0] <= 57 && text[1] == 46 && 48 <= text[2] && text[2] <= 57 && text[3] == 46 && 48 <= text[4] && text[4] <= 57 ==>
+                ((i <= 1 && dot1 == 0 && dot2 == 0 && part_start == 0) ||
+                 (2 <= i && i <= 3 && dot1 == 1 && dot2 == 0 && part_start == 2) ||
+                 (4 <= i && dot1 == 1 && dot2 == 3 && part_start == 4))
+      decreases len(text) - i
+    {
+        let byte: i64 = text[i];
+        if !digit(byte) {
+            if byte != 46 || i == part_start || dot2 != 0 {
+                return Parsed { ok: false, dot1: 0, dot2: 0 };
+            }
+            if dot1 == 0 { dot1 = i; }
+            else { dot2 = i; }
+            part_start = i + 1;
+        }
+        i = i + 1;
+    }
+    if dot2 == 0 || i == part_start {
+        return Parsed { ok: false, dot1: 0, dot2: 0 };
+    }
+    return Parsed { ok: true, dot1: dot1, dot2: dot2 };
+}
+
+fn compare_part(a: str, start_a: i64, end_a: i64, b: str, start_b: i64, end_b: i64) -> i64
+  requires 0 <= start_a && start_a <= end_a && end_a <= len(a)
+  requires 0 <= start_b && start_b <= end_b && end_b <= len(b)
+  ensures -1 <= result && result <= 1
+{
+    let mut i: i64 = start_a;
+    let mut j: i64 = start_b;
+    while i < end_a && a[i] == 48
+      invariant 0 <= i && i <= end_a
+      decreases end_a - i
+    { i = i + 1; }
+    while j < end_b && b[j] == 48
+      invariant 0 <= j && j <= end_b
+      decreases end_b - j
+    { j = j + 1; }
+    if end_a - i < end_b - j { return -1; }
+    if end_a - i > end_b - j { return 1; }
+    while i < end_a
+      invariant 0 <= i && i <= end_a && 0 <= j && j <= end_b && end_a - i == end_b - j
+      decreases end_a - i
+    {
+        let x: i64 = a[i];
+        let y: i64 = b[j];
+        if x < y { return -1; }
+        if x > y { return 1; }
+        i = i + 1;
+        j = j + 1;
+    }
+    return 0;
+}
+
+pub fn compare_versions(a: str, b: str) -> i64
+  ensures -1 <= result && result <= 2
+  ensures len(a) < 5 || len(b) < 5 ==> result == 2
+{
+    let y: Parsed = parse_version(b);
+    return compare_parsed(a, b, y);
+}
+
+fn compare_parsed(a: str, b: str, y: Parsed) -> i64
+  requires y.ok ==> 0 < y.dot1 && y.dot1 + 1 < y.dot2 && y.dot2 + 1 < len(b)
+  ensures -1 <= result && result <= 2
+  ensures len(a) < 5 || !y.ok ==> result == 2
+{
+    let x: Parsed = parse_version(a);
+    if !x.ok || !y.ok { return 2; }
+    let first: i64 = compare_part(a, 0, x.dot1, b, 0, y.dot1);
+    if first != 0 { return first; }
+    let second: i64 = compare_part(a, x.dot1 + 1, x.dot2, b, y.dot1 + 1, y.dot2);
+    if second != 0 { return second; }
+    return compare_part(a, x.dot2 + 1, len(a), b, y.dot2 + 1, len(b));
+}
+
+fn keep_entry(entry: str, host: bool, has_version: bool, version: str, parsed: Parsed, current: bool) -> bool
+  requires parsed.ok ==> 0 < parsed.dot1 && parsed.dot1 + 1 < parsed.dot2 && parsed.dot2 + 1 < len(version)
+  ensures !host && !current ==> result
+{
+    if current && string_eq(entry, version) { return false; }
+    return !host || !has_version || compare_parsed(entry, version, parsed) != 1;
+}
+
+pub fn history_plan(versions: Vec<String>, host: bool, has_version: bool, version: str,
+                    has_current: bool, current_version: str, has_latest: bool, latest_version: str) -> Vec<i64> ! alloc
+  requires len(versions) + 2 <= 1099511627776
+  ensures len(result) <= len(versions) + 2
+  ensures forall j in 0..len(result): -2 <= result[j] && result[j] < len(versions)
+  ensures !host && !has_latest ==> len(result) == len(versions)
+  ensures !host && !has_latest ==> (forall j in 0..len(result): result[j] == j)
+  ensures len(versions) == 0 && !has_latest && (!host || !has_current || !has_version) ==> len(result) == 0
+{
+    let parsed: Parsed = parse_version(version);
+    let current: bool = host && has_current && has_version && string_eq(current_version, version);
+    let mut latest: bool = has_latest && !(current && string_eq(current_version, latest_version));
+    let mut i: i64 = 0;
+    while latest && i < len(versions)
+      invariant 0 <= i && i <= len(versions) && (!has_latest ==> !latest)
+      decreases len(versions) - i
+    {
+        if string_eq(vec_get::<String>(versions, i), latest_version) &&
+           keep_entry(vec_get::<String>(versions, i), host, has_version, version, parsed, current) {
+            latest = false;
+        }
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if latest { out = vec_push::<i64>(move out, -2); }
+    if current { out = vec_push::<i64>(move out, -1); }
+    i = 0;
+    while i < len(versions)
+      invariant 0 <= i && i <= len(versions) && len(out) <= i + 2
+      invariant forall j in 0..len(out): -2 <= out[j] && out[j] < len(versions)
+      invariant (!host && !has_latest) ==> (len(out) == i && (forall j in 0..len(out): out[j] == j))
+      invariant (!latest && !current) ==> len(out) <= i
+      decreases len(versions) - i
+    {
+        if keep_entry(vec_get::<String>(versions, i), host, has_version, version, parsed, current) {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn date_end(published_at: str) -> i64
+  ensures result == 0 || result == 10
+  ensures len(published_at) < 10 ==> result == 0
+  ensures len(published_at) >= 10 ==> ((result == 10) ==
+    (forall p in 0..10: ((p == 4 || p == 7) && published_at[p] == 45) || (p != 4 && p != 7 && 48 <= published_at[p] && published_at[p] <= 57)))
+{
+    if len(published_at) < 10 { return 0; }
+    let mut i: i64 = 0;
+    while i < 10
+      invariant 0 <= i && i <= 10
+      invariant forall p in 0..i: ((p == 4 || p == 7) && published_at[p] == 45) || (p != 4 && p != 7 && 48 <= published_at[p] && published_at[p] <= 57)
+      decreases 10 - i
+    {
+        let byte: i64 = published_at[i];
+        if i == 4 || i == 7 {
+            if byte != 45 { return 0; }
+        } else if !digit(byte) { return 0; }
+        i = i + 1;
+    }
+    return 10;
+}
