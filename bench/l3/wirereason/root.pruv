@@ -1,0 +1,671 @@
+fn unit_width(byte: u8) -> usize
+    ensures byte >= 240 ==> result == 2
+    ensures 128 <= byte && byte < 192 ==> result == 0
+    ensures (byte < 128 || (192 <= byte && byte < 240)) ==> result == 1
+{
+    if byte >= 240 { return 2; }
+    if byte >= 128 && byte < 192 { return 0; }
+    return 1;
+}
+
+fn find(name: str, names: Vec<String>) -> i64
+    ensures -1 <= result && result < len(names)
+{
+    let mut i: usize = 0;
+    while i < usize(len(names))
+        invariant i <= len(names)
+        decreases len(names) - i64(i)
+    {
+        if string_eq(name, vec_get::<String>(names, i64(i))) { return i64(i); }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn lookup(name: str, row: i64, names: Vec<String>) -> i64
+    requires -1 <= row && row < 101
+    ensures -1 <= result && result < len(names)
+{
+    let direct: i64 = find(name, names);
+    if direct >= 0 { return direct; }
+    let count: i64 = pair_count(row);
+    let mut pair: i64 = 0;
+    while pair < count
+        invariant 0 <= pair && pair <= count
+        decreases count - pair
+    {
+        let new: str = new_name(row + pair);
+        if string_eq(name, new) {
+            let old: str = old_name(row + pair);
+            return find(old, names);
+        }
+        pair = pair + 1;
+    }
+    return -1;
+}
+
+pub fn render(valid: bool, known: bool, key: str, template: str, names: Vec<String>, values: Vec<String>) -> Option<String> ! alloc
+    ensures (!valid || !known || len(names) != len(values)) ==> !is_some(result)
+    ensures valid && known && len(names) == len(values) && (forall k in 0..len(template): template[k] != 123) ==> is_some(result) && len(some_val(result)) == len(template) && string_eq(some_val(result), template)
+{
+    if !valid || !known || len(names) != len(values) { return None; }
+    let row: i64 = legacy_row(key);
+    let bytes: ref [u8] = str_bytes(template);
+    let mut out: String = string_new();
+    let mut i: usize = 0;
+    // open is the byte after the most recent opening brace, or zero.
+    let mut open: usize = 0;
+    let mut literal: usize = 0;
+    while i < usize(len(bytes))
+        invariant literal <= i && i <= len(bytes) && len(bytes) == len(template)
+        invariant open == 0 || (literal < open && open <= i && is_char_boundary(template, i64(open)) && is_char_boundary(template, i64(open) - 1))
+        invariant is_char_boundary(template, i64(literal))
+        invariant (forall k in 0..len(template): template[k] != 123) ==> open == 0 && literal == 0 && len(out) == 0
+        decreases len(bytes) - i64(i)
+    {
+        let byte: u8 = u8(bytes[i]);
+        if byte == 123 {
+            open = i + 1;
+        } else if byte == 125 && open > 0 {
+            if open < i {
+                let src: i64 = lookup(subview(template, i64(open), i64(i)), row, names);
+                if src < 0 { return None; }
+                let value: ref str = vec_get::<String>(values, src);
+                if len(out) + (i64(open) - 1 - i64(literal)) + len(value) > 1099511627776 { return None; }
+                out = string_push_str(move out, subview(template, i64(literal), i64(open) - 1));
+                out = string_push_str(move out, value);
+                literal = i + 1;
+            }
+            open = 0;
+        }
+        i = i + 1;
+    }
+    if len(out) + (len(template) - i64(literal)) > 1099511627776 { return None; }
+    out = string_push_str(move out, subview(template, i64(literal), len(template)));
+    return Some(move out);
+}
+
+pub fn wire_local(valid: bool, known: bool, key: str, template: str, names: Vec<String>, values: Vec<String>, fallback: str) -> String ! alloc
+    ensures (!valid || !known || len(names) != len(values)) ==> len(result) == len(fallback) && string_eq(result, fallback)
+    ensures valid && known && len(names) == len(values) && (forall k in 0..len(template): template[k] != 123) ==> len(result) == len(template) && string_eq(result, template)
+{
+    match render(valid, known, key, template, names, values) {
+        Some(text) => { return move text; }
+        None => { return string_from(fallback); }
+    }
+}
+
+// Generated from Lair 8bd72631 wire.ts lines 52–144.
+
+fn legacy_row(key: str) -> i64
+    ensures -1 <= result && result < 101
+    ensures len(key) == 0 ==> result == -1
+    ensures string_eq(key, "wireRemote.blocked.restart") ==> result == 0
+{
+    if string_eq(key, "wireRemote.blocked.restart") { return 0; }
+    if string_eq(key, "wireRemote.blocked.backup") { return 2; }
+    if string_eq(key, "wireRemote.blocked.restore") { return 4; }
+    if string_eq(key, "wireRemote.blocked.import") { return 6; }
+    if string_eq(key, "wireWork.held.nextStartFailed") { return 8; }
+    if string_eq(key, "wireWork.policy.reason.accountBlocked") { return 9; }
+    if string_eq(key, "wireWork.sync.failed") { return 10; }
+    if string_eq(key, "wireEngine.detail.accountUnknown") { return 11; }
+    if string_eq(key, "wireEngine.detail.agyLoginUnknown") { return 12; }
+    if string_eq(key, "wireWork.change.copyRemoveRecordFailed") { return 13; }
+    if string_eq(key, "wireWork.change.discardRecordFailed") { return 14; }
+    if string_eq(key, "wireWork.change.scheduleSaveFailed") { return 15; }
+    if string_eq(key, "wireRequests.service.compareNotRecorded") { return 16; }
+    if string_eq(key, "wireWork.held.folderWaitStartFailed") { return 17; }
+    if string_eq(key, "wireDoor.web.providerConnectFailed") { return 18; }
+    if string_eq(key, "wireWork.worktree.err.undoOutside") { return 19; }
+    if string_eq(key, "wireWork.worktree.err.undoCommand") { return 20; }
+    if string_eq(key, "wireWork.worktree.err.createFailed") { return 22; }
+    if string_eq(key, "wireWork.worktree.err.compareFailed") { return 23; }
+    if string_eq(key, "wireWork.worktree.err.removeFailed") { return 24; }
+    if string_eq(key, "wireWork.worktree.err.branchListFailed") { return 25; }
+    if string_eq(key, "wireWork.worktree.err.statusReadFailed") { return 26; }
+    if string_eq(key, "wireWork.worktree.err.branchCreateFailed") { return 27; }
+    if string_eq(key, "wireWork.worktree.err.branchSwitchFailed") { return 28; }
+    if string_eq(key, "wireWork.worktree.err.branchRenameFailed") { return 29; }
+    if string_eq(key, "wireWork.worktree.err.mergeBaseNotFound") { return 30; }
+    if string_eq(key, "wireWork.worktree.err.baseDiffReadFailed") { return 31; }
+    if string_eq(key, "wireWork.worktree.err.fileReadFailed") { return 32; }
+    if string_eq(key, "wireWork.worktree.err.plannedReadFailed") { return 33; }
+    if string_eq(key, "wireWork.worktree.err.incomingReadFailed") { return 34; }
+    if string_eq(key, "wireWork.worktree.err.sourceSameNameFailed") { return 35; }
+    if string_eq(key, "wireWork.worktree.cleanedBranchFailed") { return 36; }
+    if string_eq(key, "wireWork.deleg.prepare.worktreeFailed") { return 37; }
+    if string_eq(key, "wireWork.deleg.prepare.filesFailed") { return 38; }
+    if string_eq(key, "wireRequests.service.restoreSkipped") { return 39; }
+    if string_eq(key, "wireWork.worktree.err.undoHeadMoved") { return 40; }
+    if string_eq(key, "wireWork.worktree.err.undoLeftover") { return 41; }
+    if string_eq(key, "wireWork.worktree.err.undoUnverified") { return 42; }
+    if string_eq(key, "wireWork.worktree.err.manifestSaveFailed") { return 44; }
+    if string_eq(key, "wireWork.worktree.note.includeFailed") { return 45; }
+    if string_eq(key, "wireWork.worktree.copy.reasonCopyFailed") { return 46; }
+    if string_eq(key, "wireWork.worktree.copy.msgStopped") { return 47; }
+    if string_eq(key, "wireWork.worktree.copy.msgStoppedBackup") { return 48; }
+    if string_eq(key, "wireRecords.restore.result.interruptedStuck") { return 49; }
+    if string_eq(key, "wireRecords.restore.result.failedStuck") { return 50; }
+    if string_eq(key, "wireRecords.restore.result.failedRolledBack") { return 51; }
+    if string_eq(key, "wireEngine.detail.versionFailed") { return 52; }
+    if string_eq(key, "wireEngine.detail.grokPrepareApp") { return 53; }
+    if string_eq(key, "wireEngine.detail.grokPrepareAccount") { return 54; }
+    if string_eq(key, "wireEngine.detail.grokLoginUnknown") { return 55; }
+    if string_eq(key, "wireEngine.notice.grokNoAppTools") { return 56; }
+    if string_eq(key, "wireWork.deleg.item.snapshotUnreadable") { return 57; }
+    if string_eq(key, "wireEngine.detail.readyWho") { return 58; }
+    if string_eq(key, "wireEngine.detail.readyNoLogin") { return 59; }
+    if string_eq(key, "wireEngine.detail.readyApiKey") { return 60; }
+    if string_eq(key, "wireEngine.detail.readyOther") { return 61; }
+    if string_eq(key, "wireEngine.detail.loginSignedOut") { return 62; }
+    if string_eq(key, "wireEngine.detail.codexDamaged") { return 63; }
+    if string_eq(key, "wireEngine.detail.codexUnsupportedFile") { return 64; }
+    if string_eq(key, "wireEngine.detail.usageLimit") { return 65; }
+    if string_eq(key, "wireEngine.detail.usageLimitUntil") { return 66; }
+    if string_eq(key, "wireEngine.detail.modelsUnknownReason") { return 67; }
+    if string_eq(key, "wireEngine.detail.accountUnknownReason") { return 69; }
+    if string_eq(key, "wireEngine.detail.codexAccountCheckFailedReason") { return 71; }
+    if string_eq(key, "wireRecords.sync.keyNotKept") { return 73; }
+    if string_eq(key, "wireEngine.mcp.connectFailed") { return 74; }
+    if string_eq(key, "wireRequests.service.storageIncomplete") { return 75; }
+    if string_eq(key, "wireWork.unused.storageFailed") { return 76; }
+    if string_eq(key, "wireExtra.import.storageError") { return 77; }
+    if string_eq(key, "wireWork.undo.storageFailed") { return 78; }
+    if string_eq(key, "wireWork.worktree.err.recordSaveFailed") { return 79; }
+    if string_eq(key, "wireWork.worktree.note.setupRecordFailed") { return 80; }
+    if string_eq(key, "wireWork.notice.worktreePrepNotSaved") { return 81; }
+    if string_eq(key, "wireWork.notice.branchDraftNotFilled") { return 82; }
+    if string_eq(key, "wireWork.notice.scheduleCleanFailed") { return 83; }
+    if string_eq(key, "wireWork.schedule.endFailed") { return 84; }
+    if string_eq(key, "wireRecords.backup.upgradeFailed") { return 85; }
+    if string_eq(key, "wireWork.deleg.prepare.failed") { return 86; }
+    if string_eq(key, "wireWork.rules.projectFolder") { return 87; }
+    if string_eq(key, "wireWork.notice.memoryAutoSaveFailed") { return 88; }
+    if string_eq(key, "wireWork.notice.memoryAutoSaveResumeFailed") { return 89; }
+    if string_eq(key, "wireGithub.create.readFail") { return 90; }
+    if string_eq(key, "wireWork.held.engineNotReady") { return 91; }
+    if string_eq(key, "wireWork.appAction.approvalBody") { return 92; }
+    if string_eq(key, "wireWork.attention.appAction") { return 93; }
+    if string_eq(key, "wireWork.appAction.planLineAll") { return 94; }
+    if string_eq(key, "wireWork.appAction.planLineAllSkipped") { return 96; }
+    if string_eq(key, "wireWork.appAction.planLineUser") { return 98; }
+    if string_eq(key, "wireWork.appAction.planLineAborted") { return 99; }
+    if string_eq(key, "wireWork.appAction.planLineStopped") { return 100; }
+    return -1;
+}
+
+fn pair_count(row: i64) -> i64
+    ensures 0 <= result && result <= 2
+{
+    if row < 0 { return 0; }
+    if row == 0 || row == 2 || row == 4 || row == 6 || row == 20 || row == 42 || row == 67 || row == 69 || row == 71 || row == 94 || row == 96 { return 2; }
+    return 1;
+}
+
+fn new_name(pair: i64) -> str {
+    if pair == 0 { return "listKo"; }
+    if pair == 1 { return "listEn"; }
+    if pair == 2 { return "listKo"; }
+    if pair == 3 { return "listEn"; }
+    if pair == 4 { return "listKo"; }
+    if pair == 5 { return "listEn"; }
+    if pair == 6 { return "listKo"; }
+    if pair == 7 { return "listEn"; }
+    if pair == 8 { return "reasonEn"; }
+    if pair == 9 { return "blockedEn"; }
+    if pair == 10 { return "reasonEn"; }
+    if pair == 11 { return "reasonEn"; }
+    if pair == 12 { return "reasonEn"; }
+    if pair == 13 { return "detailEn"; }
+    if pair == 14 { return "detailEn"; }
+    if pair == 15 { return "detailEn"; }
+    if pair == 16 { return "reasonEn"; }
+    if pair == 17 { return "reasonEn"; }
+    if pair == 18 { return "reasonEn"; }
+    if pair == 19 { return "reasonEn"; }
+    if pair == 20 { return "reasonEn"; }
+    if pair == 21 { return "detailEn"; }
+    if pair == 22 { return "reasonEn"; }
+    if pair == 23 { return "reasonEn"; }
+    if pair == 24 { return "reasonEn"; }
+    if pair == 25 { return "reasonEn"; }
+    if pair == 26 { return "reasonEn"; }
+    if pair == 27 { return "reasonEn"; }
+    if pair == 28 { return "reasonEn"; }
+    if pair == 29 { return "reasonEn"; }
+    if pair == 30 { return "reasonEn"; }
+    if pair == 31 { return "reasonEn"; }
+    if pair == 32 { return "reasonEn"; }
+    if pair == 33 { return "reasonEn"; }
+    if pair == 34 { return "reasonEn"; }
+    if pair == 35 { return "reasonEn"; }
+    if pair == 36 { return "reasonEn"; }
+    if pair == 37 { return "detailEn"; }
+    if pair == 38 { return "detailEn"; }
+    if pair == 39 { return "listEn"; }
+    if pair == 40 { return "reasonEn"; }
+    if pair == 41 { return "reasonEn"; }
+    if pair == 42 { return "reasonEn"; }
+    if pair == 43 { return "detailEn"; }
+    if pair == 44 { return "reasonEn"; }
+    if pair == 45 { return "reasonEn"; }
+    if pair == 46 { return "reasonEn"; }
+    if pair == 47 { return "reasonEn"; }
+    if pair == 48 { return "reasonEn"; }
+    if pair == 49 { return "reasonEn"; }
+    if pair == 50 { return "reasonEn"; }
+    if pair == 51 { return "reasonEn"; }
+    if pair == 52 { return "reasonEn"; }
+    if pair == 53 { return "reasonEn"; }
+    if pair == 54 { return "reasonEn"; }
+    if pair == 55 { return "reasonEn"; }
+    if pair == 56 { return "reasonEn"; }
+    if pair == 57 { return "detailEn"; }
+    if pair == 58 { return "headEn"; }
+    if pair == 59 { return "headEn"; }
+    if pair == 60 { return "headEn"; }
+    if pair == 61 { return "headEn"; }
+    if pair == 62 { return "headEn"; }
+    if pair == 63 { return "headEn"; }
+    if pair == 64 { return "headEn"; }
+    if pair == 65 { return "headEn"; }
+    if pair == 66 { return "headEn"; }
+    if pair == 67 { return "headEn"; }
+    if pair == 68 { return "reasonEn"; }
+    if pair == 69 { return "headEn"; }
+    if pair == 70 { return "reasonEn"; }
+    if pair == 71 { return "headEn"; }
+    if pair == 72 { return "reasonEn"; }
+    if pair == 73 { return "reasonEn"; }
+    if pair == 74 { return "reasonEn"; }
+    if pair == 75 { return "reasonEn"; }
+    if pair == 76 { return "detailEn"; }
+    if pair == 77 { return "errorEn"; }
+    if pair == 78 { return "detailEn"; }
+    if pair == 79 { return "reasonEn"; }
+    if pair == 80 { return "reasonEn"; }
+    if pair == 81 { return "reasonEn"; }
+    if pair == 82 { return "reasonEn"; }
+    if pair == 83 { return "reasonEn"; }
+    if pair == 84 { return "reasonEn"; }
+    if pair == 85 { return "reasonEn"; }
+    if pair == 86 { return "detailEn"; }
+    if pair == 87 { return "detailEn"; }
+    if pair == 88 { return "reasonEn"; }
+    if pair == 89 { return "reasonEn"; }
+    if pair == 90 { return "reasonEn"; }
+    if pair == 91 { return "problemEn"; }
+    if pair == 92 { return "actionEn"; }
+    if pair == 93 { return "actionEn"; }
+    if pair == 94 { return "titleEn"; }
+    if pair == 95 { return "namesEn"; }
+    if pair == 96 { return "titleEn"; }
+    if pair == 97 { return "namesEn"; }
+    if pair == 98 { return "titleEn"; }
+    if pair == 99 { return "titleEn"; }
+    if pair == 100 { return "titleEn"; }
+    return "";
+}
+
+fn old_name(pair: i64) -> str {
+    if pair == 0 { return "list"; }
+    if pair == 1 { return "list"; }
+    if pair == 2 { return "list"; }
+    if pair == 3 { return "list"; }
+    if pair == 4 { return "list"; }
+    if pair == 5 { return "list"; }
+    if pair == 6 { return "list"; }
+    if pair == 7 { return "list"; }
+    if pair == 8 { return "reason"; }
+    if pair == 9 { return "blocked"; }
+    if pair == 10 { return "reason"; }
+    if pair == 11 { return "reason"; }
+    if pair == 12 { return "reason"; }
+    if pair == 13 { return "detail"; }
+    if pair == 14 { return "detail"; }
+    if pair == 15 { return "detail"; }
+    if pair == 16 { return "reason"; }
+    if pair == 17 { return "reason"; }
+    if pair == 18 { return "reason"; }
+    if pair == 19 { return "reason"; }
+    if pair == 20 { return "reason"; }
+    if pair == 21 { return "detail"; }
+    if pair == 22 { return "reason"; }
+    if pair == 23 { return "reason"; }
+    if pair == 24 { return "reason"; }
+    if pair == 25 { return "reason"; }
+    if pair == 26 { return "reason"; }
+    if pair == 27 { return "reason"; }
+    if pair == 28 { return "reason"; }
+    if pair == 29 { return "reason"; }
+    if pair == 30 { return "reason"; }
+    if pair == 31 { return "reason"; }
+    if pair == 32 { return "reason"; }
+    if pair == 33 { return "reason"; }
+    if pair == 34 { return "reason"; }
+    if pair == 35 { return "reason"; }
+    if pair == 36 { return "reason"; }
+    if pair == 37 { return "detail"; }
+    if pair == 38 { return "detail"; }
+    if pair == 39 { return "list"; }
+    if pair == 40 { return "reason"; }
+    if pair == 41 { return "reason"; }
+    if pair == 42 { return "reason"; }
+    if pair == 43 { return "detail"; }
+    if pair == 44 { return "reason"; }
+    if pair == 45 { return "reason"; }
+    if pair == 46 { return "reason"; }
+    if pair == 47 { return "reason"; }
+    if pair == 48 { return "reason"; }
+    if pair == 49 { return "reason"; }
+    if pair == 50 { return "reason"; }
+    if pair == 51 { return "reason"; }
+    if pair == 52 { return "reason"; }
+    if pair == 53 { return "reason"; }
+    if pair == 54 { return "reason"; }
+    if pair == 55 { return "reason"; }
+    if pair == 56 { return "reason"; }
+    if pair == 57 { return "detail"; }
+    if pair == 58 { return "head"; }
+    if pair == 59 { return "head"; }
+    if pair == 60 { return "head"; }
+    if pair == 61 { return "head"; }
+    if pair == 62 { return "head"; }
+    if pair == 63 { return "head"; }
+    if pair == 64 { return "head"; }
+    if pair == 65 { return "head"; }
+    if pair == 66 { return "head"; }
+    if pair == 67 { return "head"; }
+    if pair == 68 { return "reason"; }
+    if pair == 69 { return "head"; }
+    if pair == 70 { return "reason"; }
+    if pair == 71 { return "head"; }
+    if pair == 72 { return "reason"; }
+    if pair == 73 { return "reason"; }
+    if pair == 74 { return "reason"; }
+    if pair == 75 { return "reason"; }
+    if pair == 76 { return "detail"; }
+    if pair == 77 { return "error"; }
+    if pair == 78 { return "detail"; }
+    if pair == 79 { return "reason"; }
+    if pair == 80 { return "reason"; }
+    if pair == 81 { return "reason"; }
+    if pair == 82 { return "reason"; }
+    if pair == 83 { return "reason"; }
+    if pair == 84 { return "reason"; }
+    if pair == 85 { return "reason"; }
+    if pair == 86 { return "detail"; }
+    if pair == 87 { return "detail"; }
+    if pair == 88 { return "reason"; }
+    if pair == 89 { return "reason"; }
+    if pair == 90 { return "reason"; }
+    if pair == 91 { return "problem"; }
+    if pair == 92 { return "action"; }
+    if pair == 93 { return "action"; }
+    if pair == 94 { return "title"; }
+    if pair == 95 { return "names"; }
+    if pair == 96 { return "title"; }
+    if pair == 97 { return "names"; }
+    if pair == 98 { return "title"; }
+    if pair == 99 { return "title"; }
+    if pair == 100 { return "title"; }
+    return "";
+}
+pub pred fn js_space(b: str, k: i64) -> bool {
+    return 0 <= k && k < len(b) && (
+        b[k] == 32 || (b[k] >= 9 && b[k] <= 13)
+        || (k + 1 < len(b) && b[k] == 194 && b[k + 1] == 160)
+        || (k + 2 < len(b) && (
+            (b[k] == 225 && b[k + 1] == 154 && b[k + 2] == 128)
+            || (b[k] == 226 && b[k + 1] == 128 && b[k + 2] >= 128
+                && (b[k + 2] <= 138 || b[k + 2] == 168 || b[k + 2] == 169 || b[k + 2] == 175))
+            || (b[k] == 226 && b[k + 1] == 129 && b[k + 2] == 159)
+            || (b[k] == 227 && b[k + 1] == 128 && b[k + 2] == 128)
+            || (b[k] == 239 && b[k + 1] == 187 && b[k + 2] == 191))));
+}
+
+fn space_len(b: str, k: usize) -> usize
+  requires k < usize(len(b))
+  ensures result <= 3 && i64(k) + i64(result) <= len(b)
+  ensures (result > 0) == js_space(b, i64(k))
+  ensures result == 1 ==> b[i64(k)] < 128
+  ensures result >= 2 ==> b[i64(k)] >= 192
+  ensures result >= 2 ==> b[i64(k) + i64(result) - 1] >= 128
+  ensures result > 0 ==> is_char_boundary(b, i64(k) + i64(result))
+  ensures (b[i64(k)] == 32 || (b[i64(k)] >= 9 && b[i64(k)] <= 13)) ==> result == 1
+  ensures (b[i64(k)] >= 33 && b[i64(k)] < 128) ==> result == 0
+{
+  let n: usize = usize(len(b));
+  let c: u8 = u8(b[i64(k)]);
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < n && b[i64(k) + 1] == 160 {
+    return 2;
+  }
+  if k + 2 >= n {
+    return 0;
+  }
+  let c1: u8 = u8(b[i64(k) + 1]);
+  let c2: u8 = u8(b[i64(k) + 2]);
+  if c == 225 && c1 == 154 && c2 == 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 128 && (c2 <= 138 || c2 == 168 || c2 == 169 || c2 == 175) && c2 >= 128 {
+    return 3;
+  }
+  if c == 226 && c1 == 129 && c2 == 159 {
+    return 3;
+  }
+  if c == 227 && c1 == 128 && c2 == 128 {
+    return 3;
+  }
+  if c == 239 && c1 == 187 && c2 == 191 {
+    return 3;
+  }
+  return 0;
+}
+
+
+fn space_before(s: str, e: usize) -> usize
+    requires e <= usize(len(s))
+    ensures result <= 3 && result <= e
+    ensures result > 0 ==> is_char_boundary(s, i64(e) - i64(result))
+    ensures (e > 0 && s[i64(e) - 1] >= 33 && s[i64(e) - 1] < 128) ==> result == 0
+{
+    if e >= 1 && space_len(s, e - 1) == 1 { return 1; }
+    if e >= 2 && space_len(s, e - 2) == 2 { return 2; }
+    if e >= 3 && space_len(s, e - 3) == 3 { return 3; }
+    return 0;
+}
+
+pub struct Reasons { reason: String, reason_en: String }
+
+pub fn wire_reason(has_i18n: bool, valid: bool, known: bool, key: str,
+                   template_ko: str, template_en: str, names: Vec<String>,
+                   values: Vec<String>, fallback: str) -> Reasons ! alloc
+    ensures (!has_i18n || !valid || !known || len(names) != len(values)) ==> string_eq(result.reason, fallback) && string_eq(result.reason_en, fallback)
+    ensures has_i18n && valid && known && len(names) == len(values) && (forall k in 0..len(template_ko): template_ko[k] != 123) ==> string_eq(result.reason, template_ko)
+    ensures has_i18n && valid && known && len(names) == len(values) && (forall k in 0..len(template_en): template_en[k] != 123) ==> string_eq(result.reason_en, template_en)
+{
+    if !has_i18n {
+        return Reasons { reason: string_from(fallback), reason_en: string_from(fallback) };
+    }
+    let reason: String = wire_local(valid, known, key, template_ko, names, values, fallback);
+    let reason_en: String = wire_local(valid, known, key, template_en, names, values, fallback);
+    return Reasons { reason: move reason, reason_en: move reason_en };
+}
+
+pub struct Held { present: bool, reason: String, reason_en: String }
+
+pub fn held_notice(has_reason_i18n: bool, valid: bool, known: bool, key: str,
+                   template_ko: str, template_en: str, names: Vec<String>,
+                   values: Vec<String>, reason: str) -> Held ! alloc
+    ensures result.present == has_reason_i18n
+    ensures !has_reason_i18n ==> len(result.reason) == 0 && len(result.reason_en) == 0
+    ensures has_reason_i18n && (!valid || !known || len(names) != len(values)) ==> string_eq(result.reason, reason) && string_eq(result.reason_en, reason)
+    ensures has_reason_i18n && valid && known && len(names) == len(values) && (forall k in 0..len(template_ko): template_ko[k] != 123) ==> string_eq(result.reason, template_ko)
+    ensures has_reason_i18n && valid && known && len(names) == len(values) && (forall k in 0..len(template_en): template_en[k] != 123) ==> string_eq(result.reason_en, template_en)
+{
+    if !has_reason_i18n {
+        return Held { present: false, reason: string_new(), reason_en: string_new() };
+    }
+    let drawn: Reasons = wire_reason(valid, valid, known, key, template_ko, template_en, names, values, reason);
+    let reason_ko: String = move drawn.reason;
+    let reason_en: String = move drawn.reason_en;
+    return Held { present: true, reason: move reason_ko, reason_en: move reason_en };
+}
+
+// A value `if` cannot choose between two borrowed `str` params (LMAPIQ-G1).
+fn pick_src(err: str, out: str) -> ref str from(err, out)
+    ensures len(err) == 0 ==> len(result) == len(out) && string_eq(result, out)
+    ensures len(err) != 0 ==> len(result) == len(err) && string_eq(result, err)
+{
+    if len(err) == 0 { return out; }
+    return err;
+}
+
+// The last append, proved apart from the loop facts so the solver can finish; mirrored in hand.
+fn push_tail(take output: String, src: str, run: usize, i: usize) -> String ! alloc
+    requires run <= i && i <= usize(len(src))
+    requires is_char_boundary(src, i64(run)) && is_char_boundary(src, i64(i))
+    requires len(output) <= i64(run)
+    ensures len(result) == len(output) + i64(i) - i64(run)
+    ensures run == 0 && len(output) == 0 ==> forall k in 0..len(result): result[k] == src[k]
+{
+    return string_push_str(move output, subview(src, i64(run), i64(i)));
+}
+
+// Visible ASCII only: no JS whitespace, one UTF-16 unit per byte.
+pub pred fn plain(s: str) -> bool {
+    return forall k in 0..len(s): s[k] >= 33 && s[k] < 128;
+}
+
+pub pred fn blank(s: str) -> bool {
+    return forall k in 0..len(s): s[k] == 32;
+}
+
+pub fn git_reason_en(err: str, out: str, timed_out: bool, timeout_text: str,
+                     empty_text: str) -> String ! alloc
+    ensures timed_out ==> string_eq(result, timeout_text)
+    ensures !timed_out && len(err) == 0 && len(out) == 0 ==> string_eq(result, empty_text)
+    ensures !timed_out && len(err) > 0 && blank(err) ==> string_eq(result, empty_text)
+    ensures !timed_out && len(err) == 0 && blank(out) ==> string_eq(result, empty_text)
+    ensures !timed_out && len(err) > 0 && plain(err) && len(err) <= 300 ==> len(result) == len(err)
+    ensures !timed_out && len(err) > 0 && plain(err) && len(err) > 300 ==> len(result) == 300
+    ensures !timed_out && len(err) > 0 && plain(err) ==> forall k in 0..len(result): result[k] == err[k]
+    ensures !timed_out && len(err) == 0 && len(out) > 0 && plain(out) && len(out) <= 300 ==> len(result) == len(out)
+    ensures !timed_out && len(err) == 0 && len(out) > 0 && plain(out) && len(out) > 300 ==> len(result) == 300
+    ensures !timed_out && len(err) == 0 && len(out) > 0 && plain(out) ==> forall k in 0..len(result): result[k] == out[k]
+{
+    if timed_out { return string_from(timeout_text); }
+    let src: ref str = pick_src(err, out);
+    let mut start: usize = 0;
+    while start < usize(len(src))
+        invariant start <= usize(len(src))
+        invariant is_char_boundary(src, i64(start))
+        invariant plain(src) ==> start == 0
+        decreases len(src) - i64(start)
+    {
+        let w: usize = space_len(src, start);
+        if w == 0 { break; }
+        start = start + w;
+    }
+    if start == usize(len(src)) { return string_from(empty_text); }
+    let mut end: usize = usize(len(src));
+    while end > start
+        invariant start <= end && end <= usize(len(src))
+        invariant is_char_boundary(src, i64(end))
+        invariant plain(src) ==> end == usize(len(src))
+        decreases i64(end) - i64(start)
+    {
+        let w: usize = space_before(src, end);
+        if w == 0 || w > end - start { break; }
+        end = end - w;
+    }
+
+    let mut from: usize = start;
+    let mut scan: usize = end;
+    let mut lines: usize = 0;
+    // The LF also marks the end of a CRLF separator.
+    while scan > start
+        invariant start <= scan && scan <= end
+        invariant start <= from && from <= end && is_char_boundary(src, i64(from))
+        invariant lines <= 2
+        invariant plain(src) ==> lines == 0 && from == start
+        decreases i64(scan) - i64(start)
+    {
+        scan = scan - 1;
+        if src[i64(scan)] == 10 {
+            lines = lines + 1;
+            if lines == 3 {
+                from = scan + 1;
+                break;
+            }
+        }
+    }
+
+    let capacity: usize = if end - from < 900 { end - from } else { 900 };
+    let mut output: String = string_with_capacity(i64(capacity));
+    let mut i: usize = from;
+    let mut run: usize = from;
+    let mut units: usize = 0;
+    while i < end
+        invariant from <= run && run <= i && i <= end
+        invariant is_char_boundary(src, i64(run))
+        invariant units <= 300
+        invariant len(output) <= i64(run) - i64(from)
+        invariant plain(src) ==> from == 0 && end == usize(len(src)) && run == 0 && len(output) == 0 && i == units
+        decreases i64(end) - i64(i)
+    {
+        ghost let at: usize = i;
+        let w: usize = space_len(src, i);
+        // Charge a scalar at its lead byte, even if it needs two UTF-16 units.
+        let byte: u8 = u8(src[i64(i)]);
+        let step: usize = if w > 0 { 1 } else { unit_width(byte) };
+        if units + step > 300 { break; }
+        units = units + step;
+        if w > 0 {
+            if w > end - i { break; }
+            output = string_push_str(move output, subview(src, i64(run), i64(i)));
+            output = string_push_str(move output, " ");
+            i = i + w;
+            while i < end
+                invariant at < i && run <= i && i <= end && is_char_boundary(src, i64(i))
+                invariant len(output) <= i64(i) - i64(from)
+                decreases i64(end) - i64(i)
+            {
+                let next: usize = space_len(src, i);
+                if next == 0 || next > end - i { break; }
+                i = i + next;
+            }
+            run = i;
+        } else {
+            i = i + 1;
+        }
+    }
+    assert plain(src) ==> run == 0 && len(output) == 0 && (i == usize(len(src)) || i == 300) && i <= 300;
+    output = push_tail(move output, src, run, i);
+    return move output;
+}
+
+fn held_prefix() -> str
+    ensures len(result) == len("대기를 멈춰 뒀어 · ")
+    ensures forall k in 0..len("대기를 멈춰 뒀어 · "): result[k] == "대기를 멈춰 뒀어 · "[k]
+{
+    return "대기를 멈춰 뒀어 · ";
+}
+
+pub fn held_body(reason: str) -> String ! alloc
+    requires len(reason) + len("대기를 멈춰 뒀어 · ") <= 1099511627776
+    ensures len(result) == len("대기를 멈춰 뒀어 · ") + len(reason)
+    ensures forall k in 0..len("대기를 멈춰 뒀어 · "): result[k] == "대기를 멈춰 뒀어 · "[k]
+    ensures forall k in 0..len(reason): result[len("대기를 멈춰 뒀어 · ") + k] == reason[k]
+{
+    let prefix: str = held_prefix();
+    let mut body: String = string_with_capacity(len(prefix) + len(reason));
+    body = string_push_str(move body, prefix);
+    body = string_push_str(move body, reason);
+    return move body;
+}
