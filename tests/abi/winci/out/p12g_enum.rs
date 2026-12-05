@@ -169,11 +169,14 @@ pub mod pruv_owned {
         }
 
         /// # Safety
-        /// `raw` is a descriptor the linked Pruv code built and hands over (a result or result field). LG-LLVM-DEBT-3:
-        /// pruv_owned_alloc_v1 bounds cap <= 2^40 and the byte size, push keeps len <= cap, data is null exactly when
-        /// cap is 0, and Pruv typing keeps the values valid T, so pruv_owned_check_v1 would add nothing.
+        /// `raw` is a descriptor the linked Pruv code hands over (a result or result field). LG-LLVM-DEBT-3: the Pruv
+        /// runtime allocated it (cap <= 2^40, byte size checked) or it is a taken input that passed
+        /// pruv_owned_check_v1 on entry; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
+        /// ownership fact stays checked inline: a cap 0 descriptor owns nothing, so its data must be null (Drop frees
+        /// a non-null data).
         #[doc(hidden)]
         pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self {
+            assert!(raw.cap != 0 || raw.data.is_null(), "pruv: invalid representation: 0 (owned capacity with data)");
             Self { raw, element: ::std::marker::PhantomData }
         }
     }

@@ -2048,6 +2048,8 @@ pub struct Mod {
     resize_params: HashSet<(String, usize)>,
     /// LG-LLVM-9: (function, parameter) pairs of read host Vec<String> parameters checked where read (lazy_elem_params)
     pub(crate) lazy_elems: HashSet<(String, String)>,
+    /// the host entry parameters among lazy_elems whose own walk succeeded: only their entry scan goes
+    pub(crate) lazy_roots: HashSet<(String, String)>,
 }
 
 impl Mod {
@@ -2114,6 +2116,7 @@ impl Mod {
             fn_disp: HashMap::new(),
             resize_params: HashSet::new(),
             lazy_elems: HashSet::new(),
+            lazy_roots: HashSet::new(),
         }
     }
 
@@ -14020,7 +14023,7 @@ fn requires_bound_elems(f: &Function, q: &str) -> bool {
     })
 }
 
-fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bool) -> HashSet<(String, String)> {
+fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bool) -> (HashSet<(String, String)>, HashSet<(String, String)>) {
     use crate::foreign_shim::{walk_expr, walk_stmts, Node};
     let fns: HashMap<&str, &Function> = prog.functions.iter().map(|f| (f.name.as_str(), f)).collect();
     let plain = |f: &Function, q: &str| -> bool {
@@ -14073,7 +14076,7 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
         walk_stmts(&f.body, &mut visit);
         (!bad && ok == total).then_some(edges)
     };
-    let mut out = HashSet::new();
+    let (mut out, mut roots) = (HashSet::new(), HashSet::new());
     for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
         for p in &f.params {
             if !plain(f, &p.name) || !host_vec_string(f, p) {
@@ -14101,11 +14104,14 @@ fn lazy_elem_params(prog: &Program, entries: &HashSet<String>, trust_callers: bo
                 }
             }
             if fine {
+                // only the root loses its entry scan: another host entry in the closure is judged by its own walk,
+                // since the host can call it directly without the root's requires (its reads stay vec_get checked)
+                roots.insert(closure[0].clone());
                 out.extend(closure);
             }
         }
     }
-    out
+    (out, roots)
 }
 
 fn gen_llvm_body(
@@ -14173,7 +14179,7 @@ fn gen_llvm_body(
     };
     if verified {
         let entries: HashSet<String> = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).map(|(f, _)| f.name.clone()).collect();
-        m.lazy_elems = lazy_elem_params(prog, &entries, trust_callers);
+        (m.lazy_elems, m.lazy_roots) = lazy_elem_params(prog, &entries, trust_callers);
     }
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector

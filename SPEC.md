@@ -2448,8 +2448,11 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   when the entry's checked top-level `requires` contains a conjunct `forall k in 0..len(r): (.. && len(v[k]) <= C
   && ..)` with `C <= 2^40` (or `< C` with `C <= 2^40 + 1`), where `r` is `v` or tied to it by top-level
   `len(a) == len(b)` conjuncts, and the entry is not `trust_callers`: that requires runs exactly before the body and
-  fails with `requires` for any string over `C`, so it replaces the 2^40 loop
-  ([LLVM bounded](tests/spec/lgllvmdebt3_bounded_elem.pruv), [over the bound](tests/spec/lgllvmdebt3_bounded_elem_fail.pruv)). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
+  fails with `requires` for any string over `C`, so it replaces the 2^40 loop. Only the entry where such a walk starts
+  loses its loop: another host entry reached from a bounded one (and the functions it calls) still checks its
+  `vec_get` reads, but keeps its own loop unless its own walk passes, since the host may call it directly
+  ([LLVM bounded](tests/spec/lgllvmdebt3_bounded_elem.pruv), [over the bound](tests/spec/lgllvmdebt3_bounded_elem_fail.pruv),
+  [entry reached from a bounded one](tests/spec/lgllvmdebt3_bounded_direct.pruv)). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
   [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
   [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
@@ -4770,9 +4773,10 @@ read by the checker, the verifier and both backends.
   its safe constructors keep `cap <= 2^40`, `len <= cap`, a null buffer exactly when `cap == 0` and valid `T` values,
   and its only foreign constructor, the unsafe `from_raw`, runs the same descriptor check. The C entry
   `pruv_abi_<f>` keeps both checks. LG-LLVM-DEBT-3 (2026-12-05): a `PruvOwned<T>` result (or result field) is taken
-  over with the hidden unsafe `from_pruv`, which skips `pruv_owned_check_v1`: the linked Pruv code built it through
-  `pruv_owned_alloc_v1` (`cap <= 2^40`, byte size checked, null exactly when `cap == 0`), its pushes keep
-  `len <= cap`, and its typing keeps valid `T` values. Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
+  over with the hidden unsafe `from_pruv`, which skips `pruv_owned_check_v1`: the Pruv runtime allocated it
+  (`cap <= 2^40`, byte size checked) or it is a taken input that passed that check on entry, Pruv pushes keep
+  `len <= cap`, and its typing keeps valid `T` values; only the O(1) fact that a `cap == 0` descriptor has null data
+  stays checked inline (`pruv: invalid representation`). Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
   [WinX64](tests/abi/winci/c_caller_p12g.c), [nested result](tests/spec/r6p_12_option_vec.pruv),
@@ -6504,8 +6508,8 @@ docs/RUST_PARITY_SPEC.md section 17.
 6. Array parameters have `0 <= len(a) <= 2^40` and elements in i64 range (assumed; guaranteed for Pruv callers because every alloc is proven <= 2^40;
    for host callers every boundary checks the length at run time, see "Length bound at host boundaries" below; a read
    `Vec<i64>` / `Vec<bool>` passed through the LLVM `__typed` entry gets the bound from the binding's `PruvOwned<T>`
-   type instead, R-6p-12; a read `Vec<String>`'s string lengths through that entry come from a checked `requires`
-   bound `<= 2^40` when one exists, R-6f-9).
+   type instead, R-6p-12; in verified output a read `Vec<String>` that meets R-6f-9's lazy conditions, including its
+   checked `requires` element bound `<= 2^40`, gets its string lengths from that requires or the `vec_get` check).
 Variables not assigned in a loop keep their values across it; assigned ones are only known through invariants.
 A variable counts as assigned if the loop body assigns it, stores into its elements, or passes it as an `inout`
 argument (section 6g); an `inout` array keeps only its length across the loop.

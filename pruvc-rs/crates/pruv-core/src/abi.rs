@@ -1558,7 +1558,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 if line == end { *skip = None; }
                 return true;
             }
-            for p in f.params.iter().filter(|p| !p.take && m.lazy_elems.contains(&(f.name.clone(), p.name.clone()))) {
+            for p in f.params.iter().filter(|p| !p.take && m.lazy_roots.contains(&(f.name.clone(), p.name.clone()))) {
                 let q = mangle(&p.name);
                 if line == format!("  br label %scan.start.{q}") {
                     *skip = Some(format!("  done.{q}:"));
