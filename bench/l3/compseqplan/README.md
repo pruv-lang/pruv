@@ -41,7 +41,7 @@ python3 bench/l3/compseqplan/run.py --only perf --rounds 7 --lair-copy DIR
 Perf cells have fixed row counts (10,000 known rows: drop-front plus append, middle insert, swap; 100,000 migration
 elements with duplicates). `--size` is the print width and the migration payload width in bytes.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## Perf (PC Linux, REMEAS-2, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -56,3 +56,19 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | insert_middle | 2.388 (2.318-2.428) | over hand in every run |
 | rs/llvm | swap | 2.536 (2.452-2.558) | over hand in every run |
 | rs/llvm | migrate | 1.891 (1.851-1.938) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 7.9-9.3 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | drop_append | 1.005 (0.989-1.018) | noise band (over median) |
+| rs/rust | insert_middle | 0.998 (0.961-1.014) | noise band (under median) |
+| rs/rust | swap | 1.008 (0.988-1.019) | noise band (over median) |
+| rs/rust | migrate | 1.000 (0.998-1.034) | noise band (under median) |
+| rs/llvm | drop_append | 2.290 (2.227-2.326) | over hand in every run |
+| rs/llvm | insert_middle | 2.016 (2.000-2.085) | over hand in every run |
+| rs/llvm | swap | 2.040 (2.023-2.188) | over hand in every run |
+| rs/llvm | migrate | 2.104 (1.901-2.135) | over hand in every run |

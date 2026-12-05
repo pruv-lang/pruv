@@ -96,3 +96,15 @@ python3 bench/l3/sessmodel/run.py --only perf --rounds 7
 
 Without the Lair repo (PC lanes), pass `--lair-copy DIR` holding src/shared/contracts.ts, src/logic/engines.ts and
 src/backend/requests/session-model.ts at 67a8cfa4. Output goes to `work/` (not committed).
+
+## Perf (PC Linux, REMEAS-4, K=2)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 6.2-9.0 at run start (loaded: 1 of 2 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | speed_pick L | 1.019 (1.017-1.022) | over hand in every run |
+| rs/rust | model_change M | 1.022 (1.015-1.030) | over hand in every run |
+| rs/llvm | speed_pick L | 1.148 (1.141-1.156) | over hand in every run |
+| rs/llvm | model_change M | 1.158 (1.145-1.171) | over hand in every run |

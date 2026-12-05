@@ -78,7 +78,7 @@ bash work/gate/linuxrun.sh -C <worktree> -- 'python3 bench/l3/crsession/run.py -
 ```
 The PC lane has no Lair checkout: put an untracked copy of the three files inside the worktree and pass `--lair-copy`.
 
-## Perf (PC Linux, REMEAS-3, K=4)
+## Perf (PC Linux, REMEAS-3, K=4) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.2-1.2 at run start. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -91,3 +91,17 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | pick_tag 100000 | 0.456 (0.447-0.462) | at or under hand |
 | rs/llvm | pick_account 1000000 | 0.924 (0.908-0.944) | at or under hand |
 | rs/llvm | card_line 1048576 | 0.895 (0.880-0.901) | at or under hand |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, 4 runs from REMEAS-3 (tree b8655471) and 1 run on tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.2-16.3 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick_tag 100000 | 0.409 (0.329-0.416) | at or under hand |
+| rs/rust | pick_account 1000000 | 0.888 (0.873-1.001) | noise band (under median) |
+| rs/rust | card_line 1048576 | 0.986 (0.955-0.991) | at or under hand |
+| rs/llvm | pick_tag 100000 | 0.459 (0.447-0.561) | at or under hand |
+| rs/llvm | pick_account 1000000 | 0.930 (0.908-0.953) | at or under hand |
+| rs/llvm | card_line 1048576 | 0.897 (0.880-0.906) | at or under hand |

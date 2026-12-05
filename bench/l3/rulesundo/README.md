@@ -42,7 +42,7 @@ No case is excluded for differing behaviour.
 
 String comparison passes vector elements directly as arguments (LMAPFA-G1). Runtime `requires` clauses use neither `string_eq` (LGCF-F2) nor the length of a string element (LMAPEZ-C1). No static strings with the same name are declared per branch (LMAPAR-G2).
 
-## Perf (PC Linux, REMEAS-3, K=5)
+## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 25.2-38.9 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -55,3 +55,17 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | propagate 10000 | 1.243 (1.033-1.319) | over hand in every run |
 | rs/llvm | judge_file 1000000 | 1.039 (1.012-1.122) | over hand in every run |
 | rs/llvm | undo_order 10000 | 0.887 (0.154-0.905) | at or under hand |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.8-2.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | propagate 10000 | 0.961 (0.888-0.986) | at or under hand |
+| rs/rust | judge_file 1000000 | 0.992 (0.979-1.014) | noise band (under median) |
+| rs/rust | undo_order 10000 | 0.813 (0.802-0.827) | at or under hand |
+| rs/llvm | propagate 10000 | 1.235 (1.207-1.282) | over hand in every run |
+| rs/llvm | judge_file 1000000 | 1.116 (1.008-1.120) | over hand in every run |
+| rs/llvm | undo_order 10000 | 0.905 (0.882-0.921) | at or under hand |

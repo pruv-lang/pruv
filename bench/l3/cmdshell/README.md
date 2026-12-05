@@ -112,7 +112,7 @@ Perf (smoke, loaded; Mac, load average 22, 11 rounds, median, Pruv / hand):
 env_keep and guard_name: smoke only, counted in REMEAS-n. guard_plan >= 1.5x: the `own` copy of each existing name
 before `set_contains` (160 extra allocations per call, both back ends), see NOTES and GAPS LMAPEX-P1.
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## Perf (PC Linux, REMEAS-2, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -125,3 +125,17 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | keep cell=L | 1.003 (0.982-1.023) | noise band (over median) |
 | rs/llvm | name cell=L | 0.727 (0.712-0.739) | at or under hand |
 | rs/llvm | plan cell=M | 0.822 (0.782-0.854) | at or under hand |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 7.8-8.9 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | keep cell=L | 1.002 (0.976-1.029) | noise band (over median) |
+| rs/rust | name cell=L | 0.987 (0.975-0.994) | at or under hand |
+| rs/rust | plan cell=M | 1.062 (1.019-1.077) | over hand in every run |
+| rs/llvm | keep cell=L | 1.044 (1.031-1.053) | over hand in every run |
+| rs/llvm | name cell=L | 0.710 (0.704-0.724) | at or under hand |
+| rs/llvm | plan cell=M | 0.781 (0.780-0.837) | at or under hand |

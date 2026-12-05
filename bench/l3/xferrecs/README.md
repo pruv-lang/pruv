@@ -94,3 +94,17 @@ Perf, smoke, loaded (Mac 1-min load 6.79, 9 rounds, median ns; ratio Pruv / hand
 Smoke only, owed to REMEAS-n: rs/rust `pick_each` 1.011, rs/rust `turn_plan` 1.063, rs/llvm `run_keep` 1.195. No cell
 is at 1.5x or more. The rs/llvm 0.1–0.2x cells are likely the 216-word `field_spec` array, which the hand rebuilds per
 call and rs/llvm keeps as a constant.
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.5-4.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick_each L 100,000 attachments | 0.985 (0.968-1.016) | noise band (under median) |
+| rs/rust | turn_plan M 1,000 chats x 200 turns | 0.983 (0.954-1.555) | noise band (under median) |
+| rs/rust | run_keep L 100,000 runs | 0.969 (0.863-1.023) | noise band (under median) |
+| rs/llvm | pick_each L 100,000 attachments | 0.213 (0.212-0.218) | at or under hand |
+| rs/llvm | turn_plan M 1,000 chats x 200 turns | 0.131 (0.130-0.135) | at or under hand |
+| rs/llvm | run_keep L 100,000 runs | 0.936 (0.859-0.994) | at or under hand |

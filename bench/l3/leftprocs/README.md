@@ -73,7 +73,7 @@ integer range.
 Inputs are prepared before timing, and each cell alternates lane order
 by round. The driver reports median time for the full batch per lane.
 
-## Perf (PC Linux, REMEAS-3, K=5)
+## Perf (PC Linux, REMEAS-3, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 10.6-31.5 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -84,3 +84,15 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/rust | select_M median ms | 0.992 (0.975-1.221) | noise band (under median) |
 | rs/llvm | select_L median ms | 1.150 (1.110-1.191) | over hand in every run |
 | rs/llvm | select_M median ms | 1.162 (0.992-1.197) | noise band (over median) |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 0.9-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | select_L median ms | 1.017 (1.005-1.019) | over hand in every run |
+| rs/rust | select_M median ms | 0.989 (0.986-0.998) | at or under hand |
+| rs/llvm | select_L median ms | 1.128 (1.101-1.178) | over hand in every run |
+| rs/llvm | select_M median ms | 1.111 (1.082-1.149) | over hand in every run |

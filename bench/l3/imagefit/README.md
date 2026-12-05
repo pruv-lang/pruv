@@ -33,3 +33,15 @@ python3 bench/l3/imagefit/run.py --only perf --cells M,L --rounds 11
 Node needs TypeScript type stripping. `--lair-copy DIR` reads the three files at that commit from `DIR/src/backend/` instead of the default Lair checkout. `PRUVC_RS` sets the compiler path. The default case run includes fixed boundaries and 3,000 random cases; `--seed`, `--random` and `--mutants a:b` select inputs and mutants, and `--no-verify` runs without proofs for diagnosis. Outputs go to `work/`.
 
 The perf cells are smoke measurements. M calls `admit` on 10 images 1,000,000 times. L takes 10,000 shrinkable images on claude and halves the picked size until `next_shrink` returns -1. The two implementations alternate their order each round; time and allocation counts are reported.
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 6.0-16.6 at run start (loaded: 3 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | next_shrink cell=L | 1.009 (1.007-1.014) | over hand in every run |
+| rs/rust | admit cell=M | 1.222 (1.174-1.235) | over hand in every run |
+| rs/llvm | next_shrink cell=L | 0.975 (0.972-0.980) | at or under hand |
+| rs/llvm | admit cell=M | 1.214 (1.168-1.220) | over hand in every run |

@@ -61,7 +61,7 @@ bash work/gate/linuxrun.sh -C <checkout> -- 'python3 bench/l3/sendcancel/run.py 
 `--lair-copy DIR` holding `src/backend/send-cancel.ts`. The range l14-436 (423 lines) is asserted by line number, first
 line and sha256 before `lair.ts` is written. Perf is smoke only (Mac).
 
-## Perf (PC Linux, REMEAS-2, K=5)
+## Perf (PC Linux, REMEAS-2, K=5) — superseded by REMEAS-4 below
 
 Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
@@ -76,3 +76,19 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | since cell=L | 1.206 (1.156-1.258) | over hand in every run |
 | rs/llvm | title cell=L | 0.825 (0.816-0.828) | at or under hand |
 | rs/llvm | previous cell=M | 1.005 (0.975-1.006) | noise band (over median) |
+
+## Perf (PC Linux, REMEAS-4, K=5)
+
+Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 8.6-14.1 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | prune cell=L | 1.037 (1.014-1.459) | over hand in every run |
+| rs/rust | since cell=L | 0.838 (0.817-0.885) | at or under hand |
+| rs/rust | title cell=L | 0.753 (0.751-0.817) | at or under hand |
+| rs/rust | previous cell=M | 0.994 (0.947-1.013) | noise band (under median) |
+| rs/llvm | prune cell=L | 1.039 (0.963-1.074) | noise band (over median) |
+| rs/llvm | since cell=L | 1.226 (1.209-1.338) | over hand in every run |
+| rs/llvm | title cell=L | 0.849 (0.810-0.853) | at or under hand |
+| rs/llvm | previous cell=M | 1.001 (0.994-1.019) | noise band (over median) |
