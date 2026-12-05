@@ -570,6 +570,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HH ported the usage-limit window merge and state release (`bench/l3/limitmerge`, Lair 6e7cbdaa `limits.ts`/`limit-now.ts`); 24,386 cases per backend, 0 unexplained diffs, mutants 4/4, structure diff 0; smoke merge_keep M 0.98x rs/rust, 1.27x rs/llvm (owed to REMEAS), reset_credits_earliest L 0.90x/0.95x.
 - e65 (cont.): LMAP-HK ported the screen command call check and app instruction sections (`bench/l3/screencall`, Lair 6e7cbdaa `screen-command-call.ts`/`app-instructions.ts`); 3,062 cases per backend, 0 unexplained diffs, mutants 5/5, no known differences; smoke args_ok L 1.125x rs/rust, 1.028x rs/llvm, section_codes M 1.025x/0.707x (cells over 1.0x owed to REMEAS).
 - e65 (cont.): LMAP-HJ ported the delegation card status and delivery rules (`bench/l3/delegcard`); 4,302 cases per backend, 0 unexplained diffs (KD-1 66 cases: Lair loses ms precision on huge time gaps), mutants 6/6, structure diff 0; smoke delivery_code L 0.813x/0.897x, split_tag_range M 0.815x/0.723x (an earlier run had delivery_code L 1.231x rs/llvm, owed to REMEAS).
+- e65 (cont.): LMAP-HL ported the work material filters and problem decision (`bench/l3/matfilter`); 5,769 cases per backend, 0 unexplained diffs (168 known), mutants 18/18, structure diff 0 over 29 functions; smoke visible_indexes L 1.16-1.27x rs/rust (0.95x llvm), relative_in M 1.05-1.08x/1.08-1.10x (owed to REMEAS).
 
 ## 9. Toward replacing Lair
 
