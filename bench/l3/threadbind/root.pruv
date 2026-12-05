@@ -1,0 +1,244 @@
+const EXTERNAL_FORKS_LIMIT: i64 = 20;
+const CLAUDE: i64 = 1;
+
+pub fn external_forks_limit() -> i64
+  ensures result == 20
+{
+  return EXTERNAL_FORKS_LIMIT;
+}
+
+pub fn bind_verdict(temporary: bool, has_before_id: bool, before_id: str, new_id: str,
+                    before_fork: bool, dispatch_sent: bool, has_external: bool) -> i64
+  ensures (result == 0) == (temporary || (has_before_id && string_eq(before_id, new_id)))
+  ensures result != 0 ==> (before_fork && has_external ==> result >= 8)
+  ensures result != 0 ==> (!(before_fork && has_external) ==> result < 8)
+  ensures result != 0 ==> (dispatch_sent ==> result == 5 || result == 13)
+  ensures result != 0 ==> (!dispatch_sent && before_fork ==> result == 3 || result == 11)
+  ensures result != 0 ==> (!dispatch_sent && !before_fork ==> result == 1 || result == 9)
+{
+  if temporary || (has_before_id && string_eq(before_id, new_id)) {
+    return 0;
+  }
+  let mut last: i64 = 0;
+  if dispatch_sent {
+    last = 2;
+  } else if before_fork {
+    last = 1;
+  }
+  let mut record: i64 = 0;
+  if before_fork && has_external {
+    record = 1;
+  }
+  return 1 + 2 * last + 8 * record;
+}
+
+pub fn fork_keep(forks: Vec<String>, new_id: str) -> Vec<i64> ! alloc
+  ensures len(result) <= 19 && len(result) <= len(forks)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(forks) && !string_eq(forks[result[k]], new_id)
+  ensures forall k in 1..len(result): result[k] < result[k - 1]
+  ensures forall i in 0..len(forks):
+    (!string_eq(forks[i], new_id) && (len(result) < 19 || i >= result[len(result) - 1])) ==>
+      (exists k in 0..len(result): result[k] == i)
+{
+  let mut kept: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout kept, EXTERNAL_FORKS_LIMIT - 1);
+  let mut i: i64 = len(forks);
+  while i > 0 && len(kept) < EXTERNAL_FORKS_LIMIT - 1
+    invariant 0 <= i && i <= len(forks)
+    invariant len(kept) <= EXTERNAL_FORKS_LIMIT - 1 && len(kept) <= len(forks) - i
+    invariant forall k in 0..len(kept): i <= kept[k] && kept[k] < len(forks) && !string_eq(forks[kept[k]], new_id)
+    invariant forall k in 1..len(kept): kept[k] < kept[k - 1]
+    invariant forall j in i..len(forks): !string_eq(forks[j], new_id) ==> (exists k in 0..len(kept): kept[k] == j)
+    decreases i
+  {
+    i = i - 1;
+    if !string_eq(vec_get::<String>(forks, i), new_id) {
+      kept = vec_push::<i64>(move kept, i);
+      assert kept[len(kept) - 1] == i;
+    }
+  }
+  return move kept;
+}
+
+pub fn thread_input_flags(has_fork: bool, has_rewind: bool) -> i64
+  ensures ((result == 0) == (!has_fork && !has_rewind)) && ((result == 1) == (has_fork && !has_rewind)) && ((result == 2) == (!has_fork && has_rewind)) && ((result == 3) == (has_fork && has_rewind))
+{
+  let mut flags: i64 = 0;
+  if has_fork {
+    flags = flags + 1;
+  }
+  if has_rewind {
+    flags = flags + 2;
+  }
+  return flags;
+}
+
+pub fn compact_gate(has_fork: bool, has_rewind: bool) -> i64
+  ensures ((result == 1) == has_fork) && ((result == 2) == (!has_fork && has_rewind)) && ((result == 0) == (!has_fork && !has_rewind))
+{
+  if has_fork {
+    return 1;
+  }
+  if has_rewind {
+    return 2;
+  }
+  return 0;
+}
+
+pub fn without_usage_total(fields: i64) -> i64
+  requires 0 <= fields && fields < 1024
+  ensures result == fields - (fields / 32 % 2) * 32 - (fields / 512) * 512
+{
+  return fields % 32 + (fields / 64 % 8) * 64;
+}
+
+pub fn cost_base(has_before_id: bool, same_id: bool, has_total: bool) -> i64
+  ensures ((result == 1) == !has_before_id) && ((result == 2) == (has_before_id && same_id && has_total)) && ((result == 0) == (has_before_id && !(same_id && has_total)))
+{
+  if !has_before_id {
+    return 1;
+  }
+  if same_id && has_total {
+    return 2;
+  }
+  return 0;
+}
+
+pub fn cost_write(base: i64, not_smaller: bool) -> bool
+  ensures result == (base != 0 && not_smaller)
+{
+  return base != 0 && not_smaller;
+}
+
+pub fn usage_delta(base: i64, now: [i64], prev: [i64]) -> Vec<i64> ! alloc
+  requires 0 <= base && base <= 2
+  requires len(now) == 4 && len(prev) == 4
+  requires forall k in 0..4: now[k] >= 0 && prev[k] >= 0
+  ensures ((len(result) == 0) == (base == 0 || (base == 2 && (exists k in 0..4: now[k] < prev[k])))) && (len(result) == 0 || len(result) == 4)
+  ensures forall k in 0..len(result): result[k] >= 0 && (base == 2 ==> result[k] == now[k] - prev[k]) && (base == 1 ==> result[k] == now[k])
+{
+  if base == 0 {
+    return vec_new::<i64>();
+  }
+  let mut i: i64 = 0;
+  while i < 4
+    invariant 0 <= i && i <= 4
+    invariant base == 2 ==> (forall k in 0..i: now[k] >= prev[k])
+    decreases 4 - i
+  {
+    if base == 2 && now[i] < prev[i] {
+      return vec_new::<i64>();
+    }
+    i = i + 1;
+  }
+  let mut delta: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout delta, 4);
+  i = 0;
+  while i < 4
+    invariant 0 <= i && i <= 4
+    invariant len(delta) == i
+    invariant forall k in 0..i: delta[k] >= 0 && (base == 2 ==> delta[k] == now[k] - prev[k]) && (base == 1 ==> delta[k] == now[k])
+    decreases 4 - i
+  {
+    let mut value: i64 = now[i];
+    if base == 2 {
+      value = value - prev[i];
+    }
+    delta = vec_push::<i64>(move delta, value);
+    i = i + 1;
+  }
+  return move delta;
+}
+
+pub fn write_back(has_bound_id: bool, bound_id: str, thread_id: str, has_usage_total: bool) -> i64
+  ensures ((result == 0) == (!has_bound_id || !string_eq(bound_id, thread_id)))
+  ensures result != 0 && has_usage_total ==> result == 3
+  ensures result != 0 && !has_usage_total ==> result == 1
+{
+  if !has_bound_id || !string_eq(bound_id, thread_id) {
+    return 0;
+  }
+  if has_usage_total {
+    return 3;
+  }
+  return 1;
+}
+
+pub fn handoff_reason(has_handoff: bool, omitted: i64, covers: i64) -> Vec<i64> ! alloc
+  requires omitted >= 0 && covers >= 0
+  ensures len(result) == 3
+  ensures !has_handoff ==> result[0] == 0 && result[1] == 0 && result[2] == 0
+  ensures has_handoff && omitted == 0 ==> result[0] == 1
+  ensures has_handoff && omitted > 0 && covers >= omitted ==> result[0] == 2
+  ensures has_handoff && omitted > 0 && covers < omitted ==> result[0] == 3
+  ensures has_handoff && covers >= omitted ==> result[1] == omitted
+  ensures has_handoff && covers < omitted ==> result[1] == covers
+  ensures has_handoff ==> result[2] == omitted - result[1]
+{
+  let mut code: i64 = 0;
+  let mut covered: i64 = 0;
+  let mut left: i64 = 0;
+  if has_handoff {
+    if omitted == 0 {
+      code = 1;
+    } else if covers >= omitted {
+      code = 2;
+      covered = omitted;
+    } else {
+      code = 3;
+      covered = covers;
+      left = omitted - covered;
+    }
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 3);
+  out = vec_push::<i64>(move out, code);
+  out = vec_push::<i64>(move out, covered);
+  out = vec_push::<i64>(move out, left);
+  return move out;
+}
+
+pub fn last_sent(has_execution: [bool], pending: [bool], app_exit: [bool]) -> i64
+  requires len(has_execution) == len(pending) && len(pending) == len(app_exit)
+  ensures -1 <= result && result < len(has_execution)
+  ensures result >= 0 ==> (has_execution[result] && !pending[result] && !app_exit[result])
+  ensures forall k in 0..len(has_execution): k > result ==> (!has_execution[k] || pending[k] || app_exit[k])
+{
+  let mut i: i64 = len(has_execution);
+  while i > 0
+    invariant 0 <= i && i <= len(has_execution)
+    invariant forall k in i..len(has_execution): !has_execution[k] || pending[k] || app_exit[k]
+    decreases i
+  {
+    i = i - 1;
+    if has_execution[i] && !pending[i] && !app_exit[i] {
+      return i;
+    }
+  }
+  return -1;
+}
+
+pub fn summarizes_thread(engine: i64) -> bool
+  ensures result == (engine == CLAUDE)
+{
+  return engine == CLAUDE;
+}
+
+pub fn plan_choice(from: i64, to: i64, has_thread: bool, imported: bool, can_from: bool,
+                   can_to: bool) -> i64
+  ensures (result == 0) == (from >= 0 && has_thread && from == CLAUDE && !imported && can_from)
+  ensures result != 0 && can_to ==> result == 1
+  ensures result != 0 && !can_to && from >= 0 && from != to ==> result == 2
+  ensures result != 0 && !can_to && (from < 0 || from == to) ==> result == 3
+{
+  if from >= 0 && has_thread && summarizes_thread(from) && !imported && can_from {
+    return 0;
+  }
+  if can_to {
+    return 1;
+  }
+  if from >= 0 && from != to {
+    return 2;
+  }
+  return 3;
+}
