@@ -586,6 +586,7 @@ Tightened after the debate (`0d3535db`):
 - e65 (cont.): LMAP-HW ported the Lair 8bd72631 migration-pick and question-pick rules to bench/l3/pickstate (2dfc674a): rs/rust 2,963 and rs/llvm 2,359 cases 0 unexplained (KD-1), mutants 4/4; choose off on llvm (LMAPHM-G1); smoke, PC Linux: >=1.5x on rs picked_over/picked_counts (entry forall, LMAPHW-P1) and llvm picked_counts/picked_over/pick_thread/dedup (LMAPHW-P1..P3), owed to REMEAS-n.
 - e65 (cont.): LMAP-HY ported the Lair 8bd72631 AI result cuts and transfer paging budgets to bench/l3/pagefit (9fa1e5c9): 3,725 cases 0 mismatches on rs/rust and rs/llvm, 3/3 mutants; smoke (PC Linux) 0.72-1.06x, owed to REMEAS-n.
 - e65 (cont.): LMAP-HX ported the Lair 8bd72631 image-blur.ts box blur to bench/l3/boxblur (3fe1c952): rs/rust and rs/llvm 0 unexplained differences, mutants 4/4; rs/llvm box_radii off gate (LG20-L1, now closed by LG-STRORD, re-enable owed); kernel output postconditions unproved (LMAPHX-V1); smoke (PC Linux, loaded) 0.52-1.09x, owed to REMEAS-n.
+- e65 (cont.): LMAP-HZ ported the Lair files-panel.ts package-chain folding and change marks to bench/l3/pkgchain (a7a5ab27): rs/rust 4,556 and rs/llvm 4,386 cases 0 unexplained (KD-1 100), mutants 5/5 and 4/4, structure diff 0; note_changed off on rs/llvm (LMAPHM-G1); smoke (PC Linux, loaded) chain_of rs/llvm 1.96x from per-call entry forall requires (0.31x without, LMAPGH-P1 / LMAPHS-P1), other cells 0.54-1.38x, owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
