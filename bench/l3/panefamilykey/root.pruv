@@ -1,0 +1,193 @@
+pub fn storage_key() -> str ! alloc
+  ensures string_eq(result, "lair-next.paneSets.v1")
+{ return "lair-next.paneSets.v1"; }
+pub fn sets_max() -> i64 ensures result == 9 { return 9; }
+pub fn import_max() -> i64 ensures result == 64 { return 64; }
+pub fn name_max() -> i64 ensures result == 40 { return 40; }
+pub fn record_max() -> i64 ensures result == 262144 { return 262144; }
+pub fn default_ko() -> str ! alloc
+  ensures string_eq(result, "세트 {n}")
+{ return "세트 {n}"; }
+pub fn default_en() -> str ! alloc
+  ensures string_eq(result, "Set {n}")
+{ return "Set {n}"; }
+
+fn js_space(c: i64) -> bool
+  ensures result == ((9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 ||
+    (8192 <= c && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
+    c == 8287 || c == 12288 || c == 65279)
+{
+  return (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 ||
+    (8192 <= c && c <= 8202) || c == 8232 || c == 8233 || c == 8239 ||
+    c == 8287 || c == 12288 || c == 65279;
+}
+
+pub fn clean_set_name(s: str) -> String ! alloc
+  ensures len(result) <= 120
+  ensures len(s) == 0 ==> len(result) == 0
+  ensures len(s) == 1 && ((9 <= s[0] && s[0] <= 13) || s[0] == 32) ==> len(result) == 0
+  ensures len(s) == 1 && s[0] < 128 && !(9 <= s[0] && s[0] <= 13) && s[0] != 32 ==>
+    len(result) == 1 && result[0] == s[0]
+{
+  let limit: i64 = name_max();
+  let mut out: String = string_with_capacity(3 * limit);
+  let mut i: i64 = 0;
+  let mut units: i64 = 0;
+  let mut pending: bool = false;
+  while i < len(s) && units < limit
+    invariant 0 <= i && i <= len(s) && 0 <= units && units <= limit
+    invariant len(out) <= 3 * units
+    invariant units <= i && (pending ==> 0 < units && units < i)
+    invariant len(s) == 1 && ((9 <= s[0] && s[0] <= 13) || s[0] == 32) ==> units == 0
+    invariant len(s) == 1 && s[0] < 128 && !(9 <= s[0] && s[0] <= 13) && s[0] != 32 && i == 1 ==>
+      len(out) == 1 && out[0] == s[0]
+    decreases len(s) - i
+  {
+    let first: i64 = s[i];
+    let width: i64 = if first < 128 { 1 } else if first < 224 { 2 }
+                     else if first < 240 { 3 } else { 4 };
+    if width > len(s) - i { break; }
+    let mut c: i64 = if width == 1 { first } else if width == 2 { first % 32 }
+                    else if width == 3 { first % 16 } else { first % 8 };
+    let mut j: i64 = 1;
+    while j < width
+      invariant 1 <= j && j <= width
+      invariant 0 <= c
+      invariant width == 1 ==> c < 128
+      invariant width == 2 ==> ((j == 1 && c < 32) || (j == 2 && c < 2048))
+      invariant width == 3 ==> ((j == 1 && c < 16) || (j == 2 && c < 1024) || (j == 3 && c < 65536))
+      invariant width == 4 ==> ((j == 1 && c < 8) || (j == 2 && c < 512) ||
+        (j == 3 && c < 32768) || (j == 4 && c < 2097152))
+      invariant j == 1 && width == 1 ==> c == first
+      decreases width - j
+    {
+      c = c * 64 + s[i + j] % 64;
+      j = j + 1;
+    }
+    i = i + width;
+    if js_space(c) {
+      pending = units > 0;
+      continue;
+    }
+    if pending {
+      out = string_push_char(move out, 32);
+      units = units + 1;
+      pending = false;
+    }
+    let char_units: i64 = if width == 4 { 2 } else { 1 };
+    if units + char_units > limit { break; }
+    if c <= 1114111 && (c < 55296 || c > 57343) {
+      out = string_push_char(move out, c);
+    } else {
+      break;
+    }
+    units = units + char_units;
+  }
+  return move out;
+}
+
+pub fn legacy_auto(name: str) -> i64
+  ensures 0 <= result && result <= 9007199254740991
+  ensures len(name) < 5 ==> result == 0
+  ensures len(name) == 5 && name[0] == 83 && name[1] == 101 && name[2] == 116 &&
+    name[3] == 32 && 49 <= name[4] && name[4] <= 57 ==> result == name[4] - 48
+{
+  if len(name) < 5 { return 0; }
+  let mut i: i64 = if name[0] == 83 && name[1] == 101 && name[2] == 116 && name[3] == 32 { 4 }
+    else if len(name) >= 7 && name[0] == 236 && name[1] == 132 && name[2] == 184 &&
+      name[3] == 237 && name[4] == 138 && name[5] == 184 && name[6] == 32 { 7 }
+    else { 0 };
+  if i == 0 || i >= len(name) || name[i] < 49 || name[i] > 57 { return 0; }
+  let mut n: i64 = 0;
+  while i < len(name)
+    invariant 4 <= i && i <= len(name)
+    invariant 0 <= n && n <= 9007199254740991
+    invariant len(name) == 5 && name[0] == 83 && name[1] == 101 && name[2] == 116 &&
+      name[3] == 32 && 49 <= name[4] && name[4] <= 57 ==>
+      ((i == 4 && n == 0) || (i == 5 && n == name[4] - 48))
+    decreases len(name) - i
+  {
+    let b: i64 = name[i];
+    if b < 48 || b > 57 { return 0; }
+    let digit: i64 = b - 48;
+    if n > (9007199254740991 - digit) / 10 { return 0; }
+    n = 10 * n + digit;
+    i = i + 1;
+  }
+  return n;
+}
+
+struct Builder { text: String }
+
+fn push_text(text: str, inout out: Builder) -> bool ! alloc
+  requires len(out.text) <= 1099511627776
+  ensures len(out.text) <= 1099511627776
+  ensures result == (len(old(out).text) + len(text) <= 1099511627776)
+  ensures result ==> len(out.text) == len(old(out).text) + len(text)
+{
+  if len(text) > 1099511627776 - len(out.text) { return false; }
+  out.text = string_push_str(move out.text, text);
+  return true;
+}
+
+fn walk(kind: [i64], left: [i64], right: [i64], dir: Vec<String>,
+        size: Vec<String>, leaf: Vec<String>, i: i64, emit: bool, inout out: Builder) -> bool ! alloc
+  requires len(left) == len(kind) && len(right) == len(kind) && len(dir) == len(kind) &&
+    len(size) == len(kind) && len(leaf) == len(kind)
+  requires 0 <= i && i < len(kind)
+  requires len(out.text) <= 1099511627776
+  ensures len(out.text) <= 1099511627776
+  ensures !emit ==> len(out.text) == len(old(out).text)
+  ensures !emit && kind[i] == 2 ==> result
+  ensures kind[i] != 1 && kind[i] != 2 ==> !result
+  decreases len(kind) - i
+{
+  if kind[i] == 2 {
+    if emit { return push_text(vec_get::<String>(leaf, i), inout out); }
+    return true;
+  }
+  if kind[i] != 1 { return false; }
+  let a: i64 = left[i];
+  let b: i64 = right[i];
+  if a <= i || a >= len(kind) || b <= i || b >= len(kind) { return false; }
+  if emit {
+    if !push_text("[", inout out) { return false; }
+    if !push_text(vec_get::<String>(dir, i), inout out) { return false; }
+    if !push_text(",", inout out) { return false; }
+    if !push_text(vec_get::<String>(size, i), inout out) { return false; }
+    if !push_text(",", inout out) { return false; }
+  }
+  if !walk(kind, left, right, dir, size, leaf, a, emit, inout out) { return false; }
+  if emit { if !push_text(",", inout out) { return false; } }
+  if !walk(kind, left, right, dir, size, leaf, b, emit, inout out) { return false; }
+  if emit { if !push_text("]", inout out) { return false; } }
+  return true;
+}
+
+pub fn set_identity(id: str, copy: bool, name: str, layout_ok: bool, auto: i64,
+                    kind: [i64], left: [i64], right: [i64], dir: Vec<String>,
+                    size: Vec<String>, leaf: Vec<String>, root: i64) -> Option<String> ! alloc
+  ensures len(id) == 0 || copy || !layout_ok || len(name) == 0 ==> !is_some(result)
+  ensures len(left) != len(kind) || len(right) != len(kind) || len(dir) != len(kind) ||
+    len(size) != len(kind) || len(leaf) != len(kind) || root < 0 || root >= len(kind) ==> !is_some(result)
+  ensures len(id) > 0 && !copy && layout_ok && string_eq(name, "x") && auto == 0 &&
+    len(kind) == 1 && len(left) == 1 && len(right) == 1 && len(dir) == 1 &&
+    len(size) == 1 && len(leaf) == 1 && root == 0 && kind[0] == 2 ==> is_some(result) && len(some_val(result)) == 6
+{
+  if len(id) == 0 || copy || !layout_ok { return None; }
+  let cleaned: String = clean_set_name(name);
+  if len(cleaned) == 0 { return None; }
+  let n: i64 = len(kind);
+  if len(left) != n || len(right) != n || len(dir) != n || len(size) != n ||
+    len(leaf) != n || root < 0 || root >= n { return None; }
+  let number: i64 = if 0 <= auto && auto <= 9007199254740991 { auto } else { legacy_auto(cleaned) };
+  let tag: str = if number >= 1 { "auto:" } else { "name:" };
+  let mut out: Builder = Builder { text: string_with_capacity(6 + len(cleaned)) };
+  out.text = string_push_str(move out.text, tag);
+  if !push_text(cleaned, inout out) { return None; }
+  if number >= 1 { out.text = string_push_char(move out.text, 58); }
+  if !walk(kind, left, right, dir, size, leaf, root, number >= 1, inout out) { return None; }
+  let key: String = move out.text;
+  out.text = string_new();
+  return Some(move key);
+}
