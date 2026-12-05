@@ -1,0 +1,256 @@
+// LMAP-KH: coedit.ts text operations at Lair 8bd72631.
+
+pub fn ai_window() -> i64
+    ensures result == 24000
+{
+    return 24000;
+}
+
+pub fn has_nul_head(bytes: [u8]) -> bool
+    ensures result == (exists k in 0..len(bytes): k < 8000 && bytes[k] == 0)
+{
+    let mut i: usize = 0;
+    while i < usize(len(bytes)) && i < 8000
+        invariant i <= len(bytes) && i <= 8000
+        invariant forall k in 0..i64(i): bytes[k] != 0
+        decreases len(bytes) - i64(i)
+    {
+        if bytes[i] == 0 {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn mixed_endings(text: str) -> bool
+    ensures result == ((exists k in 0..len(text): text[k] == 13 && (k + 1 == len(text) || text[k + 1] != 10)) ||
+        ((exists k in 0..len(text): text[k] == 13 && k + 1 < len(text) && text[k + 1] == 10) &&
+         (exists k in 0..len(text): text[k] == 10 && (k == 0 || text[k - 1] != 13))))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut crlf: bool = false;
+    let mut lf: bool = false;
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(text)
+        invariant !crlf || !lf
+        invariant forall k in 0..i64(i): text[k] != 13 || (k + 1 < len(text) && text[k + 1] == 10)
+        invariant crlf == (exists k in 0..i64(i): text[k] == 13 && k + 1 < len(text) && text[k + 1] == 10)
+        invariant lf == (exists k in 0..i64(i): text[k] == 10 && (k == 0 || text[k - 1] != 13))
+        decreases n - i
+    {
+        if bytes[i] == 13 {
+            if i + 1 == n || bytes[i + 1] != 10 {
+                return true;
+            }
+            crlf = true;
+        }
+        if bytes[i] == 10 && (i == 0 || bytes[i - 1] != 13) {
+            lf = true;
+        }
+        if lf && crlf {
+            return true;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn normalize_eol(text: str) -> String ! alloc
+    ensures len(result) <= len(text)
+    ensures (forall k in 0..len(text): text[k] != 13) ==> len(result) == len(text) && (forall k in 0..len(text): result[k] == text[k])
+    ensures len(text) == 1 && text[0] == 13 ==> len(result) == 1 && result[0] == 10
+    ensures len(text) == 2 && text[0] == 13 && text[1] == 10 ==> len(result) == 1 && result[0] == 10
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut out: String = string_with_capacity(len(text));
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant start <= i && i <= n && n == len(text)
+        invariant is_char_boundary(text, i64(start)) && len(out) <= i64(start)
+        invariant (forall k in 0..len(text): text[k] != 13) ==> start == 0
+        invariant start == 0 ==> len(out) == 0
+        invariant len(text) == 1 && text[0] == 13 && i > 0 ==> start == 1 && len(out) == 1 && out[0] == 10
+        invariant len(text) == 2 && text[0] == 13 && text[1] == 10 && i > 0 ==> start == 2 && len(out) == 1 && out[0] == 10
+        decreases n - i
+    {
+        if bytes[i] == 13 {
+            out = string_push_str(move out, subview(text, i64(start), i64(i)));
+            out = string_push_str(move out, "\n");
+            if i + 1 < n && bytes[i + 1] == 10 {
+                i = i + 1;
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return string_push_str(move out, subview(text, i64(start), len(text)));
+}
+
+fn width(byte: u8) -> i64
+    ensures byte >= 240 ==> result == 2
+    ensures byte >= 128 && byte < 192 ==> result == 0
+    ensures (byte < 128 || (byte >= 192 && byte < 240)) ==> result == 1
+    ensures 0 <= result && result <= 2
+{
+    if byte >= 240 { return 2; }
+    if byte >= 128 && byte < 192 { return 0; }
+    return 1;
+}
+
+fn units(text: str, start: usize, end: usize) -> i64
+    requires start <= end && end <= len(text)
+    ensures 0 <= result && result <= 2 * (i64(end) - i64(start))
+    ensures (forall k in i64(start)..i64(end): text[k] < 128) ==> result == i64(end) - i64(start)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut total: i64 = 0;
+    let mut i: usize = start;
+    while i < end
+        invariant start <= i && i <= end
+        invariant 0 <= total && total <= 2 * (i64(i) - i64(start))
+        invariant (forall k in i64(start)..i64(end): text[k] < 128) ==> total == i64(i) - i64(start)
+        decreases end - i
+    {
+        let byte: u8 = bytes[i];
+        total = total + width(byte);
+        i = i + 1;
+    }
+    return total;
+}
+
+pub fn page_stop(text: str, byte_offset: i64, offset: i64) -> i64
+    requires 0 <= byte_offset && byte_offset <= len(text) && is_char_boundary(text, byte_offset)
+    requires 0 <= offset && offset <= byte_offset
+    ensures offset <= result && result <= offset + 24000
+    ensures result <= offset + 2 * (len(text) - byte_offset)
+    ensures (forall k in byte_offset..len(text): text[k] < 128) && len(text) - byte_offset <= 24000 ==> result == offset + len(text) - byte_offset
+    ensures (forall k in byte_offset..len(text): text[k] < 128) && len(text) - byte_offset > 24000 ==> result == offset + 24000
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let limit: i64 = offset + ai_window();
+    let mut stop: i64 = offset;
+    let mut i: usize = usize(byte_offset);
+    while i < usize(len(bytes))
+        invariant byte_offset <= i && i <= len(text)
+        invariant offset <= stop && stop <= limit && stop <= offset + 2 * (i64(i) - byte_offset)
+        invariant (forall k in byte_offset..len(text): text[k] < 128) ==> stop == offset + i64(i) - byte_offset
+        decreases len(text) - i64(i)
+    {
+        let byte: u8 = bytes[i];
+        let next: i64 = stop + width(byte);
+        if next > limit { return stop; }
+        stop = next;
+        i = i + 1;
+    }
+    return stop;
+}
+
+pub fn next_offset(end: i64, total: i64) -> Option<i64>
+    ensures (end < total) ==> result == Some(end)
+    ensures (end >= total) ==> result == None
+{
+    if end < total { return Some(end); }
+    return None;
+}
+
+pub struct Replacement {
+    changed: bool,
+    from: i64,
+    to: i64,
+    insert_start: i64,
+    insert_end: i64,
+    old_byte_from: i64,
+    old_byte_to: i64,
+    next_byte_from: i64,
+    next_byte_to: i64,
+}
+
+fn same_high(old: str, next: str, at: usize) -> bool
+    requires at <= len(old) && at <= len(next)
+    ensures result ==> i64(at) + 2 < len(old) && i64(at) + 2 < len(next)
+{
+    let a: ref [u8] = str_bytes(old);
+    let b: ref [u8] = str_bytes(next);
+    return at + 2 < usize(len(a)) && at + 2 < usize(len(b)) && a[at] >= 240 &&
+        a[at] == b[at] && a[at + 1] == b[at + 1] && a[at + 2] / 16 == b[at + 2] / 16;
+}
+
+pub fn replacement(old_text: str, next: str) -> Replacement
+    ensures 0 <= result.old_byte_from && result.old_byte_from <= result.old_byte_to && result.old_byte_to <= len(old_text)
+    ensures 0 <= result.next_byte_from && result.next_byte_from <= result.next_byte_to && result.next_byte_to <= len(next)
+    ensures is_char_boundary(old_text, result.old_byte_from) && is_char_boundary(old_text, result.old_byte_to)
+    ensures is_char_boundary(next, result.next_byte_from) && is_char_boundary(next, result.next_byte_to)
+    ensures 0 <= result.from && result.from <= result.to && result.to <= 2 * len(old_text)
+    ensures result.old_byte_from == result.next_byte_from
+    ensures result.changed ==> len(old_text) - result.old_byte_to == len(next) - result.next_byte_to
+    ensures result.changed ==> (forall k in 0..result.old_byte_from: old_text[k] == next[k])
+    ensures result.changed ==> (forall k in 0..len(old_text) - result.old_byte_to: old_text[len(old_text) - 1 - k] == next[len(next) - 1 - k])
+    ensures !result.changed ==> result.from == 0 && result.to == 0 && result.insert_end == 0
+    ensures !result.changed ==> result.old_byte_from == 0 && result.old_byte_to == 0 && result.next_byte_to == 0
+    ensures (forall k in 0..len(old_text): old_text[k] < 128) ==> result.from == result.old_byte_from && result.to == result.old_byte_to
+    ensures (forall k in 0..len(next): next[k] < 128) && (forall k in 0..len(old_text): old_text[k] < 128) ==> result.insert_end == result.next_byte_to
+    ensures result.insert_start == result.from && result.insert_start <= result.insert_end
+    ensures result.changed == !(len(old_text) == len(next) && (forall k in 0..len(old_text): old_text[k] == next[k]))
+{
+    let a: ref [u8] = str_bytes(old_text);
+    let b: ref [u8] = str_bytes(next);
+    let a_len: usize = usize(len(a));
+    let b_len: usize = usize(len(b));
+    let mut prefix: usize = 0;
+    while prefix < a_len && prefix < b_len && a[prefix] == b[prefix]
+        invariant prefix <= a_len && prefix <= b_len && a_len == len(old_text) && b_len == len(next)
+        invariant forall k in 0..i64(prefix): old_text[k] == next[k]
+        decreases a_len - prefix
+    {
+        prefix = prefix + 1;
+    }
+    if prefix == a_len && prefix == b_len {
+        return Replacement { changed: false, from: 0, to: 0, insert_start: 0, insert_end: 0,
+            old_byte_from: 0, old_byte_to: 0, next_byte_from: 0, next_byte_to: 0 };
+    }
+    assert !(len(old_text) == len(next) && (forall k in 0..len(old_text): old_text[k] == next[k]));
+    while !is_char_boundary(old_text, i64(prefix)) || !is_char_boundary(next, i64(prefix))
+        invariant prefix <= a_len && prefix <= b_len
+        invariant forall k in 0..i64(prefix): old_text[k] == next[k]
+        decreases prefix
+    {
+        prefix = prefix - 1;
+    }
+
+    let mut a_end: usize = a_len;
+    let mut b_end: usize = b_len;
+    while a_end > prefix && b_end > prefix && a[a_end - 1] == b[b_end - 1]
+        invariant prefix <= a_end && a_end <= a_len && prefix <= b_end && b_end <= b_len
+        invariant a_len - a_end == b_len - b_end
+        invariant forall k in 0..i64(a_len - a_end): old_text[i64(a_len) - 1 - k] == next[i64(b_len) - 1 - k]
+        decreases a_end - prefix
+    {
+        a_end = a_end - 1;
+        b_end = b_end - 1;
+    }
+    if (a_end == prefix || b_end == prefix) && same_high(old_text, next, prefix) {
+        a_end = a_end + 1;
+        b_end = b_end + 1;
+    }
+    while !is_char_boundary(old_text, i64(a_end)) || !is_char_boundary(next, i64(b_end))
+        invariant prefix <= a_end && a_end <= a_len && prefix <= b_end && b_end <= b_len
+        invariant a_len - a_end == b_len - b_end
+        invariant forall k in 0..i64(a_len - a_end): old_text[i64(a_len) - 1 - k] == next[i64(b_len) - 1 - k]
+        decreases a_len - a_end
+    {
+        a_end = a_end + 1;
+        b_end = b_end + 1;
+    }
+    let from: i64 = units(old_text, 0, prefix);
+    return Replacement {
+        changed: true, from: from, to: from + units(old_text, prefix, a_end),
+        insert_start: from, insert_end: from + units(next, prefix, b_end),
+        old_byte_from: i64(prefix), old_byte_to: i64(a_end),
+        next_byte_from: i64(prefix), next_byte_to: i64(b_end)
+    };
+}
