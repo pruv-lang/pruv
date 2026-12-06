@@ -1,0 +1,72 @@
+pub enum State { Progress, Done, Failed, Cancelled, Limit }
+pub enum Line { Progress, ProgressWithTotal, Done, DoneWithPath, Failed, Cancelled, Limit }
+pub enum Tail { Empty, StillRunning, End }
+
+pub fn file_max() -> u64
+  ensures result == 104857600
+{ return 104857600; }
+
+pub fn request_max() -> u64
+  ensures result == 209715200
+{ return 209715200; }
+
+pub fn request_files() -> usize
+  ensures result == 20
+{ return 20; }
+
+pub fn over_limit(received: u64, request_total: u64) -> bool
+  ensures result == (received > 104857600 || request_total > 209715200)
+{
+  return received > file_max() || request_total > request_max();
+}
+
+pub fn wait_more(wait: i64, now: i64, deadline: i64, any_progress: bool) -> bool
+  ensures result == (wait > 0 && any_progress && now < deadline)
+{
+  return wait > 0 && any_progress && now < deadline;
+}
+
+pub fn download_line(state: State, has_total: bool, has_path: bool) -> Line
+  ensures (result == Line::Progress) == (state == State::Progress && !has_total)
+  ensures (result == Line::ProgressWithTotal) == (state == State::Progress && has_total)
+  ensures (result == Line::Done) == (state == State::Done && !has_path)
+  ensures (result == Line::DoneWithPath) == (state == State::Done && has_path)
+  ensures (result == Line::Failed) == (state == State::Failed)
+  ensures (result == Line::Cancelled) == (state == State::Cancelled)
+  ensures (result == Line::Limit) == (state == State::Limit)
+{
+  if state == State::Progress {
+    if has_total { return Line::ProgressWithTotal; }
+    return Line::Progress;
+  }
+  if state == State::Done {
+    if has_path { return Line::DoneWithPath; }
+    return Line::Done;
+  }
+  if state == State::Failed { return Line::Failed; }
+  if state == State::Cancelled { return Line::Cancelled; }
+  return Line::Limit;
+}
+
+pub fn retire_key(present: bool, matches: bool) -> bool
+  ensures result == (present && matches)
+{
+  return present && matches;
+}
+
+pub fn drop_list(retired: bool, any_progress: bool) -> bool
+  ensures result == (retired && !any_progress)
+{
+  return retired && !any_progress;
+}
+
+pub fn list_tail(empty: bool, any_progress: bool) -> Tail
+  ensures (result == Tail::Empty) == empty
+  ensures (result == Tail::StillRunning) == (!empty && any_progress)
+  ensures (result == Tail::End) == (!empty && !any_progress)
+{
+  if empty { return Tail::Empty; }
+  if any_progress { return Tail::StillRunning; }
+  return Tail::End;
+}
+

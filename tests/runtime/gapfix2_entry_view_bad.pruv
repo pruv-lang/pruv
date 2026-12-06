@@ -1,0 +1,7 @@
+// GAPFIX-2: a view entry keeps its entry `requires` (char boundary) at run time, on both backends, under --no-verify
+pub fn clip(s: str, n: i64) -> ref str from(s)
+  requires 0 <= n && n <= len(s) && is_char_boundary(s, n)
+  ensures len(result) == n
+{
+  return subview(s, 0, n);
+}

@@ -55,9 +55,8 @@ interrupted, unknown, failed, and completed.
   JavaScript retains the high surrogate. The port returns the longest
   valid borrowed UTF-8 prefix. The judge checks both expectations. LF ends
   the line, so CR remains when it precedes LF.
-- LLVM host entry bindings lack borrowed string results (SPEC R-6f-7).
-  The LLVM lane exports the same scanner's byte count and borrows the
-  prefix in the Rust harness. The Rust lane covers the native borrowed ABI.
+- GAPFIX-2: the LLVM host entry returns the borrowed `ref str from(text)` result as `{ptr,len}` in the host out
+  slot (SPEC R-6f-7), so both lanes call `failure_line` directly with no copy and no byte-count shim.
 - The judge covers full part order and payloads, status/flag combinations,
   formatting boundaries, missing versus zero values, and exact UTF-16 cut
   positions. 43605 cases, 0 unexplained differences on rs/rust and rs/llvm;

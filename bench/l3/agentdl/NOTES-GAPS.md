@@ -1,0 +1,45 @@
+# Step 0: redesign list
+
+- JS number byte counts become `u64`; counts and indexes become `usize`.
+- String states and localization keys become enums.
+- Objects and optional fields become structs and `Option`.
+- reduce/filter/some become iteration over a borrowed list that ends early where possible.
+- Map/Set and cloned key lists stay on the host; key positions are chosen in input order.
+- Date.now and async sleep belong to the host; the core decides whether to wait.
+- Electron callbacks, file exceptions and name/path/size string assembly belong to the host.
+- UTF-16 string indexing is outside this decision scope.
+- The list-missing check cleans up orphaned retired keys, so it is kept as an `Option`.
+
+## Behavior classification
+
+- Intent. While in progress, reserve the larger of received bytes and the known total. A finished entry adds only received bytes. A value exactly equal to the byte limit is allowed, and a start is refused when 20 other in-progress or done files already exist.
+- Intent. An in-progress entry keeps the list alive. Display lines keep input order and an in-progress entry adds a trailing notice.
+- No bug or accidental behavior of the original was chosen to be changed.
+- JS decision inputs (bytes and sums) are below 2^53. Operating limits are 100/200 MiB. The Rust sum saturates at the u64 maximum.
+- Pruv base commit is 8e35e063. Lair source is 5f14b25b.
+
+## Language and verification gaps
+
+| Proposed ID | Backend | Unported scope and reproduction | Rust-only cases |
+|---|---|---|---:|
+| LMAPQY-G1 | rs/rust, rs/llvm | `Entry.total: Option<u64>` in `request_bytes` is rejected with `parse/small_int_unsupported` (P11, LMAPQL-G1 family). | 172 |
+| LMAPQY-G2 | rs/rust, rs/llvm | `[State]` in `file_count_refused` and `any_running` is rejected with `type/type_argument`, a public `Vec<State>` argument with `type/entry_signature` (LMAPQM-G1 family). | 176 + 157 |
+| LMAPQY-G3 | rs/rust, rs/llvm | `Option<Vec<State>>` in `droppable_lists` and `retire_keys` is rejected with `type/foreign_owned_type`, a `Vec<usize>` result with `parse/small_int_unsupported` (LMAPLA-G1, LMAPQL-G7 family). The per-key retire/drop verdicts are ported. | 152 + 152 |
+
+Run on PC Linux through `linuxrun.sh` (worked from the main session; the worker's own sandbox could not start it). Per backend, 1,181 Rust reference cases and 372 Pruv cases, 0 differences, 0 known differences. The Pruv contract caught all 14 mutants at the rs/rust proof stage. The list operations excluded add up to 809 cases.
+
+RUST_SHAPE_RESET §8 line: QY agentdl - hand Rust implements the whole scope; both Pruv backends verify the scalar verdicts; the list operations remain in G1-G3.
+
+## Perf smoke · PC Linux
+
+Time is the round median, alloc count the Rust allocator counter median, heap the maximum extra live heap during a round, RSS the process peak. Each column is a Pruv/hand ratio.
+
+| cell | backend | time | alloc | heap | RSS | status |
+|---|---|---|---|---|---|---|
+| request_bytes L (1M) | rs/rust, rs/llvm | - | - | - | - | unported G1 |
+| droppable_lists L (100k) | rs/rust, rs/llvm | - | - | - | - | unported G3 |
+| over_limit tiny | rs/rust | 0.998x | 1.000x (0/0) | 1.000x (0/0) | 1.000x | |
+| over_limit tiny | rs/llvm | 0.993x | 1.000x (0/0) | 1.000x (0/0) | 1.000x | |
+| file_count_refused M (1,024) | rs/rust, rs/llvm | - | - | - | - | unported G2 |
+
+No measured cell is over 1.0x. `over_limit` is the tiny entry to compare with LMAPJE-P1 and LMAPJP-P1 in REMEAS. The hand-only reference times (for the future port): request_bytes L 7.8 ms, droppable_lists L 1.2 ms, file_count_refused M 0.23 ms.

@@ -13,17 +13,24 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: u64) { let live = LIVE.fetch_add(n, Relaxed) + n; PEAK.fetch_max(live, Relaxed); }
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        grow(layout.size() as u64);
         System.alloc(layout)
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        LIVE.fetch_sub(layout.size() as u64, Relaxed);
+        grow(size as u64);
         System.realloc(ptr, layout, size)
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size() as u64, Relaxed);
         System.dealloc(ptr, layout)
     }
 }
@@ -89,23 +96,19 @@ fn csv(values: &[i64]) -> String {
     out
 }
 
-#[cfg(all(not(hand_only), llvm))]
-fn llvm_failure(text: &str) -> &str {
-    &text[..pruv::failure_line_len(text)]
-}
-#[cfg(all(not(hand_only), llvm))]
-use llvm_failure as pruv_failure;
-#[cfg(all(not(hand_only), not(llvm)))]
+#[cfg(not(hand_only))]
 use pruv::failure_line as pruv_failure;
 
 fn sample(iterations: u64, mut call: impl FnMut() -> u64) {
     let before = ALLOCS.load(Relaxed);
+    let live0 = LIVE.load(Relaxed);
+    PEAK.store(live0, Relaxed);
     let start = Instant::now();
     let mut sum = 0_u64;
     for _ in 0..iterations { sum = sum.wrapping_add(black_box(call())); }
     let ns = start.elapsed().as_nanos();
     let allocations = ALLOCS.load(Relaxed) - before;
-    println!("{} {} {sum}", ns as f64 / iterations as f64, allocations as f64 / iterations as f64);
+    println!("{} {} {sum} {}", ns as f64 / iterations as f64, allocations as f64 / iterations as f64, PEAK.load(Relaxed) - live0);
 }
 
 fn checksum(values: &[i64]) -> u64 {

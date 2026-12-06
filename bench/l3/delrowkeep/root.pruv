@@ -1,0 +1,186 @@
+pub enum Settled { Completed, Failed }
+pub struct Previous { terminal: bool }
+
+pub fn settled_state(status: str) -> Option<Settled>
+  ensures string_eq(status, "completed") ==> result == Some(Settled::Completed)
+  ensures string_eq(status, "failed") ==> result == Some(Settled::Failed)
+  ensures !string_eq(status, "completed") && !string_eq(status, "failed") ==> result == None
+{
+  if string_eq(status, "completed") { return Some(Settled::Completed); }
+  if string_eq(status, "failed") { return Some(Settled::Failed); }
+  return None;
+}
+
+pub fn settled_of(current: Option<Settled>, before: Option<Previous>) -> Option<Settled>
+  ensures before == None ==> result == None
+  ensures before == Some(Previous { terminal: true }) ==> result == None
+  ensures before == Some(Previous { terminal: false }) ==> result == current
+{
+  match before {
+    Some(row) => { if !row.terminal { return current; } }
+    None => {}
+  }
+  return None;
+}
+
+pub fn usable_text(text: str) -> bool
+  ensures result == (len(text) != 0)
+{
+  return len(text) != 0;
+}
+
+pub fn plain_record_ok(host_object: bool, host_array: bool) -> bool
+  ensures result == (host_object && !host_array)
+{
+  return host_object && !host_array;
+}
+
+pub fn drop_row(has_group: bool, has_id: bool, head_exists: bool) -> bool
+  ensures has_group ==> result == !has_id
+  ensures !has_group ==> result == !head_exists
+{
+  if has_group { return !has_id; }
+  return !head_exists;
+}
+
+pub fn prefix_len(text: str, cap: usize, first_line: bool) -> usize
+  requires cap <= 2000
+  ensures result <= len(text)
+  ensures is_char_boundary(text, i64(result))
+  ensures cap == 0 ==> result == 0
+  ensures len(text) == 0 ==> result == 0
+  ensures cap > 0 && len(text) == 1 && !first_line && text[0] < 128 ==> result == 1
+{
+  let mut i: usize = 0;
+  let mut units: usize = 0;
+  while i < len(text)
+    invariant i <= len(text)
+    invariant units <= cap
+    invariant (i == 0) == (units == 0)
+    decreases len(text) - i
+  {
+    let b: u8 = text[i];
+    if b < 128 || b >= 192 || i == 0 {
+      if first_line && b == 10 { return i; }
+      if units == cap { return i; }
+      if b >= 240 {
+        if units + 1 == cap { return i; }
+        units = units + 2;
+      } else {
+        units = units + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+pub fn keep_root(key: str) -> bool
+  ensures result == (string_eq(key, "id")
+      || string_eq(key, "origin")
+      || string_eq(key, "mode")
+      || string_eq(key, "status")
+      || string_eq(key, "engine")
+      || string_eq(key, "model")
+      || string_eq(key, "speed")
+      || string_eq(key, "account")
+      || string_eq(key, "createdAt")
+      || string_eq(key, "completedAt")
+      || string_eq(key, "interruption")
+      || string_eq(key, "usage")
+      || string_eq(key, "costUsd"))
+{
+  return string_eq(key, "id")
+      || string_eq(key, "origin")
+      || string_eq(key, "mode")
+      || string_eq(key, "status")
+      || string_eq(key, "engine")
+      || string_eq(key, "model")
+      || string_eq(key, "speed")
+      || string_eq(key, "account")
+      || string_eq(key, "createdAt")
+      || string_eq(key, "completedAt")
+      || string_eq(key, "interruption")
+      || string_eq(key, "usage")
+      || string_eq(key, "costUsd");
+}
+
+pub fn keep_prior(key: str) -> bool
+  ensures result == (string_eq(key, "engine")
+      || string_eq(key, "account")
+      || string_eq(key, "usage")
+      || string_eq(key, "costUsd"))
+{
+  return string_eq(key, "engine")
+      || string_eq(key, "account")
+      || string_eq(key, "usage")
+      || string_eq(key, "costUsd");
+}
+
+pub fn keep_apply(key: str) -> bool
+  ensures result == (string_eq(key, "attempt")
+      || string_eq(key, "state")
+      || string_eq(key, "detail"))
+{
+  return string_eq(key, "attempt")
+      || string_eq(key, "state")
+      || string_eq(key, "detail");
+}
+
+pub fn keep_write(key: str) -> bool
+  ensures result == (string_eq(key, "attemptsRequested")
+      || string_eq(key, "outcome"))
+{
+  return string_eq(key, "attemptsRequested")
+      || string_eq(key, "outcome");
+}
+
+pub fn keep_attempt(key: str) -> bool
+  ensures result == (string_eq(key, "id")
+      || string_eq(key, "index")
+      || string_eq(key, "status")
+      || string_eq(key, "engine")
+      || string_eq(key, "speed")
+      || string_eq(key, "account")
+      || string_eq(key, "defaultAccount")
+      || string_eq(key, "workerStarted")
+      || string_eq(key, "usage")
+      || string_eq(key, "costUsd")
+      || string_eq(key, "engineModels"))
+{
+  return string_eq(key, "id")
+      || string_eq(key, "index")
+      || string_eq(key, "status")
+      || string_eq(key, "engine")
+      || string_eq(key, "speed")
+      || string_eq(key, "account")
+      || string_eq(key, "defaultAccount")
+      || string_eq(key, "workerStarted")
+      || string_eq(key, "usage")
+      || string_eq(key, "costUsd")
+      || string_eq(key, "engineModels");
+}
+
+pub fn keep_operation(key: str) -> bool
+  ensures result == (string_eq(key, "id")
+      || string_eq(key, "kind")
+      || string_eq(key, "stage")
+      || string_eq(key, "attemptId")
+      || string_eq(key, "startedAt")
+      || string_eq(key, "completedAt")
+      || string_eq(key, "error"))
+{
+  return string_eq(key, "id")
+      || string_eq(key, "kind")
+      || string_eq(key, "stage")
+      || string_eq(key, "attemptId")
+      || string_eq(key, "startedAt")
+      || string_eq(key, "completedAt")
+      || string_eq(key, "error");
+}
+
+pub fn keep_file(key: str) -> bool
+  ensures result == (string_eq(key, "result"))
+{
+  return string_eq(key, "result");
+}

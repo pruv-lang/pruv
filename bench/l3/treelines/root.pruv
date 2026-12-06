@@ -1,0 +1,283 @@
+// The host extracts CDP facts before calling these entries.
+pub struct FieldFacts { recorded: bool, protected: bool, one_time_code: bool, inspected: bool }
+
+pub fn protected_nodes(nodes: Vec<FieldFacts>) -> Vec<bool> ! alloc
+    requires len(nodes) <= 100000
+    ensures len(result) == len(nodes)
+    ensures forall k in 0..len(nodes): result[k] ==
+        (nodes[k].recorded || nodes[k].protected || nodes[k].one_time_code || nodes[k].inspected)
+{
+    let n: usize = len(nodes);
+    let mut out: Vec<bool> = vec_new::<bool>();
+    vec_reserve::<bool>(inout out, len(nodes));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(nodes) && len(out) == i
+        invariant forall k in 0..i64(i): out[k] ==
+            (nodes[k].recorded || nodes[k].protected || nodes[k].one_time_code || nodes[k].inspected)
+        decreases n - i
+    {
+        let f: FieldFacts = vec_get::<FieldFacts>(nodes, i);
+        out = vec_push::<bool>(move out, f.recorded || f.protected || f.one_time_code || f.inspected);
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub enum LineChoice { Skip, Show, Frame, Editor, Drag, Focus }
+pub struct LineFacts {
+    matching_frame: bool, ignored: bool, editor: bool, drag: bool, focus: bool, aux_available: bool
+}
+pub struct NameFacts {
+    hidden: bool, contains_field: bool, equals_value: bool, from_value: bool, from_contents: bool
+}
+
+pub fn hide_name(role: str, f: NameFacts) -> bool
+    ensures result == (f.hidden && (f.equals_value || string_eq(role, "button") || f.from_value)
+        || f.from_contents && (f.hidden || f.contains_field))
+{
+    let role_button: str = button();
+    return f.hidden && (f.equals_value || string_eq(role, role_button) || f.from_value)
+        || f.from_contents && (f.hidden || f.contains_field);
+}
+
+pub fn clip_name(text: str, hidden: bool) -> ref str from(text)
+    requires len(text) <= 4096
+    ensures hidden ==> len(result) == 0
+    ensures !hidden && len(text) <= 120 ==> len(result) == len(text)
+    ensures len(result) <= len(text) && len(result) <= 360
+    ensures forall k in 0..len(result): result[k] == text[k]
+{
+    if hidden { return ""; }
+    if len(text) <= 120 { return text; }
+    let n: usize = len(text);
+    let mut end: usize = 0;
+    let mut units: usize = 0;
+    while end < n && units < 120
+        invariant n == len(text) && n <= 4096 && end <= n && units <= 120
+        invariant end <= 3 * units && (end == 0 ==> units == 0)
+        invariant is_char_boundary(text, i64(end))
+        decreases n - end
+    {
+        let first: u8 = text[end];
+        let width: usize = if first < 128 { 1 } else { if first < 224 { 2 } else { if first < 240 { 3 } else { 4 } } };
+        let units_here: usize = if width == 4 { 2 } else { 1 };
+        if units + units_here > 120 { break; }
+        let next: usize = end + width;
+        // The checker has no facts linking UTF-8 leading bytes to the next boundary.
+        if next > n || !is_char_boundary(text, i64(next)) { return subview(text, 0, end); }
+        units = units + units_here;
+        end = next;
+    }
+    return subview(text, 0, end);
+}
+
+fn iframe(role: str) -> bool {
+    if len(role) < 6 { return false; }
+    return (role[0] == 105 || role[0] == 73) && (role[1] == 102 || role[1] == 70)
+        && (role[2] == 114 || role[2] == 82) && (role[3] == 97 || role[3] == 65)
+        && (role[4] == 109 || role[4] == 77) && (role[5] == 101 || role[5] == 69);
+}
+
+fn includes(text: str, name: str) -> bool
+    requires len(text) <= 360 && len(name) <= 360
+    ensures len(name) == 0 ==> result
+    ensures len(name) > len(text) ==> !result
+{
+    let n: usize = len(text);
+    let m: usize = len(name);
+    if m == 0 { return true; }
+    if m > n { return false; }
+    let mut start: usize = 0;
+    while start <= n - m
+        invariant 0 < m && m <= n && n == len(text) && m == len(name) && n <= 360
+        invariant start <= n - m + 1
+        decreases n - m + 1 - start
+    {
+        let mut offset: usize = 0;
+        while offset < m && text[start + offset] == name[offset]
+            invariant offset <= m && m == len(name) && n == len(text)
+            invariant start <= n - m && m <= n && n <= 360
+            decreases m - offset
+        {
+            offset = offset + 1;
+        }
+        if offset == m { return true; }
+        start = start + 1;
+    }
+    return false;
+}
+
+pub fn line_choice(role: str, name: str, parent_name: str, f: LineFacts) -> LineChoice
+    requires len(name) <= 360 && len(parent_name) <= 360
+    ensures (!f.matching_frame || f.ignored || len(role) == 0) ==> result == LineChoice::Skip
+    ensures f.matching_frame && !f.ignored && string_eq(role, "button") ==> result == LineChoice::Show
+    ensures f.matching_frame && !f.ignored && string_eq(role, "StaticText") && len(name) == 0
+        ==> result == LineChoice::Skip
+    ensures f.matching_frame && !f.ignored && string_eq(role, "generic") && f.editor
+        ==> result == LineChoice::Editor
+    ensures f.matching_frame && !f.ignored && string_eq(role, "generic") && !f.editor && f.drag
+        ==> result == LineChoice::Drag
+    ensures f.matching_frame && !f.ignored && string_eq(role, "generic") && !f.editor && !f.drag
+        && f.focus && f.aux_available ==> result == LineChoice::Focus
+    ensures f.matching_frame && !f.ignored && string_eq(role, "generic") && !f.editor && !f.drag
+        && (!f.focus || !f.aux_available) ==> result == LineChoice::Skip
+{
+    let role_static_text: str = static_text();
+    if !f.matching_frame || f.ignored || len(role) == 0 { return LineChoice::Skip; }
+    if iframe(role) { return LineChoice::Frame; }
+    if string_eq(role, role_static_text) && (len(name) == 0 || includes(parent_name, name)) {
+        return LineChoice::Skip;
+    }
+    if !skipped(role) { return LineChoice::Show; }
+    if f.editor { return LineChoice::Editor; }
+    if f.drag { return LineChoice::Drag; }
+    if f.focus && f.aux_available { return LineChoice::Focus; }
+    return LineChoice::Skip;
+}
+
+fn role_date() -> str ensures string_eq(result, "Date") { return "Date"; }
+fn date_time() -> str ensures string_eq(result, "DateTime") { return "DateTime"; }
+fn input_time() -> str ensures string_eq(result, "InputTime") { return "InputTime"; }
+fn button() -> str ensures string_eq(result, "button") { return "button"; }
+fn link() -> str ensures string_eq(result, "link") { return "link"; }
+fn textbox() -> str ensures string_eq(result, "textbox") { return "textbox"; }
+fn checkbox() -> str ensures string_eq(result, "checkbox") { return "checkbox"; }
+fn radio() -> str ensures string_eq(result, "radio") { return "radio"; }
+fn combobox() -> str ensures string_eq(result, "combobox") { return "combobox"; }
+fn menuitem() -> str ensures string_eq(result, "menuitem") { return "menuitem"; }
+fn menuitemcheckbox() -> str ensures string_eq(result, "menuitemcheckbox") { return "menuitemcheckbox"; }
+fn menuitemradio() -> str ensures string_eq(result, "menuitemradio") { return "menuitemradio"; }
+fn tab() -> str ensures string_eq(result, "tab") { return "tab"; }
+fn searchbox() -> str ensures string_eq(result, "searchbox") { return "searchbox"; }
+fn slider() -> str ensures string_eq(result, "slider") { return "slider"; }
+fn spinbutton() -> str ensures string_eq(result, "spinbutton") { return "spinbutton"; }
+fn switch() -> str ensures string_eq(result, "switch") { return "switch"; }
+fn option() -> str ensures string_eq(result, "option") { return "option"; }
+fn listbox() -> str ensures string_eq(result, "listbox") { return "listbox"; }
+fn treeitem() -> str ensures string_eq(result, "treeitem") { return "treeitem"; }
+fn pop_up_button() -> str ensures string_eq(result, "PopUpButton") { return "PopUpButton"; }
+fn disclosure_triangle() -> str ensures string_eq(result, "DisclosureTriangle") { return "DisclosureTriangle"; }
+fn list_box_option() -> str ensures string_eq(result, "ListBoxOption") { return "ListBoxOption"; }
+fn generic() -> str ensures string_eq(result, "generic") { return "generic"; }
+fn none() -> str ensures string_eq(result, "none") { return "none"; }
+fn inline_text_box() -> str ensures string_eq(result, "InlineTextBox") { return "InlineTextBox"; }
+fn line_break() -> str ensures string_eq(result, "LineBreak") { return "LineBreak"; }
+fn root_web_area() -> str ensures string_eq(result, "RootWebArea") { return "RootWebArea"; }
+fn static_text() -> str ensures string_eq(result, "StaticText") { return "StaticText"; }
+
+pub fn date(role: str) -> bool
+    ensures result == (string_eq(role, "Date")
+        || string_eq(role, "DateTime")
+        || string_eq(role, "InputTime"))
+{
+    let role_role_date: str = role_date();
+    let role_date_time: str = date_time();
+    let role_input_time: str = input_time();
+    return string_eq(role, role_role_date)
+        || string_eq(role, role_date_time)
+        || string_eq(role, role_input_time);
+}
+
+pub fn interactive(role: str) -> bool
+    ensures result == (string_eq(role, "button")
+        || string_eq(role, "link")
+        || string_eq(role, "textbox")
+        || string_eq(role, "checkbox")
+        || string_eq(role, "radio")
+        || string_eq(role, "combobox")
+        || string_eq(role, "menuitem")
+        || string_eq(role, "menuitemcheckbox")
+        || string_eq(role, "menuitemradio")
+        || string_eq(role, "tab")
+        || string_eq(role, "searchbox")
+        || string_eq(role, "slider")
+        || string_eq(role, "spinbutton")
+        || string_eq(role, "switch")
+        || string_eq(role, "option")
+        || string_eq(role, "listbox")
+        || string_eq(role, "treeitem")
+        || string_eq(role, "PopUpButton")
+        || string_eq(role, "DisclosureTriangle")
+        || string_eq(role, "ListBoxOption")
+        || string_eq(role, "Date")
+        || string_eq(role, "DateTime")
+        || string_eq(role, "InputTime"))
+{
+    let role_button: str = button();
+    let role_link: str = link();
+    let role_textbox: str = textbox();
+    let role_checkbox: str = checkbox();
+    let role_radio: str = radio();
+    let role_combobox: str = combobox();
+    let role_menuitem: str = menuitem();
+    let role_menuitemcheckbox: str = menuitemcheckbox();
+    let role_menuitemradio: str = menuitemradio();
+    let role_tab: str = tab();
+    let role_searchbox: str = searchbox();
+    let role_slider: str = slider();
+    let role_spinbutton: str = spinbutton();
+    let role_switch: str = switch();
+    let role_option: str = option();
+    let role_listbox: str = listbox();
+    let role_treeitem: str = treeitem();
+    let role_pop_up_button: str = pop_up_button();
+    let role_disclosure_triangle: str = disclosure_triangle();
+    let role_list_box_option: str = list_box_option();
+    return string_eq(role, role_button)
+        || string_eq(role, role_link)
+        || string_eq(role, role_textbox)
+        || string_eq(role, role_checkbox)
+        || string_eq(role, role_radio)
+        || string_eq(role, role_combobox)
+        || string_eq(role, role_menuitem)
+        || string_eq(role, role_menuitemcheckbox)
+        || string_eq(role, role_menuitemradio)
+        || string_eq(role, role_tab)
+        || string_eq(role, role_searchbox)
+        || string_eq(role, role_slider)
+        || string_eq(role, role_spinbutton)
+        || string_eq(role, role_switch)
+        || string_eq(role, role_option)
+        || string_eq(role, role_listbox)
+        || string_eq(role, role_treeitem)
+        || string_eq(role, role_pop_up_button)
+        || string_eq(role, role_disclosure_triangle)
+        || string_eq(role, role_list_box_option)
+        || date(role);
+}
+
+pub fn skipped(role: str) -> bool
+    ensures result == (string_eq(role, "generic")
+        || string_eq(role, "none")
+        || string_eq(role, "InlineTextBox")
+        || string_eq(role, "LineBreak")
+        || string_eq(role, "RootWebArea"))
+{
+    let role_generic: str = generic();
+    let role_none: str = none();
+    let role_inline_text_box: str = inline_text_box();
+    let role_line_break: str = line_break();
+    let role_root_web_area: str = root_web_area();
+    return string_eq(role, role_generic)
+        || string_eq(role, role_none)
+        || string_eq(role, role_inline_text_box)
+        || string_eq(role, role_line_break)
+        || string_eq(role, role_root_web_area);
+}
+
+pub fn text_input(role: str) -> bool
+    ensures result == (string_eq(role, "textbox")
+        || string_eq(role, "searchbox")
+        || string_eq(role, "spinbutton")
+        || string_eq(role, "combobox"))
+{
+    let role_textbox: str = textbox();
+    let role_searchbox: str = searchbox();
+    let role_spinbutton: str = spinbutton();
+    let role_combobox: str = combobox();
+    return string_eq(role, role_textbox)
+        || string_eq(role, role_searchbox)
+        || string_eq(role, role_spinbutton)
+        || string_eq(role, role_combobox);
+}

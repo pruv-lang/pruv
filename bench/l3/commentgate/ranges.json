@@ -1,0 +1,141 @@
+{
+  "35": [
+    "const ID = /^[a-f\\d]{8}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{4}-[a-f\\d]{12}$/i;",
+    "const HASH = /^[a-f\\d]{64}$/;"
+  ],
+  "38": [
+    "const badRequest = () => new WireError(wire('wireRequests.comments.badRequest'), '잘못된 요청입니다.');",
+    "const originUnknown = () => new WireError(wire('wireRequests.comments.originUnknown'), '요청 출처를 확인할 수 없습니다.');",
+    "const anchorUnknown = () => new WireError(wire('wireRequests.comments.anchorUnknown'), '댓글 위치를 확인할 수 없습니다.');",
+    "const commentNotFound = () => new WireError(wire('wireRequests.comments.commentNotFound'), '댓글을 찾을 수 없습니다.');",
+    "const notAllowed = () => new WireError(wire('wireRequests.comments.notAllowed'), '이 댓글을 볼 수 없습니다.');",
+    "const policyViewer = () => new WireError(wire('wireRequests.comments.policyViewer'), '조직 정책으로 보기자는 댓글을 달 수 없습니다.', 'policy');"
+  ],
+  "45": [
+    "const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);",
+    "const id = (value: unknown): value is string => typeof value === 'string' && ID.test(value);",
+    "const text = (value: unknown, max: number): value is string => typeof value === 'string' && value.length <= max;",
+    "const count = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 1e9;"
+  ],
+  "54": [
+    "/** AI 댓글 쪽에서 댓글 하나에 싣는 본문 글자 수. 넘으면 앞부분만 싣고 전문은 본문 쪽(commentId·textOffset)으로 읽는다. */",
+    "const AI_COMMENT_BODY_CHARS = 1000;"
+  ],
+  "58": [
+    "export function collabActor(value: unknown): CollabActor {",
+    "  if (!record(value) || typeof value.key !== 'string' || !value.key || value.key.length > 100) throw originUnknown();",
+    "  if (value.kind === 'owner') {",
+    "    if (typeof value.place !== 'string' || value.place.length > 200) throw originUnknown();",
+    "    return { kind: 'owner', key: value.key, place: value.place, ...(value.readOnly === true ? { readOnly: true as const } : {}) };",
+    "  }",
+    "  if (value.kind === 'participant') {",
+    "    if (typeof value.personId !== 'string' || !value.personId || value.personId.length > 200 || typeof value.name !== 'string' || value.name.length > 200 || !Array.isArray(value.access)) {",
+    "      throw originUnknown();",
+    "    }",
+    "    const access: Array<{ projectId: string; role: 'editor' | 'viewer' }> = [];",
+    "    for (const item of value.access.slice(0, 1000)) {",
+    "      if (!record(item) || !id(item.projectId) || (item.role !== 'editor' && item.role !== 'viewer')) throw originUnknown();",
+    "      access.push({ projectId: item.projectId, role: item.role });",
+    "    }",
+    "    return { kind: 'participant', key: value.key, personId: value.personId, name: value.name, access };",
+    "  }",
+    "  throw originUnknown();",
+    "}"
+  ],
+  "82": [
+    "export function moveRenamedComments(from: string, renamedTo: string, move: (from: string, to: string) => number, log: (error: unknown) => void): { moved: number; failed?: true } {",
+    "  const slash = from.lastIndexOf('/');",
+    "  const to = `${slash >= 0 ? from.slice(0, slash + 1) : ''}${renamedTo.slice(renamedTo.lastIndexOf('/') + 1)}`;",
+    "  try {",
+    "    return { moved: move(from, to) };",
+    "  } catch (error) {",
+    "    log(error);",
+    "    return { moved: 0, failed: true };",
+    "  }",
+    "}"
+  ],
+  "93": [
+    "function messageAnchor(value: unknown): MessageCommentAnchor | undefined {",
+    "  if (value === undefined) return undefined;",
+    "  if (!record(value) || !text(value.quote, COMMENT_QUOTE_MAX) || !text(value.prefix, COMMENT_CONTEXT_MAX) || !text(value.suffix, COMMENT_CONTEXT_MAX)) throw anchorUnknown();",
+    "  return { quote: value.quote, prefix: value.prefix, suffix: value.suffix };",
+    "}"
+  ],
+  "99": [
+    "function documentAnchor(value: unknown): DocumentCommentAnchor | undefined {",
+    "  if (value === undefined) return undefined;",
+    "  if (!record(value) || !(value.version === null || (typeof value.version === 'string' && HASH.test(value.version))) || !count(value.from) || !count(value.to) || value.to < value.from",
+    "    || !text(value.quote, COMMENT_QUOTE_MAX) || !text(value.prefix, COMMENT_CONTEXT_MAX) || !text(value.suffix, COMMENT_CONTEXT_MAX) || !count(value.line)",
+    "    || (value.bufferVersion !== undefined && !count(value.bufferVersion))) throw anchorUnknown();",
+    "  return { version: value.version, ...(value.bufferVersion !== undefined ? { bufferVersion: value.bufferVersion as number } : {}), from: value.from, to: value.to,",
+    "    quote: value.quote, prefix: value.prefix, suffix: value.suffix, line: Math.max(1, value.line as number) };",
+    "}"
+  ],
+  "108": [
+    "function bodyOf(value: unknown): string {",
+    "  if (typeof value !== 'string' || !value.trim()) throw new WireError(wire('wireDoor.comment.bodyEmpty'), '댓글 내용을 입력하세요.');",
+    "  if (value.length > COMMENT_BODY_MAX) throw new WireError(wire('wireRequests.comments.bodyTooLong', { max: COMMENT_BODY_MAX }), `댓글은 ${COMMENT_BODY_MAX}자까지 쓸 수 있습니다.`);",
+    "  return value;",
+    "}"
+  ],
+  "171": [
+    "  private needWrite(writable: boolean): void { if (!writable) throw new WireError(wire('wireRequests.comments.viewOnlyDevice'), '보기만 가능한 기기에서는 댓글을 쓸 수 없습니다.'); }"
+  ],
+  "174": [
+    "  private viewerBlocked(actor: CollabActor, projectId: string | null | undefined): boolean {",
+    "    if (actor.kind !== 'participant' || !projectId || this.deps.viewerComment?.() !== false) return false;",
+    "    return actor.access.find(item => item.projectId === projectId)?.role === 'viewer';",
+    "  }"
+  ],
+  "178": [
+    "  private needPolicy(actor: CollabActor, projectId: string | null | undefined): void {",
+    "    if (this.viewerBlocked(actor, projectId)) throw policyViewer();",
+    "  }"
+  ],
+  "190": [
+    "  private sameAuthor(actor: CollabActor, author: CommentAuthor): boolean {",
+    "    return actor.kind === 'owner' ? author.kind === 'owner' : author.kind === 'participant' && author.personId === actor.personId;",
+    "  }"
+  ],
+  "264": [
+    "  private summaryPage(actor: CollabActor, key: ListKey, offset: number, canComment: boolean): CommentThreadSummaryPage {",
+    "    const heads = this.deps.store.listCommentThreadHeads(key);",
+    "    // 요약을 하나씩 만들어 예산을 넘긴 첫 묶음까지만 댓글을 읽는다. 담을지는 pageOf 가 정한다.",
+    "    const read: CommentThreadSummary[] = [];",
+    "    for (let index = offset, used = 0; index < heads.length && used <= AI_RESULT_BYTES; index++) {",
+    "      const row: CommentThreadRow = { ...heads[index], comments: this.deps.store.threadComments(heads[index].id) };",
+    "      const view = this.view(actor, row);",
+    "      // 머리 조회와 같은 동기 호출 안이라 숨김 기준이 어긋나지 않는다. 어긋나면 여기서 쪽을 끊는다(다음 쪽은 다시 읽은 목록 기준).",
+    "      if (!view) break;",
+    "      const summary = this.summary(row, view);",
+    "      read.push(summary);",
+    "      used += bytesOf(summary) + 1;",
+    "    }",
+    "    const { items } = pageOf(read, 0);",
+    "    const next = offset + items.length;",
+    "    // 식별·쪽 칸을 앞에 둔다(결과가 잘려 보여도 남게).",
+    "    return { total: heads.length, offset, ...(next < heads.length ? { nextOffset: next } : {}), canComment, threads: items };",
+    "  }"
+  ],
+  "284": [
+    "  private commentsPage(view: CommentThreadView, offset: number): CommentThreadCommentsPage {",
+    "    const trim = (item: CommentPageItem, chars: number): CommentPageItem => item.body.length <= chars ? item",
+    "      : { ...item, body: clipChars(item.body, chars), bodyTotal: item.bodyTotal ?? item.body.length, bodyTruncated: true };",
+    "    const comments = view.comments.map(item => trim({ ...item, body: redactProviderKeys(item.body) }, AI_COMMENT_BODY_CHARS));",
+    "    const { items, ...page } = pageOf(comments, offset, trim, AI_COMMENT_BODY_CHARS);",
+    "    return { threadId: view.id, ...page, comments: items };",
+    "  }"
+  ],
+  "305": [
+    "  private summary(row: CommentThreadRow, view: CommentThreadView): CommentThreadSummary {",
+    "    // 가림 → 자르기 순서(경계에 걸린 비밀 앞부분이 남지 않게).",
+    "    const shown = (text: string, chars: number) => clipChars(redactProviderKeys(text), chars);",
+    "    const updatedAt = [view.createdAt, view.resolvedAt, ...row.comments.flatMap(item => [item.createdAt, item.editedAt, item.deletedAt])]",
+    "      .reduce<string>((latest, at) => (at && at > latest ? at : latest), '');",
+    "    const anchor = view.anchor;",
+    "    return { threadId: view.id, preview: shown(view.comments.find(item => !item.deleted)?.body ?? '', 120), commentCount: view.comments.length, updatedAt,",
+    "      target: view.target, createdAt: view.createdAt, ...(view.resolvedAt ? { resolvedAt: view.resolvedAt } : {}), ...(view.resolvedBy ? { resolvedBy: view.resolvedBy } : {}),",
+    "      ...(anchor ? { quote: shown(anchor.quote, 80), ...('line' in anchor ? { line: anchor.line } : {}) } : {}) };",
+    "  }"
+  ]
+}
