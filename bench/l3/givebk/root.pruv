@@ -1,0 +1,61 @@
+pub fn idle_ms() -> i64
+    ensures result == 120000
+{
+    return 120000;
+}
+
+pub fn publish_step_ms() -> i64
+    ensures result == 5000
+{
+    return 5000;
+}
+
+pub fn due_at(last: i64) -> i64
+    requires 0 <= last && last <= 10000000000000
+    ensures result == last + 120000
+{
+    return last + idle_ms();
+}
+
+pub fn rearm_after(last: i64, now: i64) -> i64
+    requires 0 <= last && last <= 10000000000000
+    requires 0 <= now && now <= 10000000000000
+    ensures result == last + 120000 - now
+{
+    return due_at(last) - now;
+}
+
+pub fn fire_step(is_current: bool, closed: bool, last: i64, now: i64, has_published: bool, published: i64, touched: bool) -> i64
+    requires 0 <= last && last <= 10000000000000
+    requires 0 <= now && now <= 10000000000000
+    requires 0 <= published && published <= 10000000000000
+    ensures !is_current ==> result == 0
+    ensures is_current && closed ==> result == 1
+    ensures is_current && !closed && last + 120000 > now && has_published && published == last + 120000 ==> result == 2
+    ensures is_current && !closed && last + 120000 > now && (!has_published || published != last + 120000) ==> result == 3
+    ensures is_current && !closed && last + 120000 <= now && touched ==> result == 4
+    ensures is_current && !closed && last + 120000 <= now && !touched ==> result == 5
+{
+    if !is_current { return 0; }
+    if closed { return 1; }
+    let due: i64 = due_at(last);
+    let left: i64 = due - now;
+    if left > 0 {
+        if has_published && published == due { return 2; }
+        return 3;
+    }
+    if touched { return 4; } else { return 5; }
+}
+
+pub fn input_verdict(has_published: bool, published: i64, last: i64) -> i64
+    requires 0 <= published && published <= 10000000000000
+    requires 0 <= last && last <= 10000000000000
+    ensures (has_published && last + 120000 - published >= 5000) ==> result == 1
+    ensures (!has_published || last + 120000 - published < 5000) ==> result == 0
+{
+    let due: i64 = due_at(last);
+    if has_published && due - published >= 5000 {
+        return 1;
+    }
+    return 0;
+}
