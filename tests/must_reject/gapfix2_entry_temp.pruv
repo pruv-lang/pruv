@@ -1,0 +1,5 @@
+// GAPFIX-2: a public view result may not borrow an owned temporary
+pub fn bad(b: [u8]) -> ref [u8] from(b) ! alloc {
+  let t: [u8] = alloc(3, 0);
+  return subview(t, 0, 1);
+}

@@ -1,2 +1,3 @@
-// spec: R-6g9-19 reject
+// spec: R-6g9-19 accept
+// GAPFIX-2: a public static text fn is a host entry that returns its literal's &'static str (the host never frees it)
 pub fn name(e: i64) -> str { if e == 0 { return "zero"; } return "many"; }

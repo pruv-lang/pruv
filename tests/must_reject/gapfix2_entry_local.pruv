@@ -1,0 +1,5 @@
+// GAPFIX-2: a public view result may not borrow a local
+pub fn bad(s: str) -> ref str from(s) ! alloc {
+  let t: str = copy(s);
+  return t;
+}

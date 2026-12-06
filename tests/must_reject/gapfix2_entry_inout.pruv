@@ -1,0 +1,7 @@
+// GAPFIX-2: a view of an inout param may not be returned after a write to it
+pub fn bad(inout buf: [u8]) -> ref [u8] from(buf)
+  requires len(buf) >= 1
+{
+  buf[0] = 1;
+  return subview(buf, 0, 1);
+}

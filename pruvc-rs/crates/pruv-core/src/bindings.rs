@@ -656,6 +656,12 @@ fn struct_inout_abi_error_at(
             .any(|t| crate::gtype::dependencies(&GType::from_key(t)).iter().any(|n| matches!(tt.decl(n), Some(TypeDecl::Struct(s)) if s.sealed))) {
             return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type", "sealed records have no C ABI", "")));
         }
+        if host && prog.raw_entries.as_deref() == Some("c") && crate::llvmgen::view_ret(f) {
+            // R-6f-7 / GAPFIX-2: a view result (borrowed or static) is owned by no one, so the C handle has no way to say so
+            let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
+            return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
+                format!("host entry {name} returns a borrowed or static view, which has no C ABI"), "use Rust raw_entries crate or unsafe")));
+        }
         if entries_only && !host {
             continue;
         }
@@ -1266,7 +1272,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         .map(|(_, f)| f)
         .collect();
     // LMAPAL-G3: a taken [u8] block is freed by the runtime, so it needs the Rust allocator marker too
-    let rust_blocks = |f: &Function| is_array_name(&f.ret) || f.ret == "str" || f.params.iter().any(|p| p.take && p.ty == "array_u8");
+    let rust_blocks = |f: &Function| (!crate::llvmgen::view_ret(f) && (is_array_name(&f.ret) || f.ret == "str")) || f.params.iter().any(|p| p.take && p.ty == "array_u8");
     let returns_array = pubs.iter().any(|f| rust_blocks(f)); // G2 B2: str returns are counted too
     let mut decls: Vec<String> = Vec::new();
     for f in &pubs {
@@ -1350,7 +1356,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         // G2 A5: after all pruv_abi_* lines, before the marker line
         decls.push("    fn pruv_check_bool(p0: *const u8, p1: i64);".to_string());
     }
-    if pubs.iter().any(|f| f.ret == "str") {
+    if pubs.iter().any(|f| f.ret == "str" && !crate::llvmgen::view_ret(f)) {
         // G2 B2: after the check_bool line, before the marker line
         decls.push("    fn pruv_check_utf8(p0: *const u8, p1: i64);".to_string());
     }
@@ -1395,13 +1401,20 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                         _ => "i64",
                     };
                     format!("{}: &mut [{}]", p.name, el)
+                } else if f.borrowed_result && f.borrow_from.as_ref().is_some_and(|from| from.contains(&p.name)) && rust_ty(&p.ty, true).starts_with('&') {
+                    // GAPFIX-2 (R-6f-7): a `from` parameter of a borrowed view result keeps the result's lifetime
+                    format!("{}: &'a {}", p.name, &rust_ty(&p.ty, true)[1..])
                 } else {
                     format!("{}: {}", p.name, rust_ty(&p.ty, true))
                 }
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if enums.contains_key(&f.ret) { format!(" -> pruv_elements::{}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> pruv_owned::PruvOwned<{}>", element_type(&f.ret)) } else if f.ret == "unit" { String::new() } else { format!(" -> {}", rust_ty(&f.ret, false)) };
+        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if enums.contains_key(&f.ret) { format!(" -> pruv_elements::{}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> pruv_owned::PruvOwned<{}>", element_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
+            // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
+            let base = if f.ret == "str" { "str".to_string() } else { "[u8]".to_string() };
+            format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
+        } else { format!(" -> {}", rust_ty(&f.ret, false)) };
         let mut pre: Vec<String> = Vec::new();
         let mut args: Vec<String> = Vec::new();
         for p in &f.params {
@@ -1611,6 +1624,14 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                  pruv__out.len as usize) } else { ::std::vec::Vec::new() }"
                     .to_string(),
             );
+        } else if crate::llvmgen::view_ret(f) && (f.ret == "str" || f.ret == "array_u8") {
+            // GAPFIX-2: a view result is `{ ptr, len }` into the `from` arguments or static data; the host owns nothing
+            let (out_ty, empty) = if f.ret == "str" { ("Pruv__Str", "\"\"") } else { ("Pruv__ArrayU8", "&[]") };
+            body.push(format!("let mut pruv__out = {out_ty} {{ data: ::std::ptr::null_mut(), len: 0 }};"));
+            body.push(format!("{callo};"));
+            let view = "::std::slice::from_raw_parts(pruv__out.data as *const u8, pruv__out.len as usize)";
+            body.push(format!("if pruv__out.len > 0 {{ {} }} else {{ {empty} }}",
+                if f.ret == "str" { format!("::std::str::from_utf8_unchecked({view})") } else { view.to_string() }));
         } else if f.ret == "str" {
             // G2 B2: after the check, take it as a Rust String
             body.push("let mut pruv__out = Pruv__Str { data: ::std::ptr::null_mut(), len: 0 };".to_string());
@@ -1647,9 +1668,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         o.push(ALLOW.to_string());
         let body_txt: Vec<String> = body.iter().map(|b| format!("        {}", b)).collect();
         o.push(format!(
-            "#[inline]\n{}fn {}({}){} {{\n    unsafe {{\n{}\n    }}\n}}",
+            "#[inline]\n{}fn {}{}({}){} {{\n    unsafe {{\n{}\n    }}\n}}",
             if raw.is_some() { "pub(crate) " } else { "pub " },
             f.name,
+            if f.borrowed_result { "<'a>" } else { "" },
             ps,
             ret,
             body_txt.join("\n")

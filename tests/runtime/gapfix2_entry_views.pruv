@@ -1,0 +1,31 @@
+// GAPFIX-2: public static text and borrowed view results on both backends. `name` is a static text entry (no `! alloc`,
+// literal returns): the host gets `&'static str` and frees nothing. `pick` / `clip` / `first_line` return a view of
+// their read arguments (or a literal) with no copy; `head` is the `ref [u8]` form.
+pub fn name(e: i64) -> str
+  ensures e != 0 || len(result) == 4
+  ensures e == 0 || len(result) == 0 || len(result) == 3
+{
+  if e == 0 { return "zero"; }
+  if e == 1 { return "one"; }
+  return "";
+}
+pub fn pick(a: str, b: str, first: bool) -> ref str from(a, b) {
+  if first { return a; }
+  return b;
+}
+pub fn clip(s: str, n: i64) -> ref str from(s)
+  requires 0 <= n && n <= len(s) && is_char_boundary(s, n)
+  ensures len(result) == n
+{
+  return subview(s, 0, n);
+}
+pub fn lit_or(s: str, use_s: bool) -> ref str from(s) {
+  if use_s { return s; }
+  return "none";
+}
+pub fn head(b: [u8], n: i64) -> ref [u8] from(b)
+  requires 0 <= n && n <= len(b)
+  ensures len(result) == n
+{
+  return subview(b, 0, n);
+}

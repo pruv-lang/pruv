@@ -1408,6 +1408,19 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  store { ptr, i64, i64 } %result.value, ptr %out".into());
         body.push("  ret void".into());
         ret = "void";
+    } else if crate::llvmgen::view_ret(f) {
+        // GAPFIX-2: a borrowed view result (R-6f-7) or a static text result (R-6g9-19) is `{ ptr, len }` into the
+        // caller's `from` arguments or read-only data: nothing is shrunk, copied or freed, and the host never frees it
+        ext.push("ptr %out".to_string());
+        body.push(format!("  %r = call {} {}({})", crate::llvmgen::VIEW, entry, argl));
+        body.push(format!("  %x0 = extractvalue {} %r, 0", crate::llvmgen::VIEW));
+        body.push(format!("  %x1 = extractvalue {} %r, 1", crate::llvmgen::VIEW));
+        body.push("  %o0 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 0".to_string());
+        body.push("  %o1 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 1".to_string());
+        body.push("  store ptr %x0, ptr %o0".to_string());
+        body.push("  store i64 %x1, ptr %o1".to_string());
+        body.push("  ret void".to_string());
+        ret = "void";
     } else if is_array_name(rt) || rt == "str" {
         ext.push("ptr %out".to_string());
         body.push(format!("  %r = call {} {}({})", lty(rt), entry, argl));
