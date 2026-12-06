@@ -1,0 +1,517 @@
+pub struct Span { start: usize, end: usize }
+pub struct ActionIds { run_start: usize, run_end: usize, job_start: usize, job_end: usize }
+
+pub struct Remote {
+    host_start: usize, host_end: usize,
+    owner_start: usize, owner_end: usize,
+    repo_start: usize, repo_end: usize
+}
+pub struct Summary {
+    code: i64, pass: i64, fail: i64, pending: i64,
+    cancel: i64, skip: i64, unknown: i64
+}
+
+pub pred fn shortest_scp(t: str) -> bool {
+    return len(t) == 6 && t[0] == 97 && t[1] == 98 && t[2] == 58 && t[3] == 99 &&
+        t[4] == 47 && t[5] == 100;
+}
+
+pub pred fn shortest_action(url: str) -> bool {
+    return len(url) == 28 && url[0] == 104 && url[1] == 116 && url[2] == 116 && url[3] == 112 &&
+        url[4] == 115 && url[5] == 58 && url[6] == 47 && url[7] == 47 && url[8] == 97 &&
+        url[9] == 47 && url[10] == 98 && url[11] == 47 && url[12] == 99 && url[13] == 47 &&
+        url[14] == 97 && url[15] == 99 && url[16] == 116 && url[17] == 105 && url[18] == 111 &&
+        url[19] == 110 && url[20] == 115 && url[21] == 47 && url[22] == 114 && url[23] == 117 &&
+        url[24] == 110 && url[25] == 115 && url[26] == 47 && url[27] == 49;
+}
+
+fn fold(b: u8) -> u8
+    ensures b >= 65 && b <= 90 ==> result == b + 32
+    ensures !(b >= 65 && b <= 90) ==> result == b
+{
+    if b >= 65 && b <= 90 { return b + 32; }
+    return b;
+}
+
+fn at(t: str, p: usize, word: str, ci: bool) -> bool
+    requires usize(len(t)) <= 1048576 && usize(len(word)) <= 64
+    ensures result ==> p <= usize(len(t)) && usize(len(word)) <= usize(len(t)) - p
+    ensures p < usize(len(t)) && len(word) > 0 &&
+        ((!ci && t[p] != word[0]) ||
+         (ci && t[p] >= 97 && t[p] <= 122 && word[0] >= 97 && word[0] <= 122 && t[p] != word[0])) ==> !result
+    ensures p <= usize(len(t)) && usize(len(word)) <= usize(len(t)) - p &&
+        (forall q in 0..len(word): t[i64(p) + q] == word[q]) ==> result
+{
+    if p > usize(len(t)) || usize(len(word)) > usize(len(t)) - p { return false; }
+    let mut j: usize = 0;
+    while j < usize(len(word))
+        invariant j <= usize(len(word)) && p <= usize(len(t)) && usize(len(word)) <= usize(len(t)) - p
+        invariant len(word) > 0 && ((!ci && t[p] != word[0]) ||
+            (ci && t[p] >= 97 && t[p] <= 122 && word[0] >= 97 && word[0] <= 122 && t[p] != word[0])) ==> j == 0
+        decreases usize(len(word)) - j
+    {
+        let b: u8 = u8(t[p + j]);
+        let w: u8 = u8(word[j]);
+        if (ci && fold(b) != fold(w)) || (!ci && b != w) { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn has(t: str, group: i64) -> bool
+    requires len(t) <= 1048576
+    ensures len(t) < 8 ==> !result
+    ensures group == 3 && string_eq(t, "http 401") ==> result
+    ensures (group == 1 || group == 4) && len(t) == 8 ==> !result
+{
+    let mut i: usize = 0;
+    while i < usize(len(t))
+        invariant i <= usize(len(t))
+        invariant group == 3 && string_eq(t, "http 401") ==> i == 0
+        decreases usize(len(t)) - i
+    {
+        if group == 1 && at(t, i, "unknown flag", true) { return true; }
+        if group == 4 && (at(t, i, "api rate limit", true) ||
+            at(t, i, "secondary rate limit", true) || at(t, i, "abuse detection", true)) { return true; }
+        if group == 3 && (at(t, i, "http 401", true) || at(t, i, "bad credentials", true) ||
+            at(t, i, "gh auth login", true) || at(t, i, "not logged in", true) ||
+            at(t, i, "authentication required", true) || at(t, i, "requires authentication", true)) { return true; }
+        if group == 2 && (at(t, i, "http 403", true) || at(t, i, "http 404", true) ||
+            at(t, i, "could not resolve to a repository", true) || at(t, i, "not found", true) ||
+            at(t, i, "resource not accessible", true)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn eq(t: str, word: str) -> bool
+    requires usize(len(t)) <= 1048576 && usize(len(word)) <= 64
+    ensures len(t) != len(word) ==> !result
+    ensures string_eq(t, word) ==> result
+{
+    return usize(len(t)) == usize(len(word)) && at(t, 0, word, true);
+}
+
+pub fn classify_code(t: str) -> i64
+    requires len(t) <= 1048576
+    ensures result >= 1 && result <= 5
+    ensures len(t) < 8 ==> result == 5
+    ensures string_eq(t, "http 401") ==> result == 3
+{
+    if has(t, 1) { return 1; }
+    if has(t, 4) { return 4; }
+    if has(t, 3) { return 3; }
+    if has(t, 2) { return 2; }
+    return 5;
+}
+
+fn digit(b: u8) -> bool
+    ensures result == (b >= 48 && b <= 57)
+{ return b >= 48 && b <= 57; }
+
+fn digits(t: str, p: usize) -> usize
+    requires p <= usize(len(t))
+    ensures p <= result && result <= usize(len(t))
+    ensures p < usize(len(t)) && t[p] >= 48 && t[p] <= 57 ==> result > p
+{
+    let mut e: usize = p;
+    while e < usize(len(t)) && digit(u8(t[e]))
+        invariant p <= e && e <= usize(len(t))
+        decreases usize(len(t)) - e
+    {
+        e = e + 1;
+    }
+    return e;
+}
+
+pub pred fn minimal_iso(t: str) -> bool {
+    return len(t) == 12 && t[4] == 45 && t[7] == 45 && t[10] == 84 &&
+        (forall k in 0..12: k == 4 || k == 7 || k == 10 ||
+          (k == 11 && (t[k] == 58 || t[k] == 46)) || (t[k] >= 48 && t[k] <= 57));
+}
+
+pub fn rate_limit_at(t: str) -> Span
+    requires len(t) <= 1048576
+    ensures (result.start == 0 && result.end == 0) || (result.start + 12 <= result.end && result.end <= usize(len(t)))
+    ensures len(t) < 12 ==> result.end == 0
+    ensures minimal_iso(t) ==> result.start == 0 && result.end == 12
+{
+    let n: usize = usize(len(t));
+    let mut i: usize = 0;
+    while n - i >= 12
+        invariant i <= n && n == usize(len(t))
+        invariant minimal_iso(t) ==> i == 0
+        decreases n - i
+    {
+        if digit(u8(t[i])) && digit(u8(t[i + 1])) && digit(u8(t[i + 2])) &&
+            digit(u8(t[i + 3])) && u8(t[i + 4]) == 45 &&
+            digit(u8(t[i + 5])) && digit(u8(t[i + 6])) && u8(t[i + 7]) == 45 &&
+            digit(u8(t[i + 8])) && digit(u8(t[i + 9])) && u8(t[i + 10]) == 84 {
+            let mut e: usize = i + 11;
+            while e < n && (digit(u8(t[e])) || u8(t[e]) == 58 || u8(t[e]) == 46)
+                invariant i + 11 <= e && e <= n && i + 12 <= n
+                decreases n - e
+            {
+                e = e + 1;
+            }
+            if e > i + 11 {
+                if e < n && u8(t[e]) == 90 {
+                    e = e + 1;
+                } else if n - e >= 5 && (u8(t[e]) == 43 || u8(t[e]) == 45) &&
+                    digit(u8(t[e + 1])) && digit(u8(t[e + 2])) {
+                    let mut m: usize = e + 3;
+                    if u8(t[m]) == 58 { m = m + 1; }
+                    if n - m >= 2 && digit(u8(t[m])) && digit(u8(t[m + 1])) { e = m + 2; }
+                }
+                return Span { start: i, end: e };
+            }
+        }
+        i = i + 1;
+    }
+    return Span { start: 0, end: 0 };
+}
+
+// ECMAScript whitespace widths at a UTF-8 byte position.
+fn space(t: str, p: usize) -> usize
+    ensures result <= 3
+    ensures p < usize(len(t)) && t[p] > 32 && t[p] < 128 ==> result == 0
+    ensures result != 0 ==> p < usize(len(t)) && result <= usize(len(t)) - p
+{
+    let n: usize = usize(len(t));
+    if p >= n { return 0; }
+    let a: u8 = u8(t[p]);
+    if a == 32 || (a >= 9 && a <= 13) { return 1; }
+    if n - p >= 2 && a == 194 && u8(t[p + 1]) == 160 { return 2; }
+    if n - p < 3 { return 0; }
+    let b: u8 = u8(t[p + 1]);
+    let c: u8 = u8(t[p + 2]);
+    if (a == 225 && b == 154 && c == 128) ||
+        (a == 226 && b == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175)) ||
+        (a == 226 && b == 129 && c == 159) || (a == 227 && b == 128 && c == 128) ||
+        (a == 239 && b == 187 && c == 191) { return 3; }
+    return 0;
+}
+
+fn trim_start(t: str) -> usize
+    ensures result <= usize(len(t))
+    ensures len(t) > 0 && t[0] > 32 && t[0] < 128 ==> result == 0
+{
+    let mut lo: usize = 0;
+    while lo < usize(len(t))
+        invariant lo <= usize(len(t))
+        invariant len(t) > 0 && t[0] > 32 && t[0] < 128 ==> lo == 0
+        decreases usize(len(t)) - lo
+    {
+        let width: usize = space(t, lo);
+        if width == 0 { return lo; }
+        lo = lo + width;
+    }
+    return lo;
+}
+
+fn trim_end(t: str, lo: usize) -> usize
+    requires lo <= usize(len(t))
+    ensures lo <= result && result <= usize(len(t))
+    ensures len(t) > 0 && t[len(t) - 1] > 32 && t[len(t) - 1] < 128 ==> result == usize(len(t))
+{
+    let mut hi: usize = usize(len(t));
+    while lo < hi
+        invariant lo <= hi && hi <= usize(len(t))
+        invariant len(t) > 0 && t[len(t) - 1] > 32 && t[len(t) - 1] < 128 ==> hi == usize(len(t))
+        decreases hi - lo
+    {
+        let mut p: usize = hi - 1;
+        while p > lo && u8(t[p]) >= 128 && u8(t[p]) <= 191
+            invariant lo <= p && p < hi
+            invariant len(t) > 0 && t[len(t) - 1] > 32 && t[len(t) - 1] < 128 ==> p + 1 == hi
+            decreases p - lo
+        {
+            p = p - 1;
+        }
+        if space(t, p) != hi - p { return hi; }
+        hi = p;
+    }
+    return hi;
+}
+
+fn user_end(t: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(t))
+    ensures lo <= result && result <= hi
+    ensures shortest_scp(t) && lo == 0 && hi == 6 ==> result == 0
+{
+    let mut i: usize = lo;
+    while i < hi && u8(t[i]) != 64 && u8(t[i]) != 47 && space(t, i) == 0
+        invariant lo <= i && i <= hi
+        invariant shortest_scp(t) && lo == 0 && hi == 6 ==> i <= 4
+        decreases hi - i
+    {
+        i = i + 1;
+    }
+    if i > lo && i < hi && u8(t[i]) == 64 { return i + 1; }
+    return lo;
+}
+
+// Modes 0/1/2 are SCP, HTTP(S), SSH. Preserve HTTP ports only.
+fn remote_path(t: str, lo: usize, hi: usize, mode: i64) -> Span
+    requires lo <= hi && hi <= usize(len(t))
+    ensures (result.start == 0 && result.end == 0) || (lo < result.start && result.start < result.end && result.end < hi)
+    ensures shortest_scp(t) && lo == 0 && hi == 6 && mode == 0 ==> result.start == 2 && result.end == 3
+{
+    let mut h: usize = lo;
+    while h < hi && u8(t[h]) != 47 && u8(t[h]) != 58 && space(t, h) == 0
+        invariant lo <= h && h <= hi
+        invariant shortest_scp(t) && lo == 0 && hi == 6 && mode == 0 ==> h <= 2
+        decreases hi - h
+    {
+        h = h + 1;
+    }
+    if h == lo || h == hi { return Span { start: 0, end: 0 }; }
+    let mut sep: usize = h;
+    if mode == 0 {
+        if u8(t[sep]) != 58 { return Span { start: 0, end: 0 }; }
+    } else {
+        if u8(t[sep]) == 58 {
+            sep = digits(t, h + 1);
+            if sep == h + 1 { return Span { start: 0, end: 0 }; }
+        }
+        if sep >= hi || u8(t[sep]) != 47 { return Span { start: 0, end: 0 }; }
+    }
+    let path: usize = sep + 1;
+    if path >= hi || (mode == 0 && u8(t[path]) == 47) { return Span { start: 0, end: 0 }; }
+    let mut i: usize = path;
+    while i < hi
+        invariant path <= i && i <= hi
+        decreases hi - i
+    {
+        let c: u8 = u8(t[i]);
+        if (mode == 0 && (c == 58 || space(t, i) != 0)) ||
+            (mode != 0 && (c == 10 || c == 13 ||
+                (hi - i >= 3 && c == 226 && u8(t[i + 1]) == 128 &&
+                    (u8(t[i + 2]) == 168 || u8(t[i + 2]) == 169)))) {
+            return Span { start: 0, end: 0 };
+        }
+        i = i + 1;
+    }
+    if mode == 1 { h = sep; }
+    return Span { start: h, end: path };
+}
+
+fn no_remote() -> Remote
+    ensures result.host_start == 0 && result.host_end == 0 && result.owner_start == 0 &&
+        result.owner_end == 0 && result.repo_start == 0 && result.repo_end == 0
+{
+    return Remote { host_start: 0, host_end: 0, owner_start: 0, owner_end: 0, repo_start: 0, repo_end: 0 };
+}
+
+pub fn parse_remote_url(t: str) -> Remote
+    requires len(t) <= 1048576
+    ensures shortest_scp(t) ==> result.host_start == 0 && result.host_end == 2 &&
+        result.owner_start == 3 && result.owner_end == 4 && result.repo_start == 5 && result.repo_end == 6
+    ensures result.repo_end == 0 || (result.host_start < result.host_end &&
+        result.host_end < result.owner_start && result.owner_start < result.owner_end &&
+        result.owner_end + 1 == result.repo_start && result.repo_start < result.repo_end &&
+        result.repo_end <= usize(len(t)))
+{
+    let lo: usize = trim_start(t);
+    let hi: usize = trim_end(t, lo);
+    let mut mode: i64 = 0;
+    let mut base: usize = lo;
+    if at(t, lo, "https://", true) { mode = 1; base = lo + 8; }
+    else if at(t, lo, "http://", true) { mode = 1; base = lo + 7; }
+    else if at(t, lo, "ssh://", true) { mode = 2; base = lo + 6; }
+    if base > hi { return no_remote(); }
+    let mut host: usize = user_end(t, base, hi);
+    let mut path: Span = remote_path(t, host, hi, mode);
+    if path.end == 0 && host != base {
+        host = base;
+        path = remote_path(t, host, hi, mode);
+    }
+    let p: usize = path.end;
+    if p == 0 { return no_remote(); }
+    if mode == 0 && u8(t[host]) < 240 {
+        let mut next: usize = host + 1;
+        while next < path.start && u8(t[next]) >= 128 && u8(t[next]) <= 191
+            invariant host < next && next <= path.start
+            invariant shortest_scp(t) ==> next == 1
+            decreases path.start - next
+        {
+            next = next + 1;
+        }
+        if next == path.start { return no_remote(); }
+    }
+    let mut e: usize = hi;
+    while e > p && u8(t[e - 1]) == 47
+        invariant p <= e && e <= hi
+        invariant shortest_scp(t) ==> e == 6
+        decreases e - p
+    {
+        e = e - 1;
+    }
+    if e - p >= 4 && at(t, e - 4, ".git", true) { e = e - 4; }
+    let mut slash: usize = p;
+    while slash < e && u8(t[slash]) != 47
+        invariant p <= slash && slash <= e
+        invariant shortest_scp(t) ==> slash <= 4
+        decreases e - slash
+    {
+        slash = slash + 1;
+    }
+    if slash == p || slash >= e || e - slash <= 1 { return no_remote(); }
+    let mut i: usize = slash + 1;
+    while i < e
+        invariant slash < i && i <= e
+        decreases e - i
+    {
+        if u8(t[i]) == 47 { return no_remote(); }
+        i = i + 1;
+    }
+    return Remote { host_start: host, host_end: path.start,
+        owner_start: p, owner_end: slash, repo_start: slash + 1, repo_end: e };
+}
+
+pub fn host_login_code(present: bool, state: str, source: str) -> i64
+    ensures !present ==> result == 0
+    ensures present && string_eq(state, "success") ==> result == 1
+    ensures present && !string_eq(state, "success") &&
+        (string_eq(source, "GH_TOKEN") || string_eq(source, "GITHUB_TOKEN") ||
+         string_eq(source, "GH_ENTERPRISE_TOKEN") || string_eq(source, "GITHUB_ENTERPRISE_TOKEN")) ==> result == 2
+    ensures present ==> result >= 1 && result <= 4
+{
+    if !present { return 0; }
+    if string_eq(state, "success") { return 1; }
+    if string_eq(source, "GH_TOKEN") || string_eq(source, "GITHUB_TOKEN") ||
+        string_eq(source, "GH_ENTERPRISE_TOKEN") || string_eq(source, "GITHUB_ENTERPRISE_TOKEN") { return 2; }
+    if len(state) != 0 { return 3; }
+    return 4;
+}
+
+pub fn failure_status_code(kind: i64) -> i64
+    ensures (result == 0) == (kind == 2)
+    ensures (result == 1) == (kind == 3)
+    ensures (result == 2) == (kind == 0)
+    ensures (result == 3) == (kind != 0 && kind != 2 && kind != 3)
+{
+    if kind == 2 { return 0; }
+    if kind == 3 { return 1; }
+    if kind == 0 { return 2; }
+    return 3;
+}
+
+pub fn interpret_kind(object: bool, type_name: str) -> i64
+    ensures (result == 1) == (object && string_eq(type_name, "CheckRun"))
+    ensures (result == 2) == (object && string_eq(type_name, "StatusContext"))
+    ensures (result == 0) == (!object || (!string_eq(type_name, "CheckRun") && !string_eq(type_name, "StatusContext")))
+{
+    if !object { return 0; }
+    if string_eq(type_name, "CheckRun") { return 1; }
+    if string_eq(type_name, "StatusContext") { return 2; }
+    return 0;
+}
+
+pub fn action_ids(url: str) -> ActionIds
+    requires len(url) <= 1048576
+    ensures shortest_action(url) ==> result.run_start == 27 && result.run_end == 28 &&
+        result.job_start == 0 && result.job_end == 0
+    ensures result.run_end == 0 || (result.run_start < result.run_end && result.run_end <= usize(len(url)))
+    ensures result.job_end == 0 || (result.run_end < result.job_start && result.job_start < result.job_end &&
+        result.job_end <= usize(len(url)))
+{
+    let n: usize = usize(len(url));
+    if !at(url, 0, "https://", false) { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+    let mut p: usize = 8;
+    let mut segment: i64 = 0;
+    while segment < 3
+        invariant 0 <= segment && segment <= 3 && 8 <= p && p <= n
+        invariant shortest_action(url) ==> i64(p) == 8 + 2 * segment
+        decreases 3 - segment
+    {
+        let start: usize = p;
+        while p < n && u8(url[p]) != 47
+            invariant start <= p && p <= n
+            invariant shortest_action(url) ==> p <= start + 1
+            decreases n - p
+        {
+            p = p + 1;
+        }
+        if p == start || p == n { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+        p = p + 1;
+        segment = segment + 1;
+    }
+    if !at(url, p, "actions/runs/", false) { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+    let run: usize = p + 13;
+    let end: usize = digits(url, run);
+    if run == end { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+    if at(url, end, "/job/", false) {
+        let job: usize = end + 5;
+        let last: usize = digits(url, job);
+        if last != job {
+            return ActionIds { run_start: run, run_end: end, job_start: job, job_end: last };
+        }
+    }
+    return ActionIds { run_start: run, run_end: end, job_start: 0, job_end: 0 };
+}
+
+pub fn check_bucket(kind: i64, status: str, conclusion: str, state: str) -> i64
+    requires len(status) <= 1048576 && len(conclusion) <= 1048576 && len(state) <= 1048576
+    ensures result >= 0 && result <= 5
+    ensures kind == 1 && len(status) != 9 ==> result == 2
+    ensures kind != 1 && len(state) == 0 ==> result == 5
+    ensures kind != 1 && string_eq(state, "success") ==> result == 0
+{
+    if kind == 1 {
+        if !eq(status, "completed") { return 2; }
+        if eq(conclusion, "success") { return 0; }
+        if eq(conclusion, "failure") || eq(conclusion, "timed_out") ||
+            eq(conclusion, "startup_failure") || eq(conclusion, "action_required") { return 1; }
+        if eq(conclusion, "cancelled") { return 3; }
+        if eq(conclusion, "skipped") || eq(conclusion, "neutral") { return 4; }
+    } else {
+        if eq(state, "success") { return 0; }
+        if eq(state, "failure") || eq(state, "error") { return 1; }
+        if eq(state, "pending") || eq(state, "expected") { return 2; }
+    }
+    return 5;
+}
+
+pub fn summarize_checks(buckets: [i64], known: bool) -> Summary
+    requires len(buckets) <= 100000
+    ensures result.pass >= 0 && result.fail >= 0 && result.pending >= 0 && result.cancel >= 0 &&
+        result.skip >= 0 && result.unknown >= 0
+    ensures result.pass + result.fail + result.pending + result.cancel + result.skip + result.unknown <= len(buckets)
+    ensures !known ==> result.code == 0 &&
+        result.pass + result.fail + result.pending + result.cancel + result.skip + result.unknown == 0
+    ensures known ==> result.pass + result.fail + result.pending + result.cancel + result.skip + result.unknown == len(buckets)
+    ensures known ==> ((result.code == 1) == (len(buckets) == 0))
+    ensures known && len(buckets) > 0 ==> ((result.code == 2) == (result.fail > 0))
+    ensures known && len(buckets) > 0 ==> ((result.code == 3) == (result.fail == 0 && result.pending > 0))
+    ensures known && len(buckets) > 0 ==> ((result.code == 4) == (result.fail == 0 && result.pending == 0 && result.cancel > 0))
+    ensures known && len(buckets) > 0 ==> ((result.code == 0) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown > 0))
+    ensures known && len(buckets) > 0 ==> ((result.code == 5) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown == 0 && result.pass > 0))
+    ensures known && len(buckets) > 0 ==> ((result.code == 6) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown == 0 && result.pass == 0))
+{
+    let mut r: Summary = Summary { code: 0, pass: 0, fail: 0, pending: 0, cancel: 0, skip: 0, unknown: 0 };
+    if !known { return r; }
+    let mut i: usize = 0;
+    while i < usize(len(buckets))
+        invariant i <= usize(len(buckets)) && r.pass >= 0 && r.fail >= 0 && r.pending >= 0 && r.cancel >= 0 && r.skip >= 0 && r.unknown >= 0
+        invariant r.pass + r.fail + r.pending + r.cancel + r.skip + r.unknown == i64(i)
+        decreases usize(len(buckets)) - i
+    {
+        let b: i64 = buckets[i];
+        if b == 0 { r.pass = r.pass + 1; }
+        else if b == 1 { r.fail = r.fail + 1; }
+        else if b == 2 { r.pending = r.pending + 1; }
+        else if b == 3 { r.cancel = r.cancel + 1; }
+        else if b == 4 { r.skip = r.skip + 1; }
+        else { r.unknown = r.unknown + 1; }
+        i = i + 1;
+    }
+    if usize(len(buckets)) == 0 { r.code = 1; }
+    else if r.fail > 0 { r.code = 2; }
+    else if r.pending > 0 { r.code = 3; }
+    else if r.cancel > 0 { r.code = 4; }
+    else if r.unknown > 0 { r.code = 0; }
+    else if r.pass > 0 { r.code = 5; }
+    else { r.code = 6; }
+    return r;
+}
