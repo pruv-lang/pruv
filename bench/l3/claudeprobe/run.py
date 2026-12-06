@@ -20,9 +20,9 @@ COMMIT = "5f14b25b"
 BACKENDS = ("rust", "llvm")
 MUTANTS = (
     ("equal_is_older", "c < z)));", "c <= z)));"),
-    ("cap_evicts_wrong_end", "first = 1; }", "first = 0; }"),
-    ("bash_searches_later_git", "if folders[i] != 0 { return folders[i] == 2; }", "if folders[i] == 2 { return true; }"),
-    ("label_requires_anchored_name", "return named(s, head.start, head.end, true);", "return named(s, head.start, head.end, false);"),
+    ("cap_evicts_wrong_end", "remove: Some(0), append: true", "remove: Some(15), append: true"),
+    ("bash_searches_later_git", "if git[i] { return bash[i]; }", "if git[i] && bash[i] { return true; }"),
+    ("label_requires_anchored_name", "named(s, head.start, head.end, true)", "named(s, head.start, head.end, false)"),
 )
 
 

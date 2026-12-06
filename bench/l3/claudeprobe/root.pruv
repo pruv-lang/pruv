@@ -1,3 +1,11 @@
+pub enum EnvKeyKind { Other, SessionMarker, AccountEnv, AutoCompact }
+pub enum HandshakeReply { Ignore, ReadBody, RejectWithMessage, RejectWithDefaultMessage }
+pub enum VersionCheck { Unreadable, BelowMinimum, Ready, InitNeeded }
+pub enum AccountProvider { FirstParty, Bedrock, Other }
+pub enum AccountState { ApiKey, ClaudeProfile, Bedrock, OtherProvider, SignedOut, ExtraAccountLogin, DefaultAccountLogin }
+pub enum UsageReply { Usage, LoginNeeded, RunFailed, NoReply, BadFormat }
+pub enum LabelStyle { Plain, DefaultNamed }
+
 pub fn older(a: i64, b: i64, c: i64, x: i64, y: i64, z: i64) -> bool
   ensures result == (a < x || (a == x && (b < y || (b == y && c < z))))
 {
@@ -10,10 +18,17 @@ pub fn silent_turn_use(empty: bool) -> bool
   return !empty;
 }
 
-pub fn env_drop(kind: i64, account: bool, local: bool) -> bool
-  ensures result == (kind == 1 || (kind == 2 && account) || (kind == 3 && account && local))
+pub fn env_drop(kind: EnvKeyKind, account: bool, local: bool) -> bool
+  ensures result == (kind == EnvKeyKind::SessionMarker
+    || (kind == EnvKeyKind::AccountEnv && account)
+    || (kind == EnvKeyKind::AutoCompact && account && local))
 {
-  return kind == 1 || (kind == 2 && account) || (kind == 3 && account && local);
+  match kind {
+    EnvKeyKind::Other => { return false; },
+    EnvKeyKind::SessionMarker => { return true; },
+    EnvKeyKind::AccountEnv => { return account; },
+    EnvKeyKind::AutoCompact => { return account && local; },
+  }
 }
 
 pub fn powershell_override(windows: bool, user_set: bool, bash: bool) -> bool
@@ -22,16 +37,16 @@ pub fn powershell_override(windows: bool, user_set: bool, bash: bool) -> bool
   return windows && !user_set && bash;
 }
 
-pub fn handshake_reply(control: bool, request: bool, error: bool, error_text: bool) -> i64
-  ensures ((!control || !request)) ==> result == 0
-  ensures (control && request && (!error)) ==> result == 1
-  ensures (control && request && error && error_text) ==> result == 2
-  ensures (control && request && error && !error_text) ==> result == 3
+pub fn handshake_reply(control: bool, request: bool, error: bool, error_text: bool) -> HandshakeReply
+  ensures ((!control || !request)) ==> result == HandshakeReply::Ignore
+  ensures (control && request && (!error)) ==> result == HandshakeReply::ReadBody
+  ensures (control && request && error && error_text) ==> result == HandshakeReply::RejectWithMessage
+  ensures (control && request && error && !error_text) ==> result == HandshakeReply::RejectWithDefaultMessage
 {
-  if !control || !request { return 0; }
-  if !error { return 1; }
-  if error_text { return 2; }
-  return 3;
+  if !control || !request { return HandshakeReply::Ignore; }
+  if !error { return HandshakeReply::ReadBody; }
+  if error_text { return HandshakeReply::RejectWithMessage; }
+  return HandshakeReply::RejectWithDefaultMessage;
 }
 
 pub fn handshake_keep(units: i64) -> bool
@@ -46,53 +61,57 @@ pub fn handshake_effort(units: i64) -> bool
   return 1 <= units && units <= 40;
 }
 
-pub fn inspect_version(parsed: bool, outdated: bool, provider: bool, api: bool, version_only: bool) -> i64
-  ensures (!parsed) ==> result == 0
-  ensures (parsed && (outdated)) ==> result == 1
-  ensures (parsed && !outdated && (provider && (!api || version_only))) ==> result == 2
-  ensures (parsed && !outdated && !(provider && (!api || version_only))) ==> result == 3
+pub fn inspect_version(parsed: bool, outdated: bool, provider: bool, api: bool, version_only: bool) -> VersionCheck
+  ensures (!parsed) ==> result == VersionCheck::Unreadable
+  ensures (parsed && (outdated)) ==> result == VersionCheck::BelowMinimum
+  ensures (parsed && !outdated && (provider && (!api || version_only))) ==> result == VersionCheck::Ready
+  ensures (parsed && !outdated && !(provider && (!api || version_only))) ==> result == VersionCheck::InitNeeded
 {
-  if !parsed { return 0; }
-  if outdated { return 1; }
-  if provider && (!api || version_only) { return 2; }
-  return 3;
+  if !parsed { return VersionCheck::Unreadable; }
+  if outdated { return VersionCheck::BelowMinimum; }
+  if provider && (!api || version_only) { return VersionCheck::Ready; }
+  return VersionCheck::InitNeeded;
 }
 
-pub fn inspect_account(connected: bool, profile: bool, signed_out: bool, provider: i64, extra: bool, key: bool) -> i64
-  ensures (connected) ==> result == 1
-  ensures (!connected && (profile && signed_out)) ==> result == 5
-  ensures (!connected && profile && !signed_out) ==> result == 2
-  ensures (!connected && !profile && (provider == 1)) ==> result == 3
-  ensures (!connected && !profile && !(provider == 1) && (provider == 2)) ==> result == 4
-  ensures (!connected && !profile && !(provider == 1) && !(provider == 2) && (extra)) ==> result == 6
-  ensures (!connected && !profile && !(provider == 1) && !(provider == 2) && !extra && (key)) ==> result == 1
-  ensures (!connected && !profile && !(provider == 1) && !(provider == 2) && !extra && !key) ==> result == 7
+pub fn inspect_account(connected: bool, profile: bool, signed_out: bool, provider: AccountProvider, extra: bool, key: bool) -> AccountState
+  ensures (connected) ==> result == AccountState::ApiKey
+  ensures (!connected && (profile && signed_out)) ==> result == AccountState::SignedOut
+  ensures (!connected && profile && !signed_out) ==> result == AccountState::ClaudeProfile
+  ensures (!connected && !profile && (provider == AccountProvider::Bedrock)) ==> result == AccountState::Bedrock
+  ensures (!connected && !profile && provider == AccountProvider::Other) ==> result == AccountState::OtherProvider
+  ensures (!connected && !profile && provider == AccountProvider::FirstParty && (extra)) ==> result == AccountState::ExtraAccountLogin
+  ensures (!connected && !profile && provider == AccountProvider::FirstParty && !extra && (key)) ==> result == AccountState::ApiKey
+  ensures (!connected && !profile && provider == AccountProvider::FirstParty && !extra && !key) ==> result == AccountState::DefaultAccountLogin
 {
-  if connected { return 1; }
-  if profile && signed_out { return 5; }
-  if profile { return 2; }
-  if provider == 1 { return 3; }
-  if provider == 2 { return 4; }
-  if extra { return 6; }
-  if key { return 1; }
-  return 7;
+  if connected { return AccountState::ApiKey; }
+  if profile && signed_out { return AccountState::SignedOut; }
+  if profile { return AccountState::ClaudeProfile; }
+  match provider {
+    AccountProvider::Bedrock => { return AccountState::Bedrock; },
+    AccountProvider::Other => { return AccountState::OtherProvider; },
+    AccountProvider::FirstParty => {},
+  }
+  if extra { return AccountState::ExtraAccountLogin; }
+  if key { return AccountState::ApiKey; }
+  return AccountState::DefaultAccountLogin;
 }
 
-pub fn usage_reply(windows: bool, login: bool, failed: bool, text: bool) -> i64
-  ensures (windows) ==> result == 0
-  ensures (!windows && (login)) ==> result == 1
-  ensures (!windows && !login && (failed)) ==> result == 2
-  ensures (!windows && !login && !failed && (!text)) ==> result == 3
-  ensures (!windows && !login && !failed && text) ==> result == 4
+pub fn usage_reply(windows: bool, login: bool, failed: bool, text: bool) -> UsageReply
+  ensures (windows) ==> result == UsageReply::Usage
+  ensures (!windows && (login)) ==> result == UsageReply::LoginNeeded
+  ensures (!windows && !login && (failed)) ==> result == UsageReply::RunFailed
+  ensures (!windows && !login && !failed && (!text)) ==> result == UsageReply::NoReply
+  ensures (!windows && !login && !failed && text) ==> result == UsageReply::BadFormat
 {
-  if windows { return 0; }
-  if login { return 1; }
-  if failed { return 2; }
-  if !text { return 3; }
-  return 4;
+  if windows { return UsageReply::Usage; }
+  if login { return UsageReply::LoginNeeded; }
+  if failed { return UsageReply::RunFailed; }
+  if !text { return UsageReply::NoReply; }
+  return UsageReply::BadFormat;
 }
 
-pub struct Version { found: bool, a: i64, b: i64, c: i64, start: usize, end: usize }
+pub struct Version { a: i64, b: i64, c: i64, start: i64, end: i64 }
+pub struct NameSpan { start: i64, end: i64 }
 pub struct Span { start: usize, end: usize }
 
 fn digit(b: u8) -> bool
@@ -131,10 +150,10 @@ fn digits(s: [u8], start: usize, end: usize) -> usize
   return i;
 }
 
-fn number(s: [u8], start: usize, end: usize) -> i64
+fn number(s: [u8], start: usize, end: usize) -> Option<i64>
   requires start <= end && end <= usize(len(s))
   requires forall k in i64(start)..i64(end): 48 <= s[k] && s[k] <= 57
-  ensures -1 <= result && result <= 999999999999999
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) <= 999999999999999
 {
   let mut i: usize = start;
   let mut n: i64 = 0;
@@ -144,11 +163,11 @@ fn number(s: [u8], start: usize, end: usize) -> i64
     invariant forall k in i64(start)..i64(end): 48 <= s[k] && s[k] <= 57
     decreases end - i
   {
-    if n > 99999999999999 { return -1; }
+    if n > 99999999999999 { return None; }
     n = n * 10 + i64(s[i]) - 48;
     i = i + 1;
   }
-  return n;
+  return Some(n);
 }
 
 fn full_end(s: [u8], core_end: usize) -> usize
@@ -166,21 +185,20 @@ fn full_end(s: [u8], core_end: usize) -> usize
   return i;
 }
 
-pub fn parse_version(text: str) -> Version
+pub fn parse_version(text: str) -> Option<Version>
   requires len(text) <= 65536
-  ensures !result.found ==> result.a == 0 && result.b == 0 && result.c == 0 && result.start == 0 && result.end == 0
-  ensures len(text) < 5 ==> !result.found
-  ensures result.found ==> result.start < result.end && result.end <= usize(len(text))
+  ensures len(text) < 5 ==> !is_some(result)
+  ensures is_some(result) ==> 0 <= some_val(result).start && some_val(result).start < some_val(result).end && some_val(result).end <= len(text)
   ensures len(text) == 5 && 48 <= text[0] && text[0] <= 57 && text[1] == 46
     && 48 <= text[2] && text[2] <= 57 && text[3] == 46 && 48 <= text[4] && text[4] <= 57
-    ==> result.found && result.start == 0 && result.end == 5
-      && result.a == text[0] - 48 && result.b == text[2] - 48 && result.c == text[4] - 48
+    ==> is_some(result) && some_val(result).start == 0 && some_val(result).end == 5
+      && some_val(result).a == text[0] - 48 && some_val(result).b == text[2] - 48 && some_val(result).c == text[4] - 48
 {
   let s: ref [u8] = str_bytes(text);
   let n: usize = usize(len(s));
-  if n < 5 { return Version { found: false, a: 0, b: 0, c: 0, start: 0, end: 0 }; }
+  if n < 5 { return None; }
   if n == 5 && digit(u8(s[0])) && s[1] == 46 && digit(u8(s[2])) && s[3] == 46 && digit(u8(s[4])) {
-    return Version { found: true, a: i64(s[0]) - 48, b: i64(s[2]) - 48, c: i64(s[4]) - 48, start: 0, end: 5 };
+    return Some(Version { a: i64(s[0]) - 48, b: i64(s[2]) - 48, c: i64(s[4]) - 48, start: 0, end: 5 });
   }
   let mut i: usize = 0;
   while i < n
@@ -193,17 +211,16 @@ pub fn parse_version(text: str) -> Version
       if a + 1 < b && b < n && s[b] == 46 {
         let c: usize = digits(s, b + 1, n);
         if b + 1 < c {
-          let x: i64 = number(s, i, a);
-          let y: i64 = number(s, a + 1, b);
-          let z: i64 = number(s, b + 1, c);
-          if x >= 0 && y >= 0 && z >= 0 { return Version { found: true, a: x, b: y, c: z, start: i, end: full_end(s, c) }; }
-          break;
+          let Some(x) = number(s, i, a) else { return None; };
+          let Some(y) = number(s, a + 1, b) else { return None; };
+          let Some(z) = number(s, b + 1, c) else { return None; };
+          return Some(Version { a: x, b: y, c: z, start: i64(i), end: i64(full_end(s, c)) });
         }
       }
     }
     if a == i { i = i + 1; } else { i = a; }
   }
-  return Version { found: false, a: 0, b: 0, c: 0, start: 0, end: 0 };
+  return None;
 }
 
 fn trim(s: [u8], end: usize) -> Span
@@ -270,9 +287,9 @@ fn version_end(s: [u8], start: usize, end: usize, boundary: bool) -> usize
   return last;
 }
 
-fn named(s: [u8], lo: usize, hi: usize, fallback: bool) -> Span
+fn named(s: [u8], lo: usize, hi: usize, fallback: bool) -> Option<Span>
   requires lo <= hi && hi <= usize(len(s))
-  ensures result.start <= result.end && result.end <= hi
+  ensures is_some(result) ==> lo <= some_val(result).start && some_val(result).start < some_val(result).end && some_val(result).end <= hi
 {
   let mut i: usize = lo;
   while i < hi
@@ -283,45 +300,44 @@ fn named(s: [u8], lo: usize, hi: usize, fallback: bool) -> Span
       let family: usize = family_end(s, i, hi);
       if family > i + 1 && family < hi && s[family] == 32 {
         let end: usize = version_end(s, family + 1, hi, true);
-        if end > family + 1 { return Span { start: i, end: end }; }
+        if end > family + 1 { return Some(Span { start: i, end: end }); }
       }
     }
     if !fallback { break; }
     i = i + 1;
   }
-  return Span { start: 0, end: 0 };
+  return None;
 }
 
-pub fn default_name(desc: str) -> Span
+pub fn default_name(desc: str) -> Option<NameSpan>
   requires len(desc) <= 65536
-  ensures result.start <= result.end && result.end <= usize(len(desc))
-  ensures len(desc) < 4 ==> result.start == 0 && result.end == 0
+  ensures is_some(result) ==> 0 <= some_val(result).start && some_val(result).start < some_val(result).end && some_val(result).end <= len(desc)
+  ensures len(desc) < 4 ==> !is_some(result)
   ensures len(desc) == 4 && 65 <= desc[0] && desc[0] <= 90
     && ((65 <= desc[1] && desc[1] <= 90) || (97 <= desc[1] && desc[1] <= 122))
-    && desc[2] == 32 && 48 <= desc[3] && desc[3] <= 57 ==> result.start == 0 && result.end == 4
+    && desc[2] == 32 && 48 <= desc[3] && desc[3] <= 57 ==> is_some(result) && some_val(result).start == 0 && some_val(result).end == 4
 {
-  if len(desc) < 4 { return Span { start: 0, end: 0 }; }
+  if len(desc) < 4 { return None; }
   let s: ref [u8] = str_bytes(desc);
   if len(desc) == 4 && upper(u8(s[0])) && alpha(u8(s[1])) && s[2] == 32 && digit(u8(s[3])) {
-    return Span { start: 0, end: 4 };
+    return Some(NameSpan { start: 0, end: 4 });
   }
   let head: Span = first(s);
-  return named(s, head.start, head.end, true);
+  let Some(name) = named(s, head.start, head.end, true) else { return None; };
+  return Some(NameSpan { start: i64(name.start), end: i64(name.end) });
 }
 
-pub fn label_code(id: str, desc: str) -> i64
+pub fn label_code(id: str, desc: str) -> LabelStyle
   requires len(desc) <= 65536
-  ensures result == 0 || result == 1
-  ensures !string_eq(id, "default") ==> result == 0
+  ensures !string_eq(id, "default") ==> result == LabelStyle::Plain
   ensures string_eq(id, "default") && len(desc) == 4 && 65 <= desc[0] && desc[0] <= 90
     && ((65 <= desc[1] && desc[1] <= 90) || (97 <= desc[1] && desc[1] <= 122))
-    && desc[2] == 32 && 48 <= desc[3] && desc[3] <= 57 ==> result == 1
+    && desc[2] == 32 && 48 <= desc[3] && desc[3] <= 57 ==> result == LabelStyle::DefaultNamed
 {
   if string_eq(id, "default") {
-    let r: Span = default_name(desc);
-    if r.end > 0 { return 1; }
+    if let Some(name) = default_name(desc) { return LabelStyle::DefaultNamed; }
   }
-  return 0;
+  return LabelStyle::Plain;
 }
 
 fn has_version(s: [u8]) -> bool
@@ -369,9 +385,10 @@ fn build_label(id: str, name: str, desc: str) -> String ! alloc
 {
   let d: ref [u8] = str_bytes(desc);
   let head: Span = first(d);
-  let lead: Span = named(d, head.start, head.end, false);
+  if string_eq(id, "default") { return string_from(name); }
+  let Some(lead) = named(d, head.start, head.end, false) else { return string_from(name); };
   let s: ref [u8] = str_bytes(name);
-  if string_eq(id, "default") || lead.end == 0 || has_version(s) { return string_from(name); }
+  if has_version(s) { return string_from(name); }
   let family: usize = family_end(d, lead.start, lead.end);
   let at: usize = family_at(s, d, lead.start, family);
   if at == 0 || family >= lead.end || !is_char_boundary(name, i64(at))
@@ -397,10 +414,11 @@ pub fn model_label(id: str, display: str, desc: str) -> String ! alloc
   return build_label(id, subview(display, i64(r.start), i64(r.end)), desc);
 }
 
-fn account_index(id: str, home: str, ids: Vec<String>, homes: Vec<String>) -> i64
+fn account_index(id: str, home: str, ids: Vec<String>, homes: Vec<String>) -> Option<i64>
   requires len(ids) == len(homes) && len(ids) <= 16
-  ensures -1 <= result && result < len(ids)
-  ensures len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0]) ==> result == 0
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(ids)
+  ensures len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0])
+    ==> is_some(result) && some_val(result) == 0
 {
   let n: usize = usize(len(ids));
   let mut i: usize = 0;
@@ -409,86 +427,78 @@ fn account_index(id: str, home: str, ids: Vec<String>, homes: Vec<String>) -> i6
     invariant len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0]) ==> i == 0
     decreases n - i
   {
-    if string_eq(id, vec_get::<String>(ids, i)) && string_eq(home, vec_get::<String>(homes, i)) { return i64(i); }
+    if string_eq(id, vec_get::<String>(ids, i)) && string_eq(home, vec_get::<String>(homes, i)) { return Some(i64(i)); }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
-pub fn run_model(model: str, id: str, home: str, ids: Vec<String>, homes: Vec<String>) -> i64
+pub fn run_model(model: str, id: str, home: str, ids: Vec<String>, homes: Vec<String>) -> Option<i64>
   requires len(ids) == len(homes) && len(ids) <= 16
-  ensures -1 <= result && result < len(ids)
-  ensures !string_eq(model, "default") ==> result == -1
-  ensures string_eq(model, "default") && len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0]) ==> result == 0
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(ids)
+  ensures !string_eq(model, "default") ==> !is_some(result)
+  ensures string_eq(model, "default") && len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0])
+    ==> is_some(result) && some_val(result) == 0
 {
   if string_eq(model, "default") { return account_index(id, home, ids, homes); }
-  return -1;
+  return None;
 }
 
-pub fn default_value(matches: [i64]) -> i64
+pub fn default_value(matches: [bool]) -> Option<i64>
   requires len(matches) <= 40
-  ensures -1 <= result && result < len(matches)
-  ensures result >= 0 ==> matches[result] != 0
-  ensures result == -1 ==> (forall k in 0..len(matches): matches[k] == 0)
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(matches) && matches[some_val(result)]
+  ensures is_some(result) ==> (forall k in 0..some_val(result): !matches[k])
+  ensures !is_some(result) ==> (forall k in 0..len(matches): !matches[k])
 {
   let n: usize = usize(len(matches));
   let mut i: usize = 0;
   while i < n
     invariant i <= n && n == usize(len(matches))
-    invariant forall k in 0..i64(i): matches[k] == 0
+    invariant forall k in 0..i64(i): !matches[k]
     decreases n - i
   {
-    if matches[i] != 0 { return i64(i); }
+    if matches[i] { return Some(i64(i)); }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
-pub fn remember_default(id: str, home: str, ids: Vec<String>, homes: Vec<String>, has_value: bool) -> Vec<i64> ! alloc
+pub struct DefaultUpdate { remove: Option<i64>, append: bool }
+
+pub fn remember_default(id: str, home: str, ids: Vec<String>, homes: Vec<String>, has_value: bool) -> DefaultUpdate
   requires len(ids) == len(homes) && len(ids) <= 16
-  ensures len(result) <= 16
-  ensures len(ids) == 0 && !has_value ==> len(result) == 0
-  ensures has_value ==> len(result) > 0 && result[len(result) - 1] == -1
+  ensures result.append == has_value
+  ensures is_some(result.remove) ==> 0 <= some_val(result.remove) && some_val(result.remove) < len(ids)
+  ensures len(ids) == 0 ==> !is_some(result.remove)
+  ensures len(ids) == 16 && has_value ==> is_some(result.remove)
 {
-  let found: i64 = account_index(id, home, ids, homes);
-  let n: usize = usize(len(ids));
-  let mut first: usize = 0;
-  if has_value && found < 0 && n == 16 { first = 1; }
-  let mut result: Vec<i64> = vec_new::<i64>();
-  vec_reserve::<i64>(inout result, 16);
-  let mut i: usize = first;
-  while i < n
-    invariant first <= i && i <= n && n <= 16 && n == usize(len(ids))
-    invariant -1 <= found && found < i64(n)
-    invariant has_value && found < 0 && n == 16 ==> first == 1
-    invariant len(result) <= i64(i - first)
-    invariant found >= i64(first) && found < i64(i) ==> len(result) < i64(i - first)
-    decreases n - i
-  {
-    if i64(i) != found { result = vec_push::<i64>(move result, i64(i)); }
-    i = i + 1;
+  let found: Option<i64> = account_index(id, home, ids, homes);
+  if let Some(row) = found {
+    return DefaultUpdate { remove: Some(row), append: has_value };
   }
-  if has_value { result = vec_push::<i64>(move result, -1); }
-  return move result;
+  if has_value && len(ids) == 16 {
+    return DefaultUpdate { remove: Some(0), append: true };
+  }
+  return DefaultUpdate { remove: None, append: has_value };
 }
 
-pub fn git_bash(memo: i64, configured: bool, present: bool, folders: [i64]) -> bool
-  requires len(folders) <= 256
-  ensures memo >= 0 ==> result == (memo == 1)
-  ensures memo < 0 && configured ==> result == present
-  ensures memo < 0 && !configured && len(folders) == 0 ==> !result
-  ensures memo < 0 && !configured && len(folders) == 1 && folders[0] == 2 ==> result
+pub fn git_bash(memo: Option<bool>, configured: Option<bool>, git: [bool], bash: [bool]) -> bool
+  requires len(git) == len(bash) && len(git) <= 256
+  ensures is_some(memo) ==> result == some_val(memo)
+  ensures !is_some(memo) && is_some(configured) ==> result == some_val(configured)
+  ensures !is_some(memo) && !is_some(configured) && len(git) == 0 ==> !result
+  ensures !is_some(memo) && !is_some(configured) && len(git) == 1 && git[0] && bash[0] ==> result
 {
-  if memo >= 0 { return memo == 1; }
-  if configured { return present; }
+  if let Some(found) = memo { return found; }
+  if let Some(found) = configured { return found; }
   let mut i: usize = 0;
-  let n: usize = usize(len(folders));
+  let n: usize = usize(len(git));
   while i < n
-    invariant i <= n && n == usize(len(folders))
-    invariant n == 1 && folders[0] == 2 ==> i == 0
+    invariant i <= n && n == usize(len(git)) && len(git) == len(bash)
+    invariant n == 1 && git[0] && bash[0] ==> i == 0
     decreases n - i
   {
-    if folders[i] != 0 { return folders[i] == 2; }
+    if git[i] { return bash[i]; }
     i = i + 1;
   }
   return false;

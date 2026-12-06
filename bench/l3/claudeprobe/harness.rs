@@ -82,8 +82,57 @@ fn output(value: impl ToString) -> String {
         other => other.into(),
     }
 }
-fn list(values: &[i64]) -> String {
-    values.iter().map(i64::to_string).collect::<Vec<_>>().join(" ")
+macro_rules! decode_enum {
+    ($value:expr, $lane:ident, $ty:ident, $($code:literal => $variant:ident),+ $(,)?) => {
+        match $value {
+            $($code => $lane::$ty::$variant,)+
+            code => panic!("invalid {} code: {code}", stringify!($ty)),
+        }
+    };
+}
+
+trait ProtocolCode {
+    fn code(self) -> u8;
+}
+
+macro_rules! protocol_codes {
+    ($lane:ident, $ty:ident, $($variant:ident => $code:literal),+ $(,)?) => {
+        impl ProtocolCode for $lane::$ty {
+            fn code(self) -> u8 {
+                match self {
+                    $(Self::$variant => $code,)+
+                }
+            }
+        }
+    };
+}
+
+macro_rules! lane_codes {
+    ($lane:ident) => {
+        protocol_codes!($lane, HandshakeReply, Ignore => 0, ReadBody => 1, RejectWithMessage => 2, RejectWithDefaultMessage => 3);
+        protocol_codes!($lane, VersionCheck, Unreadable => 0, BelowMinimum => 1, Ready => 2, InitNeeded => 3);
+        protocol_codes!($lane, AccountState, ApiKey => 1, ClaudeProfile => 2, Bedrock => 3, OtherProvider => 4, SignedOut => 5, ExtraAccountLogin => 6, DefaultAccountLogin => 7);
+        protocol_codes!($lane, UsageReply, Usage => 0, LoginNeeded => 1, RunFailed => 2, NoReply => 3, BadFormat => 4);
+        protocol_codes!($lane, LabelStyle, Plain => 0, DefaultNamed => 1);
+    };
+}
+
+lane_codes!(hand);
+#[cfg(not(hand_only))]
+lane_codes!(sol);
+
+fn index(value: Option<impl ToString>) -> String {
+    value.map_or_else(|| "-1".into(), output)
+}
+
+fn default_order(len: usize, remove: Option<impl TryInto<usize>>, append: bool) -> String {
+    let remove = remove.map(|row| row.try_into().ok().expect("invalid row index"));
+    (0..len)
+        .filter(|&row| Some(row) != remove)
+        .map(output)
+        .chain(append.then(|| "-1".into()))
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn hand_label(id: &str, display: &str, desc: &str) -> String {
@@ -98,21 +147,31 @@ fn sol_label(id: &str, display: &str, desc: &str) -> String {
     hex(sol::model_label(id, display, desc).as_slice())
 }
 
+#[cfg(not(hand_only))]
+fn sol_git_bash(memo: Option<bool>, configured: Option<bool>, folders: &[hand::PathObservation]) -> bool {
+    use hand::PathObservation::{GitAndBash, NoGit};
+    let (git, bash): (Vec<_>, Vec<_>) = folders
+        .iter()
+        .map(|&folder| (folder != NoGit, folder == GitAndBash))
+        .unzip();
+    sol::git_bash(memo, configured, &git, &bash)
+}
+
 macro_rules! case {
-    ($lane:ident, $label:ident, $line:expr) => {{
+    ($lane:ident, $label:ident, $git_bash:path, $line:expr) => {{
         let mut words = $line.split_ascii_whitespace();
         let op = words.next().unwrap();
         let answer = match op {
             "older" => output($lane::older(num(&mut words), num(&mut words), num(&mut words), num(&mut words), num(&mut words), num(&mut words))),
             "silent_turn_use" => output($lane::silent_turn_use(flag(&mut words))),
-            "env_drop" => output($lane::env_drop(num(&mut words), flag(&mut words), flag(&mut words))),
+            "env_drop" => output($lane::env_drop(decode_enum!(num(&mut words), $lane, EnvKeyKind, 0 => Other, 1 => SessionMarker, 2 => AccountEnv, 3 => AutoCompact), flag(&mut words), flag(&mut words))),
             "powershell_override" => output($lane::powershell_override(flag(&mut words), flag(&mut words), flag(&mut words))),
-            "handshake_reply" => output($lane::handshake_reply(flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words))),
+            "handshake_reply" => output($lane::handshake_reply(flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words)).code()),
             "handshake_keep" => output($lane::handshake_keep(num(&mut words))),
             "handshake_effort" => output($lane::handshake_effort(num(&mut words))),
-            "inspect_version" => output($lane::inspect_version(flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words))),
-            "inspect_account" => output($lane::inspect_account(flag(&mut words), flag(&mut words), flag(&mut words), num(&mut words), flag(&mut words), flag(&mut words))),
-            "usage_reply" => output($lane::usage_reply(flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words))),
+            "inspect_version" => output($lane::inspect_version(flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words)).code()),
+            "inspect_account" => output($lane::inspect_account(flag(&mut words), flag(&mut words), flag(&mut words), decode_enum!(num(&mut words), $lane, AccountProvider, 0 => FirstParty, 1 => Bedrock, 2 => Other), flag(&mut words), flag(&mut words)).code()),
+            "usage_reply" => output($lane::usage_reply(flag(&mut words), flag(&mut words), flag(&mut words), flag(&mut words)).code()),
             "env_configure" => output($lane::env_configure(flag(&mut words))),
             "env_provider" => output($lane::env_provider(flag(&mut words), flag(&mut words))),
             "env_provider_model" => output($lane::env_provider_model(flag(&mut words), flag(&mut words), flag(&mut words))),
@@ -121,13 +180,19 @@ macro_rules! case {
             "handshake_fast" => output($lane::handshake_fast(flag(&mut words))),
             "parse_version" => {
                 let r = $lane::parse_version(&txt(&mut words));
-                format!("{} {} {} {} {} {}", u8::from(r.found), r.a, r.b, r.c, r.start, r.end)
+                match r {
+                    Some(v) => format!("1 {} {} {} {} {}", v.a, v.b, v.c, v.start, v.end),
+                    None => "0 0 0 0 0 0".into(),
+                }
             }
             "default_name" => {
                 let r = $lane::default_name(&txt(&mut words));
-                format!("{} {}", r.start, r.end)
+                match r {
+                    Some(span) => format!("{} {}", span.start, span.end),
+                    None => "0 0".into(),
+                }
             }
-            "label_code" => output($lane::label_code(&txt(&mut words), &txt(&mut words))),
+            "label_code" => output($lane::label_code(&txt(&mut words), &txt(&mut words)).code()),
             "model_label" => $label(&txt(&mut words), &txt(&mut words), &txt(&mut words)),
             "run_model" | "remember_default" => {
                 let model = if op == "run_model" { txt(&mut words) } else { String::new() };
@@ -139,19 +204,27 @@ macro_rules! case {
                     ids.push(txt(&mut words));
                     homes.push(txt(&mut words));
                 }
-                if op == "run_model" { output($lane::run_model(&model, &id, &home, &ids, &homes)) }
-                else { list($lane::remember_default(&id, &home, &ids, &homes, flag(&mut words)).as_slice()) }
+                if op == "run_model" {
+                    index($lane::run_model(&model, &id, &home, &ids, &homes))
+                } else {
+                    let update = $lane::remember_default(&id, &home, &ids, &homes, flag(&mut words));
+                    default_order(ids.len(), update.remove, update.append)
+                }
             }
             "default_value" => {
-                let slots: Vec<_> = (0..num(&mut words)).map(|_| num(&mut words)).collect();
-                output($lane::default_value(&slots))
+                let slots: Vec<_> = (0..num(&mut words)).map(|_| flag(&mut words)).collect();
+                index($lane::default_value(&slots))
             }
             "git_bash" => {
                 let memo = num(&mut words);
+                let memo = (memo >= 0).then_some(memo == 1);
                 let configured = flag(&mut words);
                 let exists = flag(&mut words);
-                let folders: Vec<_> = (0..num(&mut words)).map(|_| num(&mut words)).collect();
-                output($lane::git_bash(memo, configured, exists, &folders))
+                let configured = configured.then_some(exists);
+                let folders: Vec<_> = (0..num(&mut words))
+                    .map(|_| decode_enum!(num(&mut words), hand, PathObservation, 0 => NoGit, 1 => GitOnly, 2 => GitAndBash))
+                    .collect();
+                output($git_bash(memo, configured, &folders))
             }
             _ => panic!("unknown operation {op}"),
         };
@@ -215,9 +288,9 @@ fn main() {
     }
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
-        let hand = case!(hand, hand_label, line);
+        let hand = case!(hand, hand_label, hand::git_bash, line);
         #[cfg(not(hand_only))]
-        println!("{hand}|{}", case!(sol, sol_label, line));
+        println!("{hand}|{}", case!(sol, sol_label, sol_git_bash, line));
         #[cfg(hand_only)]
         println!("{hand}");
     }
