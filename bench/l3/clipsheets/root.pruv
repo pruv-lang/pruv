@@ -1,0 +1,214 @@
+// LMAP-NU: the pure plan of Lair src/backend/clip-sheets.ts at ec8f9b03 (sheetAttachments 139-167 grouping, sheetsOf
+// 91-132 batching). IO, the worker, the Attachment objects and the per-clip fallback stay on the host (README).
+
+// ------------------------------------------------------------------ sheetAttachments (139-167)
+// The plan, per attachment in input order (host maps the indexes back to its objects):
+//   0, i                  a plain attachment (no scene), kept where it is
+//   1, i, n, s0 .. s(n-1) the head of a clip group at its first member i; s = the n members sorted by ms (stable)
+//   2, i                  a later member of a clip group: dropped when its clip has sheets, kept in place on fallback
+// Groups are numbered in first-appearance order of clipId. clip_ids is the joined clip id text and clip_ends the
+// cumulative byte ends of the ids (a plain attachment has an empty id). A malformed end (backwards, past the text,
+// inside a char) makes that attachment plain; the host never passes one.
+pub fn sheet_plan(clip_ids: str, clip_ends: [i64], has_scene: [i64], ms: [i64]) -> Vec<i64> ! alloc
+  requires len(clip_ends) <= 1000000 && len(has_scene) == len(clip_ends) && len(ms) == len(clip_ends)
+  ensures len(result) >= 2 * len(has_scene)
+{
+  let n: i64 = len(clip_ends);
+  let mut by_clip: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut gid: [i64] = alloc(n, 0 - 1);
+  let mut cnt: [i64] = alloc(n, 0);
+  let mut groups: i64 = 0;
+  let mut scenes: i64 = 0;
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= start && 0 <= groups && groups <= i && 0 <= scenes && scenes <= i
+    invariant len(by_clip) <= i && len(gid) == n && len(cnt) == n
+    invariant forall k in 0..n: 0 <= cnt[k] && cnt[k] <= i
+    decreases n - i
+  {
+    let e: i64 = clip_ends[i];
+    if start <= e && e <= len(clip_ids) && is_char_boundary(clip_ids, start) && is_char_boundary(clip_ids, e) {
+      if has_scene[i] != 0 {
+        let key: ref str = subview(clip_ids, start, e);
+        match map_get::<ref str, i64>(by_clip, key) {
+          Some(g) => {
+            if 0 <= g && g < n {
+              gid[i] = g;
+              cnt[g] = cnt[g] + 1;
+              scenes = scenes + 1;
+            }
+          }
+          None => {
+            by_clip = map_insert::<ref str, i64>(move by_clip, key, groups);
+            gid[i] = groups;
+            cnt[groups] = 1;
+            groups = groups + 1;
+            scenes = scenes + 1;
+          }
+        }
+      }
+      start = e;
+    }
+    i = i + 1;
+  }
+  // bucket offsets: group g owns order[off[g] .. off[g] + cnt[g]] (a bucket that would not fit gets an empty slot)
+  let mut off: [i64] = alloc(n, 0);
+  let mut fill: [i64] = alloc(n, 0);
+  let mut total: i64 = 0;
+  let mut g: i64 = 0;
+  while g < groups
+    invariant 0 <= g && g <= groups && groups <= n && 0 <= total && total <= scenes && len(off) == n && len(cnt) == n
+    invariant forall k in 0..n: 0 <= off[k] && off[k] <= scenes
+    decreases groups - g
+  {
+    let c: i64 = cnt[g];
+    off[g] = total;
+    if 0 <= c && c <= scenes - total {
+      total = total + c;
+    }
+    g = g + 1;
+  }
+  let mut order: [i64] = alloc(scenes, 0);
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n && groups <= n && len(gid) == n && len(off) == n && len(fill) == n && len(order) == scenes
+    invariant forall k in 0..n: 0 <= fill[k] && fill[k] <= i
+    decreases n - i
+  {
+    let gi: i64 = gid[i];
+    if 0 <= gi && gi < groups {
+      // stable insertion into the bucket: shift later-than-i entries right (strict >, equal ms keep input order)
+      let base: i64 = off[gi];
+      let end: i64 = base + fill[gi];
+      if end < scenes {
+        let mut p: i64 = end;
+        while p > base && 0 <= order[p - 1] && order[p - 1] < n && ms[order[p - 1]] > ms[i]
+          invariant base <= p && p <= end && end < scenes && 0 <= base && len(order) == scenes && len(ms) == n
+          decreases p - base
+        {
+          order[p] = order[p - 1];
+          p = p - 1;
+        }
+        order[p] = i;
+        fill[gi] = fill[gi] + 1;
+      }
+    }
+    i = i + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 2 * n + scenes + groups);
+  let mut placed: [i64] = alloc(n, 0);
+  let mut emitted: i64 = 0;
+  i = 0;
+  while i < n
+    invariant 0 <= i && i <= n && groups <= n && 2 * i <= len(out) && len(out) <= 3 * i + emitted && 0 <= emitted && emitted <= scenes
+    invariant len(placed) == n && len(gid) == n && len(off) == n && len(fill) == n && len(order) == scenes
+    decreases n - i
+  {
+    let gi: i64 = gid[i];
+    if gi < 0 || gi >= groups {
+      out = vec_push::<i64>(move out, 0);
+      out = vec_push::<i64>(move out, i);
+    } else {
+      let base: i64 = off[gi];
+      let c: i64 = fill[gi];
+      if placed[gi] == 0 && 0 <= base && 0 <= c && base + c <= scenes && c <= scenes - emitted {
+        placed[gi] = 1;
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, i);
+        out = vec_push::<i64>(move out, c);
+        let mut k: i64 = 0;
+        while k < c
+          invariant 0 <= k && k <= c && 0 <= base && base + c <= scenes && len(order) == scenes
+          invariant len(out) <= 3 * i + 3 + emitted + k && 2 * i + 3 <= len(out)
+          decreases c - k
+        {
+          out = vec_push::<i64>(move out, order[base + k]);
+          k = k + 1;
+        }
+        emitted = emitted + c;
+      } else {
+        out = vec_push::<i64>(move out, 2);
+        out = vec_push::<i64>(move out, i);
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ sheetsOf (91-132)
+// Number of sheets of n frames: CELLS_PER_SHEET = BOARD_CLIP_SHEET_CELLS = 4 frames each.
+pub fn sheet_count(n_frames: i64) -> i64
+  requires 0 <= n_frames && n_frames <= 1000000000
+  ensures 0 <= result && result * 4 >= n_frames && result * 4 < n_frames + 4
+{
+  return (n_frames + 3) / 4;
+}
+
+// `from` of sheet n (1-based): the first frame index of that sheet.
+pub fn sheet_from(n: i64) -> i64
+  requires 1 <= n && n <= 1000000000
+  ensures result == (n - 1) * 4
+{
+  return (n - 1) * 4;
+}
+
+// End (exclusive) of the frames of sheet n: `frames.slice(from, from + 4)`.
+pub fn sheet_to(n_frames: i64, n: i64) -> i64
+  requires 0 <= n_frames && n_frames <= 1000000000 && 1 <= n && n <= 1000000000
+  ensures result <= n_frames && result <= n * 4 && (result == n_frames || result == n * 4)
+{
+  let to: i64 = (n - 1) * 4 + 4;
+  if to < n_frames {
+    return to;
+  }
+  return n_frames;
+}
+
+// The cell number printed on a sheet: `from + index + 1`.
+pub fn cell_number(from: i64, index: i64) -> i64
+  requires 0 <= from && from <= 1000000000 && 0 <= index && index <= 1000000000
+  ensures result == from + index + 1
+{
+  return from + index + 1;
+}
+
+// `frames.find(frame => frame.scene.cardId) ?? frames[0]`: the position (in `sorted`) of the first frame that has a
+// card id, else 0. sorted holds indexes into has_card; an index out of range counts as no card.
+pub fn first_frame(has_card: [i64], sorted: [i64]) -> i64
+  ensures 0 <= result && (len(sorted) == 0 ==> result == 0) && (len(sorted) > 0 ==> result < len(sorted))
+{
+  let mut k: i64 = 0;
+  while k < len(sorted)
+    invariant 0 <= k && k <= len(sorted)
+    decreases len(sorted) - k
+  {
+    let f: i64 = sorted[k];
+    if 0 <= f && f < len(has_card) && has_card[f] != 0 {
+      return k;
+    }
+    k = k + 1;
+  }
+  return 0;
+}
+
+// `part.some(frame => frame.origin === 'ai')` over sorted[from .. to].
+pub fn part_ai(is_ai: [i64], sorted: [i64], from: i64, to: i64) -> bool
+  requires 0 <= from && from <= to && to <= len(sorted)
+  ensures from == to ==> !result
+{
+  let mut k: i64 = from;
+  while k < to
+    invariant from <= k && k <= to && to <= len(sorted)
+    decreases to - k
+  {
+    let f: i64 = sorted[k];
+    if 0 <= f && f < len(is_ai) && is_ai[f] != 0 {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
