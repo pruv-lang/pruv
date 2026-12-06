@@ -710,6 +710,7 @@ Tightened after the debate (`0d3535db`):
 - e78 LG-USIZE (R-6p-5e): usize positions and u8 bytes on str/String and Vec (index, vec_get, subview, len compare), u8 compares stay u8, push_char/prepend_char take u8 < 128; ten bench/l3 ports moved to usize/u8 (claudehead, limitwin, menukeys, tabpinmove, tailtext, datalock, ansitail, updfeed, viewinput, rewindgate); perf rows EV-P1, EH-P1, JM-P1, KG-S1 owed to REMEAS; open: Vec<usize> (LMAPLA-G1), is_char_boundary usize.
 - e78 LMAP-LX..LZ, MG..MI, MM..MO bench/l3 ports (incl. turnsegment, githeadin, keptpathin, resetfacts, folderwake, wsindexplan, sharesweep); cases diff 0 on both back ends; LMAPLY-P1 (turnsegment rs/llvm 14.5x) and LMAPMI-P1 (resetfacts 2.4x) go to LG-LLVM-DEBT-4.
 - e77 fix: r6e_31h_not_array expects immutable after LG-ELEMVIEW (e76 CI red on spec_trace).
+- e78 LMAP-MJ..MR bench/l3 ports (handoffdraft, enginepathin, uploadnames, filetargetin, browsereffect, memorypin); cases diff 0 on both back ends; smoke rows LMAPML-P1, LMAPMP-P1, LMAPMQ-P1, LMAPMR-P1 owed to REMEAS; LMAPMP-G1 (`str == str` rejected).
 
 ## 9. Toward replacing Lair
 
