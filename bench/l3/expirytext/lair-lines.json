@@ -1,0 +1,78 @@
+{
+  "15:18": [
+    "export const isExpired = (item: CommonMemory): boolean => item.expired === true;",
+    "export const expiresAtOf = (item: CommonMemory): string | null => item.expiresAt ?? null;",
+    "/** 기간 한정이고 아직 안 지난 기억. */",
+    "export const isTimed = (item: CommonMemory): boolean => !isExpired(item) && expiresAtOf(item) !== null;"
+  ],
+  "69:71": [
+    "const pad = (n: number) => String(n).padStart(2, '0');",
+    "const dateValue = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;",
+    "const endOfDay = (base: Date, plusDays: number) => new Date(base.getFullYear(), base.getMonth(), base.getDate() + plusDays, 23, 59, 0, 0);"
+  ],
+  "74:97": [
+    "export function resolveExpiry(state: ExpiryState, now = new Date(nowMs())): Date | null | undefined | 'invalid' {",
+    "  const base = state.pickedAt !== null ? new Date(state.pickedAt) : now;",
+    "  const future = (at: Date): Date | 'invalid' => Number.isNaN(at.getTime()) || at.getTime() <= now.getTime() ? 'invalid' : at;",
+    "  switch (state.key) {",
+    "    case 'keep': return undefined;",
+    "    case 'none': return null;",
+    "    case 'unset': return 'invalid';",
+    "    case 'hour': return future(new Date(base.getTime() + 3_600_000));",
+    "    case 'today': return future(endOfDay(base, 0));",
+    "    case 'tomorrow': return future(endOfDay(base, 1));",
+    "    case 'week': return future(new Date(base.getTime() + 7 * 86_400_000));",
+    "    case 'custom': {",
+    "      const match = /^(\\d{4})-(\\d{2})-(\\d{2})$/.exec(state.date);",
+    "      const clock = /^(\\d{2}):(\\d{2})$/.exec(state.time);",
+    "      if (!match || !clock) return 'invalid';",
+    "      const [year, month, day, hour, minute] = [Number(match[1]), Number(match[2]), Number(match[3]), Number(clock[1]), Number(clock[2])];",
+    "      const at = new Date(year, month - 1, day, hour, minute, 0, 0);",
+    "      // 서머타임으로 건너뛴 시각은 다른 시각으로 바뀌어 만들어진다. 입력과 다르면 쓰지 않는다.",
+    "      if (at.getFullYear() !== year || at.getMonth() !== month - 1 || at.getDate() !== day || at.getHours() !== hour || at.getMinutes() !== minute) return 'invalid';",
+    "      return future(at);",
+    "    }",
+    "  }",
+    "}",
+    ""
+  ],
+  "196:210": [
+    "export function expiryText(item: CommonMemory, now = new Date(nowMs())): string | null {",
+    "  const iso = expiresAtOf(item);",
+    "  if (iso === null) return null;",
+    "  const at = new Date(iso);",
+    "  if (Number.isNaN(at.getTime())) return null;",
+    "  if (isExpired(item)) return startText('start.expiry.ended', { when: fullText(at) });",
+    "  const minutes = Math.max(1, Math.ceil((at.getTime() - now.getTime()) / 60_000));",
+    "  if (minutes < 60) return startText('start.expiry.left.min', { n: minutes });",
+    "  if (minutes < 180) return startText('start.expiry.left.hour', { n: Math.floor(minutes / 60) });",
+    "  const days = Math.round((new Date(at.getFullYear(), at.getMonth(), at.getDate()).getTime() - new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime()) / 86_400_000);",
+    "  if (days === 0) return startText('start.expiry.until.today', { time: clockText(at) });",
+    "  if (days === 1) return startText('start.expiry.until.tomorrow', { time: clockText(at) });",
+    "  return startText('start.expiry.until.date', { date: at.toLocaleDateString(uiLocale(), { month: 'short', day: 'numeric' }), time: clockText(at) });",
+    "}",
+    ""
+  ],
+  "298:301": [
+    "const MARGIN_MS = 500;",
+    "const MINUTE = 60_000;",
+    "/** 받은 직후에도 단말 시계로는 이미 지난 시각이 남아 있으면(서버는 아직 활성) 다음 다시 받기는 이만큼 뒤로 미룬다. */",
+    "const RESYNC_MS = 30_000;"
+  ],
+  "353:353": [
+    "const due = (at: number, since: number) => at > since ? at : since + RESYNC_MS;"
+  ],
+  "355:355": [
+    "const isDue = (at: number, since: number, woke: number) => at <= woke && (at > since || woke - since >= RESYNC_MS);"
+  ],
+  "409:416": [
+    "function nextTextChange(at: number, now: number): number {",
+    "  const minutes = Math.max(1, Math.ceil((at - now) / MINUTE));",
+    "  if (minutes < 60) return at - (minutes - 1) * MINUTE;",
+    "  if (minutes < 180) return at - (60 * Math.floor(minutes / 60) - 1) * MINUTE;",
+    "  const today = new Date(now);",
+    "  return Math.min(new Date(today.getFullYear(), today.getMonth(), today.getDate() + 1).getTime(), at - 179 * MINUTE);",
+    "}",
+    ""
+  ]
+}

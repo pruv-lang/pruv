@@ -1,0 +1,138 @@
+pub enum Newline { Absent, Found(index: u64) }
+
+fn next_newline(buf: str, from: usize) -> Newline
+    requires from <= usize(len(buf))
+    ensures result == Newline::Absent ==> (forall k in i64(from)..len(buf): buf[k] != 10)
+    ensures is_variant(result, Newline::Found) ==> (i64(from) <= i64(variant_field(result, Newline::Found, index)) && i64(variant_field(result, Newline::Found, index)) < len(buf) && buf[i64(variant_field(result, Newline::Found, index))] == 10)
+    ensures is_variant(result, Newline::Found) ==> (forall k in i64(from)..i64(variant_field(result, Newline::Found, index)): buf[k] != 10)
+{
+    let n: usize = usize(len(buf));
+    let mut i: usize = from;
+    while i < n
+        invariant from <= i && i <= n && i64(n) == len(buf)
+        invariant forall k in i64(from)..i64(i): buf[k] != 10
+        decreases n - i
+    {
+        if buf[i] == 10 { return Newline::Found(u64(i)); }
+        i = i + 1;
+    }
+    return Newline::Absent;
+}
+
+// Host ABI adapter. The scan itself uses usize and a tagged result.
+pub fn bench_newline(buf: str, from: i64) -> Option<i64>
+    requires 0 <= from && from <= len(buf)
+    ensures !is_some(result) ==> (forall k in from..len(buf): buf[k] != 10)
+    ensures is_some(result) ==> (from <= some_val(result) && some_val(result) < len(buf) && buf[some_val(result)] == 10)
+    ensures is_some(result) ==> (forall k in from..some_val(result): buf[k] != 10)
+{
+    match next_newline(buf, usize(from)) {
+        Newline::Absent => { return None; }
+        Newline::Found(index) => { return Some(i64(index)); }
+    }
+}
+
+pub enum Line { Request, Resolve, Reject, Init, InitAndForward, Forward, Ignore }
+
+pub fn classify_line(kind: str, subtype: str, pending: bool, sink: bool) -> Line
+    ensures (result == Line::Request) == string_eq(kind, "control_request")
+    ensures (result == Line::Resolve) ==
+        (string_eq(kind, "control_response") && pending && string_eq(subtype, "success"))
+    ensures (result == Line::Reject) ==
+        (string_eq(kind, "control_response") && pending && !string_eq(subtype, "success"))
+    ensures (result == Line::Init) ==
+        (string_eq(kind, "system") && string_eq(subtype, "init") && !sink)
+    ensures (result == Line::InitAndForward) ==
+        (string_eq(kind, "system") && string_eq(subtype, "init") && sink)
+    ensures (result == Line::Forward) ==
+        (sink && !string_eq(kind, "control_request") && !string_eq(kind, "control_response") &&
+         !(string_eq(kind, "system") && string_eq(subtype, "init")))
+{
+    if string_eq(kind, "control_request") {
+        return Line::Request;
+    }
+    if string_eq(kind, "control_response") && pending && string_eq(subtype, "success") {
+        return Line::Resolve;
+    }
+    if string_eq(kind, "control_response") && pending && !string_eq(subtype, "success") {
+        return Line::Reject;
+    }
+    if string_eq(kind, "system") && string_eq(subtype, "init") && !sink {
+        return Line::Init;
+    }
+    if string_eq(kind, "system") && string_eq(subtype, "init") && sink {
+        return Line::InitAndForward;
+    }
+    if !string_eq(kind, "control_response") && sink {
+        return Line::Forward;
+    }
+    return Line::Ignore;
+}
+
+pub enum Request { Ignore, Forward, Deny, Mcp, Unsupported }
+
+pub fn control_request(id_units: i64, request: bool, subtype: str, sdk: bool, app_server: bool, sink: bool) -> Request
+    requires 0 <= id_units
+    ensures (result == Request::Ignore) == (id_units == 0 || id_units > 200 || !request)
+    ensures (result == Request::Forward) ==
+        (id_units > 0 && id_units <= 200 && request && string_eq(subtype, "can_use_tool") && sink)
+    ensures (result == Request::Deny) ==
+        (id_units > 0 && id_units <= 200 && request && string_eq(subtype, "can_use_tool") && !sink)
+    ensures (result == Request::Mcp) ==
+        (id_units > 0 && id_units <= 200 && request && string_eq(subtype, "mcp_message") && sdk && app_server)
+{
+    if id_units == 0 || id_units > 200 || !request {
+        return Request::Ignore;
+    }
+    if string_eq(subtype, "can_use_tool") && sink {
+        return Request::Forward;
+    }
+    if string_eq(subtype, "can_use_tool") {
+        return Request::Deny;
+    }
+    if string_eq(subtype, "mcp_message") && sdk && app_server {
+        return Request::Mcp;
+    }
+    return Request::Unsupported;
+}
+
+pub enum Mcp { Forward, Ignore, Empty, Initialize, ToolsList, Deny, Unsupported }
+
+pub fn mcp_reply(method: str, has_id: bool, sink: bool, closing: bool, closed: bool) -> Mcp
+    ensures (result == Mcp::Forward) == (has_id && string_eq(method, "tools/call") && sink)
+    ensures (result == Mcp::Ignore) ==
+        ((closing || closed) && !(has_id && string_eq(method, "tools/call") && sink))
+    ensures (result == Mcp::Empty) == (!closing && !closed && !has_id)
+    ensures (result == Mcp::Initialize) ==
+        (!closing && !closed && has_id && string_eq(method, "initialize"))
+    ensures (result == Mcp::ToolsList) ==
+        (!closing && !closed && has_id && string_eq(method, "tools/list"))
+    ensures (result == Mcp::Deny) ==
+        (!closing && !closed && has_id && string_eq(method, "tools/call") && !sink)
+{
+    if has_id && string_eq(method, "tools/call") && sink {
+        return Mcp::Forward;
+    }
+    if closing || closed {
+        return Mcp::Ignore;
+    }
+    if !has_id {
+        return Mcp::Empty;
+    }
+    if string_eq(method, "initialize") {
+        return Mcp::Initialize;
+    }
+    if string_eq(method, "tools/list") {
+        return Mcp::ToolsList;
+    }
+    if string_eq(method, "tools/call") {
+        return Mcp::Deny;
+    }
+    return Mcp::Unsupported;
+}
+
+pub fn reusable(closed: bool, closing: bool, broken: bool, lost: bool, sink: bool, exited: bool, signalled: bool) -> bool
+    ensures result == (!closed && !closing && !broken && !lost && !sink && !exited && !signalled)
+{
+    return !closed && !closing && !broken && !lost && !sink && !exited && !signalled;
+}

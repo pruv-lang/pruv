@@ -1,0 +1,75 @@
+pub enum TextFact { Absent, NotString, Str }
+pub enum StepVerdict { WithText, WithoutText, Bad, UnknownTarget }
+
+pub fn bad_max() -> usize
+  ensures result == 6
+{ return 6; }
+
+pub fn steps_count_ok(n: usize) -> bool
+  ensures result == (n >= 1 && n <= 6)
+{
+  return n >= 1 && n <= bad_max();
+}
+
+fn known_target(target: str) -> bool {
+  match target {
+    _ if string_eq(target, "settings") => { return true; }
+    _ if string_eq(target, "sidebar") => { return true; }
+    _ if string_eq(target, "new-chat") => { return true; }
+    _ if string_eq(target, "split") => { return true; }
+    _ if string_eq(target, "prompt") => { return true; }
+    _ if string_eq(target, "send") => { return true; }
+    _ if string_eq(target, "model") => { return true; }
+    _ if string_eq(target, "add-menu") => { return true; }
+    _ if string_eq(target, "palette") => { return true; }
+    _ if string_eq(target, "browser") => { return true; }
+    _ if string_eq(target, "notepad") => { return true; }
+    _ if string_eq(target, "board") => { return true; }
+    _ if string_eq(target, "settings.ui-language") => { return true; }
+    _ if string_eq(target, "settings.workspace") => { return true; }
+    _ if string_eq(target, "settings.engines") => { return true; }
+    _ if string_eq(target, "settings.conversation") => { return true; }
+    _ if string_eq(target, "settings.delegation") => { return true; }
+    _ if string_eq(target, "settings.terminal") => { return true; }
+    _ if string_eq(target, "settings.speech") => { return true; }
+    _ if string_eq(target, "settings.remote") => { return true; }
+    _ if string_eq(target, "settings.notify") => { return true; }
+    _ if string_eq(target, "settings.data-backup") => { return true; }
+    _ => { return false; }
+  }
+}
+
+pub fn step_verdict(extra_keys: bool, target_is_string: bool, target: str,
+                    text: TextFact, text_len: usize) -> StepVerdict
+  ensures (extra_keys || !target_is_string) ==> result == StepVerdict::Bad
+{
+  if extra_keys { return StepVerdict::Bad; }
+  if !target_is_string { return StepVerdict::Bad; }
+  if !known_target(target) { return StepVerdict::UnknownTarget; }
+  if text == TextFact::NotString { return StepVerdict::Bad; }
+  if text == TextFact::Str {
+    if text_len > 160 { return StepVerdict::Bad; }
+    if text_len != 0 { return StepVerdict::WithText; }
+  }
+  return StepVerdict::WithoutText;
+}
+
+pub struct Rect { left: f64, top: f64, width: f64, height: f64 }
+
+pub fn in_window(rect: Rect, win_w: f64, win_h: f64) -> bool {
+  return rect.left + rect.width > 0.0 && rect.top + rect.height > 0.0
+      && rect.left < win_w && rect.top < win_h;
+}
+
+pub fn in_view(rect: Rect, clip: Option<Rect>, win_w: f64, win_h: f64) -> bool {
+  let x: f64 = rect.left + rect.width / 2.0;
+  let y: f64 = rect.top + rect.height / 2.0;
+  if !(x >= 0.0 && x <= win_w && y >= 0.0 && y <= win_h) { return false; }
+  match clip {
+    Some(bounds) => {
+      return x >= bounds.left && x <= bounds.left + bounds.width
+          && y >= bounds.top && y <= bounds.top + bounds.height;
+    }
+    None => { return true; }
+  }
+}

@@ -1,0 +1,406 @@
+pub enum Classified { Yes, No, Unknown }
+
+pub struct MutateCall { mutate: bool, long: bool }
+
+pub fn first_wait_ms(channel: str, kind: str, long: bool) -> u64 {
+    if string_eq(channel, "lair:request") {
+        if string_eq(kind, "skill-translate-run") { return 1800000; }
+        if string_eq(kind, "code-complete") { return 45000; }
+    }
+    return default_wait_ms(long);
+}
+
+fn default_wait_ms(long: bool) -> u64 {
+    if long { return 300000; }
+    return 30000;
+}
+
+pub fn unknown_ms() -> u64 { return 600000; }
+pub fn part_stall_ms() -> u64 { return 30000; }
+
+fn request_policy(kind: str) -> MutateCall {
+    // BEGIN GENERATED POLICY
+    if string_eq(kind, "transfer-export") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "transfer-inspect") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "transfer-apply") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "transfer-discard") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "transfer-export-cancel") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "transfer-undo") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "transfer-skill-candidates") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "settings-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "settings-write") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "snapshot") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "set-workspace") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "retry-save") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "check-engine") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "engine-install") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-install-cancel") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-update") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-update-cancel") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-update-all") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-update-all-cancel") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-path") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "check-limits") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "engine-login") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "account-create") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "account-provider-update") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "account-provider-models") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-code-completion") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "code-complete") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "code-complete-models") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "account-login") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "account-delete") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-default-account") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "account-rename") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "account-credit-use") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "account-reset-credit") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "local-model-connect") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "local-model-scan") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "system-resources") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "system-resources-cleanup") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "local-model-unload") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-login-remove") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-login-restore") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "first-run") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "create-session") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "worktree-status") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "worktree-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "folder-status") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "worktree-prep-view") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "worktree-prep") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "branch-view") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "worktree-merge-view") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "worktree-merge") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "copy-view") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "copy-change") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "restore-plan") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "restore-run") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "restore-undo") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "restore-trashed") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "branch-create") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "branch-change") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-model") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-approval") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-effort") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-speed") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-mode") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "approve-plan") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "dismiss-plan") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "create-session-folder") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-folder-path") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-folder-root") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "rename-session-folder") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "remove-session-folder") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "move-session-folder") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "reorder-session-folders") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-project") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "add-project") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "remove-project") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-project-folders") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "relocate-project") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "rename-project") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "inspect-folder-scope") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "terminal-signal") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "relocate-session") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "inspect-imported-folders") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "map-imported-folders") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "list-chat-folder-projects") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "rename-session") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-tag") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-pinned") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "send") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "prepare-send") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "request-receipt") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "list-prepared") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "list-prepared-all") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "discard-prepared") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "dismiss-prepared") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "repeat-turn") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "send-cancel") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "settings-topic-start") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "settings-topics-close") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "remove-attachment") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "attachment-clip-remove") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "attachment-scene-set") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "browser-stop") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "browser-origins") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "command-allows-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "command-allow-remove") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "budget-decide") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "browser-capture") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "session-images") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "respond-approval") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "queue-edit") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "queue-cancel") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "queue-send") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "queue-resume") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "queue-clear") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mark-seen") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delete-session") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "source-view") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "source-change") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-sources") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-web") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-memory") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "end-temporary") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "undo-delete-session") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "session-detach-parent") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "session-children") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "local-handoff-draft") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "session-set-parent") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "report-to-parent") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "multi-stage-add") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "multi-stage-remove") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "multi-stage-clear") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "multi-send") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "sync-probe") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-create") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-join") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-rejoin") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-unlock") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-update") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-passphrase") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-now") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-remove-device") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "sync-leave") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "session-take-over") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mark-all-seen") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-notifications") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "create-tag") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "update-tag") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delete-tag") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "reply-summary-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "reply-summary-get") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "reply-summary-run") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "reply-summary-delete") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "reply-summary-settings") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "reply-summary-settings-set") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "pane-sets-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "pane-sets-save") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "pane-sets-import") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "create-project-group") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "update-project-group") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delete-project-group") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-project-group") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "create-project-filter") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "update-project-filter") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delete-project-filter") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-tool-ask") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-app-actions") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-new-chat-default") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "role-policy-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "new-chat-default-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "set-engine-enabled") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-engine-auto-update") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "engine-auto-update-state") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "set-new-chat-approval") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-approval-consent") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-auto-compact") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "auto-compact-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "set-auto-compact-override") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-auto-restart") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-output-folder") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-save-locations") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-sub-session-running") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-request-budget") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "release-notes-seen") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-release-notes-after-update") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-recovery") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "recovery-now") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "recovery-cancel") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "continue-with-account") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-answer-language") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-answer-detail") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-view-options") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-claude-user-mcp") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-codex-user-mcp") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-save") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "schedule-save") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "schedule-link") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "schedule-action") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "schedule-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "schedule-finish") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "list-effects") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "schedule-local-log") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "task-action-get") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-action-set") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-state-get") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "task-state-detail-get") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "task-dry-run") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-dry-run-get") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "task-run-retry") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-resume") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-handoff-show") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-shot-get") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "task-wait-answer") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-export") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-import") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "task-webhook-info") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "share-preview") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "share-create") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "share-list") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "share-revoke") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-delete") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-set-enabled") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-set-policy") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-get") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-mentionable") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "issue-source-save") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "issue-source-remove") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "schedule-precheck-get") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-test") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-import-scan") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-import") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-login") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-login-finish") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "secret-store") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-login-cancel") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-logout") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-calls") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "mcp-oauth-port") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-session-mcp") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "skills-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "skill-read") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "skill-set-off") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "skill-translate-plan") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "skill-translate-run") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "lair-custom-skills-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "lair-custom-skill-register") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "lair-custom-skill-set-enabled") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "lair-custom-skill-delete") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "skills-off-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "skills-off-restore") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "resolve-unknown") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "compact") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "summarize-handoff") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "restart-session") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "set-delegation") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-role-policy") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "open-settings-assistant") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "settings-proposal") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "quick-setup") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "set-local-providers") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "check-local-providers") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "stop-delegation") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delegation-retry") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delegation-release") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delegate-direct") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delegation-approval") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "delegation-view") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "delegation-steer-text") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "delegation-change") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "stop") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "cli-overview") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "engine-import-sources") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "engine-import-list") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "engine-import-open") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-scan-start") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-scan-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-scan-continue") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-scan-cancel") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-scan-main") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-work-threads") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-work-checkup") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-work-rule") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-mcp-scan") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-mcp-import") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "migrate-rules-scan") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-rules-preview") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-rules-apply") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "migrate-memory-scan") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-memory-paste") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-memory-apply") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-archive-sources") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-archive-conversations") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-archive-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-archive-import") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-archive-resume") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-archive-delete") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-archive-stop") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-work-run") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-first-work") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-suggest-add") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-run-read") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-run-cancel") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "migrate-history") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "migrate-undo-preview") { return MutateCall { mutate: false, long: true }; }
+    if string_eq(kind, "migrate-undo-run") { return MutateCall { mutate: true, long: true }; }
+    if string_eq(kind, "import-summary-preview") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "import-summary-start") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "import-summary-decide") { return MutateCall { mutate: true, long: false }; }
+    if string_eq(kind, "import-card-folder") { return MutateCall { mutate: false, long: false }; }
+    if string_eq(kind, "participant-key") { return MutateCall { mutate: true, long: false }; }
+    // END GENERATED POLICY
+    return MutateCall { mutate: true, long: false };
+}
+
+fn starts_with(text: str, prefix: str) -> bool {
+    return len(prefix) <= len(text) && eq_range(text, 0, prefix, 0, len(prefix));
+}
+
+fn classified_long(channel: str) -> bool {
+    return string_eq(channel, "lair:build-diagnostics") ||
+        string_eq(channel, "lair:attach-workspace-files") ||
+        string_eq(channel, "lair:attach-folder-files") ||
+        string_eq(channel, "remote:export-session") ||
+        string_eq(channel, "remote:export-delegation") ||
+        string_eq(channel, "remote:export-note") ||
+        string_eq(channel, "remote:version-copy");
+}
+
+fn fallback_long(channel: str) -> bool {
+    return string_eq(channel, "lair:build-diagnostics") ||
+        string_eq(channel, "lair:attach-workspace-files") ||
+        string_eq(channel, "lair:attach-folder-files") ||
+        string_eq(channel, "remote:export-session") ||
+        string_eq(channel, "remote:export-delegation") ||
+        string_eq(channel, "remote:export-note") ||
+        string_eq(channel, "remote:version-copy");
+}
+
+fn read_only(channel: str) -> bool {
+    return string_eq(channel, "lair:session-state") ||
+        string_eq(channel, "lair:session-turns") ||
+        string_eq(channel, "lair:search-sessions") ||
+        string_eq(channel, "lair:find-in-session") ||
+        string_eq(channel, "lair:list-workspace-files") ||
+        string_eq(channel, "lair:list-session-files") ||
+        string_eq(channel, "lair:list-file-sessions") ||
+        string_eq(channel, "lair:list-restore-leftovers") ||
+        string_eq(channel, "lair:file-thumbnail") ||
+        string_eq(channel, "lair:file-media") ||
+        string_eq(channel, "lair:preview-file") ||
+        string_eq(channel, "lair:file-audio-data") ||
+        string_eq(channel, "lair:file-canvas") ||
+        string_eq(channel, "lair:terminal-shells") ||
+        string_eq(channel, "lair:terminal-list") ||
+        string_eq(channel, "lair:terminal-status") ||
+        string_eq(channel, "lair:terminal-command") ||
+        string_eq(channel, "lair:watch-workspace") ||
+        string_eq(channel, "lair:watch-file") ||
+        string_eq(channel, "lair:build-diagnostics") ||
+        string_eq(channel, "lair:editors") ||
+        string_eq(channel, "remote:browse") ||
+        string_eq(channel, "remote:file-info") ||
+        string_eq(channel, "remote:export-session") ||
+        string_eq(channel, "remote:export-delegation") ||
+        string_eq(channel, "remote:export-note") ||
+        starts_with(channel, "lair:read-");
+}
+
+pub fn channel_mutate(channel: str, kind: str, raised: bool, classified: Classified) -> MutateCall {
+    if string_eq(channel, "lair:request") {
+        let policy: MutateCall = request_policy(kind);
+        return MutateCall { mutate: raised || policy.mutate, long: policy.long };
+    }
+    if string_eq(channel, "lair:save-draft") {
+        return MutateCall { mutate: true, long: false };
+    }
+    if classified != Classified::Unknown {
+        return MutateCall { mutate: classified == Classified::Yes, long: classified_long(channel) };
+    }
+    if starts_with(channel, "lair:") || starts_with(channel, "door:") || starts_with(channel, "remote:") {
+        return MutateCall { mutate: !read_only(channel), long: fallback_long(channel) };
+    }
+    return MutateCall { mutate: true, long: false };
+}

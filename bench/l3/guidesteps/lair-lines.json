@@ -1,0 +1,71 @@
+{
+  "src/renderer/guide-runner.ts": {
+    "41:41": [
+      "const bad = (): Failure => fail('failed', t('guide.error.invalid', { max: GUIDE_STEPS_MAX }));"
+    ],
+    "44:59": [
+      "function parseSteps(raw: string): Step[] | Failure {",
+      "  let parsed: unknown;",
+      "  try { parsed = JSON.parse(raw); } catch { return bad(); }",
+      "  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > GUIDE_STEPS_MAX) return bad();",
+      "  const steps: Step[] = [];",
+      "  for (const item of parsed) {",
+      "    if (typeof item !== 'object' || item === null || Array.isArray(item)) return bad();",
+      "    const record = item as Record<string, unknown>;",
+      "    if (Object.keys(record).some(key => key !== 'target' && key !== 'text')) return bad();",
+      "    if (typeof record.target !== 'string') return bad();",
+      "    if (!Object.prototype.hasOwnProperty.call(GUIDE_TARGETS, record.target)) return fail('failed', t('guide.error.unknownTarget', { name: record.target.slice(0, 120) }));",
+      "    if (record.text !== undefined && (typeof record.text !== 'string' || record.text.length > GUIDE_TEXT_MAX)) return bad();",
+      "    steps.push({ target: record.target as GuideTargetId, ...(record.text ? { text: record.text } : {}) });",
+      "  }",
+      "  return steps;",
+      "}"
+    ],
+    "97:97": [
+      "const inWindow = (rect: DOMRect): boolean => rect.right > 0 && rect.bottom > 0 && rect.left < window.innerWidth && rect.top < window.innerHeight;"
+    ],
+    "109:117": [
+      "function inView(rect: DOMRect, clip: HTMLElement | null): boolean {",
+      "  if (!inWindow(rect)) return false;",
+      "  if (!clip) return true;",
+      "  const box = clip.getBoundingClientRect();",
+      "  const x = rect.left + rect.width / 2;",
+      "  const y = rect.top + rect.height / 2;",
+      "  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;",
+      "}",
+      ""
+    ]
+  },
+  "src/shared/guide-targets.ts": {
+    "15:38": [
+      "export const GUIDE_TARGETS = {",
+      "  'settings': { selector: '#settings-btn', command: 'settings' },",
+      "  'sidebar': { selector: '#sidebar-toggle', command: 'toggle-sidebar' },",
+      "  'new-chat': { selector: '#new-chat-btn', command: 'new-chat' },",
+      "  'split': { selector: '[data-pane-action=\"split\"]', pane: true, command: 'split' },",
+      "  'prompt': { selector: '#prompt-input' },",
+      "  'send': { selector: '#send-btn' },",
+      "  'model': { selector: '#model-btn', command: 'open-model-picker' },",
+      "  'add-menu': { selector: '#attach-btn', command: 'open-add-menu' },",
+      "  'palette': { selector: '#palette-btn' },",
+      "  'browser': { selector: '#browser-btn', command: 'project-browser' },",
+      "  'notepad': { selector: '#notepad-btn', command: 'notepad' },",
+      "  'board': { selector: '#board-btn', command: 'board' },",
+      "  'settings.ui-language': { selector: '#row-ui-language', command: 'ui-language', open: 'ui-language' },",
+      "  'settings.workspace': { selector: '#row-workspace', command: 'settings-workspace', open: 'settings-workspace' },",
+      "  'settings.engines': { selector: '#sv-h-engines', command: 'settings-engines', open: 'settings-engines' },",
+      "  'settings.conversation': { selector: '#sv-h-conversation', command: 'settings-conversation', open: 'settings-conversation' },",
+      "  'settings.delegation': { selector: '#sv-h-delegation', command: 'settings-delegation', open: 'settings-delegation' },",
+      "  'settings.terminal': { selector: '#sv-h-terminal', command: 'settings-terminal', open: 'settings-terminal' },",
+      "  'settings.speech': { selector: '#sv-h-speech', command: 'settings-speech', open: 'settings-speech' },",
+      "  'settings.remote': { selector: '#sv-h-remote', command: 'settings-remote', open: 'settings-remote' },",
+      "  'settings.notify': { selector: '#sv-h-notify', command: 'settings-notify', open: 'settings-notify' },",
+      "  'settings.data-backup': { selector: '#sv-h-data-backup', command: 'settings-data', open: 'settings-data' },",
+      "} as const satisfies Record<string, GuideTarget>;"
+    ],
+    "42:43": [
+      "export const GUIDE_STEPS_MAX = 6;",
+      "export const GUIDE_TEXT_MAX = 160;"
+    ]
+  }
+}
