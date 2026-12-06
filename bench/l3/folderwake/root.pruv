@@ -1,0 +1,180 @@
+// Lair b7af0679, src/backend/folder-wait.ts:97-218 (pure parts). Sort shape from bench/l3/clipgroup.
+fn push_sorted(take all: Vec<i64>, key: [i64], index: i64) -> Vec<i64> ! alloc
+  requires 0 <= index && index < len(key) && len(all) < 1099511627776
+  requires forall j in 0..len(all): 0 <= all[j] && all[j] < len(key)
+  ensures len(result) == len(all) + 1
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(key)
+{
+    let limit: i64 = len(all);
+    let mut at: i64 = limit;
+    let mut sorted: Vec<i64> = vec_push::<i64>(move all, index);
+    while at > 0
+      invariant 0 <= at && at <= limit && len(sorted) == limit + 1
+      invariant forall j in 0..len(sorted): 0 <= sorted[j] && sorted[j] < len(key)
+      decreases at
+    {
+        let previous: i64 = vec_get::<i64>(sorted, at - 1);
+        if key[previous] <= key[index] { return move sorted; }
+        let prior_at: i64 = replace(inout sorted[at], previous);
+        let prior_previous: i64 = replace(inout sorted[at - 1], index);
+        at = at - 1;
+    }
+    return move sorted;
+}
+
+pub fn wake_order(created: [i64]) -> Vec<i64> ! alloc
+  requires len(created) <= 20000
+  ensures len(result) == len(created)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(created)
+{
+    let n: i64 = len(created);
+    let mut order: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout order, n);
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(order) == i
+      invariant forall j in 0..len(order): 0 <= order[j] && order[j] < n
+      decreases n - i
+    {
+        order = push_sorted(move order, created, i);
+        i = i + 1;
+    }
+    return move order;
+}
+
+pub fn skip_code(closing: i64, maintenance: i64, preparing: i64, active: i64, restarting: i64, ending: i64,
+                 hold_found: i64, update_running: i64, gone: i64) -> i64
+  ensures result == 0 || result == 1 || result == 2 || result == 18
+  ensures (closing != 0 || maintenance != 0) ==> result == 1
+  ensures closing == 0 && maintenance == 0 && preparing != 0 ==> result == 18
+  ensures closing == 0 && maintenance == 0 && preparing == 0 && (active != 0 || restarting != 0 || ending != 0) ==> result == 2
+  ensures closing == 0 && maintenance == 0 && preparing == 0 && active == 0 && restarting == 0 && ending == 0 && gone == 0 && (hold_found == 0 || update_running == 0) ==> result == 0
+  ensures closing == 0 && maintenance == 0 && preparing == 0 && active == 0 && restarting == 0 && ending == 0 && (gone != 0 || (hold_found != 0 && update_running != 0)) ==> result == 2
+{
+    if closing != 0 || maintenance != 0 { return 1; }
+    if preparing != 0 { return 18; }
+    if active != 0 || restarting != 0 || ending != 0 { return 2; }
+    if hold_found != 0 && update_running != 0 { return 2; }
+    if gone != 0 { return 2; }
+    return 0;
+}
+
+pub fn target_code(check_pending: i64, limit_stop: i64) -> i64
+  ensures check_pending != 0 ==> result == 5
+  ensures check_pending == 0 && limit_stop != 0 ==> result == 6
+  ensures check_pending == 0 && limit_stop == 0 ==> result == 0
+{
+    if check_pending != 0 { return 5; }
+    if limit_stop != 0 { return 6; }
+    return 0;
+}
+
+pub fn hold_prefix(wait_id: str, has_wait: i64, prefix: str) -> Vec<i64> ! alloc
+  ensures len(result) == 3
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 1 ==> has_wait != 0 && result[1] == len(prefix) && result[2] == len(wait_id) && result[1] < result[2]
+  ensures result[0] == 0 ==> result[1] == 0 && result[2] == 0
+  ensures has_wait == 0 ==> result[0] == 0
+  ensures has_wait != 0 && len(prefix) >= len(wait_id) ==> result[0] == 0
+{
+    let n: usize = usize(len(wait_id));
+    let m: usize = usize(len(prefix));
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 3);
+    let mut same: bool = has_wait != 0 && m < n;
+    let mut i: usize = 0;
+    while same && i < m
+      invariant i <= m && i64(m) == len(prefix) && i64(n) == len(wait_id)
+      invariant same ==> has_wait != 0 && m < n
+      invariant !same ==> true
+      decreases m - i
+    {
+        if wait_id[i64(i)] != prefix[i64(i)] { same = false; }
+        i = i + 1;
+    }
+    if same {
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, i64(m));
+        out = vec_push::<i64>(move out, i64(n));
+    } else {
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 0);
+        out = vec_push::<i64>(move out, 0);
+    }
+    return move out;
+}
+
+fn has_waiting(ids: [i64], waiting: [i64], item: i64) -> bool
+  requires len(waiting) == len(ids)
+  ensures result == (exists j in 0..len(ids): ids[j] == item && waiting[j] != 0)
+{
+    let n: i64 = len(ids);
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant forall j in 0..i: !(ids[j] == item && waiting[j] != 0)
+      decreases n - i
+    {
+        if ids[i] == item && waiting[i] != 0 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn queue_after_drop(ids: [i64], waiting: [i64], item: i64) -> Vec<i64> ! alloc
+  requires len(ids) <= 20000 && len(waiting) == len(ids)
+  ensures 1 <= len(result) && len(result) <= len(ids) + 1
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 0 ==> len(result) == len(ids) + 1
+  ensures forall j in 1..len(result): 0 <= result[j] && result[j] < len(ids)
+  ensures result[0] == 1 ==> forall j in 1..len(result): ids[result[j]] != item
+{
+    let n: i64 = len(ids);
+    let changed: bool = has_waiting(ids, waiting, item);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, n + 1);
+    if changed { out = vec_push::<i64>(move out, 1); } else { out = vec_push::<i64>(move out, 0); }
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 1 <= len(out) && len(out) <= i + 1
+      invariant out[0] == 0 || out[0] == 1
+      invariant (out[0] == 1) == changed
+      invariant !changed ==> len(out) == i + 1
+      invariant forall j in 1..len(out): 0 <= out[j] && out[j] < i
+      invariant changed ==> forall j in 1..len(out): ids[out[j]] != item
+      decreases n - i
+    {
+        if !changed || ids[i] != item { out = vec_push::<i64>(move out, i); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn queue_after_hold(ids: [i64], waiting: [i64], item: i64) -> Vec<i64> ! alloc
+  requires len(ids) <= 20000 && len(waiting) == len(ids)
+  ensures len(result) == len(ids) + 1
+  ensures result[0] == 0 || result[0] == 1
+  ensures forall j in 1..len(result): result[j] == 0 || result[j] == 1
+  ensures result[0] == 0 ==> forall j in 1..len(result): result[j] == 0
+  ensures result[0] == 1 ==> forall j in 1..len(result): (result[j] == 1) == (ids[j - 1] == item)
+{
+    let n: i64 = len(ids);
+    let changed: bool = has_waiting(ids, waiting, item);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, n + 1);
+    if changed { out = vec_push::<i64>(move out, 1); } else { out = vec_push::<i64>(move out, 0); }
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(out) == i + 1
+      invariant out[0] == 0 || out[0] == 1
+      invariant (out[0] == 1) == changed
+      invariant forall j in 1..len(out): out[j] == 0 || out[j] == 1
+      invariant !changed ==> forall j in 1..len(out): out[j] == 0
+      invariant changed ==> forall j in 1..len(out): (out[j] == 1) == (ids[j - 1] == item)
+      decreases n - i
+    {
+        if changed && ids[i] == item { out = vec_push::<i64>(move out, 1); } else { out = vec_push::<i64>(move out, 0); }
+        i = i + 1;
+    }
+    return move out;
+}
