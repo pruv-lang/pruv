@@ -8,6 +8,9 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -78,9 +81,8 @@ def build(compiler, backend, source, out, runtime, env):
     link = []
     if llvm:
         generated = out / "generated.o"
-        run([env.get("CLANG", "clang"), "-O2", "-Wno-override-module", "-c", artifact,
-             "-o", generated], env)
-        link = ["--cfg", "llvm", "-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        llvm_link = llvm_lto.bench_link_args(env.get("CLANG", "clang"), artifact, REPO / "pruvc/runtime.c")
+        link = ["--cfg", "llvm", *llvm_link]
     main = out / "main.rs"
     harness = (HERE / "harness.rs").read_text(encoding="utf-8")
     main.write_text(harness.replace("@SOL@", str(binding))
@@ -146,9 +148,6 @@ def main():
         runtime = work / "runtime.o"
         for backend in backends:
             try:
-                if backend == "llvm":
-                    run([env.get("CLANG", "clang"), "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR",
-                         "-c", REPO / "pruvc/runtime.c", "-o", runtime], env)
                 exe, diagnostic = build(compiler, backend, source, work / backend, runtime, env)
                 if exe is None:
                     raise RuntimeError(diagnostic)

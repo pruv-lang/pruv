@@ -9,6 +9,9 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -77,11 +80,8 @@ def build(compiler, backend, source, out, env):
         if not clang:
             raise RuntimeError("clang not found")
         generated, runtime = out / "generated.o", out.parent / "runtime.o"
-        run([clang, "-O2", "-Wno-override-module", "-c", ir, "-o", generated], env)
-        if not runtime.exists():
-            run([clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-                 REPO / "pruvc/runtime.c", "-o", runtime], env)
-        flags = ["--cfg", "pruv_llvm", "-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        llvm_link = llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c")
+        flags = ["--cfg", "pruv_llvm", *llvm_link]
     return link(out, env, *flags), ""
 
 

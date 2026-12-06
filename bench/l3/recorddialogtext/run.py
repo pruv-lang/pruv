@@ -16,6 +16,9 @@ REPO = HERE.parents[2]
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(HERE.parent / "supervisor"))
 from common import PAIRS
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 COMMIT = "8bd72631"
 SOURCES = ("src/desktop/records-text.ts", "src/shared/i18n/core.ts",
@@ -111,11 +114,8 @@ def build(compiler, backend, source, out, env, no_verify):
     if llvm:
         clang = env.get("CLANG") or shutil.which("clang")
         generated, runtime = out / "generated.o", out.parent / "runtime.o"
-        run([clang, "-O2", "-Wno-override-module", "-c", ir, "-o", generated], env)
-        if not runtime.exists():
-            run([clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-                 REPO / "pruvc/runtime.c", "-o", runtime], env)
-        flags = ["--cfg", "pruv_llvm", "-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        llvm_link = llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c")
+        flags = ["--cfg", "pruv_llvm", *llvm_link]
     return link(out, env, *flags), ""
 
 
