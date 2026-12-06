@@ -1,0 +1,218 @@
+fn match_at(text: str, i: i64, pattern: str, fold: bool) -> bool
+    requires 0 <= i && i <= len(text)
+    ensures result ==> len(pattern) <= len(text) - i
+{
+    if len(pattern) > len(text) - i { return false; }
+    let mut j: i64 = 0;
+    while j < len(pattern)
+        invariant 0 <= j && j <= len(pattern)
+        decreases len(pattern) - j
+    {
+        let mut byte: u8 = u8(text[i + j]);
+        if fold && 65 <= byte && byte <= 90 { byte = byte + 32; }
+        if byte != u8(pattern[j]) { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn code_byte(byte: u8) -> bool
+{
+    return (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122) ||
+           (48 <= byte && byte <= 57) || byte == 95 || byte == 45;
+}
+
+// ECMAScript WhiteSpace and LineTerminator encoded as UTF-8.
+fn js_space(text: str, i: i64) -> bool
+    requires 0 <= i && i < len(text)
+{
+    let a: u8 = u8(text[i]);
+    if (9 <= a && a <= 13) || a == 32 { return true; }
+    if len(text) - i < 2 { return false; }
+    let b: u8 = u8(text[i + 1]);
+    if a == 194 && b == 160 { return true; }
+    if len(text) - i < 3 { return false; }
+    let c: u8 = u8(text[i + 2]);
+    return (a == 225 && b == 154 && c == 128) ||
+           (a == 226 && b == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175)) ||
+           (a == 226 && b == 129 && c == 159) ||
+           (a == 227 && b == 128 && c == 128) ||
+           (a == 239 && b == 187 && c == 191);
+}
+
+// Mode 0: literal code, 1: query value, 2: URL suffix.
+fn replace_pass(text: str, pattern: str, replacement: str, mode: i64) -> String ! alloc
+    requires len(pattern) > 0 && 1 <= len(replacement) && len(replacement) <= 32
+    requires len(text) <= 34359738368
+    ensures len(result) <= 32 * len(text)
+    ensures (len(result) == 0) == (len(text) == 0)
+{
+    let mut out: String = string_new();
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+        invariant 0 <= start && start <= i && i <= len(text)
+        invariant is_char_boundary(text, start)
+        invariant (len(out) == 0) == (start == 0)
+        invariant len(out) <= 32 * start
+        decreases len(text) - i
+    {
+        if is_char_boundary(text, i) && match_at(text, i, pattern, mode != 0) {
+            let mut end: i64 = i + len(pattern);
+            if mode == 1 {
+                while end < len(text) && code_byte(u8(text[end]))
+                    invariant i + len(pattern) <= end && end <= len(text)
+                    decreases len(text) - end
+                { end = end + 1; }
+            }
+            if mode == 2 {
+                while end < len(text) && !js_space(text, end)
+                    invariant i + len(pattern) <= end && end <= len(text)
+                    decreases len(text) - end
+                { end = end + 1; }
+            }
+            if (mode == 0 || end > i + len(pattern)) && is_char_boundary(text, end) {
+                out = string_push_str(move out, subview(text, start, i));
+                out = string_push_str(move out, replacement);
+                start = end;
+                i = end;
+                continue;
+            }
+        }
+        i = i + 1;
+    }
+    out = string_push_str(move out, subview(text, start, len(text)));
+    return move out;
+}
+
+fn cap_offset(text: str) -> i64
+    ensures 0 <= result && result <= len(text) && is_char_boundary(text, result)
+    ensures len(text) > 0 ==> result > 0
+{
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(text)
+        invariant 0 <= i && i <= len(text)
+        invariant 0 <= units && units <= 300
+        invariant i == 0 ==> units == 0
+        decreases len(text) - i
+    {
+        if is_char_boundary(text, i) {
+            let mut width: i64 = 1;
+            if u8(text[i]) >= 240 { width = 2; }
+            if units + width > 300 { return i; }
+            units = units + width;
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn scrub_patterns(text: str) -> String ! alloc
+    requires len(text) <= 33554432
+    ensures (len(result) == 0) == (len(text) == 0)
+{
+    let query: String = replace_pass(text, "user_code=", "user_code=***", 1);
+    return replace_pass(query, "https://auth.openai.com/", "https://auth.openai.com/…", 2);
+}
+
+pub fn scrub(text: str, code: str) -> String ! alloc
+    requires len(text) <= 1048576
+    ensures (len(result) == 0) == (len(text) == 0)
+{
+    if len(code) == 0 { return scrub_patterns(text); }
+    let first: String = replace_pass(text, code, "***", 0);
+    return scrub_patterns(first);
+}
+
+fn capped(clean: str) -> String ! alloc
+    ensures (len(result) == 0) == (len(clean) == 0)
+{
+    let cut: i64 = cap_offset(clean);
+    return string_from(subview(clean, 0, cut));
+}
+
+pub fn redact(text: str, code: str) -> String ! alloc
+    requires len(text) <= 1048576
+    ensures (len(result) == 0) == (len(text) == 0)
+{
+    let clean: String = scrub(text, code);
+    return capped(clean);
+}
+
+pub fn policy_verdict(managed: bool, allowed: i64) -> i64
+    requires 0 <= allowed && allowed <= 2
+    ensures managed ==> result == 1
+    ensures !managed && allowed == 1 ==> result == 2
+    ensures !managed && allowed != 1 ==> result == 0
+{
+    if managed { return 1; }
+    if allowed == 1 { return 2; }
+    return 0;
+}
+
+pub fn begin_attempt(previous: i64) -> i64
+    requires 0 <= previous && previous < 9007199254740991
+    ensures result == previous + 1
+{
+    return previous + 1;
+}
+
+pub fn attempt_current(previous: i64, attempt: i64) -> bool
+    requires 0 <= previous && previous <= 9007199254740991
+    requires 1 <= attempt && attempt <= 9007199254740991
+    ensures result == (previous == attempt)
+{
+    return previous == attempt;
+}
+
+pub fn logged_in(account: i64) -> bool
+    requires 0 <= account && account <= 2
+    ensures result == (account == 2)
+{
+    return account == 2;
+}
+
+pub fn cleanup_error_kind(blocked: bool, message: str, marker: str) -> i64
+    ensures blocked ==> result == 2
+    ensures !blocked && len(marker) == 0 ==> result == 1
+    ensures !blocked && len(marker) > len(message) ==> result == 0
+    ensures !blocked ==> (result == 0 || result == 1)
+{
+    if blocked { return 2; }
+    if len(marker) == 0 { return 1; }
+    let mut i: i64 = 0;
+    while i < len(message)
+        invariant 0 <= i && i <= len(message)
+        decreases len(message) - i
+    {
+        if match_at(message, i, marker, false) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn prioritize_account_error(blocked: bool, has_wire: bool) -> i64
+    ensures !blocked ==> result == 0
+    ensures blocked && !has_wire ==> result == 1
+    ensures blocked && has_wire ==> result == 2
+{
+    if !blocked { return 0; }
+    if has_wire { return 2; }
+    return 1;
+}
+
+pub fn server_note_code(state: i64) -> i64
+    requires 0 <= state && state <= 2
+    ensures result == state
+{
+    if state == 0 { return 0; }
+    if state == 1 { return 1; }
+    return 2;
+}
+
+pub fn login_cancelled(aborted: bool, current: bool) -> bool
+    ensures result == (aborted || !current)
+{
+    return aborted || !current;
+}
