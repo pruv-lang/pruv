@@ -1,0 +1,259 @@
+fn byte_len(s: str) -> usize
+    ensures result == len(s)
+{
+    return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+    requires i < len(s)
+{
+    return u8(s[i]);
+}
+
+// op codes: 0 other, 1 click, 2 press, 3 type, 4 dialog.
+// riskGate early ladder (l139-152): 0 run (not a gated op), 1 pass -> run, 2 pass -> stale, 3 continue to the frame / url reads.
+pub fn gate_early(op: i64, has_grant: bool, submit: bool, accept: bool, has_dialog: bool, press_gated: bool) -> i64
+    ensures 0 <= result && result <= 3
+    ensures (op < 1 || op > 4) ==> result == 0
+    ensures op == 1 ==> result == 3
+    ensures op == 3 && submit ==> result == 3
+    ensures op == 3 && !submit && has_grant ==> result == 2
+    ensures op == 3 && !submit && !has_grant ==> result == 1
+    ensures op == 4 && accept && has_dialog ==> result == 3
+    ensures op == 4 && (!accept || !has_dialog) && has_grant ==> result == 2
+    ensures op == 2 && press_gated ==> result == 3
+    ensures op == 2 && !press_gated && !has_grant ==> result == 1
+{
+    if op < 1 || op > 4 { return 0; }
+    let passes: bool = (op == 3 && !submit) || (op == 4 && (!accept || !has_dialog)) || (op == 2 && !press_gated);
+    return gate_pass(has_grant, passes);
+}
+
+// A `pass()` point (l143-147): 3 continue, 2 stale (grant dropped), 1 run.
+pub fn gate_pass(has_grant: bool, passes: bool) -> i64
+    ensures 1 <= result && result <= 3
+    ensures !passes ==> result == 3
+    ensures passes && has_grant ==> result == 2
+    ensures passes && !has_grant ==> result == 1
+{
+    if !passes { return 3; }
+    if has_grant { return 2; }
+    return 1;
+}
+
+// frameRef (l154): a click / type target ref only when a type, or a click without x / y.
+pub fn uses_ref(op: i64, has_xy: bool) -> bool
+    ensures op == 3 ==> result
+    ensures op == 1 && !has_xy ==> result
+    ensures op != 3 && op != 1 ==> !result
+{
+    return op == 3 || (op == 1 && !has_xy);
+}
+
+// framed (l157): the frame location is known and its origin is null or not local.
+pub fn frame_pick(frame_known: bool, origin_null: bool, origin_local: bool) -> bool
+    ensures !frame_known ==> !result
+    ensures frame_known && origin_null ==> result
+    ensures frame_known && !origin_null ==> (result == !origin_local)
+{
+    return frame_known && (origin_null || !origin_local);
+}
+
+// url (l158-159): framed ? (frame url || top url) : gatedUrl. True when the url is non-empty.
+pub fn url_present(framed: bool, frame_url_set: bool, top_url_set: bool, top_gated: bool) -> bool
+    ensures !framed ==> (result == top_gated)
+    ensures framed ==> (result == (frame_url_set || top_url_set))
+{
+    if framed { return frame_url_set || top_url_set; }
+    return top_gated;
+}
+
+// Post-risk ladder of riskGate (l183-193): 0 run, 1 stale, 2 issue a token and ask.
+pub fn gate_final(has_grant: bool, matched: bool, takeover: bool, user_turn: bool, human: bool, risks_n: usize, covered: bool) -> i64
+    ensures 0 <= result && result <= 2
+    ensures has_grant && matched && !takeover && !user_turn && !human ==> result == 0
+    ensures has_grant && (!matched || takeover || user_turn || human) ==> result == 1
+    ensures !has_grant && risks_n == 0 ==> result == 0
+    ensures !has_grant && risks_n > 0 && covered ==> result == 0
+    ensures !has_grant && risks_n > 0 && !covered ==> result == 2
+{
+    if has_grant {
+        if takeover || user_turn || human || !matched { return 1; }
+        return 0;
+    }
+    if risks_n > 0 && covered { return 0; }
+    if risks_n == 0 { return 0; }
+    return 2;
+}
+
+// gateUpload (l232-237): the same, with no empty-risk shortcut.
+pub fn upload_final(has_grant: bool, matched: bool, takeover: bool, user_turn: bool, human: bool, covered: bool) -> i64
+    ensures 0 <= result && result <= 2
+    ensures has_grant && matched && !takeover && !user_turn && !human ==> result == 0
+    ensures has_grant && (!matched || takeover || user_turn || human) ==> result == 1
+    ensures !has_grant && covered ==> result == 0
+    ensures !has_grant && !covered ==> result == 2
+{
+    if has_grant {
+        if takeover || user_turn || human || !matched { return 1; }
+        return 0;
+    }
+    if covered { return 0; }
+    return 2;
+}
+
+// Signature (l177): the target signature plus `|#${nodeId}` when a node id exists, `unknown` without facts.
+pub fn target_signature_text(has_facts: bool, sig: str, has_node: bool, node_id: i64) -> String ! alloc
+    requires len(sig) <= 1048576
+    ensures len(result) >= 7 || len(result) >= len(sig)
+    ensures !has_facts ==> len(result) == 7
+    ensures has_facts && !has_node ==> len(result) == len(sig)
+    ensures has_facts && has_node ==> len(result) >= len(sig) + 3
+{
+    let mut out: String = string_with_capacity(len(sig) + 24);
+    if !has_facts {
+        out = string_push_str(move out, "unknown");
+        return move out;
+    }
+    out = string_push_str(move out, sig);
+    if has_node {
+        out = string_push_str(move out, "|#");
+        out = string_push_int(move out, node_id);
+    }
+    return move out;
+}
+
+// tokenFrame (l181 / l229): `${frameId}|${origin ?? '?'}|${frameKey}` for a frame ref, else the main frame id (or '').
+pub fn token_frame_text(has_frame: bool, frame_id: str, has_origin: bool, origin: str, key: str, main_frame: str) -> String ! alloc
+    requires len(frame_id) <= 1048576 && len(origin) <= 1048576 && len(key) <= 1048576 && len(main_frame) <= 1048576
+    ensures !has_frame ==> len(result) == len(main_frame)
+    ensures has_frame ==> len(result) >= len(frame_id) + len(key) + 2
+{
+    let mut out: String = string_with_capacity(len(frame_id) + len(origin) + len(key) + len(main_frame) + 3);
+    if !has_frame {
+        out = string_push_str(move out, main_frame);
+        return move out;
+    }
+    out = string_push_str(move out, frame_id);
+    out = string_push_char(move out, 124);
+    if has_origin {
+        out = string_push_str(move out, origin);
+    } else {
+        out = string_push_char(move out, 63);
+    }
+    out = string_push_char(move out, 124);
+    out = string_push_str(move out, key);
+    return move out;
+}
+
+// The end of item `i` of a joined text: ends[i] clamped to `start` when it is outside [start, n] (the host builds the ends).
+fn end_of(ends: [i64], i: usize, start: usize, n: usize) -> usize
+    requires i < len(ends) && start <= n
+    ensures start <= result && result <= n
+{
+    let e: i64 = ends[i];
+    if e < 0 || usize(e) > n || usize(e) < start { return start; }
+    return usize(e);
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures 48 <= result && result <= 102
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// JSON.stringify of one text s[lo..hi]: quotes, \\ \" \b \f \n \r \t, other controls as \u00xx, everything else (UTF-8) as is.
+fn json_string(take out: String, s: str, lo: usize, hi: usize) -> String ! alloc
+    requires lo <= hi && hi <= len(s) && len(s) <= 1048576 && len(out) <= 1073741824
+    ensures len(result) <= len(out) + 6 * (hi - lo) + 2
+{
+    let mut o: String = move out;
+    let base: usize = usize(len(o));
+    o = string_push_char(move o, 34);
+    let mut run: usize = lo;
+    let mut i: usize = lo;
+    while i < hi
+        invariant lo <= run && run <= i && i <= hi && hi <= len(s)
+        invariant len(o) <= base + 1 + 6 * (run - lo) + (i - run)
+        decreases hi - i
+    {
+        let c: u8 = byte(s, i);
+        if c >= 32 && c != 34 && c != 92 {
+            i = i + 1;
+        } else {
+            if is_char_boundary(s, i64(run)) && is_char_boundary(s, i64(i)) {
+                o = string_push_str(move o, subview(s, run, i));
+            }
+            if c == 34 {
+                o = string_push_str(move o, "\\\"");
+            } else if c == 92 {
+                o = string_push_str(move o, "\\\\");
+            } else if c == 8 {
+                o = string_push_str(move o, "\\b");
+            } else if c == 12 {
+                o = string_push_str(move o, "\\f");
+            } else if c == 10 {
+                o = string_push_str(move o, "\\n");
+            } else if c == 13 {
+                o = string_push_str(move o, "\\r");
+            } else if c == 9 {
+                o = string_push_str(move o, "\\t");
+            } else {
+                o = string_push_str(move o, "\\u00");
+                o = string_push_char(move o, hex_digit(c / 16));
+                o = string_push_char(move o, hex_digit(c % 16));
+            }
+            i = i + 1;
+            run = i;
+        }
+    }
+    if is_char_boundary(s, i64(run)) && is_char_boundary(s, i64(hi)) {
+        o = string_push_str(move o, subview(s, run, hi));
+    }
+    o = string_push_char(move o, 34);
+    return move o;
+}
+
+// copies (l226): JSON.stringify([[file, size, sha256], ...]); files and shas are joined texts with cumulative end offsets.
+pub fn upload_copies_text(files: str, ends: [i64], sizes: [i64], shas: str, sha_ends: [i64]) -> String ! alloc
+    requires len(files) <= 1048576 && len(shas) <= 1048576
+    requires len(ends) == len(sizes) && len(sha_ends) == len(sizes) && len(sizes) <= 65536
+    ensures len(result) >= 2
+{
+    let mut out: String = string_with_capacity(len(files) + len(shas) + len(ends) * 24 + 2);
+    out = string_push_char(move out, 91);
+    let nf: usize = byte_len(files);
+    let ns: usize = byte_len(shas);
+    let count: usize = usize(len(ends));
+    let mut start: usize = 0;
+    let mut sha_start: usize = 0;
+    let mut i: usize = 0;
+    while i < count
+        invariant i <= count && start <= nf && sha_start <= ns && len(out) >= 1
+        invariant len(out) <= 1 + 40 * i + 6 * start + 6 * sha_start
+        invariant count == len(ends) && count == len(sizes) && count == len(sha_ends)
+        decreases count - i
+    {
+        if i > 0 { out = string_push_char(move out, 44); }
+        let end: usize = end_of(ends, i, start, nf);
+        let sha_end: usize = end_of(sha_ends, i, sha_start, ns);
+        out = string_push_char(move out, 91);
+        if is_char_boundary(files, i64(start)) && is_char_boundary(files, i64(end)) {
+            out = json_string(move out, files, start, end);
+        }
+        out = string_push_char(move out, 44);
+        out = string_push_int(move out, sizes[i]);
+        out = string_push_char(move out, 44);
+        if is_char_boundary(shas, i64(sha_start)) && is_char_boundary(shas, i64(sha_end)) {
+            out = json_string(move out, shas, sha_start, sha_end);
+        }
+        out = string_push_char(move out, 93);
+        start = end;
+        sha_start = sha_end;
+        i = i + 1;
+    }
+    out = string_push_char(move out, 93);
+    return move out;
+}
