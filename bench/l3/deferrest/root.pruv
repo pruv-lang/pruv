@@ -1,0 +1,56 @@
+pub fn next_delay(delay: i64) -> i64
+    requires 0 <= delay && delay <= 1000000000000
+    ensures delay <= 5000 ==> result == delay * 2
+    ensures delay > 5000 ==> result == 10000
+{
+    let doubled: i64 = delay * 2;
+    if doubled > 10000 { return 10000; }
+    return doubled;
+}
+
+pub fn poll_step(read_ok: bool, is_current: bool, failed_ms: i64, delay: i64, active: bool, delegations: bool, ending: bool, storage_error: bool) -> i64
+    requires 0 <= failed_ms && failed_ms <= 1000000000000
+    requires 0 <= delay && delay <= 10000
+    ensures (result == 0) == (!is_current || (!read_ok && failed_ms < 120000 && delay == 0))
+    ensures (result == 1) == (is_current && !read_ok && failed_ms >= 120000)
+    ensures (result == 2) == (is_current && ((read_ok && !active && !delegations && !ending && !storage_error) || (!read_ok && failed_ms < 120000 && delay == 1)))
+    ensures (result == 3) == (is_current && read_ok && !active && !delegations && !ending && storage_error)
+    ensures (result == 1000) == (is_current && ((read_ok && (active || delegations || ending)) || (!read_ok && failed_ms < 120000 && delay == 500)))
+    ensures (result == 10000) == (is_current && !read_ok && failed_ms < 120000 && delay >= 5000)
+    ensures is_current && !read_ok && failed_ms < 120000 && delay < 5000 ==> result == delay * 2
+{
+    let mut next: i64 = delay;
+    if read_ok {
+        next = 1000;
+    } else {
+        if !is_current { return 0; } if failed_ms >= 120000 { return 1; }
+        next = next_delay(next);
+    }
+    if !is_current { return 0; }
+    if !read_ok || active || delegations || ending { return next; }
+    if storage_error { return 3; } return 2;
+}
+
+pub fn schedule_gate(has_status: bool, applying: bool) -> i64
+    ensures (result == 0) == (has_status && !applying)
+    ensures (result == 1) == !has_status
+    ensures (result == 2) == (has_status && applying)
+{
+    if !has_status { return 1; }
+    if applying { return 2; }
+    return 0;
+}
+
+pub fn restart_gate(kind: i64, update_ready: bool, has_restart: bool) -> i64
+    requires 0 <= kind && kind <= 1
+    ensures (result == 0) == ((kind == 1 && update_ready) || (kind == 0 && has_restart))
+    ensures (result == 1) == (kind == 1 && !update_ready)
+    ensures (result == 2) == (kind == 0 && !has_restart)
+{
+    if kind == 1 {
+        if !update_ready { return 1; }
+        return 0;
+    }
+    if !has_restart { return 2; }
+    return 0;
+}
