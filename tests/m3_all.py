@@ -79,6 +79,7 @@ STAGES = [
     ("abi_owned_vec", "tests/abi/check_owned_vec.py", "pruvc", "--pruvc", [], []),
     ("abi_owned", "tests/abi/check_owned_abi.py", "pruvc", "--pruvc", [], []),
     ("abi_tuple", "tests/abi/check_tuple_host.py", "pruvc", "--pruvc", [], []),
+    ("abi_vecstr_typed", "tests/abi/check_vecstr_typed_only.py", "pruvc", "--pruvc", [], []),
 ]
 NAMES = [s[0] for s in STAGES]
 # stages that compare/check against goldens (they accept --vs-py and --update-golden)

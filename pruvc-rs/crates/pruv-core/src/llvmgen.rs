@@ -1655,13 +1655,32 @@ pub(crate) fn host_string_sum_nested(t: &str) -> bool {
 
 /// L-LG13: a read or `take` Vec<String> entry parameter crosses as an R-6p-13 descriptor of String descriptors. The
 /// wrapper checks each descriptor and its UTF-8, not cross-argument overlap, so no argument may write memory another
-/// one can see: a `take` one is the only Vec<String> parameter and every other parameter is a plain bool / integer;
-/// a read one (LG-LLVM-4) may sit next to any parameters that are all read (no `inout`, no `take`), since reads of
-/// shared bytes cannot change one another.
+/// one can see. Classic form: a `take` one is the only Vec<String> parameter and every other parameter is a plain
+/// bool / integer; a read one (LG-LLVM-4) sits next to read parameters only. GAPFIX-1b relaxes both (take next to read
+/// arrays or other takes, read next to `inout` arrays); `host_vec_string_c` tells the classic form from the relaxed
+/// one, and a relaxed signature gets no raw C entry because that entry cannot check overlap of string buffers.
 pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
     p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
         || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))
+        // LGC2-P1: a taken vector may sit next to read parameters and other taken Vec<String> (a move ends every
+        // borrow of it, and two owned values are distinct); a read one (LMAPHM-G1) next to `inout` arrays too.
+        || o.mode_pos.is_none() && !o.take || o.take && o.ty == "vec<string>" && o.mode_pos.is_none() && p.take
+        || !p.take && o.mode_pos.is_some() && is_array_name(&o.ty))
+}
+
+/// GAPFIX-1b: the pre-LGC2-P1 rule. The raw `pruv_abi_<f>` C symbol has no cross-argument check of string element
+/// buffers, so it exists only for signatures that pass this rule (a `take` vector as the sole Vec<String> beside plain
+/// bool / integer parameters; a read one beside read parameters only). `host_vec_string` is wider and needs the
+/// `__typed` entry, whose only caller is the safe Rust binding.
+pub(crate) fn host_vec_string_c(f: &Function, p: &Param) -> bool {
+    p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
+        || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))
         || !p.take && o.mode_pos.is_none() && !o.take)
+}
+
+/// GAPFIX-1b: a Vec<String> parameter accepted only by the relaxed rule, so the entry has no raw C symbol.
+pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
+    f.params.iter().any(|p| host_vec_string(f, p) && !host_vec_string_c(f, p))
 }
 
 /// LG-27 (LLVM half): a bare `Vec<String>` entry result leaves through the out pointer as an R-6p-13 descriptor of

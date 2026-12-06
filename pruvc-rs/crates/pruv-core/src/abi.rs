@@ -1610,7 +1610,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         .collect();
     // LG-LLVM-DEBT-5: every binding call goes through `__typed`, so a scalar-only entry is inlined by an
     // LTO-linked host too.
-    out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
+    let typed = format!("define {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n"));
+    // GAPFIX-1b: a relaxed Vec<String> signature (take next to other takes / arrays, read next to `inout` arrays) has no
+    // raw C symbol: the raw entry checks no overlap of string element buffers, the typed one is called from safe Rust
+    if crate::llvmgen::vec_string_typed_only(f) { return Ok(typed); }
+    out.push_str(&format!("\n{typed}"));
     Ok(out)
 }
 
@@ -1677,6 +1681,25 @@ mod tests {
             tparams: vec![],
             foreign: None,
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+        }
+    }
+
+    #[test]
+    fn relaxed_vec_string_signature_has_no_raw_symbol() {
+        // GAPFIX-1b: the raw `pruv_abi_f` of a signature only the relaxed rule accepts is not defined
+        let param = |name: &str, ty: &str, take: bool, inout: bool| Param { borrowed_keys: false, by_ref: false, name: name.into(), ty: ty.into(), refine: None, take, mode_pos: inout.then_some((0, 0)) };
+        let mut f = opt_fn();
+        f.ret = "i64".into();
+        let cases = [
+            (vec![param("a", "vec<string>", true, false), param("n", "i64", false, false)], false),
+            (vec![param("a", "vec<string>", false, false), param("b", "array_u8", false, false)], false),
+            (vec![param("a", "vec<string>", true, false), param("b", "vec<string>", true, false)], true),
+            (vec![param("a", "vec<string>", true, false), param("b", "array_u8", false, false)], true),
+            (vec![param("a", "vec<string>", false, false), param("b", "array_u8", false, true)], true),
+        ];
+        for (params, typed_only) in cases {
+            f.params = params;
+            assert_eq!(crate::llvmgen::vec_string_typed_only(&f), typed_only, "{:?}", f.params.iter().map(|p| (&p.ty, p.take, p.mode_pos)).collect::<Vec<_>>());
         }
     }
 
