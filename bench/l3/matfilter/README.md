@@ -89,7 +89,7 @@ order every round and reports median ratios for a filtered 100,000-item
   representation. LMAPGH-P1 / LMAPGE-P1 apply to the name length precondition
   required by the unchanged matcher. Its runtime cost is unmeasured.
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 15.0-18.0 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -100,3 +100,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | relative_in M: median | 1.049 (1.044-1.053) | over hand in every run |
 | rs/llvm | visible_indexes L: median | 0.950 (0.931-0.980) | at or under hand |
 | rs/llvm | relative_in M: median | 1.102 (1.099-1.113) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 3.5-3.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | visible_indexes L: median | 1.174 (1.149-1.182) | over hand in every run |
+| rs/rust | relative_in M: median | 1.050 (1.047-1.071) | over hand in every run |
+| rs/llvm | visible_indexes L: median | 0.983 (0.972-1.374) | noise band (under median) |
+| rs/llvm | relative_in M: median | 1.096 (1.088-1.357) | over hand in every run |

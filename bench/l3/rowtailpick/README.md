@@ -45,7 +45,7 @@ Build `pruvc-rs` with `cargo build --release`. Put Rust, Node and a compatible L
 
 Both back ends run the same generated fixtures against the hand and Pruv implementations. Mutants count as killed only if verification rejects them or the judge sees a differing result. Performance smoke alternates lane order and reports median nanoseconds and the Pruv/hand ratio, with no performance gate.
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 7.1-8.5 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -62,3 +62,21 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | preview_code n=1000000 | 0.988 (0.986-0.997) | at or under hand |
 | rs/llvm | last_running n=100000 | 0.983 (0.959-1.067) | noise band (under median) |
 | rs/llvm | deepest_project n=100000 | 0.908 (0.867-0.918) | at or under hand |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 37.2-46.3 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | drop_fence_lines n=1048576 | 0.865 (0.790-0.991) | at or under hand |
+| rs/rust | earliest_pending n=100000 | 0.824 (0.677-0.867) | at or under hand |
+| rs/rust | preview_code n=1000000 | 0.969 (0.918-1.962) | noise band (under median) |
+| rs/rust | last_running n=100000 | 0.998 (0.924-1.083) | noise band (under median) |
+| rs/rust | deepest_project n=100000 | 0.914 (0.887-1.066) | noise band (under median) |
+| rs/llvm | drop_fence_lines n=1048576 | 1.075 (0.818-1.460) | noise band (over median) |
+| rs/llvm | earliest_pending n=100000 | 0.898 (0.865-0.989) | at or under hand |
+| rs/llvm | preview_code n=1000000 | 1.054 (0.472-1.640) | noise band (over median) |
+| rs/llvm | last_running n=100000 | 0.958 (0.930-0.987) | at or under hand |
+| rs/llvm | deepest_project n=100000 | 0.939 (0.896-1.060) | noise band (under median) |

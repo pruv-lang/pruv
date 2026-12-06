@@ -131,7 +131,7 @@ targets around the `http://127.0.0.1:port` shape; `inspect_phase` = 1,000,000 ca
 
 No cell is >= 1.5x. rs/llvm same_target 1.076: smoke only, owed to REMEAS-2.
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 21.9-27.1 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -144,3 +144,17 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | used_ports n=100000 | 0.976 (0.832-1.087) | noise band (under median) |
 | rs/llvm | same_target n=100000 | 1.096 (0.934-1.142) | noise band (over median) |
 | rs/llvm | inspect_phase n=1000000 | 0.891 (0.779-1.088) | noise band (under median) |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | used_ports n=100000 | 0.938 (0.910-1.014) | noise band (under median) |
+| rs/rust | same_target n=100000 | 0.866 (0.843-0.870) | at or under hand |
+| rs/rust | inspect_phase n=1000000 | 1.002 (0.981-1.013) | noise band (over median) |
+| rs/llvm | used_ports n=100000 | 0.923 (0.882-0.970) | at or under hand |
+| rs/llvm | same_target n=100000 | 0.988 (0.974-1.003) | noise band (under median) |
+| rs/llvm | inspect_phase n=1000000 | 1.067 (1.058-1.079) | over hand in every run |

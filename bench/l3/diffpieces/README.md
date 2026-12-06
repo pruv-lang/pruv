@@ -63,7 +63,7 @@ arithmetic, and bounds item count by the Pruv vector length limit divided by
 code (LMAPGH-P1 and LMAPGE-P1). The `usize` indices avoid the signed-counter
 shape noted in LMAPEH-P1.
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 9.0-10.2 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -78,3 +78,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | del L | 0.944 (0.916-0.979) | at or under hand |
 | rs/llvm | add L | 0.926 (0.893-0.977) | at or under hand |
 | rs/llvm | chip M | 1.092 (1.011-1.132) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 4.3-4.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | plan L | 0.438 (0.403-0.457) | at or under hand |
+| rs/rust | del L | 0.937 (0.920-1.012) | noise band (under median) |
+| rs/rust | add L | 0.923 (0.889-0.961) | at or under hand |
+| rs/rust | chip M | 0.930 (0.909-0.954) | at or under hand |
+| rs/llvm | plan L | 0.323 (0.255-0.354) | at or under hand |
+| rs/llvm | del L | 0.928 (0.896-0.975) | at or under hand |
+| rs/llvm | add L | 0.907 (0.867-0.979) | at or under hand |
+| rs/llvm | chip M | 1.076 (1.045-1.144) | over hand in every run |

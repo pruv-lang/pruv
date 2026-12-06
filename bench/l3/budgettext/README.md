@@ -91,7 +91,7 @@ python3 bench/l3/budgettext/run.py --lair-copy DIR # DIR holds the Lair files at
 - Perf, smoke, loaded (Pruv / hand, median of 9): rs/rust 0.95 / 0.95 (M), 1.00 / 1.02 (L);
   rs/llvm 0.87 / 0.89 (M), 0.89 / 1.08 (L) for continue / refusal. Smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 42.7-43.3 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -106,3 +106,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | refusal n=1000 | 0.661 (0.525-0.721) | at or under hand |
 | rs/llvm | continue n=100000 | 0.654 (0.456-0.880) | at or under hand |
 | rs/llvm | refusal n=100000 | 0.622 (0.495-0.662) | at or under hand |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 3.7-4.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | continue n=1000 | 0.871 (0.822-0.903) | at or under hand |
+| rs/rust | refusal n=1000 | 0.857 (0.801-0.889) | at or under hand |
+| rs/rust | continue n=100000 | 0.879 (0.863-0.890) | at or under hand |
+| rs/rust | refusal n=100000 | 0.863 (0.857-0.880) | at or under hand |
+| rs/llvm | continue n=1000 | 0.732 (0.696-0.756) | at or under hand |
+| rs/llvm | refusal n=1000 | 0.674 (0.651-0.693) | at or under hand |
+| rs/llvm | continue n=100000 | 0.710 (0.708-0.728) | at or under hand |
+| rs/llvm | refusal n=100000 | 0.721 (0.654-0.728) | at or under hand |

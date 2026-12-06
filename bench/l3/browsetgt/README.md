@@ -32,7 +32,7 @@ the case's flags in call order and `isNeutralFolder` with false, and prints the 
 case. Perf is a smoke only (M = 1,000 / L = 100,000 entries with mixed ASCII, Hangul and emoji paths, about 10^6
 entries per round; extras = 10^6 calls at M).
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 29.1-34.7 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -49,3 +49,21 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | pick entries=1000 | 1.037 (0.989-1.468) | noise band (over median) |
 | rs/llvm | deep entries=100000 | 0.902 (0.872-0.942) | at or under hand |
 | rs/llvm | pick entries=100000 | 0.967 (0.931-1.034) | noise band (under median) |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 6.2-8.8 at run start (loaded: 2 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | deep entries=1000 | 1.019 (0.992-1.043) | noise band (over median) |
+| rs/rust | extras entries=1000 | 0.996 (0.985-1.008) | noise band (under median) |
+| rs/rust | pick entries=1000 | 1.000 (0.995-1.086) | noise band (under median) |
+| rs/rust | deep entries=100000 | 1.022 (0.998-1.025) | noise band (over median) |
+| rs/rust | pick entries=100000 | 0.982 (0.972-1.026) | noise band (under median) |
+| rs/llvm | deep entries=1000 | 0.991 (0.986-1.025) | noise band (under median) |
+| rs/llvm | extras entries=1000 | 1.081 (1.076-1.085) | over hand in every run |
+| rs/llvm | pick entries=1000 | 1.001 (0.964-1.031) | noise band (over median) |
+| rs/llvm | deep entries=100000 | 0.999 (0.968-1.007) | noise band (under median) |
+| rs/llvm | pick entries=100000 | 1.037 (1.010-1.067) | over hand in every run |

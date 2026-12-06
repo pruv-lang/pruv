@@ -109,7 +109,7 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | speed_pick L | 1.148 (1.141-1.156) | over hand in every run |
 | rs/llvm | model_change M | 1.158 (1.145-1.171) | over hand in every run |
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.0-19.6 at run start (loaded: 2 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -120,3 +120,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | model_change M | 1.022 (1.018-1.028) | over hand in every run |
 | rs/llvm | speed_pick L | 1.148 (1.114-1.206) | over hand in every run |
 | rs/llvm | model_change M | 1.149 (1.131-1.240) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 0.0-13.4 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | speed_pick L | 1.013 (1.007-1.045) | over hand in every run |
+| rs/rust | model_change M | 1.028 (1.025-1.043) | over hand in every run |
+| rs/llvm | speed_pick L | 1.133 (1.121-3.518) | over hand in every run |
+| rs/llvm | model_change M | 1.138 (1.130-1.181) | over hand in every run |
