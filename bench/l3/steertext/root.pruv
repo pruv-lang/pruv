@@ -1,0 +1,133 @@
+// LMAP-NQ: phone delegation steer text paging and the direct / retry record picks
+// (src/remote/phone-delegation.ts at Lair ec8f9b03), in the shape of hand/steertext.rs.
+// Host (not ported): host.view / host.change, delegationOf, the retryTails promise chain, host.lost() / host.waiting(),
+// the id compare behind the flag arrays, slicing the text by the returned byte offsets.
+
+pub struct PageBounds { start_byte: i64, end_byte: i64, start_units: i64, next_units: i64 }
+
+// DELEGATION_STEER_PAGE_CHARS (53): 32 * 1024 UTF-16 units
+fn page_units() -> usize
+  ensures result == 32768
+{
+  return 32768;
+}
+
+// delegationSteerText paging (64-79): see hand/steertext.rs
+pub fn page_bounds(text: str, offset_units: i64) -> PageBounds
+  requires len(text) <= 1073741824 && 0 <= offset_units && offset_units <= 4294967296
+  ensures 0 <= result.start_byte && result.start_byte <= result.end_byte && result.end_byte <= len(text)
+  ensures 0 <= result.start_units && result.start_units <= offset_units
+  ensures result.start_units + 1 >= offset_units || result.start_byte == len(text)
+  ensures result.next_units == 0 - 1 || result.next_units >= result.start_units
+  ensures result.end_byte == len(text) ==> result.next_units == 0 - 1
+  ensures result.end_byte < len(text) ==> result.next_units >= 0
+{
+  let n: usize = len(text);
+  let s: usize = usize(offset_units);
+  let mut started: bool = false;
+  let mut ended: bool = false;
+  let mut start_byte: usize = 0;
+  let mut start_units: usize = 0;
+  let mut limit: usize = 0;
+  let mut end_byte: usize = n;
+  let mut next_units: i64 = 0 - 1;
+  let mut u: usize = 0;
+  let mut i: usize = 0;
+  while i < n && !ended
+    invariant i <= n && u <= 2 * i && start_byte <= i && start_byte <= end_byte && end_byte <= n
+    invariant started ==> start_units <= s && start_units + 1 >= s && start_units <= u && limit == start_units + 32768
+    invariant !started ==> u <= s && start_byte == 0 && start_units == 0
+    invariant !started ==> offset_units == i64(s)
+    invariant !ended ==> end_byte == n && next_units == 0 - 1
+    invariant ended ==> end_byte < n && end_byte >= start_byte && next_units >= i64(start_units) && next_units >= 0
+    invariant ended ==> started
+    decreases n - i
+  {
+    let c: u8 = text[i];
+    if c < 128 || c >= 192 {
+      let mut w: usize = 1;
+      if c >= 240 {
+        w = 2;
+      }
+      if !started {
+        if u + w > s {
+          started = true;
+          start_byte = i;
+          start_units = u;
+          limit = u + page_units();
+        }
+      } else if u + w > limit {
+        ended = true;
+        end_byte = i;
+        next_units = i64(u);
+      }
+      u = u + w;
+    }
+    i = i + 1;
+  }
+  if !started {
+    start_byte = n;
+    start_units = u;
+  }
+  return PageBounds { start_byte: i64(start_byte), end_byte: i64(end_byte), start_units: i64(start_units), next_units: next_units };
+}
+
+// delegationDirect lookup (105-114): first matching record index, -1 lost
+pub fn direct_pick(match_flags: [i64]) -> i64
+  ensures -1 <= result && result < len(match_flags)
+  ensures result >= 0 ==> match_flags[result] != 0
+  ensures result == 0 - 1 ==> (forall k in 0..len(match_flags): match_flags[k] == 0)
+  ensures result >= 0 ==> (forall k in 0..result: match_flags[k] == 0)
+{
+  let n: usize = len(match_flags);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(match_flags) && (forall k in 0..i64(i): match_flags[k] == 0)
+    decreases n - i
+  {
+    if match_flags[i] != 0 {
+      return i64(i);
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
+
+// delegationRetry pick (125-146): -1 lost, -2 waiting, else the index of the one fresh record of the source lineage
+pub fn retry_pick(source_found: bool, source_pending: bool, was_before: [i64], same_lineage: [i64]) -> i64
+  requires len(was_before) == len(same_lineage)
+  ensures -2 <= result && result < len(was_before)
+  ensures !source_found ==> result == 0 - 1
+  ensures source_found && source_pending ==> result == 0 - 2
+  ensures result >= 0 ==> source_found && !source_pending && was_before[result] == 0 && same_lineage[result] != 0
+{
+  if !source_found {
+    return 0 - 1;
+  }
+  if source_pending {
+    return 0 - 2;
+  }
+  let n: usize = len(was_before);
+  let mut found: i64 = 0 - 1;
+  let mut count: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(was_before) && n == len(same_lineage) && count <= i
+    invariant found == 0 - 1 || (0 <= found && found < i64(i) && was_before[found] == 0 && same_lineage[found] != 0)
+    invariant count == 0 ==> found == 0 - 1
+    invariant count > 0 ==> found >= 0
+    decreases n - i
+  {
+    if was_before[i] == 0 && same_lineage[i] != 0 {
+      if count == 0 {
+        found = i64(i);
+      }
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  if count == 1 {
+    return found;
+  }
+  return 0 - 1;
+}

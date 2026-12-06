@@ -1,0 +1,289 @@
+// LMAP-NR: project default folder name and default-folder pick (src/backend/project-default-folder.ts at Lair ec8f9b03),
+// in the shape of hand/deffolder.rs.
+// Host (not ported): NFC normalisation (LG-19), samePath / canonicalPath and their real path file access (the host passes
+// the exact / real_match flags), the defaultFolderId Map lookup (default_index), randomUUID, building the SessionFolder
+// and linked Project objects, the ownerReal lazy memo.
+
+pub struct Span { lo: i64, hi: i64 }
+
+// UTF-16 cap of `slice(0, 60)` (23)
+fn name_units() -> usize
+  ensures result == 60
+{
+  return 60;
+}
+
+// Byte length of a char at `i` that the TS turns into a space: U+0000..U+001F, U+007F..U+009F, U+2028, U+2029 (21-22).
+fn ctl_len(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && i + result <= len(s)
+{
+  let c: u8 = s[i];
+  if c <= 31 || c == 127 {
+    return 1;
+  }
+  if c == 194 && i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] <= 159 {
+    return 2;
+  }
+  if c == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
+    return 3;
+  }
+  return 0;
+}
+
+// Byte length of a char at `i` that the `trim` of line 23 removes (controls count: they are spaces by then): space,
+// U+00A0, U+1680, U+2000..U+200A, U+202F, U+205F, U+3000, U+FEFF, plus ctl_len chars.
+fn blank_len(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && i + result <= len(s)
+{
+  let k: usize = ctl_len(s, i);
+  if k > 0 {
+    return k;
+  }
+  let c: u8 = s[i];
+  if c == 32 {
+    return 1;
+  }
+  if c == 194 && i + 1 < len(s) && s[i + 1] == 160 {
+    return 2;
+  }
+  if i + 2 < len(s) {
+    let d: u8 = s[i + 1];
+    let e: u8 = s[i + 2];
+    if c == 225 && d == 154 && e == 128 {
+      return 3;
+    }
+    if c == 226 && d == 128 && (e <= 138 || e == 175) {
+      return 3;
+    }
+    if c == 226 && d == 129 && e == 159 {
+      return 3;
+    }
+    if c == 227 && d == 128 && e == 128 {
+      return 3;
+    }
+    if c == 239 && d == 187 && e == 191 {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a blank char that ends at `i` (> lo), 0 when the char before `i` is not blank.
+fn blank_back(s: str, lo: usize, i: usize) -> usize
+  requires lo < i && i <= len(s)
+  ensures result <= 3 && result <= i - lo
+{
+  let c: u8 = s[i - 1];
+  if c <= 32 || c == 127 {
+    return 1;
+  }
+  if i - lo >= 2 && s[i - 2] == 194 && s[i - 1] >= 128 && s[i - 1] <= 160 {
+    return 2;
+  }
+  if i - lo >= 3 && blank_len(s, i - 3) == 3 {
+    return 3;
+  }
+  return 0;
+}
+
+fn trim_lo(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+{
+  let mut at: usize = lo;
+  while at < hi
+    invariant lo <= at && at <= hi && hi <= len(s)
+    decreases hi - at
+  {
+    let k: usize = blank_len(s, at);
+    if k == 0 || at + k > hi {
+      break;
+    }
+    at = at + k;
+  }
+  return at;
+}
+
+fn trim_hi(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+{
+  let mut end: usize = hi;
+  while end > lo
+    invariant lo <= end && end <= hi && hi <= len(s)
+    decreases end - lo
+  {
+    let k: usize = blank_back(s, lo, end);
+    if k == 0 {
+      break;
+    }
+    end = end - k;
+  }
+  return end;
+}
+
+// First byte of the char that would carry the text past 60 UTF-16 units (a pair is never split: KD-2).
+fn cap_end(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+{
+  let mut u: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && hi <= len(s) && u <= 60
+    decreases hi - i
+  {
+    let c: u8 = s[i];
+    if c < 128 || c >= 192 {
+      let mut w: usize = 1;
+      if c >= 240 {
+        w = 2;
+      }
+      if u + w > name_units() {
+        return i;
+      }
+      u = u + w;
+    }
+    i = i + 1;
+  }
+  return hi;
+}
+
+// Append text[a..b] when it is a char range (it always is for the cuts above; the guard keeps the length bound provable).
+fn push_span(take out: String, text: str, a: usize, b: usize) -> String ! alloc
+  requires len(out) <= 1000000000000 && a <= b && b <= len(text)
+  ensures len(result) <= 1000000000000 && len(result) <= len(out) + (b - a)
+{
+  let mut s: String = move out;
+  if len(s) + (b - a) < 1000000000000 && is_char_boundary(text, i64(a)) && is_char_boundary(text, i64(b)) {
+    s = string_push_str(move s, subview(text, i64(a), i64(b)));
+  }
+  return move s;
+}
+
+// defaultFolderName (20-24) on an NFC-normalised name (the host normalises: LG-19, KD-1).
+pub fn default_name(name: str) -> String ! alloc
+  requires len(name) <= 1073741824
+  ensures len(result) <= len(name) || len(result) == 12
+  ensures len(name) == 0 ==> len(result) == 12
+{
+  let n: usize = len(name);
+  let lo: usize = trim_lo(name, 0, n);
+  let hi: usize = trim_hi(name, lo, n);
+  let cut: usize = cap_end(name, lo, hi);
+  let end: usize = trim_hi(name, lo, cut);
+  if lo >= end {
+    return string_from("프로젝트");
+  }
+  let mut out: String = string_with_capacity(i64(end - lo));
+  let mut run: usize = lo;
+  let mut i: usize = lo;
+  while i < end
+    invariant lo <= run && run <= i && i <= end && end <= n && len(out) + lo <= run
+    decreases end - i
+  {
+    let k: usize = ctl_len(name, i);
+    if k > 0 && i + k <= end {
+      out = push_span(move out, name, run, i);
+      out = string_push_char(move out, 32);
+      i = i + k;
+      run = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  if run < end {
+    out = push_span(move out, name, run, end);
+  }
+  return move out;
+}
+
+// Byte range of element `k` of a joined text, an empty range when the host's ends are not a valid range (never reached).
+fn span(joined: str, ends: [i64], k: usize) -> Span
+  requires k < len(ends)
+  ensures 0 <= result.lo && result.lo <= result.hi && result.hi <= len(joined)
+  ensures is_char_boundary(joined, result.lo) && is_char_boundary(joined, result.hi)
+{
+  let mut lo: i64 = 0;
+  if k > 0 {
+    lo = ends[k - 1];
+  }
+  let hi: i64 = ends[k];
+  if 0 <= lo && lo <= hi && hi <= len(joined) && is_char_boundary(joined, lo) && is_char_boundary(joined, hi) {
+    return Span { lo: lo, hi: hi };
+  }
+  return Span { lo: 0, hi: 0 };
+}
+
+// The earliest candidate (createdAt, then id, by byte order) among the folders with a path that no other project took
+// and whose flag is set: -1 when there is none. One left-to-right scan keeping the best equals the TS keep-earliest loops.
+fn scan(flags: [i64], has_path: [i64], taken: [i64], created: str, created_ends: [i64], ids: str, id_ends: [i64]) -> i64
+  requires len(has_path) == len(flags) && len(taken) == len(flags) && len(created_ends) == len(flags) && len(id_ends) == len(flags)
+  ensures -1 <= result && result < len(flags)
+  ensures result >= 0 ==> flags[result] != 0 && has_path[result] != 0 && taken[result] == 0
+{
+  let n: usize = len(flags);
+  let mut best: i64 = 0 - 1;
+  let mut bc: Span = Span { lo: 0, hi: 0 };
+  let mut bd: Span = Span { lo: 0, hi: 0 };
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n && n == len(flags) && len(has_path) == n && len(taken) == n && len(created_ends) == n && len(id_ends) == n
+    invariant -1 <= best && best < i64(k)
+    invariant best >= 0 ==> flags[best] != 0 && has_path[best] != 0 && taken[best] == 0
+    invariant 0 <= bc.lo && bc.lo <= bc.hi && bc.hi <= len(created) && is_char_boundary(created, bc.lo) && is_char_boundary(created, bc.hi)
+    invariant 0 <= bd.lo && bd.lo <= bd.hi && bd.hi <= len(ids) && is_char_boundary(ids, bd.lo) && is_char_boundary(ids, bd.hi)
+    decreases n - k
+  {
+    if has_path[k] != 0 && taken[k] == 0 && flags[k] != 0 {
+      let c: Span = span(created, created_ends, k);
+      let d: Span = span(ids, id_ends, k);
+      let mut better: bool = best < 0;
+      if !better {
+        let r: i64 = str_cmp(subview(created, c.lo, c.hi), subview(created, bc.lo, bc.hi));
+        if r < 0 {
+          better = true;
+        } else if r == 0 {
+          better = str_cmp(subview(ids, d.lo, d.hi), subview(ids, bd.lo, bd.hi)) < 0;
+        }
+      }
+      if better {
+        best = i64(k);
+        bc = c;
+        bd = d;
+      }
+    }
+    k = k + 1;
+  }
+  return best;
+}
+
+// defaultFolderFor selection (43-69) as a verdict. -1 create; else `index * 4 + kind` with kind 0 reuse the folder the
+// owner's defaultFolderId names (no link), 1 the earliest exact path match (link), 2 the earliest real path match (link;
+// only when there is no exact match). `default_index` is the host's Map lookup of defaultFolderId (-1 none).
+pub fn pick_folder(default_index: i64, has_path: [i64], taken: [i64], exact: [i64], real_match: [i64],
+                   created_joined: str, created_ends: [i64], ids_joined: str, id_ends: [i64]) -> i64
+  requires len(taken) == len(has_path) && len(exact) == len(has_path) && len(real_match) == len(has_path)
+  requires len(created_ends) == len(has_path) && len(id_ends) == len(has_path) && len(has_path) <= 1073741824
+  ensures -1 <= result && result < 4 * len(has_path)
+  ensures 0 <= default_index && default_index < len(has_path) ==> result == default_index * 4
+  ensures result >= 0 && result % 4 == 0 ==> 0 <= default_index && default_index < len(has_path) && result / 4 == default_index
+  ensures result >= 0 && result % 4 == 1 ==> exact[result / 4] != 0 && has_path[result / 4] != 0 && taken[result / 4] == 0
+  ensures result >= 0 && result % 4 == 2 ==> real_match[result / 4] != 0 && has_path[result / 4] != 0 && taken[result / 4] == 0
+  ensures result >= 0 ==> result % 4 != 3
+{
+  if 0 <= default_index && default_index < len(has_path) {
+    return default_index * 4;
+  }
+  let e: i64 = scan(exact, has_path, taken, created_joined, created_ends, ids_joined, id_ends);
+  if e >= 0 {
+    return e * 4 + 1;
+  }
+  let r: i64 = scan(real_match, has_path, taken, created_joined, created_ends, ids_joined, id_ends);
+  if r >= 0 {
+    return r * 4 + 2;
+  }
+  return 0 - 1;
+}
