@@ -1,0 +1,337 @@
+// LMAP-LY. Flags use 0 or 1 in scalar vectors. The host keys timer handles by generation.
+pub sealed struct Segs {
+  sessions: Vec<String>,
+  turns: Vec<String>,
+  started: Vec<i64>,
+  delegations: Vec<i64>,
+  ended: Vec<i64>,
+  noticed: Vec<i64>,
+  timers: Vec<i64>,
+  generations: Vec<i64>,
+  dropped: Vec<i64>,
+  generation: i64,
+  code: i64,
+  invariant len(sessions) == len(turns) && len(started) == len(turns) &&
+    len(delegations) == len(turns) && len(ended) == len(turns) &&
+    len(noticed) == len(turns) && len(timers) == len(turns) && len(generations) == len(turns),
+  invariant 0 <= generation,
+}
+
+pub fn segs_new() -> Segs ! alloc
+  ensures len(result.turns) == 0 && len(result.dropped) == 0 && result.generation == 0 && result.code == 0
+{
+  return Segs {
+    sessions: vec_new::<String>(), turns: vec_new::<String>(),
+    started: vec_new::<i64>(), delegations: vec_new::<i64>(), ended: vec_new::<i64>(),
+    noticed: vec_new::<i64>(), timers: vec_new::<i64>(), generations: vec_new::<i64>(),
+    dropped: vec_new::<i64>(), generation: 0, code: 0
+  };
+}
+
+fn find(turns: Vec<String>, turn: str) -> i64
+  ensures 0 <= result && result <= len(turns)
+{
+  let mut i: i64 = 0;
+  while i < len(turns) && !string_eq(vec_get::<String>(turns, i), turn)
+    invariant 0 <= i && i <= len(turns)
+    decreases len(turns) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn write_int(take values: Vec<i64>, i: i64, value: i64) -> Vec<i64>
+  requires 0 <= i && i < len(values)
+  ensures len(result) == len(values) && result[i] == value
+{
+  let mut items: Vec<i64> = move values;
+  let old_value: i64 = replace(inout items[i], value);
+  return move items;
+}
+
+fn copy_text(text: str) -> String ! alloc
+  ensures len(result) == len(text)
+{
+  return string_from(text);
+}
+
+// Selection modes: 0 single index, 1 ended and unarmed in session, 2 session, 3 all.
+fn selected(s: Segs, i: i64, slot: i64, session: str, mode: i64) -> bool
+  requires 0 <= i && i < len(s.turns)
+  ensures mode == 3 ==> result
+{
+  let matches: bool = string_eq(vec_get::<String>(s.sessions, i), session);
+  return i == slot || mode == 3 || (mode == 2 && matches) ||
+         (mode == 1 && matches && vec_get::<i64>(s.ended, i) != 0 && vec_get::<i64>(s.timers, i) == 0);
+}
+
+// Copy survivors in Map order. Avoid rebuilding on the common no-removal path.
+fn sweep(take prior: Segs, slot: i64, session: str, mode: i64) -> Segs ! alloc
+  requires len(prior.turns) + len(prior.dropped) <= 1099511627776
+  ensures len(result.turns) <= len(prior.turns)
+  ensures len(result.turns) + len(result.dropped) <= len(prior.turns) + len(prior.dropped)
+  ensures result.generation == prior.generation && result.code == prior.code
+  ensures mode == 3 ==> len(result.turns) == 0
+{
+  let mut s: Segs = move prior;
+  let mut i: i64 = 0;
+  while i < len(s.turns) && !selected(s, i, slot, session, mode)
+    invariant 0 <= i && i <= len(s.turns)
+    invariant mode == 3 ==> i == 0
+    decreases len(s.turns) - i
+  {
+    i = i + 1;
+  }
+  if i == len(s.turns) { return move s; }
+  let mut out: Segs = segs_new();
+  out.generation = s.generation;
+  out.code = s.code;
+  let initial_dropped: i64 = len(s.dropped);
+  let pending: Vec<i64> = move s.dropped;
+  s.dropped = vec_new::<i64>();
+  out.dropped = move pending;
+  i = 0;
+  while i < len(s.turns)
+    invariant 0 <= i && i <= len(s.turns)
+    invariant len(out.turns) <= i && len(out.sessions) == len(out.turns) &&
+      len(out.started) == len(out.turns) && len(out.delegations) == len(out.turns) &&
+      len(out.ended) == len(out.turns) && len(out.noticed) == len(out.turns) &&
+      len(out.timers) == len(out.turns) && len(out.generations) == len(out.turns)
+    invariant len(out.dropped) + len(out.turns) <= initial_dropped + i
+    invariant out.generation == s.generation && out.code == s.code
+    invariant mode == 3 ==> len(out.turns) == 0
+    decreases len(s.turns) - i
+  {
+    if selected(s, i, slot, session, mode) {
+      if vec_get::<i64>(s.timers, i) != 0 {
+        let handle: i64 = vec_get::<i64>(s.generations, i);
+        out.dropped = vec_push::<i64>(move out.dropped, handle);
+      }
+    } else {
+      out.sessions = vec_push::<String>(move out.sessions, copy_text(vec_get::<String>(s.sessions, i)));
+      out.turns = vec_push::<String>(move out.turns, copy_text(vec_get::<String>(s.turns, i)));
+      out.started = vec_push::<i64>(move out.started, vec_get::<i64>(s.started, i));
+      out.delegations = vec_push::<i64>(move out.delegations, vec_get::<i64>(s.delegations, i));
+      out.ended = vec_push::<i64>(move out.ended, vec_get::<i64>(s.ended, i));
+      out.noticed = vec_push::<i64>(move out.noticed, vec_get::<i64>(s.noticed, i));
+      out.timers = vec_push::<i64>(move out.timers, vec_get::<i64>(s.timers, i));
+      out.generations = vec_push::<i64>(move out.generations, vec_get::<i64>(s.generations, i));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn begin(take prior: Segs, session: str, turn: str, now_ms: i64) -> Segs ! alloc
+  requires len(prior.turns) + len(prior.dropped) < 1099511627776
+  requires prior.generation < 9223372036854775807
+  ensures result.code == prior.generation + 1 && result.generation == result.code
+  ensures len(result.turns) > 0
+{
+  let i: i64 = find(prior.turns, turn);
+  let mut s: Segs = move prior;
+  if i < len(s.turns) {
+    s = sweep(move s, i, "", 0);
+  }
+  s = sweep(move s, -1, session, 1);
+  s.generation = s.generation + 1;
+  s.sessions = vec_push::<String>(move s.sessions, string_from(session));
+  s.turns = vec_push::<String>(move s.turns, string_from(turn));
+  s.started = vec_push::<i64>(move s.started, now_ms);
+  s.delegations = vec_push::<i64>(move s.delegations, 0);
+  s.ended = vec_push::<i64>(move s.ended, 0);
+  s.noticed = vec_push::<i64>(move s.noticed, 0);
+  s.timers = vec_push::<i64>(move s.timers, 1);
+  let generation: i64 = s.generation;
+  s.generations = vec_push::<i64>(move s.generations, generation);
+  s.code = s.generation;
+  return move s;
+}
+
+pub fn limit_reached(started: i64, now_ms: i64, delegations: i64) -> bool
+  ensures result == (delegations >= 24 || (started <= 9223372036847575807 && now_ms >= started + 7200000))
+{
+  return delegations >= 24 || (started <= 9223372036847575807 && now_ms >= started + 7200000);
+}
+
+pub fn timer_fire(take prior: Segs, turn: str, generation: i64) -> Segs ! alloc
+{
+  let mut s: Segs = move prior;
+  let i: i64 = find(s.turns, turn);
+  s.code = 0;
+  if i < len(s.turns) && vec_get::<i64>(s.generations, i) == generation {
+    s.timers = write_int(move s.timers, i, 0);
+    if vec_get::<i64>(s.noticed, i) == 0 {
+      s.noticed = write_int(move s.noticed, i, 1);
+      s.ended = write_int(move s.ended, i, 1);
+      s.code = 1;
+    }
+  }
+  return move s;
+}
+
+pub fn over(take prior: Segs, turn: str, now_ms: i64) -> Segs ! alloc
+{
+  let mut s: Segs = move prior;
+  let i: i64 = find(s.turns, turn);
+  s.code = 0;
+  if i < len(s.turns) {
+    if vec_get::<i64>(s.ended, i) == 0 && limit_reached(vec_get::<i64>(s.started, i), now_ms, vec_get::<i64>(s.delegations, i)) {
+      s.ended = write_int(move s.ended, i, 1);
+    }
+    s.code = vec_get::<i64>(s.ended, i);
+  }
+  return move s;
+}
+
+pub fn refused(take prior: Segs, turn: str) -> Segs ! alloc
+{
+  let mut s: Segs = move prior;
+  let i: i64 = find(s.turns, turn);
+  s.code = 0;
+  if i < len(s.turns) {
+    s.noticed = write_int(move s.noticed, i, 1);
+  }
+  return move s;
+}
+
+pub fn counted(take prior: Segs, turn: str) -> Segs ! alloc
+{
+  let mut s: Segs = move prior;
+  let i: i64 = find(s.turns, turn);
+  s.code = 0;
+  if i < len(s.turns) && vec_get::<i64>(s.delegations, i) < 9223372036854775807 {
+    let next: i64 = vec_get::<i64>(s.delegations, i) + 1;
+    s.delegations = write_int(move s.delegations, i, next);
+  }
+  return move s;
+}
+
+pub fn release(take prior: Segs, turn: str) -> Segs ! alloc
+  requires len(prior.turns) + len(prior.dropped) < 1099511627776
+{
+  let mut s: Segs = move prior;
+  let i: i64 = find(s.turns, turn);
+  s.code = 0;
+  if i < len(s.turns) {
+    if vec_get::<i64>(s.ended, i) == 0 {
+      s = sweep(move s, i, "", 0);
+    } else {
+      if vec_get::<i64>(s.timers, i) != 0 {
+        let handle: i64 = vec_get::<i64>(s.generations, i);
+        s.dropped = vec_push::<i64>(move s.dropped, handle);
+      }
+      s.timers = write_int(move s.timers, i, 0);
+    }
+  }
+  return move s;
+}
+
+pub fn take(take prior: Segs, turn: str) -> Segs ! alloc
+  requires len(prior.turns) + len(prior.dropped) <= 1099511627776
+{
+  let mut s: Segs = move prior;
+  let i: i64 = find(s.turns, turn);
+  s.code = 0;
+  if i < len(s.turns) {
+    s.code = vec_get::<i64>(s.ended, i);
+    s = sweep(move s, i, "", 0);
+  }
+  return move s;
+}
+
+pub fn forget(take prior: Segs, session: str) -> Segs ! alloc
+  requires len(prior.turns) + len(prior.dropped) <= 1099511627776
+{
+  let mut s: Segs = move prior;
+  s.code = 0;
+  s = sweep(move s, -1, session, 2);
+  return move s;
+}
+
+pub fn dispose(take prior: Segs) -> Segs ! alloc
+  requires len(prior.turns) + len(prior.dropped) <= 1099511627776
+  ensures len(result.turns) == 0 && result.generation == prior.generation
+{
+  let mut s: Segs = move prior;
+  s.code = 0;
+  s = sweep(move s, -1, "", 3);
+  return move s;
+}
+
+pub fn seg_code(s: Segs) -> i64
+  ensures result == s.code
+{
+  return s.code;
+}
+
+pub fn dropped_count(s: Segs) -> i64
+  ensures result == len(s.dropped)
+{
+  return len(s.dropped);
+}
+
+pub fn dropped_handle(s: Segs, index: i64) -> i64
+  requires 0 <= index && index < len(s.dropped)
+  ensures result == s.dropped[index]
+{
+  return vec_get::<i64>(s.dropped, index);
+}
+
+pub fn take_dropped(take prior: Segs) -> Segs ! alloc
+  ensures len(result.dropped) == 0 && result.generation == prior.generation
+{
+  let mut s: Segs = move prior;
+  vec_truncate::<i64>(inout s.dropped, 0);
+  return move s;
+}
+
+pub fn notice_ok(has_target: bool, turn_matches: bool, is_claude: bool, steers: usize) -> bool
+  requires steers <= 4294967295
+  ensures result == (has_target && turn_matches && (!is_claude || steers <= 30))
+{
+  return has_target && turn_matches && !(is_claude && steers + 2 > 32);
+}
+
+pub fn continue_code(ended: bool, busy: bool, completed: bool, has_execution: bool, plan: bool, copied: bool, imported: bool, temporary: bool, run_as: bool, unavailable: bool, last_turn: bool, request_scoped: bool, engine_same: bool, mode_same: bool, has_budget: bool, budget_found: bool, budget_open: bool, budget_stopped: bool, waiting: bool) -> i64
+  ensures ((!ended || busy)) ==> result == 1
+  ensures (!(!ended || busy) && (!completed || !has_execution || plan)) ==> result == 2
+  ensures (!(!ended || busy) && !(!completed || !has_execution || plan) && (copied || imported || temporary || run_as || unavailable)) ==> result == 3
+  ensures (!(!ended || busy) && !(!completed || !has_execution || plan) && !(copied || imported || temporary || run_as || unavailable) && (!last_turn)) ==> result == 4
+  ensures (!(!ended || busy) && !(!completed || !has_execution || plan) && !(copied || imported || temporary || run_as || unavailable) && !(!last_turn) && (!request_scoped && (!engine_same || !mode_same))) ==> result == 5
+  ensures (!(!ended || busy) && !(!completed || !has_execution || plan) && !(copied || imported || temporary || run_as || unavailable) && !(!last_turn) && !(!request_scoped && (!engine_same || !mode_same)) && (has_budget && (!budget_found || !budget_open || budget_stopped))) ==> result == 6
+  ensures (!(!ended || busy) && !(!completed || !has_execution || plan) && !(copied || imported || temporary || run_as || unavailable) && !(!last_turn) && !(!request_scoped && (!engine_same || !mode_same)) && !(has_budget && (!budget_found || !budget_open || budget_stopped)) && (waiting)) ==> result == 7
+  ensures (!(!ended || busy) && !(!completed || !has_execution || plan) && !(copied || imported || temporary || run_as || unavailable) && !(!last_turn) && !(!request_scoped && (!engine_same || !mode_same)) && !(has_budget && (!budget_found || !budget_open || budget_stopped)) && !(waiting)) ==> result == 0
+{
+  if !ended || busy { return 1; }
+  if !completed || !has_execution || plan { return 2; }
+  if copied || imported || temporary || run_as || unavailable { return 3; }
+  if !last_turn { return 4; }
+  if !request_scoped && (!engine_same || !mode_same) { return 5; }
+  if has_budget && (!budget_found || !budget_open || budget_stopped) { return 6; }
+  if waiting { return 7; }
+  return 0;
+}
+
+pub fn spec_codes(ko: bool, budget: bool, sent_from: bool, request_scoped: bool, effort: bool, account: bool, mode: bool, no_parent_report: bool) -> i64
+  ensures (result / 1 % 2 == 1) == (!ko)
+  ensures (result / 2 % 2 == 1) == (budget)
+  ensures (result / 4 % 2 == 1) == (sent_from)
+  ensures (result / 8 % 2 == 1) == (request_scoped)
+  ensures (result / 16 % 2 == 1) == (request_scoped && effort)
+  ensures (result / 32 % 2 == 1) == (request_scoped && account)
+  ensures (result / 64 % 2 == 1) == (request_scoped && mode)
+  ensures (result / 128 % 2 == 1) == (no_parent_report)
+  ensures 0 <= result && result <= 255
+{
+  let flag_english: i64 = if !ko { 1 } else { 0 };
+  let flag_budget: i64 = if budget { 2 } else { 0 };
+  let flag_sent_from: i64 = if sent_from { 4 } else { 0 };
+  let flag_request_scoped: i64 = if request_scoped { 8 } else { 0 };
+  let flag_effort: i64 = if request_scoped && effort { 16 } else { 0 };
+  let flag_account: i64 = if request_scoped && account { 32 } else { 0 };
+  let flag_mode: i64 = if request_scoped && mode { 64 } else { 0 };
+  let flag_no_parent_report: i64 = if no_parent_report { 128 } else { 0 };
+  return flag_english + flag_budget + flag_sent_from + flag_request_scoped + flag_effort + flag_account + flag_mode + flag_no_parent_report;
+}

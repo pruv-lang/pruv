@@ -1,0 +1,257 @@
+// UTF-16 unit counting and guarded append follow browserquote.
+fn byte_units(byte: u8) -> usize
+    ensures result <= 2
+    ensures byte < 128 ==> result == 1
+{
+    if byte >= 240 { return 2; }
+    if byte < 128 || byte >= 192 { return 1; }
+    return 0;
+}
+
+fn append(take initial: String, text: str) -> String ! alloc
+    ensures len(result) >= len(initial)
+    ensures len(initial) + len(text) <= 1099511627776 ==> len(result) == len(initial) + len(text)
+    ensures forall k in 0..len(initial): result[k] == initial[k]
+    ensures len(initial) + len(text) <= 1099511627776 ==>
+        (forall k in 0..len(text): result[len(initial) + k] == text[k])
+{
+    let mut out: String = move initial;
+    if len(out) + len(text) <= 1099511627776 {
+        out = string_push_str(move out, text);
+    }
+    return move out;
+}
+
+fn line_end(text: str) -> usize
+    ensures result <= len(text) && is_char_boundary(text, i64(result))
+    ensures (forall k in 0..len(text): text[k] != 10) ==> result == len(text)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes)
+        decreases usize(len(bytes)) - i
+    {
+        if bytes[i] == 10 && is_char_boundary(text, i64(i)) { return i; }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn clip_end(line: str) -> usize
+    ensures result <= len(line) && is_char_boundary(line, i64(result))
+    ensures len(line) <= 200 ==> result == len(line)
+{
+    if len(line) <= 200 { return usize(len(line)); }
+    let bytes: ref [u8] = str_bytes(line);
+    let mut units: usize = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && units <= 2 * i
+        decreases usize(len(bytes)) - i
+    {
+        units = units + byte_units(u8(bytes[i]));
+        if units > 200 && is_char_boundary(line, i64(i)) { return i; }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn first_line_into(take initial: String, text: str) -> String ! alloc
+    ensures len(result) >= len(initial)
+    ensures forall k in 0..len(initial): result[k] == initial[k]
+    ensures len(initial) == 0 && len(text) <= 200 && (forall k in 0..len(text): text[k] != 10) ==>
+        string_eq(result, text)
+{
+    let mut out: String = move initial;
+    let stop: usize = line_end(text);
+    let line: ref str = subview(text, 0, i64(stop));
+    let end: usize = clip_end(line);
+    out = append(move out, subview(line, 0, i64(end)));
+    if end < usize(len(line)) { out = append(move out, "…"); }
+    return move out;
+}
+
+pub fn first_line(text: str) -> String ! alloc
+    ensures len(text) <= 200 && (forall k in 0..len(text): text[k] != 10) ==> string_eq(result, text)
+{
+    let out: String = string_new();
+    return first_line_into(move out, text);
+}
+
+pub fn list_code(is_array: bool, count: usize) -> i64
+    ensures (result == 0) == (is_array && 1 <= count && count <= 12)
+    ensures result == 0 || result == 1
+{
+    if !is_array || count == 0 || count > 12 { return 1; }
+    return 0;
+}
+
+pub fn batch_tab_code(defined: bool, is_string: bool, tab: str) -> i64
+    ensures result == 0 || result == 2
+    ensures !defined ==> result == 0
+    ensures defined && (!is_string || len(tab) == 0) ==> result == 2
+    ensures defined && is_string && 0 < len(tab) && len(tab) <= 200 ==> result == 0
+    ensures defined && is_string && len(tab) > 200 &&
+        (forall k in 0..len(tab): tab[k] < 128) ==> result == 2
+{
+    if !defined { return 0; }
+    if !is_string || len(tab) == 0 { return 2; }
+    if len(tab) <= 200 { return 0; }
+    let bytes: ref [u8] = str_bytes(tab);
+    let mut i: usize = 0;
+    let mut units: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && units <= 2 * i && units <= 200
+        invariant (forall k in 0..len(tab): tab[k] < 128) ==> units == i
+        decreases usize(len(bytes)) - i
+    {
+        units = units + byte_units(u8(bytes[i]));
+        if units > 200 { return 2; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn step_code(shape_ok: bool, tool: str, known_run_free: bool, args_ok: bool, parse_ok: bool) -> i64
+    ensures (result == 3) == !shape_ok
+    ensures (result == 4) == (shape_ok && (string_eq(tool, "browser_run") || string_eq(tool, "browser_handoff") || string_eq(tool, "browser_fill_login") || string_eq(tool, "browser_fill_profile") || string_eq(tool, "browser_evaluate")))
+    ensures shape_ok && result != 4 && !known_run_free ==> result == 5
+    ensures shape_ok && result != 4 && known_run_free && !args_ok ==> result == 6
+    ensures shape_ok && result != 4 && known_run_free && args_ok && !parse_ok ==> result == 7
+    ensures shape_ok && result != 4 && known_run_free && args_ok && parse_ok ==> result == 0
+{
+    if !shape_ok { return 3; }
+    if string_eq(tool, "browser_run") || string_eq(tool, "browser_handoff") || string_eq(tool, "browser_fill_login") || string_eq(tool, "browser_fill_profile") || string_eq(tool, "browser_evaluate") { return 4; }
+    if !known_run_free { return 5; }
+    if !args_ok { return 6; }
+    if !parse_ok { return 7; }
+    return 0;
+}
+
+pub fn probe_tab(takes_tab: bool, step_has_tab: bool, batch_defined: bool, index: usize) -> i64
+    ensures result == 0 || result == 1 || result == 2
+    ensures (result == 1) == (takes_tab && !step_has_tab && batch_defined)
+    ensures (result == 2) == (takes_tab && !step_has_tab && !batch_defined && index > 0)
+{
+    if !takes_tab || step_has_tab { return 0; }
+    if batch_defined { return 1; }
+    if index > 0 { return 2; }
+    return 0;
+}
+
+pub fn run_tab(step_has_tab: bool, previous_defined: bool, batch_defined: bool) -> i64
+    ensures step_has_tab ==> result == 0
+    ensures !step_has_tab && previous_defined ==> result == 1
+    ensures !step_has_tab && !previous_defined && batch_defined ==> result == 2
+    ensures !step_has_tab && !previous_defined && !batch_defined ==> result == 3
+{
+    if step_has_tab { return 0; }
+    if previous_defined { return 1; }
+    if batch_defined { return 2; }
+    return 3;
+}
+
+pub fn outcome_continues(has_state: bool, outcome: i64) -> bool
+    ensures result == (has_state && (outcome == 1 || outcome == 2))
+{
+    return has_state && (outcome == 1 || outcome == 2);
+}
+
+pub fn head_code(cancelled: bool, halted: bool) -> i64
+    ensures cancelled ==> result == 2
+    ensures !cancelled && halted ==> result == 1
+    ensures !cancelled && !halted ==> result == 0
+{
+    if cancelled { return 2; }
+    if halted { return 1; }
+    return 0;
+}
+
+pub fn result_failed(ran: usize, cancelled: bool, halted: bool, last_error: bool) -> bool
+    ensures result == (ran == 0 || cancelled || halted || last_error)
+{
+    return ran == 0 || cancelled || halted || last_error;
+}
+
+fn step_prefix(take initial: String, index: usize, tool: str) -> String ! alloc
+    requires index < 12
+    ensures len(result) >= len(initial)
+    ensures len(result) >= 1099511627750 || len(result) >= len(initial) + 4
+    ensures index == 0 && len(initial) == 0 && len(tool) == 0 ==> len(result) == 6
+    ensures forall k in 0..len(initial): result[k] == initial[k]
+{
+    let mut out: String = move initial;
+    out = append(move out, "\n");
+    if len(out) <= 1099511627756 {
+        out = string_push_int(move out, i64(index) + 1);
+    }
+    out = append(move out, ". ");
+    out = append(move out, tool);
+    return append(move out, ": ");
+}
+
+pub fn run_text(head: str, tools: Vec<String>, texts: Vec<String>, event_counts: [i64],
+                events: Vec<String>, not_run: str, last_header: str) -> String ! alloc
+    requires len(head) <= 1099511627700
+    requires len(texts) <= len(tools) && len(tools) <= 12 && len(texts) <= len(event_counts)
+    ensures len(result) >= len(head)
+    ensures forall k in 0..len(head): result[k] == head[k]
+    ensures len(texts) == 0 ==> len(result) >= len(head) + 4 * len(tools)
+    ensures len(texts) == 0 && len(tools) == 0 ==> string_eq(result, head)
+    ensures len(texts) == 0 && len(tools) == 1 && len(tools[0]) == 0 &&
+        len(head) == 0 && len(not_run) == 0 ==> len(result) == 6
+{
+    let mut out: String = string_new();
+    out = append(move out, head);
+    let ran: usize = usize(len(texts));
+    let mut event: usize = 0;
+    let mut i: usize = 0;
+    while i < ran
+        invariant i <= ran && event <= len(events)
+        invariant ran == 0 ==> len(out) == len(head)
+        invariant len(out) >= len(head)
+        invariant forall k in 0..len(head): out[k] == head[k]
+        decreases ran - i
+    {
+        out = step_prefix(move out, i, vec_get::<String>(tools, i64(i)));
+        out = first_line_into(move out, vec_get::<String>(texts, i64(i)));
+        if i + 1 < ran {
+            let mut j: i64 = 0;
+            while j < event_counts[i] && event < usize(len(events))
+                invariant j >= 0 && event <= len(events)
+                invariant len(out) >= len(head)
+                invariant forall k in 0..len(head): out[k] == head[k]
+                decreases usize(len(events)) - event
+            {
+                out = append(move out, "\n   ");
+                out = append(move out, vec_get::<String>(events, i64(event)));
+                event = event + 1;
+                j = j + 1;
+            }
+        }
+        i = i + 1;
+    }
+    i = ran;
+    while i < usize(len(tools))
+        invariant ran <= i && i <= len(tools)
+        invariant len(out) >= len(head)
+        invariant forall k in 0..len(head): out[k] == head[k]
+        invariant ran == 0 && i == 0 ==> len(out) == len(head)
+        invariant ran == 0 ==> len(out) >= len(head) + 4 * i64(i)
+        invariant ran == 0 && i == 1 && len(tools) == 1 && len(tools[0]) == 0 &&
+            len(head) == 0 && len(not_run) == 0 ==> len(out) == 6
+        decreases usize(len(tools)) - i
+    {
+        out = step_prefix(move out, i, vec_get::<String>(tools, i64(i)));
+        out = append(move out, not_run);
+        i = i + 1;
+    }
+    if ran > 0 {
+        out = append(move out, "\n\n");
+        out = append(move out, last_header);
+        out = append(move out, "\n");
+        out = append(move out, vec_get::<String>(texts, i64(ran - 1)));
+    }
+    return move out;
+}
