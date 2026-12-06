@@ -1,0 +1,135 @@
+pub struct CardDecision {
+    choices: i64,
+    available: usize,
+}
+
+pub fn choices_for(state: i64) -> i64
+    ensures state == 0 ==> result == 12
+    ensures (state == 1 || state == 3) ==> result == 324
+    ensures state == 2 ==> result == 234
+    ensures state == 4 ==> result == 2
+    ensures (state < 0 || state > 4) ==> result == 0
+{
+    if state == 0 { return 12; }
+    if state == 1 || state == 3 { return 324; }
+    if state == 2 { return 234; }
+    if state == 4 { return 2; }
+    return 0;
+}
+
+pub fn choice_ok(state: i64, choice: i64) -> bool
+    ensures result == ((0 <= state && state <= 4 && choice == 2) || (state == 0 && choice == 1) || (1 <= state && state <= 3 && (choice == 3 || choice == 4)))
+{
+    return (0 <= state && state <= 4 && choice == 2)
+        || (state == 0 && choice == 1)
+        || (1 <= state && state <= 3 && (choice == 3 || choice == 4));
+}
+
+pub fn item_state(origin: i64, same_update: i64, existing: i64) -> i64
+    ensures origin == 1 && same_update == 1 ==> result == 2
+    ensures origin == 1 && same_update != 1 ==> result == 3
+    ensures origin != 1 && existing == 1 ==> result == 1
+    ensures origin != 1 && existing != 1 ==> result == 0
+{
+    if origin == 1 {
+        if same_update == 1 { return 2; }
+        return 3;
+    }
+    if existing == 1 { return 1; }
+    return 0;
+}
+
+pub fn card_decision(too_large: i64, existing: i64, available: usize, state: i64) -> CardDecision
+    ensures (too_large == 1 || (existing == 0 && available <= 1024)) ==> result.choices == 2
+    ensures ((too_large == 1 || (existing == 0 && available <= 1024)) || existing != 0) ==> result.available == available
+    ensures !(too_large == 1 || (existing == 0 && available <= 1024)) && existing == 0 ==> result.available == available - 1
+    ensures !(too_large == 1 || (existing == 0 && available <= 1024)) && state == 0 ==> result.choices == 12
+    ensures !(too_large == 1 || (existing == 0 && available <= 1024)) && (state == 1 || state == 3) ==> result.choices == 324
+    ensures !(too_large == 1 || (existing == 0 && available <= 1024)) && state == 2 ==> result.choices == 234
+    ensures !(too_large == 1 || (existing == 0 && available <= 1024)) && state == 4 ==> result.choices == 2
+    ensures !(too_large == 1 || (existing == 0 && available <= 1024)) && (state < 0 || state > 4) ==> result.choices == 0
+{
+    if too_large == 1 || (existing == 0 && available <= 1024) {
+        return CardDecision { choices: 2, available: available };
+    }
+    if existing == 0 {
+        return CardDecision { choices: choices_for(state), available: available - 1 };
+    }
+    return CardDecision { choices: choices_for(state), available: available };
+}
+
+fn duplicate(keys: [i64]) -> bool
+    ensures result == (exists a in 0..len(keys): exists b in 0..a: keys[a] == keys[b])
+{
+    let mut i: i64 = 0;
+    while i < len(keys)
+        invariant 0 <= i && i <= len(keys)
+        invariant forall a in 0..i: forall b in 0..a: keys[a] != keys[b]
+        decreases len(keys) - i
+    {
+        let mut j: i64 = 0;
+        while j < i
+            invariant 0 <= j && j <= i
+            invariant forall a in 0..i: forall b in 0..a: keys[a] != keys[b]
+            invariant forall b in 0..j: keys[i] != keys[b]
+            decreases i - j
+        {
+            if keys[i] == keys[j] { return true; }
+            j = j + 1;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn item_result(key: i64, choice: i64, item_keys: [i64], states: [i64]) -> i64
+    requires len(item_keys) == len(states)
+    ensures (result == 0) == (exists k in 0..len(item_keys): item_keys[k] == key && ((0 <= states[k] && states[k] <= 4 && choice == 2) || (states[k] == 0 && choice == 1) || (1 <= states[k] && states[k] <= 3 && (choice == 3 || choice == 4))))
+    ensures (result == 2) == (forall k in 0..len(item_keys): item_keys[k] != key)
+    ensures (result == 3) == ((exists k in 0..len(item_keys): item_keys[k] == key) &&
+        (forall k in 0..len(item_keys): item_keys[k] != key || !((0 <= states[k] && states[k] <= 4 && choice == 2) || (states[k] == 0 && choice == 1) || (1 <= states[k] && states[k] <= 3 && (choice == 3 || choice == 4)))))
+    ensures result == 0 || result == 2 || result == 3
+{
+    let mut found: bool = false;
+    let mut j: i64 = 0;
+    while j < len(item_keys)
+        invariant 0 <= j && j <= len(item_keys)
+        invariant found == (exists k in 0..j: item_keys[k] == key)
+        invariant forall k in 0..j: item_keys[k] != key || !((0 <= states[k] && states[k] <= 4 && choice == 2) || (states[k] == 0 && choice == 1) || (1 <= states[k] && states[k] <= 3 && (choice == 3 || choice == 4)))
+        decreases len(item_keys) - j
+    {
+        if item_keys[j] == key {
+            if choice_ok(states[j], choice) { return 0; }
+            found = true;
+        }
+        j = j + 1;
+    }
+    if found { return 3; }
+    return 2;
+}
+
+pub fn chosen_valid(keys: [i64], choices: [i64], item_keys: [i64], states: [i64]) -> i64
+    requires len(keys) == len(choices)
+    requires len(item_keys) == len(states)
+    ensures (result == 1) == (exists a in 0..len(keys): exists b in 0..a: keys[a] == keys[b])
+    ensures (result == 0) == ((forall a in 0..len(keys): forall b in 0..a: keys[a] != keys[b]) && (forall a in 0..len(keys): (exists k in 0..len(item_keys): item_keys[k] == keys[a] && ((0 <= states[k] && states[k] <= 4 && choices[a] == 2) || (states[k] == 0 && choices[a] == 1) || (1 <= states[k] && states[k] <= 3 && (choices[a] == 3 || choices[a] == 4))))))
+    ensures result == 2 ==> (exists i in 0..len(keys): (forall a in 0..i: (exists k in 0..len(item_keys): item_keys[k] == keys[a] && ((0 <= states[k] && states[k] <= 4 && choices[a] == 2) || (states[k] == 0 && choices[a] == 1) || (1 <= states[k] && states[k] <= 3 && (choices[a] == 3 || choices[a] == 4))))) &&
+        (forall k in 0..len(item_keys): item_keys[k] != keys[i]))
+    ensures result == 3 ==> (exists i in 0..len(keys): (forall a in 0..i: (exists k in 0..len(item_keys): item_keys[k] == keys[a] && ((0 <= states[k] && states[k] <= 4 && choices[a] == 2) || (states[k] == 0 && choices[a] == 1) || (1 <= states[k] && states[k] <= 3 && (choices[a] == 3 || choices[a] == 4))))) &&
+        (exists k in 0..len(item_keys): item_keys[k] == keys[i]) && !(exists k in 0..len(item_keys): item_keys[k] == keys[i] && ((0 <= states[k] && states[k] <= 4 && choices[i] == 2) || (states[k] == 0 && choices[i] == 1) || (1 <= states[k] && states[k] <= 3 && (choices[i] == 3 || choices[i] == 4)))))
+    ensures 0 <= result && result <= 3
+{
+    if duplicate(keys) { return 1; }
+    let mut i: i64 = 0;
+    while i < len(keys)
+        invariant 0 <= i && i <= len(keys)
+        invariant forall a in 0..len(keys): forall b in 0..a: keys[a] != keys[b]
+        invariant forall a in 0..i: (exists k in 0..len(item_keys): item_keys[k] == keys[a] && ((0 <= states[k] && states[k] <= 4 && choices[a] == 2) || (states[k] == 0 && choices[a] == 1) || (1 <= states[k] && states[k] <= 3 && (choices[a] == 3 || choices[a] == 4))))
+        decreases len(keys) - i
+    {
+        let code: i64 = item_result(keys[i], choices[i], item_keys, states);
+        if code != 0 { return code; }
+        i = i + 1;
+    }
+    return 0;
+}
