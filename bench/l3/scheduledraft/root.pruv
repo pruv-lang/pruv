@@ -1,0 +1,390 @@
+struct Span { start: usize, end: usize }
+
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] == 97 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> result == 0
+{
+    if space_width(text, hi - 1) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 ==> result == 0
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        invariant len(text) == 1 && text[0] == 97 && lo == 0 ==> start == 0
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> result == 1
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        invariant len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> end == 1
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+fn trim_span(text: str, lo: usize, hi: usize) -> Span
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result.start && result.start <= result.end && result.end <= hi
+    ensures is_char_boundary(text, i64(result.start)) && is_char_boundary(text, i64(result.end))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> result.start == 0 && result.end == 1
+{
+    let start: usize = trim_start(text, lo, hi);
+    let end: usize = trim_end(text, start, hi);
+    return Span { start: start, end: end };
+}
+
+fn has_text(text: str) -> bool
+    ensures result ==> len(text) > 0
+    ensures len(text) == 0 ==> !result
+    ensures string_eq(text, "a") ==> result
+{
+    let span: Span = trim_span(text, 0, usize(len(text)));
+    return span.start < span.end;
+}
+
+fn list(text: str, authors: bool) -> Vec<i64> ! alloc
+    ensures len(result) % 2 == 0
+    ensures forall k in 0..(len(result) / 2): 0 <= result[2 * k] && result[2 * k] <= result[2 * k + 1] && result[2 * k + 1] <= len(text)
+    ensures len(text) == 0 ==> len(result) == 0
+    ensures forall k in 0..(len(result) / 2): !authors ==> result[2 * k] < result[2 * k + 1]
+{
+    let b: ref [u8] = str_bytes(text);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut lo: usize = 0;
+    let mut hi: usize = 0;
+    let mut done: i64 = 0;
+    while done == 0
+        invariant 0 <= done && done <= 1
+        invariant lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+        invariant done == 0 ==> len(seen) <= len(out) && len(out) <= i64(lo)
+        invariant len(text) == 0 ==> len(out) == 0
+        invariant len(out) % 2 == 0
+        invariant forall k in 0..(len(out) / 2): 0 <= out[2 * k] && out[2 * k] <= out[2 * k + 1] && out[2 * k + 1] <= len(text)
+        invariant forall k in 0..(len(out) / 2): !authors ==> out[2 * k] < out[2 * k + 1]
+        decreases 2 * (len(text) - i64(hi)) + 1 - done
+    {
+        if hi == usize(len(b)) || b[hi] == 44 {
+            assert is_char_boundary(text, i64(hi));
+            let span: Span = trim_span(text, lo, hi);
+            if span.start < span.end {
+                let fresh: bool = set_insert::<ref str>(inout seen, subview(text, i64(span.start), i64(span.end)));
+                if fresh {
+                    let mut start: usize = span.start;
+                    if authors && b[start] == 64 { start = start + 1; }
+                    out = vec_push::<i64>(move out, i64(start));
+                    out = vec_push::<i64>(move out, i64(span.end));
+                }
+            }
+            if hi == usize(len(b)) {
+                done = 1;
+            } else {
+                hi = hi + 1;
+                lo = hi;
+            }
+        } else {
+            hi = hi + 1;
+        }
+    }
+    return move out;
+}
+
+pub fn split_list(text: str) -> Vec<i64> ! alloc
+    ensures len(result) % 2 == 0
+    ensures forall k in 0..(len(result) / 2): 0 <= result[2 * k] && result[2 * k] < result[2 * k + 1] && result[2 * k + 1] <= len(text)
+    ensures len(text) == 0 ==> len(result) == 0
+{ return list(text, false); }
+pub fn author_list(text: str) -> Vec<i64> ! alloc
+    ensures len(result) % 2 == 0
+    ensures forall k in 0..(len(result) / 2): 0 <= result[2 * k] && result[2 * k] <= result[2 * k + 1] && result[2 * k + 1] <= len(text)
+    ensures len(text) == 0 ==> len(result) == 0
+{ return list(text, true); }
+
+fn decimal(b: [u8], span: Span, limit: usize) -> i64
+    requires span.start <= span.end && span.end <= usize(len(b))
+    requires 1 <= limit && limit <= 86400
+    ensures 0 <= result && result <= i64(limit)
+{
+    let mut i: usize = span.start;
+    let mut n: usize = 0;
+    while i < span.end
+        invariant span.start <= i && i <= span.end
+        invariant n <= limit
+        decreases span.end - i
+    {
+        let byte: u8 = b[i];
+        if byte < 48 || byte > 57 { return 0; }
+        n = n * 10 + usize(byte - 48);
+        if n > limit { return 0; }
+        i = i + 1;
+    }
+    return i64(n);
+}
+
+fn line_error(b: [u8], span: Span, strict: bool) -> bool
+    requires span.start <= span.end && span.end <= usize(len(b))
+    ensures len(b) == 1 && b[0] == 97 ==> !result
+{
+    let mut i: usize = span.start;
+    while i < span.end
+        invariant span.start <= i && i <= span.end
+        decreases span.end - i
+    {
+        let byte: u8 = b[i];
+        if byte == 10 || byte == 13 { return true; }
+        if strict {
+            if (byte < 32 && byte != 9) || byte == 127 { return true; }
+            if byte == 194 && span.end - i >= 2 && 128 <= b[i + 1] && b[i + 1] <= 159 { return true; }
+            if byte == 226 && span.end - i >= 3 && b[i + 1] == 128
+                && (b[i + 2] == 168 || b[i + 2] == 169) { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn exceeds(b: [u8], span: Span, limit: i64, utf16: bool) -> bool
+    requires span.start <= span.end && span.end <= usize(len(b))
+    requires 1 <= limit && limit <= 2000
+    ensures len(b) == 1 && b[0] == 97 ==> !result
+{
+    let mut i: usize = span.start;
+    let mut count: i64 = 0;
+    while i < span.end
+        invariant span.start <= i && i <= span.end
+        invariant 0 <= count && count <= limit
+        invariant len(b) == 1 && b[0] == 97 && i < span.end ==> count == 0
+        decreases span.end - i
+    {
+        let byte: u8 = b[i];
+        if byte < 128 || byte >= 192 {
+            count = count + 1;
+            if utf16 && byte >= 240 { count = count + 1; }
+            if count > limit { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn timed_check(kind: i64, date: str, time: str, minute: i64) -> i64
+    ensures result == 0 || (3 <= result && result <= 5)
+    ensures kind == 0 ==> ((result == 0) == (len(date) > 0 && len(time) > 0))
+    ensures kind == 1 ==> ((result == 0) == (0 <= minute && minute <= 59))
+    ensures kind != 0 && kind != 1 ==> ((result == 0) == (len(time) > 0))
+{
+    if kind == 0 {
+        if len(date) == 0 || len(time) == 0 { return 3; }
+    } else if kind == 1 {
+        if minute < 0 || minute > 59 { return 4; }
+    } else if len(time) == 0 {
+        return 5;
+    }
+    return 0;
+}
+
+pub struct TaskResult { code: i64, every_seconds: i64, timeout_seconds: i64 }
+
+fn task_error(code: i64) -> TaskResult
+    ensures result.code == code && result.every_seconds == 0 && result.timeout_seconds == 0
+{
+    return TaskResult { code: code, every_seconds: 0, timeout_seconds: 0 };
+}
+
+pub fn task_check(name: str, project: str, woken: bool, kind: i64, date: str, time: str,
+                  minute: i64, every: str, is_local: bool, timeout: str,
+                  command_state: i64, saved_script: bool, command: str) -> TaskResult
+    ensures 0 <= result.code && result.code <= 13
+    ensures result.code != 0 ==> result.every_seconds == 0 && result.timeout_seconds == 0
+    ensures result.code == 0 ==> len(name) > 0 && len(project) > 0 && len(command) > 0
+    ensures result.code == 0 && !woken && kind == 0 ==> len(date) > 0 && len(time) > 0
+    ensures result.code == 0 && !woken && kind == 1 ==> 0 <= minute && minute <= 59
+    ensures result.code == 0 && !woken && kind != 0 && kind != 1 && kind != 5 ==> len(time) > 0
+    ensures result.code == 0 && !woken && kind == 5 ==> 1 <= result.every_seconds && result.every_seconds <= 86400
+    ensures result.code == 0 && (woken || kind != 5) ==> result.every_seconds == 0
+    ensures result.code == 0 && is_local ==> 1 <= result.timeout_seconds && result.timeout_seconds <= 3600
+    ensures result.code == 0 && !is_local ==> result.timeout_seconds == 0
+    ensures len(name) == 0 ==> result.code == 1
+    ensures string_eq(name, "a") && len(project) > 0 && woken && is_local && len(timeout) == 0 && command_state == 0 && string_eq(command, "a") ==> result.code == 0 && result.timeout_seconds == 60
+{
+    if !has_text(name) { return task_error(1); }
+    if len(project) == 0 { return task_error(2); }
+    let mut every_seconds: i64 = 0;
+    if !woken {
+        if kind == 5 {
+            let bytes: ref [u8] = str_bytes(every);
+            let span: Span = trim_span(every, 0, usize(len(bytes)));
+            every_seconds = decimal(bytes, span, 86400);
+            if every_seconds == 0 { return task_error(6); }
+        } else {
+            let code: i64 = timed_check(kind, date, time, minute);
+            if code != 0 { return task_error(code); }
+        }
+    }
+    let mut timeout_seconds: i64 = 0;
+    if is_local {
+        let bytes: ref [u8] = str_bytes(timeout);
+        let span: Span = trim_span(timeout, 0, usize(len(bytes)));
+        if span.start == span.end {
+            timeout_seconds = 60;
+        } else {
+            timeout_seconds = decimal(bytes, span, 3600);
+            if timeout_seconds == 0 { return task_error(7); }
+        }
+    }
+    if command_state == 1 {
+        if saved_script { return task_error(9); }
+        return task_error(8);
+    }
+    if command_state == 2 { return task_error(10); }
+    let bytes: ref [u8] = str_bytes(command);
+    let span: Span = trim_span(command, 0, usize(len(bytes)));
+    if span.start == span.end { return task_error(11); }
+    if line_error(bytes, span, true) { return task_error(12); }
+    if exceeds(bytes, span, 2000, true) { return task_error(13); }
+    return TaskResult { code: 0, every_seconds: every_seconds, timeout_seconds: timeout_seconds };
+}
+
+pub struct AiResult { code: i64, max_runs: i64, flags: i64 }
+
+fn ai_error(code: i64) -> AiResult
+    ensures result.code == code && result.max_runs == 0 && result.flags == 0
+{
+    return AiResult { code: code, max_runs: 0, flags: 0 };
+}
+
+pub fn ai_check(name: str, prompt: str, project: str, kind: i64, is_git: bool,
+                event: i64, labels: str, date: str, time: str, minute: i64,
+                pick_problem: bool, account_unset: bool, check_locked: bool,
+                precheck_state: i64, precheck: str, attach: bool, editing: bool,
+                branch: str, drafts: bool, stop_max: str, stop_date: str,
+                stop_time: str, saved_until_present: bool, saved_date: str,
+                saved_time: str, stop_when: str) -> AiResult ! alloc
+    ensures result.code == 0 || (1 <= result.code && result.code <= 5) || (14 <= result.code && result.code <= 25)
+    ensures result.code != 0 ==> result.max_runs == 0 && result.flags == 0
+    ensures result.code == 0 ==> len(name) > 0 && len(prompt) > 0 && len(project) > 0
+    ensures result.code == 0 && kind == 0 ==> len(date) > 0 && len(time) > 0
+    ensures result.code == 0 && kind == 1 ==> 0 <= minute && minute <= 59
+    ensures result.code == 0 && kind != 0 && kind != 1 && kind != 5 ==> len(time) > 0
+    ensures result.code == 0 && kind == 5 ==> is_git
+    ensures 0 <= result.max_runs && result.max_runs <= 999 && 0 <= result.flags && result.flags <= 255
+    ensures len(name) == 0 ==> result.code == 1
+    ensures string_eq(name, "a") && string_eq(prompt, "a") && len(project) > 0 && kind == 0 && len(date) > 0 && len(time) > 0 && !pick_problem && !account_unset ==> result.code == 0 && result.max_runs == 0 && result.flags == 0
+{
+    if !has_text(name) { return ai_error(1); }
+    if !has_text(prompt) { return ai_error(14); }
+    if len(project) == 0 { return ai_error(2); }
+    let mut flags: i64 = 0;
+    if kind == 5 {
+        if !is_git { return ai_error(15); }
+        let label_spans: Vec<i64> = split_list(labels);
+        if event == 2 && len(label_spans) == 0 { return ai_error(16); }
+        if event != 2 && has_text(branch) { flags = flags + 1; }
+        if event == 0 && drafts { flags = flags + 2; }
+    } else {
+        let code: i64 = timed_check(kind, date, time, minute);
+        if code != 0 { return ai_error(code); }
+    }
+    if pick_problem { return ai_error(17); }
+    if account_unset { return ai_error(18); }
+    if !check_locked && kind != 0 && kind != 5 {
+        if precheck_state == 1 { return ai_error(19); }
+        if precheck_state == 2 { return ai_error(20); }
+        let bytes: ref [u8] = str_bytes(precheck);
+        let span: Span = trim_span(precheck, 0, usize(len(bytes)));
+        if line_error(bytes, span, false) { return ai_error(21); }
+        if exceeds(bytes, span, 2000, true) { return ai_error(22); }
+        if span.start < span.end {
+            flags = flags + 4;
+            if attach { flags = flags + 8; }
+        } else if editing {
+            flags = flags + 16;
+        }
+    }
+    let mut max_runs: i64 = 0;
+    if kind != 0 {
+        let bytes: ref [u8] = str_bytes(stop_max);
+        let span: Span = trim_span(stop_max, 0, usize(len(bytes)));
+        if span.start < span.end {
+            max_runs = decimal(bytes, span, 999);
+            if max_runs == 0 { return ai_error(23); }
+        }
+        if len(stop_date) != 0 || len(stop_time) != 0 {
+            if len(stop_date) == 0 || len(stop_time) == 0 { return ai_error(24); }
+            if saved_until_present && string_eq(saved_date, stop_date) && string_eq(saved_time, stop_time) {
+                flags = flags + 32;
+            } else {
+                flags = flags + 64;
+            }
+        }
+        let when_bytes: ref [u8] = str_bytes(stop_when);
+        let when_span: Span = trim_span(stop_when, 0, usize(len(when_bytes)));
+        if when_span.start < when_span.end {
+            if exceeds(when_bytes, when_span, 500, false) { return ai_error(25); }
+            flags = flags + 128;
+        }
+    }
+    return AiResult { code: 0, max_runs: max_runs, flags: flags };
+}
+
+pub fn chat_choice(chat: str, missing_id: str) -> i64
+    ensures 0 <= result && result <= 4
+    ensures string_eq(chat, "new") ==> result == 0
+    ensures string_eq(chat, "none") ==> result == 1
+    ensures len(chat) == 0 ==> result == 4
+{
+    if string_eq(chat, "new") { return 0; }
+    if string_eq(chat, "none") { return 1; }
+    if string_eq(chat, "missing") && len(missing_id) != 0 { return 2; }
+    let bytes: ref [u8] = str_bytes(chat);
+    if usize(len(bytes)) >= 2 && bytes[0] == 115 && bytes[1] == 58 { return 3; }
+    return 4;
+}
