@@ -1,0 +1,229 @@
+// Pure decisions from Lair 8bd72631.
+fn held_slot(groups: [i64], held: [i64], g: i64) -> i64
+    requires forall q in 0..len(held): 0 <= held[q] && held[q] < len(groups)
+    requires forall q in 0..len(held): (forall p in q+1..len(held): groups[held[q]] != groups[held[p]])
+    ensures 0 <= result && result <= len(held)
+    ensures forall q in 0..len(held): groups[held[q]] == g ==> q == result
+    ensures result < len(held) ==> groups[held[result]] == g
+    ensures forall q in 0..result: groups[held[q]] != g
+{
+    let mut slot: i64 = 0;
+    while slot < len(held)
+        invariant 0 <= slot && slot <= len(held)
+        invariant forall q in 0..slot: groups[held[q]] != g
+        decreases len(held) - slot
+    {
+        if groups[held[slot]] == g { return slot; }
+        slot = slot + 1;
+    }
+    return len(held);
+}
+
+pub fn radio_keep(groups: [i64], checked: [bool]) -> Vec<i64> ! alloc
+    requires len(groups) == len(checked)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(groups)
+    ensures forall q in 1..len(result): result[q - 1] < result[q]
+    ensures forall q in 0..len(result): groups[result[q]] < 0 || (forall k in 0..len(groups): groups[k] == groups[result[q]] ==> ((!checked[result[q]] ==> !checked[k]) && (k < result[q] ==> checked[result[q]] && !checked[k])))
+    ensures forall k in 0..len(groups): groups[k] < 0 ==> (exists q in 0..len(result): result[q] == k)
+    ensures forall k in 0..len(groups): groups[k] >= 0 ==> (exists q in 0..len(result): groups[result[q]] == groups[k])
+{
+    let n: i64 = len(groups);
+    let mut held: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(held) <= i
+        invariant forall q in 0..len(held): 0 <= held[q] && held[q] < i
+        invariant forall q in 0..len(held): groups[held[q]] >= 0 && (forall k in 0..i: groups[k] == groups[held[q]] ==> ((!checked[held[q]] ==> !checked[k]) && (k < held[q] ==> checked[held[q]] && !checked[k])))
+        invariant forall k in 0..i: groups[k] >= 0 ==> (exists q in 0..len(held): groups[held[q]] == groups[k])
+        invariant forall q in 0..len(held): (forall p in q+1..len(held): groups[held[q]] != groups[held[p]])
+        decreases n - i
+    {
+        let g: i64 = groups[i];
+        if g >= 0 {
+            let slot: i64 = held_slot(groups, held, g);
+            if slot == len(held) {
+                held = vec_push::<i64>(move held, i);
+            } else {
+                let prior: i64 = vec_get::<i64>(held, slot);
+                if checked[i] && !checked[prior] {
+                    let replaced: i64 = replace(inout held[slot], i);
+                }
+            }
+        }
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, n);
+    i = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(out) <= i
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i
+        invariant forall q in 1..len(out): out[q - 1] < out[q]
+        invariant forall q in 0..len(out): groups[out[q]] < 0 || (forall k in 0..n: groups[k] == groups[out[q]] ==> ((!checked[out[q]] ==> !checked[k]) && (k < out[q] ==> checked[out[q]] && !checked[k])))
+        invariant forall k in 0..i: (forall q in 0..len(out): out[q] != k) ==> groups[k] >= 0 && (forall p in 0..len(held): held[p] != k)
+        decreases n - i
+    {
+        let g: i64 = groups[i];
+        let keep: bool = g < 0 || vec_get::<i64>(held, held_slot(groups, held, g)) == i;
+        assert g < 0 ==> keep;
+        assert !keep ==> (forall p in 0..len(held): held[p] != i);
+        if keep {
+            ghost let end: i64 = len(out);
+            out = vec_push::<i64>(move out, i);
+            assert out[end] == i;
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn top_in(in_doc: [bool]) -> i64
+    ensures -1 <= result && result < len(in_doc)
+    ensures result >= 0 ==> in_doc[result]
+    ensures forall k in result+1..len(in_doc): !in_doc[k]
+{
+    let mut i: i64 = len(in_doc);
+    while i > 0
+        invariant 0 <= i && i <= len(in_doc)
+        invariant forall k in i..len(in_doc): !in_doc[k]
+        decreases i
+    {
+        i = i - 1;
+        if in_doc[i] { return i; }
+    }
+    return -1;
+}
+
+pub fn want_children(children: [i64], overlay_free: [bool], top: i64) -> Vec<i64> ! alloc
+    requires len(children) == len(overlay_free)
+    ensures forall q in 0..len(result): (exists k in 0..len(children): result[q] == children[k] && children[k] != top && !overlay_free[k])
+    ensures forall k in 0..len(children): children[k] != top && !overlay_free[k] ==> (exists q in 0..len(result): result[q] == children[k])
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(children)
+        invariant 0 <= i && i <= len(children) && len(out) <= i
+        invariant forall q in 0..len(out): (exists k in 0..i: out[q] == children[k] && children[k] != top && !overlay_free[k])
+        invariant forall k in 0..i: children[k] != top && !overlay_free[k] ==> (exists q in 0..len(out): out[q] == children[k])
+        decreases len(children) - i
+    {
+        let id: i64 = children[i];
+        if id != top && !overlay_free[i] {
+            out = vec_push::<i64>(move out, id);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn has_id(ids: [i64], x: i64) -> bool
+    ensures result == (exists k in 0..len(ids): ids[k] == x)
+{
+    let mut i: i64 = 0;
+    while i < len(ids)
+        invariant 0 <= i && i <= len(ids)
+        invariant forall k in 0..i: ids[k] != x
+        decreases len(ids) - i
+    {
+        if ids[i] == x { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn missing_from(list: [i64], other: [i64]) -> Vec<i64> ! alloc
+    ensures forall q in 0..len(result): (exists k in 0..len(list): result[q] == list[k] && (forall j in 0..len(other): other[j] != list[k]))
+    ensures forall k in 0..len(list): (forall j in 0..len(other): other[j] != list[k]) ==> (exists q in 0..len(result): result[q] == list[k])
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(list)
+        invariant 0 <= i && i <= len(list) && len(out) <= i
+        invariant forall q in 0..len(out): (exists k in 0..i: out[q] == list[k] && (forall j in 0..len(other): other[j] != list[k]))
+        invariant forall k in 0..i: (forall j in 0..len(other): other[j] != list[k]) ==> (exists q in 0..len(out): out[q] == list[k])
+        decreases len(list) - i
+    {
+        let id: i64 = list[i];
+        if !has_id(other, id) {
+            out = vec_push::<i64>(move out, id);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn block_unmark(want: [i64], marked: [i64]) -> Vec<i64> ! alloc
+    ensures forall q in 0..len(result): (exists k in 0..len(marked): result[q] == marked[k] && (forall j in 0..len(want): want[j] != marked[k]))
+    ensures forall k in 0..len(marked): (forall j in 0..len(want): want[j] != marked[k]) ==> (exists q in 0..len(result): result[q] == marked[k])
+{
+    return missing_from(marked, want);
+}
+
+pub fn block_mark(want: [i64], marked: [i64]) -> Vec<i64> ! alloc
+    ensures forall q in 0..len(result): (exists k in 0..len(want): result[q] == want[k] && (forall j in 0..len(marked): marked[j] != want[k]))
+    ensures forall k in 0..len(want): (forall j in 0..len(marked): marked[j] != want[k]) ==> (exists q in 0..len(result): result[q] == want[k])
+{
+    return missing_from(want, marked);
+}
+
+pub fn is_top_modal(is_top: bool, has_active: bool, active_is_body: bool, overlay_contains: bool) -> bool
+    ensures result == (is_top && (!has_active || active_is_body || overlay_contains))
+{
+    return is_top && (!has_active || active_is_body || overlay_contains);
+}
+
+pub fn tab_wrap(shift: bool, active: i64, count: i64) -> i64
+    requires 0 <= count && -1 <= active && active < count
+    ensures count == 0 ==> result == -1
+    ensures count > 0 && shift && active == 0 ==> result == count - 1
+    ensures count > 0 && !shift && active == count - 1 ==> result == 0
+    ensures count > 0 && (shift && active != 0 || !shift && active != count - 1) ==> result == -1
+{
+    if count == 0 { return -1; }
+    if shift && active == 0 { return count - 1; }
+    if !shift && active == count - 1 { return 0; }
+    return -1;
+}
+
+pub fn release_none() -> i64 ensures result == 0 { return 0; }
+pub fn release_keep() -> i64 ensures result == 1 { return 1; }
+pub fn release_previous() -> i64 ensures result == 2 { return 2; }
+pub fn release_below_first() -> i64 ensures result == 3 { return 3; }
+pub fn release_ready() -> i64 ensures result == 4 { return 4; }
+
+pub fn release_focus(released: bool, was_top: bool, has_below: bool, has_previous: bool,
+                     below_contains_previous: bool, below_focusables: i64) -> i64
+    requires 0 <= below_focusables
+    ensures released ==> result == 0
+    ensures !released && !was_top ==> result == 1
+    ensures !released && was_top && !has_below ==> result == 4
+    ensures !released && was_top && has_below && has_previous && below_contains_previous ==> result == 2
+    ensures !released && was_top && has_below && !(has_previous && below_contains_previous) && below_focusables > 0 ==> result == 3
+    ensures !released && was_top && has_below && !(has_previous && below_contains_previous) && below_focusables == 0 ==> result == 1
+{
+    if released { return release_none(); }
+    if !was_top { return release_keep(); }
+    if has_below {
+        if has_previous && below_contains_previous { return release_previous(); }
+        if below_focusables > 0 { return release_below_first(); }
+        return release_keep();
+    }
+    return release_ready();
+}
+
+pub fn focus_tries() -> i64 ensures result == 6 { return 6; }
+
+pub fn focus_wait(is_active: bool, tries: i64) -> bool
+    ensures result == (!is_active && tries > 0)
+{
+    return !is_active && tries > 0;
+}
+
+pub fn frame_retry(has_active: bool, active_is_body: bool, tries: i64) -> i64
+    requires tries >= 1
+    ensures has_active && !active_is_body ==> result == -1
+    ensures !has_active || active_is_body ==> result == tries - 1
+{
+    if has_active && !active_is_body { return -1; }
+    return tries - 1;
+}
