@@ -1,0 +1,640 @@
+// Reachable keybind port at Lair 8bd72631.
+fn named_key(data: [u8], start: i64, end: i64) -> i64
+    requires 0 <= start && start <= end && end <= len(data)
+    ensures -1 <= result && result < 86
+    ensures start == end ==> result == -1
+{
+    if fold_eq(data, start, end, "space") { return 60; }
+    if fold_eq(data, start, end, "tab") { return 61; }
+    if fold_eq(data, start, end, "enter") { return 62; }
+    if fold_eq(data, start, end, "backspace") { return 63; }
+    if fold_eq(data, start, end, "delete") { return 64; }
+    if fold_eq(data, start, end, "insert") { return 65; }
+    if fold_eq(data, start, end, "home") { return 66; }
+    if fold_eq(data, start, end, "end") { return 67; }
+    if fold_eq(data, start, end, "pageup") { return 68; }
+    if fold_eq(data, start, end, "pagedown") { return 69; }
+    if fold_eq(data, start, end, "up") { return 70; }
+    if fold_eq(data, start, end, "down") { return 71; }
+    if fold_eq(data, start, end, "left") { return 72; }
+    if fold_eq(data, start, end, "right") { return 73; }
+    if fold_eq(data, start, end, "escape") { return 74; }
+    if fold_eq(data, start, end, "esc") { return 74; }
+    if fold_eq(data, start, end, "return") { return 62; }
+    if fold_eq(data, start, end, "del") { return 64; }
+    if fold_eq(data, start, end, "ins") { return 65; }
+    if fold_eq(data, start, end, "pgup") { return 68; }
+    if fold_eq(data, start, end, "pgdn") { return 69; }
+    if fold_eq(data, start, end, "arrowup") { return 70; }
+    if fold_eq(data, start, end, "arrowdown") { return 71; }
+    if fold_eq(data, start, end, "arrowleft") { return 72; }
+    if fold_eq(data, start, end, "arrowright") { return 73; }
+    return -1;
+}
+
+fn modifier_name(data: [u8], start: i64, end: i64) -> i64
+    requires 0 <= start && start <= end && end <= len(data)
+    ensures result == -1 || result == 1 || result == 2 || result == 4 || result == 8
+    ensures end == start + 4 && data[start] == 67 && data[start + 1] == 116 && data[start + 2] == 114 && data[start + 3] == 108 ==> result == 1
+{
+    if fold_eq(data, start, end, "cmdorctrl") { return 8; }
+    if fold_eq(data, start, end, "ctrl") { return 1; }
+    if fold_eq(data, start, end, "alt") { return 2; }
+    if fold_eq(data, start, end, "shift") { return 4; }
+    if fold_eq(data, start, end, "commandorcontrol") { return 8; }
+    if fold_eq(data, start, end, "commandorctrl") { return 8; }
+    if fold_eq(data, start, end, "cmdorcontrol") { return 8; }
+    if fold_eq(data, start, end, "control") { return 1; }
+    if fold_eq(data, start, end, "option") { return 2; }
+    return -1;
+}
+
+fn push_key_text(take out: String, key: i64) -> String ! alloc
+    requires len(out) <= 32
+    ensures 0 <= key && key < 86 ==> len(result) > len(out)
+    ensures len(out) <= len(result) && len(result) <= len(out) + 9
+    ensures key == 0 && len(out) == 0 ==> string_eq(result, "A")
+{
+    if key == 0 { return string_push_str(move out, "A"); }
+    if key == 1 { return string_push_str(move out, "B"); }
+    if key == 2 { return string_push_str(move out, "C"); }
+    if key == 3 { return string_push_str(move out, "D"); }
+    if key == 4 { return string_push_str(move out, "E"); }
+    if key == 5 { return string_push_str(move out, "F"); }
+    if key == 6 { return string_push_str(move out, "G"); }
+    if key == 7 { return string_push_str(move out, "H"); }
+    if key == 8 { return string_push_str(move out, "I"); }
+    if key == 9 { return string_push_str(move out, "J"); }
+    if key == 10 { return string_push_str(move out, "K"); }
+    if key == 11 { return string_push_str(move out, "L"); }
+    if key == 12 { return string_push_str(move out, "M"); }
+    if key == 13 { return string_push_str(move out, "N"); }
+    if key == 14 { return string_push_str(move out, "O"); }
+    if key == 15 { return string_push_str(move out, "P"); }
+    if key == 16 { return string_push_str(move out, "Q"); }
+    if key == 17 { return string_push_str(move out, "R"); }
+    if key == 18 { return string_push_str(move out, "S"); }
+    if key == 19 { return string_push_str(move out, "T"); }
+    if key == 20 { return string_push_str(move out, "U"); }
+    if key == 21 { return string_push_str(move out, "V"); }
+    if key == 22 { return string_push_str(move out, "W"); }
+    if key == 23 { return string_push_str(move out, "X"); }
+    if key == 24 { return string_push_str(move out, "Y"); }
+    if key == 25 { return string_push_str(move out, "Z"); }
+    if key == 26 { return string_push_str(move out, "0"); }
+    if key == 27 { return string_push_str(move out, "1"); }
+    if key == 28 { return string_push_str(move out, "2"); }
+    if key == 29 { return string_push_str(move out, "3"); }
+    if key == 30 { return string_push_str(move out, "4"); }
+    if key == 31 { return string_push_str(move out, "5"); }
+    if key == 32 { return string_push_str(move out, "6"); }
+    if key == 33 { return string_push_str(move out, "7"); }
+    if key == 34 { return string_push_str(move out, "8"); }
+    if key == 35 { return string_push_str(move out, "9"); }
+    if key == 36 { return string_push_str(move out, "F1"); }
+    if key == 37 { return string_push_str(move out, "F2"); }
+    if key == 38 { return string_push_str(move out, "F3"); }
+    if key == 39 { return string_push_str(move out, "F4"); }
+    if key == 40 { return string_push_str(move out, "F5"); }
+    if key == 41 { return string_push_str(move out, "F6"); }
+    if key == 42 { return string_push_str(move out, "F7"); }
+    if key == 43 { return string_push_str(move out, "F8"); }
+    if key == 44 { return string_push_str(move out, "F9"); }
+    if key == 45 { return string_push_str(move out, "F10"); }
+    if key == 46 { return string_push_str(move out, "F11"); }
+    if key == 47 { return string_push_str(move out, "F12"); }
+    if key == 48 { return string_push_str(move out, "F13"); }
+    if key == 49 { return string_push_str(move out, "F14"); }
+    if key == 50 { return string_push_str(move out, "F15"); }
+    if key == 51 { return string_push_str(move out, "F16"); }
+    if key == 52 { return string_push_str(move out, "F17"); }
+    if key == 53 { return string_push_str(move out, "F18"); }
+    if key == 54 { return string_push_str(move out, "F19"); }
+    if key == 55 { return string_push_str(move out, "F20"); }
+    if key == 56 { return string_push_str(move out, "F21"); }
+    if key == 57 { return string_push_str(move out, "F22"); }
+    if key == 58 { return string_push_str(move out, "F23"); }
+    if key == 59 { return string_push_str(move out, "F24"); }
+    if key == 60 { return string_push_str(move out, "Space"); }
+    if key == 61 { return string_push_str(move out, "Tab"); }
+    if key == 62 { return string_push_str(move out, "Enter"); }
+    if key == 63 { return string_push_str(move out, "Backspace"); }
+    if key == 64 { return string_push_str(move out, "Delete"); }
+    if key == 65 { return string_push_str(move out, "Insert"); }
+    if key == 66 { return string_push_str(move out, "Home"); }
+    if key == 67 { return string_push_str(move out, "End"); }
+    if key == 68 { return string_push_str(move out, "PageUp"); }
+    if key == 69 { return string_push_str(move out, "PageDown"); }
+    if key == 70 { return string_push_str(move out, "Up"); }
+    if key == 71 { return string_push_str(move out, "Down"); }
+    if key == 72 { return string_push_str(move out, "Left"); }
+    if key == 73 { return string_push_str(move out, "Right"); }
+    if key == 74 { return string_push_str(move out, "Escape"); }
+    if key == 75 { return string_push_str(move out, "-"); }
+    if key == 76 { return string_push_str(move out, "="); }
+    if key == 77 { return string_push_str(move out, ","); }
+    if key == 78 { return string_push_str(move out, "."); }
+    if key == 79 { return string_push_str(move out, "/"); }
+    if key == 80 { return string_push_str(move out, ";"); }
+    if key == 81 { return string_push_str(move out, "'"); }
+    if key == 82 { return string_push_str(move out, "["); }
+    if key == 83 { return string_push_str(move out, "]"); }
+    if key == 84 { return string_push_str(move out, "\\"); }
+    if key == 85 { return string_push_str(move out, "`"); }
+    return move out;
+}
+
+fn web_uncatchable(code: i64, mac: bool) -> bool
+    ensures code == 40 ==> !result
+{
+    if mac { return code == 701 || code == 707 || code == 710 || code == 1045 || code == 1051 || code == 1054 || code == 147 || code == 491 || code == 715 || code == 716 || code == 717 || code == 718 || code == 719 || code == 720 || code == 721 || code == 722 || code == 723; }
+    return code == 99 || code == 105 || code == 108 || code == 443 || code == 449 || code == 452 || code == 147 || code == 491 || code == 113 || code == 114 || code == 115 || code == 116 || code == 117 || code == 118 || code == 119 || code == 120 || code == 121;
+}
+
+fn web_uncatchable_mac(code: i64) -> bool
+    ensures code == 40 ==> !result
+{
+    return code == 704;
+}
+
+fn web_browser_keys(code: i64, mac: bool) -> bool
+    ensures code == 40 ==> result
+{
+    if mac { return code == 1033 || code == 1044 || code == 1041 || code == 1040 || code == 1034 || code == 1032 || code == 765 || code == 691 || code == 689 || code == 699 || code == 705 || code == 1049 || code == 695 || code == 697 || code == 706 || code == 702 || code == 708 || code == 692 || code == 764 || code == 763 || code == 714 || code == 40 || code == 46 || code == 47 || code == 932 || code == 933; }
+    return code == 431 || code == 442 || code == 439 || code == 438 || code == 432 || code == 430 || code == 163 || code == 89 || code == 87 || code == 97 || code == 103 || code == 447 || code == 93 || code == 95 || code == 104 || code == 100 || code == 106 || code == 90 || code == 162 || code == 161 || code == 112 || code == 40 || code == 46 || code == 47 || code == 330 || code == 331;
+}
+
+struct Parsed {
+    mods: i64,
+    key: i64,
+}
+
+fn lower(byte: i64) -> i64
+    ensures 65 <= byte && byte <= 90 ==> i64(result) == i64(byte) + 32
+    ensures byte < 65 || byte > 90 ==> result == byte
+{
+    if byte >= 65 && byte <= 90 { return byte + 32; }
+    return byte;
+}
+
+fn fold_eq(data: [u8], start: i64, end: i64, name: str) -> bool
+    requires 0 <= start && start <= end && end <= len(data)
+    ensures result == (end - start == len(name) && (forall q in start..end: i64(lower(data[q])) == name[q - start]))
+{
+    let expected: ref [u8] = str_bytes(name);
+    if end - start != len(expected) { return false; }
+    let mut pos: i64 = start;
+    while pos < end
+        invariant start <= pos && pos <= end
+        invariant forall q in start..pos: i64(lower(data[q])) == expected[q - start]
+        decreases end - pos
+    {
+        if i64(lower(data[pos])) != expected[pos - start] { return false; }
+        pos = pos + 1;
+    }
+    return true;
+}
+
+fn ascii_blank(byte: u8) -> bool
+    ensures result == (byte == 32 || (byte >= 9 && byte <= 13))
+{
+    return byte == 32 || (byte >= 9 && byte <= 13);
+}
+
+fn function_key(data: [u8], start: i64, end: i64, prefix: u8) -> i64
+    requires 0 <= start && start <= end && end <= len(data)
+    ensures result == -1 || (36 <= result && result < 60)
+    ensures end - start < 2 || end - start > 3 ==> result == -1
+    ensures end == start + 2 && data[start] == i64(prefix) && 49 <= data[start + 1] && data[start + 1] <= 57 ==> result == 35 + i64(data[start + 1]) - 48
+{
+    if end - start < 2 || end - start > 3 || data[start] != i64(prefix) { return -1; }
+    let first: u8 = u8(data[start + 1]);
+    if first < 49 || first > 57 { return -1; }
+    if end - start == 2 { return 35 + (i64(first) - 48); }
+    let second: u8 = u8(data[start + 2]);
+    if second < 48 || second > 57 || first > 50 || (first == 50 && second > 52) {
+        return -1;
+    }
+    return 35 + 10 * (i64(first) - 48) + (i64(second) - 48);
+}
+
+fn key_name(data: [u8], start: i64, end: i64) -> i64
+    requires 0 <= start && start <= end && end <= len(data)
+    ensures -1 <= result && result < 86
+    ensures start == end ==> result == -1
+    ensures end == start + 1 && 65 <= data[start] && data[start] <= 90 ==> result == i64(data[start]) - 65
+    ensures end == start + 2 && data[start] == 70 && data[start + 1] == 49 ==> result == 36
+    ensures end == start + 2 && data[start] == 70 && data[start + 1] == 53 ==> result == 40
+{
+    if end - start == 1 {
+        let byte: i64 = lower(data[start]);
+        if byte >= 97 && byte <= 122 { return (i64(byte) - 97); }
+        if byte >= 48 && byte <= 57 { return 26 + (i64(byte) - 48); }
+        if byte == 45 { return 75; }
+        if byte == 61 { return 76; }
+        if byte == 44 { return 77; }
+        if byte == 46 { return 78; }
+        if byte == 47 { return 79; }
+        if byte == 59 { return 80; }
+        if byte == 39 { return 81; }
+        if byte == 91 { return 82; }
+        if byte == 93 { return 83; }
+        if byte == 92 { return 84; }
+        if byte == 96 { return 85; }
+        return -1;
+    }
+    if end > start && lower(data[start]) == 102 {
+        return function_key(data, start, end, u8(data[start]));
+    }
+    return named_key(data, start, end);
+}
+
+fn parse_key(text: str) -> Parsed
+    ensures 0 <= result.mods && result.mods <= 15 && -1 <= result.key && result.key < 86
+    ensures len(text) == 0 ==> result.key == -1
+    ensures len(text) == 1 && 65 <= text[0] && text[0] <= 90 ==> result.mods == 0 && result.key == text[0] - 65
+    ensures string_eq(text, "F1") ==> result.mods == 0 && result.key == 36
+    ensures string_eq(text, "F5") ==> result.mods == 0 && result.key == 40
+    ensures string_eq(text, "Ctrl+A") ==> result.mods == 1 && result.key == 0
+{
+    let data: ref [u8] = str_bytes(text);
+    let mut mods: i64 = 0;
+    let mut start: i64 = 0;
+    let mut pos: i64 = 0;
+    loop
+        invariant 0 <= start && start <= pos && pos <= len(data)
+        invariant 0 <= mods && mods <= 15
+        invariant string_eq(text, "F1") || string_eq(text, "F5") ==> start == 0 && mods == 0
+        invariant string_eq(text, "Ctrl+A") && pos <= 4 ==> start == 0 && mods == 0
+        invariant string_eq(text, "Ctrl+A") && pos >= 5 ==> start == 5 && mods == 1
+        invariant len(data) <= 1 && (len(data) == 0 || data[0] != 43) ==> start == 0 && mods == 0
+        decreases len(data) - pos
+    {
+        if pos == len(data) || data[pos] == 43 {
+            let mut end: i64 = pos;
+            while start < end && ascii_blank(u8(data[start]))
+                invariant 0 <= start && start <= end && end <= len(data)
+                invariant string_eq(text, "F1") || string_eq(text, "F5") ==> start == 0
+                invariant string_eq(text, "Ctrl+A") && pos == 4 ==> start == 0
+                invariant string_eq(text, "Ctrl+A") && pos == 6 ==> start == 5
+                invariant len(data) == 1 && 65 <= data[0] && data[0] <= 90 ==> start == 0
+                decreases end - start
+            { start = start + 1; }
+            while start < end && ascii_blank(u8(data[end - 1]))
+                invariant 0 <= start && start <= end && end <= len(data) && end <= pos
+                invariant (string_eq(text, "F1") || string_eq(text, "F5")) && pos == 2 ==> end == 2
+                invariant string_eq(text, "Ctrl+A") && pos == 4 ==> end == 4
+                invariant string_eq(text, "Ctrl+A") && pos == 6 ==> end == 6
+                invariant len(data) == 1 && pos == 1 && 65 <= data[0] && data[0] <= 90 ==> end == 1
+                decreases end - start
+            { end = end - 1; }
+            if pos == len(data) {
+                return Parsed { mods: mods, key: key_name(data, start, end) };
+            }
+            let modifier: i64 = modifier_name(data, start, end);
+            if modifier < 0 { return Parsed { mods: 0, key: -1 }; }
+            mods = mods | modifier;
+            start = pos + 1;
+        }
+        pos = pos + 1;
+    }
+}
+
+fn join_key(mods: i64, key: i64, concrete: bool) -> String ! alloc
+    ensures 0 <= key && key < 86 ==> len(result) > 0
+    ensures mods == 0 && key == 0 ==> string_eq(result, "A")
+{
+    let mut out: String = string_with_capacity(32);
+    if !concrete && mods & 8 != 0 { out = string_push_str(move out, "CmdOrCtrl+"); }
+    if mods & 1 != 0 { out = string_push_str(move out, "Ctrl+"); }
+    if mods & 2 != 0 { out = string_push_str(move out, "Alt+"); }
+    if mods & 4 != 0 { out = string_push_str(move out, "Shift+"); }
+    if concrete && mods & 8 != 0 { out = string_push_str(move out, "Cmd+"); }
+    out = push_key_text(move out, key);
+    return move out;
+}
+
+pub fn normalize_key(text: str) -> Option<String> ! alloc
+    ensures len(text) == 0 ==> !is_some(result)
+    ensures string_eq(text, "A") ==> is_some(result) && string_eq(some_val(result), "A")
+{
+    let parsed: Parsed = parse_key(text);
+    if parsed.key < 0 { return None; }
+    return Some(join_key(parsed.mods, parsed.key, false));
+}
+
+fn concrete_mods(mods: i64, mac: bool) -> i64
+    requires 0 <= mods && mods <= 15
+    ensures 0 <= result && result <= 15
+    ensures mac || (mods & 8) == 0 ==> result == mods
+    ensures !mac && (mods & 8) != 0 ==> result == ((mods & 7) | 1)
+{
+    if !mac && mods & 8 != 0 { return (mods & 7) | 1; }
+    return mods;
+}
+
+fn concrete_code(parsed: Parsed, mac: bool) -> i64
+    requires 0 <= parsed.mods && parsed.mods <= 15 && -1 <= parsed.key && parsed.key < 86
+    ensures -1 <= result && result < 1376
+    ensures (result == -1) == (parsed.key == -1)
+    ensures parsed.mods == 0 && parsed.key >= 0 ==> result == parsed.key
+{
+    if parsed.key < 0 { return -1; }
+    return concrete_mods(parsed.mods, mac) * 86 + parsed.key;
+}
+
+pub fn concrete_key(text: str, mac: bool) -> String ! alloc
+    ensures len(text) == 0 ==> len(result) == 0
+    ensures string_eq(text, "A") ==> string_eq(result, "A")
+{
+    let parsed: Parsed = parse_key(text);
+    if parsed.key < 0 { return string_from(text); }
+    return join_key(concrete_mods(parsed.mods, mac), parsed.key, true);
+}
+
+pub fn menu_takes_key(text: str) -> bool
+    ensures len(text) == 0 ==> !result
+    ensures string_eq(text, "Ctrl+A") ==> result
+    ensures string_eq(text, "F1") ==> !result
+{
+    let parsed: Parsed = parse_key(text);
+    return parsed.key >= 0 && parsed.mods & (8 | 1) != 0;
+}
+
+pub fn web_key_class(key: str, mac: bool) -> i64
+    ensures 0 <= result && result <= 2
+    ensures len(key) == 0 ==> result == 0
+    ensures string_eq(key, "F5") ==> result == 2
+{
+    let code: i64 = concrete_code(parse_key(key), mac);
+    if in_list(code, mac, 0) { return 1; }
+    if in_list(code, mac, 1) { return 2; }
+    return 0;
+}
+
+fn in_list(code: i64, mac: bool, list: i64) -> bool
+    ensures code == 40 ==> result == (list != 0)
+{
+    if list == 0 { return web_uncatchable(code, mac) || (mac && web_uncatchable_mac(code)); }
+    return web_browser_keys(code, mac);
+}
+struct Span { start: usize, end: usize }
+
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] == 97 ==> result == 0
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> result == 0
+    ensures string_eq(text, "Meta") && lo == 0 && hi == 4 ==> result == 0
+{
+    if space_width(text, hi - 1) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 ==> result == 0
+    ensures string_eq(text, "Meta") && lo == 0 ==> result == 0
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        invariant len(text) == 1 && text[0] == 97 && lo == 0 ==> start == 0
+        invariant string_eq(text, "Meta") && lo == 0 ==> start == 0
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> result == 1
+    ensures string_eq(text, "Meta") && lo == 0 && hi == 4 ==> result == 4
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        invariant len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> end == 1
+        invariant string_eq(text, "Meta") && lo == 0 && hi == 4 ==> end == 4
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+fn trim_span(text: str, lo: usize, hi: usize) -> Span
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result.start && result.start <= result.end && result.end <= hi
+    ensures is_char_boundary(text, i64(result.start)) && is_char_boundary(text, i64(result.end))
+    ensures len(text) == 1 && text[0] == 97 && lo == 0 && hi == 1 ==> result.start == 0 && result.end == 1
+    ensures string_eq(text, "Meta") && lo == 0 && hi == 4 ==> result.start == 0 && result.end == 4
+{
+    let start: usize = trim_start(text, lo, hi);
+    let end: usize = trim_end(text, start, hi);
+    return Span { start: start, end: end };
+}
+
+
+pub struct Tables { found: Vec<i64>, menu: Vec<i64> }
+
+fn valid_offsets(offs: [i64], size: i64) -> bool
+    ensures result ==> forall k in 0..len(offs): 0 <= offs[k] && offs[k] <= size && (k == 0 || offs[k - 1] <= offs[k])
+{
+    let mut previous: i64 = 0;
+    let mut offset: usize = 0;
+    while offset < usize(len(offs))
+        invariant offset <= usize(len(offs))
+        invariant 0 <= previous && (offset == 0 || previous == offs[offset - 1])
+        invariant forall k in 0..i64(offset): 0 <= offs[k] && offs[k] <= size && (k == 0 || offs[k - 1] <= offs[k])
+        decreases usize(len(offs)) - offset
+    {
+        let current: i64 = offs[offset];
+        if current < previous || current > size { return false; }
+        previous = current;
+        offset = offset + 1;
+    }
+    return true;
+}
+
+pub fn build_table(flags: [i64], offs: [i64], keys: Vec<String>, web: bool, mac: bool) -> Tables ! alloc
+    requires len(flags) <= 4096 && len(offs) <= 4097 && len(keys) <= 16384
+    ensures len(offs) != len(flags) + 1 ==> len(result.found) == 0 && len(result.menu) == 0
+    ensures len(result.found) <= len(keys) && len(result.menu) <= len(keys)
+    ensures web ==> len(result.menu) == 0
+{
+    let mut found: Vec<i64> = vec_new::<i64>();
+    let mut menu: Vec<i64> = vec_new::<i64>();
+    if len(offs) != len(flags) + 1 || !valid_offsets(offs, len(keys)) {
+        return Tables { found: move found, menu: move menu };
+    }
+    let mut seen_found: HashSet<String> = set_new::<String>();
+    let mut seen_menu: HashSet<String> = set_new::<String>();
+    let mut c: usize = 0;
+    while c < usize(len(flags))
+        invariant c <= usize(len(flags))
+        invariant len(found) <= offs[c] && len(menu) <= offs[c]
+        invariant len(seen_found) <= len(found) && len(seen_menu) <= len(menu)
+        invariant web ==> len(menu) == 0
+        decreases usize(len(flags)) - c
+    {
+        let flag: i64 = flags[c];
+        if flag & 1 == 0 && (!web || flag & 2 != 0) && flag & 4 != 0 {
+            let start: usize = usize(offs[c]);
+            let end: usize = usize(offs[c + 1]);
+            let mut i: usize = start;
+            while i < end
+                invariant start <= i && i <= end && end <= usize(len(keys))
+                invariant len(found) <= i64(i) && len(menu) <= i64(i)
+                invariant len(seen_found) <= len(found) && len(seen_menu) <= len(menu)
+                invariant web ==> len(menu) == 0
+                decreases end - i
+            {
+                let key_index: usize = i;
+                let key: ref str = vec_get::<String>(keys, i64(key_index));
+                if key_index == start && !web && flag & 8 != 0 && menu_takes_key(key) && flag & 16 == 0 {
+                    let value: String = concrete_key(key, mac);
+                    if set_insert::<String>(inout seen_menu, move value) {
+                        menu = vec_push::<i64>(move menu, i64(key_index));
+                    }
+                } else if !web || web_key_class(key, mac) != 1 {
+                    let value: String = concrete_key(key, mac);
+                    if set_insert::<String>(inout seen_found, move value) {
+                        found = vec_push::<i64>(move found, i64(key_index));
+                    }
+                }
+                i = i + 1;
+            }
+        }
+        c = c + 1;
+    }
+    return Tables { found: move found, menu: move menu };
+}
+
+pub fn accel_concrete(accel: str, mac: bool) -> Option<String> ! alloc
+    requires len(accel) <= 16384
+    ensures len(accel) == 0 ==> !is_some(result)
+    ensures string_eq(accel, "A") ==> is_some(result) && string_eq(some_val(result), "A")
+    ensures string_eq(accel, "Meta") ==> !is_some(result)
+{
+    let b: ref [u8] = str_bytes(accel);
+    let mut mapped: String = string_with_capacity(len(b));
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    let mut done: i64 = 0;
+    while done == 0
+        invariant 0 <= done && done <= 1
+        invariant start <= end && end <= usize(len(b)) && is_char_boundary(accel, i64(start))
+        invariant len(mapped) <= 10 * i64(start) + (10 * i64(end) + 10) * done
+        invariant done == 0 && (len(accel) == 0 || string_eq(accel, "A")) ==> start == 0 && len(mapped) == 0
+        invariant string_eq(accel, "Meta") ==> start == 0 && done == 0
+        invariant done == 1 && len(accel) == 0 ==> len(mapped) == 0
+        invariant done == 1 && string_eq(accel, "A") ==> string_eq(mapped, "A")
+        decreases 2 * (len(b) - i64(end)) + 1 - done
+    {
+        if end == usize(len(b)) || b[end] == 43 {
+            assert is_char_boundary(accel, i64(end));
+            let span: Span = trim_span(accel, start, end);
+            if fold_eq(b, i64(span.start), i64(span.end), "super") || fold_eq(b, i64(span.start), i64(span.end), "meta") {
+                return None;
+            }
+            if mac && (fold_eq(b, i64(span.start), i64(span.end), "command") || fold_eq(b, i64(span.start), i64(span.end), "cmd")) {
+                mapped = string_push_str(move mapped, "CmdOrCtrl");
+            } else {
+                mapped = string_push_str(move mapped, subview(accel, i64(start), i64(end)));
+            }
+            if end == usize(len(b)) {
+                done = 1;
+            } else {
+                mapped = string_push_str(move mapped, "+");
+                start = end + 1;
+            }
+        }
+        if done == 0 { end = end + 1; }
+    }
+    let mut result: Option<String> = None;
+    match normalize_key(mapped) {
+        Some(key) => { result = Some(concrete_key(key, mac)); }
+        None => {}
+    }
+    return move result;
+}
+
+pub fn commands_on(concrete: str, table_keys: Vec<String>, table_cmds: [i64],
+                   menu_keys: Vec<String>, menu_cmds: [i64], same: i64) -> Vec<i64> ! alloc
+    requires len(table_keys) <= 16384 && len(menu_keys) <= 16384
+    ensures len(result) <= 2
+    ensures len(table_keys) != len(table_cmds) || len(menu_keys) != len(menu_cmds) ==> len(result) == 0
+    ensures len(table_keys) == len(table_cmds) && len(menu_keys) == len(menu_cmds) && len(table_keys) > 0
+        && string_eq(table_keys[0], concrete) && (same == -1 || table_cmds[0] != same)
+        ==> len(result) >= 1 && result[0] == table_cmds[0]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if len(table_keys) != len(table_cmds) || len(menu_keys) != len(menu_cmds) { return move out; }
+    let mut direct: i64 = -1;
+    let mut i: usize = 0;
+    while i < usize(len(table_keys))
+        invariant i <= usize(len(table_keys)) && len(out) == 0
+        invariant i > 0 ==> !string_eq(table_keys[0], concrete)
+        decreases usize(len(table_keys)) - i
+    {
+        let key: ref str = vec_get::<String>(table_keys, i64(i));
+        if string_eq(key, concrete) {
+            direct = table_cmds[i];
+            if same == -1 || direct != same { out = vec_push::<i64>(move out, direct); }
+            break;
+        }
+        i = i + 1;
+    }
+    let mut j: usize = 0;
+    while j < usize(len(menu_keys))
+        invariant j <= usize(len(menu_keys)) && len(out) <= 1
+        invariant len(table_keys) > 0 && string_eq(table_keys[0], concrete) && (same == -1 || table_cmds[0] != same)
+            ==> len(out) >= 1 && out[0] == table_cmds[0]
+        decreases usize(len(menu_keys)) - j
+    {
+        let key: ref str = vec_get::<String>(menu_keys, i64(j));
+        if string_eq(key, concrete) {
+            let command: i64 = menu_cmds[j];
+            if (same == -1 || command != same) && (len(out) == 0 || command != direct) {
+                out = vec_push::<i64>(move out, command);
+            }
+            break;
+        }
+        j = j + 1;
+    }
+    return move out;
+}
