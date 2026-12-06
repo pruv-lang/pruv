@@ -1,0 +1,83 @@
+pub fn kdf_verdict(object: bool, n_integer: bool, n: i64, r: i64, p: i64, salt_string: bool, salt_units: i64) -> i64
+    ensures (result == 0) == (object && n_integer && 32768 <= n && n <= 262144 &&
+        (n & (n - 1)) == 0 && r == 8 && p == 1 && salt_string && 16 <= salt_units && salt_units <= 256)
+    ensures result == 0 || result == -3
+{
+    if !object || !n_integer || n < 32768 || n > 262144 { return -3; }
+    if (n & (n - 1)) != 0 || r != 8 || p != 1 { return -3; }
+    if !salt_string || salt_units < 16 || salt_units > 256 { return -3; }
+    return 0;
+}
+
+pub fn scrypt_maxmem(n: i64, r: i64) -> i64
+    requires 0 <= n && n <= 1073741824 && 1 <= r && r <= 8
+    ensures 256 * 1024 * 1024 <= result && result <= 576 * 1024 * 1024
+    ensures 256 * n * r <= 256 * 1024 * 1024 ==> result == 256 * 1024 * 1024
+    ensures 576 * 1024 * 1024 <= 256 * n * r ==> result == 576 * 1024 * 1024
+    ensures 256 * 1024 * 1024 < 256 * n * r && 256 * n * r < 576 * 1024 * 1024 ==> result == 256 * n * r
+{
+    let needed: i64 = 256 * n * r;
+    let base: i64 = 256 * 1024 * 1024;
+    let cap: i64 = 576 * 1024 * 1024;
+    if needed < base { return base; }
+    if needed > cap { return cap; }
+    return needed;
+}
+
+pub fn vault_aad(id: str) -> String ! alloc
+    requires 16 + len(id) <= 1099511627776
+    ensures len(result) == 16 + len(id)
+{
+    let mut out: String = string_new();
+    out = string_push_str(move out, "lair-sync-vault|");
+    return string_push_str(move out, id);
+}
+
+pub fn file_aad(vault: str, kind: str, file: str) -> String ! alloc
+    requires 12 + len(vault) + len(kind) + len(file) <= 1099511627776
+    ensures len(result) == 12 + len(vault) + len(kind) + len(file)
+{
+    let mut out: String = string_new();
+    out = string_push_str(move out, "lair-sync|");
+    out = string_push_str(move out, vault);
+    out = string_push_str(move out, "|");
+    out = string_push_str(move out, kind);
+    out = string_push_str(move out, "|");
+    return string_push_str(move out, file);
+}
+
+pub fn item_name_text(kind: str, id: str) -> String ! alloc
+    requires 1 + len(kind) + len(id) <= 1099511627776
+    ensures len(result) == 1 + len(kind) + len(id)
+{
+    let mut out: String = string_new();
+    out = string_push_str(move out, kind);
+    out = string_push_str(move out, ":");
+    return string_push_str(move out, id);
+}
+
+// Host event: 0 success, 1 authentication failure, 2 gunzip failure.
+pub fn file_layout(bytes: i64, event: i64) -> i64
+    requires bytes >= 0 && 0 <= event && event <= 2
+    ensures bytes < 28 || event == 1 ==> result == -2
+    ensures bytes >= 28 && event == 2 ==> result == -4
+    ensures bytes >= 28 && event == 0 ==> result == bytes - 28
+{
+    if bytes < 28 || event == 1 { return -2; }
+    if event == 2 { return -4; }
+    return bytes - 28;
+}
+
+pub fn reason_code(reason: str) -> i64
+    ensures string_eq(reason, "passphrase") ==> result == -1
+    ensures string_eq(reason, "format") ==> result == -2
+    ensures string_eq(reason, "params") ==> result == -3
+    ensures string_eq(reason, "size") ==> result == -4
+    ensures !string_eq(reason, "passphrase") && !string_eq(reason, "format") && !string_eq(reason, "params") && !string_eq(reason, "size") ==> result == 0
+{
+    if string_eq(reason, "passphrase") { return -1; }
+    if string_eq(reason, "format") { return -2; }
+    if string_eq(reason, "params") { return -3; }
+    if string_eq(reason, "size") { return -4; }
+    return 0;
+}
