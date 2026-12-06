@@ -1,0 +1,559 @@
+// Lair ea9c703a, src/backend/automation/action-runner.ts (pure judgements only). The host keeps timers, the slot map, epochs,
+// the settings cache, AbortController, deps, taskOpsExchange, guard, changed(), engine IO and every Date call (milliseconds come in as numbers).
+// Codes: event state 0 pending, 1 waiting, 2 closed. Script result 0 unchanged, 1 done, 2 judge, 3 human, 4 retry.
+// Run cause 0 time, 1 resume, 2 boot, 3 manual. Run record result 0 ok, 1 fail, 2 timeout.
+
+pub fn note_max() -> i64
+  ensures result == 500
+{ return 500; }
+pub fn retry_later_ms() -> i64
+  ensures result == 5000
+{ return 5000; }
+pub fn trace_steps() -> i64
+  ensures result == 30
+{ return 30; }
+pub fn manual_cause() -> i64
+  ensures result == 3
+{ return 3; }
+
+pub fn run_cause(has_cause: bool, cause: i64) -> i64
+  requires 0 <= cause && cause <= 3
+  ensures has_cause ==> result == cause
+  ensures !has_cause ==> result == 0
+{
+    if has_cause { return cause; }
+    return 0;
+}
+
+fn unit_width(b: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures b < 128 ==> result == 1
+  ensures b >= 128 && b < 192 ==> result == 0
+{
+    if b < 128 { return 1; }
+    if b < 192 { return 0; }
+    if b < 240 { return 1; }
+    return 2;
+}
+
+pub fn cut_units(text: str, max_units: i64) -> i64
+  requires 0 <= max_units && max_units <= 1000000000 && len(text) <= 100000000
+  ensures 0 <= result && result <= len(text)
+  ensures 2 * len(text) <= max_units ==> result == len(text)
+  ensures len(text) > max_units ==> 2 * result >= max_units - 1
+{
+    let n: i64 = len(text);
+    let mut i: i64 = 0;
+    let mut units: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && n == len(text) && 0 <= units && units <= 2 * i && units <= max_units
+      decreases n - i
+    {
+        let w: i64 = unit_width(text[i]);
+        if units + w > max_units { return i; }
+        units = units + w;
+        i = i + 1;
+    }
+    return n;
+}
+
+pub fn note_cut(note: str) -> i64
+  requires len(note) <= 100000000
+  ensures 0 <= result && result <= len(note)
+  ensures 2 * len(note) <= 500 ==> result == len(note)
+  ensures len(note) > 500 ==> 2 * result >= 499
+{
+    return cut_units(note, 500);
+}
+
+pub fn pump_gate(closed: bool, closing: bool, running: bool) -> i64
+  ensures (result == 0) == (closed || closing)
+  ensures (result == 1) == (!closed && !closing && running)
+  ensures (result == 2) == (!closed && !closing && !running)
+{
+    if closed || closing { return 0; }
+    if running { return 1; }
+    return 2;
+}
+
+pub fn pump_hold(commit_ok: bool, waiting: bool) -> bool
+  ensures result == (!commit_ok || waiting)
+{ return !commit_ok || waiting; }
+
+pub fn pump_ready(has_settings: bool, has_task: bool) -> bool
+  ensures result == (has_settings && has_task)
+{ return has_settings && has_task; }
+
+pub fn pump_head(has_head: bool, claimed: bool, head_state: i64, manual: bool, has_next_at: bool, next_at_ms: i64, now_ms: i64, blocked: bool) -> i64
+  requires 0 <= head_state && head_state <= 2
+  requires 0 <= next_at_ms && next_at_ms <= 1000000000000000 && 0 <= now_ms && now_ms <= 1000000000000000
+  ensures 0 <= result && result <= 7
+  ensures (result == 0) == !has_head
+  ensures (result == 1) == (has_head && claimed)
+  ensures (result == 2) == (has_head && !claimed && head_state == 1)
+  ensures (result == 3) == (has_head && !claimed && head_state != 1 && has_next_at && !manual && next_at_ms > now_ms)
+  ensures (result == 4) == (has_head && !claimed && head_state != 1 && !(has_next_at && !manual && next_at_ms > now_ms) && blocked && !(manual && has_next_at))
+  ensures (result == 7) == (has_head && !claimed && head_state != 1 && !(has_next_at && !manual && next_at_ms > now_ms) && blocked && manual && has_next_at)
+  ensures (result == 5) == (has_head && !claimed && head_state != 1 && !(has_next_at && !manual && next_at_ms > now_ms) && !blocked && !(manual && has_next_at))
+  ensures (result == 6) == (has_head && !claimed && head_state != 1 && !(has_next_at && !manual && next_at_ms > now_ms) && !blocked && manual && has_next_at)
+{
+    if !has_head { return 0; }
+    if claimed { return 1; }
+    if head_state == 1 { return 2; }
+    let rewrite: bool = manual && has_next_at;
+    let mut due: i64 = 0;
+    if has_next_at && !rewrite { due = next_at_ms; }
+    if due > now_ms { return 3; }
+    if blocked {
+        if rewrite { return 7; }
+        return 4;
+    }
+    if rewrite { return 6; }
+    return 5;
+}
+
+pub fn arm_plan(closed: bool, at_ms: i64, now_ms: i64) -> i64
+  requires 0 <= at_ms && at_ms <= 1000000000000000 && 0 <= now_ms && now_ms <= 1000000000000000
+  ensures closed ==> result == -1
+  ensures !closed && at_ms > now_ms ==> result == at_ms - now_ms
+  ensures !closed && at_ms <= now_ms ==> result == 0
+{
+    if closed { return -1; }
+    if at_ms > now_ms { return at_ms - now_ms; }
+    return 0;
+}
+
+pub fn launch_ready(has_settings: bool, has_task: bool) -> bool
+  ensures result == (has_settings && has_task)
+{ return has_settings && has_task; }
+
+pub fn launch_head(aborted: bool, closing: bool, has_session: bool, has_deliver_fn: bool) -> i64
+  ensures (result == 0) == (aborted || closing)
+  ensures (result == 1) == (!aborted && !closing && has_session && has_deliver_fn)
+  ensures (result == 2) == (!aborted && !closing && !(has_session && has_deliver_fn))
+{
+    if aborted || closing { return 0; }
+    if has_session && has_deliver_fn { return 1; }
+    return 2;
+}
+
+pub fn launch_tail(delivered: bool, aborted: bool, closing: bool, scheduled: bool) -> i64
+  ensures (result == 0) == !delivered
+  ensures (result == 1) == (delivered && (aborted || closing))
+  ensures (result == 2) == (delivered && !aborted && !closing && scheduled)
+  ensures (result == 3) == (delivered && !aborted && !closing && !scheduled)
+{
+    if !delivered { return 0; }
+    if aborted || closing { return 1; }
+    if scheduled { return 2; }
+    return 3;
+}
+
+pub fn launch_keep(has_outcome: bool, closed: bool, gen_now: i64, gen_start: i64, outcome_aborted: bool) -> bool
+  requires 0 <= gen_now && gen_now <= 1000000000 && 0 <= gen_start && gen_start <= 1000000000
+  ensures result == (has_outcome && !closed && gen_now == gen_start && !outcome_aborted)
+{
+    return has_outcome && !closed && gen_now == gen_start && !outcome_aborted;
+}
+
+pub fn run_result(timed_out: bool, res: i64) -> i64
+  requires 0 <= res && res <= 4
+  ensures timed_out ==> result == 2
+  ensures !timed_out && res == 4 ==> result == 1
+  ensures !timed_out && res != 4 ==> result == 0
+{
+    if timed_out { return 2; }
+    if res == 4 { return 1; }
+    return 0;
+}
+
+pub fn crash_keep(closed: bool, gen_now: i64, gen_start: i64) -> bool
+  requires 0 <= gen_now && gen_now <= 1000000000 && 0 <= gen_start && gen_start <= 1000000000
+  ensures result == (!closed && gen_now == gen_start)
+{
+    return !closed && gen_now == gen_start;
+}
+
+pub fn crash_attempts(attempts: i64) -> i64
+  requires 0 <= attempts && attempts <= 1000000000
+  ensures result == attempts + 1
+{ return attempts + 1; }
+
+pub fn finally_plan(has_woken: bool, woken: i64, gen_now: i64, gen_start: i64, enabled: bool) -> i64
+  requires 0 <= woken && woken <= 1000000000 && 0 <= gen_now && gen_now <= 1000000000 && 0 <= gen_start && gen_start <= 1000000000
+  ensures 0 <= result && result <= 3
+  ensures (result % 2 == 1) == (gen_now == gen_start || (has_woken && woken == gen_now))
+  ensures (result / 2 == 1) == (gen_now == gen_start && !enabled)
+{
+    let missed: bool = has_woken && woken == gen_now;
+    let same: bool = gen_now == gen_start;
+    let mut mask: i64 = 0;
+    if same || missed { mask = mask + 1; }
+    if same && !enabled { mask = mask + 2; }
+    return mask;
+}
+
+pub fn settle_exhausted(res: i64, attempts: i64, retry_max: i64, deliver_failed: bool) -> bool
+  requires 0 <= res && res <= 4 && 0 <= attempts && attempts <= 1000000000 && 0 <= retry_max && retry_max <= 1000000000
+  ensures res == 4 ==> result == (attempts + 1 > retry_max && !deliver_failed)
+  ensures res != 4 ==> !result
+{
+    return res == 4 && attempts + 1 > retry_max && !deliver_failed;
+}
+
+pub fn settle_kind(res: i64, attempts: i64, retry_max: i64, deliver_failed: bool) -> i64
+  requires 0 <= res && res <= 4 && 0 <= attempts && attempts <= 1000000000 && 0 <= retry_max && retry_max <= 1000000000
+  ensures (result == 0) == (res == 0)
+  ensures (result == 1) == (res == 1)
+  ensures (result == 2) == (res == 2)
+  ensures (result == 3) == (res == 4 && attempts + 1 > retry_max && !deliver_failed)
+  ensures (result == 4) == (res == 3)
+  ensures (result == 5) == (res == 4 && attempts + 1 > retry_max && deliver_failed)
+  ensures (result == 6) == (res == 4 && attempts + 1 <= retry_max)
+{
+    if res == 1 { return 1; }
+    let exhausted: bool = settle_exhausted(res, attempts, retry_max, deliver_failed);
+    if res == 2 || exhausted {
+        if exhausted { return 3; }
+        return 2;
+    }
+    if res == 3 { return 4; }
+    if res == 4 {
+        if attempts + 1 > retry_max { return 5; }
+        return 6;
+    }
+    return 0;
+}
+
+pub fn settle_state(kind: i64) -> i64
+  requires 0 <= kind && kind <= 6
+  ensures kind == 4 ==> result == 1
+  ensures kind == 6 ==> result == 0
+  ensures kind != 4 && kind != 6 ==> result == 2
+{
+    if kind == 4 { return 1; }
+    if kind == 6 { return 0; }
+    return 2;
+}
+
+pub fn retry_after_ms(delay_s: i64, next_attempts: i64) -> i64
+  requires 1 <= delay_s && delay_s <= 3600 && 1 <= next_attempts && next_attempts <= 1000000000
+  ensures 1000 <= result && result <= 3600000 && result % 1000 == 0
+  ensures next_attempts == 1 ==> result == delay_s * 1000
+{
+    let mut seconds: i64 = delay_s;
+    let mut i: i64 = 1;
+    while i < next_attempts && seconds < 3600
+      invariant 1 <= i && i <= next_attempts && 1 <= seconds && seconds <= 10800 && (i == 1 ==> seconds == delay_s)
+      decreases next_attempts - i
+    {
+        seconds = seconds * 3;
+        i = i + 1;
+    }
+    if seconds > 3600 { seconds = 3600; }
+    return seconds * 1000;
+}
+
+pub fn first_differs(first: str, shot: str) -> bool
+  ensures result == (len(first) > 0 && !string_eq(first, shot))
+{
+    return len(first) > 0 && !string_eq(first, shot);
+}
+
+pub fn failed_step_n(has_recent_last: bool, recent_n: i64, steps_len: i64) -> i64
+  requires 0 <= recent_n && recent_n <= 1000000000 && 0 <= steps_len && steps_len <= 1000000000
+  ensures has_recent_last ==> result == recent_n
+  ensures !has_recent_last ==> result == steps_len
+{
+    if has_recent_last { return recent_n; }
+    return steps_len;
+}
+
+pub fn judge_mask(exhausted: bool, has_url: bool, has_read: bool, has_read_text: bool, first_diff: bool, has_shot: bool, failed_last: bool, has_note: bool) -> i64
+  ensures 1 <= result && result <= 511
+  ensures result % 2 == 1
+  ensures ((result / 2) % 2 == 1) == exhausted
+  ensures ((result / 4) % 2 == 1) == has_url
+  ensures ((result / 8) % 2 == 1) == has_read
+  ensures ((result / 16) % 2 == 1) == (has_read && has_read_text)
+  ensures ((result / 32) % 2 == 1) == first_diff
+  ensures ((result / 64) % 2 == 1) == has_shot
+  ensures ((result / 128) % 2 == 1) == failed_last
+  ensures ((result / 256) % 2 == 1) == has_note
+{
+    let mut mask: i64 = 1;
+    if exhausted { mask = mask + 2; }
+    if has_url { mask = mask + 4; }
+    if has_read { mask = mask + 8; }
+    if has_read && has_read_text { mask = mask + 16; }
+    if first_diff { mask = mask + 32; }
+    if has_shot { mask = mask + 64; }
+    if failed_last { mask = mask + 128; }
+    if has_note { mask = mask + 256; }
+    return mask;
+}
+
+pub fn trace_plan(res: i64, last_failed: bool, crashed: bool, has_note: bool, first_diff: bool, has_shot: bool) -> i64
+  requires 0 <= res && res <= 4
+  ensures -1 <= result && result <= 31
+  ensures (res == 0 || res == 1) == (result == -1)
+  ensures result >= 0 ==> (result % 2 == 1) == last_failed
+  ensures result >= 0 ==> ((result / 2) % 2 == 1) == crashed
+  ensures result >= 0 ==> ((result / 4) % 2 == 1) == has_note
+  ensures result >= 0 ==> ((result / 8) % 2 == 1) == first_diff
+  ensures result >= 0 ==> ((result / 16) % 2 == 1) == has_shot
+{
+    if res == 0 || res == 1 { return -1; }
+    let mut mask: i64 = 0;
+    if last_failed { mask = mask + 1; }
+    if crashed { mask = mask + 2; }
+    if has_note { mask = mask + 4; }
+    if first_diff { mask = mask + 8; }
+    if has_shot { mask = mask + 16; }
+    return mask;
+}
+
+pub fn trace_start(has_recent: bool, steps_len: i64) -> i64
+  requires 0 <= steps_len && steps_len <= 1000000000
+  ensures has_recent ==> result == 0
+  ensures !has_recent && steps_len > 30 ==> result == steps_len - 30
+  ensures !has_recent && steps_len <= 30 ==> result == 0
+{
+    if has_recent { return 0; }
+    if steps_len > 30 { return steps_len - 30; }
+    return 0;
+}
+
+pub fn trace_n(has_recent: bool, recent_n: i64, index: i64) -> i64
+  requires 0 <= recent_n && recent_n <= 1000000000 && 0 <= index && index <= 1000000000
+  ensures has_recent ==> result == recent_n
+  ensures !has_recent ==> result == index + 1
+{
+    if has_recent { return recent_n; }
+    return index + 1;
+}
+
+pub fn commit_plan(has_work: bool, has_event: bool, saved_state: i64, saved_has_result: bool, has_closed_cb: bool, has_judge: bool, closed: bool, finish: bool) -> i64
+  requires 0 <= saved_state && saved_state <= 2
+  ensures 0 <= result && result <= 15
+  ensures !has_work ==> result == 0
+  ensures has_work ==> (result % 2 == 1) == has_event
+  ensures has_work ==> ((result / 2) % 2 == 1) == (has_event && saved_state == 2 && saved_has_result && has_closed_cb)
+  ensures has_work ==> ((result / 4) % 2 == 1) == (has_judge && !closed)
+  ensures has_work ==> ((result / 8) % 2 == 1) == finish
+{
+    if !has_work { return 0; }
+    let mut mask: i64 = 0;
+    if has_event {
+        mask = mask + 1;
+        if saved_state == 2 && saved_has_result && has_closed_cb { mask = mask + 2; }
+    }
+    if has_judge && !closed { mask = mask + 4; }
+    if finish { mask = mask + 8; }
+    return mask;
+}
+
+pub fn commit_report(reported: bool) -> bool
+  ensures result == !reported
+{ return !reported; }
+
+pub fn close_unsaved_plan(has_work: bool, has_event: bool, event_state: i64, state_mask: i64, closed: bool) -> i64
+  requires 0 <= event_state && event_state <= 2 && 0 <= state_mask && state_mask <= 7
+  ensures 0 <= result && result <= 3
+  ensures !has_work ==> result == 0
+  ensures has_work ==> ((result / 2) % 2 == 1) == !closed
+  ensures has_work && !has_event ==> result % 2 == 0
+  ensures has_work && has_event && event_state == 0 ==> (result % 2 == 1) == (state_mask % 2 == 1)
+  ensures has_work && has_event && event_state == 1 ==> (result % 2 == 1) == ((state_mask / 2) % 2 == 1)
+  ensures has_work && has_event && event_state == 2 ==> (result % 2 == 1) == ((state_mask / 4) % 2 == 1)
+{
+    if !has_work { return 0; }
+    let mut divisor: i64 = 4;
+    if event_state == 0 { divisor = 1; }
+    if event_state == 1 { divisor = 2; }
+    let mut mask: i64 = 0;
+    if has_event && (state_mask / divisor) % 2 == 1 { mask = mask + 1; }
+    if !closed { mask = mask + 2; }
+    return mask;
+}
+
+pub fn stop_plan(has_slot: bool, closed: bool) -> i64
+  ensures 0 <= result && result <= 7
+  ensures (result % 2 == 1) == has_slot
+  ensures ((result / 2) % 2 == 1) == !closed
+  ensures ((result / 4) % 2 == 1) == has_slot
+{
+    let mut mask: i64 = 0;
+    if has_slot { mask = mask + 1; }
+    if !closed { mask = mask + 2; }
+    if has_slot { mask = mask + 4; }
+    return mask;
+}
+
+pub fn gen_bump(epoch: i64) -> i64
+  requires 0 <= epoch && epoch < 1000000000
+  ensures result == epoch + 1
+{ return epoch + 1; }
+
+pub fn come_back_verdict(has_head: bool, head_id: str, has_waiting: bool, waiting_id: str, actor_person: bool) -> i64
+  ensures (result == 0) == !(has_head && has_waiting && string_eq(head_id, waiting_id))
+  ensures (result == 1) == (has_head && has_waiting && string_eq(head_id, waiting_id) && !actor_person)
+  ensures (result == 2) == (has_head && has_waiting && string_eq(head_id, waiting_id) && actor_person)
+{
+    if has_head && has_waiting && string_eq(head_id, waiting_id) {
+        if actor_person { return 2; }
+        return 1;
+    }
+    return 0;
+}
+
+fn lcg(s: i64) -> i64
+  requires 0 <= s && s < 2147483648
+  ensures 0 <= result && result < 2147483648
+{ return (s * 1103515245 + 12345) % 2147483648; }
+
+fn bit(s: i64, d: i64) -> bool
+  requires 0 <= s && 1 <= d
+{ return (s / d) % 2 == 1; }
+
+fn mix(h: i64, v: i64) -> i64
+  requires 0 <= h && h < 1000000007 && -1 <= v && v <= 1000000000
+  ensures 0 <= result && result < 1000000007
+{ return (h * 31 + v + 1) % 1000000007; }
+
+pub fn fold_pump(n: i64, seed: i64) -> i64
+  requires 0 <= n && n <= 100000000 && 0 <= seed && seed < 2147483648
+  ensures 0 <= result && result < 1000000007
+{
+    let mut s: i64 = seed;
+    let mut h: i64 = 7;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 0 <= s && s < 2147483648 && 0 <= h && h < 1000000007
+      decreases n - i
+    {
+        s = lcg(s);
+        let a: i64 = pump_gate(bit(s, 8), bit(s, 16), bit(s, 32));
+        let b: bool = pump_hold(bit(s, 64), bit(s, 128));
+        let r: bool = pump_ready(bit(s, 256), bit(s, 512));
+        s = lcg(s);
+        let now: i64 = 1000000 + (s / 16) % 1000;
+        s = lcg(s);
+        let next_at: i64 = 1000000 + (s / 16) % 1000;
+        let c: i64 = pump_head(bit(s, 8), bit(s, 16), (s / 32) % 3, bit(s, 128), bit(s, 256), next_at, now, bit(s, 512));
+        let d: i64 = arm_plan(bit(s, 1024), next_at, now);
+        let mut extra: i64 = 0;
+        if b { extra = extra + 32; }
+        if r { extra = extra + 16; }
+        h = mix(h, a * 64 + extra + c + d);
+        i = i + 1;
+    }
+    return h;
+}
+
+pub fn fold_settle(n: i64, seed: i64) -> i64
+  requires 0 <= n && n <= 100000000 && 0 <= seed && seed < 2147483648
+  ensures 0 <= result && result < 1000000007
+{
+    let mut s: i64 = seed;
+    let mut h: i64 = 11;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 0 <= s && s < 2147483648 && 0 <= h && h < 1000000007
+      decreases n - i
+    {
+        s = lcg(s);
+        let res: i64 = (s / 8) % 5;
+        let attempts: i64 = (s / 64) % 12;
+        let retry_max: i64 = (s / 1024) % 11;
+        let k: i64 = settle_kind(res, attempts, retry_max, bit(s, 16384));
+        let st: i64 = settle_state(k);
+        let after: i64 = retry_after_ms(1 + (s / 16384) % 3600, 1 + attempts);
+        s = lcg(s);
+        let jm: i64 = judge_mask(bit(s, 8), bit(s, 16), bit(s, 32), bit(s, 64), bit(s, 128), bit(s, 256), bit(s, 512), bit(s, 1024));
+        let tp: i64 = trace_plan(res, bit(s, 2048), bit(s, 4096), bit(s, 8192), bit(s, 16384), bit(s, 32768));
+        let f: i64 = finally_plan(bit(s, 65536), (s / 64) % 4, (s / 256) % 4, (s / 1024) % 4, bit(s, 1048576));
+        let cm: i64 = commit_plan(bit(s, 8), bit(s, 16), (s / 32) % 3, bit(s, 128), bit(s, 256), bit(s, 512), bit(s, 1024), bit(s, 2048));
+        h = mix(mix(mix(mix(mix(h, k * 8 + st), after), jm * 64 + tp + 1), f), cm);
+        i = i + 1;
+    }
+    return h;
+}
+
+pub fn fold_both(n: i64, seed: i64) -> i64
+  requires 0 <= n && n <= 100000000 && 0 <= seed && seed < 2147483648
+  ensures 0 <= result && result < 1000000007
+{
+    return (fold_pump(n, seed) * 31 + fold_settle(n, seed)) % 1000000007;
+}
+
+pub fn fold_sequence(n: i64, seed: i64) -> i64
+  requires 0 <= n && n <= 100000000 && 0 <= seed && seed < 2147483648
+  ensures 0 <= result && result < 1000000007
+{
+    let mut s: i64 = seed;
+    let mut h: i64 = 13;
+    let mut epoch: i64 = 0;
+    let mut woken: i64 = 0;
+    let mut has_woken: bool = false;
+    let mut run_gen: i64 = 0;
+    let mut running: bool = false;
+    let mut waiting: bool = false;
+    let closed: bool = false;
+    let mut pumps: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 0 <= s && s < 2147483648 && 0 <= h && h < 1000000007
+      invariant 0 <= epoch && epoch <= 1000000 && 0 <= woken && woken <= 1000000 && 0 <= run_gen && run_gen <= 1000000 && pumps == 0
+      decreases n - i
+    {
+        s = lcg(s);
+        let op: i64 = (s / 8) % 8;
+        if running && op >= 5 {
+            let plan: i64 = finally_plan(has_woken, woken, epoch, run_gen, bit(s, 4096));
+            running = false;
+            has_woken = false;
+            if plan % 2 == 1 { pumps = pumps + 1; }
+            h = mix(h, 100 + plan);
+        } else if op == 4 {
+            let plan: i64 = stop_plan(true, closed);
+            if epoch < 1000000 { epoch = gen_bump(epoch); } else { epoch = 0; }
+            h = mix(h, 200 + plan);
+        } else if op == 3 {
+            let mut v: i64 = 0;
+            if bit(s, 8192) {
+                v = come_back_verdict(bit(s, 4096), "e1", waiting, "e1", bit(s, 16384));
+            } else {
+                v = come_back_verdict(bit(s, 4096), "e1", waiting, "e2", bit(s, 16384));
+            }
+            waiting = false;
+            if v == 0 { pumps = pumps + 1; }
+            h = mix(h, 300 + v);
+        } else {
+            pumps = pumps + 1;
+        }
+        while pumps > 0
+          invariant 0 <= pumps && pumps <= 1 && 0 <= s && s < 2147483648 && 0 <= h && h < 1000000007
+          invariant 0 <= epoch && epoch <= 1000000 && 0 <= woken && woken <= 1000000 && 0 <= run_gen && run_gen <= 1000000
+          decreases pumps
+        {
+            pumps = pumps - 1;
+            s = lcg(s);
+            let g: i64 = pump_gate(closed, bit(s, 8), running);
+            if g == 1 {
+                woken = epoch;
+                has_woken = true;
+            } else if g == 2 && !pump_hold(bit(s, 16) || bit(s, 32) || bit(s, 64), waiting) && pump_ready(bit(s, 128) || bit(s, 256), true) {
+                let c: i64 = pump_head(bit(s, 512) || bit(s, 1024), bit(s, 2048) && bit(s, 4096) && bit(s, 8192), (s / 16384) % 2, bit(s, 32768), bit(s, 65536), 1000000 + (s / 256) % 8, 1000000 + (s / 1024) % 8, bit(s, 131072) && bit(s, 262144));
+                if c == 2 { waiting = true; }
+                if c == 5 || c == 6 {
+                    running = true;
+                    run_gen = epoch;
+                }
+                h = mix(h, 400 + c);
+            }
+        }
+        i = i + 1;
+    }
+    return h;
+}
