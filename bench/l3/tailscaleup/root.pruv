@@ -1,0 +1,277 @@
+// JS whitespace restricted to ASCII (KD): tab..CR and space.
+fn is_ws(b: i64) -> bool
+    ensures result == ((b >= 9 && b <= 13) || b == 32)
+{
+    return (b >= 9 && b <= 13) || b == 32;
+}
+
+fn low(b: i64) -> i64
+{
+    if b >= 65 && b <= 90 { return b + 32; }
+    return b;
+}
+
+// End of the `https?://\S+` run that starts at i inside [0, b), or 0 when none starts there.
+fn url_end(t: [u8], i: usize, b: usize) -> usize
+    requires i < b && b <= usize(len(t))
+    ensures result == 0 || (result > i && result <= b)
+{
+    if i + 4 > b { return 0; }
+    if low(t[i]) != 104 || low(t[i + 1]) != 116 || low(t[i + 2]) != 116 || low(t[i + 3]) != 112 { return 0; }
+    let mut p: usize = i + 4;
+    if p < b && low(t[p]) == 115 { p = p + 1; }
+    if p + 3 >= b { return 0; }
+    if t[p] != 58 || t[p + 1] != 47 || t[p + 2] != 47 { return 0; }
+    p = p + 3;
+    if is_ws(t[p]) { return 0; }
+    while p < b && !is_ws(t[p])
+        invariant p > i && p <= b
+        decreases b - p
+    {
+        p = p + 1;
+    }
+    return p;
+}
+
+// reason(): urls become [url], trim, then at most 200 UTF-16 units (KD-2: whole code points kept).
+pub fn reason_text(text: str) -> String ! alloc
+    requires len(text) <= 549755813888
+    ensures len(text) == 0 ==> len(result) == 0
+{
+    let mut out: String = string_new();
+    let t: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(t));
+    if n == 0 { return move out; }
+    let cap: i64 = 1099511627776;
+    let mut a: usize = 0;
+    while a < n && is_ws(t[a])
+        invariant a <= n
+        decreases n - a
+    {
+        a = a + 1;
+    }
+    let mut b: usize = n;
+    while b > a && is_ws(t[b - 1])
+        invariant a <= b && b <= n
+        decreases b - a
+    {
+        b = b - 1;
+    }
+    let mut copied: usize = a;
+    let mut i: usize = a;
+    let mut units: usize = 0;
+    while i < b
+        invariant a <= copied && copied <= i && i <= b && b <= n
+        invariant units <= 200
+        invariant len(out) >= 0
+        decreases b - i
+    {
+        let c: i64 = t[i];
+        let mut e: usize = 0;
+        if c == 104 || c == 72 { e = url_end(t, i, b); }
+        if e > 0 {
+            if is_char_boundary(text, i64(copied)) && is_char_boundary(text, i64(i)) && len(out) + i64(i - copied) <= cap {
+                out = string_push_str(move out, subview(text, i64(copied), i64(i)));
+            }
+            if units + 5 > 200 {
+                if len(out) + 5 <= cap {
+                    let room: usize = 200 - units;
+                    if room == 1 { out = string_push_str(move out, "["); }
+                    if room == 2 { out = string_push_str(move out, "[u"); }
+                    if room == 3 { out = string_push_str(move out, "[ur"); }
+                    if room == 4 { out = string_push_str(move out, "[url"); }
+                }
+                return move out;
+            }
+            if len(out) + 5 <= cap {
+                out = string_push_str(move out, "[url]");
+            }
+            units = units + 5;
+            i = e;
+            copied = e;
+        } else {
+            if c < 128 || 192 <= c {
+                let mut w: usize = 1;
+                if c >= 240 { w = 2; }
+                if units + w > 200 {
+                    if is_char_boundary(text, i64(copied)) && is_char_boundary(text, i64(i)) && len(out) + i64(i - copied) <= cap {
+                        out = string_push_str(move out, subview(text, i64(copied), i64(i)));
+                    }
+                    return move out;
+                }
+                units = units + w;
+            }
+            i = i + 1;
+        }
+    }
+    if is_char_boundary(text, i64(copied)) && is_char_boundary(text, i64(b)) && len(out) + i64(b - copied) <= cap {
+        out = string_push_str(move out, subview(text, i64(copied), i64(b)));
+    }
+    return move out;
+}
+
+// reason(err || out): a whitespace-only err still wins over out, then the host falls back to `exit <code>`.
+pub fn failed_reason(err: str, out: str) -> String ! alloc
+    requires len(err) <= 549755813888 && len(out) <= 549755813888
+    ensures len(err) == 0 && len(out) == 0 ==> len(result) == 0
+{
+    if len(err) > 0 { return reason_text(err); }
+    return reason_text(out);
+}
+
+// 0: no hint (Windows), 1: the `sudo tailscale up` text.
+pub fn denied_hint(win32: bool) -> i64
+    ensures win32 ==> result == 0
+    ensures !win32 ==> result == 1
+{
+    if win32 { return 0; }
+    return 1;
+}
+
+// err + "\n" + out without building it.
+fn byte_at(e: [u8], o: [u8], i: usize) -> i64
+    requires i < usize(len(e)) + 1 + usize(len(o))
+{
+    if i < usize(len(e)) { return e[i]; }
+    if i == usize(len(e)) { return 10; }
+    return o[i - usize(len(e)) - 1];
+}
+
+fn lit(e: [u8], o: [u8], n: usize, p: usize, w: [u8]) -> bool
+    requires n == usize(len(e)) + 1 + usize(len(o)) && n <= 2199023255552 && p <= n && usize(len(w)) <= 64
+    ensures result ==> p + usize(len(w)) <= n
+{
+    if p + usize(len(w)) > n { return false; }
+    let mut k: usize = 0;
+    while k < usize(len(w))
+        invariant k <= usize(len(w)) && p + usize(len(w)) <= n
+        decreases usize(len(w)) - k
+    {
+        if low(byte_at(e, o, p + k)) != w[k] { return false; }
+        k = k + 1;
+    }
+    return true;
+}
+
+fn skip_ws(e: [u8], o: [u8], n: usize, p: usize) -> usize
+    requires n == usize(len(e)) + 1 + usize(len(o)) && p <= n
+    ensures result >= p && result <= n
+{
+    let mut q: usize = p;
+    while q < n && is_ws(byte_at(e, o, q))
+        invariant p <= q && q <= n
+        decreases n - q
+    {
+        q = q + 1;
+    }
+    return q;
+}
+
+// /requires\s+mentioning\s+all\s+non-default\s+flags/i at position i.
+fn needs_at(e: [u8], o: [u8], n: usize, i: usize) -> bool
+    requires n == usize(len(e)) + 1 + usize(len(o)) && n <= 2199023255552 && i < n
+{
+    if !lit(e, o, n, i, str_bytes("requires")) { return false; }
+    let mut p: usize = i + 8;
+    let mut q: usize = skip_ws(e, o, n, p);
+    if q == p { return false; }
+    if !lit(e, o, n, q, str_bytes("mentioning")) { return false; }
+    p = q + 10;
+    q = skip_ws(e, o, n, p);
+    if q == p { return false; }
+    if !lit(e, o, n, q, str_bytes("all")) { return false; }
+    p = q + 3;
+    q = skip_ws(e, o, n, p);
+    if q == p { return false; }
+    if !lit(e, o, n, q, str_bytes("non-default")) { return false; }
+    p = q + 11;
+    q = skip_ws(e, o, n, p);
+    if q == p { return false; }
+    return lit(e, o, n, q, str_bytes("flags"));
+}
+
+// /Access denied|permission denied|profiles access denied|checkprefs access denied/i at position i.
+fn denied_at(e: [u8], o: [u8], n: usize, i: usize) -> bool
+    requires n == usize(len(e)) + 1 + usize(len(o)) && n <= 2199023255552 && i < n
+{
+    return lit(e, o, n, i, str_bytes("access denied")) || lit(e, o, n, i, str_bytes("permission denied"))
+        || lit(e, o, n, i, str_bytes("profiles access denied")) || lit(e, o, n, i, str_bytes("checkprefs access denied"));
+}
+
+// 0: neither text test matches err + "\n" + out, 1: needs-app, 2: denied (needs-app is tested first).
+pub fn up_text_class(err: str, out: str) -> i64
+    requires len(err) <= 549755813888 && len(out) <= 549755813888
+    ensures result >= 0 && result <= 2
+{
+    let e: ref [u8] = str_bytes(err);
+    let o: ref [u8] = str_bytes(out);
+    let n: usize = usize(len(e)) + 1 + usize(len(o));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        if needs_at(e, o, n, i) { return 1; }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        if denied_at(e, o, n, i) { return 2; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// A launched tray, no login url, the first child timed out and the app is not closing: run exactly once more.
+pub fn retry_up(launched: bool, login: bool, timed_out: bool, closing: bool) -> bool
+    ensures result == (launched && !login && timed_out && !closing)
+{
+    return launched && !login && timed_out && !closing;
+}
+
+// Before the first child: 0 run it, 1 missing binary, 2 already running, 3 error (closing).
+pub fn pre_verdict(missing: bool, running: bool, closing: bool) -> i64
+    ensures missing ==> result == 1
+    ensures !missing && running ==> result == 2
+    ensures !missing && !running && closing ==> result == 3
+    ensures !missing && !running && !closing ==> result == 0
+{
+    if missing { return 1; }
+    if running { return 2; }
+    if closing { return 3; }
+    return 0;
+}
+
+// After the retry check: 0 run again, 1 running, 2 error (closing).
+pub fn retry_verdict(running: bool, closing: bool) -> i64
+    ensures running ==> result == 1
+    ensures !running && closing ==> result == 2
+    ensures !running && !closing ==> result == 0
+{
+    if running { return 1; }
+    if closing { return 2; }
+    return 0;
+}
+
+// text_class 0 none / 1 needs-app / 2 denied; state_code 0 other / 1 Running / 2 NeedsMachineAuth.
+// 0 login, 1 needs-app, 2 denied, 3 running, 4 machine-auth, 5 timeout, 6 error with a reason.
+pub fn final_verdict(login: bool, text_class: i64, state_code: i64, timed_out: bool) -> i64
+    ensures login ==> result == 0
+    ensures !login && text_class == 1 ==> result == 1
+    ensures !login && text_class == 2 ==> result == 2
+    ensures !login && text_class != 1 && text_class != 2 && state_code == 1 ==> result == 3
+    ensures !login && text_class != 1 && text_class != 2 && state_code == 2 ==> result == 4
+    ensures !login && text_class != 1 && text_class != 2 && state_code != 1 && state_code != 2 && timed_out ==> result == 5
+    ensures !login && text_class != 1 && text_class != 2 && state_code != 1 && state_code != 2 && !timed_out ==> result == 6
+{
+    if login { return 0; }
+    if text_class == 1 { return 1; }
+    if text_class == 2 { return 2; }
+    if state_code == 1 { return 3; }
+    if state_code == 2 { return 4; }
+    if timed_out { return 5; }
+    return 6;
+}
