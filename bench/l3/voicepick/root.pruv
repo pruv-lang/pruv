@@ -62,19 +62,15 @@ fn scalar(text: str, at: usize, w: usize) -> i64
     return i64(b);
 }
 
+fn letter_cp(cp: i64) -> bool {
+    return (65 <= cp && cp <= 90) || (97 <= cp && cp <= 122);
+}
+
 fn language(sentence: str) -> Language {
-    let bytes: ref [u8] = str_bytes(sentence);
-    let end: usize = usize(len(sentence));
-    let mut at: usize = 0;
     let mut english: bool = false;
-    while at < end
-      invariant at <= end && end == usize(len(sentence))
-      decreases end - at
-    {
-        let w: usize = width(sentence, at);
-        if hangul(scalar(sentence, at, w)) { return Language::Korean; }
-        english = english || letter(u8(bytes[at]));
-        at = at + w;
+    for c in sentence.chars() {
+        if hangul(i64(c)) { return Language::Korean; }
+        english = english || letter_cp(i64(c));
     }
     if english { return Language::English; }
     return Language::Other;
@@ -168,15 +164,8 @@ pub fn keep_piece(text: str) -> bool
       || (65 <= text[0] && text[0] <= 90) || (97 <= text[0] && text[0] <= 122))
 {
     if len(text) == 1 { return letter(u8(text[0])) || (48 <= text[0] && text[0] <= 57); }
-    let end: usize = usize(len(text));
-    let mut at: usize = 0;
-    while at < end
-      invariant at <= end && end == usize(len(text))
-      decreases end - at
-    {
-        let w: usize = width(text, at);
-        if speakable(scalar(text, at, w)) { return true; }
-        at = at + w;
+    for c in text.chars() {
+        if speakable(i64(c)) { return true; }
     }
     return false;
 }

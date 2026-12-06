@@ -30,12 +30,13 @@ MUTANTS = [
     ("ignore_novelty", "let ordinary_name: bool = !novelty(voice.name);",
      "let ordinary_name: bool = true;"),
     ("ignore_default", "voice.default && !present(lang_default)", "!present(lang_default)"),
-    ("swap_hangul_language", "if hangul(scalar(sentence, at, w)) { return Language::Korean; }",
-     "if hangul(scalar(sentence, at, w)) { return Language::English; }"),
+    ("swap_hangul_language", "if hangul(i64(c)) { return Language::Korean; }",
+     "if hangul(i64(c)) { return Language::English; }"),
     ("comma_zero", "if at > lo {", "if at >= lo {"),
     ("ignore_fullwidth_comma", "cp == 44 || cp == 65292", "cp == 44"),
     ("ignore_space", "if cp == 32 { space", "if cp == 9 { space"),
     ("skip_comma_preference", "match comma {", "match space {"),
+    ("ignore_hangul_keep", "|| hangul(cp) || (19968", "|| (19968"),
     ("ignore_cjk", "|| (19968 <= cp && cp <= 40959)", ""),
 ]
 
@@ -154,7 +155,13 @@ def mutants(root, out, cases):
         if exe is not None:
             diffs = compare(exe, cases)
             if diffs["pruv"] and not diffs["hand"]:
-                print(f"mutant {name}: killed by Node cases")
+                print(f"mutant {name}: killed by Node cases (rs/rust)")
+                exe, error = build(changed, "llvm", folder / "build-llvm")
+                if exe is not None:
+                    diffs = compare(exe, cases)
+                    if not (diffs["pruv"] and not diffs["hand"]):
+                        survivors.append(name + "@llvm")
+                        print(f"mutant {name}: survives on rs/llvm")
                 continue
         survivors.append(name)
         print(f"mutant {name}: unresolved\n{error}")
