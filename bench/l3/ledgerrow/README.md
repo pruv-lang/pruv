@@ -61,3 +61,15 @@ The full run compares the oracle with both Pruv backends, runs six mutations,
 and reports Pruv/hand timing ratios for medium and large latest-row inputs,
 a medium chunk input and a tiny item input. Performance smoke is skipped on
 macOS. Generated files are written to the port's ignored `work/` directory.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 3.0-4.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | chunk M | 0.974 (0.962-0.981) | at or under hand |
+| rs/rust | item tiny | 1.008 (0.996-1.015) | noise band (over median) |
+| rs/llvm | chunk M | 0.936 (0.911-0.978) | at or under hand |
+| rs/llvm | item tiny | 1.000 (0.996-1.019) | noise band (under median) |

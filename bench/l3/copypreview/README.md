@@ -86,3 +86,16 @@ Pruv time divided by hand Rust time. Not counted numbers; owed to REMEAS-n.
 | `apply_code` M | 1.07, 0.99 | 1.26, 1.28 | Under 1.5x: smoke only, owed to REMEAS-n. |
 | `manifest_counts` L | 1.36, 1.32 | 1.51, 1.45 | LMAPHZ-P1 family: the `forall` over `sizes` runs at entry. Removing only that line from the generated rs/rust gave 0.74 against hand (1.45 with it). The bound is needed to prove the byte sum in range. rs/llvm off the gate. |
 
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.0-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | excluded_above-L | 1.011 (1.009-1.014) | over hand in every run |
+| rs/rust | apply_code-M | 1.005 (0.987-1.020) | noise band (over median) |
+| rs/rust | manifest_counts-L | 1.320 (1.316-1.326) | over hand in every run |
+| rs/llvm | excluded_above-L | 2.779 (2.776-2.804) | over hand in every run |
+| rs/llvm | apply_code-M | 1.287 (1.285-1.317) | over hand in every run |
+| rs/llvm | manifest_counts-L | 1.456 (1.454-1.462) | over hand in every run |

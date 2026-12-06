@@ -62,3 +62,15 @@ runner uses `git show`. The excerpt (lines 115–225) goes to `work/`, and the
 judge checks it line by line against `lair-lines.ts` before loading it with host
 stubs. `--hand-only` checks hand Rust alone; `--seed` and `--random` control the
 random cases. Perf is skipped on macOS.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 2.3-2.4 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | update_line tiny | 0.268 (0.266-0.270) | at or under hand |
+| rs/rust | shell_quote M | 1.072 (1.070-1.076) | over hand in every run |
+| rs/llvm | update_line tiny | 1.099 (1.082-1.125) | over hand in every run |
+| rs/llvm | shell_quote M | 1.167 (1.156-1.175) | over hand in every run |

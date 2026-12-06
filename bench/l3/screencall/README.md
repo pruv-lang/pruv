@@ -60,7 +60,7 @@ there is no pass threshold on the ratio.
 | --- | --- |
 | Call results and app instruction section order | none |
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 27.0-50.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -71,3 +71,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | section_codes M: median | 1.009 (0.991-1.020) | noise band (over median) |
 | rs/llvm | args_ok L: median | 0.976 (0.940-1.000) | at or under hand |
 | rs/llvm | section_codes M: median | 0.707 (0.698-0.709) | at or under hand |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.1-1.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | args_ok L: median | 1.001 (0.997-1.026) | noise band (over median) |
+| rs/rust | section_codes M: median | 0.998 (0.992-1.008) | noise band (under median) |
+| rs/llvm | args_ok L: median | 1.007 (0.987-1.010) | noise band (over median) |
+| rs/llvm | section_codes M: median | 0.705 (0.689-0.710) | at or under hand |

@@ -85,3 +85,19 @@ Perf, smoke, PC Linux (7 rounds, ratio Pruv / hand; checksums and allocation cou
 | dropped_user L | 0.461 | 0.507 |
 | human_blocks M | 0.871 | 1.040 |
 | project_name L | 1.007 | 1.024 |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 6.2-11.9 at run start (loaded: 3 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | dropped_user cell=L | 0.462 (0.460-0.464) | at or under hand |
+| rs/rust | project_name cell=L | 0.993 (0.993-1.004) | noise band (under median) |
+| rs/rust | dropped_user cell=M | 0.463 (0.459-0.464) | at or under hand |
+| rs/rust | human_blocks cell=M | 0.942 (0.927-0.949) | at or under hand |
+| rs/llvm | dropped_user cell=L | 0.509 (0.505-0.511) | at or under hand |
+| rs/llvm | project_name cell=L | 0.796 (0.788-0.935) | at or under hand |
+| rs/llvm | dropped_user cell=M | 0.510 (0.472-0.515) | at or under hand |
+| rs/llvm | human_blocks cell=M | 1.032 (1.020-1.058) | over hand in every run |

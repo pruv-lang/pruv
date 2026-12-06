@@ -23,3 +23,17 @@ python3 bench/l3/coeditext/run.py --lair-copy <dir> --only perf
 `<dir>` holds `src/backend/coedit.ts` as of 8bd72631. Without `--lair-copy` the judge reads it with `git show` from `$LAIR_REPO` (default `~/Projects/lair`). The PC lane script does not copy `work/`, so place `<dir>` outside it there.
 
 Use the Linux benchmark lane for smoke measurements. The smoke cells are the 1 MiB replacement with a middle edit, CRLF normalization, and mixed-ending detection. The Node comparison covers exact offsets, including overlapping emoji cases, and checks that applying the returned edit reconstructs the new text.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 4.3-5.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | replacement L | 0.840 (0.830-0.850) | at or under hand |
+| rs/rust | normalize_eol L | 1.150 (1.120-1.180) | over hand in every run |
+| rs/rust | mixed_endings L | 0.980 (0.960-0.990) | at or under hand |
+| rs/llvm | replacement L | 0.840 (0.830-0.870) | at or under hand |
+| rs/llvm | normalize_eol L | 1.050 (1.040-1.050) | over hand in every run |
+| rs/llvm | mixed_endings L | 1.060 (1.060-1.080) | over hand in every run |

@@ -87,3 +87,17 @@ for a query without terms.
   with native `u8` and `usize` in hand Rust.
 - **LMAPFM-P1** covers reserve lowering. The Pruv port uses local
   new-plus-reserve where hand Rust uses `Vec::with_capacity`.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 9.7-10.3 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick-M (1000 files) | 0.840 (0.820-0.860) | at or under hand |
+| rs/rust | pick-L (20000 files) | 0.820 (0.820-0.830) | at or under hand |
+| rs/rust | recent-L (20000 files) | 0.770 (0.730-0.780) | at or under hand |
+| rs/llvm | pick-M (1000 files) | 0.800 (0.790-0.810) | at or under hand |
+| rs/llvm | pick-L (20000 files) | 0.770 (0.710-0.770) | at or under hand |
+| rs/llvm | recent-L (20000 files) | 0.820 (0.790-0.820) | at or under hand |

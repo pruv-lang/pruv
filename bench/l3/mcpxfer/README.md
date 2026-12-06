@@ -96,7 +96,7 @@ H 35, M 171, X 27, P 4. Mutants 20/20 killed (9 rejected by the verifier, 11 det
 
 Allocations equal per round on rs/rust; `copy_server_label` on rs/llvm 195,200 vs 208,200 (fewer in Pruv).
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 3.9-8.4 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -109,3 +109,17 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | secret n=100000 | 1.137 (1.120-1.139) | over hand in every run |
 | rs/llvm | label n=1000 | 0.554 (0.540-0.560) | at or under hand |
 | rs/llvm | same n=100000 | 1.129 (1.117-1.135) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.1-1.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | secret n=100000 | 0.979 (0.974-0.981) | at or under hand |
+| rs/rust | label n=1000 | 0.982 (0.980-0.995) | at or under hand |
+| rs/rust | same n=100000 | 1.077 (1.053-1.082) | over hand in every run |
+| rs/llvm | secret n=100000 | 1.139 (1.113-1.152) | over hand in every run |
+| rs/llvm | label n=1000 | 0.545 (0.537-0.561) | at or under hand |
+| rs/llvm | same n=100000 | 1.128 (1.101-1.134) | over hand in every run |

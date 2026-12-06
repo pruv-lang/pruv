@@ -94,3 +94,23 @@ No cell reaches 1.5x. Cells above 1.0x are smoke only, owed to REMEAS-n.
 Allocation counts match only for chromium_linux on rs/rust; Pruv allocates more
 in the other cells (win32 L on rs/llvm: 164,731 against 139,464). The cause was
 not isolated.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.3-4.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | chromium_linux calls=1 | 1.043 (0.991-1.070) | noise band (over median) |
+| rs/rust | chromium_win32 calls=1 | 0.951 (0.946-0.958) | at or under hand |
+| rs/rust | firefox_linux calls=1 | 1.024 (0.996-1.332) | noise band (over median) |
+| rs/rust | chromium_linux calls=1000 | 1.016 (0.999-1.019) | noise band (over median) |
+| rs/rust | chromium_win32 calls=1000 | 0.927 (0.918-0.948) | at or under hand |
+| rs/rust | firefox_linux calls=1000 | 1.039 (1.038-1.072) | over hand in every run |
+| rs/llvm | chromium_linux calls=1 | 1.131 (1.112-1.231) | over hand in every run |
+| rs/llvm | chromium_win32 calls=1 | 1.200 (1.183-1.215) | over hand in every run |
+| rs/llvm | firefox_linux calls=1 | 1.129 (1.110-1.178) | over hand in every run |
+| rs/llvm | chromium_linux calls=1000 | 1.061 (0.975-1.065) | noise band (over median) |
+| rs/llvm | chromium_win32 calls=1000 | 1.128 (1.113-1.132) | over hand in every run |
+| rs/llvm | firefox_linux calls=1000 | 1.116 (1.102-1.130) | over hand in every run |

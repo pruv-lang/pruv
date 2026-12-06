@@ -49,3 +49,23 @@ python3 bench/l3/gitzparse/run.py --only perf --rounds 5 --sizes 128,8192
 
 Last run (PC Linux): 3,159 cases per back end, hand and Pruv, 0 unexplained differences (495 are KD-1); 5 of 5 mutants
 killed on each back end. Perf was a smoke run only; counted numbers are left to a serial remeasure.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 16.9-39.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | names-L n=8192 | 0.867 (0.644-1.046) | noise band (under median) |
+| rs/rust | status_pairs-M n=128 | 1.004 (0.869-1.139) | noise band (over median) |
+| rs/rust | status_pairs-L n=8192 | 0.913 (0.816-1.085) | noise band (under median) |
+| rs/rust | numstat-M n=128 | 0.975 (0.957-1.123) | noise band (under median) |
+| rs/rust | tree-M n=128 | 0.986 (0.927-1.178) | noise band (under median) |
+| rs/rust | tree-L n=8192 | 0.994 (0.714-1.047) | noise band (under median) |
+| rs/llvm | names-L n=8192 | 0.972 (0.921-1.075) | noise band (under median) |
+| rs/llvm | status_pairs-M n=128 | 0.920 (0.697-0.965) | at or under hand |
+| rs/llvm | status_pairs-L n=8192 | 0.953 (0.889-0.988) | at or under hand |
+| rs/llvm | numstat-M n=128 | 0.549 (0.543-0.702) | at or under hand |
+| rs/llvm | tree-M n=128 | 0.777 (0.743-1.050) | noise band (under median) |
+| rs/llvm | tree-L n=8192 | 1.513 (1.499-1.830) | over hand in every run |

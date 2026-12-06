@@ -79,7 +79,7 @@ Smoke only, PC Linux, 7 rounds, Pruv / hand Rust (owed to REMEAS-n; no cell reac
 | `block_text` M, 100,000 calls | 1.043x | 0.865x |
 | `export_name` S | 1.011x | 0.995x |
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 7.7-11.8 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -92,3 +92,17 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | join_document L | 1.111 (1.077-1.118) | over hand in every run |
 | rs/llvm | block_text M | 0.840 (0.819-0.848) | at or under hand |
 | rs/llvm | export_name S | 0.919 (0.911-0.943) | at or under hand |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | join_document L | 1.034 (1.026-1.061) | over hand in every run |
+| rs/rust | block_text M | 0.924 (0.916-0.937) | at or under hand |
+| rs/rust | export_name S | 0.944 (0.936-0.951) | at or under hand |
+| rs/llvm | join_document L | 1.091 (1.071-1.159) | over hand in every run |
+| rs/llvm | block_text M | 0.835 (0.828-0.849) | at or under hand |
+| rs/llvm | export_name S | 0.915 (0.913-0.943) | at or under hand |

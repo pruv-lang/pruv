@@ -46,7 +46,7 @@ python3 bench/l3/pagefit/run.py --perf --rounds 3
 prebuilt compiler. The Node judge runs the SHA-256 pinned Lair lines on boundary and seeded random cases, compared
 with hand Rust and Pruv on rs/rust and rs/llvm; three early-stop mutants must fail on each back end.
 
-## Perf (PC Linux, REMEAS-6, K=5)
+## Perf (PC Linux, REMEAS-6, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 24.4-53.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -61,3 +61,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | fit_page L | 0.718 (0.681-0.792) | at or under hand |
 | rs/llvm | shown L | 1.002 (0.936-1.015) | noise band (over median) |
 | rs/llvm | fits_inline M | 1.000 (0.929-1.000) | at or under hand |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 7.5-11.2 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | paged_data L | 1.000 (0.990-1.003) | noise band (under median) |
+| rs/rust | fit_page L | 0.685 (0.666-0.714) | at or under hand |
+| rs/rust | shown L | 0.999 (0.995-1.003) | noise band (under median) |
+| rs/rust | fits_inline M | 1.000 (0.808-1.132) | noise band (under median) |
+| rs/llvm | paged_data L | 0.991 (0.991-1.018) | noise band (under median) |
+| rs/llvm | fit_page L | 0.697 (0.685-0.700) | at or under hand |
+| rs/llvm | shown L | 1.008 (0.951-1.014) | noise band (over median) |
+| rs/llvm | fits_inline M | 1.000 (0.960-1.042) | noise band (under median) |

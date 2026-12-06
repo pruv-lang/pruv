@@ -51,7 +51,7 @@ Compiler diagnostics met while porting:
 - Float-to-integer conversion in a contract: `i64(f) of an f64 is unsupported in contracts`
 - General `dip_rows` postcondition: `solver gave up proving postcondition (line 241) in crate::dip_rows (canceled); a contract over f64 arithmetic of two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite`
 
-## Perf (PC Linux, REMEAS-7, K=5)
+## Perf (PC Linux, REMEAS-7, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 0.9-33.8 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
@@ -66,3 +66,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | filter_strip-L | 0.451 (0.423-0.465) | at or under hand |
 | rs/llvm | valid_accelerator-M | 1.009 (0.996-1.011) | noise band (over median) |
 | rs/llvm | parse_shot-M | 1.634 (1.380-1.635) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 12.1-35.3 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | crc32-L | 1.006 (0.994-1.123) | noise band (over median) |
+| rs/rust | filter_strip-L | 0.404 (0.397-0.453) | at or under hand |
+| rs/rust | valid_accelerator-M | 0.998 (0.918-1.159) | noise band (under median) |
+| rs/rust | parse_shot-M | 0.993 (0.909-1.095) | noise band (under median) |
+| rs/llvm | crc32-L | 1.003 (0.995-1.012) | noise band (over median) |
+| rs/llvm | filter_strip-L | 0.438 (0.394-0.453) | at or under hand |
+| rs/llvm | valid_accelerator-M | 1.001 (0.975-1.038) | noise band (over median) |
+| rs/llvm | parse_shot-M | 1.482 (1.295-1.563) | over hand in every run |

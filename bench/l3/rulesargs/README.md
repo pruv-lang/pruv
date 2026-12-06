@@ -68,3 +68,17 @@ Unpaired UTF-16 surrogates are checked in Node only (gap row LMAPKJ-C1): Rust
 and Pruv `str` hold valid UTF-8, so the judge does not send such a case to
 either lane. Path checks use the running Node platform's
 `isAbsolute`. The fixtures use plain request data.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.9-2.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | common | 0.986 (0.968-1.009) | noise band (under median) |
+| rs/rust | version | 0.997 (0.967-1.006) | noise band (under median) |
+| rs/rust | memory | 1.000 (0.981-1.002) | noise band (under median) |
+| rs/llvm | common | 0.978 (0.974-1.008) | noise band (under median) |
+| rs/llvm | version | 1.070 (1.052-1.079) | over hand in every run |
+| rs/llvm | memory | 3.814 (3.806-3.819) | over hand in every run |

@@ -85,3 +85,15 @@ quantified loop invariant. The verifier returned `verify_unknown` during invaria
 The judge checks complete output and catches the mutant that drops later positive groups.
 `typeahead` verifies matches, misses, and firstness across both halves. The scalar decisions and
 key-action contracts cover each code, time threshold, and wrap case.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 4.6-4.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | tiny | 0.810 (0.773-0.810) | at or under hand |
+| rs/rust | M | 0.998 (0.992-1.001) | noise band (under median) |
+| rs/llvm | tiny | 1.000 (1.000-1.000) | at or under hand |
+| rs/llvm | M | 1.011 (1.004-1.018) | over hand in every run |

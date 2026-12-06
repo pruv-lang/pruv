@@ -53,3 +53,15 @@ edges, byte equality, profile name recognition, the first matching default
 rank, and the exact values appended by a flush. The full parser equivalence
 and stable output order are checked end to end by the Node oracle. The
 harness checks UTF-8 character boundaries for the spans in every case.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 5.5-30.6 at run start (loaded: 3 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M | 0.650 (0.645-0.834) | at or under hand |
+| rs/rust | L | 0.595 (0.590-0.890) | at or under hand |
+| rs/llvm | M | 0.627 (0.619-0.707) | at or under hand |
+| rs/llvm | L | 0.588 (0.582-0.693) | at or under hand |
