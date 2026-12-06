@@ -1,0 +1,519 @@
+pub fn older(a: i64, b: i64, c: i64, x: i64, y: i64, z: i64) -> bool
+  ensures result == (a < x || (a == x && (b < y || (b == y && c < z))))
+{
+  return a < x || (a == x && (b < y || (b == y && c < z)));
+}
+
+pub fn silent_turn_use(empty: bool) -> bool
+  ensures result == (!empty)
+{
+  return !empty;
+}
+
+pub fn env_drop(kind: i64, account: bool, local: bool) -> bool
+  ensures result == (kind == 1 || (kind == 2 && account) || (kind == 3 && account && local))
+{
+  return kind == 1 || (kind == 2 && account) || (kind == 3 && account && local);
+}
+
+pub fn powershell_override(windows: bool, user_set: bool, bash: bool) -> bool
+  ensures result == (windows && !user_set && bash)
+{
+  return windows && !user_set && bash;
+}
+
+pub fn handshake_reply(control: bool, request: bool, error: bool, error_text: bool) -> i64
+  ensures ((!control || !request)) ==> result == 0
+  ensures (control && request && (!error)) ==> result == 1
+  ensures (control && request && error && error_text) ==> result == 2
+  ensures (control && request && error && !error_text) ==> result == 3
+{
+  if !control || !request { return 0; }
+  if !error { return 1; }
+  if error_text { return 2; }
+  return 3;
+}
+
+pub fn handshake_keep(units: i64) -> bool
+  ensures result == (1 <= units && units <= 120)
+{
+  return 1 <= units && units <= 120;
+}
+
+pub fn handshake_effort(units: i64) -> bool
+  ensures result == (1 <= units && units <= 40)
+{
+  return 1 <= units && units <= 40;
+}
+
+pub fn inspect_version(parsed: bool, outdated: bool, provider: bool, api: bool, version_only: bool) -> i64
+  ensures (!parsed) ==> result == 0
+  ensures (parsed && (outdated)) ==> result == 1
+  ensures (parsed && !outdated && (provider && (!api || version_only))) ==> result == 2
+  ensures (parsed && !outdated && !(provider && (!api || version_only))) ==> result == 3
+{
+  if !parsed { return 0; }
+  if outdated { return 1; }
+  if provider && (!api || version_only) { return 2; }
+  return 3;
+}
+
+pub fn inspect_account(connected: bool, profile: bool, signed_out: bool, provider: i64, extra: bool, key: bool) -> i64
+  ensures (connected) ==> result == 1
+  ensures (!connected && (profile && signed_out)) ==> result == 5
+  ensures (!connected && profile && !signed_out) ==> result == 2
+  ensures (!connected && !profile && (provider == 1)) ==> result == 3
+  ensures (!connected && !profile && !(provider == 1) && (provider == 2)) ==> result == 4
+  ensures (!connected && !profile && !(provider == 1) && !(provider == 2) && (extra)) ==> result == 6
+  ensures (!connected && !profile && !(provider == 1) && !(provider == 2) && !extra && (key)) ==> result == 1
+  ensures (!connected && !profile && !(provider == 1) && !(provider == 2) && !extra && !key) ==> result == 7
+{
+  if connected { return 1; }
+  if profile && signed_out { return 5; }
+  if profile { return 2; }
+  if provider == 1 { return 3; }
+  if provider == 2 { return 4; }
+  if extra { return 6; }
+  if key { return 1; }
+  return 7;
+}
+
+pub fn usage_reply(windows: bool, login: bool, failed: bool, text: bool) -> i64
+  ensures (windows) ==> result == 0
+  ensures (!windows && (login)) ==> result == 1
+  ensures (!windows && !login && (failed)) ==> result == 2
+  ensures (!windows && !login && !failed && (!text)) ==> result == 3
+  ensures (!windows && !login && !failed && text) ==> result == 4
+{
+  if windows { return 0; }
+  if login { return 1; }
+  if failed { return 2; }
+  if !text { return 3; }
+  return 4;
+}
+
+pub struct Version { found: bool, a: i64, b: i64, c: i64, start: usize, end: usize }
+pub struct Span { start: usize, end: usize }
+
+fn digit(b: u8) -> bool
+  ensures result == (48 <= b && b <= 57)
+{ return 48 <= b && b <= 57; }
+
+fn upper(b: u8) -> bool
+  ensures result == (65 <= b && b <= 90)
+{ return 65 <= b && b <= 90; }
+
+fn alpha(b: u8) -> bool
+  ensures result == ((65 <= b && b <= 90) || (97 <= b && b <= 122))
+{ return upper(b) || (97 <= b && b <= 122); }
+
+fn space(b: u8) -> bool
+  ensures result == (b == 32 || (9 <= b && b <= 13))
+{ return b == 32 || (9 <= b && b <= 13); }
+
+fn word(b: u8) -> bool
+{ return alpha(b) || digit(b) || b == 95; }
+
+fn lower(b: u8) -> u8
+{ if upper(b) { return b + 32; } return b; }
+
+fn digits(s: [u8], start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(s))
+  ensures start <= result && result <= end
+  ensures forall k in i64(start)..i64(result): 48 <= s[k] && s[k] <= 57
+{
+  let mut i: usize = start;
+  while i < end && digit(u8(s[i]))
+    invariant start <= i && i <= end && end <= usize(len(s))
+    invariant forall k in i64(start)..i64(i): 48 <= s[k] && s[k] <= 57
+    decreases end - i
+  { i = i + 1; }
+  return i;
+}
+
+fn number(s: [u8], start: usize, end: usize) -> i64
+  requires start <= end && end <= usize(len(s))
+  requires forall k in i64(start)..i64(end): 48 <= s[k] && s[k] <= 57
+  ensures -1 <= result && result <= 999999999999999
+{
+  let mut i: usize = start;
+  let mut n: i64 = 0;
+  while i < end
+    invariant start <= i && i <= end && end <= usize(len(s))
+    invariant 0 <= n && n <= 999999999999999
+    invariant forall k in i64(start)..i64(end): 48 <= s[k] && s[k] <= 57
+    decreases end - i
+  {
+    if n > 99999999999999 { return -1; }
+    n = n * 10 + i64(s[i]) - 48;
+    i = i + 1;
+  }
+  return n;
+}
+
+fn full_end(s: [u8], core_end: usize) -> usize
+  requires core_end <= usize(len(s))
+  ensures core_end <= result && result <= usize(len(s))
+{
+  let n: usize = usize(len(s));
+  if core_end == n || s[core_end] != 45 { return core_end; }
+  let mut i: usize = core_end + 1;
+  while i < n && (alpha(u8(s[i])) || digit(u8(s[i])) || s[i] == 46 || s[i] == 45)
+    invariant core_end + 1 <= i && i <= n && n == usize(len(s))
+    decreases n - i
+  { i = i + 1; }
+  if i == core_end + 1 { return core_end; }
+  return i;
+}
+
+pub fn parse_version(text: str) -> Version
+  requires len(text) <= 65536
+  ensures !result.found ==> result.a == 0 && result.b == 0 && result.c == 0 && result.start == 0 && result.end == 0
+  ensures len(text) < 5 ==> !result.found
+  ensures result.found ==> result.start < result.end && result.end <= usize(len(text))
+  ensures len(text) == 5 && 48 <= text[0] && text[0] <= 57 && text[1] == 46
+    && 48 <= text[2] && text[2] <= 57 && text[3] == 46 && 48 <= text[4] && text[4] <= 57
+    ==> result.found && result.start == 0 && result.end == 5
+      && result.a == text[0] - 48 && result.b == text[2] - 48 && result.c == text[4] - 48
+{
+  let s: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(s));
+  if n < 5 { return Version { found: false, a: 0, b: 0, c: 0, start: 0, end: 0 }; }
+  if n == 5 && digit(u8(s[0])) && s[1] == 46 && digit(u8(s[2])) && s[3] == 46 && digit(u8(s[4])) {
+    return Version { found: true, a: i64(s[0]) - 48, b: i64(s[2]) - 48, c: i64(s[4]) - 48, start: 0, end: 5 };
+  }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(s))
+    decreases n - i
+  {
+    let a: usize = digits(s, i, n);
+    if i < a && a < n && s[a] == 46 {
+      let b: usize = digits(s, a + 1, n);
+      if a + 1 < b && b < n && s[b] == 46 {
+        let c: usize = digits(s, b + 1, n);
+        if b + 1 < c {
+          let x: i64 = number(s, i, a);
+          let y: i64 = number(s, a + 1, b);
+          let z: i64 = number(s, b + 1, c);
+          if x >= 0 && y >= 0 && z >= 0 { return Version { found: true, a: x, b: y, c: z, start: i, end: full_end(s, c) }; }
+          break;
+        }
+      }
+    }
+    if a == i { i = i + 1; } else { i = a; }
+  }
+  return Version { found: false, a: 0, b: 0, c: 0, start: 0, end: 0 };
+}
+
+fn trim(s: [u8], end: usize) -> Span
+  requires end <= usize(len(s))
+  ensures result.start <= result.end && result.end <= end
+{
+  let mut lo: usize = 0;
+  let mut hi: usize = end;
+  while lo < hi && space(u8(s[lo]))
+    invariant lo <= hi && hi == end && end <= usize(len(s))
+    decreases hi - lo
+  { lo = lo + 1; }
+  while hi > lo && space(u8(s[hi - 1]))
+    invariant lo <= hi && hi <= end && end <= usize(len(s))
+    decreases hi - lo
+  { hi = hi - 1; }
+  return Span { start: lo, end: hi };
+}
+
+fn first(s: [u8]) -> Span
+  requires len(s) <= 65536
+  ensures result.start <= result.end && result.end <= usize(len(s))
+{
+  let n: usize = usize(len(s));
+  let mut i: usize = 0;
+  while i + 3 < n
+    invariant i <= n && n == usize(len(s)) && n <= 65536
+    decreases n - i
+  {
+    if s[i] == 32 && s[i+1] == 194 && s[i+2] == 183 && s[i+3] == 32 { return trim(s, i); }
+    i = i + 1;
+  }
+  return trim(s, n);
+}
+
+fn family_end(s: [u8], start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(s))
+  ensures start <= result && result <= end
+{
+  let mut i: usize = start;
+  while i < end && alpha(u8(s[i]))
+    invariant start <= i && i <= end && end <= usize(len(s))
+    decreases end - i
+  { i = i + 1; }
+  return i;
+}
+
+fn version_end(s: [u8], start: usize, end: usize, boundary: bool) -> usize
+  requires start <= end && end <= usize(len(s))
+  ensures start <= result && result <= end
+{
+  let mut i: usize = start;
+  let mut last: usize = start;
+  while i < end && digit(u8(s[i]))
+    invariant start <= i && i <= end && end <= usize(len(s))
+    invariant start <= last && last <= end
+    decreases end - i
+  {
+    let stop: usize = digits(s, i, end);
+    if stop == end || (boundary && !word(u8(s[stop]))) || (!boundary && (space(u8(s[stop])) || s[stop] == 41)) { last = stop; }
+    if stop == end || s[stop] != 46 { break; }
+    i = stop + 1;
+  }
+  return last;
+}
+
+fn named(s: [u8], lo: usize, hi: usize, fallback: bool) -> Span
+  requires lo <= hi && hi <= usize(len(s))
+  ensures result.start <= result.end && result.end <= hi
+{
+  let mut i: usize = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && hi <= usize(len(s))
+    decreases hi - i
+  {
+    if upper(u8(s[i])) && (i == lo || !word(u8(s[i - 1]))) {
+      let family: usize = family_end(s, i, hi);
+      if family > i + 1 && family < hi && s[family] == 32 {
+        let end: usize = version_end(s, family + 1, hi, true);
+        if end > family + 1 { return Span { start: i, end: end }; }
+      }
+    }
+    if !fallback { break; }
+    i = i + 1;
+  }
+  return Span { start: 0, end: 0 };
+}
+
+pub fn default_name(desc: str) -> Span
+  requires len(desc) <= 65536
+  ensures result.start <= result.end && result.end <= usize(len(desc))
+  ensures len(desc) < 4 ==> result.start == 0 && result.end == 0
+  ensures len(desc) == 4 && 65 <= desc[0] && desc[0] <= 90
+    && ((65 <= desc[1] && desc[1] <= 90) || (97 <= desc[1] && desc[1] <= 122))
+    && desc[2] == 32 && 48 <= desc[3] && desc[3] <= 57 ==> result.start == 0 && result.end == 4
+{
+  if len(desc) < 4 { return Span { start: 0, end: 0 }; }
+  let s: ref [u8] = str_bytes(desc);
+  if len(desc) == 4 && upper(u8(s[0])) && alpha(u8(s[1])) && s[2] == 32 && digit(u8(s[3])) {
+    return Span { start: 0, end: 4 };
+  }
+  let head: Span = first(s);
+  return named(s, head.start, head.end, true);
+}
+
+pub fn label_code(id: str, desc: str) -> i64
+  requires len(desc) <= 65536
+  ensures result == 0 || result == 1
+  ensures !string_eq(id, "default") ==> result == 0
+  ensures string_eq(id, "default") && len(desc) == 4 && 65 <= desc[0] && desc[0] <= 90
+    && ((65 <= desc[1] && desc[1] <= 90) || (97 <= desc[1] && desc[1] <= 122))
+    && desc[2] == 32 && 48 <= desc[3] && desc[3] <= 57 ==> result == 1
+{
+  if string_eq(id, "default") {
+    let r: Span = default_name(desc);
+    if r.end > 0 { return 1; }
+  }
+  return 0;
+}
+
+fn has_version(s: [u8]) -> bool
+  requires len(s) <= 65536
+{
+  let n: usize = usize(len(s));
+  let mut i: usize = 0;
+  while i + 1 < n
+    invariant i <= n && n == usize(len(s)) && n <= 65536
+    decreases n - i
+  {
+    if alpha(u8(s[i])) && s[i + 1] == 32 && version_end(s, i + 2, n, false) > i + 2 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn family_at(s: [u8], d: [u8], start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(d)) && len(s) <= 65536 && len(d) <= 65536
+  ensures result <= usize(len(s))
+{
+  let width: usize = end - start;
+  let n: usize = usize(len(s));
+  let mut i: usize = 0;
+  while i + width <= n
+    invariant i <= n + 1 && n == usize(len(s)) && width == end - start
+    invariant n <= 65536 && width <= 65536
+    decreases n + 1 - i
+  {
+    let mut j: usize = 0;
+    while j < width && lower(u8(s[i + j])) == lower(u8(d[start + j]))
+      invariant j <= width && i + width <= n && n == usize(len(s)) && start + width == end && end <= usize(len(d))
+      decreases width - j
+    { j = j + 1; }
+    if j == width { return i + width; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn build_label(id: str, name: str, desc: str) -> String ! alloc
+  requires len(name) <= 65536 && len(desc) <= 65536
+  ensures len(name) <= len(result) && len(result) <= len(name) + len(desc)
+  ensures string_eq(id, "default") ==> len(result) == len(name)
+{
+  let d: ref [u8] = str_bytes(desc);
+  let head: Span = first(d);
+  let lead: Span = named(d, head.start, head.end, false);
+  let s: ref [u8] = str_bytes(name);
+  if string_eq(id, "default") || lead.end == 0 || has_version(s) { return string_from(name); }
+  let family: usize = family_end(d, lead.start, lead.end);
+  let at: usize = family_at(s, d, lead.start, family);
+  if at == 0 || family >= lead.end || !is_char_boundary(name, i64(at))
+      || !is_char_boundary(desc, i64(family)) || !is_char_boundary(desc, i64(lead.end)) { return string_from(name); }
+  let mut out: String = string_with_capacity(len(name) + i64(lead.end) - i64(family));
+  out = string_push_str(move out, subview(name, 0, i64(at)));
+  out = string_push_str(move out, subview(desc, i64(family), i64(lead.end)));
+  out = string_push_str(move out, subview(name, i64(at), len(name)));
+  return move out;
+}
+
+pub fn model_label(id: str, display: str, desc: str) -> String ! alloc
+  requires len(id) <= 65536 && len(display) <= 65536 && len(desc) <= 65536
+  ensures len(display) == 0 ==> len(result) >= len(id)
+  ensures len(display) == 0 && len(desc) == 0 ==> len(result) == len(id)
+  ensures len(result) <= len(id) + len(display) + len(desc)
+{
+  let s: ref [u8] = str_bytes(display);
+  let r: Span = trim(s, usize(len(s)));
+  if r.start == r.end || !is_char_boundary(display, i64(r.start)) || !is_char_boundary(display, i64(r.end)) {
+    return build_label(id, id, desc);
+  }
+  return build_label(id, subview(display, i64(r.start), i64(r.end)), desc);
+}
+
+fn account_index(id: str, home: str, ids: Vec<String>, homes: Vec<String>) -> i64
+  requires len(ids) == len(homes) && len(ids) <= 16
+  ensures -1 <= result && result < len(ids)
+  ensures len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0]) ==> result == 0
+{
+  let n: usize = usize(len(ids));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(ids)) && len(ids) == len(homes)
+    invariant len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0]) ==> i == 0
+    decreases n - i
+  {
+    if string_eq(id, vec_get::<String>(ids, i)) && string_eq(home, vec_get::<String>(homes, i)) { return i64(i); }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn run_model(model: str, id: str, home: str, ids: Vec<String>, homes: Vec<String>) -> i64
+  requires len(ids) == len(homes) && len(ids) <= 16
+  ensures -1 <= result && result < len(ids)
+  ensures !string_eq(model, "default") ==> result == -1
+  ensures string_eq(model, "default") && len(ids) == 1 && string_eq(id, ids[0]) && string_eq(home, homes[0]) ==> result == 0
+{
+  if string_eq(model, "default") { return account_index(id, home, ids, homes); }
+  return -1;
+}
+
+pub fn default_value(matches: [i64]) -> i64
+  requires len(matches) <= 40
+  ensures -1 <= result && result < len(matches)
+  ensures result >= 0 ==> matches[result] != 0
+  ensures result == -1 ==> (forall k in 0..len(matches): matches[k] == 0)
+{
+  let n: usize = usize(len(matches));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(matches))
+    invariant forall k in 0..i64(i): matches[k] == 0
+    decreases n - i
+  {
+    if matches[i] != 0 { return i64(i); }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn remember_default(id: str, home: str, ids: Vec<String>, homes: Vec<String>, has_value: bool) -> Vec<i64> ! alloc
+  requires len(ids) == len(homes) && len(ids) <= 16
+  ensures len(result) <= 16
+  ensures len(ids) == 0 && !has_value ==> len(result) == 0
+  ensures has_value ==> len(result) > 0 && result[len(result) - 1] == -1
+{
+  let found: i64 = account_index(id, home, ids, homes);
+  let n: usize = usize(len(ids));
+  let mut first: usize = 0;
+  if has_value && found < 0 && n == 16 { first = 1; }
+  let mut result: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout result, 16);
+  let mut i: usize = first;
+  while i < n
+    invariant first <= i && i <= n && n <= 16 && n == usize(len(ids))
+    invariant -1 <= found && found < i64(n)
+    invariant has_value && found < 0 && n == 16 ==> first == 1
+    invariant len(result) <= i64(i - first)
+    invariant found >= i64(first) && found < i64(i) ==> len(result) < i64(i - first)
+    decreases n - i
+  {
+    if i64(i) != found { result = vec_push::<i64>(move result, i64(i)); }
+    i = i + 1;
+  }
+  if has_value { result = vec_push::<i64>(move result, -1); }
+  return move result;
+}
+
+pub fn git_bash(memo: i64, configured: bool, present: bool, folders: [i64]) -> bool
+  requires len(folders) <= 256
+  ensures memo >= 0 ==> result == (memo == 1)
+  ensures memo < 0 && configured ==> result == present
+  ensures memo < 0 && !configured && len(folders) == 0 ==> !result
+  ensures memo < 0 && !configured && len(folders) == 1 && folders[0] == 2 ==> result
+{
+  if memo >= 0 { return memo == 1; }
+  if configured { return present; }
+  let mut i: usize = 0;
+  let n: usize = usize(len(folders));
+  while i < n
+    invariant i <= n && n == usize(len(folders))
+    invariant n == 1 && folders[0] == 2 ==> i == 0
+    decreases n - i
+  {
+    if folders[i] != 0 { return folders[i] == 2; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn env_configure(account: bool) -> bool
+  ensures result == (account)
+{ return account; }
+
+pub fn env_provider(account: bool, provider: bool) -> bool
+  ensures result == (account && provider)
+{ return account && provider; }
+
+pub fn env_provider_model(account: bool, provider: bool, model: bool) -> bool
+  ensures result == (account && provider && model)
+{ return account && provider && model; }
+
+pub fn handshake_note(is_text: bool, nonempty: bool) -> bool
+  ensures result == (is_text && nonempty)
+{ return is_text && nonempty; }
+
+pub fn handshake_levels(supports: bool, is_array: bool) -> bool
+  ensures result == (supports && is_array)
+{ return supports && is_array; }
+
+pub fn handshake_fast(supports: bool) -> bool
+  ensures result == (supports)
+{ return supports; }
