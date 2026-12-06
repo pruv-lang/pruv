@@ -130,13 +130,10 @@ pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a Struc
             || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))).then_some(s)
 }
 
-/// LG-LLVM-DEBT-2: when the host ABI has an alwaysinline `__typed` entry (abi.rs), its checked `__pruv_entry` is
-/// inlined too, so an LTO-linked binding call runs the entry's requires and the body in the caller's frame instead of a
+/// LG-LLVM-DEBT-2/-5: every host ABI entry has an alwaysinline `__typed` twin (abi.rs), so its checked `__pruv_entry` is
+/// inlined too: an LTO-linked binding call runs the entry's requires and the body in the caller's frame instead of a
 /// tail call that spills the arguments again.
-fn typed_entry_inline(entry: &mut String, abi: &str) {
-    if !abi.contains("__typed(") {
-        return;
-    }
+fn typed_entry_inline(entry: &mut String) {
     let Some(head) = entry.lines().next().filter(|l| l.starts_with("define internal ") && l.contains("__pruv_entry(") && l.ends_with(" {") && !l.contains("alwaysinline")) else {
         return;
     };
@@ -14485,7 +14482,7 @@ fn gen_llvm_body(
                     if checked && !trust_callers { "entry" } else { "body" },
                 )?;
                 if checked && !trust_callers {
-                    typed_entry_inline(&mut chunks[entry_at], &abi);
+                    typed_entry_inline(&mut chunks[entry_at]);
                 }
                 chunks.push(prefix_abi_defs(&abi, &m.sym_pre));
             }
@@ -14516,7 +14513,7 @@ fn gen_llvm_body(
             }
             let abi = abi_of(f, &tt, target, &mut m)?;
             if let Some(at) = entry_at {
-                typed_entry_inline(&mut chunks[at], &abi);
+                typed_entry_inline(&mut chunks[at]);
             }
             chunks.push(prefix_abi_defs(&abi, &m.sym_pre));
         }

@@ -2608,7 +2608,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `V` may also be `String` or `Option<String>` (LG16-F2, R-6e-5; Rust `&HashMap<String, String>`, value lengths checked
   like keys). LLVM (LG-MAP-L3, 2026-12-05) gives the same Rust surface for `V` = `i64`, `bool` and `String`: the
   host packs the lent map into a borrowed entry list that the entry rebuilds as a native table (keys and values are
-  borrowed, never freed; each length and UTF-8 checked), and a result table is copied into an owned entry list the
+  borrowed, never freed; each length checked, and UTF-8 checked by the C entry only: the `__typed` entry the binding
+  calls takes the `String` guarantee), and a result table is copied into an owned entry list the
   host adopts into its `HashMap` (key and value buffers move, so nothing is copied twice). Record and
   `Option<String>` values keep `codegen/unsupported_type` on LLVM (LG16-L3,
   [record](tests/spec/r6f_17_llvm_record.pruv)). Tests: [runtime](tests/spec/r6f_17_host_map.pruv),
@@ -6950,7 +6951,8 @@ after free is undefined behaviour the adapter cannot detect. Symbol names are gl
 `pruv_c` symbols of `"c"` programs with different package names apart (the same package name twice still clashes).
 LLVM symbol prefix: with a package name (the manifest `name`, `pkg`) every program-specific non-internal global symbol of
 the LLVM build also carries `<pkg>__`: the `.ll` exports `<pkg>__pruv_abi_<entry>` and `<pkg>__pruv_abi_<entry>__typed`
-(LG-LLVM-DEBT-5: every exported entry has both; the plain one is the C entry with every check and no inline attribute,
+(LG-LLVM-DEBT-5: every exported entry has both, except an entry with an `f64` in its signature, which keeps one plain
+symbol that its binding calls; the plain one is the C entry with that mode's ABI checks and no inline attribute,
 the `alwaysinline` `__typed` one drops only the checks the binding's Rust types already guarantee (none for a
 scalar-only entry), its checked `__pruv_entry` is `alwaysinline` too, and the Rust bindings call only `__typed`, so an
 LTO-linked host can inline every entry), and the G6 bridge between the `.ll` and the Rust module uses

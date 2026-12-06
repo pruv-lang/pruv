@@ -2490,6 +2490,16 @@ mod tests {
     }
 
     #[test]
+    fn scalar_only_typed_call_order() {
+        // LG-LLVM-DEBT-5: a scalar-only entry also calls `__typed`, arguments in declaration order
+        let prog = Program { traits: Default::default(), functions: vec![func("g", vec![("a", "i64"), ("b", "bool"), ("c", "i64")], "i64")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
+        let s = gen_bindings(&prog).unwrap();
+        assert!(s.contains("pub fn g(a: i64, b: bool, c: i64) -> i64 {"), "{s}");
+        assert!(s.contains("pruv_abi_g__typed(a, b as i64, c)"), "{s}");
+        assert!(!s.contains("pruv_abi_g("), "{s}");
+    }
+
+    #[test]
     fn simple_function() {
         let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("x", "i64"), ("a", "array")], "bool")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
         let s = gen_bindings(&prog).unwrap();
