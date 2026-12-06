@@ -1,0 +1,270 @@
+pub struct Recorded { skip: bool, keep: i64, shift: bool, base: i64, cursor: i64 }
+pub struct Step { pick: i64, pos: i64, kept: i64, count: i64, applied: i64, focus: i64, done: bool }
+
+pub fn limit() -> i64 ensures result == 50 { return 50; }
+pub fn duplicate_ms() -> i64 ensures result == 150 { return 150; }
+
+pub fn record(from: str, to: str, replaying: bool, n: i64, base: i64, cursor: i64) -> Recorded
+    requires 0 <= n && n <= limit() && 0 <= base && base <= 1099511627776 && base <= cursor && cursor <= base + n
+    ensures result.skip == (replaying || string_eq(from, to))
+    ensures result.skip ==> result.keep == n && !result.shift && result.base == base && result.cursor == cursor
+    ensures !result.skip ==> result.keep == cursor - base && result.shift == (cursor - base == limit()) && result.cursor == cursor + 1
+    ensures !result.skip && result.shift ==> result.base == base + 1
+    ensures !result.skip && !result.shift ==> result.base == base
+{
+    if replaying || string_eq(from, to) {
+        return Recorded { skip: true, keep: n, shift: false, base: base, cursor: cursor };
+    }
+    let keep: i64 = cursor - base;
+    let mut size: i64 = keep + 1;
+    let shift: bool = size > limit();
+    let mut start: i64 = base;
+    if shift {
+        start = base + 1;
+        size = size - 1;
+    }
+    return Recorded { skip: false, keep: keep, shift: shift, base: start, cursor: start + size };
+}
+
+pub fn playable(entry_set: str, set: str, exists_pane: bool, chat: bool, live: bool, shown_elsewhere: bool) -> bool
+    ensures result == (string_eq(entry_set, set) && exists_pane && chat && live && !shown_elsewhere)
+{
+    return string_eq(entry_set, set) && exists_pane && chat && live && !shown_elsewhere;
+}
+
+pub fn viable(entry_set: str, set: str, exists_pane: bool, chat: bool, live: bool) -> bool
+    ensures result == (string_eq(entry_set, set) && exists_pane && chat && live)
+{
+    return string_eq(entry_set, set) && exists_pane && chat && live;
+}
+
+pub fn back_target(base: i64, cursor: i64, flags: [bool]) -> i64
+    requires 0 <= base && base <= 1099511627776 && len(flags) <= limit()
+    requires base <= cursor && cursor <= base + len(flags)
+    ensures result == -1 || (base <= result && result < cursor && flags[result - base])
+    ensures result == -1 ==> (forall k in 0..cursor-base: !flags[k])
+    ensures result >= base ==> (forall k in result-base+1..cursor-base: !flags[k])
+{
+    let mut i: usize = usize(cursor - base);
+    while i > 0
+        invariant i <= cursor - base
+        invariant forall k in i64(i)..cursor-base: !flags[k]
+        decreases i
+    {
+        i = i - 1;
+        if flags[i] { return base + i64(i); }
+    }
+    return -1;
+}
+
+pub fn forward_target(base: i64, cursor: i64, flags: [bool]) -> i64
+    requires 0 <= base && base <= 1099511627776 && len(flags) <= limit()
+    requires base <= cursor && cursor <= base + len(flags)
+    ensures result == -1 || (cursor < result && result <= base + len(flags) && flags[result - base - 1])
+    ensures result == -1 ==> (forall k in cursor-base..len(flags): !flags[k])
+    ensures result > cursor ==> (forall k in cursor-base..result-base-1: !flags[k])
+{
+    let mut i: usize = usize(cursor - base);
+    let end: usize = usize(len(flags));
+    while i < end
+        invariant cursor - base <= i && i <= len(flags)
+        invariant forall k in cursor-base..i64(i): !flags[k]
+        decreases end - i
+    {
+        if flags[i] { return base + i64(i) + 1; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn is_duplicate(last_dir: i64, last_origin: i64, last_at: i64, dir: i64, origin: i64, now: i64) -> bool
+    requires 0 <= last_at && last_at <= 9007199254740992 && 0 <= now && now <= 9007199254740992
+    ensures result == (last_dir == dir && last_origin != origin && now - last_at < duplicate_ms())
+{
+    return last_dir == dir && last_origin != origin && now - last_at < duplicate_ms();
+}
+
+pub fn seek_clamp(target: i64, base: i64, n: i64) -> i64
+    requires 0 <= n && base <= 9223372036854775807 - n
+    ensures target < base ==> result == base
+    ensures target > base + n ==> result == base + n
+    ensures base <= target && target <= base + n ==> result == target
+{
+    if target < base { return base; }
+    if target > base + n { return base + n; }
+    return target;
+}
+
+fn traversal_pos(low: usize, high: usize, back: bool, offset: usize) -> usize
+    requires low <= high && offset < high - low
+    ensures low <= result && result < high
+    ensures back ==> result == high - 1 - offset
+    ensures !back ==> result == low + offset
+{
+    if back { return high - 1 - offset; }
+    return low + offset;
+}
+
+pub fn collect_wants(panes: Vec<String>, viable_flags: [bool], base: i64, cursor: i64, target: i64) -> Vec<i64> ! alloc
+    requires len(panes) == len(viable_flags) && len(panes) <= limit()
+    requires base <= cursor && cursor <= base + len(panes) && base <= target && target <= base + len(panes)
+    ensures cursor == target ==> len(result) == 0
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(panes) && viable_flags[result[q]] && ((target <= base + result[q] && base + result[q] < cursor) || (cursor <= base + result[q] && base + result[q] < target))
+    ensures (exists q in 0..len(panes): viable_flags[q] && ((target <= base + q && base + q < cursor) || (cursor <= base + q && base + q < target))) ==> len(result) > 0
+    ensures len(result) > 0 ==> (forall q in 0..len(panes): ((target <= base + q && q > result[0] && target < cursor && base + q < cursor) || (cursor <= base + q && q < result[0] && cursor < target && base + q < target)) ==> !viable_flags[q])
+{
+    let back: bool = target < cursor;
+    let low: usize = usize((if back { target } else { cursor }) - base);
+    let high: usize = usize((if back { cursor } else { target }) - base);
+    let width: usize = high - low;
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, i64(width));
+    let mut k: usize = 0;
+    while k < width
+        invariant k <= width
+        invariant forall q in 0..len(out): low <= out[q] && out[q] < high && viable_flags[out[q]]
+        invariant len(out) == 0 ==> (forall q in i64(low)..i64(high): (back && q >= i64(high)-i64(k) || !back && q < i64(low)+i64(k)) ==> !viable_flags[q])
+        invariant len(out) > 0 ==> (forall q in i64(low)..i64(high): ((back && q > out[0]) || (!back && q < out[0])) ==> !viable_flags[q])
+        invariant len(out) <= i64(k) * i64(width)
+        decreases width - k
+    {
+        let pos: usize = traversal_pos(low, high, back, k);
+        if viable_flags[pos] {
+            let mut seen: bool = false;
+            let mut j: usize = 0;
+            while j < k && !seen
+                invariant j <= k
+                invariant len(out) == 0 ==> !seen
+                decreases k - j
+            {
+                let prior: usize = traversal_pos(low, high, back, j);
+                if viable_flags[prior] && string_eq(vec_get::<String>(panes, i64(prior)), vec_get::<String>(panes, i64(pos))) {
+                    assert len(out) > 0;
+                    seen = true;
+                }
+                j = j + 1;
+            }
+            if !seen {
+                out = vec_push::<i64>(move out, i64(pos));
+                assert forall q in i64(low)..i64(high): ((back && q > out[0]) || (!back && q < out[0])) ==> !viable_flags[q];
+                j = k + 1;
+                while j < width
+                    invariant k < j && j <= width
+                    invariant 0 < len(out) && len(out) <= i64(k)*i64(width) + i64(j)-i64(k)
+                    invariant forall q in 0..len(out): low <= out[q] && out[q] < high && viable_flags[out[q]]
+                    invariant forall q in i64(low)..i64(high): ((back && q > out[0]) || (!back && q < out[0])) ==> !viable_flags[q]
+                    decreases width - j
+                {
+                    let next: usize = traversal_pos(low, high, back, j);
+                    if viable_flags[next] && string_eq(vec_get::<String>(panes, i64(next)), vec_get::<String>(panes, i64(pos))) {
+                        out = vec_push::<i64>(move out, i64(next));
+                    }
+                    j = j + 1;
+                }
+            }
+        }
+        k = k + 1;
+    }
+    return move out;
+}
+
+pub fn pick(shown: [bool]) -> i64
+    ensures -1 <= result && result < len(shown)
+    ensures result >= 0 ==> !shown[result]
+    ensures forall q in result+1..len(shown): shown[q]
+{
+    let mut i: usize = usize(len(shown));
+    while i > 0
+        invariant i <= len(shown)
+        invariant forall q in i64(i)..len(shown): shown[q]
+        decreases i
+    {
+        i = i - 1;
+        if !shown[i] { return i64(i); }
+    }
+    return -1;
+}
+
+pub pred fn step_next(s: Step, pos: i64, blocked: i64, count: i64) -> bool {
+    return
+    (pos + 1 < count && !s.done && s.pos == pos + 1 && s.count == count && s.kept == blocked) ||
+    (pos + 1 == count && blocked == count && s.done && s.pos == count && s.kept == count && s.count == count) ||
+    (pos + 1 == count && blocked < count && s.pos == 0 && s.kept == 0 && s.count == blocked && s.done == (blocked == 0));
+}
+
+pub fn apply_step(inout waiting: [i64], pos: i64, kept: i64, count: i64, applied: i64, focus: i64, alive: bool, shown: [bool]) -> Step
+    requires 0 <= kept && kept <= pos && pos < count && count <= len(waiting) && len(waiting) <= limit()
+    requires 0 <= applied && applied <= 1099511627776
+    ensures -1 <= result.pick && result.pick < len(shown)
+    ensures !alive ==> result.pick == -1
+    ensures result.pick >= 0 ==> alive && !shown[result.pick]
+    ensures alive ==> (forall q in result.pick+1..len(shown): shown[q])
+    ensures result.pick >= 0 ==> result.applied == applied + 1 && result.focus == old(waiting[pos])
+    ensures result.pick < 0 ==> result.applied == applied && result.focus == focus
+    ensures alive && result.pick < 0 ==> waiting[kept] == old(waiting[pos])
+    ensures forall q in 0..len(waiting): (!alive || result.pick >= 0 || q != kept) ==> waiting[q] == old(waiting[q])
+    ensures alive && result.pick < 0 ==> step_next(result, pos, kept + 1, count)
+    ensures !alive || result.pick >= 0 ==> step_next(result, pos, kept, count)
+{
+    let slot: i64 = waiting[pos];
+    let mut selected: i64 = -1;
+    let mut next_kept: i64 = kept;
+    let mut next_applied: i64 = applied;
+    let mut next_focus: i64 = focus;
+    if alive {
+        selected = pick(shown);
+        if selected < 0 {
+            waiting[kept] = slot;
+            next_kept = kept + 1;
+        } else {
+            next_applied = applied + 1;
+            next_focus = slot;
+        }
+    }
+    let mut next_pos: i64 = pos + 1;
+    let mut next_count: i64 = count;
+    let mut done: bool = false;
+    if next_pos == count {
+        if next_kept == count {
+            done = true;
+        } else {
+            next_count = next_kept;
+            next_pos = 0;
+            next_kept = 0;
+            done = next_count == 0;
+        }
+    }
+    return Step { pick: selected, pos: next_pos, kept: next_kept, count: next_count, applied: next_applied, focus: next_focus, done: done };
+}
+
+pub fn nav_ids(from: Vec<String>, to: Vec<String>) -> Vec<i64> ! alloc
+    requires len(from) == len(to) && len(from) <= limit()
+    ensures len(result) <= 2 * len(from)
+    ensures len(from) > 0 ==> len(result) > 0 && result[0] == 0
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < 2 * len(from)
+    ensures forall q in 1..len(result): result[q-1] < result[q]
+{
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let end: usize = usize(len(from));
+    let mut i: usize = 0;
+    while i < end
+        invariant i <= len(from)
+        invariant len(out) <= 2 * i64(i)
+        invariant i > 0 ==> len(out) > 0 && out[0] == 0
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] < 2 * i64(i)
+        invariant forall q in 1..len(out): out[q-1] < out[q]
+        invariant len(seen) <= 2 * i64(i)
+        decreases end - i
+    {
+        let fresh: bool = set_insert::<ref str>(inout seen, vec_get::<String>(from, i64(i)));
+        if i == 0 || fresh {
+            out = vec_push::<i64>(move out, 2 * i64(i));
+        }
+        if set_insert::<ref str>(inout seen, vec_get::<String>(to, i64(i))) {
+            out = vec_push::<i64>(move out, 2 * i64(i) + 1);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
