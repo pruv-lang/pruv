@@ -1,0 +1,135 @@
+// LMAP-OY: work-scan-guides.ts at Lair ebf521df.
+mod broadscope;
+
+pub fn files_max() -> i64
+  ensures result == 200
+{
+  return 200;
+}
+
+pub fn cache_bytes_max() -> i64
+  ensures result == 262144
+{
+  return 262144;
+}
+
+pub fn suggest_keys_max() -> i64
+  ensures result == 50
+{
+  return 50;
+}
+
+fn suffix(name: str, ext: str) -> bool
+  ensures len(ext) == 0 ==> result
+  ensures len(ext) > len(name) ==> !result
+{
+  if len(ext) > len(name) {
+    return false;
+  }
+  let start: i64 = len(name) - len(ext);
+  let mut i: i64 = 0;
+  while i < len(ext)
+    invariant 0 <= i && i <= len(ext)
+    decreases len(ext) - i
+  {
+    if name[start + i] != ext[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn record_candidates(names: Vec<String>, ext: str, max: i64) -> Vec<i64> ! alloc
+  requires 0 <= max && len(names) < 1073741824
+  ensures len(result) <= max && len(result) <= len(names)
+  ensures len(ext) == 0 && len(names) <= max ==> len(result) == len(names)
+  ensures len(ext) == 0 && max <= len(names) ==> len(result) == max
+  ensures forall j in 0..len(result): j <= result[j] && result[j] < len(names)
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(names) && len(out) < max
+    invariant 0 <= i && i <= len(names) && len(out) <= i && len(out) <= max
+    invariant len(ext) == 0 ==> len(out) == i
+    invariant forall j in 0..len(out): j <= out[j] && out[j] < i
+    decreases len(names) - i
+  {
+    if suffix(vec_get::<String>(names, i), ext) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn record_found(is_file: bool, size: i64) -> bool
+  ensures result == (is_file && size > 0)
+{
+  return is_file && size > 0;
+}
+
+pub fn cache_ok(is_file: bool, size: i64, max: i64) -> bool
+  ensures result == (is_file && size <= max)
+{
+  return is_file && size <= max;
+}
+
+fn win_sep(byte: i64) -> bool
+{
+  return byte == 47 || byte == 92;
+}
+
+fn absolute(path: str, platform: i64) -> bool
+{
+  if len(path) == 0 {
+    return false;
+  }
+  if platform != 0 {
+    return path[0] == 47;
+  }
+  if win_sep(path[0]) {
+    return true;
+  }
+  return len(path) >= 3
+    && ((65 <= path[0] && path[0] <= 90) || (97 <= path[0] && path[0] <= 122))
+    && path[1] == 58 && win_sep(path[2]);
+}
+
+pub fn key_candidates(keys: Vec<String>, max: i64, platform: i64, home: str) -> Vec<i64> ! alloc
+  requires 0 <= max && len(keys) < 1073741824 && len(home) <= 1073741824
+  ensures len(result) <= max && len(result) <= len(keys)
+  ensures forall j in 0..len(result): j <= result[j] && result[j] < len(keys) && result[j] < max
+{
+  let folders: Vec<String> = vec_new::<String>();
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(keys) && i < max
+    invariant 0 <= i && i <= len(keys) && i <= max && len(out) <= i
+    invariant forall j in 0..len(out): j <= out[j] && out[j] < i
+    decreases len(keys) - i
+  {
+    if absolute(vec_get::<String>(keys, i), platform) && len(vec_get::<String>(keys, i)) <= 1073741824
+      && !crate::broadscope::compute_broad(vec_get::<String>(keys, i), home, folders, false, platform) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn dir_keep(is_dir: bool, is_symlink: bool) -> bool
+  ensures result == (is_dir && !is_symlink)
+{
+  return is_dir && !is_symlink;
+}
+
+pub fn kiro_home_choice(has_env: bool, trimmed_len: i64) -> i64
+  ensures (has_env && trimmed_len > 0) ==> result == 0
+  ensures (!has_env || trimmed_len <= 0) ==> result == 1
+{
+  if has_env && trimmed_len > 0 {
+    return 0;
+  }
+  return 1;
+}
