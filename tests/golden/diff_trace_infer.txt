@@ -1850,9 +1850,14 @@ must_reject|tests/must_reject/r6p_14_struct_vec_inout.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/r6p_5e_contract_arith.pruv	1 case: obl=0 1	--infer=bfb9fddc1bf6
 must_reject|tests/must_reject/r6p_5e_i32_index.pruv	1 case: obl=0 1	--infer=c200f3e341a9
 must_reject|tests/must_reject/r6p_5e_len_i64_mix.pruv	1 case: obl=0 1	--infer=52927998bdaa
+must_reject|tests/must_reject/r6p_5e_len_mul.pruv	1 case: obl=0 1	--infer=add9835e3bf1
+must_reject|tests/must_reject/r6p_5e_len_rem.pruv	1 case: obl=0 1	--infer=add9835e3bf1
 must_reject|tests/must_reject/r6p_5e_mix_code.pruv	1 case: obl=0 1	--infer=59cb20ba982c
 must_reject|tests/must_reject/r6p_5e_oob.pruv	1 case: obl=1 1	--infer=f69b5978296d
 must_reject|tests/must_reject/r6p_5e_push_char_high.pruv	1 case: obl=2 1	--infer=051eaab09d22
+must_reject|tests/must_reject/r6p_5e_str_contract_oob.pruv	1 case: obl=1 1	--infer=b8260f792497
+must_reject|tests/must_reject/r6p_5e_vec_contract_oob.pruv	1 case: obl=1 1	--infer=4171270e0192
+must_reject|tests/must_reject/r6p_5e_vec_get_oob.pruv	1 case: obl=1 1	--infer=4fa1d1ad948b
 must_reject|tests/must_reject/r6p_8_raw_c.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6p_8_scalar_inout.pruv	1 case: obl=0 1	--infer=9de5ef2c36be
 must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: obl=0 1	--infer=90713d18e7bf
@@ -2933,6 +2938,8 @@ runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	--infer=26818faab632
 runtime|tests/runtime/r6p_5c_euclid_guard.pruv	1 case: obl=1 1	--infer=cdbe9074b983
 runtime|tests/runtime/r6p_5d_option_u16.pruv	1 case: obl=6 1	--infer=834ce65783ce
 runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/r6p_5e_prepend_char_u8_guard.pruv	1 case: obl=2 1	--infer=0d08ec79387f
+runtime|tests/runtime/r6p_5e_push_char_u8_guard.pruv	1 case: obl=2 1	--infer=f3e63b8e2e89
 runtime|tests/runtime/r6p_5e_usize_str.pruv	1 case: obl=11 1	--infer=fa49f10936d8
 runtime|tests/runtime/r6q_6_chars.pruv	1 case: obl=131 1	--infer=f6d253d4e60a
 runtime|tests/runtime/r6q_6a_tuple_chars.pruv	1 case: obl=34 1	--infer=54210ac1fd80

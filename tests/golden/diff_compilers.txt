@@ -1930,9 +1930,14 @@ must_reject|must_reject/r6p_14_struct_vec_inout.pruv	2 cases: exit 2	llvm=f67410
 must_reject|must_reject/r6p_5e_contract_arith.pruv	2 cases: exit 2	llvm=6da689f44982	rust=6da689f44982
 must_reject|must_reject/r6p_5e_i32_index.pruv	2 cases: exit 2	llvm=620148be20d4	rust=620148be20d4
 must_reject|must_reject/r6p_5e_len_i64_mix.pruv	2 cases: exit 2	llvm=99d6e4b71c17	rust=99d6e4b71c17
+must_reject|must_reject/r6p_5e_len_mul.pruv	2 cases: exit 2	llvm=fd76c291ecb8	rust=fd76c291ecb8
+must_reject|must_reject/r6p_5e_len_rem.pruv	2 cases: exit 2	llvm=fd76c291ecb8	rust=fd76c291ecb8
 must_reject|must_reject/r6p_5e_mix_code.pruv	2 cases: exit 2	llvm=4a04b4900896	rust=4a04b4900896
 must_reject|must_reject/r6p_5e_oob.pruv	2 cases: exit 2	llvm=14f20e39a12f	rust=14f20e39a12f
 must_reject|must_reject/r6p_5e_push_char_high.pruv	2 cases: exit 2	llvm=41919a86013a	rust=41919a86013a
+must_reject|must_reject/r6p_5e_str_contract_oob.pruv	2 cases: exit 2	llvm=632d869fff44	rust=632d869fff44
+must_reject|must_reject/r6p_5e_vec_contract_oob.pruv	2 cases: exit 2	llvm=632d869fff44	rust=632d869fff44
+must_reject|must_reject/r6p_5e_vec_get_oob.pruv	2 cases: exit 2	llvm=24b6f18cf521	rust=24b6f18cf521
 must_reject|must_reject/r6p_8_raw_c.pruv	2 cases: exit 2	llvm=4d1964de2287	rust=edbda447cf1b
 must_reject|must_reject/r6p_8_scalar_inout.pruv	2 cases: exit 2	llvm=f98f76d2da9e	rust=f98f76d2da9e
 must_reject|must_reject/r6p_8_state_invariant.pruv	2 cases: exit 2	llvm=96f7e71e3eea	rust=96f7e71e3eea
@@ -3912,6 +3917,8 @@ runtime|runtime/r6p_5d_option_u16 [--no-verify]	2 cases: exit 2	llvm=06d3ad0e769
 runtime|runtime/r6p_5d_option_u16 [default]	2 cases: exit 2	llvm=58863a10025b	rust=d5ccfd7094f8
 runtime|runtime/r6p_5d_option_u16_enum [--no-verify]	2 cases: exit 2	llvm=bfe4affcedb9	rust=2997c5939616
 runtime|runtime/r6p_5d_option_u16_enum [default]	2 cases: exit 2	llvm=bfe4affcedb9	rust=4134420d8b24
+runtime|runtime/r6p_5e_prepend_char_u8_guard [--no-verify]	2 cases: exit 2	llvm=5e2bc64e4aeb	rust=906ea03f8ba2
+runtime|runtime/r6p_5e_push_char_u8_guard [--no-verify]	2 cases: exit 2	llvm=4b0bcb6ad6d0	rust=8298a4b0da88
 runtime|runtime/r6p_5e_usize_str [--no-verify]	2 cases: exit 2	llvm=59219bb2fb22	rust=7a9f5eccb369
 runtime|runtime/r6p_5e_usize_str [default]	2 cases: exit 2	llvm=1bb64fd65e5e	rust=ab8ee2eb18d0
 runtime|runtime/r6q_6_chars [--no-verify]	2 cases: exit 2	llvm=46df169e2c13	rust=abdf2e728c0d

@@ -6940,7 +6940,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
             Expr::Index(x) if !self.mut_slots.is_empty() && self.mut_slot(&place_key(&x.array)).is_some() => {
                 // P16: the rewritten `*x` of an iter_mut body
                 let (binder, stored, ty) = self.mut_slot(&place_key(&x.array)).unwrap();
-                if stored != ty {
+                // R-6p-5e: a byte compare retypes the read to its stored u8, so no widening then
+                if stored != ty && x.ty.as_deref() != Some(stored.as_str()) {
                     return Ok(format!("((*{binder}) as {ty})"));
                 }
                 Ok(format!("(*{binder})"))

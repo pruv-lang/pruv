@@ -1850,9 +1850,14 @@ must_reject|tests/must_reject/r6p_14_struct_vec_inout.pruv	1 case: obl=0 1	defau
 must_reject|tests/must_reject/r6p_5e_contract_arith.pruv	1 case: obl=0 1	default=b46c8991d1e1
 must_reject|tests/must_reject/r6p_5e_i32_index.pruv	1 case: obl=0 1	default=bb7b5c5eca52
 must_reject|tests/must_reject/r6p_5e_len_i64_mix.pruv	1 case: obl=0 1	default=7dd925c6f99c
+must_reject|tests/must_reject/r6p_5e_len_mul.pruv	1 case: obl=0 1	default=da23c56cdf2c
+must_reject|tests/must_reject/r6p_5e_len_rem.pruv	1 case: obl=0 1	default=da23c56cdf2c
 must_reject|tests/must_reject/r6p_5e_mix_code.pruv	1 case: obl=0 1	default=3d330624b626
 must_reject|tests/must_reject/r6p_5e_oob.pruv	1 case: obl=1 1	default=b34db9aeddde
 must_reject|tests/must_reject/r6p_5e_push_char_high.pruv	1 case: obl=2 1	default=0e36e373496c
+must_reject|tests/must_reject/r6p_5e_str_contract_oob.pruv	1 case: obl=1 1	default=c55aa5ebab6e
+must_reject|tests/must_reject/r6p_5e_vec_contract_oob.pruv	1 case: obl=1 1	default=b50f55164647
+must_reject|tests/must_reject/r6p_5e_vec_get_oob.pruv	1 case: obl=1 1	default=81b9cdc96bf8
 must_reject|tests/must_reject/r6p_8_raw_c.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r6p_8_scalar_inout.pruv	1 case: obl=0 1	default=bcce0becdbc3
 must_reject|tests/must_reject/r6p_8_state_invariant.pruv	1 case: obl=0 1	default=ce0d0b6b61e6
@@ -2933,6 +2938,8 @@ runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	default=abb14b532491
 runtime|tests/runtime/r6p_5c_euclid_guard.pruv	1 case: obl=1 1	default=57371352d6e1
 runtime|tests/runtime/r6p_5d_option_u16.pruv	1 case: obl=6 1	default=fb67b177c2ff
 runtime|tests/runtime/r6p_5d_option_u16_enum.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/r6p_5e_prepend_char_u8_guard.pruv	1 case: obl=2 1	default=5234dff1a81b
+runtime|tests/runtime/r6p_5e_push_char_u8_guard.pruv	1 case: obl=2 1	default=413b86de9824
 runtime|tests/runtime/r6p_5e_usize_str.pruv	1 case: obl=11 1	default=f56d0eb53239
 runtime|tests/runtime/r6q_6_chars.pruv	1 case: obl=70 1	default=f91e3cec7d6f
 runtime|tests/runtime/r6q_6a_tuple_chars.pruv	1 case: obl=23 1	default=135e03da2459

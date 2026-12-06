@@ -44,3 +44,42 @@ pub fn value_at(v: Vec<i64>, i: usize) -> i64
 pub fn byte_array(b: [u8], i: usize) -> bool requires i < len(b) {
   return b[i] == 58;
 }
+
+pub fn owned_byte(take s: String, i: usize) -> u8 requires i < len(s) {
+  return s[i];
+}
+
+pub fn byte_u16(s: str, i: u16) -> u8 requires i64(i) < len(s) {
+  return s[i];
+}
+
+pub fn byte_u32(s: str, i: u32) -> u8 requires i64(i) < len(s) {
+  return s[i];
+}
+
+pub fn byte_u64(s: str, i: u64) -> u8 requires i64(i) < len(s) {
+  return s[i];
+}
+
+pub fn byte_i64(s: str, i: i64) -> i64 requires 0 <= i && i < len(s) {
+  return s[i];
+}
+
+pub fn byte_range(s: str, i: usize) -> u8
+  requires i < len(s)
+  ensures 0 <= s[i] && s[i] <= 255
+{
+  return s[i];
+}
+
+pub fn add_len(s: str, i: usize) -> usize requires i <= len(s) {
+  return i + len(s);
+}
+
+pub fn sub_len(s: str, i: usize) -> usize requires i <= len(s) {
+  return len(s) - i;
+}
+
+pub fn compare_len(s: str, i: usize) -> bool {
+  return len(s) > i && i < len(s);
+}

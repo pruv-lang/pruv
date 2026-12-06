@@ -1,0 +1,3 @@
+fn f(s: str, i: usize) -> usize {
+  return len(s) * i;
+}
