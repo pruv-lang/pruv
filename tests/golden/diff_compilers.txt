@@ -1077,6 +1077,9 @@ must_reject|must_reject/g9p_unbounded_result_overflow.pruv	2 cases: exit 2	llvm=
 must_reject|must_reject/g9p_unchanged_measure.pruv	2 cases: exit 2	llvm=befe0195678f	rust=befe0195678f
 must_reject|must_reject/g9p_unit_false_ensures.pruv	2 cases: exit 2	llvm=c6c697087697	rust=c6c697087697
 must_reject|must_reject/g9p_unit_phase_equal.pruv	2 cases: exit 2	llvm=069729492f27	rust=069729492f27
+must_reject|must_reject/gapfix2_entry_inout.pruv	2 cases: exit 2	llvm=263fd6e98689	rust=263fd6e98689
+must_reject|must_reject/gapfix2_entry_local.pruv	2 cases: exit 2	llvm=d4afdddb8559	rust=d4afdddb8559
+must_reject|must_reject/gapfix2_entry_temp.pruv	2 cases: exit 2	llvm=13e0c7d57e59	rust=13e0c7d57e59
 must_reject|must_reject/l2_str_map_get_mut_llvm.pruv	2 cases: exit 2	llvm=dbbddb6e2f5a	rust=e217646cbd87
 must_reject|must_reject/l2_str_map_record_llvm.pruv	2 cases: exit 2	llvm=7b69aadd7d2b	rust=1c2921e88f57
 must_reject|must_reject/l2_str_map_remove_llvm.pruv	2 cases: exit 2	llvm=af69181cda14	rust=dc30124f5edb
@@ -3216,6 +3219,10 @@ runtime|runtime/g9_r27_ctor_copy_budget [--no-verify]	2 cases: exit 2	llvm=08bd5
 runtime|runtime/g9_r28_ctor_scalar_select [--no-verify]	2 cases: exit 2	llvm=4e82cb354980	rust=fc898b467fac
 runtime|runtime/g9_r28_ctor_scalar_select [default]	2 cases: exit 2	llvm=9a32242b3921	rust=af22c6702b3b
 runtime|runtime/g9_r29_ret_move_position [--no-verify]	2 cases: exit 2	llvm=fefcc17368c7	rust=e828af5deb90
+runtime|runtime/gapfix2_entry_view_bad [--no-verify]	2 cases: exit 2	llvm=d2a02e17189f	rust=3fd8ad8984a1
+runtime|runtime/gapfix2_entry_view_bad [default]	2 cases: exit 2	llvm=0cff06bd8c8d	rust=8f051c2e65bd
+runtime|runtime/gapfix2_entry_views [--no-verify]	2 cases: exit 2	llvm=85b942220781	rust=16571f91e501
+runtime|runtime/gapfix2_entry_views [default]	2 cases: exit 2	llvm=2c30182df0f8	rust=ea2f52a19d3a
 runtime|runtime/hc2_rt_sorted_fixed [--no-verify]	2 cases: exit 2	llvm=0b2178fdcf7c	rust=1d7632dc1541
 runtime|runtime/hc3_rt_param_shadow	2 cases: exit 2	llvm=41a3524f106b	rust=4552a64eabec
 runtime|runtime/kd_m6_small_result [default]	2 cases: exit 2	llvm=74ed2a8a6af0	rust=c7ccabbf3dd0

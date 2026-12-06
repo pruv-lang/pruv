@@ -2271,7 +2271,7 @@ fn tree_count(t: Tree) -> i64
   owned collections must name the allocator in the symbol version (as `_v1` does) and give the free function with
   the value. Borrowed views lower to `{ ptr, i64 }` on LLVM (R-6g9-1) and borrowing structs (R-6g-11) to an
   aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`),
-  except the Rust `ref str` / `ref [u8]` entry result of R-6f-7.
+  except the `ref str` / `ref [u8]` entry result of R-6f-7 (Rust and LLVM).
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
   [L3_LB3](docs/L3_LB3.md).
@@ -2453,9 +2453,19 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   "unsafe" forwarder (`pub unsafe fn e<'a>`) and the `--proven-entries` twin (`&'a PruvStr` / `&'a PruvArr<u8>`)
   keep the same lifetime, so the Rust borrow checker holds the host to it. A `--no-verify` build keeps the
   R-6g-10 run-time boundary / UTF-8 checks of the view before it is returned. Entry `requires` are checked as for
-  other entries; `ensures` on the result are proved, not checked at run time (no run-time promise). The LLVM
-  backend, `--also-llvm`, `--rust-bindings` and the node bridge do not cover it: LLVM rejects the entry with
-  `codegen/unsupported_type`, and so does Rust `raw_entries` "c" (no C ABI). Tests: [runtime](tests/spec/r6f_7_view_results.pruv),
+  other entries; `ensures` on the result are proved, not checked at run time (no run-time promise). GAPFIX-2: the
+  LLVM backend covers it. The raw `pruv_abi_<f>(args.., ptr %out)` writes `{ ptr, len }` of the result (16 bytes, the
+  slot of an owned `str` / `[u8]` result) with no `pruv_shrink_v2`, no copy and no allocation, and the host never
+  frees it: the bytes belong to a `from` argument (or are static data) and are valid only while the host keeps that
+  argument alive and unmodified. `--rust-bindings` returns `&'a str` / `&'a [u8]` tied to the `from` arguments. The
+  `raw_entries` "c" (Rust and LLVM) has no view ABI and rejects it (`codegen/unsupported_type`). The node bridge
+  (bridge/node) compiles a fixed source list with hand-written adapters and has no view adapter: no bridge source
+  uses a view result, and a view-returning entry added there would need its own adapter (no diagnostic exists for it).
+  The writable out slot must not overlap the argument bytes or descriptors (the host owns that contract, as for every
+  entry). A result that may come from `from(a, b)` is valid only while both `a` and `b` stay alive and unmodified
+  (the Rust binding gives it the shared lifetime `'a`, the intersection). Tests:
+  [runtime both backends](tests/runtime/gapfix2_entry_views.pruv), [local](tests/must_reject/gapfix2_entry_local.pruv),
+  [owned temp](tests/must_reject/gapfix2_entry_temp.pruv), [inout](tests/must_reject/gapfix2_entry_inout.pruv), [legacy stays internal](tests/spec/r6f_7_legacy_internal.pruv), [runtime](tests/spec/r6f_7_view_results.pruv),
   [unsafe forwarder](tests/spec/r6f_7_raw_unsafe.pruv), [proven twin](tests/spec/r6f_7_proven.pruv),
   [bad from](tests/spec/r6f_7_from_inout.pruv), [escape](tests/spec/r6f_7_escape.pruv),
   [UTF-8 boundary](tests/spec/r6f_7_utf8_boundary.pruv), [UTF-8 bytes](tests/spec/r6f_7_utf8_invalid.pruv),
@@ -3727,7 +3737,12 @@ borrowed value is live.
   text fn may only be the whole value of an immutable `let x: str = name(..);` that R-6g9-3 makes a static text local
   (x is read only by borrowing: `len`, an index, a `str` parameter); Rust binds `let x: &'static str`. Any other use
   is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
-  today. A host entry, and in a program without `pub` items any fn, cannot be a static text fn (`type/static_text`). The verifier sees the same `str` value and
+  today. GAPFIX-2: in explicit mode a `pub` static text fn is a host entry that returns the literal's `&'static str` (Rust and
+  `--rust-bindings`; raw LLVM `pruv_abi_<f>` writes `{ ptr, len }` of the read-only global with no shrink and no free; the
+  host never frees it; `raw_entries` "c" rejects it; the node bridge has no adapter for it). `! alloc` keeps the owned `String` result. In a
+  program without `pub` items a fn that would be a static text entry stays `type/static_text`. Tests:
+  [rust entry](tests/spec/r6g9_19_entry.pruv), [llvm entry](tests/spec/r6g9_19_entry_llvm.pruv),
+  [runtime](tests/runtime/gapfix2_entry_views.pruv). The verifier sees the same `str` value and
   the fn's `ensures`. LLVM (L-1) returns the literal's read-only global as a `{ ptr, len }` view (no copy, no
   allocation) and the caller binds it as a static text local that it never frees. The empty literal has length
   zero and points to a one-byte constant. With `! alloc` (STR-LIT-1), a fn
@@ -7304,7 +7319,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/foreign_owned_type` | type | an owned collection in a position that cannot hold it |
 | `type/foreign_path` | type | an invalid Rust path in a `trusted rust fn` or `trusted rust struct` |
 | `type/foreign_signature` | type | a `trusted rust fn` signature the bridge does not support (R-6d-1, R-6p-18), or a `trusted rust struct` it does not support (R-6d-4) |
-| `type/static_text` | type | a call of a static text fn used other than as the value of a borrow-only `let x: str`, or a host entry that would be one (R-6g9-19) |
+| `type/static_text` | type | a call of a static text fn used other than as the value of a borrow-only `let x: str`, or an entry of a program without `pub` items that would be one (R-6g9-19) |
 | `type/generic_bound` | type | an unknown bound, or a missing `Element` bound |
 | `type/generic_main` | type | `main` declares type parameters |
 | `type/generic_operation` | type | a field, variant or other concrete operation on an abstract type parameter |

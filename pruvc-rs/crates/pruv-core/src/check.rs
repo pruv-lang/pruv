@@ -1961,7 +1961,9 @@ impl Checker {
             }
             for (i, (f, st)) in prog.functions.iter().zip(&statics).enumerate() {
                 // a legacy (non-explicit) program has no host-entry list: its fns may be `pub`, so none is static
-                if (self.host_entry.get(i) == Some(&true) || !self.explicit) && crate::codegen::static_str_fn(f) {
+                // GAPFIX-2: in explicit mode a host entry that is a static text fn returns its literal's `&'static str`
+                // (the host never frees it); only a legacy program, which has no entry list, keeps the rejection
+                if !self.explicit && crate::codegen::static_str_fn(f) {
                     return Err(terr(f.line, f.col, "static_text",
                         format!("host entry {} returns an owned String, so it needs `! alloc`", f.name),
                         "add `! alloc` after the return type"));

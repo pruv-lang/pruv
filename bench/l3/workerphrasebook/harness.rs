@@ -9,13 +9,18 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static LIVE: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+fn grow(n: u64) { let live = LIVE.fetch_add(n, Ordering::Relaxed) + n; PEAK.fetch_max(live, Ordering::Relaxed); }
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); grow(l.size() as u64); System.alloc(l) }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Ordering::Relaxed);
+        LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        grow(size as u64);
         System.realloc(p, l, size)
     }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { LIVE.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
 }
 #[global_allocator]
 static A: Counting = Counting;
@@ -95,6 +100,8 @@ macro_rules! time_cell {
         let mut samples = Vec::with_capacity($rounds);
         let mut allocations = 0;
         let mut check = 0;
+        PEAK.store(LIVE.load(Ordering::Relaxed), Ordering::Relaxed);
+        let live0 = LIVE.load(Ordering::Relaxed);
         for _ in 0..$rounds {
             let before = ALLOCS.load(Ordering::Relaxed);
             let start = Instant::now();
@@ -110,8 +117,8 @@ macro_rules! time_cell {
         }
         samples.sort_unstable();
         println!(
-            "{{\"lane\":\"{}_{}\",\"median_ns\":{},\"allocs_per_round\":{},\"check\":{}}}",
-            $cell, stringify!($lane), samples[$rounds / 2], allocations / $rounds as u64, check
+            "{{\"lane\":\"{}_{}\",\"median_ns\":{},\"allocs_per_round\":{},\"peak_heap_bytes\":{},\"check\":{}}}",
+            $cell, stringify!($lane), samples[$rounds / 2], allocations / $rounds as u64, PEAK.load(Ordering::Relaxed) - live0, check
         );
     }};
 }

@@ -1,0 +1,3 @@
+// spec: R-6g9-19 accept
+// GAPFIX-2: LLVM host entry for a static text fn writes {ptr,len} of the read-only global into the out slot
+pub fn name(e: i64) -> str { if e == 0 { return "zero"; } return "many"; }

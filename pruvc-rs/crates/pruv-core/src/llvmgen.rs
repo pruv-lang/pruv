@@ -13753,7 +13753,8 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // handoff is registered per host entry)
         && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
         && (!has_take_array(f) || host && host_take_bytes(f))
-        && !f.borrowed_result // A borrowed result never crosses the host boundary
+        // GAPFIX-2: a borrowed view result crosses the host boundary only at an explicit-mode host entry (R-6f-7)
+        && (host || !f.borrowed_result)
         && (host || (!explicit && !crate::emit_common::has_llvm_unsupported_int_sig(f, tt)))
         // an inout entry is exported only as an explicit-mode host entry (legacy inout fns stay internal)
         && (!has_inout(f) || (explicit && host))
@@ -14025,17 +14026,6 @@ pub fn gen_llvm_with_specializations(
     use crate::codegen::GenError;
     if !matches!(foreign_checks, "requires" | "all" | "off") {
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
-    }
-    if let Some(meta) = &prog.explicit {
-        if let Some((f, mark)) = prog.functions.iter().zip(&meta.fns)
-            .find(|(f, mark)| mark.host_entry && f.borrowed_result) {
-            let name = mark.disp.rsplit("::").next().unwrap_or(&mark.disp);
-            return Err(GenError::Diag(crate::diagnostic::PruvError::new(
-                "codegen", f.line, f.col, "unsupported_type",
-                format!("host entry {name} returns a borrowed view, which needs the Rust backend"),
-                "use the Rust backend, or return an owned String / [u8] copy",
-            )));
-        }
     }
     if let Some(e) = crate::bindings::llvm_param_abi_error(prog, None) {
         return Err(GenError::Diag(e));

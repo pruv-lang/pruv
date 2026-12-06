@@ -997,6 +997,9 @@ must_reject|tests/must_reject/g9p_unbounded_result_overflow.pruv	1 case: obl=6 1
 must_reject|tests/must_reject/g9p_unchanged_measure.pruv	1 case: obl=4 1	--infer=7152668afad5
 must_reject|tests/must_reject/g9p_unit_false_ensures.pruv	1 case: obl=7 1	--infer=8d14f6c43d11
 must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	--infer=5189b92b139b
+must_reject|tests/must_reject/gapfix2_entry_inout.pruv	1 case: obl=0 1	--infer=bd3b4250c680
+must_reject|tests/must_reject/gapfix2_entry_local.pruv	1 case: obl=0 1	--infer=ca24d97b066e
+must_reject|tests/must_reject/gapfix2_entry_temp.pruv	1 case: obl=0 1	--infer=50e33c52d434
 must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -2570,6 +2573,8 @@ runtime|tests/runtime/g9_r26_ctor_payload_select.pruv	1 case: obl=6 1	--infer=89
 runtime|tests/runtime/g9_r27_ctor_copy_budget.pruv	1 case: obl=3 1	--infer=25b102bf0d5a
 runtime|tests/runtime/g9_r28_ctor_scalar_select.pruv	1 case: obl=5 1	--infer=0aee57170603
 runtime|tests/runtime/g9_r29_ret_move_position.pruv	1 case: obl=35 1	--infer=ea27c0a2c687
+runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	--infer=9fa87e953500
+runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	--infer=4e4a4b18ceb2
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	--infer=ec17497485d8
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	--infer=848b4d59ccb6
 runtime|tests/runtime/kd_m6_small_result.pruv	1 case: obl=119 1	--infer=2ec2e4af4a1f
