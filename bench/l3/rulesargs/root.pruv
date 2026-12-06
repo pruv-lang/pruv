@@ -1,0 +1,283 @@
+pub fn is_version(text: str) -> bool
+    ensures result == (len(text) == 64 && (forall k in 0..len(text): ((48 <= text[k] && text[k] <= 57) || (97 <= text[k] && text[k] <= 102))))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    if len(bytes) != 64 { return false; }
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes)
+        invariant len(bytes) == len(text) && len(text) == 64
+        invariant forall k in 0..i64(i): ((48 <= text[k] && text[k] <= 57) || (97 <= text[k] && text[k] <= 102))
+        decreases len(bytes) - i64(i)
+    {
+        let b: u8 = bytes[i];
+        if !((48 <= b && b <= 57) || (97 <= b && b <= 102)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn at(bytes: [u8], start: usize, pattern: str) -> bool
+    requires start <= len(bytes)
+    ensures result ==> len(pattern) <= len(bytes) - i64(start)
+    ensures result ==> (forall k in 0..len(pattern): bytes[i64(start) + k] == pattern[k])
+    ensures !result && len(pattern) <= len(bytes) - i64(start) ==> !(forall k in 0..len(pattern): bytes[i64(start) + k] == pattern[k])
+{
+    let pattern_bytes: ref [u8] = str_bytes(pattern);
+    if usize(len(pattern)) > usize(len(bytes)) - start { return false; }
+    let mut i: usize = 0;
+    while i < usize(len(pattern))
+        invariant i <= len(pattern) && len(pattern_bytes) == len(pattern) && len(pattern) <= len(bytes) - i64(start)
+        invariant forall k in 0..i64(i): bytes[i64(start) + k] == pattern[k]
+        decreases len(pattern) - i64(i)
+    {
+        if bytes[start + i] != pattern_bytes[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn space(bytes: [u8], i: usize) -> usize
+    requires i < len(bytes)
+    ensures result <= 3 && result <= len(bytes) - i64(i)
+    ensures bytes[i] == 108 ==> result == 0
+{
+    let x: u8 = bytes[i];
+    if (9 <= x && x <= 13) || x == 32 { return 1; }
+    if usize(len(bytes)) - i < 2 { return 0; }
+    let y: u8 = bytes[i + 1];
+    if x == 194 && y == 160 { return 2; }
+    if usize(len(bytes)) - i < 3 { return 0; }
+    let z: u8 = bytes[i + 2];
+    if x == 225 && y == 154 && z == 128 { return 3; }
+    if x == 226 && y == 128 && ((128 <= z && z <= 138) || z == 168 || z == 169 || z == 175) { return 3; }
+    if x == 226 && y == 129 && z == 159 { return 3; }
+    if x == 227 && y == 128 && z == 128 { return 3; }
+    if x == 239 && y == 187 && z == 191 { return 3; }
+    return 0;
+}
+
+pub fn has_rules_marker(text: str) -> bool
+    ensures len(text) < 20 ==> !result
+    ensures len(text) == 20 && text[0] == 60 && text[1] == 33 && text[2] == 45 && text[3] == 45 && text[4] == 108 && text[5] == 97 && text[6] == 105 && text[7] == 114 && text[8] == 58 && text[9] == 114 && text[10] == 117 && text[11] == 108 && text[12] == 101 && text[13] == 115 && text[14] == 58 && text[15] == 115 && text[16] == 116 && text[17] == 97 && text[18] == 114 && text[19] == 116 ==> result
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text)
+        invariant len(text) == 20 && text[0] == 60 && text[1] == 33 && text[2] == 45 && text[3] == 45 && text[4] == 108 && text[5] == 97 && text[6] == 105 && text[7] == 114 && text[8] == 58 && text[9] == 114 && text[10] == 117 && text[11] == 108 && text[12] == 101 && text[13] == 115 && text[14] == 58 && text[15] == 115 && text[16] == 116 && text[17] == 97 && text[18] == 114 && text[19] == 116 ==> i == 0
+        decreases len(bytes) - i64(i)
+    {
+        if bytes[i] == 60 && at(bytes, i, "<!--") {
+            if at(bytes, i, "<!-- lair:rules:end -->") { return true; }
+            let mut j: usize = i + 4;
+            while j < usize(len(bytes))
+                invariant i64(i) + 4 <= j && j <= len(bytes) && len(bytes) == len(text)
+                invariant len(text) == 20 && text[0] == 60 && text[1] == 33 && text[2] == 45 && text[3] == 45 && text[4] == 108 && text[5] == 97 && text[6] == 105 && text[7] == 114 && text[8] == 58 && text[9] == 114 && text[10] == 117 && text[11] == 108 && text[12] == 101 && text[13] == 115 && text[14] == 58 && text[15] == 115 && text[16] == 116 && text[17] == 97 && text[18] == 114 && text[19] == 116 ==> i == 0 && j == 4
+                decreases len(bytes) - i64(j)
+            {
+                let width: usize = space(bytes, j);
+                if width == 0 { break; }
+                j = j + width;
+            }
+            if at(bytes, j, "lair:rules:start") { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn contains(engines: [i64], engine: i64) -> bool
+    ensures result == !(forall k in 0..len(engines): engines[k] != engine)
+{
+    let mut i: usize = 0;
+    while i < usize(len(engines))
+        invariant i <= len(engines)
+        invariant forall k in 0..i64(i): engines[k] != engine
+        decreases len(engines) - i64(i)
+    {
+        if engines[i] == engine { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn engine_mask(engines: [i64]) -> i64
+    ensures 0 <= result && result < 1024
+    ensures len(engines) == 0 ==> result == 0
+    ensures len(engines) == 1 && engines[0] == 0 ==> result == 1
+    ensures len(engines) == 1 && engines[0] == 9 ==> result == 512
+{
+    let mut engine: i64 = 0;
+    let mut bit: i64 = 1;
+    let mut mask: i64 = 0;
+    while engine < 10
+        invariant 0 <= engine && engine <= 10 && 0 <= mask && mask < bit
+        invariant (engine == 0 && bit == 1) ||
+                  (engine == 1 && bit == 2) ||
+                  (engine == 2 && bit == 4) ||
+                  (engine == 3 && bit == 8) ||
+                  (engine == 4 && bit == 16) ||
+                  (engine == 5 && bit == 32) ||
+                  (engine == 6 && bit == 64) ||
+                  (engine == 7 && bit == 128) ||
+                  (engine == 8 && bit == 256) ||
+                  (engine == 9 && bit == 512) ||
+                  (engine == 10 && bit == 1024)
+        invariant len(engines) == 0 ==> mask == 0
+        invariant len(engines) == 1 && engines[0] == 0 ==> (engine == 0 ==> mask == 0) && (engine > 0 ==> mask == 1)
+        invariant len(engines) == 1 && engines[0] == 9 ==> (engine < 10 ==> mask == 0) && (engine == 10 ==> mask == 512)
+        decreases 10 - engine
+    {
+        if contains(engines, engine) { mask = mask + bit; }
+        bit = bit * 2;
+        engine = engine + 1;
+    }
+    return mask;
+}
+
+pub fn ai_read_bits(for_ai: bool, has_offset: bool) -> i64
+    ensures !for_ai ==> result == 0
+    ensures for_ai && !has_offset ==> result == 1
+    ensures for_ai && has_offset ==> result == 3
+{
+    if !for_ai { return 0; }
+    if has_offset { return 3; }
+    return 1;
+}
+
+pub fn expected_revision_of(state: i64, value: i64) -> i64
+    ensures state == 1 ==> result == -1
+    ensures state == 2 && 0 <= value && value <= 9007199254740991 ==> result == value
+    ensures state != 1 && (state != 2 || value < 0 || value > 9007199254740991) ==> result == -2
+{
+    if state == 1 { return -1; }
+    if state == 2 && 0 <= value && value <= 9007199254740991 { return value; }
+    return -2;
+}
+
+pub fn memory_code(ids_ok: bool, kind: i64, name_ok: bool, for_ai: bool, has_offset: bool,
+                   version_is_str: bool, version: str, text_is_str: bool, text_units: i64) -> i64
+    ensures result == -3 || result == -2 || result == -1 || result == 0 || result == 8 || result == 9 || result == 11 || result == 13 || result == 15 || result == 16 || result == 24
+    ensures !ids_ok ==> result == -1
+    ensures ids_ok && kind == 0 ==> result == 0
+    ensures ids_ok && kind != 0 && !name_ok ==> result == -2
+    ensures ids_ok && name_ok && kind == 1 ==> (8 <= result && result <= 15)
+    ensures ids_ok && name_ok && kind != 0 && kind != 1 && (!version_is_str || len(version) != 64) ==> result == -3
+    ensures result >= 0 ==> ids_ok && (kind == 0 || name_ok)
+    ensures (8 <= result && result <= 15) ==> kind == 1
+    ensures (8 <= result && result <= 15) && !for_ai ==> result == 8
+    ensures (8 <= result && result <= 15) && for_ai ==> (result % 4 == 3) == has_offset
+    ensures (8 <= result && result <= 15) ==> (result >= 12) == (for_ai && version_is_str)
+    ensures result == 0 ==> kind == 0
+    ensures result == 16 ==> kind == 3 && version_is_str && len(version) == 64
+    ensures result == 24 ==> kind == 2 && version_is_str && len(version) == 64 && text_is_str && text_units <= 2097152
+{
+    if !ids_ok { return -1; }
+    if kind == 0 { return 0; }
+    if !name_ok { return -2; }
+    if kind == 1 {
+        let mut code: i64 = 8 + ai_read_bits(for_ai, has_offset);
+        if for_ai && version_is_str { code = code + 4; }
+        return code;
+    }
+    if !version_is_str || !is_version(version) { return -3; }
+    if kind == 3 { return 16; }
+    if kind == 2 && text_is_str && text_units <= 2097152 { return 24; }
+    return -1;
+}
+
+pub fn project_code(id_ok: bool, kind: i64, name_code: i64, for_ai: bool, has_offset: bool,
+                    version_is_str: bool, version: str, text_is_str: bool, text_units: i64) -> i64
+    ensures result == -2 || result == -1 || result == 0 || result == 1 || result == 3 || result == 8 || result == 9 || result == 11 || result == 13 || result == 15 || result == 16
+    ensures !id_ok ==> result == -1
+    ensures id_ok && kind == 0 ==> (0 <= result && result <= 3)
+    ensures id_ok && kind != 0 && (name_code < 0 || name_code >= 5) ==> result == -2
+    ensures id_ok && kind == 1 && 0 <= name_code && name_code < 5 ==> (8 <= result && result <= 15)
+    ensures result >= 0 ==> id_ok && (kind == 0 || (0 <= name_code && name_code < 5))
+    ensures (0 <= result && result <= 3) ==> kind == 0
+    ensures (8 <= result && result <= 15) ==> kind == 1
+    ensures (8 <= result && result <= 15) && !for_ai ==> result == 8
+    ensures (8 <= result && result <= 15) && for_ai ==> (result % 4 == 3) == has_offset
+    ensures (8 <= result && result <= 15) ==> (result >= 12) == (for_ai && version_is_str)
+    ensures result == 16 ==> kind == 2 && version_is_str && len(version) == 64 && text_is_str && text_units <= 2097152
+{
+    if !id_ok { return -1; }
+    if kind == 0 { return ai_read_bits(for_ai, has_offset); }
+    if name_code < 0 || name_code >= 5 { return -2; }
+    if kind == 1 {
+        let mut code: i64 = 8 + ai_read_bits(for_ai, has_offset);
+        if for_ai && version_is_str { code = code + 4; }
+        return code;
+    }
+    if kind == 2 && version_is_str && is_version(version) && text_is_str && text_units <= 2097152 {
+        return 16;
+    }
+    return -1;
+}
+
+fn entries_ok(entries: [i64], max: i64) -> bool
+    ensures result == (forall k in 0..len(entries): (0 <= entries[k] && entries[k] <= max))
+{
+    let mut i: usize = 0;
+    while i < usize(len(entries))
+        invariant i <= len(entries)
+        invariant forall k in 0..i64(i): (0 <= entries[k] && entries[k] <= max)
+        decreases len(entries) - i64(i)
+    {
+        let value: i64 = entries[i];
+        if value < 0 || value > max { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn common_code(kind: i64, for_ai: bool, has_offset: bool, scope_state: i64, rev_state: i64,
+                   rev_value: i64, text_is_str: bool, text: str, engines_is_array: bool,
+                   engines: [i64], consent_state: i64, consent: [i64], resolve_path_ok: bool,
+                   mode_ok: bool, exp_state: i64, exp_value: i64) -> i64
+    ensures (-6 <= result && result <= 0) || (8 <= result && result <= 16) || result == 24
+    ensures kind == 0 && !for_ai ==> result == 0
+    ensures kind == 0 && for_ai && scope_state == 2 ==> result == -1
+    ensures kind == 0 && for_ai && scope_state != 2 ==> (8 <= result && result <= 15)
+    ensures kind != 0 && scope_state != 1 ==> result == -1
+    ensures kind == 1 && scope_state == 1 && (!text_is_str || len(text) > 32768) ==> result == -2
+    ensures result == 0 ==> kind == 0 && !for_ai
+    ensures (8 <= result && result <= 15) ==> kind == 0 && for_ai && scope_state != 2
+    ensures kind == 1 && scope_state == 1 && text_is_str && len(text) < 20 && !engines_is_array ==> result == -4
+    ensures kind == 1 && scope_state == 1 && text_is_str && len(text) < 20 && engines_is_array && len(engines) == 0 && consent_state == 2 ==> result == -5
+    ensures kind == 1 && scope_state == 1 && text_is_str && len(text) < 20 && engines_is_array && len(engines) == 0 && consent_state == 0 && exp_state == 1 ==> result == 16
+    ensures result == 16 ==> kind == 1 && scope_state == 1 && text_is_str && len(text) <= 32768 && engines_is_array && consent_state != 2
+    ensures result == 16 ==> forall k in 0..len(engines): (0 <= engines[k] && engines[k] <= 9)
+    ensures result == 16 && consent_state == 1 ==> len(consent) <= 8
+    ensures result == 16 && consent_state == 1 ==> forall k in 0..len(consent): (0 <= consent[k] && consent[k] <= 4096)
+    ensures result == 24 ==> kind == 2 && scope_state == 1 && resolve_path_ok && mode_ok
+    ensures (result == 16 || result == 24) ==> exp_state == 1 || (exp_state == 2 && 0 <= exp_value && exp_value <= 9007199254740991)
+    ensures kind == 2 && scope_state == 1 && resolve_path_ok && mode_ok && exp_state == 1 ==> result == 24
+{
+    if kind == 0 {
+        if !for_ai { return 0; }
+        if scope_state == 2 { return -1; }
+        let mut code: i64 = 8;
+        if has_offset { code = code + 1; }
+        if scope_state == 1 { code = code + 2; }
+        if expected_revision_of(rev_state, rev_value) >= 0 { code = code + 4; }
+        return code;
+    }
+    if scope_state != 1 { return -1; }
+    if kind == 1 {
+        if !text_is_str || len(text) > 32768 { return -2; }
+        if has_rules_marker(text) { return -3; }
+        if !engines_is_array || !entries_ok(engines, 9) { return -4; }
+        if consent_state == 2 || (consent_state == 1 && (len(consent) > 8 || !entries_ok(consent, 4096))) {
+            return -5;
+        }
+        if expected_revision_of(exp_state, exp_value) == -2 { return -6; }
+        return 16;
+    }
+    if kind == 2 && resolve_path_ok && mode_ok {
+        if expected_revision_of(exp_state, exp_value) == -2 { return -6; }
+        return 24;
+    }
+    return -1;
+}
