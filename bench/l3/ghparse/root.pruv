@@ -1,14 +1,28 @@
-pub struct Span { start: usize, end: usize }
-pub struct ActionIds { run_start: usize, run_end: usize, job_start: usize, job_end: usize }
+pub enum FailureKind { Missing, Old, NoAccess, LoggedOut, RateLimit, Other }
+pub enum FailureStatus { NoAccess, LoggedOut, GhMissing, Error }
+pub enum LoginState { NoEntry, Success, EnvToken, BadState, UnspecifiedBadState }
+pub enum CheckKind { CheckRun, StatusContext }
+pub enum Bucket { Pass, Fail, Pending, Cancel, Skip, Unknown }
+pub enum SummaryKind { Unknown, NoChecks, Fail, Pending, Cancel, Pass, SkipOnly }
 
-pub struct Remote {
-    host_start: usize, host_end: usize,
-    owner_start: usize, owner_end: usize,
-    repo_start: usize, repo_end: usize
-}
+enum RemoteMode { Scp, Http, Ssh }
+
+// The LLVM host ABI requires i64 fields in an Option payload.
+pub struct Span { start: i64, end: i64 }
+pub struct ActionIds { run: Span, job: Option<Span> }
+pub struct Remote { host: Span, owner: Span, repo: Span }
+struct RemotePath { host_end: usize, path_start: usize }
 pub struct Summary {
-    code: i64, pass: i64, fail: i64, pending: i64,
+    kind: SummaryKind, pass: i64, fail: i64, pending: i64,
     cancel: i64, skip: i64, unknown: i64
+}
+
+fn span(start: usize, end: usize) -> Span
+    requires start <= end && end <= 1048576
+    ensures result.start == i64(start) && result.end == i64(end)
+    ensures 0 <= result.start && result.start <= result.end
+{
+    return Span { start: i64(start), end: i64(end) };
 }
 
 pub pred fn shortest_scp(t: str) -> bool {
@@ -58,25 +72,25 @@ fn at(t: str, p: usize, word: str, ci: bool) -> bool
     return true;
 }
 
-fn has(t: str, group: i64) -> bool
+fn has(t: str, group: FailureKind) -> bool
     requires len(t) <= 1048576
     ensures len(t) < 8 ==> !result
-    ensures group == 3 && string_eq(t, "http 401") ==> result
-    ensures (group == 1 || group == 4) && len(t) == 8 ==> !result
+    ensures group == FailureKind::LoggedOut && string_eq(t, "http 401") ==> result
+    ensures (group == FailureKind::Old || group == FailureKind::RateLimit) && len(t) == 8 ==> !result
 {
     let mut i: usize = 0;
     while i < usize(len(t))
         invariant i <= usize(len(t))
-        invariant group == 3 && string_eq(t, "http 401") ==> i == 0
+        invariant group == FailureKind::LoggedOut && string_eq(t, "http 401") ==> i == 0
         decreases usize(len(t)) - i
     {
-        if group == 1 && at(t, i, "unknown flag", true) { return true; }
-        if group == 4 && (at(t, i, "api rate limit", true) ||
+        if group == FailureKind::Old && at(t, i, "unknown flag", true) { return true; }
+        if group == FailureKind::RateLimit && (at(t, i, "api rate limit", true) ||
             at(t, i, "secondary rate limit", true) || at(t, i, "abuse detection", true)) { return true; }
-        if group == 3 && (at(t, i, "http 401", true) || at(t, i, "bad credentials", true) ||
+        if group == FailureKind::LoggedOut && (at(t, i, "http 401", true) || at(t, i, "bad credentials", true) ||
             at(t, i, "gh auth login", true) || at(t, i, "not logged in", true) ||
             at(t, i, "authentication required", true) || at(t, i, "requires authentication", true)) { return true; }
-        if group == 2 && (at(t, i, "http 403", true) || at(t, i, "http 404", true) ||
+        if group == FailureKind::NoAccess && (at(t, i, "http 403", true) || at(t, i, "http 404", true) ||
             at(t, i, "could not resolve to a repository", true) || at(t, i, "not found", true) ||
             at(t, i, "resource not accessible", true)) { return true; }
         i = i + 1;
@@ -92,17 +106,17 @@ fn eq(t: str, word: str) -> bool
     return usize(len(t)) == usize(len(word)) && at(t, 0, word, true);
 }
 
-pub fn classify_code(t: str) -> i64
+pub fn classify(t: str) -> FailureKind
     requires len(t) <= 1048576
-    ensures result >= 1 && result <= 5
-    ensures len(t) < 8 ==> result == 5
-    ensures string_eq(t, "http 401") ==> result == 3
+    ensures result != FailureKind::Missing
+    ensures len(t) < 8 ==> result == FailureKind::Other
+    ensures string_eq(t, "http 401") ==> result == FailureKind::LoggedOut
 {
-    if has(t, 1) { return 1; }
-    if has(t, 4) { return 4; }
-    if has(t, 3) { return 3; }
-    if has(t, 2) { return 2; }
-    return 5;
+    if has(t, FailureKind::Old) { return FailureKind::Old; }
+    if has(t, FailureKind::RateLimit) { return FailureKind::RateLimit; }
+    if has(t, FailureKind::LoggedOut) { return FailureKind::LoggedOut; }
+    if has(t, FailureKind::NoAccess) { return FailureKind::NoAccess; }
+    return FailureKind::Other;
 }
 
 fn digit(b: u8) -> bool
@@ -130,11 +144,11 @@ pub pred fn minimal_iso(t: str) -> bool {
           (k == 11 && (t[k] == 58 || t[k] == 46)) || (t[k] >= 48 && t[k] <= 57));
 }
 
-pub fn rate_limit_at(t: str) -> Span
+pub fn rate_limit_at(t: str) -> Option<Span>
     requires len(t) <= 1048576
-    ensures (result.start == 0 && result.end == 0) || (result.start + 12 <= result.end && result.end <= usize(len(t)))
-    ensures len(t) < 12 ==> result.end == 0
-    ensures minimal_iso(t) ==> result.start == 0 && result.end == 12
+    ensures !is_some(result) || (0 <= some_val(result).start && some_val(result).start + 12 <= some_val(result).end && some_val(result).end <= len(t))
+    ensures len(t) < 12 ==> !is_some(result)
+    ensures minimal_iso(t) ==> is_some(result) && some_val(result).start == 0 && some_val(result).end == 12
 {
     let n: usize = usize(len(t));
     let mut i: usize = 0;
@@ -163,12 +177,12 @@ pub fn rate_limit_at(t: str) -> Span
                     if u8(t[m]) == 58 { m = m + 1; }
                     if n - m >= 2 && digit(u8(t[m])) && digit(u8(t[m + 1])) { e = m + 2; }
                 }
-                return Span { start: i, end: e };
+                return Some(span(i, e));
             }
         }
         i = i + 1;
     }
-    return Span { start: 0, end: 0 };
+    return None;
 }
 
 // ECMAScript whitespace widths at a UTF-8 byte position.
@@ -251,173 +265,177 @@ fn user_end(t: str, lo: usize, hi: usize) -> usize
     return lo;
 }
 
-// Modes 0/1/2 are SCP, HTTP(S), SSH. Preserve HTTP ports only.
-fn remote_path(t: str, lo: usize, hi: usize, mode: i64) -> Span
+// Preserve the port inside the host span for HTTP(S).
+fn remote_path(t: str, lo: usize, hi: usize, mode: RemoteMode) -> Option<RemotePath>
     requires lo <= hi && hi <= usize(len(t))
-    ensures (result.start == 0 && result.end == 0) || (lo < result.start && result.start < result.end && result.end < hi)
-    ensures shortest_scp(t) && lo == 0 && hi == 6 && mode == 0 ==> result.start == 2 && result.end == 3
+    ensures !is_some(result) || (lo < some_val(result).host_end && some_val(result).host_end < some_val(result).path_start && some_val(result).path_start < hi)
+    ensures shortest_scp(t) && lo == 0 && hi == 6 && mode == RemoteMode::Scp ==> is_some(result) && some_val(result).host_end == 2 && some_val(result).path_start == 3
 {
     let mut h: usize = lo;
     while h < hi && u8(t[h]) != 47 && u8(t[h]) != 58 && space(t, h) == 0
         invariant lo <= h && h <= hi
-        invariant shortest_scp(t) && lo == 0 && hi == 6 && mode == 0 ==> h <= 2
+        invariant shortest_scp(t) && lo == 0 && hi == 6 && mode == RemoteMode::Scp ==> h <= 2
         decreases hi - h
     {
         h = h + 1;
     }
-    if h == lo || h == hi { return Span { start: 0, end: 0 }; }
+    if h == lo || h == hi { return None; }
     let mut sep: usize = h;
-    if mode == 0 {
-        if u8(t[sep]) != 58 { return Span { start: 0, end: 0 }; }
+    if mode == RemoteMode::Scp {
+        if u8(t[sep]) != 58 { return None; }
     } else {
         if u8(t[sep]) == 58 {
             sep = digits(t, h + 1);
-            if sep == h + 1 { return Span { start: 0, end: 0 }; }
+            if sep == h + 1 { return None; }
         }
-        if sep >= hi || u8(t[sep]) != 47 { return Span { start: 0, end: 0 }; }
+        if sep >= hi || u8(t[sep]) != 47 { return None; }
     }
     let path: usize = sep + 1;
-    if path >= hi || (mode == 0 && u8(t[path]) == 47) { return Span { start: 0, end: 0 }; }
+    if path >= hi || (mode == RemoteMode::Scp && u8(t[path]) == 47) { return None; }
     let mut i: usize = path;
     while i < hi
         invariant path <= i && i <= hi
         decreases hi - i
     {
         let c: u8 = u8(t[i]);
-        if (mode == 0 && (c == 58 || space(t, i) != 0)) ||
-            (mode != 0 && (c == 10 || c == 13 ||
+        if (mode == RemoteMode::Scp && (c == 58 || space(t, i) != 0)) ||
+            (mode != RemoteMode::Scp && (c == 10 || c == 13 ||
                 (hi - i >= 3 && c == 226 && u8(t[i + 1]) == 128 &&
                     (u8(t[i + 2]) == 168 || u8(t[i + 2]) == 169)))) {
-            return Span { start: 0, end: 0 };
+            return None;
         }
         i = i + 1;
     }
-    if mode == 1 { h = sep; }
-    return Span { start: h, end: path };
+    if mode == RemoteMode::Http { h = sep; }
+    return Some(RemotePath { host_end: h, path_start: path });
 }
 
-fn no_remote() -> Remote
-    ensures result.host_start == 0 && result.host_end == 0 && result.owner_start == 0 &&
-        result.owner_end == 0 && result.repo_start == 0 && result.repo_end == 0
-{
-    return Remote { host_start: 0, host_end: 0, owner_start: 0, owner_end: 0, repo_start: 0, repo_end: 0 };
-}
-
-pub fn parse_remote_url(t: str) -> Remote
+pub fn parse_remote_url(t: str) -> Option<Remote>
     requires len(t) <= 1048576
-    ensures shortest_scp(t) ==> result.host_start == 0 && result.host_end == 2 &&
-        result.owner_start == 3 && result.owner_end == 4 && result.repo_start == 5 && result.repo_end == 6
-    ensures result.repo_end == 0 || (result.host_start < result.host_end &&
-        result.host_end < result.owner_start && result.owner_start < result.owner_end &&
-        result.owner_end + 1 == result.repo_start && result.repo_start < result.repo_end &&
-        result.repo_end <= usize(len(t)))
+    ensures shortest_scp(t) ==> is_some(result) && some_val(result).host.start == 0 && some_val(result).host.end == 2 &&
+        some_val(result).owner.start == 3 && some_val(result).owner.end == 4 && some_val(result).repo.start == 5 && some_val(result).repo.end == 6
+    ensures !is_some(result) || (0 <= some_val(result).host.start && some_val(result).host.start < some_val(result).host.end &&
+        some_val(result).host.end < some_val(result).owner.start && some_val(result).owner.start < some_val(result).owner.end &&
+        some_val(result).owner.end + 1 == some_val(result).repo.start && some_val(result).repo.start < some_val(result).repo.end &&
+        some_val(result).repo.end <= len(t))
 {
     let lo: usize = trim_start(t);
     let hi: usize = trim_end(t, lo);
-    let mut mode: i64 = 0;
+    let mut mode: RemoteMode = RemoteMode::Scp;
     let mut base: usize = lo;
-    if at(t, lo, "https://", true) { mode = 1; base = lo + 8; }
-    else if at(t, lo, "http://", true) { mode = 1; base = lo + 7; }
-    else if at(t, lo, "ssh://", true) { mode = 2; base = lo + 6; }
-    if base > hi { return no_remote(); }
+    if at(t, lo, "https://", true) { mode = RemoteMode::Http; base = lo + 8; }
+    else if at(t, lo, "http://", true) { mode = RemoteMode::Http; base = lo + 7; }
+    else if at(t, lo, "ssh://", true) { mode = RemoteMode::Ssh; base = lo + 6; }
+    if base > hi { return None; }
     let mut host: usize = user_end(t, base, hi);
-    let mut path: Span = remote_path(t, host, hi, mode);
-    if path.end == 0 && host != base {
-        host = base;
-        path = remote_path(t, host, hi, mode);
-    }
-    let p: usize = path.end;
-    if p == 0 { return no_remote(); }
-    if mode == 0 && u8(t[host]) < 240 {
-        let mut next: usize = host + 1;
-        while next < path.start && u8(t[next]) >= 128 && u8(t[next]) <= 191
-            invariant host < next && next <= path.start
-            invariant shortest_scp(t) ==> next == 1
-            decreases path.start - next
-        {
-            next = next + 1;
+    let mut path: Option<RemotePath> = remote_path(t, host, hi, mode);
+    match path {
+        Some(_) => {}
+        None => {
+            if host != base {
+                host = base;
+                path = remote_path(t, host, hi, mode);
+            }
         }
-        if next == path.start { return no_remote(); }
     }
-    let mut e: usize = hi;
-    while e > p && u8(t[e - 1]) == 47
-        invariant p <= e && e <= hi
-        invariant shortest_scp(t) ==> e == 6
-        decreases e - p
-    {
-        e = e - 1;
+    if let Some(parts) = path {
+        let host_end: usize = parts.host_end;
+        let p: usize = parts.path_start;
+        if mode == RemoteMode::Scp && u8(t[host]) < 240 {
+            let mut next: usize = host + 1;
+            while next < host_end && u8(t[next]) >= 128 && u8(t[next]) <= 191
+                invariant host < next && next <= host_end
+                invariant shortest_scp(t) ==> next == 1
+                decreases host_end - next
+            {
+                next = next + 1;
+            }
+            if next == host_end { return None; }
+        }
+        let mut e: usize = hi;
+        while e > p && u8(t[e - 1]) == 47
+            invariant p <= e && e <= hi
+            invariant shortest_scp(t) ==> e == 6
+            decreases e - p
+        {
+            e = e - 1;
+        }
+        if e - p >= 4 && at(t, e - 4, ".git", true) { e = e - 4; }
+        let mut slash: usize = p;
+        while slash < e && u8(t[slash]) != 47
+            invariant p <= slash && slash <= e
+            invariant shortest_scp(t) ==> slash <= 4
+            decreases e - slash
+        {
+            slash = slash + 1;
+        }
+        if slash == p || slash >= e || e - slash <= 1 { return None; }
+        let mut i: usize = slash + 1;
+        while i < e
+            invariant slash < i && i <= e
+            decreases e - i
+        {
+            if u8(t[i]) == 47 { return None; }
+            i = i + 1;
+        }
+        return Some(Remote {
+            host: span(host, host_end),
+            owner: span(p, slash),
+            repo: span(slash + 1, e)
+        });
     }
-    if e - p >= 4 && at(t, e - 4, ".git", true) { e = e - 4; }
-    let mut slash: usize = p;
-    while slash < e && u8(t[slash]) != 47
-        invariant p <= slash && slash <= e
-        invariant shortest_scp(t) ==> slash <= 4
-        decreases e - slash
-    {
-        slash = slash + 1;
-    }
-    if slash == p || slash >= e || e - slash <= 1 { return no_remote(); }
-    let mut i: usize = slash + 1;
-    while i < e
-        invariant slash < i && i <= e
-        decreases e - i
-    {
-        if u8(t[i]) == 47 { return no_remote(); }
-        i = i + 1;
-    }
-    return Remote { host_start: host, host_end: path.start,
-        owner_start: p, owner_end: slash, repo_start: slash + 1, repo_end: e };
+    return None;
 }
 
-pub fn host_login_code(present: bool, state: str, source: str) -> i64
-    ensures !present ==> result == 0
-    ensures present && string_eq(state, "success") ==> result == 1
+pub fn host_login(present: bool, state: str, source: str) -> LoginState
+    ensures !present ==> result == LoginState::NoEntry
+    ensures present && string_eq(state, "success") ==> result == LoginState::Success
     ensures present && !string_eq(state, "success") &&
         (string_eq(source, "GH_TOKEN") || string_eq(source, "GITHUB_TOKEN") ||
-         string_eq(source, "GH_ENTERPRISE_TOKEN") || string_eq(source, "GITHUB_ENTERPRISE_TOKEN")) ==> result == 2
-    ensures present ==> result >= 1 && result <= 4
+         string_eq(source, "GH_ENTERPRISE_TOKEN") || string_eq(source, "GITHUB_ENTERPRISE_TOKEN")) ==> result == LoginState::EnvToken
+    ensures present ==> result != LoginState::NoEntry
 {
-    if !present { return 0; }
-    if string_eq(state, "success") { return 1; }
+    if !present { return LoginState::NoEntry; }
+    if string_eq(state, "success") { return LoginState::Success; }
     if string_eq(source, "GH_TOKEN") || string_eq(source, "GITHUB_TOKEN") ||
-        string_eq(source, "GH_ENTERPRISE_TOKEN") || string_eq(source, "GITHUB_ENTERPRISE_TOKEN") { return 2; }
-    if len(state) != 0 { return 3; }
-    return 4;
+        string_eq(source, "GH_ENTERPRISE_TOKEN") || string_eq(source, "GITHUB_ENTERPRISE_TOKEN") { return LoginState::EnvToken; }
+    if len(state) != 0 { return LoginState::BadState; }
+    return LoginState::UnspecifiedBadState;
 }
 
-pub fn failure_status_code(kind: i64) -> i64
-    ensures (result == 0) == (kind == 2)
-    ensures (result == 1) == (kind == 3)
-    ensures (result == 2) == (kind == 0)
-    ensures (result == 3) == (kind != 0 && kind != 2 && kind != 3)
+pub fn failure_status(kind: FailureKind) -> FailureStatus
+    ensures (result == FailureStatus::NoAccess) == (kind == FailureKind::NoAccess)
+    ensures (result == FailureStatus::LoggedOut) == (kind == FailureKind::LoggedOut)
+    ensures (result == FailureStatus::GhMissing) == (kind == FailureKind::Missing)
+    ensures (result == FailureStatus::Error) == (kind != FailureKind::Missing && kind != FailureKind::NoAccess && kind != FailureKind::LoggedOut)
 {
-    if kind == 2 { return 0; }
-    if kind == 3 { return 1; }
-    if kind == 0 { return 2; }
-    return 3;
+    if kind == FailureKind::NoAccess { return FailureStatus::NoAccess; }
+    if kind == FailureKind::LoggedOut { return FailureStatus::LoggedOut; }
+    if kind == FailureKind::Missing { return FailureStatus::GhMissing; }
+    return FailureStatus::Error;
 }
 
-pub fn interpret_kind(object: bool, type_name: str) -> i64
-    ensures (result == 1) == (object && string_eq(type_name, "CheckRun"))
-    ensures (result == 2) == (object && string_eq(type_name, "StatusContext"))
-    ensures (result == 0) == (!object || (!string_eq(type_name, "CheckRun") && !string_eq(type_name, "StatusContext")))
+pub fn interpret_kind(object: bool, type_name: str) -> Option<CheckKind>
+    ensures (is_some(result) && some_val(result) == CheckKind::CheckRun) == (object && string_eq(type_name, "CheckRun"))
+    ensures (is_some(result) && some_val(result) == CheckKind::StatusContext) == (object && string_eq(type_name, "StatusContext"))
+    ensures (!is_some(result)) == (!object || (!string_eq(type_name, "CheckRun") && !string_eq(type_name, "StatusContext")))
 {
-    if !object { return 0; }
-    if string_eq(type_name, "CheckRun") { return 1; }
-    if string_eq(type_name, "StatusContext") { return 2; }
-    return 0;
+    if !object { return None; }
+    if string_eq(type_name, "CheckRun") { return Some(CheckKind::CheckRun); }
+    if string_eq(type_name, "StatusContext") { return Some(CheckKind::StatusContext); }
+    return None;
 }
 
-pub fn action_ids(url: str) -> ActionIds
+pub fn action_ids(url: str) -> Option<ActionIds>
     requires len(url) <= 1048576
-    ensures shortest_action(url) ==> result.run_start == 27 && result.run_end == 28 &&
-        result.job_start == 0 && result.job_end == 0
-    ensures result.run_end == 0 || (result.run_start < result.run_end && result.run_end <= usize(len(url)))
-    ensures result.job_end == 0 || (result.run_end < result.job_start && result.job_start < result.job_end &&
-        result.job_end <= usize(len(url)))
+    ensures shortest_action(url) ==> is_some(result) && some_val(result).run.start == 27 && some_val(result).run.end == 28 &&
+        !is_some(some_val(result).job)
+    ensures !is_some(result) || (0 <= some_val(result).run.start && some_val(result).run.start < some_val(result).run.end && some_val(result).run.end <= len(url))
+    ensures !is_some(result) || !is_some(some_val(result).job) || (some_val(result).run.end < some_val(some_val(result).job).start && some_val(some_val(result).job).start < some_val(some_val(result).job).end &&
+        some_val(some_val(result).job).end <= len(url))
 {
     let n: usize = usize(len(url));
-    if !at(url, 0, "https://", false) { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+    if !at(url, 0, "https://", false) { return None; }
     let mut p: usize = 8;
     let mut segment: i64 = 0;
     while segment < 3
@@ -433,44 +451,43 @@ pub fn action_ids(url: str) -> ActionIds
         {
             p = p + 1;
         }
-        if p == start || p == n { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+        if p == start || p == n { return None; }
         p = p + 1;
         segment = segment + 1;
     }
-    if !at(url, p, "actions/runs/", false) { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+    if !at(url, p, "actions/runs/", false) { return None; }
     let run: usize = p + 13;
     let end: usize = digits(url, run);
-    if run == end { return ActionIds { run_start: 0, run_end: 0, job_start: 0, job_end: 0 }; }
+    if run == end { return None; }
     if at(url, end, "/job/", false) {
         let job: usize = end + 5;
         let last: usize = digits(url, job);
         if last != job {
-            return ActionIds { run_start: run, run_end: end, job_start: job, job_end: last };
+            return Some(ActionIds { run: span(run, end), job: Some(span(job, last)) });
         }
     }
-    return ActionIds { run_start: run, run_end: end, job_start: 0, job_end: 0 };
+    return Some(ActionIds { run: span(run, end), job: None });
 }
 
-pub fn check_bucket(kind: i64, status: str, conclusion: str, state: str) -> i64
+pub fn check_bucket(kind: CheckKind, status: str, conclusion: str, state: str) -> Bucket
     requires len(status) <= 1048576 && len(conclusion) <= 1048576 && len(state) <= 1048576
-    ensures result >= 0 && result <= 5
-    ensures kind == 1 && len(status) != 9 ==> result == 2
-    ensures kind != 1 && len(state) == 0 ==> result == 5
-    ensures kind != 1 && string_eq(state, "success") ==> result == 0
+    ensures kind == CheckKind::CheckRun && len(status) != 9 ==> result == Bucket::Pending
+    ensures kind != CheckKind::CheckRun && len(state) == 0 ==> result == Bucket::Unknown
+    ensures kind != CheckKind::CheckRun && string_eq(state, "success") ==> result == Bucket::Pass
 {
-    if kind == 1 {
-        if !eq(status, "completed") { return 2; }
-        if eq(conclusion, "success") { return 0; }
+    if kind == CheckKind::CheckRun {
+        if !eq(status, "completed") { return Bucket::Pending; }
+        if eq(conclusion, "success") { return Bucket::Pass; }
         if eq(conclusion, "failure") || eq(conclusion, "timed_out") ||
-            eq(conclusion, "startup_failure") || eq(conclusion, "action_required") { return 1; }
-        if eq(conclusion, "cancelled") { return 3; }
-        if eq(conclusion, "skipped") || eq(conclusion, "neutral") { return 4; }
+            eq(conclusion, "startup_failure") || eq(conclusion, "action_required") { return Bucket::Fail; }
+        if eq(conclusion, "cancelled") { return Bucket::Cancel; }
+        if eq(conclusion, "skipped") || eq(conclusion, "neutral") { return Bucket::Skip; }
     } else {
-        if eq(state, "success") { return 0; }
-        if eq(state, "failure") || eq(state, "error") { return 1; }
-        if eq(state, "pending") || eq(state, "expected") { return 2; }
+        if eq(state, "success") { return Bucket::Pass; }
+        if eq(state, "failure") || eq(state, "error") { return Bucket::Fail; }
+        if eq(state, "pending") || eq(state, "expected") { return Bucket::Pending; }
     }
-    return 5;
+    return Bucket::Unknown;
 }
 
 pub fn summarize_checks(buckets: [i64], known: bool) -> Summary
@@ -478,18 +495,18 @@ pub fn summarize_checks(buckets: [i64], known: bool) -> Summary
     ensures result.pass >= 0 && result.fail >= 0 && result.pending >= 0 && result.cancel >= 0 &&
         result.skip >= 0 && result.unknown >= 0
     ensures result.pass + result.fail + result.pending + result.cancel + result.skip + result.unknown <= len(buckets)
-    ensures !known ==> result.code == 0 &&
+    ensures !known ==> result.kind == SummaryKind::Unknown &&
         result.pass + result.fail + result.pending + result.cancel + result.skip + result.unknown == 0
     ensures known ==> result.pass + result.fail + result.pending + result.cancel + result.skip + result.unknown == len(buckets)
-    ensures known ==> ((result.code == 1) == (len(buckets) == 0))
-    ensures known && len(buckets) > 0 ==> ((result.code == 2) == (result.fail > 0))
-    ensures known && len(buckets) > 0 ==> ((result.code == 3) == (result.fail == 0 && result.pending > 0))
-    ensures known && len(buckets) > 0 ==> ((result.code == 4) == (result.fail == 0 && result.pending == 0 && result.cancel > 0))
-    ensures known && len(buckets) > 0 ==> ((result.code == 0) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown > 0))
-    ensures known && len(buckets) > 0 ==> ((result.code == 5) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown == 0 && result.pass > 0))
-    ensures known && len(buckets) > 0 ==> ((result.code == 6) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown == 0 && result.pass == 0))
+    ensures known ==> ((result.kind == SummaryKind::NoChecks) == (len(buckets) == 0))
+    ensures known && len(buckets) > 0 ==> ((result.kind == SummaryKind::Fail) == (result.fail > 0))
+    ensures known && len(buckets) > 0 ==> ((result.kind == SummaryKind::Pending) == (result.fail == 0 && result.pending > 0))
+    ensures known && len(buckets) > 0 ==> ((result.kind == SummaryKind::Cancel) == (result.fail == 0 && result.pending == 0 && result.cancel > 0))
+    ensures known && len(buckets) > 0 ==> ((result.kind == SummaryKind::Unknown) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown > 0))
+    ensures known && len(buckets) > 0 ==> ((result.kind == SummaryKind::Pass) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown == 0 && result.pass > 0))
+    ensures known && len(buckets) > 0 ==> ((result.kind == SummaryKind::SkipOnly) == (result.fail == 0 && result.pending == 0 && result.cancel == 0 && result.unknown == 0 && result.pass == 0))
 {
-    let mut r: Summary = Summary { code: 0, pass: 0, fail: 0, pending: 0, cancel: 0, skip: 0, unknown: 0 };
+    let mut r: Summary = Summary { kind: SummaryKind::Unknown, pass: 0, fail: 0, pending: 0, cancel: 0, skip: 0, unknown: 0 };
     if !known { return r; }
     let mut i: usize = 0;
     while i < usize(len(buckets))
@@ -506,12 +523,12 @@ pub fn summarize_checks(buckets: [i64], known: bool) -> Summary
         else { r.unknown = r.unknown + 1; }
         i = i + 1;
     }
-    if usize(len(buckets)) == 0 { r.code = 1; }
-    else if r.fail > 0 { r.code = 2; }
-    else if r.pending > 0 { r.code = 3; }
-    else if r.cancel > 0 { r.code = 4; }
-    else if r.unknown > 0 { r.code = 0; }
-    else if r.pass > 0 { r.code = 5; }
-    else { r.code = 6; }
+    if usize(len(buckets)) == 0 { r.kind = SummaryKind::NoChecks; }
+    else if r.fail > 0 { r.kind = SummaryKind::Fail; }
+    else if r.pending > 0 { r.kind = SummaryKind::Pending; }
+    else if r.cancel > 0 { r.kind = SummaryKind::Cancel; }
+    else if r.unknown > 0 { r.kind = SummaryKind::Unknown; }
+    else if r.pass > 0 { r.kind = SummaryKind::Pass; }
+    else { r.kind = SummaryKind::SkipOnly; }
     return r;
 }

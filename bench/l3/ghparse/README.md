@@ -21,33 +21,37 @@ decision, check bucketing and summarizing.
 The Node judge compares the function bodies below plus helper lines 30 (`reasonText`), 33 (`withI18n`), 252 (`ENV_TOKEN`),
 389 (`COUNT_KEYS`) and 420 (`text`) line by line with the pinned source, then runs them through `stripTypeScriptTypes`.
 
+The table shows the hand Rust interface. Pruv uses the same enums, optional results and records, with the shared ABI
+adaptations in the GAP LIST.
+
 | Lair lines | Entry | Result |
 | --- | --- | --- |
-| 143-155 `classify` | `classify_code(text)`, `rate_limit_at(text)` | failure kind; byte range of the first ISO-shaped text (used by the rate-limit kind) |
-| 255-261 `hostLogin` | `host_login_code(present, state, source)` | login decision code |
-| 269-281 `parseRemoteUrl` | `parse_remote_url(raw)` | host / owner / repo byte ranges; `repo_end == 0` means failure |
-| 335-340 `failureStatus` | `failure_status_code(kind)` | status code |
-| 391-408 `checkBucket` | `check_bucket(kind, status, conclusion, state)` | check bucket code |
-| 411-418 `summarizeChecks` | `summarize_checks(buckets, known)` | summary code and the pass / fail / pending / cancel / skip / unknown counters |
-| 423-448 `interpretCheck` | `interpret_kind(object, type_name)`, `action_ids(url)`, `check_bucket(...)` | check kind, run / job byte ranges, bucket |
+| 143-155 `classify` | `classify(text)`, `rate_limit_at(text)` | `FailureKind` and `Option<Span>` for the first ISO-shaped text |
+| 255-261 `hostLogin` | `host_login(present, state, source)` | `LoginState` |
+| 269-281 `parseRemoteUrl` | `parse_remote_url(raw)` | `Option<Remote>` with host, owner and repo spans |
+| 335-340 `failureStatus` | `failure_status(kind: FailureKind)` | `FailureStatus` |
+| 391-408 `checkBucket` | `check_bucket(kind: CheckKind, status, conclusion, state)` | `Bucket` |
+| 411-418 `summarizeChecks` | `summarize_checks(buckets: Option<&[Bucket]>)` | `Summary` with a `SummaryKind` and six counters |
+| 423-448 `interpretCheck` | `interpret_kind(object, type_name)`, `action_ids(url)`, `check_bucket(...)` | `Option<CheckKind>`, `Option<ActionIds>` with a run span and an optional job span, and `Bucket` |
 
-Ranges are start-inclusive, end-exclusive; an empty range is `(0, 0)`. The host lower-cases the returned remote host slice
+Spans use inclusive starts and exclusive ends. The harness writes `(0, 0)` for an absent span in the judge protocol.
+The host lower-cases the returned remote host slice
 (JS `toLowerCase`). The kind selects CheckRun `name` / `detailsUrl` or StatusContext `context` / `targetUrl`. Status strings,
 workflow, start / end times and headOid pass through unchanged; the `required` callback is called with the chosen name.
 Processes, files, caches, timers and reason text stay on the host.
 
-| Code | Order of values |
+| Type | Variants in judge protocol order |
 | --- | --- |
-| failure kind 0-5 | missing, old, no-access, logged-out, rate-limit, other |
-| status 0-3 | no-access, logged-out, gh-missing, error |
-| login 0-4 | no entry, success, env-var token, bad state with name, bad state without name |
-| check kind 0-2 | invalid, check-run, status-context |
-| bucket 0-5 | pass, fail, pending, cancel, skip, unknown |
-| summary 0-6 | unknown, none, fail, pending, cancel, pass, skip-only |
+| `FailureKind` 0–5 | `Missing`, `Old`, `NoAccess`, `LoggedOut`, `RateLimit`, `Other` |
+| `FailureStatus` 0–3 | `NoAccess`, `LoggedOut`, `GhMissing`, `Error` |
+| `LoginState` 0–4 | `NoEntry`, `Success`, `EnvToken`, `BadState`, `UnspecifiedBadState` |
+| `Option<CheckKind>` 0–2 | `None`, `Some(CheckRun)`, `Some(StatusContext)` |
+| `Bucket` 0–5 | `Pass`, `Fail`, `Pending`, `Cancel`, `Skip`, `Unknown` |
+| `SummaryKind` 0–6 | `Unknown`, `NoChecks`, `Fail`, `Pending`, `Cancel`, `Pass`, `SkipOnly` |
 
-A failed check lookup gives all counters 0 and summary unknown. When the lookup succeeded, an empty list is none and the
-rest follows fail > pending > cancel > unknown > pass > skip-only. A bucket code outside the range counts as unknown at the
-Pruv / Rust host ABI.
+A failed check lookup gives all counters 0 and summary `Unknown`. A successful lookup with an empty list gives
+`NoChecks`. Nonempty lists follow fail > pending > cancel > unknown > pass > skip-only. The harness maps an unrecognized
+failure kind code to `Other` and an unrecognized bucket code to `Unknown`. The counters retain their `i64` type.
 
 ### Remote URL and known differences
 
@@ -77,6 +81,12 @@ tokens, status and conclusion, all 64 bucket combinations, check fields and Acti
 keeping an upper-case `.GIT` suffix, and pending before fail.
 
 ## GAP LIST and smoke
+
+| Pruv entry | Blocked shape and compiler diagnostic | Shared ABI |
+| --- | --- | --- |
+| `rate_limit_at`, `parse_remote_url`, `action_ids` | rs/llvm rejects the `usize` fields of the optional result payloads with `codegen/small_int_unsupported`: “unsupported host integer or buffer position (including take/inout [u16] and buffer fields); narrow payloads await P11” | Keep the optional records and use `i64` for their bounded byte offsets. The harness converts them to `usize`. |
+| `summarize_checks` | Both backends reject `[Bucket]` with `type/type_argument`: “crate::Bucket cannot be an array element”. A `Vec<Bucket>` receives `type/entry_signature`: “host entry crate::summarize_checks cannot have the type Vec<crate::Bucket> in parameter buckets”. | Keep `[i64]` bucket codes at the Pruv entry. The harness translates from `Bucket`. |
+| `summarize_checks` | An `Option<[i64]>` parameter also receives `type/entry_signature`: “host entry crate::summarize_checks cannot have the type Option<[i64]> in parameter buckets: it holds an Option with an owned String, array or Vec payload”. | Pass lookup availability as a boolean alongside the bucket slice. |
 
 | Cell | Size | Status |
 | --- | --- | --- |

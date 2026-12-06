@@ -23,7 +23,8 @@ BACKENDS = ("rust", "llvm")
 MUTANTS = (
     ("unknown_flag", 'at(t, i, "unknown flag", true)', 'at(t, i, "unknown flags", true)'),
     ("retain_git_suffix", 'at(t, e - 4, ".git", true)', 'at(t, e - 4, ".git", false)'),
-    ("pending_before_fail", "else if r.fail > 0 { r.code = 2; }", "else if r.fail > 0 && r.pending == 0 { r.code = 2; }"),
+    ("pending_before_fail", "else if r.fail > 0 { r.kind = SummaryKind::Fail; }",
+     "else if r.fail > 0 && r.pending == 0 { r.kind = SummaryKind::Fail; }"),
 )
 CELLS = ("classify_L", "remote_M", "summary_L", "bucket_tiny", "login_tiny")
 
