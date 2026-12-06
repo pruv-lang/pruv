@@ -1,0 +1,212 @@
+// relocations kept by commitMove (copied unchanged from bench/l3/relocate, LMAP-ED)
+fn relocation_limit() -> i64
+  ensures result == 20
+{
+  return 20;
+}
+
+// commitMove `[...relocations, record].slice(-20)`: the start index into the n old records + the new one (copied unchanged from bench/l3/relocate)
+pub fn relocations_keep(n: i64) -> i64
+  requires 0 <= n && n < 1073741824
+  ensures 0 <= result && result <= n
+  ensures n + 1 > 20 ==> n + 1 - result == 20
+  ensures n + 1 <= 20 ==> result == 0
+{
+  let total: i64 = n + 1;
+  if total > relocation_limit() {
+    return total - relocation_limit();
+  }
+  return 0;
+}
+
+// importedByFolder (l20-28): one pass, no per-group spread copies. Result: m pairs (session index, group slot) in input order,
+// then the g folder ids in first-appearance order, then g.
+pub fn group_plan(is_lair: [i64], folder_known: [i64], folder_ids: [i64]) -> Vec<i64> ! alloc
+    requires len(is_lair) == len(folder_known) && len(folder_ids) == len(is_lair) && len(is_lair) <= 1048576
+    ensures len(result) >= 1
+{
+    let n: usize = usize(len(is_lair));
+    let mut slots: HashMap<i64, i64> = map_new::<i64, i64>();
+    let mut ids: Vec<i64> = vec_new::<i64>();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && len(ids) <= i64(i) && len(slots) <= i64(i) && len(out) <= 2 * i64(i)
+        decreases n - i
+    {
+        if is_lair[i] != 0 && folder_known[i] != 0 {
+            let id: i64 = folder_ids[i];
+            let mut slot: i64 = len(ids);
+            match map_get::<i64, i64>(slots, id) {
+                Some(found) => { slot = found; },
+                None => {
+                    slots = map_insert::<i64, i64>(move slots, id, slot);
+                    ids = vec_push::<i64>(move ids, id);
+                }
+            }
+            out = vec_push::<i64>(move out, i64(i));
+            out = vec_push::<i64>(move out, slot);
+        }
+        i = i + 1;
+    }
+    let g: i64 = len(ids);
+    let mut j: i64 = 0;
+    while j < g
+        invariant 0 <= j && j <= g && g == len(ids) && len(out) <= 2 * i64(n) + j
+        decreases g - j
+    {
+        out = vec_push::<i64>(move out, vec_get::<i64>(ids, j));
+        j = j + 1;
+    }
+    out = vec_push::<i64>(move out, g);
+    return move out;
+}
+
+// inspectImportedFolders (l32-33): per group [conversations, atRoot]; slots / at_root are per included session in input order.
+pub fn inspect_counts(slots: [i64], at_root: [i64], groups: i64) -> Vec<i64> ! alloc
+    requires len(slots) == len(at_root) && len(slots) <= 1048576 && 0 <= groups && groups <= 1048576
+    ensures len(result) == 2 * groups
+{
+    let n: usize = usize(len(slots));
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut z: i64 = 0;
+    while z < 2 * groups
+        invariant 0 <= z && z <= 2 * groups && len(out) == z
+        invariant forall q in 0..len(out): out[q] == 0
+        decreases 2 * groups - z
+    {
+        out = vec_push::<i64>(move out, 0);
+        z = z + 1;
+    }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && len(out) == 2 * groups
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] <= i64(i)
+        decreases n - i
+    {
+        let s: i64 = slots[i];
+        if s >= 0 && s < groups {
+            let at: i64 = 2 * s;
+            let c: i64 = vec_get::<i64>(out, at);
+            let old: i64 = replace(inout out[at], c + 1);
+            if at_root[i] != 0 {
+                let r: i64 = vec_get::<i64>(out, at + 1);
+                let old2: i64 = replace(inout out[at + 1], r + 1);
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+// l70-72 and the change path: 1 busy (active or preparing), 2 delegation run, 3 already that path, 4 change, 5 change + relocation record.
+pub fn session_verdict(active_or_preparing: bool, delegating: bool, same_path: bool, used: bool) -> i64
+    ensures 1 <= result && result <= 5
+    ensures active_or_preparing ==> result == 1
+    ensures !active_or_preparing && delegating ==> result == 2
+    ensures !active_or_preparing && !delegating && same_path ==> result == 3
+    ensures !active_or_preparing && !delegating && !same_path && !used ==> result == 4
+    ensures !active_or_preparing && !delegating && !same_path && used ==> result == 5
+{
+    if active_or_preparing { return 1; }
+    if delegating { return 2; }
+    if same_path { return 3; }
+    if used { return 5; }
+    return 4;
+}
+
+// l74: some turn created after the import. The host passes Date.parse in ms: an invalid import time is i64::MAX, an invalid turn time i64::MIN.
+pub fn used_verdict(import_ms: i64, turn_ms: [i64]) -> i64
+    requires len(turn_ms) <= 1048576
+    ensures 0 <= result && result <= 1
+    ensures len(turn_ms) == 0 ==> result == 0
+{
+    let n: usize = usize(len(turn_ms));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        if turn_ms[i] > import_ms { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// l65-68: the skipped rows in first-appearance order: [reason, count, reason, count, ...].
+pub fn skip_rows(reasons: [i64]) -> Vec<i64> ! alloc
+    requires len(reasons) <= 1048576
+    ensures len(reasons) == 0 ==> len(result) == 0
+    ensures len(reasons) > 0 ==> len(result) >= 2
+{
+    let n: usize = usize(len(reasons));
+    let mut codes: Vec<i64> = vec_new::<i64>();
+    let mut counts: Vec<i64> = vec_new::<i64>();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && len(codes) == len(counts) && len(codes) <= i64(i)
+        invariant (i == 0) == (len(codes) == 0)
+        invariant forall q in 0..len(counts): 1 <= counts[q] && counts[q] <= i64(i)
+        decreases n - i
+    {
+        let code: i64 = reasons[i];
+        let m: i64 = len(codes);
+        let mut at: i64 = m;
+        let mut k: i64 = 0;
+        while k < m
+            invariant 0 <= k && k <= m && 0 <= at && at <= m && m == len(codes)
+            decreases m - k
+        {
+            if vec_get::<i64>(codes, k) == code {
+                at = k;
+                k = m;
+            } else {
+                k = k + 1;
+            }
+        }
+        if at < m {
+            let c: i64 = vec_get::<i64>(counts, at);
+            let old: i64 = replace(inout counts[at], c + 1);
+        } else {
+            codes = vec_push::<i64>(move codes, code);
+            counts = vec_push::<i64>(move counts, 1);
+        }
+        i = i + 1;
+    }
+    let g: i64 = len(codes);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut j: i64 = 0;
+    while j < g
+        invariant 0 <= j && j <= g && g == len(codes) && g == len(counts) && len(out) == 2 * j
+        decreases g - j
+    {
+        out = vec_push::<i64>(move out, vec_get::<i64>(codes, j));
+        out = vec_push::<i64>(move out, vec_get::<i64>(counts, j));
+        j = j + 1;
+    }
+    return move out;
+}
+
+// l52-55: 1 repeated folder id, 2 no folder or no imported sessions, 0 go on.
+pub fn item_verdict(repeated: bool, folder_known: bool, has_sessions: bool) -> i64
+    ensures 0 <= result && result <= 2
+    ensures repeated ==> result == 1
+    ensures !repeated && (!folder_known || !has_sessions) ==> result == 2
+    ensures !repeated && folder_known && has_sessions ==> result == 0
+{
+    if repeated { return 1; }
+    if !folder_known || !has_sessions { return 2; }
+    return 0;
+}
+
+// l60-63: 0 nothing to commit, 1 commit only (a new project), 2 commit and linked (the folder path changed).
+pub fn link_verdict(path_differs: bool, has_project: bool) -> i64
+    ensures 0 <= result && result <= 2
+    ensures path_differs ==> result == 2
+    ensures !path_differs && has_project ==> result == 1
+    ensures !path_differs && !has_project ==> result == 0
+{
+    if path_differs { return 2; }
+    if has_project { return 1; }
+    return 0;
+}
