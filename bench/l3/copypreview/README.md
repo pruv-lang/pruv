@@ -6,7 +6,7 @@ walks, borrowed keys, and insertion sort.
 
 | Entry | Source and host inputs |
 | --- | --- |
-| `manifest_counts` | Lines 201–205. Parallel include flags and integer sizes. |
+| `manifest_new`, `manifest_counts` | Lines 201–205. Parallel include flags and integer sizes, checked once into a sealed `Manifest` (R-6f-20) that `manifest_counts` takes by read. |
 | `parent_code` | Lines 126–138. One host stat kind per slash, in path order. |
 | `original_code` | Lines 215–224. Parent verdict, fresh/changed flag, target stat kind, and successful read with matching hash. |
 | `excluded_above` | Lines 248–252. Concatenated UTF-8 manifest paths, cumulative byte ends, and include flags. Later duplicate keys replace earlier positions. |
@@ -99,3 +99,16 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | excluded_above-L | 2.779 (2.776-2.804) | over hand in every run |
 | rs/llvm | apply_code-M | 1.287 (1.285-1.317) | over hand in every run |
 | rs/llvm | manifest_counts-L | 1.456 (1.454-1.462) | over hand in every run |
+
+## Perf after GAP-SEAL-1 (PC Linux, 11 rounds, 3 runs, ratio = Pruv / hand, range)
+
+`manifest_counts` now takes a sealed `Manifest` built once by `manifest_new`; the per-call `forall` over `sizes` is gone. Memory is not measured by this harness. Cases 4024/4024 and 4/4 mutants on both back ends.
+
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| manifest_counts-L | 0.71-0.74 | 0.84 |
+| manifest_new-L (one-time constructor, copies both arrays) | 1.69-1.71 | 1.76-1.83 |
+| excluded_above-L | 1.01-1.03 | 2.81-2.87 |
+| apply_code-M | 1.29-1.35 | 1.22-1.25 |
+
+`manifest_new` copies the arrays with `copy()` (hand: `to_vec`), a one-time cost that is still over 1.0x (new GAPS row). `excluded_above` and `apply_code` are unchanged by this work and keep LMAPKM-P1.

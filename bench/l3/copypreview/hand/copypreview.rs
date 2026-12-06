@@ -6,7 +6,17 @@ pub struct Counts {
     pub excluded: i64,
 }
 
-pub fn manifest_counts(include: &[i64], sizes: &[i64]) -> Counts {
+pub struct Manifest {
+    include: Vec<i64>,
+    sizes: Vec<i64>,
+}
+
+pub fn manifest_new(include: &[i64], sizes: &[i64]) -> Manifest {
+    Manifest { include: include.to_vec(), sizes: sizes.to_vec() }
+}
+
+pub fn manifest_counts(rows: &Manifest) -> Counts {
+    let (include, sizes) = (&rows.include, &rows.sizes);
     let (mut included, mut bytes, mut excluded) = (0, 0, 0);
     for i in 0..include.len() {
         if include[i] != 0 {

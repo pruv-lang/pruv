@@ -148,7 +148,7 @@ def mutants(compiler, backend, source, work, env, cases):
 
 
 def perf(exe, label, rounds, env):
-    cells = {"excluded_above-L": 1500, "apply_code-M": 1000000, "manifest_counts-L": 3000}
+    cells = {"excluded_above-L": 1500, "apply_code-M": 1000000, "manifest_counts-L": 3000, "manifest_new-L": 3000}
     for cell, iterations in cells.items():
         samples = {"hand": [], "pruv": []}
         checks = set()

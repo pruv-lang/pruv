@@ -1,28 +1,40 @@
 // Pure classifications from Lair 8bd72631.
 pub struct Counts { included: i64, bytes: i64, excluded: i64 }
 
-pub fn manifest_counts(include: [i64], sizes: [i64]) -> Counts
+pub sealed struct Manifest {
+  include: [i64],
+  sizes: [i64],
+  invariant len(sizes) == len(include) && len(include) <= 200000,
+  invariant forall q in 0..len(sizes): 0 <= sizes[q] && sizes[q] <= 1099511627776
+}
+
+pub fn manifest_new(include: [i64], sizes: [i64]) -> Manifest ! alloc
   requires len(sizes) == len(include) && len(include) <= 200000
   requires forall q in 0..len(sizes): 0 <= sizes[q] && sizes[q] <= 1099511627776
-  ensures result.included >= 0 && result.excluded >= 0 && result.included + result.excluded == len(include)
+{
+  return Manifest { include: copy(include), sizes: copy(sizes) };
+}
+
+pub fn manifest_counts(rows: Manifest) -> Counts
+  ensures result.included >= 0 && result.excluded >= 0 && result.included + result.excluded == len(rows.include)
   ensures 0 <= result.bytes && result.bytes <= result.included * 1099511627776
-  ensures result.included == count(q in 0..len(include): include[q] != 0)
-  ensures len(include) == 1 && include[0] != 0 ==> result.bytes == sizes[0]
+  ensures result.included == count(q in 0..len(rows.include): rows.include[q] != 0)
+  ensures len(rows.include) == 1 && rows.include[0] != 0 ==> result.bytes == rows.sizes[0]
 {
   let mut included: i64 = 0;
   let mut bytes: i64 = 0;
   let mut excluded: i64 = 0;
   let mut i: i64 = 0;
-  while i < len(include)
-    invariant 0 <= i && i <= len(include) && included >= 0 && excluded >= 0 && included + excluded == i
+  while i < len(rows.include)
+    invariant 0 <= i && i <= len(rows.include) && included >= 0 && excluded >= 0 && included + excluded == i
     invariant 0 <= bytes && bytes <= included * 1099511627776
-    invariant included == count(q in 0..i: include[q] != 0)
-    invariant len(include) == 1 && i == 1 && include[0] != 0 ==> bytes == sizes[0]
-    decreases len(include) - i
+    invariant included == count(q in 0..i: rows.include[q] != 0)
+    invariant len(rows.include) == 1 && i == 1 && rows.include[0] != 0 ==> bytes == rows.sizes[0]
+    decreases len(rows.include) - i
   {
-    if include[i] != 0 {
+    if rows.include[i] != 0 {
       included = included + 1;
-      bytes = bytes + sizes[i];
+      bytes = bytes + rows.sizes[i];
     } else {
       excluded = excluded + 1;
     }
