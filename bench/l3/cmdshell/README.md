@@ -126,7 +126,7 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | name cell=L | 0.727 (0.712-0.739) | at or under hand |
 | rs/llvm | plan cell=M | 0.822 (0.782-0.854) | at or under hand |
 
-## Perf (PC Linux, REMEAS-4, K=5)
+## Perf (PC Linux, REMEAS-4, K=5) — superseded by REMEAS-8 below
 
 Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 7.8-8.9 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -139,3 +139,17 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | keep cell=L | 1.044 (1.031-1.053) | over hand in every run |
 | rs/llvm | name cell=L | 0.710 (0.704-0.724) | at or under hand |
 | rs/llvm | plan cell=M | 0.781 (0.780-0.837) | at or under hand |
+
+## Perf (PC Linux, REMEAS-8, K=5)
+
+Measured 2026-12-06 on main 6e47e545, perf mode of run.py with 15 rounds; WSL 1-min load 1.4-1.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | keep cell=L | 1.007 (0.986-1.029) | noise band (over median) |
+| rs/rust | name cell=L | 0.988 (0.972-1.014) | noise band (under median) |
+| rs/rust | plan cell=M | 1.026 (1.015-1.040) | over hand in every run |
+| rs/llvm | keep cell=L | 1.010 (0.988-1.034) | noise band (over median) |
+| rs/llvm | name cell=L | 0.737 (0.712-0.744) | at or under hand |
+| rs/llvm | plan cell=M | 0.814 (0.762-0.828) | at or under hand |

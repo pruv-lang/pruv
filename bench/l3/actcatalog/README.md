@@ -81,7 +81,7 @@ Perf, smoke, loaded (Mac, 1-min load ~3-15; median of 7; ratio Pruv / hand; allo
 
 No cell at 1.5x: smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-4, K=5)
+## Perf (PC Linux, REMEAS-4, K=5) — superseded by REMEAS-8 below
 
 Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 4.3-9.6 at run start (loaded: 2 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -96,3 +96,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | find n=4000 | 0.794 (0.589-0.811) | at or under hand |
 | rs/llvm | outcome n=100000 | 1.077 (1.038-1.120) | over hand in every run |
 | rs/llvm | index n=100000 | 1.487 (1.470-1.507) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-8, K=5)
+
+Measured 2026-12-06 on main 6e47e545, perf mode of run.py with 15 rounds; WSL 1-min load 1.4-16.8 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | find n=400 | 0.783 (0.778-1.003) | noise band (under median) |
+| rs/rust | find n=4000 | 0.771 (0.765-0.776) | at or under hand |
+| rs/rust | outcome n=100000 | 1.013 (0.500-1.070) | noise band (over median) |
+| rs/rust | index n=100000 | 0.979 (0.932-1.122) | noise band (under median) |
+| rs/llvm | find n=400 | 0.831 (0.828-0.892) | at or under hand |
+| rs/llvm | find n=4000 | 0.845 (0.519-0.848) | at or under hand |
+| rs/llvm | outcome n=100000 | 1.059 (1.029-1.081) | over hand in every run |
+| rs/llvm | index n=100000 | 1.401 (1.380-1.470) | over hand in every run |

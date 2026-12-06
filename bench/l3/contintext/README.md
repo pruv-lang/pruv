@@ -71,7 +71,7 @@ done + 10,000 verify ×20.
 | rs/llvm | M | 4997084 | 5463125 | 0.92 |
 | rs/llvm | L | 2407750 | 1998209 | 1.21 |
 
-## Perf (PC Linux, REMEAS-4, K=5)
+## Perf (PC Linux, REMEAS-4, K=5) — superseded by REMEAS-8 below
 
 Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 16.6-19.3 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -82,3 +82,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | text cell=M | 1.171 (1.161-1.194) | over hand in every run |
 | rs/llvm | text cell=L | 0.837 (0.823-0.889) | at or under hand |
 | rs/llvm | text cell=M | 0.579 (0.574-0.591) | at or under hand |
+
+## Perf (PC Linux, REMEAS-8, K=5)
+
+Measured 2026-12-06 on main 6e47e545, perf mode of run.py with 15 rounds; WSL 1-min load 0.0-0.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | text cell=L | 1.040 (1.002-1.083) | over hand in every run |
+| rs/rust | text cell=M | 1.213 (1.201-1.223) | over hand in every run |
+| rs/llvm | text cell=L | 0.852 (0.840-0.866) | at or under hand |
+| rs/llvm | text cell=M | 0.570 (0.559-0.587) | at or under hand |
