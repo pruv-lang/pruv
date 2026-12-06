@@ -1,0 +1,61 @@
+pub fn tab_id_ok(text: str) -> bool
+    ensures result == (1 <= len(text) && len(text) <= 64 &&
+        (forall j in 0..len(text): (48 <= text[j] && text[j] <= 57) || (65 <= text[j] && text[j] <= 90) || (97 <= text[j] && text[j] <= 122) || text[j] == 95 || text[j] == 45))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let size: usize = usize(len(bytes));
+    if size == 0 || size > 64 { return false; }
+    let mut i: usize = 0;
+    while i < size
+        invariant i <= size && 1 <= size && size <= 64
+        invariant size == len(bytes) && size == len(text)
+        invariant forall j in 0..i64(i): (48 <= text[j] && text[j] <= 57) || (65 <= text[j] && text[j] <= 90) || (97 <= text[j] && text[j] <= 122) || text[j] == 95 || text[j] == 45
+        decreases size - i
+    {
+        let byte: u8 = u8(bytes[i]);
+        if !((48 <= byte && byte <= 57) || (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122) || byte == 95 || byte == 45) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn effect_target(has_tab: bool, tab_id: str) -> i64
+    ensures !has_tab ==> result == 0
+    ensures has_tab ==> (result == 1 || result == 2)
+    ensures has_tab ==> ((result == 2) == (1 <= len(tab_id) && len(tab_id) <= 64 &&
+        (forall j in 0..len(tab_id): (48 <= tab_id[j] && tab_id[j] <= 57) || (65 <= tab_id[j] && tab_id[j] <= 90) || (97 <= tab_id[j] && tab_id[j] <= 122) || tab_id[j] == 95 || tab_id[j] == 45)))
+{
+    if !has_tab { return 0; }
+    if tab_id_ok(tab_id) { return 2; }
+    return 1;
+}
+
+pub fn effect_result(kind: i64, outcome: i64, acted: bool) -> i64
+    requires 0 <= kind && kind <= 3
+    requires kind == 3 ==> (0 <= outcome && outcome <= 10)
+    ensures kind != 3 ==> result == 2
+    ensures kind == 3 && (outcome <= 1 || (acted && (outcome == 2 || outcome == 3))) ==> result == 0
+    ensures kind == 3 && outcome >= 2 && !acted && outcome != 4 && outcome != 9 ==> result == 1
+    ensures kind == 3 && ((acted && outcome >= 4) || (!acted && (outcome == 4 || outcome == 9))) ==> result == 2
+{
+    if kind != 3 { return 2; }
+    if outcome == 0 || outcome == 1 { return 0; }
+    if acted {
+        if outcome == 2 || outcome == 3 { return 0; }
+        return 2;
+    }
+    if outcome == 4 || outcome == 9 { return 2; }
+    return 1;
+}
+
+pub fn step_image_allowed(steps: usize, dropped: usize, images: usize, pending: usize) -> bool
+    ensures result == (steps + dropped < 200 && images + pending < 60)
+{
+    // Lair's step and image limits are 200 and 60. Subtraction after
+    // checking the base count avoids overflowing sums.
+    if steps >= 200 || dropped >= 200 - steps { return false; }
+    if images >= 60 { return false; }
+    return pending < 60 - images;
+}
