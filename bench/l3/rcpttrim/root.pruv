@@ -1,0 +1,149 @@
+// LMAP-NY: pure judgement of Lair src/remote/receipt-store.ts (54e1878a), ported from hand/rcpttrim.rs with the same structure.
+
+pub struct EvictPlan { drop_n: i64, new_count: i64, new_bytes: i64, dropped_at: i64 }
+
+fn day_ms() -> i64
+    ensures result == 86400000
+{
+    return 86400000;
+}
+
+fn max_rows() -> i64
+    ensures result == 10000
+{
+    return 10000;
+}
+
+fn max_bytes() -> i64
+    ensures result == 16777216
+{
+    return 16777216;
+}
+
+fn byte_len(s: str) -> usize
+    ensures result == len(s)
+{
+    return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+    requires i < len(s)
+{
+    return u8(s[i]);
+}
+
+// JS `.length` of the text: one UTF-16 unit per ASCII / 2-byte / 3-byte code point, two for a 4-byte one.
+fn utf16_units(s: str) -> usize
+    ensures result <= 2 * len(s)
+{
+    let n: usize = byte_len(s);
+    let mut i: usize = 0;
+    let mut units: usize = 0;
+    while i < n
+        invariant i <= n && units <= 2 * i
+        decreases n - i
+    {
+        let b: u8 = byte(s, i);
+        if b >= 240 {
+            units = units + 2;
+        } else if b >= 192 || b < 128 {
+            units = units + 1;
+        }
+        i = i + 1;
+    }
+    return units;
+}
+
+// get (l69): 0 interrupted (anything else), 1 processing, 2 done.
+pub fn state_code(state: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 2) == string_eq(state, "done")
+    ensures (result == 1) == (!string_eq(state, "done") && string_eq(state, "processing"))
+{
+    if string_eq(state, "done") { return 2; }
+    if string_eq(state, "processing") { return 1; }
+    return 0;
+}
+
+// get (l69-74): state * 2 + 1 when a done row keeps its parsed result (result column not NULL and JSON.parse ok).
+pub fn receipt_code(state: str, result_null: bool, parse_ok: bool) -> i64
+    ensures 0 <= result && result <= 5
+    ensures (result / 2 == 2) == string_eq(state, "done")
+    ensures result % 2 == 1 ==> result / 2 == 2 && !result_null && parse_ok
+    ensures result / 2 == 2 && !result_null && parse_ok ==> result % 2 == 1
+{
+    let code: i64 = state_code(state);
+    if code == 2 && !result_null && parse_ok { return code * 2 + 1; }
+    return code * 2;
+}
+
+// begin (l84): Buffer.byteLength(requestId) + hash.length.
+pub fn row_size(request_id: str, hash: str) -> i64
+    ensures result >= len(request_id)
+    ensures result <= len(request_id) + 2 * len(hash)
+{
+    return i64(byte_len(request_id)) + i64(utf16_units(hash));
+}
+
+// trim (l115-124): `at` / `size` are the non-processing rows left after the 24 h delete, ordered by `at` ascending.
+pub fn evict_plan(at: [i64], size: [i64], count0: i64, bytes0: i64, now: i64) -> EvictPlan
+    requires len(at) == len(size)
+    requires 0 <= count0 && count0 <= 1099511627776
+    ensures 0 <= result.drop_n && result.drop_n <= len(at)
+    ensures result.new_count == count0 - result.drop_n
+    ensures result.drop_n < len(at) ==> result.new_count <= 10000 && result.new_bytes <= 16777216
+    ensures count0 <= 10000 && bytes0 <= 16777216 ==> result.drop_n == 0
+    ensures result.drop_n == 0 ==> result.new_bytes == bytes0 && result.dropped_at == 0
+    ensures result.dropped_at >= 0
+{
+    let n: usize = usize(len(at));
+    let mut i: usize = 0;
+    let mut count: i64 = count0;
+    let mut bytes: i64 = bytes0;
+    let mut dropped: i64 = 0;
+    while i < n && (count > max_rows() || bytes > max_bytes())
+        invariant i <= n && count == count0 - i64(i) && dropped >= 0
+        invariant i == 0 ==> bytes == bytes0 && dropped == 0
+        invariant count0 <= 10000 && bytes0 <= 16777216 ==> i == 0
+        decreases n - i
+    {
+        count = count - 1;
+        bytes = wrapping_add(bytes, wrapping_mul(size[i], -1));
+        if wrapping_add(now, wrapping_mul(at[i], -1)) <= day_ms() && at[i] > dropped {
+            dropped = at[i];
+        }
+        i = i + 1;
+    }
+    return EvictPlan { drop_n: i64(i), new_count: count, new_bytes: bytes, dropped_at: dropped };
+}
+
+// trim (l125-127): the new droppedBefore, or -1 for no write.
+pub fn dropped_update(dropped: i64, current: i64) -> i64
+    ensures dropped > 0 && dropped > current ==> result == dropped
+    ensures !(dropped > 0 && dropped > current) ==> result == -1
+{
+    if dropped > 0 && dropped > current { return dropped; }
+    return -1;
+}
+
+// droppedBefore (l149): Number(value) for a plain decimal integer up to 2^53 - 1; -1 for every other text (host runs Number()).
+pub fn dropped_value(text: str) -> i64
+    ensures -1 <= result && result <= 9007199254740991
+    ensures len(text) == 0 ==> result == -1
+{
+    let n: usize = byte_len(text);
+    if n == 0 { return -1; }
+    let mut i: usize = 0;
+    let mut value: i64 = 0;
+    while i < n
+        invariant i <= n && 0 <= value && value <= 9007199254740991
+        decreases n - i
+    {
+        let b: u8 = byte(text, i);
+        if b < 48 || b > 57 { return -1; }
+        value = value * 10 + i64(b) - 48;
+        if value > 9007199254740991 { return -1; }
+        i = i + 1;
+    }
+    return value;
+}
