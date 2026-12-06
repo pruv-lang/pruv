@@ -1,0 +1,290 @@
+// LMAP-PS. See README.md for source ranges and result codes.
+
+fn table_count(table: i64) -> usize
+    ensures table == 0 ==> result == 4
+    ensures table == 1 ==> result == 15
+    ensures table == 2 ==> result == 7
+    ensures (table < 0 || table > 2) ==> result == 0
+    ensures result <= 15
+{
+    if table == 0 { return 4; }
+    if table == 1 { return 15; }
+    if table == 2 { return 7; }
+    return 0;
+}
+
+fn table_name(table: i64, i: usize) -> str
+    requires (table == 0 && i < 4) || (table == 1 && i < 15) || (table == 2 && i < 7)
+    ensures len(result) > 0
+    ensures table == 0 && i == 0 ==> string_eq(result, "no-workspace")
+    ensures table == 1 && i == 0 ==> string_eq(result, "wireWork.folder.trustRequired")
+    ensures table == 2 && i == 0 ==> string_eq(result, "not-found")
+{
+    if table == 0 {
+        match i {
+            0 => { return "no-workspace"; }
+            1 => { return "broad-scope-consent"; }
+            2 => { return "broad-scope-ai"; }
+            _ => { return "folder-missing"; }
+        }
+    }
+    if table == 1 {
+        match i {
+            0 => { return "wireWork.folder.trustRequired"; }
+            1 => { return "wireWork.folder.broadConsent"; }
+            2 => { return "wireWork.folder.broadAi"; }
+            3 => { return "wireWork.workspace.noneChosen"; }
+            4 => { return "wireRequests.service.projectLimit"; }
+            5 => { return "wireWork.engineImport.notFound"; }
+            6 => { return "wireWork.engineImport.sourceUnknown"; }
+            7 => { return "wireWork.engineImport.codexUnsupported"; }
+            8 => { return "wireWork.engineImport.grokExists"; }
+            9 => { return "wireWork.engineImport.grokLoadFailed"; }
+            10 => { return "wireWork.engineImport.timeout"; }
+            11 => { return "wireWork.engineImport.engineMissing"; }
+            12 => { return "wireWork.engineImport.readFailed"; }
+            13 => { return "wireWork.engineImport.busy"; }
+            _ => { return "wireWork.engineImport.folder"; }
+        }
+    }
+    if table == 2 {
+        match i {
+            0 => { return "not-found"; }
+            1 => { return "codex-unsupported"; }
+            2 => { return "grok-exists"; }
+            3 => { return "grok-load-failed"; }
+            4 => { return "timeout"; }
+            5 => { return "engine-missing"; }
+            _ => { return "read-failed"; }
+        }
+    }
+    return "";
+}
+
+fn table_code(table: i64, i: usize) -> i64
+    requires (table == 0 && i < 4) || (table == 1 && i < 15) || (table == 2 && i < 7)
+    ensures 1 <= result && result <= 14
+    ensures table == 0 && i == 0 ==> result == 1
+    ensures table == 1 && i == 0 ==> result == 4
+    ensures table == 2 && i == 0 ==> result == 6
+{
+    if table == 0 {
+        match i {
+            0 => { return 1; }
+            1 => { return 2; }
+            2 => { return 2; }
+            _ => { return 3; }
+        }
+    }
+    if table == 1 {
+        match i {
+            0 => { return 4; }
+            1 => { return 2; }
+            2 => { return 2; }
+            3 => { return 1; }
+            4 => { return 5; }
+            5 => { return 6; }
+            6 => { return 6; }
+            7 => { return 7; }
+            8 => { return 8; }
+            9 => { return 9; }
+            10 => { return 10; }
+            11 => { return 11; }
+            12 => { return 12; }
+            13 => { return 13; }
+            _ => { return 14; }
+        }
+    }
+    if table == 2 {
+        match i {
+            0 => { return 6; }
+            1 => { return 7; }
+            2 => { return 8; }
+            3 => { return 9; }
+            4 => { return 10; }
+            5 => { return 11; }
+            _ => { return 12; }
+        }
+    }
+    return 0;
+}
+
+pub fn code_of(table: i64, name: str) -> i64
+    requires len(name) <= 1048576
+    ensures 0 <= result && result <= 14
+    ensures (table < 0 || table > 2 || len(name) == 0) ==> result == 0
+    ensures table == 0 && string_eq(name, "no-workspace") ==> result == 1
+    ensures table == 1 && string_eq(name, "wireWork.folder.trustRequired") ==> result == 4
+    ensures table == 2 && string_eq(name, "not-found") ==> result == 6
+{
+    if len(name) == 0 { return 0; }
+    let count: usize = table_count(table);
+    let mut i: usize = 0;
+    while i < count
+        invariant i <= count
+        invariant (table == 0 && count == 4) || (table == 1 && count == 15) || (table == 2 && count == 7) || ((table < 0 || table > 2) && count == 0)
+        invariant table == 0 && string_eq(name, "no-workspace") ==> i == 0
+        invariant table == 1 && string_eq(name, "wireWork.folder.trustRequired") ==> i == 0
+        invariant table == 2 && string_eq(name, "not-found") ==> i == 0
+        decreases count - i
+    {
+        let candidate: str = table_name(table, i);
+        if string_eq(name, candidate) { return table_code(table, i); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn error_code_of(is_abort: bool, is_engine_error: bool, engine_code: str, error_code: str, key: str, problem: str, fallback: i64) -> i64
+    requires len(engine_code) <= 1048576
+    requires len(error_code) <= 1048576
+    requires len(key) <= 1048576
+    requires len(problem) <= 1048576
+    ensures is_abort ==> result == 10
+    ensures !is_abort && is_engine_error && string_eq(engine_code, "not-found") ==> result == 6
+    ensures !is_abort && is_engine_error && len(engine_code) == 0 ==> result == fallback
+    ensures !is_abort && !is_engine_error && string_eq(error_code, "no-workspace") ==> result == 1
+    ensures !is_abort && !is_engine_error && len(error_code) == 0 && string_eq(key, "wireWork.folder.trustRequired") ==> result == 4
+    ensures !is_abort && !is_engine_error && len(error_code) == 0 && len(key) == 0 && string_eq(problem, "missing") ==> result == 3
+    ensures !is_abort && !is_engine_error && len(error_code) == 0 && len(key) == 0 && !string_eq(problem, "missing") ==> result == fallback
+{
+    if is_abort { return 10; }
+    if is_engine_error {
+        let code: i64 = code_of(2, engine_code);
+        if code != 0 { return code; }
+        return fallback;
+    }
+    let code: i64 = code_of(0, error_code);
+    if code != 0 { return code; }
+    let wire_code: i64 = code_of(1, key);
+    if wire_code != 0 { return wire_code; }
+    if string_eq(problem, "missing") { return 3; }
+    return fallback;
+}
+
+pub fn outcome_of(code: str) -> i64
+    requires len(code) <= 1048576
+    ensures string_eq(code, "engine-missing") ==> result == 1
+    ensures string_eq(code, "codex-unsupported") ==> result == 1
+    ensures string_eq(code, "folder-outside") ==> result == 1
+    ensures string_eq(code, "folder-broad") ==> result == 1
+    ensures string_eq(code, "project-limit") ==> result == 1
+    ensures string_eq(code, "no-workspace") ==> result == 1
+    ensures !(string_eq(code, "engine-missing") || string_eq(code, "codex-unsupported") || string_eq(code, "folder-outside") || string_eq(code, "folder-broad") || string_eq(code, "project-limit") || string_eq(code, "no-workspace")) ==> result == 0
+{
+    if string_eq(code, "engine-missing") { return 1; }
+    if string_eq(code, "codex-unsupported") { return 1; }
+    if string_eq(code, "folder-outside") { return 1; }
+    if string_eq(code, "folder-broad") { return 1; }
+    if string_eq(code, "project-limit") { return 1; }
+    if string_eq(code, "no-workspace") { return 1; }
+    return 0;
+}
+
+pub fn item_kind_of(kind: str) -> i64
+    requires len(kind) <= 1048576
+    ensures string_eq(kind, "thread") ==> result == 1
+    ensures string_eq(kind, "mcp") ==> result == 2
+    ensures string_eq(kind, "rule-file") ==> result == 3
+    ensures string_eq(kind, "common-rule") ==> result == 4
+    ensures string_eq(kind, "memory") ==> result == 5
+    ensures !(string_eq(kind, "thread") || string_eq(kind, "mcp") || string_eq(kind, "rule-file") || string_eq(kind, "common-rule") || string_eq(kind, "memory")) ==> result == 0
+{
+    if string_eq(kind, "thread") { return 1; }
+    if string_eq(kind, "mcp") { return 2; }
+    if string_eq(kind, "rule-file") { return 3; }
+    if string_eq(kind, "common-rule") { return 4; }
+    if string_eq(kind, "memory") { return 5; }
+    return 0;
+}
+
+pub fn memory_tool_code(tool: str) -> i64
+    requires len(tool) <= 1048576
+    ensures string_eq(tool, "claude") ==> result == 1
+    ensures string_eq(tool, "codex") ==> result == 2
+    ensures string_eq(tool, "qwen") ==> result == 3
+    ensures string_eq(tool, "gemini") ==> result == 4
+    ensures string_eq(tool, "grok") ==> result == 5
+    ensures string_eq(tool, "windsurf") ==> result == 6
+    ensures !(string_eq(tool, "claude") || string_eq(tool, "codex") || string_eq(tool, "qwen") || string_eq(tool, "gemini") || string_eq(tool, "grok") || string_eq(tool, "windsurf")) ==> result == 0
+{
+    if string_eq(tool, "claude") { return 1; }
+    if string_eq(tool, "codex") { return 2; }
+    if string_eq(tool, "qwen") { return 3; }
+    if string_eq(tool, "gemini") { return 4; }
+    if string_eq(tool, "grok") { return 5; }
+    if string_eq(tool, "windsurf") { return 6; }
+    return 0;
+}
+
+pub fn memory_app_code(app: str) -> i64
+    requires len(app) <= 1048576
+    ensures string_eq(app, "chatgpt") ==> result == 1
+    ensures string_eq(app, "claude") ==> result == 2
+    ensures string_eq(app, "gemini") ==> result == 3
+    ensures string_eq(app, "copilot") ==> result == 4
+    ensures string_eq(app, "perplexity") ==> result == 5
+    ensures string_eq(app, "other") ==> result == 6
+    ensures !(string_eq(app, "chatgpt") || string_eq(app, "claude") || string_eq(app, "gemini") || string_eq(app, "copilot") || string_eq(app, "perplexity") || string_eq(app, "other")) ==> result == 0
+{
+    if string_eq(app, "chatgpt") { return 1; }
+    if string_eq(app, "claude") { return 2; }
+    if string_eq(app, "gemini") { return 3; }
+    if string_eq(app, "copilot") { return 4; }
+    if string_eq(app, "perplexity") { return 5; }
+    if string_eq(app, "other") { return 6; }
+    return 0;
+}
+
+pub fn memory_origin_of(is_object: bool, tool: str, app: str, has_display: bool, has_section: bool) -> i64
+    requires len(tool) <= 1048576 && len(app) <= 1048576
+    ensures !is_object ==> result == 0
+    ensures 0 <= result && result <= 15
+    ensures is_object ==> (result / 1 % 2 == 1) == (string_eq(tool, "claude") || string_eq(tool, "codex") || string_eq(tool, "qwen") || string_eq(tool, "gemini") || string_eq(tool, "grok") || string_eq(tool, "windsurf"))
+    ensures is_object ==> (result / 2 % 2 == 1) == (string_eq(app, "chatgpt") || string_eq(app, "claude") || string_eq(app, "gemini") || string_eq(app, "copilot") || string_eq(app, "perplexity") || string_eq(app, "other"))
+    ensures is_object ==> (result / 4 % 2 == 1) == (has_display)
+    ensures is_object ==> (result / 8 % 2 == 1) == (has_section)
+{
+    if !is_object { return 0; }
+    let mut mask: i64 = 0;
+    if memory_tool_code(tool) != 0 { mask = mask + 1; }
+    if memory_app_code(app) != 0 { mask = mask + 2; }
+    if has_display { mask = mask + 4; }
+    if has_section { mask = mask + 8; }
+    return mask;
+}
+
+pub fn rule_action_known(name: str) -> bool
+    requires len(name) <= 1048576
+    ensures result == (string_eq(name, "create") || string_eq(name, "append") || string_eq(name, "link-create") || string_eq(name, "link-append") || string_eq(name, "replace-link") || string_eq(name, "strip"))
+{
+    if len(name) == 0 { return false; }
+    let i: usize = 0;
+    let first: u8 = name[i];
+    match first {
+        97 => { return string_eq(name, "append"); }
+        99 => { return string_eq(name, "create"); }
+        108 => { return string_eq(name, "link-create") || string_eq(name, "link-append"); }
+        114 => { return string_eq(name, "replace-link"); }
+        115 => { return string_eq(name, "strip"); }
+        _ => { return false; }
+    }
+}
+
+pub fn rule_tool_known(name: str) -> bool
+    requires len(name) <= 1048576
+    ensures result == (string_eq(name, "cursor") || string_eq(name, "windsurf") || string_eq(name, "devin") || string_eq(name, "gemini") || string_eq(name, "copilot") || string_eq(name, "aider") || string_eq(name, "cline") || string_eq(name, "roo"))
+{
+    if len(name) == 0 { return false; }
+    let i: usize = 0;
+    let first: u8 = name[i];
+    match first {
+        97 => { return string_eq(name, "aider"); }
+        99 => { return string_eq(name, "cursor") || string_eq(name, "copilot") || string_eq(name, "cline"); }
+        100 => { return string_eq(name, "devin"); }
+        103 => { return string_eq(name, "gemini"); }
+        114 => { return string_eq(name, "roo"); }
+        119 => { return string_eq(name, "windsurf"); }
+        _ => { return false; }
+    }
+}
