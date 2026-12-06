@@ -1,0 +1,132 @@
+pub fn default_max() -> usize
+    ensures result == 2
+{
+    return 2;
+}
+
+pub fn default_value(option: i64) -> i64
+    requires 0 <= option && option <= 3
+    ensures option == 0 ==> result == 90000
+    ensures option == 1 ==> result == 1073741824
+    ensures option == 2 ==> result == 300000
+    ensures option == 3 ==> result == 4294967296
+{
+    if option == 0 { return 90000; }
+    if option == 1 { return 1073741824; }
+    if option == 2 { return 300000; }
+    return 4294967296;
+}
+
+pub fn age_secs(age_ms: i64) -> i64
+    requires -9007199254740991 <= age_ms && age_ms <= 9007199254740991
+    ensures age_ms < 0 ==> result == -1 - (-1 - age_ms) / 1000
+    ensures age_ms >= 0 ==> result == age_ms / 1000
+{
+    if age_ms < 0 { return -1 - (-1 - age_ms) / 1000; }
+    return age_ms / 1000;
+}
+
+pub fn take_gate(parkable: i64, same_fp: i64, same_thread: i64, now_at: i64,
+                 expires_at: i64, reusable: i64, revalidate: i64, blocked: i64,
+                 still_reusable: i64) -> i64
+    requires 0 <= parkable && parkable <= 1 && 0 <= same_fp && same_fp <= 1 && 0 <= same_thread && same_thread <= 1
+    requires 0 <= reusable && reusable <= 1 && 0 <= revalidate && revalidate <= 2
+    requires 0 <= blocked && blocked <= 1 && 0 <= still_reusable && still_reusable <= 1
+    ensures parkable == 0 ==> result == 1
+    ensures parkable == 1 && same_fp == 0 ==> result == 2
+    ensures parkable == 1 && same_fp == 1 && same_thread == 0 ==> result == 3
+    ensures parkable == 1 && same_fp == 1 && same_thread == 1 && now_at > expires_at ==> result == 4
+    ensures parkable == 1 && same_fp == 1 && same_thread == 1 && now_at <= expires_at && reusable == 0 ==> result == 5
+    ensures parkable == 1 && same_fp == 1 && same_thread == 1 && now_at <= expires_at && reusable == 1 && revalidate == 2 ==> result == 6
+    ensures parkable == 1 && same_fp == 1 && same_thread == 1 && now_at <= expires_at && reusable == 1 && revalidate == 1 && blocked == 1 ==> result == 7
+    ensures parkable == 1 && same_fp == 1 && same_thread == 1 && now_at <= expires_at && reusable == 1 && revalidate == 1 && blocked == 0 && still_reusable == 0 ==> result == 5
+    ensures parkable == 1 && same_fp == 1 && same_thread == 1 && now_at <= expires_at && reusable == 1 && (revalidate == 0 || (revalidate == 1 && blocked == 0 && still_reusable == 1)) ==> result == 0
+{
+    if parkable == 0 { return 1; }
+    if same_fp == 0 { return 2; }
+    if same_thread == 0 { return 3; }
+    if now_at > expires_at { return 4; }
+    if reusable == 0 { return 5; }
+    if revalidate == 2 { return 6; }
+    if revalidate == 1 {
+        if blocked == 1 { return 7; }
+        if still_reusable == 0 { return 5; }
+    }
+    return 0;
+}
+
+pub fn park_gate(parkable: i64, reusable: i64, blocked: i64, mem: i64,
+                 min_mem: i64, closing_before: usize, max: usize) -> i64
+    requires 0 <= parkable && parkable <= 1 && 0 <= reusable && reusable <= 1 && 0 <= blocked && blocked <= 1
+    ensures parkable == 0 ==> result == 1
+    ensures parkable == 1 && reusable == 0 ==> result == 2
+    ensures parkable == 1 && reusable == 1 && blocked == 1 ==> result == 3
+    ensures parkable == 1 && reusable == 1 && blocked == 0 && mem < min_mem ==> result == 4
+    ensures parkable == 1 && reusable == 1 && blocked == 0 && mem >= min_mem && closing_before >= max ==> result == 5
+    ensures parkable == 1 && reusable == 1 && blocked == 0 && mem >= min_mem && closing_before < max ==> result == 0
+{
+    if parkable == 0 { return 1; }
+    if reusable == 0 { return 2; }
+    if blocked == 1 { return 3; }
+    if mem < min_mem { return 4; }
+    if closing_before >= max { return 5; }
+    return 0;
+}
+
+pub fn idle_pick(mem: i64, long_bytes: i64, idle: i64, long_idle: i64) -> i64
+    ensures mem >= long_bytes ==> result == long_idle
+    ensures mem < long_bytes ==> result == idle
+{
+    if mem >= long_bytes { return long_idle; }
+    return idle;
+}
+
+pub fn evict_count(kept: usize, closing_before: usize, max: usize) -> usize
+    ensures closing_before >= max ==> result == 0
+    ensures closing_before < max && kept < max - closing_before ==> result == 0
+    ensures closing_before < max && kept >= max - closing_before ==> result == kept - (max - closing_before - 1)
+{
+    if closing_before >= max { return 0; }
+    let room: usize = max - closing_before;
+    let mut remaining: usize = kept;
+    while remaining >= room
+        invariant room > 0 && remaining <= kept
+        invariant remaining < kept ==> remaining >= room - 1
+        decreases remaining
+    {
+        remaining = remaining - 1;
+    }
+    return kept - remaining;
+}
+
+pub fn evict_index(parked_at: [i64]) -> usize
+    requires len(parked_at) <= 1000000
+    ensures len(parked_at) <= 1 ==> result == 0
+    ensures len(parked_at) > 0 ==> result < usize(len(parked_at))
+    ensures len(parked_at) == 2 && parked_at[1] < parked_at[0] ==> result == 1
+    ensures len(parked_at) == 2 && parked_at[1] >= parked_at[0] ==> result == 0
+{
+    let n: usize = usize(len(parked_at));
+    if n == 0 { return 0; }
+    let mut oldest: usize = 0;
+    let mut i: usize = 1;
+    while i < n
+        invariant n == usize(len(parked_at)) && 1 <= i && i <= n && oldest < i
+        invariant i == 1 ==> oldest == 0
+        invariant n == 2 && i == 2 && parked_at[1] < parked_at[0] ==> oldest == 1
+        invariant n == 2 && i == 2 && parked_at[1] >= parked_at[0] ==> oldest == 0
+        decreases n - i
+    {
+        if parked_at[i] < parked_at[oldest] { oldest = i; }
+        i = i + 1;
+    }
+    return oldest;
+}
+
+pub fn expiry(parked_at: i64, chosen_idle: i64) -> i64
+    requires -4503599627370495 <= parked_at && parked_at <= 4503599627370495
+    requires 0 <= chosen_idle && chosen_idle <= 4503599627370495
+    ensures result == parked_at + chosen_idle
+{
+    return parked_at + chosen_idle;
+}
