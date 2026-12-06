@@ -167,23 +167,32 @@ pub fn import_count_max() -> i64
     return 64;
 }
 
-pub fn import_keys_ok(keys: Vec<String>, original_len: i64) -> bool
-    ensures original_len < 1 || original_len > 64 || len(keys) > original_len ==> !result
-    ensures 1 <= original_len && original_len <= 64 && len(keys) <= original_len
-        && (forall j in 0..len(keys): 1 <= len(keys[j]) && len(keys[j]) <= 1200) ==> result
-    ensures (exists j in 0..len(keys): len(keys[j]) == 0
-        || (len(keys[j]) > 1200 && (forall k in 0..len(keys[j]): keys[j][k] < 128))) ==> !result
+pub sealed struct KeyRows {
+    keys: Vec<String>
+}
+
+pub fn key_rows_new(take keys: Vec<String>) -> KeyRows ! alloc
 {
-    let n: i64 = len(keys);
+    return KeyRows { keys: move keys };
+}
+
+pub fn import_keys_ok(rows: KeyRows, original_len: i64) -> bool
+    ensures original_len < 1 || original_len > 64 || len(rows.keys) > original_len ==> !result
+    ensures 1 <= original_len && original_len <= 64 && len(rows.keys) <= original_len
+        && (forall j in 0..len(rows.keys): 1 <= len(rows.keys[j]) && len(rows.keys[j]) <= 1200) ==> result
+    ensures (exists j in 0..len(rows.keys): len(rows.keys[j]) == 0
+        || (len(rows.keys[j]) > 1200 && (forall k in 0..len(rows.keys[j]): rows.keys[j][k] < 128))) ==> !result
+{
+    let n: i64 = len(rows.keys);
     if original_len < 1 || original_len > import_count_max() || n > original_len { return false; }
     let mut i: i64 = 0;
     while i < n
-        invariant n == len(keys) && 0 <= i && i <= n
-        invariant forall j in 0..i: len(keys[j]) > 0
-            && ((forall k in 0..len(keys[j]): keys[j][k] < 128) ==> len(keys[j]) <= 1200)
+        invariant n == len(rows.keys) && 0 <= i && i <= n
+        invariant forall j in 0..i: len(rows.keys[j]) > 0
+            && ((forall k in 0..len(rows.keys[j]): rows.keys[j][k] < 128) ==> len(rows.keys[j]) <= 1200)
         decreases n - i
     {
-        if !key_ok(vec_get::<String>(keys, i)) { return false; }
+        if !key_ok(vec_get::<String>(rows.keys, i)) { return false; }
         i = i + 1;
     }
     return true;

@@ -102,7 +102,16 @@ pub fn import_count_max() -> i64 {
     return 64;
 }
 
-pub fn import_keys_ok(keys: &[String], original_len: i64) -> bool {
+pub struct KeyRows {
+    keys: Vec<String>,
+}
+
+pub fn key_rows_new(keys: Vec<String>) -> KeyRows {
+    KeyRows { keys }
+}
+
+pub fn import_keys_ok(rows: &KeyRows, original_len: i64) -> bool {
+    let keys = &rows.keys;
     let n = keys.len();
     if original_len < 1 || original_len > import_count_max() || n > original_len as usize {
         return false;

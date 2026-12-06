@@ -134,7 +134,8 @@ macro_rules! decide {
                 let original_len = $wire.int();
                 let count = $wire.int();
                 let keys: Vec<_> = (0..count).map(|_| $wire.string()).collect();
-                let keys_ok = strings_only && $lane::import_keys_ok(&keys, original_len);
+                let rows = $lane::key_rows_new(keys);
+                let keys_ok = strings_only && $lane::import_keys_ok(&rows, original_len);
                 let project_type = $wire.int();
                 let project = $wire.string();
                 $lane::mcp_import_verdict(keys_ok, project_type, &project)
@@ -181,7 +182,10 @@ fn perf(rounds: usize) {
     let url = "😀".repeat(4096);
 
     macro_rules! cell {
-        ($label:expr, $count:expr, |$lane:ident, $i:ident| $body:expr) => {{
+        ($label:expr, $count:expr, |$lane:ident, $i:ident| $body:expr) => {
+            cell!($label, $count, _rows = (), (), |$lane, $i| $body)
+        };
+        ($label:expr, $count:expr, $rows:ident = $hand_rows:expr, $pruv_rows:expr, |$lane:ident, $i:ident| $body:expr) => {{
             fn time(count: usize, mut f: impl FnMut(usize) -> i64) -> f64 {
                 let start = Instant::now();
                 let mut sum = 0;
@@ -192,8 +196,8 @@ fn perf(rounds: usize) {
                 start.elapsed().as_secs_f64()
             }
             for round in 0..rounds {
-                let hand = |$i| { use crate::hand as $lane; $body };
-                let pruv = |$i| { use crate::pruv as $lane; $body };
+                let hand = |$i| { use crate::hand as $lane; let $rows = &$hand_rows; $body };
+                let pruv = |$i| { use crate::pruv as $lane; let $rows = &$pruv_rows; $body };
                 let (h, p) = if round % 2 == 0 {
                     let h = time($count, hand);
                     (h, time($count, pruv))
@@ -205,8 +209,17 @@ fn perf(rounds: usize) {
             }
         }};
     }
-    cell!("import_keys_ok M", 800_000, |lane, _i| i64::from(lane::import_keys_ok(black_box(&medium), 16)));
-    cell!("import_keys_ok L", 800, |lane, _i| i64::from(lane::import_keys_ok(black_box(&large), 64)));
+    // The validated record is built once at the boundary, outside the timed calls.
+    let (hand_medium, pruv_medium) = (hand::key_rows_new(medium.clone()), pruv::key_rows_new(medium.clone()));
+    let (hand_large, pruv_large) = (hand::key_rows_new(large.clone()), pruv::key_rows_new(large.clone()));
+    cell!("import_keys_ok M", 800_000, rows = hand_medium, pruv_medium, |lane, _i|
+          i64::from(lane::import_keys_ok(black_box(rows), 16)));
+    cell!("import_keys_ok L", 800, rows = hand_large, pruv_large, |lane, _i|
+          i64::from(lane::import_keys_ok(black_box(rows), 64)));
+    cell!("key_rows_new L", 800, |lane, _i| {
+        let rows = lane::key_rows_new(black_box(&large).clone());
+        i64::from(lane::import_keys_ok(black_box(&rows), 64))
+    });
     cell!("url_ok L", 10_000, |lane, _i| i64::from(lane::url_ok(black_box(&url))));
     cell!("mcp_oauth_port tiny", 2_000_000, |lane, i| lane::mcp_oauth_port_verdict(black_box((i % 3) as i64)).code);
 }
