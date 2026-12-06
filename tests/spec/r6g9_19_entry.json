@@ -1,1 +1,1 @@
-{"stage": "type", "code": "static_text", "out_contains": ["host entry"]}
+{"backend": "rust", "gen_contains": ["pub fn name(e: i64) -> &'static str"]}

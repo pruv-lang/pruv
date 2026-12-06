@@ -8152,7 +8152,7 @@ fn gen_rust_concrete_core(
         if let Some(explicit) = &prog.explicit {
             let tt = crate::emit_common::make_type_table(prog);
             for (f, mark) in prog.functions.iter().zip(&explicit.fns).filter(|(_, m)| m.host_entry) {
-                if f.borrowed_result { // R-6f-7: a borrowed view result has no C ABI
+                if f.borrowed_result || static_str_fn(f) { // R-6f-7: a borrowed view result (or a static text result) has no C ABI
                     return Err(GenError::Diag(PruvError::new(
                         "codegen", f.line, f.col, "unsupported_type",
                         format!("host entry {} returns a borrowed view, which has no C ABI", mark.disp),

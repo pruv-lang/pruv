@@ -338,7 +338,7 @@ def run_perf():
             matches = hand['check'] == pruv['check']
             print(f"rs/{backend} {cell}: median ns hand={hand['median_ns']} pruv={pruv['median_ns']} "
                   f"ratio={ratio:.3f}, allocations/round hand={hand['allocs_per_round']} "
-                  f"pruv={pruv['allocs_per_round']}" + ('' if matches else ' CHECK MISMATCH'))
+                  f"pruv={pruv['allocs_per_round']}, peak heap bytes hand={hand['peak_heap_bytes']} pruv={pruv['peak_heap_bytes']}" + ('' if matches else ' CHECK MISMATCH'))
             failed |= not matches
     return failed
 

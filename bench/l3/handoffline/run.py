@@ -82,11 +82,6 @@ def build(backend, compiler, source, hand, out, env):
     else:
         root, binding, ir = (out / name for name in ("root.pruv", "solution.rs", "solution.ll"))
         llvm = backend == "llvm"
-        if llvm:
-            # R-6f-7 disallows the borrowed host result on LLVM. Export the
-            # same scanner's byte count and reconstruct the view in Rust.
-            source = source.split("\npub fn failure_line(", 1)[0]
-            source = source.replace("\nfn failure_line_len(", "\npub fn failure_line_len(", 1)
         root.write_text(source, encoding="utf-8")
         shutil.copyfile(HERE / "pruv.json", out / "pruv.json")
         cmd = [compiler, root, "--manifest", out / "pruv.json", "--backend", backend,
@@ -157,15 +152,15 @@ def perf(exe, backend, rounds, env):
         for index in range(rounds):
             lanes = ("hand", "pruv") if index % 2 == 0 else ("pruv", "hand")
             for lane in lanes:
-                ns, allocations, checksum = run([exe, lane, cell, iterations], env).stdout.split()
-                samples[lane].append((float(ns), float(allocations)))
+                ns, allocations, checksum, peak = run([exe, lane, cell, iterations], env).stdout.split()
+                samples[lane].append((float(ns), float(allocations), float(peak)))
                 checksums.add(checksum)
         if len(checksums) != 1:
             raise RuntimeError(f"{backend} {cell}: checksum mismatch")
-        h_ns, h_alloc = (median(col) for col in zip(*samples["hand"]))
-        p_ns, p_alloc = (median(col) for col in zip(*samples["pruv"]))
+        h_ns, h_alloc, h_peak = (median(col) for col in zip(*samples["hand"]))
+        p_ns, p_alloc, p_peak = (median(col) for col in zip(*samples["pruv"]))
         print(f"rs/{backend} {cell}: {h_ns:.1f}/{p_ns:.1f} ns hand/Pruv, "
-              f"{h_alloc:g}/{p_alloc:g} allocs/call, checksum {next(iter(checksums))}")
+              f"{h_alloc:g}/{p_alloc:g} allocs/call, {h_peak:g}/{p_peak:g} peak heap bytes, checksum {next(iter(checksums))}")
 
 
 def main():
@@ -217,7 +212,7 @@ def main():
                     failed |= mutants(backend, compiler, source, hand, work, cases, env)
             if args.only == "hand" and args.smoke:
                 for cell, iterations in CELLS.items():
-                    ns, allocs, checksum = run([exe, lane, cell, iterations], env).stdout.split()
+                    ns, allocs, checksum, _peak = run([exe, lane, cell, iterations], env).stdout.split()
                     print(f"hand {cell}: {ns} ns, {allocs} allocs/call, checksum {checksum}")
             if backend != "hand" and (args.only == "perf" or args.smoke):
                 perf(exe, backend, 1 if args.smoke else args.rounds, env)

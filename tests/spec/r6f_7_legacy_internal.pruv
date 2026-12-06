@@ -1,0 +1,4 @@
+// spec: R-6f-7 accept
+// GAPFIX-2: in a program without `pub` items a fn with a borrowed result is internal, never a host ABI entry
+fn first(a: [i64]) -> ref [i64] from(a) { return a; }
+fn run(a: [i64]) -> i64 { let v: ref [i64] = first(a); return len(v); }
