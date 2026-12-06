@@ -1,0 +1,257 @@
+pub enum Reap { Unconfirmed, Indeterminate }
+pub struct Span { found: bool, start: usize, end: usize }
+
+fn missing() -> Span
+  ensures !result.found && result.start == 0 && result.end == 0
+{
+  return Span { found: false, start: 0, end: 0 };
+}
+
+fn space_at(b: [u8], i: usize) -> usize
+  requires i < len(b)
+  ensures result <= 3 && i + result <= len(b)
+  ensures (result == 1) == (b[i] == 32 || (9 <= b[i] && b[i] <= 13))
+  ensures result > 1 ==> b[i] >= 128
+  ensures result == 2 ==> b[i + 1] >= 128
+  ensures result == 3 ==> b[i + 2] >= 128
+{
+  let c: u8 = b[i];
+  if c < 128 {
+    if c == 32 || (9 <= c && c <= 13) { return 1; }
+    return 0;
+  }
+  if c == 194 {
+    if i + 1 < len(b) && b[i + 1] == 160 { return 2; }
+    return 0;
+  }
+  if i + 2 >= len(b) { return 0; }
+  let d: u8 = b[i + 1];
+  let e: u8 = b[i + 2];
+  if (c == 226 && d == 128 && ((128 <= e && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 225 && d == 154 && e == 128)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191) { return 3; }
+  return 0;
+}
+
+fn trim_start(b: [u8]) -> usize
+  ensures result <= len(b)
+  ensures len(b) > 0 && 32 < b[0] && b[0] < 128 ==> result == 0
+{
+  let mut i: usize = 0;
+  while i < len(b)
+    invariant i <= len(b)
+    invariant len(b) > 0 && 32 < b[0] && b[0] < 128 ==> i == 0
+    decreases len(b) - i
+  {
+    let width: usize = space_at(b, i);
+    if width == 0 { break; }
+    i = i + width;
+  }
+  return i;
+}
+
+fn trim_end(b: [u8], start: usize) -> usize
+  requires start <= len(b)
+  ensures start <= result && result <= len(b)
+  ensures len(b) > start && 32 < b[len(b) - 1] && b[len(b) - 1] < 128 ==> result == len(b)
+{
+  let mut end: usize = len(b);
+  while end > start
+    invariant start <= end && end <= len(b)
+    invariant len(b) > start && 32 < b[len(b) - 1] && b[len(b) - 1] < 128 ==> end == len(b)
+    decreases end - start
+  {
+    let mut width: usize = 1;
+    while width <= 3 && width <= end - start && space_at(b, end - width) != width
+      invariant 1 <= width && width <= 4
+      decreases 4 - width
+    {
+      width = width + 1;
+    }
+    if width > 3 || width > end - start { break; }
+    end = end - width;
+  }
+  return end;
+}
+
+fn digits(b: [u8], start: usize, end: usize) -> bool
+  requires start <= end && end <= len(b)
+  ensures result == (start < end && (forall k in i64(start)..i64(end): 48 <= b[k] && b[k] <= 57))
+{
+  let mut i: usize = start;
+  if i == end { return false; }
+  while i < end
+    invariant start <= i && i <= end
+    invariant forall k in i64(start)..i64(i): 48 <= b[k] && b[k] <= 57
+    decreases end - i
+  {
+    if b[i] < 48 || b[i] > 57 { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn literal(t: str, i: usize, lit: str) -> bool
+  requires i <= len(t)
+  ensures result == (len(lit) <= len(t) - i64(i) && (forall k in 0..len(lit): t[i + usize(k)] == lit[k]))
+{
+  let b: ref [u8] = str_bytes(t);
+  let l: ref [u8] = str_bytes(lit);
+  if len(lit) > len(t) - i { return false; }
+  let mut k: usize = 0;
+  while k < len(lit)
+    invariant k <= len(lit)
+    invariant forall j in 0..i64(k): t[i + usize(j)] == lit[j]
+    decreases len(lit) - k
+  {
+    if b[i + k] != l[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+pub fn judge_reap(line: str) -> Reap
+  ensures len(line) < 32 ==> result == Reap::Unconfirmed
+  ensures string_eq(line, "reaped true tree=clean unbound=0") ==> result == Reap::Indeterminate
+{
+  let b: ref [u8] = str_bytes(line);
+  let start: usize = trim_start(b);
+  let end: usize = trim_end(b, start);
+  let mut i: usize = 0;
+  if literal(line, start, "reaped true tree=clean unbound=") {
+    i = start + 31;
+  } else if literal(line, start, "reaped true tree=unknown unbound=") {
+    i = start + 33;
+  } else {
+    return Reap::Unconfirmed;
+  }
+  if i < end && b[i] == 45 { i = i + 1; }
+  if i < end && digits(b, i, end) { return Reap::Indeterminate; }
+  return Reap::Unconfirmed;
+}
+
+pub fn stat_start_tick(stat: str) -> Span
+  ensures result.start <= result.end && result.end <= len(stat)
+  ensures !result.found ==> result.start == 0 && result.end == 0
+  ensures result.found ==> result.start >= 21 && stat[result.start - 1] == 32
+  ensures result.found && result.end < len(stat) ==> stat[result.end] == 32
+  ensures result.found ==> (forall k in i64(result.start)..i64(result.end): stat[k] != 32)
+  ensures (forall k in 0..len(stat): stat[k] != 41) ==> !result.found
+  ensures len(stat) == 21 && stat[0] == 41 && (forall k in 1..21: stat[k] == 32)
+    ==> result.found && result.start == 21 && result.end == 21
+{
+  let b: ref [u8] = str_bytes(stat);
+  let mut i: usize = len(b);
+  while i > 0 && b[i - 1] != 41
+    invariant i <= len(b)
+    invariant len(stat) == 21 && stat[0] == 41 ==> i >= 1
+    invariant forall k in i64(i)..len(stat): stat[k] != 41
+    decreases i
+  {
+    i = i - 1;
+  }
+  if i == 0 || i == len(b) { return missing(); }
+  i = i + 1;
+  while i < len(b) && b[i] >= 128 && b[i] <= 191
+    invariant 2 <= i && i <= len(b)
+    invariant len(stat) == 21 && stat[0] == 41 && (forall k in 1..21: stat[k] == 32) ==> i == 2
+    decreases len(b) - i
+  {
+    i = i + 1;
+  }
+  let mut field: usize = 0;
+  while i < len(b) && field < 19
+    invariant i <= len(b) && field <= 19
+    invariant i >= field + 2
+    invariant field == 19 ==> stat[i - 1] == 32
+    invariant len(stat) == 21 && stat[0] == 41 && (forall k in 1..21: stat[k] == 32) ==> i == field + 2
+    decreases len(b) - i
+  {
+    if b[i] == 32 { field = field + 1; }
+    i = i + 1;
+  }
+  if field != 19 { return missing(); }
+  let start: usize = i;
+  while i < len(b) && b[i] != 32
+    invariant start <= i && i <= len(b)
+    invariant forall k in i64(start)..i64(i): stat[k] != 32
+    decreases len(b) - i
+  {
+    i = i + 1;
+  }
+  return Span { found: true, start: start, end: i };
+}
+
+pub fn start_id(text: str, windows: bool, failed: bool) -> Span
+  ensures result.start <= result.end && result.end <= len(text)
+  ensures result.found ==> result.start < result.end
+  ensures failed || len(text) == 0 ==> !result.found
+  ensures !result.found ==> result.start == 0 && result.end == 0
+  ensures !failed && len(text) > 0 && (forall k in 0..len(text): 48 <= text[k] && text[k] <= 57)
+    ==> result.found && result.start == 0 && result.end == len(text)
+{
+  if failed { return missing(); }
+  let b: ref [u8] = str_bytes(text);
+  let start: usize = trim_start(b);
+  let end: usize = trim_end(b, start);
+  if start == end || (windows && !digits(b, start, end)) { return missing(); }
+  return Span { found: true, start: start, end: end };
+}
+
+pub struct Hold { clean: bool, numeric_code: bool, helper_error: bool }
+
+pub fn hold_fields(clean_true: bool, code_number: bool, error_present: bool) -> Hold
+  ensures result.clean == clean_true && result.numeric_code == code_number && result.helper_error == error_present
+{
+  return Hold { clean: clean_true, numeric_code: code_number, helper_error: error_present };
+}
+
+pub struct Body { write: bool, include_i18n: bool, clean: bool }
+
+pub fn result_body(has_id: bool, has_error: bool, truthy_i18n: bool, reaped: bool) -> Body
+  ensures result.write == has_id
+  ensures result.include_i18n == (has_id && has_error && truthy_i18n)
+  ensures result.clean == (has_id && reaped)
+{
+  return Body { write: has_id, include_i18n: has_id && has_error && truthy_i18n, clean: has_id && reaped };
+}
+
+pub struct Ladder {
+  close_stdin: bool, taskkill: bool, term: bool, kill: bool,
+  first_wait: i64, first_poll: i64, reap_wait: i64, reap_poll: i64, clean: bool
+}
+
+pub fn ladder_plan(windows: bool, initially_alive: bool, after_first: bool, after_reap: bool, hold_clean: bool) -> Ladder
+  ensures result.close_stdin == windows
+  ensures result.taskkill == (windows && after_first)
+  ensures result.term == (!windows && initially_alive)
+  ensures result.kill == (!windows && initially_alive && after_first)
+  ensures windows && initially_alive ==> result.first_wait == 12000
+  ensures !windows && initially_alive ==> result.first_wait == 5000
+  ensures !initially_alive ==> result.first_wait == 0
+  ensures initially_alive ==> result.first_poll == 100
+  ensures !initially_alive ==> result.first_poll == 0
+  ensures result.kill ==> result.reap_wait == 3000 && result.reap_poll == 50
+  ensures !result.kill ==> result.reap_wait == 0 && result.reap_poll == 0
+  ensures windows ==> result.clean == (!after_first && hold_clean)
+  ensures !windows ==> result.clean == (!initially_alive || !after_reap)
+{
+  if windows {
+    return Ladder {
+      close_stdin: true, taskkill: after_first, term: false, kill: false,
+      first_wait: if initially_alive { 12000 } else { 0 }, first_poll: if initially_alive { 100 } else { 0 }, reap_wait: 0, reap_poll: 0,
+      clean: !after_first && hold_clean
+    };
+  }
+  let kill: bool = initially_alive && after_first;
+  return Ladder {
+    close_stdin: false, taskkill: false, term: initially_alive, kill: kill,
+    first_wait: if initially_alive { 5000 } else { 0 },
+    first_poll: if initially_alive { 100 } else { 0 },
+    reap_wait: if kill { 3000 } else { 0 },
+    reap_poll: if kill { 50 } else { 0 },
+    clean: !initially_alive || !after_reap
+  };
+}
