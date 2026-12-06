@@ -1,0 +1,35 @@
+pub enum EventKind { Empty, Text(s: String) }
+pub enum Status { New, Seen }
+pub struct Inner { ids: Vec<i64> }
+pub struct Event {
+    kind: EventKind, status: Status, at_ms: Option<i64>, key: String, ids: Vec<i64>,
+    latest: Option<Inner>, note: Option<String>, flag: Option<bool>,
+    bits: Vec<bool>, labels: Vec<String>, items: Vec<Inner>
+}
+pub fn read(e: Event) -> i64 { return len(e.ids); }
+pub fn keep(take e: Event) -> Event { return move e; }
+pub fn discard(take e: Event) -> i64 { return len(e.ids); }
+pub fn read_rows(v: Vec<Event>) -> i64 { return len(v); }
+pub fn rows(take v: Vec<Event>) -> Vec<Event> { return move v; }
+
+pub fn probe() -> i64 ! alloc {
+    let ids: Vec<i64> = vec_push::<i64>(vec_push::<i64>(vec_new::<i64>(), 1), 2);
+    let item: Event = Event {
+        kind: EventKind::Text(string_from("tag")), status: Status::Seen, at_ms: Some(5),
+        key: string_from("key"), ids: move ids,
+        latest: Some(Inner { ids: vec_new::<i64>() }),
+        note: Some(string_from("note")), flag: Some(true),
+        bits: vec_new::<bool>(), labels: vec_new::<String>(), items: vec_new::<Inner>()
+    };
+    let kept: Event = keep(move item);
+    return discard(move kept);
+}
+pub struct Flags { flag: Option<bool> }
+pub struct Holder { latest: Option<Flags>, rows: Vec<Flags>, key: String }
+pub fn read_holder(h: Holder) -> i64 { return len(h.rows) + len(h.key); }
+pub fn probe_holder() -> i64 ! alloc {
+    let rows: Vec<Flags> = vec_push::<Flags>(vec_new::<Flags>(), Flags { flag: Some(true) });
+    let h: Holder = Holder { latest: Some(Flags { flag: None }), rows: move rows, key: string_from("k") };
+    return read_holder(h);
+}
+pub fn main() -> () { return; }

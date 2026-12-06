@@ -8159,7 +8159,9 @@ fn gen_rust_concrete_core(
                         "use Rust raw_entries crate or unsafe",
                     )));
                 }
-                if crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret) || f.params.iter().any(|p| key_is_collection(&p.ty)
+                if crate::llvmgen::host_record_result(&tt, &f.ret).is_some()
+                    || f.params.iter().any(|p| crate::llvmgen::host_record_param(&tt, p).is_some())
+                    || crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret) || f.params.iter().any(|p| key_is_collection(&p.ty)
                     || prog.g9.as_ref().is_some_and(|g| g.extended.contains(&p.ty))) {
                     return Err(GenError::Diag(PruvError::new(
                         "codegen", f.line, f.col, "unsupported_type",

@@ -1,0 +1,3 @@
+pub struct Item<T> { value: T }
+pub struct Event { items: Vec<Item<i64>> }
+pub fn read(e: Event) -> i64 { return len(e.items); }

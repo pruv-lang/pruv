@@ -3202,7 +3202,8 @@ impl Checker {
                     self.check_type(f.line, f.col, &ft)?;
                     let holder_field = self.holder_records.contains(d.name())
                         && !self.holder_records.contains(&ft.name) && self.nested_child_type(&ft);
-                    if !self.state_collection(&ft) && !holder_field && self.depends_on_nested_record(&ft) {
+                    if crate::llvmgen::host_record(&self.tt, d.name()).is_none()
+                        && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none() && !self.state_collection(&ft) && !holder_field && self.depends_on_nested_record(&ft) {
                         return Err(terr(f.line, f.col, "foreign_owned_type", "a record with nested collection fields cannot be a direct field", ""));
                     }
                     let nested_field = matches!(d, TypeDecl::Struct(_))
@@ -3227,6 +3228,7 @@ impl Checker {
                         && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty)
                             && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
                             || (crate::llvmgen::host_enum(&self.tt, d.name()).is_some() || crate::llvmgen::host_tuple(&self.tt, d.name()).is_some()) && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
+                            || crate::llvmgen::host_record(&self.tt, d.name()).is_some()
                             || matches!(d, TypeDecl::Struct(_)) && self.state_collection(&ft)
                             || self.vec_scc_edge(d.name(), &ft)))
                     {
@@ -3534,6 +3536,7 @@ impl Checker {
     fn owned_aggregate(&self, ty: &GType) -> bool {
         ty.owner.is_none() && ty.args.is_empty()
             && (self.struct_decl(&ty.name).is_some_and(|s| s.sealed) || self.holder_records.contains(&ty.name)
+                || crate::llvmgen::host_record_result(&self.tt, &ty.name).is_some()
                 || matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d))
                 if d.tparams.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
                     && d.fields.iter().all(|f| {
@@ -3735,11 +3738,14 @@ impl Checker {
                     }
                 }
                 if matches!(d, TypeDecl::Struct(_)) && ft.is_collection()
+                    && crate::llvmgen::host_record(&self.tt, d.name()).is_none()
                     && !crate::gtype::key_is_owned_field(&fd.ty) && !self.state_collection(&ft)
                 {
                     return Err(terr(fd.line, fd.col, "foreign_owned_type", format!("field {} cannot have the collection type {}", fd.name, tn(&ft)), ""));
                 }
-                self.ext_misuse(fd.line, fd.col, &ft, None)?;
+                if crate::llvmgen::host_record(&self.tt, d.name()).is_none() {
+                    self.ext_misuse(fd.line, fd.col, &ft, None)?;
+                }
             }
         }
         for (i, f) in prog.functions.iter().enumerate() {
@@ -3808,6 +3814,7 @@ impl Checker {
             return false;
         }
         if d.sealed { return strings; }
+        if strings && crate::llvmgen::host_record_result(&self.tt, &ty.name).is_some() { return true; }
         // R-6f-16 (LMAPAH-G1): an owned `String` or `Option<String>` field also makes a result record
         // tuples are synthetic structs too; R-6f-16 widens declared struct fields only
         let strings = strings && crate::gtype::tuple_components(&ty.name).is_none();
@@ -3916,6 +3923,7 @@ impl Checker {
                 let ty = GType::from_key(key);
                 matches!((ty.name.as_str(), ty.args.as_slice()), ("vec", [elem])
                     if (*elem == i64t() || *elem == boolt() || is_f64(elem)
+                        || crate::llvmgen::host_vec_struct(&self.tt, key).is_some()
                         || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem))
                         && self.invariant_owner(&elem.to_key()).is_none())
             };
@@ -3954,7 +3962,8 @@ impl Checker {
                     || p.mode_pos.is_none() && !p.take && read_option_param(&p.ty)
                     || p.mode_pos.is_none() && !p.take && host_map(&p.ty)
                     || p.mode_pos.is_none() && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())
-                    || !p.take && p.mode_pos.is_none() && rust_records.contains(&p.ty)
+                    || p.mode_pos.is_none() && (crate::llvmgen::host_record_param(&self.tt, p).is_some()
+                        || !p.take && rust_records.contains(&p.ty))
                     || p.mode_pos.is_none() && self.owned_aggregate(&GType::from_key(&p.ty)))
             }).map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str())).collect();
             if let Some(p) = f.params.iter().skip(if self.explicit { 1 } else { 0 })
@@ -3976,13 +3985,15 @@ impl Checker {
             // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).
             let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
             // R-6f-17: a host map's value was vetted by host_map (record fields included)
+            let native_record = |ty: &str| crate::llvmgen::host_record_result(&self.tt, ty).is_some()
+                || crate::llvmgen::host_vec_struct(&self.tt, ty).is_some_and(crate::llvmgen::expanded_host_record);
             let owned_option = f.params.iter().enumerate()
-                .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
+                .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
-                    .filter(|_| !string_result && !self.is_result_record(record) && !host_map(&f.ret)))
+                    .filter(|_| !string_result && !native_record(&f.ret) && !self.is_result_record(record) && !host_map(&f.ret)))
                 // R-6f-16: a result record's own `Option<String>` fields are allowed; its other fields are still checked
-                .chain(self.decls.get(&record.name).filter(|_| !string_result && self.is_result_record(record))
+                .chain(self.decls.get(&record.name).filter(|_| !string_result && !native_record(&f.ret) && self.is_result_record(record))
                     .into_iter().flat_map(|d| decl_fields(d)).map(|(_, fd)| fd.ty.as_str())
                     .filter(|k| *k != "option<string>").map(|k| ("the result".to_string(), k)))
                 .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
@@ -4261,6 +4272,7 @@ impl Checker {
                 && (self.owned_aggregate(&pt.args[0]) || self.plain_collection_struct(&pt.args[0]));
             if p.take && !pt.is_array() && !pt.is_collection_owner() && !self.owned_aggregate(&pt)
                 && !self.plain_collection_struct(&pt) && !opt_struct
+                && !(host && crate::llvmgen::host_record_param(&self.tt, p).is_some())
                 && !(host && (crate::llvmgen::host_enum(&self.tt, &p.ty).is_some() || crate::llvmgen::host_tuple(&self.tt, &p.ty).is_some())) {
                 return Err(terr(
                     f.line,

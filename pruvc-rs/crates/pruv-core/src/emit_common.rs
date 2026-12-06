@@ -75,7 +75,7 @@ pub(crate) fn has_narrow_scalar_sig(f: &Function, tt: &TypeTable) -> bool {
 /// Scalar widths, struct integer fields and read/result u16 buffers have an LLVM host layout.
 pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool {
     fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>) -> bool {
-        if crate::llvmgen::sealed_record(tt, ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(ty)).is_some() || crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() { return false; }
+        if crate::llvmgen::sealed_record(tt, ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(ty)).is_some() || crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() || crate::llvmgen::host_record_result(tt, ty).is_some() { return false; }
         if let Some(width) = crate::intwidth::of(ty) {
             return width.is_char();
         }
@@ -88,7 +88,7 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
     (f.ret != "array_u16" && unsupported(&f.ret, tt, &mut seen))
         || f.params.iter().any(|p| if p.ty == "array_u16" {
             p.take || p.mode_pos.is_some()
-        } else if crate::llvmgen::host_opt_u16(f, p) {
+        } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::host_record_param(tt, p).is_some() {
             false // L-LG10: a read Option<[u16]> param has a (flag, ptr, len) host layout
         } else {
             unsupported(&p.ty, tt, &mut seen)

@@ -1,0 +1,14 @@
+// spec: R-6p-21 accept
+pub enum EventKind { Empty, Text(s: String) }
+pub enum Status { New, Seen }
+pub struct Inner { ids: Vec<i64> }
+pub struct Event {
+    kind: EventKind, status: Status, at_ms: Option<i64>, key: String, ids: Vec<i64>,
+    latest: Option<Inner>, note: Option<String>, flag: Option<bool>,
+    bits: Vec<bool>, labels: Vec<String>, items: Vec<Inner>
+}
+pub fn read(e: Event) -> i64 { return len(e.ids); }
+pub fn keep(take e: Event) -> Event { return move e; }
+pub fn discard(take e: Event) -> i64 { return len(e.ids); }
+pub fn read_rows(v: Vec<Event>) -> i64 { return len(v); }
+pub fn rows(take v: Vec<Event>) -> Vec<Event> { return move v; }

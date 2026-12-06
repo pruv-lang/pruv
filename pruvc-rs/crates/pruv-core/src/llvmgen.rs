@@ -119,15 +119,78 @@ pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a Str
     host_record(tt, elem)
 }
 
-pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
-    p.mode_pos.filter(|_| !crate::gtype::is_tuple_name(&p.ty)).and_then(|_| host_record(tt, &p.ty))
+/// `host_vec_struct` for a vector reached as a field of an entry record or enum payload (no legacy-ABI exception).
+pub(crate) fn host_vec_struct_any<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    let elem = ty.strip_prefix("vec<")?.strip_suffix('>')?;
+    host_record_any(tt, elem)
 }
 
-pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a StructDecl> {
-    let TypeDecl::Struct(s) = tt.decl(elem)? else { return None };
-    (!s.sealed && s.tparams.is_empty() && !s.fields.is_empty() && s.invariants.is_empty() && s.fields.iter().all(|f|
-        !f.borrowed && (matches!(f.ty.as_str(), "bool" | "array_u8" | "string")
-            || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))).then_some(s)
+pub(crate) fn host_descriptor_any(tt: &TypeTable, ty: &str) -> bool {
+    crate::gtype::key_is_owned_descriptor(ty) || host_vec_struct_any(tt, ty).is_some()
+}
+
+fn flat_record_field(t: &str) -> bool {
+    matches!(t, "bool" | "array_u8" | "string") || crate::intwidth::of(t).is_some_and(|w| !w.is_char())
+}
+
+pub(crate) fn host_state<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
+    p.mode_pos.and_then(|_| host_record(tt, &p.ty)).filter(|s| !expanded_host_record(s))
+}
+
+pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
+    if ty == "option" { Some("i64") } else { ty.strip_prefix("option<")?.strip_suffix('>') }
+}
+
+pub(crate) fn host_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    record_on_path(tt, ty, &mut HashSet::new()).filter(|s| !scalar_option_record(s))
+}
+
+/// A record reached as a field or element of an entry record: the legacy-ABI exception above applies only to a
+/// record that is itself an entry argument or result.
+pub(crate) fn host_record_any<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    record_on_path(tt, ty, &mut HashSet::new())
+}
+
+/// A record of integers, bools and `Option<i64|bool>` fields keeps its word ABI (R-6p-3 typed entries and their Rust
+/// binding); R-6p-21 covers records that own text, bytes, vectors, enums or nested records.
+fn scalar_option_record(s: &StructDecl) -> bool {
+    let opt = |t: &str| t == "option" || matches!(t, "option<i64>" | "option<bool>");
+    s.fields.iter().any(|f| opt(&f.ty))
+        && s.fields.iter().all(|f| opt(&f.ty) || f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char()))
+}
+
+fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> Option<&'a StructDecl> {
+    let TypeDecl::Struct(s) = tt.decl(ty)? else { return None };
+    if s.sealed || s.host.is_some() || crate::gtype::is_tuple_name(ty) || ty.starts_with(G3_TYPE_PREFIX)
+        || !s.tparams.is_empty() || s.fields.is_empty() || !s.invariants.is_empty() || !path.insert(ty.into()) {
+        return None;
+    }
+    let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty)
+        || record_vector_field(tt, &f.ty, path)
+        || host_option_payload(&f.ty).is_some_and(|t|
+            matches!(t, "i64" | "bool" | "string") || record_on_path(tt, t, path).is_some())
+        || enum_on_path(tt, &f.ty, path).is_some()));
+    path.remove(ty);
+    valid.then_some(s)
+}
+
+fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>) -> bool {
+    matches!(ty, "vec<i64>" | "vec<bool>" | "vec<string>")
+        || ty.strip_prefix("vec<").and_then(|t| t.strip_suffix('>'))
+            .is_some_and(|t| record_on_path(tt, t, path).is_some())
+}
+
+pub(crate) fn host_record_param<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
+    if p.mode_pos.is_some() { return None; }
+    host_record_result(tt, &p.ty)
+}
+
+pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
+    host_record(tt, ty).filter(|s| expanded_host_record(s))
+}
+
+pub(crate) fn expanded_host_record(s: &StructDecl) -> bool {
+    s.fields.iter().any(|f| !flat_record_field(&f.ty))
 }
 
 /// LG-LLVM-DEBT-2/-5: every entry abi.rs generates (not `f64` ones) has an alwaysinline `__typed` twin, so its checked `__pruv_entry` is
@@ -168,20 +231,40 @@ pub(crate) fn host_tuple<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDe
 
 /// Value-only enums retain their P11 word ABI.
 pub(crate) fn host_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
+    host_field_enum(tt, ty).filter(|e| e.variants.iter().any(|v| !v.fields.is_empty()))
+}
+
+pub(crate) fn enum_with_expanded_records(tt: &TypeTable, ty: &str) -> bool {
+    host_enum(tt, ty).is_some_and(|e| e.variants.iter().flat_map(|v| &v.fields).any(|f|
+        host_record_any(tt, &f.ty).or_else(|| host_vec_struct_any(tt, &f.ty)).is_some_and(expanded_host_record)))
+}
+
+pub(crate) fn host_field_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
+    enum_on_path(tt, ty, &mut HashSet::new())
+}
+
+fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> Option<&'a EnumDecl> {
     let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
-    if e.borrowing || !e.tparams.is_empty() { return None; }
-    let mut owned = false;
-    for f in e.variants.iter().flat_map(|v| &v.fields) {
-        if f.borrowed { return None; }
-        if host_descriptor(tt, &f.ty) || f.ty == "array_u8" {
-            owned = true;
-        } else if let Some(s) = host_record(tt, &f.ty) {
-            owned |= s.fields.iter().any(|x| matches!(x.ty.as_str(), "string" | "array_u8"));
-        } else if !matches!(f.ty.as_str(), "i64" | "bool") {
-            return None;
-        }
+    if e.borrowing || ty.starts_with(G3_TYPE_PREFIX) || !e.tparams.is_empty() || !path.insert(ty.into()) {
+        return None;
     }
-    owned.then_some(e)
+    let mut owned = false;
+    let mut payload = false;
+    let valid = e.variants.iter().flat_map(|v| &v.fields).all(|f| {
+        payload = true;
+        if f.borrowed { return false; }
+        if matches!(f.ty.as_str(), "string" | "array_u8" | "vec<i64>" | "vec<bool>")
+            || f.ty != "vec<string>" && record_vector_field(tt, &f.ty, path) {
+            owned = true;
+        } else if let Some(s) = record_on_path(tt, &f.ty, path) {
+            owned |= s.fields.iter().any(|f| f.ty != "bool" && crate::intwidth::of(&f.ty).is_none());
+        } else if !matches!(f.ty.as_str(), "i64" | "bool") {
+            return false;
+        }
+        true
+    });
+    path.remove(ty);
+    (valid && (!payload || owned)).then_some(e)
 }
 
 fn native_deque(t: &str) -> bool {
@@ -1413,6 +1496,11 @@ fn g9_pair(g: &mut FnGen, gp: &str) -> R<(String, String)> {
 }
 
 /// Storage type of a value inside an aggregate (c: contract/i128 form)
+pub(crate) fn sum_tag_ty(ty: &str, contract: bool) -> &'static str {
+    let _ = (ty, contract);
+    "i1"
+}
+
 pub fn st(t: &str, c: bool) -> String {
     if fixed_key(t).is_some() {
         // P7-1 B: an inline `[T; N]` field is its `[N x E]` memory in both forms (contracts read it in place)
@@ -1430,7 +1518,7 @@ pub fn st(t: &str, c: bool) -> String {
     if is_gopt(t) {
         let x = st(g_arg(t), c);
         if t.starts_with("option<") {
-            return format!("{{ i1, {} }}", x);
+            return format!("{{ {}, {} }}", sum_tag_ty(t, c), x);
         }
         return format!("{{ i1, {}, {} }}", x, st(g_error(t), c));
     }
@@ -1481,6 +1569,11 @@ pub fn new_tt(prog: &Program) -> TypeTable {
             }
         }
     }
+    for ty in abi_layout_types(prog, &tt) {
+        if let Some(e) = host_enum(&tt, &ty) {
+            tt.union_words.insert(ty, crate::abi::enum_size(&tt, e) / 8 - 1);
+        }
+    }
     tt
 }
 
@@ -1491,7 +1584,7 @@ fn abi_layout_types(prog: &Program, tt: &TypeTable) -> HashSet<String> {
     let mut work = Vec::new();
     for (i, f) in prog.functions.iter().enumerate() {
         let host = explicit.and_then(|x| x.fns.get(i)).is_some_and(|mk| mk.host_entry);
-        if f.foreign.is_some() || is_host_abi_fn(f, tt, explicit.is_some(), host) {
+        if f.foreign.is_some() || host || is_host_abi_fn(f, tt, explicit.is_some(), host) {
             for ty in f.params.iter().map(|p| &p.ty).chain(std::iter::once(&f.ret)) {
                 work.extend(dependencies(&GType::from_key(ty)));
             }
@@ -1731,7 +1824,7 @@ pub(crate) fn host_map_ret(f: &Function) -> Option<&'static str> {
 
 /// A native vector whose elements also have the public Rust record layout.
 pub(crate) fn host_plain_record_vector<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    host_vec_struct(tt, ty).filter(|s| s.host.is_none() && s.fields.iter().all(|f| !matches!(f.ty.as_str(), "string" | "array_u8")))
+    host_vec_struct(tt, ty).filter(|s| s.host.is_none() && s.fields.iter().all(|f| flat_record_field(&f.ty) && !matches!(f.ty.as_str(), "string" | "array_u8")))
 }
 
 pub(crate) fn sealed_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
@@ -1759,8 +1852,9 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 }
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
-        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
+    (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
+        (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some_and(expanded_host_record)) ||
+        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -2058,6 +2152,7 @@ pub struct Mod {
     pub shrink: bool,
     /// some host wrapper of an inout entry calls @pruv_overlap (module gets DECLS_OVERLAP)
     pub overlap: bool,
+    pub record_checks: bool,
     /// P3-S1: the stack plan (set by gen_llvm; empty = every array on the heap)
     pub stack: crate::emit_common::BufferStackPlan,
     /// P3-S1: some stack array calls @pruv_fill_v2
@@ -2144,6 +2239,7 @@ impl Mod {
             uses_utf8_panic: false,
             shrink: false,
             overlap: false,
+            record_checks: false,
             stack: crate::emit_common::BufferStackPlan::default(),
             fill: false,
             alloc_narrow: false,
@@ -2709,6 +2805,7 @@ impl<'a> FnGen<'a> {
         let params = &self.f.params;
         let takes: Vec<_> = params.iter().filter(|p| p.take && (crate::gtype::key_is_owned_descriptor(&p.ty)
             || self.record_option(&p.ty)
+            || (host_record_param(self.tt, p).is_some() || enum_with_expanded_records(self.tt, &p.ty)) && self.is_ext(&p.ty)
             || native_vec_elem(&p.ty).is_some_and(|e| self.m.record_handoffs.contains(e)))).collect();
         for p in &takes {
             if self.cparams.contains(&p.name) {
@@ -3542,7 +3639,7 @@ impl<'a> FnGen<'a> {
 
     fn drop_agg_slot(&mut self, ty: &str, p: &str) -> R<()> {
         if owns_positive(ty) || self.ext_option(ty) {
-            let active = self.op(format!("load i1, ptr {p}"))?;
+            let active = self.load_sum_tag(ty, p)?;
             let release = self.label("release");
             let done = self.label("released");
             self.condbr(&active, &release, &done)?;
@@ -3578,12 +3675,12 @@ impl<'a> FnGen<'a> {
         let layout = st(ty, false);
         if e.name == "Ok" && e.arg.is_none() {
             // LB8 R-6g7-1: Ok(()) of Result<(), String> sets only the tag
-            return Ok(V::agg(self.op(format!("insertvalue {layout} zeroinitializer, i1 true, 0"))?, ty));
+            return Ok(V::agg(self.insert_sum_tag(ty, false, "zeroinitializer", "true")?, ty));
         }
         let arg = e.arg.as_deref().ok_or_else(|| IDX_ERR.to_string())?;
         if e.name == "Ok" {
             let value = self.ev(arg, false)?;
-            let tag = self.op(format!("insertvalue {layout} zeroinitializer, i1 true, 0"))?;
+            let tag = self.insert_sum_tag(ty, false, "zeroinitializer", "true")?;
             return Ok(V::agg(self.put(&tag, ty, 1, &value, g_arg(ty), false)?, ty));
         }
         let slot = if let Expr::Var(var) = arg {
@@ -4073,8 +4170,9 @@ impl<'a> FnGen<'a> {
             return self.pack_view(v);
         }
         if ty == "option" || ty == "result" {
-            let (ot, pt) = if c { (COPT, "i128") } else { (OPT, "i64") };
-            let a = self.op(format!("insertvalue {} undef, i1 {}, 0", ot, v.a))?;
+            let ot = st(ty, c);
+            let pt = if c { "i128" } else { "i64" };
+            let a = self.insert_sum_tag(ty, c, "undef", &v.a)?;
             return self.op(format!("insertvalue {} {}, {} {}, 1", ot, a, pt, v.b));
         }
         if is_arr_name(ty) {
@@ -4132,8 +4230,8 @@ impl<'a> FnGen<'a> {
             "f64" => Ok(V::new(Kind::F64, x)),
             "bool" => Ok(V::new(Kind::I1, x)),
             "option" | "result" => {
-                let ot = if c { COPT } else { OPT };
-                let t = self.op(format!("extractvalue {} {}, 0", ot, x))?;
+                let ot = st(ty, c);
+                let t = self.unpack_sum_tag(ty, c, x)?;
                 let p = self.op(format!("extractvalue {} {}, 1", ot, x))?;
                 Ok(V::with_b(Kind::Opt, t, p))
             }
@@ -4147,13 +4245,30 @@ impl<'a> FnGen<'a> {
     }
 
     pub fn get(&mut self, base: &V, ty: &str, idx: usize, fty: &str, c: bool) -> R<V> {
-        let x = self.op(format!("extractvalue {} {}, {}", st(ty, c), base.a, idx))?;
+        let mut x = self.op(format!("extractvalue {} {}, {}", st(ty, c), base.a, idx))?;
         self.unpack(&x, fty, c)
+    }
+
+    fn insert_sum_tag(&mut self, ty: &str, c: bool, base: &str, tag: &str) -> R<String> {
+        let width = sum_tag_ty(ty, c);
+        let tag = if width == "i64" { self.op(format!("zext i1 {tag} to i64"))? } else { tag.into() };
+        self.op(format!("insertvalue {} {base}, {width} {tag}, 0", st(ty, c)))
+    }
+
+    fn unpack_sum_tag(&mut self, ty: &str, c: bool, value: &str) -> R<String> {
+        let tag = self.op(format!("extractvalue {} {value}, 0", st(ty, c)))?;
+        if sum_tag_ty(ty, c) == "i64" { self.op(format!("icmp ne i64 {tag}, 0")) } else { Ok(tag) }
+    }
+
+    fn load_sum_tag(&mut self, ty: &str, ptr: &str) -> R<String> {
+        let width = sum_tag_ty(ty, false);
+        let tag = self.op(format!("load {width}, ptr {ptr}"))?;
+        if width == "i64" { self.op(format!("icmp ne i64 {tag}, 0")) } else { Ok(tag) }
     }
 
     pub fn tag_of(&mut self, v: &V, c: bool) -> R<String> {
         let ty = need_ty(&v.ty)?.to_string();
-        self.op(format!("extractvalue {} {}, 0", st(&ty, c), v.a))
+        if is_gopt(&ty) || ty == "option" { self.unpack_sum_tag(&ty, c, &v.a) } else { self.op(format!("extractvalue {} {}, 0", st(&ty, c), v.a)) }
     }
 
     /// `own`: G9 A3, the operand is evaluated in an owning position (code form only).
@@ -4231,7 +4346,7 @@ impl<'a> FnGen<'a> {
         }
         if e.arg.is_none() && e.name == "Ok" {
             // LB8 R-6g7-1: Ok(()) sets only the tag
-            let r = self.op(format!("insertvalue {} zeroinitializer, i1 true, 0", st(&ty, c)))?;
+            let r = self.insert_sum_tag(&ty, c, "zeroinitializer", "true")?;
             return Ok(V::agg(r, &ty));
         }
         let a = e.arg.as_ref().ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
@@ -4269,7 +4384,7 @@ impl<'a> FnGen<'a> {
             None => self.evf(a, c, false)?,
         };
         if e.name == "Some" || e.name == "Ok" {
-            let acc = self.op(format!("insertvalue {} zeroinitializer, i1 true, 0", st(&ty, c)))?;
+            let acc = self.insert_sum_tag(&ty, c, "zeroinitializer", "true")?;
             let r = self.put(&acc, &ty, 1, &x, g_arg(&ty), c)?;
             return Ok(V::agg(r, &ty));
         }
@@ -4317,7 +4432,7 @@ impl<'a> FnGen<'a> {
             .iter()
             .find(|a| a.ctor == "None" || a.ctor == "Err")
             .ok_or_else(|| IDX_ERR.to_string())?;
-        let tag = self.op(format!("extractvalue {} {}, 0", st(&ty, false), sv.a))?;
+        let tag = self.unpack_sum_tag(&ty, false, &sv.a)?;
         let pl = self.label("armT");
         let nl = self.label("armF");
         let end = self.label("endmatch");
@@ -4454,7 +4569,7 @@ impl<'a> FnGen<'a> {
         if is_gopt(ty) {
             // G3: widen the payload (and the Result error); the unused payload stays zero
             let xt = g_arg(ty).to_string();
-            let t = self.op(format!("extractvalue {} {}, 0", st(ty, false), x.a))?;
+            let t = self.unpack_sum_tag(ty, false, &x.a)?;
             let mut acc = self.op(format!("insertvalue {} zeroinitializer, i1 {}, 0", st(ty, true), t))?;
             if xt != "unit" {
                 // LB8: the Ok slot of Result<(), E> is zero-sized
@@ -4580,9 +4695,8 @@ impl<'a> FnGen<'a> {
             // G3: only the active payload is compared
             // SD-LANG-5 (R-6e-30c): `c == false` compares two code values (`Option` / `Result` `==` in code)
             let xt = g_arg(ty).to_string();
-            let tc = st(ty, c);
-            let tl = self.op(format!("extractvalue {} {}, 0", tc, l.a))?;
-            let tr = self.op(format!("extractvalue {} {}, 0", tc, r.a))?;
+            let tl = self.unpack_sum_tag(ty, c, &l.a)?;
+            let tr = self.unpack_sum_tag(ty, c, &r.a)?;
             let te = self.op(format!("icmp eq i1 {}, {}", tl, tr))?;
             let pe = if xt == "unit" {
                 "true".to_string() // LB8
@@ -5707,8 +5821,8 @@ impl<'a> FnGen<'a> {
                 self.views = true;
                 self.begin_temps();
                 let v = self.ev(&x.value, false)?;
-                let src = format!("{{ i1, {ARR} }}");
-                let tag = self.op(format!("extractvalue {src} {}, 0", v.a))?;
+                let src = crate::llvmgen::st("option<string>", false);
+                let tag = self.unpack_sum_tag("option<string>", false, &v.a)?;
                 let data = self.op(format!("extractvalue {src} {}, 1, 0", v.a))?;
                 let len = self.op(format!("extractvalue {src} {}, 1, 1", v.a))?;
                 // on None the view keeps an empty payload, not the source's bytes
@@ -9757,9 +9871,9 @@ impl<'a> FnGen<'a> {
                     return Ok(V::with_b(Kind::Opt, present, value));
                 }
                 let ty = need_ty(&e.ty)?;
-                let opt = st(ty, false);
-                let tag = self.op(format!("insertvalue {opt} zeroinitializer, i1 {present}, 0"))?;
-                let result = self.op(format!("insertvalue {opt} {tag}, {lt} {value}, 1"))?;
+                let tag = self.insert_sum_tag(ty, false, "zeroinitializer", &present)?;
+                let value = self.unpack(&value, elem, false)?;
+                let result = self.put(&tag, ty, 1, &value, elem, false)?;
                 return Ok(V::agg(result, ty));
             }
             _ => return Err(g6_diag_err(e.line, e.col)),
@@ -9866,12 +9980,13 @@ impl<'a> FnGen<'a> {
             } else if elem == "f64" {
                 self.op(format!("bitcast i64 {} to double", x))? // R-6z1-9 Option<f64>: { i1, double }
             } else {
-                self.op(format!("icmp ne i64 {}, 0", x))? // Option<bool>: { i1, i1 }
+                self.op(format!("icmp ne i64 {}, 0", x))?
             };
             let ety = need_ty(&e.ty)?.to_string();
-            let tt_ = st(&ety, false);
-            let a0 = self.op(format!("insertvalue {} zeroinitializer, i1 {}, 0", tt_, t1))?;
-            let a1 = self.op(format!("insertvalue {} {}, {} {}, 1", tt_, a0, lty(g_arg(&ety)), x1))?;
+            let payload = g_arg(&ety);
+            let a0 = self.insert_sum_tag(&ety, false, "zeroinitializer", &t1)?;
+            let x1 = self.unpack(&x1, payload, false)?;
+            let a1 = self.put(&a0, &ety, 1, &x1, payload, false)?;
             return Ok(V::agg(a1, &ety));
         }
         if matches!(n, "proc_wait" | "proc_kill" | "net_close" | "net_listener_close" | "ev_close") {
@@ -10122,7 +10237,7 @@ impl<'a> FnGen<'a> {
                         // a value error (i64, bool, value enum / struct) is stored in its native (code form) layout
                         if payload == "i64" || !pos { self.g9_real(arg, Some(payload))? } else { self.cev(arg)? }
                     };
-                    if pos { raw = self.op(format!("insertvalue {} {raw}, i1 true, 0", lty(ty)))?; }
+                    if pos { raw = self.insert_sum_tag(ty, false, &raw, "true")?; }
                     raw = self.put(&raw, ty, idx, &v, payload, false)?;
                 }
                 self.spill(&V::agg(raw, ty))
@@ -10274,13 +10389,13 @@ impl<'a> FnGen<'a> {
                 }
                 if x.arg.is_none() && x.name == "Ok" {
                     // LB8 R-6g7-1: Ok(())
-                    let r = self.op(format!("insertvalue {} zeroinitializer, i1 true, 0", st(gt, false)))?;
+                    let r = self.insert_sum_tag(gt, false, "zeroinitializer", "true")?;
                     return Ok(V::agg(r, gt));
                 }
                 let a = x.arg.as_ref().ok_or_else(|| "llvmgen: constructor without argument".to_string())?;
                 if x.name == "Some" || x.name == "Ok" {
                     let xv = self.g9_real(a, Some(&px))?;
-                    let acc = self.op(format!("insertvalue {} zeroinitializer, i1 true, 0", st(gt, false)))?;
+                    let acc = self.insert_sum_tag(gt, false, "zeroinitializer", "true")?;
                     let r = self.put(&acc, gt, 1, &xv, &px, false)?;
                     return Ok(V::agg(r, gt));
                 }
@@ -11086,7 +11201,7 @@ impl<'a> FnGen<'a> {
                     let operand = arg(a, 0)?;
                     let ty = need_ty(expr_ty(operand))?;
                     let ptr = self.cx(operand)?;
-                    let tag = self.op(format!("load i1, ptr {ptr}"))?;
+                    let tag = self.load_sum_tag(ty, &ptr)?;
                     if matches!(n, "is_some" | "is_ok") { return Ok(V::new(Kind::I1, tag)); }
                     let err = n == "err_val";
                     let msg = match n { "some_val" => "some_val of None", "ok_val" => "ok_val of Err", _ => "err_val of Ok" };
@@ -12330,7 +12445,7 @@ fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if t.starts_with("result<") && g9_walks(g_error(t)) {
         let tl = st(t, false);
         let g0 = g9_gep(g, &tl, p, 0)?;
-        let tag = g.op(format!("load i1, ptr {}", g0))?;
+        let tag = g.load_sum_tag(t, &g0)?;
         let yes = g.label("gwy");
         let no = g.label("gwn");
         let end = g.label("gwe");
@@ -12355,7 +12470,7 @@ fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
         }
         let tl = st(t, false);
         let g0 = g9_gep(g, &tl, p, 0)?;
-        let tag = g.op(format!("load i1, ptr {}", g0))?;
+        let tag = g.load_sum_tag(t, &g0)?;
         let pl = g9_gep(g, &tl, p, 1)?;
         let lcur = g.cur.clone();
         let yes = g.label("gwy");
@@ -12432,9 +12547,9 @@ fn g9_eq_val(g: &mut FnGen, t: &str, pa: &str, pb: &str) -> R<String> {
         let tl = st(t, false);
         let x = g_arg(t);
         let ga = g9_gep(g, &tl, pa, 0)?;
-        let ta = g.op(format!("load i1, ptr {}", ga))?;
+        let ta = g.load_sum_tag(t, &ga)?;
         let gb = g9_gep(g, &tl, pb, 0)?;
-        let tb = g.op(format!("load i1, ptr {}", gb))?;
+        let tb = g.load_sum_tag(t, &gb)?;
         let te = g.op(format!("icmp eq i1 {}, {}", ta, tb))?;
         let lcur = g.cur.clone();
         let l1 = g.label("gqa");
@@ -12865,7 +12980,8 @@ define internal void @pruv_UNIT_value_free(ptr %value) {
 const OPT_TEXT_VALUE_FREE: &str = "
 define internal void @pruv_UNIT_value_free(ptr %value) {
 entry:
-  %tag = load i1, ptr %value
+  %rawtag = load i8, ptr %value
+  %tag = icmp ne i8 %rawtag, 0
   br i1 %tag, label %free, label %exit
 free:
   %datap = getelementptr { i1, { ptr, i64, i64 } }, ptr %value, i32 0, i32 1, i32 0
@@ -13748,7 +13864,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
         && !host_unsupported_ext(f, tt)
         && (host || !host_owned_result_record(tt, &f.ret))
-        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some()))
+        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
@@ -14045,7 +14161,7 @@ pub fn gen_llvm_with_specializations(
         // P12a: only a host entry or a foreign fn is a host boundary; a module `pub` function is internal
         // An owned Rust entry has no C layout even when a record also contains narrow fields.
         let owned_host = mark.is_some_and(|m| m.host_entry)
-            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() })
+            && (std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| { let tt = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog)); sealed_record(tt, if t.starts_with("option<") { g_arg(t) } else { t }).is_some() || host_enum(tt,t).is_some() || host_tuple(tt,t).is_some() || host_record_result(tt,t).is_some() })
                 || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
@@ -14534,7 +14650,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some())) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = m.record_checks || enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some())) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();
@@ -14607,9 +14723,9 @@ fn gen_llvm_body(
             ""
         },
         if alloc_narrow { "declare noalias ptr @pruv_alloc_narrow(i64, i64, i64, i64) nounwind\n" } else { "" },
-        if enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
+        if m.record_checks || enum_inputs || host_fields("bool") || uses_array_type(prog, "array_bool") || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "vec<bool>")) { DECLS_BOOL } else { "" },
         if has_str { DECLS_STR } else { "" },
-        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || host_map_param(f, p).is_some() || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
+        format!("{}{}", if m.uses_repr { DECLS_REPR } else { "" }, if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.ty == "vec<f64>")) || m.record_checks || enum_inputs || prog.functions.iter().enumerate().any(|(i, f)| f.params.iter().any(|p| crate::gtype::key_is_owned_descriptor(&p.ty) || hosts.get(i) == Some(&true) && (host_vec_struct(&tt, &p.ty).is_some() || host_state(&tt, p).is_some() || host_vec_string(f, p) || host_map_param(f, p).is_some() || p.take && p.ty == "array_u8"))) { "declare void @pruv_owned_check_v1(ptr, i64, i64)\n" } else { "" }), // G3
         format!("{}{}",
             if m.track_handoffs || !tt.g9_boxed.is_empty() || !m.vec_elems.is_empty() { DECLS_NODE } else { "" },
             if !m.vec_elems.is_empty() && !m.overlap { "declare { i64, i1 } @llvm.umul.with.overflow.i64(i64, i64)\n" } else { "" }),

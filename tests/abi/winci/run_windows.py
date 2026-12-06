@@ -108,6 +108,7 @@ def main():
                              ("p12e_tuple", "c_caller_p12e"), ("p12g_vec", "c_caller_p12g"),
                              ("p12g_str", "c_caller_p12g_str"), ("p12g_svec", "c_caller_p12g_svec"),
                              ("p12g_state", "c_caller_p12g_state"), ("p12g_enum", "c_caller_p12g_enum"),
+                             ("p12g_option", "c_caller_p12g_option"),
                              ("p12g_tuple", "c_caller_p12g_tuple")):
             if a.skip_c or stem not in stems:
                 continue
@@ -145,6 +146,11 @@ def main():
                         for mode, reason in (("tag", "enum"), ("descriptor", "len of owned buffer"),
                                              ("utf8", "str UTF-8"), ("bool", "bool 0..=1"), ("overlap", "overlaps"),
                                              ("requires", "requires violated: crate::keep")):
+                            rc, so, se = run([str(exe), mode])
+                            rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
+                    if stem == "p12g_option":
+                        for mode, reason in (("enum", "record tag or pointer"), ("option", "record tag or pointer"),
+                                             ("bool", "bool 0..=1"), ("overlap", "overlapping argument storage")):
                             rc, so, se = run([str(exe), mode])
                             rows.append((f"{caller}({mode})", "OK" if rc == 101 and not so and reason in se else "FAIL", tail(so, se)))
                     if stem == "p12g_state":

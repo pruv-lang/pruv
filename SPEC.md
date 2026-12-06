@@ -2420,9 +2420,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   owns the moved-out result without a copy. A `Vec<String>` field is exposed as
   `::std::vec::Vec<::std::string::String>`. Its length and the length of each string must be at most
   2^40, as in R-6d-1. The entry trusts those length bounds for the returned field.
-  A `HashMap` field, a nested-collection element and deeper nesting remain
-  `type/entry_signature`. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
-  LLVM also accepts vectors of plain scalar-field records. Other aggregate vector elements require Rust. Legacy mode is unchanged.
+  A `HashMap` field and other nested collections outside R-6p-21 remain `type/entry_signature`. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
+  LLVM also accepts vectors of plain scalar-field records. R-6p-21 adds native record results and nested record vector fields. Legacy mode is unchanged.
   The entry may also return a non-generic enum `E` whose payload fields are plain values, `Vec<i64>`,
   `Vec<bool>` or such a struct `R` without a `Vec<String>` field, with at least one of the owned kinds
   (`Vec<String>` payloads stay `type/foreign_owned_type` at the enum declaration). The Rust entry returns `E` by value
@@ -2440,7 +2439,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   owned aggregate (a `[bool]` or `str` field, a generic struct) is not covered by this rule (an `[i64]` field
   is covered since L-gaps 13, [accept](tests/spec/lgaps13_entry_i64_buffer.pruv)); it keeps
   the plain-value and R-6e-6 entry rules and is otherwise `type/entry_signature`.
-  `raw_entries` "c" and the LLVM backend reject it with `codegen/unsupported_type`.
+  R-6p-21 admits eligible LLVM records as read and take parameters, including records with a `Vec<S>` field on both backends.
+  Other owned aggregates retain `codegen/unsupported_type` on LLVM and under `raw_entries` "c".
 - R-6f-7 **Borrowed view entry results (LGAP-CONTRACT LG-3, 2026-12-04).** In explicit mode a root `pub` non-generic
   host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
   non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
@@ -5016,7 +5016,7 @@ read by the checker, the verifier and both backends.
   a final `pruv_owned_v1 *out` written only on normal return. Elements have the LLVM
   struct layout in declaration order, including alignment padding and trailing padding.
   S is a nonempty public non-generic record without effective invariants. R-6p-16 also admits S inline and as a vector element in enum payloads. Supported fields are integer
-  scalars, one-byte booleans, and String or [u8] descriptors. Under all trust modes the wrapper
+  scalars, one-byte booleans, String or [u8] descriptors, and the fields specified in R-6p-21. For the flat fields covered here, under all trust modes the wrapper
   checks all outer descriptors, then each initialized element's bool bytes, nested descriptors
   and UTF-8 strings. With an `inout` array or record in the same signature, each element's String
   and [u8] buffer (data through capacity) must not overlap any inout region either; an overlap is a
@@ -5178,6 +5178,35 @@ read by the checker, the verifier and both backends.
   [sdl34_tz_jump_past.pruv](tests/must_reject/sdl34_tz_jump_past.pruv) (a jump one byte past the hit,
   `verify/invariant_entry`); spec reject [r6p_20c_tz_next_bit.pruv](tests/spec/r6p_20c_tz_next_bit.pruv).
 
+- R-6p-21 **Option, enum and vector fields in LLVM entry records.** A nonempty public non-generic
+  R-6p-14 record without effective invariants may have a public non-generic fieldless enum or an
+  enum with R-6p-16 owned payloads, an Option of i64, bool, String or S, or a Vec of i64, bool,
+  String or S, where S is an eligible record. The record uses the same native layout as a read
+  parameter through `const S *`, a take parameter through `S *`, a result through a final `S *out`,
+  or a `Vec<S>` element. LLVM lays out fields in declaration order with natural alignment.
+  A fieldless enum is its zero-based i64 tag. An owned enum aligns the variant union to eight
+  bytes after that tag. An option has a one-byte tag (0 None, 1 Some), the payload at the payload's natural alignment
+  after it (byte 1 for a bool, byte 8 for an 8-aligned payload) and size
+  `round_up(align + sizeof(payload), align)`, the same layout as LLVM `{ i1, T }`; a tag above 1 is
+  a representation failure. String, [u8] and Vec use
+  R-6p-11 descriptors. Vector element size and alignment follow the element's native layout.
+  Under every trust mode, validate tags before inspecting active payloads, then descriptors in
+  field order and initialized vector elements (including their tags and descriptors). Check bool
+  bytes before String UTF-8. Then check each active allocation through its full capacity in bytes,
+  including spare capacity, against inout regions and other active owned buffers. Representation
+  and overlap failures exit 101 before ownership transfer and release nothing. None and inactive
+  variants leave their payload bytes unexamined. Cleanup visits active owned fields in declaration
+  order and only the initialized prefix of a vector before releasing its outer allocation.
+  C11 emits layouts and cleanup helpers. LLVM Rust bindings use `#[repr(C, i64)]` for tagged
+  enum payloads and `#[repr(C, u8)]` for options, and drop only the active fields. Rust backend entries expose ordinary Rust types.
+  An entry record made only of integers, bools and `Option<i64|bool>` fields keeps its word ABI
+  (R-6p-3); the same record reached as a field, vector element or enum payload uses this layout.
+  A path back to the same record, including through Option, Vec or enum payloads, is rejected
+  with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
+  fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only
+  integer, bool, String and [u8] fields.
+  Tests: [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py).
+
 ## 6q. For loops (P4)
 ```
 fn sum(a: ref [u16], n: u32) -> u64
@@ -5192,6 +5221,7 @@ fn sum(a: ref [u16], n: u32) -> u64
 ```
 The parser lowers each `for` to a `while` in a scope of its own (`if true { let ..; while .. }`), so drops, borrow
 write-back, invariants and the cost bound take the `while` path. `for` is contextual at the start of a statement.
+
 
 - R-6q-1 **Numeric ranges.** `for i in a..b invariant <bool>* { body }` runs `body` for `i = a, a+1, .., b-1` and
   not at all when `a >= b`. `a` and `b` are evaluated once, in that order, before the first iteration, so changing a
