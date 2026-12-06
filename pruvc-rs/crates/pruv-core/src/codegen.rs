@@ -9489,7 +9489,7 @@ mod tests {
                 assert!(ir.contains(expected), "missing {expected}");
             }
             assert!(ir.contains("mul nuw nsw i64 1, 2"));
-            assert!(bindings.contains("fn pruv_abi_sample(p0: *const u16, p1: i64, p2: i64) -> i64"));
+            assert!(bindings.contains("fn pruv_abi_sample__typed(p0: *const u16, p1: i64, p2: i64) -> i64"));
             assert!(!ir.contains("call ptr @pruv_alloc_u8("));
         }
     }

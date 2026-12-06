@@ -509,6 +509,58 @@ ovl.ok:
   ret void
 }
 
+define void @pruv_abi_keep_arrays__typed(ptr %a.p, ptr %out) alwaysinline {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 2, i64 2)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_5_array_10_array__u16 zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_5_array_10_array__u16 %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_5_array_10_array__u16
+  store %pruv_t_Pruv__tup_5_array_10_array__u16 %w.6, ptr %tuple.p
+  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 2)
+  %ov.2 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8)
+  %ov.3 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 2)
+  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 2)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 8)
+  %handoff.slot.tuple$002ep$002e3 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e3, ptr %a.tuple$002ep$002e3, i64 2)
+  %result.buf = alloca %pruv_t_Pruv__tup_5_array_10_array__u16
+  call void @keep_arrays__pruv_body(ptr %result.buf, ptr %tuple.p)
+  %r = load %pruv_t_Pruv__tup_5_array_10_array__u16, ptr %result.buf
+  %w.7 = extractvalue %pruv_t_Pruv__tup_5_array_10_array__u16 %r, 0
+  %w.8 = getelementptr inbounds i64, ptr %out, i64 0
+  store { ptr, i64, i64 } %w.7, ptr %w.8
+  %w.9 = extractvalue %pruv_t_Pruv__tup_5_array_10_array__u16 %r, 1
+  %w.10 = getelementptr inbounds i64, ptr %out, i64 3
+  store { ptr, i64, i64 } %w.9, ptr %w.10
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
 define internal void @keep_rows__pruv_body(ptr %out, ptr %p.p) alwaysinline {
 entry:
   br label %start
@@ -521,6 +573,133 @@ start:
 }
 
 define void @pruv_abi_keep_rows(ptr %a.p, ptr %out) {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 32, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 1, i64 1)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %d.descriptors.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.descriptors.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.descriptors.tuple$002ep$002e0 = load i64, ptr %np.descriptors.tuple$002ep$002e0
+  br label %scan.start.descriptors.tuple$002ep$002e0
+  scan.start.descriptors.tuple$002ep$002e0:
+  br label %scan.descriptors.tuple$002ep$002e0
+  scan.descriptors.tuple$002ep$002e0:
+  %i.descriptors.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.descriptors.tuple$002ep$002e0 ], [ %next.descriptors.tuple$002ep$002e0, %item.descriptors.tuple$002ep$002e0 ]
+  %end.descriptors.tuple$002ep$002e0 = icmp eq i64 %i.descriptors.tuple$002ep$002e0, %n.descriptors.tuple$002ep$002e0
+  br i1 %end.descriptors.tuple$002ep$002e0, label %done.descriptors.tuple$002ep$002e0, label %item.descriptors.tuple$002ep$002e0
+  item.descriptors.tuple$002ep$002e0:
+  %field.descriptors.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e0, i64 %i.descriptors.tuple$002ep$002e0, i32 0
+  %field.descriptors.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e0, i64 %i.descriptors.tuple$002ep$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.descriptors.tuple$002ep$002e0.1, i64 1, i64 1)
+  %next.descriptors.tuple$002ep$002e0 = add i64 %i.descriptors.tuple$002ep$002e0, 1
+  br label %scan.descriptors.tuple$002ep$002e0
+  done.descriptors.tuple$002ep$002e0:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
+  %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
+  br label %scan.start.tuple$002ep$002e0
+  scan.start.tuple$002ep$002e0:
+  br label %scan.tuple$002ep$002e0
+  scan.tuple$002ep$002e0:
+  %i.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.tuple$002ep$002e0 ], [ %next.tuple$002ep$002e0, %item.tuple$002ep$002e0 ]
+  %end.tuple$002ep$002e0 = icmp eq i64 %i.tuple$002ep$002e0, %n.tuple$002ep$002e0
+  br i1 %end.tuple$002ep$002e0, label %done.tuple$002ep$002e0, label %item.tuple$002ep$002e0
+  item.tuple$002ep$002e0:
+  %field.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e0, i64 %i.tuple$002ep$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.tuple$002ep$002e0.0, i64 1)
+  %field.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e0, i64 %i.tuple$002ep$002e0, i32 1
+  %field.tuple$002ep$002e0.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e0.1
+  %field.tuple$002ep$002e0.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 0
+  %field.tuple$002ep$002e0.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e0.1.d, i64 %field.tuple$002ep$002e0.1.n)
+  %next.tuple$002ep$002e0 = add i64 %i.tuple$002ep$002e0, 1
+  br label %scan.tuple$002ep$002e0
+  done.tuple$002ep$002e0:
+  %v.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %d.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 0
+  %n.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 1
+  call void @pruv_check_bool(ptr %d.tuple$002ep$002e3, i64 %n.tuple$002ep$002e3)
+  %d.overlap.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.overlap.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.overlap.tuple$002ep$002e0 = load i64, ptr %np.overlap.tuple$002ep$002e0
+  br label %scan.start.overlap.tuple$002ep$002e0
+  scan.start.overlap.tuple$002ep$002e0:
+  br label %scan.overlap.tuple$002ep$002e0
+  scan.overlap.tuple$002ep$002e0:
+  %i.overlap.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.overlap.tuple$002ep$002e0 ], [ %next.overlap.tuple$002ep$002e0, %latch.overlap.tuple$002ep$002e0 ]
+  %end.overlap.tuple$002ep$002e0 = icmp eq i64 %i.overlap.tuple$002ep$002e0, %n.overlap.tuple$002ep$002e0
+  br i1 %end.overlap.tuple$002ep$002e0, label %done.overlap.tuple$002ep$002e0, label %item.overlap.tuple$002ep$002e0
+  item.overlap.tuple$002ep$002e0:
+  %field.overlap.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 0
+  %field.overlap.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 1
+  %field.overlap.tuple$002ep$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e0.1
+  %field.overlap.tuple$002ep$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 0
+  %field.overlap.tuple$002ep$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 2
+  %ovf.overlap.tuple$002ep$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
+  br i1 %ovf.overlap.tuple$002ep$002e0.1.0, label %ovf.overlap.tuple$002ep$002e0.1.0.bad, label %ovf.overlap.tuple$002ep$002e0.1.0.ok
+  ovf.overlap.tuple$002ep$002e0.1.0.bad:
+  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
+  unreachable
+  ovf.overlap.tuple$002ep$002e0.1.0.ok:
+  %ovf.overlap.tuple$002ep$002e0.1.1 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
+  br i1 %ovf.overlap.tuple$002ep$002e0.1.1, label %ovf.overlap.tuple$002ep$002e0.1.1.bad, label %ovf.overlap.tuple$002ep$002e0.1.1.ok
+  ovf.overlap.tuple$002ep$002e0.1.1.bad:
+  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
+  unreachable
+  ovf.overlap.tuple$002ep$002e0.1.1.ok:
+  br label %latch.overlap.tuple$002ep$002e0
+  latch.overlap.tuple$002ep$002e0:
+  %next.overlap.tuple$002ep$002e0 = add i64 %i.overlap.tuple$002ep$002e0, 1
+  br label %scan.overlap.tuple$002ep$002e0
+  done.overlap.tuple$002ep$002e0:
+  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
+  %ov.3 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
+  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
+  %handoff.slot.tuple$002ep$002e3 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e3, ptr %a.tuple$002ep$002e3, i64 1)
+  %result.buf = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
+  call void @keep_rows__pruv_body(ptr %result.buf, ptr %tuple.p)
+  %r = load %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r, ptr %result.buf
+  %w.7 = extractvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %r, 0
+  %w.8 = getelementptr inbounds i64, ptr %out, i64 0
+  store { ptr, i64, i64 } %w.7, ptr %w.8
+  %w.9 = extractvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %r, 1
+  %w.10 = getelementptr inbounds i64, ptr %out, i64 3
+  store { ptr, i64, i64 } %w.9, ptr %w.10
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
+define void @pruv_abi_keep_rows__typed(ptr %a.p, ptr %out) alwaysinline {
 entry:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
@@ -724,6 +903,72 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_read_rows__typed(ptr %a.p) alwaysinline {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 32, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 1, i64 1)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %d.descriptors.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.descriptors.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.descriptors.tuple$002ep$002e0 = load i64, ptr %np.descriptors.tuple$002ep$002e0
+  br label %scan.start.descriptors.tuple$002ep$002e0
+  scan.start.descriptors.tuple$002ep$002e0:
+  br label %scan.descriptors.tuple$002ep$002e0
+  scan.descriptors.tuple$002ep$002e0:
+  %i.descriptors.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.descriptors.tuple$002ep$002e0 ], [ %next.descriptors.tuple$002ep$002e0, %item.descriptors.tuple$002ep$002e0 ]
+  %end.descriptors.tuple$002ep$002e0 = icmp eq i64 %i.descriptors.tuple$002ep$002e0, %n.descriptors.tuple$002ep$002e0
+  br i1 %end.descriptors.tuple$002ep$002e0, label %done.descriptors.tuple$002ep$002e0, label %item.descriptors.tuple$002ep$002e0
+  item.descriptors.tuple$002ep$002e0:
+  %field.descriptors.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e0, i64 %i.descriptors.tuple$002ep$002e0, i32 0
+  %field.descriptors.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e0, i64 %i.descriptors.tuple$002ep$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.descriptors.tuple$002ep$002e0.1, i64 1, i64 1)
+  %next.descriptors.tuple$002ep$002e0 = add i64 %i.descriptors.tuple$002ep$002e0, 1
+  br label %scan.descriptors.tuple$002ep$002e0
+  done.descriptors.tuple$002ep$002e0:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
+  %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
+  br label %scan.start.tuple$002ep$002e0
+  scan.start.tuple$002ep$002e0:
+  br label %scan.tuple$002ep$002e0
+  scan.tuple$002ep$002e0:
+  %i.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.tuple$002ep$002e0 ], [ %next.tuple$002ep$002e0, %item.tuple$002ep$002e0 ]
+  %end.tuple$002ep$002e0 = icmp eq i64 %i.tuple$002ep$002e0, %n.tuple$002ep$002e0
+  br i1 %end.tuple$002ep$002e0, label %done.tuple$002ep$002e0, label %item.tuple$002ep$002e0
+  item.tuple$002ep$002e0:
+  %field.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e0, i64 %i.tuple$002ep$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.tuple$002ep$002e0.0, i64 1)
+  %field.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e0, i64 %i.tuple$002ep$002e0, i32 1
+  %field.tuple$002ep$002e0.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e0.1
+  %field.tuple$002ep$002e0.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 0
+  %field.tuple$002ep$002e0.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e0.1.d, i64 %field.tuple$002ep$002e0.1.n)
+  %next.tuple$002ep$002e0 = add i64 %i.tuple$002ep$002e0, 1
+  br label %scan.tuple$002ep$002e0
+  done.tuple$002ep$002e0:
+  %v.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %d.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 0
+  %n.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 1
+  call void @pruv_check_bool(ptr %d.tuple$002ep$002e3, i64 %n.tuple$002ep$002e3)
+  %r = call i64 @read_rows__pruv_body(ptr %tuple.p)
+  ret i64 %r
+}
+
 define internal i64 @read_text__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
 entry:
   br label %start
@@ -758,6 +1003,29 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_read_text__typed(ptr %a.p) alwaysinline {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
+  %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
+  %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
+  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %r = call i64 @read_text__pruv_body(ptr %tuple.p)
+  ret i64 %r
+}
+
 define internal void @keep_text__pruv_body(ptr %out, ptr %p.p) alwaysinline {
 entry:
   br label %start
@@ -770,6 +1038,49 @@ start:
 }
 
 define void @pruv_abi_keep_text(ptr %a.p, ptr %out) {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
+  %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
+  %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
+  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %out, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  br i1 %ov.or.1, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.7, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
+  %result.buf = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  call void @keep_text__pruv_body(ptr %result.buf, ptr %tuple.p)
+  %r = load %pruv_t_Pruv__tup_6_string_3_i64, ptr %result.buf
+  %w.7 = extractvalue %pruv_t_Pruv__tup_6_string_3_i64 %r, 0
+  %w.8 = getelementptr inbounds i64, ptr %out, i64 0
+  store { ptr, i64, i64 } %w.7, ptr %w.8
+  %w.9 = extractvalue %pruv_t_Pruv__tup_6_string_3_i64 %r, 1
+  %w.10 = getelementptr inbounds i64, ptr %out, i64 3
+  store i64 %w.9, ptr %w.10
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
+define void @pruv_abi_keep_text__typed(ptr %a.p, ptr %out) alwaysinline {
 entry:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
@@ -847,6 +1158,20 @@ entry:
   ret void
 }
 
+define void @pruv_abi_make_text__typed(ptr %out) alwaysinline {
+entry:
+  %result.buf = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  call void @make_text__pruv_body(ptr %result.buf)
+  %r = load %pruv_t_Pruv__tup_6_string_3_i64, ptr %result.buf
+  %w.1 = extractvalue %pruv_t_Pruv__tup_6_string_3_i64 %r, 0
+  %w.2 = getelementptr inbounds i64, ptr %out, i64 0
+  store { ptr, i64, i64 } %w.1, ptr %w.2
+  %w.3 = extractvalue %pruv_t_Pruv__tup_6_string_3_i64 %r, 1
+  %w.4 = getelementptr inbounds i64, ptr %out, i64 3
+  store i64 %w.3, ptr %w.4
+  ret void
+}
+
 define internal i64 @read_pair__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
 entry:
   br label %start
@@ -882,6 +1207,30 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_read_pair__typed(ptr %a.p) alwaysinline {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 8, i64 8)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
+  %r = call i64 @read_pair__pruv_body(ptr %tuple.p)
+  ret i64 %r
+}
+
 define internal void @keep_pair__pruv_body(ptr %out, ptr %p.p, i1 %p.ok) alwaysinline {
 entry:
   br label %start
@@ -893,7 +1242,7 @@ start:
   ret void
 }
 
-define internal void @keep_pair__pruv_entry(ptr %out, ptr %p.p, i1 %p.ok) {
+define internal void @keep_pair__pruv_entry(ptr %out, ptr %p.p, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -910,6 +1259,59 @@ ok.1:
 }
 
 define void @pruv_abi_keep_pair(ptr %a.p, i64 %a.ok, ptr %out) {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 8, i64 8)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
+  %c.ok = icmp ne i64 %a.ok, 0
+  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
+  %ov.2 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
+  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.10, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
+  %handoff.slot.tuple$002ep$002e3 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e3, ptr %a.tuple$002ep$002e3, i64 8)
+  %result.buf = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  call void @keep_pair__pruv_entry(ptr %result.buf, ptr %tuple.p, i1 %c.ok)
+  %r = load %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r, ptr %result.buf
+  %w.7 = extractvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %r, 0
+  %w.8 = getelementptr inbounds i64, ptr %out, i64 0
+  store { ptr, i64, i64 } %w.7, ptr %w.8
+  %w.9 = extractvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %r, 1
+  %w.10 = getelementptr inbounds i64, ptr %out, i64 3
+  store { ptr, i64, i64 } %w.9, ptr %w.10
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
+define void @pruv_abi_keep_pair__typed(ptr %a.p, i64 %a.ok, ptr %out) alwaysinline {
 entry:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
@@ -1011,6 +1413,46 @@ ovl.ok:
   ret i64 %r
 }
 
+define i64 @pruv_abi_overlap__typed(ptr %a.b.a, i64 %a.b.n, ptr %a.p) alwaysinline {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 8, i64 8)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.13)
+  unreachable
+len.ok.0:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
+  %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.p, i64 48, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  br i1 %ov.or.2, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.12, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %tuple.p)
+  ret i64 %r
+}
+
 define internal i1 @read_flag__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
 entry:
   br label %start
@@ -1021,6 +1463,37 @@ start:
 }
 
 define i64 @pruv_abi_read_flag(ptr %a.p) {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_6_string_4_bool zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ule i64 %w.5, 1
+  %w.7 = icmp ne i64 %w.5, 0
+  %w.8 = insertvalue %pruv_t_Pruv__tup_6_string_4_bool %w.3, i1 %w.7, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_4_bool
+  store %pruv_t_Pruv__tup_6_string_4_bool %w.8, ptr %tuple.p
+  %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
+  %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
+  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  br i1 %w.6, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.5, ptr @.str.14)
+  unreachable
+enum.ok0:
+  %r = call i1 @read_flag__pruv_body(ptr %tuple.p)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
+define i64 @pruv_abi_read_flag__typed(ptr %a.p) alwaysinline {
 entry:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
@@ -1133,6 +1606,47 @@ enum.ok0:
   ret i64 %r
 }
 
+define i64 @pruv_abi_inspect__typed(ptr %a.p) alwaysinline {
+entry:
+  %a.tuple$002ep$002e4 = getelementptr i64, ptr %a.p, i64 4
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e4, i64 1, i64 1)
+  %owned.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
+  %owned.tuple$002ep$002e4.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e4, 0
+  %owned.tuple$002ep$002e4.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e4, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Coords zeroinitializer, i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Coords %w.3, i64 %w.5, 1
+  %w.7 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string zeroinitializer, %pruv_t_Coords %w.6, 0
+  %w.8 = getelementptr inbounds i64, ptr %a.p, i64 2
+  %w.9 = load i64, ptr %w.8
+  %w.10 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool zeroinitializer, i64 %w.9, 0
+  %w.11 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.12 = load i64, ptr %w.11
+  %w.13 = icmp ule i64 %w.12, 1
+  %w.14 = icmp ne i64 %w.12, 0
+  %w.15 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.10, i1 %w.14, 1
+  %w.16 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.7, %pruv_t_Pruv__tup_3_i64_4_bool %w.15, 1
+  %w.17 = getelementptr inbounds i64, ptr %a.p, i64 4
+  %w.18 = load { ptr, i64, i64 }, ptr %w.17
+  %w.19 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.16, { ptr, i64, i64 } %w.18, 2
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
+  %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
+  %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
+  %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
+  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e4, i64 %n.tuple$002ep$002e4)
+  br i1 %w.13, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
+  unreachable
+enum.ok0:
+  %r = call i64 @inspect__pruv_body(ptr %tuple.p)
+  ret i64 %r
+}
+
 define internal void @make_mixed__pruv_body(ptr %out) alwaysinline {
 entry:
   br label %start
@@ -1185,6 +1699,32 @@ entry:
   ret void
 }
 
+define void @pruv_abi_make_mixed__typed(ptr %out) alwaysinline {
+entry:
+  %result.buf = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  call void @make_mixed__pruv_body(ptr %result.buf)
+  %r = load %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string, ptr %result.buf
+  %w.1 = extractvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %r, 0
+  %w.2 = extractvalue %pruv_t_Coords %w.1, 0
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue %pruv_t_Coords %w.1, 1
+  %w.5 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.4, ptr %w.5
+  %w.6 = extractvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %r, 1
+  %w.7 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.6, 0
+  %w.8 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.7, ptr %w.8
+  %w.9 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.6, 1
+  %w.10 = zext i1 %w.9 to i64
+  %w.11 = getelementptr inbounds i64, ptr %out, i64 3
+  store i64 %w.10, ptr %w.11
+  %w.12 = extractvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %r, 2
+  %w.13 = getelementptr inbounds i64, ptr %out, i64 4
+  store { ptr, i64, i64 } %w.12, ptr %w.13
+  ret void
+}
+
 define internal i64 @cross__pruv_body(ptr %p.p, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
@@ -1196,6 +1736,62 @@ start:
 }
 
 define i64 @pruv_abi_cross(ptr %a.p, ptr %a.other) {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.other, i64 1, i64 1)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %owned.other = load { ptr, i64, i64 }, ptr %a.other
+  %owned.other.data = extractvalue { ptr, i64, i64 } %owned.other, 0
+  %owned.other.cap = extractvalue { ptr, i64, i64 } %owned.other, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
+  %v.other = load { ptr, i64, i64 }, ptr %a.other
+  %d.other = extractvalue { ptr, i64, i64 } %v.other, 0
+  %n.other = extractvalue { ptr, i64, i64 } %v.other, 1
+  call void @pruv_check_utf8(ptr %d.other, i64 %n.other)
+  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.other, i64 24, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %a.other, i64 24, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
+  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
+  %ov.5 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1, ptr %owned.other.data, i64 %owned.other.cap, i64 1)
+  %ov.6 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8, ptr %owned.other.data, i64 %owned.other.cap, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  %ov.or.5 = or i1 %ov.or.4, %ov.5
+  %ov.or.6 = or i1 %ov.or.5, %ov.6
+  br i1 %ov.or.6, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.16, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
+  %handoff.slot.tuple$002ep$002e3 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e3, ptr %a.tuple$002ep$002e3, i64 8)
+  %r = call i64 @cross__pruv_body(ptr %tuple.p, ptr %a.other)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
+define i64 @pruv_abi_cross__typed(ptr %a.p, ptr %a.other) alwaysinline {
 entry:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
@@ -1497,6 +2093,240 @@ ovl.ok:
   ret i64 %r
 }
 
+define i64 @pruv_abi_two_rows__typed(ptr %a.p) alwaysinline {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 32, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e3, i64 32, i64 8)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
+  %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
+  %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
+  %d.descriptors.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.descriptors.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.descriptors.tuple$002ep$002e0 = load i64, ptr %np.descriptors.tuple$002ep$002e0
+  br label %scan.start.descriptors.tuple$002ep$002e0
+  scan.start.descriptors.tuple$002ep$002e0:
+  br label %scan.descriptors.tuple$002ep$002e0
+  scan.descriptors.tuple$002ep$002e0:
+  %i.descriptors.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.descriptors.tuple$002ep$002e0 ], [ %next.descriptors.tuple$002ep$002e0, %item.descriptors.tuple$002ep$002e0 ]
+  %end.descriptors.tuple$002ep$002e0 = icmp eq i64 %i.descriptors.tuple$002ep$002e0, %n.descriptors.tuple$002ep$002e0
+  br i1 %end.descriptors.tuple$002ep$002e0, label %done.descriptors.tuple$002ep$002e0, label %item.descriptors.tuple$002ep$002e0
+  item.descriptors.tuple$002ep$002e0:
+  %field.descriptors.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e0, i64 %i.descriptors.tuple$002ep$002e0, i32 0
+  %field.descriptors.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e0, i64 %i.descriptors.tuple$002ep$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.descriptors.tuple$002ep$002e0.1, i64 1, i64 1)
+  %next.descriptors.tuple$002ep$002e0 = add i64 %i.descriptors.tuple$002ep$002e0, 1
+  br label %scan.descriptors.tuple$002ep$002e0
+  done.descriptors.tuple$002ep$002e0:
+  %d.descriptors.tuple$002ep$002e3 = load ptr, ptr %a.tuple$002ep$002e3
+  %np.descriptors.tuple$002ep$002e3 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3, i32 0, i32 1
+  %n.descriptors.tuple$002ep$002e3 = load i64, ptr %np.descriptors.tuple$002ep$002e3
+  br label %scan.start.descriptors.tuple$002ep$002e3
+  scan.start.descriptors.tuple$002ep$002e3:
+  br label %scan.descriptors.tuple$002ep$002e3
+  scan.descriptors.tuple$002ep$002e3:
+  %i.descriptors.tuple$002ep$002e3 = phi i64 [ 0, %scan.start.descriptors.tuple$002ep$002e3 ], [ %next.descriptors.tuple$002ep$002e3, %item.descriptors.tuple$002ep$002e3 ]
+  %end.descriptors.tuple$002ep$002e3 = icmp eq i64 %i.descriptors.tuple$002ep$002e3, %n.descriptors.tuple$002ep$002e3
+  br i1 %end.descriptors.tuple$002ep$002e3, label %done.descriptors.tuple$002ep$002e3, label %item.descriptors.tuple$002ep$002e3
+  item.descriptors.tuple$002ep$002e3:
+  %field.descriptors.tuple$002ep$002e3.0 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e3, i64 %i.descriptors.tuple$002ep$002e3, i32 0
+  %field.descriptors.tuple$002ep$002e3.1 = getelementptr %pruv_t_Row, ptr %d.descriptors.tuple$002ep$002e3, i64 %i.descriptors.tuple$002ep$002e3, i32 1
+  call void @pruv_owned_check_v1(ptr %field.descriptors.tuple$002ep$002e3.1, i64 1, i64 1)
+  %next.descriptors.tuple$002ep$002e3 = add i64 %i.descriptors.tuple$002ep$002e3, 1
+  br label %scan.descriptors.tuple$002ep$002e3
+  done.descriptors.tuple$002ep$002e3:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load { ptr, i64, i64 }, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.6, ptr %tuple.p
+  %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
+  br label %scan.start.tuple$002ep$002e0
+  scan.start.tuple$002ep$002e0:
+  br label %scan.tuple$002ep$002e0
+  scan.tuple$002ep$002e0:
+  %i.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.tuple$002ep$002e0 ], [ %next.tuple$002ep$002e0, %item.tuple$002ep$002e0 ]
+  %end.tuple$002ep$002e0 = icmp eq i64 %i.tuple$002ep$002e0, %n.tuple$002ep$002e0
+  br i1 %end.tuple$002ep$002e0, label %done.tuple$002ep$002e0, label %item.tuple$002ep$002e0
+  item.tuple$002ep$002e0:
+  %field.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e0, i64 %i.tuple$002ep$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.tuple$002ep$002e0.0, i64 1)
+  %field.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e0, i64 %i.tuple$002ep$002e0, i32 1
+  %field.tuple$002ep$002e0.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e0.1
+  %field.tuple$002ep$002e0.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 0
+  %field.tuple$002ep$002e0.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e0.1.d, i64 %field.tuple$002ep$002e0.1.n)
+  %next.tuple$002ep$002e0 = add i64 %i.tuple$002ep$002e0, 1
+  br label %scan.tuple$002ep$002e0
+  done.tuple$002ep$002e0:
+  %d.tuple$002ep$002e3 = load ptr, ptr %a.tuple$002ep$002e3
+  %np.tuple$002ep$002e3 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3, i32 0, i32 1
+  %n.tuple$002ep$002e3 = load i64, ptr %np.tuple$002ep$002e3
+  br label %scan.start.tuple$002ep$002e3
+  scan.start.tuple$002ep$002e3:
+  br label %scan.tuple$002ep$002e3
+  scan.tuple$002ep$002e3:
+  %i.tuple$002ep$002e3 = phi i64 [ 0, %scan.start.tuple$002ep$002e3 ], [ %next.tuple$002ep$002e3, %item.tuple$002ep$002e3 ]
+  %end.tuple$002ep$002e3 = icmp eq i64 %i.tuple$002ep$002e3, %n.tuple$002ep$002e3
+  br i1 %end.tuple$002ep$002e3, label %done.tuple$002ep$002e3, label %item.tuple$002ep$002e3
+  item.tuple$002ep$002e3:
+  %field.tuple$002ep$002e3.0 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e3, i64 %i.tuple$002ep$002e3, i32 0
+  call void @pruv_check_bool(ptr %field.tuple$002ep$002e3.0, i64 1)
+  %field.tuple$002ep$002e3.1 = getelementptr %pruv_t_Row, ptr %d.tuple$002ep$002e3, i64 %i.tuple$002ep$002e3, i32 1
+  %field.tuple$002ep$002e3.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e3.1
+  %field.tuple$002ep$002e3.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e3.1.v, 0
+  %field.tuple$002ep$002e3.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e3.1.v, 1
+  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e3.1.d, i64 %field.tuple$002ep$002e3.1.n)
+  %next.tuple$002ep$002e3 = add i64 %i.tuple$002ep$002e3, 1
+  br label %scan.tuple$002ep$002e3
+  done.tuple$002ep$002e3:
+  %d.overlap.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
+  %np.overlap.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
+  %n.overlap.tuple$002ep$002e0 = load i64, ptr %np.overlap.tuple$002ep$002e0
+  br label %scan.start.overlap.tuple$002ep$002e0
+  scan.start.overlap.tuple$002ep$002e0:
+  br label %scan.overlap.tuple$002ep$002e0
+  scan.overlap.tuple$002ep$002e0:
+  %i.overlap.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.overlap.tuple$002ep$002e0 ], [ %next.overlap.tuple$002ep$002e0, %latch.overlap.tuple$002ep$002e0 ]
+  %end.overlap.tuple$002ep$002e0 = icmp eq i64 %i.overlap.tuple$002ep$002e0, %n.overlap.tuple$002ep$002e0
+  br i1 %end.overlap.tuple$002ep$002e0, label %done.overlap.tuple$002ep$002e0, label %item.overlap.tuple$002ep$002e0
+  item.overlap.tuple$002ep$002e0:
+  %field.overlap.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 0
+  %field.overlap.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 1
+  %field.overlap.tuple$002ep$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e0.1
+  %field.overlap.tuple$002ep$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 0
+  %field.overlap.tuple$002ep$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 2
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.base = load ptr, ptr %a.tuple$002ep$002e3
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.np = getelementptr i64, ptr %a.tuple$002ep$002e3, i64 1
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.n = load i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.np
+  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start
+  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start:
+  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop
+  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop:
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i = phi i64 [ 0, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start ], [ %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.next, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok ]
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.end = icmp eq i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.n
+  br i1 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.end, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.done, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.item
+  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.item:
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field = getelementptr %pruv_t_Row, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.base, i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, i32 1
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.data = load ptr, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cp = getelementptr i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field, i64 2
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cap = load i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cp
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.hit = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.data, i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cap, i64 1)
+  br i1 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.hit, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.bad, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok
+  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.bad:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok:
+  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.next = add i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, 1
+  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop
+  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.done:
+  %ovf.overlap.tuple$002ep$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
+  br i1 %ovf.overlap.tuple$002ep$002e0.1.0, label %ovf.overlap.tuple$002ep$002e0.1.0.bad, label %ovf.overlap.tuple$002ep$002e0.1.0.ok
+  ovf.overlap.tuple$002ep$002e0.1.0.bad:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  ovf.overlap.tuple$002ep$002e0.1.0.ok:
+  %ovf.overlap.tuple$002ep$002e0.1.1 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
+  br i1 %ovf.overlap.tuple$002ep$002e0.1.1, label %ovf.overlap.tuple$002ep$002e0.1.1.bad, label %ovf.overlap.tuple$002ep$002e0.1.1.ok
+  ovf.overlap.tuple$002ep$002e0.1.1.bad:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  ovf.overlap.tuple$002ep$002e0.1.1.ok:
+  br label %latch.overlap.tuple$002ep$002e0
+  latch.overlap.tuple$002ep$002e0:
+  %next.overlap.tuple$002ep$002e0 = add i64 %i.overlap.tuple$002ep$002e0, 1
+  br label %scan.overlap.tuple$002ep$002e0
+  done.overlap.tuple$002ep$002e0:
+  %d.overlap.tuple$002ep$002e3 = load ptr, ptr %a.tuple$002ep$002e3
+  %np.overlap.tuple$002ep$002e3 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3, i32 0, i32 1
+  %n.overlap.tuple$002ep$002e3 = load i64, ptr %np.overlap.tuple$002ep$002e3
+  br label %scan.start.overlap.tuple$002ep$002e3
+  scan.start.overlap.tuple$002ep$002e3:
+  br label %scan.overlap.tuple$002ep$002e3
+  scan.overlap.tuple$002ep$002e3:
+  %i.overlap.tuple$002ep$002e3 = phi i64 [ 0, %scan.start.overlap.tuple$002ep$002e3 ], [ %next.overlap.tuple$002ep$002e3, %latch.overlap.tuple$002ep$002e3 ]
+  %end.overlap.tuple$002ep$002e3 = icmp eq i64 %i.overlap.tuple$002ep$002e3, %n.overlap.tuple$002ep$002e3
+  br i1 %end.overlap.tuple$002ep$002e3, label %done.overlap.tuple$002ep$002e3, label %item.overlap.tuple$002ep$002e3
+  item.overlap.tuple$002ep$002e3:
+  %field.overlap.tuple$002ep$002e3.0 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e3, i64 %i.overlap.tuple$002ep$002e3, i32 0
+  %field.overlap.tuple$002ep$002e3.1 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e3, i64 %i.overlap.tuple$002ep$002e3, i32 1
+  %field.overlap.tuple$002ep$002e3.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e3.1
+  %field.overlap.tuple$002ep$002e3.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 0
+  %field.overlap.tuple$002ep$002e3.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 2
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.base = load ptr, ptr %a.tuple$002ep$002e0
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.np = getelementptr i64, ptr %a.tuple$002ep$002e0, i64 1
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.n = load i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.np
+  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start
+  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start:
+  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop
+  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop:
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i = phi i64 [ 0, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start ], [ %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.next, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok ]
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.end = icmp eq i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.n
+  br i1 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.end, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.done, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.item
+  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.item:
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field = getelementptr %pruv_t_Row, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.base, i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, i32 1
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.data = load ptr, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cp = getelementptr i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field, i64 2
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cap = load i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cp
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.hit = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.data, i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cap, i64 1)
+  br i1 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.hit, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.bad, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok
+  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.bad:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok:
+  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.next = add i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, 1
+  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop
+  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.done:
+  %ovf.overlap.tuple$002ep$002e3.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
+  br i1 %ovf.overlap.tuple$002ep$002e3.1.0, label %ovf.overlap.tuple$002ep$002e3.1.0.bad, label %ovf.overlap.tuple$002ep$002e3.1.0.ok
+  ovf.overlap.tuple$002ep$002e3.1.0.bad:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  ovf.overlap.tuple$002ep$002e3.1.0.ok:
+  %ovf.overlap.tuple$002ep$002e3.1.1 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
+  br i1 %ovf.overlap.tuple$002ep$002e3.1.1, label %ovf.overlap.tuple$002ep$002e3.1.1.bad, label %ovf.overlap.tuple$002ep$002e3.1.1.ok
+  ovf.overlap.tuple$002ep$002e3.1.1.bad:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  ovf.overlap.tuple$002ep$002e3.1.1.ok:
+  br label %latch.overlap.tuple$002ep$002e3
+  latch.overlap.tuple$002ep$002e3:
+  %next.overlap.tuple$002ep$002e3 = add i64 %i.overlap.tuple$002ep$002e3, 1
+  br label %scan.overlap.tuple$002ep$002e3
+  done.overlap.tuple$002ep$002e3:
+  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
+  %ov.2 = call i1 @pruv_overlap(ptr null, i64 0, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
+  %ov.3 = call i1 @pruv_overlap(ptr null, i64 0, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
+  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
+  %handoff.slot.tuple$002ep$002e3 = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e3, ptr %a.tuple$002ep$002e3, i64 32, ptr @pruv_vdrop__Row)
+  %r = call i64 @two_rows__pruv_body(ptr %tuple.p)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
 define internal i64 @state_alias__pruv_body(ptr noalias nocapture %p.s, ptr noalias nocapture readonly %p.p) alwaysinline {
 entry:
   br label %start
@@ -1509,6 +2339,58 @@ start:
 }
 
 define i64 @pruv_abi_state_alias(ptr %a.s, ptr %a.p) {
+entry:
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  %null.s = icmp eq ptr %a.s, null
+  br i1 %null.s, label %null.s.bad, label %null.s.ok
+null.s.bad:
+  call void @pruv_panic_repr(i64 0, ptr @.str.18)
+  unreachable
+null.s.ok:
+  %state.s.0 = getelementptr %pruv_t_State, ptr %a.s, i32 0, i32 0
+  call void @pruv_owned_check_v1(ptr %state.s.0, i64 1, i64 1)
+  %state.s.0.buf = load ptr, ptr %state.s.0
+  %state.s.0.cp = getelementptr { ptr, i64, i64 }, ptr %state.s.0, i32 0, i32 2
+  %state.s.0.cap = load i64, ptr %state.s.0.cp
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %state.s.0.v = load { ptr, i64, i64 }, ptr %state.s.0
+  %state.s.0.d = extractvalue { ptr, i64, i64 } %state.s.0.v, 0
+  %state.s.0.n = extractvalue { ptr, i64, i64 } %state.s.0.v, 1
+  call void @pruv_check_utf8(ptr %state.s.0.d, i64 %state.s.0.n)
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
+  %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
+  %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
+  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %ov.0 = call i1 @pruv_overlap(ptr %a.s, i64 24, i64 1, ptr %state.s.0.buf, i64 %state.s.0.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.s, i64 24, i64 1, ptr %a.p, i64 32, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.s, i64 24, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %state.s.0.buf, i64 %state.s.0.cap, i64 1, ptr %a.p, i64 32, i64 1)
+  %ov.4 = call i1 @pruv_overlap(ptr %state.s.0.buf, i64 %state.s.0.cap, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.19, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %r = call i64 @state_alias__pruv_body(ptr %a.s, ptr %tuple.p)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_state_alias__typed(ptr %a.s, ptr %a.p) alwaysinline {
 entry:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %null.s = icmp eq ptr %a.s, null
@@ -1574,6 +2456,63 @@ start:
 }
 
 define i64 @pruv_abi_enum_alias(ptr %a.e, ptr %a.p) {
+entry:
+  %tag.e = load i64, ptr %a.e
+  %valid.e = icmp ult i64 %tag.e, 2
+  br i1 %valid.e, label %valid.e.ok, label %valid.e.bad
+valid.e.bad:
+  call void @pruv_panic_repr(i64 %tag.e, ptr @.str.20)
+  unreachable
+valid.e.ok:
+  %empty.e = alloca { ptr, i64, i64 }
+  store { ptr, i64, i64 } zeroinitializer, ptr %empty.e
+  %active.e.1 = icmp eq i64 %tag.e, 1
+  %field.e.1.0 = getelementptr %pruv_v_Payload__Text, ptr %a.e, i32 0, i32 1
+  %a.$0025field$002ee$002e1$002e0 = select i1 %active.e.1, ptr %field.e.1.0, ptr %empty.e
+  %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ee$002e1$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
+  %owned.$0025field$002ee$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ee$002e1$002e0
+  %owned.$0025field$002ee$002e1$002e0.data = extractvalue { ptr, i64, i64 } %owned.$0025field$002ee$002e1$002e0, 0
+  %owned.$0025field$002ee$002e1$002e0.cap = extractvalue { ptr, i64, i64 } %owned.$0025field$002ee$002e1$002e0, 2
+  %owned.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %owned.tuple$002ep$002e0.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 0
+  %owned.tuple$002ep$002e0.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e0, 2
+  %v.$0025field$002ee$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ee$002e1$002e0
+  %d.$0025field$002ee$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ee$002e1$002e0, 0
+  %n.$0025field$002ee$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ee$002e1$002e0, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ee$002e1$002e0, i64 %n.$0025field$002ee$002e1$002e0)
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load { ptr, i64, i64 }, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 zeroinitializer, { ptr, i64, i64 } %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
+  %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
+  %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
+  %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
+  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %ov.0 = call i1 @pruv_overlap(ptr %a.e, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %owned.$0025field$002ee$002e1$002e0.data, i64 %owned.$0025field$002ee$002e1$002e0.cap, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  br i1 %ov.or.2, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.21, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
+  %r = call i64 @enum_alias__pruv_body(ptr %a.e, ptr %tuple.p)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
+define i64 @pruv_abi_enum_alias__typed(ptr %a.e, ptr %a.p) alwaysinline {
 entry:
   %tag.e = load i64, ptr %a.e
   %valid.e = icmp ult i64 %tag.e, 2
@@ -1714,6 +2653,79 @@ ovl.ok:
   ret void
 }
 
+define void @pruv_abi_keep_mixed__typed(ptr %a.p, ptr %out) alwaysinline {
+entry:
+  %a.tuple$002ep$002e4 = getelementptr i64, ptr %a.p, i64 4
+  call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e4, i64 1, i64 1)
+  %owned.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
+  %owned.tuple$002ep$002e4.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e4, 0
+  %owned.tuple$002ep$002e4.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e4, 2
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Coords zeroinitializer, i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue %pruv_t_Coords %w.3, i64 %w.5, 1
+  %w.7 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string zeroinitializer, %pruv_t_Coords %w.6, 0
+  %w.8 = getelementptr inbounds i64, ptr %a.p, i64 2
+  %w.9 = load i64, ptr %w.8
+  %w.10 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool zeroinitializer, i64 %w.9, 0
+  %w.11 = getelementptr inbounds i64, ptr %a.p, i64 3
+  %w.12 = load i64, ptr %w.11
+  %w.13 = icmp ule i64 %w.12, 1
+  %w.14 = icmp ne i64 %w.12, 0
+  %w.15 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.10, i1 %w.14, 1
+  %w.16 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.7, %pruv_t_Pruv__tup_3_i64_4_bool %w.15, 1
+  %w.17 = getelementptr inbounds i64, ptr %a.p, i64 4
+  %w.18 = load { ptr, i64, i64 }, ptr %w.17
+  %w.19 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.16, { ptr, i64, i64 } %w.18, 2
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
+  %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
+  %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
+  %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
+  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e4, i64 %n.tuple$002ep$002e4)
+  br i1 %w.13, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
+  unreachable
+enum.ok0:
+  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 56, i64 1, ptr %owned.tuple$002ep$002e4.data, i64 %owned.tuple$002ep$002e4.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %out, i64 56, i64 1, ptr %owned.tuple$002ep$002e4.data, i64 %owned.tuple$002ep$002e4.cap, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  br i1 %ov.or.1, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.22, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.tuple$002ep$002e4 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e4, ptr %a.tuple$002ep$002e4, i64 1)
+  %result.buf = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  call void @keep_mixed__pruv_body(ptr %result.buf, ptr %tuple.p)
+  %r = load %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string, ptr %result.buf
+  %w.20 = extractvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %r, 0
+  %w.21 = extractvalue %pruv_t_Coords %w.20, 0
+  %w.22 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.21, ptr %w.22
+  %w.23 = extractvalue %pruv_t_Coords %w.20, 1
+  %w.24 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.23, ptr %w.24
+  %w.25 = extractvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %r, 1
+  %w.26 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.25, 0
+  %w.27 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.26, ptr %w.27
+  %w.28 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.25, 1
+  %w.29 = zext i1 %w.28 to i64
+  %w.30 = getelementptr inbounds i64, ptr %out, i64 3
+  store i64 %w.29, ptr %w.30
+  %w.31 = extractvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %r, 2
+  %w.32 = getelementptr inbounds i64, ptr %out, i64 4
+  store { ptr, i64, i64 } %w.31, ptr %w.32
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
 define internal i64 @separate__pruv_body(ptr %p.a, ptr %p.b) alwaysinline {
 entry:
   br label %start
@@ -1729,6 +2741,40 @@ start:
 }
 
 define i64 @pruv_abi_separate(ptr %a.a, ptr %a.b) {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.a, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
+  %buf.a = load ptr, ptr %a.a
+  %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
+  %cap.a = load i64, ptr %cap.ptr.a
+  %buf.b = load ptr, ptr %a.b
+  %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
+  %cap.b = load i64, ptr %cap.ptr.b
+  %ov.0 = call i1 @pruv_overlap(ptr %buf.a, i64 %cap.a, i64 1, ptr %buf.b, i64 %cap.b, i64 1)
+  br i1 %ov.0, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.23, ptr @.str.5)
+  unreachable
+ovl.ok:
+  %v.a = load { ptr, i64, i64 }, ptr %a.a
+  %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
+  %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
+  call void @pruv_check_utf8(ptr %d.a, i64 %n.a)
+  %v.b = load { ptr, i64, i64 }, ptr %a.b
+  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
+  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
+  call void @pruv_check_utf8(ptr %d.b, i64 %n.b)
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.a = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 1)
+  %handoff.slot.b = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.b, ptr %a.b, i64 1)
+  %r = call i64 @separate__pruv_body(ptr %a.a, ptr %a.b)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
+define i64 @pruv_abi_separate__typed(ptr %a.a, ptr %a.b) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.a, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)

@@ -105,7 +105,7 @@ rust backend only). The project is copied to a new work directory before it is c
 examples/g4_*/root.pruv (+ companions) are examples rows (default / no-verify / trust-callers). G4 A3: their llvm rows run
 for real (the guard is gone); every G4 llvm row also checks the exported symbols of the .ll: the defined external symbols
 must be exactly the host-entry `pruv_abi_*` symbols (runtime projects: spec.json "llvm_exports"; project examples: the
-root `pub fn` names).
+root `pub fn` names). The Rust compiler also exports a typed variant for each of these entries.
                         [--sample-prefix PATH] [--compiler py|rs] [--compiler-path PATH] [--ir-tool PATH]
                         [--list-rows [FILE]] [--compare-rows FILE]
 
@@ -145,8 +145,8 @@ Optional runtime json field "contract_budget": N appends
 G10 runtime fixtures run with a fresh temporary working directory per row, for relative file paths.
 Optional runtime json field "ll_contains": [strings] (llvm backend only) must each occur in
 the WHOLE generated .ll text (not just __pruv_body functions); "ll_absent" [strings] (G5 A3) must each be absent from it.
-G4 A3 spec.json fields (llvm backend only unless stated): "llvm_exports" [symbols] (required for every G4 project: the exact
-defined external symbols of the .ll), "bindings_contains" / "bindings_absent" [strings] (the generated Rust bindings), "llvm"
+G4 A3 spec.json fields (llvm backend only unless stated): "llvm_exports" [symbols] (required for every G4 project, expanded
+with typed variants for the Rust compiler), "bindings_contains" / "bindings_absent" [strings] (the generated Rust bindings), "llvm"
 {fields} (overrides top-level fields of the llvm rows), and an optional main_llvm.rs next to main.rs (the llvm host driver; flat samples: T_llvm.rs next to T.rs).
 tests/llvm_pending.txt (one repo-relative sample path per line, # comments): the llvm rows of the listed examples and
 runtime samples expect pruvc exit 1 with a codegen/unsupported_type diagnostic (nothing is linked or run).
@@ -238,10 +238,18 @@ def exports_problems(text, expected):
 ROOT_PUB_FN = re.compile(r"^pub\s+fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*(<)?", re.M)
 
 
+def llvm_entry_exports(names):
+    """Add the typed variant of every raw entry for the Rust compiler."""
+    if _driver().kind != "rs":
+        return names
+    return sorted(set(names) | {name + "__typed" for name in names if not name.endswith("__typed")})
+
+
 def root_entry_exports(root_text, got):
-    """expected exports of a project example (no spec.json): one `pruv_abi_<name>` per root `pub fn <name>(` without type
-    parameters; a `pruv_abi_<name>__typed` is also allowed when the entry has a [bool]/str parameter (taken from `got`)."""
+    """Expected exports of the non-generic public functions in the project root."""
     names = ["pruv_abi_" + m.group(1) for m in ROOT_PUB_FN.finditer(root_text) if not m.group(2)]
+    if _driver().kind == "rs":
+        return llvm_entry_exports(names)
     return names + [g for g in got if g.endswith("__typed") and g[:-len("__typed")] in names]
 
 
@@ -1610,7 +1618,7 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 if "llvm_exports" not in spec:
                     problems.append("spec.json has no llvm_exports")
                 else:
-                    problems += exports_problems(ll_text, spec["llvm_exports"])
+                    problems += exports_problems(ll_text, llvm_entry_exports(spec["llvm_exports"]))
             for s in spec.get("ll_contains") or []:
                 if s not in ll_text:
                     problems.append("ll lacks %r" % s)

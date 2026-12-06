@@ -150,14 +150,14 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_opt_max() -> Pruv__Tagged;
-    fn pruv_abi_opt_min() -> Pruv__Tagged;
+    fn pruv_abi_opt_max__typed() -> Pruv__Tagged;
+    fn pruv_abi_opt_min__typed() -> Pruv__Tagged;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn opt_max() -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_opt_max();
+        let pruv__out = pruv_abi_opt_max__typed();
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }
@@ -165,7 +165,7 @@ pub fn opt_max() -> ::std::option::Option<i64> {
 #[inline]
 pub fn opt_min() -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_opt_min();
+        let pruv__out = pruv_abi_opt_min__typed();
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }

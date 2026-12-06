@@ -167,7 +167,7 @@ armRight.2:
   ret i1 false
 }
 
-define internal i1 @left_bool__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %p.c) {
+define internal i1 @left_bool__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %p.c) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -225,6 +225,33 @@ enum.ok0:
   ret i64 %rz
 }
 
+define i64 @pruv_abi_left_bool__typed(ptr %a.c) alwaysinline {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.c, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ult i64 %w.2, 2
+  %w.4 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i zeroinitializer, i64 %w.2, 0
+  %w.5 = icmp eq i64 %w.2, 0
+  %w.6 = getelementptr inbounds i64, ptr %a.c, i64 1
+  %w.7 = load i64, ptr %w.6
+  %w.8 = icmp ne i64 %w.7, 0
+  %w.9 = and i1 %w.5, %w.8
+  %w.10 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i %w.4, i1 %w.9, 1
+  %w.11 = icmp eq i64 %w.2, 1
+  %w.12 = getelementptr inbounds i64, ptr %a.c, i64 2
+  %w.13 = load i64, ptr %w.12
+  %w.14 = select i1 %w.11, i64 %w.13, i64 0
+  %w.15 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i %w.10, i64 %w.14, 2
+  br i1 %w.3, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.2, ptr @.str.6)
+  unreachable
+enum.ok0:
+  %r = call i1 @left_bool__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %w.15)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
 define internal i1 @is_left__pruv_body(%pruv_t_pruv_g3_t_6_Choice_2_b_i %p.c) alwaysinline {
 entry:
   br label %start
@@ -241,7 +268,7 @@ armRight.2:
   ret i1 false
 }
 
-define internal i1 @is_left__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %p.c) {
+define internal i1 @is_left__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %p.c) alwaysinline {
 entry:
   br label %start
 start:
@@ -250,6 +277,33 @@ start:
 }
 
 define i64 @pruv_abi_is_left(ptr %a.c) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.c, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ult i64 %w.2, 2
+  %w.4 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i zeroinitializer, i64 %w.2, 0
+  %w.5 = icmp eq i64 %w.2, 0
+  %w.6 = getelementptr inbounds i64, ptr %a.c, i64 1
+  %w.7 = load i64, ptr %w.6
+  %w.8 = icmp ne i64 %w.7, 0
+  %w.9 = and i1 %w.5, %w.8
+  %w.10 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i %w.4, i1 %w.9, 1
+  %w.11 = icmp eq i64 %w.2, 1
+  %w.12 = getelementptr inbounds i64, ptr %a.c, i64 2
+  %w.13 = load i64, ptr %w.12
+  %w.14 = select i1 %w.11, i64 %w.13, i64 0
+  %w.15 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i %w.10, i64 %w.14, 2
+  br i1 %w.3, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.2, ptr @.str.6)
+  unreachable
+enum.ok0:
+  %r = call i1 @is_left__pruv_entry(%pruv_t_pruv_g3_t_6_Choice_2_b_i %w.15)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
+define i64 @pruv_abi_is_left__typed(ptr %a.c) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.c, i64 0
   %w.2 = load i64, ptr %w.1
@@ -290,7 +344,7 @@ armF.2:
   ret i1 false
 }
 
-define internal i1 @opt_is_left__pruv_entry({ i1, %pruv_t_pruv_g3_t_6_Choice_2_b_i } %p.o) {
+define internal i1 @opt_is_left__pruv_entry({ i1, %pruv_t_pruv_g3_t_6_Choice_2_b_i } %p.o) alwaysinline {
 entry:
   br label %start
 start:
@@ -299,6 +353,43 @@ start:
 }
 
 define i64 @pruv_abi_opt_is_left(ptr %a.o) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.o, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ult i64 %w.5, 2
+  %w.7 = xor i1 %w.3, true
+  %w.8 = or i1 %w.7, %w.6
+  %w.9 = select i1 %w.3, i64 %w.5, i64 0
+  %w.10 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i zeroinitializer, i64 %w.9, 0
+  %w.11 = icmp eq i64 %w.5, 0
+  %w.12 = and i1 %w.3, %w.11
+  %w.13 = getelementptr inbounds i64, ptr %a.o, i64 2
+  %w.14 = load i64, ptr %w.13
+  %w.15 = icmp ne i64 %w.14, 0
+  %w.16 = and i1 %w.12, %w.15
+  %w.17 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i %w.10, i1 %w.16, 1
+  %w.18 = icmp eq i64 %w.5, 1
+  %w.19 = and i1 %w.3, %w.18
+  %w.20 = getelementptr inbounds i64, ptr %a.o, i64 3
+  %w.21 = load i64, ptr %w.20
+  %w.22 = select i1 %w.19, i64 %w.21, i64 0
+  %w.23 = insertvalue %pruv_t_pruv_g3_t_6_Choice_2_b_i %w.17, i64 %w.22, 2
+  %w.24 = insertvalue { i1, %pruv_t_pruv_g3_t_6_Choice_2_b_i } zeroinitializer, i1 %w.3, 0
+  %w.25 = insertvalue { i1, %pruv_t_pruv_g3_t_6_Choice_2_b_i } %w.24, %pruv_t_pruv_g3_t_6_Choice_2_b_i %w.23, 1
+  br i1 %w.8, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.5, ptr @.str.6)
+  unreachable
+enum.ok0:
+  %r = call i1 @opt_is_left__pruv_entry({ i1, %pruv_t_pruv_g3_t_6_Choice_2_b_i } %w.25)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
+define i64 @pruv_abi_opt_is_left__typed(ptr %a.o) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
   %w.2 = load i64, ptr %w.1

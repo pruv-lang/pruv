@@ -150,8 +150,8 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_same_opt(p0: *const i64, p1: *const i64, p2: *mut i64);
-    fn pruv_abi_same_res(p0: *const i64, p1: *const i64, p2: *mut i64);
+    fn pruv_abi_same_opt__typed(p0: *const i64, p1: *const i64, p2: *mut i64);
+    fn pruv_abi_same_res__typed(p0: *const i64, p1: *const i64, p2: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -162,7 +162,7 @@ pub fn same_opt(a: ::std::option::Option<bool>, b: ::std::option::Option<bool>) 
         let mut pruv__w_b = [0i64; 2];
         match b { Some(pruv__b1) => { pruv__w_b[0] = 1; pruv__w_b[1] = (pruv__b1) as i64; } None => { pruv__w_b[0] = 0; } }
         let mut pruv__out = [0i64; 2];
-        pruv_abi_same_opt(pruv__w_a.as_ptr(), pruv__w_b.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_same_opt__typed(pruv__w_a.as_ptr(), pruv__w_b.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some((pruv__out[1] != 0)) } else { None })
     }
 }
@@ -175,7 +175,7 @@ pub fn same_res(a: ::std::result::Result<bool, i64>, b: ::std::result::Result<bo
         let mut pruv__w_b = [0i64; 3];
         match b { Ok(pruv__b1) => { pruv__w_b[0] = 1; pruv__w_b[1] = (pruv__b1) as i64; } Err(pruv__b1) => { pruv__w_b[0] = 0; pruv__w_b[2] = pruv__b1; } }
         let mut pruv__out = [0i64; 3];
-        pruv_abi_same_res(pruv__w_a.as_ptr(), pruv__w_b.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_same_res__typed(pruv__w_a.as_ptr(), pruv__w_b.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Ok((pruv__out[1] != 0)) } else { Err(pruv__out[2]) })
     }
 }

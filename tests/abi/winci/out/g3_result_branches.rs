@@ -156,11 +156,11 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_res_bool(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_ok_bool(p0: i64, p1: *mut i64);
-    fn pruv_abi_err_bool(p0: i64, p1: *mut i64);
-    fn pruv_abi_code_of(p0: *const i64) -> i64;
-    fn pruv_abi_res_point(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_res_bool__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_ok_bool__typed(p0: i64, p1: *mut i64);
+    fn pruv_abi_err_bool__typed(p0: i64, p1: *mut i64);
+    fn pruv_abi_code_of__typed(p0: *const i64) -> i64;
+    fn pruv_abi_res_point__typed(p0: *const i64, p1: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -169,7 +169,7 @@ pub fn res_bool(r: ::std::result::Result<bool, i64>) -> ::std::result::Result<bo
         let mut pruv__w_r = [0i64; 3];
         match r { Ok(pruv__b1) => { pruv__w_r[0] = 1; pruv__w_r[1] = (pruv__b1) as i64; } Err(pruv__b1) => { pruv__w_r[0] = 0; pruv__w_r[2] = pruv__b1; } }
         let mut pruv__out = [0i64; 3];
-        pruv_abi_res_bool(pruv__w_r.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_res_bool__typed(pruv__w_r.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Ok((pruv__out[1] != 0)) } else { Err(pruv__out[2]) })
     }
 }
@@ -178,7 +178,7 @@ pub fn res_bool(r: ::std::result::Result<bool, i64>) -> ::std::result::Result<bo
 pub fn ok_bool(b: bool) -> ::std::result::Result<bool, i64> {
     unsafe {
         let mut pruv__out = [0i64; 3];
-        pruv_abi_ok_bool(b as i64, pruv__out.as_mut_ptr());
+        pruv_abi_ok_bool__typed(b as i64, pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Ok((pruv__out[1] != 0)) } else { Err(pruv__out[2]) })
     }
 }
@@ -187,7 +187,7 @@ pub fn ok_bool(b: bool) -> ::std::result::Result<bool, i64> {
 pub fn err_bool(c: i64) -> ::std::result::Result<bool, i64> {
     unsafe {
         let mut pruv__out = [0i64; 3];
-        pruv_abi_err_bool(c, pruv__out.as_mut_ptr());
+        pruv_abi_err_bool__typed(c, pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Ok((pruv__out[1] != 0)) } else { Err(pruv__out[2]) })
     }
 }
@@ -197,7 +197,7 @@ pub fn code_of(r: ::std::result::Result<bool, i64>) -> i64 {
     unsafe {
         let mut pruv__w_r = [0i64; 3];
         match r { Ok(pruv__b1) => { pruv__w_r[0] = 1; pruv__w_r[1] = (pruv__b1) as i64; } Err(pruv__b1) => { pruv__w_r[0] = 0; pruv__w_r[2] = pruv__b1; } }
-        pruv_abi_code_of(pruv__w_r.as_ptr())
+        pruv_abi_code_of__typed(pruv__w_r.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -207,7 +207,7 @@ pub fn res_point(r: ::std::result::Result<Point, i64>) -> ::std::result::Result<
         let mut pruv__w_r = [0i64; 4];
         match r { Ok(pruv__b1) => { pruv__w_r[0] = 1; pruv__w_r[1] = pruv__b1.x; pruv__w_r[2] = pruv__b1.y; } Err(pruv__b1) => { pruv__w_r[0] = 0; pruv__w_r[3] = pruv__b1; } }
         let mut pruv__out = [0i64; 4];
-        pruv_abi_res_point(pruv__w_r.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_res_point__typed(pruv__w_r.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Ok(Point { x: pruv__out[1], y: pruv__out[2] }) } else { Err(pruv__out[3]) })
     }
 }

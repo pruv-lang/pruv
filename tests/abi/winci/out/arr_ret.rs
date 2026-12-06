@@ -150,7 +150,7 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_arr(p0: *const i64, p1: i64, p2: *mut Pruv__Array);
+    fn pruv_abi_arr__typed(p0: *const i64, p1: i64, p2: *mut Pruv__Array);
     fn pruv_runtime_rust_allocator_v2();
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -159,7 +159,7 @@ pub fn arr(a: &[i64]) -> ::std::vec::Vec<i64> {
     unsafe {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         let mut pruv__out = Pruv__Array { data: ::std::ptr::null_mut(), len: 0 };
-        pruv_abi_arr(a.as_ptr(), a.len() as i64, &mut pruv__out);
+        pruv_abi_arr__typed(a.as_ptr(), a.len() as i64, &mut pruv__out);
         if pruv__out.len > 0 { ::std::vec::Vec::from_raw_parts(pruv__out.data, pruv__out.len as usize, pruv__out.len as usize) } else { ::std::vec::Vec::new() }
     }
 }

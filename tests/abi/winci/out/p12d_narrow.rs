@@ -162,90 +162,90 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_id_u8(p0: u8) -> u8;
-    fn pruv_abi_id_u16(p0: u16) -> u16;
-    fn pruv_abi_id_u32(p0: u32) -> u32;
-    fn pruv_abi_id_u64(p0: u64) -> u64;
-    fn pruv_abi_id_usize(p0: usize) -> usize;
-    fn pruv_abi_id_i8(p0: i8) -> i8;
-    fn pruv_abi_id_i16(p0: i16) -> i16;
-    fn pruv_abi_id_i32(p0: i32) -> i32;
-    fn pruv_abi_id_isize(p0: isize) -> isize;
-    fn pruv_abi_positive(p0: u64) -> u64;
-    fn pruv_abi_round_trip(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_length(p0: *const u16, p1: i64) -> i64;
-    fn pruv_abi_units(p0: u8, p1: i16, p2: u64, p3: *const u16, p4: i64, p5: *mut Pruv__ArrayU16);
-    fn pruv_abi_checked_length(p0: *mut u8, p1: i64, p2: *const u16, p3: i64) -> i64;
+    fn pruv_abi_id_u8__typed(p0: u8) -> u8;
+    fn pruv_abi_id_u16__typed(p0: u16) -> u16;
+    fn pruv_abi_id_u32__typed(p0: u32) -> u32;
+    fn pruv_abi_id_u64__typed(p0: u64) -> u64;
+    fn pruv_abi_id_usize__typed(p0: usize) -> usize;
+    fn pruv_abi_id_i8__typed(p0: i8) -> i8;
+    fn pruv_abi_id_i16__typed(p0: i16) -> i16;
+    fn pruv_abi_id_i32__typed(p0: i32) -> i32;
+    fn pruv_abi_id_isize__typed(p0: isize) -> isize;
+    fn pruv_abi_positive__typed(p0: u64) -> u64;
+    fn pruv_abi_round_trip__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_length__typed(p0: *const u16, p1: i64) -> i64;
+    fn pruv_abi_units__typed(p0: u8, p1: i16, p2: u64, p3: *const u16, p4: i64, p5: *mut Pruv__ArrayU16);
+    fn pruv_abi_checked_length__typed(p0: *mut u8, p1: i64, p2: *const u16, p3: i64) -> i64;
     fn pruv_runtime_rust_allocator_v2();
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_u8(x: u8) -> u8 {
     unsafe {
-        pruv_abi_id_u8(x)
+        pruv_abi_id_u8__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_u16(x: u16) -> u16 {
     unsafe {
-        pruv_abi_id_u16(x)
+        pruv_abi_id_u16__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_u32(x: u32) -> u32 {
     unsafe {
-        pruv_abi_id_u32(x)
+        pruv_abi_id_u32__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_u64(x: u64) -> u64 {
     unsafe {
-        pruv_abi_id_u64(x)
+        pruv_abi_id_u64__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_usize(x: usize) -> usize {
     unsafe {
-        pruv_abi_id_usize(x)
+        pruv_abi_id_usize__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_i8(x: i8) -> i8 {
     unsafe {
-        pruv_abi_id_i8(x)
+        pruv_abi_id_i8__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_i16(x: i16) -> i16 {
     unsafe {
-        pruv_abi_id_i16(x)
+        pruv_abi_id_i16__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_i32(x: i32) -> i32 {
     unsafe {
-        pruv_abi_id_i32(x)
+        pruv_abi_id_i32__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn id_isize(x: isize) -> isize {
     unsafe {
-        pruv_abi_id_isize(x)
+        pruv_abi_id_isize__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn positive(x: u64) -> u64 {
     unsafe {
-        pruv_abi_positive(x)
+        pruv_abi_positive__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -257,7 +257,7 @@ pub fn round_trip(p: Mixed) -> Mixed {
         pruv__w_p[1] = (p.b) as i64;
         pruv__w_p[2] = (p.c) as i64;
         let mut pruv__out = [0i64; 3];
-        pruv_abi_round_trip(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_round_trip__typed(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
         Mixed { a: pruv__out[0] as u8, b: pruv__out[1] as i16, c: pruv__out[2] as u64 }
     }
 }
@@ -265,7 +265,7 @@ pub fn round_trip(p: Mixed) -> Mixed {
 #[inline]
 pub fn length(sid: &[u16]) -> i64 {
     unsafe {
-        pruv_abi_length(sid.as_ptr(), sid.len() as i64)
+        pruv_abi_length__typed(sid.as_ptr(), sid.len() as i64)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -274,7 +274,7 @@ pub fn units(a: u8, b: i16, c: u64, sid: &[u16]) -> ::std::vec::Vec<u16> {
     unsafe {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         let mut pruv__out = Pruv__ArrayU16 { data: ::std::ptr::null_mut(), len: 0 };
-        pruv_abi_units(a, b, c, sid.as_ptr(), sid.len() as i64, &mut pruv__out);
+        pruv_abi_units__typed(a, b, c, sid.as_ptr(), sid.len() as i64, &mut pruv__out);
         if pruv__out.len > 0 { ::std::vec::Vec::from_raw_parts(pruv__out.data, pruv__out.len as usize, pruv__out.len as usize) } else { ::std::vec::Vec::new() }
     }
 }
@@ -283,6 +283,6 @@ pub fn units(a: u8, b: i16, c: u64, sid: &[u16]) -> ::std::vec::Vec<u16> {
 pub fn checked_length(bytes: &mut [u8], sid: &[u16]) -> i64 {
     unsafe {
         ::std::io::Write::flush(&mut ::std::io::stdout());
-        pruv_abi_checked_length(bytes.as_mut_ptr(), bytes.len() as i64, sid.as_ptr(), sid.len() as i64)
+        pruv_abi_checked_length__typed(bytes.as_mut_ptr(), bytes.len() as i64, sid.as_ptr(), sid.len() as i64)
     }
 }

@@ -246,7 +246,7 @@ start:
   ret { i1, i1 } %t1
 }
 
-define internal { i1, i1 } @same_opt__pruv_entry({ i1, i1 } %p.a, { i1, i1 } %p.b) {
+define internal { i1, i1 } @same_opt__pruv_entry({ i1, i1 } %p.a, { i1, i1 } %p.b) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -311,6 +311,39 @@ entry:
   ret void
 }
 
+define void @pruv_abi_same_opt__typed(ptr %a.a, ptr %a.b, ptr %out) alwaysinline {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.a, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.a, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ne i64 %w.5, 0
+  %w.7 = and i1 %w.3, %w.6
+  %w.8 = insertvalue { i1, i1 } zeroinitializer, i1 %w.3, 0
+  %w.9 = insertvalue { i1, i1 } %w.8, i1 %w.7, 1
+  %w.10 = getelementptr inbounds i64, ptr %a.b, i64 0
+  %w.11 = load i64, ptr %w.10
+  %w.12 = icmp ne i64 %w.11, 0
+  %w.13 = getelementptr inbounds i64, ptr %a.b, i64 1
+  %w.14 = load i64, ptr %w.13
+  %w.15 = icmp ne i64 %w.14, 0
+  %w.16 = and i1 %w.12, %w.15
+  %w.17 = insertvalue { i1, i1 } zeroinitializer, i1 %w.12, 0
+  %w.18 = insertvalue { i1, i1 } %w.17, i1 %w.16, 1
+  %r = call { i1, i1 } @same_opt__pruv_entry({ i1, i1 } %w.9, { i1, i1 } %w.18)
+  %w.19 = extractvalue { i1, i1 } %r, 0
+  %w.20 = zext i1 %w.19 to i64
+  %w.21 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.20, ptr %w.21
+  %w.22 = extractvalue { i1, i1 } %r, 1
+  %w.23 = and i1 %w.19, %w.22
+  %w.24 = zext i1 %w.23 to i64
+  %w.25 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.24, ptr %w.25
+  ret void
+}
+
 define internal { i1, i1, i64 } @same_res__pruv_body({ i1, i1, i64 } %p.a, { i1, i1, i64 } %p.b) alwaysinline {
 entry:
   br label %start
@@ -319,7 +352,7 @@ start:
   ret { i1, i1, i64 } %t1
 }
 
-define internal { i1, i1, i64 } @same_res__pruv_entry({ i1, i1, i64 } %p.a, { i1, i1, i64 } %p.b) {
+define internal { i1, i1, i64 } @same_res__pruv_entry({ i1, i1, i64 } %p.a, { i1, i1, i64 } %p.b) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -363,6 +396,54 @@ ok.1:
 }
 
 define void @pruv_abi_same_res(ptr %a.a, ptr %a.b, ptr %out) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.a, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.a, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ne i64 %w.5, 0
+  %w.7 = and i1 %w.3, %w.6
+  %w.8 = insertvalue { i1, i1, i64 } zeroinitializer, i1 %w.3, 0
+  %w.9 = insertvalue { i1, i1, i64 } %w.8, i1 %w.7, 1
+  %w.10 = getelementptr inbounds i64, ptr %a.a, i64 2
+  %w.11 = load i64, ptr %w.10
+  %w.12 = xor i1 %w.3, true
+  %w.13 = select i1 %w.12, i64 %w.11, i64 0
+  %w.14 = insertvalue { i1, i1, i64 } %w.9, i64 %w.13, 2
+  %w.15 = getelementptr inbounds i64, ptr %a.b, i64 0
+  %w.16 = load i64, ptr %w.15
+  %w.17 = icmp ne i64 %w.16, 0
+  %w.18 = getelementptr inbounds i64, ptr %a.b, i64 1
+  %w.19 = load i64, ptr %w.18
+  %w.20 = icmp ne i64 %w.19, 0
+  %w.21 = and i1 %w.17, %w.20
+  %w.22 = insertvalue { i1, i1, i64 } zeroinitializer, i1 %w.17, 0
+  %w.23 = insertvalue { i1, i1, i64 } %w.22, i1 %w.21, 1
+  %w.24 = getelementptr inbounds i64, ptr %a.b, i64 2
+  %w.25 = load i64, ptr %w.24
+  %w.26 = xor i1 %w.17, true
+  %w.27 = select i1 %w.26, i64 %w.25, i64 0
+  %w.28 = insertvalue { i1, i1, i64 } %w.23, i64 %w.27, 2
+  %r = call { i1, i1, i64 } @same_res__pruv_entry({ i1, i1, i64 } %w.14, { i1, i1, i64 } %w.28)
+  %w.29 = extractvalue { i1, i1, i64 } %r, 0
+  %w.30 = zext i1 %w.29 to i64
+  %w.31 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.30, ptr %w.31
+  %w.32 = extractvalue { i1, i1, i64 } %r, 1
+  %w.33 = and i1 %w.29, %w.32
+  %w.34 = zext i1 %w.33 to i64
+  %w.35 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.34, ptr %w.35
+  %w.36 = extractvalue { i1, i1, i64 } %r, 2
+  %w.37 = xor i1 %w.29, true
+  %w.38 = select i1 %w.37, i64 %w.36, i64 0
+  %w.39 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.38, ptr %w.39
+  ret void
+}
+
+define void @pruv_abi_same_res__typed(ptr %a.a, ptr %a.b, ptr %out) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.a, i64 0
   %w.2 = load i64, ptr %w.1

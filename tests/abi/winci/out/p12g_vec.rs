@@ -154,11 +154,11 @@ pub mod pruv_owned {
 extern "C" {
     fn pruv_abi_fold__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
     fn pruv_abi_bits__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_keep(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
-    fn pruv_abi_checked(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_made(p0: *mut pruv_owned::PruvOwnedRaw);
+    fn pruv_abi_keep__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
+    fn pruv_abi_checked__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_made__typed(p0: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_sum__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_keep_bits(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
+    fn pruv_abi_keep_bits__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_checked_bits__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -180,7 +180,7 @@ pub fn bits(v: &pruv_owned::PruvOwned<bool>) -> i64 {
 pub fn keep(v: pruv_owned::PruvOwned<i64>) -> pruv_owned::PruvOwned<i64> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_keep(&mut v.into_raw(), &mut pruv__out);
+        pruv_abi_keep__typed(&mut v.into_raw(), &mut pruv__out);
         pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
@@ -188,7 +188,7 @@ pub fn keep(v: pruv_owned::PruvOwned<i64>) -> pruv_owned::PruvOwned<i64> {
 #[inline]
 pub fn checked(a: pruv_owned::PruvOwned<i64>, b: pruv_owned::PruvOwned<bool>) -> i64 {
     unsafe {
-        pruv_abi_checked(&mut a.into_raw(), &mut b.into_raw())
+        pruv_abi_checked__typed(&mut a.into_raw(), &mut b.into_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -196,7 +196,7 @@ pub fn checked(a: pruv_owned::PruvOwned<i64>, b: pruv_owned::PruvOwned<bool>) ->
 pub fn made() -> pruv_owned::PruvOwned<i64> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_made(&mut pruv__out);
+        pruv_abi_made__typed(&mut pruv__out);
         pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
@@ -212,7 +212,7 @@ pub fn sum(v: &pruv_owned::PruvOwned<i64>) -> i64 {
 pub fn keep_bits(v: pruv_owned::PruvOwned<bool>) -> pruv_owned::PruvOwned<bool> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_keep_bits(&mut v.into_raw(), &mut pruv__out);
+        pruv_abi_keep_bits__typed(&mut v.into_raw(), &mut pruv__out);
         pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }

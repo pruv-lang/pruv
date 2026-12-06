@@ -85,7 +85,7 @@ def abi_defs(ir_text):
 
 
 def binding_typed(rs_text):
-    """List of `pruv_abi_*__typed` extern names the bindings .rs calls (G2 A5, B2: functions with [bool] or str parameters)."""
+    """List of `pruv_abi_*__typed` extern names the bindings .rs calls."""
     return sorted(set(re.findall(r"fn\s+(pruv_abi_\w+__typed)\s*\(", rs_text)))
 
 
@@ -93,7 +93,7 @@ def binding_tagged(rs_text):
     """From the extern declarations in the bindings .rs, {pruv_abi_name: whether the return is Pruv__Tagged}."""
     out = {}
     for m in re.finditer(r"fn\s+(pruv_abi_\w+)\s*\(([^)]*)\)\s*(->\s*[\w:<>\s*]+)?;", rs_text):
-        # G2 A5: a function with a [bool] parameter is bound through pruv_abi_<f>__typed (same ABI, no byte check)
+        # Match typed binding declarations to the raw ABI names.
         name = m.group(1)[:-len("__typed")] if m.group(1).endswith("__typed") else m.group(1)
         out[name] = bool(m.group(3) and "Pruv__Tagged" in m.group(3))
     return out
@@ -158,6 +158,9 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                 if is_array(t) and not (params and params[-1].startswith("ptr")):
                     fail("sret", "%s: returns an array but the last arg is not an out pointer (ptr): %s" % (name, line[:120]))
         # G2 B2: a `__typed` define must have the same signature as the original define, and a `__typed` the bindings call must be defined in the IR
+        for name in sorted(want):
+            if name + "__typed" not in defs:
+                fail("sret", "no typed definition for " + name)
         for name in sorted(defs):
             if name.endswith("__typed"):
                 typed_names.append(name)
@@ -167,9 +170,11 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                 elif defs[base][0] != defs[name][0]:
                     fail("sret", "%s signature differs from the original: %s / %s" % (name, defs[name][0], defs[base][0]))
         if rs.exists():
-            for tn in binding_typed(rs.read_text()):
-                if tn not in defs:
-                    fail("sret", "%s called by the bindings is not defined in the IR" % tn)
+            bound = set(binding_typed(rs.read_text()))
+            for tn in sorted(bound - defs.keys()):
+                fail("sret", "%s called by the bindings is not defined in the IR" % tn)
+            for tn in sorted({name + "__typed" for name in want} - bound):
+                fail("sret", "no typed binding declaration for " + tn)
             bt = binding_tagged(rs.read_text())
             for name, t in sorted(want.items()):
                 if name not in bt:

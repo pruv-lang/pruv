@@ -456,7 +456,7 @@ start:
   ret { ptr, i64, i64 } %t13
 }
 
-define internal { ptr, i64, i64 } @fill_bool__pruv_entry(i64 %p.n, i1 %p.v) {
+define internal { ptr, i64, i64 } @fill_bool__pruv_entry(i64 %p.n, i1 %p.v) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -480,6 +480,27 @@ ok.3:
 }
 
 define void @pruv_abi_fill_bool(i64 %a.n, i64 %a.v, ptr %out) {
+entry:
+  %c.v = icmp ne i64 %a.v, 0
+  %r = call { ptr, i64, i64 } @fill_bool__pruv_entry(i64 %a.n, i1 %c.v)
+  %x0r = extractvalue { ptr, i64, i64 } %r, 0
+  %x1 = extractvalue { ptr, i64, i64 } %r, 1
+  %x2 = extractvalue { ptr, i64, i64 } %r, 2
+  %o0 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 0
+  %o1 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 1
+  store i64 %x1, ptr %o1
+  %x3 = icmp eq i64 %x2, %x1
+  br i1 %x3, label %shr.same, label %shr.do
+shr.do:
+  %x0 = call ptr @pruv_shrink_v2(ptr %x0r, i64 %x2, i64 %x1, i64 1, i64 1)
+  store ptr %x0, ptr %o0
+  ret void
+shr.same:
+  store ptr %x0r, ptr %o0
+  ret void
+}
+
+define void @pruv_abi_fill_bool__typed(i64 %a.n, i64 %a.v, ptr %out) alwaysinline {
 entry:
   %c.v = icmp ne i64 %a.v, 0
   %r = call { ptr, i64, i64 } @fill_bool__pruv_entry(i64 %a.n, i1 %c.v)

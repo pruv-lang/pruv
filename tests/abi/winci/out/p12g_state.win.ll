@@ -421,6 +421,44 @@ ovl.ok:
   ret i64 %r
 }
 
+define i64 @pruv_abi_update__typed(ptr %a.st) alwaysinline {
+entry:
+  %null.st = icmp eq ptr %a.st, null
+  br i1 %null.st, label %null.st.bad, label %null.st.ok
+null.st.bad:
+  call void @pruv_panic_repr(i64 0, ptr @.str.6)
+  unreachable
+null.st.ok:
+  %state.st.3 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 3
+  %state.st.5 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 5
+  call void @pruv_owned_check_v1(ptr %state.st.5, i64 1, i64 1)
+  %state.st.5.buf = load ptr, ptr %state.st.5
+  %state.st.5.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.5, i32 0, i32 2
+  %state.st.5.cap = load i64, ptr %state.st.5.cp
+  %state.st.6 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 6
+  call void @pruv_owned_check_v1(ptr %state.st.6, i64 1, i64 1)
+  %state.st.6.buf = load ptr, ptr %state.st.6
+  %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
+  %state.st.6.cap = load i64, ptr %state.st.6.cp
+  call void @pruv_check_bool(ptr %state.st.3, i64 1)
+  %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
+  %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
+  %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
+  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
+  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  br i1 %ov.or.2, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.7, ptr @.str.8)
+  unreachable
+ovl.ok:
+  %r = call i64 @update__pruv_body(ptr %a.st)
+  ret i64 %r
+}
+
 define internal i64 @read__pruv_body(ptr noalias nocapture %p.st, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
 entry:
   br label %start
@@ -429,6 +467,56 @@ start:
 }
 
 define i64 @pruv_abi_read(ptr %a.st, ptr %a.b.a, i64 %a.b.n) {
+entry:
+  %null.st = icmp eq ptr %a.st, null
+  br i1 %null.st, label %null.st.bad, label %null.st.ok
+null.st.bad:
+  call void @pruv_panic_repr(i64 0, ptr @.str.6)
+  unreachable
+null.st.ok:
+  %state.st.3 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 3
+  %state.st.5 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 5
+  call void @pruv_owned_check_v1(ptr %state.st.5, i64 1, i64 1)
+  %state.st.5.buf = load ptr, ptr %state.st.5
+  %state.st.5.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.5, i32 0, i32 2
+  %state.st.5.cap = load i64, ptr %state.st.5.cp
+  %state.st.6 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 6
+  call void @pruv_owned_check_v1(ptr %state.st.6, i64 1, i64 1)
+  %state.st.6.buf = load ptr, ptr %state.st.6
+  %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
+  %state.st.6.cap = load i64, ptr %state.st.6.cp
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
+  unreachable
+len.ok.0:
+  call void @pruv_check_bool(ptr %state.st.3, i64 1)
+  %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
+  %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
+  %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
+  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
+  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.4 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.5 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  %ov.or.5 = or i1 %ov.or.4, %ov.5
+  br i1 %ov.or.5, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.9, ptr @.str.8)
+  unreachable
+ovl.ok:
+  %r = call i64 @read__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_read__typed(ptr %a.st, ptr %a.b.a, i64 %a.b.n) alwaysinline {
 entry:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
@@ -535,6 +623,56 @@ ovl.ok:
   ret i64 %r
 }
 
+define i64 @pruv_abi_other__typed(ptr %a.st, ptr %a.b.a, i64 %a.b.n) alwaysinline {
+entry:
+  %null.st = icmp eq ptr %a.st, null
+  br i1 %null.st, label %null.st.bad, label %null.st.ok
+null.st.bad:
+  call void @pruv_panic_repr(i64 0, ptr @.str.6)
+  unreachable
+null.st.ok:
+  %state.st.3 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 3
+  %state.st.5 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 5
+  call void @pruv_owned_check_v1(ptr %state.st.5, i64 1, i64 1)
+  %state.st.5.buf = load ptr, ptr %state.st.5
+  %state.st.5.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.5, i32 0, i32 2
+  %state.st.5.cap = load i64, ptr %state.st.5.cp
+  %state.st.6 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 6
+  call void @pruv_owned_check_v1(ptr %state.st.6, i64 1, i64 1)
+  %state.st.6.buf = load ptr, ptr %state.st.6
+  %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
+  %state.st.6.cap = load i64, ptr %state.st.6.cp
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
+  unreachable
+len.ok.0:
+  call void @pruv_check_bool(ptr %state.st.3, i64 1)
+  %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
+  %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
+  %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
+  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
+  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.4 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.5 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  %ov.or.5 = or i1 %ov.or.4, %ov.5
+  br i1 %ov.or.5, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.11, ptr @.str.8)
+  unreachable
+ovl.ok:
+  %r = call i64 @other__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
+  ret i64 %r
+}
+
 define internal i64 @checked__pruv_body(ptr noalias nocapture %p.st, ptr %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
 entry:
   br label %start
@@ -547,7 +685,7 @@ start:
   ret i64 %t3
 }
 
-define internal i64 @checked__pruv_entry(ptr noalias nocapture %p.st, ptr %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) {
+define internal i64 @checked__pruv_entry(ptr noalias nocapture %p.st, ptr %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -650,6 +788,80 @@ ovl.ok:
   ret i64 %r
 }
 
+define i64 @pruv_abi_checked__typed(ptr %a.st, ptr %a.v, ptr %a.b.a, i64 %a.b.n) alwaysinline {
+entry:
+  %null.st = icmp eq ptr %a.st, null
+  br i1 %null.st, label %null.st.bad, label %null.st.ok
+null.st.bad:
+  call void @pruv_panic_repr(i64 0, ptr @.str.6)
+  unreachable
+null.st.ok:
+  %state.st.3 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 3
+  %state.st.5 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 5
+  call void @pruv_owned_check_v1(ptr %state.st.5, i64 1, i64 1)
+  %state.st.5.buf = load ptr, ptr %state.st.5
+  %state.st.5.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.5, i32 0, i32 2
+  %state.st.5.cap = load i64, ptr %state.st.5.cp
+  %state.st.6 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 6
+  call void @pruv_owned_check_v1(ptr %state.st.6, i64 1, i64 1)
+  %state.st.6.buf = load ptr, ptr %state.st.6
+  %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
+  %state.st.6.cap = load i64, ptr %state.st.6.cp
+  call void @pruv_owned_check_v1(ptr %a.v, i64 1, i64 1)
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
+  unreachable
+len.ok.0:
+  call void @pruv_check_bool(ptr %state.st.3, i64 1)
+  %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
+  %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
+  %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
+  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
+  %v.v = load { ptr, i64, i64 }, ptr %a.v
+  %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
+  %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
+  call void @pruv_check_utf8(ptr %d.v, i64 %n.v)
+  %buf.v = load ptr, ptr %a.v
+  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
+  %cap.v = load i64, ptr %cap.ptr.v
+  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.v, i64 24, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %buf.v, i64 %cap.v, i64 1)
+  %ov.4 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.5 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.6 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.v, i64 24, i64 1)
+  %ov.7 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 1)
+  %ov.8 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.9 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.v, i64 24, i64 1)
+  %ov.10 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 1)
+  %ov.11 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  %ov.or.5 = or i1 %ov.or.4, %ov.5
+  %ov.or.6 = or i1 %ov.or.5, %ov.6
+  %ov.or.7 = or i1 %ov.or.6, %ov.7
+  %ov.or.8 = or i1 %ov.or.7, %ov.8
+  %ov.or.9 = or i1 %ov.or.8, %ov.9
+  %ov.or.10 = or i1 %ov.or.9, %ov.10
+  %ov.or.11 = or i1 %ov.or.10, %ov.11
+  br i1 %ov.or.11, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.12, ptr @.str.8)
+  unreachable
+ovl.ok:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.v = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 1)
+  %r = call i64 @checked__pruv_entry(ptr %a.st, ptr %a.v, ptr %a.b.a, i64 %a.b.n)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
 define internal i64 @records__pruv_body(ptr noalias nocapture %p.st, ptr nocapture readonly %p.v) alwaysinline {
 entry:
   br label %start
@@ -660,6 +872,118 @@ start:
 }
 
 define i64 @pruv_abi_records(ptr %a.st, ptr %a.v) {
+entry:
+  %null.st = icmp eq ptr %a.st, null
+  br i1 %null.st, label %null.st.bad, label %null.st.ok
+null.st.bad:
+  call void @pruv_panic_repr(i64 0, ptr @.str.6)
+  unreachable
+null.st.ok:
+  %state.st.3 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 3
+  %state.st.5 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 5
+  call void @pruv_owned_check_v1(ptr %state.st.5, i64 1, i64 1)
+  %state.st.5.buf = load ptr, ptr %state.st.5
+  %state.st.5.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.5, i32 0, i32 2
+  %state.st.5.cap = load i64, ptr %state.st.5.cp
+  %state.st.6 = getelementptr %pruv_t_State, ptr %a.st, i32 0, i32 6
+  call void @pruv_owned_check_v1(ptr %state.st.6, i64 1, i64 1)
+  %state.st.6.buf = load ptr, ptr %state.st.6
+  %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
+  %state.st.6.cap = load i64, ptr %state.st.6.cp
+  call void @pruv_owned_check_v1(ptr %a.v, i64 24, i64 8)
+  call void @pruv_check_bool(ptr %state.st.3, i64 1)
+  %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
+  %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
+  %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
+  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.0 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 0
+  call void @pruv_owned_check_v1(ptr %field.v.0, i64 1, i64 1)
+  %field.v.0.v = load { ptr, i64, i64 }, ptr %field.v.0
+  %field.v.0.d = extractvalue { ptr, i64, i64 } %field.v.0.v, 0
+  %field.v.0.n = extractvalue { ptr, i64, i64 } %field.v.0.v, 1
+  call void @pruv_check_utf8(ptr %field.v.0.d, i64 %field.v.0.n)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %d.overlap.v = load ptr, ptr %a.v
+  %np.overlap.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.overlap.v = load i64, ptr %np.overlap.v
+  br label %scan.start.overlap.v
+  scan.start.overlap.v:
+  br label %scan.overlap.v
+  scan.overlap.v:
+  %i.overlap.v = phi i64 [ 0, %scan.start.overlap.v ], [ %next.overlap.v, %latch.overlap.v ]
+  %end.overlap.v = icmp eq i64 %i.overlap.v, %n.overlap.v
+  br i1 %end.overlap.v, label %done.overlap.v, label %item.overlap.v
+  item.overlap.v:
+  %field.overlap.v.0 = getelementptr %pruv_t_Item, ptr %d.overlap.v, i64 %i.overlap.v, i32 0
+  %field.overlap.v.0.ov = load { ptr, i64, i64 }, ptr %field.overlap.v.0
+  %field.overlap.v.0.od = extractvalue { ptr, i64, i64 } %field.overlap.v.0.ov, 0
+  %field.overlap.v.0.oc = extractvalue { ptr, i64, i64 } %field.overlap.v.0.ov, 2
+  %ovf.overlap.v.0.0 = call i1 @pruv_overlap(ptr %field.overlap.v.0.od, i64 %field.overlap.v.0.oc, i64 1, ptr %a.st, i64 72, i64 1)
+  br i1 %ovf.overlap.v.0.0, label %ovf.overlap.v.0.0.bad, label %ovf.overlap.v.0.0.ok
+  ovf.overlap.v.0.0.bad:
+  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
+  unreachable
+  ovf.overlap.v.0.0.ok:
+  %ovf.overlap.v.0.1 = call i1 @pruv_overlap(ptr %field.overlap.v.0.od, i64 %field.overlap.v.0.oc, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
+  br i1 %ovf.overlap.v.0.1, label %ovf.overlap.v.0.1.bad, label %ovf.overlap.v.0.1.ok
+  ovf.overlap.v.0.1.bad:
+  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
+  unreachable
+  ovf.overlap.v.0.1.ok:
+  %ovf.overlap.v.0.2 = call i1 @pruv_overlap(ptr %field.overlap.v.0.od, i64 %field.overlap.v.0.oc, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  br i1 %ovf.overlap.v.0.2, label %ovf.overlap.v.0.2.bad, label %ovf.overlap.v.0.2.ok
+  ovf.overlap.v.0.2.bad:
+  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
+  unreachable
+  ovf.overlap.v.0.2.ok:
+  br label %latch.overlap.v
+  latch.overlap.v:
+  %next.overlap.v = add i64 %i.overlap.v, 1
+  br label %scan.overlap.v
+  done.overlap.v:
+  %buf.v = load ptr, ptr %a.v
+  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
+  %cap.v = load i64, ptr %cap.ptr.v
+  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.v, i64 24, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %buf.v, i64 %cap.v, i64 24)
+  %ov.4 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
+  %ov.5 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.v, i64 24, i64 1)
+  %ov.6 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 24)
+  %ov.7 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.v, i64 24, i64 1)
+  %ov.8 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 24)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  %ov.or.5 = or i1 %ov.or.4, %ov.5
+  %ov.or.6 = or i1 %ov.or.5, %ov.6
+  %ov.or.7 = or i1 %ov.or.6, %ov.7
+  %ov.or.8 = or i1 %ov.or.7, %ov.8
+  br i1 %ov.or.8, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
+  unreachable
+ovl.ok:
+  %r = call i64 @records__pruv_body(ptr %a.st, ptr %a.v)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_records__typed(ptr %a.st, ptr %a.v) alwaysinline {
 entry:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok

@@ -245,24 +245,24 @@ unsafe fn pruv__adopt_strings(raw: pruv_owned::PruvOwnedRaw) -> ::std::vec::Vec<
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_keep_arrays(p0: *mut i64, p1: *mut i64);
-    fn pruv_abi_keep_rows(p0: *mut i64, p1: *mut i64);
-    fn pruv_abi_read_rows(p0: *const i64) -> i64;
-    fn pruv_abi_read_text(p0: *const i64) -> i64;
-    fn pruv_abi_keep_text(p0: *mut i64, p1: *mut i64);
-    fn pruv_abi_make_text(p0: *mut i64);
-    fn pruv_abi_read_pair(p0: *const i64) -> i64;
-    fn pruv_abi_keep_pair(p0: *mut i64, p1: i64, p2: *mut i64);
-    fn pruv_abi_overlap(p0: *mut u8, p1: i64, p2: *const i64) -> i64;
-    fn pruv_abi_read_flag(p0: *const i64) -> i64;
-    fn pruv_abi_inspect(p0: *const i64) -> i64;
-    fn pruv_abi_make_mixed(p0: *mut i64);
-    fn pruv_abi_cross(p0: *mut i64, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_two_rows(p0: *mut i64) -> i64;
-    fn pruv_abi_state_alias(p0: *mut ::std::ffi::c_void, p1: *const i64) -> i64;
-    fn pruv_abi_enum_alias(p0: *const ::std::ffi::c_void, p1: *mut i64) -> i64;
-    fn pruv_abi_keep_mixed(p0: *mut i64, p1: *mut i64);
-    fn pruv_abi_separate(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_keep_arrays__typed(p0: *mut i64, p1: *mut i64);
+    fn pruv_abi_keep_rows__typed(p0: *mut i64, p1: *mut i64);
+    fn pruv_abi_read_rows__typed(p0: *const i64) -> i64;
+    fn pruv_abi_read_text__typed(p0: *const i64) -> i64;
+    fn pruv_abi_keep_text__typed(p0: *mut i64, p1: *mut i64);
+    fn pruv_abi_make_text__typed(p0: *mut i64);
+    fn pruv_abi_read_pair__typed(p0: *const i64) -> i64;
+    fn pruv_abi_keep_pair__typed(p0: *mut i64, p1: i64, p2: *mut i64);
+    fn pruv_abi_overlap__typed(p0: *mut u8, p1: i64, p2: *const i64) -> i64;
+    fn pruv_abi_read_flag__typed(p0: *const i64) -> i64;
+    fn pruv_abi_inspect__typed(p0: *const i64) -> i64;
+    fn pruv_abi_make_mixed__typed(p0: *mut i64);
+    fn pruv_abi_cross__typed(p0: *mut i64, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_two_rows__typed(p0: *mut i64) -> i64;
+    fn pruv_abi_state_alias__typed(p0: *mut ::std::ffi::c_void, p1: *const i64) -> i64;
+    fn pruv_abi_enum_alias__typed(p0: *const ::std::ffi::c_void, p1: *mut i64) -> i64;
+    fn pruv_abi_keep_mixed__typed(p0: *mut i64, p1: *mut i64);
+    fn pruv_abi_separate__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -273,7 +273,7 @@ pub fn keep_arrays(p: (pruv_owned::PruvOwned<i64>, pruv_owned::PruvOwned<u16>)) 
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 6];
-        pruv_abi_keep_arrays(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_keep_arrays__typed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
         (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
     }
 }
@@ -286,7 +286,7 @@ pub fn keep_rows(p: (pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::Pruv
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 6];
-        pruv_abi_keep_rows(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_keep_rows__typed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
         (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
     }
 }
@@ -297,7 +297,7 @@ pub fn read_rows(p: &(pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::Pru
         let mut pruv__w_p = [0i64; 6];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
-        pruv_abi_read_rows(pruv__w_p.as_ptr())
+        pruv_abi_read_rows__typed(pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -307,7 +307,7 @@ pub fn read_text(p: &(pruv_owned::PruvOwned<u8>, i64)) -> i64 {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = p.1;
-        pruv_abi_read_text(pruv__w_p.as_ptr())
+        pruv_abi_read_text__typed(pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -319,7 +319,7 @@ pub fn keep_text(p: (pruv_owned::PruvOwned<u8>, i64)) -> (pruv_owned::PruvOwned<
         pruv__w_p[3] = p.1;
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 4];
-        pruv_abi_keep_text(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_keep_text__typed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
         (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
     }
 }
@@ -328,7 +328,7 @@ pub fn keep_text(p: (pruv_owned::PruvOwned<u8>, i64)) -> (pruv_owned::PruvOwned<
 pub fn make_text() -> (pruv_owned::PruvOwned<u8>, i64) {
     unsafe {
         let mut pruv__out = [0i64; 4];
-        pruv_abi_make_text(pruv__out.as_mut_ptr());
+        pruv_abi_make_text__typed(pruv__out.as_mut_ptr());
         (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
     }
 }
@@ -339,7 +339,7 @@ pub fn read_pair(p: &(pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwned<i64>)) ->
         let mut pruv__w_p = [0i64; 6];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
-        pruv_abi_read_pair(pruv__w_p.as_ptr())
+        pruv_abi_read_pair__typed(pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -351,7 +351,7 @@ pub fn keep_pair(p: (pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwned<i64>), ok:
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 6];
-        pruv_abi_keep_pair(pruv__w_p.as_mut_ptr(), ok as i64, pruv__out.as_mut_ptr());
+        pruv_abi_keep_pair__typed(pruv__w_p.as_mut_ptr(), ok as i64, pruv__out.as_mut_ptr());
         (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[3] as *mut _, len: pruv__out[3+1], cap: pruv__out[3+2] }))
     }
 }
@@ -362,7 +362,7 @@ pub fn overlap(b: &mut [u8], p: &(pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwn
         let mut pruv__w_p = [0i64; 6];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
-        pruv_abi_overlap(b.as_mut_ptr(), b.len() as i64, pruv__w_p.as_ptr())
+        pruv_abi_overlap__typed(b.as_mut_ptr(), b.len() as i64, pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -372,7 +372,7 @@ pub fn read_flag(p: &(pruv_owned::PruvOwned<u8>, bool)) -> bool {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = (p.1) as i64;
-        pruv_abi_read_flag(pruv__w_p.as_ptr()) != 0
+        pruv_abi_read_flag__typed(pruv__w_p.as_ptr()) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -385,7 +385,7 @@ pub fn inspect(p: &(Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> i64 {
         pruv__w_p[2] = p.1.0;
         pruv__w_p[3] = (p.1.1) as i64;
         { let raw = p.2.as_raw(); pruv__w_p[4..4+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
-        pruv_abi_inspect(pruv__w_p.as_ptr())
+        pruv_abi_inspect__typed(pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -393,7 +393,7 @@ pub fn inspect(p: &(Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> i64 {
 pub fn make_mixed() -> (Coords, (i64, bool), pruv_owned::PruvOwned<u8>) {
     unsafe {
         let mut pruv__out = [0i64; 7];
-        pruv_abi_make_mixed(pruv__out.as_mut_ptr());
+        pruv_abi_make_mixed__typed(pruv__out.as_mut_ptr());
         (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
     }
 }
@@ -405,7 +405,7 @@ pub fn cross(p: (pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwned<i64>), other: 
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         ::std::mem::forget(p);
-        pruv_abi_cross(pruv__w_p.as_mut_ptr(), other.as_raw())
+        pruv_abi_cross__typed(pruv__w_p.as_mut_ptr(), other.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -416,7 +416,7 @@ pub fn two_rows(p: (pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::PruvO
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         { let raw = p.1.as_raw(); pruv__w_p[3..3+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         ::std::mem::forget(p);
-        pruv_abi_two_rows(pruv__w_p.as_mut_ptr())
+        pruv_abi_two_rows__typed(pruv__w_p.as_mut_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -426,7 +426,7 @@ pub fn state_alias(s: &mut pruv_elements::State, p: &(pruv_owned::PruvOwned<u8>,
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = p.1;
-        pruv_abi_state_alias((s as *mut pruv_elements::State).cast(), pruv__w_p.as_ptr())
+        pruv_abi_state_alias__typed((s as *mut pruv_elements::State).cast(), pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -437,7 +437,7 @@ pub fn enum_alias(e: &pruv_elements::Payload, p: (pruv_owned::PruvOwned<u8>, i64
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = p.1;
         ::std::mem::forget(p);
-        pruv_abi_enum_alias((e as *const pruv_elements::Payload).cast(), pruv__w_p.as_mut_ptr())
+        pruv_abi_enum_alias__typed((e as *const pruv_elements::Payload).cast(), pruv__w_p.as_mut_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -452,7 +452,7 @@ pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> (Coord
         { let raw = p.2.as_raw(); pruv__w_p[4..4+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 7];
-        pruv_abi_keep_mixed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_keep_mixed__typed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
         (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
     }
 }
@@ -460,6 +460,6 @@ pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> (Coord
 #[inline]
 pub fn separate(a: pruv_owned::PruvOwned<u8>, b: pruv_owned::PruvOwned<u8>) -> i64 {
     unsafe {
-        pruv_abi_separate(&mut a.into_raw(), &mut b.into_raw())
+        pruv_abi_separate__typed(&mut a.into_raw(), &mut b.into_raw())
     }
 }

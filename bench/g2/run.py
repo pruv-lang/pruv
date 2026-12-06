@@ -125,28 +125,7 @@ fn main() {
 
 
 def build_llvm_objects(llvm_path, stem, workdir):
-    """gen.ll and runtime.c for the host link. LG-4: ThinLTO bitcode + linker-plugin-lto link args when a clang
-    matches rustc's LLVM major (tests/llvm_lto.py), else plain objects."""
-    gen_o = os.path.join(workdir, stem + "_gen.o")
-    rt_o = os.path.join(workdir, stem + "_rt.o")
-    lto = llvm_lto.plan(RUSTC, CLANG)
-    if "clang" in lto:
-        err = (llvm_lto.bitcode(lto["clang"], llvm_path, gen_o, cpu=lto.get("cpu")) or
-               llvm_lto.bitcode(lto["clang"], os.path.join(ROOT, "pruvc/runtime.c"), rt_o,
-                                ["-std=c11", "-DPRUV_RUST_ALLOCATOR"]))
-        return ([], err) if err else (llvm_lto.link_args(lto, [gen_o, rt_o]), None)
-    import platform
-    cpu = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
-    c = subprocess.run([CLANG, "-O2", cpu, "-Wno-override-module", "-c", llvm_path, "-o", gen_o],
-                       capture_output=True, encoding="utf-8", errors="replace")
-    if c.returncode != 0:
-        return [], "clang (gen.ll): " + c.stderr[-1500:]
-    c = subprocess.run([CLANG, "-O2", cpu, "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-                        os.path.join(ROOT, "pruvc/runtime.c"), "-o", rt_o],
-                       capture_output=True, encoding="utf-8", errors="replace")
-    if c.returncode != 0:
-        return [], "clang (runtime.c): " + c.stderr[-1500:]
-    return ["-C", "link-arg=" + gen_o, "-C", "link-arg=" + rt_o], None
+    return llvm_lto.host_objects(RUSTC, CLANG, llvm_path, os.path.join(ROOT, "pruvc/runtime.c"), workdir, stem)
 
 
 def compile_pruv(compiler, src, workdir, backend="rust", flags=(), wall=600):

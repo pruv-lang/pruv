@@ -8,10 +8,14 @@ import re
 import shutil
 import statistics
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "tests"))
+import llvm_lto  # noqa: E402
+
 PAIRS = ("rust", "llvm")
 
 COMMIT = "8bd72631"
@@ -130,12 +134,10 @@ def build(compiler, backend, source, out, env):
     flags = []
     if llvm:
         clang = env.get("CLANG") or shutil.which("clang")
-        generated, runtime = out / "generated.o", out.parent / "runtime.o"
-        run([clang, "-O2", "-Wno-override-module", "-c", ir, "-o", generated], env)
-        if not runtime.exists():
-            run([clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-                 REPO / "pruvc/runtime.c", "-o", runtime], env)
-        flags = ["--cfg", "pruv_llvm", "-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        objects, err = llvm_lto.host_objects(rustc(), clang, ir, REPO / "pruvc/runtime.c", out, "solution")
+        if err:
+            raise RuntimeError(err)
+        flags = ["--cfg", "pruv_llvm", *objects]
     return link(out, env, *flags), ""
 
 

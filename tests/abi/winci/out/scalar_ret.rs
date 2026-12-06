@@ -150,28 +150,28 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_is_pos(p0: i64) -> i64;
-    fn pruv_abi_twice(p0: i64) -> i64;
-    fn pruv_abi_noop(p0: i64);
+    fn pruv_abi_is_pos__typed(p0: i64) -> i64;
+    fn pruv_abi_twice__typed(p0: i64) -> i64;
+    fn pruv_abi_noop__typed(p0: i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn is_pos(x: i64) -> bool {
     unsafe {
-        pruv_abi_is_pos(x) != 0
+        pruv_abi_is_pos__typed(x) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn twice(x: i64) -> i64 {
     unsafe {
-        pruv_abi_twice(x)
+        pruv_abi_twice__typed(x)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn noop(x: i64) {
     unsafe {
-        pruv_abi_noop(x);
+        pruv_abi_noop__typed(x);
     }
 }

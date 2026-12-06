@@ -165,7 +165,7 @@ start:
   ret %pruv_t_Cell %t5
 }
 
-define internal %pruv_t_Cell @bump__pruv_entry(%pruv_t_Cell %p.c, i64 %p.d) {
+define internal %pruv_t_Cell @bump__pruv_entry(%pruv_t_Cell %p.c, i64 %p.d) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -213,6 +213,35 @@ ok.7:
 }
 
 define void @pruv_abi_bump(ptr %a.c, i64 %a.d, ptr %out) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.c, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.c, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue { i1, i64 } undef, i1 %w.3, 0
+  %w.7 = insertvalue { i1, i64 } %w.6, i64 %w.5, 1
+  %w.8 = insertvalue %pruv_t_Cell zeroinitializer, { i1, i64 } %w.7, 0
+  %w.9 = getelementptr inbounds i64, ptr %a.c, i64 2
+  %w.10 = load i64, ptr %w.9
+  %w.11 = insertvalue %pruv_t_Cell %w.8, i64 %w.10, 1
+  %r = call %pruv_t_Cell @bump__pruv_entry(%pruv_t_Cell %w.11, i64 %a.d)
+  %w.12 = extractvalue %pruv_t_Cell %r, 0
+  %w.13 = extractvalue { i1, i64 } %w.12, 0
+  %w.14 = extractvalue { i1, i64 } %w.12, 1
+  %w.15 = select i1 %w.13, i64 %w.14, i64 0
+  %w.16 = zext i1 %w.13 to i64
+  %w.17 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.16, ptr %w.17
+  %w.18 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.15, ptr %w.18
+  %w.19 = extractvalue %pruv_t_Cell %r, 1
+  %w.20 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.19, ptr %w.20
+  ret void
+}
+
+define void @pruv_abi_bump__typed(ptr %a.c, i64 %a.d, ptr %out) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.c, i64 0
   %w.2 = load i64, ptr %w.1

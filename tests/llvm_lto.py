@@ -1,6 +1,5 @@
 # -*- coding: utf-8 -*-
-"""LG-4: cross-language LTO for the llvm backend (shared by tests/run_all.py and bench/g2/run.py, which every
-bench/l3 piece uses through supervisor/common.py).
+"""LG-4: cross-language LTO for the llvm backend, shared by the test and benchmark host link paths.
 
 When a clang whose LLVM major equals rustc's LLVM major is found, gen.ll and runtime.c are compiled to ThinLTO bitcode
 and the host links with `-C linker-plugin-lto`, clang as the linker driver and a linker whose LTO is that LLVM
@@ -137,3 +136,26 @@ def link_args(p, objs):
     for o in objs:
         out += ["-C", "link-arg=" + o]
     return out
+
+
+def host_objects(rustc, clang, llvm_path, runtime_c, workdir, stem):
+    """Build ThinLTO bitcode when supported, or native objects. Return (rustc link args, error or None)."""
+    llvm_path = os.fspath(llvm_path)
+    gen_o = os.path.join(workdir, stem + "_gen.o")
+    rt_o = os.path.join(workdir, stem + "_rt.o")
+    lto = plan(rustc, clang)
+    if "clang" in lto:
+        err = (bitcode(lto["clang"], llvm_path, gen_o, cpu=lto.get("cpu")) or
+               bitcode(lto["clang"], runtime_c, rt_o, ["-std=c11", "-DPRUV_RUST_ALLOCATOR"]))
+        return ([], err) if err else (link_args(lto, [gen_o, rt_o]), None)
+    cpu = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
+    c = subprocess.run([clang, "-O2", cpu, "-Wno-override-module", "-c", llvm_path, "-o", gen_o],
+                       capture_output=True, encoding="utf-8", errors="replace")
+    if c.returncode != 0:
+        return [], "clang (gen.ll): " + c.stderr[-1500:]
+    c = subprocess.run([clang, "-O2", cpu, "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
+                        runtime_c, "-o", rt_o],
+                       capture_output=True, encoding="utf-8", errors="replace")
+    if c.returncode != 0:
+        return [], "clang (runtime.c): " + c.stderr[-1500:]
+    return ["-C", "link-arg=" + gen_o, "-C", "link-arg=" + rt_o], None

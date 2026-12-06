@@ -150,15 +150,15 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_echo_opt(p0: i64, p1: i64) -> Pruv__Tagged;
-    fn pruv_abi_echo_res(p0: i64, p1: i64) -> Pruv__Tagged;
+    fn pruv_abi_echo_opt__typed(p0: i64, p1: i64) -> Pruv__Tagged;
+    fn pruv_abi_echo_res__typed(p0: i64, p1: i64) -> Pruv__Tagged;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn echo_opt(o: ::std::option::Option<i64>) -> ::std::option::Option<i64> {
     unsafe {
         let (pruv__t_o, pruv__v_o): (i64, i64) = match o { Some(v) => (1, v), None => (0, 0) };
-        let pruv__out = pruv_abi_echo_opt(pruv__t_o, pruv__v_o);
+        let pruv__out = pruv_abi_echo_opt__typed(pruv__t_o, pruv__v_o);
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }
@@ -167,7 +167,7 @@ pub fn echo_opt(o: ::std::option::Option<i64>) -> ::std::option::Option<i64> {
 pub fn echo_res(r: ::std::result::Result<i64, i64>) -> ::std::result::Result<i64, i64> {
     unsafe {
         let (pruv__t_r, pruv__v_r): (i64, i64) = match r { Ok(v) => (1, v), Err(v) => (0, v) };
-        let pruv__out = pruv_abi_echo_res(pruv__t_r, pruv__v_r);
+        let pruv__out = pruv_abi_echo_res__typed(pruv__t_r, pruv__v_r);
         if pruv__out.tag != 0 { Ok(pruv__out.value) } else { Err(pruv__out.value) }
     }
 }

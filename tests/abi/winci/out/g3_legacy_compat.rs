@@ -150,15 +150,15 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_get_opt(p0: i64) -> Pruv__Tagged;
-    fn pruv_abi_get_res(p0: i64, p1: i64) -> Pruv__Tagged;
-    fn pruv_abi_mix(p0: i64, p1: i64, p2: *const i64, p3: *mut i64);
+    fn pruv_abi_get_opt__typed(p0: i64) -> Pruv__Tagged;
+    fn pruv_abi_get_res__typed(p0: i64, p1: i64) -> Pruv__Tagged;
+    fn pruv_abi_mix__typed(p0: i64, p1: i64, p2: *const i64, p3: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn get_opt(x: i64) -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_get_opt(x);
+        let pruv__out = pruv_abi_get_opt__typed(x);
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }
@@ -166,7 +166,7 @@ pub fn get_opt(x: i64) -> ::std::option::Option<i64> {
 #[inline]
 pub fn get_res(a: i64, b: i64) -> ::std::result::Result<i64, i64> {
     unsafe {
-        let pruv__out = pruv_abi_get_res(a, b);
+        let pruv__out = pruv_abi_get_res__typed(a, b);
         if pruv__out.tag != 0 { Ok(pruv__out.value) } else { Err(pruv__out.value) }
     }
 }
@@ -178,7 +178,7 @@ pub fn mix(o: ::std::option::Option<i64>, p: ::std::option::Option<bool>) -> ::s
         let mut pruv__w_p = [0i64; 2];
         match p { Some(pruv__b1) => { pruv__w_p[0] = 1; pruv__w_p[1] = (pruv__b1) as i64; } None => { pruv__w_p[0] = 0; } }
         let mut pruv__out = [0i64; 2];
-        pruv_abi_mix(pruv__t_o, pruv__v_o, pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_mix__typed(pruv__t_o, pruv__v_o, pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some((pruv__out[1] != 0)) } else { None })
     }
 }

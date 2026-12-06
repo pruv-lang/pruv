@@ -97,7 +97,7 @@ armF.2:
   ret { i1, i64 } %t6
 }
 
-define internal { i1, i64 } @echo_opt__pruv_entry({ i1, i64 } %p.o) {
+define internal { i1, i64 } @echo_opt__pruv_entry({ i1, i64 } %p.o) alwaysinline {
 entry:
   br label %start
 start:
@@ -106,6 +106,22 @@ start:
 }
 
 define void @pruv_abi_echo_opt(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.o.t, i64 %a.o.v) {
+entry:
+  %c.o.t = icmp ne i64 %a.o.t, 0
+  %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0
+  %c.o.g = insertvalue { i1, i64 } %c.o.g1, i64 %a.o.v, 1
+  %r = call { i1, i64 } @echo_opt__pruv_entry({ i1, i64 } %c.o.g)
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
+define void @pruv_abi_echo_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.o.t, i64 %a.o.v) alwaysinline {
 entry:
   %c.o.t = icmp ne i64 %a.o.t, 0
   %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0
@@ -138,7 +154,7 @@ armF.2:
   ret { i1, i64 } %t6
 }
 
-define internal { i1, i64 } @echo_res__pruv_entry({ i1, i64 } %p.r) {
+define internal { i1, i64 } @echo_res__pruv_entry({ i1, i64 } %p.r) alwaysinline {
 entry:
   br label %start
 start:
@@ -147,6 +163,22 @@ start:
 }
 
 define void @pruv_abi_echo_res(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.r.t, i64 %a.r.v) {
+entry:
+  %c.r.t = icmp ne i64 %a.r.t, 0
+  %c.r.g1 = insertvalue { i1, i64 } undef, i1 %c.r.t, 0
+  %c.r.g = insertvalue { i1, i64 } %c.r.g1, i64 %a.r.v, 1
+  %r = call { i1, i64 } @echo_res__pruv_entry({ i1, i64 } %c.r.g)
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
+define void @pruv_abi_echo_res__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.r.t, i64 %a.r.v) alwaysinline {
 entry:
   %c.r.t = icmp ne i64 %a.r.t, 0
   %c.r.g1 = insertvalue { i1, i64 } undef, i1 %c.r.t, 0

@@ -162,7 +162,7 @@ endif.2:
   ret { i1, i64 } %t5
 }
 
-define internal { i1, i64 } @get_opt__pruv_entry(i64 %p.x) {
+define internal { i1, i64 } @get_opt__pruv_entry(i64 %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -186,6 +186,19 @@ ok.3:
 }
 
 define void @pruv_abi_get_opt(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.x) {
+entry:
+  %r = call { i1, i64 } @get_opt__pruv_entry(i64 %a.x)
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
+define void @pruv_abi_get_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.x) alwaysinline {
 entry:
   %r = call { i1, i64 } @get_opt__pruv_entry(i64 %a.x)
   %x0 = extractvalue { i1, i64 } %r, 0

@@ -190,6 +190,25 @@ entry:
   ret void
 }
 
+define void @pruv_abi_pack__typed(i8 %a.x, i8 %a.y, i64 %a.b, ptr %out) alwaysinline {
+entry:
+  %c.b = icmp ne i64 %a.b, 0
+  %r = call %pruv_t_Pruv__tup_2_i8_2_u8_4_bool @pack__pruv_body(i8 %a.x, i8 %a.y, i1 %c.b)
+  %w.1 = extractvalue %pruv_t_Pruv__tup_2_i8_2_u8_4_bool %r, 0
+  %w.2 = sext i8 %w.1 to i64
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue %pruv_t_Pruv__tup_2_i8_2_u8_4_bool %r, 1
+  %w.5 = zext i8 %w.4 to i64
+  %w.6 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.5, ptr %w.6
+  %w.7 = extractvalue %pruv_t_Pruv__tup_2_i8_2_u8_4_bool %r, 2
+  %w.8 = zext i1 %w.7 to i64
+  %w.9 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.8, ptr %w.9
+  ret void
+}
+
 define internal i64 @direct__pruv_body(%pruv_t_Pruv__tup_3_i64_4_bool %p.p) alwaysinline {
 entry:
   br label %start
@@ -204,7 +223,7 @@ endif.2:
   ret i64 0
 }
 
-define internal i64 @direct__pruv_entry(%pruv_t_Pruv__tup_3_i64_4_bool %p.p) {
+define internal i64 @direct__pruv_entry(%pruv_t_Pruv__tup_3_i64_4_bool %p.p) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -227,6 +246,25 @@ ok.1:
 }
 
 define i64 @pruv_abi_direct(ptr %a.p) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool zeroinitializer, i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ule i64 %w.5, 1
+  %w.7 = icmp ne i64 %w.5, 0
+  %w.8 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.3, i1 %w.7, 1
+  br i1 %w.6, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.5, ptr @.str.6)
+  unreachable
+enum.ok0:
+  %r = call i64 @direct__pruv_entry(%pruv_t_Pruv__tup_3_i64_4_bool %w.8)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_direct__typed(ptr %a.p) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load i64, ptr %w.1
@@ -290,6 +328,26 @@ enum.ok0:
   ret i64 %r
 }
 
+define i64 @pruv_abi_nested__typed(ptr %a.p) alwaysinline {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_3_i64_4_Flag zeroinitializer, i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ule i64 %w.5, 1
+  %w.7 = icmp ne i64 %w.5, 0
+  %w.8 = insertvalue %pruv_t_Flag zeroinitializer, i1 %w.7, 0
+  %w.9 = insertvalue %pruv_t_Pruv__tup_3_i64_4_Flag %w.3, %pruv_t_Flag %w.8, 1
+  br i1 %w.6, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.5, ptr @.str.6)
+  unreachable
+enum.ok0:
+  %r = call i64 @nested__pruv_body(%pruv_t_Pruv__tup_3_i64_4_Flag %w.9)
+  ret i64 %r
+}
+
 define internal %pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 @widen__pruv_body(%pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 %p.p) alwaysinline {
 entry:
   br label %start
@@ -298,6 +356,38 @@ start:
 }
 
 define void @pruv_abi_widen(ptr %a.p, ptr %out) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = trunc i64 %w.2 to i8
+  %w.4 = insertvalue %pruv_t_Pruv__tup_2_i8_3_u16 zeroinitializer, i8 %w.3, 0
+  %w.5 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.6 = load i64, ptr %w.5
+  %w.7 = trunc i64 %w.6 to i16
+  %w.8 = insertvalue %pruv_t_Pruv__tup_2_i8_3_u16 %w.4, i16 %w.7, 1
+  %w.9 = insertvalue %pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 zeroinitializer, %pruv_t_Pruv__tup_2_i8_3_u16 %w.8, 0
+  %w.10 = getelementptr inbounds i64, ptr %a.p, i64 2
+  %w.11 = load i64, ptr %w.10
+  %w.12 = trunc i64 %w.11 to i32
+  %w.13 = insertvalue %pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 %w.9, i32 %w.12, 1
+  %r = call %pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 @widen__pruv_body(%pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 %w.13)
+  %w.14 = extractvalue %pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 %r, 0
+  %w.15 = extractvalue %pruv_t_Pruv__tup_2_i8_3_u16 %w.14, 0
+  %w.16 = sext i8 %w.15 to i64
+  %w.17 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.16, ptr %w.17
+  %w.18 = extractvalue %pruv_t_Pruv__tup_2_i8_3_u16 %w.14, 1
+  %w.19 = zext i16 %w.18 to i64
+  %w.20 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.19, ptr %w.20
+  %w.21 = extractvalue %pruv_t_Pruv__tup_26_Pruv____tup__2__i8__3__u16_3_i32 %r, 1
+  %w.22 = sext i32 %w.21 to i64
+  %w.23 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.22, ptr %w.23
+  ret void
+}
+
+define void @pruv_abi_widen__typed(ptr %a.p, ptr %out) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load i64, ptr %w.1
@@ -358,6 +448,33 @@ endmatch.3:
 }
 
 define i64 @pruv_abi_opt(ptr %a.p) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = select i1 %w.3, i64 %w.5, i64 0
+  %w.7 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool zeroinitializer, i64 %w.6, 0
+  %w.8 = getelementptr inbounds i64, ptr %a.p, i64 2
+  %w.9 = load i64, ptr %w.8
+  %w.10 = select i1 %w.3, i64 %w.9, i64 0
+  %w.11 = icmp ule i64 %w.10, 1
+  %w.12 = icmp ne i64 %w.9, 0
+  %w.13 = and i1 %w.3, %w.12
+  %w.14 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.7, i1 %w.13, 1
+  %w.15 = insertvalue { i1, %pruv_t_Pruv__tup_3_i64_4_bool } zeroinitializer, i1 %w.3, 0
+  %w.16 = insertvalue { i1, %pruv_t_Pruv__tup_3_i64_4_bool } %w.15, %pruv_t_Pruv__tup_3_i64_4_bool %w.14, 1
+  br i1 %w.11, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.9, ptr @.str.6)
+  unreachable
+enum.ok0:
+  %r = call i64 @opt__pruv_body({ i1, %pruv_t_Pruv__tup_3_i64_4_bool } %w.16)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_opt__typed(ptr %a.p) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load i64, ptr %w.1

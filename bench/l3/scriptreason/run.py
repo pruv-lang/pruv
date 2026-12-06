@@ -9,6 +9,10 @@ import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "tests"))
+import llvm_lto  # noqa: E402
+
 HAND = HERE / "hand/scriptreason.rs"
 ROOT = HERE / "root.pruv"
 MANIFEST = HERE / "pruv.json"
@@ -57,12 +61,9 @@ def build(work, env, args, source=None, backend="rust", verify=True):
             ir = work / "sol.ll"
             command(args.compiler, source, "-o", ir, "--emit", "ll", "--rust-bindings", bindings,
                     *flags, env=env)
-            obj = work / "sol.o"
-            runtime = work / "runtime.o"
-            command(args.clang, "-O2", "-Wno-override-module", "-c", ir, "-o", obj, env=env)
-            command(args.clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-                    HERE.parents[2] / "pruvc/runtime.c", "-o", runtime, env=env)
-            link = ["-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"]
+            link, err = llvm_lto.host_objects(args.rustc, args.clang, ir, REPO / "pruvc/runtime.c", work, "sol")
+            if err:
+                raise RuntimeError(err)
     harness = work / "main.rs"
     harness.write_text((HERE / "harness.rs").read_text()
                        .replace("@HAND@", str(HAND)).replace("@SOL@", str(bindings)))

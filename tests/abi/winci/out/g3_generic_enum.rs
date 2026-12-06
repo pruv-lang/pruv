@@ -166,8 +166,8 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_choice_id(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_choice_flip(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_choice_id__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_choice_flip__typed(p0: *const i64, p1: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -176,7 +176,7 @@ pub fn choice_id(c: pruv_g3_t_6_Choice_2_b_i) -> pruv_g3_t_6_Choice_2_b_i {
         let mut pruv__w_c = [0i64; 3];
         match c { pruv_g3_t_6_Choice_2_b_i::Left(pruv__b1) => { pruv__w_c[0] = 0; pruv__w_c[1] = (pruv__b1) as i64; } pruv_g3_t_6_Choice_2_b_i::Right(pruv__b2) => { pruv__w_c[0] = 1; pruv__w_c[2] = pruv__b2; } }
         let mut pruv__out = [0i64; 3];
-        pruv_abi_choice_id(pruv__w_c.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_choice_id__typed(pruv__w_c.as_ptr(), pruv__out.as_mut_ptr());
         (match pruv__out[0] { 0 => pruv_g3_t_6_Choice_2_b_i::Left((pruv__out[1] != 0)), 1 => pruv_g3_t_6_Choice_2_b_i::Right(pruv__out[2]), _ => ::std::unreachable!() })
     }
 }
@@ -187,7 +187,7 @@ pub fn choice_flip(c: pruv_g3_t_6_Choice_2_b_ob) -> pruv_g3_t_6_Choice_2_ob_b {
         let mut pruv__w_c = [0i64; 4];
         match c { pruv_g3_t_6_Choice_2_b_ob::Left(pruv__b1) => { pruv__w_c[0] = 0; pruv__w_c[1] = (pruv__b1) as i64; } pruv_g3_t_6_Choice_2_b_ob::Right(pruv__b2) => { pruv__w_c[0] = 1; match pruv__b2 { Some(pruv__b3) => { pruv__w_c[2] = 1; pruv__w_c[3] = (pruv__b3) as i64; } None => { pruv__w_c[2] = 0; } } } }
         let mut pruv__out = [0i64; 4];
-        pruv_abi_choice_flip(pruv__w_c.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_choice_flip__typed(pruv__w_c.as_ptr(), pruv__out.as_mut_ptr());
         (match pruv__out[0] { 0 => pruv_g3_t_6_Choice_2_ob_b::Left((if pruv__out[1] != 0 { Some((pruv__out[2] != 0)) } else { None })), 1 => pruv_g3_t_6_Choice_2_ob_b::Right((pruv__out[3] != 0)), _ => ::std::unreachable!() })
     }
 }

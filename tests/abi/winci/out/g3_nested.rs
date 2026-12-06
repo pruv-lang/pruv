@@ -166,8 +166,8 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_nest_id(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_nest_pick(p0: *const i64, p1: *const i64, p2: *mut i64);
+    fn pruv_abi_nest_id__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_nest_pick__typed(p0: *const i64, p1: *const i64, p2: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -177,7 +177,7 @@ pub fn nest_id(p: pruv_g3_t_4_Pair_2_ob_ri) -> pruv_g3_t_4_Pair_2_ob_ri {
         match p.first { Some(pruv__b1) => { pruv__w_p[0] = 1; pruv__w_p[1] = (pruv__b1) as i64; } None => { pruv__w_p[0] = 0; } }
         match p.second { Ok(pruv__b2) => { pruv__w_p[2] = 1; pruv__w_p[3] = pruv__b2; } Err(pruv__b2) => { pruv__w_p[2] = 0; pruv__w_p[3] = pruv__b2; } }
         let mut pruv__out = [0i64; 4];
-        pruv_abi_nest_id(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_nest_id__typed(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
         pruv_g3_t_4_Pair_2_ob_ri { first: (if pruv__out[0] != 0 { Some((pruv__out[1] != 0)) } else { None }), second: (if pruv__out[2] != 0 { Ok(pruv__out[3]) } else { Err(pruv__out[3]) }) }
     }
 }
@@ -192,7 +192,7 @@ pub fn nest_pick(p: pruv_g3_t_4_Pair_2_ob_ri, q: pruv_g3_t_4_Pair_2_b_ob) -> pru
         pruv__w_q[0] = (q.first) as i64;
         match q.second { Some(pruv__b1) => { pruv__w_q[1] = 1; pruv__w_q[2] = (pruv__b1) as i64; } None => { pruv__w_q[1] = 0; } }
         let mut pruv__out = [0i64; 3];
-        pruv_abi_nest_pick(pruv__w_p.as_ptr(), pruv__w_q.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_nest_pick__typed(pruv__w_p.as_ptr(), pruv__w_q.as_ptr(), pruv__out.as_mut_ptr());
         pruv_g3_t_4_Pair_2_ob_b { first: (if pruv__out[0] != 0 { Some((pruv__out[1] != 0)) } else { None }), second: (pruv__out[2] != 0) }
     }
 }

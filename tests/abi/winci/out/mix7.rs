@@ -150,14 +150,14 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_mix(p0: i64, p1: i64, p2: i64, p3: i64, p4: i64, p5: i64) -> Pruv__Tagged;
+    fn pruv_abi_mix__typed(p0: i64, p1: i64, p2: i64, p3: i64, p4: i64, p5: i64) -> Pruv__Tagged;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn mix(a: i64, o: ::std::option::Option<i64>, b: i64, c: i64, d: i64) -> ::std::result::Result<i64, i64> {
     unsafe {
         let (pruv__t_o, pruv__v_o): (i64, i64) = match o { Some(v) => (1, v), None => (0, 0) };
-        let pruv__out = pruv_abi_mix(a, pruv__t_o, pruv__v_o, b, c, d);
+        let pruv__out = pruv_abi_mix__typed(a, pruv__t_o, pruv__v_o, b, c, d);
         if pruv__out.tag != 0 { Ok(pruv__out.value) } else { Err(pruv__out.value) }
     }
 }
