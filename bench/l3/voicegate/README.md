@@ -53,7 +53,7 @@ On rs/llvm the generated bindings return `sol::Gate` from `new_gate` but take
 `sol::pruv_elements::Gate` in `reset` and `feed`, so a host copies the two
 fields between them (the harness does).
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 40.3-43.5 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -64,3 +64,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | run L | 0.894 (0.881-0.903) | at or under hand |
 | rs/llvm | feed M | 0.974 (0.831-1.019) | noise band (under median) |
 | rs/llvm | run L | 0.875 (0.858-0.940) | at or under hand |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 3.3-3.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | feed M | 1.038 (1.007-1.049) | over hand in every run |
+| rs/rust | run L | 0.885 (0.858-0.896) | at or under hand |
+| rs/llvm | feed M | 0.623 (0.623-0.687) | at or under hand |
+| rs/llvm | run L | 0.853 (0.846-0.862) | at or under hand |

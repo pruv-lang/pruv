@@ -112,7 +112,7 @@ candidates (kept, repeated key, bad scope, unreadable expiry, rule, ...), `item`
 
 All under 1.5x: smoke only, counted in REMEAS-n.
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 1.1-9.0 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -131,3 +131,23 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | cands calls=100000 | 0.920 (0.879-0.941) | at or under hand |
 | rs/llvm | item calls=100000 | 1.141 (0.939-1.159) | noise band (over median) |
 | rs/llvm | version calls=100000 | 1.010 (0.854-1.241) | noise band (over median) |
+
+## Perf (PC Linux, REMEAS-9, K=5)
+
+Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 29.9-38.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | cands calls=1000 | 0.947 (0.905-1.183) | noise band (under median) |
+| rs/rust | item calls=1000 | 0.959 (0.795-0.997) | at or under hand |
+| rs/rust | version calls=1000 | 0.995 (0.591-1.234) | noise band (under median) |
+| rs/rust | cands calls=100000 | 0.883 (0.620-1.302) | noise band (under median) |
+| rs/rust | item calls=100000 | 1.009 (0.956-1.115) | noise band (over median) |
+| rs/rust | version calls=100000 | 0.748 (0.674-1.733) | noise band (under median) |
+| rs/llvm | cands calls=1000 | 0.845 (0.784-0.895) | at or under hand |
+| rs/llvm | item calls=1000 | 1.062 (1.003-1.245) | over hand in every run |
+| rs/llvm | version calls=1000 | 1.005 (0.961-1.025) | noise band (over median) |
+| rs/llvm | cands calls=100000 | 0.802 (0.617-1.786) | noise band (under median) |
+| rs/llvm | item calls=100000 | 1.014 (0.514-1.431) | noise band (over median) |
+| rs/llvm | version calls=100000 | 0.943 (0.803-1.008) | noise band (under median) |
