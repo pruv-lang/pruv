@@ -1,0 +1,125 @@
+// LMAP-OS: Lair ebf521df src/backend/engine-update-batch.ts, the pure verdicts of run / start / cancel / view, in the shape
+// of hand/updbatch.rs. Engines are indexes in ENGINE_IDS order, per-engine facts are flat i64 flag slices, item states and
+// update-by kinds are i64 codes. Constants are private consts (LMAPAL-G2 / LMAPIW-P1 do not apply).
+
+const CAP: i64 = 1000000000;
+// item state codes: queued 0, running 1, updated 2, latest 3, failed 4, cancelled 5, unverified 6
+const QUEUED: i64 = 0;
+const FAILED: i64 = 4;
+const CANCELLED: i64 = 5;
+const UNVERIFIED: i64 = 6;
+
+// run l46 / l48: 0 start the item, 1 cancelled (closing; no changed() call), 2 cancelled (engine off; changed() call)
+pub fn item_gate(closing: bool, engine_on: bool) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 1) == closing
+  ensures (result == 2) == (!closing && !engine_on)
+{
+  if closing { return 1; }
+  if !engine_on { return 2; }
+  return 0;
+}
+
+// run l65: the final item state (note code: none 0, updated 2 .. unverified 6, any other positive code 7)
+pub fn item_final(failed: bool, code: i64) -> i64
+  requires 0 <= code
+  ensures 2 <= result && result <= 6
+  ensures failed ==> result == FAILED
+  ensures !failed && 2 <= code && code <= 6 ==> result == code
+  ensures !failed && !(2 <= code && code <= 6) ==> result == UNVERIFIED
+{
+  if failed { return FAILED; }
+  if code >= 2 && code <= 6 { return code; }
+  return UNVERIFIED;
+}
+
+// start l80-85: 0 go on, 1 an unfinished batch exists (no new one), 2 otherRunning, 3 nothing
+pub fn start_verdict(active: bool, any_busy: bool, n_targets: i64) -> i64
+  requires 0 <= n_targets
+  ensures 0 <= result && result <= 3
+  ensures (result == 1) == active
+  ensures (result == 2) == (!active && any_busy)
+  ensures (result == 3) == (!active && !any_busy && n_targets == 0)
+{
+  if active { return 1; }
+  if any_busy { return 2; }
+  if n_targets == 0 { return 3; }
+  return 0;
+}
+
+// start l84: engine indexes that are on AND (listed when the caller gave a list, else latest compare `newer`) AND
+// updatable by the app
+pub fn batch_targets(on: [i64], app: [i64], listed: [i64], has_list: bool, newer: [i64]) -> Vec<i64> ! alloc
+  requires len(on) <= CAP && len(app) == len(on) && len(listed) == len(on) && len(newer) == len(on)
+  ensures len(result) <= len(on)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(on) && on[result[q]] != 0 && app[result[q]] != 0
+    && ((has_list && listed[result[q]] != 0) || (!has_list && newer[result[q]] != 0))
+  ensures forall q in 1..len(result): result[q - 1] < result[q]
+  ensures len(result) >= 1 || (forall k in 0..len(on): !(on[k] != 0 && app[k] != 0
+    && ((has_list && listed[k] != 0) || (!has_list && newer[k] != 0))))
+{
+  let n: usize = usize(len(on));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(on));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(on) && len(app) == len(on) && len(listed) == len(on) && len(newer) == len(on)
+    invariant len(out) <= i64(i)
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i64(i) && on[out[q]] != 0 && app[out[q]] != 0
+      && ((has_list && listed[out[q]] != 0) || (!has_list && newer[out[q]] != 0))
+    invariant forall q in 1..len(out): out[q - 1] < out[q]
+    invariant len(out) >= 1 || (forall k in 0..i64(i): !(on[k] != 0 && app[k] != 0
+      && ((has_list && listed[k] != 0) || (!has_list && newer[k] != 0))))
+    decreases n - i
+  {
+    let mut want: bool = newer[i] != 0;
+    if has_list {
+      want = listed[i] != 0;
+    }
+    if on[i] != 0 && app[i] != 0 && want {
+      out = vec_push::<i64>(move out, i64(i));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// view l116-117: 0 skip, 1 guide list, 2 eligible
+pub fn view_class(on: bool, by_code: i64, newer: bool, busy: bool) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == (!on || (by_code != 1 && !(by_code == 2 && newer && !busy)))
+  ensures (result == 1) == (on && by_code == 1)
+  ensures (result == 2) == (on && by_code == 2 && newer && !busy)
+{
+  if !on { return 0; }
+  if by_code == 1 { return 1; }
+  if by_code == 2 && newer && !busy { return 2; }
+  return 0;
+}
+
+// cancel l97: queued items become cancelled, every other state stays
+pub fn cancel_marks(states: [i64]) -> Vec<i64> ! alloc
+  requires len(states) <= CAP
+  ensures len(result) == len(states)
+  ensures forall q in 0..len(states): (states[q] == QUEUED ==> result[q] == CANCELLED)
+    && (states[q] != QUEUED ==> result[q] == states[q])
+{
+  let n: usize = usize(len(states));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(states));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(states) && len(out) == i64(i)
+    invariant forall q in 0..i64(i): (states[q] == QUEUED ==> out[q] == CANCELLED)
+      && (states[q] != QUEUED ==> out[q] == states[q])
+    decreases n - i
+  {
+    if states[i] == QUEUED {
+      out = vec_push::<i64>(move out, CANCELLED);
+    } else {
+      out = vec_push::<i64>(move out, states[i]);
+    }
+    i = i + 1;
+  }
+  return move out;
+}

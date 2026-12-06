@@ -1,0 +1,101 @@
+// LMAP-OU: Lair ebf521df src/backend/claude-session-end-hooks.ts, the pure parts, in the shape of hand/endhook.rs. The host
+// reads files, parses JSON, narrows `unknown` to shape facts and holds the path texts. Bytes are walked with the same
+// byte indexes as hand.
+
+// declaresSessionEnd l30-35: `hooks = object(body?.hooks) ?? body`, `Array.isArray(list) && list.length > 0`.
+// `hooks_len` / `body_len` are the length of `SessionEnd` in `body.hooks` / in `body`, -1 when absent or not an array.
+pub fn declares_end(body_is_obj: bool, hooks_is_obj: bool, hooks_len: i64, body_len: i64) -> bool
+  ensures result == (body_is_obj && ((hooks_is_obj && hooks_len >= 1) || (!hooks_is_obj && body_len >= 1)))
+{
+  if !body_is_obj { return false; }
+  let len: i64 = if hooks_is_obj { hooks_len } else { body_len };
+  return len >= 1;
+}
+
+// index in `out` of the entry whose id equals ids[i], -1 when none
+fn position_of(ids: Vec<String>, out: Vec<i64>, i: i64) -> i64
+  requires 0 <= i && i < len(ids)
+  requires forall k in 0..len(out): 0 <= out[k] && out[k] < len(ids)
+  ensures -1 <= result && result < len(out)
+{
+  let mut j: i64 = 0;
+  while j < len(out)
+    invariant 0 <= j && j <= len(out)
+    decreases len(out) - j
+  {
+    if string_eq(vec_get::<String>(ids, vec_get::<i64>(out, j)), vec_get::<String>(ids, i)) { return j; }
+    j = j + 1;
+  }
+  return -1;
+}
+
+// enabledPluginPaths l39-44: the Set fold over the `enabledPlugins` entries of every setting in order. `ons[i]` is 1 for
+// `true`, 0 for `false`, 2 for anything else. Returns, in set order, the index of the add that put each surviving id in.
+pub fn enabled_order(ids: Vec<String>, ons: [i64]) -> Vec<i64> ! alloc
+  requires len(ids) == len(ons) && len(ons) <= 100000
+  ensures len(result) <= len(ons)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(ons) && ons[result[k]] == 1
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(ons)
+    invariant 0 <= i && i <= len(ons) && len(ons) == len(ids) && len(out) <= i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && ons[out[k]] == 1
+    decreases len(ons) - i
+  {
+    let on: i64 = ons[i];
+    if on == 1 || on == 0 {
+      let at: i64 = position_of(ids, out, i);
+      if on == 1 {
+        if at < 0 { out = vec_push::<i64>(move out, i); }
+      } else if at >= 0 {
+        vec_drain::<i64>(inout out, at, at + 1);
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `isAbsolute(path)` of node:path at l52: posix (win32 false) or win32 rules
+pub fn install_path_ok(path: str, win32: bool) -> bool
+{
+  if len(path) == 0 { return false; }
+  let at0: usize = 0;
+  let first: u8 = path[at0];
+  if !win32 { return first == 47; }
+  if first == 47 || first == 92 { return true; }
+  if len(path) <= 2 { return false; }
+  let at1: usize = 1;
+  let at2: usize = 2;
+  let second: u8 = path[at1];
+  let third: u8 = path[at2];
+  return is_alpha(first) && second == 58 && (third == 47 || third == 92);
+}
+
+fn is_alpha(b: u8) -> bool {
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// claudeHasSessionEndHook l58-80. `settings_errored`: a settings file failed to read or parse (l63, true at l80);
+// `plugin_true`: a plugin phase file declared SessionEnd or any plugin phase read failed (both give true)
+pub fn hook_verdict(settings_errored: bool, disable_all: bool, any_declares: bool, plugin_true: bool) -> bool
+  ensures result == (settings_errored || (!disable_all && (any_declares || plugin_true)))
+{
+  if settings_errored { return true; }
+  if disable_all { return false; }
+  if any_declares { return true; }
+  return plugin_true;
+}
+
+// MANAGED_SETTINGS l11-12: platform darwin 0, win32 1, linux 2, other 3..; result 0 /Library/Application Support/..., 1 C:\Program Files\..., 2 /etc/claude-code/...
+pub fn managed_kind(platform: i64) -> i64
+  requires 0 <= platform && platform <= 4
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == (platform == 0)
+  ensures (result == 1) == (platform == 1)
+{
+  if platform == 0 { return 0; }
+  if platform == 1 { return 1; }
+  return 2;
+}
