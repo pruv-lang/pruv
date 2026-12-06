@@ -1,0 +1,146 @@
+struct Trim { start: usize, end: usize }
+
+fn ascii_space(byte: u8) -> bool
+  ensures result == (byte == 32 || (9 <= byte && byte <= 13))
+{
+  return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn trim_bounds(text: str) -> Trim
+  ensures result.start <= result.end && result.end <= len(text)
+  ensures is_char_boundary(text, i64(result.start)) && is_char_boundary(text, i64(result.end))
+{
+  let mut start: usize = 0;
+  let mut end: usize = len(text);
+  while start < end && ascii_space(text[start])
+    invariant start <= end && end == len(text) && is_char_boundary(text, i64(start))
+    decreases end - start
+  {
+    start = start + 1;
+  }
+  while start < end && ascii_space(text[end - 1])
+    invariant start <= end && end <= len(text)
+    invariant is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end))
+    decreases end - start
+  {
+    end = end - 1;
+  }
+  return Trim { start: start, end: end };
+}
+
+fn cut_offset(text: str) -> usize
+  ensures result <= len(text) && is_char_boundary(text, i64(result))
+{
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < len(text)
+    invariant i <= len(text) && units <= 2 * i && units <= 40000
+    decreases len(text) - i
+  {
+    let byte: u8 = text[i];
+    if byte < 128 || byte >= 192 {
+      let width: usize = if byte >= 240 { 2 } else { 1 };
+      if units + width > 40000 {
+        return i;
+      }
+      units = units + width;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+pub fn request_id_shape(hex: str) -> String ! alloc
+  // len(str) is its UTF-8 byte length.
+  requires len(hex) >= 32
+  requires is_char_boundary(hex, 8) && is_char_boundary(hex, 12) && is_char_boundary(hex, 16)
+  requires is_char_boundary(hex, 20) && is_char_boundary(hex, 32)
+  ensures len(result) == 36
+  ensures result[8] == 45 && result[13] == 45 && result[18] == 45 && result[23] == 45
+{
+  let mut out: String = string_with_capacity(36);
+  out = string_push_str(move out, subview(hex, 0, 8));
+  out = string_push_str(move out, "-");
+  out = string_push_str(move out, subview(hex, 8, 12));
+  out = string_push_str(move out, "-");
+  out = string_push_str(move out, subview(hex, 12, 16));
+  out = string_push_str(move out, "-");
+  out = string_push_str(move out, subview(hex, 16, 20));
+  out = string_push_str(move out, "-");
+  out = string_push_str(move out, subview(hex, 20, 32));
+  return move out;
+}
+
+pub fn delivery_text(kind: i64, a: str, b: str, c: str, d: str, prefix: str) -> String ! alloc
+  requires 0 <= kind && kind <= 4
+  requires len(a) + len(b) + len(c) + len(d) + len(prefix) + 57 <= 1099511627776
+  ensures len(result) <= len(a) + len(b) + len(c) + len(d) + len(prefix) + 57
+  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && kind == 0 ==> len(result) == 38
+  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && (kind == 1 || kind == 2) ==> len(result) == 47
+  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && kind == 3 ==> len(result) == 28
+  ensures len(a) + len(b) + len(c) + len(d) + len(prefix) == 0 && kind == 4 ==> len(result) == 35
+{
+  let trim: Trim = trim_bounds(prefix);
+  let head: usize = if trim.start < trim.end { trim.end - trim.start + 2 } else { 0 };
+  let body: usize = if kind == 0 {
+    38 + usize(len(a)) + usize(len(b))
+  } else if kind == 1 {
+    47 + usize(len(a)) + usize(len(b)) + (if len(c) == 0 { 0 } else { 8 + usize(len(c)) }) + usize(len(d))
+  } else if kind == 2 {
+    47 + usize(len(a)) + usize(len(b)) + usize(len(c))
+  } else if kind == 3 {
+    28 + (if len(c) == 0 { 0 } else { 15 + usize(len(c)) }) + usize(len(d))
+  } else {
+    35 + usize(len(a)) + usize(len(d))
+  };
+
+  let mut out: String = string_new();
+  out = string_reserve(move out, i64(head + body));
+  if trim.start < trim.end {
+    out = string_push_str(move out, subview(prefix, trim.start, trim.end));
+    out = string_push_str(move out, "\n\n");
+  }
+  if kind == 0 {
+    out = string_push_str(move out, "[lair task event: tick]\ntask: ");
+    out = string_push_str(move out, a);
+    out = string_push_str(move out, "\nevent: ");
+    out = string_push_str(move out, b);
+  } else if kind == 1 {
+    out = string_push_str(move out, "[lair task event: delegation]\ndelegation: ");
+    out = string_push_str(move out, a);
+    out = string_push_str(move out, " (");
+    out = string_push_str(move out, b);
+    out = string_push_str(move out, ")");
+    if len(c) != 0 {
+      out = string_push_str(move out, "\ntitle: ");
+      out = string_push_str(move out, c);
+    }
+    out = string_push_str(move out, "\n\n");
+    out = string_push_str(move out, d);
+  } else if kind == 2 {
+    out = string_push_str(move out, "[lair task event: task]\ntask: ");
+    out = string_push_str(move out, a);
+    out = string_push_str(move out, "\nevent: ");
+    out = string_push_str(move out, b);
+    out = string_push_str(move out, "\nresult: ");
+    out = string_push_str(move out, c);
+  } else if kind == 3 {
+    out = string_push_str(move out, "[lair task event: webhook]");
+    if len(c) != 0 {
+      out = string_push_str(move out, "\ncontent-type: ");
+      out = string_push_str(move out, c);
+    }
+    out = string_push_str(move out, "\n\n");
+    out = string_push_str(move out, d);
+  } else {
+    out = string_push_str(move out, "[lair task event: connector]\nid: ");
+    out = string_push_str(move out, a);
+    out = string_push_str(move out, "\n\n");
+    out = string_push_str(move out, d);
+  }
+  if len(out) > 40000 {
+    let end: usize = cut_offset(out);
+    out = string_truncate(move out, i64(end));
+  }
+  return move out;
+}
