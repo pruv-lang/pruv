@@ -65,10 +65,10 @@ the LLVM lane goes through the generated Rust bindings. On e65 (main
 rs/rust and rs/llvm, and all six mutants are killed (four by the verifier,
 two by cases).
 
-- LMAPGI-G1 (new candidate). A borrowed result cannot be a view of a
-  `Vec<String>` parameter element (`type/borrow_signature`). `origin_of`
-  therefore takes the two strings and the flag, as the TS `originOf(item)`
-  does, and both ports share that shape.
+- LMAPGI-G1 (closed by LG-ELEMVIEW, R-6g9-23). `origin_of(ids, retry_of,
+  has_retry, i) -> ref str from(ids, retry_of)` returns a view of the
+  element (hand `fn origin_of<'a>(ids: &'a [String], retry_of: &'a [String],
+  ..) -> &'a str`), so callers pass the columns and the index; no copy.
 - LMAPDT-G2. Set membership facts do not persist across loops, so the walk
   in `latest_with_flags` cannot be proved to end from `seen` alone. Both
   ports bound it by `steps < len(ids)`. Each step visits a new ID, so the

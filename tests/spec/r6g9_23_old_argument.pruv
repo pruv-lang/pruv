@@ -1,0 +1,6 @@
+// spec: R-6g9-23 reject
+fn wrong(v: Vec<i64>) -> i64
+  ensures result == len(old(v))
+{
+  return len(v);
+}

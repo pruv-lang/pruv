@@ -1,0 +1,34 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "2"
+    ],
+    "alloc_balance": true,
+    "gen_contains": [
+      "-> &'a str",
+      "&'a [::std::string::String]",
+      ".as_str()"
+    ],
+    "gen_absent": [
+      ".clone()",
+      ".to_owned()"
+    ],
+    "ll_contains": [
+      "define internal { ptr, i64 } @direct__pruv_body(",
+      "define internal { ptr, i64 } @binding__pruv_body(",
+      "define internal { ptr, i64 } @slice_direct__pruv_body(",
+      "define internal { ptr, i64 } @slice_binding__pruv_body("
+    ]
+  }
+}

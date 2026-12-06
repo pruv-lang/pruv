@@ -1,0 +1,10 @@
+// spec: R-6g9-23 accept
+// Under --no-verify an element write past the end fails its index check at run time (no write out of range).
+fn put(inout v: Vec<i64>, at: i64) -> () {
+  v[at] = 9;
+}
+fn checksum() -> i64 ! alloc {
+  let mut v: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 1);
+  put(inout v, 1);
+  return vec_get::<i64>(v, 0);
+}

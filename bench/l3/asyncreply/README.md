@@ -13,7 +13,7 @@ lines as the judge.
 | `OPEN` / `CLOSE` / `ITEM_KIND` / `QUESTION_BYTES` | 6 / 7 / 8 / 10 | four const fns (LMAPAL-G2): `open`, `close`, `item_kind` (`-> str`), `question_bytes` |
 | `AsyncReplyEntry` | 12 | per-field columns (LMAPAM-P1): `item_ids: Vec<String>`, `indexes: Vec<i64>`, `questions: Vec<String>`, `answers: Vec<String>` |
 | `clipQuestion` (private, exported for the judge) | 15-29 | `utf16_len` (JS `.length` by hand), `flatten` (`replace(/[\r\n]/g, ' ')`), `utf8_size`, `cut_bytes` (the code point walk), `clip_question` |
-| `buildAsyncReply` | 31-39 | `is_space`, `trim_lo`, `trim_hi` (ASCII `trim()`, KD-1), `hex_digit`, `push_unit`, `push_json_text` (JSON.stringify string body by hand), `item_id_json` (`JSON.stringify([ITEM_KIND, itemId, index])`), `push_answer`, `build_async_reply` |
+| `buildAsyncReply` | 31-39 | `is_space`, `trim_lo`, `trim_hi` (ASCII `trim()`, KD-1), `hex_digit`, `push_unit`, `push_json_text` (JSON.stringify string body by hand), `item_id_json` (`JSON.stringify([ITEM_KIND, itemId, index])`), `build_async_reply` |
 
 Not ported: `parseAsyncReply`, `answerLines`, `asyncReplyDisplay` (and the i18n imports, lines 3-4, which only they
 use). The judge runs 32 lines in 2 pieces, each asserted once against the file at 5a1b2e62, plus one appended line
@@ -26,8 +26,8 @@ Port notes:
 - `flat.length * 3 <= 512`: `utf16_len` counts UTF-16 units from UTF-8 lead bytes (two for a lead >= 0xF0).
 - The code point walk in UTF-8: `bytes` sums the TS size rule per char (4 for a pair, 1/2/3 by code point); the TS
   `end` in UTF-16 units is the byte offset of the first char that does not fit, so `truncate(end)` is the same cut.
-- `push_answer` takes the whole answer and the trimmed range: a `Vec<String>` element can only be passed whole as a
-  borrowed text argument (`subview` of an element is `foreign_owned_type`).
+- The trimmed answer is `subview` of the element view `let answer: ref str = vec_get::<String>(answers, k)`
+  (R-6e-9; hand `&answers[k][lo..hi]`), no helper and no copy (LMAPBC-G1 code half, LG-ELEMVIEW).
 - Length guard: the elements of a `Vec<String>` are not readable in a contract, so per-element length requires on the
   entry cannot be written. `build_async_reply` checks the room of each row against the 2^40 String bound at run time
   (`6*answer + 6*question + 36*item id + 4096`) and returns `''` if a row would not fit (never taken: that is a
