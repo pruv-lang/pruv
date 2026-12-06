@@ -1,0 +1,141 @@
+mod isotime;
+
+fn auth_token(kind: i64, text: str) -> bool ! alloc
+  ensures kind == 1 ==> result
+  ensures kind != 1 && kind != 2 ==> !result
+  ensures kind == 2 && len(text) != 3 && len(text) != 12 ==> !result
+{
+    if kind == 1 { return true; }
+    if kind != 2 { return false; }
+    if len(text) == 3 { return string_eq(text, "401"); }
+    if len(text) != 12 { return false; }
+    let bytes: ref [u8] = str_bytes(text);
+    let want: ref [u8] = str_bytes("unauthorized");
+    let mut i: usize = 0;
+    while i < 12
+      invariant i <= 12
+      decreases 12 - i
+    {
+        let b: u8 = u8(bytes[i]);
+        let lower: u8 = u8(want[i]);
+        assert lower >= 32;
+        if b != lower && b != lower - 32 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn auth_rejection(k0: i64, t0: str, k1: i64, t1: str, k2: i64, t2: str,
+                     k3: i64, t3: str, k4: i64, t4: str, k5: i64, t5: str) -> bool ! alloc
+  ensures (k0 == 1 || k1 == 1 || k2 == 1 || k3 == 1 || k4 == 1 || k5 == 1) ==> result
+  ensures (k0 == 0 && k1 == 0 && k2 == 0 && k3 == 0 && k4 == 0 && k5 == 0) ==> !result
+{
+    return auth_token(k0, t0) || auth_token(k1, t1) || auth_token(k2, t2)
+        || auth_token(k3, t3) || auth_token(k4, t4) || auth_token(k5, t5);
+}
+
+pub fn account_kind(requires_bool: bool, account: i64, tag: i64) -> i64
+  requires 0 <= account && account <= 2 && 0 <= tag && tag <= 3
+  ensures (!requires_bool || account == 2) ==> result == -1
+  ensures requires_bool && account == 0 ==> result == 0
+  ensures requires_bool && account == 1 ==> result == tag + 1
+{
+    if !requires_bool || account == 2 { return -1; }
+    if account == 0 { return 0; }
+    return tag + 1;
+}
+
+fn text_end(text: str) -> usize
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+  ensures (result == 0) == (len(text) == 0)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(text));
+    let mut i: usize = 0;
+    let mut units: usize = 0;
+    while i < n
+      invariant i <= n && units <= 200
+      invariant i == 0 ==> units == 0
+      decreases n - i
+    {
+        if is_char_boundary(text, i64(i)) {
+            let b: u8 = u8(bytes[i]);
+            let count: usize = if b >= 240 { 2 } else { 1 };
+            if units + count > 200 { return i; }
+            units = units + count;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+pub fn text_keep(text: str) -> String ! alloc
+  ensures (len(text) == 0) == (len(result) == 0)
+  ensures len(result) <= len(text)
+{
+    let end: usize = text_end(text);
+    return string_from(subview(text, 0, i64(end)));
+}
+
+pub fn limited_code(valid: bool, allowed_kind: bool, allowed: bool, reached_is_string: bool) -> i64
+  ensures !valid ==> result == -1
+  ensures valid ==> (result == 1 || result == 0)
+  ensures valid ==> ((result == 1) == ((allowed_kind && !allowed) || (!allowed_kind && reached_is_string)))
+{
+    if !valid { return -1; }
+    if (allowed_kind && !allowed) || (!allowed_kind && reached_is_string) { return 1; }
+    return 0;
+}
+
+pub fn window_end(percent_floor: i64, percent_kind: i64, resets_at: i64, resets_integer: bool) -> i64
+  requires 0 <= percent_kind && percent_kind <= 2
+  ensures result == 0 || result == resets_at
+  ensures (result > 0) == ((percent_kind == 2 || (percent_kind == 1 && percent_floor >= 100))
+      && resets_integer && resets_at > 0 && resets_at <= 9007199254740991)
+  ensures result >= 0
+{
+    if (percent_kind == 2 || (percent_kind == 1 && percent_floor >= 100))
+        && resets_integer && resets_at > 0 && resets_at <= 9007199254740991 {
+        return resets_at;
+    }
+    return 0;
+}
+
+pub fn limits_resets_at(limited: bool, primary: i64, secondary: i64) -> String ! alloc
+  requires 0 <= primary && primary <= 9007199254740991 && 0 <= secondary && secondary <= 9007199254740991
+  ensures (len(result) == 0) == (!limited || (primary == 0 && secondary == 0))
+  ensures limited && (primary > 8640000000000 || secondary > 8640000000000) ==> len(result) == 1
+  ensures limited && (primary > 0 || secondary > 0) && primary <= 253402300799 && secondary <= 253402300799 ==> len(result) == 24
+  ensures limited && (primary > 253402300799 || secondary > 253402300799) && primary <= 8640000000000 && secondary <= 8640000000000 ==> (len(result) == 27 || len(result) == 1)
+{
+    let end: i64 = if primary >= secondary { primary } else { secondary };
+    if !limited || end == 0 { return string_new(); }
+    if end > 8640000000000 { return string_from("!"); }
+    if end <= 253402300799 { return crate::isotime::iso_from_ms(end * 1000); }
+
+    // Gregorian dates repeat every 400 years. Move into 9600..9999, then restore the year.
+    let cycles: i64 = (end - 253402300800) / 12622780800 + 1;
+    let base: i64 = end - cycles * 12622780800;
+    assert 0 <= base && base <= 253402300799;
+    let iso: String = crate::isotime::iso_from_ms(base * 1000);
+    return expanded_iso(string_to_str(iso), cycles);
+}
+
+fn expanded_iso(iso: str, cycles: i64) -> String ! alloc
+  requires len(iso) == 24 && 1 <= cycles && cycles <= 666
+  ensures len(result) == 27 || len(result) == 1
+{
+    let bytes: ref [u8] = str_bytes(iso);
+    let a: u8 = u8(bytes[0]) % 16;
+    let b: u8 = u8(bytes[1]) % 16;
+    let c: u8 = u8(bytes[2]) % 16;
+    let d: u8 = u8(bytes[3]) % 16;
+    let base_year: u16 = u16(a) * 1000 + u16(b) * 100 + u16(c) * 10 + u16(d);
+    let year: i64 = cycles * 400 + i64(base_year);
+    if !is_char_boundary(iso, 4) { return string_from("!"); }
+    let mut out: String = string_with_capacity(27);
+    out = string_push_char(move out, 43);
+    out = string_push_int_pad(move out, year, 6);
+    out = string_push_str(move out, subview(iso, 4, 24));
+    return move out;
+}
