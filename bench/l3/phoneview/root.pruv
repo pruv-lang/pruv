@@ -1,0 +1,39 @@
+pub fn last_segment(path: str) -> ref str from(path)
+  requires len(path) <= 1048576
+  ensures (len(result) == 0) == (forall k in 0..len(path): path[k] == 47 || path[k] == 92)
+  ensures exists hi in len(result)..len(path) + 1:
+    (forall k in hi..len(path): path[k] == 47 || path[k] == 92)
+    && (hi == len(result) || path[hi - len(result) - 1] == 47 || path[hi - len(result) - 1] == 92)
+    && (forall k in 0..len(result): result[k] == path[hi - len(result) + k] && result[k] != 47 && result[k] != 92)
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let mut end: usize = usize(len(path));
+    while end > 0
+      invariant end <= usize(len(path))
+      invariant forall k in i64(end)..len(path): path[k] == 47 || path[k] == 92
+      decreases end
+    {
+        let byte: u8 = bytes[end - 1];
+        if byte != 47 && byte != 92 { break; }
+        end = end - 1;
+    }
+    let mut start: usize = end;
+    while start > 0
+      invariant start <= end
+      invariant forall k in i64(start)..i64(end): path[k] != 47 && path[k] != 92
+      invariant end > 0 ==> (start < end || (path[i64(end) - 1] != 47 && path[i64(end) - 1] != 92))
+      decreases start
+    {
+        let byte: u8 = bytes[start - 1];
+        if byte == 47 || byte == 92 { break; }
+        start = start - 1;
+    }
+    return subview(path, i64(start), i64(end));
+}
+
+pub fn other_worktree_hidden(key: str, dir: str) -> bool
+  requires len(key) <= 1048576 && len(dir) <= 1048576
+  ensures result == (string_eq(key, "wireRequests.service.branchInOtherWorktree") && len(dir) != 0)
+{
+    return string_eq(key, "wireRequests.service.branchInOtherWorktree") && len(dir) != 0;
+}
