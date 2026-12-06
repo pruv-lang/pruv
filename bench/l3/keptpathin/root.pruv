@@ -1,0 +1,271 @@
+
+fn digit(c: u8) -> bool { return c >= 48 && c <= 57; }
+
+fn lower_hex(c: u8) -> bool { return digit(c) || (c >= 97 && c <= 102); }
+
+fn lower(c: u8) -> u8
+    ensures c == 97 ==> result == 97
+{
+    if c >= 65 && c <= 90 { return c + 32; }
+    return c;
+}
+
+fn letter(c: u8) -> bool
+    ensures c == 97 ==> result
+{ return lower(c) >= 97 && lower(c) <= 122; }
+
+fn id_char(c: u8) -> bool
+    ensures c == 97 ==> result
+{ return letter(c) || digit(c) || c == 95 || c == 45; }
+
+fn ascii_at(s: str, start: usize, word: str, fold: bool) -> bool {
+    let n: usize = usize(len(s));
+    let m: usize = usize(len(word));
+    if start > n || m > n - start { return false; }
+    let mut i: usize = 0;
+    while i < m
+        invariant i <= m && start <= n && m <= n - start
+        invariant i64(n) == len(s) && i64(m) == len(word)
+        decreases m - i
+    {
+        let a: u8 = u8(s[i64(start + i)]);
+        let b: u8 = u8(word[i64(i)]);
+        if a != b && (!fold || lower(a) != lower(b)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn stem(s: str, word: str) -> bool
+    ensures len(s) < len(word) ==> !result
+{
+    let m: usize = usize(len(word));
+    let n: usize = usize(len(s));
+    return m <= n && ascii_at(s, 0, word, true) && (n == m || s[i64(m)] == 46);
+}
+
+pub fn safe_id_ok(id: str) -> bool
+    requires len(id) <= 131072
+    ensures len(id) == 0 ==> !result
+    ensures len(id) > 0 && id[len(id) - 1] == 46 ==> !result
+    ensures len(id) == 1 && id[0] == 97 ==> result
+{
+    let n: usize = usize(len(id));
+    if n == 0 || !id_char(u8(id[0])) || id[i64(n - 1)] == 46 { return false; }
+    if stem(id, "con") || stem(id, "prn") || stem(id, "aux") || stem(id, "nul") {
+        return false;
+    }
+    if n >= 4 && (n == 4 || id[4] == 46) {
+        let c: u8 = u8(id[3]);
+        if c >= 49 && c <= 57 && (ascii_at(id, 0, "com", true) || ascii_at(id, 0, "lpt", true)) {
+            return false;
+        }
+    }
+    let mut i: usize = 1;
+    while i < n
+        invariant 1 <= i && i <= n && i64(n) == len(id) && id[len(id) - 1] != 46
+        decreases n - i
+    {
+        let c: u8 = u8(id[i64(i)]);
+        if !id_char(c) && c != 46 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn blob_ok(blob: str) -> bool
+    requires len(blob) <= 131072
+    ensures len(blob) != 64 ==> !result
+{
+    let n: usize = usize(len(blob));
+    if n != 64 { return false; }
+    let mut i: usize = 0;
+    while i < 64
+        invariant i <= 64 && len(blob) == 64
+        decreases 64 - i
+    {
+        if !lower_hex(u8(blob[i64(i)])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn uuid_ok(value: str) -> bool
+    requires len(value) <= 131072
+    ensures len(value) != 36 ==> !result
+{
+    let n: usize = usize(len(value));
+    if n != 36 { return false; }
+    let mut i: usize = 0;
+    while i < 36
+        invariant i <= 36 && len(value) == 36
+        decreases 36 - i
+    {
+        let c: u8 = u8(value[i64(i)]);
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if c != 45 { return false; }
+        } else if !lower_hex(lower(c)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn sep(c: u8, backslash: bool) -> bool
+    ensures result == (c == 47 || (backslash && c == 92))
+{ return c == 47 || (backslash && c == 92); }
+
+fn banned_part(path: str, start: usize, end: usize) -> bool
+    requires start <= end
+{
+    return (end - start == 2 && ascii_at(path, start, "..", false)) ||
+        (end - start == 4 && ascii_at(path, start, ".git", true));
+}
+
+fn path_parts_ok(path: str) -> bool {
+    let n: usize = usize(len(path));
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant start <= i && i <= n && i64(n) == len(path)
+        decreases n - i
+    {
+        let c: u8 = u8(path[i64(i)]);
+        if c == 0 { return false; }
+        if sep(c, true) {
+            if banned_part(path, start, i) { return false; }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return !banned_part(path, start, n);
+}
+
+fn component_end(s: str, start: usize, backslash: bool) -> usize
+    requires start <= len(s)
+    ensures start <= result && result <= len(s)
+{
+    let n: usize = usize(len(s));
+    let mut i: usize = start;
+    while i < n && !sep(u8(s[i64(i)]), backslash)
+        invariant start <= i && i <= n && i64(n) == len(s)
+        decreases n - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn skip_sep(s: str, start: usize, backslash: bool) -> usize
+    requires start <= len(s)
+    ensures start <= result && result <= len(s)
+{
+    let n: usize = usize(len(s));
+    let mut i: usize = start;
+    while i < n && sep(u8(s[i64(i)]), backslash)
+        invariant start <= i && i <= n && i64(n) == len(s)
+        decreases n - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn relative_path(dir: str, path: str, backslash: bool) -> String ! alloc
+    requires len(dir) <= 131072 && len(path) <= 131072
+    ensures len(path) == 0 ==> len(result) == 0
+    ensures len(result) <= 2 * len(path)
+{
+    let n: usize = usize(len(path));
+    let d: usize = usize(len(dir));
+    if n == 0 || !path_parts_ok(path) { return string_new(); }
+    let absolute: bool = sep(u8(path[0]), backslash);
+    let mut base: usize = if absolute { skip_sep(dir, 0, backslash) } else { d };
+    let mut out: String = string_new();
+    let mut i: usize = 0;
+    while i < n
+        invariant 0 < n && i <= n && i64(n) == len(path) && n <= 131072
+        invariant base <= d && i64(d) == len(dir) && d <= 131072
+        invariant len(out) <= 2 * i64(i)
+        decreases n - i
+    {
+        let end: usize = component_end(path, i, backslash);
+        if end > i && !(end - i == 1 && path[i64(i)] == 46) {
+            if base < d {
+                let next: usize = component_end(dir, base, backslash);
+                if next - base != end - i || !is_char_boundary(path, i64(i)) ||
+                    !is_char_boundary(path, i64(end)) ||
+                    !ascii_at(dir, base, subview(path, i64(i), i64(end)), backslash)
+                {
+                    return string_new();
+                }
+                base = skip_sep(dir, next, backslash);
+            } else if is_char_boundary(path, i64(i)) && is_char_boundary(path, i64(end)) {
+                if len(out) > 0 { out = string_push_str(move out, "/"); }
+                out = string_push_str(move out, subview(path, i64(i), i64(end)));
+            }
+        }
+        i = if end == n { n } else { end + 1 };
+    }
+    if base != d { return string_new(); }
+    return move out;
+}
+
+pub fn walk_code(facts: [i64]) -> i64
+    requires len(facts) <= 131072
+    ensures result == 0 || result == 1
+    ensures len(facts) == 0 ==> result == 0
+    ensures len(facts) == 1 ==> ((result == 0) == (facts[0] == 0 || facts[0] == 2))
+{
+    let n: usize = usize(len(facts));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && i64(n) == len(facts)
+        invariant len(facts) == 1 && i > 0 ==> facts[0] == 0
+        decreases n - i
+    {
+        let fact: i64 = facts[i];
+        if fact == 2 { return 0; }
+        if fact != 0 { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn strictly_below(rel: str, backslash: bool) -> bool
+    requires len(rel) <= 131072
+    ensures len(rel) == 0 ==> !result
+    ensures len(rel) == 1 && rel[0] == 97 ==> result
+    ensures len(rel) == 2 && rel[0] == 46 && rel[1] == 46 ==> !result
+{
+    let n: usize = usize(len(rel));
+    if n == 0 || sep(u8(rel[0]), backslash) { return false; }
+    let separator: u8 = if backslash { 92 } else { 47 };
+    if n >= 2 && rel[0] == 46 && rel[1] == 46 && (n == 2 || u8(rel[2]) == separator) {
+        return false;
+    }
+    return !(backslash && n >= 3 && letter(u8(rel[0])) && rel[1] == 58 && sep(u8(rel[2]), true));
+}
+
+pub fn path_limit() -> i64
+    ensures result == 200
+{ return 200; }
+
+pub fn turn_limit() -> i64
+    ensures result == 67108864
+{ return 64 * 1024 * 1024; }
+
+pub fn path_limit_hit(entries_len: i64) -> bool
+    ensures result == (entries_len >= 200)
+{ return entries_len >= path_limit(); }
+
+pub fn turn_left(used: i64) -> i64
+    requires used >= 0
+    ensures result == 67108864 - used
+{ return turn_limit() - used; }
+
+pub fn over_limit(size: i64, used: i64, limited: bool) -> bool
+    requires used >= 0
+    ensures result == (limited && size > 67108864 - used)
+{ return limited && size > turn_left(used); }
