@@ -51,3 +51,17 @@ Without `--only`, all three stages (`cases`, `mutants`, `perf`) run on both back
 `--random`, `--rounds` and `--sizes M,L` are also supported. The performance cells are
 `first_empty M` and `sets_showing M/L`; each round swaps the order in which hand and Pruv are
 measured in the same process. These numbers are smoke only.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 5.3-5.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | first_empty M | 1.000 (1.000-1.007) | noise band (under median) |
+| rs/rust | sets_showing M | 0.641 (0.636-0.643) | at or under hand |
+| rs/rust | sets_showing L | 0.640 (0.595-0.663) | at or under hand |
+| rs/llvm | first_empty M | 1.000 (0.998-1.002) | noise band (under median) |
+| rs/llvm | sets_showing M | 1.019 (1.008-1.023) | over hand in every run |
+| rs/llvm | sets_showing L | 1.005 (0.959-1.042) | noise band (over median) |

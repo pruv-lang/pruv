@@ -44,3 +44,23 @@ An inconclusive verifier result for a mutant is tested against Node using an
 unverified mutant build. The reference implementation always verifies.
 Timings alternate lane order per round and report median nanoseconds per call,
 or per pair for the background delta.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 4.9-5.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | radio_keep M | 0.786 (0.772-0.801) | at or under hand |
+| rs/rust | radio_keep L | 0.648 (0.631-0.650) | at or under hand |
+| rs/rust | block M | 1.014 (0.991-1.026) | noise band (over median) |
+| rs/rust | top_in | 1.124 (1.032-1.125) | over hand in every run |
+| rs/rust | tab_wrap | 1.073 (1.061-1.079) | over hand in every run |
+| rs/rust | release_focus | 1.190 (1.177-1.193) | over hand in every run |
+| rs/llvm | radio_keep M | 0.917 (0.902-0.929) | at or under hand |
+| rs/llvm | radio_keep L | 0.904 (0.891-0.916) | at or under hand |
+| rs/llvm | block M | 0.980 (0.966-0.982) | at or under hand |
+| rs/llvm | top_in | 1.067 (1.049-1.067) | over hand in every run |
+| rs/llvm | tab_wrap | 1.153 (1.153-1.229) | over hand in every run |
+| rs/llvm | release_focus | 1.071 (1.018-1.482) | over hand in every run |

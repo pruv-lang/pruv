@@ -99,3 +99,17 @@ REMEAS-n. No cell is a performance gate. Figures are Pruv/hand.
 | `commands_on` M miss | 1.39 | 2.38 | LMAPEK-P1 / LMAPDD-P1, rest not isolated; off any gate |
 | `commands_on` M hit | 1.07 | 1.05 | |
 | `accel_concrete` M | 0.80 | 0.89 | |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 18.1-21.6 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | build_table M | 1.000 (0.990-1.020) | noise band (under median) |
+| rs/rust | build_table L | 0.980 (0.960-1.010) | noise band (under median) |
+| rs/rust | accel_concrete M | 0.840 (0.800-0.860) | at or under hand |
+| rs/llvm | build_table M | 0.610 (0.600-0.670) | at or under hand |
+| rs/llvm | build_table L | 1.160 (1.110-1.190) | over hand in every run |
+| rs/llvm | accel_concrete M | 0.880 (0.870-0.930) | at or under hand |

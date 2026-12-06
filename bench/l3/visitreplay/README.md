@@ -70,3 +70,19 @@ the 2x is glibc trim / mmap churn (LGBK-L1). The rs/llvm replay M cell stays off
 REMEAS-n.
 
 RUST_SHAPE_RESET §8 status: LMAP-KN ported and judged on both back ends; perf remeasure pending.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.0-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | replay M | 1.001 (0.978-1.016) | noise band (over median) |
+| rs/rust | replay L | 1.006 (0.994-1.018) | noise band (over median) |
+| rs/rust | limit_drop L | 1.003 (0.997-1.004) | noise band (over median) |
+| rs/rust | row_units M | 0.999 (0.993-1.012) | noise band (under median) |
+| rs/llvm | replay M | 1.853 (1.824-1.989) | over hand in every run |
+| rs/llvm | replay L | 1.094 (1.081-1.170) | over hand in every run |
+| rs/llvm | limit_drop L | 0.987 (0.986-0.999) | at or under hand |
+| rs/llvm | row_units M | 1.000 (0.998-1.010) | noise band (under median) |

@@ -112,7 +112,7 @@ does in TS), the same in both lanes.
 - SPEC R-6e-31f-1 (as LMAP-AV): a `vec_get::<String>` slot view may only be a direct `str` argument of a user fn
   (`foreign_owned_type` for `string_from(vec_get(..))`), so `tail_merge` copies through `copy_line`.
 
-## Perf (PC Linux, REMEAS-5, K=5)
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, M cell only (`--cells 10000:9`, 9 rounds); the default cells, including L, hit the 600 s per-run timeout and are not measured; WSL 1-min load 0.8-1.1 at run start. Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -123,3 +123,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | lines 10000 | 0.975 (0.969-0.977) | at or under hand |
 | rs/llvm | body 10000 | 0.817 (0.813-0.823) | at or under hand |
 | rs/llvm | lines 10000 | 0.979 (0.977-0.982) | at or under hand |
+
+## Perf (PC Linux, REMEAS-10, K=3)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with the harness's default round count; WSL 1-min load 2.3-10.8 at run start (loaded: 1 of 3 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | body 1000000 | 0.786 (0.757-0.825) | at or under hand |
+| rs/rust | lines 1000000 | 0.973 (0.959-0.976) | at or under hand |
+| rs/llvm | body 1000000 | 0.816 (0.789-0.859) | at or under hand |
+| rs/llvm | lines 1000000 | 0.978 (0.956-1.019) | noise band (under median) |

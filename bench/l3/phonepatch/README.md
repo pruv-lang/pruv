@@ -96,3 +96,19 @@ unexplained differences; 3/3 rs/rust mutants killed.
 Ratios are Pruv over hand Rust. The last column sets
 `MALLOC_TRIM_THRESHOLD_` and `MALLOC_MMAP_THRESHOLD_` to 4000000000: the
 rs/llvm `turns_plan` cost is mostly glibc trim/mmap churn (LGBK-L1).
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 20.4-31.1 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | turns_plan M | 1.000 (0.970-1.000) | at or under hand |
+| rs/rust | turns_plan L | 1.010 (0.990-1.020) | noise band (over median) |
+| rs/rust | turn_patch_plan M | 1.000 (0.990-1.020) | noise band (under median) |
+| rs/rust | reply_delta L | 1.000 (1.000-1.010) | noise band (under median) |
+| rs/llvm | turns_plan M | 1.290 (1.280-1.320) | over hand in every run |
+| rs/llvm | turns_plan L | 4.210 (3.700-4.330) | over hand in every run |
+| rs/llvm | turn_patch_plan M | 0.510 (0.490-0.530) | at or under hand |
+| rs/llvm | reply_delta L | 0.990 (0.970-1.000) | at or under hand |

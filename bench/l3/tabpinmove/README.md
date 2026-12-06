@@ -64,3 +64,17 @@ non-finite values. With JavaScript `NaN`, the clamp yields `NaN`, and
 `splice` inserts at zero even for an unpinned tab. The Node judge checks
 that behavior against a move to integer zero, which respects the boundary.
 The integer port has no NaN input.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 0.9-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | move_plan-M | 0.971 (0.962-0.990) | at or under hand |
+| rs/rust | project_order-L | 0.878 (0.853-0.885) | at or under hand |
+| rs/rust | same_saved-M | 0.983 (0.955-0.994) | at or under hand |
+| rs/llvm | move_plan-M | 1.073 (1.067-1.141) | over hand in every run |
+| rs/llvm | project_order-L | 0.609 (0.604-0.636) | at or under hand |
+| rs/llvm | same_saved-M | 1.231 (1.201-1.233) | over hand in every run |

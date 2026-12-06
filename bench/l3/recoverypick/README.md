@@ -74,3 +74,19 @@ between cases. Outputs go in `work/`.
 The performance smoke alternates hand and Pruv per round and skips macOS.
 Expect the rs/llvm `card_plan tiny` ratio to reflect the cross-object call
 overhead seen in LMAPJE-P1 and LMAPKR-P1.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 41.0-49.2 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | other_accounts M | 0.978 (0.935-1.108) | noise band (under median) |
+| rs/rust | repaint_update M | 0.573 (0.441-0.604) | at or under hand |
+| rs/rust | repaint_update L | 0.563 (0.522-0.601) | at or under hand |
+| rs/rust | card_plan tiny | 0.999 (0.921-1.087) | noise band (under median) |
+| rs/llvm | other_accounts M | 1.208 (1.117-1.249) | over hand in every run |
+| rs/llvm | repaint_update M | 0.501 (0.464-0.644) | at or under hand |
+| rs/llvm | repaint_update L | 0.510 (0.458-0.551) | at or under hand |
+| rs/llvm | card_plan tiny | 1.268 (1.244-1.584) | over hand in every run |

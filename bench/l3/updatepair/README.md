@@ -45,3 +45,15 @@ It uses only smoke-sized cells and has no ratio threshold.
 
 None. The pinned Lair output is the expected result for every case, so the
 spec judge has no overrides.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pair_plan | 0.905 (0.763-0.921) | at or under hand |
+| rs/rust | judge_host | 1.000 (0.980-1.009) | noise band (under median) |
+| rs/llvm | pair_plan | 1.006 (0.991-1.025) | noise band (over median) |
+| rs/llvm | judge_host | 1.000 (1.000-1.025) | noise band (under median) |

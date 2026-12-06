@@ -70,3 +70,13 @@ by default). Both ports are compared with the oracle on rs/rust and rs/llvm.
 Each of the eight mutants must fail proof or differ from the oracle. The two
 performance cells alternate lanes and report median nanoseconds per call.
 Omitting `--only` runs all three checks.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 4.5-4.6 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | host_tab_id | 0.669 (0.662-0.671) | at or under hand |
+| rs/rust | is_host_tab_id | 0.900 (0.878-0.939) | at or under hand |

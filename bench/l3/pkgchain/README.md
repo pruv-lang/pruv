@@ -116,7 +116,7 @@ Why the unchecked body is faster than hand Rust was not investigated.
 `chain_label` also has an element `forall` on name lengths; its share of that
 cell was not isolated (the smoke cell has four names).
 
-## Perf (PC Linux, REMEAS-6, K=5)
+## Perf (PC Linux, REMEAS-6, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 12.4-21.6 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -130,3 +130,18 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | chain_of L | 2.000 (1.985-2.019) | over hand in every run |
 | rs/llvm | is_source_root L | 0.615 (0.603-0.627) | at or under hand |
 | rs/llvm | chain_label M | 1.338 (1.324-1.370) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 4.3-7.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | chain_of L | 1.447 (1.437-1.947) | over hand in every run |
+| rs/rust | is_source_root L | 0.556 (0.467-0.564) | at or under hand |
+| rs/rust | note_changed L | 1.009 (0.987-1.018) | noise band (over median) |
+| rs/rust | chain_label M | 1.284 (1.258-1.291) | over hand in every run |
+| rs/llvm | chain_of L | 2.072 (2.045-2.109) | over hand in every run |
+| rs/llvm | is_source_root L | 0.632 (0.627-0.633) | at or under hand |
+| rs/llvm | chain_label M | 1.376 (1.347-1.406) | over hand in every run |

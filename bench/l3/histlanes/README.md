@@ -65,7 +65,7 @@ Use `--hand-only` with `--only cases` or `--only perf` to exercise the hand impl
 | layout M | 1.015 | 1.076 | 11/11, 11/11 |
 | graph_width L | 0.999 | 1.001 | 0/0, 0/0 |
 
-## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 6.6-20.8 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -79,7 +79,7 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | layout M | 1.046 (1.044-1.066) | over hand in every run |
 | rs/llvm | graph_width L | 0.998 (0.993-1.004) | noise band (under median) |
 
-## Perf (PC Linux, REMEAS-9, K=5)
+## Perf (PC Linux, REMEAS-9, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 1.5-9.0 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
@@ -92,3 +92,17 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | layout L | 1.029 (1.024-1.049) | over hand in every run |
 | rs/llvm | layout M | 1.052 (1.032-1.063) | over hand in every run |
 | rs/llvm | graph_width L | 1.000 (0.992-1.002) | noise band (under median) |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.1-1.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | layout L | 1.009 (0.980-1.060) | noise band (over median) |
+| rs/rust | layout M | 1.023 (0.958-1.059) | noise band (over median) |
+| rs/rust | graph_width L | 1.000 (1.000-1.000) | at or under hand |
+| rs/llvm | layout L | 1.027 (0.993-1.050) | noise band (over median) |
+| rs/llvm | layout M | 1.030 (1.020-1.059) | over hand in every run |
+| rs/llvm | graph_width L | 1.000 (1.000-1.001) | noise band (under median) |

@@ -119,3 +119,19 @@ per round and reports median ns/call, allocations and reallocations per
 call, and a shared checksum. Input decoding and the full sort digest run
 outside timing. Both sort lanes fold the result length and endpoints
 inside timing.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 5.4-7.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | sorted_windows M | 0.754 (0.737-0.783) | at or under hand |
+| rs/rust | sorted_windows L | 0.728 (0.727-0.732) | at or under hand |
+| rs/rust | parse_version M | 0.928 (0.922-0.931) | at or under hand |
+| rs/rust | top_window M | 0.932 (0.930-0.956) | at or under hand |
+| rs/llvm | sorted_windows M | 0.925 (0.896-0.934) | at or under hand |
+| rs/llvm | sorted_windows L | 0.823 (0.821-0.831) | at or under hand |
+| rs/llvm | parse_version M | 1.123 (1.116-1.129) | over hand in every run |
+| rs/llvm | top_window M | 0.933 (0.914-0.983) | at or under hand |

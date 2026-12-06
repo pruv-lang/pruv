@@ -75,3 +75,19 @@ bash /Users/spica4345/Projects/pruv/work/gate/linuxrun.sh -C "$PWD" -- 'python3 
 | push_verdict tiny | 1.17x | 1.09x | 0 / 0 |
 
 1.5x 이상 칸은 없다. 1.0x를 넘는 칸은 `rs/rust` text_ok L 1.004x, entries_ok L 1.004x, push tiny 1.17x, `rs/llvm` entries_ok M 1.14x, L 1.08x, push tiny 1.09x다. 원인은 따로 분리하지 않았다. push tiny는 LMAPJE-P1 형태의 칸이고(약 21~27 ns), `Vec<String>` 칸에서 우려한 LMAPIZ-P1 / LMAPGC-P1 / LMAPEK-P1 수준의 격차는 이번 스모크에서 보이지 않았다.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with the harness's default round count; WSL 1-min load 9.8-11.2 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | text_ok L | 1.003 (0.964-1.049) | noise band (over median) |
+| rs/rust | entries_ok M | 1.003 (0.972-1.022) | noise band (over median) |
+| rs/rust | entries_ok L | 0.998 (0.968-1.025) | noise band (under median) |
+| rs/rust | push_verdict tiny (LMAPJE-P1) | 1.193 (1.177-1.319) | over hand in every run |
+| rs/llvm | text_ok L | 0.993 (0.977-1.005) | noise band (under median) |
+| rs/llvm | entries_ok M | 1.063 (1.041-1.169) | over hand in every run |
+| rs/llvm | entries_ok L | 1.102 (1.039-1.138) | over hand in every run |
+| rs/llvm | push_verdict tiny (LMAPJE-P1) | 1.163 (1.145-1.171) | over hand in every run |

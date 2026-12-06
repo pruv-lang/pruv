@@ -103,7 +103,7 @@ sigma. These cases have a separate host spec in the judge. Lair can return
 an empty or zero-padded array or throw for non-positive dimensions, and
 positive infinity can produce NaN radii and non-terminating window loops.
 
-## Perf (PC Linux, REMEAS-6, K=5)
+## Perf (PC Linux, REMEAS-6, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 54.4-77.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -118,3 +118,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | blur_bitmap_M | 0.891 (0.744-1.524) | noise band (under median) |
 | rs/llvm | box_horizontal_L | 0.690 (0.585-0.874) | at or under hand |
 | rs/llvm | box_vertical_L | 0.925 (0.764-1.012) | noise band (under median) |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.1-9.9 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | blur_bitmap_L | 0.890 (0.855-0.895) | at or under hand |
+| rs/rust | blur_bitmap_M | 0.898 (0.890-0.904) | at or under hand |
+| rs/rust | box_horizontal_L | 0.791 (0.773-0.798) | at or under hand |
+| rs/rust | box_vertical_L | 0.993 (0.785-1.000) | at or under hand |
+| rs/llvm | blur_bitmap_L | 0.878 (0.806-0.897) | at or under hand |
+| rs/llvm | blur_bitmap_M | 0.873 (0.784-0.884) | at or under hand |
+| rs/llvm | box_horizontal_L | 0.786 (0.605-0.798) | at or under hand |
+| rs/llvm | box_vertical_L | 0.997 (0.832-1.034) | noise band (under median) |

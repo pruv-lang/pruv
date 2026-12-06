@@ -93,3 +93,17 @@ numbers are owed to a quiet REMEAS run.
 | rs/llvm | Windows M · 5 processes | 165.2 | 147.8 | 0.89 | 5 |
 
 No cell reached 1.5x. The three cells above 1.0x have no isolated cause.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 8.2-11.1 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | lsof-M | 0.987 (0.984-0.996) | at or under hand |
+| rs/rust | lsof-L | 0.950 (0.944-0.952) | at or under hand |
+| rs/rust | windows-M | 0.958 (0.949-0.966) | at or under hand |
+| rs/llvm | lsof-M | 1.032 (1.024-1.036) | over hand in every run |
+| rs/llvm | lsof-L | 1.104 (1.065-1.114) | over hand in every run |
+| rs/llvm | windows-M | 0.974 (0.966-0.978) | at or under hand |

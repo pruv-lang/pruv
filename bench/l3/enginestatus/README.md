@@ -77,3 +77,17 @@ No differences are expected on the judged UTF-8 inputs.
 | LMAPIW-P1 | The constant `more_line` entry materializes an owned String. |
 | LMAPHS-G1 | Substring matching uses a byte loop in both ports. |
 | LMAPEP-P1 | ASCII folding and comparison run byte by byte in both ports. |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 6.8-9.3 at run start (loaded: 2 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | interpreter_missing M (smoke) — | 1.000 (0.990-1.010) | noise band (under median) |
+| rs/rust | interpreter_missing L (smoke) — | 0.990 (0.990-1.000) | at or under hand |
+| rs/rust | result_line M (smoke) — | 1.010 (1.000-1.020) | noise band (over median) |
+| rs/llvm | interpreter_missing M (smoke) — | 1.000 (1.000-1.010) | noise band (under median) |
+| rs/llvm | interpreter_missing L (smoke) — | 1.000 (0.990-1.000) | at or under hand |
+| rs/llvm | result_line M (smoke) — | 1.060 (1.060-1.080) | over hand in every run |

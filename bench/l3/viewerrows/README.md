@@ -114,3 +114,17 @@ isolated by experiment.
 - editor_row: the Rust binding packs the 20-field record into `[i64; 20]`,
   calls an entry in another object, which rebuilds the record, and returns
   the 11-field result through `[i64; 11]`. Hand Rust inlines.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 5.5-5.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | rows_M | 0.983 (0.965-1.006) | noise band (under median) |
+| rs/rust | rows_L | 1.000 (0.838-1.028) | noise band (under median) |
+| rs/rust | editor_row | 1.027 (0.966-1.052) | noise band (over median) |
+| rs/llvm | rows_M | 2.014 (1.982-2.072) | over hand in every run |
+| rs/llvm | rows_L | 2.366 (1.888-2.459) | over hand in every run |
+| rs/llvm | editor_row | 4.964 (4.823-5.111) | over hand in every run |

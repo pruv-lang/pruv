@@ -78,3 +78,19 @@ name, tiny kind and choice inputs, and mixed memo and freshness inputs.
 - The five mutants change refresh timing, worktree exclusion, backslash handling,
   commit fallback, and base-list membership. Only a proof failure or a judge
   mismatch counts as a kill.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 4.3-5.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | folder_name L | 0.993 (0.963-1.002) | noise band (under median) |
+| rs/rust | folder_kind tiny | 1.337 (1.212-1.441) | over hand in every run |
+| rs/rust | place_choice tiny | 0.987 (0.965-1.068) | noise band (under median) |
+| rs/rust | known_folder M | 0.969 (0.910-1.055) | noise band (under median) |
+| rs/llvm | folder_name L | 0.932 (0.925-0.942) | at or under hand |
+| rs/llvm | folder_kind tiny | 1.257 (1.235-1.268) | over hand in every run |
+| rs/llvm | place_choice tiny | 1.136 (1.094-1.197) | over hand in every run |
+| rs/llvm | known_folder M | 1.113 (1.033-1.139) | over hand in every run |

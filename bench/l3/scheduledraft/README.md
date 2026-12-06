@@ -106,3 +106,17 @@ mutants, and smoke timings on both backends. Cases require zero unexplained
 differences. Mutants must fail verification or disagree with the judge.
 Perf alternates hand and Pruv order for AI M, task M (long command), and
 split L. It checks matching checksums and reports medians without a speed gate.
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.1-1.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | ai_check M | 0.682 (0.671-0.708) | at or under hand |
+| rs/rust | task_check M | 0.839 (0.804-0.849) | at or under hand |
+| rs/rust | split_list L | 0.755 (0.749-0.761) | at or under hand |
+| rs/llvm | ai_check M | 0.692 (0.685-0.697) | at or under hand |
+| rs/llvm | task_check M | 1.008 (0.992-1.036) | noise band (over median) |
+| rs/llvm | split_list L | 1.375 (1.348-1.528) | over hand in every run |

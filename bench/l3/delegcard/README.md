@@ -68,7 +68,7 @@ of allocation and reallocation calls.
 - No cell is blocked on rs/rust or rs/llvm. Because of LMAPGS-E1 (GAPS.md), no `ensures` calls a loop fn. Calling
   `ended_code` would also carry its preconditions, so the `state_parts` contract spells out the label branches.
 
-## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-9 below
+## Perf (PC Linux, REMEAS-5, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-05/06, tree a7aae6ab, `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 19.2-21.9 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -80,7 +80,7 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | delivery_code L | 0.916 (0.892-0.927) | at or under hand |
 | rs/llvm | split_tag_range M | 1.067 (1.041-1.077) | over hand in every run |
 
-## Perf (PC Linux, REMEAS-9, K=5)
+## Perf (PC Linux, REMEAS-9, K=5) — superseded by REMEAS-10 below
 
 Measured 2026-12-06 on main e764f539, perf mode of run.py with 15 rounds; WSL 1-min load 13.8-17.0 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
@@ -91,3 +91,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/rust | split_tag_range M | 0.835 (0.831-0.865) | at or under hand |
 | rs/llvm | delivery_code L | 0.934 (0.906-0.955) | at or under hand |
 | rs/llvm | split_tag_range M | 1.064 (1.007-1.734) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-10, K=5)
+
+Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 1.1-1.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | delivery_code L | 0.839 (0.834-0.842) | at or under hand |
+| rs/rust | split_tag_range M | 0.853 (0.831-0.856) | at or under hand |
+| rs/llvm | delivery_code L | 0.917 (0.915-0.923) | at or under hand |
+| rs/llvm | split_tag_range M | 1.039 (0.999-1.119) | noise band (over median) |
