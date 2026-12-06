@@ -1,0 +1,229 @@
+// LMAP-MS: Codex sandbox probe verdict (src/backend/codex-sandbox-probe.ts at Lair 417befa1).
+// Pure parts only: constants, ARGUMENT_REJECTED, firstLine, the classify ladder, cache aging and eviction order.
+
+pub fn timeout_ms() -> i64
+    ensures result == 10000
+{ return 10000; }
+
+pub fn max_output() -> i64
+    ensures result == 4096
+{ return 4096; }
+
+pub fn cache_ms() -> i64
+    ensures result == 600000
+{ return 600000; }
+
+pub fn cache_failed_ms() -> i64
+    ensures result == 60000
+{ return 60000; }
+
+pub fn cache_limit() -> i64
+    ensures result == 8
+{ return 8; }
+
+pub fn max_policy_files() -> i64
+    ensures result == 500
+{ return 500; }
+
+pub fn max_policy_bytes() -> i64
+    ensures result == 1048576
+{ return 1048576; }
+
+fn at(bytes: [u8], start: usize, pattern: str) -> bool
+    requires start <= len(bytes)
+    ensures result ==> len(pattern) <= len(bytes) - i64(start)
+    ensures result ==> (forall k in 0..len(pattern): bytes[i64(start) + k] == pattern[k])
+    ensures !result && len(pattern) <= len(bytes) - i64(start) ==> !(forall k in 0..len(pattern): bytes[i64(start) + k] == pattern[k])
+{
+    let pattern_bytes: ref [u8] = str_bytes(pattern);
+    if usize(len(pattern)) > usize(len(bytes)) - start { return false; }
+    let mut i: usize = 0;
+    while i < usize(len(pattern))
+        invariant i <= len(pattern) && len(pattern_bytes) == len(pattern) && len(pattern) <= len(bytes) - i64(start)
+        invariant forall k in 0..i64(i): bytes[i64(start) + k] == pattern[k]
+        decreases len(pattern) - i64(i)
+    {
+        if bytes[start + i] != pattern_bytes[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// Substring find as a byte loop (LMAPHS-G1), the same in hand Rust.
+fn contains(text: str, pattern: str) -> bool
+    ensures len(pattern) > len(text) ==> !result
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text)
+        decreases len(bytes) - i64(i)
+    {
+        if at(bytes, i, pattern) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn argument_rejected(text: str) -> bool
+    ensures len(text) < 30 ==> !result
+{
+    return contains(text, "error: unexpected argument '-P'")
+        || contains(text, "error: unexpected argument '--permission-profile'")
+        || contains(text, "error: unexpected argument '-C'")
+        || contains(text, "error: unexpected argument '--cd'")
+        || contains(text, "error: unrecognized subcommand")
+        || contains(text, "error: the following required arguments were not provided");
+}
+
+pub fn classify_code(code: i64, problem_len: i64, output: str, bwrap_state: i64,
+                     restricted: bool, apt: bool, extra_present: bool, policy: i64) -> i64
+    ensures 0 <= result && result <= 10
+    ensures problem_len == 0 && code == 0 ==> result == 0
+    ensures problem_len != 0 ==> result == 1
+    ensures result == 0 ==> problem_len == 0 && code == 0
+    ensures (result == 2 || result == 3) ==> bwrap_state == 0 && problem_len == 0
+    ensures result == 3 ==> apt
+    ensures bwrap_state == 0 && !apt && problem_len == 0 && code != 0 ==> (result == 1 || result == 2)
+    ensures result == 4 ==> !restricted && bwrap_state != 0
+    ensures result == 5 ==> restricted && bwrap_state != 0
+    ensures result == 6 ==> restricted && bwrap_state != 0 && bwrap_state != 1
+    ensures result == 7 ==> restricted && bwrap_state == 1 && policy == 0
+    ensures result == 8 ==> restricted && bwrap_state == 1 && policy == 2
+    ensures result == 9 ==> restricted && bwrap_state == 1 && policy != 0 && policy != 2 && (extra_present || !apt)
+    ensures result == 10 ==> restricted && bwrap_state == 1 && policy != 0 && policy != 2 && !extra_present && apt
+    ensures bwrap_state != 0 && !restricted && problem_len == 0 && code != 0 ==> (result == 1 || result == 4)
+{
+    if problem_len == 0 && code == 0 { return 0; }
+    if problem_len != 0 { return 1; }
+    if !contains(output, "bwrap") { return 1; }
+    if bwrap_state == 0 {
+        if apt { return 3; }
+        return 2;
+    }
+    if !restricted { return 4; }
+    if !contains(output, "setting up uid map: Permission denied")
+        && !contains(output, "loopback: Failed RTM_NEWADDR") { return 5; }
+    if bwrap_state != 1 { return 6; }
+    if policy == 0 { return 7; }
+    if policy == 2 { return 8; }
+    if !extra_present && apt { return 10; }
+    return 9;
+}
+
+struct Span { start: usize, end: usize, next: usize }
+
+// The next non-empty line, ASCII-trimmed (JS trim also drops non-ASCII space: KD-1).
+fn next_span(bytes: [u8], from: usize) -> Span
+    requires from <= len(bytes)
+    ensures from <= result.start && result.start <= result.end && result.end <= result.next && result.next <= len(bytes)
+{
+    let mut i: usize = from;
+    let mut start: usize = from;
+    let mut end: usize = from;
+    while i < usize(len(bytes))
+        invariant from <= start && start <= end && end <= i && i <= len(bytes)
+        decreases len(bytes) - i64(i)
+    {
+        let b: u8 = bytes[i];
+        if b == 10 && start < end { break; }
+        if !((9 <= b && b <= 13) || b == 32) {
+            if start == end { start = i; }
+            end = i + 1;
+        }
+        i = i + 1;
+    }
+    return Span { start: start, end: end, next: i };
+}
+
+struct Cut { end: usize, left: i64 }
+
+// Keep whole code points while the UTF-16 unit budget lasts (a 4-byte lead costs 2 units).
+fn cut(bytes: [u8], start: usize, end: usize, budget: i64) -> Cut
+    requires start <= end && end <= len(bytes) && 0 <= budget
+    ensures start <= result.end && result.end <= end && 0 <= result.left && result.left <= budget
+{
+    let mut i: usize = start;
+    let mut left: i64 = budget;
+    while i < end
+        invariant start <= i && i <= end && 0 <= left && left <= budget
+        decreases i64(end) - i64(i)
+    {
+        let b: u8 = bytes[i];
+        let mut units: i64 = 0;
+        if b < 128 || b >= 192 { units = 1; }
+        if b >= 240 { units = 2; }
+        if units > left { break; }
+        left = left - units;
+        i = i + 1;
+    }
+    return Cut { end: i, left: left };
+}
+
+pub struct Line { start: i64, len: i64, second: i64, second_len: i64, join: bool }
+
+pub fn first_line(text: str) -> Line
+    ensures 0 <= result.start && result.start <= len(text) && 0 <= result.len && result.start + result.len <= len(text)
+    ensures 0 <= result.second && 0 <= result.second_len && result.second + result.second_len <= len(text)
+    ensures !result.join ==> result.second == 0 && result.second_len == 0
+    ensures len(text) == 0 ==> result.len == 0 && !result.join
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let first: Span = next_span(bytes, 0);
+    let kept: Cut = cut(bytes, first.start, first.end, 200);
+    let mut join: bool = false;
+    let mut second: i64 = 0;
+    let mut second_len: i64 = 0;
+    if kept.end == first.end && kept.left > 0 && first.start < first.end
+        && bytes[first.end - 1] == 58 {
+        let next: Span = next_span(bytes, first.next);
+        if next.start < next.end {
+            let tail: Cut = cut(bytes, next.start, next.end, kept.left - 1);
+            join = true;
+            second = i64(next.start);
+            second_len = i64(tail.end) - i64(next.start);
+        }
+    }
+    return Line { start: i64(first.start), len: i64(kept.end) - i64(first.start), second: second, second_len: second_len, join: join };
+}
+
+pub fn cache_fresh(age_ms: i64, failed: bool) -> bool
+    ensures failed ==> result == (age_ms < 60000)
+    ensures !failed ==> result == (age_ms < 600000)
+{
+    if failed { return age_ms < cache_failed_ms(); }
+    return age_ms < cache_ms();
+}
+
+// Cache order after remember(key): delete key, append it, drop the oldest past 8.
+pub fn remember_order(order: [i64], key: i64) -> Vec<i64> ! alloc
+    requires len(order) <= 8
+    ensures len(result) >= 1 && len(result) <= 8
+    ensures result[len(result) - 1] == key
+{
+    let mut existing: usize = 0;
+    while existing < usize(len(order))
+        invariant existing <= len(order)
+        invariant forall k in 0..i64(existing): order[k] != key
+        decreases len(order) - i64(existing)
+    {
+        if order[existing] == key { break; }
+        existing = existing + 1;
+    }
+    let mut first: usize = 0;
+    if existing == usize(len(order)) && len(order) == cache_limit() { first = 1; }
+    let mut i: usize = first;
+    let mut result: Vec<i64> = vec_new::<i64>();
+    while i < usize(len(order))
+        invariant first <= i && i <= len(order) && len(result) <= i64(i) - i64(first)
+        invariant first == 1 ==> len(order) == 8
+        invariant first == 0 ==> (existing < len(order) || len(order) < 8)
+        invariant existing < len(order) && existing < i ==> len(result) <= i64(i) - i64(first) - 1
+        decreases len(order) - i64(i)
+    {
+        if i != existing { result = vec_push::<i64>(move result, order[i]); }
+        i = i + 1;
+    }
+    result = vec_push::<i64>(move result, key);
+    return move result;
+}
