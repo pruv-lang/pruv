@@ -1,0 +1,213 @@
+// LMAP-NH decision kernel from Lair 417befa1.
+
+pub fn tool_code(tool: str) -> i64
+  ensures string_eq(tool, "read_file") ==> result == 1
+  ensures string_eq(tool, "list_dir") ==> result == 2
+  ensures string_eq(tool, "grep") ==> result == 3
+  ensures string_eq(tool, "web_search") ==> result == 4
+  ensures string_eq(tool, "web_fetch") ==> result == 5
+  ensures string_eq(tool, "write") ==> result == 6
+  ensures string_eq(tool, "search_replace") ==> result == 7
+  ensures string_eq(tool, "run_terminal_command") ==> result == 8
+  ensures !(string_eq(tool, "read_file") || string_eq(tool, "list_dir") || string_eq(tool, "grep") || string_eq(tool, "web_search") || string_eq(tool, "web_fetch") || string_eq(tool, "write") || string_eq(tool, "search_replace") || string_eq(tool, "run_terminal_command")) ==> result == 0
+{
+    if string_eq(tool, "read_file") { return 1; }
+    if string_eq(tool, "list_dir") { return 2; }
+    if string_eq(tool, "grep") { return 3; }
+    if string_eq(tool, "web_search") { return 4; }
+    if string_eq(tool, "web_fetch") { return 5; }
+    if string_eq(tool, "write") { return 6; }
+    if string_eq(tool, "search_replace") { return 7; }
+    if string_eq(tool, "run_terminal_command") { return 8; }
+    return 0;
+}
+
+pub fn max_command() -> i64
+  ensures result == 65536
+{
+    return 65536;
+}
+
+pub fn max_failures() -> i64
+  ensures result == 20
+{
+    return 20;
+}
+
+pub fn max_failure_text() -> i64
+  ensures result == 300
+{
+    return 300;
+}
+
+pub fn acp_target_max() -> i64
+  ensures result == 500
+{
+    return 500;
+}
+
+pub fn boundary_code(mode_code: i64, web: bool, dim: i64) -> i64
+  requires 0 <= mode_code && mode_code <= 3 && 0 <= dim && dim <= 6
+  ensures mode_code == 0 ==> ((dim == 0 ==> result == 0) && (dim == 6 && web ==> result == 2) && (dim != 0 && (dim != 6 || !web) ==> result == 1))
+  ensures mode_code == 1 ==> result == 0
+  ensures mode_code == 2 ==> (((dim == 0 || dim == 2) ==> result == 0) && (dim != 0 && dim != 2 ==> result == 1))
+  ensures mode_code == 3 ==> ((dim == 1 ==> result == 2) && ((dim == 2 || dim == 6) ==> result == 1) && (dim != 1 && dim != 2 && dim != 6 ==> result == 0))
+{
+    if mode_code == 0 {
+        if dim == 0 { return 0; }
+        if dim == 6 && web { return 2; }
+        return 1;
+    }
+    if mode_code == 3 {
+        if dim == 1 { return 2; }
+        if dim == 2 || dim == 6 { return 1; }
+        return 0;
+    }
+    if mode_code == 2 {
+        if dim == 0 || dim == 2 { return 0; }
+        return 1;
+    }
+    return 0;
+}
+
+pub fn acp_kind_code(kind: str) -> i64
+  ensures string_eq(kind, "read") ==> result == 1
+  ensures string_eq(kind, "search") ==> result == 2
+  ensures string_eq(kind, "execute") ==> result == 3
+  ensures string_eq(kind, "fetch") ==> result == 4
+  ensures string_eq(kind, "edit") ==> result == 5
+  ensures string_eq(kind, "delete") ==> result == 5
+  ensures string_eq(kind, "move") ==> result == 5
+  ensures !(string_eq(kind, "read") || string_eq(kind, "search") || string_eq(kind, "execute") || string_eq(kind, "fetch") || string_eq(kind, "edit") || string_eq(kind, "delete") || string_eq(kind, "move")) ==> result == 0
+{
+    if string_eq(kind, "read") { return 1; }
+    if string_eq(kind, "search") { return 2; }
+    if string_eq(kind, "execute") { return 3; }
+    if string_eq(kind, "fetch") { return 4; }
+    if string_eq(kind, "edit") { return 5; }
+    if string_eq(kind, "delete") { return 5; }
+    if string_eq(kind, "move") { return 5; }
+    return 0;
+}
+
+pub fn acp_target_field(command: str, file_path: str, path: str, pattern: str, url: str, query: str) -> i64
+  ensures len(command) != 0 ==> result == 1
+  ensures len(command) == 0 && len(file_path) != 0 ==> result == 2
+  ensures len(command) == 0 && len(file_path) == 0 && len(path) != 0 ==> result == 3
+  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) != 0 ==> result == 4
+  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) != 0 ==> result == 5
+  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) == 0 && len(query) != 0 ==> result == 6
+  ensures len(command) == 0 && len(file_path) == 0 && len(path) == 0 && len(pattern) == 0 && len(url) == 0 && len(query) == 0 ==> result == 0
+{
+    if len(command) != 0 { return 1; }
+    if len(file_path) != 0 { return 2; }
+    if len(path) != 0 { return 3; }
+    if len(pattern) != 0 { return 4; }
+    if len(url) != 0 { return 5; }
+    if len(query) != 0 { return 6; }
+    return 0;
+}
+
+pub fn acp_target_end(text: str) -> i64
+  ensures 0 <= result && result <= len(text)
+  ensures len(text) <= 500 ==> result == len(text)
+  ensures (forall k in 0..len(text): text[k] < 128) && len(text) > 500 ==> result == 500
+{
+    let limit: i64 = acp_target_max();
+    // Each code point uses at least as many UTF-8 bytes as UTF-16 units.
+    if len(text) <= limit { return len(text); }
+    let bytes: ref [u8] = str_bytes(text);
+    let mut units: i64 = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      invariant 0 <= units && units <= limit
+      invariant (forall k in 0..len(text): text[k] < 128) ==> units == i64(i)
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte < 128 || byte >= 192 {
+            units = units + 1;
+            if byte >= 240 { units = units + 1; }
+            if units > limit { return i64(i); }
+        }
+        i = i + 1;
+    }
+    return i64(i);
+}
+
+pub fn path_flags(path: str) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (result == 1 || result == 3) == (len(path) > 0 && path[0] == 126)
+  ensures (result >= 2) == (exists k in 0..len(path): path[k] == 36 || path[k] == 37)
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let mut leading: i64 = 0;
+    if len(bytes) > 0 && bytes[0] == 126 { leading = 1; }
+    let mut special: i64 = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      invariant leading == 0 || leading == 1
+      invariant (leading == 1) == (len(path) > 0 && path[0] == 126)
+      invariant special == 0 || special == 2
+      invariant (special == 2) == (exists k in 0..i64(i): path[k] == 36 || path[k] == 37)
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte == 36 || byte == 37 { special = 2; }
+        i = i + 1;
+    }
+    return leading + special;
+}
+
+pub fn write_field_pick(file_kind: i64, path_kind: i64) -> i64
+  requires 0 <= file_kind && file_kind <= 2 && 0 <= path_kind && path_kind <= 2
+  ensures file_kind != 0 ==> result == 1
+  ensures file_kind == 0 && path_kind != 0 ==> result == 2
+  ensures file_kind == 0 && path_kind == 0 ==> result == 0
+{
+    if file_kind != 0 { return 1; }
+    if path_kind != 0 { return 2; }
+    return 0;
+}
+
+pub fn judge_verdict(mode_code: i64, tool_code: i64, shell_approval: bool, web_on: bool, truncated: bool, field_kind: i64, path_flags: i64) -> i64
+  requires 0 <= mode_code && mode_code <= 3 && 0 <= tool_code && tool_code <= 8
+  requires 0 <= field_kind && field_kind <= 2 && 0 <= path_flags && path_flags <= 3
+  ensures mode_code == 1 ==> result == 1
+  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && truncated ==> result == 3
+  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && !truncated && field_kind == 0 ==> result == 4
+  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && !truncated && field_kind == 1 ==> result == 5
+  ensures mode_code == 2 && (tool_code == 6 || tool_code == 7) && !truncated && field_kind == 2 ==> result == 7
+  ensures mode_code != 1 && shell_approval && tool_code == 8 ==> result == 2
+  ensures mode_code != 1 && (tool_code == 4 || tool_code == 5) && web_on ==> result == 0
+  ensures mode_code != 1 && (tool_code == 4 || tool_code == 5) && !web_on ==> result == 2
+  ensures mode_code != 1 && (tool_code == 0 || tool_code >= 6) && !(mode_code == 2 && (tool_code == 6 || tool_code == 7)) && !(shell_approval && tool_code == 8) ==> result == 2
+  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && truncated ==> result == 3
+  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && field_kind == 0 && tool_code == 3 ==> result == 0
+  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && field_kind == 0 && tool_code != 3 ==> result == 4
+  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && (field_kind == 1 || (field_kind == 2 && path_flags != 0)) ==> result == 5
+  ensures mode_code != 1 && 1 <= tool_code && tool_code <= 3 && !truncated && field_kind == 2 && path_flags == 0 ==> result == 6
+{
+    if mode_code == 1 { return 1; }
+    if mode_code == 2 && (tool_code == 6 || tool_code == 7) {
+        if truncated { return 3; }
+        if field_kind == 0 { return 4; }
+        if field_kind == 1 { return 5; }
+        return 7;
+    }
+    if shell_approval && tool_code == 8 { return 2; }
+    if tool_code == 4 || tool_code == 5 {
+        if web_on { return 0; }
+        return 2;
+    }
+    if tool_code < 1 || tool_code > 3 { return 2; }
+    if truncated { return 3; }
+    if field_kind == 0 {
+        if tool_code == 3 { return 0; }
+        return 4;
+    }
+    if field_kind == 1 || path_flags != 0 { return 5; }
+    return 6;
+}
