@@ -1,0 +1,158 @@
+fn window_text(minutes: i64, label: str, has_label: bool, id: str, ko: bool) -> ref str from(label, id)
+    ensures minutes == 10080 && ko ==> string_eq(result, "주간")
+    ensures minutes == 10080 && !ko ==> string_eq(result, "weekly")
+    ensures minutes == 300 && ko ==> string_eq(result, "5시간")
+    ensures minutes == 300 && !ko ==> string_eq(result, "5-hour")
+    ensures minutes == 1440 && ko ==> string_eq(result, "하루")
+    ensures minutes == 1440 && !ko ==> string_eq(result, "daily")
+    ensures minutes != 10080 && minutes != 300 && minutes != 1440 && has_label ==> string_eq(result, label)
+    ensures minutes != 10080 && minutes != 300 && minutes != 1440 && !has_label ==> string_eq(result, id)
+{
+    if minutes == 10080 {
+        if ko { return "주간"; }
+        return "weekly";
+    }
+    if minutes == 300 {
+        if ko { return "5시간"; }
+        return "5-hour";
+    }
+    if minutes == 1440 {
+        if ko { return "하루"; }
+        return "daily";
+    }
+    if has_label { return label; }
+    return id;
+}
+
+pub fn window_name(minutes: i64, label: str, has_label: bool, id: str, ko: bool) -> String ! alloc
+    ensures minutes == 10080 && ko ==> string_eq(result, "주간")
+    ensures minutes == 10080 && !ko ==> string_eq(result, "weekly")
+    ensures minutes == 300 && ko ==> string_eq(result, "5시간")
+    ensures minutes == 300 && !ko ==> string_eq(result, "5-hour")
+    ensures minutes == 1440 && ko ==> string_eq(result, "하루")
+    ensures minutes == 1440 && !ko ==> string_eq(result, "daily")
+    ensures minutes != 10080 && minutes != 300 && minutes != 1440 && has_label ==> string_eq(result, label)
+    ensures minutes != 10080 && minutes != 300 && minutes != 1440 && !has_label ==> string_eq(result, id)
+{
+    return string_from(window_text(minutes, label, has_label, id, ko));
+}
+
+fn append(take out: String, text: str) -> String ! alloc
+    ensures len(result) >= len(out)
+    ensures len(out) + len(text) <= 1099511627776 ==> len(result) == len(out) + len(text)
+{
+    if len(out) + len(text) <= 1099511627776 { return string_push_str(move out, text); }
+    return move out;
+}
+
+fn pick(ko: bool, en: str, kr: str) -> ref str from(en, kr) {
+    if ko { return kr; }
+    return en;
+}
+
+fn known(text: str, unknown: str) -> ref str from(text, unknown) {
+    if len(text) == 0 { return unknown; }
+    return text;
+}
+
+pub fn facts_text(
+    ko: bool, with_balance: bool, near: bool, diff_ms: i64,
+    account: str, has_original: bool, original: str, count: str, expiry: str,
+    unlimited: bool, has_credits: bool, balance: str,
+    minutes: Vec<i64>, scopes: Vec<i64>, ranks: Vec<i64>, has_labels: Vec<i64>,
+    labels: Vec<String>, ids: Vec<String>, percents: Vec<String>, resets: Vec<String>
+) -> String ! alloc
+    requires len(minutes) <= 64
+    requires len(scopes) == len(minutes) && len(ranks) == len(minutes) && len(has_labels) == len(minutes)
+    requires len(labels) == len(minutes) && len(ids) == len(minutes) && len(percents) == len(minutes) && len(resets) == len(minutes)
+    requires diff_ms >= -86400000 && diff_ms <= 86400000
+{
+    let table: [str; 32] = [
+        "unknown", "Account: ", "\nUsed: ", "\nOriginal reset time: ",
+        "\nReset credits left: ", "", "\nEarliest expiry: ", "\nCredit balance: ",
+        "unlimited", "available (balance unknown)", "The original reset is in ",
+        " hour(s). Waiting can save ", "credits", "a reset credit", ".\n",
+        "\nThe next scheduled reset may change.",
+        "모름", "계정: ", "\n쓴 비율: ", "\n원래 초기화 시각: ",
+        "\n남은 초기화권: ", "개", "\n가장 빠른 만료: ", "\n크레딧 잔액: ",
+        "무제한", "있음(잔액 모름)", "원래 초기화가 ", "시간 뒤입니다. 기다리면 ",
+        "크레딧을", "초기화권을", " 아낄 수 있습니다.\n", "\n다음 초기화 일정이 바뀔 수 있습니다.",
+    ];
+    let base: usize = if ko { 16 } else { 0 };
+    let mut out: String = string_new();
+    if near && diff_ms > 0 {
+        let rounded: i64 = (diff_ms + 1800000) / 3600000;
+        let hours: i64 = if rounded < 1 { 1 } else { rounded };
+        out = append(move out, table[i64(base + 10)]);
+        out = string_push_int(move out, hours);
+        out = append(move out, table[i64(base + 11)]);
+        if with_balance {
+            out = append(move out, table[i64(base + 12)]);
+        } else {
+            out = append(move out, table[i64(base + 13)]);
+        }
+        out = append(move out, table[i64(base + 14)]);
+    }
+    out = append(move out, table[i64(base + 1)]);
+    out = append(move out, account);
+    out = append(move out, table[i64(base + 2)]);
+
+    let n: usize = usize(len(minutes));
+    let mut fullest: usize = n;
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && fullest <= n && i64(n) == len(minutes)
+        invariant len(scopes) == len(minutes) && len(ranks) == len(minutes) && len(has_labels) == len(minutes)
+        invariant len(labels) == len(minutes) && len(ids) == len(minutes) && len(percents) == len(minutes)
+        decreases n - i
+    {
+        if vec_get::<i64>(scopes, i64(i)) == 0 {
+            if fullest != n {
+                out = append(move out, " · ");
+            }
+            if fullest == n || vec_get::<i64>(ranks, i64(i)) > vec_get::<i64>(ranks, i64(fullest)) {
+                fullest = i;
+            }
+            out = append(move out, window_text(vec_get::<i64>(minutes, i64(i)), vec_get::<String>(labels, i64(i)), vec_get::<i64>(has_labels, i64(i)) != 0, vec_get::<String>(ids, i64(i)), ko));
+            out = append(move out, " ");
+            out = append(move out, vec_get::<String>(percents, i64(i)));
+            out = append(move out, "%");
+        }
+        i = i + 1;
+    }
+    if fullest == n {
+        out = append(move out, pick(ko, "unknown", "모름"));
+    }
+
+    out = append(move out, table[i64(base + 3)]);
+    if has_original {
+        out = append(move out, known(original, pick(ko, "unknown", "모름")));
+    } else if fullest != n {
+        out = append(move out, known(vec_get::<String>(resets, i64(fullest)), pick(ko, "unknown", "모름")));
+    } else {
+        out = append(move out, pick(ko, "unknown", "모름"));
+    }
+    out = append(move out, table[i64(base + 4)]);
+    out = append(move out, known(count, pick(ko, "unknown", "모름")));
+    if len(count) != 0 {
+        out = append(move out, table[i64(base + 5)]);
+    }
+    out = append(move out, table[i64(base + 6)]);
+    out = append(move out, known(expiry, pick(ko, "unknown", "모름")));
+
+    if with_balance {
+        out = append(move out, table[i64(base + 7)]);
+        if unlimited {
+            out = append(move out, table[i64(base + 8)]);
+        } else if len(balance) != 0 {
+            out = append(move out, balance);
+        } else if has_credits {
+            out = append(move out, table[i64(base + 9)]);
+        } else {
+            out = append(move out, pick(ko, "unknown", "모름"));
+        }
+    } else {
+        out = append(move out, table[i64(base + 15)]);
+    }
+    return move out;
+}
