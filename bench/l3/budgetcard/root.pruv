@@ -1,0 +1,451 @@
+pub struct Limits {
+    time: i64,
+    delegations: i64,
+    commands: i64,
+    reviews: i64,
+    checks: i64,
+}
+
+pub struct ExtendItem {
+    size: i64,
+    lead: i64,
+    value: i64,
+}
+
+pub struct Toggle {
+    found: i64,
+    next: bool,
+    evict: i64,
+}
+
+pub struct Sections {
+    incomplete: bool,
+    collapsed: bool,
+    body: bool,
+    done: bool,
+    verify: bool,
+    targets: bool,
+    note: bool,
+    conflicts: bool,
+}
+
+pub struct Render {
+    clear: bool,
+    usage: bool,
+    bar: bool,
+    card: bool,
+}
+
+pub struct Bar {
+    full: bool,
+    title: bool,
+    stopped_link: bool,
+    after: bool,
+    after_value: i64,
+    overrun: bool,
+    actions: bool,
+    disabled: bool,
+    blocked_title: bool,
+}
+
+pub fn size_at(i: i64) -> i64
+    requires i >= 0 && i < 5
+    ensures i == 0 ==> result == 1
+    ensures i == 1 ==> result == 2
+    ensures i == 2 ==> result == 4
+    ensures i == 3 ==> result == 8
+    ensures i == 4 ==> result == -1
+{
+    if i == 0 { return 1; }
+    if i == 1 { return 2; }
+    if i == 2 { return 4; }
+    if i == 3 { return 8; }
+    return -1;
+}
+
+pub fn default_budget() -> Limits
+    ensures result.time == 120 && result.delegations == 24 && result.commands == 3 && result.reviews == 2 && result.checks == 1
+{
+    return Limits { time: 120, delegations: 24, commands: 3, reviews: 2, checks: 1 };
+}
+
+pub fn card_folds_max() -> i64
+    ensures result == 200
+{
+    return 200;
+}
+
+pub fn extended_limits(limits: Limits, has_unit: bool, unit: Limits, n: i64) -> Limits
+    requires 0 <= limits.time && limits.time <= 1000000
+    requires 0 <= limits.delegations && limits.delegations <= 1000000
+    requires 0 <= limits.commands && limits.commands <= 1000000
+    requires 0 <= limits.reviews && limits.reviews <= 1000000
+    requires 0 <= limits.checks && limits.checks <= 1000000
+    requires 0 <= unit.time && unit.time <= 1000000
+    requires 0 <= unit.delegations && unit.delegations <= 1000000
+    requires 0 <= unit.commands && unit.commands <= 1000000
+    requires 0 <= unit.reviews && unit.reviews <= 1000000
+    requires 0 <= unit.checks && unit.checks <= 1000000 && 0 <= n && n <= 8
+    ensures has_unit ==> result.time == limits.time + n * unit.time
+    ensures has_unit ==> result.delegations == limits.delegations + n * unit.delegations
+    ensures has_unit ==> result.commands == limits.commands + n * unit.commands
+    ensures has_unit ==> result.reviews == limits.reviews + n * unit.reviews
+    ensures has_unit ==> result.checks == limits.checks + n * unit.checks
+    ensures !has_unit ==> result.time == limits.time + n * 120
+    ensures !has_unit ==> result.delegations == limits.delegations + n * 24
+    ensures !has_unit ==> result.commands == limits.commands + n * 3
+    ensures !has_unit ==> result.reviews == limits.reviews + n * 2
+    ensures !has_unit ==> result.checks == limits.checks + n * 1
+    ensures 0 <= result.time && result.time <= 9000000
+    ensures 0 <= result.delegations && result.delegations <= 9000000
+    ensures 0 <= result.commands && result.commands <= 9000000
+    ensures 0 <= result.reviews && result.reviews <= 9000000
+    ensures 0 <= result.checks && result.checks <= 9000000
+{
+    let mut step: Limits = unit;
+    if !has_unit { step = default_budget(); }
+    return Limits {
+        time: limits.time + n * step.time,
+        delegations: limits.delegations + n * step.delegations,
+        commands: limits.commands + n * step.commands,
+        reviews: limits.reviews + n * step.reviews,
+        checks: limits.checks + n * step.checks,
+    };
+}
+
+pub fn extend_items_plan(reason: i64, limits: Limits, has_unit: bool, unit: Limits) -> Vec<ExtendItem> ! alloc
+    requires -1 <= reason && reason <= 4
+    requires 0 <= limits.time && limits.time <= 1000000
+    requires 0 <= limits.delegations && limits.delegations <= 1000000
+    requires 0 <= limits.commands && limits.commands <= 1000000
+    requires 0 <= limits.reviews && limits.reviews <= 1000000
+    requires 0 <= limits.checks && limits.checks <= 1000000
+    requires 0 <= unit.time && unit.time <= 1000000
+    requires 0 <= unit.delegations && unit.delegations <= 1000000
+    requires 0 <= unit.commands && unit.commands <= 1000000
+    requires 0 <= unit.reviews && unit.reviews <= 1000000
+    requires 0 <= unit.checks && unit.checks <= 1000000
+    ensures len(result) == 5
+    ensures result[0].size == 1
+    ensures result[1].size == 2
+    ensures result[2].size == 4
+    ensures result[3].size == 8
+    ensures result[4].size == -1
+    ensures result[4].lead == -1 && result[4].value == 0
+    ensures forall q in 0..4: result[q].lead == reason && (reason == -1 ==> result[q].value == 0)
+    ensures forall q in 0..4: reason == 0 && has_unit ==> result[q].value == limits.time + result[q].size * unit.time
+    ensures forall q in 0..4: reason == 0 && !has_unit ==> result[q].value == limits.time + result[q].size * 120
+    ensures forall q in 0..4: reason == 1 && has_unit ==> result[q].value == limits.delegations + result[q].size * unit.delegations
+    ensures forall q in 0..4: reason == 1 && !has_unit ==> result[q].value == limits.delegations + result[q].size * 24
+    ensures forall q in 0..4: reason == 2 && has_unit ==> result[q].value == limits.commands + result[q].size * unit.commands
+    ensures forall q in 0..4: reason == 2 && !has_unit ==> result[q].value == limits.commands + result[q].size * 3
+    ensures forall q in 0..4: reason == 3 && has_unit ==> result[q].value == limits.reviews + result[q].size * unit.reviews
+    ensures forall q in 0..4: reason == 3 && !has_unit ==> result[q].value == limits.reviews + result[q].size * 2
+    ensures forall q in 0..4: reason == 4 && has_unit ==> result[q].value == limits.checks + result[q].size * unit.checks
+    ensures forall q in 0..4: reason == 4 && !has_unit ==> result[q].value == limits.checks + result[q].size * 1
+{
+    let mut out: Vec<ExtendItem> = vec_new::<ExtendItem>();
+    let mut i: i64 = 0;
+    while i < 5
+        invariant 0 <= i && i <= 5 && len(out) == i
+        invariant i > 0 ==> out[0].size == 1
+        invariant i > 1 ==> out[1].size == 2
+        invariant i > 2 ==> out[2].size == 4
+        invariant i > 3 ==> out[3].size == 8
+        invariant i > 4 ==> out[4].size == -1
+        invariant i > 4 ==> out[4].lead == -1 && out[4].value == 0
+        invariant forall q in 0..i: q < 4 ==> out[q].lead == reason && (reason == -1 ==> out[q].value == 0)
+        invariant forall q in 0..i: q < 4 && reason == 0 && has_unit ==> out[q].value == limits.time + out[q].size * unit.time
+        invariant forall q in 0..i: q < 4 && reason == 0 && !has_unit ==> out[q].value == limits.time + out[q].size * 120
+        invariant forall q in 0..i: q < 4 && reason == 1 && has_unit ==> out[q].value == limits.delegations + out[q].size * unit.delegations
+        invariant forall q in 0..i: q < 4 && reason == 1 && !has_unit ==> out[q].value == limits.delegations + out[q].size * 24
+        invariant forall q in 0..i: q < 4 && reason == 2 && has_unit ==> out[q].value == limits.commands + out[q].size * unit.commands
+        invariant forall q in 0..i: q < 4 && reason == 2 && !has_unit ==> out[q].value == limits.commands + out[q].size * 3
+        invariant forall q in 0..i: q < 4 && reason == 3 && has_unit ==> out[q].value == limits.reviews + out[q].size * unit.reviews
+        invariant forall q in 0..i: q < 4 && reason == 3 && !has_unit ==> out[q].value == limits.reviews + out[q].size * 2
+        invariant forall q in 0..i: q < 4 && reason == 4 && has_unit ==> out[q].value == limits.checks + out[q].size * unit.checks
+        invariant forall q in 0..i: q < 4 && reason == 4 && !has_unit ==> out[q].value == limits.checks + out[q].size * 1
+        decreases 5 - i
+    {
+        let size: i64 = size_at(i);
+        let mut lead: i64 = -1;
+        let mut value: i64 = 0;
+        if size != -1 {
+            let next: Limits = extended_limits(limits, has_unit, unit, size);
+            if reason >= 0 {
+                lead = reason;
+                value = limit_of(next, reason);
+            }
+        }
+        out = vec_push::<ExtendItem>(move out, ExtendItem { size: size, lead: lead, value: value });
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn planned_count(statuses: [i64]) -> i64
+    ensures 0 <= result && result <= len(statuses)
+    ensures result == count(q in 0..len(statuses): statuses[q] == 0)
+{
+    let mut count: i64 = 0;
+    for status in statuses
+        invariant 0 <= count && count <= index(status)
+        invariant count == count(q in 0..index(status): statuses[q] == 0)
+    {
+        if status == 0 { count = count + 1; }
+    }
+    return count;
+}
+
+pub fn incomplete_of(has_card: bool, has_targets: bool, unknown: i64, statuses: [i64]) -> bool
+    ensures result == (has_card && ((has_targets && unknown > 0) || (count(q in 0..len(statuses): statuses[q] == 0) > 0)))
+{
+    return has_card && ((has_targets && unknown > 0) || planned_count(statuses) > 0);
+}
+
+pub fn visible_parts(has_budget: bool, state: i64, has_card: bool, has_auto: bool, auto_stopped: bool) -> i64
+    requires 0 <= state && state <= 2
+    ensures (result == 1) == (has_budget && state == 1 && !has_card)
+    ensures (result == 2) == (has_budget && state == 1 && has_card)
+    ensures (result == 3) == (has_budget && state == 0 && has_card && has_auto && !auto_stopped)
+    ensures 0 <= result && result <= 3
+{
+    if !has_budget || state == 2 { return 0; }
+    if state == 1 { if has_card { return 2; } return 1; }
+    if has_card && has_auto && !auto_stopped { return 3; }
+    return 0;
+}
+
+pub fn collapsed_of(chosen: i64, halted: bool, detail: i64, incomplete: bool) -> bool
+    requires -1 <= chosen && chosen <= 1 && 0 <= detail && detail <= 2
+    ensures result == (chosen == 1 || (chosen == -1 && !halted && (detail == 0 || (detail == 2 && !incomplete))))
+{
+    if chosen != -1 { return chosen == 1; }
+    if halted { return false; }
+    if detail == 0 { return true; }
+    if detail == 1 { return false; }
+    return !incomplete;
+}
+
+pub fn toggle_card_plan(keys: Vec<String>, flags: [bool], key: str, halted: bool, detail: i64, incomplete: bool) -> Toggle
+    requires len(keys) == len(flags) && 0 <= detail && detail <= 2
+    ensures -1 <= result.found && result.found < len(keys)
+    ensures result.found == -1 ==> result.next == !( !halted && (detail == 0 || (detail == 2 && !incomplete)))
+    ensures result.found >= 0 ==> result.next == !flags[result.found]
+    ensures len(keys) > 200 && result.found == 0 ==> result.evict == 1
+    ensures result.found >= 0 ==> string_eq(keys[result.found], key)
+    ensures forall q in 0..len(keys): (result.found == -1 || q < result.found) ==> !string_eq(keys[q], key)
+    ensures result.found < 0 && len(keys) < 200 ==> result.evict == -1
+    ensures result.found < 0 && len(keys) >= 200 ==> result.evict == 0
+    ensures result.found >= 0 && len(keys) <= 200 ==> result.evict == -1
+    ensures result.found > 0 && len(keys) > 200 ==> result.evict == 0
+{
+    let found: i64 = first_key(keys, key);
+    let mut chosen: i64 = -1;
+    let mut size: i64 = len(keys);
+    if found >= 0 {
+        chosen = 0;
+        if flags[found] { chosen = 1; }
+    } else { size = size + 1; }
+    let next: bool = !collapsed_of(chosen, halted, detail, incomplete);
+    let mut evict: i64 = -1;
+    if size > card_folds_max() {
+        evict = 0;
+        if found == 0 { evict = 1; }
+    }
+    return Toggle { found: found, next: next, evict: evict };
+}
+
+pub fn verify_state_code(status: i64) -> i64
+    ensures (result == 1) == (status == 1)
+    ensures (result == 2) == (status == 2)
+    ensures 0 <= result && result <= 2
+{
+    if status == 1 { return 1; }
+    if status == 2 { return 2; }
+    return 0;
+}
+
+pub fn card_sections(collapsed: bool, done_len: i64, verify_len: i64, has_targets: bool, note_len: i64, conflicts_len: i64, incomplete: bool) -> Sections
+    ensures result.incomplete == incomplete && result.collapsed == collapsed && result.body == !collapsed
+    ensures result.done == (!collapsed && done_len > 0) && result.verify == (!collapsed && verify_len > 0)
+    ensures result.targets == (!collapsed && has_targets) && result.note == (!collapsed && has_targets && note_len > 0) && result.conflicts == (!collapsed && conflicts_len > 0)
+{
+    return Sections { incomplete: incomplete, collapsed: collapsed, body: !collapsed, done: !collapsed && done_len > 0, verify: !collapsed && verify_len > 0, targets: !collapsed && has_targets, note: !collapsed && has_targets && note_len > 0, conflicts: !collapsed && conflicts_len > 0 };
+}
+
+pub fn detail_gate(has_card: bool, has_turn_budget: bool, turn_id: str, budget_id: str, has_budget: bool, state: i64, has_auto: bool, auto_stopped: bool) -> bool
+    requires 0 <= state && state <= 2
+    ensures result == (has_card && has_turn_budget && string_eq(turn_id, budget_id) && (!has_budget || state == 2 || (state == 0 && (!has_auto || auto_stopped))))
+{
+    if !has_card || !has_turn_budget || !string_eq(turn_id, budget_id) { return false; }
+    let parts: i64 = visible_parts(has_budget, state, has_card, has_auto, auto_stopped);
+    return parts != 2 && parts != 3;
+}
+
+pub fn go_next(has_last: bool, last: i64, n: i64) -> i64
+    requires n >= 0 && -1 <= last && last <= 1000000
+    ensures n == 0 ==> result == -1
+    ensures n > 0 && !has_last ==> result == 0
+    ensures n > 0 && has_last ==> result == (last + 1) % n
+{
+    if n == 0 { return -1; }
+    if !has_last { return 0; }
+    return (last + 1) % n;
+}
+
+pub fn owner_pick(delegations: Vec<String>, sessions: Vec<String>, target: str) -> i64
+    requires len(delegations) == len(sessions)
+    ensures -1 <= result && result < len(delegations)
+    ensures len(target) == 0 ==> result == -1
+    ensures result >= 0 ==> string_eq(delegations[result], target) && len(sessions[result]) > 0
+    ensures len(target) > 0 && len(delegations) > 0 && string_eq(delegations[0], target) && len(sessions[0]) > 0 ==> result == 0
+    ensures forall q in 0..len(delegations): len(target) > 0 && string_eq(delegations[q], target) && (forall p in 0..q: !string_eq(delegations[p], target)) ==> ((len(sessions[q]) > 0 && result == q) || (len(sessions[q]) == 0 && result == -1))
+{
+    if len(target) == 0 { return -1; }
+    let found: i64 = first_key(delegations, target);
+    if found >= 0 && nonempty(vec_get::<String>(sessions, found)) { return found; }
+    return -1;
+}
+
+pub fn go_action(owner: str, has_pane_session: bool, pane_id: str, owner_exists: bool) -> i64
+    ensures (result == 1) == (has_pane_session && string_eq(owner, pane_id))
+    ensures (result == 2) == (!(has_pane_session && string_eq(owner, pane_id)) && owner_exists)
+    ensures 0 <= result && result <= 2
+{
+    if has_pane_session && string_eq(owner, pane_id) { return 1; }
+    if !owner_exists { return 0; }
+    return 2;
+}
+
+pub fn clock_needed(terminal: bool, showing_new: bool, has_session: bool, active_since_len: i64) -> bool
+    ensures result == (!terminal && !showing_new && has_session && active_since_len > 0)
+{
+    return !terminal && !showing_new && has_session && active_since_len > 0;
+}
+
+pub fn clear_needed(has_key: bool, hidden: bool) -> bool
+    ensures result == (has_key || !hidden)
+{
+    return has_key || !hidden;
+}
+
+pub fn menu_disabled(input_open: bool, block_reason_len: i64) -> bool
+    ensures result == (!input_open && block_reason_len > 0)
+{
+    return !input_open && block_reason_len > 0;
+}
+
+pub fn render_gate(terminal: bool, showing_new: bool, has_session: bool, has_budget: bool, state: i64, has_card: bool, has_auto: bool, auto_stopped: bool) -> Render
+    requires 0 <= state && state <= 2
+    ensures result.clear == (terminal || showing_new || !has_session || !has_budget || state == 2 || (state == 0 && (!has_card || !has_auto || auto_stopped)))
+    ensures result.bar == (!result.clear && state == 1) && result.usage == result.bar
+    ensures result.card == (!result.clear && has_card)
+{
+    let parts: i64 = visible_parts(has_budget, state, has_card, has_auto, auto_stopped);
+    let clear: bool = terminal || showing_new || !has_session || parts == 0;
+    let bar: bool = !clear && (parts == 1 || parts == 2);
+    return Render { clear: clear, usage: bar, bar: bar, card: !clear && (parts == 2 || parts == 3) };
+}
+
+pub fn redraw_code(hidden: bool, same_object: bool, fold_equal: bool, key_equal: bool) -> i64
+    ensures (result == 0) == (!hidden && same_object && fold_equal)
+    ensures (result == 1) == (!hidden && !(same_object && fold_equal) && key_equal)
+    ensures 0 <= result && result <= 2
+{
+    if !hidden && same_object && fold_equal { return 0; }
+    if !hidden && key_equal { return 1; }
+    return 2;
+}
+
+pub fn menu_groups_plan(has_state: bool, halted: bool, has_card: bool, collapsed: bool) -> Vec<i64> ! alloc
+    ensures !has_state || (!halted && !has_card) ==> len(result) == 0
+    ensures has_state && halted ==> len(result) >= 2 && result[0] == 1 && result[1] == 2
+    ensures has_state && has_card ==> len(result) > 0 && (result[len(result)-1] == 3) == collapsed && (result[len(result)-1] == 4) == !collapsed
+    ensures has_state && halted && has_card ==> len(result) == 3
+    ensures has_state && halted && !has_card ==> len(result) == 2
+    ensures has_state && !halted && has_card ==> len(result) == 1
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if !has_state { return move out; }
+    if halted {
+        out = vec_push::<i64>(move out, 1);
+        out = vec_push::<i64>(move out, 2);
+    }
+    if has_card {
+        if collapsed { out = vec_push::<i64>(move out, 3); }
+        else { out = vec_push::<i64>(move out, 4); }
+    }
+    return move out;
+}
+
+pub fn bar_plan(halted: bool, reason: i64, stopped: i64, busy: bool, input_open: bool, block_reason_len: i64, limits: Limits, has_unit: bool, unit: Limits) -> Bar
+    requires -1 <= reason && reason <= 4
+    requires 0 <= limits.time && limits.time <= 1000000
+    requires 0 <= limits.delegations && limits.delegations <= 1000000
+    requires 0 <= limits.commands && limits.commands <= 1000000
+    requires 0 <= limits.reviews && limits.reviews <= 1000000
+    requires 0 <= limits.checks && limits.checks <= 1000000
+    requires 0 <= unit.time && unit.time <= 1000000
+    requires 0 <= unit.delegations && unit.delegations <= 1000000
+    requires 0 <= unit.commands && unit.commands <= 1000000
+    requires 0 <= unit.reviews && unit.reviews <= 1000000
+    requires 0 <= unit.checks && unit.checks <= 1000000
+    ensures result.full == halted && result.actions == halted
+    ensures result.title == (halted && reason >= 0) && result.after == result.title
+    ensures result.stopped_link == (halted && stopped > 0) && result.overrun == (halted && reason == 0)
+    ensures result.blocked_title == (halted && !input_open && block_reason_len > 0) && result.disabled == (halted && (busy || result.blocked_title))
+    ensures !result.after ==> result.after_value == 0
+    ensures halted && reason == 0 && has_unit ==> result.after_value == limits.time + unit.time
+    ensures halted && reason == 0 && !has_unit ==> result.after_value == limits.time + 120
+    ensures halted && reason == 1 && has_unit ==> result.after_value == limits.delegations + unit.delegations
+    ensures halted && reason == 1 && !has_unit ==> result.after_value == limits.delegations + 24
+    ensures halted && reason == 2 && has_unit ==> result.after_value == limits.commands + unit.commands
+    ensures halted && reason == 2 && !has_unit ==> result.after_value == limits.commands + 3
+    ensures halted && reason == 3 && has_unit ==> result.after_value == limits.reviews + unit.reviews
+    ensures halted && reason == 3 && !has_unit ==> result.after_value == limits.reviews + 2
+    ensures halted && reason == 4 && has_unit ==> result.after_value == limits.checks + unit.checks
+    ensures halted && reason == 4 && !has_unit ==> result.after_value == limits.checks + 1
+{
+    let mut after_value: i64 = 0;
+    let after: bool = halted && reason >= 0;
+    if after { after_value = limit_of(extended_limits(limits, has_unit, unit, 1), reason); }
+    let blocked: bool = halted && menu_disabled(input_open, block_reason_len);
+    return Bar { full: halted, title: after, stopped_link: halted && stopped > 0, after: after,
+        after_value: after_value, overrun: halted && reason == 0, actions: halted,
+        disabled: halted && (busy || blocked), blocked_title: blocked };
+}
+
+fn first_key(keys: Vec<String>, key: str) -> i64
+    ensures -1 <= result && result < len(keys)
+    ensures result >= 0 ==> string_eq(keys[result], key)
+    ensures forall q in 0..len(keys): (result == -1 || q < result) ==> !string_eq(keys[q], key)
+{
+    for i in 0..len(keys)
+        invariant forall q in 0..i: !string_eq(keys[q], key)
+    {
+        if string_eq(vec_get::<String>(keys, i), key) { return i; }
+    }
+    return -1;
+}
+
+fn nonempty(s: str) -> bool
+    ensures result == (len(s) != 0)
+{
+    return len(s) != 0;
+}
+
+fn limit_of(limits: Limits, reason: i64) -> i64
+    requires 0 <= reason && reason <= 4
+    ensures reason == 0 ==> result == limits.time
+    ensures reason == 1 ==> result == limits.delegations
+    ensures reason == 2 ==> result == limits.commands
+    ensures reason == 3 ==> result == limits.reviews
+    ensures reason == 4 ==> result == limits.checks
+{
+    if reason == 0 { return limits.time; }
+    if reason == 1 { return limits.delegations; }
+    if reason == 2 { return limits.commands; }
+    if reason == 3 { return limits.reviews; }
+    return limits.checks;
+}
