@@ -1,0 +1,341 @@
+// Lair 5f14b25b src/backend/claude-worker.ts. See README for host projections.
+pub fn safe_count(valid: bool, value: i64) -> i64
+  ensures (valid && 0 <= value && value <= 9007199254740991) ==> result == value
+  ensures !(valid && 0 <= value && value <= 9007199254740991) ==> result == 0
+{
+  if valid && 0 <= value && value <= 9007199254740991 { return value; }
+  return 0;
+}
+
+pub fn activity_kind(tool: str) -> i64
+  ensures (string_eq(tool, "Read")) ==> result == 1
+  ensures (string_eq(tool, "Grep")) ==> result == 2
+  ensures (string_eq(tool, "Glob")) ==> result == 3
+  ensures (string_eq(tool, "Bash") || string_eq(tool, "PowerShell")) ==> result == 4
+  ensures (string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch")) ==> result == 5
+  ensures (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> result == 6
+  ensures !(string_eq(tool, "Read") || string_eq(tool, "Grep") || string_eq(tool, "Glob") || string_eq(tool, "Bash") || string_eq(tool, "PowerShell") || string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch") || string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> result == 0
+{
+  if string_eq(tool, "Read") { return 1; }
+  if string_eq(tool, "Grep") { return 2; }
+  if string_eq(tool, "Glob") { return 3; }
+  if string_eq(tool, "Bash") || string_eq(tool, "PowerShell") { return 4; }
+  if string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch") { return 5; }
+  if string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit") { return 6; }
+  return 0;
+}
+
+fn run_start(s: str, end: usize, separator: bool) -> usize
+  requires end <= len(s) && is_char_boundary(s, i64(end))
+  ensures result <= end && is_char_boundary(s, i64(result))
+{
+  let mut i: usize = end;
+  while i > 0
+    invariant i <= end
+    invariant separator && i < end ==> (i < len(s) && (s[i] == 47 || s[i] == 92))
+    decreases i
+  {
+    let c: u8 = s[i - 1];
+    if (c == 47 || c == 92) != separator {
+      return i;
+    }
+    i = i - 1;
+  }
+  return i;
+}
+
+struct Clip { end: usize, units: i64 }
+
+fn clip(s: str, cap: i64, line: bool) -> Clip
+  requires 0 <= cap && cap <= 500
+  ensures result.end <= len(s) && is_char_boundary(s, i64(result.end))
+  ensures 0 <= result.units && result.units <= cap
+  ensures !line && cap >= 2 && len(s) > 0 ==> result.end > 0
+  ensures len(s) == 0 ==> result.end == 0 && result.units == 0
+{
+  let n: usize = len(s);
+  let mut i: usize = 0;
+  let mut units: i64 = 0;
+  while i < n
+    invariant i <= n && 0 <= units && units <= cap
+    invariant i == 0 ==> units == 0
+    decreases n - i
+  {
+    let c: u8 = s[i];
+    if c < 128 || c >= 192 {
+      let mut width: i64 = 1;
+      if c >= 240 { width = 2; }
+      if (line && c == 10) || units + width > cap {
+        return Clip { end: i, units: units };
+      }
+      units = units + width;
+    }
+    i = i + 1;
+  }
+  return Clip { end: i, units: units };
+}
+
+pub fn tool_title(tool: str, target: str) -> String ! alloc
+  requires len(tool) <= 1048576 && len(target) <= 1048576
+  ensures len(result) >= len(tool)
+  ensures len(target) == 0 ==> len(result) == len(tool)
+{
+  let n: usize = len(target);
+  let mut out: String = string_from(tool);
+  if string_eq(tool, "Read") || string_eq(tool, "Edit") || string_eq(tool, "Write") {
+    let end: usize = run_start(target, n, true);
+    let start: usize = run_start(target, end, false);
+    let previous_end: usize = run_start(target, start, true);
+    let previous: usize = run_start(target, previous_end, false);
+    if start < end {
+      out = string_push_str(move out, " ");
+      if previous < previous_end {
+        out = string_push_str(move out, subview(target, previous, previous_end));
+        out = string_push_str(move out, "/");
+      }
+      out = string_push_str(move out, subview(target, start, end));
+    }
+  } else {
+    let mut end: usize = 0;
+    if string_eq(tool, "Grep") || string_eq(tool, "Glob") {
+      let cut: Clip = clip(target, 60, false);
+      end = cut.end;
+    } else if string_eq(tool, "Bash") || string_eq(tool, "PowerShell") {
+      let cut: Clip = clip(target, 120, true);
+      end = cut.end;
+    }
+    if end > 0 {
+      out = string_push_str(move out, " ");
+      out = string_push_str(move out, subview(target, 0, end));
+    }
+  }
+  return move out;
+}
+
+pub fn same_or_ancestor(dir: str, path: str) -> bool
+  ensures (string_eq(dir, path) || string_eq(dir, "/")) ==> result
+  ensures !(string_eq(dir, path) || string_eq(dir, "/")) && len(dir) >= len(path) ==> !result
+{
+  if string_eq(dir, path) || string_eq(dir, "/") { return true; }
+  let n: usize = len(dir);
+  if n >= len(path) || path[n] != 47 { return false; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n < len(path)
+    decreases n - i
+  {
+    if dir[i] != path[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn relative_to(dir: str, path: str) -> i64
+  requires len(path) <= 1048576
+  ensures 0 <= result && result <= len(path) && is_char_boundary(path, result)
+  ensures len(path) > 0 ==> result < len(path)
+  ensures string_eq(dir, path) ==> result == 0
+  ensures string_eq(dir, "/") && len(path) == 2 && path[0] == 47 && path[1] < 128 ==> result == 1
+{
+  if string_eq(dir, path) || !same_or_ancestor(dir, path) { return 0; }
+  let mut start: usize = 1;
+  if !string_eq(dir, "/") {
+    let n: usize = len(dir);
+    if n >= len(path) { return 0; }
+    start = n + 1;
+  }
+  if start >= len(path) || (start + 1 < len(path) && path[start] == 46 && path[start + 1] == 46) {
+    return 0;
+  }
+  if !is_char_boundary(path, i64(start)) { return 0; }
+  return i64(start);
+}
+
+pub fn activity_target(dir: str, file: str, pattern: str, location: str, fallback: str) -> String ! alloc
+  requires len(file) <= 1048576 && len(location) <= 1048576 && len(pattern) <= 1048576 && len(fallback) <= 1048576
+  ensures len(file) == 0 && len(pattern) == 0 && len(fallback) == 0 ==> len(result) == 0
+  ensures (len(file) > 0 || len(pattern) > 0 || len(fallback) > 0) ==> len(result) > 0
+{
+  if len(file) > 0 {
+    let start: i64 = relative_to(dir, file);
+    let path: ref str = subview(file, start, len(file));
+    let cut: Clip = clip(path, 500, false);
+    return string_from(subview(path, 0, cut.end));
+  }
+  if len(pattern) == 0 {
+    let cut: Clip = clip(fallback, 500, false);
+    return string_from(subview(fallback, 0, cut.end));
+  }
+  let cut: Clip = clip(pattern, 500, false);
+  let mut out: String = string_from(subview(pattern, 0, cut.end));
+  if cut.end == len(pattern) && cut.units < 500 && len(location) > 0 {
+    let start: i64 = relative_to(dir, location);
+    let path: ref str = subview(location, start, len(location));
+    let path_cut: Clip = clip(path, 499 - cut.units, false);
+    out = string_push_str(move out, " ");
+    out = string_push_str(move out, subview(path, 0, path_cut.end));
+  }
+  return move out;
+}
+
+fn push_part(take out: String, w: str) -> String ! alloc
+  ensures len(w) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(w)
+{
+  if len(w) > 1099511627776 - len(out) {
+    return move out;
+  }
+  return string_push_str(move out, w);
+}
+
+pub fn result_text_join(direct: bool, value: str, parts: Vec<String>) -> Option<String> ! alloc
+  requires len(parts) <= 64
+  ensures is_some(result) == (direct || len(parts) > 0)
+  ensures direct ==> len(some_val(result)) == len(value)
+{
+  if direct {
+    let owned: String = string_from(value);
+    return Some(move owned);
+  }
+  if len(parts) == 0 { return None; }
+  let mut out: String = string_new();
+  let mut i: usize = 0;
+  let n: usize = len(parts);
+  while i < n
+    invariant i <= n
+    decreases n - i
+  {
+    if i > 0 { out = push_part(move out, "\n"); }
+    out = push_part(move out, vec_get::<String>(parts, i));
+    i = i + 1;
+  }
+  return Some(move out);
+}
+
+fn edit_tool(tool: str) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (result > 0) == (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit"))
+{
+  if string_eq(tool, "Edit") { return 1; }
+  if string_eq(tool, "Write") { return 2; }
+  if string_eq(tool, "MultiEdit") { return 3; }
+  if string_eq(tool, "NotebookEdit") { return 4; }
+  return 0;
+}
+
+fn edit_key(code: i64, key: str) -> bool {
+  if code == 1 { return string_eq(key, "file_path") || string_eq(key, "old_string") || string_eq(key, "new_string") || string_eq(key, "replace_all"); }
+  if code == 2 { return string_eq(key, "file_path") || string_eq(key, "content"); }
+  if code == 3 { return string_eq(key, "file_path") || string_eq(key, "edits"); }
+  return string_eq(key, "notebook_path") || string_eq(key, "new_source") || string_eq(key, "cell_id") || string_eq(key, "cell_type") || string_eq(key, "edit_mode") || string_eq(key, "cell_number");
+}
+
+pub fn edit_paths_ok(tool: str, keys: Vec<String>, path: str) -> i64
+  requires len(keys) <= 64
+  ensures 0 <= result && result <= 3
+  ensures (result > 0) == (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit"))
+  ensures result == 3 ==> len(path) > 0
+  ensures len(keys) == 0 && (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> ((len(path) == 0 && result == 2) || (len(path) > 0 && result == 3))
+{
+  let code: i64 = edit_tool(tool);
+  if code == 0 { return 0; }
+  let n: usize = len(keys);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
+  {
+    if !edit_key(code, vec_get::<String>(keys, i)) { return 1; }
+    i = i + 1;
+  }
+  if len(path) == 0 { return 2; }
+  return 3;
+}
+
+pub fn path_dirs(path: str, win: bool) -> Vec<i64> ! alloc
+  requires len(path) <= 1048576
+  ensures len(result) <= 2 * len(path)
+  ensures len(path) == 0 ==> len(result) == 0
+  ensures len(path) == 1 && ((win && path[0] != 59) || (!win && path[0] != 58)) ==> len(result) == 2 && result[0] == 0 && result[1] == 1
+{
+  let mut separator: u8 = 58;
+  if win { separator = 59; }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  let n: usize = len(path);
+  while i < n
+    invariant start <= i && i <= n
+    invariant len(out) <= 2 * i
+    invariant len(out) + 2 <= 2 * i || start == i
+    invariant n == 1 && path[0] != i64(separator) ==> start == 0 && len(out) == 0
+    decreases n - i
+  {
+    if path[i] == separator {
+      if start < i {
+        out = vec_push::<i64>(move out, i64(start));
+        out = vec_push::<i64>(move out, i64(i));
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if start < i {
+    out = vec_push::<i64>(move out, i64(start));
+    out = vec_push::<i64>(move out, i64(i));
+  }
+  return move out;
+}
+
+pub fn sandbox_available(platform: i64, bwrap: bool, socat: bool) -> bool
+  ensures result == (platform == 1 || (platform == 2 && bwrap && socat))
+{
+  return platform == 1 || (platform == 2 && bwrap && socat);
+}
+
+pub fn worker_boundary(mode: i64, shell: bool, sandboxed: bool, channel: bool, web: bool, scoped: bool) -> i64
+  ensures mode == 1 ==> result == 8836
+  ensures mode == 2 ==> result == 32
+  ensures mode == 3 ==> result == 0
+  ensures mode == 0 && !shell && !web ==> result == 0
+  ensures mode == 0 && shell && sandboxed && channel && web && scoped ==> result == 48068
+{
+  if mode == 1 { return 8836; }
+  if mode == 2 { return 32; }
+  if mode == 3 { return 0; }
+  let mut read_shell: i64 = 0;
+  let mut shell_means: i64 = 0;
+  let mut extra: i64 = 0;
+  let mut web_means: i64 = 0;
+  if shell { read_shell = 1; }
+  if shell && sandboxed { shell_means = 3; }
+  if shell && channel { extra = 2; }
+  if web {
+    web_means = 1;
+    if scoped { web_means = 2; }
+  }
+  return read_shell * 4 + shell_means * (64 + 256 + 4096) + extra * 1024 + web_means * 16384;
+}
+
+pub fn worker_prompt(mode: i64, before: str, between: str, after: str, answer: str, task: str) -> String ! alloc
+  requires len(before) <= 1048576 && len(between) <= 1048576 && len(after) <= 1048576
+  requires len(answer) <= 1048576 && len(task) <= 1048576
+  ensures len(answer) == 0 ==> len(result) == len(before) + len(between) + len(after) + len(task)
+  ensures len(answer) > 0 ==> len(result) == len(before) + len(between) + len(after) + len(task) + len(answer) + 2
+{
+  let mut out: String = string_with_capacity(len(before) + len(between) + len(after) + len(answer) + len(task) + 2);
+  out = string_push_str(move out, before);
+  if mode != 2 {
+    out = string_push_str(move out, task);
+    out = string_push_str(move out, between);
+  }
+  if len(answer) > 0 {
+    out = string_push_str(move out, answer);
+    out = string_push_str(move out, "\n\n");
+  }
+  if mode == 2 {
+    out = string_push_str(move out, between);
+    out = string_push_str(move out, task);
+  }
+  out = string_push_str(move out, after);
+  return move out;
+}
