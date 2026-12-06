@@ -1,0 +1,135 @@
+pub fn host_tab_id(id: str) -> String ! alloc
+  requires len(id) <= 1099511627771
+  ensures len(result) == 5 + len(id)
+  ensures result[0] == 104 && result[1] == 111 && result[2] == 115 && result[3] == 116 && result[4] == 58
+  ensures forall i in 0..len(id): result[5 + i] == id[i]
+{
+    let mut out: String = string_with_capacity(5 + len(id));
+    out = string_push_str(move out, "host:");
+    out = string_push_str(move out, id);
+    return move out;
+}
+
+pub fn is_host_tab_id(id: str) -> bool
+  ensures result == (len(id) >= 5 && id[0] == 104 && id[1] == 111 && id[2] == 115 && id[3] == 116 && id[4] == 58)
+{
+    return len(id) >= 5 && eq_range(id, 0, "host:", 0, 5);
+}
+
+fn host_on(participant: bool, sup_remote: bool) -> bool
+  ensures result == (!participant && sup_remote)
+{
+    return !participant && sup_remote;
+}
+
+fn host_mark(participant: bool, sup_remote: bool, sup_name: bool) -> bool
+  ensures result == (!participant && sup_remote && sup_name)
+{
+    return host_on(participant, sup_remote) && sup_name;
+}
+
+pub fn host_ops(host: bool, participant: bool, sup_remote: bool, sup_page: bool) -> bool
+  ensures result == (!host || (!participant && sup_remote && sup_page))
+{
+    return !host || host_mark(participant, sup_remote, sup_page);
+}
+
+pub fn host_tab_ops(tab_id: str, participant: bool, sup_remote: bool, sup_page: bool) -> bool
+  ensures result == (!(len(tab_id) >= 5 && tab_id[0] == 104 && tab_id[1] == 111 && tab_id[2] == 115 && tab_id[3] == 116 && tab_id[4] == 58) || (!participant && sup_remote && sup_page))
+{
+    return host_ops(is_host_tab_id(tab_id), participant, sup_remote, sup_page);
+}
+
+pub fn mixed_bridge(mode_local: bool, has_browser: bool, has_relay: bool) -> bool
+  ensures result == (!mode_local && has_browser && !has_relay)
+{
+    return !mode_local && has_browser && !has_relay;
+}
+
+pub fn library_side_host(mixed: bool, side_tab: bool, side_hold: bool) -> bool
+  ensures result == (mixed && (side_tab || side_hold))
+{
+    return mixed && (side_tab || side_hold);
+}
+
+pub fn tab_side_host(mixed: bool, side_tab: bool) -> bool
+  ensures result == (mixed && side_tab)
+{
+    return mixed && side_tab;
+}
+
+pub struct MoveSide { library: bool, tab: bool }
+
+pub fn move_side(mixed: bool, old_tab: bool, old_hold: bool, new_tab: bool, new_hold: bool) -> MoveSide
+  ensures result.library == (mixed && ((old_tab || old_hold) != (new_tab || new_hold)))
+  ensures result.tab == (mixed && (old_tab != new_tab))
+{
+    if !mixed {
+        return MoveSide { library: false, tab: false };
+    }
+    let before: bool = library_side_host(true, old_tab, old_hold);
+    let before_tab: bool = tab_side_host(true, old_tab);
+    let after: bool = library_side_host(true, new_tab, new_hold);
+    let after_tab: bool = tab_side_host(true, new_tab);
+    return MoveSide { library: before != after, tab: before_tab != after_tab };
+}
+
+pub fn attach_code(has_browser: bool, has_attach_tab: bool, has_attach_check: bool, mode_local: bool,
+                   has_relay: bool, participant: bool, sup_remote: bool, sup_copy: bool) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (!has_browser || !has_attach_tab || !has_attach_check ||
+           (!mode_local && !has_relay && (participant || !sup_remote || !sup_copy))) ==> result == 0
+  ensures (has_browser && has_attach_tab && has_attach_check && !mode_local && !has_relay
+           && !participant && sup_remote && sup_copy) ==> result == 1
+  ensures (has_browser && has_attach_tab && has_attach_check && (mode_local || has_relay)) ==> result == 2
+  ensures result == 2 ==> (mode_local || has_relay)
+{
+    if !has_browser || !has_attach_tab || !has_attach_check {
+        return 0;
+    }
+    if mixed_bridge(mode_local, has_browser, has_relay) {
+        if host_mark(participant, sup_remote, sup_copy) {
+            return 1;
+        }
+        return 0;
+    }
+    return 2;
+}
+
+pub fn source_offset(mixed: bool, tab_id: str) -> usize
+  ensures result == 0 || result == 5
+  ensures (mixed && (len(tab_id) >= 5 && tab_id[0] == 104 && tab_id[1] == 111 && tab_id[2] == 115 && tab_id[3] == 116 && tab_id[4] == 58)) ==> result == 5
+  ensures (!mixed || !(len(tab_id) >= 5 && tab_id[0] == 104 && tab_id[1] == 111 && tab_id[2] == 115 && tab_id[3] == 116 && tab_id[4] == 58)) ==> result == 0
+{
+    if mixed && is_host_tab_id(tab_id) {
+        return 5;
+    }
+    return 0;
+}
+
+pub fn relay_code(has_web_relay: bool, mixed: bool, tab_id: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures (!has_web_relay && (!mixed || !(len(tab_id) >= 5 && tab_id[0] == 104 && tab_id[1] == 111 && tab_id[2] == 115 && tab_id[3] == 116 && tab_id[4] == 58))) ==> result == 0
+  ensures has_web_relay ==> result == 1
+  ensures (!has_web_relay && mixed && (len(tab_id) >= 5 && tab_id[0] == 104 && tab_id[1] == 111 && tab_id[2] == 115 && tab_id[3] == 116 && tab_id[4] == 58)) ==> result == 2
+{
+    if has_web_relay {
+        return 1;
+    }
+    if !mixed || !is_host_tab_id(tab_id) {
+        return 0;
+    }
+    return 2;
+}
+
+pub fn clear_side(mixed: bool, tab_id: str, side_tab: bool, side_hold: bool) -> bool
+  ensures result == (mixed && ((len(tab_id) >= 5 && tab_id[0] == 104 && tab_id[1] == 111 && tab_id[2] == 115 && tab_id[3] == 116 && tab_id[4] == 58) || (len(tab_id) == 0 && (side_tab || side_hold))))
+{
+    if !mixed {
+        return false;
+    }
+    if len(tab_id) != 0 {
+        return is_host_tab_id(tab_id);
+    }
+    return library_side_host(mixed, side_tab, side_hold);
+}
