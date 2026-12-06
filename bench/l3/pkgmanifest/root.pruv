@@ -1,0 +1,281 @@
+fn dot_segment(bytes: [u8], start: usize, end: usize, single: bool) -> bool
+  requires start <= end && end <= usize(len(bytes))
+  ensures end == start ==> !result
+  ensures single && end == start + 1 ==> (result == (bytes[start] == 46))
+{
+    let width: usize = end - start;
+    return (single && width == 1 && bytes[start] == 46)
+        || (width == 2 && bytes[start] == 46 && bytes[end - 1] == 46);
+}
+
+pub fn safe_relative(p: str) -> bool
+  ensures len(p) == 0 ==> !result
+  ensures len(p) == 1 && p[0] != 0 && p[0] != 92 && p[0] != 47 && p[0] != 46 ==> result
+{
+    let bytes: ref [u8] = str_bytes(p);
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant start <= i && i <= usize(len(bytes))
+      invariant len(p) == 1 && p[0] != 47 ==> start == 0
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte == 0 || byte == 92 { return false; }
+        if byte == 47 {
+            if start == i || dot_segment(bytes, start, i, true) { return false; }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return start < i && !dot_segment(bytes, start, i, true);
+}
+
+fn valid_sha(sha: str) -> bool
+{
+    let bytes: ref [u8] = str_bytes(sha);
+    if len(bytes) != 64 { return false; }
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if !((48 <= byte && byte <= 57) || (97 <= byte && byte <= 102)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn item_errors(
+    flags: Vec<i64>, paths: Vec<String>, sizes: Vec<i64>, shas: Vec<String>, modes: Vec<i64>
+) -> Vec<i64> ! alloc
+  requires len(paths) <= 576460752303423487
+  ensures len(result) <= 20
+  ensures len(flags) == len(paths) && len(sizes) == len(paths) && len(shas) == len(paths)
+    && len(modes) == len(paths) && len(paths) > 0 && flags[0] == 0
+    ==> len(result) > 0 && result[0] == 1
+{
+    let n: i64 = len(paths);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if len(flags) != n || len(sizes) != n || len(shas) != n || len(modes) != n {
+        out = vec_push::<i64>(move out, -1);
+        return move out;
+    }
+    let mut listed: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < n && len(out) < 20
+      invariant 0 <= i && i <= n
+      invariant len(out) <= i && len(out) <= 20
+      invariant len(listed) <= i
+      invariant i > 0 && flags[0] == 0 ==> len(out) > 0 && out[0] == 1
+      decreases n - i
+    {
+        let path: ref str = vec_get::<String>(paths, i);
+        if (vec_get::<i64>(flags, i) & 15) != 15 || !safe_relative(path) || string_eq(path, "manifest.json")
+            || vec_get::<i64>(sizes, i) < 0 || !valid_sha(vec_get::<String>(shas, i)) || vec_get::<i64>(modes, i) < 0 || vec_get::<i64>(modes, i) > 4095
+        {
+            out = vec_push::<i64>(move out, i * 16 + 1);
+        } else if !set_insert::<ref str>(inout listed, path) {
+            out = vec_push::<i64>(move out, i * 16 + 2);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn walk_errors(
+    prior: i64, present: Vec<String>, paths: Vec<String>, sizes: Vec<i64>, shas: Vec<String>,
+    modes: Vec<i64>, found_sizes: Vec<i64>, found_modes: Vec<i64>, found_shas: Vec<String>
+) -> Vec<i64> ! alloc
+  requires prior >= 0
+  requires len(paths) <= 576460752303423487 && len(present) <= 576460752303423487
+  ensures 1 <= len(result) && len(result) <= 21
+  ensures prior >= 20 ==> len(result) == 1
+  ensures prior < 20 ==> len(result) <= 21 - prior
+  ensures len(sizes) == len(paths) && len(shas) == len(paths) && len(modes) == len(paths)
+    && len(found_sizes) == len(paths) && len(found_modes) == len(paths) && len(found_shas) == len(paths)
+    && (len(paths) == 0 || prior >= 20) ==> result[0] == 0
+  ensures len(sizes) == len(paths) && len(shas) == len(paths) && len(modes) == len(paths)
+    && len(found_sizes) == len(paths) && len(found_modes) == len(paths) && len(found_shas) == len(paths)
+    && len(present) == 0 && len(paths) > 0 && prior < 20 ==> len(result) > 1 && result[1] == 4
+{
+    let n: i64 = len(paths);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if len(sizes) != n || len(shas) != n || len(modes) != n
+        || len(found_sizes) != n || len(found_modes) != n || len(found_shas) != n
+    {
+        out = vec_push::<i64>(move out, -1);
+        return move out;
+    }
+    out = vec_push::<i64>(move out, 0);
+    let mut budget: i64 = 0;
+    if prior < 20 { budget = 20 - prior; }
+    let mut listed: HashSet<ref str> = set_new::<ref str>();
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant len(listed) <= i
+      decreases n - i
+    {
+        let _fresh: bool = set_insert::<ref str>(inout listed, vec_get::<String>(paths, i));
+        i = i + 1;
+    }
+    let mut j: i64 = 0;
+    while j < len(present)
+      invariant 0 <= j && j <= len(present)
+      invariant len(seen) <= j
+      invariant len(present) == 0 && n > 0 ==> !set_contains::<ref str>(seen, paths[0])
+      invariant 1 <= len(out) && len(out) <= budget + 1 && len(out) <= j + 1
+      decreases len(present) - j
+    {
+        let path: ref str = vec_get::<String>(present, j);
+        let _fresh: bool = set_insert::<ref str>(inout seen, path);
+        if !string_eq(path, "manifest.json") && !set_contains::<ref str>(listed, path) && len(out) <= budget {
+            out = vec_push::<i64>(move out, j * 16 + 3);
+        }
+        j = j + 1;
+    }
+    let mut total: i64 = 0;
+    i = 0;
+    while i < n && len(out) <= budget
+      invariant 0 <= i && i <= n
+      invariant 1 <= len(out) && len(out) <= budget + 1
+      invariant total >= 0
+      invariant prior >= 20 ==> i == 0
+      invariant i == 0 ==> total == 0
+      invariant len(present) == 0 && n > 0 ==> !set_contains::<ref str>(seen, paths[0])
+      invariant len(present) == 0 && i == 0 ==> len(out) == 1
+      invariant len(present) == 0 && i > 0 ==> len(out) > 1 && out[1] == 4
+      decreases n - i
+    {
+        let mut code: i64 = 0;
+        if !set_contains::<ref str>(seen, vec_get::<String>(paths, i)) {
+            code = 4;
+        } else if vec_get::<i64>(found_sizes, i) != vec_get::<i64>(sizes, i) {
+            code = 5;
+        } else if (vec_get::<i64>(found_modes, i) & 511) != (vec_get::<i64>(modes, i) & 511) {
+            code = 6;
+        } else if !string_eq(vec_get::<String>(found_shas, i), vec_get::<String>(shas, i)) {
+            code = 7;
+        } else {
+            let size: i64 = vec_get::<i64>(found_sizes, i);
+            if size < 0 || size > 9223372036854775807 - total {
+                let _old: i64 = replace(inout out[0], -1);
+                return move out;
+            }
+            total = total + size;
+        }
+        if code != 0 { out = vec_push::<i64>(move out, i * 16 + code); }
+        i = i + 1;
+    }
+    let _old: i64 = replace(inout out[0], total);
+    return move out;
+}
+
+pub fn required_count() -> i64
+  ensures result == 30
+{
+    return 30;
+}
+
+pub fn required_path(slot: i64) -> String ! alloc
+  ensures slot == 0 ==> string_eq(result, "bin/lair")
+  ensures slot == 29 ==> string_eq(result, "app/node_modules/node-pty/prebuilds/")
+  ensures (slot < 0 || slot >= 30) ==> len(result) == 0
+{
+    if slot == 0 { return string_from("bin/lair"); }
+    if slot == 1 { return string_from("node/bin/node"); }
+    if slot == 2 { return string_from("app/dist/server/cli.cjs"); }
+    if slot == 3 { return string_from("app/dist/server/backend-worker.cjs"); }
+    if slot == 4 { return string_from("app/dist/server/remote-worker.cjs"); }
+    if slot == 5 { return string_from("app/dist/server/terminal-child.cjs"); }
+    if slot == 6 { return string_from("app/dist/server/model-worker.cjs"); }
+    if slot == 7 { return string_from("app/dist/server/codex-account-watcher.cjs"); }
+    if slot == 8 { return string_from("app/dist/server/command-supervisor.cjs"); }
+    if slot == 9 { return string_from("app/dist/web/manifest.json"); }
+    if slot == 10 { return string_from("app/dist/web/index.html"); }
+    if slot == 11 { return string_from("app/dist/web/work.html"); }
+    if slot == 12 { return string_from("app/dist/documents/worker.cjs"); }
+    if slot == 13 { return string_from("app/dist/documents/ocr-worker.cjs"); }
+    if slot == 14 { return string_from("app/dist/documents/pdfjs/pdf.mjs"); }
+    if slot == 15 { return string_from("app/dist/documents/pdfjs/pdf.worker.mjs"); }
+    if slot == 16 { return string_from("app/dist/documents/lang/eng.traineddata.gz"); }
+    if slot == 17 { return string_from("app/dist/documents/lang/kor.traineddata.gz"); }
+    if slot == 18 { return string_from("app/dist/documents/node_modules/tesseract.js-core/package.json"); }
+    if slot == 19 { return string_from("app/dist/documents/node_modules/tesseract.js-core/tesseract-core.js"); }
+    if slot == 20 { return string_from("app/dist/documents/node_modules/tesseract.js-core/tesseract-core.wasm"); }
+    if slot == 21 { return string_from("app/node_modules/node-pty/package.json"); }
+    if slot == 22 { return string_from("app/node_modules/node-pty/"); }
+    if slot == 23 { return string_from("app/node_modules/node-pty/lib/terminal.js"); }
+    if slot == 24 { return string_from("app/node_modules/node-pty/lib/unixTerminal.js"); }
+    if slot == 25 { return string_from("app/node_modules/node-pty/lib/utils.js"); }
+    if slot == 26 { return string_from("app/node_modules/node-pty/lib/eventEmitter2.js"); }
+    if slot == 27 { return string_from("app/node_modules/node-pty/lib/types.js"); }
+    if slot == 28 { return string_from("app/node_modules/node-pty/lib/interfaces.js"); }
+    if slot == 29 { return string_from("app/node_modules/node-pty/prebuilds/"); }
+    return string_new();
+}
+
+pub fn pty_main_choice(main: str) -> i64
+  ensures result == -2 || result == -1 || result == 0 || result == 2
+  ensures len(main) == 0 ==> result == -2
+  ensures len(main) > 0 && main[0] == 47 ==> result == -1
+  ensures len(main) == 2 && main[0] == 46 && main[1] == 47 ==> result == 2
+{
+    let bytes: ref [u8] = str_bytes(main);
+    if len(bytes) == 0 { return -2; }
+    let mut offset: usize = 0;
+    if len(bytes) >= 2 && bytes[0] == 46 && bytes[1] == 47 { offset = 2; }
+    if offset < usize(len(bytes)) && bytes[offset] == 47 { return -1; }
+    let mut start: usize = offset;
+    let mut i: usize = offset;
+    while i < usize(len(bytes))
+      invariant offset <= start && start <= i && i <= usize(len(bytes))
+      decreases usize(len(bytes)) - i
+    {
+        if bytes[i] == 47 {
+            if dot_segment(bytes, start, i, false) { return -1; }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if dot_segment(bytes, start, i, false) { return -1; }
+    return i64(offset);
+}
+
+pub fn layout_errors(kinds: Vec<i64>, sizes: Vec<i64>, modes: Vec<i64>, pty_outside: bool) -> Vec<i64> ! alloc
+  ensures len(result) <= 20
+  ensures len(kinds) == 30 && len(sizes) == 30 && len(modes) == 30 && kinds[0] == 0
+    ==> len(result) > 0 && result[0] == 1
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if len(kinds) != 30 || len(sizes) != 30 || len(modes) != 30 {
+        out = vec_push::<i64>(move out, -1);
+        return move out;
+    }
+    let mut i: i64 = 0;
+    while i < 30 && len(out) < 20
+      invariant 0 <= i && i <= 30
+      invariant len(out) <= i && len(out) <= 20
+      invariant i > 0 && kinds[0] == 0 ==> len(out) > 0 && out[0] == 1
+      decreases 30 - i
+    {
+        let mut code: i64 = 0;
+        if i == 22 && pty_outside {
+            code = 5;
+        } else if vec_get::<i64>(kinds, i) == 0 {
+            code = 1;
+        } else if vec_get::<i64>(kinds, i) != 1 {
+            code = 2;
+        } else if vec_get::<i64>(sizes, i) == 0 {
+            code = 3;
+        } else if i < 2 && (vec_get::<i64>(modes, i) & 511) != 493 {
+            code = 4;
+        }
+        if code != 0 { out = vec_push::<i64>(move out, i * 16 + code); }
+        i = i + 1;
+    }
+    return move out;
+}
