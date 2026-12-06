@@ -1,0 +1,288 @@
+pub struct TurnsPlan { removed: bool, new_at: Vec<i64>, base_at: Vec<i64> }
+pub struct TurnPatchPlan { whole: bool, fields: Vec<i64>, activity: Vec<i64> }
+
+pub fn header_key(key: str) -> bool
+    ensures result == (!string_eq(key, "turns") && !string_eq(key, "olderTurnIds") &&
+        !string_eq(key, "draft") && !string_eq(key, "queue") && !string_eq(key, "rev"))
+{
+    return !string_eq(key, "turns") && !string_eq(key, "olderTurnIds") &&
+        !string_eq(key, "draft") && !string_eq(key, "queue") && !string_eq(key, "rev");
+}
+
+pub fn window_start(turn_ids: Vec<String>, first: str, base_len: i64) -> i64
+    requires len(turn_ids) <= 1000000 && 0 <= base_len && base_len <= 1000000
+    ensures 0 <= result && result <= len(turn_ids)
+    ensures (len(first) == 0 || (forall k in 0..len(turn_ids): !string_eq(turn_ids[k], first))) && base_len <= 10 && len(turn_ids) > 10 ==> result == len(turn_ids) - 10
+    ensures (len(first) == 0 || (forall k in 0..len(turn_ids): !string_eq(turn_ids[k], first))) && base_len > 10 && len(turn_ids) > base_len ==> result == len(turn_ids) - base_len
+    ensures (len(first) == 0 || (forall k in 0..len(turn_ids): !string_eq(turn_ids[k], first))) && (len(turn_ids) <= 10 || len(turn_ids) <= base_len) ==> result == 0
+    ensures len(first) != 0 && (exists k in 0..len(turn_ids): string_eq(turn_ids[k], first)) ==>
+        (result < len(turn_ids) && string_eq(turn_ids[result], first) &&
+            (forall k in 0..result: !string_eq(turn_ids[k], first)))
+{
+    let mut i: i64 = 0;
+    while len(first) != 0 && i < len(turn_ids)
+        invariant 0 <= i && i <= len(turn_ids)
+        invariant len(first) != 0 ==> (forall k in 0..i: !string_eq(turn_ids[k], first))
+        decreases len(turn_ids) - i
+    {
+        if string_eq(vec_get::<String>(turn_ids, i), first) { return i; }
+        i = i + 1;
+    }
+    let width: i64 = if base_len > 10 { base_len } else { 10 };
+    return if len(turn_ids) > width { len(turn_ids) - width } else { 0 };
+}
+
+fn index(keys: Vec<String>) -> HashMap<ref str, i64> from(keys) ! alloc
+    requires len(keys) <= 1000000
+    ensures len(result) <= len(keys)
+{
+    let mut positions: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let mut i: i64 = 0;
+    while i < len(keys)
+        invariant 0 <= i && i <= len(keys) && len(positions) <= i
+        decreases len(keys) - i
+    {
+        positions = map_insert::<ref str, i64>(move positions, vec_get::<String>(keys, i), i);
+        i = i + 1;
+    }
+    return move positions;
+}
+
+fn key_set(keys: Vec<String>) -> HashSet<ref str> from(keys) ! alloc
+    requires len(keys) <= 1000000
+    ensures len(result) <= len(keys)
+{
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < len(keys)
+        invariant 0 <= i && i <= len(keys) && len(seen) <= i
+        decreases len(keys) - i
+    {
+        let fresh: bool = set_insert::<ref str>(inout seen, vec_get::<String>(keys, i));
+        i = i + 1;
+    }
+    return move seen;
+}
+
+fn text_differs(text: str, texts: Vec<String>, at: i64) -> bool
+    ensures len(texts) == 0 ==> (result == (len(text) != 0))
+{
+    if at >= 0 && at < len(texts) { return !string_eq(text, vec_get::<String>(texts, at)); }
+    return len(text) != 0;
+}
+
+pub fn header_changes(base_keys: Vec<String>, base_texts: Vec<String>,
+                      new_keys: Vec<String>, new_texts: Vec<String>) -> Vec<i64> ! alloc
+    requires len(base_keys) == len(base_texts) && len(new_keys) == len(new_texts)
+    requires len(base_keys) <= 1000000 && len(new_keys) <= 1000000
+    ensures len(result) <= len(base_keys) + len(new_keys)
+    ensures len(base_keys) == 1 && len(new_keys) == 0 ==>
+        ((len(result) == 1) == (len(base_texts[0]) != 0 &&
+            !string_eq(base_keys[0], "turns") && !string_eq(base_keys[0], "olderTurnIds") &&
+            !string_eq(base_keys[0], "draft") && !string_eq(base_keys[0], "queue") && !string_eq(base_keys[0], "rev")))
+{
+    let base: HashSet<ref str> = key_set(base_keys);
+    let next: HashMap<ref str, i64> = index(new_keys);
+    let mut changes: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(base_keys)
+        invariant 0 <= i && i <= len(base_keys) && len(changes) <= i
+        invariant len(base_keys) == 1 && len(new_keys) == 0 && i == 1 ==>
+        ((len(changes) == 1) == (len(base_texts[0]) != 0 &&
+            !string_eq(base_keys[0], "turns") && !string_eq(base_keys[0], "olderTurnIds") &&
+            !string_eq(base_keys[0], "draft") && !string_eq(base_keys[0], "queue") && !string_eq(base_keys[0], "rev")))
+        decreases len(base_keys) - i
+    {
+        let key: ref str = vec_get::<String>(base_keys, i);
+        if header_key(key) {
+            let at: i64 = match map_get::<ref str, i64>(next, key) { Some(p) => p, None => -1 };
+            if text_differs(vec_get::<String>(base_texts, i), new_texts, at) {
+                changes = vec_push::<i64>(move changes, i);
+            }
+        }
+        i = i + 1;
+    }
+    let mut j: i64 = 0;
+    while j < len(new_keys)
+        invariant 0 <= j && j <= len(new_keys) && len(changes) <= len(base_keys) + j
+        invariant len(base_keys) == 1 && len(new_keys) == 0 ==>
+        ((len(changes) == 1) == (len(base_texts[0]) != 0 &&
+            !string_eq(base_keys[0], "turns") && !string_eq(base_keys[0], "olderTurnIds") &&
+            !string_eq(base_keys[0], "draft") && !string_eq(base_keys[0], "queue") && !string_eq(base_keys[0], "rev")))
+        decreases len(new_keys) - j
+    {
+        let key: ref str = vec_get::<String>(new_keys, j);
+        if header_key(key) && !set_contains::<ref str>(base, key) && len(vec_get::<String>(new_texts, j)) != 0 {
+            changes = vec_push::<i64>(move changes, len(base_keys) + j);
+        }
+        j = j + 1;
+    }
+    return move changes;
+}
+
+fn has_removal(old_ids: Vec<String>, next: HashSet<ref str>) -> bool
+    ensures len(old_ids) == 0 ==> !result
+{
+    let mut i: i64 = 0;
+    while i < len(old_ids)
+        invariant 0 <= i && i <= len(old_ids)
+        decreases len(old_ids) - i
+    {
+        if !set_contains::<ref str>(next, vec_get::<String>(old_ids, i)) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn turns_plan(base_ids: Vec<String>, base_texts: Vec<String>,
+                  new_ids: Vec<String>, new_texts: Vec<String>) -> TurnsPlan ! alloc
+    requires len(base_ids) == len(base_texts) && len(new_ids) == len(new_texts)
+    requires len(base_ids) <= 1000000 && len(new_ids) <= 1000000
+    ensures len(result.new_at) == len(result.base_at) && len(result.new_at) <= len(new_ids)
+    ensures len(base_ids) == 0 ==> !result.removed
+    ensures len(base_ids) == 0 && len(new_ids) == 1 && len(new_texts[0]) != 0 ==>
+        (len(result.new_at) == 1 && result.new_at[0] == 0)
+{
+    let base: HashMap<ref str, i64> = index(base_ids);
+    let next: HashSet<ref str> = key_set(new_ids);
+    let removed: bool = has_removal(base_ids, next);
+    let mut new_at: Vec<i64> = vec_new::<i64>();
+    let mut base_at: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(new_ids)
+        invariant 0 <= i && i <= len(new_ids) && len(new_at) == len(base_at) && len(new_at) <= i
+        invariant len(base_ids) == 0 && len(new_ids) == 1 && len(new_texts[0]) != 0 && i == 1 ==>
+            (len(new_at) == 1 && new_at[0] == 0)
+        decreases len(new_ids) - i
+    {
+        let at: i64 = match map_get::<ref str, i64>(base, vec_get::<String>(new_ids, i)) { Some(p) => p, None => -1 };
+        if at < 0 || text_differs(vec_get::<String>(new_texts, i), base_texts, at) {
+            new_at = vec_push::<i64>(move new_at, i);
+            base_at = vec_push::<i64>(move base_at, at);
+        }
+        i = i + 1;
+    }
+    return TurnsPlan { removed: removed, new_at: move new_at, base_at: move base_at };
+}
+
+fn same_texts(old_texts: Vec<String>, new_texts: Vec<String>) -> bool
+    ensures len(old_texts) == 0 && len(new_texts) == 0 ==> result
+{
+    if len(old_texts) != len(new_texts) { return false; }
+    let mut i: i64 = 0;
+    while i < len(old_texts)
+        invariant 0 <= i && i <= len(old_texts)
+        decreases len(old_texts) - i
+    {
+        if !string_eq(vec_get::<String>(old_texts, i), vec_get::<String>(new_texts, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn turn_patch_plan(before_keys: Vec<String>, after_keys: Vec<String>, before_texts: Vec<String>,
+                       after_texts: Vec<String>, old_act_ids: Vec<String>, old_act_texts: Vec<String>,
+                       new_act_ids: Vec<String>, new_act_texts: Vec<String>) -> TurnPatchPlan ! alloc
+    requires len(before_keys) == len(before_texts) && len(after_keys) == len(after_texts)
+    requires len(old_act_ids) == len(old_act_texts) && len(new_act_ids) == len(new_act_texts)
+    requires len(before_keys) <= 1000000 && len(after_keys) <= 1000000
+    requires len(old_act_ids) <= 1000000 && len(new_act_ids) <= 1000000
+    ensures result.whole ==> (len(result.fields) == 0 && len(result.activity) == 0)
+    ensures len(before_keys) == 0 && len(old_act_ids) == 0 ==> !result.whole
+    ensures len(result.fields) <= len(after_keys) && len(result.activity) <= len(new_act_ids)
+    ensures len(before_keys) == 0 && len(old_act_texts) == 0 && len(new_act_texts) == 0 && len(after_keys) == 1 &&
+        !string_eq(after_keys[0], "reply") && !string_eq(after_keys[0], "activity") && len(after_texts[0]) != 0 ==>
+        (len(result.fields) == 1 && result.fields[0] == 0)
+{
+    let after: HashSet<ref str> = key_set(after_keys);
+    if has_removal(before_keys, after) {
+        return TurnPatchPlan { whole: true, fields: vec_new::<i64>(), activity: vec_new::<i64>() };
+    }
+    let mut activity: Vec<i64> = vec_new::<i64>();
+    if !same_texts(old_act_texts, new_act_texts) {
+        let old: HashMap<ref str, i64> = index(old_act_ids);
+        let next: HashSet<ref str> = key_set(new_act_ids);
+        if has_removal(old_act_ids, next) {
+            return TurnPatchPlan { whole: true, fields: vec_new::<i64>(), activity: move activity };
+        }
+        let mut i: i64 = 0;
+        while i < len(new_act_ids)
+            invariant 0 <= i && i <= len(new_act_ids) && len(activity) <= i
+            decreases len(new_act_ids) - i
+        {
+            let at: i64 = match map_get::<ref str, i64>(old, vec_get::<String>(new_act_ids, i)) { Some(p) => p, None => -1 };
+            if at < 0 || text_differs(vec_get::<String>(new_act_texts, i), old_act_texts, at) {
+                activity = vec_push::<i64>(move activity, i);
+            }
+            i = i + 1;
+        }
+    }
+    let before: HashMap<ref str, i64> = index(before_keys);
+    let mut fields: Vec<i64> = vec_new::<i64>();
+    let mut j: i64 = 0;
+    while j < len(after_keys)
+        invariant 0 <= j && j <= len(after_keys) && len(fields) <= j
+        invariant len(before_keys) == 0 && len(old_act_texts) == 0 && len(new_act_texts) == 0 && len(after_keys) == 1 &&
+        !string_eq(after_keys[0], "reply") && !string_eq(after_keys[0], "activity") && len(after_texts[0]) != 0 && j == 1 ==>
+        (len(fields) == 1 && fields[0] == 0)
+        decreases len(after_keys) - j
+    {
+        let key: ref str = vec_get::<String>(after_keys, j);
+        if !string_eq(key, "reply") && !string_eq(key, "activity") {
+            let at: i64 = match map_get::<ref str, i64>(before, key) { Some(p) => p, None => -1 };
+            if text_differs(vec_get::<String>(after_texts, j), before_texts, at) {
+                fields = vec_push::<i64>(move fields, j);
+            }
+        }
+        j = j + 1;
+    }
+    return TurnPatchPlan { whole: false, fields: move fields, activity: move activity };
+}
+
+pub fn reply_delta(old_reply: str, new_reply: str) -> i64
+    ensures (result == -2) == (len(old_reply) > len(new_reply) ||
+        (exists k in 0..len(old_reply): k < len(new_reply) && old_reply[k] != new_reply[k]))
+    ensures (result == -1) == string_eq(old_reply, new_reply)
+    ensures result == -2 || result == -1 || (result == len(old_reply) && len(old_reply) < len(new_reply))
+{
+    let a: ref [u8] = str_bytes(old_reply);
+    let b: ref [u8] = str_bytes(new_reply);
+    if len(a) > len(b) { return -2; }
+    let n: usize = usize(len(a));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && i64(n) == len(a) && len(a) <= len(b)
+        invariant forall k in 0..i64(i): a[k] == b[k]
+        decreases n - i
+    {
+        if a[i] != b[i] { return -2; }
+        i = i + 1;
+    }
+    if len(a) == len(b) { return -1; }
+    return len(a);
+}
+
+fn bit(on: bool, value: i64) -> i64
+    ensures on ==> result == value
+    ensures !on ==> result == 0
+{
+    if on { return value; }
+    return 0;
+}
+
+pub fn changed_parts(row: str, base_row: str, draft: str, base_draft: str, queue: str,
+                     base_queue: str, older: str, base_older: str, header_count: i64,
+                     turn_count: i64, removed: bool) -> i64
+    ensures 0 <= result && result <= 127
+    ensures (result % 2 == 1) == !string_eq(row, base_row)
+    ensures ((result / 2) % 2 == 1) == (header_count > 0)
+    ensures ((result / 4) % 2 == 1) == !string_eq(draft, base_draft)
+    ensures ((result / 8) % 2 == 1) == !string_eq(queue, base_queue)
+    ensures ((result / 16) % 2 == 1) == !string_eq(older, base_older)
+    ensures ((result / 32) % 2 == 1) == (turn_count > 0)
+    ensures (result / 64 == 1) == removed
+{
+    return bit(!string_eq(row, base_row), 1) + bit(header_count > 0, 2) +
+        bit(!string_eq(draft, base_draft), 4) + bit(!string_eq(queue, base_queue), 8) +
+        bit(!string_eq(older, base_older), 16) + bit(turn_count > 0, 32) + bit(removed, 64);
+}
