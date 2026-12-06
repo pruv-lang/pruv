@@ -549,7 +549,7 @@ fn drop_owner(inout owners: Vec<i64>, k: i64) -> ()
     decreases len(owners) - q
   {
     if vec_get::<i64>(owners, q) == k {
-      let gone: i64 = replace(inout owners[q], -1);
+      owners[q] = -1;
     }
     q = q + 1;
   }

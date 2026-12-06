@@ -35,8 +35,8 @@ without a copy).
 Inside, a value is `struct Value { kind, text }` in one `Vec<Value>`: an overwrite needs an element write, and
 `vec_at_mut` takes only owned aggregate elements (not `String` / `i64`), so `kinds` / `texts` are joined into one
 struct and projected back into the two entries by `value_kinds` / `value_texts` (the hand does the same).
-`Vec<i64>` owner writes use `replace(inout owners[q], -1)` in `drop_owner`, which takes the field as an `inout` param
-(`replace` does not take a field path).
+`Vec<i64>` owner writes are the element assignment `owners[q] = -1` in `drop_owner` (R-6g9-23, LG-ELEMVIEW; hand
+`owners[q] = -1`). The `Value` join stays: a `Vec<String>` element assignment is not in R-6g9-23 yet (LMAPBF-G1).
 
 ## Run
 
@@ -138,8 +138,8 @@ not measured (`list_of` / `detail_of` stay off the rs/llvm gate by that row).
 - LMAPAS-G1: no `Option<String>` param; the value readers take `(kind, text, items)`.
 - R-6e-9: a `Vec<String>` element is a view only as a direct `str` argument of a user fn (not `len(..)`, not a catalog
   fn's argument), hence `copy_text`, `text_len` and `push_text` (the hand has them too).
-- `vec_at_mut` takes owned aggregate elements only, and `replace` takes no field path: the `Value` struct and the
-  `drop_owner` helper above (no gap row; recorded here).
+- `vec_at_mut` takes owned aggregate elements only and a `Vec<String>` element cannot be assigned: the `Value` struct
+  above (LMAPBF-G1, owed after LG-ELEMVIEW).
 - LMAPAU-P1: rs/llvm cells whose entry takes a `Vec<String>` (`list_of`, `detail_of`) rebuild the `&[String]` view per
   call; they are not perf cells here, and stay off the rs/llvm perf gate until LG-LLVM-6 merges.
 - LMAPAY-P1: by-value `x = vec_push(move x, v)` on a local. rs/rust split:L read 1.056 in one run and 0.992 in the

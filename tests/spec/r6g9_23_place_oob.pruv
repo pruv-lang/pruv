@@ -1,0 +1,7 @@
+// spec: R-6g9-23 reject
+struct Flat { spoken: Vec<bool> }
+fn f(inout flat: Flat) -> ()
+  requires len(flat.spoken) == 1
+{
+  flat.spoken[1] = true;
+}

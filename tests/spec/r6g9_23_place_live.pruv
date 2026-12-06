@@ -1,0 +1,8 @@
+// spec: R-6g9-23 reject
+struct Flat { kinds: Vec<i64> }
+fn f() -> i64 ! alloc {
+  let mut flat: Flat = Flat { kinds: vec_push::<i64>(vec_new::<i64>(), 0) };
+  let view: ref Flat = flat;
+  flat.kinds[0] = 1;
+  return len(view.kinds);
+}

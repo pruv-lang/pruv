@@ -41,7 +41,7 @@ The performance lane uses 2,000 base paths against 200 result paths, a 100,000-b
 | ID | Observation |
 | --- | --- |
 | LMAPDO-G1 | The prescribed `HashSet<String>` copies each base key for insertion. Hand Rust borrows the base key, and both lanes borrow for lookup. |
-| LMAPBF-G1 | An internal vector-mutation contract using `old(out)` was rejected with `old_argument`. The final shared layout computes a line range and appends in the caller. |
+| LMAPBF-G1 | An internal vector-mutation contract using `old(out)` was rejected with `old_argument` (accepted since LG-ELEMVIEW, R-6g9-23). Both ports keep the shared layout: compute a line range and append in the caller, which is also the hand shape, so nothing to undo. |
 | LMAPDT-G2 | The verifier did not establish the full membership invariant across String set insertions. The final contract pins the empty-base case and proves index validity and order. The oracle judge checks membership for populated bases. |
 
 ## Results

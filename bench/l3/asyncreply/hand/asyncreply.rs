@@ -183,11 +183,6 @@ fn item_id_json(kind: &str, item_id: &str, index: i64) -> String {
     id
 }
 
-// the trimmed answer `answer[lo..hi]` as a JSON string body
-fn push_answer(out: String, answer: &str, lo: usize, hi: usize) -> String {
-    push_json_text(out, &answer[lo..hi])
-}
-
 // buildAsyncReply: one `{"answer","question","questionItemId"}` row per entry with a non-blank answer, the rows as a
 // JSON array between OPEN and CLOSE lines; '' when no row is left.
 pub fn build_async_reply(item_ids: &[String], indexes: &[i64], questions: &[String], answers: &[String]) -> String {
@@ -207,7 +202,7 @@ pub fn build_async_reply(item_ids: &[String], indexes: &[i64], questions: &[Stri
                 out.push(',');
             }
             out.push_str("{\"answer\":\"");
-            out = push_answer(out, &answers[k], lo, hi);
+            out = push_json_text(out, &answers[k][lo..hi]);
             out.push_str("\",\"question\":\"");
             let question = clip_question(&questions[k]);
             out = push_json_text(out, &question);

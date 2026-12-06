@@ -119,12 +119,13 @@ pub fn resolve(ids: Vec<String>, reference: str) -> i64
     return found;
 }
 
-fn origin_of(id: str, retry_of: str, has_retry: bool) -> ref str from(id, retry_of)
-  ensures has_retry ==> string_eq(result, retry_of)
-  ensures !has_retry ==> string_eq(result, id)
+fn origin_of(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], i: i64) -> ref str from(ids, retry_of)
+  requires len(retry_of) == len(ids) && len(has_retry) == len(ids) && 0 <= i && i < len(ids)
+  ensures has_retry[i] ==> string_eq(result, retry_of[i])
+  ensures !has_retry[i] ==> string_eq(result, ids[i])
 {
-    if has_retry { return retry_of; }
-    return id;
+    if has_retry[i] { return vec_get::<String>(retry_of, i); }
+    return vec_get::<String>(ids, i);
 }
 
 pub fn next_attempt(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], attempts: [i64], prior: i64) -> i64
@@ -135,7 +136,7 @@ pub fn next_attempt(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], 
   ensures forall k in 0..len(ids): ((has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], retry_of[prior])) || (!has_retry[k] && string_eq(ids[k], retry_of[prior])))) || (!has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], ids[prior])) || (!has_retry[k] && string_eq(ids[k], ids[prior]))))) ==> attempts[k] < result
   ensures result == 2 || (exists k in 0..len(ids): ((has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], retry_of[prior])) || (!has_retry[k] && string_eq(ids[k], retry_of[prior])))) || (!has_retry[prior] && ((has_retry[k] && string_eq(retry_of[k], ids[prior])) || (!has_retry[k] && string_eq(ids[k], ids[prior]))))) && attempts[k] == result - 1)
 {
-    let origin: ref str = origin_of(vec_get::<String>(ids, prior), vec_get::<String>(retry_of, prior), has_retry[prior]);
+    let origin: ref str = origin_of(ids, retry_of, has_retry, prior);
     let mut top: i64 = first_attempt();
     let mut i: i64 = 0;
     while i < len(ids)
@@ -145,7 +146,7 @@ pub fn next_attempt(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], 
       invariant top == 1 || (exists k in 0..i: ((has_retry[k] && string_eq(retry_of[k], origin)) || (!has_retry[k] && string_eq(ids[k], origin))) && attempts[k] == top)
       decreases len(ids) - i
     {
-        if string_eq(origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]), origin) && attempts[i] > top {
+        if string_eq(origin_of(ids, retry_of, has_retry, i), origin) && attempts[i] > top {
             top = attempts[i];
         }
         i = i + 1;
@@ -197,7 +198,7 @@ pub fn superseded(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], fo
       decreases len(ids) - i
     {
         if has_followup[i] { let inserted: bool = set_insert::<String>(inout done, owned_key(vec_get::<String>(followup_of, i))); }
-        let origin: ref str = origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]);
+        let origin: ref str = origin_of(ids, retry_of, has_retry, i);
         let mut previous: i64 = 0;
         match map_get::<String, i64>(top, origin) {
             Some(value) => { previous = value; },
@@ -213,7 +214,7 @@ pub fn superseded(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool], fo
       invariant len(done) <= len(ids) + i
       decreases len(ids) - i
     {
-        let origin: ref str = origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]);
+        let origin: ref str = origin_of(ids, retry_of, has_retry, i);
         let mut previous: i64 = 0;
         match map_get::<String, i64>(top, origin) {
             Some(value) => { previous = value; },
@@ -256,7 +257,7 @@ fn latest_with_flags(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool],
       decreases len(ids) - steps
     {
         let id: ref str = vec_get::<String>(ids, latest);
-        let origin: ref str = origin_of(vec_get::<String>(ids, latest), vec_get::<String>(retry_of, latest), has_retry[latest]);
+        let origin: ref str = origin_of(ids, retry_of, has_retry, latest);
         let mut next: i64 = -1;
         let mut i: i64 = 0;
         while i < len(ids)
@@ -268,7 +269,7 @@ fn latest_with_flags(ids: Vec<String>, retry_of: Vec<String>, has_retry: [bool],
             let other: ref str = vec_get::<String>(followup_of, i);
             if !set_contains::<String>(seen, vec_get::<String>(ids, i)) &&
                 ((has_followup[i] && string_eq(other, id)) ||
-                 (string_eq(origin_of(vec_get::<String>(ids, i), vec_get::<String>(retry_of, i), has_retry[i]), origin) && attempts[i] > attempts[latest])) {
+                 (string_eq(origin_of(ids, retry_of, has_retry, i), origin) && attempts[i] > attempts[latest])) {
                 next = i;
                 break;
             }
