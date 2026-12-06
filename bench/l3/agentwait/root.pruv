@@ -1,0 +1,97 @@
+pub fn wait_text_limit() -> i64
+    ensures result == 204800
+{
+    return 200 * 1024;
+}
+
+pub fn wait_poll_ms() -> i64
+    ensures result == 200
+{
+    return 200;
+}
+
+pub fn wait_value_code(kind: i64, value_code: i64) -> i64
+    requires 0 <= kind && kind <= 2 && 0 <= value_code && value_code <= 4
+    ensures value_code == 1 ==> result == 1
+    ensures (value_code == 0 || (kind == 2 && value_code == 2)) ==> result == 0
+    ensures kind == 1 && value_code == 2 ==> result == 5
+    ensures kind == 2 && value_code == 4 ==> result == 6
+    ensures (value_code == 3 || (kind == 0 && value_code == 2) || (kind != 2 && value_code == 4)) ==> result == 2
+{
+    if kind == 1 && value_code == 2 { return 5; }
+    if kind == 2 && value_code == 4 { return 6; }
+    if value_code == 1 { return 1; }
+    if value_code == 0 || (kind == 2 && value_code == 2) { return 0; }
+    return 2;
+}
+
+fn matches_direction(gone: bool, found_code: i64) -> bool
+    ensures result == ((!gone && found_code == 1) || (gone && found_code == 0))
+{
+    return (!gone && found_code == 1) || (gone && found_code == 0);
+}
+
+pub fn wait_step(has_text: bool, has_selector: bool, has_ref: bool, gone: bool, found_code: i64, now: i64, deadline: i64) -> i64
+    requires 0 <= found_code && found_code <= 6
+    requires 0 <= now && now <= 10000000000000 && 0 <= deadline && deadline <= 10000000000000
+    ensures !(has_text || has_selector || has_ref) ==> result == 10
+    ensures (has_text || has_selector || has_ref) && (found_code == 5 || found_code == 6) ==> result == 1
+    ensures has_text && !gone && found_code == 1 ==> result == 2
+    ensures has_text && gone && found_code == 0 ==> result == 3
+    ensures !has_text && (has_selector || has_ref) && !gone && found_code == 1 ==> result == 4
+    ensures !has_text && (has_selector || has_ref) && gone && found_code == 0 ==> result == 5
+    ensures has_text && found_code < 5 && ((!gone && found_code != 1) || (gone && found_code != 0)) && now >= deadline ==> result == 6
+    ensures !has_text && (has_selector || has_ref) && found_code < 5 && ((!gone && found_code != 1) || (gone && found_code != 0)) && now >= deadline ==> result == 7
+    ensures (has_text || has_selector || has_ref) && found_code < 5 && ((!gone && found_code != 1) || (gone && found_code != 0)) && now < deadline && deadline - now <= 200 ==> result == 1000 + (deadline - now)
+    ensures (has_text || has_selector || has_ref) && found_code < 5 && ((!gone && found_code != 1) || (gone && found_code != 0)) && now < deadline && deadline - now > 200 ==> result == 1200
+{
+    if !(has_text || has_selector || has_ref) { return 10; }
+    if found_code == 5 || found_code == 6 { return 1; }
+    if matches_direction(gone, found_code) {
+        if has_text {
+            if gone { return 3; }
+            return 2;
+        }
+        if gone { return 5; }
+        return 4;
+    }
+    if now >= deadline {
+        if has_text { return 6; }
+        return 7;
+    }
+    let mut ms: i64 = deadline - now;
+    if ms < 0 { ms = 0; }
+    if ms > wait_poll_ms() { ms = wait_poll_ms(); }
+    return 1000 + ms;
+}
+
+pub fn text_found(body: str, needle: str) -> i64
+    requires len(body) <= 1048576 && len(needle) <= 1048576
+    ensures len(needle) > len(body) ==> result == 0
+    ensures len(needle) <= len(body) && (exists k in 0..len(body) - len(needle) + 1: (forall p in 0..len(needle): body[k + p] == needle[p])) ==> result == 1
+    ensures len(needle) <= len(body) && (forall k in 0..len(body) - len(needle) + 1: !(forall p in 0..len(needle): body[k + p] == needle[p])) ==> result == 0
+{
+    let n: i64 = len(body);
+    let m: i64 = len(needle);
+    if m == 0 { return 1; }
+    if m > n { return 0; }
+    let windows: i64 = n - m + 1;
+    let mut i: i64 = 0;
+    while i < windows
+        invariant 0 <= i && i <= windows
+        invariant forall k in 0..i: !(forall p in 0..m: body[k + p] == needle[p])
+        decreases windows - i
+    {
+        let mut j: i64 = 0;
+        while j < m && body[i + j] == needle[j]
+            invariant 0 <= j && j <= m
+            invariant forall p in 0..j: body[i + p] == needle[p]
+            decreases m - j
+        {
+            j = j + 1;
+        }
+        if j == m { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
