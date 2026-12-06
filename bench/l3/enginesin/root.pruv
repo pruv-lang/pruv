@@ -1,0 +1,357 @@
+// Lair b7af0679. UUID checks and UTF-16 counting follow bench/l3/viewinput.
+pub fn engine_pick_ok(s: str) -> bool
+    ensures string_eq(s, "codex") ==> result
+    ensures len(s) == 0 ==> !result
+{
+    return string_eq(s, "codex") || string_eq(s, "claude") || string_eq(s, "agy") || string_eq(s, "grok") || string_eq(s, "opencode") || string_eq(s, "kiro") || string_eq(s, "qwen") || string_eq(s, "gemini") || string_eq(s, "copilot") || string_eq(s, "cursor");
+}
+
+pub fn engine_list_ok(engines: Vec<String>) -> bool
+    ensures len(engines) == 0 ==> result
+    ensures len(engines) > 10 ==> !result
+{
+    let n: i64 = len(engines);
+    if n > 10 { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(engines) && 0 <= i && i <= n && n <= 10
+        decreases n - i
+    {
+        if !engine_pick_ok(vec_get::<String>(engines, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+
+fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
+pub fn alnum(c: i64) -> bool
+    ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))
+{ return digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122); }
+
+pub fn thread_byte(c: i64) -> bool
+    ensures result == (alnum(c) || c == 95 || c == 46 || c == 45)
+{ return alnum(c) || c == 95 || c == 46 || c == 45; }
+
+pub fn model_byte(c: i64) -> bool
+    ensures result == (thread_byte(c) || c == 58 || c == 47 || c == 91 || c == 93)
+{ return thread_byte(c) || c == 58 || c == 47 || c == 91 || c == 93; }
+
+pub fn id_byte(i: i64, c: i64) -> bool
+    ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (c == 45)
+    ensures (i != 8 && i != 13 && i != 18 && i != 23) ==> result == ((c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70))
+{
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return digit(c) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+fn no_nul(s: str) -> bool
+    ensures result == (forall j in 0..len(s): s[j] != 0)
+{
+    let n: i64 = len(s);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(s)
+        invariant (forall j in 0..i: s[j] != 0)
+        decreases n - i
+    {
+        if s[i] == 0 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+
+fn source_folder_ok(source: str, folder: str, absolute: bool) -> bool
+    ensures 0 < len(source) && len(source) <= 80 && len(folder) <= 8192 && absolute ==> result
+    ensures !absolute || len(source) == 0 ==> !result
+{
+    return len(source) > 0 && utf16_fits(source, 80) && absolute && utf16_fits(folder, 8192);
+}
+
+pub fn batch_id_ok(s: str) -> bool
+    ensures 0 < len(s) && len(s) <= 100 ==> result
+    ensures len(s) == 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) && len(s) > 100 ==> !result
+{
+    return len(s) > 0 && utf16_fits(s, 100);
+}
+
+pub fn thread_id_ok(s: str) -> bool
+    ensures result == (0 < len(s) && len(s) <= 200 && (forall j in 0..len(s): thread_byte(s[j])))
+{
+    let n: i64 = len(s);
+    if n == 0 || n > 200 { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 < n && n <= 200
+        invariant (forall j in 0..i: thread_byte(s[j]))
+        decreases n - i
+    {
+        if !thread_byte(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn model_ok(s: str) -> bool
+    ensures result == (0 < len(s) && len(s) <= 128 && alnum(s[0]) && (forall j in 1..len(s): model_byte(s[j])))
+{
+    let n: i64 = len(s);
+    if n == 0 || n > 128 || !alnum(s[0]) { return false; }
+    let mut i: i64 = 1;
+    while i < n
+        invariant n == len(s) && 1 <= i && i <= n && n <= 128 && alnum(s[0])
+        invariant (forall j in 1..i: model_byte(s[j]))
+        decreases n - i
+    {
+        if !model_byte(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn check_engine_verdict(engine_type: i64, engine: str) -> i64
+    ensures engine_type == 0 ==> result == 1
+    ensures engine_type != 0 && engine_type != 1 ==> result == 0
+    ensures engine_type == 1 && string_eq(engine, "codex") ==> result == 2
+{
+    if engine_type == 0 { return 1; }
+    if engine_type == 1 && engine_pick_ok(engine) { return 2; }
+    return 0;
+}
+
+pub fn engine_path_verdict(engine: str, path_type: i64, path: str) -> i64
+    ensures string_eq(engine, "codex") && path_type == 2 ==> result == 2
+    ensures string_eq(engine, "codex") && path_type == 1 && len(path) == 0 ==> result == 1
+    ensures path_type != 1 && path_type != 2 ==> result == 0
+    ensures path_type == 1 && (forall j in 0..len(path): path[j] < 128) && len(path) > 4096 ==> result == 0
+{
+    if !engine_pick_ok(engine) { return 0; }
+    if path_type == 2 { return 2; }
+    if path_type == 1 && utf16_fits(path, 4096) && no_nul(path) { return 1; }
+    return 0;
+}
+
+pub fn engine_install_verdict(engine: str) -> i64
+    ensures string_eq(engine, "codex") ==> result == 1
+    ensures len(engine) == 0 ==> result == 0
+{
+    if engine_pick_ok(engine) { return 1; }
+    return 0;
+}
+
+pub fn engine_install_cancel_verdict(engine: str, job: str) -> i64
+    ensures string_eq(engine, "codex") && len(job) == 36 && (forall j in 0..len(job): id_byte(j, job[j])) ==> result == 1
+    ensures len(job) != 36 ==> result == 0
+{
+    if engine_pick_ok(engine) && id_ok(job) { return 1; }
+    return 0;
+}
+
+pub fn engine_update_verdict(engine: str) -> i64
+    ensures string_eq(engine, "codex") ==> result == 1
+    ensures len(engine) == 0 ==> result == 0
+{
+    if engine_pick_ok(engine) { return 1; }
+    return 0;
+}
+
+pub fn engine_update_cancel_verdict(engine: str, job: str) -> i64
+    ensures string_eq(engine, "codex") && len(job) == 36 && (forall j in 0..len(job): id_byte(j, job[j])) ==> result == 1
+    ensures len(job) != 36 ==> result == 0
+{
+    if engine_pick_ok(engine) && id_ok(job) { return 1; }
+    return 0;
+}
+
+pub fn engine_update_all_verdict(list_type: i64, engines: Vec<String>) -> i64
+    ensures list_type == 0 ==> result == 1
+    ensures list_type == 1 && len(engines) == 0 ==> result == 2
+    ensures list_type == 1 && len(engines) > 10 ==> result == 0
+{
+    if list_type == 0 { return 1; }
+    if list_type == 1 && engine_list_ok(engines) { return 2; }
+    return 0;
+}
+
+pub fn engine_update_all_cancel_verdict(batch: str) -> i64
+    ensures 0 < len(batch) && len(batch) <= 100 ==> result == 1
+    ensures len(batch) == 0 ==> result == 0
+    ensures (forall j in 0..len(batch): batch[j] < 128) && len(batch) > 100 ==> result == 0
+{
+    if batch_id_ok(batch) { return 1; }
+    return 0;
+}
+
+pub fn engine_auto_update_state_verdict() -> i64
+    ensures result == 1
+{
+    return 1;
+}
+
+pub fn engine_import_sources_verdict() -> i64
+    ensures result == 1
+{
+    return 1;
+}
+
+pub fn engine_import_list_verdict(source: str, folder: str, absolute: bool) -> i64
+    ensures 0 < len(source) && len(source) <= 80 && len(folder) <= 8192 && absolute ==> result == 1
+    ensures !absolute ||  len(source) == 0 ==> result == 0
+{
+    if source_folder_ok(source, folder, absolute) { return 1; }
+    return 0;
+}
+
+pub fn engine_import_open_verdict(source: str, folder: str, absolute: bool, thread: str, mode_ok: bool, account_type: i64) -> i64
+    ensures 0 < len(source) && len(source) <= 80 && len(folder) <= 8192 && absolute && mode_ok && account_type == 1 && 0 < len(thread) && len(thread) <= 200 && (forall j in 0..len(thread): thread_byte(thread[j])) ==> result == 2
+    ensures !mode_ok ||  !absolute ||  len(thread) == 0 ||  len(thread) > 200 ==> result == 0
+{
+    if !source_folder_ok(source, folder, absolute) || !thread_id_ok(thread) || !mode_ok { return 0; }
+    if account_type == 0 { return 1; }
+    if account_type == 1 { return 2; }
+    return 0;
+}
+
+pub fn sync_probe_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_create_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_join_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_rejoin_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_unlock_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_update_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_passphrase_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_now_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_remove_device_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn sync_leave_verdict(host_verdict: i64) -> i64
+    ensures result == host_verdict
+{
+    return host_verdict;
+}
+
+pub fn session_take_over_verdict(session: str, request: str, path: str, absolute: bool) -> i64
+    ensures len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j])) && len(request) == 36 && (forall j in 0..len(request): id_byte(j, request[j])) && absolute && len(path) <= 8192 ==> result == 1
+    ensures !absolute ||  len(session) != 36 ||  len(request) != 36 ==> result == 0
+{
+    if id_ok(session) && id_ok(request) && absolute && utf16_fits(path, 8192) { return 1; }
+    return 0;
+}
+
+pub fn system_resources_verdict(detail_type: i64) -> i64
+    ensures detail_type == 0 ==> result == 1
+    ensures detail_type == 1 ==> result == 2
+    ensures detail_type != 0 && detail_type != 1 ==> result == 0
+{
+    if detail_type == 0 { return 1; }
+    if detail_type == 1 { return 2; }
+    return 0;
+}
+
+pub fn system_resources_cleanup_verdict() -> i64
+    ensures result == 1
+{
+    return 1;
+}
+
+pub fn local_model_unload_verdict(provider_ok: bool, model: str, url_type: i64, url: str) -> i64
+    ensures !provider_ok ||  len(model) == 0 ||  len(model) > 128 ==> result == 0
+    ensures provider_ok && 0 < len(model) && len(model) <= 128 && alnum(model[0]) && (forall j in 1..len(model): model_byte(model[j])) && url_type == 1 && len(url) <= 2048 ==> result == 2
+{
+    if !provider_ok || !model_ok(model) { return 0; }
+    if url_type == 0 { return 1; }
+    if url_type == 1 && utf16_fits(url, 2048) { return 2; }
+    return 0;
+}

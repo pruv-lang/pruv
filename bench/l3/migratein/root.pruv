@@ -1,0 +1,739 @@
+// Lair b7af0679. Identifier and UTF-16 byte walks from ../viewinput.
+
+pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
+pub fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
+pub fn id_byte(i: i64, c: i64) -> bool {
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn no_nul(s: str) -> bool
+    ensures result == (forall j in 0..len(s): s[j] != 0)
+{
+    let n: i64 = len(s);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(s)
+        invariant (forall j in 0..i: s[j] != 0)
+        decreases n - i
+    {
+        if s[i] == 0 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+
+fn all_in(values: [i64], min: i64, max: i64) -> bool
+    ensures result == (forall j in 0..len(values): min <= values[j] && values[j] <= max)
+{
+    let n: i64 = len(values);
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(values) && 0 <= i && i <= n
+        invariant (forall j in 0..i: min <= values[j] && values[j] <= max)
+        decreases n - i
+    {
+        if values[i] < min || values[i] > max { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn keep(present: bool, weight: i64) -> i64
+    ensures present ==> result == weight
+    ensures !present ==> result == 0
+{
+    if present { return weight; }
+    return 0;
+}
+
+pub fn identifier_verdict(s: str) -> i64
+    ensures (result == 1) == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+    ensures 0 <= result && result <= 1
+{
+    if id_ok(s) { return 1; }
+    return 0;
+}
+
+pub fn memory_text_verdict(is_string: bool, text: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures !is_string ==> result == 0
+    ensures is_string && len(text) <= 262144 ==> result == 1
+    ensures len(text) > 262144 && (forall j in 0..len(text): text[j] < 128) ==> result == 0
+{
+    if is_string && utf16_fits(text, 262144) { return 1; }
+    return 0;
+}
+
+pub fn archive_path_verdict(is_absolute: bool, path: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (!is_absolute || (exists j in 0..len(path): path[j] == 0)) ==> result == 0
+    ensures is_absolute && len(path) <= 8192 && (forall j in 0..len(path): path[j] != 0) ==> result == 1
+    ensures len(path) > 8192 && (forall j in 0..len(path): path[j] < 128) ==> result == 0
+{
+    if is_absolute && utf16_fits(path, 8192) && no_nul(path) { return 1; }
+    return 0;
+}
+
+pub fn scan_id_ok(n: i64) -> bool
+    ensures result == (1 <= n && n <= 64)
+{
+    return 1 <= n && n <= 64;
+}
+
+pub fn row_id_ok(n: i64) -> bool
+    ensures result == (1 <= n && n <= 32)
+{
+    return 1 <= n && n <= 32;
+}
+
+pub fn offset_ok(integer: bool, value: i64) -> bool
+    ensures result == (integer && value >= 0)
+{
+    return integer && value >= 0;
+}
+
+pub fn id_only_verdict(id: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id))
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn read_verdict(id: i64, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) && offset_ok(integer, offset) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn threads_verdict(id: i64, row: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    if scan_id_ok(id) && row_id_ok(row) && (!present || offset_ok(integer, offset)) {
+        return 1 + keep(present, 1);
+    }
+    return 0;
+}
+
+pub fn rule_verdict(id: i64, row: i64, key: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && 1 <= key && key <= 64 && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    if scan_id_ok(id) && row_id_ok(row) && 1 <= key && key <= 64 && (!present || offset_ok(integer, offset)) {
+        return 1 + keep(present, 1);
+    }
+    return 0;
+}
+
+pub fn first_work_verdict(id: i64, row: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row))
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) && row_id_ok(row) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn run_id_verdict(id: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id))
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn run_read_verdict(id: i64, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) && offset_ok(integer, offset) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn history_verdict(integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    if offset_ok(integer, offset) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn thread_verdict(object: bool, source: i64, thread: i64) -> i64
+    ensures (result != 0) == (object && 1 <= source && source <= 128 && 1 <= thread && thread <= 256)
+    ensures result != 0 ==> result == 1
+{
+    if object && 1 <= source && source <= 128 && 1 <= thread && thread <= 256 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn row_verdict(object: bool, row: i64, present: bool, threads: bool) -> i64
+    ensures (result != 0) == (object && row_id_ok(row) && (!present || threads))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    if object && row_id_ok(row) && (!present || threads) {
+        return 1 + keep(present, 1);
+    }
+    return 0;
+}
+
+pub fn mcp_import_verdict(id: i64, row: i64, keys: bool) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && keys)
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) && row_id_ok(row) && keys {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn rule_key_verdict(key: i64) -> i64
+    ensures (result != 0) == (1 <= key && key <= 1200)
+    ensures result != 0 ==> result == 1
+{
+    if 1 <= key && key <= 1200 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn rules_preview_verdict(id: i64, row: i64, key: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && 1 <= key && key <= 1200)
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) && row_id_ok(row) && 1 <= key && key <= 1200 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn rules_apply_verdict(id: i64, row: i64, keys: [i64], present: bool, engines: [i64], array: bool) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && 1 <= len(keys) && len(keys) <= 60 && (forall j in 0..len(keys): 1 <= keys[j] && keys[j] <= 1200) && (!present || (array && len(engines) <= 2 && (forall j in 0..len(engines): 1 <= engines[j] && engines[j] <= 2))))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    if scan_id_ok(id) && row_id_ok(row) && 1 <= len(keys) && len(keys) <= 60 && all_in(keys, 1, 1200) && (!present || (array && len(engines) <= 2 && all_in(engines, 1, 2))) {
+        return 1 + keep(present, 1);
+    }
+    return 0;
+}
+
+pub fn memory_app_verdict(app: str) -> i64
+    ensures (result != 0) == (string_eq(app, "chatgpt") || string_eq(app, "claude") || string_eq(app, "gemini") || string_eq(app, "copilot") || string_eq(app, "perplexity") || string_eq(app, "other"))
+    ensures result != 0 ==> result == 1
+{
+    if string_eq(app, "chatgpt") || string_eq(app, "claude") || string_eq(app, "gemini") || string_eq(app, "copilot") || string_eq(app, "perplexity") || string_eq(app, "other") {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn memory_scan_verdict(id: i64, row: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    if scan_id_ok(id) && row_id_ok(row) && (!present || offset_ok(integer, offset)) {
+        return 1 + keep(present, 1);
+    }
+    return 0;
+}
+
+pub fn memory_paste_verdict(app: i64, text: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (app == 1 && text == 1 && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    if app == 1 && text == 1 && (!present || offset_ok(integer, offset)) {
+        return 1 + keep(present, 1);
+    }
+    return 0;
+}
+
+pub fn memory_item_verdict(object: bool, key: i64, scope: i64, project: i64, text: i64, confirm: i64) -> i64
+    ensures (result != 0) == (object && 1 <= key && key <= 1200 && (scope == 1 || scope == 2) && (project == -2 || (1 <= project && project <= 80)) && (text == -2 || (0 <= text && text <= 20000)) && 0 <= confirm && confirm <= 1)
+    ensures result != 0 ==> result == 1 + keep(project != -2, 1) + keep(text != -2, 2) + keep(confirm == 1, 4)
+{
+    if object && 1 <= key && key <= 1200 && (scope == 1 || scope == 2) && (project == -2 || (1 <= project && project <= 80)) && (text == -2 || (0 <= text && text <= 20000)) && 0 <= confirm && confirm <= 1 {
+        return 1 + keep(project != -2, 1) + keep(text != -2, 2) + keep(confirm == 1, 4);
+    }
+    return 0;
+}
+
+pub fn memory_row_source_verdict(object: bool, kind: i64, id: i64, row: i64) -> i64
+    ensures (result != 0) == (object && kind == 1 && scan_id_ok(id) && row_id_ok(row))
+    ensures result != 0 ==> result == 1
+{
+    if object && kind == 1 && scan_id_ok(id) && row_id_ok(row) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn memory_paste_source_verdict(object: bool, kind: i64, app: i64, text: i64) -> i64
+    ensures (result != 0) == (object && kind == 2 && app == 1 && text == 1)
+    ensures result != 0 ==> result == 1
+{
+    if object && kind == 2 && app == 1 && text == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn memory_source_verdict(row: i64, paste: i64) -> i64
+    ensures (result == 1) == (row == 1)
+    ensures (result == 2) == (row != 1 && paste == 1)
+    ensures 0 <= result && result <= 2
+{
+    if row == 1 { return 1; }
+    if paste == 1 { return 2; }
+    return 0;
+}
+
+pub fn memory_apply_verdict(source: i64, items: [i64]) -> i64
+    ensures (result != 0) == ((source == 1 || source == 2) && 1 <= len(items) && len(items) <= 60 && (forall j in 0..len(items): 1 <= items[j] && items[j] <= 8))
+    ensures result != 0 ==> result == 1
+{
+    if (source == 1 || source == 2) && 1 <= len(items) && len(items) <= 60 && all_in(items, 1, 8) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn archive_source_id_verdict(id: i64) -> i64
+    ensures (result != 0) == (1 <= id && id <= 64)
+    ensures result != 0 ==> result == 1
+{
+    if 1 <= id && id <= 64 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn archive_offset_verdict(present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (!present || offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    if !present || offset_ok(integer, offset) {
+        return 1 + keep(present, 1);
+    }
+    return 0;
+}
+
+pub fn archive_conversations_verdict(present: bool, integer: bool, offset: i64, source: i64) -> i64
+    ensures (result != 0) == ((!present || offset_ok(integer, offset)) && (source == -2 || (1 <= source && source <= 64)))
+    ensures result != 0 ==> result == 1 + keep(present, 1) + keep(source != -2, 2)
+{
+    if (!present || offset_ok(integer, offset)) && (source == -2 || (1 <= source && source <= 64)) {
+        return 1 + keep(present, 1) + keep(source != -2, 2);
+    }
+    return 0;
+}
+
+pub fn archive_read_verdict(conversation_integer: bool, conversation: i64, present: bool, integer: bool, offset: i64, from_present: bool, from_integer: bool, from: i64) -> i64
+    ensures (result != 0) == (conversation_integer && conversation >= 1 && (!present || offset_ok(integer, offset)) && (!from_present || offset_ok(from_integer, from)))
+    ensures result != 0 ==> result == 1 + keep(present, 1) + keep(from_present, 2)
+{
+    if conversation_integer && conversation >= 1 && (!present || offset_ok(integer, offset)) && (!from_present || offset_ok(from_integer, from)) {
+        return 1 + keep(present, 1) + keep(from_present, 2);
+    }
+    return 0;
+}
+
+pub fn archive_import_verdict(paths: [i64]) -> i64
+    ensures (result != 0) == (1 <= len(paths) && len(paths) <= 1000 && (forall j in 0..len(paths): 1 <= paths[j] && paths[j] <= 1))
+    ensures result != 0 ==> result == 1
+{
+    if 1 <= len(paths) && len(paths) <= 1000 && all_in(paths, 1, 1) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn archive_source_verdict(id: i64) -> i64
+    ensures (result != 0) == (1 <= id && id <= 64)
+    ensures result != 0 ==> result == 1
+{
+    if 1 <= id && id <= 64 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn suggest_add_verdict(paths: [i64]) -> i64
+    ensures (result != 0) == (1 <= len(paths) && len(paths) <= 10 && (forall j in 0..len(paths): 1 <= paths[j] && paths[j] <= 1))
+    ensures result != 0 ==> result == 1
+{
+    if 1 <= len(paths) && len(paths) <= 10 && all_in(paths, 1, 1) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn run_verdict(id: i64, rows: [i64]) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && 1 <= len(rows) && len(rows) <= 200 && (forall j in 0..len(rows): 1 <= rows[j] && rows[j] <= 2))
+    ensures result != 0 ==> result == 1
+{
+    if scan_id_ok(id) && 1 <= len(rows) && len(rows) <= 200 && all_in(rows, 1, 2) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn session_verdict(session: i64) -> i64
+    ensures (result != 0) == (session == 1)
+    ensures result != 0 ==> result == 1
+{
+    if session == 1 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn import_start_verdict(session: i64, request: i64, to: i64, account: i64, summarizer: i64, summarizer_account: i64) -> i64
+    ensures (result != 0) == (session == 1 && request == 1 && 1 <= to && to <= 10 && 1 <= summarizer && summarizer <= 10 && 0 <= account && account <= 1 && 0 <= summarizer_account && summarizer_account <= 1)
+    ensures result != 0 ==> result == 1 + keep(account == 1, 1) + keep(summarizer_account == 1, 2)
+{
+    if session == 1 && request == 1 && 1 <= to && to <= 10 && 1 <= summarizer && summarizer <= 10 && 0 <= account && account <= 1 && 0 <= summarizer_account && summarizer_account <= 1 {
+        return 1 + keep(account == 1, 1) + keep(summarizer_account == 1, 2);
+    }
+    return 0;
+}
+
+pub fn import_decide_verdict(session: i64, compaction: i64, decision: i64) -> i64
+    ensures (result != 0) == (session == 1 && compaction == 1 && 1 <= decision && decision <= 3)
+    ensures result != 0 ==> result == 1
+{
+    if session == 1 && compaction == 1 && 1 <= decision && decision <= 3 {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn import_confirm_verdict(to: i64, account: i64) -> i64
+    ensures (result != 0) == (1 <= to && to <= 10 && 0 <= account && account <= 1)
+    ensures result != 0 ==> result == 1 + keep(account == 1, 1)
+{
+    if 1 <= to && to <= 10 && 0 <= account && account <= 1 {
+        return 1 + keep(account == 1, 1);
+    }
+    return 0;
+}
+
+pub fn import_summary_decide_verdict(base: i64, decision: i64, confirm: i64) -> i64
+    ensures (result == 3) == (base == 1 && decision == 1 && confirm == 1)
+    ensures (result == 4) == (base == 1 && decision == 1 && confirm == 2)
+    ensures (result == 1) == (base == 1 && decision == 2)
+    ensures (result == 2) == (base == 1 && decision == 3)
+    ensures 0 <= result && result <= 4
+{
+    if base == 1 && decision == 1 && confirm == 1 { return 3; }
+    if base == 1 && decision == 1 && confirm == 2 { return 4; }
+    if base == 1 && decision == 2 { return 1; }
+    if base == 1 && decision == 3 { return 2; }
+    return 0;
+}
+
+pub fn migrate_scan_start_verdict() -> i64
+    ensures result == 1
+{
+    return 1;
+}
+
+pub fn migrate_scan_read_verdict(id: i64, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    return read_verdict(id, integer, offset);
+}
+
+pub fn migrate_scan_continue_verdict(id: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id))
+    ensures result != 0 ==> result == 1
+{
+    return id_only_verdict(id);
+}
+
+pub fn migrate_scan_cancel_verdict(id: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id))
+    ensures result != 0 ==> result == 1
+{
+    return id_only_verdict(id);
+}
+
+pub fn migrate_scan_main_verdict(id: i64, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    return read_verdict(id, integer, offset);
+}
+
+pub fn migrate_work_threads_verdict(id: i64, row: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    return threads_verdict(id, row, present, integer, offset);
+}
+
+pub fn migrate_work_checkup_verdict(id: i64, row: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row))
+    ensures result != 0 ==> result == 1
+{
+    return first_work_verdict(id, row);
+}
+
+pub fn migrate_work_rule_verdict(id: i64, row: i64, key: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && 1 <= key && key <= 64 && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    return rule_verdict(id, row, key, present, integer, offset);
+}
+
+pub fn migrate_mcp_scan_verdict(id: i64, row: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row))
+    ensures result != 0 ==> result == 1
+{
+    return first_work_verdict(id, row);
+}
+
+pub fn migrate_mcp_import_verdict(id: i64, row: i64, keys: bool) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && keys)
+    ensures result != 0 ==> result == 1
+{
+    return mcp_import_verdict(id, row, keys);
+}
+
+pub fn migrate_rules_scan_verdict(id: i64, row: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row))
+    ensures result != 0 ==> result == 1
+{
+    return first_work_verdict(id, row);
+}
+
+pub fn migrate_rules_preview_verdict(id: i64, row: i64, key: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && 1 <= key && key <= 1200)
+    ensures result != 0 ==> result == 1
+{
+    return rules_preview_verdict(id, row, key);
+}
+
+pub fn migrate_rules_apply_verdict(id: i64, row: i64, keys: [i64], present: bool, engines: [i64], array: bool) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && 1 <= len(keys) && len(keys) <= 60 && (forall j in 0..len(keys): 1 <= keys[j] && keys[j] <= 1200) && (!present || (array && len(engines) <= 2 && (forall j in 0..len(engines): 1 <= engines[j] && engines[j] <= 2))))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    return rules_apply_verdict(id, row, keys, present, engines, array);
+}
+
+pub fn migrate_memory_scan_verdict(id: i64, row: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row) && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    return memory_scan_verdict(id, row, present, integer, offset);
+}
+
+pub fn migrate_memory_paste_verdict(app: i64, text: i64, present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (app == 1 && text == 1 && (!present || offset_ok(integer, offset)))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    return memory_paste_verdict(app, text, present, integer, offset);
+}
+
+pub fn migrate_memory_apply_verdict(source: i64, items: [i64]) -> i64
+    ensures (result != 0) == ((source == 1 || source == 2) && 1 <= len(items) && len(items) <= 60 && (forall j in 0..len(items): 1 <= items[j] && items[j] <= 8))
+    ensures result != 0 ==> result == 1
+{
+    return memory_apply_verdict(source, items);
+}
+
+pub fn migrate_archive_sources_verdict(present: bool, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (!present || offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1 + keep(present, 1)
+{
+    return archive_offset_verdict(present, integer, offset);
+}
+
+pub fn migrate_archive_conversations_verdict(present: bool, integer: bool, offset: i64, source: i64) -> i64
+    ensures (result != 0) == ((!present || offset_ok(integer, offset)) && (source == -2 || (1 <= source && source <= 64)))
+    ensures result != 0 ==> result == 1 + keep(present, 1) + keep(source != -2, 2)
+{
+    return archive_conversations_verdict(present, integer, offset, source);
+}
+
+pub fn migrate_archive_read_verdict(conversation_integer: bool, conversation: i64, present: bool, integer: bool, offset: i64, from_present: bool, from_integer: bool, from: i64) -> i64
+    ensures (result != 0) == (conversation_integer && conversation >= 1 && (!present || offset_ok(integer, offset)) && (!from_present || offset_ok(from_integer, from)))
+    ensures result != 0 ==> result == 1 + keep(present, 1) + keep(from_present, 2)
+{
+    return archive_read_verdict(conversation_integer, conversation, present, integer, offset, from_present, from_integer, from);
+}
+
+pub fn migrate_archive_import_verdict(paths: [i64]) -> i64
+    ensures (result != 0) == (1 <= len(paths) && len(paths) <= 1000 && (forall j in 0..len(paths): 1 <= paths[j] && paths[j] <= 1))
+    ensures result != 0 ==> result == 1
+{
+    return archive_import_verdict(paths);
+}
+
+pub fn migrate_archive_resume_verdict(id: i64) -> i64
+    ensures (result != 0) == (1 <= id && id <= 64)
+    ensures result != 0 ==> result == 1
+{
+    return archive_source_verdict(id);
+}
+
+pub fn migrate_archive_delete_verdict(id: i64) -> i64
+    ensures (result != 0) == (1 <= id && id <= 64)
+    ensures result != 0 ==> result == 1
+{
+    return archive_source_verdict(id);
+}
+
+pub fn migrate_archive_stop_verdict() -> i64
+    ensures result == 1
+{
+    return 1;
+}
+
+pub fn migrate_work_run_verdict(id: i64, rows: [i64]) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && 1 <= len(rows) && len(rows) <= 200 && (forall j in 0..len(rows): 1 <= rows[j] && rows[j] <= 2))
+    ensures result != 0 ==> result == 1
+{
+    return run_verdict(id, rows);
+}
+
+pub fn migrate_first_work_verdict(id: i64, row: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && row_id_ok(row))
+    ensures result != 0 ==> result == 1
+{
+    return first_work_verdict(id, row);
+}
+
+pub fn migrate_suggest_add_verdict(paths: [i64]) -> i64
+    ensures (result != 0) == (1 <= len(paths) && len(paths) <= 10 && (forall j in 0..len(paths): 1 <= paths[j] && paths[j] <= 1))
+    ensures result != 0 ==> result == 1
+{
+    return suggest_add_verdict(paths);
+}
+
+pub fn migrate_run_read_verdict(id: i64, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    return run_read_verdict(id, integer, offset);
+}
+
+pub fn migrate_run_cancel_verdict(id: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id))
+    ensures result != 0 ==> result == 1
+{
+    return run_id_verdict(id);
+}
+
+pub fn migrate_undo_preview_verdict(id: i64, integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id) && offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    return run_read_verdict(id, integer, offset);
+}
+
+pub fn migrate_undo_run_verdict(id: i64) -> i64
+    ensures (result != 0) == (scan_id_ok(id))
+    ensures result != 0 ==> result == 1
+{
+    return run_id_verdict(id);
+}
+
+pub fn migrate_history_verdict(integer: bool, offset: i64) -> i64
+    ensures (result != 0) == (offset_ok(integer, offset))
+    ensures result != 0 ==> result == 1
+{
+    return history_verdict(integer, offset);
+}
+
+pub fn import_summary_preview_verdict(session: i64) -> i64
+    ensures (result != 0) == (session == 1)
+    ensures result != 0 ==> result == 1
+{
+    return session_verdict(session);
+}
+
+pub fn import_summary_start_verdict(session: i64, request: i64, to: i64, account: i64, summarizer: i64, summarizer_account: i64) -> i64
+    ensures (result != 0) == (session == 1 && request == 1 && 1 <= to && to <= 10 && 1 <= summarizer && summarizer <= 10 && 0 <= account && account <= 1 && 0 <= summarizer_account && summarizer_account <= 1)
+    ensures result != 0 ==> result == 1 + keep(account == 1, 1) + keep(summarizer_account == 1, 2)
+{
+    return import_start_verdict(session, request, to, account, summarizer, summarizer_account);
+}
+
+pub fn import_card_folder_verdict(session: i64) -> i64
+    ensures (result != 0) == (session == 1)
+    ensures result != 0 ==> result == 1
+{
+    return session_verdict(session);
+}
+
+pub fn thread_list_ok(sources: [i64], threads: [i64]) -> bool
+    ensures result == (len(sources) == len(threads) && len(sources) <= 100 && (forall j in 0..len(sources): 1 <= sources[j] && sources[j] <= 128) && (forall j in 0..len(threads): 1 <= threads[j] && threads[j] <= 256))
+{
+    return len(sources) == len(threads) && len(sources) <= 100 && all_in(sources, 1, 128) && all_in(threads, 1, 256);
+}
+
