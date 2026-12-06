@@ -1,0 +1,225 @@
+// LMAP-LN: the renderer half of the turn / record diff protocol, Lair src/renderer/state.ts (8bd72631) lines
+// 1176-1265, ported from hand/turnmerge.rs with the same fns in the same order. The host keeps the objects, the
+// signature WeakMaps (here a has_sig column) and the result arrays. A merge plan is [status, code..]: status 0 leave
+// unchanged, 1 merged, 2 mismatch (null); a code >= 0 is a received index, a code < 0 is the kept index -1 - code.
+
+// TURN_DIFF_KNOWN_MAX (shared/turn-diff.ts:7)
+pub fn turn_diff_known_max() -> i64
+  ensures result == 1000
+{
+  return 1000;
+}
+
+// RECORD_DIFF_KNOWN_MAX (shared/turn-diff.ts:17)
+pub fn record_diff_known_max() -> i64
+  ensures result == 5000
+{
+  return 5000;
+}
+
+// knownTurnsOf (state.ts:1180): positions of the known entries, newest first
+pub fn known_turns(has_sig: [bool]) -> Vec<i64> ! alloc
+  ensures len(result) <= 1000 && len(result) <= len(has_sig)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(has_sig) && has_sig[result[k]]
+  ensures forall k in 1..len(result): result[k - 1] > result[k]
+  ensures len(has_sig) > 0 && has_sig[len(has_sig) - 1] ==> len(result) > 0 && result[0] == len(has_sig) - 1
+  ensures len(result) < 1000 ==> (forall p in 0..len(has_sig): has_sig[p] ==> (exists k in 0..len(result): result[k] == p))
+{
+  let n: i64 = len(has_sig);
+  let max: i64 = turn_diff_known_max();
+  let mut cap: i64 = max;
+  if n < max {
+    cap = n;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, cap);
+  let mut i: i64 = n;
+  while i > 0
+    invariant 0 <= i && i <= n
+    invariant len(out) <= max && len(out) <= n - i
+    invariant forall k in 0..len(out): i <= out[k] && out[k] < n && has_sig[out[k]]
+    invariant forall k in 1..len(out): out[k - 1] > out[k]
+    invariant i < n && has_sig[n - 1] ==> len(out) > 0 && out[0] == n - 1
+    invariant len(out) < max ==> (forall p in i..n: has_sig[p] ==> (exists k in 0..len(out): out[k] == p))
+    decreases i
+  {
+    i = i - 1;
+    if has_sig[i] && len(out) < max {
+      out = vec_push::<i64>(move out, i);
+    }
+  }
+  return move out;
+}
+
+// one column of knownRecordsOf (state.ts:1197): positions of the known entries, oldest first
+pub fn known_records(has_sig: [bool]) -> Vec<i64> ! alloc
+  ensures len(result) <= 5000 && len(result) <= len(has_sig)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(has_sig) && has_sig[result[k]]
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures len(has_sig) > 0 && has_sig[0] ==> len(result) > 0 && result[0] == 0
+  ensures len(result) < 5000 ==> (forall p in 0..len(has_sig): has_sig[p] ==> (exists k in 0..len(result): result[k] == p))
+{
+  let n: i64 = len(has_sig);
+  let max: i64 = record_diff_known_max();
+  let mut cap: i64 = max;
+  if n < max {
+    cap = n;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, cap);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant len(out) <= max && len(out) <= i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && has_sig[out[k]]
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    invariant i > 0 && has_sig[0] ==> len(out) > 0 && out[0] == 0
+    invariant len(out) < max ==> (forall p in 0..i: has_sig[p] ==> (exists k in 0..len(out): out[k] == p))
+    decreases n - i
+  {
+    if has_sig[i] && len(out) < max {
+      out = vec_push::<i64>(move out, i);
+      assert exists k in 0..len(out): out[k] == i;
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// id -> index, the last index wins (the `fresh` maps, byDel, byComp)
+fn index_last(ids: Vec<String>) -> HashMap<ref str, i64> from(ids) ! alloc
+  requires len(ids) < 1099511627776
+  ensures len(ids) > 0 ==> is_some(map_lookup::<ref str, i64>(result, ids[len(ids) - 1]))
+  ensures len(ids) > 0 ==> some_val(map_lookup::<ref str, i64>(result, ids[len(ids) - 1])) == len(ids) - 1
+{
+  let mut map: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids) && len(map) <= i
+    invariant i > 0 ==> is_some(map_lookup::<ref str, i64>(map, ids[i - 1]))
+    invariant i > 0 ==> some_val(map_lookup::<ref str, i64>(map, ids[i - 1])) == i - 1
+    decreases len(ids) - i
+  {
+    map = map_insert::<ref str, i64>(move map, vec_get::<String>(ids, i), i);
+    i = i + 1;
+  }
+  return move map;
+}
+
+// id -> index, the earliest index wins (byId, filled newest to oldest)
+fn index_first(ids: Vec<String>) -> HashMap<ref str, i64> from(ids) ! alloc
+  requires len(ids) < 1099511627776
+  ensures len(ids) > 0 ==> is_some(map_lookup::<ref str, i64>(result, ids[0]))
+  ensures len(ids) > 0 ==> some_val(map_lookup::<ref str, i64>(result, ids[0])) == 0
+{
+  let mut map: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut i: i64 = len(ids);
+  while i > 0
+    invariant 0 <= i && i <= len(ids) && len(map) <= len(ids) - i
+    invariant i < len(ids) ==> is_some(map_lookup::<ref str, i64>(map, ids[i]))
+    invariant i < len(ids) ==> some_val(map_lookup::<ref str, i64>(map, ids[i])) == i
+    decreases i
+  {
+    i = i - 1;
+    map = map_insert::<ref str, i64>(move map, vec_get::<String>(ids, i), i);
+  }
+  return move map;
+}
+
+// the `for (const id of order)` loop of mergeRecordArray / mergeTurnDiff
+fn merge_walk(order: Vec<String>, fresh: HashMap<ref str, i64>, kept: HashMap<ref str, i64>) -> Vec<i64> ! alloc
+  requires len(order) < 1099511627776
+  ensures len(result) >= 1 && len(result) <= len(order) + 1
+  ensures result[0] == 1 || result[0] == 2
+  ensures result[0] == 1 ==> len(result) == len(order) + 1
+  ensures result[0] == 2 ==> len(result) <= len(order)
+  ensures len(order) > 0 && is_some(map_lookup::<ref str, i64>(fresh, order[0])) ==> len(result) >= 2 && result[1] == some_val(map_lookup::<ref str, i64>(fresh, order[0]))
+{
+  let n: i64 = len(order);
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, n + 1);
+  out = vec_push::<i64>(move out, 1);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) == i + 1 && out[0] == 1
+    invariant i > 0 && is_some(map_lookup::<ref str, i64>(fresh, order[0])) ==> out[1] == some_val(map_lookup::<ref str, i64>(fresh, order[0]))
+    decreases n - i
+  {
+    match map_get::<ref str, i64>(fresh, vec_get::<String>(order, i)) {
+      Some(at) => { out = vec_push::<i64>(move out, at); }
+      None => {
+        match map_get::<ref str, i64>(kept, vec_get::<String>(order, i)) {
+          Some(old) => { out = vec_push::<i64>(move out, -1 - old); }
+          None => {
+            let was: i64 = replace(inout out[0], 2);
+            return move out;
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// mergeRecordArray (state.ts:1218)
+pub fn merge_array(order_given: bool, received_ids: Vec<String>, order: Vec<String>, kept_ids: Vec<String>) -> Vec<i64> ! alloc
+  requires len(received_ids) < 1099511627776 && len(order) < 1099511627776 && len(kept_ids) < 1099511627776
+  ensures len(result) >= 1
+  ensures !order_given ==> len(result) == 1 && result[0] == 0
+  ensures order_given ==> result[0] == 1 || result[0] == 2
+  ensures order_given && result[0] == 1 ==> len(result) == len(order) + 1
+  ensures order_given && result[0] == 2 ==> len(result) <= len(order)
+  ensures order_given && len(order) == 0 ==> len(result) == 1 && result[0] == 1
+{
+  if !order_given {
+    let mut none: Vec<i64> = vec_new::<i64>();
+    none = vec_push::<i64>(move none, 0);
+    return move none;
+  }
+  let fresh: HashMap<ref str, i64> = index_last(received_ids);
+  let kept: HashMap<ref str, i64> = index_last(kept_ids);
+  return merge_walk(order, fresh, kept);
+}
+
+// mergeRecordDiff (state.ts:1239) over the two plan statuses
+pub fn record_diff_result(delegations: i64, compactions: i64) -> i64
+  ensures (delegations == 2 || compactions == 2) ==> result == -1
+  ensures delegations == 0 && compactions == 0 ==> result == 0
+  ensures delegations == 1 && compactions == 0 ==> result == 1
+  ensures delegations == 0 && compactions == 1 ==> result == 2
+  ensures delegations == 1 && compactions == 1 ==> result == 3
+{
+  if delegations == 2 || compactions == 2 {
+    return -1;
+  }
+  let mut present: i64 = 0;
+  if delegations == 1 {
+    present = 1;
+  }
+  if compactions == 1 {
+    present = present + 2;
+  }
+  return present;
+}
+
+// mergeTurnDiff (state.ts:1247)
+pub fn merge_turns(has_session: bool, order_given: bool, received_ids: Vec<String>, order: Vec<String>,
+                   kept_ids: Vec<String>) -> Vec<i64> ! alloc
+  requires len(received_ids) < 1099511627776 && len(order) < 1099511627776 && len(kept_ids) < 1099511627776
+  ensures len(result) >= 1
+  ensures (!has_session || !order_given) ==> len(result) == 1 && result[0] == 2
+  ensures has_session && order_given ==> result[0] == 1 || result[0] == 2
+  ensures has_session && order_given && result[0] == 1 ==> len(result) == len(order) + 1
+  ensures has_session && order_given && result[0] == 2 ==> len(result) <= len(order)
+  ensures has_session && order_given && len(order) == 0 ==> len(result) == 1 && result[0] == 1
+{
+  if !has_session || !order_given {
+    let mut none: Vec<i64> = vec_new::<i64>();
+    none = vec_push::<i64>(move none, 2);
+    return move none;
+  }
+  let fresh: HashMap<ref str, i64> = index_last(received_ids);
+  let kept: HashMap<ref str, i64> = index_first(kept_ids);
+  return merge_walk(order, fresh, kept);
+}
