@@ -1,0 +1,216 @@
+// LMAP-MT: agy home, environment and permission-rule pure decisions (src/backend/agy-home.ts at Lair 417befa1).
+// Host (not ported): join/realpath/process.env, file writes, the keychain and start sections.
+
+const MAXO: i64 = 274877906944;
+const LIM: i64 = 1048576;
+
+fn at(bytes: [u8], start: usize, pattern: str) -> bool
+    requires start <= len(bytes)
+    ensures result ==> len(pattern) <= len(bytes) - i64(start)
+    ensures result ==> (forall k in 0..len(pattern): bytes[i64(start) + k] == pattern[k])
+    ensures !result && len(pattern) <= len(bytes) - i64(start) ==> !(forall k in 0..len(pattern): bytes[i64(start) + k] == pattern[k])
+{
+    let pattern_bytes: ref [u8] = str_bytes(pattern);
+    if usize(len(pattern)) > usize(len(bytes)) - start { return false; }
+    let mut i: usize = 0;
+    while i < usize(len(pattern))
+        invariant i <= len(pattern) && len(pattern_bytes) == len(pattern) && len(pattern) <= len(bytes) - i64(start)
+        invariant forall k in 0..i64(i): bytes[i64(start) + k] == pattern[k]
+        decreases len(pattern) - i64(i)
+    {
+        if bytes[start + i] != pattern_bytes[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// agyHomeOf (line 20): <dataDir>/engine-homes/agy/default (POSIX join; KD-1 for a non-normal dataDir).
+pub fn home_of(data_dir: str) -> String ! alloc
+    requires len(data_dir) <= 1099511627000
+    ensures len(result) >= len(data_dir) + 24 && len(result) <= len(data_dir) + 25
+    ensures len(data_dir) == 0 ==> len(result) == 24
+{
+    let mut out: String = string_with_capacity(len(data_dir) + 25);
+    out = string_push_str(move out, data_dir);
+    if len(data_dir) > 0 && data_dir[len(data_dir) - 1] != 47 {
+        out = string_push_char(move out, 47);
+    }
+    out = string_push_str(move out, "engine-homes/agy/default");
+    return move out;
+}
+
+// agyCommonEnvironment (lines 57-61): true when AGY_CLI_DISABLE_AUTO_UPDATE is set to 'true' (win32 and unset/empty).
+pub fn auto_update_off(win32: bool, current_len: i64) -> bool
+    ensures !win32 ==> !result
+    ensures current_len > 0 ==> !result
+    ensures (win32 && current_len <= 0) ==> result
+{
+    return win32 && current_len <= 0;
+}
+
+// `.` of the key pattern: true when the rest holds none of \n \r U+2028 U+2029.
+fn dot_run(bytes: [u8], from: usize) -> bool
+    requires from <= len(bytes)
+{
+    let mut i: usize = from;
+    while i < usize(len(bytes))
+        invariant from <= i && i <= len(bytes)
+        decreases len(bytes) - i64(i)
+    {
+        let b: u8 = bytes[i];
+        if b == 10 || b == 13 { return false; }
+        if b == 226 && i + 2 < usize(len(bytes)) && bytes[i + 1] == 128 && (bytes[i + 2] == 168 || bytes[i + 2] == 169) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn same(bytes: [u8], pattern: str) -> bool
+    ensures result ==> len(pattern) == len(bytes)
+{
+    return len(pattern) == len(bytes) && at(bytes, 0, pattern);
+}
+
+// agyEnvironment line 67: true when the key survives (LAIR_SESSION_ID, LAIR_PARENT_SESSION_ID, LAIR_DELEG_*,
+// CLAUDECODE and CLAUDE_CODE_ENTRYPOINT are removed).
+pub fn keep_env(key: str) -> bool
+    ensures len(key) < 10 ==> result
+{
+    let bytes: ref [u8] = str_bytes(key);
+    if same(bytes, "CLAUDECODE") || same(bytes, "CLAUDE_CODE_ENTRYPOINT") { return false; }
+    if same(bytes, "LAIR_SESSION_ID") || same(bytes, "LAIR_PARENT_SESSION_ID") { return false; }
+    if at(bytes, 0, "LAIR_DELEG_") && dot_run(bytes, 11) { return false; }
+    return true;
+}
+
+// agyRulePath character test (line 259): 0 ok, 1 for the first '*', 2 for the first control character (< 0x20).
+pub fn rule_path_ok(path: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures len(path) == 0 ==> result == 0
+    ensures result == 0 ==> (forall k in 0..len(path): path[k] != 42 && path[k] >= 32)
+    ensures result != 0 ==> len(path) > 0
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(path)
+        invariant forall k in 0..i64(i): path[k] != 42 && path[k] >= 32
+        decreases len(bytes) - i64(i)
+    {
+        let b: u8 = bytes[i];
+        if b == 42 { return 1; }
+        if b < 32 { return 2; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// One rule line: tag ('A' allow / 'D' deny), a space, the rule and a line break.
+fn push_fixed(take out: String, tag: i64, rule: str) -> String ! alloc
+    requires len(out) <= MAXO && len(rule) <= 64 && (tag == 65 || tag == 68)
+    ensures len(result) == len(out) + len(rule) + 3
+{
+    let mut s: String = move out;
+    s = string_push_char(move s, tag);
+    s = string_push_char(move s, 32);
+    s = string_push_str(move s, rule);
+    s = string_push_char(move s, 10);
+    return move s;
+}
+
+// `write_file(root)` or `write_file(join(root, '.git'))` as one tagged line.
+fn push_write(take out: String, tag: i64, root: str, git: bool) -> String ! alloc
+    requires len(out) <= MAXO && len(root) <= LIM && (tag == 65 || tag == 68)
+    ensures !git ==> len(result) == len(out) + len(root) + 15
+    ensures git ==> (len(result) >= len(out) + len(root) + 19 && len(result) <= len(out) + len(root) + 20)
+{
+    let mut s: String = move out;
+    s = string_push_char(move s, tag);
+    s = string_push_char(move s, 32);
+    s = string_push_str(move s, "write_file(");
+    s = string_push_str(move s, root);
+    if git {
+        if len(root) > 0 && root[len(root) - 1] != 47 {
+            s = string_push_char(move s, 47);
+        }
+        s = string_push_str(move s, ".git");
+    }
+    s = string_push_char(move s, 41);
+    s = string_push_char(move s, 10);
+    return move s;
+}
+
+// The root, then each extra root (pieces of the line-break text), as allow or deny lines.
+fn push_roots(take out: String, tag: i64, root: str, extra: str, git: bool) -> String ! alloc
+    requires len(out) <= 100000000 && len(root) <= LIM && len(extra) <= LIM && (tag == 65 || tag == 68)
+    ensures len(result) >= len(out)
+    ensures len(result) <= len(out) + len(root) + 21 * len(extra) + 41
+{
+    let mut s: String = push_write(move out, tag, root, git);
+    if len(extra) == 0 { return move s; }
+    let bytes: ref [u8] = str_bytes(extra);
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant start <= i && i <= len(bytes) && len(bytes) == len(extra)
+        invariant len(s) >= len(out) && len(s) <= len(out) + len(root) + 21 + 21 * i64(start)
+        decreases len(bytes) - i64(i)
+    {
+        // The cuts sit at line breaks (ASCII), so the boundary tests always hold at run time (LMAPE-G6).
+        if bytes[i] == 10 && is_char_boundary(extra, i64(start)) && is_char_boundary(extra, i64(i)) {
+            s = push_write(move s, tag, subview(extra, i64(start), i64(i)), git);
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if is_char_boundary(extra, i64(start)) {
+        s = push_write(move s, tag, subview(extra, i64(start), len(extra)), git);
+    }
+    return move s;
+}
+
+// rulesFor needs a root for write (2) and main-workspace (5): true when the host must refuse (root empty).
+pub fn needs_root(kind: i64, root: str) -> bool
+    ensures result ==> len(root) == 0 && (kind == 2 || kind == 5)
+{
+    return len(root) == 0 && (kind == 2 || kind == 5);
+}
+
+// rulesFor (lines 272-289): kinds 0 research, 1 generate, 2 write, 3 check, 4 main-full, 5 main-workspace, 6 main-ask.
+// Result: one line per rule, `A <rule>` for allow and `D <rule>` for deny, allow first.
+pub fn rules_for(kind: i64, root: str, extra: str, web: bool, shell_approval: bool, web_policy: bool) -> String ! alloc
+    requires 0 <= kind && kind <= 6 && len(root) <= LIM && len(extra) <= LIM
+    ensures (kind == 4 || kind == 6) ==> len(result) == 0
+    ensures kind == 1 ==> len(result) == 84
+    ensures (kind == 0 || kind == 3) ==> (len(result) >= 55 && len(result) <= 69)
+{
+    let mut s: String = string_new();
+    if kind == 4 || kind == 6 { return move s; }
+    if kind == 1 {
+        s = push_fixed(move s, 68, "read_file(*)");
+        s = push_fixed(move s, 68, "write_file(*)");
+        s = push_fixed(move s, 68, "command(*)");
+        s = push_fixed(move s, 68, "read_url(*)");
+        s = push_fixed(move s, 68, "execute_url(*)");
+        s = push_fixed(move s, 68, "mcp(*)");
+        return move s;
+    }
+    if kind == 5 {
+        s = push_roots(move s, 65, root, extra, false);
+        s = push_roots(move s, 68, root, extra, true);
+        return move s;
+    }
+    if kind == 2 {
+        s = push_write(move s, 65, root, false);
+        if shell_approval { s = push_fixed(move s, 65, "command(*)"); }
+        s = push_write(move s, 68, root, true);
+    } else {
+        if shell_approval { s = push_fixed(move s, 65, "command(*)"); }
+        s = push_fixed(move s, 68, "write_file(*)");
+    }
+    if !shell_approval { s = push_fixed(move s, 68, "command(*)"); }
+    if !(web_policy && web) { s = push_fixed(move s, 68, "read_url(*)"); }
+    s = push_fixed(move s, 68, "execute_url(*)");
+    s = push_fixed(move s, 68, "mcp(*)");
+    return move s;
+}
