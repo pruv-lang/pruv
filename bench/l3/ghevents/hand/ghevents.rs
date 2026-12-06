@@ -1,551 +1,323 @@
-// Hand Rust for the pure parts of Lair src/backend/github-events.ts (commit 5f14b25b).
-// Same entries, columns and loop shapes as root.pruv. Bytes are u8 and positions usize (LMAPHE-S1).
+// Hand Rust for the pure parts of Lair src/backend/github-events.ts (Lair commit 5f14b25b), written the way a Rust
+// programmer would write it: enums, structs, Vec/HashSet, stable sort_by. The host (pollRepo, permission, timers,
+// Date.now, logging, JSON reads) only does I/O; it parses Date.parse values (Option<i64> ms) and passes them in.
 use std::collections::HashSet;
 
-const OLD_MS: i64 = 7 * 24 * 60 * 60_000;
-const FORGET_MS: i64 = 90 * 24 * 60 * 60_000;
-const SEEN_MAX: usize = 2000;
-const PENDING_MAX: usize = 20;
-const PR_WINDOW_CREATED: usize = 30;
-const PR_WINDOW_UPDATED: usize = 50;
-const ISSUE_WINDOW: i64 = 30;
-const DATE_MAX: i64 = 8_640_000_000_000_000;
+pub const EVENT_OLD_MS: i64 = 7 * 24 * 60 * 60_000;
+pub const EVENT_FORGET_MS: i64 = 90 * 24 * 60 * 60_000;
+pub const SEEN_MAX: usize = 2000;
+pub const PENDING_MAX: usize = 20;
+pub const POLL_EVERY_MS: i64 = 2 * 60_000;
+pub const PR_WINDOW_CREATED: i64 = 30;
+pub const PR_WINDOW_UPDATED: i64 = 50;
+pub const ISSUE_WINDOW: i64 = 30;
+pub const LABEL_WINDOW: i64 = 10;
 
-pub fn needs_code(event: i64, drafts: bool) -> i64 {
-    if event == 0 { return if drafts { 1 } else { 3 }; }
-    if event == 1 { return 2; }
-    4
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EventKind { PrOpened, ChecksFailed, IssueLabeled }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Verdict { Allow, Deny, Retry }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Skip { TooOld, NoPermission, TooMany, Partial }
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Needs { pub opened: bool, pub updated: bool, pub labels: bool }
+
+pub fn needs_of(event: EventKind, drafts: bool) -> Needs {
+    match event {
+        EventKind::PrOpened => Needs { opened: true, updated: !drafts, labels: false },
+        EventKind::ChecksFailed => Needs { opened: false, updated: true, labels: false },
+        EventKind::IssueLabeled => Needs { opened: false, updated: false, labels: true },
+    }
 }
 
-pub fn merge_needs(codes: &[i64]) -> i64 {
-    let mut bits = 0;
-    let mut i = 0;
-    while i < codes.len() {
-        bits |= codes[i] & 7;
-        i += 1;
+pub fn merge_needs(list: &[Needs]) -> Needs {
+    Needs {
+        opened: list.iter().any(|n| n.opened),
+        updated: list.iter().any(|n| n.updated),
+        labels: list.iter().any(|n| n.labels),
     }
-    bits
 }
 
 const PR_FIELDS: &str = "number title url isDraft createdAt updatedAt author{login} baseRefName headRefName headRefOid commits(last:1){nodes{commit{oid statusCheckRollup{state}}}}";
 
-pub fn poll_query(needs: i64) -> String {
-    let mut out = String::with_capacity(1024);
-    out.push_str("query($owner:String!,$name:String!){rateLimit{cost remaining resetAt} repository(owner:$owner,name:$name){");
-    let mut first = true;
-    if needs & 1 != 0 {
-        out.push_str("opened:pullRequests(states:OPEN,first:30,orderBy:{field:CREATED_AT,direction:DESC}){nodes{");
-        out.push_str(PR_FIELDS);
-        out.push_str("}}");
-        first = false;
+pub fn poll_query(needs: Needs) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    if needs.opened {
+        parts.push(format!("opened:pullRequests(states:OPEN,first:{},orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{{}}}}}", PR_WINDOW_CREATED, PR_FIELDS));
     }
-    if needs & 2 != 0 {
-        if !first { out.push(' '); }
-        out.push_str("updated:pullRequests(states:OPEN,first:50,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{");
-        out.push_str(PR_FIELDS);
-        out.push_str("}}");
-        first = false;
+    if needs.updated {
+        parts.push(format!("updated:pullRequests(states:OPEN,first:{},orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{{}}}}}", PR_WINDOW_UPDATED, PR_FIELDS));
     }
-    if needs & 4 != 0 {
-        if !first { out.push(' '); }
-        out.push_str("issues(first:30,orderBy:{field:UPDATED_AT,direction:DESC}){nodes{number title url updatedAt timelineItems(last:10,itemTypes:[LABELED_EVENT]){nodes{... on LabeledEvent{id createdAt label{name} actor{login}}}}}}");
+    if needs.labels {
+        parts.push(format!("issues(first:{},orderBy:{{field:UPDATED_AT,direction:DESC}}){{nodes{{number title url updatedAt timelineItems(last:{},itemTypes:[LABELED_EVENT]){{nodes{{... on LabeledEvent{{id createdAt label{{name}} actor{{login}}}}}}}}}}}}", ISSUE_WINDOW, LABEL_WINDOW));
     }
-    out.push_str("}}");
-    out
+    format!("query($owner:String!,$name:String!){{rateLimit{{cost remaining resetAt}} repository(owner:$owner,name:$name){{{}}}}}", parts.join(" "))
 }
 
-fn part_ok(bytes: &[u8], lo: usize, hi: usize, max: usize, underscore: bool) -> bool {
-    if lo >= hi || hi - lo > max { return false; }
-    let mut i = lo;
-    while i < hi {
-        let c = bytes[i];
-        if !(c.is_ascii_alphanumeric() || c == b'.' || c == b'-' || (underscore && c == b'_')) { return false; }
-        i += 1;
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct RepoParts { pub host: String, pub owner: String, pub name: String }
+
+fn all_in(s: &str, max: usize, underscore: bool) -> bool {
+    !s.is_empty() && s.len() <= max
+        && s.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-' || (underscore && c == b'_'))
+}
+
+/// 'github.com/owner/repo' split; None when the shape is wrong.
+pub fn repo_parts(repo: &str) -> Option<RepoParts> {
+    let mut it = repo.split('/');
+    let (host, owner, name) = (it.next()?, it.next()?, it.next()?);
+    if it.next().is_some() || !all_in(host, 253, false) || !all_in(owner, 100, true) || !all_in(name, 100, true) {
+        return None;
     }
-    true
+    Some(RepoParts { host: host.to_string(), owner: owner.to_string(), name: name.to_string() })
 }
 
-pub fn repo_parts(repo: &str) -> i64 {
-    let bytes = repo.as_bytes();
-    let mut first = usize::MAX;
-    let mut second = usize::MAX;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'/' {
-            if first == usize::MAX { first = i; }
-            else if second == usize::MAX { second = i; }
-            else { return -1; }
-        }
-        i += 1;
+pub fn writes_allowed(permission: &str) -> bool { matches!(permission, "write" | "maintain" | "admin") }
+
+pub fn draft_key(repo: &str, number: i64) -> String { format!("draft:{}#{}", repo, number) }
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PolledPr {
+    pub number: i64, pub title: String, pub url: String, pub is_draft: bool,
+    pub created_at: String, pub created_ms: Option<i64>, pub updated_ms: Option<i64>,
+    pub author: String, pub base_ref: String, pub head_ref: String, pub head_oid: String,
+    pub rollup: String, pub rollup_oid: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct PolledLabel {
+    pub id: String, pub created_at: String, pub created_ms: Option<i64>, pub label: String, pub actor: String,
+    pub number: i64, pub title: String, pub url: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default)]
+pub struct PollResult {
+    pub opened: Vec<PolledPr>,
+    pub updated: Vec<PolledPr>,
+    pub labels: Vec<PolledLabel>,
+    pub issue_count: i64,
+    pub issue_last_updated_ms: Option<i64>,
+    /// Date.parse of each full label window's oldest event time (unparsable ones left out by the host)
+    pub label_window_full_ms: Vec<i64>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Event {
+    pub kind: EventKind, pub repo: String, pub key: String, pub number: i64, pub title: String, pub url: String,
+    pub actor: String, pub at: String, pub at_ms: Option<i64>, pub base_branch: String, pub head_branch: String,
+    pub head_oid: String, pub ready: bool, pub label: String,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SkipLine { pub skip: Skip, pub count: i64, pub event: Option<Event> }
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Perm { pub login: String, pub verdict: Verdict }
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Repeat {
+    pub event: EventKind, pub drafts: bool, pub anyone: bool, pub branch: String,
+    pub authors: Vec<String>, pub labels: Vec<String>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct State {
+    pub seen_keys: Vec<String>, pub pending: Vec<Event>, pub latest: Option<Event>, pub partial: bool,
+    pub armed: i64, pub primed: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MatchInput {
+    pub repeat: Repeat, pub repo: String, pub state: State, pub poll: PollResult,
+    pub now: i64, pub now_iso: String, pub since: Option<i64>, pub perms: Vec<Perm>,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MatchOutput {
+    pub add: Vec<Event>, pub pending: Vec<Event>, pub seen: Vec<String>, pub skipped: Vec<SkipLine>,
+    pub partial: bool, pub latest: Option<Event>, pub need_permission: Vec<String>,
+}
+
+fn pr_event(pr: &PolledPr, kind: EventKind, repo: &str, key: String, at: &str, at_ms: Option<i64>) -> Event {
+    Event { kind, repo: repo.to_string(), key, number: pr.number, title: pr.title.clone(), url: pr.url.clone(),
+        actor: pr.author.clone(), at: at.to_string(), at_ms, base_branch: pr.base_ref.clone(),
+        head_branch: pr.head_ref.clone(), head_oid: pr.head_oid.clone(), ready: false, label: String::new() }
+}
+
+fn by_time(a: &Event, b: &Event) -> std::cmp::Ordering {
+    if let (Some(x), Some(y)) = (a.at_ms, b.at_ms) {
+        if x != y { return x.cmp(&y); }
     }
-    if second == usize::MAX { return -1; }
-    if !part_ok(bytes, 0, first, 253, false) || !part_ok(bytes, first + 1, second, 100, true)
-        || !part_ok(bytes, second + 1, bytes.len(), 100, true) { return -1; }
-    (first + 1024 * (second - first - 1)) as i64
+    a.number.cmp(&b.number).then_with(|| a.key.cmp(&b.key))
 }
 
-fn clamp_ms(x: i64) -> i64 { if x < -DATE_MAX { -DATE_MAX } else if x > DATE_MAX { DATE_MAX } else { x } }
-
-fn span_hi(ends: &[i64], k: usize, n: usize) -> usize {
-    let e = ends[k];
-    if e < 0 { 0 } else if e as u64 > n as u64 { n } else { e as usize }
+fn verdict_of(perms: &[Perm], login: &str) -> Option<Verdict> {
+    perms.iter().find(|p| p.login == login).map(|p| p.verdict)
 }
 
-fn span_lo(ends: &[i64], k: usize, n: usize) -> usize {
-    if k == 0 { return 0; }
-    let lo = span_hi(ends, k - 1, n);
-    let hi = span_hi(ends, k, n);
-    if lo < hi { lo } else { hi }
-}
+pub fn match_events(input: &MatchInput) -> MatchOutput {
+    let (repeat, repo, state, poll, now) = (&input.repeat, &input.repo, &input.state, &input.poll, input.now);
+    let armed = state.armed;
+    let primed = state.primed;
+    let known: HashSet<&str> = state.seen_keys.iter().map(|k| k.as_str()).chain(state.pending.iter().map(|p| p.key.as_str())).collect();
+    let authors: Vec<String> = repeat.authors.iter().map(|a| a.to_lowercase()).collect();
+    let labels: Vec<String> = repeat.labels.iter().map(|a| a.to_lowercase()).collect();
+    let mut seen: Vec<String> = Vec::new();
+    let mut skipped: Vec<SkipLine> = Vec::new();
+    let mut need_permission: Vec<String> = Vec::new();
+    let mut old: Vec<Event> = Vec::new();
+    let mut fresh: Vec<Event> = Vec::new();
 
-fn cut<'a>(s: &'a str, lo: usize, hi: usize) -> &'a str {
-    if s.is_char_boundary(lo) && s.is_char_boundary(hi) { &s[lo..hi] } else { &s[0..0] }
-}
-
-fn span_eq(a: &[u8], alo: usize, ahi: usize, b: &[u8], blo: usize, bhi: usize) -> bool {
-    if ahi - alo != bhi - blo { return false; }
-    let mut i = 0;
-    while i < ahi - alo {
-        if a[alo + i] != b[blo + i] { return false; }
-        i += 1;
-    }
-    true
-}
-
-fn span_cmp(a: &[u8], alo: usize, ahi: usize, b: &[u8], blo: usize, bhi: usize) -> i64 {
-    let mut i = 0;
-    while alo + i < ahi && blo + i < bhi {
-        if a[alo + i] != b[blo + i] { return if a[alo + i] < b[blo + i] { -1 } else { 1 }; }
-        i += 1;
-    }
-    if ahi - alo < bhi - blo { -1 } else if ahi - alo > bhi - blo { 1 } else { 0 }
-}
-
-// Does the '\n' separated list hold a segment equal to bytes[lo..hi] with ASCII case folded.
-fn list_has(list: &[u8], count: i64, bytes: &[u8], lo: usize, hi: usize) -> bool {
-    if count <= 0 { return false; }
-    let mut start = 0;
-    let mut i = 0;
-    while i <= list.len() {
-        if i == list.len() || list[i] == 10 {
-            if i - start == hi - lo {
-                let mut k = 0;
-                while k < i - start && list[start + k].eq_ignore_ascii_case(&bytes[lo + k]) { k += 1; }
-                if k == i - start { return true; }
-            }
-            start = i + 1;
-        }
-        i += 1;
-    }
-    false
-}
-
-fn put_pr_key(out: &mut String, prefix: &str, repo: &str, num: i64) {
-    out.push_str(prefix);
-    out.push_str(repo);
-    out.push('#');
-    out.push_str(&num.to_string());
-}
-
-fn event_key(r: i64, event: i64, repo: &str, pr_num: &[i64], pr_txt: &str, pr_ends: &[i64], lb_txt: &str, lb_ends: &[i64]) -> String {
-    let mut out = String::new();
-    let row = (r >> 2) as usize;
-    if event == 2 {
-        out.push_str("label:");
-        out.push_str(cut(lb_txt, span_lo(lb_ends, row * 3 + 2, lb_txt.len()), span_hi(lb_ends, row * 3 + 2, lb_txt.len())));
-    } else if r & 3 == 2 {
-        put_pr_key(&mut out, "checks:", repo, pr_num[row]);
-        out.push('@');
-        out.push_str(cut(pr_txt, span_lo(pr_ends, row * 5 + 3, pr_txt.len()), span_hi(pr_ends, row * 5 + 3, pr_txt.len())));
-    } else {
-        put_pr_key(&mut out, "pr:", repo, pr_num[row]);
-    }
-    out
-}
-
-// byTime(a, b): time, then number, then key (byte order stands in for localeCompare).
-#[allow(clippy::too_many_arguments)]
-fn by_time(a: &[i64], b: &[i64], event: i64, repo: &str, pr_num: &[i64], pr_txt: &str, pr_ends: &[i64],
-           lb_txt: &str, lb_ends: &[i64], p_keys: &str, p_ends: &[i64]) -> i64 {
-    if a[2] != 0 && b[2] != 0 && a[1] != b[1] { return if a[1] < b[1] { -1 } else { 1 }; }
-    if a[3] != b[3] { return if a[3] < b[3] { -1 } else { 1 }; }
-    let (ra, rb) = (a[0], b[0]);
-    if ra < 0 && rb < 0 {
-        let (ia, ib) = ((-ra - 1) as usize, (-rb - 1) as usize);
-        let kb = p_keys.as_bytes();
-        return span_cmp(kb, span_lo(p_ends, ia, kb.len()), span_hi(p_ends, ia, kb.len()),
-            kb, span_lo(p_ends, ib, kb.len()), span_hi(p_ends, ib, kb.len()));
-    }
-    if ra >= 0 && rb >= 0 {
-        let ka = event_key(ra, event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends);
-        let kb = event_key(rb, event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends);
-        return span_cmp(ka.as_bytes(), 0, ka.len(), kb.as_bytes(), 0, kb.len());
-    }
-    let pk = p_keys.as_bytes();
-    if ra < 0 {
-        let ia = (-ra - 1) as usize;
-        let kb = event_key(rb, event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends);
-        return span_cmp(pk, span_lo(p_ends, ia, pk.len()), span_hi(p_ends, ia, pk.len()), kb.as_bytes(), 0, kb.len());
-    }
-    let ib = (-rb - 1) as usize;
-    let ka = event_key(ra, event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends);
-    span_cmp(ka.as_bytes(), 0, ka.len(), pk, span_lo(p_ends, ib, pk.len()), span_hi(p_ends, ib, pk.len()))
-}
-
-// Event records are four i64: ref, at ms, at ok flag (1 when the time parsed and orders), number.
-fn push_ev(list: &mut Vec<i64>, r: i64, at: i64, ok: i64, num: i64) {
-    list.push(r);
-    list.push(at);
-    list.push(ok);
-    list.push(num);
-}
-
-#[allow(clippy::too_many_arguments)]
-fn sort_events(list: &mut Vec<i64>, desc: bool, event: i64, repo: &str, pr_num: &[i64], pr_txt: &str, pr_ends: &[i64],
-               lb_txt: &str, lb_ends: &[i64], p_keys: &str, p_ends: &[i64]) {
-    let n = list.len() / 4;
-    let mut i = 1;
-    while i < n {
-        let mut j = i;
-        while j > 0 {
-            let (lo, hi) = (4 * (j - 1), 4 * j);
-            let c = if desc {
-                by_time(&list[hi..hi + 4], &list[lo..lo + 4], event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends, p_keys, p_ends)
-            } else {
-                by_time(&list[lo..lo + 4], &list[hi..hi + 4], event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends, p_keys, p_ends)
-            };
-            if c <= 0 { break; }
-            for k in 0..4 { list.swap(lo + k, hi + k); }
-            j -= 1;
-        }
-        i += 1;
-    }
-}
-
-fn verdict_of(v_txt: &str, v_ends: &[i64], v_code: &[i64], bytes: &[u8], lo: usize, hi: usize) -> i64 {
-    let vb = v_txt.as_bytes();
-    let mut k = 0;
-    while k < v_code.len() {
-        if span_eq(vb, span_lo(v_ends, k, vb.len()), span_hi(v_ends, k, vb.len()), bytes, lo, hi) { return v_code[k]; }
-        k += 1;
-    }
-    3
-}
-
-fn add_known<'a>(known: &mut HashSet<&'a str>, text: &'a str) {
-    let bytes = text.as_bytes();
-    let mut start = 0;
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == 10 {
-            known.insert(cut(text, start, i));
-            start = i + 1;
-        }
-        i += 1;
-    }
-}
-
-// Output: [flags, best, n_seen, seen.., n_skip, (code, value).., n_add, add.., n_pending, pending.., n_need, need..]
-// flags bit0 partial, bit1 write the partial skip line. -1 alone means the columns do not agree.
-#[allow(clippy::too_many_arguments)]
-pub fn match_events(
-    sc: &[i64], repo: &str, branch: &str, authors: &str, labels: &str, known_text: &str,
-    p_at: &[i64], p_flags: &[i64], p_num: &[i64], p_keys: &str, p_ends: &[i64],
-    pr_num: &[i64], pr_flags: &[i64], pr_created: &[i64], pr_updated: &[i64], pr_txt: &str, pr_ends: &[i64],
-    lb_num: &[i64], lb_flags: &[i64], lb_created: &[i64], lb_txt: &str, lb_ends: &[i64], lb_full: &[i64],
-    v_txt: &str, v_ends: &[i64], v_code: &[i64],
-) -> Vec<i64> {
-    let rows = pr_num.len();
-    let lrows = lb_num.len();
-    if sc.len() != 10 || p_flags.len() != p_at.len() || p_num.len() != p_at.len() || p_ends.len() != p_at.len()
-        || pr_flags.len() != rows || pr_created.len() != rows || pr_updated.len() != rows || pr_ends.len() != 5 * rows
-        || lb_flags.len() != lrows || lb_created.len() != lrows || lb_ends.len() != 3 * lrows
-        || v_ends.len() != v_code.len() || sc[9] < 0 || sc[9] as usize > rows {
-        return vec![-1];
-    }
-    let event = sc[0];
-    let opts = sc[1];
-    let (drafts, anyone, primed, has_since) = (opts & 1 != 0, opts & 2 != 0, opts & 4 != 0, opts & 8 != 0);
-    let (n_authors, n_labels) = (sc[2], sc[3]);
-    let armed = clamp_ms(sc[4]);
-    let now = clamp_ms(sc[5]);
-    let since = clamp_ms(sc[6]);
-    let n_opened = sc[9] as usize;
-    let ab = authors.as_bytes();
-    let lbb = labels.as_bytes();
-    let bb = branch.as_bytes();
-    let prb = pr_txt.as_bytes();
-    let lbtb = lb_txt.as_bytes();
-
-    let mut known: HashSet<&str> = HashSet::new();
-    add_known(&mut known, known_text);
-
-    let mut seen: Vec<i64> = Vec::new();
-    let mut skips: Vec<i64> = Vec::new();
-    let mut need: Vec<i64> = Vec::new();
-    let mut old: Vec<i64> = Vec::new();
-    let mut fresh: Vec<i64> = Vec::new();
-
-    if event == 0 || event == 1 {
-        let mut order: Vec<i64> = Vec::with_capacity(rows);
-        let mut i = 0;
-        while i < rows { order.push(i as i64); i += 1; }
-        i = 1;
-        while i < rows {
-            let x = order[i];
-            let mut j = i;
-            while j > 0 && pr_num[order[j - 1] as usize] > pr_num[x as usize] {
-                order[j] = order[j - 1];
-                j -= 1;
-            }
-            order[j] = x;
-            i += 1;
-        }
+    if repeat.event == EventKind::PrOpened || repeat.event == EventKind::ChecksFailed {
+        let mut prs: Vec<&PolledPr> = poll.opened.iter().chain(poll.updated.iter()).collect();
+        prs.sort_by_key(|p| p.number);
         let mut at = 0;
-        while at < rows {
-            let row = order[at] as usize;
+        while at < prs.len() {
+            let pr = prs[at];
             at += 1;
-            if at < rows && pr_num[order[at] as usize] == pr_num[row] { continue; }
-            let base = (span_lo(pr_ends, row * 5, prb.len()), span_hi(pr_ends, row * 5, prb.len()));
-            let author = (span_lo(pr_ends, row * 5 + 1, prb.len()), span_hi(pr_ends, row * 5 + 1, prb.len()));
-            if !bb.is_empty() && !span_eq(prb, base.0, base.1, bb, 0, bb.len()) { continue; }
-            if n_authors > 0 && !list_has(ab, n_authors, prb, author.0, author.1) { continue; }
-            let num = pr_num[row];
-            let is_draft = pr_flags[row] & 1 != 0;
-            let r = (row as i64) << 2;
-            if event == 0 {
-                let mut dkey = String::with_capacity(32);
-                put_pr_key(&mut dkey, "draft:", repo, num);
-                if is_draft && !drafts {
-                    if !known.contains(dkey.as_str()) { seen.push(r | 3); }
+            if at < prs.len() && prs[at].number == pr.number { continue; }
+            if !repeat.branch.is_empty() && pr.base_ref != repeat.branch { continue; }
+            if !authors.is_empty() && !authors.contains(&pr.author.to_lowercase()) { continue; }
+            if repeat.event == EventKind::PrOpened {
+                if pr.is_draft && !repeat.drafts {
+                    let dk = draft_key(repo, pr.number);
+                    if !known.contains(dk.as_str()) { seen.push(dk); }
                     continue;
                 }
-                let mut key = String::with_capacity(32);
-                put_pr_key(&mut key, "pr:", repo, num);
-                if known.contains(key.as_str()) { push_ev(&mut old, r, pr_created[row], pr_flags[row] >> 1 & 1, num); continue; }
-                let created_ok = pr_flags[row] & 2 != 0;
-                let created = clamp_ms(pr_created[row]);
-                if !drafts && known.contains(dkey.as_str()) {
-                    if !primed && created_ok && created <= armed { seen.push(r); continue; }
-                    push_ev(&mut fresh, r | 1, now, 0, num);
+                let key = format!("pr:{}#{}", repo, pr.number);
+                if known.contains(key.as_str()) {
+                    old.push(pr_event(pr, EventKind::PrOpened, repo, key, &pr.created_at, pr.created_ms));
                     continue;
                 }
-                if created_ok && created > armed { push_ev(&mut fresh, r, created, 1, num); }
-                else if !primed { seen.push(r); }
+                if !repeat.drafts && known.contains(draft_key(repo, pr.number).as_str()) {
+                    if !primed && matches!(pr.created_ms, Some(c) if c <= armed) { seen.push(key); continue; }
+                    let mut e = pr_event(pr, EventKind::PrOpened, repo, key, &input.now_iso, Some(now));
+                    e.ready = true;
+                    fresh.push(e);
+                    continue;
+                }
+                if matches!(pr.created_ms, Some(c) if c > armed) {
+                    fresh.push(pr_event(pr, EventKind::PrOpened, repo, key, &pr.created_at, pr.created_ms));
+                } else if !primed {
+                    seen.push(key);
+                }
             } else {
-                if is_draft { continue; }
-                let rollup = (span_lo(pr_ends, row * 5 + 2, prb.len()), span_hi(pr_ends, row * 5 + 2, prb.len()));
-                let head = (span_lo(pr_ends, row * 5 + 3, prb.len()), span_hi(pr_ends, row * 5 + 3, prb.len()));
-                let roid = (span_lo(pr_ends, row * 5 + 4, prb.len()), span_hi(pr_ends, row * 5 + 4, prb.len()));
-                let failed = span_eq(prb, rollup.0, rollup.1, b"FAILURE", 0, 7) || span_eq(prb, rollup.0, rollup.1, b"ERROR", 0, 5);
-                if !failed || head.0 == head.1 || !span_eq(prb, roid.0, roid.1, prb, head.0, head.1) { continue; }
-                let mut key = String::with_capacity(64);
-                put_pr_key(&mut key, "checks:", repo, num);
-                key.push('@');
-                key.push_str(cut(pr_txt, head.0, head.1));
-                if known.contains(key.as_str()) { push_ev(&mut old, r | 2, now, 0, num); }
-                else if !primed { seen.push(r | 2); }
-                else { push_ev(&mut fresh, r | 2, now, 0, num); }
+                if pr.is_draft { continue; }
+                if !(pr.rollup == "FAILURE" || pr.rollup == "ERROR") || pr.head_oid.is_empty() || pr.rollup_oid != pr.head_oid { continue; }
+                let key = format!("checks:{}#{}@{}", repo, pr.number, pr.head_oid);
+                if known.contains(key.as_str()) {
+                    old.push(pr_event(pr, EventKind::ChecksFailed, repo, key, &input.now_iso, Some(now)));
+                } else if !primed {
+                    seen.push(key);
+                } else {
+                    fresh.push(pr_event(pr, EventKind::ChecksFailed, repo, key, &input.now_iso, Some(now)));
+                }
             }
         }
     } else {
-        let mut row = 0;
-        while row < lrows {
-            let label = (span_lo(lb_ends, row * 3, lbtb.len()), span_hi(lb_ends, row * 3, lbtb.len()));
-            let actor = (span_lo(lb_ends, row * 3 + 1, lbtb.len()), span_hi(lb_ends, row * 3 + 1, lbtb.len()));
-            let id = (span_lo(lb_ends, row * 3 + 2, lbtb.len()), span_hi(lb_ends, row * 3 + 2, lbtb.len()));
-            row += 1;
-            let row = row - 1;
-            if !list_has(lbb, n_labels, lbtb, label.0, label.1) { continue; }
-            if n_authors > 0 && !list_has(ab, n_authors, lbtb, actor.0, actor.1) { continue; }
-            let mut key = String::with_capacity(48);
-            key.push_str("label:");
-            key.push_str(cut(lb_txt, id.0, id.1));
-            let r = (row as i64) << 2;
-            if known.contains(key.as_str()) { push_ev(&mut old, r, lb_created[row], lb_flags[row] & 1, lb_num[row]); continue; }
-            let created = clamp_ms(lb_created[row]);
-            if lb_flags[row] & 1 == 0 || created <= armed { continue; }
-            push_ev(&mut fresh, r, created, 1, lb_num[row]);
+        for item in &poll.labels {
+            if !labels.contains(&item.label.to_lowercase()) { continue; }
+            if !authors.is_empty() && !authors.contains(&item.actor.to_lowercase()) { continue; }
+            let key = format!("label:{}", item.id);
+            let info = Event { kind: EventKind::IssueLabeled, repo: repo.clone(), key: key.clone(), number: item.number,
+                title: item.title.clone(), url: item.url.clone(), actor: item.actor.clone(), at: item.created_at.clone(),
+                at_ms: item.created_ms, base_branch: String::new(), head_branch: String::new(), head_oid: String::new(),
+                ready: false, label: item.label.clone() };
+            if known.contains(key.as_str()) { old.push(info); continue; }
+            match item.created_ms { Some(at) if at > armed => fresh.push(info), _ => continue }
         }
     }
 
-    // Age of timed events: pr-opened and label events carry a real time; ready and checks events do not.
-    let mut aged: Vec<i64> = Vec::new();
-    let mut i = 0;
-    while i < fresh.len() / 4 {
-        let e = 4 * i;
-        i += 1;
-        let timed = event == 2 || fresh[e] & 3 == 0;
-        if timed && now - fresh[e + 1] > FORGET_MS { continue; }
-        if timed && now - fresh[e + 1] > OLD_MS {
-            skips.push(1);
-            skips.push(fresh[e]);
-            seen.push(fresh[e]);
-            continue;
-        }
-        push_ev(&mut aged, fresh[e], fresh[e + 1], fresh[e + 2], fresh[e + 3]);
-    }
-
-    let mut add: Vec<i64> = Vec::new();
-    i = 0;
-    while i < aged.len() / 4 {
-        let e = 4 * i;
-        i += 1;
-        let r = aged[e];
-        let (bytes, alo, ahi) = if event == 2 {
-            let row = (r >> 2) as usize;
-            (lbtb, span_lo(lb_ends, row * 3 + 1, lbtb.len()), span_hi(lb_ends, row * 3 + 1, lbtb.len()))
-        } else {
-            let row = (r >> 2) as usize;
-            (prb, span_lo(pr_ends, row * 5 + 1, prb.len()), span_hi(pr_ends, row * 5 + 1, prb.len()))
-        };
-        let mut verdict = 0;
-        if !(anyone || n_authors > 0) {
-            if alo == ahi { verdict = 1; }
-            else {
-                verdict = verdict_of(v_txt, v_ends, v_code, bytes, alo, ahi);
-                if verdict == 3 {
-                    let mut dup = false;
-                    let mut k = 0;
-                    while k < need.len() {
-                        let nr = need[k];
-                        let (nb, nlo, nhi) = if event == 2 {
-                            let row = (nr >> 2) as usize;
-                            (lbtb, span_lo(lb_ends, row * 3 + 1, lbtb.len()), span_hi(lb_ends, row * 3 + 1, lbtb.len()))
-                        } else {
-                            let row = (nr >> 2) as usize;
-                            (prb, span_lo(pr_ends, row * 5 + 1, prb.len()), span_hi(pr_ends, row * 5 + 1, prb.len()))
-                        };
-                        if span_eq(nb, nlo, nhi, bytes, alo, ahi) { dup = true; }
-                        k += 1;
-                    }
-                    if !dup { need.push(r); }
+    // age of timed events (G6); ready and checks events carry the time noticed, so they are not timed
+    let mut aged: Vec<Event> = Vec::new();
+    for info in fresh {
+        let timed = info.kind != EventKind::ChecksFailed && !info.ready;
+        if timed {
+            if let Some(at) = info.at_ms {
+                if now - at > EVENT_FORGET_MS { continue; }
+                if now - at > EVENT_OLD_MS {
+                    seen.push(info.key.clone());
+                    skipped.push(SkipLine { skip: Skip::TooOld, count: 0, event: Some(info) });
+                    continue;
                 }
             }
         }
-        if verdict == 0 { push_ev(&mut add, r, aged[e + 1], aged[e + 2], aged[e + 3]); }
-        else if verdict == 1 { skips.push(2); skips.push(r); seen.push(r); }
+        aged.push(info);
     }
 
-    sort_events(&mut add, false, event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends, p_keys, p_ends);
-    let mut pending: Vec<i64> = Vec::with_capacity(4 * (p_at.len() + add.len() / 4));
-    i = 0;
-    while i < p_at.len() {
-        push_ev(&mut pending, -(i as i64) - 1, p_at[i], p_flags[i] & 1, p_num[i]);
-        i += 1;
-    }
-    i = 0;
-    while i < add.len() / 4 {
-        push_ev(&mut pending, add[4 * i], add[4 * i + 1], add[4 * i + 2], add[4 * i + 3]);
-        i += 1;
-    }
-    sort_events(&mut pending, false, event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends, p_keys, p_ends);
-    let mut drop = 0;
-    if pending.len() / 4 > PENDING_MAX {
-        drop = pending.len() / 4 - PENDING_MAX;
-        skips.push(3);
-        skips.push(drop as i64);
-        i = 0;
-        while i < drop { seen.push(pending[4 * i]); i += 1; }
-    }
-
-    let mut cand: Vec<i64> = Vec::with_capacity(old.len() + add.len());
-    cand.extend_from_slice(&old);
-    cand.extend_from_slice(&add);
-    sort_events(&mut cand, true, event, repo, pr_num, pr_txt, pr_ends, lb_txt, lb_ends, p_keys, p_ends);
-    let mut best: i64 = -1;
-    let mut found = false;
-    i = 0;
-    while i < cand.len() / 4 {
-        let r = cand[4 * i];
-        let row = (r >> 2) as usize;
-        let (bytes, alo, ahi) = if event == 2 {
-            (lbtb, span_lo(lb_ends, row * 3 + 1, lbtb.len()), span_hi(lb_ends, row * 3 + 1, lbtb.len()))
-        } else {
-            (prb, span_lo(pr_ends, row * 5 + 1, prb.len()), span_hi(pr_ends, row * 5 + 1, prb.len()))
-        };
-        let open = anyone || n_authors > 0;
-        let verdict = if open || alo == ahi { 3 } else { verdict_of(v_txt, v_ends, v_code, bytes, alo, ahi) };
-        if i == 0 && !open && alo != ahi && verdict == 3 {
-            let mut dup = false;
-            let mut k = 0;
-            while k < need.len() {
-                let nr = need[k];
-                let nrow = (nr >> 2) as usize;
-                let (nb, nlo, nhi) = if event == 2 {
-                    (lbtb, span_lo(lb_ends, nrow * 3 + 1, lbtb.len()), span_hi(lb_ends, nrow * 3 + 1, lbtb.len()))
-                } else {
-                    (prb, span_lo(pr_ends, nrow * 5 + 1, prb.len()), span_hi(pr_ends, nrow * 5 + 1, prb.len()))
-                };
-                if span_eq(nb, nlo, nhi, bytes, alo, ahi) { dup = true; }
-                k += 1;
+    let open = repeat.anyone || !authors.is_empty();
+    let check = |info: &Event, need: &mut Vec<String>| -> Option<Verdict> {
+        if open { return Some(Verdict::Allow); }
+        if info.actor.is_empty() { return Some(Verdict::Deny); }
+        let v = verdict_of(&input.perms, &info.actor);
+        if v.is_none() && !need.contains(&info.actor) { need.push(info.actor.clone()); }
+        v
+    };
+    let mut add: Vec<Event> = Vec::new();
+    for info in aged {
+        match check(&info, &mut need_permission) {
+            Some(Verdict::Allow) => add.push(info),
+            Some(Verdict::Deny) => {
+                seen.push(info.key.clone());
+                skipped.push(SkipLine { skip: Skip::NoPermission, count: 0, event: Some(info) });
             }
-            if !dup { need.push(r); }
+            _ => {}
         }
-        if !found && (open || (alo != ahi && verdict == 0)) { best = r; found = true; }
-        i += 1;
     }
+
+    add.sort_by(by_time);
+    let mut pending: Vec<Event> = state.pending.iter().cloned().chain(add.iter().cloned()).collect();
+    pending.sort_by(by_time);
+    if pending.len() > PENDING_MAX {
+        let dropped: Vec<Event> = pending.drain(..pending.len() - PENDING_MAX).collect();
+        skipped.push(SkipLine { skip: Skip::TooMany, count: dropped.len() as i64, event: None });
+        for item in &dropped { seen.push(item.key.clone()); }
+    }
+
+    let mut candidates: Vec<&Event> = old.iter().chain(add.iter()).collect();
+    candidates.sort_by(|a, b| by_time(b, a));
+    if let Some(top) = candidates.first() {
+        if !top.actor.is_empty() && !open && verdict_of(&input.perms, &top.actor).is_none() && !need_permission.contains(&top.actor) {
+            need_permission.push(top.actor.clone());
+        }
+    }
+    let best = candidates.iter().find(|info| open || (!info.actor.is_empty() && verdict_of(&input.perms, &info.actor) == Some(Verdict::Allow)));
+    let latest = match best {
+        Some(b) => match &state.latest { Some(l) if l.key == b.key => Some(l.clone()), _ => Some((*b).clone()) },
+        None => state.latest.clone(),
+    };
 
     let mut partial = false;
-    if has_since {
-        if n_opened >= PR_WINDOW_CREATED && n_opened <= rows && pr_flags[n_opened - 1] & 2 != 0 && clamp_ms(pr_created[n_opened - 1]) > since { partial = true; }
-        if rows - n_opened >= PR_WINDOW_UPDATED && pr_flags[rows - 1] & 4 != 0 && clamp_ms(pr_updated[rows - 1]) > since { partial = true; }
-        if sc[7] >= ISSUE_WINDOW && opts & 32 != 0 && clamp_ms(sc[8]) > since { partial = true; }
-        i = 0;
-        while i < lb_full.len() {
-            if clamp_ms(lb_full[i]) > since { partial = true; }
-            i += 1;
-        }
+    if let Some(since) = input.since {
+        let after = |v: Option<i64>| matches!(v, Some(t) if t > since);
+        if poll.opened.len() as i64 >= PR_WINDOW_CREATED && after(poll.opened.last().and_then(|p| p.created_ms)) { partial = true; }
+        if poll.updated.len() as i64 >= PR_WINDOW_UPDATED && after(poll.updated.last().and_then(|p| p.updated_ms)) { partial = true; }
+        if poll.issue_count >= ISSUE_WINDOW && after(poll.issue_last_updated_ms) { partial = true; }
+        if poll.label_window_full_ms.iter().any(|t| *t > since) { partial = true; }
     }
-    let skip_partial = partial && opts & 16 == 0;
-    if skip_partial { skips.push(4); skips.push(0); }
+    if partial && !state.partial { skipped.push(SkipLine { skip: Skip::Partial, count: 0, event: None }); }
 
-    let mut out: Vec<i64> = Vec::with_capacity(8 + seen.len() + skips.len() + add.len() / 4 + pending.len() / 4 - drop + need.len());
-    out.push(i64::from(partial) + 2 * i64::from(skip_partial));
-    out.push(best);
-    out.push(seen.len() as i64);
-    out.extend_from_slice(&seen);
-    out.push((skips.len() / 2) as i64);
-    out.extend_from_slice(&skips);
-    out.push((add.len() / 4) as i64);
-    i = 0;
-    while i < add.len() / 4 { out.push(add[4 * i]); i += 1; }
-    out.push((pending.len() / 4 - drop) as i64);
-    i = drop;
-    while i < pending.len() / 4 { out.push(pending[4 * i]); i += 1; }
-    out.push(need.len() as i64);
-    out.extend_from_slice(&need);
-    out
+    MatchOutput { add, pending, seen, skipped, partial, latest, need_permission }
 }
 
-// Output: [overflow, refs..]; a ref >= 0 keeps current[ref], a ref < 0 adds new key -ref-1 (stamped with now by the host).
-pub fn merge_seen(cur_txt: &str, cur_ms: &[i64], cur_flags: &[i64], new_txt: &str, now: i64) -> Vec<i64> {
-    if cur_flags.len() != cur_ms.len() { return vec![-1]; }
-    let now = clamp_ms(now);
-    let mut have: HashSet<&str> = HashSet::new();
-    add_known(&mut have, cur_txt);
-    let mut refs: Vec<i64> = Vec::with_capacity(cur_ms.len() + 8);
-    let mut i = 0;
-    while i < cur_ms.len() {
-        if !(cur_flags[i] & 1 != 0 && now - clamp_ms(cur_ms[i]) > FORGET_MS) { refs.push(i as i64); }
-        i += 1;
-    }
-    let nb = new_txt.as_bytes();
-    let mut start = 0;
-    let mut j: i64 = 0;
-    i = 0;
-    while i < nb.len() {
-        if nb[i] == 10 {
-            if have.insert(cut(new_txt, start, i)) { refs.push(-j - 1); }
-            j += 1;
-            start = i + 1;
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct SeenEntry { pub key: String, pub at: String, pub at_ms: Option<i64> }
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct MergedSeen { pub seen: Vec<SeenEntry>, pub overflow: i64 }
+
+/// 90-day forgetting, new keys stamped `stamp`, cap SEEN_MAX (oldest dropped first).
+pub fn merge_seen(current: &[SeenEntry], keys: &[String], now: i64, stamp: &str) -> MergedSeen {
+    let mut have: HashSet<&str> = current.iter().map(|e| e.key.as_str()).collect();
+    let mut fresh: Vec<SeenEntry> = current.iter().filter(|e| match e.at_ms { None => true, Some(t) => now - t <= EVENT_FORGET_MS }).cloned().collect();
+    for key in keys {
+        if have.insert(key.as_str()) {
+            fresh.push(SeenEntry { key: key.clone(), at: stamp.to_string(), at_ms: Some(now) });
         }
-        i += 1;
     }
-    let overflow = if refs.len() > SEEN_MAX { refs.len() - SEEN_MAX } else { 0 };
-    let mut out: Vec<i64> = Vec::with_capacity(1 + refs.len() - overflow);
-    out.push(overflow as i64);
-    i = overflow;
-    while i < refs.len() { out.push(refs[i]); i += 1; }
-    out
+    let overflow = fresh.len().saturating_sub(SEEN_MAX);
+    MergedSeen { seen: fresh.split_off(overflow), overflow: overflow as i64 }
 }
