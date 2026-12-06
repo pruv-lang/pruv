@@ -1,0 +1,318 @@
+// Lair line 9.
+pub fn max_tabs_per_project() -> i64 ensures result == 8 { return 8; }
+// Lair line 10.
+pub fn max_tabs() -> i64 ensures result == 24 { return 24; }
+
+pub fn project_order(projects: [i64], orders: [i64], project: i64) -> Vec<i64> ! alloc
+    requires len(projects) == len(orders)
+    ensures len(result) == count(k in 0..len(projects): projects[k] == project)
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(projects) && projects[result[k]] == project
+    ensures forall k in 1..len(result):
+        orders[result[k - 1]] < orders[result[k]] ||
+        (orders[result[k - 1]] == orders[result[k]] && result[k - 1] < result[k])
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(projects));
+    let mut i: i64 = 0;
+    while i < len(projects)
+        invariant 0 <= i && i <= len(projects)
+        invariant len(out) == count(k in 0..i: projects[k] == project)
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && projects[out[k]] == project
+        invariant forall k in 1..len(out):
+            orders[out[k - 1]] < orders[out[k]] ||
+            (orders[out[k - 1]] == orders[out[k]] && out[k - 1] < out[k])
+        decreases len(projects) - i
+    {
+        if projects[i] == project {
+            let mut j: i64 = len(out);
+            out = vec_push::<i64>(move out, i);
+            // The old elements remain ordered across the moving element.
+            while j > 0
+                invariant 0 <= j && j < len(out) && out[j] == i
+                invariant 0 <= i && i < len(projects) && projects[i] == project
+                invariant len(out) == 1 + count(k in 0..i: projects[k] == project)
+                invariant forall k in 0..len(out): k != j ==> 0 <= out[k] && out[k] < i && projects[out[k]] == project
+                invariant forall k in 1..len(out): k != j && k != j + 1 ==>
+                    orders[out[k - 1]] < orders[out[k]] ||
+                    (orders[out[k - 1]] == orders[out[k]] && out[k - 1] < out[k])
+                invariant j > 0 && j + 1 < len(out) ==>
+                    orders[out[j - 1]] < orders[out[j + 1]] ||
+                    (orders[out[j - 1]] == orders[out[j + 1]] && out[j - 1] < out[j + 1])
+                invariant j + 1 < len(out) ==> orders[i] < orders[out[j + 1]]
+                decreases j
+            {
+                let previous: i64 = vec_get::<i64>(out, j - 1);
+                if orders[previous] <= orders[i] { break; }
+                let _moved: i64 = replace(inout out[j], previous);
+                let _previous: i64 = replace(inout out[j - 1], i);
+                j = j - 1;
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn place_changed(orders: [i64], closed: [bool], force: i64, disposed: bool) -> Vec<i64> ! alloc
+    requires len(orders) == len(closed)
+    ensures len(result) == count(k in 0..len(orders): !disposed && !closed[k] && (orders[k] != k || k == force))
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(orders) && (!disposed && !closed[result[k]] && (orders[result[k]] != result[k] || result[k] == force))
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(orders));
+    let mut i: i64 = 0;
+    while i < len(orders)
+        invariant 0 <= i && i <= len(orders)
+        invariant len(out) == count(k in 0..i: !disposed && !closed[k] && (orders[k] != k || k == force))
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && (!disposed && !closed[out[k]] && (orders[out[k]] != out[k] || out[k] == force))
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        decreases len(orders) - i
+    {
+        if !disposed && !closed[i] && (orders[i] != i || i == force) { out = vec_push::<i64>(move out, i); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn move_slot(pinned_tab: bool, wanted: i64, boundary: i64, others: i64) -> i64
+    ensures pinned_tab && (boundary < 0 || wanted > boundary) ==> result == boundary
+    ensures pinned_tab && boundary >= 0 && wanted < 0 ==> result == 0
+    ensures pinned_tab && 0 <= wanted && wanted <= boundary ==> result == wanted
+    ensures !pinned_tab && (boundary > others || wanted > others) ==> result == others
+    ensures !pinned_tab && boundary <= others && wanted < boundary ==> result == boundary
+    ensures !pinned_tab && boundary <= wanted && wanted <= others ==> result == wanted
+{
+    if pinned_tab {
+        if boundary < 0 || wanted > boundary { return boundary; }
+        if wanted < 0 { return 0; }
+        return wanted;
+    }
+    if boundary > others || wanted > others { return others; }
+    if wanted < boundary { return boundary; }
+    return wanted;
+}
+
+fn count_pinned_others(pinned: [bool], tab: i64) -> i64
+    ensures result == count(k in 0..len(pinned): k != tab && pinned[k])
+    ensures 0 <= tab && tab < len(pinned) ==> 0 <= result && result < len(pinned)
+{
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(pinned)
+        invariant 0 <= i && i <= len(pinned) && 0 <= total && total <= i
+        invariant total == count(k in 0..i: k != tab && pinned[k])
+        invariant 0 <= tab && tab < i ==> total < i
+        decreases len(pinned) - i
+    {
+        if i != tab && pinned[i] { total = total + 1; }
+        i = i + 1;
+    }
+    return total;
+}
+
+fn splice_plan(n: i64, tab: i64, index: i64) -> Vec<i64> ! alloc
+    requires 0 <= tab && tab < n && 0 <= index && index < n && n <= 1099511627776
+    ensures len(result) == n
+    ensures result[index] == tab
+    ensures (forall k in 0..(index): (k < tab ==> result[k] == k) && (k >= tab ==> result[k] == k + 1))
+    ensures (forall k in (index) + 1..n: (k - 1 < tab ==> result[k] == k - 1) && (k - 1 >= tab ==> result[k] == k))
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, n);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(out) == i
+        invariant index < i ==> out[index] == tab
+        invariant forall k in 0..i: k < index ==>
+            (k < tab ==> out[k] == k) && (k >= tab ==> out[k] == k + 1)
+        invariant forall k in 0..i: k > index ==>
+            (k - 1 < tab ==> out[k] == k - 1) && (k - 1 >= tab ==> out[k] == k)
+        decreases n - i
+    {
+        if i == index {
+            out = vec_push::<i64>(move out, tab);
+        } else {
+            let other: i64 = if i < index { i } else { i - 1 };
+            let item: i64 = if other < tab { other } else { other + 1 };
+            out = vec_push::<i64>(move out, item);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn pin_plan(pinned: [bool], tab: i64, on: bool) -> Vec<i64> ! alloc
+    requires 0 <= tab && tab < len(pinned)
+    ensures pinned[tab] == on ==> len(result) == 0
+    ensures pinned[tab] != on ==> len(result) == len(pinned)
+    ensures pinned[tab] != on ==> result[count(k in 0..len(pinned): k != tab && pinned[k])] == tab
+    ensures pinned[tab] != on ==> (forall k in 0..(count(k in 0..len(pinned): k != tab && pinned[k])): (k < tab ==> result[k] == k) && (k >= tab ==> result[k] == k + 1))
+    ensures pinned[tab] != on ==> (forall k in (count(k in 0..len(pinned): k != tab && pinned[k])) + 1..len(pinned): (k - 1 < tab ==> result[k] == k - 1) && (k - 1 >= tab ==> result[k] == k))
+{
+    if pinned[tab] == on { return vec_new::<i64>(); }
+    let boundary: i64 = count_pinned_others(pinned, tab);
+    return splice_plan(len(pinned), tab, boundary);
+}
+
+pub fn move_plan(pinned: [bool], tab: i64, to_index: i64) -> Vec<i64> ! alloc
+    requires 0 <= tab && tab < len(pinned)
+    ensures len(result) == len(pinned)
+    ensures result[move_slot(pinned[tab], to_index, count(k in 0..len(pinned): k != tab && pinned[k]), len(pinned) - 1)] == tab
+    ensures (forall k in 0..(move_slot(pinned[tab], to_index, count(k in 0..len(pinned): k != tab && pinned[k]), len(pinned) - 1)): (k < tab ==> result[k] == k) && (k >= tab ==> result[k] == k + 1))
+    ensures (forall k in (move_slot(pinned[tab], to_index, count(k in 0..len(pinned): k != tab && pinned[k]), len(pinned) - 1)) + 1..len(pinned): (k - 1 < tab ==> result[k] == k - 1) && (k - 1 >= tab ==> result[k] == k))
+{
+    let boundary: i64 = count_pinned_others(pinned, tab);
+    let index: i64 = move_slot(pinned[tab], to_index, boundary, len(pinned) - 1);
+    return splice_plan(len(pinned), tab, index);
+}
+
+pub fn add_order(projects: [i64], project: i64) -> i64
+    ensures result == count(k in 0..len(projects): projects[k] == project)
+{
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(projects)
+        invariant 0 <= i && i <= len(projects) && 0 <= total && total <= i
+        invariant total == count(k in 0..i: projects[k] == project)
+        decreases len(projects) - i
+    {
+        if projects[i] == project { total = total + 1; }
+        i = i + 1;
+    }
+    return total;
+}
+
+pub fn limit_code(projects: [i64], agent: [bool], project: i64, restoring: bool) -> i64
+    requires len(projects) == len(agent)
+    ensures (result == 1) == (count(k in 0..len(projects): projects[k] == project && !(restoring && agent[k])) >= 8)
+    ensures (result == 2) == (count(k in 0..len(projects): projects[k] == project && !(restoring && agent[k])) < 8 && len(projects) >= 24)
+    ensures (result == 0) == (count(k in 0..len(projects): projects[k] == project && !(restoring && agent[k])) < 8 && len(projects) < 24)
+{
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(projects)
+        invariant 0 <= i && i <= len(projects) && 0 <= total && total <= i
+        invariant total == count(k in 0..i: projects[k] == project && !(restoring && agent[k]))
+        decreases len(projects) - i
+    {
+        if projects[i] == project && !(restoring && agent[i]) { total = total + 1; }
+        i = i + 1;
+    }
+    if total >= max_tabs_per_project() { return 1; }
+    if len(projects) >= max_tabs() { return 2; }
+    return 0;
+}
+
+pub fn save_plan(agent: [bool], web: [bool]) -> Vec<i64> ! alloc
+    requires len(agent) == len(web)
+    ensures len(result) == count(k in 0..len(agent): !agent[k] && web[k])
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(agent) && (!agent[result[k]] && web[result[k]])
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(agent));
+    let mut i: i64 = 0;
+    while i < len(agent)
+        invariant 0 <= i && i <= len(agent)
+        invariant len(out) == count(k in 0..i: !agent[k] && web[k])
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && (!agent[out[k]] && web[out[k]])
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        decreases len(agent) - i
+    {
+        if !agent[i] && web[i] { out = vec_push::<i64>(move out, i); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn save_pins(agent: [bool], web: [bool], pinned: [bool]) -> Vec<i64> ! alloc
+    requires len(agent) == len(web) && len(agent) == len(pinned)
+    ensures len(result) == count(k in 0..len(agent): !agent[k] && web[k] && pinned[k])
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] < count(j in 0..len(agent): !agent[j] && web[j])
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(agent));
+    let mut kept: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(agent)
+        invariant 0 <= i && i <= len(agent) && 0 <= kept && kept <= i
+        invariant kept == count(k in 0..i: !agent[k] && web[k])
+        invariant len(out) == count(k in 0..i: !agent[k] && web[k] && pinned[k])
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] < kept
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        decreases len(agent) - i
+    {
+        if !agent[i] && web[i] {
+            if pinned[i] { out = vec_push::<i64>(move out, kept); }
+            kept = kept + 1;
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn has_url(next: Vec<String>, url: str) -> bool
+    ensures result == (exists k in 0..len(next): string_eq(next[k], url))
+{
+    let mut i: i64 = 0;
+    while i < len(next)
+        invariant 0 <= i && i <= len(next)
+        invariant forall k in 0..i: !string_eq(next[k], url)
+        decreases len(next) - i
+    {
+        if string_eq(vec_get::<String>(next, i), url) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn left_new(next: Vec<String>, left: Vec<String>) -> Vec<i64> ! alloc
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(left) && ((forall j in 0..len(next): !string_eq(next[j], left[result[k]])))
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+    ensures forall k in 0..len(left): (forall j in 0..len(next): !string_eq(next[j], left[k])) ==> (exists j in 0..len(result): result[j] == k)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(left));
+    let mut i: i64 = 0;
+    while i < len(left)
+        invariant 0 <= i && i <= len(left) && len(out) <= i
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && ((forall j in 0..len(next): !string_eq(next[j], left[out[k]])))
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        invariant forall k in 0..i: (forall j in 0..len(next): !string_eq(next[j], left[k])) ==> (exists j in 0..len(out): out[j] == k)
+        decreases len(left) - i
+    {
+        if !has_url(next, vec_get::<String>(left, i)) { out = vec_push::<i64>(move out, i); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn same_saved(next: Vec<String>, saved: Vec<String>, pins: [i64], saved_pins: [i64]) -> bool
+    ensures result == (len(next) == len(saved) && len(pins) == len(saved_pins) &&
+        (forall k in 0..len(next): string_eq(next[k], saved[k])) &&
+        (forall k in 0..len(pins): pins[k] == saved_pins[k]))
+{
+    if len(next) != len(saved) || len(pins) != len(saved_pins) { return false; }
+    let mut i: i64 = 0;
+    while i < len(next)
+        invariant 0 <= i && i <= len(next)
+        invariant forall k in 0..i: string_eq(next[k], saved[k])
+        decreases len(next) - i
+    {
+        if !string_eq(vec_get::<String>(next, i), vec_get::<String>(saved, i)) { return false; }
+        i = i + 1;
+    }
+    let mut j: i64 = 0;
+    while j < len(pins)
+        invariant 0 <= j && j <= len(pins)
+        invariant forall k in 0..len(next): string_eq(next[k], saved[k])
+        invariant forall k in 0..j: pins[k] == saved_pins[k]
+        decreases len(pins) - j
+    {
+        if pins[j] != saved_pins[j] { return false; }
+        j = j + 1;
+    }
+    return true;
+}
