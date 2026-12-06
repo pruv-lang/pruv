@@ -1,0 +1,78 @@
+// The host supplies session indexes in Map insertion order.
+pub fn descendants(parent: [i64], temporary: [i64], root: usize) -> Vec<i64> ! alloc
+  requires root < len(parent)
+  requires len(parent) == len(temporary)
+  requires len(parent) <= 1000000
+  ensures len(result) >= 1 && result[0] == i64(root)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(parent)
+  ensures forall q in 0..len(result): (forall p in q + 1..len(result): result[q] != result[p])
+{
+  let n: i64 = len(parent);
+  let mut queue: Vec<i64> = vec_new::<i64>();
+  let mut seen: [i64] = alloc(n, 0);
+  queue = vec_push::<i64>(move queue, i64(root));
+  assert len(queue) == 1 && queue[0] == i64(root);
+  seen[root] = 1;
+  let mut head: usize = 0;
+  // Each session can enter the queue once, so n rounds suffice.
+  while head < usize(n) && head < usize(len(queue))
+    invariant head <= n
+    invariant len(queue) <= 1 + i64(head) * 1000000
+    invariant len(seen) == n
+    invariant len(queue) >= 1 && queue[0] == i64(root)
+    invariant forall q in 0..len(queue): 0 <= queue[q] && queue[q] < n && seen[queue[q]] == 1
+    invariant forall q in 0..len(queue): (forall p in q + 1..len(queue): queue[q] != queue[p])
+    decreases n - i64(head)
+  {
+    let id: i64 = vec_get::<i64>(queue, i64(head));
+    ghost let base: i64 = len(queue);
+    let mut child: usize = 0;
+    while child < usize(n)
+      invariant child <= n
+      invariant len(queue) <= base + i64(child)
+      invariant base <= 1 + i64(head) * 1000000
+      invariant len(seen) == n
+      invariant len(queue) >= 1 && queue[0] == i64(root)
+      invariant forall q in 0..len(queue): 0 <= queue[q] && queue[q] < n && seen[queue[q]] == 1
+      invariant forall q in 0..len(queue): (forall p in q + 1..len(queue): queue[q] != queue[p])
+      decreases n - i64(child)
+    {
+      if parent[child] == id && temporary[child] == 0 && seen[child] == 0 {
+        assert forall q in 0..len(queue): queue[q] != i64(child);
+        ghost let end: i64 = len(queue);
+        queue = vec_push::<i64>(move queue, i64(child));
+        assert queue[end] == i64(child);
+        seen[child] = 1;
+      }
+      child = child + 1;
+    }
+    head = head + 1;
+  }
+  return move queue;
+}
+
+pub fn move_verdict(is_null: bool, target_exists: bool) -> i64
+  ensures is_null ==> result == 2
+  ensures !is_null && !target_exists ==> result == 1
+  ensures !is_null && target_exists ==> result == 0
+{
+  if is_null {
+    return 2;
+  }
+  if !target_exists {
+    return 1;
+  }
+  return 0;
+}
+
+pub fn applied_prefix(n: i64, fail_at: i64) -> i64
+  requires n >= 0
+  ensures 0 <= result && result <= n
+  ensures (fail_at < 0 || fail_at >= n) ==> result == n
+  ensures (0 <= fail_at && fail_at < n) ==> result == fail_at
+{
+  if fail_at < 0 || fail_at >= n {
+    return n;
+  }
+  return fail_at;
+}
