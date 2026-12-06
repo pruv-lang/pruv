@@ -39,3 +39,17 @@ positions; hand Rust walks `usize` / `u8`). Entry requires are the code ranges o
 `python3 run.py --lair-copy <dir with src/desktop/editors.ts> [--perf --rounds 7]` (the PC has no Lair checkout; without
 `--lair-copy` the file is read from `/Users/spica4345/Projects/lair` at `33d3e35c`). Files: `hand/editorplan.rs`,
 `root.pruv`, `pruv.json`, `harness.rs`, `judge.mjs`, `run.py`.
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 1.2-24.6 at run start (loaded: up to 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | open_argv_M | 0.899 (0.885-1.120) | noise band (under median) |
+| rs/rust | jetbrains_id_L | 0.915 (0.876-2.914) | noise band (under median) |
+| rs/rust | open_route_tiny | 0.995 (0.878-2.908) | noise band (under median) |
+| rs/llvm | open_argv_M | 1.103 (1.079-1.293) | over hand in every run |
+| rs/llvm | jetbrains_id_L | 1.170 (1.107-1.209) | over hand in every run |
+| rs/llvm | open_route_tiny | 1.892 (1.532-2.369) | over hand in every run |

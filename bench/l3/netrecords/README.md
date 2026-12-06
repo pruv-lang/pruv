@@ -49,3 +49,23 @@ index), LMAPHE-S1. Entry requires are the code ranges only; no per-element `fora
 `python3 run.py --lair-copy <dir with src/desktop/browser/{network-records,agent-type}.ts> [--perf --rounds 7]` (the PC has no
 Lair checkout; without `--lair-copy` the files are read from `/Users/spica4345/Projects/lair` at `33d3e35c`). Files:
 `hand/netrecords.rs`, `root.pruv`, `judge.mjs`, `harness.rs`, `run.py`.
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 4.4-20.1 at run start (loaded: up to 2 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | ring_evict_L | 0.997 (0.971-1.024) | noise band (under median) |
+| rs/rust | ring_evict_deep_L | 0.802 (0.788-0.821) | at or under hand |
+| rs/rust | net_weight_M | 1.212 (1.076-1.231) | over hand in every run |
+| rs/rust | confirm_pick_M | 0.945 (0.942-0.960) | at or under hand |
+| rs/rust | slice_end_L | 0.985 (0.961-1.009) | noise band (under median) |
+| rs/rust | edit_candidate_tiny | 0.994 (0.983-1.001) | noise band (under median) |
+| rs/llvm | ring_evict_L | 1.569 (1.388-1.666) | over hand in every run |
+| rs/llvm | ring_evict_deep_L | 0.810 (0.797-0.816) | at or under hand |
+| rs/llvm | net_weight_M | 1.292 (1.259-1.315) | over hand in every run |
+| rs/llvm | confirm_pick_M | 0.946 (0.936-0.975) | at or under hand |
+| rs/llvm | slice_end_L | 1.216 (1.170-1.267) | over hand in every run |
+| rs/llvm | edit_candidate_tiny | 1.298 (1.260-1.304) | over hand in every run |

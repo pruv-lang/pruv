@@ -97,7 +97,7 @@ Ratios are Pruv over hand Rust. The last column sets
 `MALLOC_TRIM_THRESHOLD_` and `MALLOC_MMAP_THRESHOLD_` to 4000000000: the
 rs/llvm `turns_plan` cost is mostly glibc trim/mmap churn (LGBK-L1).
 
-## Perf (PC Linux, REMEAS-10, K=5)
+## Perf (PC Linux, REMEAS-10, K=5) — superseded by REMEAS-11 below
 
 Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 20.4-31.1 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
@@ -112,3 +112,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | turns_plan L | 4.210 (3.700-4.330) | over hand in every run |
 | rs/llvm | turn_patch_plan M | 0.510 (0.490-0.530) | at or under hand |
 | rs/llvm | reply_delta L | 0.990 (0.970-1.000) | at or under hand |
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 0.6-1.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | turns_plan M | 1.010 (1.000-1.010) | noise band (over median) |
+| rs/rust | turns_plan L | 1.010 (0.980-1.020) | noise band (over median) |
+| rs/rust | turn_patch_plan M | 1.000 (0.990-1.020) | noise band (under median) |
+| rs/rust | reply_delta L | 1.010 (0.980-1.010) | noise band (over median) |
+| rs/llvm | turns_plan M | 1.270 (1.190-1.300) | over hand in every run |
+| rs/llvm | turns_plan L | 3.670 (3.000-3.990) | over hand in every run |
+| rs/llvm | turn_patch_plan M | 0.470 (0.460-0.500) | at or under hand |
+| rs/llvm | reply_delta L | 0.980 (0.960-0.990) | at or under hand |

@@ -59,3 +59,17 @@ PRUVC_RS=/path/to/pruvc python3 bench/l3/relocdefer/run.py --seed 2026 --random 
 Node의 `stripTypeScriptTypes`, Rust, 그리고 LLVM 경로의 Clang이 필요하다. `--lair-copy DIR`에는 고정 커밋의 `src/` 트리를 담은 디렉터리를 준다. 기본값은 번들 안의 `lair-copy/`이며, 기본 사본이 없으면 지정 Lair 저장소에서 `git show`로 읽는다. Judge는 세 구간의 각 줄을 SHA-256으로 대조하고, 타입을 벗긴 뒤 케이스별로 새 Map에서 원문을 실행한다.
 
 경계 입력은 예약 시퀀스 4개, 모든 꺼내기 조합 8개, 동기·비동기 commit 실패 2개, 재검사 플래그 128개 조합에 차단 개수 0·1·2를 적용한 384개다. 이후 시드 난수를 붙인다. 드라이버는 양쪽 백엔드에서 수기 및 생성 코드의 트레이스를 비교하고, 소스 변이 12개 각각을 검증 거부 또는 실행 차이로 판정한다. Smoke 셀은 보유 ID 200개를 끝까지 탐색하는 예약(M), 작은 재검사, 작은 예약 꺼내기다.
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 3.0-3.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | reserve_M | 0.991 (0.979-0.994) | at or under hand |
+| rs/rust | recheck_tiny | 0.993 (0.940-1.028) | noise band (under median) |
+| rs/rust | take_tiny | 1.007 (0.936-1.045) | noise band (over median) |
+| rs/llvm | reserve_M | 1.026 (1.003-1.030) | over hand in every run |
+| rs/llvm | recheck_tiny | 1.510 (1.474-1.547) | over hand in every run |
+| rs/llvm | take_tiny | 1.196 (1.165-1.212) | over hand in every run |

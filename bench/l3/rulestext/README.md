@@ -47,3 +47,19 @@ merge_workers 0.603x, roles_with 0.989x, tiny 0.978x; rs/llvm lines_plan 0.775x,
 merge_workers 5/5 vs 5/5 (hand exits with `break`, Pruv with `g = m`), roles_with 1/1 vs 1/2, delegated_plan 1/10 vs 1/12,
 engine_mode_lines 1/1 vs 1/1, lines_plan straight-line pushes 34 (hand). Extra pushes in Pruv come from the if/else split of a
 conditional push; loop shape is identical.
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 0.1-2.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | lines_plan M | 0.985 (0.981-1.004) | noise band (under median) |
+| rs/rust | merge_workers L (1000 workers, ~40 groups) | 0.583 (0.575-0.598) | at or under hand |
+| rs/rust | roles_with M | 1.002 (0.992-1.014) | noise band (over median) |
+| rs/rust | delegate_offered+rules_gate tiny | 0.999 (0.948-1.033) | noise band (under median) |
+| rs/llvm | lines_plan M | 0.769 (0.766-0.793) | at or under hand |
+| rs/llvm | merge_workers L (1000 workers, ~40 groups) | 0.870 (0.859-0.896) | at or under hand |
+| rs/llvm | roles_with M | 0.772 (0.756-0.781) | at or under hand |
+| rs/llvm | delegate_offered+rules_gate tiny | 2.634 (2.579-2.731) | over hand in every run |

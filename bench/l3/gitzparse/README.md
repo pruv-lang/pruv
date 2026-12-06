@@ -50,7 +50,7 @@ python3 bench/l3/gitzparse/run.py --only perf --rounds 5 --sizes 128,8192
 Last run (PC Linux): 3,159 cases per back end, hand and Pruv, 0 unexplained differences (495 are KD-1); 5 of 5 mutants
 killed on each back end. Perf was a smoke run only; counted numbers are left to a serial remeasure.
 
-## Perf (PC Linux, REMEAS-10, K=5)
+## Perf (PC Linux, REMEAS-10, K=5) — superseded by REMEAS-11 below
 
 Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 16.9-39.4 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
@@ -69,3 +69,23 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | numstat-M n=128 | 0.549 (0.543-0.702) | at or under hand |
 | rs/llvm | tree-M n=128 | 0.777 (0.743-1.050) | noise band (under median) |
 | rs/llvm | tree-L n=8192 | 1.513 (1.499-1.830) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 0.1-0.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | names-L n=8192 | 0.996 (0.963-1.059) | noise band (under median) |
+| rs/rust | status_pairs-M n=128 | 0.894 (0.866-0.899) | at or under hand |
+| rs/rust | status_pairs-L n=8192 | 0.807 (0.787-0.809) | at or under hand |
+| rs/rust | numstat-M n=128 | 0.990 (0.985-0.999) | at or under hand |
+| rs/rust | tree-M n=128 | 0.910 (0.903-0.918) | at or under hand |
+| rs/rust | tree-L n=8192 | 0.948 (0.942-0.952) | at or under hand |
+| rs/llvm | names-L n=8192 | 1.025 (1.007-1.043) | over hand in every run |
+| rs/llvm | status_pairs-M n=128 | 0.883 (0.864-0.890) | at or under hand |
+| rs/llvm | status_pairs-L n=8192 | 0.875 (0.873-0.883) | at or under hand |
+| rs/llvm | numstat-M n=128 | 0.504 (0.499-0.507) | at or under hand |
+| rs/llvm | tree-M n=128 | 0.722 (0.715-0.725) | at or under hand |
+| rs/llvm | tree-L n=8192 | 1.664 (1.652-1.666) | over hand in every run |
