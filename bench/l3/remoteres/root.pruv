@@ -1,0 +1,155 @@
+pub fn phone_engine_keep(enabled: bool, has_install: bool) -> bool
+  ensures result == (enabled || has_install)
+{
+  return enabled || has_install;
+}
+
+pub fn row_keep(temporary: [i64]) -> Vec<i64> ! alloc
+  requires len(temporary) <= 1000000
+  ensures len(result) == count(k in 0..len(temporary): temporary[k] == 0)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(temporary) && temporary[result[k]] == 0
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(temporary)
+    invariant 0 <= i && i <= len(temporary) && len(out) <= i
+    invariant len(out) == count(k in 0..i: temporary[k] == 0)
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i && temporary[out[k]] == 0
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases len(temporary) - i
+  {
+    if temporary[i] == 0 {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn gate_code(has_list: bool, hidden_selected: bool) -> i64
+  ensures !has_list && !hidden_selected ==> result == 0
+  ensures has_list && !hidden_selected ==> result == 1
+  ensures !has_list && hidden_selected ==> result == 2
+  ensures has_list && hidden_selected ==> result == 3
+{
+  let mut code: i64 = 0;
+  if has_list {
+    code = code + 1;
+  }
+  if hidden_selected {
+    code = code + 2;
+  }
+  return code;
+}
+
+pub fn first_request_hidden(is_temporary: bool) -> bool
+  ensures result == is_temporary
+{
+  return is_temporary;
+}
+
+pub fn temp_only_paths(shared: Vec<String>, temp_paths: Vec<String>) -> Vec<i64> ! alloc
+  requires len(shared) <= 1000000 && len(temp_paths) <= 1000000
+  ensures len(result) <= len(temp_paths)
+  ensures len(shared) == 0 ==> len(result) == len(temp_paths)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(temp_paths)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut excluded: HashSet<ref str> = set_new::<ref str>();
+  let mut j: i64 = 0;
+  while j < len(shared)
+    invariant 0 <= j && j <= len(shared) && len(excluded) <= j
+    decreases len(shared) - j
+  {
+    let _added: bool = set_insert::<ref str>(inout excluded, vec_get::<String>(shared, j));
+    j = j + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(temp_paths)
+    invariant 0 <= i && i <= len(temp_paths) && len(out) <= i
+    invariant len(shared) == 0 ==> len(out) == i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases len(temp_paths) - i
+  {
+    if len(shared) == 0 || !set_contains::<ref str>(excluded, vec_get::<String>(temp_paths, i)) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn status_keep(paths: Vec<String>, temp_only: Vec<String>) -> Vec<i64> ! alloc
+  requires len(temp_only) <= 1000000 && len(paths) <= 1000000
+  ensures len(result) <= len(paths)
+  ensures len(temp_only) == 0 ==> len(result) == len(paths)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(paths)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut excluded: HashSet<ref str> = set_new::<ref str>();
+  let mut j: i64 = 0;
+  while j < len(temp_only)
+    invariant 0 <= j && j <= len(temp_only) && len(excluded) <= j
+    decreases len(temp_only) - j
+  {
+    let _added: bool = set_insert::<ref str>(inout excluded, vec_get::<String>(temp_only, j));
+    j = j + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(paths)
+    invariant 0 <= i && i <= len(paths) && len(out) <= i
+    invariant len(temp_only) == 0 ==> len(out) == i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases len(paths) - i
+  {
+    if len(temp_only) == 0 || !set_contains::<ref str>(excluded, vec_get::<String>(paths, i)) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn attention_keep(items: Vec<String>, hidden: Vec<String>) -> Vec<i64> ! alloc
+  requires len(hidden) <= 1000000 && len(items) <= 1000000
+  ensures len(result) <= len(items)
+  ensures len(hidden) == 0 ==> len(result) == len(items)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(items)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut excluded: HashSet<ref str> = set_new::<ref str>();
+  let mut j: i64 = 0;
+  while j < len(hidden)
+    invariant 0 <= j && j <= len(hidden) && len(excluded) <= j
+    decreases len(hidden) - j
+  {
+    let _added: bool = set_insert::<ref str>(inout excluded, vec_get::<String>(hidden, j));
+    j = j + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(items)
+    invariant 0 <= i && i <= len(items) && len(out) <= i
+    invariant len(hidden) == 0 ==> len(out) == i
+    invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases len(items) - i
+  {
+    if len(hidden) == 0 || !set_contains::<ref str>(excluded, vec_get::<String>(items, i)) {
+      out = vec_push::<i64>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn strip_sandbox(has_commands: bool) -> bool
+  ensures result == has_commands
+{
+  return has_commands;
+}
