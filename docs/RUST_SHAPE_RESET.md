@@ -707,6 +707,9 @@ Tightened after the debate (`0d3535db`):
 - e77 REMEAS-9 (partial): PC Linux K=5 on 17 smoke folders (sessmodel..rowtailpick), no cell over 1.5x (max limitmerge rs/llvm 1.39x, loaded); rest moved to REMEAS-10.
 - e77 LMAP-MD bench/l3/sharesin, ME msgtagsin, MF smallin: 930 / 1,290 / 744 cases, mutants 6/6, 9/9, 7/7; rs/llvm debt rows LMAPMD/ME/MF-P1.
 - e77 LMAP-MA bench/l3/migratein, MB skillqueuein, MC enginesin: 3,072 / 3,797 / 2,460 cases, mutants 7/7, 6/6, 5/5; MA rs/rust 1.91x from per-element bound checks vs hand iter().all (LMAPMA-P1), MC static str return gap (LMAPMC-G1).
+- e78 LG-USIZE (R-6p-5e): usize positions and u8 bytes on str/String and Vec (index, vec_get, subview, len compare), u8 compares stay u8, push_char/prepend_char take u8 < 128; ten bench/l3 ports moved to usize/u8 (claudehead, limitwin, menukeys, tabpinmove, tailtext, datalock, ansitail, updfeed, viewinput, rewindgate); perf rows EV-P1, EH-P1, JM-P1, KG-S1 owed to REMEAS; open: Vec<usize> (LMAPLA-G1), is_char_boundary usize.
+- e78 LMAP-LX..LZ, MG..MI, MM..MO bench/l3 ports (incl. turnsegment, githeadin, keptpathin, resetfacts, folderwake, wsindexplan, sharesweep); cases diff 0 on both back ends; LMAPLY-P1 (turnsegment rs/llvm 14.5x) and LMAPMI-P1 (resetfacts 2.4x) go to LG-LLVM-DEBT-4.
+- e77 fix: r6e_31h_not_array expects immutable after LG-ELEMVIEW (e76 CI red on spec_trace).
 
 ## 9. Toward replacing Lair
 
