@@ -59,7 +59,7 @@ differences and 5/5 mutants killed on both back ends.
 rs/llvm `legacy_pick` last / missing are over 1.5x and stay off the gate (LMAPCD-P1 / LMAPCI-P1 literal compare,
 LMAPHB-P1 entry call across objects).
 
-## Perf (PC Linux, REMEAS-6, K=4) — superseded by REMEAS-10 below
+## Perf (PC Linux, REMEAS-6, K=4) — superseded by REMEAS-11 below
 
 Measured 2026-12-06, tree df12298f (main 901fe8c7 plus the lairimport harness line), `bench/l3` perf mode of run.py, 15 rounds where the harness takes a round count; WSL 1-min load 2.2-10.9 at run start (loaded: 3 of 4 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -79,7 +79,7 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | legacy-missing-M | 1.536 (1.500-1.606) | over hand in every run |
 | rs/llvm | valid-M | 1.236 (1.216-1.254) | over hand in every run |
 
-## Perf (PC Linux, REMEAS-10, K=5)
+## Perf (PC Linux, REMEAS-10, K=5) — superseded by REMEAS-11 below
 
 Measured 2026-12-06 on main 2e90513a, perf mode of run.py with 15 rounds; WSL 1-min load 26.2-43.0 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
@@ -98,3 +98,23 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | legacy-last-M | 1.618 (1.550-1.715) | over hand in every run |
 | rs/llvm | legacy-missing-M | 1.842 (1.544-1.918) | over hand in every run |
 | rs/llvm | valid-M | 1.269 (1.130-1.315) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 bench rounds); WSL 1-min load 1.8-2.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | render-L | 0.909 (0.904-0.915) | at or under hand |
+| rs/rust | render-M | 0.946 (0.943-0.954) | at or under hand |
+| rs/rust | legacy-first-M | 0.983 (0.978-0.986) | at or under hand |
+| rs/rust | legacy-last-M | 1.004 (0.984-1.011) | noise band (over median) |
+| rs/rust | legacy-missing-M | 0.988 (0.983-1.002) | noise band (under median) |
+| rs/rust | valid-M | 1.039 (1.039-1.040) | over hand in every run |
+| rs/llvm | render-L | 1.028 (1.024-1.032) | over hand in every run |
+| rs/llvm | render-M | 1.144 (1.136-1.155) | over hand in every run |
+| rs/llvm | legacy-first-M | 1.054 (1.045-1.081) | over hand in every run |
+| rs/llvm | legacy-last-M | 1.605 (1.573-1.669) | over hand in every run |
+| rs/llvm | legacy-missing-M | 1.566 (1.544-1.622) | over hand in every run |
+| rs/llvm | valid-M | 1.296 (1.281-1.314) | over hand in every run |

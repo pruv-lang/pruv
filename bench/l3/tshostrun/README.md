@@ -63,3 +63,17 @@ G는 동시 요청과 Promise 공유 여부, F는 끄기 분기, M은 이동과 
 hand Rust는 배열을 `usize`로 순회하며 인덱스를 `i64`로 넓히지 않는다(LMAPHE-S1). 엔트리의 유일한 `requires`는 두 바인딩 목록의 길이 일치다. 작은 판정 및 패치 비트의 정확한 조건과, 바인딩별 결과 코드를 증명한다. 주소 목록은 길이, 비어 있지 않은 입력의 첫 매핑 값, 유일성 및 매핑된 입력의 부분집합을 증명한다. 모든 매핑 값의 보존과 전체 순서는 Node 비교로 검사한다(LMAPKF-C1).
  
 LMAPKJ-P1의 borrowed-key set 대신 정수 스캔을 사용한다. ID 목록은 LMAPIZ-P1 및 LMAPGI-G1에 해당하지 않으며, 텍스트는 호스트에서 처리한다(LMAPIW-P1). LMAPJE-P1, LMAPKR-P1, LMAPLG-P1과 관련된 작은 bool 판정에서도 결과 계약을 약화하지 않았다. 성능 셀은 LMAPJE-P1의 smoke 측정으로만 해석한다. 같은 프로세스의 각 실행 경로에서 `patch_plan M` 20,000개 튜플, `replace_origin L` 중복이 많은 1,000개 ID 목록 500회, `serve_gate + moving_verdict` 500,000회를 실행한다.
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 2.2-3.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | patch_plan M | 0.992 (0.958-1.006) | noise band (under median) |
+| rs/rust | replace_origin L | 1.008 (0.961-1.033) | noise band (over median) |
+| rs/rust | serve_gate+moving_verdict tiny | 1.000 (0.918-1.042) | noise band (under median) |
+| rs/llvm | patch_plan M | 0.984 (0.931-1.401) | noise band (under median) |
+| rs/llvm | replace_origin L | 0.874 (0.856-0.969) | at or under hand |
+| rs/llvm | serve_gate+moving_verdict tiny | 2.086 (2.070-2.206) | over hand in every run |

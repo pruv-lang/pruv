@@ -1,0 +1,137 @@
+pub fn page_start(offset: i64, is_int: bool) -> i64
+    ensures is_int && offset > 0 ==> result == offset
+    ensures !is_int || offset <= 0 ==> result == 0
+{
+    if is_int && offset > 0 { return offset; }
+    return 0;
+}
+
+pub fn page_size(limit: i64, is_int: bool) -> i64
+    ensures !is_int ==> result == 100
+    ensures is_int && limit < 1 ==> result == 1
+    ensures is_int && 1 <= limit && limit <= 500 ==> result == limit
+    ensures is_int && limit > 500 ==> result == 500
+{
+    if !is_int { return 100; }
+    if limit < 1 { return 1; }
+    if limit > 500 { return 500; }
+    return limit;
+}
+
+pub fn page_next(start: i64, shown: i64, total: i64) -> i64
+    requires 0 <= start && 0 <= shown && shown <= 500 && 0 <= total
+    ensures start + shown < total ==> result == start + shown
+    ensures start + shown >= total ==> result == -1
+{
+    if start >= total || shown >= total - start { return -1; }
+    return start + shown;
+}
+
+fn space(byte: i64) -> bool
+    ensures result == (byte == 32 || (9 <= byte && byte <= 13))
+{
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn lower(byte: i64) -> i64
+    ensures 65 <= byte && byte <= 90 ==> result == byte + 32
+    ensures byte < 65 || byte > 90 ==> result == byte
+{
+    if 65 <= byte && byte <= 90 { return byte + 32; }
+    return byte;
+}
+
+fn trim(name: str) -> (i64, i64)
+    ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(name)
+    ensures is_char_boundary(name, result.0) && is_char_boundary(name, result.1)
+    ensures len(name) > 0 && 33 <= name[0] && 33 <= name[len(name) - 1] ==> result.0 == 0 && result.1 == len(name)
+{
+    let mut lo: i64 = 0;
+    let mut hi: i64 = len(name);
+    while lo < hi && space(name[lo])
+        invariant 0 <= lo && lo <= hi && hi == len(name)
+        invariant is_char_boundary(name, lo)
+        invariant len(name) > 0 && 33 <= name[0] ==> lo == 0
+        decreases hi - lo
+    { lo = lo + 1; }
+    while lo < hi && space(name[hi - 1])
+        invariant 0 <= lo && lo <= hi && hi <= len(name)
+        invariant is_char_boundary(name, lo) && is_char_boundary(name, hi)
+        invariant len(name) > 0 && 33 <= name[len(name) - 1] ==> hi == len(name)
+        decreases hi - lo
+    { hi = hi - 1; }
+    return (lo, hi);
+}
+
+pub fn font_key(name: str) -> String ! alloc
+    requires len(name) <= 1048576
+    ensures len(result) <= len(name)
+    ensures len(name) > 0 && 33 <= name[0] && 33 <= name[len(name) - 1] ==> len(result) == len(name)
+{
+    let bounds: (i64, i64) = trim(name);
+    let hi: i64 = bounds.1;
+    let mut run: i64 = bounds.0;
+    let mut i: i64 = run;
+    let mut out: String = string_with_capacity(hi - run);
+    while i < hi
+        invariant bounds.0 <= run && run <= i && i <= hi
+        invariant is_char_boundary(name, run)
+        invariant len(out) == run - bounds.0
+        decreases hi - i
+    {
+        let byte: i64 = name[i];
+        if 65 <= byte && byte <= 90 {
+            out = string_push_str(move out, subview(name, run, i));
+            out = string_push_char(move out, lower(byte));
+            run = i + 1;
+        }
+        i = i + 1;
+    }
+    out = string_push_str(move out, subview(name, run, hi));
+    return move out;
+}
+
+fn same_key(family: str, key: str, lo: i64, hi: i64) -> bool
+    requires 0 <= lo && lo <= hi && hi <= len(key)
+{
+    let bounds: (i64, i64) = trim(family);
+    let start: i64 = bounds.0;
+    let width: i64 = hi - lo;
+    if bounds.1 - start != width { return false; }
+    let mut j: i64 = 0;
+    while j < width
+        invariant 0 <= j && j <= width
+        decreases width - j
+    {
+        if lower(family[start + j]) != lower(key[lo + j]) { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+pub fn font_has(installed: Vec<String>, key: str) -> i64
+    ensures result == 0 || result == 1
+    ensures len(installed) == 0 ==> result == 0
+    ensures (exists k in 0..len(installed): string_eq(installed[k], key)) ==> result == 1
+{
+    let bounds: (i64, i64) = trim(key);
+    let mut i: i64 = 0;
+    while i < len(installed)
+        invariant 0 <= i && i <= len(installed)
+        invariant forall k in 0..i: !string_eq(installed[k], key)
+        decreases len(installed) - i
+    {
+        if string_eq(vec_get::<String>(installed, i), key) { return 1; }
+        if same_key(vec_get::<String>(installed, i), key, bounds.0, bounds.1) { return 1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn absent(installed: Vec<String>, key: str) -> i64
+    ensures result == 0 || result == 1
+    ensures len(installed) == 0 ==> result == 1
+    ensures (exists k in 0..len(installed): string_eq(installed[k], key)) ==> result == 0
+{
+    return 1 - font_has(installed, key);
+}

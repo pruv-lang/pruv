@@ -1,0 +1,106 @@
+fn comes_before(created: Vec<String>, ids: Vec<String>, a: i64, b: i64) -> bool
+  requires len(created) == len(ids) && 0 <= a && a < len(ids) && 0 <= b && b < len(ids)
+{
+    let by_created: i64 = str_cmp(vec_get::<String>(created, a), vec_get::<String>(created, b));
+    if by_created != 0 {
+        return by_created < 0;
+    }
+    let by_id: i64 = str_cmp(vec_get::<String>(ids, a), vec_get::<String>(ids, b));
+    if by_id != 0 {
+        return by_id < 0;
+    }
+    return a < b;
+}
+
+pub fn candidate_order(created: Vec<String>, ids: Vec<String>) -> Vec<i64> ! alloc
+  requires len(created) == len(ids) && len(ids) <= 64
+  ensures len(result) == len(ids)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(ids)
+{
+    let n: usize = usize(len(ids));
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, i64(n));
+    let mut at: usize = 0;
+    while at < n
+      invariant at <= n && len(out) == i64(at)
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i64(n)
+      decreases n - at
+    {
+        out = vec_push::<i64>(move out, i64(at));
+        at = at + 1;
+    }
+    at = 0;
+    while at < n
+      invariant at <= n && len(out) == i64(n)
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i64(n)
+      decreases n - at
+    {
+        let mut best: usize = at;
+        let mut scan: usize = at + 1;
+        while scan < n
+          invariant at <= best && best < scan && scan <= n && len(out) == i64(n)
+          invariant forall k in 0..len(out): 0 <= out[k] && out[k] < i64(n)
+          decreases n - scan
+        {
+            if comes_before(created, ids, vec_get::<i64>(out, i64(scan)), vec_get::<i64>(out, i64(best))) {
+                best = scan;
+            }
+            scan = scan + 1;
+        }
+        let best_index: i64 = i64(best);
+        let at_index: i64 = i64(at);
+        let picked: i64 = vec_get::<i64>(out, best_index);
+        let displaced: i64 = vec_get::<i64>(out, at_index);
+        let old_best: i64 = replace(inout out[best_index], displaced);
+        let old_at: i64 = replace(inout out[at_index], picked);
+        at = at + 1;
+    }
+    return move out;
+}
+
+pub fn folder_pick(paths: Vec<String>, project_path: str) -> i64
+  requires len(paths) <= 4096
+  ensures -1 <= result && result < len(paths)
+  ensures result >= 0 ==> string_eq(paths[result], project_path)
+  ensures forall k in 0..len(paths): (result < 0 || k < result) ==> !string_eq(paths[k], project_path)
+{
+    let n: usize = usize(len(paths));
+    let mut at: usize = 0;
+    while at < n
+      invariant at <= n
+      invariant forall k in 0..i64(at): !string_eq(paths[k], project_path)
+      decreases n - at
+    {
+        if string_eq(vec_get::<String>(paths, i64(at)), project_path) {
+            return i64(at);
+        }
+        at = at + 1;
+    }
+    return -1;
+}
+
+pub fn candidate_flags(order: Vec<i64>, folder_idx: Vec<i64>, any_within: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(order) <= 64 && len(folder_idx) == len(any_within)
+  ensures len(result) <= len(order)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(folder_idx) && folder_idx[result[k]] >= 0 && any_within[result[k]] == 1
+  ensures len(order) > 0 && 0 <= order[0] && order[0] < len(folder_idx) && folder_idx[order[0]] >= 0 && any_within[order[0]] == 1 ==> len(result) > 0 && result[0] == order[0]
+{
+    let n: usize = usize(len(order));
+    let projects: i64 = len(folder_idx);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut at: usize = 0;
+    while at < n
+      invariant at <= n && len(out) <= i64(at)
+      invariant forall k in 0..len(out): 0 <= out[k] && out[k] < projects && folder_idx[out[k]] >= 0 && any_within[out[k]] == 1
+      invariant at > 0 && 0 <= order[0] && order[0] < projects && folder_idx[order[0]] >= 0 && any_within[order[0]] == 1 ==> len(out) > 0 && out[0] == order[0]
+      decreases n - at
+    {
+        let project: i64 = vec_get::<i64>(order, i64(at));
+        if 0 <= project && project < projects
+            && vec_get::<i64>(folder_idx, project) >= 0 && vec_get::<i64>(any_within, project) == 1 {
+            out = vec_push::<i64>(move out, project);
+        }
+        at = at + 1;
+    }
+    return move out;
+}

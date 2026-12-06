@@ -1,0 +1,66 @@
+// LMAP-EQ: copied unchanged from bench/l3/pathcmp/pieces.pruv (LMAP-Y, Lair 657ef63e path-compare.ts rootOf):
+// is_sep, run_end, win32_root (Node win32.parse(path).root length). Only is_sep and win32_root are made pub (root.pruv calls win32_root; its contract names is_sep).
+
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+// End of the run of non-separators (or of separators when `seps`) that starts at i.
+fn run_end(v: str, windows: bool, seps: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(v)
+  ensures i <= result && result <= len(v)
+  ensures result < len(v) ==> is_sep(windows, v[result]) != seps
+  ensures i < len(v) && is_sep(windows, v[i]) == seps ==> result > i
+{
+  let mut j: i64 = i;
+  while j < len(v) && is_sep(windows, v[j]) == seps
+    invariant i <= j && j <= len(v)
+    decreases len(v) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+// win32.parse(path).root length (Node lib/path.js).
+pub fn win32_root(v: str) -> i64
+  ensures 0 <= result && result <= len(v)
+  ensures len(v) > 0 && is_sep(true, v[0]) ==> result >= 1
+  ensures len(v) > 0 && !is_sep(true, v[0]) ==> result == 0 || result == 2 || result == 3
+{
+  let n: i64 = len(v);
+  if n == 0 {
+    return 0;
+  }
+  if n == 1 {
+    if is_sep(true, v[0]) {
+      return 1;
+    }
+    return 0;
+  }
+  if is_sep(true, v[0]) {
+    if !is_sep(true, v[1]) {
+      return 1;
+    }
+    let server: i64 = run_end(v, true, false, 2);
+    if server == 2 || server == n {
+      return 1;
+    }
+    let gap: i64 = run_end(v, true, true, server);
+    if gap == n {
+      return 1;
+    }
+    let share: i64 = run_end(v, true, false, gap);
+    if share == n {
+      return n;
+    }
+    return share + 1;
+  }
+  if ((65 <= v[0] && v[0] <= 90) || (97 <= v[0] && v[0] <= 122)) && v[1] == 58 {
+    if n >= 3 && is_sep(true, v[2]) {
+      return 3;
+    }
+    return 2;
+  }
+  return 0;
+}

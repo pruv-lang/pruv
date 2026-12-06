@@ -1,0 +1,107 @@
+pub fn remote_text_total_max() -> i64
+    ensures result == 20000
+{
+    return 20000;
+}
+
+fn is_lead(byte: i64) -> bool
+    ensures result == (byte < 128 || byte >= 192)
+{
+    return byte < 128 || byte >= 192;
+}
+
+pub fn code_points(text: str) -> i64
+    requires len(text) <= 1048576
+    ensures 0 <= result && result <= len(text)
+    ensures len(text) > 0 && (text[0] < 128 || text[0] >= 192) ==> result >= 1
+    ensures (forall k in 0..len(text): text[k] < 128) ==> result == len(text)
+{
+    let n: i64 = len(text);
+    let mut i: i64 = 0;
+    let mut count: i64 = 0;
+    while i < n
+        invariant 0 <= count && count <= i && i <= n
+        invariant i > 0 && (text[0] < 128 || text[0] >= 192) ==> count >= 1
+        invariant (forall k in 0..n: text[k] < 128) ==> count == i
+        decreases n - i
+    {
+        if is_lead(text[i]) { count = count + 1; }
+        i = i + 1;
+    }
+    return count;
+}
+
+pub fn merge_verdict(has_last: bool, started: bool, last_is_text: bool, input_is_text: bool, last_count: i64, added: i64, max: i64) -> i64
+    requires 0 <= last_count && last_count <= 1000000000000
+    requires 0 <= added && added <= 1000000000000
+    requires 0 <= max && max <= 1000000000000
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (has_last && !started && last_is_text && input_is_text && last_count + added <= max)
+{
+    if has_last && !started && last_is_text && input_is_text && last_count + added <= max {
+        return 1;
+    }
+    return 0;
+}
+
+// The first omitted lead byte, or the whole byte length when the text fits.
+fn preview_end(text: str, max_points: i64) -> i64
+    requires len(text) <= 1048576 && 0 <= max_points
+    ensures 0 <= result && result <= len(text)
+    ensures result >= max_points || result == len(text)
+    ensures is_char_boundary(text, result)
+    ensures max_points >= len(text) ==> result == len(text)
+    ensures max_points == 0 && len(text) > 0 && (text[0] < 128 || text[0] >= 192) ==> result == 0
+    ensures (forall k in 0..len(text): text[k] < 128) ==> ((len(text) <= max_points && result == len(text)) || (len(text) > max_points && result == max_points))
+{
+    let n: i64 = len(text);
+    let mut i: i64 = 0;
+    let mut count: i64 = 0;
+    while i < n
+        invariant 0 <= count && count <= i && i <= n && count <= max_points
+        invariant (forall k in 0..n: text[k] < 128) ==> count == i
+        invariant max_points == 0 && n > 0 && (text[0] < 128 || text[0] >= 192) ==> i == 0
+        decreases n - i
+    {
+        if is_lead(text[i]) {
+            if count == max_points { return i; }
+            count = count + 1;
+        }
+        i = i + 1;
+    }
+    return n;
+}
+
+pub fn preview(text: str, max_points: i64) -> String ! alloc
+    requires len(text) <= 1048576 && 0 <= max_points
+    ensures len(result) <= len(text) + 3
+    ensures len(text) == 0 ==> len(result) == 0
+    ensures len(text) > 0 && (text[0] < 128 || text[0] >= 192) ==> len(result) > 0
+    ensures max_points >= len(text) ==> len(result) == len(text)
+    ensures max_points == 0 && len(text) > 0 && (text[0] < 128 || text[0] >= 192) ==> len(result) == 3
+    ensures (forall k in 0..len(text): text[k] < 128) ==> ((len(text) <= max_points && len(result) == len(text)) || (len(text) > max_points && len(result) == max_points + 3))
+{
+    let end: i64 = preview_end(text, max_points);
+    if end == len(text) { return string_from(text); }
+    let shown: String = string_from(subview(text, 0, end));
+    return string_push_str(move shown, "…");
+}
+
+pub fn preview_cut(text: str, max_points: i64) -> i64
+    requires len(text) <= 1048576 && 0 <= max_points
+    ensures 0 <= result && result <= 1
+    ensures max_points >= len(text) ==> result == 0
+    ensures max_points == 0 && len(text) > 0 && (text[0] < 128 || text[0] >= 192) ==> result == 1
+    ensures (forall k in 0..len(text): text[k] < 128) ==> ((result == 1) == (max_points < len(text)))
+{
+    if preview_end(text, max_points) < len(text) { return 1; }
+    return 0;
+}
+
+pub fn is_release(kind: i64, phase: i64) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (kind == 1 && phase == 1)
+{
+    if kind == 1 && phase == 1 { return 1; }
+    return 0;
+}

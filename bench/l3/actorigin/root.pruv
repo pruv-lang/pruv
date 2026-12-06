@@ -1,0 +1,84 @@
+pub fn window_origin_code(has_page: bool) -> i64
+    ensures has_page ==> result == 1
+    ensures !has_page ==> result == 0
+{
+    if has_page { return 1; }
+    return 0;
+}
+
+fn origin_window() -> i64
+    ensures result == 0
+{ return 0; }
+
+fn origin_not_connected() -> i64
+    ensures result == 1
+{ return 1; }
+
+fn origin_participant() -> i64
+    ensures result == 2
+{ return 2; }
+
+fn origin_view_only() -> i64
+    ensures result == 3
+{ return 3; }
+
+fn origin_live() -> i64
+    ensures result == 4
+{ return 4; }
+
+fn origin_registry() -> i64
+    ensures result == 5
+{ return 5; }
+
+pub fn origin_verdict(
+    via_local: bool,
+    host_on: bool,
+    has_state: bool,
+    has_device: bool,
+    device_revoked: bool,
+    has_live: bool,
+    live_revoked: bool,
+    web_credential: bool,
+    last_rev_zero: bool,
+    has_person: bool,
+    device_full: bool,
+    live_full: bool
+) -> i64
+    ensures via_local ==> result == 0
+    ensures !via_local && (!host_on || !has_state || !has_device || device_revoked) ==> result == 1
+    ensures !via_local && !(!host_on || !has_state || !has_device || device_revoked) && has_live && live_revoked ==> result == 1
+    ensures !via_local && !(!host_on || !has_state || !has_device || device_revoked)
+        && !(has_live && live_revoked) && !has_live && web_credential ==> result == 1
+    ensures !via_local && !(!host_on || !has_state || !has_device || device_revoked)
+        && !(has_live && live_revoked)
+        && !(!has_live && web_credential) && !has_live && last_rev_zero ==> result == 1
+    ensures !via_local && !(!host_on || !has_state || !has_device || device_revoked)
+        && !(has_live && live_revoked)
+        && !(!has_live && web_credential)
+        && !(!has_live && last_rev_zero) && has_person ==> result == 2
+    ensures !via_local && !(!host_on || !has_state || !has_device || device_revoked)
+        && !(has_live && live_revoked)
+        && !(!has_live && web_credential)
+        && !(!has_live && last_rev_zero) && !has_person && (!device_full || (has_live && !live_full)) ==> result == 3
+    ensures !via_local && !(!host_on || !has_state || !has_device || device_revoked)
+        && !(has_live && live_revoked)
+        && !(!has_live && web_credential)
+        && !(!has_live && last_rev_zero) && !has_person
+        && !(!device_full || (has_live && !live_full)) && has_live ==> result == 4
+    ensures !via_local && !(!host_on || !has_state || !has_device || device_revoked)
+        && !(has_live && live_revoked)
+        && !(!has_live && web_credential)
+        && !(!has_live && last_rev_zero) && !has_person
+        && !(!device_full || (has_live && !live_full)) && !has_live ==> result == 5
+    ensures 0 <= result && result <= 5
+{
+    if via_local { return origin_window(); }
+    if !host_on || !has_state || !has_device || device_revoked { return origin_not_connected(); }
+    if has_live && live_revoked { return origin_not_connected(); }
+    if !has_live && web_credential { return origin_not_connected(); }
+    if !has_live && last_rev_zero { return origin_not_connected(); }
+    if has_person { return origin_participant(); }
+    if !device_full || (has_live && !live_full) { return origin_view_only(); }
+    if has_live { return origin_live(); }
+    return origin_registry();
+}

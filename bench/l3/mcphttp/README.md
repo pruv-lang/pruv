@@ -22,3 +22,19 @@ is a host property, not a Pruv one. Hand Rust walks bytes as `u8` / `usize` (LMA
 (D main door, W webhook door, N real `attach`) over raw sockets, and hash-asserted excerpts for the unit rows. `harness.rs` is the host
 simulation: it calls the entries in ladder order from the judge's host facts. Wire format: `WIRE.md`. `lair-copy/` holds the pinned TS file.
 Smoke cells are labelled smoke only (no perf gate), owed to REMEAS-n.
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 3.0-3.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | hook_path_pick L | 1.007 (0.987-1.024) | noise band (over median) |
+| rs/rust | content_type_is_json M | 1.003 (0.974-1.026) | noise band (over median) |
+| rs/rust | names_equal L | 1.280 (1.277-1.312) | over hand in every run |
+| rs/rust | admit_verdict+call_precheck tiny | 1.003 (0.996-1.024) | noise band (over median) |
+| rs/llvm | hook_path_pick L | 1.001 (0.992-1.028) | noise band (over median) |
+| rs/llvm | content_type_is_json M | 1.014 (0.981-1.041) | noise band (over median) |
+| rs/llvm | names_equal L | 4.253 (3.516-4.370) | over hand in every run |
+| rs/llvm | admit_verdict+call_precheck tiny | 7.987 (7.579-8.057) | over hand in every run |

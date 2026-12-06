@@ -29,3 +29,17 @@ UTF-8 bytes. Text passes between entries as `str` and owned results as `String`.
 The entry formatter's worst-case builder bound and the maximum window budget follow the
 Pruv string catalog's 2^40 byte limit. The window adds units with signed saturation for
 counts beyond its i64 result range.
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 2.1-2.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | activity_window L | 1.002 (0.993-1.020) | noise band (over median) |
+| rs/rust | entry_text M | 0.860 (0.849-0.866) | at or under hand |
+| rs/rust | clip_len M | 1.028 (1.017-1.041) | over hand in every run |
+| rs/llvm | activity_window L | 1.072 (1.050-1.076) | over hand in every run |
+| rs/llvm | entry_text M | 1.062 (1.030-1.071) | over hand in every run |
+| rs/llvm | clip_len M | 1.023 (1.021-1.037) | over hand in every run |

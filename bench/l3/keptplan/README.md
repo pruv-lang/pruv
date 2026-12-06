@@ -48,3 +48,17 @@ ranges only; no per-element `forall`.
 without `--lair-copy` the file is read from `/Users/spica4345/Projects/lair` at `33d3e35c`). Files: `hand/keptplan.rs`,
 `root.pruv`, `pruv.json`, `harness.rs`, `judge.mjs`, `run.py`. Hand Rust has no byte walk (flags and codes only), so
 nothing is widened to `i64` beyond the entry boundary (LMAPHE-S1).
+
+## Perf (PC Linux, REMEAS-11, K=5)
+
+Measured 2026-12-06 on main 2437b2e7, perf mode of run.py (15 rounds); WSL 1-min load 1.5-2.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | item_verdict_tiny | 0.963 (0.959-0.979) | at or under hand |
+| rs/rust | write_gate_tiny | 1.011 (0.967-1.031) | noise band (over median) |
+| rs/rust | item_verdict_M | 1.001 (0.950-1.037) | noise band (over median) |
+| rs/llvm | item_verdict_tiny | 1.707 (1.660-1.724) | over hand in every run |
+| rs/llvm | write_gate_tiny | 1.042 (1.033-1.076) | over hand in every run |
+| rs/llvm | item_verdict_M | 1.035 (1.018-1.043) | over hand in every run |

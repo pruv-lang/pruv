@@ -1,0 +1,527 @@
+// LMAP-EQ: src/backend/broad-scope.ts at Lair 5ee126a9, the decision half, ported from hand/broadscope.rs with the same
+// shape (see that file for the TS line of each fn). Callees copied unchanged: form.pruv (pathcmp windows_form) and
+// winroot.pruv (pathcmp win32_root).
+// Paths are canonical (absolute, resolved); the platform is a code (0 win32, 1 darwin, 2 linux, else other); case
+// folding is ASCII (KD-1) and darwin bytes are compared as given (KD-2). Strings are UTF-8 `str` read as bytes; every cut
+// point is an ASCII byte (the is_char_boundary tests are spelled out for the prover and always true at run time).
+// A contract cannot call a fn with a str parameter (LMAPEI-C2) or a private fn, so the exact byte rules are spelled with
+// the pub int helpers byte_eq / is_sep. A Vec<String> element has no proven length bound, so the loops over folders test
+// `len(...) <= MAX_PATH` before the call (always true for real paths; the hand loop has no such test, as in pathcmp).
+mod form;
+mod winroot;
+
+const MAX_PATH: i64 = 1073741824;
+
+pub fn broad_ttl_ms() -> i64
+  ensures result == 30000
+{
+  return 30000;
+}
+
+pub fn broad_cache_max() -> i64
+  ensures result == 256
+{
+  return 256;
+}
+
+fn folds(platform: i64) -> bool
+  ensures result == (platform == 1 || platform == 0)
+{
+  return platform == 1 || platform == 0;
+}
+
+// folded (27): ASCII lower case on darwin / win32, else a copy.
+pub fn folded(path: str, platform: i64) -> String ! alloc
+  requires len(path) <= MAX_PATH
+  ensures len(result) == len(path)
+  ensures platform != 0 && platform != 1 ==> (forall k in 0..len(path): result[k] == path[k])
+{
+  if !folds(platform) {
+    return string_from(path);
+  }
+  let n: i64 = len(path);
+  let mut out: String = string_with_capacity(n);
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= run && run <= i && i <= n
+    invariant is_char_boundary(path, run)
+    invariant len(out) == run
+    decreases n - i
+  {
+    let c: i64 = path[i];
+    if c >= 65 && c <= 90 && is_char_boundary(path, i) && is_char_boundary(path, i + 1) {
+      out = string_push_str(move out, subview(path, run, i));
+      out = string_push_char(move out, c + 32);
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(path, run, n));
+  return move out;
+}
+
+// x is c or the ASCII upper case of c (c lower case): lower(x) == c.
+pub fn fold_is(x: i64, c: i64) -> bool
+  ensures result == (x == c || (65 <= x && x <= 90 && x + 32 == c))
+{
+  return x == c || (65 <= x && x <= 90 && x + 32 == c);
+}
+
+pub fn byte_eq(x: i64, y: i64, fold: bool) -> bool
+  ensures result == (x == y || (fold && (fold_is(x, y) || fold_is(y, x))))
+{
+  return x == y || (fold && (fold_is(x, y) || fold_is(y, x)));
+}
+
+// The first r bytes of root and path agree (ASCII case ignored when fold).
+fn prefix_eq(root: str, path: str, r: i64, fold: bool) -> bool
+  requires 0 <= r && r <= len(root) && r <= len(path)
+  ensures result == (forall k in 0..r: byte_eq(root[k], path[k], fold))
+{
+  let mut k: i64 = 0;
+  while k < r
+    invariant 0 <= k && k <= r
+    invariant forall j in 0..k: byte_eq(root[j], path[j], fold)
+    decreases r - k
+  {
+    if !byte_eq(root[k], path[k], fold) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// withinKey (path-compare 98) with allowSame on keys compared under the fold, no folded copies.
+fn within_fold(root: str, path: str, fold: bool, sep: i64) -> bool
+  ensures result == ((len(root) == len(path) && (forall k in 0..len(root): byte_eq(root[k], path[k], fold)))
+    || (len(root) > 0 && root[len(root) - 1] == sep && len(root) <= len(path)
+        && (forall k in 0..len(root): byte_eq(root[k], path[k], fold)))
+    || (len(root) < len(path) && (forall k in 0..len(root): byte_eq(root[k], path[k], fold)) && path[len(root)] == sep))
+{
+  let r: i64 = len(root);
+  let p: i64 = len(path);
+  if r == p && prefix_eq(root, path, r, fold) {
+    return true;
+  }
+  if r > 0 && root[r - 1] == sep {
+    return r <= p && prefix_eq(root, path, r, fold);
+  }
+  return r < p && prefix_eq(root, path, r, fold) && path[r] == sep;
+}
+
+// inside (28) = withinPath(folded(root), folded(path)): win32 compares the windowsForm keys (None is outside).
+pub fn inside(root: str, path: str, platform: i64) -> bool ! alloc
+  requires len(root) <= MAX_PATH && len(path) <= MAX_PATH
+  ensures platform != 0 ==> result == ((len(root) == len(path)
+      && (forall k in 0..len(root): byte_eq(root[k], path[k], platform == 1)))
+    || (len(root) > 0 && root[len(root) - 1] == 47 && len(root) <= len(path)
+        && (forall k in 0..len(root): byte_eq(root[k], path[k], platform == 1)))
+    || (len(root) < len(path) && (forall k in 0..len(root): byte_eq(root[k], path[k], platform == 1))
+        && path[len(root)] == 47))
+  ensures platform == 0 && len(path) >= 4 && crate::form::is_sep(path[0]) && crate::form::is_sep(path[1])
+    && path[2] == 46 && crate::form::is_sep(path[3]) ==> !result
+{
+  if platform == 0 {
+    let a: Option<String> = crate::form::windows_form(root);
+    let b: Option<String> = crate::form::windows_form(path);
+    match a {
+      None => {
+        return false;
+      },
+      Some(x) => {
+        match b {
+          None => {
+            return false;
+          },
+          Some(y) => {
+            return within_fold(x, y, true, 92);
+          }
+        }
+      }
+    }
+  }
+  return within_fold(root, path, folds(platform), 47);
+}
+
+// `/^\/volumes(\/[^/]+)?\/?$/` on the folded path (darwin).
+fn volume_form(path: str) -> bool
+  ensures result ==> len(path) >= 8 && path[0] == 47
+  ensures len(path) == 8 && path[0] == 47 && fold_is(path[1], 118) && fold_is(path[2], 111) && fold_is(path[3], 108)
+    && fold_is(path[4], 117) && fold_is(path[5], 109) && fold_is(path[6], 101) && fold_is(path[7], 115) ==> result
+{
+  let n: i64 = len(path);
+  if n < 8 || !prefix_eq("/volumes", path, 8, true) {
+    return false;
+  }
+  if n == 8 || (n == 9 && path[8] == 47) {
+    return true;
+  }
+  if path[8] != 47 {
+    return false;
+  }
+  let mut j: i64 = 9;
+  while j < n && path[j] != 47
+    invariant 9 <= j && j <= n
+    decreases n - j
+  {
+    j = j + 1;
+  }
+  return j > 9 && (j == n || j + 1 == n);
+}
+
+// isDriveRoot (55): the path (win32: its windowsForm) is its own parse root.
+pub fn is_drive_root(path: str, platform: i64) -> bool ! alloc
+  requires len(path) <= MAX_PATH
+  ensures platform != 0 ==> result == (len(path) == 0 || (len(path) == 1 && path[0] == 47))
+{
+  if platform == 0 {
+    match crate::form::windows_form(path) {
+      Some(form) => {
+        return crate::winroot::win32_root(form) == len(form);
+      },
+      None => {
+        return false;
+      }
+    }
+  }
+  return len(path) == 0 || (len(path) == 1 && path[0] == 47);
+}
+
+// wideKind (42): 1 drive, 2 home, 0 none.
+pub fn wide_kind(path: str, home: str, platform: i64) -> i64 ! alloc
+  requires len(path) <= MAX_PATH && len(home) <= MAX_PATH
+  ensures 0 <= result && result <= 2
+  ensures platform != 0 && platform != 1 ==> (result == 1) == (len(path) == 0 || (len(path) == 1 && path[0] == 47))
+  ensures platform == 1 && len(path) == 8 && path[0] == 47 && fold_is(path[1], 118) && fold_is(path[2], 111)
+    && fold_is(path[3], 108) && fold_is(path[4], 117) && fold_is(path[5], 109) && fold_is(path[6], 101)
+    && fold_is(path[7], 115) ==> result == 1
+{
+  let volume: bool = platform == 1 && volume_form(path);
+  if is_drive_root(path, platform) || volume {
+    return 1;
+  }
+  if inside(path, home, platform) {
+    return 2;
+  }
+  return 0;
+}
+
+pub fn too_wide_folder(path: str, home: str, platform: i64) -> bool ! alloc
+  requires len(path) <= MAX_PATH && len(home) <= MAX_PATH
+  ensures platform != 0 && platform != 1 && len(path) == 1 && path[0] == 47 ==> result
+{
+  return wide_kind(path, home, platform) != 0;
+}
+
+// systemFolderOf (61): index of the first system folder holding the path, -1 when none.
+pub fn system_folder_index(path: str, folders: Vec<String>, platform: i64) -> i64 ! alloc
+  requires len(path) <= MAX_PATH
+  ensures -1 <= result && result < len(folders)
+  ensures len(folders) == 0 ==> result == -1
+{
+  let mut i: i64 = 0;
+  while i < len(folders)
+    invariant 0 <= i && i <= len(folders)
+    decreases len(folders) - i
+  {
+    if len(vec_get::<String>(folders, i)) <= MAX_PATH && inside(vec_get::<String>(folders, i), path, platform) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// PSEUDO_FILESYSTEMS (66): linux /proc /sys /dev /run, darwin /dev, none elsewhere.
+fn pseudo_count(platform: i64) -> i64
+  ensures 0 <= result && result <= 4
+  ensures (result == 0) == (platform != 1 && platform != 2)
+  ensures platform == 1 ==> result == 1
+  ensures platform == 2 ==> result == 4
+{
+  if platform == 2 {
+    return 4;
+  }
+  if platform == 1 {
+    return 1;
+  }
+  return 0;
+}
+
+fn pseudo_root(i: i64) -> str
+  requires 0 <= i && i < 4
+  ensures 4 <= len(result) && len(result) <= 5
+  ensures i == 0 ==> len(result) == 4 && result[0] == 47 && result[1] == 100 && result[2] == 101 && result[3] == 118
+{
+  if i == 0 {
+    return "/dev";
+  }
+  if i == 1 {
+    return "/proc";
+  }
+  if i == 2 {
+    return "/sys";
+  }
+  return "/run";
+}
+
+// pseudoFilesystemOf (71).
+pub fn pseudo_filesystem_of(path: str, platform: i64) -> bool ! alloc
+  requires len(path) <= MAX_PATH
+  ensures platform != 1 && platform != 2 ==> !result
+  ensures (platform == 1 || platform == 2) && len(path) == 4 && path[0] == 47 && path[1] == 100 && path[2] == 101
+    && path[3] == 118 ==> result
+{
+  let n: i64 = pseudo_count(platform);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant i == 0 || !((platform == 1 || platform == 2) && len(path) == 4 && path[0] == 47 && path[1] == 100
+      && path[2] == 101 && path[3] == 118)
+    decreases n - i
+  {
+    let root: str = pseudo_root(i);
+    if inside(root, path, platform) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// broadKind (80): drive / home, then system, then secret (host flag), else 0.
+pub fn broad_kind(path: str, home: str, folders: Vec<String>, secret: bool, platform: i64) -> i64 ! alloc
+  requires len(path) <= MAX_PATH && len(home) <= MAX_PATH
+  ensures 0 <= result && result <= 4
+  ensures result == 4 ==> secret
+  ensures secret ==> result != 0
+  ensures len(folders) == 0 && !secret && result != 0 ==> result <= 2
+{
+  let wide: i64 = wide_kind(path, home, platform);
+  if wide != 0 {
+    return wide;
+  }
+  if system_folder_index(path, folders, platform) >= 0 {
+    return 3;
+  }
+  if secret {
+    return 4;
+  }
+  return 0;
+}
+
+// holdsData (88): data is the host's resolved data folder.
+pub fn holds_data(path: str, data: str, platform: i64) -> bool ! alloc
+  requires len(path) <= MAX_PATH && len(data) <= MAX_PATH
+  ensures platform != 0 && len(path) == len(data) && (forall k in 0..len(path): path[k] == data[k]) ==> result
+{
+  return inside(path, data, platform);
+}
+
+// checkBroad (104): -1 pseudo, -2 data folder, -3 consent missing, else the broad kind (0 none).
+// consent: 0 none, else human / inherited.
+pub fn check_broad_code(path: str, data: str, home: str, folders: Vec<String>, secret: bool, consent: i64,
+  platform: i64) -> i64 ! alloc
+  requires len(path) <= MAX_PATH && len(data) <= MAX_PATH && len(home) <= MAX_PATH
+  ensures -3 <= result && result <= 4
+  ensures result > 0 ==> consent != 0
+  ensures result == -3 ==> consent == 0
+  ensures platform != 1 && platform != 2 ==> result != -1
+  ensures platform != 0 && platform != 1 && platform != 2 && len(path) == len(data)
+    && (forall k in 0..len(path): path[k] == data[k]) ==> result == -2
+{
+  if pseudo_filesystem_of(path, platform) {
+    return -1;
+  }
+  if inside(data, path, platform) {
+    return -2;
+  }
+  let kind: i64 = broad_kind(path, home, folders, secret, platform);
+  if kind == 0 {
+    if inside(path, data, platform) {
+      return -2;
+    }
+    return 0;
+  }
+  if consent == 0 {
+    return -3;
+  }
+  return kind;
+}
+
+// sharedFolders (124): refresh the home / system folder snapshot when absent or at least TTL old.
+pub fn shared_refresh(has: bool, age_ms: i64) -> bool
+  ensures result == (!has || age_ms >= 30000)
+{
+  return !has || age_ms >= broad_ttl_ms();
+}
+
+// computeBroad (130).
+pub fn compute_broad(path: str, home: str, folders: Vec<String>, secret: bool, platform: i64) -> bool ! alloc
+  requires len(path) <= MAX_PATH && len(home) <= MAX_PATH
+  ensures secret ==> result
+  ensures platform != 0 && platform != 1 && len(path) == 1 && path[0] == 47 ==> result
+{
+  return too_wide_folder(path, home, platform) || system_folder_index(path, folders, platform) >= 0 || secret;
+}
+
+// isBroadRoot (154) cache step after the neutral test: 1 use the cached value, 2 compute then clear and set,
+// 3 compute then set. age_ms = now - cached.at (only read when hit), size = cache size.
+pub fn cache_verdict(age_ms: i64, size: i64, hit: bool) -> i64
+  ensures (result == 1) == (hit && age_ms < 30000)
+  ensures (result == 2) == (!(hit && age_ms < 30000) && size >= 256)
+  ensures (result == 3) == (!(hit && age_ms < 30000) && size < 256)
+{
+  if hit && age_ms < broad_ttl_ms() {
+    return 1;
+  }
+  if size >= broad_cache_max() {
+    return 2;
+  }
+  return 3;
+}
+
+// registerNeutralFolder (141): index of a registered folder that is the same folder (inside both ways), -1 when
+// none; the host pushes the path when -1.
+pub fn neutral_index(folders: Vec<String>, path: str, platform: i64) -> i64 ! alloc
+  requires len(path) <= MAX_PATH
+  ensures -1 <= result && result < len(folders)
+  ensures len(folders) == 0 ==> result == -1
+{
+  let mut i: i64 = 0;
+  while i < len(folders)
+    invariant 0 <= i && i <= len(folders)
+    decreases len(folders) - i
+  {
+    if len(vec_get::<String>(folders, i)) <= MAX_PATH && inside(vec_get::<String>(folders, i), path, platform)
+      && inside(path, vec_get::<String>(folders, i), platform) {
+      return i;
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// isNeutralFolder (146).
+pub fn is_neutral_folder(folders: Vec<String>, path: str, platform: i64) -> bool ! alloc
+  requires len(path) <= MAX_PATH
+  ensures len(folders) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(folders)
+    invariant 0 <= i && i <= len(folders)
+    decreases len(folders) - i
+  {
+    if len(vec_get::<String>(folders, i)) <= MAX_PATH && inside(vec_get::<String>(folders, i), path, platform) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn join_sep(platform: i64) -> i64
+  ensures result == 92 || result == 47
+  ensures (result == 92) == (platform == 0)
+{
+  if platform == 0 {
+    return 92;
+  }
+  return 47;
+}
+
+// join(parent, name) on canonical parents and single names: one separator unless the built path is empty or ends with one.
+fn push_piece(take buf: String, part: str, sep: i64) -> String ! alloc
+  requires len(buf) <= MAX_PATH && len(part) <= MAX_PATH && (sep == 47 || sep == 92)
+  ensures len(buf) + len(part) <= len(result) && len(result) <= len(buf) + len(part) + 1
+{
+  let mut out: String = move buf;
+  let n: i64 = len(out);
+  if n > 0 && string_byte(out, n - 1) != sep {
+    out = string_push_char(move out, sep);
+  }
+  out = string_push_str(move out, part);
+  return move out;
+}
+
+// childSkip on the joined path: 1 pseudo, 2 secret (host flag), 3 firmlink (darwin /System/Volumes/Data), 4 data.
+fn skip_of(path: str, data: str, secret: bool, platform: i64) -> i64 ! alloc
+  requires len(path) <= MAX_PATH && len(data) <= MAX_PATH
+  ensures 0 <= result && result <= 4
+  ensures result == 2 ==> secret
+  ensures secret ==> result == 1 || result == 2
+  ensures result == 3 ==> platform == 1
+  ensures result == 4 ==> len(data) > 0
+  ensures platform != 1 && platform != 2 ==> result != 1
+{
+  if pseudo_filesystem_of(path, platform) {
+    return 1;
+  }
+  if secret {
+    return 2;
+  }
+  if platform == 1 && inside("/System/Volumes/Data", path, platform) {
+    return 3;
+  }
+  if len(data) > 0 && inside(data, path, platform) {
+    return 4;
+  }
+  return 0;
+}
+
+// childSkip (168).
+pub fn child_skip_code(parent: str, name: str, data: str, secret: bool, platform: i64) -> i64 ! alloc
+  requires len(parent) < MAX_PATH / 2 && len(name) < MAX_PATH / 2 && len(data) <= MAX_PATH
+  ensures 0 <= result && result <= 4
+  ensures result == 2 ==> secret
+  ensures secret ==> result == 1 || result == 2
+  ensures result == 3 ==> platform == 1
+  ensures result == 4 ==> len(data) > 0
+  ensures platform != 1 && platform != 2 ==> result != 1
+{
+  let mut path: String = string_with_capacity(len(parent) + len(name) + 1);
+  path = string_push_str(move path, parent);
+  path = push_piece(move path, name, join_sep(platform));
+  return skip_of(path, data, secret, platform);
+}
+
+// blockedPathIn (178): index of the first non-empty piece of rel (split on `\` and `/`) whose child skip fires, -1 when
+// none. secret_piece: the piece index the host's sensitive check flags (-1 none).
+pub fn blocked_piece_index(root: str, rel: str, data: str, secret_piece: i64, platform: i64) -> i64 ! alloc
+  requires len(root) <= MAX_PATH / 4 && len(rel) <= MAX_PATH / 4 && len(data) <= MAX_PATH
+  ensures -1 <= result && result <= len(rel)
+  ensures len(rel) == 0 ==> result == -1
+  ensures secret_piece < 0 && platform != 1 && platform != 2 && len(data) == 0 ==> result == -1
+{
+  let sep: i64 = join_sep(platform);
+  let n: i64 = len(rel);
+  let mut path: String = string_with_capacity(len(root) + n + 1);
+  path = string_push_str(move path, root);
+  let mut k: i64 = 0;
+  let mut i: i64 = 0;
+  while i <= n
+    invariant 0 <= i && i <= n + 1
+    invariant 0 <= k && k <= i
+    invariant len(root) <= len(path) && len(path) <= len(root) + 2 * i
+    decreases n + 1 - i
+  {
+    let mut j: i64 = i;
+    while j < n && rel[j] != 47 && rel[j] != 92
+      invariant i <= j && j <= n
+      decreases n - j
+    {
+      j = j + 1;
+    }
+    if j > i && is_char_boundary(rel, i) && is_char_boundary(rel, j) {
+      path = push_piece(move path, subview(rel, i, j), sep);
+      if skip_of(path, data, k == secret_piece, platform) != 0 {
+        return k;
+      }
+      k = k + 1;
+    }
+    i = j + 1;
+  }
+  return -1;
+}
