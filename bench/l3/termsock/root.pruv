@@ -1,0 +1,135 @@
+// Pure gates of Lair src/server/terminal-socket.ts (5f14b25b). Same structure as hand/termsock.rs.
+// Sockets, fs calls, timers, JSON.parse and timingSafeEqual stay on the host.
+
+pub fn max_sock_path(darwin: bool) -> i64
+  ensures darwin ==> result == 104
+  ensures !darwin ==> result == 108
+{
+  if darwin { return 104; }
+  return 108;
+}
+
+pub fn max_frame() -> i64
+  ensures result == 8388608
+{ return 8388608; }
+
+pub fn max_pending() -> i64
+  ensures result == 4
+{ return 4; }
+
+pub fn max_queue_bytes() -> i64
+  ensures result == 8388608
+{ return 8388608; }
+
+pub fn sock_path_ok(byte_len: i64, darwin: bool) -> bool
+  ensures result == (byte_len <= max_sock_path(darwin))
+{
+  return byte_len <= max_sock_path(darwin);
+}
+
+// 0 ok, 1 not a plain directory, 2 mode is not 0700, 3 owner differs.
+pub fn dir_code(is_symlink: bool, is_dir: bool, mode: i64, uid_known: bool, uid_equal: bool) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (is_symlink || !is_dir) ==> result == 1
+  ensures !(is_symlink || !is_dir) && (mode & 511) != 448 ==> result == 2
+  ensures !(is_symlink || !is_dir) && (mode & 511) == 448 && uid_known && !uid_equal ==> result == 3
+  ensures result == 0 ==> !is_symlink && is_dir && (mode & 511) == 448 && (!uid_known || uid_equal)
+{
+  if is_symlink || !is_dir { return 1; }
+  if (mode & 511) != 448 { return 2; }
+  if uid_known && !uid_equal { return 3; }
+  return 0;
+}
+
+// 0 ok, 1 symlink, 2 not a socket, 3 mode is not 0600, 4 owner differs.
+pub fn socket_file_code(is_symlink: bool, mode: i64, uid_known: bool, uid_equal: bool) -> i64
+  ensures 0 <= result && result <= 4
+  ensures is_symlink ==> result == 1
+  ensures !is_symlink && (mode & 61440) != 49152 ==> result == 2
+  ensures !is_symlink && (mode & 61440) == 49152 && (mode & 511) != 384 ==> result == 3
+  ensures !is_symlink && (mode & 61440) == 49152 && (mode & 511) == 384 && uid_known && !uid_equal ==> result == 4
+  ensures result == 0 ==> !is_symlink && (mode & 61440) == 49152 && (mode & 511) == 384 && (!uid_known || uid_equal)
+{
+  if is_symlink { return 1; }
+  if (mode & 61440) != 49152 { return 2; }
+  if (mode & 511) != 384 { return 3; }
+  if uid_known && !uid_equal { return 4; }
+  return 0;
+}
+
+pub fn secrets_match(left: str, right: str) -> bool
+  ensures result ==> len(left) == len(right) && len(left) > 0
+  ensures result ==> string_eq(left, right)
+  ensures len(left) != len(right) || len(left) == 0 ==> !result
+{
+  let a: ref [u8] = str_bytes(left);
+  let b: ref [u8] = str_bytes(right);
+  if len(a) != len(b) || len(a) == 0 { return false; }
+  let total: usize = usize(len(a));
+  let mut i: usize = 0;
+  while i < total
+    invariant i <= total && len(a) == len(b) && i64(total) == len(a)
+    invariant forall k in 0..i64(i): a[k] == b[k]
+    decreases total - i
+  {
+    if a[i] != b[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Index of the first newline at or after `from`, or -1.
+pub fn frame_end(buffer: str, from: usize) -> i64
+  requires from <= len(buffer)
+  ensures result == -1 || (i64(from) <= result && result < len(buffer) && buffer[result] == 10)
+  ensures result >= 0 ==> (forall k in i64(from)..result: buffer[k] != 10)
+  ensures result == -1 ==> (forall k in i64(from)..len(buffer): buffer[k] != 10)
+{
+  let bytes: ref [u8] = str_bytes(buffer);
+  let total: usize = usize(len(bytes));
+  let mut i: usize = from;
+  while i < total
+    invariant from <= i && i <= total && i64(total) == len(bytes) && len(bytes) == len(buffer)
+    invariant forall k in i64(from)..i64(i): buffer[k] != 10
+    decreases total - i
+  {
+    if bytes[i] == 10 { return i64(i); }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn frame_ok(byte_len: i64) -> bool
+  ensures result == (byte_len <= 8388608)
+{ return byte_len <= max_frame(); }
+
+// 0 accept, 1 payload is not an object, 2 t is not "hello", 3 secret is not a string, 4 epoch differs,
+// 5 secret differs.
+pub fn hello_code(payload_is_object: bool, t_is_hello: bool, secret_is_string: bool, epoch_equal: bool, secret_ok: bool) -> i64
+  ensures 0 <= result && result <= 5
+  ensures !payload_is_object ==> result == 1
+  ensures payload_is_object && !t_is_hello ==> result == 2
+  ensures payload_is_object && t_is_hello && !secret_is_string ==> result == 3
+  ensures payload_is_object && t_is_hello && secret_is_string && !epoch_equal ==> result == 4
+  ensures payload_is_object && t_is_hello && secret_is_string && epoch_equal && !secret_ok ==> result == 5
+  ensures result == 0 ==> payload_is_object && t_is_hello && secret_is_string && epoch_equal && secret_ok
+{
+  if !payload_is_object { return 1; }
+  if !t_is_hello { return 2; }
+  if !secret_is_string { return 3; }
+  if !epoch_equal { return 4; }
+  if !secret_ok { return 5; }
+  return 0;
+}
+
+pub fn enqueue_ok(queued: i64, bytes: i64) -> bool
+  requires 0 <= queued && queued <= 1099511627776
+  requires 0 <= bytes && bytes <= 1099511627776
+  ensures result == (bytes <= 8388608 && queued + bytes <= 8388608)
+{
+  return !(bytes > max_frame() || queued + bytes > max_queue_bytes());
+}
+
+pub fn accept_ok(pending: i64) -> bool
+  ensures result == (pending < 4)
+{ return pending < max_pending(); }

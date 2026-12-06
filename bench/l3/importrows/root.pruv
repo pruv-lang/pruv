@@ -1,0 +1,235 @@
+pub fn num_of(kind: i64, v: i64) -> i64
+  ensures (kind == 0 || kind == 1) ==> result == v
+  ensures (kind != 0 && kind != 1) ==> result == 0
+{
+    if kind == 0 || kind == 1 { return v; }
+    return 0;
+}
+
+pub fn same_site_code(raw: i64) -> i64
+  ensures 0 <= result && result <= 3
+{
+    if raw >= 0 && raw <= 2 { return raw; }
+    return 3;
+}
+
+pub fn firefox_same_site(has_raw: bool, same_site: i64, raw: i64) -> i64
+  ensures 0 <= result && result <= 3
+{
+    if has_raw && same_site == 1 && raw == 0 { return 3; }
+    return same_site_code(same_site);
+}
+
+pub fn chromium_has_domain(host_key: str) -> bool {
+    let bytes: ref [u8] = str_bytes(host_key);
+    return usize(len(bytes)) > 0 && u8(bytes[0]) == 46;
+}
+
+pub fn chromium_cookie_url(host_key: str, path: str, secure: bool, source_scheme: i64) -> String ! alloc
+  requires len(host_key) <= 1000000 && len(path) <= 1000000
+{
+    let bytes: ref [u8] = str_bytes(host_key);
+    let n: usize = usize(len(bytes));
+    let mut i: usize = 0;
+    while i < n && u8(bytes[i]) == 46
+      invariant i <= n && is_char_boundary(host_key, i64(i))
+      decreases n - i
+    { i = i + 1; }
+    let mut url: String = string_new();
+    if secure || source_scheme == 2 { url = string_push_str(move url, "https://"); }
+    else { url = string_push_str(move url, "http://"); }
+    url = string_push_str(move url, subview(host_key, i64(i), len(host_key)));
+    let path_bytes: ref [u8] = str_bytes(path);
+    if usize(len(path_bytes)) == 0 || u8(path_bytes[0]) != 47 { url = string_push_str(move url, "/"); }
+    url = string_push_str(move url, path);
+    return move url;
+}
+
+pub fn epoch_gap() -> i64
+  ensures result == 11644473600
+{ return 11644473600; }
+
+fn floor_div(value: i64, unit: i64) -> i64
+  requires unit == 1000 || unit == 1000000
+  ensures unit == 1000000 ==> result >= -9223372036855
+{
+    if value < 0 { return -1 - (-(value + 1)) / unit; }
+    return value / unit;
+}
+
+pub fn chromium_expiry(expires_us: i64) -> i64 {
+    if expires_us == 0 { return 0; }
+    return floor_div(expires_us, 1000000) - epoch_gap();
+}
+
+fn ascii_space(b: u8) -> bool { return b == 32 || (b >= 9 && b <= 13); }
+
+pub fn cookie_version(is_text: bool, text: str, number: i64) -> i64 {
+    if !is_text { return number; }
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut i: usize = 0;
+    while i < n && ascii_space(u8(bytes[i]))
+      invariant i <= n
+      decreases n - i
+    { i = i + 1; }
+    let mut negative: bool = false;
+    if i < n && (u8(bytes[i]) == 45 || u8(bytes[i]) == 43) {
+        negative = u8(bytes[i]) == 45;
+        i = i + 1;
+    }
+    // A negative accumulator can represent the full signed range.
+    let mut value: i64 = 0;
+    let mut last: i64 = 7;
+    if negative { last = 8; }
+    while i < n
+      invariant i <= n
+      invariant -9223372036854775807 - 1 <= value && value <= 0
+      invariant !negative ==> value >= -9223372036854775807
+      invariant negative ==> last == 8
+      invariant !negative ==> last == 7
+      decreases n - i
+    {
+        let b: u8 = u8(bytes[i]);
+        if b < 48 || b > 57 { break; }
+        let digit: i64 = i64(b - 48);
+        if value < -922337203685477580 || (value == -922337203685477580 && digit > last) {
+            return 0;
+        }
+        value = value * 10 - digit;
+        i = i + 1;
+    }
+    if negative { return value; }
+    return -value;
+}
+
+pub fn firefox_expiry(expiry: i64, version: i64) -> i64 {
+    if version >= 16 { return floor_div(expiry, 1000); }
+    return expiry;
+}
+
+fn attr_name(i: usize) -> str {
+    if i == 0 { return "userContextId"; }
+    if i == 1 { return "partitionKey"; }
+    if i == 2 { return "firstPartyDomain"; }
+    if i == 3 { return "privateBrowsingId"; }
+    return "geckoViewUserContextId";
+}
+
+fn hex(b: u8) -> u8
+  ensures result <= 16
+{
+    if b >= 48 && b <= 57 { return b - 48; }
+    if b >= 65 && b <= 70 { return b - 65 + 10; }
+    if b >= 97 && b <= 102 { return b - 97 + 10; }
+    return 16;
+}
+
+fn key_eq(origin: str, start: usize, end: usize, name: str) -> bool
+  requires start <= end && end <= usize(len(origin))
+{
+    let bytes: ref [u8] = str_bytes(origin);
+    let target: ref [u8] = str_bytes(name);
+    let n: usize = usize(len(target));
+    let mut i: usize = start;
+    let mut j: usize = 0;
+    while i < end && j < n
+      invariant start <= i && i <= end && j <= n
+      decreases end - i
+    {
+        let mut b: u8 = u8(bytes[i]);
+        i = i + 1;
+        if b == 43 {
+            b = 32;
+        } else if b == 37 && end - i >= 2 {
+            let hi: u8 = hex(u8(bytes[i]));
+            let lo: u8 = hex(u8(bytes[i + 1]));
+            if hi < 16 && lo < 16 {
+                b = hi * 16 + lo;
+                i = i + 2;
+            }
+        }
+        if b != u8(target[j]) { return false; }
+        j = j + 1;
+    }
+    return i == end && j == n;
+}
+
+fn attr_mask(origin: str) -> i64 {
+    let bytes: ref [u8] = str_bytes(origin);
+    let n: usize = usize(len(bytes));
+    if n == 0 || u8(bytes[0]) != 94 { return 0; }
+    let mut i: usize = 1;
+    // URLSearchParams removes an initial question mark from its string input.
+    if i < n && u8(bytes[i]) == 63 { i = i + 1; }
+    let mut mask: i64 = 0;
+    while i < n
+      invariant i <= n
+      decreases n - i
+    {
+        let start: usize = i;
+        while i < n && u8(bytes[i]) != 61 && u8(bytes[i]) != 38
+          invariant start <= i && i <= n
+          decreases n - i
+        { i = i + 1; }
+        let end: usize = i;
+        if start < end {
+            let mut k: usize = 0;
+            let mut bit: i64 = 1;
+            while k < 5
+              invariant k <= 5
+              invariant bit == 1 || bit == 2 || bit == 4 || bit == 8 || bit == 16 || bit == 32
+              invariant k < 5 ==> bit <= 16
+              invariant k < 4 ==> bit <= 8
+              invariant k < 3 ==> bit <= 4
+              invariant k < 2 ==> bit <= 2
+              invariant k < 1 ==> bit == 1
+              decreases 5 - k
+            {
+                let nm: str = attr_name(k);
+                if key_eq(origin, start, end, nm) { mask = mask | bit; }
+                k = k + 1;
+                bit = bit * 2;
+            }
+        }
+        while i < n && u8(bytes[i]) != 38
+          invariant end <= i && i <= n
+          decreases n - i
+        { i = i + 1; }
+        if i < n { i = i + 1; }
+    }
+    return mask;
+}
+
+pub fn firefox_row_code(expiry: i64, version: i64, now_ms: i64, origin: str, partitioned_flag: i64) -> i64
+  ensures 0 <= result && result <= 3
+{
+    if firefox_expiry(expiry, version) <= floor_div(now_ms, 1000) { return 1; }
+    let mask: i64 = attr_mask(origin);
+    if (mask & 1) != 0 { return 2; }
+    if (mask & 2) != 0 || partitioned_flag == 1 { return 3; }
+    if (mask & 28) != 0 { return 2; }
+    return 0;
+}
+
+pub fn firefox_has_domain(host: str) -> bool { return chromium_has_domain(host); }
+
+pub fn firefox_path_default(is_text: bool, path: str) -> bool {
+    return !is_text || usize(len(path)) == 0;
+}
+
+pub fn firefox_url(host: str, secure: bool, scheme_map: i64) -> String ! alloc
+  requires len(host) <= 1000000
+{
+    let hb: ref [u8] = str_bytes(host);
+    let mut url: String = string_new();
+    if secure || ((scheme_map & 2) != 0 && (scheme_map & 1) == 0) { url = string_push_str(move url, "https://"); }
+    else { url = string_push_str(move url, "http://"); }
+    if usize(len(hb)) > 0 && u8(hb[0]) == 46 {
+        url = string_push_str(move url, subview(host, 1, len(host)));
+    } else {
+        url = string_push_str(move url, host);
+    }
+    url = string_push_str(move url, "/");
+    return move url;
+}

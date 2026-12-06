@@ -1,0 +1,330 @@
+// LMAP-QH: Lair src/desktop/preview-proxy.ts at 5f14b25b, ported from hand/proxyauth.rs with the same structure.
+// Bytes are u8 / usize. README.md has the structure table and the known differences (KD-QH-1..4).
+fn byte_len(s: str) -> usize
+  ensures result == len(s)
+{
+  return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+  requires i < len(s)
+  ensures i64(result) == s[i]
+{
+  return u8(s[i]);
+}
+
+fn is_digit(c: u8) -> bool
+  ensures result == (c >= 48 && c <= 57)
+{
+  return c >= 48 && c <= 57;
+}
+
+// JS whitespace (trim / \s) at s[i..limit]: its byte width, or 0.
+fn space_at(s: str, i: usize, limit: usize) -> usize
+  requires i < limit && limit <= len(s)
+  ensures result <= 3 && i64(i) + i64(result) <= i64(limit)
+{
+  let c: u8 = byte(s, i);
+  if (c >= 9 && c <= 13) || c == 32 { return 1; }
+  if c == 194 && limit - i >= 2 && byte(s, i + 1) == 160 { return 2; }
+  if limit - i >= 3 {
+    let d: u8 = byte(s, i + 1);
+    let e: u8 = byte(s, i + 2);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Width of the JS whitespace char that ends at s[..hi] (not before lo), or 0.
+fn space_before(s: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(s)
+  ensures i64(result) <= i64(hi) - i64(lo)
+{
+  let mut w: usize = 1;
+  while w <= 3 && hi - lo >= w
+    invariant 1 <= w && w <= 4 && lo <= hi && hi <= len(s)
+    decreases 4 - w
+  {
+    if space_at(s, hi - w, hi) == w { return w; }
+    w = w + 1;
+  }
+  return 0;
+}
+
+fn trim_lo(s: str) -> usize
+  ensures result <= len(s)
+{
+  let n: usize = byte_len(s);
+  let mut lo: usize = 0;
+  while lo < n
+    invariant lo <= n && n == len(s)
+    decreases n - lo
+  {
+    let w: usize = space_at(s, lo, n);
+    if w == 0 { break; }
+    lo = lo + w;
+  }
+  return lo;
+}
+
+fn trim_hi(s: str, lo: usize) -> usize
+  requires lo <= len(s)
+  ensures lo <= result && result <= len(s)
+{
+  let mut hi: usize = byte_len(s);
+  while hi > lo
+    invariant lo <= hi && hi <= len(s)
+    decreases hi
+  {
+    let w: usize = space_before(s, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// Node isIPv4 on s[lo..hi]: four dotted decimal octets 0..255 without leading zeros.
+fn ipv4_range(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  let mut parts: usize = 0;
+  let mut i: usize = lo;
+  while parts < 4
+    invariant lo <= i && i <= hi && parts <= 4 && hi <= len(s)
+    decreases 4 - parts
+  {
+    let start: usize = i;
+    while i < hi && i - start < 3 && is_digit(byte(s, i))
+      invariant start <= i && i <= hi && i - start <= 3 && hi <= len(s)
+      decreases hi - i
+    {
+      i = i + 1;
+    }
+    let digits: usize = i - start;
+    if digits == 0 { return false; }
+    if digits > 1 && byte(s, start) == 48 { return false; }
+    if digits == 3 {
+      let d0: u8 = byte(s, start);
+      let d1: u8 = byte(s, start + 1);
+      let d2: u8 = byte(s, start + 2);
+      if d0 > 50 || (d0 == 50 && (d1 > 53 || (d1 == 53 && d2 > 53))) { return false; }
+    }
+    parts = parts + 1;
+    if parts < 4 {
+      if i >= hi || byte(s, i) != 46 { return false; }
+      i = i + 1;
+    }
+  }
+  return i == hi;
+}
+
+pub fn is_ipv4(text: str) -> bool
+  requires len(text) <= 1048576
+{
+  return ipv4_range(text, 0, byte_len(text));
+}
+
+// ASCII lower-case compare of s[at..at + len(lit)] with `lit` (lit is lower case).
+fn ci_at(s: str, at: usize, lit: str) -> bool
+  requires i64(at) + len(lit) <= len(s)
+{
+  let m: usize = byte_len(lit);
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == len(lit) && i64(at) + len(lit) <= len(s)
+    decreases m - k
+  {
+    let c: u8 = byte(s, at + k);
+    let mut lower: u8 = c;
+    if c >= 65 && c <= 90 { lower = c + 32; }
+    if lower != byte(lit, k) { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+pub fn is_local_name(host: str) -> bool
+  requires len(host) <= 1048576
+{
+  let mut lo: usize = trim_lo(host);
+  let mut hi: usize = trim_hi(host, lo);
+  if hi - lo >= 2 && byte(host, lo) == 91 && byte(host, hi - 1) == 93 {
+    lo = lo + 1;
+    hi = hi - 1;
+  }
+  if hi > lo && byte(host, hi - 1) == 46 { hi = hi - 1; }
+  let n: usize = hi - lo;
+  if n == 9 && ci_at(host, lo, "localhost") { return true; }
+  if n >= 10 && ci_at(host, hi - 10, ".localhost") { return true; }
+  if n == 3 && byte(host, lo) == 58 && byte(host, lo + 1) == 58 && byte(host, lo + 2) == 49 { return true; }
+  return n >= 4 && byte(host, lo) == 49 && byte(host, lo + 1) == 50 && byte(host, lo + 2) == 55
+    && byte(host, lo + 3) == 46 && ipv4_range(host, lo, hi);
+}
+
+// Index of the host/port colon of `host:port` in s[lo..hi] (the regex shape), or -1.
+fn authority_colon(s: str, lo: usize, hi: usize) -> i64
+  requires lo <= hi && hi <= len(s)
+  ensures result == -1 || (i64(lo) < result && result < i64(hi) && i64(hi) - result <= 6)
+{
+  if lo >= hi { return -1; }
+  let mut colon: usize = lo;
+  if byte(s, lo) == 91 {
+    if lo + 1 >= hi || byte(s, lo + 1) == 93 { return -1; }
+    let mut k: usize = lo + 1;
+    while k < hi && byte(s, k) != 93
+      invariant lo < k && k <= hi && hi <= len(s)
+      decreases hi - k
+    {
+      k = k + 1;
+    }
+    if k >= hi || k + 1 >= hi || byte(s, k + 1) != 58 { return -1; }
+    colon = k + 1;
+  } else {
+    while colon < hi && byte(s, colon) != 58 && byte(s, colon) != 91 && byte(s, colon) != 93
+      invariant lo <= colon && colon <= hi && hi <= len(s)
+      decreases hi - colon
+    {
+      colon = colon + 1;
+    }
+    if colon == lo || colon >= hi || byte(s, colon) != 58 { return -1; }
+  }
+  let digits: usize = hi - colon - 1;
+  if digits < 1 || digits > 5 { return -1; }
+  let mut k: usize = colon + 1;
+  while k < hi
+    invariant colon < k && k <= hi && hi <= len(s)
+    decreases hi - k
+  {
+    if !is_digit(byte(s, k)) { return -1; }
+    k = k + 1;
+  }
+  return i64(colon);
+}
+
+// The port of the digits s[from..hi], 0 when it is not in 1..65535.
+fn port_value(s: str, from: usize, hi: usize) -> i64
+  requires from <= hi && hi <= len(s) && hi - from <= 5
+  ensures 0 <= result && result < 65536
+{
+  let mut value: i64 = 0;
+  let mut k: usize = from;
+  while k < hi
+    invariant from <= k && k <= hi && hi <= len(s) && hi - from <= 5 && 0 <= value
+      && (k - from == 0 ==> value == 0) && (k - from == 1 ==> value < 10) && (k - from == 2 ==> value < 100)
+      && (k - from == 3 ==> value < 1000) && (k - from == 4 ==> value < 10000) && (k - from == 5 ==> value < 100000)
+    decreases hi - k
+  {
+    let c: u8 = byte(s, k);
+    if !is_digit(c) { return 0; }
+    value = value * 10 + i64(c) - 48;
+    k = k + 1;
+  }
+  if value > 0 && value < 65536 { return value; }
+  return 0;
+}
+
+pub fn authority_port(text: str) -> i64
+  requires len(text) <= 1048576
+  ensures 0 <= result && result < 65536
+{
+  let lo: usize = trim_lo(text);
+  let hi: usize = trim_hi(text, lo);
+  let colon: i64 = authority_colon(text, lo, hi);
+  if colon < 0 { return 0; }
+  return port_value(text, usize(colon) + 1, hi);
+}
+
+pub fn split_authority_ok(text: str) -> bool
+  requires len(text) <= 1048576
+{
+  return authority_port(text) > 0;
+}
+
+pub fn authority_host(text: str) -> String ! alloc
+  requires len(text) <= 1048576
+{
+  let lo: usize = trim_lo(text);
+  let hi: usize = trim_hi(text, lo);
+  let colon: i64 = authority_colon(text, lo, hi);
+  if colon < 0 { return string_new(); }
+  if port_value(text, usize(colon) + 1, hi) == 0 { return string_new(); }
+  if is_char_boundary(text, i64(lo)) && is_char_boundary(text, colon) {
+    return string_from(subview(text, lo, usize(colon)));
+  }
+  return string_new();
+}
+
+// The fixed HOP_BY_HOP header names (Node hands them over lower-cased).
+pub fn hop_by_hop(name: str) -> bool
+{
+  return string_eq(name, "connection") || string_eq(name, "keep-alive") || string_eq(name, "proxy-authenticate")
+    || string_eq(name, "proxy-authorization") || string_eq(name, "proxy-connection") || string_eq(name, "te")
+    || string_eq(name, "trailer") || string_eq(name, "transfer-encoding") || string_eq(name, "upgrade");
+}
+
+// Proxy-Authorization against the expected Basic text: equal length, then equal bytes. The constant-time compare
+// (timingSafeEqual) stays on the host (KD-QH-3).
+pub fn auth_ok(given: str, expected: str) -> bool
+  requires len(given) <= 1048576 && len(expected) <= 1048576
+{
+  let n: usize = byte_len(given);
+  if n != byte_len(expected) { return false; }
+  let mut i: usize = 0;
+  while i < n && byte(given, i) == byte(expected, i)
+    invariant i <= n && n == len(given) && n == len(expected)
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  return i == n;
+}
+
+// Gate order of the request handler: 0 pass, else the status (407, 400, 501).
+pub fn request_gate(authorized: bool, url_ok: bool, protocol_http: bool, has_upgrade: bool) -> i64
+  ensures result == 0 || result == 407 || result == 400 || result == 501
+{
+  if !authorized { return 407; }
+  if !url_ok { return 400; }
+  if !protocol_http || has_upgrade { return 501; }
+  return 0;
+}
+
+// Number(target.port || 80) for the digits Node's URL gives ("" when the port is the default); -1 outside that
+// contract (a non-digit byte or more than 5 bytes).
+pub fn default_port(port_text: str) -> i64
+  ensures result == -1 || (0 <= result && result < 100000)
+{
+  let n: usize = byte_len(port_text);
+  if n == 0 { return 80; }
+  if n > 5 { return -1; }
+  let mut value: i64 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= 5 && n == len(port_text) && 0 <= value
+      && (i == 0 ==> value == 0) && (i == 1 ==> value < 10) && (i == 2 ==> value < 100)
+      && (i == 3 ==> value < 1000) && (i == 4 ==> value < 10000) && (i == 5 ==> value < 100000)
+    decreases n - i
+  {
+    let c: u8 = byte(port_text, i);
+    if !is_digit(c) { return -1; }
+    value = value * 10 + i64(c) - 48;
+    i = i + 1;
+  }
+  return value;
+}
+
+// (error?.message) || (error?.code) || String(error): 1 message, 2 code, 3 the error text.
+pub fn reason_pick(message: str, code: str) -> i64
+  ensures 1 <= result && result <= 3
+{
+  if len(message) > 0 { return 1; }
+  if len(code) > 0 { return 2; }
+  return 3;
+}

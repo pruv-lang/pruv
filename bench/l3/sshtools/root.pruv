@@ -1,0 +1,507 @@
+// LMAP-QG: Lair src/desktop/remote-routes/ssh-keys.ts at 5f14b25b, ported from hand/sshtools.rs with the same
+// structure. Bytes are u8 / usize. README.md has the structure table and the known differences (KD-QG-1..3).
+fn byte_len(s: str) -> usize
+  ensures result == len(s)
+{
+  return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+  requires i < len(s)
+  ensures i64(result) == s[i]
+{
+  return u8(s[i]);
+}
+
+fn is_sep(b: u8, win: bool) -> bool
+  ensures result == (b == 47 || (win && b == 92))
+{
+  return b == 47 || (win && b == 92);
+}
+
+// Index of the last `sep` byte of `s`, or -1.
+fn rsep(s: str, sep: u8) -> i64
+  ensures -1 <= result && result < len(s)
+  ensures result >= 0 ==> s[result] == i64(sep)
+{
+  let mut i: usize = byte_len(s);
+  while i > 0
+    invariant i <= len(s)
+    decreases i
+  {
+    if byte(s, i - 1) == sep { return i64(i - 1); }
+    i = i - 1;
+  }
+  return -1;
+}
+
+// Node's normalizeString (path.posix / path.win32) on p[from..]; `res_in` is empty.
+fn normalize_string(take res_in: String, p: str, from: usize, allow_above: bool, win: bool) -> String ! alloc
+  requires len(res_in) == 0 && from <= len(p) && len(p) <= 1048576
+  ensures len(result) + i64(from) <= len(p) + 1
+{
+  let mut res: String = move res_in;
+  let n: usize = byte_len(p);
+  let sep: u8 = if win { 92 } else { 47 };
+  let mut last_len: usize = 0;
+  let mut seg: usize = from;
+  let mut dots: i64 = 0;
+  let mut code: u8 = 0;
+  let mut i: usize = from;
+  while i <= n
+    invariant from <= seg && seg <= i && i <= n + 1 && n == len(p)
+    invariant len(res) + i64(from) <= i64(seg)
+    invariant dots >= -1 && (dots >= 0 ==> dots == i64(i) - i64(seg))
+    decreases n + 1 - i
+  {
+    let mut stop: bool = false;
+    if i < n {
+      code = byte(p, i);
+    } else if is_sep(code, win) {
+      stop = true;
+    } else {
+      code = 47;
+    }
+    if stop { break; }
+    if is_sep(code, win) {
+      if seg == i || dots == 1 {
+      } else if dots == 2 {
+        let rl: usize = usize(len(res));
+        let mut ends_dd: bool = false;
+        if rl >= 2 && last_len == 2 {
+          ends_dd = byte(res, rl - 1) == 46 && byte(res, rl - 2) == 46;
+        }
+        let mut handled: bool = false;
+        if !ends_dd {
+          if rl > 2 {
+            let idx: i64 = rsep(res, sep);
+            if idx < 0 {
+              res = string_truncate(move res, 0);
+              last_len = 0;
+            } else if is_char_boundary(res, idx) {
+              res = string_truncate(move res, idx);
+              let j: i64 = rsep(res, sep);
+              last_len = usize(len(res) - 1 - j);
+            }
+            handled = true;
+          } else if rl != 0 {
+            res = string_truncate(move res, 0);
+            last_len = 0;
+            handled = true;
+          }
+        }
+        if !handled && allow_above {
+          if len(res) > 0 { res = string_push_char(move res, i64(sep)); }
+          res = string_push_str(move res, "..");
+          last_len = 2;
+        }
+      } else {
+        if len(res) > 0 { res = string_push_char(move res, i64(sep)); }
+        if is_char_boundary(p, i64(seg)) && is_char_boundary(p, i64(i)) {
+          res = string_push_str(move res, subview(p, seg, i));
+        }
+        last_len = i - seg;
+      }
+      seg = i + 1;
+      dots = 0;
+    } else if code == 46 && dots != -1 {
+      dots = dots + 1;
+    } else {
+      dots = -1;
+    }
+    i = i + 1;
+  }
+  return move res;
+}
+
+fn posix_normalize(joined: str) -> String ! alloc
+  requires len(joined) >= 1 && len(joined) <= 1048576
+  ensures len(result) >= 1 && len(result) <= len(joined) + 3
+{
+  let n: usize = byte_len(joined);
+  let abs: bool = byte(joined, 0) == 47;
+  let trailing: bool = byte(joined, n - 1) == 47;
+  let mut res: String = normalize_string(string_with_capacity(len(joined) + 2), joined, 0, !abs, false);
+  if len(res) == 0 {
+    if abs { return string_from("/"); }
+    if trailing { return string_from("./"); }
+    return string_from(".");
+  }
+  if trailing { res = string_push_char(move res, 47); }
+  if abs { res = string_prepend_char(move res, 47); }
+  return move res;
+}
+
+// Windows drive and root forms. A UNC or device root is the host's: the result is "".
+fn win32_normalize(joined: str) -> String ! alloc
+  requires len(joined) >= 1 && len(joined) <= 1048576
+  ensures len(result) <= len(joined) + 4
+{
+  let n: usize = byte_len(joined);
+  if n == 1 {
+    if byte(joined, 0) == 47 { return string_from("\\"); }
+    return string_from(joined);
+  }
+  let b0: u8 = byte(joined, 0);
+  let b1: u8 = byte(joined, 1);
+  let mut abs: bool = false;
+  let mut device: bool = false;
+  let mut root_end: usize = 0;
+  if is_sep(b0, true) {
+    if is_sep(b1, true) { return string_new(); }
+    abs = true;
+    root_end = 1;
+  } else if ((b0 >= 65 && b0 <= 90) || (b0 >= 97 && b0 <= 122)) && b1 == 58 {
+    device = true;
+    root_end = 2;
+    if n > 2 && is_sep(byte(joined, 2), true) {
+      abs = true;
+      root_end = 3;
+    }
+  }
+  let mut tail: String = string_new();
+  if root_end < n {
+    tail = normalize_string(string_with_capacity(len(joined) + 2), joined, root_end, !abs, true);
+  }
+  if len(tail) == 0 && !abs { tail = string_push_char(move tail, 46); }
+  if len(tail) > 0 && is_sep(byte(joined, n - 1), true) { tail = string_push_char(move tail, 92); }
+  if !abs && !device {
+    // node's CVE-2024-36139 guard: a relative result that Windows could read as a drive or root gets `.\`.
+    let mut cve: bool = false;
+    let mut colon: bool = false;
+    let mut k: usize = 0;
+    while !cve && k < n
+      invariant k <= n && n == len(joined)
+      decreases n - k
+    {
+      if byte(joined, k) == 58 {
+        colon = true;
+        if k == n - 1 || is_sep(byte(joined, k + 1), true) { cve = true; }
+      }
+      k = k + 1;
+    }
+    if !cve && colon {
+      let t: str = string_to_str(tail);
+      if len(t) >= 2 {
+        let t0: u8 = byte(t, 0);
+        cve = ((t0 >= 65 && t0 <= 90) || (t0 >= 97 && t0 <= 122)) && byte(t, 1) == 58;
+      }
+    }
+    if cve {
+      tail = string_prepend_char(move tail, 92);
+      tail = string_prepend_char(move tail, 46);
+    }
+  }
+  if device {
+    if abs { tail = string_prepend_char(move tail, 92); }
+    tail = string_prepend_char(move tail, 58);
+    tail = string_prepend_char(move tail, i64(b0));
+  } else if abs {
+    tail = string_prepend_char(move tail, 92);
+  }
+  return move tail;
+}
+
+// Leading separators of a win32 first part, node's join count: 0 none, 1..3 the count, -1 a UNC root (`\\x`).
+fn lead(s: str) -> i64
+  requires len(s) >= 1
+  ensures -1 <= result && result <= 3 && result <= len(s)
+{
+  let n: usize = byte_len(s);
+  if !is_sep(byte(s, 0), true) { return 0; }
+  if n > 1 && is_sep(byte(s, 1), true) {
+    if n > 2 {
+      if is_sep(byte(s, 2), true) { return 3; }
+      return -1;
+    }
+    return 2;
+  }
+  return 1;
+}
+
+// path.join(dir, tail) for a non-empty `tail`; `dir` may be empty (an empty part is skipped).
+// "" for a win32 first part that is a UNC path (KD-QG-1: the host calls path.join there).
+pub fn join_path(dir: str, tail: str, win: bool) -> String ! alloc
+  requires len(tail) >= 1 && len(dir) + len(tail) <= 1048574
+  ensures len(result) <= len(dir) + len(tail) + 6
+{
+  let mut joined: String = string_with_capacity(len(dir) + len(tail) + 1);
+  let sepc: i64 = if win { 92 } else { 47 };
+  if len(dir) > 0 {
+    joined = string_push_str(move joined, dir);
+    joined = string_push_char(move joined, sepc);
+  }
+  joined = string_push_str(move joined, tail);
+  if !win { return posix_normalize(string_to_str(joined)); }
+  let js: str = string_to_str(joined);
+  let mut code: i64 = 0;
+  if len(dir) > 0 { code = lead(dir); } else { code = lead(tail); }
+  if code < 0 { return string_new(); }
+  let mut slashes: usize = usize(code);
+  let jl: usize = byte_len(js);
+  while slashes < jl && is_sep(byte(js, slashes), true)
+    invariant slashes <= jl && jl == len(js)
+    decreases jl - slashes
+  {
+    slashes = slashes + 1;
+  }
+  if slashes >= 2 {
+    let mut fixed: String = string_with_capacity(len(js) - i64(slashes) + 1);
+    fixed = string_push_char(move fixed, 92);
+    if is_char_boundary(js, i64(slashes)) {
+      fixed = string_push_str(move fixed, subview(js, slashes, jl));
+    }
+    return win32_normalize(string_to_str(fixed));
+  }
+  return win32_normalize(js);
+}
+
+// join(data, 'remote', 'ssh'[, file]): which 0 data directory, 1 key, 2 known_hosts.
+pub fn app_path(data_dir: str, which: i64, win: bool) -> String ! alloc
+  requires len(data_dir) <= 1048000 && 0 <= which && which <= 2
+{
+  if which == 0 { return join_path(data_dir, "remote/ssh", win); }
+  if which == 1 { return join_path(data_dir, "remote/ssh/id_ed25519", win); }
+  return join_path(data_dir, "remote/ssh/known_hosts", win);
+}
+
+// First index >= from holding `d`, or len(s).
+fn next_byte(s: str, from: usize, d: u8) -> usize
+  requires from <= len(s)
+  ensures from <= result && result <= len(s)
+{
+  let n: usize = byte_len(s);
+  let mut i: usize = from;
+  while i < n && byte(s, i) != d
+    invariant from <= i && i <= n && n == len(s)
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// `${name}${ext.toLowerCase()}` as one tail (ASCII lower case, KD-QG-3).
+fn name_ext(name: str, ext: str) -> String ! alloc
+  requires len(name) >= 1 && len(name) <= 4096 && len(ext) <= 1048576
+  ensures len(result) >= len(name) && len(result) <= len(name) + len(ext)
+{
+  let n: usize = byte_len(ext);
+  let mut out: String = string_with_capacity(len(name) + len(ext));
+  out = string_push_str(move out, name);
+  let mut lo: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant lo <= i && i <= n && n == len(ext) && len(out) >= len(name) && len(out) <= len(name) + i64(lo)
+    decreases n - i
+  {
+    let c: u8 = byte(ext, i);
+    if c >= 65 && c <= 90 {
+      if is_char_boundary(ext, i64(lo)) && is_char_boundary(ext, i64(i)) {
+        out = string_push_str(move out, subview(ext, lo, i));
+      }
+      out = string_push_char(move out, i64(c) + 32);
+      lo = i + 1;
+    }
+    i = i + 1;
+  }
+  if is_char_boundary(ext, i64(lo)) {
+    out = string_push_str(move out, subview(ext, lo, n));
+  }
+  return move out;
+}
+
+// The findSshTool candidate list, in order. An empty element is a UNC slot (KD-QG-1).
+pub fn tool_candidates(name: str, win: bool, system_root: str, pathext: str, path_env: str, delimiter: usize) -> Vec<String> ! alloc
+  requires len(name) >= 1 && len(name) <= 1000 && len(system_root) <= 1000 && len(pathext) <= 256
+    && len(path_env) <= 1000000 && delimiter < 256
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let d: u8 = u8(delimiter);
+  let pn: usize = byte_len(path_env);
+  let en: usize = byte_len(pathext);
+  if win {
+    let mut tail: String = string_with_capacity(len(name) + 21);
+    tail = string_push_str(move tail, "System32\\OpenSSH\\");
+    tail = string_push_str(move tail, name);
+    tail = string_push_str(move tail, ".exe");
+    out = vec_push::<String>(move out, join_path(system_root, string_to_str(tail), true));
+  } else {
+    out = vec_push::<String>(move out, join_path("/usr/bin", name, false));
+  }
+  let mut lo: usize = 0;
+  while lo <= pn
+    invariant lo <= pn + 1 && pn == len(path_env) && len(out) <= 1 + 257 * i64(lo)
+    decreases pn + 1 - lo
+  {
+    let hi: usize = next_byte(path_env, lo, d);
+    if hi > lo && is_char_boundary(path_env, i64(lo)) && is_char_boundary(path_env, i64(hi)) {
+      if win {
+        let base: i64 = len(out);
+        let mut elo: usize = 0;
+        while elo <= en
+          invariant elo <= en + 1 && en == len(pathext) && len(out) <= base + i64(elo)
+          decreases en + 1 - elo
+        {
+          let ehi: usize = next_byte(pathext, elo, 59);
+          if ehi > elo && is_char_boundary(pathext, i64(elo)) && is_char_boundary(pathext, i64(ehi)) {
+            let tl: String = name_ext(name, subview(pathext, elo, ehi));
+            out = vec_push::<String>(move out, join_path(subview(path_env, lo, hi), string_to_str(tl), true));
+          }
+          elo = ehi + 1;
+        }
+      } else {
+        out = vec_push::<String>(move out, join_path(subview(path_env, lo, hi), name, false));
+      }
+    }
+    lo = hi + 1;
+  }
+  return move out;
+}
+
+// `lair-${name.replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 48) || 'device'}`
+pub fn key_comment(device_name: str) -> String ! alloc
+  requires len(device_name) <= 1048576
+  ensures len(result) >= 6 && len(result) <= 53
+{
+  let n: usize = byte_len(device_name);
+  let mut out: String = string_with_capacity(53);
+  out = string_push_str(move out, "lair-");
+  let mut count: usize = 0;
+  let mut in_run: bool = false;
+  let mut i: usize = 0;
+  while i < n && count < 48
+    invariant i <= n && n == len(device_name) && count <= 48 && len(out) == 5 + i64(count)
+    decreases n - i
+  {
+    let c: u8 = byte(device_name, i);
+    if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 45 {
+      out = string_push_char(move out, i64(c));
+      count = count + 1;
+      in_run = false;
+    } else if !in_run {
+      out = string_push_char(move out, 95);
+      count = count + 1;
+      in_run = true;
+    }
+    i = i + 1;
+  }
+  if count == 0 { out = string_push_str(move out, "device"); }
+  return move out;
+}
+
+// port === 22 ? host : `[${host}]:${port}`
+pub fn known_pattern(host: str, port: i64) -> String ! alloc
+  requires len(host) <= 1048576
+{
+  let mut out: String = string_with_capacity(len(host) + 24);
+  if port == 22 {
+    out = string_push_str(move out, host);
+    return move out;
+  }
+  out = string_push_char(move out, 91);
+  out = string_push_str(move out, host);
+  out = string_push_str(move out, "]:");
+  out = string_push_int(move out, port);
+  return move out;
+}
+
+// JS whitespace (trim / \s) at s[i..limit]: its byte width, or 0.
+fn space_at(s: str, i: usize, limit: usize) -> usize
+  requires i < limit && limit <= len(s)
+  ensures result <= 3 && i64(i) + i64(result) <= i64(limit)
+{
+  let c: u8 = byte(s, i);
+  if (c >= 9 && c <= 13) || c == 32 { return 1; }
+  if c == 194 && limit - i >= 2 && byte(s, i + 1) == 160 { return 2; }
+  if limit - i >= 3 {
+    let d: u8 = byte(s, i + 1);
+    let e: u8 = byte(s, i + 2);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Does the first whitespace field of s[lo..hi] hold `pattern` as a comma element? true for a blank line.
+fn drops_line(s: str, lo: usize, hi: usize, pattern: str) -> bool
+  requires lo <= hi && hi <= len(s)
+{
+  let plen: usize = byte_len(pattern);
+  let mut st: usize = lo;
+  while st < hi
+    invariant lo <= st && st <= hi
+    decreases hi - st
+  {
+    let w: usize = space_at(s, st, hi);
+    if w == 0 { break; }
+    st = st + w;
+  }
+  if st >= hi { return true; }
+  let mut e: usize = st;
+  while e < hi && space_at(s, e, hi) == 0
+    invariant st <= e && e <= hi
+    decreases hi - e
+  {
+    e = e + 1;
+  }
+  let mut a: usize = st;
+  let mut k: usize = st;
+  while k <= e
+    invariant st <= a && a <= k && k <= e + 1 && e <= hi && hi <= len(s) && plen == len(pattern)
+    decreases e + 1 - k
+  {
+    if k == e || byte(s, k) == 44 {
+      if k - a == plen {
+        let mut m: usize = 0;
+        while m < plen && byte(s, a + m) == byte(pattern, m)
+          invariant m <= plen && a + plen == k
+          decreases plen - m
+        {
+          m = m + 1;
+        }
+        if m == plen { return true; }
+      }
+      a = k + 1;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// existing.split(/\r?\n/), drop blank lines and lines whose first field lists `pattern`, push `line`, join with
+// '\n' and add a trailing '\n'.
+pub fn known_hosts_after(existing: str, pattern: str, line: str) -> String ! alloc
+  requires len(existing) <= 1048576 && len(pattern) <= 1048576 && len(line) <= 1048576
+{
+  let n: usize = byte_len(existing);
+  let mut out: String = string_with_capacity(len(existing) + len(line) + 1);
+  let mut lo: usize = 0;
+  let mut any: bool = false;
+  while lo <= n
+    invariant lo <= n + 1 && n == len(existing) && len(out) <= i64(lo)
+    decreases n + 1 - lo
+  {
+    let end: usize = next_byte(existing, lo, 10);
+    let has_nl: bool = end < n;
+    let mut hi: usize = end;
+    if has_nl && hi > lo && byte(existing, hi - 1) == 13 { hi = hi - 1; }
+    if !drops_line(existing, lo, hi, pattern) && is_char_boundary(existing, i64(lo)) && is_char_boundary(existing, i64(hi)) {
+      if any { out = string_push_char(move out, 10); }
+      out = string_push_str(move out, subview(existing, lo, hi));
+      any = true;
+    }
+    if !has_nl { break; }
+    lo = end + 1;
+  }
+  if any { out = string_push_char(move out, 10); }
+  out = string_push_str(move out, line);
+  out = string_push_char(move out, 10);
+  return move out;
+}
