@@ -3,6 +3,7 @@ pub enum ExpiryKey { Keep, Unset, Clear, Hour, Today, Tomorrow, Week, Custom }
 pub enum Resolved { Keep, Clear, Invalid, At(ms: i64) }
 
 const TIME_BOUND: i64 = 4000000000000000;
+const NEG_BOUND: i64 = -4000000000000000;
 
 pub fn margin_ms() -> i64 ensures result == 500 { return 500; }
 pub fn minute() -> i64 ensures result == 60000 { return 60000; }
@@ -17,9 +18,18 @@ pub fn is_timed(expired: bool, has_expiry: bool) -> bool
   ensures result == (!expired && has_expiry)
 { return !is_expired(expired) && has_expiry; }
 
+fn remaining_ms_rounded_up(at: i64, now: i64) -> i64
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+  ensures 60000 <= result && result <= 2 * TIME_BOUND + 60000
+{
+  if at <= now { return minute(); }
+  return ((at - now - 1) / minute() + 1) * minute();
+}
+
 fn minutes_left(at: i64, now: i64) -> usize
-  requires 0 - TIME_BOUND <= at && at <= TIME_BOUND
-  requires 0 - TIME_BOUND <= now && now <= TIME_BOUND
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
   ensures 1 <= result
 {
   if at <= now { return 1; }
@@ -27,8 +37,8 @@ fn minutes_left(at: i64, now: i64) -> usize
 }
 
 pub fn left_bucket(expired: bool, at: i64, now: i64, day_diff: i64) -> LeftBucket
-  requires 0 - TIME_BOUND <= at && at <= TIME_BOUND
-  requires 0 - TIME_BOUND <= now && now <= TIME_BOUND
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
 {
   if expired { return LeftBucket::Ended; }
   let minutes: usize = minutes_left(at, now);
@@ -41,8 +51,8 @@ pub fn left_bucket(expired: bool, at: i64, now: i64, day_diff: i64) -> LeftBucke
 
 // Used by the host only for Minutes and Hours.
 pub fn left_count(at: i64, now: i64) -> usize
-  requires 0 - TIME_BOUND <= at && at <= TIME_BOUND
-  requires 0 - TIME_BOUND <= now && now <= TIME_BOUND
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
 {
   let minutes: usize = minutes_left(at, now);
   if minutes < 60 { return minutes; }
@@ -50,19 +60,19 @@ pub fn left_count(at: i64, now: i64) -> usize
 }
 
 pub fn next_text_change(at: i64, now: i64, next_midnight: i64) -> i64
-  requires 0 - TIME_BOUND <= at && at <= TIME_BOUND
-  requires 0 - TIME_BOUND <= now && now <= TIME_BOUND
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
 {
-  let minutes: usize = minutes_left(at, now);
-  if minutes < 60 { return at - i64(minutes - 1) * minute(); }
-  if minutes < 180 { return at - i64(60 * (minutes / 60) - 1) * minute(); }
+  let remaining: i64 = remaining_ms_rounded_up(at, now);
+  if remaining < 3600000 { return at - (remaining - minute()); }
+  if remaining < 10800000 { return at - (remaining / 3600000 * 3600000 - minute()); }
   let hour_boundary: i64 = at - 179 * minute();
   if next_midnight < hour_boundary { return next_midnight; }
   return hour_boundary;
 }
 
 pub fn due(at: i64, since: i64) -> i64
-  requires 0 - TIME_BOUND <= since && since <= TIME_BOUND
+  requires NEG_BOUND <= since && since <= TIME_BOUND
   ensures at > since ==> result == at
   ensures at <= since ==> result == since + 30000
 {
@@ -71,8 +81,8 @@ pub fn due(at: i64, since: i64) -> i64
 }
 
 pub fn is_due(at: i64, since: i64, woke: i64) -> bool
-  requires 0 - TIME_BOUND <= since && since <= TIME_BOUND
-  requires 0 - TIME_BOUND <= woke && woke <= TIME_BOUND
+  requires NEG_BOUND <= since && since <= TIME_BOUND
+  requires NEG_BOUND <= woke && woke <= TIME_BOUND
   ensures result == (at <= woke && (at > since || woke - since >= 30000))
 { return at <= woke && (at > since || woke - since >= resync_ms()); }
 
@@ -83,8 +93,8 @@ fn future(at: i64, now: i64) -> Resolved {
 
 pub fn resolve_expiry(key: ExpiryKey, picked_at: Option<i64>, now: i64,
                       today: i64, tomorrow: i64, custom_at: i64, custom_ok: bool) -> Resolved
-  requires 0 - TIME_BOUND <= now && now <= TIME_BOUND
-  requires is_some(picked_at) ==> (0 - TIME_BOUND <= some_val(picked_at) && some_val(picked_at) <= TIME_BOUND)
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+  requires is_some(picked_at) ==> (NEG_BOUND <= some_val(picked_at) && some_val(picked_at) <= TIME_BOUND)
 {
   let mut base: i64 = now;
   match picked_at {
