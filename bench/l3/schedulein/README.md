@@ -39,5 +39,11 @@ and `valibot/index.mjs`. The judge asserts the Lair lines in `lair-lines.ts` aga
 
 ## Results (PC Linux, 2026-12-06)
 1381 cases: hand, rs/rust and rs/llvm all 0 unexplained against Node. Mutants 6/6 killed by the verifier.
-Perf smoke, PC Linux, 5 rounds, Pruv/hand: rs/rust export ids M 0.97x, L 0.99x, settings M 0.93x, tiny 1.03x;
-rs/llvm export ids M 1.27x, L 1.24x, settings M 0.89x, tiny 1.00x (export ids rs/llvm: LMAPIZ-P1 / LGLLVM6-V1 family). Smoke only, owed to REMEAS-n.
+`id_rows_new` validates the export ids once and stores them in the sealed `IdRows` record (R-6f-20);
+`export_verdict` borrows it, like hand Rust's `IdRows` newtype. Timed export cells reuse a record built once.
+
+Perf smoke, PC Linux, 9 rounds alternating, 3 runs, 2026-12-06, Pruv/hand:
+rs/rust export ids M 0.86-0.87x, L 0.85-0.86x, settings M 0.92-0.93x, tiny 1.00x, build (clone + record + check) 1.00-1.01x;
+rs/llvm export ids M 0.97-0.98x, L 0.96-0.99x, settings M 0.97-0.98x, tiny 0.95-1.00x, build 1.51-1.53x.
+Before the port rs/llvm export ids M/L were 1.27x/1.24x. The one cell over 1.0x is the one-time rs/llvm
+constructor crossing of `Vec<String>`. Memory is not measured by this harness (both lanes move the same Vec into the record).

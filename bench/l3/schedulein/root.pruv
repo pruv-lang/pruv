@@ -203,19 +203,28 @@ pub fn wait_answer_verdict(id: bool, event: bool, record: bool, count: i64, entr
 pub fn transfer_count(count: i64) -> bool
     ensures result == (count >= 1 && count <= 100)
 { return count >= 1 && count <= 100; }
-pub fn export_verdict(array: bool, strings: bool, ids: Vec<String>) -> bool
-    ensures result == (array && strings && 1 <= len(ids) && len(ids) <= 100 &&
-        (forall j in 0..len(ids): len(ids[j]) == 36 && (forall k in 0..len(ids[j]): id_byte(k, ids[j][k]))))
+pub sealed struct IdRows {
+    ids: Vec<String>
+}
+
+pub fn id_rows_new(take ids: Vec<String>) -> IdRows ! alloc
 {
-    let n: i64 = len(ids);
+    return IdRows { ids: move ids };
+}
+
+pub fn export_verdict(array: bool, strings: bool, rows: IdRows) -> bool
+    ensures result == (array && strings && 1 <= len(rows.ids) && len(rows.ids) <= 100 &&
+        (forall j in 0..len(rows.ids): len(rows.ids[j]) == 36 && (forall k in 0..len(rows.ids[j]): id_byte(k, rows.ids[j][k]))))
+{
+    let n: i64 = len(rows.ids);
     if !array || !strings || !transfer_count(n) { return false; }
     let mut i: i64 = 0;
     while i < n
-        invariant 0 <= i && i <= n && n == len(ids) && 1 <= n && n <= 100
-        invariant forall j in 0..i: len(ids[j]) == 36 && (forall k in 0..len(ids[j]): id_byte(k, ids[j][k]))
+        invariant 0 <= i && i <= n && n == len(rows.ids) && 1 <= n && n <= 100
+        invariant forall j in 0..i: len(rows.ids[j]) == 36 && (forall k in 0..len(rows.ids[j]): id_byte(k, rows.ids[j][k]))
         decreases n - i
     {
-        if !id_ok(vec_get::<String>(ids, i)) { return false; }
+        if !id_ok(vec_get::<String>(rows.ids, i)) { return false; }
         i = i + 1;
     }
     return true;

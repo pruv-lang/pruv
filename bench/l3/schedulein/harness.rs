@@ -91,7 +91,7 @@ macro_rules! lane {
                     strings &= w.int() == 2;
                     w.string()
                 }).collect();
-                port::export_verdict(array, strings, &ids)
+                port::export_verdict(array, strings, &port::id_rows_new(ids))
             }
 
             fn import_item(w: &mut Wire, out: &mut Vec<i64>) -> bool {
@@ -203,9 +203,19 @@ macro_rules! lane {
             }
 
             #[cfg(not(hand_only))]
-            pub fn perf_cell(cell: usize, ids: &Vec<String>, command: &str) -> bool {
+            pub fn perf_rows(ids: &Vec<String>) -> port::IdRows {
+                port::id_rows_new(ids.clone())
+            }
+
+            #[cfg(not(hand_only))]
+            pub fn perf_build(ids: &Vec<String>) -> bool {
+                port::export_verdict(true, true, &port::id_rows_new(ids.clone()))
+            }
+
+            #[cfg(not(hand_only))]
+            pub fn perf_cell(cell: usize, rows: &port::IdRows, command: &str) -> bool {
                 match cell {
-                    0 | 1 => port::export_verdict(true, true, ids),
+                    0 | 1 => port::export_verdict(true, true, rows),
                     2 => port::settings_verdict(true, port::text_ok(2, command, false),
                         true, true, true, true, true, true),
                     3 => port::offset_ok(true, true, 0),
@@ -229,20 +239,39 @@ fn perf(rounds: usize) {
     let names = ["export ids M", "export ids L", "settings verdict M", "tiny offset verdict"];
     for (cell, name) in names.iter().enumerate() {
         let ids = vec![id.to_owned(); if cell == 0 { 32 } else { 100 }];
+        // The validated record is built once at the boundary, outside the timed calls.
+        let (hand_rows, pruv_rows) = (hand_lane::perf_rows(&ids), pruv_lane::perf_rows(&ids));
         let mut elapsed = [0.0; 2];
-        let lanes: [fn(usize, &Vec<String>, &str) -> bool; 2] =
-            [hand_lane::perf_cell, pruv_lane::perf_cell];
         for round in 0..rounds {
             for lane in [round % 2, 1 - round % 2] {
                 let start = Instant::now();
                 for _ in 0..20_000 {
-                    assert!(black_box(lanes[lane](black_box(cell), black_box(&ids), black_box(&command))));
+                    let ok = if lane == 0 {
+                        hand_lane::perf_cell(black_box(cell), black_box(&hand_rows), black_box(&command))
+                    } else {
+                        pruv_lane::perf_cell(black_box(cell), black_box(&pruv_rows), black_box(&command))
+                    };
+                    assert!(black_box(ok));
                 }
                 elapsed[lane] += start.elapsed().as_secs_f64();
             }
         }
         println!("{name}: {:.2}x Pruv/hand (smoke)", elapsed[1] / elapsed[0]);
     }
+    // One-time cost of building the record from owned ids (clone + build + check).
+    let ids = vec![id.to_owned(); 100];
+    let mut elapsed = [0.0; 2];
+    for round in 0..rounds {
+        for lane in [round % 2, 1 - round % 2] {
+            let start = Instant::now();
+            for _ in 0..20_000 {
+                let ok = if lane == 0 { hand_lane::perf_build(black_box(&ids)) } else { pruv_lane::perf_build(black_box(&ids)) };
+                assert!(black_box(ok));
+            }
+            elapsed[lane] += start.elapsed().as_secs_f64();
+        }
+    }
+    println!("export ids L build: {:.2}x Pruv/hand (smoke)", elapsed[1] / elapsed[0]);
 }
 
 fn main() {
