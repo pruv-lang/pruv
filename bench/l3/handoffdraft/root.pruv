@@ -1,0 +1,200 @@
+// LMAP-MJ: pure parts of Lair b7af0679 src/backend/requests/local-handoff.ts (TEXT l10-19, tokensOf l21, handoffBudget
+// l24-31, keptLines l33-58, the text building of localHandoffDraft l60-81), ported from hand/handoffdraft.rs.
+// `lines` is the host's answer for `dropImported(turns).handed` newest-last: every turn's user text split on '\n',
+// trimmed, non-empty and RETAIN-matching, in text order, joined by '\n' (no empty line). lang: 0 ko, 1 en.
+// Token estimate: ceil(UTF-16 units / 2), units counted once from the UTF-8 bytes.
+
+fn units_of(bytes: [u8], start: usize, end: usize) -> usize
+  requires start <= end && end <= usize(len(bytes))
+  ensures result <= 2 * (end - start)
+{
+    let mut i: usize = start;
+    let mut units: usize = 0;
+    while i < end
+      invariant start <= i && i <= end && end <= usize(len(bytes)) && units <= 2 * (i - start)
+      decreases end - i
+    {
+        let b: u8 = bytes[i];
+        if b < 128 || b >= 192 {
+            if b >= 240 { units = units + 2; } else { units = units + 1; }
+        }
+        i = i + 1;
+    }
+    return units;
+}
+
+pub fn tokens_of(text: str) -> i64
+  requires len(text) <= 1048576
+  ensures 0 <= result && result <= i64(len(text)) + 1
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let units: usize = units_of(bytes, 0, usize(len(text)));
+    return i64((units + 1) / 2);
+}
+
+pub fn handoff_budget(context: i64, user_compact: i64, limit: i64, base: i64, output: i64) -> i64
+  requires 0 <= context && context <= 1000000000000 && 0 <= user_compact && user_compact <= 1000000000000
+  requires 0 <= limit && limit <= 1000000000000 && 0 <= base && base <= 1000000000000
+  requires 0 <= output && output <= 1000000000000
+  ensures 0 <= result && result <= context / 4
+  ensures context == 0 ==> result == 0
+{
+    if context == 0 { return 0; }
+    let mut compact: i64 = limit;
+    if user_compact != 0 && user_compact < limit { compact = user_compact; }
+    let quarter: i64 = context / 4;
+    let mut half: i64 = 0;
+    if compact > base { half = (compact - base) / 2; }
+    let room: i64 = context - output - base;
+    let mut best: i64 = quarter;
+    if half < best { best = half; }
+    if room < best { best = room; }
+    if best < 0 { return 0; }
+    return best;
+}
+
+pub fn kept_from(lines: str, budget: i64) -> Vec<i64> ! alloc
+  requires len(lines) <= 1048576 && 0 <= budget && budget <= 1000000000000
+  ensures len(result) >= 1 && result[0] >= 0 && result[0] <= i64(len(lines)) + 2 && len(result) % 2 == 1
+{
+    let bytes: ref [u8] = str_bytes(lines);
+    let cap: usize = usize(budget);
+    let mut picked: Vec<i64> = vec_new::<i64>();
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut dropped: i64 = 0;
+    let mut used: usize = 0;
+    let mut rest: usize = usize(len(lines)) + 1;
+    while rest > 0
+      invariant rest <= usize(len(lines)) + 1 && 0 <= dropped && used <= cap
+      invariant len(seen) <= i64(len(lines)) + 1 - i64(rest) + 1
+      invariant i64(len(picked)) + 2 * dropped <= 2 * len(seen) && len(picked) % 2 == 0
+      invariant dropped <= i64(len(lines)) + 2
+      decreases rest
+    {
+        let end: usize = rest - 1;
+        let mut start: usize = end;
+        while start > 0 && bytes[start - 1] != 10
+          invariant start <= end
+          decreases start
+        {
+            start = start - 1;
+        }
+        if end > start && is_char_boundary(lines, i64(start)) && is_char_boundary(lines, i64(end)) {
+            let line: ref str = subview(lines, i64(start), i64(end));
+            if !set_contains::<ref str>(seen, line) {
+                let _a: bool = set_insert::<ref str>(inout seen, line);
+                let units: usize = units_of(bytes, start, end);
+                let toks: usize = (units + 1) / 2;
+                if units > 500 || used + toks > cap {
+                    dropped = dropped + 1;
+                } else {
+                    picked = vec_push::<i64>(move picked, i64(start));
+                    picked = vec_push::<i64>(move picked, i64(end));
+                    used = used + toks;
+                }
+            }
+        }
+        rest = start;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(picked) + 1);
+    out = vec_push::<i64>(move out, dropped);
+    let mut k: usize = usize(len(picked));
+    while k >= 2
+      invariant k <= usize(len(picked)) && k % 2 == 0 && i64(len(out)) + i64(k) == 1 + len(picked)
+      invariant len(out) >= 1 && out[0] == dropped && 0 <= dropped && dropped <= i64(len(lines)) + 2 && len(picked) % 2 == 0
+      decreases k
+    {
+        out = vec_push::<i64>(move out, vec_get::<i64>(picked, i64(k - 2)));
+        out = vec_push::<i64>(move out, vec_get::<i64>(picked, i64(k - 1)));
+        k = k - 2;
+    }
+    return move out;
+}
+
+fn push_dropped(take s: String, lang: i64, n: i64) -> String ! alloc
+  requires len(s) <= 4194304 && 1 <= n && n <= 1048576
+  ensures len(result) >= len(s) + 99 && len(result) <= len(s) + 160
+{
+    let mut o: String = move s;
+    if lang == 1 {
+        o = string_push_str(move o, "(");
+        o = string_push_int(move o, n);
+        o = string_push_str(move o, " instruction line");
+        if n != 1 { o = string_push_str(move o, "s"); }
+        o = string_push_str(move o, " could not fit in the context. Check the previous chat and paste them if needed.)");
+    } else {
+        o = string_push_str(move o, "(문맥 길이 때문에 지시 ");
+        o = string_push_int(move o, n);
+        o = string_push_str(move o, "줄을 싣지 못했습니다. 이전 대화에서 확인해 필요하면 직접 붙여 넣으세요.)");
+    }
+    return move o;
+}
+
+fn head_text(lang: i64) -> str
+  ensures lang != 1 || len(result) == 50
+  ensures lang == 1 || len(result) == 42
+{
+    if lang == 1 { return "[Instructions carried over from the previous chat]"; }
+    return "[이전 대화에서 이어 가는 지시]";
+}
+
+fn request_label(lang: i64) -> str
+  ensures lang != 1 || len(result) == 19
+  ensures lang == 1 || len(result) == 22
+{
+    if lang == 1 { return "[Request to resend]"; }
+    return "[다시 보낼 요청]";
+}
+
+fn attach_text(lang: i64) -> str
+  ensures lang != 1 || len(result) == 89
+  ensures lang == 1 || len(result) == 89
+{
+    if lang == 1 { return "(Attachments of the previous request were not carried over. Attach them again if needed.)"; }
+    return "(이전 요청의 첨부는 옮기지 않았습니다. 필요하면 다시 붙이세요.)";
+}
+
+// parts.join('\n') of localHandoffDraft; lang 0 ko / 1 en (the host maps any other language to ko).
+pub fn draft_text(lines: str, budget: i64, request: str, lang: i64, attach: bool) -> String ! alloc
+  requires len(lines) <= 262144 && len(request) <= 1048576 && 0 <= budget && budget <= 1000000000000
+  ensures len(result) >= len(request)
+  ensures attach ==> len(result) >= len(request) + 1 + 89
+{
+    let kept: Vec<i64> = kept_from(lines, budget);
+    let dropped: i64 = vec_get::<i64>(kept, 0);
+    let mut o: String = string_with_capacity(len(request) + len(lines) * 4 + 512);
+    if len(kept) > 1 || dropped != 0 {
+        let head: str = head_text(lang);
+        o = string_push_str(move o, head);
+        let mut k: usize = 1;
+        while k + 1 < usize(len(kept))
+          invariant 1 <= k && k <= usize(len(kept)) && len(o) <= 2097152
+          decreases usize(len(kept)) - k
+        {
+            let s: i64 = vec_get::<i64>(kept, i64(k));
+            let e: i64 = vec_get::<i64>(kept, i64(k + 1));
+            if 0 <= s && s <= e && e <= len(lines) && len(o) + (e - s) + 3 <= 2097152
+              && is_char_boundary(lines, s) && is_char_boundary(lines, e) {
+                o = string_push_str(move o, "\n- ");
+                o = string_push_str(move o, subview(lines, s, e));
+            }
+            k = k + 2;
+        }
+        if dropped != 0 {
+            o = string_push_str(move o, "\n");
+            o = push_dropped(move o, lang, dropped);
+        }
+        o = string_push_str(move o, "\n\n");
+        let label: str = request_label(lang);
+        o = string_push_str(move o, label);
+        o = string_push_str(move o, "\n");
+    }
+    o = string_push_str(move o, request);
+    if attach {
+        o = string_push_str(move o, "\n");
+        let note: str = attach_text(lang);
+        o = string_push_str(move o, note);
+    }
+    return move o;
+}
