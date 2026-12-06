@@ -1,0 +1,81 @@
+pub fn import_refusal(undo_running: bool, importing: bool, has_line: bool) -> i64
+    ensures (undo_running || importing) ==> result == 1
+    ensures (!undo_running && !importing && !has_line) ==> result == 2
+    ensures (!undo_running && !importing && has_line) ==> result == 0
+{
+    if undo_running || importing { return 1; }
+    if !has_line { return 2; }
+    return 0;
+}
+
+pub fn committed_verdict(recorded: bool) -> i64
+    ensures recorded ==> result == 1
+    ensures !recorded ==> result == 0
+{
+    if recorded { return 1; }
+    return 0;
+}
+
+pub fn outcome_plan(result_code: i64, has_server_id: bool, server_found: bool, has_code: bool) -> i64
+    requires 0 <= result_code && result_code <= 2
+    ensures (result_code == 0 && has_server_id && server_found) ==> result == 12
+    ensures (result_code == 0 && has_server_id && !server_found) ==> result == 4
+    ensures (result_code == 0 && !has_server_id) ==> result == 0
+    ensures (result_code == 1 && has_server_id) ==> result == 5
+    ensures (result_code == 1 && !has_server_id) ==> result == 1
+    ensures (result_code == 2 && has_code) ==> result == 18
+    ensures (result_code == 2 && !has_code) ==> result == 2
+{
+    if result_code == 0 {
+        if has_server_id && server_found { return 12; }
+        if has_server_id { return 4; }
+        return 0;
+    }
+    if result_code == 1 {
+        if has_server_id { return 5; }
+        return 1;
+    }
+    if has_code { return 18; }
+    return 2;
+}
+
+pub fn secret_fix(code_is_secret_failed: bool, has_undo: bool) -> i64
+    ensures !code_is_secret_failed ==> result == 0
+    ensures (code_is_secret_failed && has_undo) ==> result == 3
+    ensures (code_is_secret_failed && !has_undo) ==> result == 1
+{
+    if !code_is_secret_failed { return 0; }
+    if has_undo { return 3; }
+    return 1;
+}
+
+pub fn source_kind_end(key: str) -> usize
+    ensures result <= len(key)
+    ensures result < len(key) ==> key[result] == 58
+    ensures forall k in 0..i64(result): key[k] != 58
+{
+    let bytes: ref [u8] = str_bytes(key);
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(key)
+        invariant forall k in 0..i64(i): bytes[k] != 58
+        decreases len(bytes) - i64(i)
+    {
+        if bytes[i] == 58 { return i; }
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn baseline_flags(has_auth: bool, confirm_writes: bool) -> i64
+    ensures (!has_auth && !confirm_writes) ==> result == 0
+    ensures (has_auth && !confirm_writes) ==> result == 1
+    ensures (!has_auth && confirm_writes) ==> result == 2
+    ensures (has_auth && confirm_writes) ==> result == 3
+{
+    let mut flags: i64 = 0;
+    if has_auth { flags = flags + 1; }
+    if confirm_writes { flags = flags + 2; }
+    return flags;
+}
+
