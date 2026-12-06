@@ -1,0 +1,79 @@
+fn byte_units(byte: u8) -> usize
+  ensures result <= 2
+{
+  if byte >= 240 { return 2; }
+  if byte < 128 || byte >= 192 { return 1; }
+  return 0;
+}
+
+fn win_sep(byte: u8) -> bool {
+  return byte == 47 || byte == 92;
+}
+
+fn drive_letter(byte: u8) -> bool {
+  return (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122);
+}
+
+pub fn path_usable(path: str, max: usize, win32: bool) -> bool {
+  let bytes: ref [u8] = str_bytes(path);
+  let n: usize = usize(len(bytes));
+  if n == 0 { return false; }
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant 1 <= n && n == len(bytes) && i <= n && units <= 2 * i
+    decreases n - i
+  {
+    units = units + byte_units(u8(bytes[i]));
+    if units > max { return false; }
+    i = i + 1;
+  }
+  if !win32 { return bytes[0] == 47; }
+  return win_sep(u8(bytes[0])) ||
+    (n > 2 && drive_letter(u8(bytes[0])) && bytes[1] == 58 && win_sep(u8(bytes[2])));
+}
+
+pub fn load_accepts(version_ok: bool, platform_eq: bool, home_eq: bool, record_kind: i64) -> bool {
+  return version_ok && platform_eq && home_eq && record_kind == 0;
+}
+
+pub fn set_verdict(is_null: bool, usable: bool) -> i64 {
+  if is_null { return 1; }
+  if usable { return 0; }
+  return 2;
+}
+
+pub fn rollback(before_present: bool) -> i64 {
+  if before_present { return 0; }
+  return 1;
+}
+
+fn code_byte(byte: u8) -> bool {
+  return (65 <= byte && byte <= 90) || (48 <= byte && byte <= 57) || byte == 95;
+}
+
+pub fn cause_head_end(message: str) -> usize
+  ensures result <= len(message)
+{
+  let bytes: ref [u8] = str_bytes(message);
+  let n: usize = usize(len(bytes));
+  let mut i: usize = 0;
+  while i < n && code_byte(u8(bytes[i]))
+    invariant i <= n && n == len(bytes)
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  if i == 0 || i + 2 >= n || bytes[i] != 58 || bytes[i + 1] != 32 {
+    return 0;
+  }
+  i = i + 2;
+  if bytes[i] == 44 { return 0; }
+  while i < n && bytes[i] != 44
+    invariant i <= n && n == len(bytes)
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
