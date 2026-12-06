@@ -1,0 +1,212 @@
+// LMAP-OF: the editor open route ladder, spawn argv, mac line flag, JetBrains id text and first-existing pick of
+// src/desktop/editors.ts (Lair 33d3e35c), in the shape of hand/editorplan.rs. Host (not ported): existsSync, join /
+// homedir, process.platform branches, spawn / execFile / launch, dialog, BrowserWindow, t(...) texts, shell.*, listEditors.
+// Style codes: goto 0, colon 1, jetbrains 2. Route codes: 0 nothing, 1 reveal, 2 choose, 3 browser, 4 default,
+// 5 not found, 6 open -na app --args --line N abs, 7 open -a app abs, 8 exe -g abs:N, 9 exe abs:N, 10 exe abs.
+
+// openInEditor id ladder (155-164): 0 look the id up, 1 reveal, 2 choose, 3 browser, 4 default.
+pub fn editor_kind(id: str) -> i64
+  ensures 0 <= result && result <= 4
+{
+  if string_eq(id, "reveal") {
+    return 1;
+  }
+  if string_eq(id, "choose") {
+    return 2;
+  }
+  if string_eq(id, "browser") {
+    return 3;
+  }
+  if string_eq(id, "default") {
+    return 4;
+  }
+  return 0;
+}
+
+// openInEditor route (163-173): `at` is the line only when it is an integer above zero (`line_given` is the host's integer test).
+pub fn open_route(editor_kind: i64, found: bool, has_exe: bool, has_app: bool, style: i64, line_given: bool, line_value: i64) -> i64
+  requires 0 <= editor_kind && editor_kind <= 4 && 0 <= style && style <= 2
+  ensures 0 <= result && result <= 10
+  ensures editor_kind != 0 ==> result == editor_kind
+  ensures editor_kind == 0 && !found ==> result == 5
+  ensures (result == 6 || result == 8 || result == 9) ==> line_given && line_value > 0
+  ensures result == 6 ==> found && has_app && style == 2
+  ensures result >= 8 ==> found && has_exe && !(style == 2 && has_app)
+{
+  if editor_kind != 0 {
+    return editor_kind;
+  }
+  if !found {
+    return 5;
+  }
+  let at: bool = line_given && line_value > 0;
+  if style == 2 && has_app {
+    if at {
+      return 6;
+    }
+    return 7;
+  }
+  if has_exe {
+    if at {
+      if style == 0 {
+        return 8;
+      }
+      return 9;
+    }
+    return 10;
+  }
+  if has_app {
+    return 7;
+  }
+  return 0;
+}
+
+// `abs:N` in one owned builder.
+fn target_text(abs: str, line_value: i64) -> String ! alloc
+  requires len(abs) <= 1073741824
+  ensures len(result) >= len(abs) + 2
+{
+  let mut target: String = string_with_capacity(len(abs) + 21);
+  target = string_push_str(move target, abs);
+  target = string_push_char(move target, 58);
+  target = string_push_int(move target, line_value);
+  return move target;
+}
+
+// The argv the host spawns (167 / 170 / 172): one owned builder per element. The program is `/usr/bin/open` for routes
+// 6 and 7 and the editor exe for 8-10 (host).
+pub fn open_argv(route: i64, app: str, abs: str, line_value: i64) -> Vec<String> ! alloc
+  requires 0 <= route && route <= 10 && 0 <= line_value && line_value <= 9007199254740992 && len(app) <= 1073741824 && len(abs) <= 1073741824
+  requires (route == 6 || route == 8 || route == 9) ==> line_value >= 1
+  ensures route == 6 ==> len(result) == 6
+  ensures route == 7 ==> len(result) == 3
+  ensures route == 8 ==> len(result) == 2
+  ensures route == 9 || route == 10 ==> len(result) == 1
+  ensures (route < 6 || route > 10) ==> len(result) == 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if route == 6 {
+    out = vec_push::<String>(move out, string_from("-na"));
+    out = vec_push::<String>(move out, string_from(app));
+    out = vec_push::<String>(move out, string_from("--args"));
+    out = vec_push::<String>(move out, string_from("--line"));
+    let mut at: String = string_with_capacity(20);
+    at = string_push_int(move at, line_value);
+    out = vec_push::<String>(move out, move at);
+    out = vec_push::<String>(move out, string_from(abs));
+  } else if route == 7 {
+    out = vec_push::<String>(move out, string_from("-a"));
+    out = vec_push::<String>(move out, string_from(app));
+    out = vec_push::<String>(move out, string_from(abs));
+  } else if route == 8 {
+    out = vec_push::<String>(move out, string_from("-g"));
+    out = vec_push::<String>(move out, target_text(abs, line_value));
+  } else if route == 9 {
+    out = vec_push::<String>(move out, target_text(abs, line_value));
+  } else if route == 10 {
+    out = vec_push::<String>(move out, string_from(abs));
+  }
+  return move out;
+}
+
+// macEditors line flag (35-36): `style jetbrains` or the cli exists.
+pub fn mac_line_flag(style: i64, cli_exists: bool) -> i64
+  requires 0 <= style && style <= 2
+  ensures result == 0 || result == 1
+  ensures result == 1 ==> style == 2 || cli_exists
+  ensures style == 2 ==> result == 1
+{
+  if style == 2 || cli_exists {
+    return 1;
+  }
+  return 0;
+}
+
+fn is_space(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// The byte at `i` is ASCII, so `i` and `i + 1` are both char boundaries.
+fn ascii_end(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures result == 0 || result == 1
+  ensures result == 1 ==> s[i] < 128 && is_char_boundary(s, i) && is_char_boundary(s, i + 1)
+{
+  if s[i] < 128 {
+    return 1;
+  }
+  return 0;
+}
+
+// End of the whitespace run that starts at the ASCII whitespace byte `i`.
+fn space_end(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s) && is_char_boundary(s, i) && is_char_boundary(s, i + 1)
+  ensures i < result && result <= len(s) && is_char_boundary(s, result)
+{
+  let n: i64 = len(s);
+  let mut j: i64 = i + 1;
+  while j < n && is_space(s[j]) && ascii_end(s, j) == 1
+    invariant i < j && j <= n && n == len(s) && is_char_boundary(s, j)
+    decreases n - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// MAC_EDITORS JetBrains id (25): `jetbrains-` + the lowercased name, each whitespace run one `-`. ASCII only (KD-2).
+pub fn jetbrains_id(name: str) -> String ! alloc
+  requires len(name) <= 1073741824
+  ensures len(result) >= 10
+{
+  let n: i64 = len(name);
+  let mut out: String = string_with_capacity(n + 10);
+  out = string_push_str(move out, "jetbrains-");
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= run && run <= i && i <= n && is_char_boundary(name, run) && len(out) >= 10 && len(out) <= 10 + run
+    decreases n - i
+  {
+    let c: i64 = name[i];
+    let a: i64 = ascii_end(name, i);
+    if c >= 65 && c <= 90 && a == 1 {
+      out = string_push_str(move out, subview(name, run, i));
+      out = string_push_char(move out, c + 32);
+      i = i + 1;
+      run = i;
+    } else if is_space(c) && a == 1 {
+      out = string_push_str(move out, subview(name, run, i));
+      i = space_end(name, i);
+      out = string_push_char(move out, 45);
+      run = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(name, run, n));
+  return move out;
+}
+
+// windowsEditors / linuxEditors first-existing pick (52 / 59): the index of the first existing path, -1 = none.
+pub fn first_existing(flags: [i64]) -> i64
+  ensures -1 <= result && result < len(flags)
+  ensures result >= 0 ==> flags[result] != 0
+  ensures result == 0 - 1 ==> (forall k in 0..len(flags): flags[k] == 0)
+  ensures result >= 0 ==> (forall k in 0..result: flags[k] == 0)
+{
+  let n: usize = len(flags);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(flags) && (forall k in 0..i64(i): flags[k] == 0)
+    decreases n - i
+  {
+    if flags[i] != 0 {
+      return i64(i);
+    }
+    i = i + 1;
+  }
+  return 0 - 1;
+}
