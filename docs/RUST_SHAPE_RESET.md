@@ -677,6 +677,14 @@ Tightened after the debate (`0d3535db`):
 - e68 LMAP-KR bench/l3/rulesargs: rules request argument checks, 974 cases 0 differences on rs/rust and rs/llvm, mutants 6/6; smoke (PC Linux) 0.77-1.00x except rs/llvm memory_code 3.8x (LMAPKR-P1, cross-object entry); marker contract gaps (LMAPKR-C1), owed to REMEAS-n.
 - e68 LMAP-KS bench/l3/updatepair: update-pair.ts plan and wait-flow decisions, 22,223 cases 0 differences on rs/rust and rs/llvm, mutants 8/8, structure diff 0; smoke (PC Linux) rs/llvm 1.01x, rs/rust pair_plan 0.50x unexplained (LMAPKS-P1), owed to REMEAS-n.
 - e68 REMEAS-7 (partial): PC Linux, main 24a2956d, K=5 remeasure of 32 folders (pickstate..keyglyph, diffpatch..handoffline); 20 medians over 1.5x, two without a GAPS row before (panenear leader_action rs/llvm 2.01x REMEAS7-P1, viewgate block_reason rs/llvm 1.94x REMEAS7-P2); shotcheck loaded. Rest goes to REMEAS-8.
+- e69 LMAP-KO bench/l3/claudehead: claude.ts line decisions (22 functions), structure equal (usize positions), 0 unexplained on rs/rust and rs/llvm (KD-1 only), mutants 23/23; smoke (PC Linux) max 1.04x, owed to REMEAS-n.
+- e69 LMAP-KT bench/l3/modalstack: modals.ts modal stack and focus trap decisions, 9,210 cases 0 differences on rs/rust and rs/llvm, mutants 8/8; smoke max 1.29x (LMAPKT-P1); filter order/multiplicity contract gap (LMAPKT-C1), owed to REMEAS-n.
+- e69 LMAP-KU bench/l3/menukeys: context-menu.ts open, keyboard and contextmenu-gate decisions (10 functions), structure diff 0, 68,607 cases 0 differences on rs/rust and rs/llvm, mutants 6/6; smoke rs/rust 0.79-1.18x, rs/llvm 1.00-1.09x; kept_groups completeness unproved (LMAPKU-C1), owed to REMEAS-n.
+- e69 LMAP-KV bench/l3/tabside: browser-bridge.ts local/remote tab side selection, structure diff 0, 27,102 cases 0 differences on rs/rust and rs/llvm, mutants 8/8; smoke (PC Linux) 0.66-0.86x, owed to REMEAS-n.
+- e69 LMAP-KW bench/l3/viewerrows: viewer.ts tab info, rows and editor row, 199,414 cases 0 differences on both back ends, mutants 8/8; smoke rs/rust 0.83-1.03x, rs/llvm 1.84-4.82x (LMAPKW-P1/P2); borrowed Vec<RowFacts> for [RowFacts] (LMAPKW-G1), owed to REMEAS-n.
+- e69 LMAP-KX bench/l3/paneplace: 11 pane placement decisions, structure diff 0, 43,176 cases 0 differences on rs/rust and rs/llvm, mutants 4/4; smoke max rs/llvm 1.03x; set/leaf result contract (LMAPKF-C1), owed to REMEAS-n.
+- e69 LMAP-KZ bench/l3/wtchoice: worktree-ui.ts new-chat place choice, 6,192 cases 0 differences on rs/rust and rs/llvm, mutants 5/5; smoke (PC Linux) max 1.26x, owed to REMEAS-n.
+- e69 LMAP-LA bench/l3/ledgerrow: store-migrate.ts row-to-record decisions, 6,789 cases 0 differences on both back ends, mutants 6/6; i64 positions (no Vec<usize>, LMAPLA-G1); latest_per_ref contract gap (LMAPKF-C1); smoke rs/llvm latest M 1.22x, L 1.11x (LMAPLA-P1), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 
