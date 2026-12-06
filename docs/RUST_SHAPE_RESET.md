@@ -718,6 +718,7 @@ Tightened after the debate (`0d3535db`):
 - e82 LMAP-NQ..NZ and LMAP-OA..OC bench/l3 ports (steertext, deffolder, syncowner, partview, clipsheets, filecheck, batchgate, riskgate, rcpttrim, switchgate, ruleinput, attachslots, impfolders); cases diff 0 on both back ends; open rows LMAPNW-J1 (judge gap), LMAPNY-P1/G1, LMAPNZ-P1, LMAPOA-P1, LMAPOB-P1, LMAPOC-P1/P2 (tiny cells and skip_rows LLVM codegen debt) owed to REMEAS / perf-debt.
 - e83 LMAP-OD (mcphttp) and LMAP-OH..OJ bench/l3 ports (relocdefer, tshostrun, batchgate Lair-line judge closing LMAPNW-J1); cases diff 0 on both back ends; open rows LMAPOD-P1/P2, LMAPOH-P1, LMAPOI-P1 (tiny and names_equal cells) owed to REMEAS / perf-debt.
 - e84 LMAP-OK (rulestext), LMAP-OE..OG (keptplan, editorplan, netrecords) bench/l3 ports and REMEAS-10 PC perf sections for 47 folders; cases diff 0 on both back ends; open rows LMAPOK-P1, LMAPOE-P1, LMAPOF-P1, LMAPOG-P1/P2 and REMEAS10-P1/P2/M1 owed to REMEAS-11 / perf-debt.
+- e85 LMAP-OL..OX bench/l3 ports (keyvalid, workerlimit, taskopex, actionstore, uizoom, savelang, actionrun, updbatch, closedtab, endhook, sessmove, remoteres, pathstore); cases diff 0 on both back ends, mutants all caught; open rows LMAPON-G1 (literal sum typed i64), LMAPOO-H1, LMAPOR-P1/L1, LMAPOLON-P1, LMAPOSOU-P1, LMAPOW-P1 (rs/llvm borrowed-key HashSet ~2x at L) owed to REMEAS-12 / perf-debt.
 
 ## 9. Toward replacing Lair
 
