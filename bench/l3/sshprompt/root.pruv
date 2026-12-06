@@ -1,0 +1,424 @@
+fn marker() -> str {
+    return "LAIR-READY-7f3a";
+}
+
+fn byte_len(s: str) -> usize
+    ensures result == len(s)
+{
+    return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+    requires i < len(s)
+{
+    return u8(s[i]);
+}
+
+fn lower(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { return c + 32; }
+    return c;
+}
+
+fn matches_at(s: str, lo: usize, hi: usize, word: str, fold: bool) -> bool
+    requires hi <= len(s)
+    ensures result ==> lo <= hi && len(word) <= hi - lo
+{
+    if lo > hi || byte_len(word) > hi - lo { return false; }
+    let mut j: usize = 0;
+    while j < byte_len(word)
+        invariant j <= len(word) && len(word) <= hi - lo
+        decreases len(word) - j
+    {
+        let c: u8 = byte(s, lo + j);
+        let want: u8 = byte(word, j);
+        if fold {
+            if lower(c) != want { return false; }
+        } else {
+            if c != want { return false; }
+        }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn char_width(c: u8) -> usize
+    ensures 1 <= result && result <= 4
+{
+    if c < 128 { return 1; }
+    if c < 224 { return 2; }
+    if c < 240 { return 3; }
+    return 4;
+}
+
+// Width of the ECMAScript whitespace / line terminator starting at i, or 0.
+fn space_width(s: str, i: usize, end: usize) -> usize
+    requires i < end && end <= len(s)
+    ensures result <= 3 && i + result <= end
+{
+    let c: u8 = byte(s, i);
+    if c < 128 {
+        if c == 32 || (c >= 9 && c <= 13) { return 1; }
+        return 0;
+    }
+    if end - i >= 2 && c == 194 && byte(s, i + 1) == 160 { return 2; }
+    if end - i < 3 { return 0; }
+    let d: u8 = byte(s, i + 1);
+    let e: u8 = byte(s, i + 2);
+    if (c == 225 && d == 154 && e == 128)
+        || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+        || (c == 226 && d == 129 && e == 159)
+        || (c == 227 && d == 128 && e == 128)
+        || (c == 239 && d == 187 && e == 191) {
+        return 3;
+    }
+    return 0;
+}
+
+fn only_space(s: str, from: usize, end: usize) -> bool
+    requires from <= end && end <= len(s)
+{
+    let mut j: usize = from;
+    while j < end
+        invariant from <= j && j <= end
+        decreases end - j
+    {
+        let w: usize = space_width(s, j, end);
+        if w == 0 { return false; }
+        j = j + w;
+    }
+    return true;
+}
+
+// Start of the last `cap` UTF-16 units of s[lo..hi]; a supplementary character counts two.
+fn suffix_cut(s: str, lo: usize, hi: usize, cap: usize) -> usize
+    requires lo <= hi && hi <= len(s)
+    ensures lo <= result && result <= hi
+{
+    let mut i: usize = hi;
+    let mut left: usize = cap;
+    while i > lo
+        invariant lo <= i && i <= hi
+        decreases i - lo
+    {
+        let mut start: usize = i - 1;
+        while start > lo && byte(s, start) >= 128 && byte(s, start) < 192
+            invariant lo <= start && start < i
+            decreases start
+        {
+            start = start - 1;
+        }
+        let mut units: usize = 1;
+        if i - start == 4 { units = 2; }
+        if units > left { return i; }
+        left = left - units;
+        i = start;
+    }
+    return lo;
+}
+
+// chunk.split(password).join(''): left-to-right, non-overlapping; an empty password removes nothing.
+fn strip_password(chunk: str, password: str) -> String ! alloc
+    requires len(chunk) <= 1048576
+    ensures len(result) <= len(chunk)
+{
+    let n: usize = byte_len(chunk);
+    let m: usize = byte_len(password);
+    if m == 0 { return string_from(chunk); }
+    let mut out: String = string_with_capacity(len(chunk));
+    let mut run: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant run <= i && i <= n && len(out) <= run && is_char_boundary(chunk, i64(run))
+        decreases n - i
+    {
+        if matches_at(chunk, i, n, password, false)
+            && is_char_boundary(chunk, i64(i)) && is_char_boundary(chunk, i64(i + m)) {
+            out = string_push_str(move out, subview(chunk, run, i));
+            i = i + m;
+            run = i;
+        } else {
+            i = i + 1;
+        }
+    }
+    out = string_push_str(move out, subview(chunk, run, n));
+    return move out;
+}
+
+fn from_cut(s: str, lo: usize, hi: usize) -> String ! alloc
+    requires lo <= hi && hi <= len(s) && is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(hi))
+    ensures len(result) <= len(s)
+{
+    return string_from(subview(s, lo, hi));
+}
+
+// (a + b).slice(-cap) without a split surrogate pair.
+fn join_cut(a: str, b: str, cap: usize) -> String ! alloc
+    requires len(a) <= 1048576 && len(b) <= 1048576
+    ensures len(result) <= len(a) + len(b)
+{
+    let mut joined: String = string_with_capacity(len(a) + len(b));
+    joined = string_push_str(move joined, a);
+    joined = string_push_str(move joined, b);
+    let n: usize = usize(len(joined));
+    let cut: usize = suffix_cut(joined, 0, n, cap);
+    if is_char_boundary(joined, i64(cut)) && is_char_boundary(joined, i64(n)) {
+        return from_cut(joined, cut, n);
+    }
+    return string_new();
+}
+
+fn contains_marker(s: str) -> bool {
+    let n: usize = byte_len(s);
+    let word: str = marker();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        if matches_at(s, i, n, word, false) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// /password:\s*$|Password for/i
+pub fn prompt_ends(prompt: str) -> bool
+    requires len(prompt) <= 2097152
+    ensures len(prompt) < 9 ==> !result
+{
+    let n: usize = byte_len(prompt);
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        if matches_at(prompt, i, n, "password for", true) { return true; }
+        if matches_at(prompt, i, n, "password:", true) && only_space(prompt, i + 9, n) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn pty_tail(chunk: str, password: str, tail: str) -> String ! alloc
+    requires len(chunk) <= 1048576 && len(tail) <= 1048576
+    ensures len(result) <= len(tail) + len(chunk)
+{
+    let text: String = strip_password(chunk, password);
+    return join_cut(tail, text, 2048);
+}
+
+// The prompt buffer after the step: cleared when it ends in a password question.
+pub fn pty_prompt(chunk: str, password: str, prompt: str) -> String ! alloc
+    requires len(chunk) <= 1048576 && len(prompt) <= 1048576
+    ensures len(result) <= len(prompt) + len(chunk)
+{
+    let text: String = strip_password(chunk, password);
+    let joined: String = join_cut(prompt, text, 256);
+    if prompt_ends(joined) { return string_new(); }
+    return move joined;
+}
+
+// 0 nothing, 1 send the password, 2 auth failed (kill).
+pub fn pty_action(chunk: str, password: str, prompt: str, password_sent: bool) -> i64 ! alloc
+    requires len(chunk) <= 1048576 && len(prompt) <= 1048576
+    ensures 0 <= result && result <= 2
+    ensures password_sent && result == 1 ==> false
+{
+    let text: String = strip_password(chunk, password);
+    let joined: String = join_cut(prompt, text, 256);
+    if !prompt_ends(joined) { return 0; }
+    if !password_sent { return 1; }
+    return 2;
+}
+
+pub fn pty_marker(chunk: str, password: str, tail: str, marker_seen: bool) -> bool ! alloc
+    requires len(chunk) <= 1048576 && len(tail) <= 1048576
+    ensures marker_seen ==> result
+{
+    if marker_seen { return true; }
+    let text: String = strip_password(chunk, password);
+    let joined: String = join_cut(tail, text, 2048);
+    return contains_marker(joined);
+}
+
+// failure(): auth failed wins, else the host-classified code (1 auth, 2 hostkey, 3 refused, 4 timeout, 5 forward, 6 negotiate, 7 other).
+pub fn pty_failure(auth_failed: bool, classified: i64) -> i64
+    ensures auth_failed ==> result == 1
+    ensures !auth_failed ==> result == classified
+{
+    if auth_failed { return 1; }
+    return classified;
+}
+
+fn b64(v: i64) -> i64
+    requires 0 <= v && v < 64
+    ensures 43 <= result && result <= 122
+{
+    if v < 26 { return 65 + v; }
+    if v < 52 { return 97 + v - 26; }
+    if v < 62 { return 48 + v - 52; }
+    if v == 62 { return 43; }
+    return 47;
+}
+
+// powershell -NoProfile -NonInteractive -EncodedCommand <base64 of the UTF-16LE script>
+pub fn encoded_command(script: str) -> String ! alloc
+    requires len(script) <= 1048576
+    ensures len(result) >= 54
+{
+    let s: usize = byte_len(script);
+    let mut out: String = string_with_capacity(3 * len(script) + 80);
+    out = string_push_str(move out, "powershell -NoProfile -NonInteractive -EncodedCommand ");
+    let mut n: usize = 0;
+    let mut b0: i64 = 0;
+    let mut b1: i64 = 0;
+    let mut done: usize = 0;
+    let mut i: usize = 0;
+    while i < s
+        invariant i <= s && n <= 2 && len(out) >= 54 && 0 <= b0 && b0 <= 255 && 0 <= b1 && b1 <= 255
+        invariant done <= 4 * i && len(out) <= 54 + 4 * done
+        decreases s - i
+    {
+        let c: u8 = byte(script, i);
+        let w: usize = char_width(c);
+        if w > s - i { break; }
+        let mut cp: i64 = i64(c);
+        if w == 2 {
+            cp = ((i64(c) & 31) << 6) | (i64(byte(script, i + 1)) & 63);
+        } else if w == 3 {
+            cp = ((i64(c) & 15) << 12) | ((i64(byte(script, i + 1)) & 63) << 6) | (i64(byte(script, i + 2)) & 63);
+        } else if w == 4 {
+            cp = ((i64(c) & 7) << 18) | ((i64(byte(script, i + 1)) & 63) << 12)
+                | ((i64(byte(script, i + 2)) & 63) << 6) | (i64(byte(script, i + 3)) & 63);
+        }
+        let mut u0: i64 = cp;
+        let mut u1: i64 = 0;
+        let mut count: usize = 2;
+        if cp >= 65536 {
+            let v: i64 = cp - 65536;
+            u0 = 55296 + (v >> 10);
+            u1 = 56320 + (v & 1023);
+            count = 4;
+        }
+        let mut t: usize = 0;
+        while t < count
+            invariant t <= count && count <= 4 && n <= 2 && len(out) >= 54 && 0 <= b0 && b0 <= 255 && 0 <= b1 && b1 <= 255
+            invariant done <= 4 * i + t && len(out) <= 54 + 4 * done
+            decreases count - t
+        {
+            let mut unit: i64 = u0;
+            if t >= 2 { unit = u1; }
+            let mut by: i64 = unit >> 8;
+            if t % 2 == 0 { by = unit & 255; }
+            if n == 0 {
+                b0 = by;
+                n = 1;
+            } else if n == 1 {
+                b1 = by;
+                n = 2;
+            } else {
+                out = string_push_char(move out, b64(b0 >> 2));
+                out = string_push_char(move out, b64(((b0 & 3) << 4) | (b1 >> 4)));
+                out = string_push_char(move out, b64(((b1 & 15) << 2) | (by >> 6)));
+                out = string_push_char(move out, b64(by & 63));
+                n = 0;
+            }
+            t = t + 1;
+            done = done + 1;
+        }
+        i = i + w;
+    }
+    if n == 1 {
+        out = string_push_char(move out, b64(b0 >> 2));
+        out = string_push_char(move out, b64((b0 & 3) << 4));
+        out = string_push_str(move out, "==");
+    } else if n == 2 {
+        out = string_push_char(move out, b64(b0 >> 2));
+        out = string_push_char(move out, b64(((b0 & 3) << 4) | (b1 >> 4)));
+        out = string_push_char(move out, b64((b1 & 15) << 2));
+        out = string_push_str(move out, "=");
+    }
+    return move out;
+}
+
+pub fn password_ok(text: str) -> bool
+    requires len(text) <= 1048576
+    ensures result ==> len(text) > 0
+{
+    let n: usize = byte_len(text);
+    if n == 0 { return false; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        let c: u8 = byte(text, i);
+        if c == 13 || c == 10 || c == 0 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn key_line_ok(text: str, key_count: i64) -> bool
+    requires len(text) <= 1048576
+    ensures result ==> key_count == 1
+{
+    let n: usize = byte_len(text);
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        let c: u8 = byte(text, i);
+        if c == 13 || c == 10 { return false; }
+        i = i + 1;
+    }
+    return key_count == 1;
+}
+
+pub fn key_write(line: str) -> String ! alloc
+    requires len(line) <= 1048576
+    ensures len(result) == len(line) + 3
+{
+    let mut out: String = string_with_capacity(len(line) + 3);
+    out = string_push_char(move out, 10);
+    out = string_push_str(move out, line);
+    out = string_push_char(move out, 10);
+    out = string_push_char(move out, 4);
+    return move out;
+}
+
+// 0 keep polling, 1 cancelled, 2 tunnel exited (the host reports its failure), 3 opened, 4 timeout.
+pub fn poll_verdict(aborted: bool, exited: bool, connected: bool, now: i64, deadline: i64) -> i64
+    ensures 0 <= result && result <= 4
+    ensures aborted ==> result == 1
+    ensures !aborted && exited ==> result == 2
+    ensures !aborted && !exited && connected ==> result == 3
+    ensures !aborted && !exited && !connected && now >= deadline ==> result == 4
+    ensures result == 0 ==> !aborted && !exited && !connected && now < deadline
+{
+    if aborted { return 1; }
+    if exited { return 2; }
+    if connected { return 3; }
+    if now >= deadline { return 4; }
+    return 0;
+}
+
+// 0 done, 1 auth, 2 hostkey, 3 refused, 4 timeout, 5 forward, 6 other, 7 cancelled.
+// failure_code is the pty_failure code (1..5 stay, 6 negotiate and 7 other become 6).
+pub fn install_outcome(closed: bool, timed_out: bool, auth_failed: bool, exit_code: i64, marker: bool, failure_code: i64) -> i64
+    ensures 0 <= result && result <= 7
+    ensures closed ==> result == 7
+    ensures !closed && timed_out ==> result == 4
+    ensures result == 0 ==> !closed && !timed_out && !auth_failed && exit_code == 0 && marker
+{
+    if timed_out {
+        if closed { return 7; }
+        return 4;
+    }
+    if closed { return 7; }
+    if auth_failed { return 1; }
+    if exit_code == 0 && marker { return 0; }
+    if failure_code >= 1 && failure_code <= 5 { return failure_code; }
+    return 6;
+}
