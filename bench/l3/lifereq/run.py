@@ -7,10 +7,13 @@ from pathlib import Path
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 NAMES = (
@@ -191,13 +194,10 @@ def build(out, compiler=None, backend='rust', mutation=None, verify=True):
         flags.extend(['--cfg', 'pruv'])
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
-            for source, options in (
-                (output, ['-Wno-override-module']),
-                (REPO / 'pruvc/runtime.c', ['-std=c11', '-DPRUV_RUST_ALLOCATOR']),
-            ):
-                obj = out / f'{source.stem}.o'
-                checked(out, clang, '-O2', *options, '-c', source, '-o', obj)
-                flags.extend(['-C', f'link-arg={obj}'])
+            link, error = llvm_lto.host_objects(rust_compiler(), clang, output, REPO / 'pruvc/runtime.c', out, 'lifereq')
+            if error:
+                raise RuntimeError(error)
+            flags.extend(link)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text()
                        .replace('@HAND@', str(HERE / 'hand/lifereq.rs')).replace('@SOL@', str(bindings)))

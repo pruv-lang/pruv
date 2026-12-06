@@ -7,10 +7,13 @@ from pathlib import Path
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 HAND = HERE / 'hand/codemeta.rs'
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
@@ -241,11 +244,10 @@ def build(out, compiler=None, backend='rust', mutation=None, verify=True):
         flags = ['--cfg', 'pruv']
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG', 'clang')
-            for path, options in ((ir, ['-Wno-override-module']),
-                                  (REPO / 'pruvc/runtime.c', ['-std=c11', '-DPRUV_RUST_ALLOCATOR'])):
-                obj = out / (path.stem + '.o')
-                checked(out, clang, '-O2', *options, '-c', path, '-o', obj)
-                flags.extend(['-C', f'link-arg={obj}'])
+            link, error = llvm_lto.host_objects(rustc(), clang, ir, REPO / 'pruvc/runtime.c', out, 'codemeta')
+            if error:
+                raise RuntimeError(error)
+            flags.extend(link)
 
     harness = out / 'main.rs'
     hand = HAND if compiler else source

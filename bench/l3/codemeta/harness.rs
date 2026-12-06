@@ -5,6 +5,49 @@ mod implementation;
 #[path = "@HAND@"]
 mod hand;
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+// Counts allocations and tracks the peak live heap bytes, so the perf smoke can report memory next to time.
+struct Counting;
+static ALLOCATIONS: AtomicUsize = AtomicUsize::new(0);
+static LIVE: AtomicUsize = AtomicUsize::new(0);
+static PEAK: AtomicUsize = AtomicUsize::new(0);
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        let live = LIVE.fetch_add(layout.size(), Ordering::Relaxed) + layout.size();
+        PEAK.fetch_max(live, Ordering::Relaxed);
+        System.alloc(layout)
+    }
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        LIVE.fetch_sub(layout.size(), Ordering::Relaxed);
+        System.dealloc(ptr, layout)
+    }
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
+        ALLOCATIONS.fetch_add(1, Ordering::Relaxed);
+        if new_size >= layout.size() {
+            let live = LIVE.fetch_add(new_size - layout.size(), Ordering::Relaxed) + new_size - layout.size();
+            PEAK.fetch_max(live, Ordering::Relaxed);
+        } else {
+            LIVE.fetch_sub(layout.size() - new_size, Ordering::Relaxed);
+        }
+        System.realloc(ptr, layout, new_size)
+    }
+}
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+/// (allocations, peak live bytes above the start) of one pass of `pass`.
+#[cfg(pruv)]
+fn memory_of(pass: impl FnOnce()) -> (usize, usize) {
+    let start_live = LIVE.load(Ordering::Relaxed);
+    PEAK.store(start_live, Ordering::Relaxed);
+    let start = ALLOCATIONS.load(Ordering::Relaxed);
+    pass();
+    (ALLOCATIONS.load(Ordering::Relaxed) - start, PEAK.load(Ordering::Relaxed) - start_live)
+}
+
 use implementation::*;
 
 fn unhex(token: &str) -> String {
@@ -143,6 +186,10 @@ fn measure<T>(
     let pruv_ns = median(pruv_times);
     println!("{cell} (smoke): hand {hand_ns:.2} ns/call, Pruv {pruv_ns:.2} ns/call, {:.3}x",
         pruv_ns / hand_ns);
+    let mem_hand = memory_of(|| { black_box(inputs.iter().map(|input| hand(black_box(input))).sum::<i64>()); });
+    let mem_pruv = memory_of(|| { black_box(inputs.iter().map(|input| pruv(black_box(input))).sum::<i64>()); });
+    println!("{cell} memory (smoke): hand {} allocs / {} peak bytes, Pruv {} allocs / {} peak bytes",
+        mem_hand.0, mem_hand.1, mem_pruv.0, mem_pruv.1);
 }
 
 #[cfg(pruv)]

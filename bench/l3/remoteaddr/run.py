@@ -7,10 +7,13 @@ from pathlib import Path
 import random
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 MUTANTS = {
@@ -154,11 +157,10 @@ def build(work, compiler=None, backend='rust', mutation=None, verify=True):
         flags += ['--cfg', 'pruv']
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
-            module, runtime = work / 'remoteaddr.o', work / 'runtime.o'
-            checked(work, clang, '-O2', '-Wno-override-module', '-c', output, '-o', module)
-            checked(work, clang, '-O2', '-std=c11', '-DPRUV_RUST_ALLOCATOR', '-c',
-                    REPO / 'pruvc/runtime.c', '-o', runtime)
-            flags += ['-C', f'link-arg={module}', '-C', f'link-arg={runtime}']
+            link, error = llvm_lto.host_objects(rust_compiler(), clang, output, REPO / 'pruvc/runtime.c', work, 'remoteaddr')
+            if error:
+                raise RuntimeError(error)
+            flags += link
     harness = work / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text()
                        .replace('@HAND@', str(HERE / 'hand/remoteaddr.rs')).replace('@SOL@', str(bindings)))
