@@ -1,0 +1,310 @@
+pub pred fn text_shape(s: str, max: i64, allow_empty: bool, ban_newline: bool) -> bool {
+    return (allow_empty || len(s) > 0) && ((count(byte in 0..len(s): s[byte] < 128 || s[byte] >= 192)) + (count(byte in 0..len(s): s[byte] >= 240))) <= max
+        && (forall byte in 0..len(s): s[byte] != 0 && (!ban_newline || (s[byte] != 13 && s[byte] != 10)));
+}
+
+pub pred fn path_shape(s: str) -> bool {
+    return text_shape(s, path_max(), false, false);
+}
+
+pub pred fn lower_hex_shape(s: str) -> bool {
+    return forall digit in 0..len(s): (48 <= s[digit] && s[digit] <= 57) || (97 <= s[digit] && s[digit] <= 102);
+}
+
+pub pred fn version_or_empty_shape(s: str) -> bool {
+    return len(s) == 0 || (len(s) == 64 && lower_hex_shape(s));
+}
+
+pub pred fn id_shape(s: str) -> bool {
+    return len(s) == 36 && (forall j in 0..len(s): ((j == 8 || j == 13 || j == 18 || j == 23) && s[j] == 45) || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= s[j] && s[j] <= 57) || (65 <= s[j] && s[j] <= 70) || (97 <= s[j] && s[j] <= 102))));
+}
+
+pub fn path_max() -> i64
+    ensures result == 4096
+{ return 4096; }
+pub fn name_max() -> i64
+    ensures result == 255
+{ return 255; }
+pub fn id_max() -> i64
+    ensures result == 128
+{ return 128; }
+pub fn host_max() -> i64
+    ensures result == 253
+{ return 253; }
+pub fn user_max() -> i64
+    ensures result == 100
+{ return 100; }
+pub fn search_max() -> i64
+    ensures result == 2000
+{ return 2000; }
+pub fn write_max() -> i64
+    ensures result == 2097152
+{ return 2097152; }
+pub fn urls_max() -> i64
+    ensures result == 32
+{ return 32; }
+pub fn stage_files_max() -> i64
+    ensures result == 2000
+{ return 2000; }
+pub fn stage_all_max() -> i64
+    ensures result == 5000
+{ return 5000; }
+pub fn path_kind() -> i64
+    ensures result == 0
+{ return 0; }
+pub fn url_kind() -> i64
+    ensures result == 1
+{ return 1; }
+
+fn unit_width(b: i64) -> i64
+    ensures b >= 240 ==> result == 2
+    ensures (128 <= b && b < 192) ==> result == 0
+    ensures (b < 128 || (192 <= b && b < 240)) ==> result == 1
+    ensures 0 <= result && result <= 2
+{
+    if b >= 240 { return 2; }
+    if b >= 128 && b < 192 { return 0; }
+    return 1;
+}
+
+pub fn text_units(s: str) -> i64
+    ensures result == ((count(j in 0..len(s): s[j] < 128 || s[j] >= 192)) + (count(j in 0..len(s): s[j] >= 240)))
+{
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(s)
+        invariant 0 <= i && i <= len(s)
+        invariant 0 <= units && units <= 2 * i
+        invariant units == (count(j in 0..i: s[j] < 128 || s[j] >= 192)) + (count(j in 0..i: s[j] >= 240))
+        decreases len(s) - i
+    {
+        units = units + unit_width(s[i]);
+        i = i + 1;
+    }
+    return units;
+}
+
+pub fn text_ok(s: str, max: i64, allow_empty: bool, ban_newline: bool) -> bool
+    requires 0 <= max
+    ensures result == text_shape(s, max, allow_empty, ban_newline)
+{
+    if !allow_empty && len(s) == 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(s)
+        invariant 0 <= i && i <= len(s)
+        invariant 0 <= units && units <= 2 * i && units <= max
+        invariant units == (count(j in 0..i: s[j] < 128 || s[j] >= 192)) + (count(j in 0..i: s[j] >= 240))
+        invariant forall j in 0..i: s[j] != 0 && (!ban_newline || (s[j] != 13 && s[j] != 10))
+        decreases len(s) - i
+    {
+        let b: i64 = s[i];
+        if b == 0 || (ban_newline && (b == 13 || b == 10)) { return false; }
+        units = units + unit_width(b);
+        if units > max {
+            assert units == (count(j in 0..i + 1: s[j] < 128 || s[j] >= 192)) + (count(j in 0..i + 1: s[j] >= 240));
+            assert count(j in 0..len(s): s[j] < 128 || s[j] >= 192) == count(j in 0..i + 1: s[j] < 128 || s[j] >= 192) + count(j in i + 1..len(s): s[j] < 128 || s[j] >= 192);
+            assert 0 <= count(j in i + 1..len(s): s[j] < 128 || s[j] >= 192);
+            assert count(j in 0..len(s): s[j] >= 240) == count(j in 0..i + 1: s[j] >= 240) + count(j in i + 1..len(s): s[j] >= 240);
+            assert 0 <= count(j in i + 1..len(s): s[j] >= 240);
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn lower_hex_ok(s: str) -> bool
+    ensures result == lower_hex_shape(s)
+{
+    let mut i: i64 = 0;
+    while i < len(s)
+        invariant 0 <= i && i <= len(s)
+        invariant forall j in 0..i: (48 <= s[j] && s[j] <= 57) || (97 <= s[j] && s[j] <= 102)
+        decreases len(s) - i
+    {
+        let b: i64 = s[i];
+        if !((48 <= b && b <= 57) || (97 <= b && b <= 102)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn version_or_empty_ok(s: str) -> bool
+    ensures result == version_or_empty_shape(s)
+{
+    return len(s) == 0 || (len(s) == 64 && lower_hex_ok(s));
+}
+
+pub fn oid_ok(s: str) -> bool
+    ensures result == ((len(s) == 40 || len(s) == 64) && lower_hex_shape(s))
+{
+    return (len(s) == 40 || len(s) == 64) && lower_hex_ok(s);
+}
+
+pub fn version_hex_ok(s: str) -> bool
+    ensures result == (40 <= len(s) && len(s) <= 64 && lower_hex_shape(s))
+{
+    return 40 <= len(s) && len(s) <= 64 && lower_hex_ok(s);
+}
+
+pub fn count_ok(is_int: bool, n: i64) -> bool
+    ensures result == (is_int && 1 <= n && n <= 2147483647)
+{
+    return is_int && 1 <= n && n <= 2147483647;
+}
+
+fn is_hex(b: i64) -> bool
+  ensures result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102))
+{
+  return (48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102);
+}
+
+fn uuid_byte(b: i64, i: i64) -> bool
+  ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> (result == (b == 45))
+  ensures !(i == 8 || i == 13 || i == 18 || i == 23) ==> (result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)))
+{
+  let dash: bool = i == 8 || i == 13 || i == 18 || i == 23;
+  return (dash && b == 45) || (!dash && is_hex(b));
+}
+
+pub fn id_ok(s: str) -> bool
+  ensures len(s) != 36 ==> !result
+  ensures len(s) == 36 ==> (result == (forall j in 0..len(s): ((j == 8 || j == 13 || j == 18 || j == 23) && s[j] == 45) || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= s[j] && s[j] <= 57) || (65 <= s[j] && s[j] <= 70) || (97 <= s[j] && s[j] <= 102)))))
+{
+  if len(s) != 36 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && len(s) == 36
+    invariant forall j in 0..i: ((j == 8 || j == 13 || j == 18 || j == 23) && s[j] == 45) || (!(j == 8 || j == 13 || j == 18 || j == 23) && ((48 <= s[j] && s[j] <= 57) || (65 <= s[j] && s[j] <= 70) || (97 <= s[j] && s[j] <= 102)))
+    decreases len(s) - i
+  {
+    if !uuid_byte(s[i], i) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn list_ok(items: Vec<String>, kind: i64, min: i64, max: i64) -> bool
+    ensures result == (min <= len(items) && len(items) <= max && (forall j in 0..len(items): text_shape(items[j], path_max(), false, kind == url_kind())))
+{
+    if len(items) < min || len(items) > max { return false; }
+    let mut i: i64 = 0;
+    while i < len(items)
+        invariant 0 <= i && i <= len(items)
+        invariant forall j in 0..i: text_shape(items[j], path_max(), false, kind == url_kind())
+        decreases len(items) - i
+    {
+        if !text_ok(vec_get::<String>(items, i), path_max(), false, kind == url_kind()) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn entries_ok(paths: Vec<String>, versions: Vec<String>, max: i64) -> bool
+    ensures result == (len(paths) == len(versions) && len(paths) <= max && (forall j in 0..len(paths): path_shape(paths[j]) && version_or_empty_shape(versions[j])))
+{
+    if len(paths) != len(versions) || len(paths) > max { return false; }
+    let mut i: i64 = 0;
+    while i < len(paths)
+        invariant 0 <= i && i <= len(paths)
+        invariant len(paths) == len(versions)
+        invariant forall j in 0..i: path_shape(paths[j]) && version_or_empty_shape(versions[j])
+        decreases len(paths) - i
+    {
+        if !text_ok(vec_get::<String>(paths, i), path_max(), false, false) || !version_or_empty_ok(vec_get::<String>(versions, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn folder_only_verdict(folder_is_str: bool, folder: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (folder_is_str && path_shape(folder))
+{
+    if !(folder_is_str && text_ok(folder, path_max(), false, false)) { return 0; }
+    return 1;
+}
+
+pub fn folder_and_path_verdict(folder_is_str: bool, folder: str, path_is_str: bool, path: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (folder_is_str && path_shape(folder) && path_is_str && path_shape(path))
+{
+    if !(folder_only_verdict(folder_is_str, folder) == 1 && path_is_str && text_ok(path, path_max(), false, false)) { return 0; }
+    return 1;
+}
+
+pub fn generated_verdict(is_save: bool, session_id_is_str: bool, session_id: str, turn_id_is_str: bool, turn_id: str, path_is_str: bool, path: str, target_session_id_is_str: bool, target_session_id: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 1) == (session_id_is_str && id_shape(session_id) && turn_id_is_str && id_shape(turn_id) && path_is_str && path_shape(path) && (is_save))
+    ensures (result == 2) == (session_id_is_str && id_shape(session_id) && turn_id_is_str && id_shape(turn_id) && path_is_str && path_shape(path) && !(is_save) && target_session_id_is_str && id_shape(target_session_id))
+{
+    if !(session_id_is_str && id_ok(session_id) && turn_id_is_str && id_ok(turn_id) && path_is_str && text_ok(path, path_max(), false, false)) { return 0; }
+    if is_save { return 1; }
+    if !(target_session_id_is_str && id_ok(target_session_id)) { return 0; }
+    return 2;
+}
+
+pub fn issue_number_verdict(folder_is_str: bool, folder: str, number_is_int: bool, number: i64) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (folder_is_str && path_shape(folder) && count_ok(number_is_int, number))
+{
+    if !(folder_only_verdict(folder_is_str, folder) == 1 && count_ok(number_is_int, number)) { return 0; }
+    return 1;
+}
+
+pub fn file_version_verdict(folder_is_str: bool, folder: str, path_is_str: bool, path: str, id_is_str: bool, id: str, base_present: bool, base_is_str: bool, base: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 1) == (folder_is_str && path_shape(folder) && path_is_str && path_shape(path) && id_is_str && text_shape(id, id_max(), false, false) && (!base_present))
+    ensures (result == 2) == (folder_is_str && path_shape(folder) && path_is_str && path_shape(path) && id_is_str && text_shape(id, id_max(), false, false) && base_present && base_is_str && text_shape(base, id_max(), false, false))
+{
+    if !(folder_and_path_verdict(folder_is_str, folder, path_is_str, path) == 1 && id_is_str && text_ok(id, id_max(), false, false)) { return 0; }
+    if !base_present { return 1; }
+    if !(base_is_str && text_ok(base, id_max(), false, false)) { return 0; }
+    return 2;
+}
+
+pub fn write_verdict(folder_is_str: bool, folder: str, path_is_str: bool, path: str, text_is_str: bool, text: str, version_is_str: bool, version: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (folder_is_str && path_shape(folder) && path_is_str && path_shape(path) && text_is_str && ((count(j in 0..len(text): text[j] < 128 || text[j] >= 192)) + (count(j in 0..len(text): text[j] >= 240))) <= write_max() && version_is_str && (40 <= len(version) && len(version) <= 64 && lower_hex_shape(version)))
+{
+    if !(folder_and_path_verdict(folder_is_str, folder, path_is_str, path) == 1 && text_is_str && text_units(text) <= write_max() && version_is_str && version_hex_ok(version)) { return 0; }
+    return 1;
+}
+
+pub fn push_verdict(folder_is_str: bool, folder: str, target_present: bool, target_is_object: bool, remote_is_str: bool, remote: str, branch_is_str: bool, branch: str, oid_is_str: bool, oid: str, urls_is_array: bool, urls_all_str: bool, urls: Vec<String>) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 1) == (folder_is_str && path_shape(folder) && (!target_present))
+    ensures (result == 2) == (folder_is_str && path_shape(folder) && target_present && target_is_object && remote_is_str && text_shape(remote, name_max(), false, true) && remote[0] != 45 && branch_is_str && text_shape(branch, name_max(), false, true) && oid_is_str && ((len(oid) == 40 || len(oid) == 64) && lower_hex_shape(oid)) && urls_is_array && urls_all_str && (0 <= len(urls) && len(urls) <= urls_max() && (forall j in 0..len(urls): text_shape(urls[j], path_max(), false, true))))
+{
+    if !(folder_only_verdict(folder_is_str, folder) == 1) { return 0; }
+    if !target_present { return 1; }
+    if !(target_is_object && remote_is_str && text_ok(remote, name_max(), false, true) && remote[0] != 45 && branch_is_str && text_ok(branch, name_max(), false, true) && oid_is_str && oid_ok(oid) && urls_is_array && urls_all_str && list_ok(urls, url_kind(), 0, urls_max())) { return 0; }
+    return 2;
+}
+
+pub fn stage_all_verdict(folder_is_str: bool, folder: str, versions_present: bool, versions_is_object: bool, values_all_str: bool, keys: Vec<String>, values: Vec<String>) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 1) == (folder_is_str && path_shape(folder) && (!versions_present))
+    ensures (result == 2) == (folder_is_str && path_shape(folder) && versions_present && versions_is_object && values_all_str && (len(keys) == len(values) && len(keys) <= stage_all_max() && (forall j in 0..len(keys): path_shape(keys[j]) && version_or_empty_shape(values[j]))))
+{
+    if !(folder_only_verdict(folder_is_str, folder) == 1) { return 0; }
+    if !versions_present { return 1; }
+    if !(versions_is_object && values_all_str && entries_ok(keys, values, stage_all_max())) { return 0; }
+    return 2;
+}
+
+pub fn stage_files_verdict(folder_is_str: bool, folder: str, paths_is_array: bool, paths_all_str: bool, paths: Vec<String>, versions_present: bool, versions_is_object: bool, values_all_str: bool, keys: Vec<String>, values: Vec<String>) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 1) == (folder_is_str && path_shape(folder) && paths_is_array && paths_all_str && (1 <= len(paths) && len(paths) <= stage_files_max() && (forall j in 0..len(paths): text_shape(paths[j], path_max(), false, false))) && (!versions_present))
+    ensures (result == 2) == (folder_is_str && path_shape(folder) && paths_is_array && paths_all_str && (1 <= len(paths) && len(paths) <= stage_files_max() && (forall j in 0..len(paths): text_shape(paths[j], path_max(), false, false))) && versions_present && versions_is_object && values_all_str && (len(keys) == len(values) && len(keys) <= stage_files_max() && (forall j in 0..len(keys): path_shape(keys[j]) && version_or_empty_shape(values[j]))))
+{
+    if !(folder_only_verdict(folder_is_str, folder) == 1 && paths_is_array && paths_all_str && list_ok(paths, path_kind(), 1, stage_files_max())) { return 0; }
+    if !versions_present { return 1; }
+    if !(versions_is_object && values_all_str && entries_ok(keys, values, stage_files_max())) { return 0; }
+    return 2;
+}
