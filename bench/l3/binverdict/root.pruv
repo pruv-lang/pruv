@@ -1,0 +1,282 @@
+pub pred fn byte_matches(b: i64, t: i64, fold: bool) -> bool {
+    return (fold && 65 <= b && b <= 90 && b + 32 == t) ||
+    ((!fold || b < 65 || b > 90) && b == t);
+}
+
+pub pred fn suffix_at(path: str, end: i64, tail: str, fold: bool) -> bool {
+    return len(tail) <= end && end <= len(path) &&
+    (forall k in 0..len(tail): byte_matches(path[end - len(tail) + k], tail[k], fold));
+}
+
+pub pred fn js_at_end(path: str, fold: bool) -> bool {
+    return suffix_at(path, len(path), ".js", fold) ||
+    suffix_at(path, len(path), ".cjs", fold) ||
+    suffix_at(path, len(path), ".mjs", fold);
+}
+
+pub struct Span { lo: usize, hi: usize }
+pub struct Attempt { ok: bool, retry: bool, error_code: i64 }
+pub struct Step { action: i64, index: i64, code: i64 }
+
+pub fn extname_span(path: str, win32: bool) -> Span
+  ensures result.lo <= result.hi && result.hi <= len(path)
+  ensures result.lo < result.hi ==> path[i64(result.lo)] == 46
+  ensures len(path) < 2 ==> result.lo == result.hi
+  ensures len(path) == 2 && path[0] == 97 && path[1] == 46 ==> result.lo == 1 && result.hi == 2
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let n: usize = usize(len(path));
+    let mut start: usize = 0;
+    if win32 && n >= 2 && u8(bytes[1]) == 58 {
+        let drive: u8 = ascii_lower(u8(bytes[0]));
+        if drive >= 97 && drive <= 122 {
+            start = 2;
+        }
+    }
+    let mut part: usize = start;
+    let mut dot: usize = n;
+    let mut end: usize = 0;
+    let mut pre_dot: i64 = 0;
+    let mut i: usize = n;
+    while i > start
+      invariant n == len(path) && start <= 2 && start <= i && i <= n
+      invariant part <= n && end <= n && dot <= n
+      invariant dot < n ==> path[i64(dot)] == 46
+      invariant len(path) == 0 ==> pre_dot == 0
+      invariant len(path) == 1 && i == 1 ==> pre_dot == 0 && dot == n
+      invariant len(path) == 1 ==> pre_dot == 0
+      invariant len(path) == 2 && path[0] == 97 && path[1] == 46 ==> start == 0 && part == 0
+      invariant len(path) == 2 && path[0] == 97 && path[1] == 46 && i < 2 ==> dot == 1 && end == 2
+      invariant len(path) == 2 && path[0] == 97 && path[1] == 46 ==> (i == 0 ==> pre_dot == -1)
+      invariant len(path) == 2 && path[0] == 97 && path[1] == 46 ==> (i == 2 ==> dot == 2 && end == 0 && pre_dot == 0)
+      decreases i - start {
+        i = i - 1;
+        let b: u8 = u8(bytes[i]);
+        if b == 47 || (win32 && b == 92) {
+            if end != 0 {
+                part = i + 1;
+                break;
+            }
+        } else {
+            if end == 0 {
+                end = i + 1;
+            }
+            if b == 46 {
+                if dot == n {
+                    dot = i;
+                } else if pre_dot != 1 {
+                    pre_dot = 1;
+                }
+            } else if dot != n {
+                pre_dot = -1;
+            }
+        }
+    }
+    if dot >= end || pre_dot == 0 || (pre_dot == 1 && dot + 1 == end && dot == part + 1) {
+        return Span { lo: 0, hi: 0 };
+    }
+    return Span { lo: dot, hi: end };
+}
+
+fn ascii_lower(b: u8) -> u8
+  ensures b >= 65 && b <= 90 ==> result == b + 32
+  ensures (b < 65 || b > 90) ==> result == b
+{
+    if b >= 65 && b <= 90 {
+        return b + 32;
+    }
+    return b;
+}
+
+fn ends_at(path: str, end: usize, tail: str, fold: bool) -> bool
+  requires end <= len(path)
+  ensures result == suffix_at(path, i64(end), tail, fold)
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let suffix: ref [u8] = str_bytes(tail);
+    let m: usize = usize(len(tail));
+    if end < m {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < m
+      invariant i <= m && m == len(tail) && m <= end && end <= len(path)
+      invariant forall k in 0..i64(i): byte_matches(path[i64(end) - len(tail) + k], tail[k], fold)
+      decreases m - i {
+        let mut b: u8 = u8(bytes[end - m + i]);
+        if fold {
+            b = ascii_lower(b);
+        }
+        if b != u8(suffix[i]) {
+            assert !byte_matches(path[i64(end) - len(tail) + i64(i)], tail[i64(i)], fold);
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn js_suffix(path: str, fold: bool) -> bool
+  ensures result == js_at_end(path, fold)
+{
+    let n: usize = usize(len(path));
+    return ends_at(path, n, ".js", fold) || ends_at(path, n, ".cjs", fold) || ends_at(path, n, ".mjs", fold);
+}
+
+pub fn classify(
+    resolved: str, win32: bool, has_real: bool, real_is_file: bool,
+    cand_is_link: bool, is_script: bool, can_run: bool,
+) -> i64
+  ensures (!has_real || !real_is_file) && cand_is_link ==> result == 2
+  ensures (!has_real || !real_is_file) && !cand_is_link ==> result == 0
+  ensures has_real && real_is_file && !win32 && can_run ==> result == 5
+  ensures has_real && real_is_file && !win32 && !can_run ==> result == 4
+  ensures has_real && real_is_file && win32 ==> result == 1 || result == 3 || (result == 5 && !is_script && can_run)
+  ensures has_real && real_is_file && win32 && len(resolved) < 4 ==> result == 1
+{
+    if !has_real || !real_is_file {
+        if cand_is_link {
+            return 2;
+        }
+        return 0;
+    }
+    if win32 {
+        let ext: Span = extname_span(resolved, true);
+        if ext.hi - ext.lo != 4 || !ends_at(resolved, ext.hi, ".exe", true) {
+            let n: usize = usize(len(resolved));
+            if ends_at(resolved, n, ".cmd", true) || ends_at(resolved, n, ".bat", true)
+                || ends_at(resolved, n, ".ps1", true)
+            {
+                return 3;
+            }
+            return 1;
+        }
+        if is_script || !can_run {
+            return 3;
+        }
+        return 5;
+    }
+    if !can_run {
+        return 4;
+    }
+    return 5;
+}
+
+pub fn native_verdict(
+    native: str, resolved: str, win32: bool, is_acp: bool, native_is_file: bool,
+    has_real: bool, real_is_file: bool, is_link: bool, is_script: bool, can_run: bool,
+) -> i64
+  ensures (result == 6) == (win32 && is_acp && js_at_end(native, false) && native_is_file)
+  ensures !(win32 && is_acp && js_at_end(native, false) && native_is_file) && (!has_real || !real_is_file) && is_link ==> result == 2
+  ensures !(win32 && is_acp && js_at_end(native, false) && native_is_file) && (!has_real || !real_is_file) && !is_link ==> result == 0
+  ensures has_real && real_is_file && !win32 && can_run ==> result == 5
+  ensures has_real && real_is_file && !win32 && !can_run ==> result == 4
+  ensures !(win32 && is_acp && js_at_end(native, false) && native_is_file) && has_real && real_is_file && win32 ==> result == 1 || result == 3 || (result == 5 && !is_script && can_run)
+  ensures !(win32 && is_acp && js_at_end(native, false) && native_is_file) && has_real && real_is_file && win32 && len(resolved) < 4 ==> result == 1
+{
+    if win32 && is_acp && js_suffix(native, false) && native_is_file {
+        return 6;
+    }
+    return classify(resolved, win32, has_real, real_is_file, is_link, is_script, can_run);
+}
+
+pub fn choice_attempt(has_binary: bool, explicit_unusable: bool, has_i18n: bool) -> Attempt
+  ensures result.ok == has_binary && result.retry == (!has_binary && !explicit_unusable)
+  ensures has_binary ==> result.error_code == 0
+  ensures !has_binary && has_i18n ==> result.error_code == 1
+  ensures !has_binary && !has_i18n ==> result.error_code == 2
+{
+    if has_binary {
+        return Attempt { ok: true, retry: false, error_code: 0 };
+    }
+    let mut error_code: i64 = 2;
+    if has_i18n {
+        error_code = 1;
+    }
+    return Attempt { ok: false, retry: !explicit_unusable, error_code: error_code };
+}
+
+pub fn chosen_step(
+    stage: i64, index: i64, count: i64, candidate: str, win32: bool, is_acp: bool,
+    candidate_is_file: bool, has_launcher: bool, has_npm: bool, has_root: bool,
+    verdict: i64, first_verdict: i64,
+) -> Step
+  requires 0 <= stage && stage <= 6 && 0 <= index && index <= 1000000 && 0 <= count && count <= 1000000
+  requires 0 <= verdict && verdict <= 6 && 0 <= first_verdict && first_verdict <= 6
+  ensures stage == 0 && (win32 && is_acp && js_at_end(candidate, true) && candidate_is_file) ==> result.action == 0 && result.index == 0 && result.code == 5
+  ensures stage == 0 && !(win32 && is_acp && js_at_end(candidate, true) && candidate_is_file) ==> result.action == 1 && result.index == 0 && result.code == first_verdict
+  ensures stage == 1 && verdict == 5 ==> result.action == 2 && result.index == 0 && result.code == 5
+  ensures stage == 1 && verdict != 5 && (!win32 || (verdict != 1 && verdict != 3) || (!has_launcher && !has_npm)) ==> result.action == 10 && result.index == 0 && result.code == verdict
+  ensures stage == 1 && win32 && verdict == 3 && has_launcher ==> result.action == 3 && result.index == 0 && result.code == verdict
+  ensures stage == 1 && win32 && verdict == 3 && !has_launcher && has_npm ==> result.action == 5 && result.index == 0 && result.code == verdict
+  ensures stage == 1 && verdict != 5 ==> result.code == verdict && result.index == 0 && (result.action == 10 || (result.action == 3 && win32 && has_launcher) || (result.action == 5 && win32 && !has_launcher && has_npm))
+  ensures stage == 2 && count > 0 ==> result.action == 4 && result.index == 0 && result.code == first_verdict
+  ensures stage == 3 && (verdict == 5 || verdict == 6) ==> result.action == 8 && result.index == index && result.code == 5
+  ensures stage == 3 && verdict != 5 && verdict != 6 && index + 1 < count ==> result.action == 4 && result.index == index + 1 && result.code == first_verdict
+  ensures ((stage == 2 && count == 0) || (stage == 3 && verdict != 5 && verdict != 6 && index + 1 >= count)) && has_npm ==> result.action == 5 && result.index == 0 && result.code == first_verdict
+  ensures ((stage == 2 && count == 0) || (stage == 3 && verdict != 5 && verdict != 6 && index + 1 >= count)) && !has_npm ==> result.action == 10 && result.index == 0 && result.code == first_verdict
+  ensures stage == 4 && has_root ==> result.action == 6 && result.index == 0 && result.code == first_verdict
+  ensures stage == 5 && count > 0 ==> result.action == 7 && result.index == 0 && result.code == first_verdict
+  ensures stage == 6 && (verdict == 5 || verdict == 6) ==> result.action == 9 && result.index == index && result.code == 5
+  ensures stage == 6 && verdict != 5 && verdict != 6 && index + 1 < count ==> result.action == 7 && result.index == index + 1 && result.code == first_verdict
+  ensures (stage == 4 && !has_root) || (stage == 5 && count == 0) || (stage == 6 && verdict != 5 && verdict != 6 && index + 1 >= count) ==> result.action == 10 && result.index == 0 && result.code == first_verdict
+{
+    if stage == 0 {
+        if win32 && is_acp && js_suffix(candidate, true) && candidate_is_file {
+            return Step { action: 0, index: 0, code: 5 };
+        }
+        return Step { action: 1, index: 0, code: first_verdict };
+    }
+    if stage == 1 {
+        if verdict == 5 {
+            return Step { action: 2, index: 0, code: 5 };
+        }
+        let mut action: i64 = 10;
+        if win32 {
+            let mut shim: bool = verdict == 3;
+            if verdict == 1 {
+                let ext: Span = extname_span(candidate, true);
+                shim = ext.lo == ext.hi;
+            }
+            if shim {
+                if has_launcher {
+                    action = 3;
+                } else if has_npm {
+                    action = 5;
+                }
+            }
+        }
+        return Step { action: action, index: 0, code: verdict };
+    }
+    if stage == 2 {
+        if count > 0 {
+            return Step { action: 4, index: 0, code: first_verdict };
+        }
+    } else if stage == 3 {
+        if verdict == 5 || verdict == 6 {
+            return Step { action: 8, index: index, code: 5 };
+        }
+        if index + 1 < count {
+            return Step { action: 4, index: index + 1, code: first_verdict };
+        }
+    } else if stage == 4 {
+        if has_root {
+            return Step { action: 6, index: 0, code: first_verdict };
+        }
+    } else if stage == 5 {
+        if count > 0 {
+            return Step { action: 7, index: 0, code: first_verdict };
+        }
+    } else if stage == 6 {
+        if verdict == 5 || verdict == 6 {
+            return Step { action: 9, index: index, code: 5 };
+        }
+        if index + 1 < count {
+            return Step { action: 7, index: index + 1, code: first_verdict };
+        }
+    }
+    if (stage == 2 || stage == 3) && has_npm {
+        return Step { action: 5, index: 0, code: first_verdict };
+    }
+    return Step { action: 10, index: 0, code: first_verdict };
+}
