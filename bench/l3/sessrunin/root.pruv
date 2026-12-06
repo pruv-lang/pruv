@@ -1,0 +1,436 @@
+// Shared validators copied from ../viewinput.
+pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
+
+pub fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
+
+pub fn id_byte(i: i64, c: i64) -> bool {
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub pred fn id_shape(s: str) -> bool {
+    return len(s) == 36 && (forall pos in 0..len(s): id_byte(pos, s[pos]));
+}
+pub pred fn topic_shape(s: str) -> bool {
+    return 1 <= len(s) && len(s) <= 40 && lower_alpha(s[0]) && (forall pos in 1..len(s): topic_byte(s[pos]));
+}
+pub pred fn account_shape(s: str) -> bool {
+    return len(s) == 20 && s[0] == 97 && s[1] == 99 && s[2] == 99 && s[3] == 95
+        && (forall pos in 4..len(s): lower_hex(s[pos]));
+}
+pub pred fn ascii_text(is_string: bool, text: str) -> bool {
+    return is_string && 1 <= len(text) && len(text) <= 50000 && 33 <= text[0] && text[0] <= 126;
+}
+
+pub fn restart_document_limit() -> i64
+    ensures result == 120
+{ return 120; }
+pub fn text_max() -> i64
+    ensures result == 50000
+{ return 50000; }
+pub fn file_path_max() -> i64
+    ensures result == 4096
+{ return 4096; }
+pub fn by_max() -> i64
+    ensures result == 80
+{ return 80; }
+pub fn attachment_limit() -> i64
+    ensures result == 16
+{ return 16; }
+
+fn space_at(text: str, k: usize, hi: usize) -> usize
+    requires k < hi && hi == len(text)
+    ensures result <= 3 && k + result <= hi
+    ensures result == 0 ==> (text[i64(k)] != 32 && (text[i64(k)] < 9 || text[i64(k)] > 13))
+    ensures (text[i64(k)] >= 33 && text[i64(k)] <= 126) ==> result == 0
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let c: u8 = u8(bytes[k]);
+    if c == 32 || (c >= 9 && c <= 13) { return 1; }
+    if c == 194 && hi - k >= 2 && bytes[k + 1] == 160 { return 2; }
+    if hi - k >= 3 {
+        let d: u8 = u8(bytes[k + 1]);
+        let e: u8 = u8(bytes[k + 2]);
+        if (c == 225 && d == 154 && e == 128)
+            || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+            || (c == 226 && d == 129 && e == 159)
+            || (c == 227 && d == 128 && e == 128)
+            || (c == 239 && d == 187 && e == 191)
+        { return 3; }
+    }
+    return 0;
+}
+
+pub fn has_non_ws(text: str) -> bool
+    ensures len(text) == 0 ==> !result
+    ensures (len(text) > 0 && text[0] >= 33 && text[0] <= 126) ==> result
+{
+    let hi: usize = usize(len(text));
+    let mut k: usize = 0;
+    while k < hi
+        invariant k <= hi && hi == len(text)
+        invariant (hi > 0 && text[0] >= 33 && text[0] <= 126) ==> k == 0
+        decreases hi - k
+    {
+        let step: usize = space_at(text, k, hi);
+        if step == 0 { return true; }
+        k = k + step;
+    }
+    return false;
+}
+
+pub fn text_fits(text: str, is_string: bool, attachment_count: i64) -> bool
+    ensures !is_string ==> !result
+    ensures (is_string && len(text) <= 50000 && attachment_count > 0) ==> result
+    ensures (is_string && len(text) <= 50000 && len(text) > 0 && text[0] >= 33 && text[0] <= 126) ==> result
+    ensures (forall j in 0..len(text): text[j] < 128) && len(text) > 50000 ==> !result
+{
+    return is_string && (has_non_ws(text) || attachment_count > 0) && utf16_fits(text, text_max());
+}
+
+pub fn revision_ok(present: bool, is_safe_int: bool, value: i64) -> bool
+    ensures result == (!present || (is_safe_int && 0 <= value && value <= 9007199254740991))
+{
+    return !present || (is_safe_int && value >= 0 && value <= 9007199254740991);
+}
+
+pub fn any_hex(c: i64) -> bool {
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn hex64_any_case(s: str) -> bool
+    ensures result == (len(s) == 64 && (forall j in 0..len(s): any_hex(s[j])))
+{
+    if len(s) != 64 { return false; }
+    let mut i: i64 = 0;
+    while i < 64
+        invariant 0 <= i && i <= 64 && len(s) == 64
+        invariant forall j in 0..i: any_hex(s[j])
+        decreases 64 - i
+    {
+        if !any_hex(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn lower_alpha(c: i64) -> bool {
+    return c >= 97 && c <= 122;
+}
+
+pub fn topic_byte(c: i64) -> bool {
+    return lower_alpha(c) || digit(c) || c == 45;
+}
+
+pub fn topic_ok(s: str) -> bool
+    ensures result == topic_shape(s)
+{
+    let n: i64 = len(s);
+    if n < 1 || n > 40 || !lower_alpha(s[0]) { return false; }
+    let mut i: i64 = 1;
+    while i < n
+        invariant 1 <= i && i <= n && n == len(s) && n <= 40 && lower_alpha(s[0])
+        invariant forall j in 1..i: topic_byte(s[j])
+        decreases n - i
+    {
+        if !topic_byte(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn account_ok(t: i64, s: str) -> bool
+    ensures result == (t == 3 || (t == 1 && account_shape(s)))
+{
+    if t == 3 { return true; }
+    if t != 1 || len(s) != 20 || s[0] != 97 || s[1] != 99 || s[2] != 99 || s[3] != 95 {
+        return false;
+    }
+    let mut i: i64 = 4;
+    while i < 20
+        invariant 4 <= i && i <= 20 && len(s) == 20 && t == 1 && s[0] == 97 && s[1] == 99 && s[2] == 99 && s[3] == 95
+        invariant forall j in 4..i: lower_hex(s[j])
+        decreases 20 - i
+    {
+        if !lower_hex(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn opt_id_ok(t: i64, s: str) -> bool
+    ensures result == (t == 0 || (t == 1 && id_shape(s)))
+{
+    return t == 0 || (t == 1 && id_ok(s));
+}
+
+pub fn attachment_ids_ok(ids: Vec<String>) -> bool ! alloc
+    ensures len(ids) == 0 ==> result
+    ensures len(ids) > 16 ==> !result
+{
+    let n: i64 = len(ids);
+    if n > attachment_limit() { return false; }
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ids) && n <= 16 && len(seen) <= i
+        decreases n - i
+    {
+        let id: ref str = vec_get::<String>(ids, i);
+        if !id_ok(id) { return false; }
+        if !set_insert::<ref str>(inout seen, id) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn request_ids_verdict(session: str, is_array: bool, ids: Vec<String>) -> Result<Vec<i64>, i64> ! alloc
+    ensures is_ok(result) == (id_shape(session) && is_array && 1 <= len(ids) && len(ids) <= 100 && (forall j in 0..len(ids): id_shape(ids[j])))
+    ensures is_ok(result) ==> 1 <= len(ok_val(result)) && len(ok_val(result)) <= len(ids)
+    ensures !is_ok(result) ==> err_val(result) == 0
+{
+    let n: i64 = len(ids);
+    if !id_ok(session) || !is_array || n < 1 || n > 100 { return Err(0); }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ids) && 1 <= n && n <= 100
+        invariant forall j in 0..i: id_shape(ids[j])
+        decreases n - i
+    {
+        if !id_ok(vec_get::<String>(ids, i)) { return Err(0); }
+        i = i + 1;
+    }
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut out: Vec<i64> = vec_new::<i64>();
+    i = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ids) && 1 <= n && n <= 100
+        invariant forall j in 0..n: id_shape(ids[j])
+        invariant len(seen) <= i && len(seen) == len(out)
+        invariant i == 0 ==> !set_contains::<ref str>(seen, ids[0])
+        invariant i > 0 ==> len(out) > 0
+        decreases n - i
+    {
+        if set_insert::<ref str>(inout seen, vec_get::<String>(ids, i)) { out = vec_push::<i64>(move out, i); }
+        i = i + 1;
+    }
+    return Ok(move out);
+}
+
+pub fn answer_lengths_ok(key: i64, value: i64) -> bool {
+    return key >= 0 && key <= 2000 && value >= 0 && value <= 4000;
+}
+
+pub fn answers_ok(key_lens: [i64], value_lens: [i64]) -> bool
+    ensures result == (len(key_lens) == len(value_lens) && len(key_lens) <= 4 && (forall j in 0..len(key_lens): answer_lengths_ok(key_lens[j], value_lens[j])))
+{
+    let n: i64 = len(key_lens);
+    if n != len(value_lens) || n > 4 { return false; }
+    let mut i: usize = 0;
+    while i < usize(n)
+        invariant i <= n && n == len(key_lens) && n == len(value_lens) && n <= 4
+        invariant forall j in 0..i64(i): answer_lengths_ok(key_lens[j], value_lens[j])
+        decreases usize(n) - i
+    {
+        if !answer_lengths_ok(key_lens[i], value_lens[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn content_ok(is_object: bool, keys: i64, json_len: i64) -> bool
+    ensures result == (is_object && 0 <= keys && keys <= 50 && 0 <= json_len && json_len <= 262144)
+{
+    return is_object && keys >= 0 && keys <= 50 && json_len >= 0 && json_len <= 262144;
+}
+
+fn attachments_ok(t: i64, ids: Vec<String>) -> bool ! alloc
+    ensures t == 0 ==> result
+{
+    return t == 0 || (t == 1 && attachment_ids_ok(ids));
+}
+
+pub fn session_verdict(session: str) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session))
+{
+    if id_ok(session) { return 1; }
+    return 0;
+}
+
+pub fn session_pair_verdict(session: str, id: str) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session) && id_shape(id))
+{
+    if id_ok(session) && id_ok(id) { return 1; }
+    return 0;
+}
+
+pub fn repeat_turn_verdict(session: str, turn: str, request: str) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session) && id_shape(turn) && id_shape(request))
+{
+    if id_ok(session) && id_ok(turn) && id_ok(request) { return 1; }
+    return 0;
+}
+
+pub fn compact_verdict(session: str, request: str, rev_p: bool, rev_i: bool, rev: i64) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session) && id_shape(request) && revision_ok(rev_p, rev_i, rev))
+{
+    if id_ok(session) && id_ok(request) && revision_ok(rev_p, rev_i, rev) { return 1; }
+    return 0;
+}
+
+pub fn request_receipt_verdict(session: str, request: str, hash_t: i64, hash: str) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session) && id_shape(request) && (hash_t == 0 || (hash_t == 1 && len(hash) == 64 && (forall j in 0..len(hash): any_hex(hash[j])))))
+{
+    if id_ok(session) && id_ok(request) && (hash_t == 0 || (hash_t == 1 && hex64_any_case(hash))) { return 1; }
+    return 0;
+}
+
+pub fn prepare_send_verdict(session: str, request: str, rev_p: bool, rev_i: bool, rev: i64,
+                            att_t: i64, ids: Vec<String>, text_t: bool, text: str) -> i64 ! alloc
+    ensures id_shape(session) && id_shape(request) && !rev_p && att_t == 0 && ascii_text(text_t, text) ==> result == 1
+{
+    if !id_ok(session) || !id_ok(request) || !revision_ok(rev_p, rev_i, rev) || !attachments_ok(att_t, ids) { return 0; }
+    if text_fits(text, text_t, len(ids)) { return 1; }
+    return 0;
+}
+
+pub fn send_verdict(session: str, request: str, mode: i64, plan_t: i64, plan: str, rev_p: bool, rev_i: bool, rev: i64,
+                    prepared_t: i64, prepared: str, att_t: i64, ids: Vec<String>, budget: i64, omit: i64,
+                    text_t: bool, text: str) -> i64 ! alloc
+    ensures id_shape(session) && id_shape(request) && mode == 0 && plan_t == 0 && !rev_p && prepared_t == 0 && att_t == 0 && budget == 0 && omit == 0 && ascii_text(text_t, text) ==> result == 1
+    ensures prepared_t != 0 && !string_eq(prepared, request) ==> result == 0
+{
+    if !id_ok(session) || !id_ok(request) || mode < 0 || mode > 3 || !opt_id_ok(plan_t, plan)
+        || !revision_ok(rev_p, rev_i, rev) || !opt_id_ok(prepared_t, prepared) || !attachments_ok(att_t, ids)
+        || budget < 0 || budget > 5 || omit < 0 || omit > 1 { return 0; }
+    if prepared_t != 0 && !string_eq(prepared, request) { return 0; }
+    if text_fits(text, text_t, len(ids)) { return 1; }
+    return 0;
+}
+
+pub fn respond_approval_verdict(session: str, turn: str, attempt: str, approval: str,
+                                decision: i64, scope: i64, content_t: i64, keys: i64, json_len: i64,
+                                answers_t: i64, key_lens: [i64], value_lens: [i64],
+                                remember: i64, allow_for: i64, handoff: i64, raise: i64,
+                                by_t: i64, by: str, device_t: i64, device: str, from: i64) -> i64
+    ensures id_shape(session) && id_shape(turn) && id_shape(attempt) && id_shape(approval) && decision == 1 && scope == 0 && content_t == 0 && answers_t == 0 && remember == 0 && allow_for == 0 && handoff == 0 && 0 <= raise && raise <= 1 && by_t == 0 && device_t == 0 && from == 0 ==> result == 1
+    ensures raise != 0 && (decision != 1 || allow_for != 0 || scope != 0 || remember != 0 || handoff != 0 || answers_t != 0 || content_t != 0) ==> result == 0
+{
+    if !id_ok(session) || !id_ok(turn) || !id_ok(attempt) || !id_ok(approval)
+        || decision < 1 || decision > 3 || scope < 0 || scope > 3
+        || !(content_t == 0 || content_ok(content_t == 1, keys, json_len))
+        || !(answers_t == 0 || (answers_t == 1 && answers_ok(key_lens, value_lens)))
+        || remember < 0 || remember > 1 || allow_for < 0 || allow_for > 1
+        || handoff < 0 || handoff > 1 || raise < 0 || raise > 1
+        || !(by_t == 0 || (by_t == 1 && utf16_fits(by, by_max())))
+        || !opt_id_ok(device_t, device) || from < 0 || from > 2 { return 0; }
+    if raise != 0 && (decision != 1 || allow_for != 0 || scope != 0 || remember != 0
+        || handoff != 0 || answers_t != 0 || content_t != 0) { return 0; }
+    return 1;
+}
+
+pub fn continue_with_account_verdict(session: str, turn: str, account_t: i64, account: str) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session) && id_shape(turn) && (account_t == 3 || (account_t == 1 && account_shape(account))))
+{
+    if id_ok(session) && id_ok(turn) && account_ok(account_t, account) { return 1; }
+    return 0;
+}
+
+pub fn restart_session_verdict(session: str, request: str, is_array: bool, documents: Vec<String>, flags: [i64],
+                               after_t: i64, after: str, ask_t: i64, ask: str, send_next: i64) -> i64
+    ensures (result == 2) == (is_array && len(documents) > 120)
+    ensures id_shape(session) && id_shape(request) && is_array && len(documents) == 0 && len(flags) == 0 && after_t == 0 && ask_t == 0 && send_next == 0 ==> result == 1
+{
+    let n: i64 = len(documents);
+    if is_array && n > restart_document_limit() { return 2; }
+    if !id_ok(session) || !id_ok(request) || !is_array || n != len(flags) { return 0; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(documents) && n == len(flags) && n <= 120
+        decreases n - i
+    {
+        if flags[i] != 2 || !utf16_fits(vec_get::<String>(documents, i), file_path_max()) { return 0; }
+        i = i + 1;
+    }
+    if opt_id_ok(after_t, after) && opt_id_ok(ask_t, ask) && send_next >= 0 && send_next <= 2 { return 1; }
+    return 0;
+}
+
+pub fn terminal_signal_verdict(session: str, signal: i64) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session) && 1 <= signal && signal <= 3)
+{
+    if id_ok(session) && signal >= 1 && signal <= 3 { return 1; }
+    return 0;
+}
+
+pub fn send_cancel_verdict(session: str, turn: str, steer_t: i64, steer: str) -> i64
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (id_shape(session) && id_shape(turn) && (steer_t == 0 || (steer_t == 1 && id_shape(steer))))
+{
+    if id_ok(session) && id_ok(turn) && opt_id_ok(steer_t, steer) { return 1; }
+    return 0;
+}
+
+pub fn settings_topic_start_verdict(session: str, request: str, topic: str, text_t: bool, text: str) -> i64
+    ensures id_shape(session) && id_shape(request) && topic_shape(topic) && ascii_text(text_t, text) ==> result == 1
+{
+    if !id_ok(session) || !id_ok(request) || !topic_ok(topic) || !text_t || len(text) == 0
+        || !utf16_fits(text, text_max()) { return 0; }
+    if has_non_ws(text) { return 1; }
+    return 0;
+}
