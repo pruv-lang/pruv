@@ -1,0 +1,51 @@
+# LMAP-LJ: parsers for Git `-z` output
+
+Source: Lair commit **8bd72631**, `src/backend/checkpoints.ts`. The judge checks the lines below one by one against its
+copy and runs only those lines with the types stripped. Git processes, exit codes, timeouts, output limits, error text,
+records, SHA-256 and abort signals stay with the host. No ported callees.
+
+| Lair lines | Function | Result |
+| --- | --- | --- |
+| 130-133 | `ref_part_keeps` | whether the ref part is kept as is (1 to 201 ASCII bytes) |
+| 135-144 | `names` | half-open byte spans of the non-empty names that end in NUL |
+| 21, 315-318, 328-335 | `change_list`, `status_pairs` | spans of status / path pairs after empty parts are dropped, plus the overflow flag |
+| 347-352 | `numstat` | parallel vectors: added, removed, path start, path end |
+| 503-510 | `tree` | parallel vectors: kind (0 file, 1 exec, 2 link), OID span, size (-1 if none), path span |
+
+`status_pairs` keeps an unterminated tail and drops an odd last part. `diffDirect` passes `change_list()` (2000) as the
+cap; `diffSnapshots` has no cap and passes `2^40`. Overflow is set only when a further full pair exists past the cap.
+
+`numstat` and `tree` take a `str`: the host decodes the whole output once (lossy UTF-8, as the TypeScript does) and the
+port returns byte spans of that `str`. A repeated path keeps its first row position and takes the last valid entry.
+
+## Structure against hand Rust
+
+No difference: the same byte walks (`u8` bytes, `usize` indexes, LMAPHE-S1 / R-6p-5), the same row records, one
+borrowed-key map `HashMap<&str, i64>` (R-6g9-22) and one `Vec` per column. Positions stored in vectors are `i64` on both
+sides (LMAPLA-G1). Both sides check `is_char_boundary` before the path view (LMAPHA-G1) and check the stored row index
+before they write through it (LMAPDO-V1: a map value carries no bound).
+
+## Known differences and gaps
+
+| Row | Scope |
+| --- | --- |
+| KD-1 | JS `Number` rounds a large count or size, or gives `Infinity`. The port's spec is `min(BigInt(digits), i64::MAX)`. The judge compares path order and the other fields with Lair and judges the numbers against the spec value. |
+| LMAPDO-V1 | `map_get` gives no fact about the stored value, so the row check above is a run-time branch. |
+| LMAPLJ-C1 (LMAPKF-C1, LMAPFU-V1, LMAPGS-E1) | `ref_part_keeps`, `names` and `status_pairs` pin boundary values. Span order and the full ref verdict are not restated in contracts. `numstat` and `tree` only state the column lengths and an upper bound, which an empty result satisfies: there is no fact that `map_get` on an empty map gives `None`, so even the first row cannot be proven to be pushed. These parts are covered by the cases and mutants. |
+
+## Run
+
+Needs Node 22.13 or later, Rust, Clang and a built pruvc (`PRUVC_RS`, `RUSTC`, `CLANG` override the paths). The pinned
+source is read from `LAIR_REPO` (default `~/Projects/lair`). On a machine without a Lair checkout, pass a folder that
+holds `checkpoints.ts` taken from the pinned commit.
+
+```sh
+python3 bench/l3/gitzparse/run.py --only cases --lair-copy DIR
+python3 bench/l3/gitzparse/run.py --only mutants --lair-copy DIR
+python3 bench/l3/gitzparse/run.py --only perf --rounds 5 --sizes 128,8192
+```
+
+`--backend rust|llvm` picks one back end.
+
+Last run (PC Linux): 3,159 cases per back end, hand and Pruv, 0 unexplained differences (495 are KD-1); 5 of 5 mutants
+killed on each back end. Perf was a smoke run only; counted numbers are left to a serial remeasure.
