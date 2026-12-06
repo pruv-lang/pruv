@@ -1,0 +1,271 @@
+#[allow(dead_code)]
+#[path = "@HAND@"]
+mod hand;
+#[allow(dead_code)]
+#[path = "@SOL@"]
+mod sol;
+
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::fmt::Write;
+use std::hint::black_box;
+use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::time::Instant;
+
+static ALLOCS: AtomicU64 = AtomicU64::new(0);
+struct Counting;
+
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        unsafe { System.alloc(layout) }
+    }
+
+    unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Relaxed);
+        unsafe { System.realloc(ptr, layout, size) }
+    }
+
+    unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        unsafe { System.dealloc(ptr, layout) }
+    }
+}
+
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+
+fn bit(mask: i64, index: u32) -> bool {
+    mask & (1 << index) != 0
+}
+
+macro_rules! tab_facts {
+    ($m:ident, $mask:expr) => {{
+        let mask = $mask;
+        $m::TabFacts {
+            temp: bit(mask, 0),
+            tool: bit(mask, 1),
+            source: bit(mask, 2),
+            project: bit(mask, 3),
+            tab_target: bit(mask, 4),
+            outside_more: bit(mask, 5),
+            path_nonempty: bit(mask, 6),
+            can_jump: bit(mask, 7),
+        }
+    }};
+}
+
+macro_rules! view_facts {
+    ($m:ident, $mask:expr) => {{
+        let mask = $mask;
+        $m::ViewFacts {
+            preview_target: bit(mask, 0),
+            has_editor: bit(mask, 1),
+            editor_is_tab: bit(mask, 2),
+            editor_writable: bit(mask, 3),
+            editor_dirty: bit(mask, 4),
+            save_blocked: bit(mask, 5),
+            backend_unavailable: bit(mask, 6),
+            restarting: bit(mask, 7),
+        }
+    }};
+}
+
+macro_rules! row_facts {
+    ($m:ident, $mask:expr) => {{
+        let mask = $mask;
+        $m::RowFacts {
+            tool: bit(mask, 0),
+            source: bit(mask, 1),
+            project: bit(mask, 2),
+            has_path: bit(mask, 3),
+            dirty: bit(mask, 4),
+            temp: bit(mask, 5),
+        }
+    }};
+}
+
+macro_rules! editor_facts {
+    ($m:ident, $mask:expr, $modes:expr) => {{
+        let mask = $mask;
+        let modes = $modes;
+        $m::EditorFacts {
+            active: bit(mask, 0),
+            has_doc: bit(mask, 1),
+            has_doc_view: bit(mask, 2),
+            project: bit(mask, 3),
+            opens_as_text: bit(mask, 4),
+            guess_markdown: bit(mask, 5),
+            guess_html: bit(mask, 6),
+            has_tab_mode: bit(mask, 7),
+            tool: bit(mask, 8),
+            source: bit(mask, 9),
+            has_path: bit(mask, 10),
+            temp: bit(mask, 11),
+            dirty: bit(mask, 12),
+            locked: bit(mask, 13),
+            has_editor: bit(mask, 14),
+            editor_is_tab: bit(mask, 15),
+            doc_mode: modes[0],
+            view_mode: modes[1],
+            guess_mode: modes[2],
+            tab_mode: modes[3],
+        }
+    }};
+}
+
+fn fields(values: &[i64]) -> String {
+    let mut out = String::new();
+    for (i, value) in values.iter().enumerate() {
+        if i != 0 { out.push(','); }
+        write!(out, "{value}").unwrap();
+    }
+    out
+}
+
+macro_rules! info {
+    ($output:expr) => {
+        match $output {
+            Some(r) => fields(&[r.active as i64, r.count, r.temp as i64, r.named as i64, r.jump as i64, r.editor_save as i64, r.save, r.file, r.target, r.attach_busy as i64]),
+            None => "-".to_owned(),
+        }
+    };
+}
+
+fn line(output: Option<i64>) -> String {
+    output.map_or_else(|| "-".to_owned(), |n| n.to_string())
+}
+
+// Adapt the host buffer to each generated binding before timing the call.
+macro_rules! tab_buffer {
+    (hand, $items:expr) => { $items.collect::<Vec<_>>() };
+    (sol, $items:expr) => {{
+        let items = $items;
+        #[cfg(not(pruv_llvm))]
+        let tabs = items.collect::<Vec<_>>();
+        #[cfg(pruv_llvm)]
+        let tabs = {
+            let mut tabs = sol::pruv_owned::PruvOwned::with_capacity(items.len());
+            for item in items {
+                tabs.push(item);
+            }
+            tabs
+        };
+        tabs
+    }};
+}
+
+macro_rules! case {
+    ($m:ident, $op:expr, $args:expr) => {{
+        let a = $args;
+        match $op {
+            "I" => {
+                let tab = tab_facts!($m, a[4]);
+                let view = view_facts!($m, a[5]);
+                let indexed = $m::viewer_tab_info(a[0] != 0, a[1], a[2], a[3], tab, view);
+                let shown = $m::shown_viewer_info(a[0] != 0, a[2], a[3], tab, view);
+                format!("{}|{}", info!(indexed), info!(shown))
+            }
+            "L" => {
+                let first = a[0] != 0;
+                let has_editor_line = a[1] != 0 && a[5] != 0;
+                let get = |front| line($m::info_line(front, has_editor_line, a[2], a[3] != 0, a[4]));
+                format!("{}|{}", get(first), get(!first))
+            }
+            "R" => {
+                let tabs = tab_buffer!($m, a[1..].iter().map(|&mask| row_facts!($m, mask)));
+                let rows = $m::viewer_tab_rows(&tabs, a[0]);
+                let values: Vec<_> = rows.as_slice().iter().map(|r| fields(&[r.kind, r.label, r.active as i64, r.dirty as i64, r.temp as i64])).collect();
+                format!("[{}]", values.join(";"))
+            }
+            "E" => {
+                let r = $m::editor_row_of(editor_facts!($m, a[0], &a[1..5]));
+                fields(&[r.kind, r.label, r.project as i64, r.abs, r.mode, r.modes_from, r.temp as i64, r.dirty as i64, r.active as i64, r.locked as i64, r.editor as i64])
+            }
+            _ => panic!("unknown case operation"),
+        }
+    }};
+}
+
+macro_rules! rows_work {
+    ($m:ident, $tabs:expr, $calls:expr) => {{
+        let mut sum = 0;
+        for k in 0..$calls {
+            let rows = $m::viewer_tab_rows(black_box($tabs), black_box((k % $tabs.len()) as i64));
+            sum += black_box(rows.as_slice())[k % rows.len()].kind;
+        }
+        sum
+    }};
+}
+
+macro_rules! editor_work {
+    ($m:ident, $facts:expr, $calls:expr) => {{
+        let mut sum = 0;
+        for k in 0..$calls {
+            let r = $m::editor_row_of(black_box($facts[k % $facts.len()]));
+            sum += black_box(r).mode;
+        }
+        sum
+    }};
+}
+
+fn measure(name: &str, rounds: usize, calls: usize, hand: impl Fn() -> i64, pruv: impl Fn() -> i64) {
+    assert_eq!(black_box(hand()), black_box(pruv()));
+    let lanes: [&dyn Fn() -> i64; 2] = [&hand, &pruv];
+    let mut times = [Vec::with_capacity(rounds), Vec::with_capacity(rounds)];
+    let mut allocs = [0, 0];
+    for round in 0..rounds {
+        for offset in 0..2 {
+            let lane = (round + offset) % 2;
+            let before = ALLOCS.load(Relaxed);
+            let start = Instant::now();
+            black_box(lanes[lane]());
+            let ns = start.elapsed().as_nanos();
+            allocs[lane] += ALLOCS.load(Relaxed) - before;
+            times[lane].push(ns);
+        }
+    }
+    for lane in 0..2 {
+        times[lane].sort_unstable();
+        let tag = ["hand", "pruv"][lane];
+        let median = times[lane][rounds / 2];
+        let per_call = median as f64 / calls as f64;
+        let allocs = allocs[lane] as f64 / rounds as f64;
+        println!("{name} {tag} median_ns={median} calls={calls} ns_per_call={per_call:.2} allocs_per_round={allocs:.2}");
+    }
+}
+
+fn perf(rounds: usize, cell: &str) {
+    match cell {
+        "M" | "L" => {
+            let (n, calls): (i32, usize) = if cell == "M" { (20, 10_000) } else { (10_000, 100) };
+            let h: Vec<_> = (0..n).map(|k| row_facts!(hand, i64::from(k) * 37)).collect();
+            let p = tab_buffer!(sol, (0..n).map(|k| row_facts!(sol, i64::from(k) * 37)));
+            measure(&format!("rows_{cell}"), rounds, calls,
+                || rows_work!(hand, &h, calls), || rows_work!(sol, &p, calls));
+        }
+        "editor_row" => {
+            let calls = 100_000;
+            let modes = [0, 2, 1, 0];
+            let h: Vec<_> = (0..256).map(|k| editor_facts!(hand, k * 251, &modes)).collect();
+            let p: Vec<_> = (0..256).map(|k| editor_facts!(sol, k * 251, &modes)).collect();
+            measure(cell, rounds, calls, || editor_work!(hand, h, calls), || editor_work!(sol, p, calls));
+        }
+        _ => panic!("unknown performance cell"),
+    }
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args().collect();
+    match args[1].as_str() {
+        "cases" => {
+            let input = std::fs::read_to_string(&args[2]).unwrap();
+            for line in input.lines() {
+                let mut tokens = line.split_whitespace();
+                let op = tokens.next().unwrap();
+                let args: Vec<i64> = tokens.map(|s| s.parse().unwrap()).collect();
+                println!("{}\t{}", case!(hand, op, &args), case!(sol, op, &args));
+            }
+        }
+        "perf" => perf(args[2].parse().unwrap(), &args[3]),
+        _ => panic!("usage: cases FILE | perf ROUNDS CELL"),
+    }
+}
