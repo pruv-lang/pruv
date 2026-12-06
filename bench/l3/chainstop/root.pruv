@@ -1,0 +1,143 @@
+// Lair 417befa1, src/backend/automation/event-ingest.ts (pure judgements only). The host keeps the tables, the hour cut-off time, sha256, timingSafeEqual and every IO.
+pub fn title_max() -> i64
+  ensures result == 300
+{ return 300; }
+pub fn excerpt_max() -> i64
+  ensures result == 8000
+{ return 8000; }
+
+pub fn next_depth(has_cause: bool, depth_known: bool, cause_depth: i64) -> i64
+  requires 0 <= cause_depth && cause_depth <= 1000000000
+  ensures !has_cause ==> result == 0
+  ensures has_cause && depth_known ==> result == cause_depth + 1
+  ensures has_cause && !depth_known ==> result == 1
+{
+    if !has_cause { return 0; }
+    if depth_known { return cause_depth + 1; }
+    return 1;
+}
+
+pub fn root_pick(has_cause: bool, has_root_id: bool) -> i64
+  ensures !has_cause ==> result == 0
+  ensures has_cause && has_root_id ==> result == 1
+  ensures has_cause && !has_root_id ==> result == 2
+{
+    if !has_cause { return 0; }
+    if has_root_id { return 1; }
+    return 2;
+}
+
+pub fn chain_limit(has_cause: bool, depth: i64, max_depth: i64, root_count: i64, max_per_root: i64, hour_count: i64, max_per_hour: i64) -> i64
+  requires 0 <= depth && depth <= 1000000000 && 0 <= max_depth && max_depth <= 1000000000
+  requires 0 <= root_count && root_count <= 1000000000 && 0 <= max_per_root && max_per_root <= 1000000000
+  requires 0 <= hour_count && hour_count <= 1000000000 && 0 <= max_per_hour && max_per_hour <= 1000000000
+  ensures 0 <= result && result <= 3
+  ensures (result == 1) == (depth > max_depth)
+  ensures (result == 2) == (depth <= max_depth && has_cause && root_count + 1 > max_per_root)
+  ensures (result == 3) == (depth <= max_depth && !(has_cause && root_count + 1 > max_per_root) && hour_count + 1 > max_per_hour)
+  ensures (result == 0) == (depth <= max_depth && !(has_cause && root_count + 1 > max_per_root) && hour_count + 1 <= max_per_hour)
+{
+    if depth > max_depth { return 1; }
+    if has_cause && root_count + 1 > max_per_root { return 2; }
+    if hour_count + 1 > max_per_hour { return 3; }
+    return 0;
+}
+
+pub fn limit_value(limit: i64, max_depth: i64, max_per_root: i64, max_per_hour: i64) -> i64
+  requires 1 <= limit && limit <= 3
+  ensures limit == 1 ==> result == max_depth
+  ensures limit == 2 ==> result == max_per_root
+  ensures limit == 3 ==> result == max_per_hour
+{
+    if limit == 1 { return max_depth; }
+    if limit == 2 { return max_per_root; }
+    return max_per_hour;
+}
+
+fn unit_width(b: i64) -> i64
+  ensures 0 <= result && result <= 2
+  ensures b < 128 ==> result == 1
+  ensures b >= 128 && b < 192 ==> result == 0
+{
+    if b < 128 { return 1; }
+    if b < 192 { return 0; }
+    if b < 240 { return 1; }
+    return 2;
+}
+
+pub fn cut_units(text: str, max_units: i64) -> i64
+  requires 0 <= max_units && max_units <= 1000000000 && len(text) <= 100000000
+  ensures 0 <= result && result <= len(text)
+  ensures 2 * len(text) <= max_units ==> result == len(text)
+  ensures len(text) > max_units ==> 2 * result >= max_units - 1
+{
+    let n: i64 = len(text);
+    let mut i: i64 = 0;
+    let mut units: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && n == len(text) && 0 <= units && units <= 2 * i && units <= max_units
+      decreases n - i
+    {
+        let w: i64 = unit_width(text[i]);
+        if units + w > max_units { return i; }
+        units = units + w;
+        i = i + 1;
+    }
+    return n;
+}
+
+fn hex_range(s: str, a: i64, n: i64) -> bool
+  requires 0 <= a && 0 <= n && a + n <= len(s)
+  ensures result == (n == 64 && (forall j in 0..n: (s[a + j] >= 48 && s[a + j] <= 57) || (s[a + j] >= 97 && s[a + j] <= 102)))
+{
+    if n != 64 { return false; }
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && n == 64
+      invariant forall j in 0..i: (s[a + j] >= 48 && s[a + j] <= 57) || (s[a + j] >= 97 && s[a + j] <= 102)
+      decreases n - i
+    {
+        let b: i64 = s[a + i];
+        if !((b >= 48 && b <= 57) || (b >= 97 && b <= 102)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn is_secret(text: str) -> bool
+  ensures result == (len(text) == 64 && (forall j in 0..len(text): (text[j] >= 48 && text[j] <= 57) || (text[j] >= 97 && text[j] <= 102)))
+{
+    return hex_range(text, 0, len(text));
+}
+
+pub fn webhook_precheck(stored: str, given: str) -> bool
+  ensures result ==> len(stored) == 64 && len(given) == 64
+  ensures result == (len(stored) == 64 && len(given) == 64 && (forall j in 0..len(stored): (stored[j] >= 48 && stored[j] <= 57) || (stored[j] >= 97 && stored[j] <= 102)))
+{
+    if !is_secret(stored) { return false; }
+    return len(given) == len(stored);
+}
+
+pub fn secret_lines(text: str) -> i64
+  requires len(text) <= 100000000
+  ensures 0 <= result && result <= len(text)
+{
+    let n: i64 = len(text);
+    let mut i: i64 = 0;
+    let mut count: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && n == len(text) && n <= 100000000 && 0 <= count && count <= i
+      decreases n - i
+    {
+        let start: i64 = i;
+        while i < n && text[i] != 10
+          invariant start <= i && i <= n
+          decreases n - i
+        {
+            i = i + 1;
+        }
+        if hex_range(text, start, i - start) { count = count + 1; }
+        if i < n { i = i + 1; }
+    }
+    return count;
+}

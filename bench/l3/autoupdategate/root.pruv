@@ -1,0 +1,191 @@
+// Lair 417befa1, src/backend/engine-auto-update.ts (pure judgements only). The host keeps timers, the item map, the lane scan and IO.
+pub fn interval_ms() -> i64
+  ensures result == 21600000
+{ return 21600000; }
+pub fn startup_delay_ms() -> i64
+  ensures result == 300000
+{ return 300000; }
+pub fn soon_ms() -> i64
+  ensures result == 1000
+{ return 1000; }
+pub fn max_failures() -> i64
+  ensures result == 2
+{ return 2; }
+pub fn retry_ms() -> i64
+  ensures result == 5000
+{ return 5000; }
+
+pub fn eligible(settings_on: bool, engine_off: bool, engine_on: bool, by_app: bool, newer: bool) -> bool
+  ensures result == (settings_on && !engine_off && engine_on && by_app && newer)
+{
+    if !settings_on || engine_off || !engine_on { return false; }
+    return by_app && newer;
+}
+
+fn same_text(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall j in 0..len(a): a[j] == b[j]))
+{
+    let n: i64 = len(a);
+    if n != len(b) { return false; }
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && n == len(a) && n == len(b)
+      invariant forall j in 0..i: a[j] == b[j]
+      decreases n - i
+    {
+        if a[i] != b[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn range_eq(s: str, a: i64, b: i64, n: i64) -> bool
+  requires 0 <= a && 0 <= b && 0 <= n && a + n <= len(s) && b + n <= len(s)
+  ensures result == (forall j in 0..n: s[a + j] == s[b + j])
+{
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n
+      invariant forall j in 0..i: s[a + j] == s[b + j]
+      decreases n - i
+    {
+        if s[a + i] != s[b + i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn stop_rule(has_failed: bool, count: i64, same: bool) -> bool
+  ensures result == (has_failed && count >= 2 && same)
+  ensures count == 1 ==> !result
+  ensures count == 2 && has_failed && same ==> result
+{
+    if !has_failed { return false; }
+    if count < 2 { return false; }
+    return same;
+}
+
+fn count_after(has_prev: bool, same: bool, prev_count: i64) -> i64
+  requires 0 <= prev_count && prev_count <= 1000000000
+  ensures result >= 1
+  ensures (has_prev && same) ==> result == prev_count + 1
+  ensures !(has_prev && same) ==> result == 1
+{
+    if has_prev && same { return prev_count + 1; }
+    return 1;
+}
+
+pub fn stopped_by_failures(has_failed: bool, fail_version: str, fail_count: i64, latest: str) -> bool
+  requires 0 <= fail_count && fail_count <= 1000000000
+  ensures !has_failed ==> !result
+  ensures fail_count <= 1 ==> !result
+  ensures has_failed && fail_count >= 2 && len(fail_version) == len(latest) && (forall j in 0..len(latest): fail_version[j] == latest[j]) ==> result
+  ensures result ==> has_failed && fail_count >= 2 && len(fail_version) == len(latest)
+{
+    let same: bool = same_text(fail_version, latest);
+    return stop_rule(has_failed, fail_count, same);
+}
+
+pub fn next_failure(has_prev: bool, prev_version: str, prev_count: i64, target: str) -> i64
+  requires 0 <= prev_count && prev_count <= 1000000000
+  ensures result >= 1 && result <= prev_count + 1
+  ensures !has_prev ==> result == 1
+  ensures has_prev && len(prev_version) == len(target) && (forall j in 0..len(target): prev_version[j] == target[j]) ==> result == prev_count + 1
+  ensures has_prev && len(prev_version) != len(target) ==> result == 1
+{
+    let same: bool = same_text(prev_version, target);
+    return count_after(has_prev, same, prev_count);
+}
+
+pub fn block_of(batch_active: bool, self_busy: bool, lane_conflict: bool, child_count: i64) -> i64
+  requires 0 <= child_count
+  ensures 0 <= result && result <= 2
+  ensures (batch_active || self_busy || lane_conflict) ==> result == 2
+  ensures !(batch_active || self_busy || lane_conflict) && child_count > 0 ==> result == 1
+  ensures !(batch_active || self_busy || lane_conflict) && child_count == 0 ==> result == 0
+{
+    if batch_active || self_busy { return 2; }
+    if lane_conflict { return 2; }
+    if child_count > 0 { return 1; }
+    return 0;
+}
+
+pub fn hold_code(item_state: i64, item_reason: i64, item_busy: i64, reason: i64, count: i64, carry_state: i64, carry_has_note: bool) -> i64
+  requires 0 <= item_state && item_state <= 4 && 0 <= item_reason && item_reason <= 3
+  requires 0 <= item_busy && 1 <= reason && reason <= 3 && 0 <= count && 0 <= carry_state && carry_state <= 4
+  ensures result == 0 || result == 1 || result == 3 || result == 5 || result == 7
+  ensures (result == 0) == (item_state == 1 && item_reason == reason && ((item_busy > 0) == (count > 0)))
+  ensures result >= 1 ==> ((result == 3 || result == 7) == (carry_has_note && carry_state >= 1 && carry_state <= 3))
+  ensures result >= 1 ==> ((result == 5 || result == 7) == (count > 0))
+{
+    if item_state == 1 && item_reason == reason && ((item_busy > 0) == (count > 0)) { return 0; }
+    let mut code: i64 = 1;
+    if carry_has_note && carry_state >= 1 && carry_state <= 3 { code = code + 2; }
+    if count > 0 { code = code + 4; }
+    return code;
+}
+
+pub fn settle_class(note_code: i64, ok: bool, has_text_i18n: bool, key_code: i64, win32: bool) -> i64
+  requires 0 <= note_code && note_code <= 4 && 0 <= key_code && key_code <= 2
+  ensures 1 <= result && result <= 6
+  ensures note_code == 0 ==> result == 6
+  ensures note_code == 1 && ok ==> result == 1
+  ensures note_code == 2 && ok ==> result == 2
+  ensures note_code == 3 ==> result == 3
+  ensures note_code == 4 && !ok && has_text_i18n && key_code == 1 ==> result == 4
+  ensures note_code == 4 && !ok && has_text_i18n && key_code == 2 ==> (result == 4) == win32
+  ensures note_code == 4 && key_code == 0 ==> result == 5
+{
+    if note_code == 0 { return 6; }
+    if ok && note_code == 1 { return 1; }
+    if ok && note_code == 2 { return 2; }
+    if note_code == 3 { return 3; }
+    if !ok && has_text_i18n && (key_code == 1 || (key_code == 2 && win32)) { return 4; }
+    return 5;
+}
+
+pub fn replay_failures(rows: str) -> i64
+  requires len(rows) <= 100000000
+  ensures 0 <= result && result <= len(rows)
+{
+    let n: i64 = len(rows);
+    let mut i: i64 = 0;
+    let mut skipped: i64 = 0;
+    let mut has: bool = false;
+    let mut vs: i64 = 0;
+    let mut vl: i64 = 0;
+    let mut count: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && n == len(rows) && n <= 100000000
+      invariant 0 <= skipped && skipped <= i
+      invariant 0 <= count && count <= i
+      invariant 0 <= vs && 0 <= vl && vs + vl <= i
+      decreases n - i
+    {
+        let start: i64 = i;
+        while i < n && rows[i] != 32
+          invariant start <= i && i <= n
+          decreases n - i
+        {
+            i = i + 1;
+        }
+        let len_v: i64 = i - start;
+        let mut o: i64 = 0;
+        if i < n { i = i + 1; }
+        if i < n { o = rows[i]; i = i + 1; }
+        if i < n && rows[i] == 10 { i = i + 1; }
+        let same: bool = has && vl == len_v && range_eq(rows, vs, start, len_v);
+        if stop_rule(has, count, same) {
+            skipped = skipped + 1;
+        } else if o == 102 {
+            count = count_after(has, same, count);
+            has = true;
+            vs = start;
+            vl = len_v;
+        } else if o == 117 {
+            has = false;
+            count = 0;
+        }
+    }
+    return skipped;
+}
