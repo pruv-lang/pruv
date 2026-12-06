@@ -1,0 +1,410 @@
+pub struct Ago { unit: i64, count: i64 }
+pub struct Line { text: i64, tone: i64, button: i64, label: i64, bar: i64, percent: i64 }
+
+pub fn unit_now() -> i64 ensures result == 0 { return 0; }
+pub fn unit_minute() -> i64 ensures result == 1 { return 1; }
+pub fn unit_hour() -> i64 ensures result == 2 { return 2; }
+pub fn unit_day() -> i64 ensures result == 3 { return 3; }
+
+pub fn text_finishing_wait() -> i64 ensures result == 0 { return 0; }
+pub fn text_other_window_wait() -> i64 ensures result == 1 { return 1; }
+pub fn text_off_reason() -> i64 ensures result == 2 { return 2; }
+pub fn text_off_default() -> i64 ensures result == 3 { return 3; }
+pub fn text_checking() -> i64 ensures result == 4 { return 4; }
+pub fn text_updated_checked() -> i64 ensures result == 5 { return 5; }
+pub fn text_observing_checked() -> i64 ensures result == 6 { return 6; }
+pub fn text_idle_checked() -> i64 ensures result == 7 { return 7; }
+pub fn text_confirmed() -> i64 ensures result == 8 { return 8; }
+pub fn text_observing() -> i64 ensures result == 9 { return 9; }
+pub fn text_idle_never() -> i64 ensures result == 10 { return 10; }
+pub fn text_saved_sandbox() -> i64 ensures result == 11 { return 11; }
+pub fn text_saved_deb() -> i64 ensures result == 12 { return 12; }
+pub fn text_available_sandbox() -> i64 ensures result == 13 { return 13; }
+pub fn text_available_link() -> i64 ensures result == 14 { return 14; }
+pub fn text_available_version() -> i64 ensures result == 15 { return 15; }
+pub fn text_available_unknown() -> i64 ensures result == 16 { return 16; }
+pub fn text_preparing_percent() -> i64 ensures result == 17 { return 17; }
+pub fn text_preparing() -> i64 ensures result == 18 { return 18; }
+pub fn text_ready_apply() -> i64 ensures result == 19 { return 19; }
+pub fn text_ready_manual() -> i64 ensures result == 20 { return 20; }
+pub fn text_finishing() -> i64 ensures result == 21 { return 21; }
+pub fn text_error() -> i64 ensures result == 22 { return 22; }
+pub fn text_restarting() -> i64 ensures result == 23 { return 23; }
+
+pub fn tone_ok() -> i64 ensures result == 0 { return 0; }
+pub fn tone_busy() -> i64 ensures result == 1 { return 1; }
+pub fn tone_action() -> i64 ensures result == 2 { return 2; }
+pub fn tone_error() -> i64 ensures result == 3 { return 3; }
+pub fn tone_neutral() -> i64 ensures result == 4 { return 4; }
+
+pub fn button_none() -> i64 ensures result == 0 { return 0; }
+pub fn button_check() -> i64 ensures result == 1 { return 1; }
+pub fn button_download() -> i64 ensures result == 2 { return 2; }
+pub fn button_cancel() -> i64 ensures result == 3 { return 3; }
+pub fn button_apply() -> i64 ensures result == 4 { return 4; }
+pub fn button_folder() -> i64 ensures result == 5 { return 5; }
+
+pub fn label_none() -> i64 ensures result == 0 { return 0; }
+pub fn label_check() -> i64 ensures result == 1 { return 1; }
+pub fn label_cancel_check() -> i64 ensures result == 2 { return 2; }
+pub fn label_get() -> i64 ensures result == 3 { return 3; }
+pub fn label_update() -> i64 ensures result == 4 { return 4; }
+pub fn label_restart() -> i64 ensures result == 5 { return 5; }
+pub fn label_retry() -> i64 ensures result == 6 { return 6; }
+
+pub fn bar_none() -> i64 ensures result == 0 { return 0; }
+pub fn bar_percent() -> i64 ensures result == 1 { return 1; }
+pub fn bar_wait() -> i64 ensures result == 2 { return 2; }
+
+pub fn template_empty() -> i64 ensures result == 0 { return 0; }
+pub fn template_updated() -> i64 ensures result == 1 { return 1; }
+pub fn template_rolled_back() -> i64 ensures result == 2 { return 2; }
+pub fn template_held() -> i64 ensures result == 3 { return 3; }
+pub fn template_unconfirmed() -> i64 ensures result == 4 { return 4; }
+pub fn template_not_verified() -> i64 ensures result == 5 { return 5; }
+
+pub fn ago_unit(minutes: i64) -> Ago
+    ensures minutes < 1 ==> result.unit == 0 && result.count == 0
+    ensures 1 <= minutes && minutes < 60 ==> result.unit == 1 && result.count == minutes
+    ensures 60 <= minutes && minutes < 1440 ==> result.unit == 2 && result.count == minutes / 60
+    ensures 1440 <= minutes ==> result.unit == 3 && result.count == (minutes / 60) / 24
+{
+    if minutes < 1 { return Ago { unit: unit_now(), count: 0 }; }
+    if minutes < 60 { return Ago { unit: unit_minute(), count: minutes }; }
+    let hours: i64 = minutes / 60;
+    if hours < 24 { return Ago { unit: unit_hour(), count: hours }; }
+    return Ago { unit: unit_day(), count: hours / 24 };
+}
+
+pub fn result_line(outcome: i64, has_reason: bool, has_log: bool, has_previous: bool) -> i64
+    requires 0 <= outcome && outcome <= 4
+    ensures outcome == 0 ==> result == 0
+    ensures outcome == 1 ==> result == 8
+    ensures outcome == 2 ==> result / 8 == 2
+    ensures outcome == 3 ==> result / 8 == 3
+    ensures outcome == 4 && has_reason ==> result / 8 == 4
+    ensures outcome == 4 && !has_reason ==> result / 8 == 5
+    ensures outcome >= 2 ==> (result % 2 == 1) == has_reason
+    ensures outcome >= 2 ==> (result / 2 % 2 == 1) == has_log
+    ensures outcome >= 2 ==> (result / 4 % 2 == 1) == has_previous
+    ensures 0 <= result && result <= 47
+{
+    if outcome == 0 { return template_empty(); }
+    if outcome == 1 { return template_updated() * 8; }
+    let detail: i64 = (if has_reason { 1 } else { 0 }) + (if has_log { 2 } else { 0 }) + (if has_previous { 4 } else { 0 });
+    if outcome == 2 { return template_rolled_back() * 8 + detail; }
+    if outcome == 3 { return template_held() * 8 + detail; }
+    if has_reason { return template_unconfirmed() * 8 + detail; }
+    return template_not_verified() * 8 + detail;
+}
+
+pub fn percent(received: i64, total: i64) -> i64
+    requires total > 0 && 0 <= received && received <= 9007199254740992 && total <= 9007199254740992
+    ensures 0 <= result && result <= 100
+    ensures received >= total ==> result == 100
+    ensures received < total ==> result == received * 100 / total
+{
+    if received >= total { return 100; }
+    return received * 100 / total;
+}
+
+pub fn update_line(
+    phase: i64, waiting: i64, has_disabled_reason: bool, startup: i64,
+    has_checked: bool, has_saved: bool, link_sandbox: bool, has_download_url: bool,
+    has_version: bool, total: i64, received: i64, can_apply: bool, failed_download: bool
+) -> Line
+    requires 0 <= phase && phase <= 8 && 0 <= waiting && waiting <= 2 && 0 <= startup && startup <= 2
+    requires phase == 4 && total > 0 ==> 0 <= received && received <= 9007199254740992 && total <= 9007199254740992
+    ensures 0 <= result.percent && result.percent <= 100
+    ensures waiting != 0 && (phase == 1 || phase == 2 || phase == 3 || phase == 6 || phase == 8) ==>
+        ((waiting == 1 && result.text == 0) || (!(waiting == 1) && result.text == 1)) && result.tone == (1) &&
+        result.button == (3) && result.label == (2) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 0 ==>
+        ((has_disabled_reason && result.text == 2) || (!(has_disabled_reason) && result.text == 3)) && result.tone == (4) &&
+        result.button == (0) && result.label == (0) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 2 && waiting == 0 ==>
+        result.text == (4) && result.tone == (1) &&
+        result.button == (0) && result.label == (0) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 1 && has_checked && startup != 0 && waiting == 0 ==>
+        ((startup == 1 && result.text == 5) || (!(startup == 1) && result.text == 6)) && result.tone == (0) &&
+        result.button == (1) && result.label == (1) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 1 && has_checked && waiting == 0 && startup == 0 ==>
+        result.text == (7) && result.tone == (0) &&
+        result.button == (1) && result.label == (1) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 1 && startup != 0 && waiting == 0 && !has_checked ==>
+        ((startup == 1 && result.text == 8) || (!(startup == 1) && result.text == 9)) && result.tone == (0) &&
+        result.button == (1) && result.label == (1) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 1 && waiting == 0 && !has_checked && startup == 0 ==>
+        result.text == (10) && result.tone == (4) &&
+        result.button == (1) && result.label == (1) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 3 && has_saved && waiting == 0 ==>
+        ((link_sandbox && result.text == 11) || (!(link_sandbox) && result.text == 12)) && result.tone == (0) &&
+        result.button == (5) && result.label == (0) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 3 && has_download_url && waiting == 0 && !has_saved ==>
+        ((link_sandbox && result.text == 13) || (!(link_sandbox) && result.text == 14)) && result.tone == (2) &&
+        result.button == (2) && result.label == (3) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 3 && waiting == 0 && !has_saved && !has_download_url ==>
+        ((has_version && result.text == 15) || (!(has_version) && result.text == 16)) && result.tone == (2) &&
+        result.button == (2) && result.label == (4) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 4 && total > 0 ==>
+        result.text == (17) && result.tone == (1) &&
+        result.button == (3) && result.label == (0) &&
+        result.bar == (1) && ((received >= total && result.percent == 100) || (received < total && result.percent == received * 100 / total))
+    ensures phase == 4 && total <= 0 ==>
+        result.text == (18) && result.tone == (1) &&
+        result.button == (3) && result.label == (0) &&
+        result.bar == (2) && result.percent == (0)
+    ensures phase == 5 ==>
+        result.text == (18) && result.tone == (1) &&
+        result.button == (0) && result.label == (0) &&
+        result.bar == (2) && result.percent == (0)
+    ensures phase == 6 && can_apply && waiting == 0 ==>
+        result.text == (19) && result.tone == (0) &&
+        result.button == (4) && result.label == (5) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 6 && waiting == 0 && !can_apply ==>
+        result.text == (20) && result.tone == (0) &&
+        result.button == (5) && result.label == (0) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 7 ==>
+        result.text == (21) && result.tone == (1) &&
+        result.button == (0) && result.label == (0) &&
+        result.bar == (0) && result.percent == (0)
+    ensures phase == 8 && waiting == 0 ==>
+        result.text == (22) && result.tone == (3) &&
+        ((failed_download && result.button == 2) || (!(failed_download) && result.button == 1)) && result.label == (6) &&
+        result.bar == (0) && result.percent == (0)
+{
+    if waiting != 0 && (phase == 1 || phase == 2 || phase == 3 || phase == 6 || phase == 8) {
+        return Line {
+            text: if waiting == 1 { text_finishing_wait() } else { text_other_window_wait() },
+            tone: tone_busy(),
+            button: button_cancel(),
+            label: label_cancel_check(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 0 {
+        return Line {
+            text: if has_disabled_reason { text_off_reason() } else { text_off_default() },
+            tone: tone_neutral(),
+            button: button_none(),
+            label: label_none(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 2 {
+        return Line {
+            text: text_checking(),
+            tone: tone_busy(),
+            button: button_none(),
+            label: label_none(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 1 && has_checked && startup != 0 {
+        return Line {
+            text: if startup == 1 { text_updated_checked() } else { text_observing_checked() },
+            tone: tone_ok(),
+            button: button_check(),
+            label: label_check(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 1 && has_checked {
+        return Line {
+            text: text_idle_checked(),
+            tone: tone_ok(),
+            button: button_check(),
+            label: label_check(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 1 && startup != 0 {
+        return Line {
+            text: if startup == 1 { text_confirmed() } else { text_observing() },
+            tone: tone_ok(),
+            button: button_check(),
+            label: label_check(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 1 {
+        return Line {
+            text: text_idle_never(),
+            tone: tone_neutral(),
+            button: button_check(),
+            label: label_check(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 3 && has_saved {
+        return Line {
+            text: if link_sandbox { text_saved_sandbox() } else { text_saved_deb() },
+            tone: tone_ok(),
+            button: button_folder(),
+            label: label_none(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 3 && has_download_url {
+        return Line {
+            text: if link_sandbox { text_available_sandbox() } else { text_available_link() },
+            tone: tone_action(),
+            button: button_download(),
+            label: label_get(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 3 {
+        return Line {
+            text: if has_version { text_available_version() } else { text_available_unknown() },
+            tone: tone_action(),
+            button: button_download(),
+            label: label_update(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 4 && total > 0 {
+        return Line {
+            text: text_preparing_percent(),
+            tone: tone_busy(),
+            button: button_cancel(),
+            label: label_none(),
+            bar: bar_percent(),
+            percent: percent(received, total),
+        };
+    }
+    if phase == 4 {
+        return Line {
+            text: text_preparing(),
+            tone: tone_busy(),
+            button: button_cancel(),
+            label: label_none(),
+            bar: bar_wait(),
+            percent: 0,
+        };
+    }
+    if phase == 5 {
+        return Line {
+            text: text_preparing(),
+            tone: tone_busy(),
+            button: button_none(),
+            label: label_none(),
+            bar: bar_wait(),
+            percent: 0,
+        };
+    }
+    if phase == 6 && can_apply {
+        return Line {
+            text: text_ready_apply(),
+            tone: tone_ok(),
+            button: button_apply(),
+            label: label_restart(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 6 {
+        return Line {
+            text: text_ready_manual(),
+            tone: tone_ok(),
+            button: button_folder(),
+            label: label_none(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    if phase == 7 {
+        return Line {
+            text: text_finishing(),
+            tone: tone_busy(),
+            button: button_none(),
+            label: label_none(),
+            bar: bar_none(),
+            percent: 0,
+        };
+    }
+    return Line {
+        text: text_error(),
+        tone: tone_error(),
+        button: if failed_download { button_download() } else { button_check() },
+        label: label_retry(),
+        bar: bar_none(),
+        percent: 0,
+    };
+}
+
+pub fn with_restarting(line: Line, restarting: bool) -> Line
+    ensures ((restarting && line.button == 4 && result.text == 23) || (!(restarting && line.button == 4) && result.text == line.text))
+    ensures ((restarting && line.button == 4 && result.tone == 1) || (!(restarting && line.button == 4) && result.tone == line.tone))
+    ensures result.button == line.button && result.label == line.label
+    ensures result.bar == line.bar && result.percent == line.percent
+{
+    let mut out: Line = line;
+    if restarting && out.button == button_apply() {
+        out.text = text_restarting();
+        out.tone = tone_busy();
+    }
+    return out;
+}
+
+pub fn shell_quote(s: str) -> String ! alloc
+    requires len(s) <= 274877906942
+    ensures len(s) + 2 <= len(result) && len(result) <= 4 * len(s) + 2
+    ensures len(result) >= 2 && result[0] == 39 && result[len(result) - 1] == 39
+{
+    let mut out: String = string_new();
+    out = string_push_char(move out, '\'');
+    for c in s.chars()
+        invariant 1 + index(c) <= len(out)
+        invariant 1 <= len(out) && len(out) <= 1 + 4 * index(c) && out[0] == 39
+    {
+        if c == '\'' {
+            out = string_push_str(move out, "'\\''");
+        } else {
+            out = string_push_char(move out, c);
+        }
+    }
+    out = string_push_char(move out, '\'');
+    return move out;
+}
+
+pub fn base_name_start(path: str) -> usize
+    ensures result <= usize(len(path))
+    ensures forall k in i64(result)..len(path): path[k] != 47 && path[k] != 92
+    ensures result == 0 || path[i64(result) - 1] == 47 || path[i64(result) - 1] == 92
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let mut i: usize = usize(len(bytes));
+    while i > 0
+        invariant i <= usize(len(bytes))
+        invariant forall k in i64(i)..len(path): path[k] != 47 && path[k] != 92
+        decreases i64(i)
+    {
+        i = i - 1;
+        let byte: u8 = bytes[i];
+        if byte == b'/' || byte == b'\\' { return i + 1; }
+    }
+    return 0;
+}
