@@ -722,6 +722,7 @@ Tightened after the debate (`0d3535db`):
 
 - e86 LMAP-OY..PD bench/l3 ports (scanguide, workmcp, chanwalk, givebk, agentwait, deferrest); cases diff 0 on both back ends, mutants all caught; smoke over 1.0x owed to GAP-fix bundles: LMAPPA-P1 (chanwalk server_name_ok rs/llvm 1.5-1.76x), LMAPPBPD-P1 (givebk/agentwait/deferrest rs/llvm up to 3.01x), OZ workmcp 1.075x.
 
+- e87 LMAP-PE..PP bench/l3 ports (PE..PJ, gitinfo, relayq, fontpage, workundo, tsrefuse, actorigin) and REMEAS-11 perf sections (12 folders, PC Linux K=5); cases diff 0 and all mutants killed per folder; every cell over 1.0x is a GAPS row owed to the GAP-fix bundles (largest: rs/llvm tiny cross-object entries, e.g. actorigin 5.04x, workundo thread_fields 2.6-3.2x, fontpage page_next 2.47x; wiretext legacy-last/missing-M 1.6x confirmed real).
 ## 9. Toward replacing Lair
 
 The reset applies to every later migration step (BLUEPRINT L track). L3 backend pieces follow §6. L4, the screen, is built on Rust UI tools (GPUI, Slint, iced) in Rust shape from the start; Electron is the behaviour oracle there too.
