@@ -1,0 +1,261 @@
+// Pure decisions from Lair 8bd72631, src/backend/file-versions.ts.
+pub fn same_content(a: i64, al: bool, ah: i64, b: i64, bl: bool, bh: i64) -> bool
+  ensures result == ((a == 1 && b == 1) || (a == 0 && b == 0 && ah == bh && al == bl))
+{ return (a == 1 && b == 1) || (a == 0 && b == 0 && ah == bh && al == bl); }
+
+pub fn source_take(a: i64, b: i64) -> i64
+  requires 0 <= a && 0 <= b && a <= 1099511627776 && b <= 1099511627776
+  ensures a + b <= 20 ==> result == a + b
+  ensures a + b > 20 ==> result == 20
+  ensures 0 <= result && result <= 20
+{ return if a + b <= 20 { a + b } else { 20 }; }
+
+pub fn request_kind(before: i64, cur: i64, same: bool) -> i64
+  ensures (result == 2) == ((before != 0 && before != 1) || (cur != 0 && cur != 1))
+  ensures (result == 1) == (!((before != 0 && before != 1) || (cur != 0 && cur != 1)) && same)
+  ensures 0 <= result && result <= 2
+{
+    if (before != 0 && before != 1) || (cur != 0 && cur != 1) { return 2; }
+    else if same { return 1; }
+    else { return 0; }
+}
+
+pub fn fill_count(pred: i64, removed: i64) -> bool
+  ensures result == (pred == 0 || removed == 0)
+{ return pred == 0 || removed == 0; }
+
+// Output: four header words, one plan word per input, and five words per kept line.
+// The cap stops candidate evaluation; the remaining plan words still need a sentinel.
+pub fn fold_plan(
+    has_prev: [i64], has_pred: [i64], overflow: [i64], broken: [i64],
+    interleaved: [i64], touched: [i64], unconfirmed: [i64], mixed: [i64],
+    owner: [i64], pred_same_key: [i64], app_hit: [i64], cur: [i64],
+    cl: [i64], ch: [i64], pred: [i64], pl: [i64],
+    ph: [i64], before: [i64], bl: [i64], bh: [i64],
+    counted_in: i64
+) -> Vec<i64> ! alloc
+  requires len(has_prev) <= 1099511627272
+  requires len(has_pred) == len(has_prev)
+  requires len(overflow) == len(has_prev)
+  requires len(broken) == len(has_prev)
+  requires len(interleaved) == len(has_prev)
+  requires len(touched) == len(has_prev)
+  requires len(unconfirmed) == len(has_prev)
+  requires len(mixed) == len(has_prev)
+  requires len(owner) == len(has_prev)
+  requires len(pred_same_key) == len(has_prev)
+  requires len(app_hit) == len(has_prev)
+  requires len(cur) == len(has_prev)
+  requires len(cl) == len(has_prev)
+  requires len(ch) == len(has_prev)
+  requires len(pred) == len(has_prev)
+  requires len(pl) == len(has_prev)
+  requires len(ph) == len(has_prev)
+  requires len(before) == len(has_prev)
+  requires len(bl) == len(has_prev)
+  requires len(bh) == len(has_prev)
+  requires 0 <= counted_in && counted_in <= 20
+  ensures 4 <= len(result)
+  ensures 0 <= result[0] && result[0] <= 100 && result[0] <= len(has_prev)
+  ensures len(result) == 4 + len(has_prev) + 5 * result[0]
+  ensures 0 <= result[1] && result[1] <= 1
+  ensures -2 <= result[2] && result[2] < len(has_prev)
+  ensures counted_in <= result[3] && result[3] <= 20
+  ensures forall k in 0..len(has_prev): -2 <= result[4 + k] && result[4 + k] < result[0]
+  ensures forall k in 0..result[0]: 0 <= result[4 + len(has_prev) + 5 * k] && result[4 + len(has_prev) + 5 * k] < len(has_prev)
+  ensures forall k in 0..result[0]: 0 <= result[5 + len(has_prev) + 5 * k] && result[5 + len(has_prev) + 5 * k] <= 4
+  ensures forall k in 0..result[0]: 0 <= result[6 + len(has_prev) + 5 * k] && result[6 + len(has_prev) + 5 * k] < 8
+  ensures len(has_prev) == 1 && has_prev[0] != 0 && has_pred[0] == 0 ==> result[0] == 1 && result[4] == 0 && result[5] == 0
+{
+    let n: i64 = len(has_prev);
+    let limit: i64 = if n < 100 { n } else { 100 };
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 4 + n + 5 * limit);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, -1);
+    out = vec_push::<i64>(move out, counted_in);
+    let mut lines: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout lines, 5 * limit);
+    let mut i: i64 = 0;
+    let mut groups: i64 = 0;
+    let mut capped: bool = false;
+    let mut base: i64 = if n == 0 { -1 } else { -2 };
+    let mut counted: i64 = counted_in;
+    while i < n
+      invariant 0 <= i && i <= n && len(out) == 4 + i
+      invariant 0 <= groups && groups <= 100 && groups <= i && len(lines) == 5 * groups
+      invariant -2 <= base && base < n && counted_in <= counted && counted <= 20
+      invariant forall k in 0..i: -2 <= out[4 + k] && out[4 + k] < groups
+      invariant forall k in 0..groups: 0 <= lines[5 * k] && lines[5 * k] < i
+      invariant forall k in 0..groups: 0 <= lines[5 * k + 1] && lines[5 * k + 1] <= 4
+      invariant forall k in 0..groups: 0 <= lines[5 * k + 2] && lines[5 * k + 2] < 8
+      invariant forall k in 0..groups: 0 <= lines[5 * k + 3] && lines[5 * k + 3] <= 20
+      invariant n == 1 && i == 0 ==> !capped
+      invariant n == 1 && i == 1 && has_prev[0] != 0 && has_pred[0] == 0 ==> groups == 1 && out[4] == 0 && lines[0] == 0
+      decreases n - i
+    {
+        let mut plan: i64 = -1;
+        if capped {
+            plan = -2;
+        } else if has_prev[i] != 0 {
+            let complete: bool = overflow[i] == 0 && broken[i] == 0 && interleaved[i] == 0 && has_pred[i] != 0;
+            if !(complete && touched[i] == 0)
+                && !(!complete && has_pred[i] != 0 && same_content(cur[i], cl[i] != 0, ch[i], pred[i], pl[i] != 0, ph[i]))
+            {
+                let mut incomplete: bool = !complete;
+                let mut kind: i64 = 2;
+                let mut sources: i64 = 0;
+                if owner[i] == 1 {
+                    kind = 3;
+                } else if owner[i] == 2 {
+                    let request: i64 = request_kind(before[i], cur[i], same_content(before[i], bl[i] != 0, bh[i], cur[i], cl[i] != 0, ch[i]));
+                    kind = if request == 0 { 0 } else { 4 };
+                    incomplete = incomplete || request == 2;
+                    sources = 1;
+                } else if cur[i] == 0 && ch[i] >= 0 && app_hit[i] != 0 {
+                    kind = 1;
+                }
+                let flags: i64 = (if incomplete { 1 } else { 0 }) + (if unconfirmed[i] != 0 { 2 } else { 0 }) + (if mixed[i] != 0 { 4 } else { 0 });
+                let mut wants: i64 = 0;
+                if counted < 20 && has_pred[i] != 0 && pred_same_key[i] != 0 && cur[i] == 0 && (pred[i] == 0 || pred[i] == 1) {
+                    counted = counted + 1;
+                    wants = 1;
+                }
+                let mut fold: bool = false;
+                if groups > 0 {
+                    let head: i64 = vec_get::<i64>(lines, 5 * (groups - 1));
+                    fold = same_content(cur[head], cl[head] != 0, ch[head], cur[i], cl[i] != 0, ch[i]);
+                }
+                if fold {
+                    assert groups > 0;
+                    let last: i64 = 5 * (groups - 1);
+                    let flags_folded: i64 = vec_get::<i64>(lines, last + 2) | flags;
+                    let sources_folded: i64 = source_take(vec_get::<i64>(lines, last + 3), sources);
+                    let old_flags: i64 = replace(inout lines[last + 2], flags_folded);
+                    let old_sources: i64 = replace(inout lines[last + 3], sources_folded);
+                    let old_wants: i64 = replace(inout lines[last + 4], 0);
+                    plan = groups - 1;
+                } else if groups >= 100 {
+                    capped = true;
+                    plan = -2;
+                } else {
+                    plan = groups;
+                    lines = vec_push::<i64>(move lines, i);
+                    lines = vec_push::<i64>(move lines, kind);
+                    lines = vec_push::<i64>(move lines, flags);
+                    lines = vec_push::<i64>(move lines, sources);
+                    lines = vec_push::<i64>(move lines, wants);
+                    groups = groups + 1;
+                }
+                base = if !capped && has_pred[i] != 0 { i } else { -1 };
+            }
+        }
+        out = vec_push::<i64>(move out, plan);
+        i = i + 1;
+    }
+    let old_groups: i64 = replace(inout out[0], groups);
+    let old_cap: i64 = replace(inout out[1], if capped { 1 } else { 0 });
+    let old_base: i64 = replace(inout out[2], base);
+    let old_count: i64 = replace(inout out[3], counted);
+    let mut j: i64 = 0;
+    while j < len(lines)
+      invariant 0 <= j && j <= len(lines) && len(out) == 4 + n + j
+      invariant out[0] == groups && (out[1] == 1 && capped || out[1] == 0 && !capped) && out[2] == base && out[3] == counted
+      invariant forall k in 0..n: -2 <= out[4 + k] && out[4 + k] < groups
+      invariant forall k in 0..j: out[4 + n + k] == lines[k]
+      invariant n == 1 && has_prev[0] != 0 && has_pred[0] == 0 ==> out[4] == 0
+      decreases len(lines) - j
+    {
+        out = vec_push::<i64>(move out, vec_get::<i64>(lines, j));
+        j = j + 1;
+    }
+    return move out;
+}
+
+// Insert at the tail, then pass only strictly earlier timestamps.
+pub fn merge_versions(ats: Vec<String>, first_ats: Vec<String>, first_state: [i64]) -> Vec<i64> ! alloc
+  requires len(first_ats) == len(first_state)
+  ensures len(ats) <= 100 ==> len(result) == 2 + len(ats)
+  ensures len(ats) > 100 ==> len(result) == 102
+  ensures len(ats) > 100 ==> result[0] == 1
+  ensures len(ats) <= 100 ==> result[0] == 0
+  ensures -1 <= result[1] && result[1] < len(first_ats)
+  ensures len(ats) > 100 ==> result[1] == -1
+  ensures result[1] >= 0 ==> first_state[result[1]] == 0
+  ensures len(ats) <= 100 && result[1] == -1 ==> (forall k in 0..len(first_ats): first_state[k] != 0)
+  ensures forall k in 2..len(result): 0 <= result[k] && result[k] < len(ats)
+  ensures forall k in 3..len(result): (str_cmp(ats[result[k - 1]], ats[result[k]]) > 0 || (str_cmp(ats[result[k - 1]], ats[result[k]]) == 0 && result[k - 1] < result[k]))
+{
+    let n: i64 = len(ats);
+    let more: bool = n > 100;
+    let mut first: i64 = -1;
+    let mut i: i64 = 0;
+    while !more && i < len(first_ats)
+      invariant 0 <= i && i <= len(first_ats) && -1 <= first && first < i
+      invariant first >= 0 ==> first_state[first] == 0
+      invariant more ==> first == -1
+      invariant first == -1 ==> (forall k in 0..i: first_state[k] != 0)
+      decreases len(first_ats) - i
+    {
+        if first_state[i] == 0 && (first < 0 || str_cmp(vec_get::<String>(first_ats, i), vec_get::<String>(first_ats, first)) < 0) {
+            first = i;
+        }
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, 2 + (if n <= 100 { n } else { 100 }));
+    out = vec_push::<i64>(move out, if more { 1 } else { 0 });
+    out = vec_push::<i64>(move out, first);
+    i = 0;
+    while i < n
+      invariant 0 <= i && i <= n && (i <= 100 && len(out) == 2 + i || i > 100 && len(out) == 102)
+      invariant (out[0] == 1 && more || out[0] == 0 && !more) && out[1] == first
+      invariant forall k in 2..len(out): 0 <= out[k] && out[k] < i
+      invariant forall k in 3..len(out): (str_cmp(ats[out[k - 1]], ats[out[k]]) > 0 || (str_cmp(ats[out[k - 1]], ats[out[k]]) == 0 && out[k - 1] < out[k]))
+      decreases n - i
+    {
+        let mut at: i64 = len(out);
+        if at < 102 {
+            out = vec_push::<i64>(move out, i);
+        } else {
+            at = at - 1;
+            let last: i64 = vec_get::<i64>(out, at);
+            if str_cmp(vec_get::<String>(ats, i), vec_get::<String>(ats, last)) > 0 {
+                let old: i64 = replace(inout out[at], i);
+            }
+        }
+        if vec_get::<i64>(out, at) == i {
+            let size: i64 = len(out);
+            while at > 2
+              invariant 2 <= at && at < size && len(out) == size
+              invariant (out[0] == 1 && more || out[0] == 0 && !more) && out[1] == first
+              invariant forall k in 2..size: 0 <= out[k] && out[k] <= i
+              invariant forall k in 3..size: k != at ==> (str_cmp(ats[out[k - 1]], ats[out[k]]) > 0 || (str_cmp(ats[out[k - 1]], ats[out[k]]) == 0 && out[k - 1] < out[k]))
+              invariant at < size - 1 && at > 2 ==> (str_cmp(ats[out[at - 1]], ats[out[at + 1]]) > 0 || (str_cmp(ats[out[at - 1]], ats[out[at + 1]]) == 0 && out[at - 1] < out[at + 1]))
+              invariant out[at] == i
+              invariant forall k in 2..size: k != at ==> out[k] < i
+              decreases at - 2
+            {
+                let previous: i64 = vec_get::<i64>(out, at - 1);
+                if str_cmp(vec_get::<String>(ats, previous), vec_get::<String>(ats, i)) >= 0 { break; }
+                let old_at: i64 = replace(inout out[at], previous);
+                let old_previous: i64 = replace(inout out[at - 1], i);
+                at = at - 1;
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn now_rules(has_newest: bool, latest: i64, ll: bool, lh: i64, disk: i64, dl: bool, dh: i64, app_hit: bool) -> i64
+  ensures result >= 0 && result <= 25 && result % 8 <= 1
+  ensures (result % 8 == 1) == (disk == 0)
+  ensures (result % 16 >= 8) == (has_newest && (latest == 0 || latest == 1) && !same_content(latest, ll, lh, disk, dl, dh) && disk != 2)
+  ensures (result >= 16) == (disk == 0 && !dl && dh >= 0 && app_hit)
+{
+    let unrecorded: bool = has_newest && (latest == 0 || latest == 1) && !same_content(latest, ll, lh, disk, dl, dh) && disk != 2;
+    let app: bool = disk == 0 && !dl && dh >= 0 && app_hit;
+    return (if disk == 0 { 1 } else { 0 }) + (if unrecorded { 8 } else { 0 }) + (if app { 16 } else { 0 });
+}
