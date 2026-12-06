@@ -1,4 +1,4 @@
 // spec: R-6f-9 reject
-// LG-LLVM-4: a read Vec<String> host parameter on LLVM needs every other parameter to be read too; beside an `inout`
-// byte array (which could be written through bytes a string borrows) it stays rejected.
-pub fn n(words: Vec<String>, inout b: [u8]) -> i64 { return len(words) + len(b); }
+// LG-LLVM-4 / LMAPHM-G1: a read Vec<String> host parameter on LLVM may sit beside read parameters and `inout` arrays,
+// but not beside a `take` of another type (a taken String could free bytes a borrowed element shares).
+pub fn n(words: Vec<String>, take s: String) -> i64 { return len(words) + len(s); }

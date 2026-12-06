@@ -1,5 +1,5 @@
 // spec: R-6f-9 reject
-// The LLVM backend checks no cross-argument overlap for a Vec<String> host parameter, so a `take` one (the body owns
-// and may free its element buffers) is passed only next to plain bool / integer parameters: beside a str it stays
-// rejected. A read one beside a str is accepted (r6f_9_llvm_vec_string_mixed).
-pub fn n(take words: Vec<String>, s: str) -> i64 { return len(words) + len(s); }
+// The LLVM backend checks no cross-argument overlap for a Vec<String> host parameter. A `take` one (the body owns and
+// may free its element buffers) may sit beside read parameters and other taken Vec<String> (LGC2-P1), but not beside
+// an `inout` array, which stays rejected.
+pub fn n(take words: Vec<String>, inout b: [u8]) -> i64 { return len(words) + len(b); }

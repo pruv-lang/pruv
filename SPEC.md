@@ -2478,9 +2478,18 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `vec_get` reads it instead, with the same message, so a call that never reads an element has no per-element loop
   (an unread element cannot change the result). Other parameters, `take` ones and `--no-verify` keep the loop.
   An `inout` `Vec<String>` stays `type/entry_signature`. LLVM (LGAP-LLVM) checks no cross-argument overlap for the
-  parameter, so it takes a `take` one only next to plain bool / integer parameters, and a read one (LG-LLVM-4,
-  LMAPAJ-G1 / LMAPAK-N1) next to any parameters that are all read (`str`, arrays, `Vec`, other read `Vec<String>`; no
-  `inout` and no `take`); otherwise `codegen/unsupported_type`. Its Rust bindings pass a read vector as a view array
+  parameter, so it takes a `take` one next to plain bool / integer parameters, read parameters (`str`, arrays, `Vec`; a read
+  `Vec<String>` next to a `take` one stays rejected) and other `take Vec<String>` ones (LGC2-P1: a move ends every borrow of the vector and two
+  owned values are distinct, so the typed Rust binding, whose caller is safe Rust, cannot alias them), and a read one
+  (LG-LLVM-4, LMAPAJ-G1 / LMAPAK-N1) next to any parameters that are read or `inout` arrays (LMAPHM-G1: `&mut [T]`
+  cannot alias `&[String]`); no `take` of another type next to it; otherwise `codegen/unsupported_type`. The
+  signatures only this relaxation accepts have no raw C `pruv_abi_<f>` symbol (the raw entry checks no overlap of string element buffers), only
+  `pruv_abi_<f>__typed`, the unchecked entry that only the safe Rust binding is supported to call (it stays a linkable
+  symbol, so C code that declares it by hand is outside the supported ABI), so the documented C name fails to link instead of aliasing arguments
+  (GAPFIX-1b; [signature check](tests/abi/check_vecstr_typed_only.py),
+  [taken vectors with read arrays](tests/spec/lgfix1_llvm_take_vecstr.pruv),
+  [a failing `requires` frees both taken vectors](tests/spec/lgfix1_llvm_take_vecstr_fail.pruv),
+  [read vector with `inout` array](tests/spec/lgfix1_llvm_read_vecstr_inout.pruv)). Its Rust bindings pass a read vector as a view array
   of `{ptr,len,cap}` triples that sits on the stack for up to 32 strings, so a typical call allocates nothing
   (PERFRM4-E3, LG-LLVM-2), through the `__typed` entry: the views come from `&[String]` (valid UTF-8, `len == cap`),
   so that entry checks only each string length against 2^40 inline, without the per-element descriptor and UTF-8
