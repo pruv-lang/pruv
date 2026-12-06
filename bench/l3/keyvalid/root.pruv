@@ -1,0 +1,322 @@
+// LMAP-OL: Lair ea9c703a src/desktop/provider-keys.ts and src/desktop/participant-keys.ts, the pure parts only, in Pruv,
+// ported from hand/keyvalid.rs with the same fns in the same order. Text is UTF-8 `str` read as `[u8]` and walked with
+// usize indexes. The host trims (`value.trim()`) before the key checks, and keeps safeStorage, file IO, JSON, the
+// `t(...)` texts, the `Record` / `Set` walks and the `typeof` tests. Constants are fns (LMAPAL-G2).
+
+// MAX_KEY (provider-keys.ts l10)
+pub fn provider_key_max() -> i64
+    ensures result == 4096
+{
+    return 4096;
+}
+
+// MIN_KEY (participant-keys.ts l13)
+pub fn participant_key_min() -> i64
+    ensures result == 20
+{
+    return 20;
+}
+
+// MAX_KEY (participant-keys.ts l14)
+pub fn participant_key_max() -> i64
+    ensures result == 400
+{
+    return 400;
+}
+
+// providerKeyStatus (provider-keys.ts l16-22) on the host's safeStorage answers: 0 available, 1 encryption not
+// available, 2 linux `basic_text` backend, 3 a safeStorage call threw. Every non-zero code is `{ available: false }`.
+pub fn key_status_code(encryption_ok: bool, linux: bool, basic_text: bool, threw: bool) -> i64
+    ensures threw ==> result == 3
+    ensures (!threw && !encryption_ok) ==> result == 1
+    ensures (!threw && encryption_ok && linux && basic_text) ==> result == 2
+    ensures (!threw && encryption_ok && !(linux && basic_text)) ==> result == 0
+{
+    if threw {
+        return 3;
+    } else if !encryption_ok {
+        return 1;
+    } else if linux && basic_text {
+        return 2;
+    }
+    return 0;
+}
+
+// [0-9a-f]
+fn is_hex_lower(b: u8) -> bool
+    ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102))
+{
+    return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+}
+
+// [a-f\d] with the `i` flag
+fn is_hex_any(b: u8) -> bool
+    ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70))
+{
+    return (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
+}
+
+// UTF-16 units a UTF-8 byte starts: 2 for a 4-byte lead, 0 for a continuation byte, else 1
+fn units(b: u8) -> usize
+    ensures b >= 240 ==> result == 2
+    ensures (b < 128 || (b >= 192 && b < 240)) ==> result == 1
+    ensures (b >= 128 && b < 192) ==> result == 0
+    ensures result <= 2
+{
+    if b >= 240 {
+        return 2;
+    } else if b < 128 || b >= 192 {
+        return 1;
+    }
+    return 0;
+}
+
+// the control set [\u0000-\u001f\u007f-\u009f  ] starts at byte i (C0 and DEL, C2 80..9F, E2 80 A8/A9)
+fn ctl_at(t: [u8], i: usize) -> bool
+    requires i < len(t)
+    ensures (t[i] < 32 || t[i] == 127) ==> result
+    ensures (t[i] >= 32 && t[i] < 127) ==> !result
+    ensures result ==> (t[i] < 32 || t[i] == 127 || t[i] == 194 || t[i] == 226)
+{
+    let b: u8 = t[i];
+    if b < 32 || b == 127 {
+        return true;
+    }
+    if b == 194 && i + 1 < usize(len(t)) && t[i + 1] >= 128 && t[i + 1] <= 159 {
+        return true;
+    }
+    if b == 226 && i + 2 < usize(len(t)) && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169) {
+        return true;
+    }
+    return false;
+}
+
+// bytes[start..] is exactly `pattern`
+fn eq_from(t: [u8], start: usize, pattern: str) -> bool
+    requires start <= len(t)
+    ensures result ==> len(t) - i64(start) == len(pattern)
+    ensures result ==> (forall k in 0..len(pattern): t[i64(start) + k] == pattern[k])
+    ensures (len(t) - i64(start) == len(pattern) && (forall k in 0..len(pattern): t[i64(start) + k] == pattern[k])) ==> result
+{
+    let p: ref [u8] = str_bytes(pattern);
+    if usize(len(t)) - start != usize(len(p)) {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < usize(len(p))
+        invariant i <= len(p) && len(p) == len(pattern) && len(t) - i64(start) == len(pattern)
+        invariant forall k in 0..i64(i): t[i64(start) + k] == pattern[k]
+        decreases len(p) - i64(i)
+    {
+        if t[start + i] != p[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// ACCOUNT_ID /^acc_[0-9a-f]{16}$/ (provider-keys.ts l9, validAccountId l24 after the host's `typeof`)
+pub fn valid_account_id(id: str) -> bool
+    ensures result ==> len(id) == 20
+    ensures result ==> (id[0] == 97 && id[1] == 99 && id[2] == 99 && id[3] == 95)
+    ensures result ==> (forall k in 4..20: (id[k] >= 48 && id[k] <= 57) || (id[k] >= 97 && id[k] <= 102))
+    ensures (len(id) == 20 && id[0] == 97 && id[1] == 99 && id[2] == 99 && id[3] == 95
+             && (forall k in 4..20: (id[k] >= 48 && id[k] <= 57) || (id[k] >= 97 && id[k] <= 102))) ==> result
+{
+    let t: ref [u8] = str_bytes(id);
+    if usize(len(t)) != 20 {
+        return false;
+    }
+    if t[0] != 97 || t[1] != 99 || t[2] != 99 || t[3] != 95 {
+        return false;
+    }
+    let mut i: usize = 4;
+    while i < 20
+        invariant 4 <= i && i <= 20 && len(t) == 20 && len(t) == len(id)
+        invariant forall k in 4..i64(i): (id[k] >= 48 && id[k] <= 57) || (id[k] >= 97 && id[k] <= 102)
+        decreases 20 - i64(i)
+    {
+        let b: u8 = t[i];
+        if !is_hex_lower(b) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// cleanProviderKey (provider-keys.ts l27-35) on the host-trimmed key: 0 ok, 1 empty, 2 longer than 4096 UTF-16 units,
+// 3 control character. The host keeps code 4 (not text) and the reason texts.
+pub fn clean_provider_key(key: str) -> i64
+    ensures 0 <= result && result <= 3
+    ensures len(key) == 0 ==> result == 1
+    ensures result == 1 ==> len(key) == 0
+    ensures (len(key) >= 1 && len(key) <= 2048 && (forall k in 0..len(key): key[k] >= 32 && key[k] < 127)) ==> result == 0
+    ensures (len(key) <= 2048 && (exists k in 0..len(key): key[k] < 32 || key[k] == 127)) ==> result == 3
+{
+    let t: ref [u8] = str_bytes(key);
+    let n: usize = usize(len(t));
+    if n == 0 {
+        return 1;
+    }
+    let mut u: usize = 0;
+    let mut ctl: bool = false;
+    let mut i: usize = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(t) && len(t) == len(key) && u <= 2 * i && u <= 4096
+        invariant ctl ==> (exists k in 0..i64(i): t[k] < 32 || t[k] == 127 || t[k] == 194 || t[k] == 226)
+        invariant (exists k in 0..i64(i): t[k] < 32 || t[k] == 127) ==> ctl
+        invariant (forall k in 0..i64(i): t[k] < 128) ==> u == i
+        decreases n - i
+    {
+        if ctl_at(t, i) {
+            ctl = true;
+        }
+        let b: u8 = t[i];
+        u = u + units(b);
+        if u > 4096 {
+            return 2;
+        }
+        i = i + 1;
+    }
+    if ctl {
+        return 3;
+    }
+    return 0;
+}
+
+// the first 36 bytes are 8-4-4-4-12 hex (either case); the caller holds at least 36 bytes
+fn person_ok(t: [u8]) -> bool
+    requires len(t) >= 36
+    ensures result ==> (t[8] == 45 && t[13] == 45 && t[18] == 45 && t[23] == 45)
+{
+    let mut i: usize = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(t) >= 36
+        invariant forall k in 0..i64(i): (k == 8 || k == 13 || k == 18 || k == 23) ==> t[k] == 45
+        decreases 36 - i64(i)
+    {
+        let b: u8 = t[i];
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45 {
+                return false;
+            }
+        } else if !is_hex_any(b) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// PERSON_ID (participant-keys.ts l11, validPerson l16 after the host's `typeof`): 8-4-4-4-12 hex, either case
+pub fn valid_person(id: str) -> bool
+    ensures result ==> len(id) == 36
+    ensures result ==> (id[8] == 45 && id[13] == 45 && id[18] == 45 && id[23] == 45)
+{
+    let t: ref [u8] = str_bytes(id);
+    return usize(len(t)) == 36 && person_ok(t);
+}
+
+// the provider code of t[from..]: 1 anthropic, 2 openai, 0 neither
+fn provider_code(t: [u8], from: usize) -> i64
+    requires from <= len(t)
+    ensures 0 <= result && result <= 2
+    ensures (len(t) - i64(from) == 6 && t[from + 0] == 111 && t[from + 1] == 112 && t[from + 2] == 101 && t[from + 3] == 110 && t[from + 4] == 97 && t[from + 5] == 105) ==> result == 2
+    ensures (len(t) - i64(from) == 9 && t[from + 0] == 97 && t[from + 1] == 110 && t[from + 2] == 116 && t[from + 3] == 104 && t[from + 4] == 114 && t[from + 5] == 111 && t[from + 6] == 112 && t[from + 7] == 105 && t[from + 8] == 99) ==> result == 1
+    ensures (len(t) - i64(from) != 6 && len(t) - i64(from) != 9) ==> result == 0
+{
+    if eq_from(t, from, "anthropic") {
+        return 1;
+    } else if eq_from(t, from, "openai") {
+        return 2;
+    }
+    return 0;
+}
+
+// validProvider (participant-keys.ts l12, l17 after the host's `typeof`): 1 anthropic, 2 openai, 0 neither
+pub fn valid_provider(name: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (len(name) == 6 && name[0] == 111 && name[1] == 112 && name[2] == 101 && name[3] == 110 && name[4] == 97 && name[5] == 105) ==> result == 2
+    ensures (len(name) == 9 && name[0] == 97 && name[1] == 110 && name[2] == 116 && name[3] == 104 && name[4] == 114 && name[5] == 111 && name[6] == 112 && name[7] == 105 && name[8] == 99) ==> result == 1
+    ensures len(name) != 6 && len(name) != 9 ==> result == 0
+{
+    let t: ref [u8] = str_bytes(name);
+    return provider_code(t, 0);
+}
+
+// `name.split(':')[0]` as a byte offset (participant-keys.ts l67 and l105): the first ':' or the whole name
+pub fn person_end(name: str) -> i64
+    ensures 0 <= result && result <= len(name)
+    ensures forall k in 0..result: name[k] != 58
+    ensures result < len(name) ==> name[result] == 58
+{
+    let t: ref [u8] = str_bytes(name);
+    let n: usize = usize(len(t));
+    let mut i: usize = 0;
+    while i < n && t[i] != 58
+        invariant 0 <= i && i <= n && n == len(t) && len(t) == len(name)
+        invariant forall k in 0..i64(i): name[k] != 58
+        decreases n - i
+    {
+        i = i + 1;
+    }
+    return i64(i);
+}
+
+// the readSealed name filter (participant-keys.ts l42-43): `person:provider` and nothing after it.
+// 0 malformed, else the provider code (1 anthropic, 2 openai). A valid name has its person in name[..36].
+pub fn valid_slot(name: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures result > 0 ==> (len(name) >= 37 && name[36] == 58)
+    ensures len(name) < 37 ==> result == 0
+{
+    let t: ref [u8] = str_bytes(name);
+    if usize(len(t)) < 37 || t[36] != 58 {
+        return 0;
+    }
+    if !person_ok(t) {
+        return 0;
+    }
+    return provider_code(t, 37);
+}
+
+// cleanParticipantKey (participant-keys.ts l21-28) on the host-trimmed key: 0 ok, 1 fewer than 20 or more than 400
+// UTF-16 units, 2 control character. The host keeps code 4 (not text) and the reason texts.
+pub fn clean_participant_key(key: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures len(key) < 7 ==> result == 1
+    ensures (len(key) >= 20 && len(key) <= 200 && (forall k in 0..len(key): key[k] >= 32 && key[k] < 127)) ==> result == 0
+    ensures (len(key) >= 20 && len(key) <= 200 && (forall k in 0..len(key): key[k] < 128) && (exists k in 0..len(key): key[k] < 32 || key[k] == 127)) ==> result == 2
+{
+    let t: ref [u8] = str_bytes(key);
+    let n: usize = usize(len(t));
+    let mut u: usize = 0;
+    let mut ctl: bool = false;
+    let mut i: usize = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(t) && len(t) == len(key) && u <= 2 * i && u <= 400
+        invariant ctl ==> (exists k in 0..i64(i): t[k] < 32 || t[k] == 127 || t[k] == 194 || t[k] == 226)
+        invariant (exists k in 0..i64(i): t[k] < 32 || t[k] == 127) ==> ctl
+        invariant (forall k in 0..i64(i): t[k] < 128) ==> u == i
+        decreases n - i
+    {
+        if ctl_at(t, i) {
+            ctl = true;
+        }
+        let b: u8 = t[i];
+        u = u + units(b);
+        if u > 400 {
+            return 1;
+        }
+        i = i + 1;
+    }
+    if u < 20 {
+        return 1;
+    }
+    if ctl {
+        return 2;
+    }
+    return 0;
+}
