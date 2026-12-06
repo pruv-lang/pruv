@@ -1,0 +1,251 @@
+// LMAP-QA. See README.md for the host inputs and known differences.
+
+fn separator(win32: bool) -> str
+    ensures len(result) == 1
+    ensures win32 ==> result[0] == 92
+    ensures !win32 ==> result[0] == 47
+{
+    if win32 { return "\\"; }
+    return "/";
+}
+
+fn binary_name(win32: bool) -> str
+    ensures len(result) <= 15
+{
+    if win32 { return "cloudflared.exe"; }
+    return "cloudflared";
+}
+
+fn join_path(base: str, suffix: str, win32: bool) -> String ! alloc
+    requires len(base) <= 1048576 && len(suffix) <= 64
+    ensures len(base) + len(suffix) <= len(result) && len(result) <= len(base) + len(suffix) + 1
+    ensures len(base) == 0 || (win32 && base[len(base) - 1] == 92) || (!win32 && base[len(base) - 1] == 47) ==> len(result) == len(base) + len(suffix)
+    ensures len(base) > 0 && ((win32 && base[len(base) - 1] != 92) || (!win32 && base[len(base) - 1] != 47)) ==> len(result) == len(base) + len(suffix) + 1
+{
+    let sep: str = separator(win32);
+    let n: usize = len(base);
+    let needs_sep: bool = n > 0 && base[n - 1] != sep[usize(0)];
+    let extra: i64 = if needs_sep { 1 } else { 0 };
+    let mut out: String = string_with_capacity(len(base) + len(suffix) + extra);
+    out = string_push_str(move out, base);
+    if needs_sep {
+        out = string_push_str(move out, sep);
+    }
+    out = string_push_str(move out, suffix);
+    return move out;
+}
+
+pub fn cloudflare_dir_of(data_dir: str, win32: bool) -> String ! alloc
+    requires len(data_dir) <= 1048576
+    ensures len(data_dir) + 17 <= len(result) && len(result) <= len(data_dir) + 18
+    ensures len(data_dir) == 0 ==> len(result) == 17
+{
+    let suffix: str = if win32 { "remote\\cloudflare" } else { "remote/cloudflare" };
+    return join_path(data_dir, suffix, win32);
+}
+
+pub fn cloudflare_home_of(data_dir: str, win32: bool) -> String ! alloc
+    requires len(data_dir) <= 1048576
+    ensures len(data_dir) + 22 <= len(result) && len(result) <= len(data_dir) + 23
+    ensures len(data_dir) == 0 ==> len(result) == 22
+{
+    let suffix: str = if win32 { "remote\\cloudflare\\home" } else { "remote/cloudflare/home" };
+    return join_path(data_dir, suffix, win32);
+}
+
+pub fn app_binary_path(data_dir: str, win32: bool) -> String ! alloc
+    requires len(data_dir) <= 1048576
+    ensures win32 ==> len(data_dir) + 21 <= len(result) && len(result) <= len(data_dir) + 22
+    ensures !win32 ==> len(data_dir) + 17 <= len(result) && len(result) <= len(data_dir) + 18
+    ensures len(data_dir) == 0 && win32 ==> len(result) == 21
+    ensures len(data_dir) == 0 && !win32 ==> len(result) == 17
+{
+    let suffix: str = if win32 { "tools\\cloudflared.exe" } else { "tools/cloudflared" };
+    return join_path(data_dir, suffix, win32);
+}
+
+fn path_candidates(path_text: str, win32: bool) -> Vec<String> ! alloc
+    requires len(path_text) <= 1048576
+    ensures len(result) <= len(path_text)
+{
+    let delimiter: u8 = if win32 { 59 } else { 58 };
+    let name: str = binary_name(win32);
+    let n: usize = len(path_text);
+    let mut out: Vec<String> = vec_new::<String>();
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant start <= i && i <= n
+        invariant is_char_boundary(path_text, i64(start))
+        invariant len(out) <= start
+        invariant delimiter == 59 || delimiter == 58
+        decreases n - i
+    {
+        if path_text[i] == delimiter {
+            if start < i {
+                out = vec_push::<String>(move out, join_path(subview(path_text, start, i), name, win32));
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if start < i {
+        out = vec_push::<String>(move out, join_path(subview(path_text, start, i), name, win32));
+    }
+    return move out;
+}
+
+fn duplicate_flags(candidates: Vec<String>) -> Vec<bool> ! alloc
+    requires len(candidates) <= 1048579
+    ensures len(result) == len(candidates)
+{
+    let mut seen: HashSet<ref str> = set_new::<ref str>();
+    let mut duplicates: Vec<bool> = vec_new::<bool>();
+    let mut i: i64 = 0;
+    while i < len(candidates)
+        invariant 0 <= i && i <= len(candidates)
+        invariant len(duplicates) == i && len(seen) <= i
+        decreases len(candidates) - i
+    {
+        let fresh: bool = set_insert::<ref str>(inout seen, vec_get::<String>(candidates, i));
+        duplicates = vec_push::<bool>(move duplicates, !fresh);
+        i = i + 1;
+    }
+    return move duplicates;
+}
+
+fn deduplicate(take input: Vec<String>) -> Vec<String> ! alloc
+    requires len(input) <= 1048579
+    ensures len(result) <= len(input)
+    ensures len(input) > 0 ==> len(result) > 0
+{
+    let mut candidates: Vec<String> = move input;
+    let duplicates: Vec<bool> = duplicate_flags(candidates);
+    let n: i64 = len(candidates);
+    let mut end: i64 = n;
+    while end > 1
+        invariant 0 <= end && end <= len(candidates) && len(candidates) <= n
+        invariant n > 0 ==> len(candidates) > 0
+        invariant len(duplicates) == n
+        decreases end
+    {
+        let mut start: i64 = end;
+        while start > 1 && vec_get::<bool>(duplicates, start - 1)
+            invariant 1 <= start && start <= end
+            decreases start
+        {
+            start = start - 1;
+        }
+        if start < end {
+            vec_drain::<String>(inout candidates, start, end);
+        }
+        end = start - 1;
+    }
+    return move candidates;
+}
+
+pub fn system_candidates(path_text: str, win32: bool, program_files: str, program_files_x86: str) -> Vec<String> ! alloc
+    requires len(path_text) <= 1048576 && len(program_files) <= 1048576 && len(program_files_x86) <= 1048576
+    ensures len(result) <= len(path_text) + 3
+    ensures !win32 ==> len(result) > 0
+    ensures win32 && len(path_text) == 0 && len(program_files) == 0 && len(program_files_x86) == 0 ==> len(result) == 0
+    ensures win32 && len(path_text) == 0 && ((len(program_files) == 0) != (len(program_files_x86) == 0)) ==> len(result) == 1
+{
+    let mut candidates: Vec<String> = path_candidates(path_text, win32);
+    if win32 {
+        if len(program_files) > 0 {
+            candidates = vec_push::<String>(move candidates, join_path(program_files, "cloudflared\\cloudflared.exe", win32));
+        }
+        if len(program_files_x86) > 0 {
+            candidates = vec_push::<String>(move candidates, join_path(program_files_x86, "cloudflared\\cloudflared.exe", win32));
+        }
+    } else {
+        candidates = vec_push::<String>(move candidates, join_path("/opt/homebrew/bin", "cloudflared", win32));
+        candidates = vec_push::<String>(move candidates, join_path("/usr/local/bin", "cloudflared", win32));
+        candidates = vec_push::<String>(move candidates, join_path("/usr/bin", "cloudflared", win32));
+    }
+    return deduplicate(move candidates);
+}
+
+// Contract twin for the verifier's i64 text bytes.
+fn continuation_spec(byte: i64) -> bool
+    ensures result == (128 <= byte && byte < 192)
+{
+    return 128 <= byte && byte < 192;
+}
+
+fn continuation(byte: u8) -> bool
+    ensures result == continuation_spec(i64(byte))
+{
+    return 128 <= byte && byte < 192;
+}
+
+fn next_boundary(text: str, start: usize) -> usize
+    requires start <= len(text) && len(text) <= 1048576
+    ensures start <= result && result <= len(text)
+    ensures is_char_boundary(text, i64(result))
+    ensures is_char_boundary(text, i64(start)) ==> result == start
+    ensures forall j in i64(start)..i64(result): continuation_spec(text[j])
+{
+    let n: usize = len(text);
+    let mut i: usize = start;
+    while i < n && continuation(text[i])
+        invariant start <= i && i <= n
+        invariant is_char_boundary(text, i64(start)) ==> i == start
+        invariant forall j in i64(start)..i64(i): continuation_spec(text[j])
+        decreases n - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn concat(left: str, right: str) -> String ! alloc
+    requires len(left) + len(right) <= 65536
+    ensures len(result) == len(left) + len(right)
+{
+    let mut out: String = string_with_capacity(len(left) + len(right));
+    out = string_push_str(move out, left);
+    out = string_push_str(move out, right);
+    return move out;
+}
+
+pub fn tail_cap(prev: str, chunk: str) -> String ! alloc
+    requires len(prev) <= 65536 && len(chunk) <= 1048576
+    ensures len(result) <= 65536 && len(result) <= len(prev) + len(chunk)
+    ensures len(prev) + len(chunk) <= 65536 ==> len(result) == len(prev) + len(chunk)
+    ensures len(prev) + len(chunk) > 65536 && len(chunk) < 65536 && is_char_boundary(prev, len(prev) + len(chunk) - 65536) ==> len(result) == 65536
+    ensures len(chunk) >= 65536 && is_char_boundary(chunk, len(chunk) - 65536) ==> len(result) == 65536
+{
+    let cap: usize = 65536;
+    let p: usize = len(prev);
+    let c: usize = len(chunk);
+    let cut: usize = if p + c > cap { p + c - cap } else { 0 };
+    if cut < p {
+        let at: usize = next_boundary(prev, cut);
+        return concat(subview(prev, at, p), chunk);
+    }
+    let at: usize = next_boundary(chunk, cut - p);
+    return concat("", subview(chunk, at, c));
+}
+
+pub fn pick_index(app_ok: i64, oks: [i64]) -> i64
+    requires len(oks) <= 1048576
+    ensures app_ok == 1 ==> result == 0
+    ensures app_ok != 1 ==> result == -1 || (1 <= result && result <= len(oks) && oks[result - 1] == 1)
+    ensures app_ok != 1 && result == -1 ==> forall j in 0..len(oks): oks[j] != 1
+    ensures result > 0 ==> forall j in 0..result - 1: oks[j] != 1
+{
+    if app_ok == 1 { return 0; }
+    let n: usize = len(oks);
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        invariant forall j in 0..i64(i): oks[j] != 1
+        decreases n - i
+    {
+        if oks[i] == 1 { return i64(i) + 1; }
+        i = i + 1;
+    }
+    return -1;
+}
