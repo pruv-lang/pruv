@@ -1,0 +1,256 @@
+// Pure decisions from Lair 8bd72631.
+pub fn remove_op() -> i64 ensures result == 0 { return 0; }
+pub fn build_op() -> i64 ensures result == 1 { return 1; }
+pub fn replace_op() -> i64 ensures result == 2 { return 2; }
+pub fn append_op() -> i64 ensures result == 3 { return 3; }
+pub fn insert_before_op() -> i64 ensures result == 4 { return 4; }
+pub fn none_code() -> i64 ensures result == 0 { return 0; }
+pub fn host_code() -> i64 ensures result == 1 { return 1; }
+pub fn act_code() -> i64 ensures result == 2 { return 2; }
+pub fn open_code() -> i64 ensures result == 3 { return 3; }
+pub fn open_act() -> i64 ensures result == 0 { return 0; }
+
+pub struct Plan { op: Vec<i64>, a: Vec<i64>, b: Vec<i64> }
+pub struct Target { code: i64, row: i64 }
+
+pub fn menu_should_close(owner_key: i64, owner_sig: i64, keys: [i64], sigs: [i64]) -> bool
+    requires len(keys) == len(sigs) && len(keys) <= 1000000
+    ensures result == (forall k in 0..len(keys): keys[k] != owner_key || sigs[k] != owner_sig)
+{
+    let mut i: i64 = 0;
+    while i < len(keys)
+        invariant 0 <= i && i <= len(keys)
+        invariant forall k in 0..i: keys[k] != owner_key || sigs[k] != owner_sig
+        decreases len(keys) - i
+    {
+        if keys[i] == owner_key && sigs[i] == owner_sig { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn link_at(links: [i64], node: i64, end: i64) -> i64
+    requires 0 <= node && node <= end && end < len(links)
+    ensures 0 <= result && result <= end
+{
+    let link: i64 = links[node];
+    if link < 0 || link > end { return end; }
+    return link;
+}
+
+fn detach(inout next: [i64], inout prev: [i64], inout attached: [bool], node: i64, end: i64) -> ()
+    requires 0 <= end && len(next) == end + 1 && len(prev) == len(next) && len(attached) == len(next)
+    requires 0 <= node && node < end
+    ensures len(next) == old(len(next)) && len(prev) == old(len(prev)) && len(attached) == old(len(attached))
+{
+    if !attached[node] { return; }
+    let before: i64 = link_at(prev, node, end);
+    let after: i64 = link_at(next, node, end);
+    let old_next: i64 = replace(inout next[before], after);
+    let old_prev: i64 = replace(inout prev[after], before);
+    let old_mark: bool = replace(inout attached[node], false);
+}
+
+fn insert(inout next: [i64], inout prev: [i64], inout attached: [bool], node: i64, at: i64, end: i64) -> ()
+    requires 0 <= end && len(next) == end + 1 && len(prev) == len(next) && len(attached) == len(next)
+    requires 0 <= node && node < end
+    ensures len(next) == old(len(next)) && len(prev) == old(len(prev)) && len(attached) == old(len(attached))
+    requires 0 <= at && at <= end
+{
+    if node == at { return; }
+    detach(inout next, inout prev, inout attached, node, end);
+    let before: i64 = link_at(prev, at, end);
+    let old_before: i64 = replace(inout next[before], node);
+    let old_prev: i64 = replace(inout prev[node], before);
+    let old_next: i64 = replace(inout next[node], at);
+    let old_at: i64 = replace(inout prev[at], node);
+    let old_mark: bool = replace(inout attached[node], true);
+}
+
+pub fn sync_plan(old_keys: [i64], old_sigs: [i64], keys: [i64], sigs: [i64]) -> Plan ! alloc
+    requires len(old_keys) == len(old_sigs) && len(keys) == len(sigs)
+    requires len(old_keys) <= 1000000 && len(keys) <= 1000000
+    ensures len(result.op) == len(result.a) && len(result.a) == len(result.b)
+    ensures len(old_keys) == 0 ==> (len(result.op) == 2 * len(keys) && (forall k in 0..len(keys): result.op[2*k] == 1 && result.a[2*k] == k && result.b[2*k] == -1 && result.op[2*k+1] == 4 && result.a[2*k+1] == k && result.b[2*k+1] == -1))
+    ensures len(keys) == 0 ==> (len(result.op) == len(old_keys) && (forall k in 0..len(old_keys): result.op[k] == 0 && result.a[k] == k && result.b[k] == -1))
+{
+    let n: i64 = len(old_keys);
+    let m: i64 = len(keys);
+    let end: i64 = n + m;
+    let mut op: Vec<i64> = vec_new::<i64>();
+    let mut a: Vec<i64> = vec_new::<i64>();
+    let mut b: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout op, n + 3 * m);
+    vec_reserve::<i64>(inout a, n + 3 * m);
+    vec_reserve::<i64>(inout b, n + 3 * m);
+    let mut existing: HashMap<i64, i64> = map_new::<i64, i64>();
+    let mut j: i64 = 0;
+    while j < m
+        invariant 0 <= j && j <= m && len(existing) <= j
+        decreases m - j
+    {
+        existing = map_insert::<i64, i64>(move existing, keys[j], -1);
+        j = j + 1;
+    }
+    // The sentinel's next and prev are the head and tail.
+    let mut next: [i64] = alloc(end + 1, end);
+    let mut prev: [i64] = alloc(end + 1, end);
+    let mut attached: [bool] = alloc(end + 1, false);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && len(existing) <= m + i
+        invariant len(next) == end + 1 && len(prev) == len(next) && len(attached) == len(next)
+        invariant len(op) == len(a) && len(a) == len(b) && len(op) <= i
+        invariant m == 0 ==> (len(op) == i && (forall k in 0..i: op[k] == 0 && a[k] == k && b[k] == -1))
+        decreases n - i
+    {
+        let key: i64 = old_keys[i];
+        if m > 0 && key >= 0 && map_contains::<i64, i64>(existing, key) {
+            existing = map_insert::<i64, i64>(move existing, key, i);
+            insert(inout next, inout prev, inout attached, i, end, end);
+        } else {
+            op = vec_push::<i64>(move op, remove_op());
+            a = vec_push::<i64>(move a, i);
+            b = vec_push::<i64>(move b, -1);
+        }
+        i = i + 1;
+    }
+    let mut cursor: i64 = end;
+    if n > 0 { cursor = link_at(next, end, end); }
+    j = 0;
+    while j < m
+        invariant 0 <= j && j <= m && 0 <= cursor && cursor <= end
+        invariant len(next) == end + 1 && len(prev) == len(next) && len(attached) == len(next)
+        invariant len(op) == len(a) && len(a) == len(b) && len(op) <= n + 3*j
+        invariant n == 0 ==> (cursor == end && len(op) == 2 * j && (forall k in 0..j: op[2*k] == 1 && a[2*k] == k && b[2*k] == -1 && op[2*k+1] == 4 && a[2*k+1] == k && b[2*k+1] == -1))
+        invariant m == 0 ==> (len(op) == n && (forall k in 0..n: op[k] == 0 && a[k] == k && b[k] == -1))
+        decreases m - j
+    {
+        let found: i64 = match map_get::<i64, i64>(existing, keys[j]) { Some(node) => node, None => -1 };
+        let mut element: i64 = n + j;
+        if found >= 0 && found < n {
+            if old_sigs[found] != sigs[j] {
+                op = vec_push::<i64>(move op, build_op());
+                a = vec_push::<i64>(move a, j);
+                b = vec_push::<i64>(move b, -1);
+                op = vec_push::<i64>(move op, replace_op());
+                a = vec_push::<i64>(move a, found);
+                b = vec_push::<i64>(move b, element);
+                if attached[found] {
+                    let after: i64 = link_at(next, found, end);
+                    detach(inout next, inout prev, inout attached, found, end);
+                    insert(inout next, inout prev, inout attached, element, after, end);
+                }
+                if cursor == found { cursor = element; }
+            } else {
+                element = found;
+            }
+        } else {
+            op = vec_push::<i64>(move op, build_op());
+            a = vec_push::<i64>(move a, j);
+            b = vec_push::<i64>(move b, -1);
+        }
+        if element == cursor {
+            cursor = link_at(next, element, end);
+        } else if cursor != end && link_at(next, cursor, end) == element {
+            op = vec_push::<i64>(move op, append_op());
+            a = vec_push::<i64>(move a, cursor);
+            b = vec_push::<i64>(move b, -1);
+            insert(inout next, inout prev, inout attached, cursor, end, end);
+            cursor = link_at(next, element, end);
+        } else {
+            let mut reference: i64 = cursor;
+            if cursor == end { reference = -1; }
+            op = vec_push::<i64>(move op, insert_before_op());
+            a = vec_push::<i64>(move a, element);
+            b = vec_push::<i64>(move b, reference);
+            insert(inout next, inout prev, inout attached, element, cursor, end);
+        }
+        j = j + 1;
+    }
+    return Plan { op: move op, a: move a, b: move b };
+}
+
+fn has_control(row: i64, ends: [i64], acts: [i64], disabled: [bool], act: i64, enabled_only: bool) -> bool
+    requires 0 <= row && row < len(ends) && len(acts) == len(disabled)
+    ensures len(acts) == 0 ==> !result
+    ensures row == 0 && ends[0] == 1 && len(acts) >= 1 ==> (result == (acts[0] == act && (!enabled_only || !disabled[0])))
+{
+    let mut start: i64 = 0;
+    if row > 0 { start = ends[row - 1]; }
+    let end: i64 = ends[row];
+    if start < 0 || end < start || end > len(acts) { return false; }
+    let mut i: i64 = start;
+    while i < end
+        invariant 0 <= start && start <= i && i <= end && end <= len(acts)
+        invariant forall k in start..i: acts[k] != act || (enabled_only && disabled[k])
+        decreases end - i
+    {
+        if acts[i] == act && (!enabled_only || !disabled[i]) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn restore_target(focus_key: i64, still_focused: bool, focus_index: i64, wanted_act: i64,
+                      row_keys: [i64], row_ends: [i64], act_ids: [i64], disabled: [bool]) -> Target
+    requires len(row_keys) == len(row_ends) && len(act_ids) == len(disabled)
+    requires len(row_keys) <= 1000000 && len(act_ids) <= 1000000
+    ensures (result.code == 0) == (focus_key < 0 || still_focused)
+    ensures result.code == 0 || result.code == 1 || result.code == 2 || result.code == 3
+    ensures result.code <= 1 ==> result.row == -1
+    ensures result.code >= 2 ==> (0 <= result.row && result.row < len(row_keys))
+    ensures result.code == 2 ==> (wanted_act >= 0 && row_keys[result.row] == focus_key)
+    ensures focus_key >= 0 && !still_focused && len(row_keys) == 1 && len(act_ids) == 1 && row_ends[0] == 1 ==>
+        (result.code == 2) == (row_keys[0] == focus_key && wanted_act >= 0 && act_ids[0] == wanted_act && !disabled[0])
+    ensures focus_key >= 0 && !still_focused && len(row_keys) == 1 && len(act_ids) == 1 && row_ends[0] == 1 && result.code != 2 ==>
+        (result.code == 3) == (act_ids[0] == 0)
+    ensures focus_key >= 0 && !still_focused && (len(row_keys) == 0 || len(act_ids) == 0) ==> result.code == 1
+{
+    if focus_key < 0 || still_focused { return Target { code: none_code(), row: -1 }; }
+    let n: i64 = len(row_keys);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n
+        invariant forall k in 0..i: row_keys[k] != focus_key
+        decreases n - i
+    {
+        if row_keys[i] == focus_key {
+            if wanted_act >= 0 && has_control(i, row_ends, act_ids, disabled, wanted_act, true) {
+                return Target { code: act_code(), row: i };
+            }
+            if has_control(i, row_ends, act_ids, disabled, open_act(), false) {
+                return Target { code: open_code(), row: i };
+            }
+            return Target { code: host_code(), row: -1 };
+        }
+        i = i + 1;
+    }
+    assert forall k in 0..n: row_keys[k] != focus_key;
+    let mut start: i64 = focus_index;
+    if start >= n { start = n - 1; }
+    if start < -1 { start = -1; }
+    i = start;
+    while i >= 0
+        invariant -1 <= i && i < n
+        invariant n == 1 && len(act_ids) == 1 && row_ends[0] == 1 && act_ids[0] == 0 && start == 0 ==> i == 0
+        decreases i + 1
+    {
+        if has_control(i, row_ends, act_ids, disabled, open_act(), false) {
+            return Target { code: open_code(), row: i };
+        }
+        i = i - 1;
+    }
+    i = start + 1;
+    while i < n
+        invariant 0 <= i && i <= n
+        invariant n == 1 && len(act_ids) == 1 && row_ends[0] == 1 && act_ids[0] == 0 ==> i == 0
+        decreases n - i
+    {
+        if has_control(i, row_ends, act_ids, disabled, open_act(), false) {
+            return Target { code: open_code(), row: i };
+        }
+        i = i + 1;
+    }
+    return Target { code: host_code(), row: -1 };
+}
