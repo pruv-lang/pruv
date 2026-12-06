@@ -34,7 +34,7 @@ Node needs TypeScript type stripping. `--lair-copy DIR` reads the three files at
 
 The perf cells are smoke measurements. M calls `admit` on 10 images 1,000,000 times. L takes 10,000 shrinkable images on claude and halves the picked size until `next_shrink` returns -1. The two implementations alternate their order each round; time and allocation counts are reported.
 
-## Perf (PC Linux, REMEAS-4, K=5)
+## Perf (PC Linux, REMEAS-4, K=5) — superseded by REMEAS-8 below
 
 Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 6.0-16.6 at run start (loaded: 3 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -45,3 +45,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | admit cell=M | 1.222 (1.174-1.235) | over hand in every run |
 | rs/llvm | next_shrink cell=L | 0.975 (0.972-0.980) | at or under hand |
 | rs/llvm | admit cell=M | 1.214 (1.168-1.220) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-8, K=5)
+
+Measured 2026-12-06 on main 6e47e545, perf mode of run.py with 15 rounds; WSL 1-min load 0.1-6.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | next_shrink cell=L | 1.010 (0.944-1.014) | noise band (over median) |
+| rs/rust | admit cell=M | 1.221 (1.179-1.235) | over hand in every run |
+| rs/llvm | next_shrink cell=L | 0.979 (0.971-1.074) | noise band (under median) |
+| rs/llvm | admit cell=M | 1.217 (1.197-1.226) | over hand in every run |

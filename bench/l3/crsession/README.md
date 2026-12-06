@@ -92,7 +92,7 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | pick_account 1000000 | 0.924 (0.908-0.944) | at or under hand |
 | rs/llvm | card_line 1048576 | 0.895 (0.880-0.901) | at or under hand |
 
-## Perf (PC Linux, REMEAS-4, K=5)
+## Perf (PC Linux, REMEAS-4, K=5) — superseded by REMEAS-8 below
 
 Measured 2026-12-05, 4 runs from REMEAS-3 (tree b8655471) and 1 run on tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 1.2-16.3 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -105,3 +105,17 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | pick_tag 100000 | 0.459 (0.447-0.561) | at or under hand |
 | rs/llvm | pick_account 1000000 | 0.930 (0.908-0.953) | at or under hand |
 | rs/llvm | card_line 1048576 | 0.897 (0.880-0.906) | at or under hand |
+
+## Perf (PC Linux, REMEAS-8, K=5)
+
+Measured 2026-12-06 on main 6e47e545, perf mode of run.py with 15 rounds; WSL 1-min load 1.6-1.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick_tag 100000 | 0.428 (0.396-0.450) | at or under hand |
+| rs/rust | pick_account 1000000 | 0.872 (0.864-0.901) | at or under hand |
+| rs/rust | card_line 1048576 | 0.970 (0.948-1.010) | noise band (under median) |
+| rs/llvm | pick_tag 100000 | 0.470 (0.456-0.470) | at or under hand |
+| rs/llvm | pick_account 1000000 | 0.916 (0.907-0.922) | at or under hand |
+| rs/llvm | card_line 1048576 | 0.908 (0.889-0.954) | at or under hand |

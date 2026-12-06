@@ -66,7 +66,7 @@ round for each of `box_head`, version-0 `duration_ms`, and version-1
 `duration_ms`. Runs alternate hand-first and Pruv-first order, verify checksums,
 and report the median time ratio (Pruv divided by hand) and allocations per round.
 
-## Perf (PC Linux, REMEAS-4, K=5)
+## Perf (PC Linux, REMEAS-4, K=5) — superseded by REMEAS-8 below
 
 Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 20.8-24.1 at run start (loaded: 5 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -79,3 +79,17 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | M box_head | 1.044 (1.023-1.050) | over hand in every run |
 | rs/llvm | M duration_v0 | 1.056 (1.050-1.072) | over hand in every run |
 | rs/llvm | M duration_v1 | 1.238 (1.217-1.245) | over hand in every run |
+
+## Perf (PC Linux, REMEAS-8, K=5)
+
+Measured 2026-12-06 on main 6e47e545, perf mode of run.py with 15 rounds; WSL 1-min load 4.2-4.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | M box_head | 1.015 (0.997-1.029) | noise band (over median) |
+| rs/rust | M duration_v0 | 1.004 (0.996-1.042) | noise band (over median) |
+| rs/rust | M duration_v1 | 1.041 (1.026-1.047) | over hand in every run |
+| rs/llvm | M box_head | 1.047 (1.039-1.067) | over hand in every run |
+| rs/llvm | M duration_v0 | 1.058 (1.053-1.068) | over hand in every run |
+| rs/llvm | M duration_v1 | 1.236 (1.217-1.250) | over hand in every run |

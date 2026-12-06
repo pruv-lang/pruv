@@ -108,7 +108,7 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | boundary | 2.134 (2.024-2.630) | over hand in every run |
 | rs/llvm | length_of | 0.741 (0.727-0.784) | at or under hand |
 
-## Perf (PC Linux, REMEAS-4, K=5)
+## Perf (PC Linux, REMEAS-4, K=5) — superseded by REMEAS-8 below
 
 Measured 2026-12-05, tree 24f89df0, `run.py --only perf --rounds 15`; WSL 1-min load 7.4-8.5 at run start (loaded: 2 of 5 runs started above 8). Ratio = Pruv / hand,
 median (min-max) of the per-run ratios. These numbers replace the earlier ones above.
@@ -119,3 +119,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/rust | length_of | 0.748 (0.689-0.760) | at or under hand |
 | rs/llvm | boundary | 3.653 (3.135-7.859) | over hand in every run |
 | rs/llvm | length_of | 0.739 (0.688-0.762) | at or under hand |
+
+## Perf (PC Linux, REMEAS-8, K=5)
+
+Measured 2026-12-06 on main 6e47e545, perf mode of run.py with 15 rounds; WSL 1-min load 1.1-1.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | boundary | 0.982 (0.894-0.991) | at or under hand |
+| rs/rust | length_of | 0.740 (0.740-0.741) | at or under hand |
+| rs/llvm | boundary | 3.339 (3.186-3.760) | over hand in every run |
+| rs/llvm | length_of | 0.739 (0.738-0.740) | at or under hand |
