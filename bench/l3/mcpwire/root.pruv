@@ -1,0 +1,585 @@
+// LMAP-QE port of Lair 5f14b25b src/backend/mcp-client.ts (the pure wire judgement of the MCP client).
+// Same structure as hand/mcpwire.rs: bytes are walked as u8 / usize; the judge pins the Lair source lines.
+
+// ---------------------------------------------------------------- whitespace (copied from bench/l3/actmarks, usize form)
+// Width of the JavaScript `\s` character at byte i (0 when it is not one).
+fn space_at(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures result <= 3 && result <= len(s) - i
+  ensures result > 0 ==> is_char_boundary(s, i64(i + result))
+  ensures result > 0 ==> is_char_boundary(s, i64(i))
+  ensures (s[i] == 32 || (9 <= s[i] && s[i] <= 13)) ==> result == 1
+{
+  let n: usize = len(s);
+  let c: u8 = s[i];
+  if (9 <= c && c <= 13) || c == 32 { return 1; }
+  if c == 194 && n - i >= 2 && s[i + 1] == 160 { return 2; }
+  if n - i >= 3 {
+    let d: u8 = s[i + 1];
+    let e: u8 = s[i + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((128 <= e && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+fn space_before(s: str, end: usize) -> usize
+  requires end <= len(s)
+  ensures result <= end
+  ensures result > 0 ==> is_char_boundary(s, i64(end - result))
+{
+  if end >= 1 && space_at(s, end - 1) == 1 { return 1; }
+  if end >= 2 && space_at(s, end - 2) == 2 { return 2; }
+  if end >= 3 && space_at(s, end - 3) == 3 { return 3; }
+  return 0;
+}
+
+// End of the character starting at boundary i.
+fn next(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures i < result && result <= len(s)
+  ensures is_char_boundary(s, i64(result))
+{
+  let mut j: usize = i + 1;
+  while j < len(s) && !is_char_boundary(s, i64(j))
+    invariant i < j && j <= len(s)
+    decreases len(s) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// ---------------------------------------------------------------- oneLine, lastLine
+// KD-1: the cut is made at `max` UTF-16 units counted from the UTF-8 bytes; a character that would straddle the cut
+// is dropped whole (JavaScript would keep a lone high surrogate, which a UTF-8 String cannot hold).
+fn push_one_line(take out: String, text: str, max: usize) -> String ! alloc
+  requires len(text) < 100_000_000_000 && len(out) < 100_000_000_000 && max < 1_000_000_000
+  ensures len(result) <= len(out) + len(text)
+  ensures max == 0 ==> len(result) == len(out)
+{
+  let base: usize = len(out);
+  let mut o: String = move out;
+  let n: usize = len(text);
+  let mut i: usize = 0;
+  let mut run: usize = 0;
+  let mut units: usize = 0;
+  let mut pending: bool = false;
+  let mut cut: bool = false;
+  while i < n
+    invariant run <= i && i <= n
+    invariant is_char_boundary(text, i64(run)) && is_char_boundary(text, i64(i))
+    invariant units <= 2 * i
+    invariant units == 0 ==> run == i && len(o) == base
+    invariant max == 0 ==> units == 0
+    invariant len(o) <= base + run
+    invariant pending ==> len(o) < base + run
+    decreases n - i
+  {
+    let w: usize = space_at(text, i);
+    if w > 0 {
+      o = string_push_str(move o, subview(text, run, i));
+      if units > 0 { pending = true; }
+      i = i + w;
+      run = i;
+    } else {
+      let j: usize = next(text, i);
+      let mut u: usize = 1;
+      if j - i == 4 { u = 2; }
+      let mut need: usize = u;
+      if pending { need = u + 1; }
+      if units + need > max {
+        cut = true;
+        break;
+      }
+      if pending {
+        o = string_push_str(move o, " ");
+        units = units + 1;
+        pending = false;
+      }
+      units = units + u;
+      i = j;
+    }
+  }
+  o = string_push_str(move o, subview(text, run, i));
+  // JavaScript cuts the collapsed line at `max` units: a pending space that fits stays (`slice` keeps it).
+  if cut && pending && units < max { o = string_push_str(move o, " "); }
+  return move o;
+}
+
+pub fn one_line(text: str, max: i64) -> String ! alloc
+  requires 0 <= max && max < 1_000_000_000 && len(text) < 100_000_000_000
+  ensures len(result) <= len(text)
+  ensures max == 0 ==> len(result) == 0
+{
+  let m: usize = usize(max);
+  let mut cap: usize = len(text);
+  if 3 * m < cap { cap = 3 * m; }
+  let out: String = string_with_capacity(i64(cap));
+  return push_one_line(move out, text, m);
+}
+
+pub fn last_line(text: str) -> String ! alloc
+  requires len(text) < 100_000_000_000
+  ensures len(result) <= len(text)
+{
+  let mut end: usize = len(text);
+  while end > 0
+    invariant end <= len(text) && is_char_boundary(text, i64(end))
+    decreases end
+  {
+    let w: usize = space_before(text, end);
+    if w == 0 { break; }
+    end = end - w;
+  }
+  let mut start: usize = end;
+  while start > 0 && text[start - 1] != 10
+    invariant start <= end && end <= len(text)
+    decreases start
+  {
+    start = start - 1;
+  }
+  let out: String = string_with_capacity(i64(end - start));
+  if is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end)) {
+    return push_one_line(move out, subview(text, start, end), 200);
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- challengeParam
+// The parameter names as fixed bytes: kind 0 "scope", kind 1 "error".
+fn name_byte(kind: i64, k: usize) -> u8
+{
+  if kind == 0 {
+    if k == 0 { return 115; }
+    if k == 1 { return 99; }
+    if k == 2 { return 111; }
+    if k == 3 { return 112; }
+    return 101;
+  }
+  if k == 0 { return 101; }
+  if k == 1 { return 114; }
+  if k == 2 { return 114; }
+  if k == 3 { return 111; }
+  return 114;
+}
+
+fn name_at(s: str, q: usize, kind: i64) -> bool
+  requires q + 5 <= len(s)
+{
+  let mut k: usize = 0;
+  while k < 5
+    invariant k <= 5 && q + 5 <= len(s)
+    decreases 5 - k
+  {
+    let b: u8 = s[q + k];
+    if (i64(b) | 32) != i64(name_byte(kind, k)) { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn skip_space(s: str, from: usize) -> usize
+  requires from <= len(s)
+  ensures from <= result && result <= len(s)
+{
+  let mut p: usize = from;
+  while p < len(s)
+    invariant from <= p && p <= len(s)
+    decreases len(s) - p
+  {
+    let w: usize = space_at(s, p);
+    if w == 0 { break; }
+    p = p + w;
+  }
+  return p;
+}
+
+// Value range [start, end) of the first `name = value` after a space, comma or the start; start == end when empty or
+// absent (the regex `(?:^|[\s,])name\s*=\s*(?:"([^"]*)"|([^\s,"]+))`, ASCII case-insensitive name).
+fn param_range(h: str, kind: i64) -> (usize, usize)
+  ensures result.0 <= result.1 && result.1 <= len(h)
+{
+  let n: usize = len(h);
+  let mut q: usize = 0;
+  while q + 5 <= n
+    invariant q <= n
+    decreases n - q
+  {
+    let first: u8 = h[q];
+    if (i64(first) | 32) == i64(name_byte(kind, 0)) && (q == 0 || h[q - 1] == 44 || space_before(h, q) > 0) && name_at(h, q, kind) {
+      let mut p: usize = skip_space(h, q + 5);
+      if p < n && h[p] == 61 {
+        p = skip_space(h, p + 1);
+        if p < n && h[p] == 34 {
+          let mut e: usize = p + 1;
+          while e < n && h[e] != 34
+            invariant p < e && e <= n
+            decreases n - e
+          {
+            e = e + 1;
+          }
+          if e < n { return (p + 1, e); }
+        } else {
+          let mut e: usize = p;
+          while e < n && h[e] != 44 && h[e] != 34 && space_at(h, e) == 0
+            invariant p <= e && e <= n
+            decreases n - e
+          {
+            e = e + 1;
+          }
+          if e > p { return (p, e); }
+        }
+      }
+    }
+    q = q + 1;
+  }
+  return (0, 0);
+}
+
+pub fn challenge_param(header: str, kind: i64) -> String ! alloc
+  requires len(header) < 100_000_000_000
+  ensures len(result) <= len(header)
+{
+  let (start, end): (usize, usize) = param_range(header, kind);
+  if start < end && is_char_boundary(header, i64(start)) && is_char_boundary(header, i64(end)) {
+    let out: String = string_with_capacity(i64(end - start));
+    return push_one_line(move out, subview(header, start, end), 200);
+  }
+  return string_new();
+}
+
+// ---------------------------------------------------------------- JSON-RPC decisions
+// rpcErrorOf: the code is the server's number, else -32603.
+pub fn rpc_error_code(is_number: bool, code: i64) -> i64
+  ensures is_number ==> result == code
+  ensures !is_number ==> result == -32603
+{
+  if is_number { return code; }
+  return -32603;
+}
+
+// rpcErrorOf: a server message that is not text is replaced by the app's own sentence.
+pub fn rpc_error_app_text(message_is_string: bool) -> bool
+  ensures result == !message_is_string
+{
+  return !message_is_string;
+}
+
+// serverRequestReply: 0 = empty result (ping), -32601 = error reply.
+pub fn server_reply_code(is_ping: bool) -> i64
+  ensures is_ping ==> result == 0
+  ensures !is_ping ==> result == -32601
+{
+  if is_ping { return 0; }
+  return -32601;
+}
+
+// id_kind: 0 absent, 1 number, 2 other; method_kind: 0 not text, 1 "ping", 2 other text.
+// 0 ignore, 1 reply with an empty result, 2 reply with the error, 3 a response with a number id.
+pub fn stdio_kind(id_kind: i64, method_kind: i64) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (id_kind != 0 && method_kind == 1) ==> result == 1
+  ensures (id_kind != 0 && method_kind == 2) ==> result == 2
+  ensures (method_kind == 0 && id_kind == 1) ==> result == 3
+  ensures (id_kind == 0 && method_kind == 2) ==> result == 0
+{
+  if id_kind != 0 && method_kind != 0 {
+    if method_kind == 1 { return 1; }
+    return 2;
+  }
+  if id_kind == 1 { return 3; }
+  return 0;
+}
+
+// pick: 0 ignore, 1 / 2 reply as above, 3 the response for this request.
+pub fn pick_kind(id_kind: i64, method_kind: i64, id_matches: bool) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (id_kind != 0 && method_kind == 1) ==> result == 1
+  ensures (id_kind != 0 && method_kind == 2) ==> result == 2
+  ensures (method_kind == 0 && id_matches) ==> result == 3
+  ensures (id_kind == 0 && !id_matches) ==> result == 0
+{
+  if id_kind != 0 && method_kind != 0 {
+    if method_kind == 1 { return 1; }
+    return 2;
+  }
+  if id_matches { return 3; }
+  return 0;
+}
+
+// stdio onLine: trim, then the text must start with `{`.
+pub fn stdio_line_ok(line: str) -> bool
+{
+  let n: usize = len(line);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
+  {
+    let w: usize = space_at(line, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  if i < n {
+    let c: u8 = line[i];
+    return c == 123;
+  }
+  return false;
+}
+
+// httpWire statusFailure: 1 oauth 401, 2 oauth 403 insufficient_scope with scope, 3 the same without scope,
+// 4 oauth 403 plain, 5 login needed (401 / 403 otherwise), 6 `HTTP status`.
+pub fn status_failure_code(status: i64, oauth: bool, has_res: bool, insufficient: bool, has_scope: bool) -> i64
+  ensures 1 <= result && result <= 6
+  ensures (oauth && has_res && status == 401) ==> result == 1
+  ensures (oauth && has_res && status == 403 && insufficient && has_scope) ==> result == 2
+  ensures (oauth && has_res && status == 403 && insufficient && !has_scope) ==> result == 3
+  ensures (oauth && has_res && status == 403 && !insufficient) ==> result == 4
+  ensures ((!oauth || !has_res) && (status == 401 || status == 403)) ==> result == 5
+  ensures (status != 401 && status != 403) ==> result == 6
+{
+  if oauth && has_res && (status == 401 || status == 403) {
+    if status == 401 { return 1; }
+    if insufficient {
+      if has_scope { return 2; }
+      return 3;
+    }
+    return 4;
+  }
+  if status == 401 || status == 403 { return 5; }
+  return 6;
+}
+
+pub fn is_insufficient_scope(value: str) -> bool
+{
+  let lit: str = "insufficient_scope";
+  if len(value) != len(lit) { return false; }
+  let mut k: usize = 0;
+  while k < len(lit)
+    invariant k <= len(lit) && len(value) == len(lit)
+    decreases len(lit) - k
+  {
+    let a: u8 = value[k];
+    let b: u8 = lit[k];
+    if a != b { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- SSE reader
+fn is_data_line(s: str, from: usize, to: usize) -> bool
+  requires from <= to && to <= len(s)
+  ensures result ==> to - from >= 5
+{
+  if to - from < 5 { return false; }
+  let a: u8 = s[from];
+  let b: u8 = s[from + 1];
+  let c: u8 = s[from + 2];
+  let d: u8 = s[from + 3];
+  let e: u8 = s[from + 4];
+  return a == 100 && b == 97 && c == 116 && d == 97 && e == 58;
+}
+
+// Reads the lines of `text` (terminators CRLF, LF, CR; a CR at the very end ends its line) and returns the joined
+// `data:` payloads in order, then one trailer text: '1' or '0' (a data line is still open) followed by the joined
+// text so far. `open` / `data` carry that state in; `last` also reads the unterminated rest and flushes at the end.
+pub fn sse_payloads(text: str, open: bool, data: str, last: bool) -> Vec<String> ! alloc
+  requires len(text) < 1_000_000_000 && len(data) < 1_000_000_000
+  ensures len(result) >= 1
+  ensures len(result) <= len(text) + 3
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut cur: String = string_new();
+  let mut has: bool = open;
+  if open { cur = string_push_str(move cur, data); }
+  let n: usize = len(text);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant start <= i && i <= n
+    invariant len(out) <= start
+    invariant len(cur) <= len(data) + start
+    decreases n - i
+  {
+    let c: u8 = text[i];
+    if (c == 10 || c == 13) && is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(start)) {
+      if i == start {
+        if has {
+          out = vec_push::<String>(move out, move cur);
+          cur = string_new();
+          has = false;
+        }
+      } else if is_data_line(text, start, i) {
+        let mut v: usize = start + 5;
+        if v < i && text[v] == 32 { v = v + 1; }
+        if has { cur = string_push_str(move cur, "\n"); }
+        if is_char_boundary(text, i64(v)) { cur = string_push_str(move cur, subview(text, v, i)); }
+        has = true;
+      }
+      let mut sep: usize = 1;
+      if c == 13 && i + 1 < n && text[i + 1] == 10 { sep = 2; }
+      i = i + sep;
+      start = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  if last {
+    if start == n {
+      if has {
+        out = vec_push::<String>(move out, move cur);
+        cur = string_new();
+        has = false;
+      }
+    } else if is_data_line(text, start, n) {
+      let mut v: usize = start + 5;
+      if v < n && text[v] == 32 { v = v + 1; }
+      if has { cur = string_push_str(move cur, "\n"); }
+      if is_char_boundary(text, i64(v)) { cur = string_push_str(move cur, subview(text, v, n)); }
+      has = true;
+    }
+    if has {
+      out = vec_push::<String>(move out, move cur);
+      cur = string_new();
+      has = false;
+    }
+  }
+  let mut tail: String = string_with_capacity(1 + i64(len(cur)));
+  if has { tail = string_push_str(move tail, "1"); } else { tail = string_push_str(move tail, "0"); }
+  tail = string_push_str(move tail, string_to_str(cur));
+  out = vec_push::<String>(move out, move tail);
+  return move out;
+}
+
+// Start of the unread rest after `sse_payloads` read the complete lines of `text`: just after its last terminator.
+pub fn sse_rest_start(text: str) -> i64
+  ensures 0 <= result && result <= i64(len(text))
+{
+  let mut i: usize = len(text);
+  while i > 0
+    invariant i <= len(text)
+    decreases i
+  {
+    let c: u8 = text[i - 1];
+    if c == 10 || c == 13 { return i64(i); }
+    i = i - 1;
+  }
+  return 0;
+}
+
+// UTF-16 units of `text` above 2 * MAX_LINE (8388608). A unit takes 1..3 UTF-8 bytes, so only the middle needs a count.
+pub fn text_too_big(text: str) -> bool
+{
+  let n: usize = len(text);
+  if n <= 8388608 { return false; }
+  if n > 25165824 { return true; }
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && units <= 2 * i
+    decreases n - i
+  {
+    let c: u8 = text[i];
+    if c >= 240 {
+      units = units + 2;
+    } else if c < 128 || c >= 192 {
+      units = units + 1;
+    }
+    i = i + 1;
+  }
+  return units > 8388608;
+}
+
+// ---------------------------------------------------------------- tools()
+pub fn tools_full(have: i64) -> bool
+  ensures result == (have >= 500)
+{
+  return have >= 500;
+}
+
+// After a page: another page is asked for only with a cursor, under 5 pages and under 500 tools.
+pub fn tools_more(page: i64, have: i64, has_cursor: bool) -> bool
+  requires page < 1_000_000
+  ensures result ==> (has_cursor && page + 1 < 5 && have < 500)
+  ensures (has_cursor && page + 1 < 5 && have < 500) ==> result
+{
+  return has_cursor && page + 1 < 5 && have < 500;
+}
+
+// ---------------------------------------------------------------- usableToolName, toolInfo
+pub fn usable_tool_name(name: str) -> bool
+{
+  let n: usize = len(name);
+  if n == 0 { return false; }
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && units <= 200
+    decreases n - i
+  {
+    let c: u8 = name[i];
+    if c < 32 || c == 127 { return false; }
+    if c == 194 && i + 1 < n {
+      let d: u8 = name[i + 1];
+      if d < 160 { return false; }
+    }
+    if c == 226 && i + 2 < n {
+      let d: u8 = name[i + 1];
+      let e: u8 = name[i + 2];
+      if d == 128 && (e == 168 || e == 169) { return false; }
+    }
+    if c >= 240 {
+      units = units + 2;
+    } else if c < 128 || c >= 192 {
+      units = units + 1;
+    }
+    if units > 200 { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// Bytes of `desc` kept by `slice(0, 65536)`: whole characters up to 65536 UTF-16 units (KD-1: no split pair).
+pub fn desc_keep(desc: str) -> i64
+  ensures 0 <= result && result <= i64(len(desc))
+{
+  let n: usize = len(desc);
+  if n <= 65536 { return i64(n); }
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && units <= 65536 && is_char_boundary(desc, i64(i))
+    decreases n - i
+  {
+    let j: usize = next(desc, i);
+    let mut u: usize = 1;
+    if j - i == 4 { u = 2; }
+    if units + u > 65536 { break; }
+    units = units + u;
+    i = j;
+  }
+  return i64(i);
+}
+
+// toolInfo flags: 1 readOnly (`readOnlyHint === true`), 2 destructive is a boolean, 4 it is true, 8 title not empty.
+// read_only_kind: 1 true, 0 otherwise; destructive_kind: 0 not a boolean, 1 true, 2 false.
+pub fn tool_flags(title_len: i64, read_only_kind: i64, destructive_kind: i64) -> i64
+  ensures 0 <= result && result <= 15
+  ensures (result % 2 == 1) == (read_only_kind == 1)
+  ensures ((result / 8) % 2 == 1) == (title_len > 0)
+{
+  let mut flags: i64 = 0;
+  if read_only_kind == 1 { flags = flags + 1; }
+  if destructive_kind == 1 || destructive_kind == 2 { flags = flags + 2; }
+  if destructive_kind == 1 { flags = flags + 4; }
+  if title_len > 0 { flags = flags + 8; }
+  return flags;
+}
