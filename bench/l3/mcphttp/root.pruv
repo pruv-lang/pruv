@@ -1,0 +1,522 @@
+fn byte_len(s: str) -> usize
+    ensures result == len(s)
+{
+    return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+    requires i < len(s)
+{
+    return u8(s[i]);
+}
+
+fn lower(c: u8) -> u8 {
+    if c >= 65 && c <= 90 { return c + 32; }
+    return c;
+}
+
+// Width of the JS whitespace char at i: 1 for TAB..CR and SPACE, 2 for NBSP (C2 A0), 0 otherwise.
+fn ws_len(s: str, i: usize) -> usize
+    ensures result <= 2
+    ensures result > 0 ==> i + result <= len(s)
+{
+    let n: usize = byte_len(s);
+    if i >= n { return 0; }
+    let c: u8 = byte(s, i);
+    if c == 32 || (c >= 9 && c <= 13) { return 1; }
+    if c == 194 && i + 1 < n && byte(s, i + 1) == 160 { return 2; }
+    return 0;
+}
+
+// UTF-16 length of a UTF-8 text: every non-continuation byte is one unit, a 4-byte lead adds one more.
+fn utf16_units(s: str) -> usize
+    ensures result <= 2 * len(s)
+{
+    let n: usize = byte_len(s);
+    let mut units: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && units <= 2 * i
+        decreases n - i
+    {
+        let c: u8 = byte(s, i);
+        if c < 128 || c >= 192 { units = units + 1; }
+        if c >= 240 { units = units + 1; }
+        i = i + 1;
+    }
+    return units;
+}
+
+// `url.split('?')[0]`: the end of the path.
+fn path_end(url: str) -> usize
+    ensures result <= len(url)
+{
+    let n: usize = byte_len(url);
+    let mut i: usize = 0;
+    while i < n && byte(url, i) != 63
+        invariant i <= n
+        decreases n - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+// `lit` is a prefix of the path url[..end].
+fn starts_at(url: str, end: usize, lit: str) -> bool
+    requires end <= len(url)
+    ensures result ==> len(lit) <= end
+{
+    let m: usize = byte_len(lit);
+    if m > end { return false; }
+    let mut k: usize = 0;
+    while k < m
+        invariant k <= m && m <= end && end <= len(url)
+        decreases m - k
+    {
+        if byte(url, k) != byte(lit, k) { return false; }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Number of decimal digits of a port.
+fn digits(v: i64) -> usize
+    requires 0 <= v && v <= 65535
+    ensures 1 <= result && result <= 5
+{
+    if v < 10 { return 1; }
+    if v < 100 { return 2; }
+    if v < 1000 { return 3; }
+    if v < 10000 { return 4; }
+    return 5;
+}
+
+pub struct Route { kind: i64, from: usize, to: usize }
+
+// Route of a request target: kind 0 the main door `/mcp`, 1 `/mcp/<slug>` with the slug at [from, to), 2 neither.
+pub fn route_scan(url: str) -> Route
+    ensures result.kind == 0 || result.kind == 1 || result.kind == 2
+    ensures result.kind == 1 ==> result.from == 5 && result.from <= result.to && result.to <= len(url)
+    ensures result.kind != 1 ==> result.from == 0 && result.to == 0
+{
+    let end: usize = path_end(url);
+    if end == 4 && starts_at(url, end, "/mcp") {
+        return Route { kind: 0, from: 0, to: 0 };
+    }
+    if starts_at(url, end, "/mcp/") {
+        return Route { kind: 1, from: 5, to: end };
+    }
+    return Route { kind: 2, from: 0, to: 0 };
+}
+
+// 0 main door, 1 relay, 404 no door.
+pub fn route_pick(kind: i64, relay_known: bool) -> i64
+    ensures result == 0 || result == 1 || result == 404
+    ensures kind == 0 ==> result == 0
+    ensures kind == 1 && relay_known ==> result == 1
+    ensures kind != 0 && !(kind == 1 && relay_known) ==> result == 404
+{
+    if kind == 0 { return 0; }
+    if kind == 1 && relay_known { return 1; }
+    return 404;
+}
+
+// Host header equals `127.0.0.1:<port>` (or `localhost:<port>` when allowed), compared as bytes.
+pub fn host_ok(h: str, port: i64, allow_localhost: bool) -> bool
+    requires 1 <= port && port <= 65535
+{
+    let n: usize = byte_len(h);
+    let p: usize = 10;
+    if !(starts_at(h, n, "127.0.0.1:") || (allow_localhost && starts_at(h, n, "localhost:"))) {
+        return false;
+    }
+    let d: usize = digits(port);
+    if n - p != d { return false; }
+    let mut v: i64 = port;
+    let mut idx: usize = n;
+    while idx > p
+        invariant p <= idx && idx <= n && 0 <= v
+        decreases idx
+    {
+        if byte(h, idx - 1) != u8(48 + v % 10) { return false; }
+        v = v / 10;
+        idx = idx - 1;
+    }
+    return true;
+}
+
+// Content-Type value cut at `;`, trimmed and lower-cased is `application/json`: 1 yes, 0 no.
+pub fn content_type_is_json(ct: str) -> i64
+    ensures result == 0 || result == 1
+    ensures len(ct) < 16 ==> result == 0
+{
+    let n: usize = byte_len(ct);
+    let lit: str = "application/json";
+    let mut i: usize = 0;
+    let mut w: usize = ws_len(ct, i);
+    while w > 0
+        invariant i <= n && (i + w <= n || w == 0)
+        decreases n - i
+    {
+        i = i + w;
+        w = ws_len(ct, i);
+    }
+    if i + 16 > n { return 0; }
+    let mut k: usize = 0;
+    while k < 16
+        invariant k <= 16 && i + 16 <= n
+        decreases 16 - k
+    {
+        if lower(byte(ct, i + k)) != byte(lit, k) { return 0; }
+        k = k + 1;
+    }
+    let mut j: usize = i + 16;
+    let mut w2: usize = ws_len(ct, j);
+    while w2 > 0
+        invariant j <= n && (j + w2 <= n || w2 == 0)
+        decreases n - j
+    {
+        j = j + w2;
+        w2 = ws_len(ct, j);
+    }
+    if j == n || byte(ct, j) == 59 { return 1; }
+    return 0;
+}
+
+// The first failing status of the main door ladder, 0 admit.
+pub fn admit_verdict(stopped: bool, route_ok: bool, method_post: bool, host_ok: bool, origin_present: bool,
+    auth_len_ok: bool, auth_eq: bool, type_is_json: bool, declared_known: bool, declared_len: i64, max_body: i64,
+    receiving: i64, max_receiving: i64) -> i64
+    ensures result == 0 || result == 503 || result == 404 || result == 405 || result == 403 || result == 401
+        || result == 415 || result == 413
+    ensures stopped ==> result == 503
+    ensures !stopped && !route_ok ==> result == 404
+    ensures result == 0 ==> !stopped && route_ok && method_post && host_ok && !origin_present && auth_len_ok
+        && auth_eq && type_is_json && !(declared_known && declared_len > max_body) && receiving < max_receiving
+    ensures !stopped && route_ok && method_post && host_ok && !origin_present && auth_len_ok && auth_eq
+        && type_is_json && declared_known && declared_len > max_body ==> result == 413
+{
+    if stopped { return 503; }
+    if !route_ok { return 404; }
+    if !method_post { return 405; }
+    if !host_ok || origin_present { return 403; }
+    if !auth_len_ok || !auth_eq { return 401; }
+    if !type_is_json { return 415; }
+    if declared_known && declared_len > max_body { return 413; }
+    if receiving >= max_receiving { return 503; }
+    return 0;
+}
+
+// One body chunk: the running size over the cap answers 413, else 0.
+pub fn read_verdict(running: i64, chunk_len: i64, max_body: i64) -> i64
+    requires 0 <= running && running <= 1099511627776 && 0 <= chunk_len && chunk_len <= 1099511627776
+    ensures result == 0 || result == 413
+    ensures running + chunk_len > max_body ==> result == 413
+    ensures running + chunk_len <= max_body ==> result == 0
+{
+    if running + chunk_len > max_body { return 413; }
+    return 0;
+}
+
+// After the body read: 503 when stopped, 1 drop silently (read failed), 0 go on.
+pub fn after_read(read_failed: bool, stopped: bool) -> i64
+    ensures stopped ==> result == 503
+    ensures !stopped && read_failed ==> result == 1
+    ensures !stopped && !read_failed ==> result == 0
+{
+    if stopped { return 503; }
+    if read_failed { return 1; }
+    return 0;
+}
+
+// JSON-RPC envelope: 0 request, 1 invalid request (-32600), 2 notification, 3 invalid id (-32600).
+// id_kind: 0 absent, 1 text, 2 number, 3 other. method_ok: a non-empty text.
+pub fn envelope_verdict(is_object: bool, jsonrpc_ok: bool, method_ok: bool, id_kind: i64) -> i64
+    requires 0 <= id_kind && id_kind <= 3
+    ensures 0 <= result && result <= 3
+    ensures !(is_object && jsonrpc_ok && method_ok) ==> result == 1
+    ensures is_object && jsonrpc_ok && method_ok && id_kind == 0 ==> result == 2
+    ensures is_object && jsonrpc_ok && method_ok && id_kind == 3 ==> result == 3
+    ensures is_object && jsonrpc_ok && method_ok && (id_kind == 1 || id_kind == 2) ==> result == 0
+{
+    if !is_object || !jsonrpc_ok || !method_ok { return 1; }
+    if id_kind == 0 { return 2; }
+    if id_kind == 3 { return 3; }
+    return 0;
+}
+
+// 0 unknown, 1 initialize, 2 ping, 3 tools/list, 4 tools/call, 5 notifications/cancelled.
+pub fn method_code(method: str) -> i64
+    ensures 0 <= result && result <= 5
+{
+    if string_eq(method, "initialize") { return 1; }
+    if string_eq(method, "ping") { return 2; }
+    if string_eq(method, "tools/list") { return 3; }
+    if string_eq(method, "tools/call") { return 4; }
+    if string_eq(method, "notifications/cancelled") { return 5; }
+    return 0;
+}
+
+// Cancel a running call: a `notifications/cancelled` of the same generation whose requestId is a text or a number.
+pub fn cancel_pick(code: i64, same_generation: bool, target_kind: i64) -> bool
+    ensures result ==> code == 5 && same_generation && (target_kind == 1 || target_kind == 2)
+    ensures code == 5 && same_generation && (target_kind == 1 || target_kind == 2) ==> result
+{
+    return code == 5 && same_generation && (target_kind == 1 || target_kind == 2);
+}
+
+// 10 initialize, 11 ping, 12 relay tools/list, 13 main tools/list, 14 tools/call, 15 unsupported (-32601).
+pub fn dispatch_pick(code: i64, relay: bool) -> i64
+    ensures 10 <= result && result <= 15
+    ensures code == 3 && relay ==> result == 12
+    ensures code == 3 && !relay ==> result == 13
+    ensures code != 1 && code != 2 && code != 3 && code != 4 ==> result == 15
+{
+    if code == 1 { return 10; }
+    if code == 2 { return 11; }
+    if code == 3 {
+        if relay { return 12; }
+        return 13;
+    }
+    if code == 4 { return 14; }
+    return 15;
+}
+
+// initialize answer: bit 1 echo the text protocol version, bit 2 the relay server name, bit 4 instructions.
+pub fn initialize_shape(relay: bool, version_is_text: bool, has_instructions: bool) -> i64
+    ensures 0 <= result && result <= 7
+    ensures relay ==> result <= 3
+    ensures !relay && has_instructions ==> result >= 4
+{
+    let mut bits: i64 = 0;
+    if version_is_text { bits = bits + 1; }
+    if relay { bits = bits + 2; }
+    if !relay && has_instructions { bits = bits + 4; }
+    return bits;
+}
+
+// Relay tools/list: 0 ask the relay, 1 answer from the cache, 2 -32603 not available.
+pub fn list_branch(attached: bool, same_generation: bool, has_cached: bool) -> i64
+    ensures 0 <= result && result <= 2
+    ensures attached && same_generation ==> result == 0
+    ensures !(attached && same_generation) && has_cached ==> result == 1
+    ensures !(attached && same_generation) && !has_cached ==> result == 2
+{
+    if !attached || !same_generation {
+        if has_cached { return 1; }
+        return 2;
+    }
+    return 0;
+}
+
+// A result is written only when not aborted and the generation is unchanged.
+pub fn write_gate(aborted: bool, same_generation: bool) -> bool
+    ensures result == (!aborted && same_generation)
+{
+    return !aborted && same_generation;
+}
+
+// A status is written (or a cancel answers 204) only when no header was sent and the socket is alive.
+pub fn can_write(headers_sent: bool, destroyed: bool) -> bool
+    ensures result == (!headers_sent && !destroyed)
+{
+    return !headers_sent && !destroyed;
+}
+
+// tools/call precheck: 0 start, 1 -32000 unavailable, 2 unknown tool (-32602), 3 arguments not an object (-32602),
+// 4 same call still running (400), 5 too many calls (error result). args_state: 0 absent, 1 object, 2 other.
+pub fn call_precheck(attached: bool, same_generation: bool, relay: bool, tool_known: bool, name_is_text: bool,
+    args_state: i64, key_running: bool, calls_n: i64, max_calls: i64) -> i64
+    ensures 0 <= result && result <= 5
+    ensures !attached || !same_generation ==> result == 1
+    ensures result == 0 ==> attached && same_generation && args_state != 2 && !key_running && calls_n < max_calls
+    ensures attached && same_generation && !relay && !tool_known ==> result == 2
+    ensures attached && same_generation && relay && !name_is_text ==> result == 2
+    ensures attached && same_generation && (relay ==> name_is_text) && (!relay ==> tool_known) && args_state == 2
+        ==> result == 3
+{
+    if !attached || !same_generation { return 1; }
+    if relay {
+        if !name_is_text { return 2; }
+    } else if !tool_known {
+        return 2;
+    }
+    if args_state == 2 { return 3; }
+    if key_running { return 4; }
+    if calls_n >= max_calls { return 5; }
+    return 0;
+}
+
+// `${path}|${typeof id}:${id}`; the host renders a number id text.
+pub fn call_key(path: str, id_is_number: bool, id_text: str) -> String ! alloc
+    requires len(path) <= 1048576 && len(id_text) <= 1048576
+    ensures len(result) >= len(path) + len(id_text) + 8
+    ensures len(result) <= len(path) + len(id_text) + 8
+{
+    let mut out: String = string_with_capacity(len(path) + len(id_text) + 8);
+    out = string_push_str(move out, path);
+    out = string_push_str(move out, "|");
+    if id_is_number {
+        out = string_push_str(move out, "number");
+    } else {
+        out = string_push_str(move out, "string");
+    }
+    out = string_push_str(move out, ":");
+    out = string_push_str(move out, id_text);
+    return move out;
+}
+
+// `lair_${slug}`.
+pub fn relay_name(slug: str) -> String ! alloc
+    requires len(slug) <= 1048576
+    ensures len(result) == len(slug) + 5
+{
+    let mut out: String = string_with_capacity(len(slug) + 5);
+    out = string_push_str(move out, "lair_");
+    out = string_push_str(move out, slug);
+    return move out;
+}
+
+// attach: the next name set equals the opening one. Names are joined text cut by cumulative ends; duplicates collapse
+// like `new Set` / `new Map`. 0 equal, 1 count differs, 2 a name is missing, 3 malformed ends.
+pub fn names_equal(open_joined: str, open_ends: [i64], next_joined: str, next_ends: [i64]) -> i64 ! alloc
+    requires len(open_ends) < 1073741824 && len(next_ends) < 1073741824
+    ensures 0 <= result && result <= 3
+{
+    let mut open: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let mut a: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(open_ends)
+        invariant 0 <= i && i <= len(open_ends) && len(open) <= i && 0 <= a && a <= len(open_joined) && is_char_boundary(open_joined, a)
+        decreases len(open_ends) - i
+    {
+        let e: i64 = open_ends[i];
+        if e < a || e > len(open_joined) || !is_char_boundary(open_joined, e) { return 3; }
+        open = map_insert::<ref str, i64>(move open, subview(open_joined, a, e), i);
+        a = e;
+        i = i + 1;
+    }
+    let mut next: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    a = 0;
+    i = 0;
+    while i < len(next_ends)
+        invariant 0 <= i && i <= len(next_ends) && len(next) <= i && 0 <= a && a <= len(next_joined) && is_char_boundary(next_joined, a)
+        decreases len(next_ends) - i
+    {
+        let e: i64 = next_ends[i];
+        if e < a || e > len(next_joined) || !is_char_boundary(next_joined, e) { return 3; }
+        let key: ref str = subview(next_joined, a, e);
+        match map_get::<ref str, i64>(open, key) {
+            Some(found) => {},
+            None => { return 2; },
+        }
+        next = map_insert::<ref str, i64>(move next, key, i);
+        a = e;
+        i = i + 1;
+    }
+    if len(next) != len(open) { return 1; }
+    return 0;
+}
+
+pub struct HookPath { a_from: usize, a_to: usize, b_from: usize, b_to: usize }
+
+// `/hooks/<a>/<b>` on the path before `?`, two non-empty segments without `/`; all zero when not matched.
+pub fn hook_path_pick(url: str) -> HookPath
+    ensures result.a_from == 0 ==> result.a_to == 0 && result.b_from == 0 && result.b_to == 0
+    ensures result.a_from != 0 ==> result.a_from == 7 && result.a_from < result.a_to && result.a_to + 1 == result.b_from
+        && result.b_from < result.b_to && result.b_to <= len(url)
+{
+    let end: usize = path_end(url);
+    if !starts_at(url, end, "/hooks/") {
+        return HookPath { a_from: 0, a_to: 0, b_from: 0, b_to: 0 };
+    }
+    let mut j: usize = 7;
+    while j < end && byte(url, j) != 47
+        invariant 7 <= j && j <= end
+        decreases end - j
+    {
+        j = j + 1;
+    }
+    if j == 7 || j == end {
+        return HookPath { a_from: 0, a_to: 0, b_from: 0, b_to: 0 };
+    }
+    let mut k: usize = j + 1;
+    while k < end && byte(url, k) != 47
+        invariant j + 1 <= k && k <= end
+        decreases end - k
+    {
+        k = k + 1;
+    }
+    if k == j + 1 || k != end {
+        return HookPath { a_from: 0, a_to: 0, b_from: 0, b_to: 0 };
+    }
+    return HookPath { a_from: 7, a_to: j, b_from: j + 1, b_to: k };
+}
+
+// x-lair-event-id: kind 0 absent, 1 text, 2 array. Rejected (400) when an array, blank after trim, or over max_len UTF-16 units.
+pub fn event_header_ok(kind: i64, value: str, max_len: usize) -> bool
+    ensures kind == 2 ==> !result
+    ensures kind == 0 ==> result
+{
+    if kind == 2 { return false; }
+    if kind == 0 { return true; }
+    let n: usize = byte_len(value);
+    let mut i: usize = 0;
+    let mut w: usize = ws_len(value, i);
+    while w > 0
+        invariant i <= n && (i + w <= n || w == 0)
+        decreases n - i
+    {
+        i = i + w;
+        w = ws_len(value, i);
+    }
+    if i >= n { return false; }
+    return utf16_units(value) <= max_len;
+}
+
+// First failing status of the webhook door ladder, 0 admit.
+pub fn hook_admit_verdict(path_ok: bool, method_post: bool, host_ok: bool, event_ok: bool, declared_known: bool,
+    declared_len: i64, max_body: i64, receiving: i64, max_receiving: i64) -> i64
+    ensures result == 0 || result == 404 || result == 405 || result == 403 || result == 400 || result == 413
+        || result == 503
+    ensures !path_ok ==> result == 404
+    ensures result == 0 ==> path_ok && method_post && host_ok && event_ok && !(declared_known && declared_len > max_body)
+        && receiving < max_receiving
+    ensures path_ok && method_post && host_ok && event_ok && declared_known && declared_len > max_body ==> result == 413
+{
+    if !path_ok { return 404; }
+    if !method_post { return 405; }
+    if !host_ok { return 403; }
+    if !event_ok { return 400; }
+    if declared_known && declared_len > max_body { return 413; }
+    if receiving >= max_receiving { return 503; }
+    return 0;
+}
+
+// After the body: 404 when a segment does not decode, 503 without an ingest, else 404 not-found or 202.
+pub fn hook_result_status(decode_ok: bool, has_ingest: bool, not_found: bool) -> i64
+    ensures result == 404 || result == 503 || result == 202
+    ensures !decode_ok ==> result == 404
+    ensures decode_ok && !has_ingest ==> result == 503
+    ensures decode_ok && has_ingest && !not_found ==> result == 202
+    ensures decode_ok && has_ingest && not_found ==> result == 404
+{
+    if !decode_ok { return 404; }
+    if !has_ingest { return 503; }
+    if not_found { return 404; }
+    return 202;
+}
+
+fn hook_type_max() -> usize
+    ensures result == 200
+{
+    return 200;
+}
+
+// The content-type header is passed on only when it is a text of at most 200 UTF-16 units.
+pub fn hook_type_kept(is_text: bool, value: str) -> bool
+    ensures result ==> is_text
+{
+    return is_text && utf16_units(value) <= hook_type_max();
+}
