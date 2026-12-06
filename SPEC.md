@@ -6950,7 +6950,10 @@ after free is undefined behaviour the adapter cannot detect. Symbol names are gl
 `pruv_c` symbols of `"c"` programs with different package names apart (the same package name twice still clashes).
 LLVM symbol prefix: with a package name (the manifest `name`, `pkg`) every program-specific non-internal global symbol of
 the LLVM build also carries `<pkg>__`: the `.ll` exports `<pkg>__pruv_abi_<entry>` and `<pkg>__pruv_abi_<entry>__typed`
-(the Rust bindings call them by those names), and the G6 bridge between the `.ll` and the Rust module uses
+(LG-LLVM-DEBT-5: every exported entry has both; the plain one is the C entry with every check and no inline attribute,
+the `alwaysinline` `__typed` one drops only the checks the binding's Rust types already guarantee (none for a
+scalar-only entry), its checked `__pruv_entry` is `alwaysinline` too, and the Rust bindings call only `__typed`, so an
+LTO-linked host can inline every entry), and the G6 bridge between the `.ll` and the Rust module uses
 `<pkg>__pruv_g6_v1_<helper>` (including `drop__<C>`, `len__<C>`, `string_bytes`, `string_take`, `<f>__str`) and
 `<pkg>__pruv_g6_bridge_v1`, defined `#[no_mangle]` in the Rust module and declared in the `.ll`. A program without a
 package name (no manifest) keeps the unprefixed names (`pruv_abi_*`, `pruv_g6_v1_*`, `pruv_g6_bridge_v1`); it can be the
