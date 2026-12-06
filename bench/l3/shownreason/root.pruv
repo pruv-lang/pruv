@@ -1,0 +1,179 @@
+fn panel_wait_ms() -> i64
+  ensures result == 800
+{ return 800; }
+fn remote_panel_wait_ms() -> i64
+  ensures result == 2500
+{ return 2500; }
+fn remote_first_wait_ms() -> i64
+  ensures result == 6000
+{ return 6000; }
+fn remote_list_fresh_ms() -> i64
+  ensures result == 7000
+{ return 7000; }
+
+pub fn open_wait_ms(
+    remote: bool, elapsed: i64, same_project: [bool], closed: [bool],
+    remote_shown: [bool], leased: [bool], shown: [bool]
+) -> i64
+  requires len(same_project) == len(closed) && len(closed) == len(remote_shown) && len(remote_shown) == len(leased) && len(leased) == len(shown)
+  ensures (result == 6000) == (remote && elapsed <= 7000)
+  ensures (result == 2500) == (!(remote && elapsed <= 7000) && (exists j in 0..len(shown): same_project[j] && !closed[j] && (remote_shown[j] || leased[j])))
+  ensures (result == 800) == (!(remote && elapsed <= 7000) && !(exists j in 0..len(shown): same_project[j] && !closed[j] && (remote_shown[j] || leased[j])) && (exists j in 0..len(shown): shown[j]))
+  ensures (result == 0) == (!(remote && elapsed <= 7000) && !(exists j in 0..len(shown): same_project[j] && !closed[j] && (remote_shown[j] || leased[j])) && !(exists j in 0..len(shown): shown[j]))
+{
+    if remote && elapsed <= remote_list_fresh_ms() { return remote_first_wait_ms(); }
+    let n: usize = usize(len(shown));
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n
+      invariant forall j in 0..i64(i): !(same_project[j] && !closed[j] && (remote_shown[j] || leased[j]))
+      decreases n - i
+    {
+        if same_project[i] && !closed[i] && (remote_shown[i] || leased[i]) {
+            return remote_panel_wait_ms();
+        }
+        i = i + 1;
+    }
+    i = 0;
+    while i < n
+      invariant i <= n
+      invariant forall j in 0..len(shown): !(same_project[j] && !closed[j] && (remote_shown[j] || leased[j]))
+      invariant forall j in 0..i64(i): !shown[j]
+      decreases n - i
+    {
+        if shown[i] { return panel_wait_ms(); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+fn remote_seen(closed: bool, remote_shown: bool, visible: bool) -> bool
+  ensures result == (!closed && remote_shown && !visible)
+{
+    return !closed && remote_shown && !visible;
+}
+
+pub fn shown_code(closed: bool, remote_shown: bool, visible: bool, window: bool) -> i64
+  ensures (result == 0) == (!closed && remote_shown && !visible)
+  ensures (result == 1) == (window && visible)
+  ensures (result == 2) == (window && !visible && (closed || !remote_shown))
+  ensures (result == 3) == (!window && visible)
+  ensures (result == 4) == (!window && !visible && (closed || !remote_shown))
+{
+    if remote_seen(closed, remote_shown, visible) { return 0; }
+    if window {
+        if visible { return 1; }
+        return 2;
+    }
+    if visible { return 3; }
+    return 4;
+}
+
+pub fn hidden_why(
+    self_at: usize, self_closed: bool, self_shown: bool, visible: bool,
+    remote_shown_self: bool, window: bool, minimized_throws: bool, minimized: bool,
+    tab_shown: [bool], tab_closed: [bool]
+) -> i64
+  requires len(tab_shown) == len(tab_closed)
+  ensures 0 <= result && result <= 3
+  ensures (result == 3) == (!self_closed && !visible && !remote_shown_self && window && !minimized_throws && self_shown && minimized)
+  ensures (result == 2) == (!self_closed && !visible && !remote_shown_self && !window && (exists j in 0..len(tab_shown): usize(j) != self_at && tab_shown[j] && !tab_closed[j]))
+  ensures (result == 1) == (!self_closed && !visible && !remote_shown_self && !window && !(exists j in 0..len(tab_shown): usize(j) != self_at && tab_shown[j] && !tab_closed[j]) && !self_shown)
+{
+    if self_closed || visible || remote_seen(self_closed, remote_shown_self, visible) { return 0; }
+    if window {
+        if !minimized_throws && self_shown && minimized { return 3; }
+        return 0;
+    }
+    let n: usize = usize(len(tab_shown));
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n
+      invariant forall j in 0..i64(i): usize(j) == self_at || !tab_shown[j] || tab_closed[j]
+      decreases n - i
+    {
+        if i != self_at && tab_shown[i] && !tab_closed[i] { return 2; }
+        i = i + 1;
+    }
+    if self_shown { return 0; }
+    return 1;
+}
+
+pub fn shown_short_code(
+    self_at: usize, self_closed: bool, self_shown: bool, visible: bool,
+    remote_shown_self: bool, window: bool, minimized_throws: bool, minimized: bool,
+    tab_shown: [bool], tab_closed: [bool]
+) -> i64
+  requires len(tab_shown) == len(tab_closed)
+  ensures 5 <= result && result <= 12
+  ensures (result == 5) == (!self_closed && !visible && !remote_shown_self && !window && !(exists j in 0..len(tab_shown): usize(j) != self_at && tab_shown[j] && !tab_closed[j]) && !self_shown)
+  ensures (result == 6) == (!self_closed && !visible && !remote_shown_self && !window && (exists j in 0..len(tab_shown): usize(j) != self_at && tab_shown[j] && !tab_closed[j]))
+  ensures (result == 7) == (!self_closed && !visible && !remote_shown_self && window && !minimized_throws && self_shown && minimized)
+  ensures (result == 8) == (!self_closed && remote_shown_self && !visible)
+  ensures (result == 9) == (window && visible)
+  ensures (result == 10) == (window && !visible && !(!self_closed && remote_shown_self && !visible) && !(!self_closed && !visible && !remote_shown_self && !minimized_throws && self_shown && minimized))
+  ensures (result == 11) == (!window && visible)
+  ensures (result == 12) == (!window && !visible && !(!self_closed && remote_shown_self && !visible) && (self_closed || (!(exists j in 0..len(tab_shown): usize(j) != self_at && tab_shown[j] && !tab_closed[j]) && self_shown)))
+{
+    let why: i64 = hidden_why(self_at, self_closed, self_shown, visible,
+        remote_shown_self, window, minimized_throws, minimized, tab_shown, tab_closed);
+    if why == 1 { return 5; }
+    if why == 2 { return 6; }
+    if why == 3 { return 7; }
+    if remote_seen(self_closed, remote_shown_self, visible) { return 8; }
+    if window {
+        if visible { return 9; }
+        return 10;
+    }
+    if visible { return 11; }
+    return 12;
+}
+
+pub fn tab_list_line(
+    id: str, url: str, title: str, untitled: str, blank: str,
+    has_owner: bool, owner: str, session: str, agent_label: str, user_label: str,
+    shown_text: str, has_permission: bool, perm_label: str, perm_id: str,
+    perm_origin: str, perm_kinds: str, has_blocked: bool, blocked_label: str,
+    blocked_id: i64, blocked_origin: str
+) -> String ! alloc
+  requires len(id) + len(url) + len(blank) + len(title) + len(untitled) + len(agent_label) + len(user_label) + len(shown_text) + len(perm_label) + len(perm_id) + len(perm_origin) + len(perm_kinds) + len(blocked_label) + len(blocked_origin) + 60 <= 1099511627776
+  ensures len(result) >= len(id) + len(shown_text) + 16
+  ensures !has_permission && !has_blocked && len(url) == 0 && len(title) == 0 && !has_owner ==> len(result) == len(id) + len(blank) + len(untitled) + len(user_label) + len(shown_text) + 16
+  ensures !has_permission && !has_blocked && len(url) > 0 && len(title) > 0 && !has_owner ==> len(result) == len(id) + len(url) + len(title) + len(user_label) + len(shown_text) + 16
+{
+    let base: usize = usize(len(id)) + usize(len(url)) + usize(len(blank)) + usize(len(title)) + usize(len(untitled))
+        + usize(len(agent_label)) + usize(len(user_label)) + usize(len(shown_text)) + 16;
+    let pending: usize = if has_permission {
+        usize(len(perm_label)) + usize(len(perm_id)) + usize(len(perm_origin)) + usize(len(perm_kinds)) + 14
+    } else { 0 };
+    let blocked: usize = if has_blocked { usize(len(blocked_label)) + usize(len(blocked_origin)) + 30 } else { 0 };
+    let mut s: String = string_with_capacity(i64(base + pending + blocked));
+    s = string_push_str(move s, id);
+    s = string_push_str(move s, " · ");
+    if len(url) == 0 { s = string_push_str(move s, blank); } else { s = string_push_str(move s, url); }
+    s = string_push_str(move s, " · ");
+    if len(title) == 0 { s = string_push_str(move s, untitled); } else { s = string_push_str(move s, title); }
+    s = string_push_str(move s, " · ");
+    if has_owner && string_eq(owner, session) { s = string_push_str(move s, agent_label); } else { s = string_push_str(move s, user_label); }
+    s = string_push_str(move s, " · ");
+    s = string_push_str(move s, shown_text);
+    if has_permission {
+        s = string_push_str(move s, " · ");
+        s = string_push_str(move s, perm_label);
+        s = string_push_str(move s, ": ");
+        s = string_push_str(move s, perm_id);
+        s = string_push_str(move s, " · ");
+        s = string_push_str(move s, perm_origin);
+        s = string_push_str(move s, " · ");
+        s = string_push_str(move s, perm_kinds);
+    }
+    if has_blocked {
+        s = string_push_str(move s, " · ");
+        s = string_push_str(move s, blocked_label);
+        s = string_push_str(move s, ": ");
+        s = string_push_int(move s, blocked_id);
+        s = string_push_str(move s, " · ");
+        s = string_push_str(move s, blocked_origin);
+    }
+    return move s;
+}
