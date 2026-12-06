@@ -1,0 +1,548 @@
+// LMAP-NW: Lair ec8f9b03 src/backend/delegation/delivery-batch.ts, the pure decision parts, in the shape of
+// hand/batchgate.rs. Records are per-field i64 flags / codes, delivery ids are flat flag arrays with cumulative `ends`
+// (item i owns ids ends[i-1]..ends[i]); the host compares ids and keeps the objects, timers, callbacks and log lines.
+// Constants are private consts (nothing returns a bare constant: LMAPAL-G2 / LMAPIW-P1 do not apply).
+
+const CAP: i64 = 1000000000;
+const CLAUDE_SENT_LIMIT: i64 = 32;
+const CODEX_STEER_BYTES: i64 = 2097152;
+const BATCH_WAIT_MS: i64 = 90000;
+// above any Date.parse value (the TS min over no marked delegation is Infinity)
+const FAR_MS: i64 = 10000000000000000;
+// engine codes: absent / codex 0, claude 1, anything else 2
+const CODEX: i64 = 0;
+const CLAUDE: i64 = 1;
+// delegation status codes (reportframe): running 0, completed 1, failed 2, timeout 3
+const FAILED: i64 = 2;
+const TIMEOUT: i64 = 3;
+// queue item state: pending 0, held 1
+const PENDING: i64 = 0;
+// steer status: sending 0, accepted 1, delivered 2, unknown 3
+const SENDING: i64 = 0;
+const DELIVERED: i64 = 2;
+const UNKNOWN: i64 = 3;
+
+// steerDeliveries l40-56: the stop reason before composeDelivery, 0 when it goes on (1 no session, 2 closing, 3 storage
+// blocked, 4 preparing, 5 no steer target, 6 controller aborted, 7 budget halted, 8 no qualifying item, 9 Claude limit)
+pub fn steer_pre(has_session: i64, closing: i64, storage_blocked: i64, preparing: i64, has_target: i64, aborted: i64,
+                 budget_halted: i64, item_count: i64, engine: i64, steers_len: i64) -> i64
+  requires 0 <= steers_len && steers_len <= CAP
+  ensures has_session == 0 ==> result == 1
+  ensures has_session != 0 && closing != 0 ==> result == 2
+  ensures has_session != 0 && closing == 0 && storage_blocked != 0 ==> result == 3
+  ensures has_session != 0 && closing == 0 && storage_blocked == 0 && preparing != 0 ==> result == 4
+  ensures has_session != 0 && closing == 0 && storage_blocked == 0 && preparing == 0 && has_target == 0 ==> result == 5
+  ensures has_session != 0 && closing == 0 && storage_blocked == 0 && preparing == 0 && has_target != 0 && aborted != 0 ==> result == 6
+  ensures has_session != 0 && closing == 0 && storage_blocked == 0 && preparing == 0 && has_target != 0 && aborted == 0
+    && budget_halted != 0 ==> result == 7
+  ensures has_session != 0 && closing == 0 && storage_blocked == 0 && preparing == 0 && has_target != 0 && aborted == 0
+    && budget_halted == 0 && item_count == 0 ==> result == 8
+  ensures has_session != 0 && closing == 0 && storage_blocked == 0 && preparing == 0 && has_target != 0 && aborted == 0
+    && budget_halted == 0 && item_count != 0 && engine == CLAUDE && steers_len + 1 >= CLAUDE_SENT_LIMIT ==> result == 9
+  ensures has_session != 0 && closing == 0 && storage_blocked == 0 && preparing == 0 && has_target != 0 && aborted == 0
+    && budget_halted == 0 && item_count != 0 && !(engine == CLAUDE && steers_len + 1 >= CLAUDE_SENT_LIMIT) ==> result == 0
+{
+  if has_session == 0 { return 1; }
+  if closing != 0 { return 2; }
+  if storage_blocked != 0 { return 3; }
+  if preparing != 0 { return 4; }
+  if has_target == 0 { return 5; }
+  if aborted != 0 { return 6; }
+  if budget_halted != 0 { return 7; }
+  if item_count == 0 { return 8; }
+  if engine == CLAUDE && steers_len + 1 >= CLAUDE_SENT_LIMIT { return 9; }
+  return 0;
+}
+
+// steerDeliveries l60-62 after composeDelivery: 0 send, 10 nothing included, 11 Codex text over 2 MiB
+pub fn steer_post(engine: i64, included_count: i64, text_bytes: i64) -> i64
+  ensures included_count == 0 ==> result == 10
+  ensures included_count != 0 && engine == CODEX && text_bytes > CODEX_STEER_BYTES ==> result == 11
+  ensures included_count != 0 && !(engine == CODEX && text_bytes > CODEX_STEER_BYTES) ==> result == 0
+{
+  if included_count == 0 { return 10; }
+  if engine == CODEX && text_bytes > CODEX_STEER_BYTES { return 11; }
+  return 0;
+}
+
+// steerDeliveries l47-52: 1 per queue item that qualifies (pending, has a delivery list, no text, no attachments, no
+// child result among its ids, every id on the running request's budget). id_child / id_ok are the host's per-id callee answers.
+// The ids of item i are ends[i-1]..ends[i], clamped to a running maximum inside the id array.
+pub fn qualifying_items(states: [i64], has_delivery: [i64], has_text: [i64], has_attachments: [i64], ends: [i64],
+                        id_child: [i64], id_ok: [i64]) -> Vec<i64> ! alloc
+  requires len(states) <= CAP && len(has_delivery) == len(states) && len(has_text) == len(states)
+    && len(has_attachments) == len(states) && len(ends) == len(states) && len(id_child) == len(id_ok) && len(id_ok) <= CAP
+  ensures len(result) == len(states)
+  ensures forall q in 0..len(states): (result[q] == 0 || result[q] == 1)
+    && (result[q] == 1 ==> (states[q] == PENDING && has_delivery[q] != 0 && has_text[q] == 0 && has_attachments[q] == 0))
+  ensures len(id_ok) == 0 ==> (forall q in 0..len(states): (result[q] == 1)
+    == (states[q] == PENDING && has_delivery[q] != 0 && has_text[q] == 0 && has_attachments[q] == 0))
+{
+  let n: usize = usize(len(states));
+  let m: usize = usize(len(id_ok));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(states));
+  let mut prev: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(states) && m == len(id_ok) && prev <= m && len(out) == i64(i)
+    invariant len(states) == len(has_delivery) && len(states) == len(has_text) && len(states) == len(has_attachments)
+    invariant len(states) == len(ends) && len(id_child) == len(id_ok)
+    invariant forall q in 0..i64(i): (out[q] == 0 || out[q] == 1)
+      && (out[q] == 1 ==> (states[q] == PENDING && has_delivery[q] != 0 && has_text[q] == 0 && has_attachments[q] == 0))
+    invariant len(id_ok) == 0 ==> (forall q in 0..i64(i): (out[q] == 1)
+      == (states[q] == PENDING && has_delivery[q] != 0 && has_text[q] == 0 && has_attachments[q] == 0))
+    decreases n - i
+  {
+    let mut end: usize = 0;
+    if ends[i] > 0 {
+      end = usize(ends[i]);
+    }
+    if end > m {
+      end = m;
+    }
+    if end < prev {
+      end = prev;
+    }
+    let mut ok: i64 = 0;
+    if states[i] == PENDING && has_delivery[i] != 0 && has_text[i] == 0 && has_attachments[i] == 0 {
+      ok = 1;
+    }
+    let cheap: i64 = ok;
+    let mut j: usize = prev;
+    while ok != 0 && j < end
+      invariant prev <= j && j <= end && end <= m && m == len(id_ok) && len(id_child) == len(id_ok)
+      invariant ok == 0 || ok == 1
+      invariant ok == 1 ==> cheap == 1
+      invariant cheap == 1 && prev == end ==> ok == 1
+      decreases end - j
+    {
+      if id_child[j] != 0 || id_ok[j] == 0 {
+        ok = 0;
+      }
+      j = j + 1;
+    }
+    out = vec_push::<i64>(move out, ok);
+    prev = end;
+    i = i + 1;
+  }
+  return move out;
+}
+
+// steerDeliveries l68-72: per queue item `action, flag per id` (action 0 untouched, 1 rewritten with the flagged ids,
+// 2 dropped). A selected item keeps an id that is neither included nor already delivered. ends[last] must be len(included).
+pub fn queue_rewrite(selected: [i64], ends: [i64], included: [i64], undelivered: [i64]) -> Vec<i64> ! alloc
+  requires len(selected) <= CAP && len(ends) == len(selected) && len(included) == len(undelivered) && len(included) <= CAP
+  ensures len(result) >= len(selected)
+  ensures len(included) == 0 ==> len(result) == len(selected)
+{
+  let n: usize = usize(len(selected));
+  let m: usize = usize(len(included));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(selected) + len(included));
+  let mut prev: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(selected) && m == len(included) && prev <= m && len(ends) == len(selected)
+    invariant len(included) == len(undelivered) && len(out) == i64(i) + i64(prev)
+    decreases n - i
+  {
+    let mut end: usize = 0;
+    if ends[i] > 0 {
+      end = usize(ends[i]);
+    }
+    if end > m {
+      end = m;
+    }
+    if end < prev {
+      end = prev;
+    }
+    let at: usize = usize(len(out));
+    out = vec_push::<i64>(move out, 0);
+    let mut left: i64 = 0;
+    let mut j: usize = prev;
+    while j < end
+      invariant prev <= j && j <= end && end <= m && m == len(included) && len(included) == len(undelivered)
+      invariant len(out) == i64(at) + 1 + i64(j) - i64(prev) && i64(at) == i64(i) + i64(prev)
+      invariant 0 <= left && left <= i64(j) - i64(prev)
+      decreases end - j
+    {
+      let mut keep: i64 = 1;
+      if selected[i] != 0 && (included[j] != 0 || undelivered[j] == 0) {
+        keep = 0;
+      }
+      left = left + keep;
+      out = vec_push::<i64>(move out, keep);
+      j = j + 1;
+    }
+    let mut action: i64 = 0;
+    if selected[i] != 0 {
+      action = 2;
+      if left > 0 {
+        action = 1;
+      }
+    }
+    let old: i64 = replace(inout out[at], action);
+    prev = end;
+    i = i + 1;
+  }
+  return move out;
+}
+
+// acceptSteeredDelivery l127-130: same layout; an item without a delivery list stays, one with a list keeps the ids the
+// steer did not carry and is dropped when none are left (an empty list is dropped too).
+pub fn accept_rewrite(has_delivery: [i64], ends: [i64], in_steer: [i64]) -> Vec<i64> ! alloc
+  requires len(has_delivery) <= CAP && len(ends) == len(has_delivery) && len(in_steer) <= CAP
+  ensures len(result) >= len(has_delivery)
+  ensures len(in_steer) == 0 ==> len(result) == len(has_delivery)
+{
+  let n: usize = usize(len(has_delivery));
+  let m: usize = usize(len(in_steer));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(has_delivery) + len(in_steer));
+  let mut prev: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(has_delivery) && m == len(in_steer) && prev <= m && len(ends) == len(has_delivery)
+    invariant len(out) == i64(i) + i64(prev)
+    decreases n - i
+  {
+    let mut end: usize = 0;
+    if ends[i] > 0 {
+      end = usize(ends[i]);
+    }
+    if end > m {
+      end = m;
+    }
+    if end < prev {
+      end = prev;
+    }
+    let at: usize = usize(len(out));
+    out = vec_push::<i64>(move out, 0);
+    let mut left: i64 = 0;
+    let mut j: usize = prev;
+    while j < end
+      invariant prev <= j && j <= end && end <= m && m == len(in_steer)
+      invariant len(out) == i64(at) + 1 + i64(j) - i64(prev) && i64(at) == i64(i) + i64(prev)
+      invariant 0 <= left && left <= i64(j) - i64(prev)
+      decreases end - j
+    {
+      let mut keep: i64 = 1;
+      if in_steer[j] != 0 {
+        keep = 0;
+      }
+      left = left + keep;
+      out = vec_push::<i64>(move out, keep);
+      j = j + 1;
+    }
+    let mut action: i64 = 0;
+    if has_delivery[i] != 0 {
+      action = 2;
+      if left > 0 {
+        action = 1;
+      }
+    }
+    let old: i64 = replace(inout out[at], action);
+    prev = end;
+    i = i + 1;
+  }
+  return move out;
+}
+
+// holdUnconfirmedSteers l145-148 per steer: 0 skip (no delivery list or delivered), 1 record the unknown attempt and
+// hold, 2 hold only (the write handling already marked it unknown)
+pub fn hold_steers(status: [i64], has_delivery: [i64]) -> Vec<i64> ! alloc
+  requires len(status) <= CAP && len(has_delivery) == len(status)
+  ensures len(result) == len(status)
+  ensures forall q in 0..len(status): (has_delivery[q] == 0 || status[q] == DELIVERED) ==> result[q] == 0
+  ensures forall q in 0..len(status): (has_delivery[q] != 0 && status[q] != DELIVERED && status[q] != UNKNOWN) ==> result[q] == 1
+  ensures forall q in 0..len(status): (has_delivery[q] != 0 && status[q] == UNKNOWN) ==> result[q] == 2
+{
+  let n: usize = usize(len(status));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(status));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(status) && len(has_delivery) == len(status) && len(out) == i64(i)
+    invariant forall q in 0..i64(i): (has_delivery[q] == 0 || status[q] == DELIVERED) ==> out[q] == 0
+    invariant forall q in 0..i64(i): (has_delivery[q] != 0 && status[q] != DELIVERED && status[q] != UNKNOWN) ==> out[q] == 1
+    invariant forall q in 0..i64(i): (has_delivery[q] != 0 && status[q] == UNKNOWN) ==> out[q] == 2
+    decreases n - i
+  {
+    let mut verdict: i64 = 0;
+    if has_delivery[i] != 0 && status[i] != DELIVERED {
+      verdict = 1;
+      if status[i] == UNKNOWN {
+        verdict = 2;
+      }
+    }
+    out = vec_push::<i64>(move out, verdict);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// releaseSteers l172-173: 1 per step whose steer is found and still 'sending' (status -1 = no such steer)
+pub fn release_pick(status: [i64]) -> Vec<i64> ! alloc
+  requires len(status) <= CAP
+  ensures len(result) == len(status)
+  ensures forall q in 0..len(status): (result[q] == 1) == (status[q] == SENDING)
+  ensures forall q in 0..len(status): result[q] == 0 || result[q] == 1
+{
+  let n: usize = usize(len(status));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(status));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(status) && len(out) == i64(i)
+    invariant forall q in 0..i64(i): (out[q] == 1) == (status[q] == SENDING) && (out[q] == 0 || out[q] == 1)
+    decreases n - i
+  {
+    let mut f: i64 = 0;
+    if status[i] == SENDING {
+      f = 1;
+    }
+    out = vec_push::<i64>(move out, f);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// releaseSteers l174, l178, l183-184: 1 per steer that no step id names, then the kept count (0 = delete the list)
+pub fn steers_keep(is_step: [i64]) -> Vec<i64> ! alloc
+  requires len(is_step) <= CAP
+  ensures len(result) == len(is_step) + 1
+  ensures forall q in 0..len(is_step): (result[q] == 1) == (is_step[q] == 0) && (result[q] == 0 || result[q] == 1)
+  ensures 0 <= result[len(is_step)] && result[len(is_step)] <= len(is_step)
+{
+  let n: usize = usize(len(is_step));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(is_step) + 1);
+  let mut kept: i64 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(is_step) && len(out) == i64(i) && 0 <= kept && kept <= i64(i)
+    invariant forall q in 0..i64(i): (out[q] == 1) == (is_step[q] == 0) && (out[q] == 0 || out[q] == 1)
+    decreases n - i
+  {
+    let mut keep: i64 = 0;
+    if is_step[i] == 0 {
+      keep = 1;
+    }
+    kept = kept + keep;
+    out = vec_push::<i64>(move out, keep);
+    i = i + 1;
+  }
+  out = vec_push::<i64>(move out, kept);
+  return move out;
+}
+
+// waitingOf l216: 1 per delegation marked for the batch, finished, not canceled, of the asked turn (turn_ok 1 when any)
+pub fn waiting_of(wait: [i64], canceled: [i64], running: [i64], turn_ok: [i64]) -> Vec<i64> ! alloc
+  requires len(wait) <= CAP && len(canceled) == len(wait) && len(running) == len(wait) && len(turn_ok) == len(wait)
+  ensures len(result) == len(wait)
+  ensures forall q in 0..len(wait): (result[q] == 1) == (wait[q] != 0 && canceled[q] == 0 && running[q] == 0 && turn_ok[q] != 0)
+  ensures forall q in 0..len(wait): result[q] == 0 || result[q] == 1
+{
+  let n: usize = usize(len(wait));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, len(wait));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(wait) && len(canceled) == len(wait) && len(running) == len(wait) && len(turn_ok) == len(wait)
+    invariant len(out) == i64(i)
+    invariant forall q in 0..i64(i): (out[q] == 1) == (wait[q] != 0 && canceled[q] == 0 && running[q] == 0 && turn_ok[q] != 0)
+      && (out[q] == 0 || out[q] == 1)
+    decreases n - i
+  {
+    let mut f: i64 = 0;
+    if wait[i] != 0 && canceled[i] == 0 && running[i] == 0 && turn_ok[i] != 0 {
+      f = 1;
+    }
+    out = vec_push::<i64>(move out, f);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// queueReady l275-285: 0 no marked delegation (release the timer), 1 wait (turn still running, nothing failed),
+// 2 arm the timer, 3 release the timer and queue with 'rule'. turn_state: -1 no such turn, 0 running, 1 not running.
+// live_running = 1 per delegation of the turn that is running and not canceled.
+pub fn ready_verdict(marked_status: [i64], turn_state: i64, live_running: [i64]) -> i64
+  requires len(marked_status) <= CAP && len(live_running) <= CAP
+  ensures len(marked_status) == 0 ==> result == 0
+  ensures len(marked_status) > 0 && (exists q in 0..len(marked_status): marked_status[q] == FAILED || marked_status[q] == TIMEOUT)
+    ==> result == 3
+  ensures len(marked_status) > 0 && (forall q in 0..len(marked_status): marked_status[q] != FAILED && marked_status[q] != TIMEOUT)
+    && turn_state == 0 ==> result == 1
+  ensures len(marked_status) > 0 && (forall q in 0..len(marked_status): marked_status[q] != FAILED && marked_status[q] != TIMEOUT)
+    && turn_state != 0 && (exists q in 0..len(live_running): live_running[q] != 0) ==> result == 2
+  ensures len(marked_status) > 0 && (forall q in 0..len(marked_status): marked_status[q] != FAILED && marked_status[q] != TIMEOUT)
+    && turn_state != 0 && (forall q in 0..len(live_running): live_running[q] == 0) ==> result == 3
+{
+  let n: usize = usize(len(marked_status));
+  if n == 0 {
+    return 0;
+  }
+  let mut early: i64 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(marked_status) && (early == 0 || early == 1)
+    invariant early == 0 ==> (forall q in 0..i64(i): marked_status[q] != FAILED && marked_status[q] != TIMEOUT)
+    invariant early == 1 ==> (exists q in 0..i64(i): marked_status[q] == FAILED || marked_status[q] == TIMEOUT)
+    decreases n - i
+  {
+    if marked_status[i] == FAILED || marked_status[i] == TIMEOUT {
+      early = 1;
+    }
+    i = i + 1;
+  }
+  if early != 0 {
+    return 3;
+  }
+  assert forall q in 0..len(marked_status): marked_status[q] != FAILED && marked_status[q] != TIMEOUT;
+  if turn_state == 0 {
+    return 1;
+  }
+  let m: usize = usize(len(live_running));
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == len(live_running)
+    invariant forall q in 0..i64(k): live_running[q] == 0
+    invariant forall q in 0..len(marked_status): marked_status[q] != FAILED && marked_status[q] != TIMEOUT
+    decreases m - k
+  {
+    if live_running[k] != 0 {
+      return 2;
+    }
+    k = k + 1;
+  }
+  return 3;
+}
+
+// queue l294-296: 0 not ended, 1 ended, 2 ended and waiting (failed and the recovery names it). how: rule 0, pending 1
+pub fn queue_ended(how: i64, has_last: i64, last_running: i64, last_completed: i64, last_failed: i64, recovery_matches: i64) -> i64
+  ensures (how != 0 || has_last == 0 || last_running != 0 || last_completed != 0) ==> result == 0
+  ensures !(how != 0 || has_last == 0 || last_running != 0 || last_completed != 0) && last_failed != 0 && recovery_matches != 0 ==> result == 2
+  ensures !(how != 0 || has_last == 0 || last_running != 0 || last_completed != 0) && !(last_failed != 0 && recovery_matches != 0) ==> result == 1
+{
+  if how != 0 || has_last == 0 || last_running != 0 || last_completed != 0 {
+    return 0;
+  }
+  if last_failed != 0 && recovery_matches != 0 {
+    return 2;
+  }
+  return 1;
+}
+
+// queue l298-302: held + 2 * source (0 none, 1 budget hold, 2 ended hold) + 8 * (pass the recovery origin);
+// budget_index is the first item the budget holds (-1 none), ended is queue_ended's code
+pub fn queue_hold(ended: i64, budget_index: i64) -> i64
+  requires 0 <= ended && ended <= 2
+  ensures budget_index >= 0 ==> result == 3
+  ensures budget_index < 0 && ended == 0 ==> result == 0
+  ensures budget_index < 0 && ended == 1 ==> result == 5
+  ensures budget_index < 0 && ended == 2 ==> result == 13
+{
+  if budget_index >= 0 {
+    return 3;
+  }
+  if ended == 0 {
+    return 0;
+  }
+  if ended == 2 {
+    return 13;
+  }
+  return 5;
+}
+
+// queue l304-305: 1 when a held item was really added
+pub fn announce_fresh(held: i64, before: i64, after: i64) -> i64
+  ensures (held != 0 && after > before) ==> result == 1
+  ensures !(held != 0 && after > before) ==> result == 0
+{
+  if held != 0 && after > before {
+    return 1;
+  }
+  return 0;
+}
+
+// runEnded l240-244: 0 the turn completed (queueReady), 1 release the session timers (nothing marked), 2 release and queue 'pending'
+pub fn run_end_path(turn_completed: i64, marked_count: i64) -> i64
+  ensures turn_completed != 0 ==> result == 0
+  ensures turn_completed == 0 && marked_count > 0 ==> result == 2
+  ensures turn_completed == 0 && marked_count <= 0 ==> result == 1
+{
+  if turn_completed != 0 {
+    return 0;
+  }
+  if marked_count > 0 {
+    return 2;
+  }
+  return 1;
+}
+
+// arm l335-337: delay in ms. turn_ms 0 when the turn has no usable completedAt; marked_ms 0 (NaN or absent) means now.
+// A negative or huge Date.parse value cannot overflow: first starts at FAR_MS and the sum is bounded by turn_ms and FAR_MS.
+pub fn timer_delay(turn_ms: i64, marked_ms: [i64], now_ms: i64) -> i64
+  requires len(marked_ms) <= CAP
+  requires -FAR_MS <= turn_ms && turn_ms <= FAR_MS && -FAR_MS <= now_ms && now_ms <= FAR_MS
+  ensures result >= 0
+{
+  let n: usize = usize(len(marked_ms));
+  let mut first: i64 = FAR_MS;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(marked_ms) && -FAR_MS <= now_ms && now_ms <= FAR_MS
+    invariant first <= FAR_MS && (first == FAR_MS || i > 0)
+    decreases n - i
+  {
+    let mut at: i64 = marked_ms[i];
+    if at == 0 {
+      at = now_ms;
+    }
+    if at < first {
+      first = at;
+    }
+    i = i + 1;
+  }
+  let mut base: i64 = first;
+  if turn_ms > first {
+    base = turn_ms;
+  }
+  let delay: i64 = base + BATCH_WAIT_MS - now_ms;
+  if delay < 0 {
+    return 0;
+  }
+  return delay;
+}
+
+// expire l347-352: 0 queue with 'rule' and send, 1 no session or closing, 2 nothing marked, 3 the turn is running again
+pub fn expire_verdict(has_session: i64, closing: i64, marked_count: i64, turn_state: i64) -> i64
+  ensures (has_session == 0 || closing != 0) ==> result == 1
+  ensures has_session != 0 && closing == 0 && marked_count == 0 ==> result == 2
+  ensures has_session != 0 && closing == 0 && marked_count != 0 && turn_state == 0 ==> result == 3
+  ensures has_session != 0 && closing == 0 && marked_count != 0 && turn_state != 0 ==> result == 0
+{
+  if has_session == 0 || closing != 0 {
+    return 1;
+  }
+  if marked_count == 0 {
+    return 2;
+  }
+  if turn_state == 0 {
+    return 3;
+  }
+  return 0;
+}
+
+// afterQueued l330: 1 when the steer and drain calls follow (send and the state is pending)
+pub fn drain_after(held: i64, send: i64) -> i64
+  ensures (send != 0 && held == 0) ==> result == 1
+  ensures !(send != 0 && held == 0) ==> result == 0
+{
+  if send != 0 && held == 0 {
+    return 1;
+  }
+  return 0;
+}
