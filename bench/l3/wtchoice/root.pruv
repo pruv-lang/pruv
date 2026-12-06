@@ -1,0 +1,185 @@
+pub struct KnownFolder {
+    state: i64,
+    lookup: bool,
+}
+
+pub struct NameRange {
+    start: usize,
+    end: usize,
+}
+
+pub struct Isolation {
+    kind: i64,
+    send_base: bool,
+}
+
+pub fn chat_folder_root(host_supports: bool, path: str, root: str, has_project: bool) -> bool
+    ensures result == (host_supports && len(root) != 0 && string_eq(path, root) && !has_project)
+{
+    if !host_supports {
+        return false;
+    }
+    return len(root) != 0 && string_eq(path, root) && !has_project;
+}
+
+pub fn place_for(is_root: bool, chosen_here: bool) -> i64
+    ensures result == 1 ==> is_root && chosen_here
+    ensures result == 0 || result == 1
+    ensures !(is_root && chosen_here) ==> result == 0
+{
+    return if is_root && chosen_here { 1 } else { 0 };
+}
+
+pub fn known_folder(has_snap: bool, path_empty: bool, memo: i64, refreshing: bool,
+                    has_value: bool, age: i64) -> KnownFolder
+    ensures has_snap ==> result.state == 2 && !result.lookup
+    ensures !has_snap && path_empty ==> result.state == 1 && !result.lookup
+    ensures !has_snap && !path_empty && memo == 0 ==> result.state == 0 && result.lookup
+    ensures !has_snap && !path_empty && memo == 1 ==> result.state == 0 && !result.lookup
+    ensures !has_snap && !path_empty && memo != 0 && memo != 1 && has_value ==> result.state == 2
+    ensures !has_snap && !path_empty && memo != 0 && memo != 1 && !has_value ==> result.state == 1
+    ensures !has_snap && !path_empty && memo != 0 && memo != 1 ==> (result.lookup == (!refreshing && age > 10000))
+{
+    if has_snap {
+        return KnownFolder { state: 2, lookup: false };
+    }
+    if path_empty {
+        return KnownFolder { state: 1, lookup: false };
+    }
+    if memo == 0 {
+        return KnownFolder { state: 0, lookup: true };
+    }
+    if memo == 1 {
+        return KnownFolder { state: 0, lookup: false };
+    }
+    return KnownFolder {
+        state: if has_value { 2 } else { 1 },
+        lookup: !refreshing && age > 10000,
+    };
+}
+
+pub fn folder_kind(state: i64, missing: bool, worktree: bool, branch: str, commit: str) -> i64
+    ensures state == 0 ==> result == 3
+    ensures state != 0 && state != 2 ==> result == 2
+    ensures state == 2 && (missing || worktree) ==> result == 2
+    ensures state == 2 && !missing && !worktree && (len(branch) != 0 || len(commit) != 0) ==> result == 0
+    ensures state == 2 && !missing && !worktree && len(branch) == 0 && len(commit) == 0 ==> result == 1
+{
+    if state != 2 {
+        return if state == 0 { 3 } else { 2 };
+    }
+    if missing || worktree {
+        return 2;
+    }
+    return if len(branch) != 0 || len(commit) != 0 { 0 } else { 1 };
+}
+
+pub fn git_folder(kind: i64) -> bool
+    ensures result == (kind == 0)
+{
+    return kind == 0;
+}
+
+pub fn plain_folder(kind: i64) -> bool
+    ensures result == (kind == 1)
+{
+    return kind == 1;
+}
+
+pub fn folder_name(path: str) -> NameRange
+    ensures is_char_boundary(path, i64(result.start)) && is_char_boundary(path, i64(result.end))
+    ensures result.start <= result.end && result.end <= usize(len(path))
+    ensures len(path) > 0 ==> result.start < result.end
+    ensures result.start == 0 || path[i64(result.start) - 1] == 47 || path[i64(result.start) - 1] == 92
+    ensures forall k in i64(result.end)..len(path): path[k] == 47 || path[k] == 92
+    ensures (forall k in i64(result.start)..i64(result.end): path[k] != 47 && path[k] != 92) || (result.start == 0 && result.end == usize(len(path)) && (forall k in 0..len(path): path[k] == 47 || path[k] == 92))
+{
+    let bytes: ref [u8] = str_bytes(path);
+    let mut i: usize = usize(len(bytes));
+    let mut end: usize = i;
+    while i > 0
+        invariant i <= end && end <= usize(len(path))
+        invariant forall k in i64(end)..len(path): path[k] == 47 || path[k] == 92
+        invariant forall k in i64(i)..i64(end): path[k] != 47 && path[k] != 92
+        decreases i64(i)
+    {
+        i = i - 1;
+        let byte: u8 = bytes[i];
+        if byte == b'/' || byte == b'\\' {
+            if i + 1 < end {
+                return NameRange { start: i + 1, end: end };
+            }
+            end = i;
+        }
+    }
+    if end == 0 {
+        return NameRange { start: 0, end: usize(len(bytes)) };
+    }
+    return NameRange { start: 0, end: end };
+}
+
+pub fn current_branch_source(state: i64, has_branch: bool, has_commit: bool) -> i64
+    ensures state != 2 ==> result == 2
+    ensures state == 2 && has_branch ==> result == 0
+    ensures state == 2 && !has_branch && has_commit ==> result == 1
+    ensures state == 2 && !has_branch && !has_commit ==> result == 2
+{
+    if state != 2 {
+        return 2;
+    }
+    if has_branch {
+        return 0;
+    }
+    return if has_commit { 1 } else { 2 };
+}
+
+pub fn place_choice(saved: i64, kind: i64) -> i64
+    ensures saved == 1 && kind == 0 ==> result == 1
+    ensures saved == 2 && kind == 1 ==> result == 2
+    ensures !(saved == 1 && kind == 0) && !(saved == 2 && kind == 1) ==> result == 0
+{
+    if saved == 1 && kind == 0 {
+        return 1;
+    }
+    if saved == 2 && kind == 1 {
+        return 2;
+    }
+    return 0;
+}
+
+pub fn base_stale(has_known: bool, loading: bool, age: i64) -> bool
+    ensures result == (!loading && (!has_known || age > 10000))
+{
+    return !loading && (!has_known || age > 10000);
+}
+
+pub fn base_fresh(has_known: bool, loading: bool, age: i64) -> bool
+    ensures result == (has_known && !loading && age <= 10000)
+{
+    return has_known && !loading && age <= 10000;
+}
+
+pub fn base_choice_op(name: str, current: str) -> i64
+    ensures string_eq(name, current) ==> result == 0
+    ensures !string_eq(name, current) ==> result == 1
+{
+    return if string_eq(name, current) { 0 } else { 1 };
+}
+
+pub fn isolation_for(is_root: bool, choice: i64, base_nonempty: bool, base_listed: bool) -> Isolation
+    ensures is_root || (choice != 1 && choice != 2) ==> result.kind == 0
+    ensures !is_root && choice == 2 ==> result.kind == 1
+    ensures !is_root && choice == 1 ==> result.kind == 2
+    ensures result.send_base == (!is_root && choice == 1 && base_nonempty && base_listed)
+{
+    if is_root {
+        return Isolation { kind: 0, send_base: false };
+    }
+    if choice == 2 {
+        return Isolation { kind: 1, send_base: false };
+    }
+    if choice != 1 {
+        return Isolation { kind: 0, send_base: false };
+    }
+    return Isolation { kind: 2, send_base: base_nonempty && base_listed };
+}
