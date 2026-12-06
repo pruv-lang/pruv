@@ -1,0 +1,305 @@
+fn utf16_units(text: str) -> i64
+  ensures 0 <= result && result <= 2 * len(text)
+  ensures (forall k in 0..len(text): text[k] < 128) ==> result == len(text)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut units: i64 = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      invariant 0 <= units && units <= 2 * i64(i)
+      invariant (forall k in 0..len(text): text[k] < 128) ==> units == i64(i)
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte < 128 || byte >= 192 {
+            units = units + 1;
+            if byte >= 240 { units = units + 1; }
+        }
+        i = i + 1;
+    }
+    return units;
+}
+
+pub fn row_units(url: str, title: str) -> i64
+  ensures 64 <= result && result <= 64 + 2 * (len(url) + len(title))
+  ensures ((forall k in 0..len(url): url[k] < 128) && (forall k in 0..len(title): title[k] < 128)) ==> result == 64 + len(url) + len(title)
+{
+    return utf16_units(url) + utf16_units(title) + 64;
+}
+
+pub fn clip_title(title: str) -> i64
+  ensures 0 <= result && result <= len(title)
+  ensures len(title) <= 150 ==> result == len(title)
+  ensures (forall k in 0..len(title): title[k] < 128) ==> (result == len(title) || result == 300)
+  ensures (forall k in 0..len(title): title[k] < 128) && len(title) > 300 ==> result == 300
+{
+    let bytes: ref [u8] = str_bytes(title);
+    let mut units: i64 = 0;
+    let mut i: usize = 0;
+    while i < usize(len(bytes))
+      invariant i <= usize(len(bytes))
+      invariant 0 <= units && units <= 300 && units <= 2 * i64(i)
+      invariant (forall k in 0..len(title): title[k] < 128) ==> units == i64(i)
+      decreases usize(len(bytes)) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte < 128 || byte >= 192 {
+            units = units + 1;
+            if byte >= 240 { units = units + 1; }
+            if units > 300 { return i64(i); }
+        }
+        i = i + 1;
+    }
+    return i64(i);
+}
+
+pub fn keep_rows(units: [i64], dropped: [bool]) -> Vec<i64> ! alloc
+  requires len(units) == len(dropped) && len(units) < 1099511627776
+  ensures 1 <= len(result) && len(result) <= len(units) + 1
+  ensures len(result) == 1 + count(k in 0..len(units): !dropped[k])
+  ensures len(units) > 0 && !dropped[0] ==> len(result) >= 2 && result[1] == 0
+  ensures len(units) == 1 ==> (dropped[0] && len(result) == 1) || (!dropped[0] && len(result) == 2)
+  ensures len(units) == 0 ==> result[0] == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(units) + 1);
+    out = vec_push::<i64>(move out, 0);
+    let mut total: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(units)
+      invariant 0 <= i && i <= len(units) && 1 <= len(out) && len(out) <= i + 1
+      invariant len(out) == 1 + count(k in 0..i: !dropped[k])
+      invariant i > 0 && !dropped[0] ==> len(out) >= 2 && out[1] == 0
+      invariant len(units) == 1 && i == 1 ==> (dropped[0] && len(out) == 1) || (!dropped[0] && len(out) == 2)
+      invariant i == 0 ==> total == 0
+      decreases len(units) - i
+    {
+        if !dropped[i] {
+            total = wrapping_add(total, units[i]);
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    let _old: i64 = replace(inout out[0], total);
+    return move out;
+}
+
+pub fn expire_count(ats: [i64], cutoff: i64) -> i64
+  ensures 0 <= result && result <= len(ats)
+  ensures forall j in 0..result: ats[j] < cutoff
+  ensures result < len(ats) ==> ats[result] >= cutoff
+{
+    let mut i: i64 = 0;
+    while i < len(ats) && ats[i] < cutoff
+      invariant 0 <= i && i <= len(ats)
+      invariant forall j in 0..i: ats[j] < cutoff
+      decreases len(ats) - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn max_rows() -> i64 { return 10000; }
+fn target_rows() -> i64 { return 9000; }
+fn max_units() -> i64 { return 8388608; }
+fn target_units() -> i64 { return 7340032; }
+
+pub fn limit_drop(units: [i64]) -> i64
+  ensures 0 <= result && result <= len(units)
+  ensures len(units) > 10000 ==> len(units) - result <= 9000
+  ensures result > 0 ==> len(units) - result <= 9000
+  ensures len(units) == 1 && units[0] <= 8388608 ==> result == 0
+  ensures len(units) == 1 && units[0] > 8388608 ==> result == 1
+{
+    let n: i64 = len(units);
+    if n == 0 { return 0; }
+    let mut bytes: i64 = units[0];
+    let mut i: i64 = 1;
+    while i < n
+      invariant 1 <= i && i <= n
+      invariant n == 1 && i == 1 ==> bytes == units[0]
+      decreases n - i
+    {
+        bytes = wrapping_add(bytes, units[i]);
+        i = i + 1;
+    }
+    if n <= max_rows() && bytes <= max_units() { return 0; }
+    let mut drop: i64 = 0;
+    while drop < n
+      invariant 0 <= drop && drop <= n
+      invariant n == 1 && drop == 0 ==> bytes > 8388608
+      decreases n - drop
+    {
+        if n - drop <= target_rows() && bytes <= target_units() { return drop; }
+        bytes = wrapping_add(bytes, wrapping_mul(units[drop], -1));
+        drop = drop + 1;
+    }
+    return drop;
+}
+
+pub struct Replay { out: Vec<i64>, header: bool, file_lines: i64, need_rewrite: bool }
+
+pub fn replay(kinds: [i64], ok: [bool], ids: Vec<String>, ats: [i64], cutoff: i64, ends_newline: bool) -> Replay ! alloc
+  requires len(kinds) == len(ok) && len(kinds) == len(ids) && len(kinds) == len(ats)
+  requires len(kinds) < 1073741824
+  ensures len(result.out) == len(kinds)
+  ensures !result.header ==> result.file_lines == 0 && result.need_rewrite
+  ensures len(kinds) > 0 && kinds[0] == 1 ==> result.header && result.out[0] == -2
+  ensures !ends_newline ==> result.need_rewrite
+{
+    let n: i64 = len(kinds);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, n);
+    let mut by_id: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    let mut header: bool = false;
+    let mut damaged: bool = !ends_newline;
+    let mut stopped: bool = false;
+    let mut file_lines: i64 = 0;
+    let mut kept: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(out) == i
+      invariant 0 <= kept && kept <= file_lines && file_lines <= i
+      invariant len(by_id) <= kept
+      invariant !header ==> file_lines == 0
+      invariant stopped ==> !header
+      invariant !ends_newline ==> damaged
+      invariant i == 0 ==> !header && !stopped
+      invariant i > 0 && kinds[0] == 1 ==> header && out[0] == -2
+      invariant forall j in 0..n: is_some(map_lookup::<ref str, i64>(by_id, ids[j])) ==>
+        (0 <= some_val(map_lookup::<ref str, i64>(by_id, ids[j])) &&
+         some_val(map_lookup::<ref str, i64>(by_id, ids[j])) < i &&
+         kinds[some_val(map_lookup::<ref str, i64>(by_id, ids[j]))] == 2)
+      decreases n - i
+    {
+        let kind: i64 = kinds[i];
+        let mut code: i64 = -2;
+        if stopped {
+            code = -3;
+        } else if kind == 0 {
+            damaged = true;
+            code = -1;
+        } else if !header {
+            if kind == 1 {
+                header = true;
+            } else {
+                stopped = true;
+                code = -3;
+            }
+        } else {
+            file_lines = file_lines + 1;
+            let id: ref str = vec_get::<String>(ids, i);
+            if kind == 2 {
+                if !ok[i] || map_contains::<ref str, i64>(by_id, id) || ats[i] < cutoff {
+                    damaged = true;
+                    code = -1;
+                } else {
+                    by_id = map_insert::<ref str, i64>(move by_id, id, i);
+                    kept = kept + 1;
+                    code = i;
+                }
+            } else if kind == 3 {
+                if ok[i] {
+                    match map_get::<ref str, i64>(by_id, id) {
+                        Some(row) => {
+                            let _old: i64 = replace(inout out[row], i);
+                        }
+                        None => {}
+                    }
+                }
+            } else {
+                damaged = true;
+                code = -1;
+            }
+        }
+        out = vec_push::<i64>(move out, code);
+        i = i + 1;
+    }
+    return Replay { out: move out, header: header, file_lines: file_lines,
+                    need_rewrite: !header || damaged || file_lines > kept * 2 };
+}
+
+pub fn remove_by_ids(row_ids: Vec<String>, wanted: Vec<String>) -> Vec<i64> ! alloc
+  requires len(wanted) < 1073741824 && len(row_ids) < 1099511627776
+  ensures len(result) <= len(row_ids)
+  ensures len(result) == 0 || (0 <= result[0] && result[0] < len(row_ids))
+{
+    let mut set: HashSet<ref str> = set_new::<ref str>();
+    let mut i: i64 = 0;
+    while i < len(wanted)
+      invariant 0 <= i && i <= len(wanted) && len(set) <= i
+      decreases len(wanted) - i
+    {
+        let _fresh: bool = set_insert::<ref str>(inout set, vec_get::<String>(wanted, i));
+        i = i + 1;
+    }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    i = 0;
+    while i < len(row_ids)
+      invariant 0 <= i && i <= len(row_ids) && len(out) <= i
+      invariant len(out) == 0 || (0 <= out[0] && out[0] < i)
+      decreases len(row_ids) - i
+    {
+        if set_contains::<ref str>(set, vec_get::<String>(row_ids, i)) {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn range_ms(range: i64) -> i64
+  ensures 3600000 <= result && result <= 2419200000
+{
+    if range == 0 { return 3600000; }
+    if range == 1 { return 86400000; }
+    if range == 2 { return 604800000; }
+    return 2419200000;
+}
+
+pub fn remove_by_range(whos: [i64], ats: [i64], who: i64, range: i64, now: i64) -> Vec<i64> ! alloc
+  requires len(whos) == len(ats) && len(ats) < 1099511627776 && 0 <= now
+  requires 0 <= who && who <= 2 && 0 <= range && range <= 4
+  ensures len(result) <= len(ats)
+  ensures range == 4 && who == 0 ==> len(result) == len(ats)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(ats)
+{
+    let mut from_at: i64 = -9223372036854775807 - 1;
+    if range != 4 { from_at = now - range_ms(range); }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(ats)
+      invariant 0 <= i && i <= len(ats) && len(out) <= i
+      invariant range == 4 ==> from_at == -9223372036854775807 - 1
+      invariant range == 4 && who == 0 ==> len(out) == i
+      invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i
+      decreases len(ats) - i
+    {
+        if (who == 0 || whos[i] == who) && ats[i] >= from_at {
+            out = vec_push::<i64>(move out, i);
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn remove_outcome(broken: bool, selected: i64, need_rewrite: bool, buffered: bool) -> i64
+  requires selected >= 0
+  ensures (result == 0) == (broken && selected == 0)
+  ensures (result == 1) == (broken && selected > 0)
+  ensures (result == 2) == (!broken && selected == 0 && !need_rewrite && !buffered)
+  ensures (result == 3) == (!broken && selected == 0 && (need_rewrite || buffered))
+  ensures (result == 4) == (!broken && selected > 0)
+{
+    if broken {
+        if selected == 0 { return 0; }
+        return 1;
+    }
+    if selected == 0 {
+        if !need_rewrite && !buffered { return 2; }
+        return 3;
+    }
+    return 4;
+}
