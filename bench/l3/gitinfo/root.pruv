@@ -1,0 +1,303 @@
+fn space(b: i64) -> bool
+    ensures result == (b == 32 || (9 <= b && b <= 13))
+{
+    return b == 32 || (9 <= b && b <= 13);
+}
+
+fn trim_start(t: str, lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, lo)
+    ensures lo <= result && result <= hi && is_char_boundary(t, result)
+    ensures lo < hi && t[lo] > 32 ==> result == lo
+{
+    let mut i: i64 = lo;
+    while i < hi && space(t[i])
+        invariant lo <= i && i <= hi && is_char_boundary(t, i)
+        invariant lo < hi && t[lo] > 32 ==> i == lo
+        decreases hi - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn trim_end(t: str, lo: i64, hi: i64) -> i64
+    requires 0 <= lo && lo <= hi && hi <= len(t) && is_char_boundary(t, hi)
+    ensures lo <= result && result <= hi && is_char_boundary(t, result)
+    ensures lo < hi && t[hi - 1] > 32 ==> result == hi
+{
+    let mut i: i64 = hi;
+    while i > lo && space(t[i - 1])
+        invariant lo <= i && i <= hi && is_char_boundary(t, i)
+        invariant lo < hi && t[hi - 1] > 32 ==> i == hi
+        decreases i - lo
+    {
+        i = i - 1;
+    }
+    return i;
+}
+
+fn line_end(t: str) -> i64
+    ensures 0 <= result && result <= len(t) && is_char_boundary(t, result)
+    ensures len(t) == 1 && t[0] != 10 ==> result == 1
+{
+    let mut i: i64 = 0;
+    while i < len(t)
+        invariant 0 <= i && i <= len(t)
+        decreases len(t) - i
+    {
+        if t[i] == 10 { return i; }
+        i = i + 1;
+    }
+    return len(t);
+}
+
+pub fn has_first_line(regular: bool, size: i64) -> i64
+    requires 0 <= size
+    ensures result == 1 || result == 0
+    ensures (result == 1) == (regular && size <= 4096)
+{
+    if regular && size <= 4096 { return 1; }
+    return 0;
+}
+
+pub fn first_line(t: str, regular: bool, size: i64) -> String ! alloc
+    requires 0 <= size
+    ensures (!regular || size > 4096) ==> len(result) == 0
+    ensures regular && size <= 4096 && len(t) == 1 && t[0] > 32 ==> len(result) == 1 && result[0] == t[0]
+{
+    if has_first_line(regular, size) == 0 { return string_new(); }
+    let end: i64 = line_end(t);
+    let lo: i64 = trim_start(t, 0, end);
+    let hi: i64 = trim_end(t, lo, end);
+    return string_from(subview(t, lo, hi));
+}
+
+fn hex(b: i64) -> bool
+    ensures result == ((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102))
+{
+    return (48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102);
+}
+
+// HEAD and gitdir receive the trimmed first line.
+fn head_span(t: str) -> (i64, i64, i64)
+    ensures 0 <= result.0 && result.0 <= 2
+    ensures 0 <= result.1 && result.1 <= result.2 && result.2 <= len(t)
+    ensures is_char_boundary(t, result.1) && is_char_boundary(t, result.2)
+    ensures (result.0 == 0) == (result.1 == result.2)
+    ensures result.0 == 2 ==> result.1 == 0 && result.2 == 7
+    ensures len(t) == 40 && (forall k in 0..40: t[k] == 65) ==> result.0 == 2
+    ensures len(t) < 4 ==> result.0 == 0
+    ensures len(t) == 5 && t[0] == 114 && t[1] == 101 && t[2] == 102 && t[3] == 58 && t[4] == 120 ==> result.0 == 1 && result.1 == 4 && result.2 == 5
+{
+    let n: i64 = len(t);
+    if n >= 4 && eq_range(t, 0, "ref:", 0, 4) {
+        assert t[3] == 58;
+        let mut lo: i64 = trim_start(t, 4, n);
+        let hi: i64 = trim_end(t, lo, n);
+        if hi - lo >= 11 && eq_range(t, lo, "refs/heads/", 0, 11) {
+            assert t[lo + 10] == 47;
+            lo = lo + 11;
+        }
+        if lo == hi { return (0, 0, 0); }
+        return (1, lo, hi);
+    }
+    if n < 40 { return (0, 0, 0); }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n
+        invariant i > 6 ==> t[6] < 128
+        decreases n - i
+    {
+        if !hex(t[i]) { return (0, 0, 0); }
+        i = i + 1;
+    }
+    return (2, 0, 7);
+}
+
+pub fn head_kind(t: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures len(t) == 40 && (forall k in 0..40: t[k] == 65) ==> result == 2
+    ensures len(t) < 4 ==> result == 0
+    ensures len(t) == 5 && t[0] == 114 && t[1] == 101 && t[2] == 102 && t[3] == 58 && t[4] == 120 ==> result == 1
+{
+    let span: (i64, i64, i64) = head_span(t);
+    return span.0;
+}
+
+pub fn head_branch(t: str) -> String ! alloc
+    ensures len(t) == 40 && (forall k in 0..40: t[k] == 65) ==> len(result) == 7 && (forall k in 0..7: result[k] == t[k])
+    ensures len(t) < 4 ==> len(result) == 0
+    ensures len(t) == 5 && t[0] == 114 && t[1] == 101 && t[2] == 102 && t[3] == 58 && t[4] == 120 ==> len(result) == 1 && result[0] == 120
+{
+    let span: (i64, i64, i64) = head_span(t);
+    return string_from(subview(t, span.1, span.2));
+}
+
+fn linked_start(t: str) -> i64
+    requires len(t) <= 1048576
+    ensures 0 <= result && result <= len(t)
+    ensures result > 0 ==> result < len(t) && is_char_boundary(t, result)
+    ensures len(t) <= 7 ==> result == 0
+    ensures len(t) == 8 && t[0] == 103 && t[1] == 105 && t[2] == 116 && t[3] == 100 && t[4] == 105 && t[5] == 114 && t[6] == 58 && t[7] == 120 ==> result == 7
+{
+    let n: i64 = len(t);
+    if n <= 7 || !eq_range(t, 0, "gitdir:", 0, 7) { return 0; }
+    assert t[6] == 58;
+    let lo: i64 = trim_start(t, 7, n);
+    if lo == n { return 0; }
+    let mut i: i64 = lo;
+    while i < n
+        invariant lo <= i && i <= n
+        decreases n - i
+    {
+        if t[i] == 10 || t[i] == 13 { return 0; }
+        if i + 2 < n && t[i] == 226 && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169) { return 0; }
+        i = i + 1;
+    }
+    return lo;
+}
+
+pub fn has_linked_gitdir(t: str) -> i64
+    requires len(t) <= 1048576
+    ensures result == 0 || result == 1
+    ensures len(t) <= 7 ==> result == 0
+    ensures len(t) == 8 && t[0] == 103 && t[1] == 105 && t[2] == 116 && t[3] == 100 && t[4] == 105 && t[5] == 114 && t[6] == 58 && t[7] == 120 ==> result == 1
+{
+    if linked_start(t) == 0 { return 0; }
+    return 1;
+}
+
+pub fn linked_gitdir(t: str) -> String ! alloc
+    requires len(t) <= 1048576
+    ensures len(t) <= 7 ==> len(result) == 0
+    ensures len(t) == 8 && t[0] == 103 && t[1] == 105 && t[2] == 116 && t[3] == 100 && t[4] == 105 && t[5] == 114 && t[6] == 58 && t[7] == 120 ==> len(result) == 1 && result[0] == 120
+{
+    let lo: i64 = linked_start(t);
+    if lo == 0 { return string_new(); }
+    let hi: i64 = trim_end(t, lo, len(t));
+    return string_from(subview(t, lo, hi));
+}
+
+fn sep(b: i64, win: i64) -> bool
+    ensures result == (b == 47 || (win == 1 && b == 92))
+{
+    return b == 47 || (win == 1 && b == 92);
+}
+
+fn drive(t: str, win: i64) -> i64
+    ensures result == 0 || (result == 2 && result <= len(t) && t[1] == 58)
+    ensures is_char_boundary(t, result)
+{
+    if win == 1 && len(t) >= 2 && t[1] == 58 &&
+        ((65 <= t[0] && t[0] <= 90) || (97 <= t[0] && t[0] <= 122)) { return 2; }
+    return 0;
+}
+
+fn basename_span(t: str, win: i64) -> (i64, i64)
+    ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(t)
+    ensures is_char_boundary(t, result.0) && is_char_boundary(t, result.1)
+    ensures len(t) == 1 && t[0] > 32 && t[0] != 47 && (win != 1 || t[0] != 92) ==> result.0 == 0 && result.1 == 1
+{
+    let base: i64 = drive(t, win);
+    let mut hi: i64 = len(t);
+    while hi > base && sep(t[hi - 1], win)
+        invariant base <= hi && hi <= len(t) && is_char_boundary(t, hi)
+        invariant len(t) == 1 && t[0] > 32 && t[0] != 47 && (win != 1 || t[0] != 92) ==> hi == 1
+        decreases hi - base
+    {
+        hi = hi - 1;
+    }
+    let mut lo: i64 = hi;
+    while lo > base && !sep(t[lo - 1], win)
+        invariant base <= lo && lo <= hi
+        decreases lo - base
+    {
+        lo = lo - 1;
+    }
+    return (lo, hi);
+}
+
+// Count the server/share separators before a normalized UNC basename.
+fn unc_cuts(t: str, stop: i64, win: i64) -> i64
+    requires 2 <= stop && stop <= len(t)
+    ensures 0 <= result && result <= 2
+{
+    let mut count: i64 = 0;
+    let mut i: i64 = 2;
+    while i < stop && count < 2
+        invariant 2 <= i && i <= stop && 0 <= count && count <= 2
+        decreases stop - i
+    {
+        if sep(t[i], win) { count = count + 1; }
+        i = i + 1;
+    }
+    return count;
+}
+
+pub fn repo_root(t: str, win: i64) -> String ! alloc
+    requires 0 <= win && win <= 1
+    ensures len(result) <= len(t)
+    ensures len(t) < 4 ==> len(result) == len(t) && (forall k in 0..len(t): result[k] == t[k])
+{
+    let span: (i64, i64) = basename_span(t, win);
+    let lo: i64 = span.0;
+    if span.1 - lo != 4 || !eq_range(t, lo, ".git", 0, 4) { return string_from(t); }
+    if win == 1 && lo >= 3 && sep(t[0], win) && sep(t[1], win) {
+        let cuts: i64 = unc_cuts(t, lo - 1, win);
+        if cuts == 0 { return string_from(t); }
+        if cuts == 1 { return string_from(subview(t, 0, lo)); }
+    }
+    if lo == 1 || (lo == 3 && drive(t, win) == 2) { return string_from(subview(t, 0, lo)); }
+    if lo > 0 && is_char_boundary(t, lo - 1) { return string_from(subview(t, 0, lo - 1)); }
+    return string_from(t);
+}
+
+pub fn repo_name(t: str, win: i64) -> String ! alloc
+    requires 0 <= win && win <= 1
+    ensures len(result) <= len(t)
+    ensures len(t) == 1 && t[0] > 32 && t[0] != 47 && (win != 1 || t[0] != 92) ==> len(result) == 1 && result[0] == t[0]
+{
+    let span: (i64, i64) = basename_span(t, win);
+    let lo: i64 = span.0;
+    let hi: i64 = span.1;
+    if hi - lo >= 4 && eq_range(t, hi - 4, ".git", 0, 4) {
+        assert t[hi - 4] == 46;
+        return string_from(subview(t, lo, hi - 4));
+    }
+    return string_from(subview(t, lo, hi));
+}
+
+pub fn repo_key(t: str, win: i64) -> String ! alloc
+    requires 0 <= win && win <= 1 && len(t) <= 1048576
+    ensures len(result) == len(t)
+    ensures win == 0 ==> (forall k in 0..len(t): result[k] == t[k])
+{
+    if win == 0 { return string_from(t); }
+    let mut out: String = string_new();
+    let mut lo: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(t)
+        invariant 0 <= lo && lo <= i && i <= len(t) && is_char_boundary(t, lo)
+        invariant len(out) == lo
+        decreases len(t) - i
+    {
+        if 65 <= t[i] && t[i] <= 90 {
+            out = string_push_str(move out, subview(t, lo, i));
+            out = string_push_char(move out, t[i] + 32);
+            lo = i + 1;
+        }
+        i = i + 1;
+    }
+    return string_push_str(move out, subview(t, lo, len(t)));
+}
+
+pub fn verdict(kind: i64, linked: bool) -> i64
+    requires 0 <= kind && kind <= 3
+    ensures kind == 1 ==> result == 1
+    ensures kind == 2 && linked ==> result == 2
+    ensures (kind == 0 || kind == 3 || (kind == 2 && !linked)) ==> result == 0
+{
+    if kind == 1 { return 1; }
+    if kind == 2 && linked { return 2; }
+    return 0;
+}
