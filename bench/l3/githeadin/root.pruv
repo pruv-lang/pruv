@@ -1,0 +1,347 @@
+// UTF-8 byte offsets. UTF-16 unit weights and lower_hex follow viewinput.
+pub fn max_depth() -> i64
+    ensures result == 64
+{ return 64; }
+pub fn gitfile_cap() -> i64
+    ensures result == 65536
+{ return 65536; }
+
+pub fn walk_step(depth: i64, entry_kind: i64, size: i64) -> i64
+    requires depth >= 0 && 0 <= entry_kind && entry_kind <= 3 && size >= 0
+    ensures (result == 4) == (depth >= 64)
+    ensures (result == 1) == (depth < 64 && entry_kind == 1)
+    ensures (result == 2) == (depth < 64 && entry_kind == 2 && size <= 65536)
+    ensures (result == 3) == (depth < 64 && entry_kind == 2 && size > 65536)
+    ensures (result == 0) == (depth < 64 && (entry_kind == 0 || entry_kind == 3))
+{
+    if depth >= max_depth() { return 4; }
+    if entry_kind == 1 { return 1; }
+    if entry_kind == 2 {
+        if size > gitfile_cap() { return 3; }
+        return 2;
+    }
+    return 0;
+}
+
+fn at(s: str, i: usize, prefix: str) -> bool {
+    let n: usize = usize(len(s));
+    let m: usize = usize(len(prefix));
+    if i > n || m > n - i { return false; }
+    let mut j: usize = 0;
+    while j < m
+        invariant j <= m && i <= n && m <= n - i && i64(n) == len(s) && i64(m) == len(prefix)
+        decreases m - j
+    {
+        if u8(s[i64(i + j)]) != u8(prefix[i64(j)]) { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+fn units(c: u8) -> usize
+    ensures result <= 2
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+fn line_width(s: str, i: usize) -> usize
+    ensures result <= 3
+{
+    if at(s, i, "\n") || at(s, i, "\r") { return 1; }
+    if at(s, i, " ") || at(s, i, " ") { return 3; }
+    return 0;
+}
+
+fn space(s: str, i: usize) -> usize
+    ensures result <= 3
+{
+    let n: usize = usize(len(s));
+    if i >= n { return 0; }
+    let c: u8 = u8(s[i64(i)]);
+    if c == 32 || (c >= 9 && c <= 13) { return 1; }
+    if at(s, i, " ") { return 2; }
+    if at(s, i, " ") || at(s, i, " ") || at(s, i, " ")
+        || at(s, i, "　") || at(s, i, "﻿") { return 3; }
+    if n - i >= 3 && c == 226 && u8(s[i64(i + 1)]) == 128 {
+        let tail: u8 = u8(s[i64(i + 2)]);
+        if (tail >= 128 && tail <= 138) || tail == 168 || tail == 169 { return 3; }
+    }
+    return 0;
+}
+
+pub struct Span { kind: usize, start: usize, end: usize }
+fn span(kind: usize, start: usize, end: usize) -> Span
+    ensures result.kind == kind && result.start == start && result.end == end
+{
+    return Span { kind: kind, start: start, end: end };
+}
+
+pub fn gitfile_line(text: str) -> Span
+    ensures len(text) == 0 ==> result.kind == 0
+    ensures result.start <= result.end && i64(result.end) <= len(text)
+{
+    let n: usize = usize(len(text));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && i64(n) == len(text)
+        decreases n - i
+    {
+        if at(text, i, "gitdir:") && n - i >= 7 {
+            let mut start: usize = i + 7;
+            let mut last: usize = start;
+            let mut width: usize = 0;
+            while start < n
+                invariant i + 7 <= start && start <= n && i + 7 <= last && last + width <= start && width <= 3 && i64(n) == len(text)
+                decreases n - start
+            {
+                let w: usize = space(text, start);
+                if w == 0 || w > n - start { break; }
+                if line_width(text, start) == 0 {
+                    last = start;
+                    width = w;
+                }
+                start = start + w;
+            }
+            if start == n {
+                // Greedy whitespace backtracks to the last character dot can capture.
+                if width > 0 { return span(1, last, last + width); }
+                return span(0, 0, 0);
+            }
+            let mut end: usize = start;
+            let mut j: usize = start;
+            while j < n && line_width(text, j) == 0
+                invariant start <= end && end <= j && j <= n && i64(n) == len(text)
+                decreases n - j
+            {
+                let w: usize = space(text, j);
+                if w == 0 {
+                    j = j + 1;
+                    end = j;
+                } else if w <= n - j {
+                    j = j + w;
+                } else { break; }
+            }
+            return span(1, start, end);
+        }
+        ghost let previous: usize = i;
+        while i < n && line_width(text, i) == 0
+            invariant previous <= i && i <= n && i64(n) == len(text)
+            decreases n - i
+        {
+            i = i + 1;
+        }
+        if i < n {
+            let w: usize = line_width(text, i);
+            if w == 0 || w > n - i { break; }
+            i = i + w;
+        }
+    }
+    return span(0, 0, 0);
+}
+
+fn sep(c: i64, backslash: bool) -> bool
+    ensures result == (c == 47 || (backslash && c == 92))
+{
+    return c == 47 || (backslash && c == 92);
+}
+
+pub fn is_worktree_gitdir(path: str) -> bool {
+    let mut end: i64 = len(path);
+    if end > 0 && sep(path[end - 1], true) { end = end - 1; }
+    let mut start: i64 = end;
+    while start > 0 && !sep(path[start - 1], true)
+        invariant 0 <= start && start <= end && end <= len(path)
+        decreases start
+    {
+        start = start - 1;
+    }
+    return start < end && start >= 11 && sep(path[start - 11], true)
+        && at(path, usize(start - 10), "worktrees");
+}
+
+fn drive(path: str) -> bool
+    ensures len(path) < 2 ==> !result
+{
+    if len(path) < 2 { return false; }
+    let c: u8 = u8(path[0]);
+    return ((c >= 65 && c <= 90) || (c >= 97 && c <= 122)) && u8(path[1]) == 58;
+}
+
+pub fn is_absolute(path: str, backslash: bool) -> bool
+    ensures len(path) == 0 ==> !result
+    ensures (len(path) > 0 && path[0] == 47) ==> result
+    ensures (!backslash && len(path) > 0) ==> result == (path[0] == 47)
+{
+    let n: i64 = len(path);
+    return (n > 0 && sep(path[0], backslash))
+        || (backslash && n >= 3 && drive(path) && sep(path[2], true));
+}
+
+pub fn resolve_join(dir: str, rel: str, backslash: bool) -> String ! alloc
+    requires len(dir) + len(rel) <= 131072
+{
+    let mut joined: String = string_new();
+    if backslash && drive(rel) && is_absolute(rel, true) {
+        joined = string_push_str(move joined, rel);
+    } else if is_absolute(rel, backslash) {
+        if backslash && drive(dir) && len(dir) >= 2 && is_char_boundary(dir, 2) { joined = string_push_str(move joined, subview(dir, 0, 2)); }
+        joined = string_push_str(move joined, rel);
+    } else {
+        joined = string_push_str(move joined, dir);
+        joined = string_push_str(move joined, "/");
+        joined = string_push_str(move joined, rel);
+    }
+    let p: str = string_to_str(joined);
+    let n: i64 = len(p);
+    let mut out: String = string_new();
+    let mut i: i64 = 0;
+    if backslash && drive(p) && n >= 2 && is_char_boundary(p, 2) {
+        out = string_push_str(move out, subview(p, 0, 2));
+        i = 2;
+    }
+    let slash: str = if backslash { "\\" } else { "/" };
+    out = string_push_str(move out, slash);
+    let mut lo: [i64] = alloc(0, 0);
+    let mut hi: [i64] = alloc(0, 0);
+    while i < n
+        invariant 0 <= i && i <= n && len(lo) == len(hi) && len(lo) <= i
+        decreases n - i
+    {
+        let mut j: i64 = i;
+        while j < n && !sep(p[j], backslash)
+            invariant 0 <= i && i <= j && j <= n
+            decreases n - j
+        {
+            j = j + 1;
+        }
+        if j - i == 2 && at(p, usize(i), "..") {
+            if len(lo) > 0 {
+                lo = truncate(lo, len(lo) - 1);
+                hi = truncate(hi, len(hi) - 1);
+            }
+        } else if j > i && !(j - i == 1 && at(p, usize(i), ".")) {
+            arr_push(inout lo, i);
+            arr_push(inout hi, j);
+        }
+        i = if j == n { n } else { j + 1 };
+    }
+    let mut k: i64 = 0;
+    while k < len(lo)
+        invariant 0 <= k && k <= len(lo) && len(lo) == len(hi) && len(lo) <= n && n <= 131075
+        invariant len(slash) == 1 && len(out) <= 3 + 131076 * k
+        decreases len(lo) - k
+    {
+        if k > 0 { out = string_push_str(move out, slash); }
+        let a: i64 = lo[k];
+        let b: i64 = hi[k];
+        if 0 <= a && a <= b && b <= n && is_char_boundary(p, a) && is_char_boundary(p, b) {
+            out = string_push_str(move out, subview(p, a, b));
+        }
+        k = k + 1;
+    }
+    return move out;
+}
+
+fn lower_hex(c: u8) -> bool {
+    return (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+}
+
+pub struct Head { kind: usize, offset: usize, len: usize }
+fn head(kind: usize, offset: usize, len: usize) -> Head
+    ensures result.kind == kind && result.offset == offset && result.len == len
+{
+    return Head { kind: kind, offset: offset, len: len };
+}
+
+pub fn head_status(text: str) -> Head
+    requires len(text) <= 131072
+    ensures len(text) == 0 ==> result.kind == 0
+    ensures result.kind == 2 ==> result.len == 7
+    ensures i64(result.offset + result.len) <= len(text)
+{
+    let n: usize = usize(len(text));
+    let mut cut: usize = 0;
+    let mut count: usize = 0;
+    while cut < n
+        invariant cut <= n && count <= 1024 && i64(n) == len(text)
+        decreases n - cut
+    {
+        let w: usize = units(u8(text[i64(cut)]));
+        if w > 1024 - count { break; }
+        count = count + w;
+        cut = cut + 1;
+    }
+    let mut start: usize = 0;
+    while start < cut
+        invariant start <= cut && cut <= n && i64(n) == len(text)
+        decreases cut - start
+    {
+        let w: usize = space(text, start);
+        if w == 0 || w > cut - start { break; }
+        start = start + w;
+    }
+    let mut end: usize = start;
+    let mut i: usize = start;
+    while i < cut
+        invariant start <= end && end <= i && i <= cut && cut <= n && i64(n) == len(text)
+        decreases cut - i
+    {
+        let w: usize = space(text, i);
+        if w == 0 {
+            i = i + 1;
+            end = i;
+        } else if w <= cut - i {
+            i = i + w;
+        } else { break; }
+    }
+
+    if end - start >= 4 && at(text, start, "ref:") {
+        let mut name: usize = start + 4;
+        while name < end
+            invariant start + 4 <= name && name <= end && end <= n && i64(n) == len(text)
+            decreases end - name
+        {
+            let w: usize = space(text, name);
+            if w == 0 || w > end - name { break; }
+            name = name + w;
+        }
+        let mut j: usize = name;
+        let mut ref_units: usize = 0;
+        while j < end && space(text, j) == 0
+            invariant name <= j && j <= end && end <= n && ref_units <= 2 * (j - name) && i64(n) == len(text)
+            decreases end - j
+        {
+            ref_units = ref_units + units(u8(text[i64(j)]));
+            j = j + 1;
+        }
+        if j == end && ref_units >= 1 && ref_units <= 255 {
+            if end - name >= 11 && at(text, name, "refs/heads/") { name = name + 11; }
+            return head(1, name, end - name);
+        }
+    }
+    if end - start == 40 || end - start == 64 {
+        let mut j: usize = start;
+        while j < end
+            invariant start <= j && j <= end && end <= n && i64(n) == len(text)
+            decreases end - j
+        {
+            let c: u8 = u8(text[i64(j)]);
+            if !lower_hex(c) && !(c >= 65 && c <= 70) { return head(0, 0, 0); }
+            j = j + 1;
+        }
+        return head(2, start, 7);
+    }
+    return head(0, 0, 0);
+}
+
+pub fn key_choice(git_found: bool, top_empty: bool, top_real_eq_real: bool, ignored_by_top: bool) -> i64
+    ensures (result == 1) == (git_found && !top_empty && (top_real_eq_real || !ignored_by_top))
+    ensures 0 <= result && result <= 1
+{
+    if !git_found { return 0; }
+    if top_empty { return 0; }
+    if !top_real_eq_real && ignored_by_top { return 0; }
+    return 1;
+}
