@@ -1,0 +1,113 @@
+// Keep a captured field text only when its UTF-16 length is over 2 (the host passes the unit count, KD-2).
+pub fn keep_secret(len_units: i64) -> bool
+    ensures result == (len_units > 2)
+{
+    return len_units > 2;
+}
+
+// 0: text unchanged, 1: the single square, 2: redact.
+pub fn redact_verdict(has_values: bool, unknown_nodes: bool) -> i64
+    ensures !has_values ==> result == 0
+    ensures has_values && unknown_nodes ==> result == 1
+    ensures has_values && !unknown_nodes ==> result == 2
+{
+    if !has_values { return 0; }
+    if unknown_nodes { return 1; }
+    return 2;
+}
+
+// 0: text unchanged, 1: the single square, 2: apply the current set then the recent set.
+pub fn network_verdict(has_current: bool, has_recent: bool, unknown_nodes: bool) -> i64
+    ensures !has_current && !has_recent ==> result == 0
+    ensures (has_current || has_recent) && unknown_nodes ==> result == 1
+    ensures (has_current || has_recent) && !unknown_nodes ==> result == 2
+{
+    if !has_current && !has_recent { return 0; }
+    if unknown_nodes { return 1; }
+    return 2;
+}
+
+fn match_at(t: [u8], j: [u8], i: usize, off: usize, l: usize) -> bool
+    requires i + l <= usize(len(t)) && off + l <= usize(len(j))
+{
+    let mut k: usize = 0;
+    while k < l
+        invariant k <= l
+        decreases l - k
+    {
+        if t[i + k] != j[off + k] { return false; }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Longest stop of the values that start at byte i (0 when none starts there).
+fn stop_at(t: [u8], j: [u8], lens: [i64], i: usize) -> usize
+    requires i < usize(len(t))
+    ensures result == 0 || (result > i && result <= usize(len(t)))
+{
+    let n: usize = usize(len(t));
+    let m: usize = usize(len(j));
+    let c: usize = usize(len(lens));
+    let mut stop: usize = 0;
+    let mut off: usize = 0;
+    let mut k: usize = 0;
+    while k < c
+        invariant k <= c && off <= m
+        invariant stop == 0 || (stop > i && stop <= n)
+        decreases c - k
+    {
+        let w: i64 = lens[k];
+        if w > 0 && w <= i64(m - off) {
+            let l: usize = usize(w);
+            if l <= n - i && match_at(t, j, i, off, l) && i + l > stop {
+                stop = i + l;
+            }
+            off = off + l;
+        }
+        k = k + 1;
+    }
+    return stop;
+}
+
+// Left-to-right sweep equal to sorting every match by start and merging overlaps.
+pub fn redact(text: str, joined: str, lens: [i64]) -> String ! alloc
+    requires len(text) <= 549755813888
+    ensures len(text) > 0 ==> len(result) > 0
+    ensures len(lens) == 0 ==> len(result) == len(text)
+{
+    let mut out: String = string_new();
+    let t: ref [u8] = str_bytes(text);
+    let j: ref [u8] = str_bytes(joined);
+    let n: usize = usize(len(t));
+    if len(lens) == 0 || n == 0 {
+        return string_push_str(move out, text);
+    }
+    let cap: i64 = 1099511627776;
+    let mut end: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant end <= n && i <= n
+        invariant len(out) >= 0
+        invariant end > 0 ==> len(out) > 0
+        decreases n - i
+    {
+        let stop: usize = stop_at(t, j, lens, i);
+        if stop > 0 {
+            if i >= end {
+                if is_char_boundary(text, i64(end)) && is_char_boundary(text, i64(i)) && len(out) + i64(i - end) <= cap {
+                    out = string_push_str(move out, subview(text, i64(end), i64(i)));
+                }
+                if len(out) + 3 <= cap {
+                    out = string_push_str(move out, "■");
+                }
+            }
+            if stop > end { end = stop; }
+        }
+        i = i + 1;
+    }
+    if is_char_boundary(text, i64(end)) && len(out) + i64(n - end) <= cap {
+        out = string_push_str(move out, subview(text, i64(end), i64(n)));
+    }
+    return move out;
+}
