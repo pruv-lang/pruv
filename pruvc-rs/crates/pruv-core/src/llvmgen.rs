@@ -130,7 +130,7 @@ pub(crate) fn host_record<'a>(tt: &'a TypeTable, elem: &str) -> Option<&'a Struc
             || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())))).then_some(s)
 }
 
-/// LG-LLVM-DEBT-2/-5: every host ABI entry has an alwaysinline `__typed` twin (abi.rs), so its checked `__pruv_entry` is
+/// LG-LLVM-DEBT-2/-5: every entry abi.rs generates (not `f64` ones) has an alwaysinline `__typed` twin, so its checked `__pruv_entry` is
 /// inlined too: an LTO-linked binding call runs the entry's requires and the body in the caller's frame instead of a
 /// tail call that spills the arguments again.
 fn typed_entry_inline(entry: &mut String) {

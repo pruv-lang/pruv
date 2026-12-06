@@ -6954,8 +6954,8 @@ the LLVM build also carries `<pkg>__`: the `.ll` exports `<pkg>__pruv_abi_<entry
 (LG-LLVM-DEBT-5: every exported entry has both, except an entry with an `f64` in its signature, which keeps one plain
 symbol that its binding calls; the plain one is the C entry with that mode's ABI checks and no inline attribute,
 the `alwaysinline` `__typed` one drops only the checks the binding's Rust types already guarantee (none for a
-scalar-only entry), its checked `__pruv_entry` is `alwaysinline` too, and the Rust bindings call only `__typed`, so an
-LTO-linked host can inline every entry), and the G6 bridge between the `.ll` and the Rust module uses
+scalar-only entry), its checked `__pruv_entry` is `alwaysinline` too, and the Rust bindings of those entries call only `__typed`, so an
+LTO-linked host can inline every such entry), and the G6 bridge between the `.ll` and the Rust module uses
 `<pkg>__pruv_g6_v1_<helper>` (including `drop__<C>`, `len__<C>`, `string_bytes`, `string_take`, `<f>__str`) and
 `<pkg>__pruv_g6_bridge_v1`, defined `#[no_mangle]` in the Rust module and declared in the `.ll`. A program without a
 package name (no manifest) keeps the unprefixed names (`pruv_abi_*`, `pruv_g6_v1_*`, `pruv_g6_bridge_v1`); it can be the
