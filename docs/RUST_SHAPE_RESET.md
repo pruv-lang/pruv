@@ -713,6 +713,7 @@ Tightened after the debate (`0d3535db`):
 - e78 LMAP-MJ..MR bench/l3 ports (handoffdraft, enginepathin, uploadnames, filetargetin, browsereffect, memorypin); cases diff 0 on both back ends; smoke rows LMAPML-P1, LMAPMP-P1, LMAPMQ-P1, LMAPMR-P1 owed to REMEAS; LMAPMP-G1 (`str == str` rejected).
 - e79 LG-LLVM-DEBT-4: sealed-record Vec<String> fields cross the llvm entry as PruvStrings (O(1) read/take/result), taken Vec<String> params move host buffers; LMAPLY-P1 fix in, owed to REMEAS; LMAPMI-P1 split into LGD4-F1 (by-value append, lane F) and LGD4-I1 (R-7-7 inline budget).
 - e79 LMAP-MS..NG bench/l3 ports (sandboxclass, agyrules, resetgate, autoupdategate, chainstop, localmodelin, transferchoice, keepalivegate, procterm, webheaders, oidcclaims, aclreport, codexlogin, scriptreason, syncvault); cases diff 0 on both back ends; smoke rows LMAPMY-P1, LMAPMZ-P1, LMAPNA-P1, LMAPNB-P1, LMAPNC-P1, LMAPNF-P1 owed to REMEAS / LG-LLVM-DEBT-5.
+- e80 LMAP-NH..NN bench/l3 ports (grokjudge, sharewindow, secretredact, phonelayer, tailscaleup, claudetext, oauthrules); cases diff 0 on both back ends; smoke over 1.0x owed to REMEAS (NL llvm tiny in the LMAPJE-P1 family, LG-LLVM-DEBT-5); new LMAPNI-G1 (rank_tags length bound).
 
 ## 9. Toward replacing Lair
 
