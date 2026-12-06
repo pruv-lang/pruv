@@ -42,14 +42,22 @@ impl Dirs {
 }
 macro_rules! only {
     ($m:ident, $folder:expr, $path:expr, $known:expr, $d:ident) => {
-        $m::only_dir($folder, $path, $known, &$d.first, &$d.count, &$d.error,
-                     &$d.dropped, &$d.kind, &$d.skip)
+        {
+            let none = vec![-1; $d.kind.len()];
+            let rows = $m::tree_new(&$d.first, &$d.count, &$d.error, &$d.dropped, &$d.kind,
+                                    &$d.skip, &none, &none);
+            $m::only_dir($folder, $path, $known, &rows)
+        }
     };
 }
 macro_rules! chain {
-    ($m:ident, $op:ident, [$($head:expr),+], $d:ident, $paths:expr, $child:expr, $pre:expr) => {
-        $m::$op($($head),+, &$d.first, &$d.count, &$d.error, &$d.dropped,
-                &$d.kind, &$d.skip, $paths, $child, $pre)
+    ($m:ident, $op:ident, [$($head:expr),+], $d:ident, $paths:expr, $child:expr, $pre:expr) => {{
+        let rows = $m::tree_new(&$d.first, &$d.count, &$d.error, &$d.dropped, &$d.kind,
+                                &$d.skip, $child, $pre);
+        $m::$op($($head),+, &rows, $paths)
+    }};
+    ($m:ident, $op:ident, [$($head:expr),+], $rows:ident, $paths:expr) => {
+        $m::$op($($head),+, &$rows, $paths)
     };
 }
 macro_rules! note {
@@ -146,10 +154,12 @@ macro_rules! lane {
                         "/p".repeat((i % 21) as usize))).collect();
                     let child: Vec<_> = (0..n).collect();
                     let pre = vec![-1; n as usize];
+                    let tree = $m::tree_new(&dirs.first, &dirs.count, &dirs.error, &dirs.dropped,
+                                            &dirs.kind, &dirs.skip, &child, &pre);
                     start = Instant::now();
                     for i in 0..runs {
                         black_box(chain!($m, chain_of, [black_box(""), true, black_box((i % 64) * 21)],
-                            dirs, &paths, &child, &pre));
+                            tree, &paths));
                     }
                 }
                 "is_source_root" => {

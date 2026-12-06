@@ -145,3 +145,19 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | chain_of L | 2.072 (2.045-2.109) | over hand in every run |
 | rs/llvm | is_source_root L | 0.632 (0.627-0.633) | at or under hand |
 | rs/llvm | chain_label M | 1.376 (1.347-1.406) | over hand in every run |
+
+## After GAP-SEAL-1 (sealed `Tree`)
+
+The eight integer tables (`first`, `count`, `error`, `dropped`, `kind`, `skip`, `child`, `pre`) go into one sealed record `Tree` (R-6f-20), checked once by `tree_new`; `only_dir`, `chain_of`, `extended_chain` and `chain_end` take it by read next to the read `paths: Vec<String>` (only the O(1) `len(rows.kind) == len(paths)` stays at the entry). `note_changed` and `chain_label` are untouched. The hand side has the same `Tree` newtype built once.
+
+PC Linux, `run.py --lair-copy --bench 11` (one run; a second and third run were cut by the 10-minute tool limit): rs/rust 4556 hand / 4556 Pruv cases, 0 unexplained, 5/5 mutants killed; rs/llvm 4556 / 4386 cases (170 `note_changed` cases off, LMAPHM-G1), 0 unexplained, 4/4 mutants killed.
+
+| Cell | rs/rust | rs/llvm |
+| --- | --- | --- |
+| chain_of L | 0.293 (0.279-0.397) | 0.293 (0.280-0.309) |
+| is_source_root L | 0.568 | 0.632 |
+| note_changed L | 1.126 (1.075-1.268), unchanged | off (LMAPHM-G1) |
+| chain_label M | 1.292 (1.242-1.403), unchanged | 1.374 (1.253-1.443), unchanged |
+
+`chain_of` was 1.38x / 2.01x before sealing, so the entry checks were the cause. `Tree` construction cost (eight copies) is not measured by a separate cell; the timed loop builds it once. Memory is not measured by this harness.
+

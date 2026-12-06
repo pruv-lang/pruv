@@ -184,49 +184,66 @@ pub fn listing(child: i64, pre: i64) -> i64
   return pre;
 }
 
-pub fn only_dir(folder: str, path: str, known: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64]) -> i64
+pub sealed struct Tree {
+  first: [i64],
+  count: [i64],
+  error: [i64],
+  dropped: [i64],
+  kind: [i64],
+  skip: [i64],
+  child: [i64],
+  pre: [i64],
+  invariant len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped),
+  invariant len(kind) == len(skip) && len(kind) == len(child) && len(kind) == len(pre),
+  invariant forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind),
+  invariant forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
+}
+
+pub fn tree_new(first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64], child: [i64], pre: [i64]) -> Tree ! alloc
   requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
-  requires len(kind) == len(skip)
+  requires len(kind) == len(skip) && len(kind) == len(child) && len(kind) == len(pre)
   requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
-  requires known < len(first)
-  ensures result == -1 || (0 <= result && result < len(kind))
+  requires forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
+{
+  return Tree { first: copy(first), count: copy(count), error: copy(error), dropped: copy(dropped), kind: copy(kind), skip: copy(skip), child: copy(child), pre: copy(pre) };
+}
+
+pub fn only_dir(folder: str, path: str, known: i64, rows: Tree) -> i64
+  requires known < len(rows.first)
+  ensures result == -1 || (0 <= result && result < len(rows.kind))
   ensures known < 0 ==> result == -1
-  ensures known >= 0 && (error[known] != 0 || dropped[known] != 0 || count[known] != 1) ==> result == -1
-  ensures known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
-    kind[first[known]] == 0 && skip[first[known]] == 0 && len(path) < 13 &&
-    string_eq(folder, "src/main/java") && len(path) > 0 ==> result == first[known]
+  ensures known >= 0 && (rows.error[known] != 0 || rows.dropped[known] != 0 || rows.count[known] != 1) ==> result == -1
+  ensures known >= 0 && rows.error[known] == 0 && rows.dropped[known] == 0 && rows.count[known] == 1 &&
+    rows.kind[rows.first[known]] == 0 && rows.skip[rows.first[known]] == 0 && len(path) < 13 &&
+    string_eq(folder, "src/main/java") && len(path) > 0 ==> result == rows.first[known]
 {
   if known < 0 { return -1; }
-  if error[known] != 0 || dropped[known] != 0 || count[known] != 1 { return -1; }
-  let entry: i64 = first[known];
-  if kind[entry] != 0 || skip[entry] != 0 || is_source_root(folder, path) || !under_source_root(folder, path) {
+  if rows.error[known] != 0 || rows.dropped[known] != 0 || rows.count[known] != 1 { return -1; }
+  let entry: i64 = rows.first[known];
+  if rows.kind[entry] != 0 || rows.skip[entry] != 0 || is_source_root(folder, path) || !under_source_root(folder, path) {
     return -1;
   }
   return entry;
 }
 
-pub fn chain_of(folder: str, packages: bool, entry: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64], paths: Vec<String>, child: [i64], pre: [i64]) -> Vec<i64> ! alloc
-  requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
-  requires len(kind) == len(skip)
-  requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
-  requires len(kind) == len(paths) && len(kind) == len(child) && len(kind) == len(pre)
-  requires forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
-  requires 0 <= entry && entry < len(kind)
+pub fn chain_of(folder: str, packages: bool, entry: i64, rows: Tree, paths: Vec<String>) -> Vec<i64> ! alloc
+  requires len(rows.kind) == len(paths)
+  requires 0 <= entry && entry < len(rows.kind)
   ensures 1 <= len(result) && len(result) <= 20 && result[0] == entry
-  ensures !packages || kind[entry] != 0 ==> len(result) == 1
+  ensures !packages || rows.kind[entry] != 0 ==> len(result) == 1
 {
   let mut chain: Vec<i64> = vec_new::<i64>();
   vec_reserve::<i64>(inout chain, chain_max());
   chain = vec_push::<i64>(move chain, entry);
-  if !packages || kind[entry] != 0 { return move chain; }
+  if !packages || rows.kind[entry] != 0 { return move chain; }
   let mut cur: i64 = entry;
   while len(chain) < chain_max()
     invariant 1 <= len(chain) && len(chain) <= 20 && chain[0] == entry
-    invariant 0 <= cur && cur < len(kind)
+    invariant 0 <= cur && cur < len(rows.kind)
     decreases 20 - len(chain)
   {
     let path: ref str = vec_get::<String>(paths, cur);
-    let next: i64 = only_dir(folder, path, listing(child[cur], pre[cur]), first, count, error, dropped, kind, skip);
+    let next: i64 = only_dir(folder, path, listing(rows.child[cur], rows.pre[cur]), rows);
     if next < 0 { break; }
     chain = vec_push::<i64>(move chain, next);
     cur = next;
@@ -234,19 +251,15 @@ pub fn chain_of(folder: str, packages: bool, entry: i64, first: [i64], count: [i
   return move chain;
 }
 
-pub fn extended_chain(folder: str, packages: bool, from_path: str, known: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64], paths: Vec<String>, child: [i64], pre: [i64]) -> Vec<i64> ! alloc
-  requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
-  requires len(kind) == len(skip)
-  requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
-  requires len(kind) == len(paths) && len(kind) == len(child) && len(kind) == len(pre)
-  requires forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
-  requires known < len(first)
+pub fn extended_chain(folder: str, packages: bool, from_path: str, known: i64, rows: Tree, paths: Vec<String>) -> Vec<i64> ! alloc
+  requires len(rows.kind) == len(paths)
+  requires known < len(rows.first)
   ensures len(result) <= 20
   ensures !packages || known < 0 ==> len(result) == 0
-  ensures forall i in 0..len(result): 0 <= result[i] && result[i] < len(kind)
-  ensures packages && known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
-    kind[first[known]] == 0 && skip[first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
-    string_eq(folder, "src/main/java") ==> len(result) > 0 && result[0] == first[known]
+  ensures forall i in 0..len(result): 0 <= result[i] && result[i] < len(rows.kind)
+  ensures packages && known >= 0 && rows.error[known] == 0 && rows.dropped[known] == 0 && rows.count[known] == 1 &&
+    rows.kind[rows.first[known]] == 0 && rows.skip[rows.first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
+    string_eq(folder, "src/main/java") ==> len(result) > 0 && result[0] == rows.first[known]
 {
   let mut chain: Vec<i64> = vec_new::<i64>();
   vec_reserve::<i64>(inout chain, chain_max());
@@ -254,45 +267,41 @@ pub fn extended_chain(folder: str, packages: bool, from_path: str, known: i64, f
   let mut cur: i64 = -1;
   let mut dir: i64 = known;
   while len(chain) < chain_max()
-    invariant len(chain) <= 20 && dir < len(first)
-    invariant forall i in 0..len(chain): 0 <= chain[i] && chain[i] < len(kind)
-    invariant -1 <= cur && cur < len(kind)
+    invariant len(chain) <= 20 && dir < len(rows.first)
+    invariant forall i in 0..len(chain): 0 <= chain[i] && chain[i] < len(rows.kind)
+    invariant -1 <= cur && cur < len(rows.kind)
     invariant len(chain) == 0 ==> dir == known && cur == -1
     invariant known < 0 ==> len(chain) == 0
-    invariant packages && known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
-      kind[first[known]] == 0 && skip[first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
-      string_eq(folder, "src/main/java") && len(chain) > 0 ==> chain[0] == first[known]
+    invariant packages && known >= 0 && rows.error[known] == 0 && rows.dropped[known] == 0 && rows.count[known] == 1 &&
+      rows.kind[rows.first[known]] == 0 && rows.skip[rows.first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
+      string_eq(folder, "src/main/java") && len(chain) > 0 ==> chain[0] == rows.first[known]
     decreases 20 - len(chain)
   {
     let mut next: i64 = -1;
     if cur < 0 {
-      next = only_dir(folder, from_path, dir, first, count, error, dropped, kind, skip);
+      next = only_dir(folder, from_path, dir, rows);
     } else {
       let path: ref str = vec_get::<String>(paths, cur);
-      next = only_dir(folder, path, dir, first, count, error, dropped, kind, skip);
+      next = only_dir(folder, path, dir, rows);
     }
     if next < 0 { break; }
     chain = vec_push::<i64>(move chain, next);
     cur = next;
-    dir = listing(child[next], pre[next]);
+    dir = listing(rows.child[next], rows.pre[next]);
   }
   return move chain;
 }
 
-pub fn chain_end(folder: str, packages: bool, from_path: str, known: i64, first: [i64], count: [i64], error: [i64], dropped: [i64], kind: [i64], skip: [i64], paths: Vec<String>, child: [i64], pre: [i64]) -> i64 ! alloc
-  requires len(first) == len(count) && len(first) == len(error) && len(first) == len(dropped)
-  requires len(kind) == len(skip)
-  requires forall d in 0..len(first): count[d] == 1 ==> 0 <= first[d] && first[d] < len(kind)
-  requires len(kind) == len(paths) && len(kind) == len(child) && len(kind) == len(pre)
-  requires forall i in 0..len(kind): child[i] < len(first) && pre[i] < len(first)
-  requires known < len(first)
+pub fn chain_end(folder: str, packages: bool, from_path: str, known: i64, rows: Tree, paths: Vec<String>) -> i64 ! alloc
+  requires len(rows.kind) == len(paths)
+  requires known < len(rows.first)
   ensures !packages || known < 0 ==> result == -1
-  ensures result == -1 || (0 <= result && result < len(kind))
-  ensures packages && known >= 0 && error[known] == 0 && dropped[known] == 0 && count[known] == 1 &&
-    kind[first[known]] == 0 && skip[first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
+  ensures result == -1 || (0 <= result && result < len(rows.kind))
+  ensures packages && known >= 0 && rows.error[known] == 0 && rows.dropped[known] == 0 && rows.count[known] == 1 &&
+    rows.kind[rows.first[known]] == 0 && rows.skip[rows.first[known]] == 0 && 0 < len(from_path) && len(from_path) < 13 &&
     string_eq(folder, "src/main/java") ==> result >= 0
 {
-  let chain: Vec<i64> = extended_chain(folder, packages, from_path, known, first, count, error, dropped, kind, skip, paths, child, pre);
+  let chain: Vec<i64> = extended_chain(folder, packages, from_path, known, rows, paths);
   if len(chain) == 0 { return -1; }
   return vec_get::<i64>(chain, len(chain) - 1);
 }
