@@ -1,0 +1,269 @@
+// Lair 8bd72631. The six byte/length helpers come from bench/l3/viewinput.
+pub fn digit(c: i64) -> bool
+    ensures result == (c >= 48 && c <= 57)
+{ return c >= 48 && c <= 57; }
+
+pub fn lower_hex(c: i64) -> bool
+    ensures result == (digit(c) || (c >= 97 && c <= 102))
+{ return digit(c) || (c >= 97 && c <= 102); }
+
+pub fn id_byte(i: i64, c: i64) -> bool
+    ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (c == 45)
+    ensures (i != 8 && i != 13 && i != 18 && i != 23) ==> result == (lower_hex(c) || (c >= 65 && c <= 70))
+{
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn ref_byte(i: i64, c: i64) -> bool
+    ensures result == (lower_hex(c) || (c >= 65 && c <= 70) || (i > 0 && c == 45))
+{ return lower_hex(c) || (c >= 65 && c <= 70) || (i > 0 && c == 45); }
+
+pub fn schedule_ref_ok(s: str) -> bool
+    ensures result == (8 <= len(s) && len(s) <= 36 && (forall j in 0..len(s): ref_byte(j, s[j])))
+{
+    let n: i64 = len(s);
+    if n < 8 || n > 36 { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(s) && 8 <= n && n <= 36
+        invariant forall j in 0..i: ref_byte(j, s[j])
+        decreases n - i
+    {
+        if !ref_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn action_code(s: str) -> i64
+    ensures string_eq(s, "pause") ==> result == 1
+    ensures string_eq(s, "resume") ==> result == 2
+    ensures string_eq(s, "run") ==> result == 3
+    ensures string_eq(s, "delete") ==> result == 4
+    ensures string_eq(s, "seen") ==> result == 5
+    ensures (!string_eq(s, "pause") && !string_eq(s, "resume") && !string_eq(s, "run") && !string_eq(s, "delete") && !string_eq(s, "seen")) ==> result == 0
+{
+    if string_eq(s, "pause") { return 1; }
+    if string_eq(s, "resume") { return 2; }
+    if string_eq(s, "run") { return 3; }
+    if string_eq(s, "delete") { return 4; }
+    if string_eq(s, "seen") { return 5; }
+    return 0;
+}
+
+// schedules.ts:21,92–93,97,101,104,109,111,114,118,123.
+pub fn text_max(field: i64) -> i64
+    ensures ((field == 1)) ==> result == 300
+    ensures (!(field == 1) && (field == 2)) ==> result == 2200
+    ensures (!(field == 1) && !(field == 2) && (field == 3 || field == 8)) ==> result == 200
+    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && (field == 4)) ==> result == 4200
+    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && (field == 5)) ==> result == 100
+    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && !(field == 5) && (field == 6 || field == 9)) ==> result == 64
+    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && !(field == 5) && !(field == 6 || field == 9) && (field == 7)) ==> result == 4000
+    ensures (!(field == 1) && !(field == 2) && !(field == 3 || field == 8) && !(field == 4) && !(field == 5) && !(field == 6 || field == 9) && !(field == 7)) ==> result == -1
+{
+    if field == 1 { return 300; }
+    if field == 2 { return 2200; }
+    if field == 3 || field == 8 { return 200; }
+    if field == 4 { return 4200; }
+    if field == 5 { return 100; }
+    if field == 6 || field == 9 { return 64; }
+    if field == 7 { return 4000; }
+    return -1;
+}
+
+pub fn text_ok(field: i64, s: str, nonempty: bool) -> bool
+    ensures (!nonempty || len(s) > 0) && len(s) <= text_max(field) ==> result
+    ensures (nonempty && len(s) == 0) || text_max(field) < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == ((!nonempty || len(s) > 0) && len(s) <= text_max(field))
+{ return (!nonempty || len(s) > 0) && utf16_fits(s, text_max(field)); }
+
+// Field state: 0 absent, 1 null, 2 expected type, 3 wrong type.
+pub fn optional_ok(state: i64, valid: bool) -> bool
+    ensures result == (state == 0 || (state == 2 && valid))
+{ return state == 0 || (state == 2 && valid); }
+pub fn nullable_ok(state: i64, valid: bool) -> bool
+    ensures result == (state == 1 || (state == 2 && valid))
+{ return state == 1 || (state == 2 && valid); }
+pub fn keep(state: i64) -> i64
+    ensures (state == 0) ==> result == 0
+    ensures !(state == 0) ==> result == 1
+{ if state == 0 { return 0; } return 1; }
+
+pub fn offset_ok(present: bool, integer: bool, value: i64) -> bool
+    ensures result == (!present || (integer && value >= 0))
+{ return !present || (integer && value >= 0); }
+
+pub fn schedule_save_verdict(request: bool, id: bool, form: bool, command: bool, schedule: bool) -> bool
+    ensures result == (request && id && form && command && schedule)
+{ return request && id && form && command && schedule; }
+pub fn schedule_link_verdict(id: bool, chat: bool) -> bool
+    ensures result == (id && chat)
+{ return id && chat; }
+pub fn schedule_precheck_verdict(id: bool) -> bool
+    ensures result == (id)
+{ return id; }
+pub fn schedule_log_verdict(id: bool, offset: bool) -> bool
+    ensures result == (id && offset)
+{ return id && offset; }
+pub fn schedule_action_verdict(id: bool, action: i64, request: bool, event: bool) -> bool
+    ensures result == (id && action >= 1 && action <= 5 && request && event)
+{ return id && action >= 1 && action <= 5 && request && event; }
+pub fn schedule_list_verdict() -> bool
+    ensures result == (true)
+{ return true; }
+pub fn schedule_finish_verdict(id: bool, note: bool) -> bool
+    ensures result == (id && note)
+{ return id && note; }
+
+pub fn deliver_verdict(object: bool, session: bool, prefix: bool) -> bool
+    ensures result == (object && session && prefix)
+{ return object && session && prefix; }
+pub fn chain_verdict(object: bool, depth: bool, root: bool, hour: bool) -> bool
+    ensures result == (object && depth && root && hour)
+{ return object && depth && root && hour; }
+pub fn settings_verdict(object: bool, command: bool, idle: bool, retry: bool, delay: bool,
+                        daily: bool, deliver: bool, chain: bool) -> bool
+    ensures result == (object && command && idle && retry && delay && daily && deliver && chain)
+{ return object && command && idle && retry && delay && daily && deliver && chain; }
+pub fn settings_keep(state: i64) -> i64
+    ensures (state == 1 || state == 2) ==> result == state
+    ensures (state != 1 && state != 2) ==> result == 0
+{
+    if state == 1 { return 1; }
+    if state == 2 { return 2; }
+    return 0;
+}
+
+pub fn dry_run_get_verdict(id: bool, run: bool) -> bool
+    ensures result == (id && run)
+{ return id && run; }
+pub fn shot_get_verdict(id: bool, name: bool) -> bool
+    ensures result == (id && name)
+{ return id && name; }
+pub fn retry_verdict(id: bool, event: bool) -> bool
+    ensures result == (id && event)
+{ return id && event; }
+pub fn wait_field_verdict(key: bool, value: bool) -> bool
+    ensures result == (key && value)
+{ return key && value; }
+pub fn wait_answer_verdict(id: bool, event: bool, record: bool, count: i64, entries: bool) -> bool
+    ensures result == (id && event && record && count >= 0 && count <= 20 && entries)
+{ return id && event && record && count >= 0 && count <= 20 && entries; }
+
+pub fn transfer_count(count: i64) -> bool
+    ensures result == (count >= 1 && count <= 100)
+{ return count >= 1 && count <= 100; }
+pub fn export_verdict(array: bool, strings: bool, ids: Vec<String>) -> bool
+    ensures result == (array && strings && 1 <= len(ids) && len(ids) <= 100 &&
+        (forall j in 0..len(ids): len(ids[j]) == 36 && (forall k in 0..len(ids[j]): id_byte(k, ids[j][k]))))
+{
+    let n: i64 = len(ids);
+    if !array || !strings || !transfer_count(n) { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ids) && 1 <= n && n <= 100
+        invariant forall j in 0..i: len(ids[j]) == 36 && (forall k in 0..len(ids[j]): id_byte(k, ids[j][k]))
+        decreases n - i
+    {
+        if !id_ok(vec_get::<String>(ids, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn need_verdict(object: bool, name: bool, label: bool) -> bool
+    ensures result == (object && name && label)
+{ return object && name && label; }
+pub fn needs_verdict(array: bool, count: i64, entries: bool) -> bool
+    ensures result == (array && count >= 0 && count <= 20 && entries)
+{ return array && count >= 0 && count <= 20 && entries; }
+pub fn export_deliver_verdict(object: bool, prefix: bool) -> bool
+    ensures result == (object && prefix)
+{ return object && prefix; }
+pub fn export_action_verdict(object: bool, command: bool, idle: bool, retry: bool, delay: bool,
+                             daily: bool, deliver: bool, chain: bool) -> bool
+    ensures result == (object && command && idle && retry && delay && daily && deliver && chain)
+{ return object && command && idle && retry && delay && daily && deliver && chain; }
+pub fn export_item_verdict(object: bool, reference: bool, name: bool, definition: bool,
+                           action: bool, needs: bool) -> bool
+    ensures result == (object && reference && name && definition && action && needs)
+{ return object && reference && name && definition && action && needs; }
+pub fn bundle_header_verdict(object: bool, format: str, integer: bool, version: i64,
+                             exported_at: bool) -> bool
+    ensures result == (object && string_eq(format, "lair-task-export") && integer && version == 1 && exported_at)
+{ return object && string_eq(format, "lair-task-export") && integer && version == 1 && exported_at; }
+pub fn import_verdict(header: bool, array: bool, count: i64, entries: bool) -> bool
+    ensures result == (header && array && transfer_count(count) && entries)
+{ return header && array && transfer_count(count) && entries; }
+pub fn import_item_index(tasks: bool, numeric: bool, index: i64) -> i64
+    ensures (tasks && numeric && index >= 0 && index < 4294967295) ==> result == index + 1
+    ensures (!tasks || !numeric || index < 0 || index >= 4294967295) ==> result == 0
+{
+    if tasks && numeric && index >= 0 && index < 4294967295 { return index + 1; }
+    return 0;
+}
+
+// Codes 1..14 match the order of task readers in SCHEDULES_INPUTS.
+pub fn task_verdict(kind: i64, id: bool, details: bool) -> bool
+    ensures result == (((kind == 12 || kind == 13) && details) ||
+        (id && (kind == 1 || kind == 3 || kind == 4 || kind == 5 || kind == 8 || kind == 9 || kind == 14 ||
+            ((kind == 2 || kind == 6 || kind == 7 || kind == 10 || kind == 11) && details))))
+{
+    if kind == 12 || kind == 13 { return details; }
+    if !id { return false; }
+    if kind == 1 || kind == 3 || kind == 4 || kind == 5 || kind == 8 || kind == 9 || kind == 14 {
+        return true;
+    }
+    if kind == 2 || kind == 6 || kind == 7 || kind == 10 || kind == 11 { return details; }
+    return false;
+}

@@ -1,0 +1,264 @@
+// Lair 8bd72631. The six byte and length helpers are from bench/l3/viewinput.
+pub fn digit(c: i64) -> bool
+    ensures result == (c >= 48 && c <= 57)
+{ return c >= 48 && c <= 57; }
+
+pub fn lower_hex(c: i64) -> bool
+    ensures result == (digit(c) || (c >= 97 && c <= 102))
+{ return digit(c) || (c >= 97 && c <= 102); }
+
+pub fn id_byte(i: i64, c: i64) -> bool
+    ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (c == 45)
+    ensures (i != 8 && i != 13 && i != 18 && i != 23) ==> result == (lower_hex(c) || (c >= 65 && c <= 70))
+{
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+// delegation.ts:17.
+pub fn decision_code(s: str) -> i64
+    ensures string_eq(s, "accept") ==> result == 1
+    ensures string_eq(s, "decline") ==> result == 2
+    ensures (!string_eq(s, "accept") && !string_eq(s, "decline")) ==> result == 0
+{
+    if string_eq(s, "accept") { return 1; }
+    if string_eq(s, "decline") { return 2; }
+    return 0;
+}
+
+// ROLE_IDS in shared/role-policy.ts:9 (LMAPLI-P1).
+pub fn role_code(s: str) -> i64
+    ensures string_eq(s, "research") ==> result == 1
+    ensures string_eq(s, "design") ==> result == 2
+    ensures string_eq(s, "implement") ==> result == 3
+    ensures string_eq(s, "verify") ==> result == 4
+    ensures string_eq(s, "review") ==> result == 5
+    ensures string_eq(s, "chores") ==> result == 6
+    ensures string_eq(s, "debate") ==> result == 7
+    ensures string_eq(s, "docs") ==> result == 8
+    ensures string_eq(s, "translate") ==> result == 9
+    ensures (!string_eq(s, "research") && !string_eq(s, "design") && !string_eq(s, "implement") && !string_eq(s, "verify") && !string_eq(s, "review") && !string_eq(s, "chores") && !string_eq(s, "debate") && !string_eq(s, "docs") && !string_eq(s, "translate")) ==> result == 0
+{
+    if string_eq(s, "research") { return 1; }
+    if string_eq(s, "design") { return 2; }
+    if string_eq(s, "implement") { return 3; }
+    if string_eq(s, "verify") { return 4; }
+    if string_eq(s, "review") { return 5; }
+    if string_eq(s, "chores") { return 6; }
+    if string_eq(s, "debate") { return 7; }
+    if string_eq(s, "docs") { return 8; }
+    if string_eq(s, "translate") { return 9; }
+    return 0;
+}
+
+// delegation.ts:80–86.
+pub fn change_action_code(s: str) -> i64
+    ensures string_eq(s, "apply") ==> result == 1
+    ensures string_eq(s, "undo") ==> result == 2
+    ensures string_eq(s, "discard") ==> result == 3
+    ensures string_eq(s, "cancel-schedule") ==> result == 4
+    ensures string_eq(s, "schedule-apply") ==> result == 5
+    ensures (!string_eq(s, "apply") && !string_eq(s, "undo") && !string_eq(s, "discard") && !string_eq(s, "cancel-schedule") && !string_eq(s, "schedule-apply")) ==> result == 0
+{
+    if string_eq(s, "apply") { return 1; }
+    if string_eq(s, "undo") { return 2; }
+    if string_eq(s, "discard") { return 3; }
+    if string_eq(s, "cancel-schedule") { return 4; }
+    if string_eq(s, "schedule-apply") { return 5; }
+    return 0;
+}
+
+// UTF-16 length in delegation.ts:23.
+pub fn task_ok(s: str) -> bool
+    ensures (len(s) <= 20000) ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= 20000)
+{
+    return utf16_fits(s, 20000);
+}
+
+// UTF-16 length in inputs/common.ts:42/119.
+pub fn folder_ok(s: str) -> bool
+    ensures (len(s) <= 4096) ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= 4096)
+{
+    return utf16_fits(s, 4096);
+}
+
+// UTF-16 length in delegation.ts:39.
+pub fn version_ok(s: str) -> bool
+    ensures (len(s) > 0 && len(s) <= 200) ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) > 0 && len(s) <= 200)
+{
+    return len(s) > 0 && utf16_fits(s, 200);
+}
+
+// Field states: 0 absent, 1 null, 2 expected type, 3 wrong type.
+pub fn optional_ok(state: i64, valid: bool) -> bool
+    ensures result == (state == 0 || (state == 2 && valid))
+{
+    return state == 0 || (state == 2 && valid);
+}
+
+pub fn keep(state: i64) -> i64
+    ensures state == 0 ==> result == 0
+    ensures state != 0 ==> result == 1
+{
+    if state == 0 { return 0; }
+    return 1;
+}
+
+// Skip states: 0 absent, 1 true, 2 false, 3 other.
+pub fn skip_ok(skip: i64) -> bool
+    ensures result == (skip == 0 || skip == 1 || skip == 2)
+{
+    return skip == 0 || skip == 1 || skip == 2;
+}
+
+pub fn apply_code(skip: i64) -> i64
+    ensures skip == 1 ==> result == 2
+    ensures skip != 1 ==> result == 1
+{
+    if skip == 1 { return 2; }
+    return 1;
+}
+
+pub fn stop_verdict(session: str, delegation: str) -> i64
+    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))))
+    ensures result == 0 || result == 1
+{
+    if id_ok(session) && id_ok(delegation) { return 1; }
+    return 0;
+}
+
+pub fn retry_verdict(session: str, delegation: str) -> i64
+    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))))
+    ensures result == 0 || result == 1
+{
+    if id_ok(session) && id_ok(delegation) { return 1; }
+    return 0;
+}
+
+pub fn release_verdict(session: str, delegation: str) -> i64
+    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))))
+    ensures result == 0 || result == 1
+{
+    if id_ok(session) && id_ok(delegation) { return 1; }
+    return 0;
+}
+
+pub fn steer_verdict(session: str, turn: str, steer: str) -> i64
+    ensures (result == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(turn) == 36 && (forall j in 0..len(turn): id_byte(j, turn[j]))) && (len(steer) == 36 && (forall j in 0..len(steer): id_byte(j, steer[j]))))
+    ensures result == 0 || result == 1
+{
+    if id_ok(session) && id_ok(turn) && id_ok(steer) { return 1; }
+    return 0;
+}
+
+pub fn approval_verdict(session: str, delegation: str, approval: str, decision: i64) -> i64
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(approval) == 36 && (forall j in 0..len(approval): id_byte(j, approval[j]))) && (decision == 1 || decision == 2)) ==> result == decision
+    ensures !((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(approval) == 36 && (forall j in 0..len(approval): id_byte(j, approval[j]))) && (decision == 1 || decision == 2)) ==> result == 0
+{
+    if id_ok(session) && id_ok(delegation) && id_ok(approval) && (decision == 1 || decision == 2) { return decision; }
+    return 0;
+}
+
+pub fn view_verdict(session: str, delegation: str, action: i64, attempt: str, skip: i64) -> i64
+    ensures (action == 1 && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip)) ==> result == apply_code(skip)
+    ensures !(action == 1 && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip)) ==> result == 0
+{
+    if action == 1 && id_ok(session) && id_ok(delegation) && id_ok(attempt) && skip_ok(skip) { return apply_code(skip); }
+    return 0;
+}
+
+pub fn change_verdict(session: str, delegation: str, action: i64, attempt: str, version: str, skip: i64) -> i64
+    ensures !((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j])))) ==> result == 0
+    ensures (action == 1 && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip) && 0 < len(version) && len(version) <= 200) ==> result == apply_code(skip)
+    ensures (action == 1 && (!((len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && skip_ok(skip)) || len(version) == 0 || (len(version) > 200 && (forall j in 0..len(version): version[j] < 128)))) ==> result == 0
+    ensures action == 1 ==> (result == 0 || result == apply_code(skip))
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 2) ==> result == 3
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 3) ==> result == 4
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 4) ==> result == 5
+    ensures (result == 6) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && action == 5 && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))))
+    ensures (action == 5 && !(len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j])))) ==> result == 0
+    ensures (action < 1 || action > 5) ==> result == 0
+{
+    if !id_ok(session) || !id_ok(delegation) { return 0; }
+    if action == 1 {
+        if id_ok(attempt) && version_ok(version) && skip_ok(skip) { return apply_code(skip); }
+        return 0;
+    }
+    if action == 2 { return 3; }
+    if action == 3 { return 4; }
+    if action == 4 { return 5; }
+    if action == 5 && id_ok(attempt) { return 6; }
+    return 0;
+}
+
+// Target codes: 0 absent, 1 retained, 2 plain error, 3 wire error.
+// Result: shape error 1, target error 2/3, or 10 plus the keep mask (target adds 32).
+pub fn direct_verdict(session: str, client: str, task_string: bool, task: str, role_state: i64, role: i64,
+                      mode: i64, folder_state: i64, folder: str, continuation: i64, timeout: i64, target: i64) -> i64
+    ensures (!((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true)) || (len(task) > 20000 && (forall j in 0..len(task): task[j] < 128)) || (folder_state == 2 && len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) ==> result == 1
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target == 2) ==> result == 2
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target == 3) ==> result == 3
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target == 1) ==> result == 10 + keep(role_state) + 2 * keep(mode) + 4 * keep(folder_state) + 8 * keep(continuation) + 16 * keep(timeout) + 32
+    ensures ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(client) == 36 && (forall j in 0..len(client): id_byte(j, client[j]))) && task_string && optional_ok(role_state, 1 <= role && role <= 9) && optional_ok(mode, true) && optional_ok(folder_state, true) && optional_ok(continuation, true) && optional_ok(timeout, true) && len(task) <= 20000 && (folder_state == 0 || len(folder) <= 4096) && target != 1 && target != 2 && target != 3) ==> result == 10 + keep(role_state) + 2 * keep(mode) + 4 * keep(folder_state) + 8 * keep(continuation) + 16 * keep(timeout)
+{
+    if !id_ok(session) || !id_ok(client) || !task_string || !task_ok(task)
+        || !optional_ok(role_state, 1 <= role && role <= 9) || !optional_ok(mode, true)
+        || !(folder_state == 0 || (folder_state == 2 && folder_ok(folder)))
+        || !optional_ok(continuation, true) || !optional_ok(timeout, true) { return 1; }
+    if target == 2 { return 2; }
+    if target == 3 { return 3; }
+    let code: i64 = 10 + keep(role_state) + 2 * keep(mode) + 4 * keep(folder_state) + 8 * keep(continuation) + 16 * keep(timeout);
+    if target == 1 { return code + 32; }
+    return code;
+}
