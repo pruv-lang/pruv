@@ -1,0 +1,84 @@
+pub fn closed_backup_kind(is_backup: bool, has_error: bool, outcome_kind: str, confirmed: bool) -> i64
+  requires len(outcome_kind) <= 1048576
+  ensures (result == 1) == (is_backup && has_error && string_eq(outcome_kind, "aborted"))
+  ensures (result == 2) == (is_backup && has_error && string_eq(outcome_kind, "failed"))
+  ensures (result == 3) == (is_backup && has_error && (string_eq(outcome_kind, "unknown") || (len(outcome_kind) == 0 && !confirmed)))
+  ensures 0 <= result && result <= 3
+{
+  if !is_backup || !has_error { return 0; }
+  if string_eq(outcome_kind, "aborted") { return 1; }
+  if string_eq(outcome_kind, "failed") { return 2; }
+  if string_eq(outcome_kind, "unknown") || (len(outcome_kind) == 0 && !confirmed) { return 3; }
+  return 0;
+}
+
+pub fn closed_backup_cause_source(kind: i64, detail_nonempty: bool) -> i64
+  ensures (result == 1) == (kind == 2)
+  ensures (result == 2) == (kind == 3 && detail_nonempty)
+  ensures 0 <= result && result <= 2
+{
+  if kind == 2 { return 1; }
+  if kind == 3 && detail_nonempty { return 2; }
+  return 0;
+}
+
+pub fn closed_request_message(has_error: bool, error: str, outcome_kind: str, folder: str,
+                              deleted: bool, has_detail: bool, detail: str, confirmed: bool) -> String ! alloc
+  requires len(error) <= 1048576 && len(outcome_kind) <= 1048576 && len(folder) <= 1048576 && len(detail) <= 1048576
+  ensures string_eq(outcome_kind, "aborted") && len(folder) == 0 ==> string_eq(result, "이 서버가 종료되면서 백업이 중단됐어.")
+  ensures string_eq(outcome_kind, "failed") && has_error ==> string_eq(result, error)
+  ensures string_eq(outcome_kind, "failed") && !has_error && has_detail ==> string_eq(result, detail)
+  ensures string_eq(outcome_kind, "failed") && !has_error && !has_detail ==> string_eq(result, "백업이 실패했어.")
+  ensures (string_eq(outcome_kind, "unknown") || (len(outcome_kind) == 0 && has_error && !confirmed))
+    ==> string_eq(result, "결과를 확인하지 못했어. 백업 폴더에 완성 표지(manifest.json)가 있는지 확인해 줘.")
+  ensures string_eq(outcome_kind, "aborted") && len(folder) > 0 && deleted
+    ==> (len(result) == len("이 서버가 종료되면서 백업이 중단됐어.") + len(" 미완성 백업 폴더 ") + len(folder) + len(" 는 지웠어.")
+      && (forall k in 0..len("이 서버가 종료되면서 백업이 중단됐어."): result[k] == ("이 서버가 종료되면서 백업이 중단됐어.")[k])
+      && (forall k in 0..len(" 미완성 백업 폴더 "): result[len("이 서버가 종료되면서 백업이 중단됐어.") + k] == (" 미완성 백업 폴더 ")[k])
+      && (forall k in 0..len(folder): result[len("이 서버가 종료되면서 백업이 중단됐어.") + len(" 미완성 백업 폴더 ") + k] == folder[k])
+      && (forall k in 0..len(" 는 지웠어."): result[len("이 서버가 종료되면서 백업이 중단됐어.") + len(" 미완성 백업 폴더 ") + len(folder) + k] == (" 는 지웠어.")[k]))
+  ensures string_eq(outcome_kind, "aborted") && len(folder) > 0 && !deleted
+    ==> (len(result) == len("이 서버가 종료되면서 백업이 중단됐어.") + len(" 미완성 백업 폴더 ") + len(folder) + len(" 는 지우지 못했어. 직접 확인해 줘.")
+      && (forall k in 0..len("이 서버가 종료되면서 백업이 중단됐어."): result[k] == ("이 서버가 종료되면서 백업이 중단됐어.")[k])
+      && (forall k in 0..len(" 미완성 백업 폴더 "): result[len("이 서버가 종료되면서 백업이 중단됐어.") + k] == (" 미완성 백업 폴더 ")[k])
+      && (forall k in 0..len(folder): result[len("이 서버가 종료되면서 백업이 중단됐어.") + len(" 미완성 백업 폴더 ") + k] == folder[k])
+      && (forall k in 0..len(" 는 지우지 못했어. 직접 확인해 줘."): result[len("이 서버가 종료되면서 백업이 중단됐어.") + len(" 미완성 백업 폴더 ") + len(folder) + k] == (" 는 지우지 못했어. 직접 확인해 줘.")[k]))
+  ensures !string_eq(outcome_kind, "aborted") && !string_eq(outcome_kind, "failed") && !(string_eq(outcome_kind, "unknown") || (len(outcome_kind) == 0 && has_error && !confirmed)) && (!has_error || len(error) == 0)
+    ==> string_eq(result, "이 서버가 끝나 요청을 마치지 못했어.")
+  ensures !string_eq(outcome_kind, "aborted") && !string_eq(outcome_kind, "failed") && !(string_eq(outcome_kind, "unknown") || (len(outcome_kind) == 0 && has_error && !confirmed)) && has_error && len(error) > 0
+    ==> (len(result) == len("이 서버가 끝나 요청을 마치지 못했어.") + len(" (") + len(error) + len(")")
+      && (forall k in 0..len("이 서버가 끝나 요청을 마치지 못했어."): result[k] == ("이 서버가 끝나 요청을 마치지 못했어.")[k])
+      && (forall k in 0..len(" ("): result[len("이 서버가 끝나 요청을 마치지 못했어.") + k] == (" (")[k])
+      && (forall k in 0..len(error): result[len("이 서버가 끝나 요청을 마치지 못했어.") + len(" (") + k] == error[k])
+      && (forall k in 0..len(")"): result[len("이 서버가 끝나 요청을 마치지 못했어.") + len(" (") + len(error) + k] == (")")[k]))
+{
+  if string_eq(outcome_kind, "aborted") {
+    let prefix: str = "이 서버가 종료되면서 백업이 중단됐어.";
+    if len(folder) == 0 { return string_from(prefix); }
+    let label: str = " 미완성 백업 폴더 ";
+    let mut suffix: str = " 는 지우지 못했어. 직접 확인해 줘.";
+    if deleted { suffix = " 는 지웠어."; }
+    let mut out: String = string_with_capacity(len(prefix) + len(label) + len(folder) + len(suffix));
+    out = string_push_str(move out, prefix);
+    out = string_push_str(move out, label);
+    out = string_push_str(move out, folder);
+    out = string_push_str(move out, suffix);
+    return move out;
+  }
+  if string_eq(outcome_kind, "failed") {
+    if has_error { return string_from(error); }
+    if has_detail { return string_from(detail); }
+    return string_from("백업이 실패했어.");
+  }
+  if string_eq(outcome_kind, "unknown") || (len(outcome_kind) == 0 && has_error && !confirmed) {
+    return string_from("결과를 확인하지 못했어. 백업 폴더에 완성 표지(manifest.json)가 있는지 확인해 줘.");
+  }
+  let prefix: str = "이 서버가 끝나 요청을 마치지 못했어.";
+  if !has_error || len(error) == 0 { return string_from(prefix); }
+  let mut out: String = string_with_capacity(len(prefix) + 2 + len(error) + 1);
+  out = string_push_str(move out, prefix);
+  out = string_push_str(move out, " (");
+  out = string_push_str(move out, error);
+  out = string_push_str(move out, ")");
+  return move out;
+}
