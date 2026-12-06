@@ -1,0 +1,92 @@
+// LMAP-QD, Lair 15d7f777, src/desktop/remote-lifecycle.ts:17-47.
+// Same dispatch and single sentence builder as hand/blockwire.rs.
+
+pub fn resolve_flags(has_close: bool, close_true: bool, has_discard: bool, discard_true: bool, has_end: bool, end_true: bool) -> i64
+  ensures 0 <= result && result <= 7
+{
+    let mut close: i64 = 0;
+    let mut discard: i64 = 0;
+    let mut end: i64 = 0;
+    if has_close && close_true { close = 1; }
+    if has_discard && discard_true { discard = 2; }
+    if has_end && end_true { end = 4; }
+    return close + discard + end;
+}
+
+pub fn blocker_key(kind: i64) -> i64
+  ensures 0 <= result && result <= 6
+{
+    if 0 <= kind && kind <= 5 { return kind; }
+    return 6;
+}
+
+pub fn blocker_count(kind: i64, count: i64, items_len: i64) -> i64
+{
+    let key: i64 = blocker_key(kind);
+    if key == 0 || key == 5 { return count; }
+    if key == 4 || key == 6 { return items_len; }
+    return 0;
+}
+
+pub fn what_key(what: i64) -> i64
+  ensures 0 <= result && result <= 3
+{
+    if 0 <= what && what <= 2 { return what; }
+    return 3;
+}
+
+fn append_blocker(take out: String, kind: i64, count: i64) -> String ! alloc
+  requires len(out) <= 1099511627000
+  ensures len(result) <= len(out) + 200
+{
+    let key: i64 = blocker_key(kind);
+    let mut prefix: str = "연결한 컴퓨터의 Lair 창에 저장하지 않은 글 ";
+    let mut suffix: str = "개";
+    if key == 0 { prefix = "진행 중이거나 승인 대기인 작업 "; }
+    else if key == 1 { prefix = "저장하지 못한 결과"; }
+    else if key == 2 { prefix = "사본 저장이나 백업 중"; }
+    else if key == 3 { prefix = "연결한 컴퓨터의 Lair 창에서 보낸 요청의 접수 확인 중"; }
+    else if key == 4 { prefix = "프로그램이 도는 터미널 "; }
+    else if key == 5 {
+        prefix = "임시 대화 ";
+        suffix = "개(다시 시작하면 사라져)";
+    }
+    let mut text: String = string_push_str(move out, prefix);
+    if key == 0 || key >= 4 {
+        text = string_push_int(move text, count);
+        text = string_push_str(move text, suffix);
+    }
+    return move text;
+}
+
+pub fn blocker_sentence(kind: i64, count: i64) -> String ! alloc
+{
+    let out: String = string_new();
+    return append_blocker(move out, kind, count);
+}
+
+pub fn blocked_sentence(what: i64, kinds: Vec<i64>, counts: Vec<i64>) -> String ! alloc
+  requires len(kinds) == len(counts) && len(kinds) <= 1000
+{
+    let mut out: String = string_new();
+    out = string_push_str(move out, "연결한 컴퓨터를 ");
+    let key: i64 = what_key(what);
+    if key == 0 { out = string_push_str(move out, "다시 시작"); }
+    else if key == 1 { out = string_push_str(move out, "백업"); }
+    else if key == 2 { out = string_push_str(move out, "복원"); }
+    else { out = string_push_str(move out, "가져오기"); }
+    out = string_push_str(move out, "할 수 없어. ");
+    let mut i: i64 = 0;
+    while i < len(kinds)
+      invariant 0 <= i && i <= len(kinds)
+      invariant len(kinds) == len(counts)
+      invariant len(out) <= 300 * i + 200
+      decreases len(kinds) - i
+    {
+        if i != 0 { out = string_push_str(move out, ", "); }
+        out = append_blocker(move out, vec_get::<i64>(kinds, i), vec_get::<i64>(counts, i));
+        i = i + 1;
+    }
+    out = string_push_str(move out, ".");
+    return move out;
+}
