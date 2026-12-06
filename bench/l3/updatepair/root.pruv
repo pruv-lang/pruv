@@ -1,0 +1,166 @@
+pub fn side_of(phase: i64, flags: i64) -> i64
+  ensures result >= 0 && result <= 3
+  ensures (result == 1) == ((flags & 15) == 8 && phase == 3)
+  ensures (result == 2) == ((flags & 15) == 8 && (phase == 4 || phase == 5))
+  ensures (result == 3) == ((flags & 15) == 8 && phase == 6)
+{
+    if (flags & 7) != 0 || (flags & 8) == 0 {
+        return 0;
+    }
+    if phase == 3 {
+        return 1;
+    }
+    if phase == 4 || phase == 5 {
+        return 2;
+    }
+    if phase == 6 {
+        return 3;
+    }
+    return 0;
+}
+
+pub fn pair_plan(flags: i64, host_side: i64, own_side: i64) -> i64
+  requires (flags & 15) != 14 || (host_side >= 0 && host_side <= 3 && own_side >= 0 && own_side <= 3)
+  ensures result >= 0 && result <= 4
+  ensures (result == 0) == ((flags & 1) != 0)
+  ensures (result == 4) == ((flags & 1) == 0 && ((flags & 14) != 14 || host_side == 0 || own_side == 0))
+  ensures (result == 3) == ((flags & 15) == 14 && host_side == 3 && own_side == 3)
+  ensures (result == 1) == ((flags & 15) == 14 && host_side != 0 && own_side != 0 && (host_side == 1 || own_side == 1))
+{
+    if (flags & 1) != 0 {
+        return 0;
+    }
+    if (flags & 14) != 14 {
+        return 4;
+    }
+    if host_side == 0 || own_side == 0 {
+        return 4;
+    }
+    if host_side == 3 && own_side == 3 {
+        return 3;
+    }
+    if host_side == 1 || own_side == 1 {
+        return 1;
+    }
+    return 2;
+}
+
+pub fn keeps_apply_error(phase: i64) -> bool
+  ensures result == (phase == 6 || phase == 4 || phase == 5)
+{
+    return phase == 6 || phase == 4 || phase == 5;
+}
+
+pub fn judge_host(
+    has_result: bool,
+    same_job: bool,
+    outcome_updated: bool,
+    same_build: bool,
+    confirmed: bool,
+) -> i64
+  ensures result >= 0 && result <= 2
+  ensures (result == 1) == (has_result && !same_job && !outcome_updated)
+  ensures (result == 0) == ((!has_result || same_job || outcome_updated) && !same_build && confirmed)
+{
+    if has_result && !same_job && !outcome_updated {
+        return 1;
+    }
+    if !same_build && confirmed {
+        return 0;
+    }
+    return 2;
+}
+
+pub fn give_up_ms() -> i64
+  ensures result == 600000
+{
+    return 600000;
+}
+
+pub fn is_overdue(elapsed_ms: i64) -> bool
+  ensures result == (elapsed_ms > 600000)
+{
+    return elapsed_ms > give_up_ms();
+}
+
+pub fn before_state(same_flow: bool, overdue: bool) -> i64
+  ensures result >= 0 && result <= 2
+  ensures (result == 0) == !same_flow
+  ensures (result == 1) == (same_flow && overdue)
+{
+    if !same_flow {
+        return 0;
+    }
+    if overdue {
+        return 1;
+    }
+    return 2;
+}
+
+pub fn after_state(same_flow: bool, overdue: bool, conn: i64) -> i64
+  ensures result >= 0 && result <= 5
+  ensures (result == 0) == !same_flow
+  ensures (result == 1) == (same_flow && overdue)
+  ensures (result == 2) == (same_flow && !overdue && conn == 0)
+  ensures (result == 3) == (same_flow && !overdue && (conn < 0 || conn > 3))
+  ensures (result == 4) == (same_flow && !overdue && conn == 1)
+{
+    if !same_flow {
+        return 0;
+    }
+    if overdue {
+        return 1;
+    }
+    if conn == 0 {
+        return 2;
+    }
+    if conn != 1 && conn != 2 && conn != 3 {
+        return 3;
+    }
+    if conn == 1 {
+        return 4;
+    }
+    return 5;
+}
+
+pub fn after_status(same_flow: bool, overdue: bool, has_status: bool, verdict: i64) -> i64
+  requires !same_flow || overdue || !has_status || (verdict >= 0 && verdict <= 2)
+  ensures result >= 0 && result <= 4
+  ensures (result == 0) == !same_flow
+  ensures (result == 1) == (same_flow && overdue)
+  ensures (result == 2) == (same_flow && !overdue && has_status && verdict == 1)
+  ensures (result == 3) == (same_flow && !overdue && has_status && verdict == 0)
+{
+    if !same_flow {
+        return 0;
+    }
+    if overdue {
+        return 1;
+    }
+    if has_status && verdict == 1 {
+        return 2;
+    }
+    if has_status && verdict == 0 {
+        return 3;
+    }
+    return 4;
+}
+
+pub fn after_apply(ok: bool, has_pending: bool) -> bool
+  ensures result == (!ok && !has_pending)
+{
+    return !ok && !has_pending;
+}
+
+pub fn clears_notice(
+    notice: i64,
+    own_applying: bool,
+    own_phase: i64,
+    host_applying: bool,
+    plan: i64,
+) -> bool
+  ensures result == ((notice == 5 && (own_applying || (own_phase != 4 && own_phase != 5 && own_phase != 6))) || (notice == 6 && (host_applying || plan != 3)))
+{
+    return (notice == 5 && (own_applying || !keeps_apply_error(own_phase)))
+        || (notice == 6 && (host_applying || plan != 3));
+}
