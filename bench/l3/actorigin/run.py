@@ -6,10 +6,13 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 ROOT = HERE / 'root.pruv'
 MANIFEST = HERE / 'pruv.json'
 
@@ -79,13 +82,9 @@ def build(out, rustc, compiler=None, backend='rust', mutation=None, verify=True)
         config = ['--cfg', 'pruv']
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
-            for source, flags in (
-                (output, ['-Wno-override-module']),
-                (REPO / 'pruvc/runtime.c', ['-std=c11', '-DPRUV_RUST_ALLOCATOR']),
-            ):
-                obj = out / (source.stem + '.o')
-                checked(out, clang, '-O2', *flags, '-c', source, '-o', obj)
-                link += ['-C', f'link-arg={obj}']
+            link, error = llvm_lto.host_objects(rustc, clang, output, REPO / 'pruvc/runtime.c', out, 'gen')
+            if error:
+                return None, error
     harness = out / 'main.rs'
     source = (HERE / 'harness.rs').read_text()
     harness.write_text(source.replace('@HAND@', str(HERE / 'hand/actorigin.rs'))

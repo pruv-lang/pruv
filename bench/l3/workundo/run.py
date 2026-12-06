@@ -13,6 +13,8 @@ from cases import MUTANTS, generate, words
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 ROOT = HERE / 'root.pruv'
 
 
@@ -53,11 +55,9 @@ def build(out, rustc, compiler=None, backend='rust', mutant=None, flags=()):
             return None, compiled.stdout + compiled.stderr
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
-            for source, opts in [(output, ['-Wno-override-module']),
-                                 (REPO / 'pruvc/runtime.c', ['-std=c11', '-DPRUV_RUST_ALLOCATOR'])]:
-                obj = out / (source.stem + '.o')
-                checked(clang, '-O2', *opts, '-c', source, '-o', obj)
-                link.extend(['-C', 'link-arg=' + str(obj)])
+            link, error = llvm_lto.host_objects(rustc, clang, output, REPO / 'pruvc/runtime.c', out, 'gen')
+            if error:
+                return None, error
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@HAND@', str(HERE / 'hand/workundo.rs'))
                        .replace('@SOL@', str(binding)))

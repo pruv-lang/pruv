@@ -11,6 +11,8 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / "tests"))
+import llvm_lto  # noqa: E402
 ROOT = HERE / "root.pruv"
 HAND = HERE / "hand/keptplan.rs"
 MANIFEST = HERE / "pruv.json"
@@ -68,21 +70,17 @@ def build(compiler, backend, source, directory):
             return None, errors
         raise RuntimeError((result.stdout + result.stderr).decode(errors="replace"))
 
+    rustc = os.getenv("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
     link = []
     if backend == "llvm":
         clang = os.getenv("CLANG", "clang")
-        for path, flags in (
-            (llvm, ["-Wno-override-module"]),
-            (REPO / "pruvc/runtime.c", ["-std=c11", "-DPRUV_RUST_ALLOCATOR"]),
-        ):
-            obj = directory / (path.stem + ".o")
-            command([clang, "-O2", *flags, "-c", path, "-o", obj])
-            link.extend(["-C", f"link-arg={obj}"])
+        link, error = llvm_lto.host_objects(rustc, clang, llvm, REPO / "pruvc/runtime.c", directory, "gen")
+        if error:
+            raise RuntimeError(error)
     harness = directory / "main.rs"
     harness.write_text((HERE / "harness.rs").read_text()
                        .replace("@SOL@", str(generated)).replace("@HAND@", str(HAND)))
     exe = directory / "runner"
-    rustc = os.getenv("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
     command([rustc, "-O", "--edition", "2021", *(["--cfg", "llvm"] if backend == "llvm" else []), harness, "-o", exe, *link])
     return exe, None
 
