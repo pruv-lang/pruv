@@ -685,6 +685,15 @@ Tightened after the debate (`0d3535db`):
 - e69 LMAP-KX bench/l3/paneplace: 11 pane placement decisions, structure diff 0, 43,176 cases 0 differences on rs/rust and rs/llvm, mutants 4/4; smoke max rs/llvm 1.03x; set/leaf result contract (LMAPKF-C1), owed to REMEAS-n.
 - e69 LMAP-KZ bench/l3/wtchoice: worktree-ui.ts new-chat place choice, 6,192 cases 0 differences on rs/rust and rs/llvm, mutants 5/5; smoke (PC Linux) max 1.26x, owed to REMEAS-n.
 - e69 LMAP-LA bench/l3/ledgerrow: store-migrate.ts row-to-record decisions, 6,789 cases 0 differences on both back ends, mutants 6/6; i64 positions (no Vec<usize>, LMAPLA-G1); latest_per_ref contract gap (LMAPKF-C1); smoke rs/llvm latest M 1.22x, L 1.11x (LMAPLA-P1), owed to REMEAS-n.
+- e70 LMAP-KY bench/l3/binverdict: ported, structure 0 diff, 19,440 cases x 2 seeds 0 differences on rs/rust and rs/llvm, mutants 8/8; smoke (PC Linux) no cell above 1.0x, owed to REMEAS-n.
+- e70 LMAP-LC bench/l3/shownreason: browser/shown-text.ts (openWaitMs, remoteSeen, shownText, hiddenWhy, shownShortText, tabListLine), structure 0 diff, 2,754 cases 0 differences on both back ends, mutants 4/4; smoke rs/rust 0.79-0.99x, rs/llvm 1.005-1.063x, owed to REMEAS-n (LGCF-E1, LG-25).
+- e70 LMAP-LB bench/l3/screenkeyflow: remote-screen key decisions, 10 fns, structure 0 diff, 792,646 cases 0 unexplained on both back ends, mutants 6/6, KD-1; smoke (PC Linux) max 1.23x, 0 allocations.
+- e70 LMAP-LE bench/l3/joinrun: participant run permission / key screen decisions (17 entries), structure 0 diff, 0 unexplained differences on both back ends; smoke rs/llvm run_allow_state M 1.46x (LMAPLE-P1), owed to REMEAS-n.
+- e70 LMAP-LD bench/l3/rowsync: panel-kit syncRows plan (menu_should_close, sync_plan, restore_target), 1,858 cases 0 differences on both back ends; smoke rs/llvm sync_plan M 1.47x (LMAPLD-P1), owed to REMEAS-n.
+- e70 LMAP-LF bench/l3/tabcopy: tab-copy.ts pure logic (26 fns), structure 0 diff, 1,770 cases 0 unexplained on both back ends, 3 mutants killed; smoke worst remember_plan M rs/llvm 1.20x (LMAPLF-P1), owed to REMEAS-n.
+- e70 LMAP-LG bench/l3/budgetcard: budget bar / work card decisions (23 entries), 10,804 cases x 2 seeds 0 unexplained on both back ends, mutants 4/4; smoke rs/llvm visible_parts M 1.84x (LMAPLG-P1), toggle_card_plan L 1.54x (LMAPLG-P2), owed to REMEAS-n.
+- e70 LMAP-LH bench/l3/pkgmanifest: package-manifest.ts verdicts, structure 0 diff, 2,377 cases 0 unexplained on both back ends, mutants 16/16; smoke rs/llvm item_errors / walk_errors up to 2.09x (LMAPLH-P1, LGBK-L1), owed to REMEAS-n.
+- e70 REMEAS-8 (partial): PC Linux K=5 on 13 smoke folders (panespec..crsession); cells above 1.5x all on existing rows (LMAPFU-P1, LMAPFW-P1, LMAPGC-P1); applogtext L timed out; rest goes to REMEAS-9.
 
 ## 9. Toward replacing Lair
 
