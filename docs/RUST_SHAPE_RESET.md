@@ -700,6 +700,13 @@ Tightened after the debate (`0d3535db`):
 - e71 LG-ELEMVIEW: R-6g9-23 Vec element views and places - `-> ref str from(v)` returning a Vec<String> element view, `old(v)` on inout Vec params, `v[i] = e` / `s.f[i] = e` for Vec<i64>/Vec<bool>. Ported asyncreply, followline, flatyaml. LMAPGI-G1 / LMAPBC-G1 (code) / LMAPBF-G1 (part) fix in, owed to REMEAS-2; LMAPGN-G1 and Vec<String> element assignment open.
 - e71 LMAP-LL bench/l3/phonepatch: phone patch planning ported; 5,366 cases 0 differences on both back ends (PC Linux), mutants 3/3; smoke rs/rust <= 1.07x, rs/llvm turns_plan L 4.16x (LGBK-L1, LMAPLL-P1); owed to REMEAS-n.
 - e71 LMAP-LM bench/l3/changesinput: changes.ts request field-shape verdicts, structure 0 diff, 1,744 cases 0 unexplained on both back ends, mutants 3/3; smoke max rs/rust 1.17x (push tiny), rs/llvm 1.14x (entries_ok M), owed to REMEAS-n.
+- e77 LMAP-LN bench/l3/turnmerge, LO navseek, LP projfilesin: input-check and ordering ports; 1,038 / 2,411 / 1,667 cases, mutants 5/5, 7/7, 6/6 (PC Linux).
+- e77 LMAP-LQ bench/l3/worktreein, LR mcpin: 1,842 / 1,186 cases, mutants 9/9, 8/8; LR import_keys_ok M rs/llvm 2.29x smoke (debt row).
+- e77 LMAP-LV bench/l3/sessrunin, LW foldersin: 1,631 / 1,638 cases, mutants 4/4 each; smoke max 1.14x.
+- e77 LMAP-LS bench/l3/schedulein, LT delegatein, LU projgroupin: 1,381 / 3,452 / 1,332 cases, mutants 6/6 each; rs/llvm debt rows LMAPLS-P1, LMAPLU-P1 (dedupe_ids L 2.45x, name_code L 1.79x).
+- e77 REMEAS-9 (partial): PC Linux K=5 on 17 smoke folders (sessmodel..rowtailpick), no cell over 1.5x (max limitmerge rs/llvm 1.39x, loaded); rest moved to REMEAS-10.
+- e77 LMAP-MD bench/l3/sharesin, ME msgtagsin, MF smallin: 930 / 1,290 / 744 cases, mutants 6/6, 9/9, 7/7; rs/llvm debt rows LMAPMD/ME/MF-P1.
+- e77 LMAP-MA bench/l3/migratein, MB skillqueuein, MC enginesin: 3,072 / 3,797 / 2,460 cases, mutants 7/7, 6/6, 5/5; MA rs/rust 1.91x from per-element bound checks vs hand iter().all (LMAPMA-P1), MC static str return gap (LMAPMC-G1).
 
 ## 9. Toward replacing Lair
 
