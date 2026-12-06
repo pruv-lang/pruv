@@ -1,0 +1,204 @@
+pub fn max_addresses() -> i64
+    ensures result == 8
+{
+    return 8;
+}
+
+pub fn address_keep(is_string: bool, origin_ok: bool) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (is_string && origin_ok)
+{
+    if is_string && origin_ok { return 1; }
+    return 0;
+}
+
+pub fn kept_count(kept: i64) -> i64
+    ensures kept <= 8 ==> result == kept
+    ensures kept > 8 ==> result == 8
+{
+    if kept <= max_addresses() { return kept; }
+    return max_addresses();
+}
+
+fn units(b: u8) -> usize
+    ensures b >= 240 ==> result == 2
+    ensures b < 128 || (192 <= b && b < 240) ==> result == 1
+    ensures 128 <= b && b < 192 ==> result == 0
+    ensures result <= 2
+{
+    if b >= 240 { return 2; }
+    if b < 128 || b >= 192 { return 1; }
+    return 0;
+}
+
+pub fn log_cut_len(text: str) -> i64
+    ensures 0 <= result && result <= len(text)
+    ensures len(text) <= 100 ==> result == len(text)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut i: usize = 0;
+    let mut count: usize = 0;
+    while i < n
+        invariant i <= n && n == len(bytes) && n == len(text)
+        invariant count <= 200 && count <= 2 * i
+        decreases n - i
+    {
+        let b: u8 = bytes[i];
+        let width: usize = units(b);
+        // Continuation bytes still belong to the prefix at the limit.
+        if count + width > 200 { return i64(i); }
+        count = count + width;
+        i = i + 1;
+    }
+    return i64(i);
+}
+
+pub fn valid_port(is_integer: bool, port: i64, fallback: i64) -> i64
+    ensures is_integer && port >= 1024 && port <= 65535 ==> result == port
+    ensures !(is_integer && port >= 1024 && port <= 65535) ==> result == fallback
+{
+    if is_integer && port >= 1024 && port <= 65535 { return port; }
+    return fallback;
+}
+
+pub fn app_own_port(is_integer: bool, value: i64) -> i64
+    ensures is_integer && value > 0 && value < 65536 ==> result == value
+    ensures !(is_integer && value > 0 && value < 65536) ==> result == 0
+{
+    if is_integer && value > 0 && value < 65536 { return value; }
+    return 0;
+}
+
+fn equal_bytes(bytes: [u8], expected: str) -> bool
+    ensures result == (len(bytes) == len(expected) && (forall k in 0..len(expected): bytes[k] == expected[k]))
+{
+    let target: ref [u8] = str_bytes(expected);
+    let n: usize = usize(len(bytes));
+    if n != usize(len(target)) { return false; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(bytes) && n == len(target) && n == len(expected)
+        invariant forall k in 0..i64(i): bytes[k] == expected[k]
+        decreases n - i
+    {
+        if bytes[i] != target[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn loopback_host(host: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures (result == 1) == (string_eq(host, "127.0.0.1") || string_eq(host, "localhost") || string_eq(host, "[::1]"))
+{
+    let bytes: ref [u8] = str_bytes(host);
+    if equal_bytes(bytes, "127.0.0.1") || equal_bytes(bytes, "localhost") ||
+        equal_bytes(bytes, "[::1]") { return 1; }
+    return 0;
+}
+
+fn alnum(b: u8) -> bool
+    ensures result == ((b >= 97 && b <= 122) || (b >= 48 && b <= 57))
+{
+    return (b >= 97 && b <= 122) || (b >= 48 && b <= 57);
+}
+
+pub fn domain_ok(item: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures len(item) < 3 || len(item) > 253 ==> result == 0
+    ensures result == 1 ==> (exists k in 0..len(item): item[k] == 46)
+{
+    let bytes: ref [u8] = str_bytes(item);
+    let n: usize = usize(len(bytes));
+    if n > 253 { return 0; }
+    let mut i: usize = 0;
+    let mut label: usize = 0;
+    let mut prev: u8 = 0;
+    let mut dots: usize = 0;
+    while i < n
+        invariant i <= n && n == len(bytes) && n == len(item) && n <= 253
+        invariant label <= 63 && label <= i && dots <= i
+        invariant dots > 0 ==> dots + label < i
+        invariant dots > 0 ==> (exists k in 0..i64(i): item[k] == 46)
+        decreases n - i
+    {
+        let b: u8 = bytes[i];
+        if b == 46 {
+            if label == 0 || prev == 45 { return 0; }
+            label = 0;
+            dots = dots + 1;
+        } else {
+            if !alnum(b) && (b != 45 || label == 0) { return 0; }
+            label = label + 1;
+            if label > 63 { return 0; }
+        }
+        prev = b;
+        i = i + 1;
+    }
+    if dots > 0 && label > 0 && prev != 45 { return 1; }
+    return 0;
+}
+
+pub fn oidc_issuer_code(
+    parse_ok: bool, issuer_units: i64, has_search: bool, has_hash: bool, has_username: bool,
+    has_password: bool, protocol: i64, packaged: bool, hostname: str
+) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 1) == (!parse_ok || issuer_units > 500 || has_search || has_hash || has_username || has_password)
+    ensures result == 2 ==> protocol != 1
+{
+    if !parse_ok || issuer_units > 500 || has_search || has_hash || has_username || has_password {
+        return 1;
+    }
+    if protocol == 1 || (protocol == 2 && !packaged && loopback_host(hostname) == 1) {
+        return 0;
+    }
+    return 2;
+}
+
+pub fn issuer_units(text: str) -> i64
+    ensures 0 <= result && result <= 501
+{
+    return text_units_capped(text, 500);
+}
+
+pub fn text_units_capped(text: str, cap: i64) -> i64
+    ensures cap < 0 ==> result == cap + 1
+    ensures cap >= 0 ==> 0 <= result && result <= cap + 1
+{
+    if cap < 0 { return cap + 1; }
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    // UTF-16 length is bounded by the UTF-8 byte length.
+    let mut limit: usize = n;
+    if cap < len(bytes) { limit = usize(cap); }
+    let mut i: usize = 0;
+    let mut count: usize = 0;
+    while i < n
+        invariant i <= n && n == len(bytes)
+        invariant limit <= n && limit <= cap && count <= limit
+        decreases n - i
+    {
+        let b: u8 = bytes[i];
+        count = count + units(b);
+        if count > limit {
+            if limit == 9223372036854775807 { return 9223372036854775807; }
+            return i64(limit) + 1;
+        }
+        i = i + 1;
+    }
+    return i64(count);
+}
+
+pub fn oidc_text_code(client_units: i64, label_units: i64, domain_count: i64) -> i64
+    ensures 0 <= result && result <= 3
+    ensures (result == 1) == (client_units < 1 || client_units > 200)
+    ensures result != 1 ==> ((result == 2) == (label_units < 1 || label_units > 40))
+    ensures result != 1 && result != 2 ==> ((result == 3) == (domain_count > 20))
+{
+    if client_units < 1 || client_units > 200 { return 1; }
+    if label_units < 1 || label_units > 40 { return 2; }
+    if domain_count > 20 { return 3; }
+    return 0;
+}
