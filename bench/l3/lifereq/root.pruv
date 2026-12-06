@@ -1,0 +1,267 @@
+pub fn max_sock_path(darwin: bool) -> i64
+    ensures darwin ==> result == 104
+    ensures !darwin ==> result == 108
+{
+    if darwin { return 104; }
+    return 108;
+}
+
+pub fn max_line() -> i64
+    ensures result == 131072
+{
+    return 131072;
+}
+
+pub fn request_line_ok(line: str) -> i64
+    ensures len(line) <= 131072 ==> result == 1
+    ensures len(line) > 131072 ==> result == 0
+{
+    if len(line) <= max_line() { return 1; }
+    return 0;
+}
+
+pub fn sock_path_ok(socket: str, darwin: bool) -> i64
+    ensures (darwin && len(socket) <= 104) || (!darwin && len(socket) <= 108) ==> result == 1
+    ensures (darwin && len(socket) > 104) || (!darwin && len(socket) > 108) ==> result == 0
+{
+    if len(socket) <= max_sock_path(darwin) { return 1; }
+    return 0;
+}
+
+fn equal_bytes(bytes: [u8], expected: str) -> bool
+    ensures result ==> (len(bytes) == len(expected) && (forall k in 0..len(expected): bytes[k] == expected[k]))
+    ensures (len(bytes) == len(expected) && (forall k in 0..len(expected): bytes[k] == expected[k])) ==> result
+{
+    let target: ref [u8] = str_bytes(expected);
+    let n: usize = usize(len(bytes));
+    if n != usize(len(target)) { return false; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(bytes) && n == len(target) && len(target) == len(expected)
+        invariant forall k in 0..i64(i): bytes[k] == expected[k]
+        decreases n - i
+    {
+        if bytes[i] != target[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn action_code(name: str) -> i64
+    ensures 0 <= result && result <= 20
+    ensures len(name) < 4 || len(name) > 18 ==> result == 0
+    ensures (result == 1) == string_eq(name, "status")
+    ensures (result == 2) == string_eq(name, "shutdown")
+    ensures (result == 3) == string_eq(name, "pair")
+    ensures (result == 4) == string_eq(name, "password-create")
+    ensures (result == 5) == string_eq(name, "devices")
+    ensures (result == 6) == string_eq(name, "device-rename")
+    ensures (result == 7) == string_eq(name, "device-permission")
+    ensures (result == 8) == string_eq(name, "device-revoke")
+    ensures (result == 9) == string_eq(name, "address-list")
+    ensures (result == 10) == string_eq(name, "address-add")
+    ensures (result == 11) == string_eq(name, "address-remove")
+    ensures (result == 12) == string_eq(name, "address-via")
+    ensures (result == 13) == string_eq(name, "backup")
+    ensures (result == 14) == string_eq(name, "restore")
+    ensures (result == 15) == string_eq(name, "job-status")
+    ensures (result == 16) == string_eq(name, "terminal-forget")
+    ensures (result == 17) == string_eq(name, "maintenance-start")
+    ensures (result == 18) == string_eq(name, "maintenance-status")
+    ensures (result == 19) == string_eq(name, "maintenance-cancel")
+    ensures (result == 20) == string_eq(name, "update-restart")
+{
+    let bytes: ref [u8] = str_bytes(name);
+    if usize(len(bytes)) == 0 { return 0; }
+    let first: u8 = bytes[0];
+    if first == 97 {
+        if equal_bytes(bytes, "address-list") { return 9; }
+        if equal_bytes(bytes, "address-add") { return 10; }
+        if equal_bytes(bytes, "address-remove") { return 11; }
+        if equal_bytes(bytes, "address-via") { return 12; }
+    }
+    if first == 98 {
+        if equal_bytes(bytes, "backup") { return 13; }
+    }
+    if first == 100 {
+        if equal_bytes(bytes, "devices") { return 5; }
+        if equal_bytes(bytes, "device-rename") { return 6; }
+        if equal_bytes(bytes, "device-permission") { return 7; }
+        if equal_bytes(bytes, "device-revoke") { return 8; }
+    }
+    if first == 106 {
+        if equal_bytes(bytes, "job-status") { return 15; }
+    }
+    if first == 109 {
+        if equal_bytes(bytes, "maintenance-start") { return 17; }
+        if equal_bytes(bytes, "maintenance-status") { return 18; }
+        if equal_bytes(bytes, "maintenance-cancel") { return 19; }
+    }
+    if first == 112 {
+        if equal_bytes(bytes, "pair") { return 3; }
+        if equal_bytes(bytes, "password-create") { return 4; }
+    }
+    if first == 114 {
+        if equal_bytes(bytes, "restore") { return 14; }
+    }
+    if first == 115 {
+        if equal_bytes(bytes, "status") { return 1; }
+        if equal_bytes(bytes, "shutdown") { return 2; }
+    }
+    if first == 116 {
+        if equal_bytes(bytes, "terminal-forget") { return 16; }
+    }
+    if first == 117 {
+        if equal_bytes(bytes, "update-restart") { return 20; }
+    }
+    return 0;
+}
+
+pub fn nonce_ok(has_nonce: bool, nonce: str, boot: str) -> i64
+    ensures 0 <= result && result <= 1
+    ensures result == 1 ==> (has_nonce && len(nonce) == len(boot) && (forall k in 0..len(boot): nonce[k] == boot[k]))
+    ensures (has_nonce && len(nonce) == len(boot) && (forall k in 0..len(boot): nonce[k] == boot[k])) ==> result == 1
+{
+    let bytes: ref [u8] = str_bytes(nonce);
+    if has_nonce && equal_bytes(bytes, boot) { return 1; }
+    return 0;
+}
+
+fn units(b: u8) -> usize
+    ensures b >= 240 ==> result == 2
+    ensures b < 128 || (192 <= b && b < 240) ==> result == 1
+    ensures 128 <= b && b < 192 ==> result == 0
+    ensures result <= 2
+{
+    if b >= 240 { return 2; }
+    if b < 128 || b >= 192 { return 1; }
+    return 0;
+}
+
+fn reason_cut(text: str) -> (usize, bool)
+    ensures result.0 <= len(text)
+    ensures len(text) <= 100 ==> result.0 == len(text) && !result.1
+    ensures result.1 ==> result.0 < len(text) && text[result.0] >= 240
+    ensures (forall k in 0..len(text): text[k] < 128) ==> !result.1
+    ensures (len(text) <= 200 && (forall k in 0..len(text): text[k] < 128)) ==> result.0 == len(text)
+    ensures (len(text) > 200 && (forall k in 0..len(text): text[k] < 128)) ==> result.0 == 200
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut i: usize = 0;
+    let mut u: usize = 0;
+    while i < n
+        invariant i <= n && n == len(bytes) && len(bytes) == len(text)
+        invariant u <= 200 && u <= 2 * i
+        invariant (forall k in 0..i64(i): bytes[k] < 128) ==> u == i
+        decreases n - i
+    {
+        let b: u8 = bytes[i];
+        let width: usize = units(b);
+        // Zero-width continuation bytes still belong to the prefix.
+        if u + width > 200 {
+            return (i, u == 199 && width == 2);
+        }
+        u = u + width;
+        i = i + 1;
+    }
+    return (n, false);
+}
+
+pub fn reason_cut_len(text: str) -> i64
+    ensures 0 <= result && result <= len(text)
+    ensures len(text) <= 100 ==> result == len(text)
+    ensures (len(text) <= 200 && (forall k in 0..len(text): text[k] < 128)) ==> result == len(text)
+    ensures (len(text) > 200 && (forall k in 0..len(text): text[k] < 128)) ==> result == 200
+{
+    return i64(reason_cut(text).0);
+}
+
+pub fn reason_cut_split(text: str) -> bool
+    ensures len(text) <= 100 ==> !result
+    ensures (forall k in 0..len(text): text[k] < 128) ==> !result
+{
+    return reason_cut(text).1;
+}
+
+pub fn address_units(text: str) -> i64
+    ensures 0 <= result && result <= 301
+    ensures (len(text) <= 300 && (forall k in 0..len(text): text[k] < 128)) ==> result == len(text)
+    ensures (len(text) > 300 && (forall k in 0..len(text): text[k] < 128)) ==> result == 301
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let n: usize = usize(len(bytes));
+    let mut i: usize = 0;
+    let mut u: usize = 0;
+    while i < n
+        invariant i <= n && n == len(bytes) && len(bytes) == len(text)
+        invariant u <= 300 && u <= 2 * i
+        invariant (forall k in 0..i64(i): bytes[k] < 128) ==> u == i
+        decreases n - i
+    {
+        let b: u8 = bytes[i];
+        let width: usize = units(b);
+        u = u + width;
+        if u > 300 { return 301; }
+        i = i + 1;
+    }
+    return i64(u);
+}
+
+pub fn addresses_ok(is_array: bool, count: i64, every_string: bool, max_units: i64) -> i64
+    ensures (is_array && count <= 16 && every_string && max_units <= 300) ==> result == 1
+    ensures !(is_array && count <= 16 && every_string && max_units <= 300) ==> result == 0
+{
+    if is_array && count <= 16 && every_string && max_units <= 300 { return 1; }
+    return 0;
+}
+
+pub fn manage_dir_code(is_symlink: bool, is_dir: bool, mode: i64, has_uid: bool, uid_match: bool) -> i64
+    ensures (is_symlink || !is_dir) ==> result == 1
+    ensures !(is_symlink || !is_dir) && ((mode & 511) != 448) ==> result == 2
+    ensures !(is_symlink || !is_dir) && !((mode & 511) != 448) && (has_uid && !uid_match) ==> result == 3
+    ensures !(is_symlink || !is_dir) && !((mode & 511) != 448) && !(has_uid && !uid_match) ==> result == 0
+{
+    if is_symlink || !is_dir { return 1; }
+    if (mode & 511) != 448 { return 2; }
+    if has_uid && !uid_match { return 3; }
+    return 0;
+}
+
+pub fn socket_file_code(is_symlink: bool, mode: i64, has_uid: bool, uid_match: bool) -> i64
+    ensures (is_symlink) ==> result == 1
+    ensures !(is_symlink) && ((mode & 61440) != 49152) ==> result == 2
+    ensures !(is_symlink) && !((mode & 61440) != 49152) && ((mode & 511) != 384) ==> result == 3
+    ensures !(is_symlink) && !((mode & 61440) != 49152) && !((mode & 511) != 384) && (has_uid && !uid_match) ==> result == 4
+    ensures !(is_symlink) && !((mode & 61440) != 49152) && !((mode & 511) != 384) && !(has_uid && !uid_match) ==> result == 0
+{
+    if is_symlink { return 1; }
+    if (mode & 61440) != 49152 { return 2; }
+    if (mode & 511) != 384 { return 3; }
+    if has_uid && !uid_match { return 4; }
+    return 0;
+}
+
+pub fn request_field_ok(has_action: bool, action: str, has_boot_nonce: bool, nonce: str, boot: str) -> i64
+    ensures result == 0 || result == 2 || result == 3
+    ensures !has_action || len(action) < 4 || len(action) > 18 ==> result == 2
+    ensures !has_boot_nonce ==> result != 0
+    ensures len(nonce) != len(boot) ==> result != 0
+{
+    if !has_action || action_code(action) == 0 { return 2; }
+    if nonce_ok(has_boot_nonce, nonce, boot) == 0 { return 3; }
+    return 0;
+}
+
+pub fn forget_code(has: bool, forget: str) -> i64
+    ensures 0 <= result && result <= 2
+    ensures !has ==> result == 0
+    ensures (result == 1) == (has && string_eq(forget, "terminal-helper"))
+    ensures (result == 2) == (has && string_eq(forget, "last-cleanup"))
+{
+    if !has { return 0; }
+    let bytes: ref [u8] = str_bytes(forget);
+    if equal_bytes(bytes, "terminal-helper") { return 1; }
+    if equal_bytes(bytes, "last-cleanup") { return 2; }
+    return 0;
+}
