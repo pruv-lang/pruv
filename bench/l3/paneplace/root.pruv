@@ -1,0 +1,289 @@
+pub fn first_empty(panes: [i64], quiet: bool) -> i64
+  requires len(panes) <= 10000000
+  ensures result >= -1 && result < len(panes)
+  ensures result >= 0 ==> (panes[result] == 1 || (panes[result] == 2 && !quiet))
+  ensures forall q in 0..len(panes): (result == -1 || q < result) ==> (panes[q] != 1 && (panes[q] != 2 || quiet))
+{
+    let mut i: usize = 0;
+    while i < usize(len(panes))
+        invariant i <= usize(len(panes))
+        invariant forall q in 0..i64(i): panes[q] != 1 && (panes[q] != 2 || quiet)
+        decreases usize(len(panes)) - i
+    {
+        let flag: i64 = panes[i];
+        if flag == 1 || (flag == 2 && !quiet) { return i64(i); }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn shown_here(panes: [i64]) -> bool
+  requires len(panes) <= 10000000
+  ensures result == (exists q in 0..len(panes): panes[q] == 3)
+{
+    let mut i: usize = 0;
+    while i < usize(len(panes))
+        invariant i <= usize(len(panes))
+        invariant forall q in 0..i64(i): panes[q] != 3
+        decreases usize(len(panes)) - i
+    {
+        if panes[i] == 3 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn sets_showing(ends: [i64], leaves: [i64]) -> Vec<i64> ! alloc
+  requires len(ends) <= 10000000 && len(leaves) <= 10000000
+  ensures len(result) <= 2 * len(ends)
+  ensures len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] == 1 ==> len(result) == 2 && result[0] == 0 && result[1] == 1
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut set: usize = 0;
+    let mut start: usize = 0;
+    while set < usize(len(ends))
+        invariant set <= usize(len(ends))
+        invariant len(out) <= 2 * i64(set)
+        invariant set == 0 ==> start == 0
+        invariant set == 1 && len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] == 1 ==> len(out) == 2 && out[0] == 0 && out[1] == 1
+        invariant start <= usize(len(leaves))
+        decreases usize(len(ends)) - set
+    {
+        let end_word: i64 = ends[set];
+        if end_word < i64(start) || end_word > len(leaves) { return move out; }
+        let end: usize = usize(end_word);
+        let mut i: usize = start;
+        while i < end
+            invariant len(out) <= 2 * i64(set) && set < usize(len(ends))
+            invariant len(ends) == 1 && len(leaves) == 1 && ends[0] == 1 && leaves[0] == 1 ==> start == 0 && i == 0 && end == 1
+            invariant start <= i && i <= end && end <= usize(len(leaves))
+            decreases end - i
+        {
+            if leaves[i] == 1 {
+                out = vec_push::<i64>(move out, i64(set));
+                out = vec_push::<i64>(move out, i64(i - start + 1));
+                break;
+            }
+            i = i + 1;
+        }
+        start = end;
+        set = set + 1;
+    }
+    return move out;
+}
+
+pub fn open_in_empty(quiet: bool) -> bool
+  ensures result == !quiet
+{
+    return !quiet;
+}
+
+pub fn place_start(shown: bool, quiet: bool) -> i64
+  ensures !shown ==> result == 16
+  ensures shown && quiet ==> result == 1
+  ensures shown && !quiet ==> result == 15
+{
+    if !shown { return 16; }
+    if quiet { return 1; }
+    return 15;
+}
+
+pub fn place_terminal(terminal: bool, quiet: bool) -> i64
+  ensures !terminal ==> result == 16
+  ensures terminal && quiet ==> result == 5
+  ensures terminal && !quiet ==> result == 10
+{
+    if !terminal { return 16; }
+    if quiet { return 5; }
+    return 10;
+}
+
+pub fn place_empty(has_empty: bool, quiet: bool) -> i64
+  ensures !has_empty ==> result == 16
+  ensures has_empty && quiet ==> result == 11
+  ensures has_empty && !quiet ==> result == 10
+{
+    if !has_empty { return 16; }
+    if quiet { return 11; }
+    return 10;
+}
+
+pub fn place_mode(mode: i64, quiet: bool) -> i64
+  ensures mode == 1 ==> result == 3
+  ensures mode == 2 && quiet ==> result == 13
+  ensures mode == 2 && !quiet ==> result == 14
+  ensures mode != 1 && mode != 2 ==> result == 12
+{
+    if mode == 1 { return 3; }
+    if mode == 2 {
+        if quiet { return 13; }
+        return 14;
+    }
+    return 12;
+}
+
+pub fn place_created(created: bool, quiet: bool) -> i64
+  ensures !created ==> result == 6
+  ensures created && quiet ==> result == 2
+  ensures created && !quiet ==> result == 10
+{
+    if !created { return 6; }
+    if quiet { return 2; }
+    return 10;
+}
+
+pub fn place_grown(grown: i64) -> i64
+  ensures grown == 2 ==> result == 6
+  ensures grown == 1 ==> result == 16
+  ensures grown != 1 && grown != 2 ==> result == 4
+{
+    if grown == 2 { return 6; }
+    if grown != 1 { return 4; }
+    return 16;
+}
+
+pub fn place_added(added: bool, quiet: bool) -> i64
+  ensures !added ==> result == 4
+  ensures added && quiet ==> result == 11
+  ensures added && !quiet ==> result == 10
+{
+    if !added { return 4; }
+    if quiet { return 11; }
+    return 10;
+}
+
+pub fn open_in_set(current: bool, any: bool) -> i64
+  ensures current ==> result == 17
+  ensures !current && !any ==> result == 7
+  ensures !current && any ==> result == 16
+{
+    if current { return 17; }
+    if !any { return 7; }
+    return 16;
+}
+
+pub fn open_other(already: bool, terminal: bool) -> i64
+  ensures already ==> result == 1
+  ensures !already && terminal ==> result == 5
+  ensures !already && !terminal ==> result == 18
+{
+    if already { return 1; }
+    if terminal { return 5; }
+    return 18;
+}
+
+pub fn open_other_done(kept: bool, mode: i64, result_code: i64) -> i64
+  ensures !kept ==> result == result_code
+  ensures kept && mode == 1 ==> result == 3
+  ensures kept && mode != 1 ==> result == 4
+{
+    if !kept { return result_code; }
+    if mode == 1 { return 3; }
+    return 4;
+}
+
+pub fn close_in_set(other: bool) -> bool
+  ensures result == other
+{
+    return other;
+}
+
+pub fn close_done(removed: i64) -> i64
+  ensures removed == 0 ==> result == 7
+  ensures removed != 0 ==> result == removed
+{
+    if removed == 0 { return 7; }
+    return removed;
+}
+
+pub fn quiet_here(opened: bool, created: bool) -> bool
+  ensures result == (opened && !created)
+{
+    return opened && !created;
+}
+
+pub fn quiet_brief(created: bool, new_set: i64, current_set: i64) -> i64
+  ensures created ==> result == new_set
+  ensures !created ==> result == current_set
+{
+    if created { return new_set; }
+    return current_set;
+}
+
+pub fn named_start(valid: bool, here: bool, elsewhere: bool, terminal: bool, current: bool, available: bool) -> i64
+  ensures !valid ==> result == 8
+  ensures valid && here ==> result == 1
+  ensures valid && !here && elsewhere ==> result == 9
+  ensures valid && !here && !elsewhere && terminal ==> result == 5
+  ensures valid && !here && !elsewhere && !terminal && !current ==> result == 18
+  ensures valid && !here && !elsewhere && !terminal && current && !available ==> result == 8
+  ensures valid && !here && !elsewhere && !terminal && current && available ==> result == 11
+{
+    if !valid { return 8; }
+    if here { return 1; }
+    if elsewhere { return 9; }
+    if terminal { return 5; }
+    if !current { return 18; }
+    if !available { return 8; }
+    return 11;
+}
+
+pub fn named_available(present: bool, terminal: bool, showing_new: bool, focused: bool, typed: bool, budget: bool) -> bool
+  ensures result == (present && !terminal && showing_new && !focused && !typed && !budget)
+{
+    return present && !terminal && showing_new && !focused && !typed && !budget;
+}
+
+pub fn named_done(placed: bool) -> i64
+  ensures placed ==> result == 2
+  ensures !placed ==> result == 8
+{
+    if placed { return 2; }
+    return 8;
+}
+
+pub fn brief_field(current: bool, live: i64, saved: i64) -> i64
+  ensures current ==> result == live
+  ensures !current ==> result == saved
+{
+    if current { return live; }
+    return saved;
+}
+
+pub fn reveal_start(any: bool, current: bool, terminal: bool) -> i64
+  ensures any && current ==> result == 10
+  ensures any && !current ==> result == 19
+  ensures !any && terminal ==> result == 10
+  ensures !any && !terminal ==> result == 16
+{
+    if any {
+        if current { return 10; }
+        return 19;
+    }
+    if terminal { return 10; }
+    return 16;
+}
+
+pub fn reveal_done(switched: bool) -> bool
+  ensures result == switched
+{
+    return switched;
+}
+
+pub fn find_set(ids: [i64], current: bool) -> i64
+  requires len(ids) <= 10000000
+  ensures result >= -1 && result < len(ids)
+  ensures result >= 0 ==> ((ids[result] == 0) == current)
+  ensures forall q in 0..len(ids): (result == -1 || q < result) ==> ((ids[q] == 0) != current)
+{
+    let mut i: usize = 0;
+    while i < usize(len(ids))
+        invariant i <= usize(len(ids))
+        invariant forall q in 0..i64(i): (ids[q] == 0) != current
+        decreases usize(len(ids)) - i
+    {
+        if (ids[i] == 0) == current { return i64(i); }
+        i = i + 1;
+    }
+    return -1;
+}
