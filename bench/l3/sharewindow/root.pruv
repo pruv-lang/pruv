@@ -1,0 +1,327 @@
+// Lair 417befa1, src/remote/share-route.ts:49–79, 99–115.
+struct Decimal { whole: usize, dot: usize, frac: usize, end: usize, default_one: bool }
+
+fn header_end(text: str) -> usize
+  ensures result <= len(text) && result <= 2000
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut units: usize = 0;
+    let mut i: usize = 0;
+    while i < len(text) && i < 2000
+      invariant i <= len(text) && i <= 2000 && units <= 500
+      decreases len(text) - i
+    {
+        let byte: u8 = bytes[i];
+        if byte < 128 || byte >= 192 {
+            units = units + 1;
+            if byte >= 240 { units = units + 1; }
+            if units > 500 { return i; }
+        }
+        i = i + 1;
+    }
+    return i;
+}
+
+fn ascii_space(byte: u8) -> bool {
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn scan_to(text: str, start: usize, end: usize, delimiter: u8) -> usize
+  requires start <= end && end <= len(text) && end <= 2000
+  ensures start <= result && result <= end
+  ensures result < end ==> text[result] == i64(delimiter)
+  ensures count(k in 0..i64(result): text[k] == i64(delimiter)) == count(k in 0..i64(start): text[k] == i64(delimiter))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = start;
+    while i < end && bytes[i] != i64(delimiter)
+      invariant start <= i && i <= end
+      invariant count(k in 0..i64(i): text[k] == i64(delimiter)) == count(k in 0..i64(start): text[k] == i64(delimiter))
+      decreases end - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn trim_left(text: str, start: usize, end: usize) -> usize
+  requires start <= end && end <= len(text) && end <= 2000
+  ensures start <= result && result <= end
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = start;
+    while i < end && ascii_space(u8(bytes[i]))
+      invariant start <= i && i <= end
+      decreases end - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+fn trim_right(text: str, start: usize, end: usize) -> usize
+  requires start <= end && end <= len(text)
+  ensures start <= result && result <= end
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = end;
+    while start < i && ascii_space(u8(bytes[i - 1]))
+      invariant start <= i && i <= end
+      decreases i - start
+    {
+        i = i - 1;
+    }
+    return i;
+}
+
+fn constant_q(one: bool) -> Decimal
+  ensures result.whole == 0 && result.dot == 0 && result.frac == 0 && result.end == 0
+  ensures result.default_one == one
+{
+    return Decimal { whole: 0, dot: 0, frac: 0, end: 0, default_one: one };
+}
+
+fn parse_q(text: str, start: usize, end: usize) -> Decimal
+  requires start <= end && end <= len(text) && end <= 2000
+  ensures result.whole <= result.dot && result.dot <= result.frac && result.frac <= result.end && result.end <= end
+{
+    let bytes: ref [u8] = str_bytes(text);
+    if start == end { return constant_q(true); }
+    let mut dot: usize = end;
+    let mut repeated_dot: bool = false;
+    let mut i: usize = start;
+    while i < end
+      invariant start <= i && i <= end && start <= dot && dot <= end
+      decreases end - i
+    {
+        let byte: u8 = bytes[i];
+        if byte == 46 {
+            if dot == end { dot = i; } else { repeated_dot = true; }
+        } else if byte < 48 || byte > 57 {
+            return constant_q(true);
+        }
+        i = i + 1;
+    }
+    if repeated_dot || (dot == start && end - start == 1) { return constant_q(false); }
+
+    let mut whole: usize = start;
+    while whole < dot && bytes[whole] == 48
+      invariant start <= whole && whole <= dot
+      decreases dot - whole
+    {
+        whole = whole + 1;
+    }
+    let mut frac: usize = dot;
+    if dot < end { frac = frac + 1; }
+    let mut last: usize = end;
+    while frac < last && bytes[last - 1] == 48
+      invariant frac <= last && last <= end
+      decreases last - frac
+    {
+        last = last - 1;
+    }
+    return Decimal { whole: whole, dot: dot, frac: frac, end: last, default_one: false };
+}
+
+fn part_q(text: str, semicolon: usize, end: usize) -> Decimal
+  requires semicolon <= end && end <= len(text) && end <= 2000
+  ensures result.whole <= result.dot && result.dot <= result.frac && result.frac <= result.end && result.end <= end
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut sep: usize = semicolon;
+    while sep < end
+      invariant semicolon <= sep && sep <= end
+      decreases end - sep
+    {
+        let item: usize = sep + 1;
+        let next: usize = scan_to(text, item, end, 59);
+        let lo: usize = trim_left(text, item, next);
+        if next - lo >= 2 && (bytes[lo] == 113 || bytes[lo] == 81) && bytes[lo + 1] == 61 {
+            let start: usize = lo + 2;
+            return parse_q(text, start, trim_right(text, start, next));
+        }
+        sep = next;
+    }
+    return constant_q(true);
+}
+
+fn q_greater(text: str, a: ref Decimal, b: ref Decimal) -> bool
+  requires a.whole <= a.dot && a.dot <= a.frac && a.frac <= a.end && a.end <= len(text) && a.end <= 2000
+  requires b.whole <= b.dot && b.dot <= b.frac && b.frac <= b.end && b.end <= len(text) && b.end <= 2000
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut a_len: usize = a.dot - a.whole;
+    let mut b_len: usize = b.dot - b.whole;
+    if a.default_one { a_len = 1; }
+    if b.default_one { b_len = 1; }
+    if a_len != b_len { return a_len > b_len; }
+
+    let mut i: usize = 0;
+    while i < a_len
+      invariant i <= a_len && a_len == b_len
+      invariant !a.default_one ==> a_len == a.dot - a.whole
+      invariant !b.default_one ==> b_len == b.dot - b.whole
+      decreases a_len - i
+    {
+        let mut x: u8 = 49;
+        let mut y: u8 = 49;
+        let ai: usize = a.whole + i;
+        let bi: usize = b.whole + i;
+        if !a.default_one { let t: u8 = bytes[ai]; x = t; }
+        if !b.default_one { let t: u8 = bytes[bi]; y = t; }
+        if x != y { return x > y; }
+        i = i + 1;
+    }
+    let a_frac: usize = a.end - a.frac;
+    let b_frac: usize = b.end - b.frac;
+    i = 0;
+    while i < a_frac && i < b_frac
+      invariant i <= a_frac && i <= b_frac
+      decreases a_frac - i
+    {
+        let ai: usize = a.frac + i;
+        let bi: usize = b.frac + i;
+        let x: u8 = bytes[ai];
+        let y: u8 = bytes[bi];
+        if x != y { return x > y; }
+        i = i + 1;
+    }
+    return a_frac > b_frac;
+}
+
+pub fn rank_tags(header: str) -> Vec<i64> ! alloc
+  ensures len(header) == 0 ==> len(result) == 0
+  ensures len(result) % 2 == 0
+  ensures len(result) <= 4000
+  ensures forall j in 0..(len(result) / 2): 0 <= result[2 * j] && result[2 * j + 1] > 0 && result[2 * j] + result[2 * j + 1] <= len(header)
+{
+    let bytes: ref [u8] = str_bytes(header);
+    let end: usize = header_end(header);
+    let mut order: Vec<i64> = vec_new::<i64>();
+    let mut start: usize = 0;
+    while start < end
+      invariant start <= end && end <= 2000
+      invariant len(order) <= i64(start)
+      invariant forall k in 0..len(order): 0 <= order[k] && order[k] < i64(end)
+      decreases end - start
+    {
+        let stop: usize = scan_to(header, start, end, 44);
+        let semicolon: usize = scan_to(header, start, stop, 59);
+        let lo: usize = trim_left(header, start, semicolon);
+        let hi: usize = trim_right(header, lo, semicolon);
+        if lo < hi {
+            let q: Decimal = part_q(header, semicolon, stop);
+            if q.default_one || q.whole < q.dot || q.frac < q.end {
+                let size: usize = len(order);
+                let mut at: usize = size;
+                order = vec_push::<i64>(move order, i64(start));
+                while at > 0
+                  invariant at <= size && len(order) == size + 1
+                  invariant forall k in 0..len(order): 0 <= order[k] && order[k] < i64(end)
+                  decreases at
+                {
+                    let previous: usize = usize(vec_get::<i64>(order, i64(at - 1)));
+                    let prior_stop: usize = scan_to(header, previous, end, 44);
+                    let prior_sep: usize = scan_to(header, previous, prior_stop, 59);
+                    let prior_q: Decimal = part_q(header, prior_sep, prior_stop);
+                    if !q_greater(header, q, prior_q) { break; }
+                    let old_at: i64 = replace(inout order[at], i64(previous));
+                    let old_previous: i64 = replace(inout order[at - 1], i64(start));
+                    at = at - 1;
+                }
+            }
+        }
+        start = stop;
+        if stop < end { start = stop + 1; }
+    }
+
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: usize = 0;
+    while i < len(order)
+      invariant i <= len(order) && len(order) <= 2000 && len(out) <= 2 * i64(i) && len(out) % 2 == 0
+      invariant forall j in 0..(len(out) / 2): 0 <= out[2 * j] && out[2 * j + 1] > 0 && out[2 * j] + out[2 * j + 1] <= len(header)
+      decreases len(order) - i
+    {
+        let part: usize = usize(vec_get::<i64>(order, i64(i)));
+        let stop: usize = scan_to(header, part, end, 44);
+        let semicolon: usize = scan_to(header, part, stop, 59);
+        let lo: usize = trim_left(header, part, semicolon);
+        let hi: usize = trim_right(header, lo, semicolon);
+        if lo < hi {
+            out = vec_push::<i64>(move out, i64(lo));
+            out = vec_push::<i64>(move out, i64(hi - lo));
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn window_prune(stamps: [i64], head: usize, now: i64, window_ms: i64) -> usize
+  requires head <= len(stamps)
+  requires 0 <= now && now <= 9007199254740992 && 0 <= window_ms && window_ms <= 9007199254740992
+  ensures head <= result && result <= len(stamps)
+  ensures result == len(stamps) || stamps[result] > now - window_ms
+  ensures forall k in i64(head)..i64(result): stamps[k] <= now - window_ms
+{
+    let cutoff: i64 = now - window_ms;
+    let mut at: usize = head;
+    while at < len(stamps) && stamps[at] <= cutoff
+      invariant head <= at && at <= len(stamps)
+      invariant forall k in i64(head)..i64(at): stamps[k] <= cutoff
+      decreases len(stamps) - at
+    {
+        at = at + 1;
+    }
+    return at;
+}
+
+pub fn window_retry(stamps: [i64], head: usize, now: i64, count: usize, window_ms: i64) -> i64
+  requires head <= len(stamps) && count >= 1
+  requires 0 <= now && now <= 9007199254740992 && 0 <= window_ms && window_ms <= 9007199254740992
+  ensures result >= 0
+  ensures len(stamps) - head < count ==> result == 0
+  ensures head < len(stamps) && len(stamps) - head >= count && stamps[head] > now - window_ms ==> result >= 1
+{
+    let at: usize = window_prune(stamps, head, now, window_ms);
+    if len(stamps) - at < count { return 0; }
+    let stamp: i64 = stamps[at];
+    if stamp > 9007199254740992 { return 1; }
+    let delay: i64 = stamp + window_ms - now;
+    return (delay + 999) / 1000;
+}
+
+pub fn window_idle(stamps: [i64], head: usize) -> bool
+  ensures result == (head >= len(stamps))
+{
+    return head >= len(stamps);
+}
+
+pub fn map_max() -> i64
+  ensures result == 2048
+{
+    return 2048;
+}
+
+pub fn evict_plan(idle: [i64], max: i64) -> i64
+  requires max >= 1
+  ensures len(idle) < max ==> result == 0 - 1
+  ensures len(idle) >= max ==> result >= 0
+  ensures len(idle) >= max && (forall k in 0..len(idle): idle[k] != 0) ==> result == 0
+  ensures len(idle) >= max && (forall k in 0..len(idle): idle[k] == 0) ==> result == len(idle) - max + 1
+{
+    let n: usize = len(idle);
+    if i64(n) < max { return 0 - 1; }
+    let mut remaining: usize = 0;
+    let mut i: usize = 0;
+    while i < n
+      invariant remaining <= i && i <= n
+      invariant (forall k in 0..i64(i): idle[k] != 0) ==> remaining == 0
+      invariant (forall k in 0..i64(i): idle[k] == 0) ==> remaining == i
+      decreases n - i
+    {
+        if idle[i] == 0 { remaining = remaining + 1; }
+        i = i + 1;
+    }
+    if i64(remaining) < max { return 0; }
+    return i64(remaining) - max + 1;
+}
