@@ -1,6 +1,7 @@
 #![allow(dead_code)]
 #[path = "@HAND@"]
 mod hand;
+#[cfg(not(hand_only))]
 #[path = "@SOL@"]
 mod sol;
 
@@ -73,16 +74,106 @@ impl Args<'_> {
     fn list(&mut self) -> Vec<String> { (0..self.number()).map(|_| self.text()).collect() }
 }
 
+macro_rules! wire_codes {
+    ($module:ident, $lane:ident) => {
+        mod $module {
+            use super::$lane::{ActivityKind, EditPathStatus, Means, Mode, Platform, WorkerBoundary};
+
+            pub(super) fn activity(kind: ActivityKind) -> i64 {
+                match kind {
+                    ActivityKind::Other => 0,
+                    ActivityKind::Read => 1,
+                    ActivityKind::Search => 2,
+                    ActivityKind::List => 3,
+                    ActivityKind::Command => 4,
+                    ActivityKind::Web => 5,
+                    ActivityKind::Edit => 6,
+                }
+            }
+
+            pub(super) fn edit_path(status: EditPathStatus) -> i64 {
+                match status {
+                    EditPathStatus::UnknownTool => 0,
+                    EditPathStatus::UnknownKey => 1,
+                    EditPathStatus::InvalidPath => 2,
+                    EditPathStatus::Allowed => 3,
+                }
+            }
+
+            pub(super) fn mode(code: i64) -> Mode {
+                match code {
+                    0 => Mode::Research,
+                    1 => Mode::Check,
+                    2 => Mode::Write,
+                    3 => Mode::Generate,
+                    _ => panic!("invalid worker mode {code}"),
+                }
+            }
+
+            pub(super) fn platform(code: i64) -> Platform {
+                match code {
+                    1 => Platform::Darwin,
+                    2 => Platform::Linux,
+                    _ => Platform::Other,
+                }
+            }
+
+            fn means(value: Means) -> i64 {
+                match value {
+                    Means::EngineRule => 0,
+                    Means::Denied => 1,
+                    Means::App => 2,
+                    Means::Os => 3,
+                }
+            }
+
+            pub(super) fn boundary(value: WorkerBoundary) -> i64 {
+                let digits = [
+                    means(value.read_files),
+                    means(value.read_shell),
+                    means(value.write_files),
+                    means(value.write_shell),
+                    means(value.shell),
+                    value.extra_shell.map_or(0, means),
+                    means(value.network_shell),
+                    means(value.network_web),
+                ];
+                digits.into_iter().rev().fold(0, |code, digit| code * 4 + digit)
+            }
+        }
+    };
+}
+
+wire_codes!(hand_wire, hand);
+#[cfg(not(hand_only))]
+wire_codes!(sol_wire, sol);
+
+fn wire_dirs(path: &str, dirs: &[impl AsRef<str>]) -> String {
+    let mut encoded = (2 * dirs.len()).to_string();
+    let mut cursor = 0;
+    for dir in dirs {
+        let dir = dir.as_ref();
+        let Some(relative_start) = path[cursor..].find(dir) else {
+            return String::from("invalid PATH directory");
+        };
+        let start = cursor + relative_start;
+        cursor = start + dir.len();
+        write!(encoded, " {start} {cursor}").unwrap();
+    }
+    encoded
+}
+
 macro_rules! answer {
-    ($lane:ident, $line:expr) => {{
+    ($lane:ident, $codes:ident, $line:expr) => {{
         let mut args = Args($line.split_ascii_whitespace());
         match args.0.next().unwrap() {
             "safe_count" => $lane::safe_count(args.flag(), args.number()).to_string(),
-            "activity_kind" => $lane::activity_kind(&args.text()).to_string(),
+            "activity_kind" => $codes::activity($lane::activity_kind(&args.text())).to_string(),
             "tool_title" => wire!($lane, $lane::tool_title(&args.text(), &args.text())),
-            "activity_target" => wire!($lane,
-                $lane::activity_target(&args.text(), &args.text(), &args.text(), &args.text(), &args.text())),
-            "relative_to" => $lane::relative_to(&args.text(), &args.text()).to_string(),
+            "activity_target" => $lane::activity_target(
+                &args.text(), &args.text(), &args.text(), &args.text(), &args.text(),
+            ).map_or_else(|| String::from("-"), |target| target.wire()),
+            "relative_to" => $lane::relative_to(&args.text(), &args.text()).unwrap_or(0).to_string(),
             "same_or_ancestor" => i64::from($lane::same_or_ancestor(&args.text(), &args.text())).to_string(),
             "result_text_join" => match $lane::result_text_join(args.flag(), &args.text(), &args.list()) {
                 Some(value) => format!("S{}", value.wire()),
@@ -91,18 +182,20 @@ macro_rules! answer {
             "edit_paths_ok" => {
                 let tool = args.text();
                 let path = args.text();
-                $lane::edit_paths_ok(&tool, &args.list(), &path).to_string()
+                $codes::edit_path($lane::edit_paths_ok(&tool, &args.list(), &path)).to_string()
             }
             "path_dirs" => {
-                let offsets = $lane::path_dirs(&args.text(), args.flag());
-                let mut encoded = offsets.as_slice().len().to_string();
-                for offset in offsets.as_slice() { write!(encoded, " {offset}").unwrap(); }
-                encoded
+                let path = args.text();
+                wire_dirs(&path, &$lane::path_dirs(&path, args.flag()))
             }
-            "sandbox_available" => i64::from($lane::sandbox_available(args.number(), args.flag(), args.flag())).to_string(),
-            "worker_boundary" => $lane::worker_boundary(args.number(), args.flag(), args.flag(),
-                args.flag(), args.flag(), args.flag()).to_string(),
-            "worker_prompt" => wire!($lane, $lane::worker_prompt(args.number(),
+            "sandbox_available" => i64::from($lane::sandbox_available(
+                $codes::platform(args.number()), args.flag(), args.flag(),
+            )).to_string(),
+            "worker_boundary" => $codes::boundary($lane::worker_boundary(
+                $codes::mode(args.number()), args.flag(), args.flag(),
+                args.flag(), args.flag(), args.flag(),
+            )).to_string(),
+            "worker_prompt" => wire!($lane, $lane::worker_prompt($codes::mode(args.number()),
                 &args.text(), &args.text(), &args.text(), &args.text(), &args.text())),
             op => panic!("unknown operation {op}"),
         }
@@ -142,7 +235,7 @@ macro_rules! perf {
             "same_or_ancestor/tiny" => measure($cell, lane, $rounds,
                 || $lane::same_or_ancestor(black_box("/a"), black_box("/a/f"))),
             "worker_prompt/M" => measure($cell, lane, $rounds,
-                || $lane::worker_prompt(black_box(2), "[쓰기]\n", "\n<next>\n", "\n<end>",
+                || $lane::worker_prompt(black_box($lane::Mode::Write), "[쓰기]\n", "\n<next>\n", "\n<end>",
                     black_box("[App] ko"), black_box(&task))),
             _ => panic!("unknown smoke cell"),
         }
@@ -156,12 +249,14 @@ fn main() {
         if args.len() == 4 {
             match args[3].as_str() {
                 "hand" => perf!(hand, args[2].as_str(), rounds),
+                #[cfg(not(hand_only))]
                 "pruv" => perf!(sol, args[2].as_str(), rounds),
                 _ => panic!("unknown smoke lane"),
             }
         } else {
             for cell in CELLS {
                 perf!(hand, *cell, rounds);
+                #[cfg(not(hand_only))]
                 perf!(sol, *cell, rounds);
             }
         }
@@ -169,6 +264,10 @@ fn main() {
     }
     for line in io::stdin().lock().lines() {
         let line = line.unwrap();
-        println!("{}|{}", answer!(hand, line), answer!(sol, line));
+        let hand = answer!(hand, hand_wire, line);
+        #[cfg(hand_only)]
+        println!("{hand}");
+        #[cfg(not(hand_only))]
+        println!("{hand}|{}", answer!(sol, sol_wire, line));
     }
 }

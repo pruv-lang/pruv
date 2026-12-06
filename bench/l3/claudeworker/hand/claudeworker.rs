@@ -2,15 +2,26 @@ pub fn safe_count(valid: bool, value: i64) -> i64 {
     if valid && (0..=9_007_199_254_740_991).contains(&value) { value } else { 0 }
 }
 
-pub fn activity_kind(tool: &str) -> i64 {
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ActivityKind {
+    Other,
+    Read,
+    Search,
+    List,
+    Command,
+    Web,
+    Edit,
+}
+
+pub fn activity_kind(tool: &str) -> ActivityKind {
     match tool {
-        "Read" => 1,
-        "Grep" => 2,
-        "Glob" => 3,
-        "Bash" | "PowerShell" => 4,
-        "WebSearch" | "WebFetch" => 5,
-        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => 6,
-        _ => 0,
+        "Read" => ActivityKind::Read,
+        "Grep" => ActivityKind::Search,
+        "Glob" => ActivityKind::List,
+        "Bash" | "PowerShell" => ActivityKind::Command,
+        "WebSearch" | "WebFetch" => ActivityKind::Web,
+        "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ActivityKind::Edit,
+        _ => ActivityKind::Other,
     }
 }
 
@@ -83,33 +94,34 @@ pub fn same_or_ancestor(dir: &str, path: &str) -> bool {
     true
 }
 
-pub fn relative_to(dir: &str, path: &str) -> i64 {
-    if dir == path || !same_or_ancestor(dir, path) { return 0; }
-    let start = if dir == "/" { 1 } else { dir.len() + 1 };
-    let b = path.as_bytes();
-    if start >= b.len() || (start + 1 < b.len() && b[start] == b'.' && b[start + 1] == b'.')
-        || !path.is_char_boundary(start) {
-        return 0;
+pub fn relative_to(dir: &str, path: &str) -> Option<usize> {
+    if dir == path || !same_or_ancestor(dir, path) {
+        return None;
     }
-    start as i64
+    let start = if dir == "/" { 1 } else { dir.len() + 1 };
+    let relative = path.get(start..)?;
+    if relative.is_empty() || relative.starts_with("..") {
+        return None;
+    }
+    Some(start)
 }
 
-pub fn activity_target(dir: &str, file: &str, pattern: &str, location: &str, fallback: &str) -> String {
+pub fn activity_target(dir: &str, file: &str, pattern: &str, location: &str, fallback: &str) -> Option<String> {
     if !file.is_empty() {
-        let path = &file[relative_to(dir, file) as usize..];
-        return path[..clip(path, 500, false).0].into();
+        let path = &file[relative_to(dir, file).unwrap_or(0)..];
+        return Some(path[..clip(path, 500, false).0].into());
     }
     if pattern.is_empty() {
-        return fallback[..clip(fallback, 500, false).0].into();
+        return (!fallback.is_empty()).then(|| fallback[..clip(fallback, 500, false).0].into());
     }
     let (end, units) = clip(pattern, 500, false);
     let mut out = String::from(&pattern[..end]);
     if end == pattern.len() && units < 500 && !location.is_empty() {
-        let path = &location[relative_to(dir, location) as usize..];
+        let path = &location[relative_to(dir, location).unwrap_or(0)..];
         out.push(' ');
         out.push_str(&path[..clip(path, 499 - units, false).0]);
     }
-    out
+    Some(out)
 }
 
 #[inline(always)]
@@ -128,73 +140,145 @@ pub fn result_text_join(direct: bool, value: &str, parts: &[String]) -> Option<S
     Some(out)
 }
 
-fn edit_tool(tool: &str) -> i64 {
-    match tool {
-        "Edit" => 1, "Write" => 2, "MultiEdit" => 3, "NotebookEdit" => 4, _ => 0,
-    }
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum EditTool {
+    Edit,
+    Write,
+    MultiEdit,
+    NotebookEdit,
 }
 
-fn edit_key(code: i64, key: &str) -> bool {
-    match code {
-        1 => matches!(key, "file_path" | "old_string" | "new_string" | "replace_all"),
-        2 => matches!(key, "file_path" | "content"),
-        3 => matches!(key, "file_path" | "edits"),
-        _ => matches!(key, "notebook_path" | "new_source" | "cell_id" | "cell_type" | "edit_mode" | "cell_number"),
-    }
-}
-
-pub fn edit_paths_ok(tool: &str, keys: &[String], path: &str) -> i64 {
-    let code = edit_tool(tool);
-    if code == 0 { return 0; }
-    let mut i = 0;
-    while i < keys.len() {
-        if !edit_key(code, &keys[i]) { return 1; }
-        i += 1;
-    }
-    if path.is_empty() { 2 } else { 3 }
-}
-
-pub fn path_dirs(path: &str, win: bool) -> Vec<i64> {
-    let separator = if win { b';' } else { b':' };
-    let mut out = Vec::new();
-    let mut start = 0;
-    let mut i = 0;
-    while i < path.len() {
-        if path.as_bytes()[i] == separator {
-            if start < i {
-                out.push(start as i64);
-                out.push(i as i64);
-            }
-            start = i + 1;
+impl EditTool {
+    fn allows_key(self, key: &str) -> bool {
+        match self {
+            Self::Edit => matches!(key, "file_path" | "old_string" | "new_string" | "replace_all"),
+            Self::Write => matches!(key, "file_path" | "content"),
+            Self::MultiEdit => matches!(key, "file_path" | "edits"),
+            Self::NotebookEdit => matches!(key, "notebook_path" | "new_source" | "cell_id" | "cell_type" | "edit_mode" | "cell_number"),
         }
-        i += 1;
     }
-    if start < i {
-        out.push(start as i64);
-        out.push(i as i64);
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EditPathStatus {
+    UnknownTool,
+    UnknownKey,
+    InvalidPath,
+    Allowed,
+}
+
+pub fn edit_paths_ok(tool: &str, keys: &[String], path: &str) -> EditPathStatus {
+    let tool = match tool {
+        "Edit" => EditTool::Edit,
+        "Write" => EditTool::Write,
+        "MultiEdit" => EditTool::MultiEdit,
+        "NotebookEdit" => EditTool::NotebookEdit,
+        _ => return EditPathStatus::UnknownTool,
+    };
+    if keys.iter().any(|key| !tool.allows_key(key)) {
+        return EditPathStatus::UnknownKey;
     }
-    out
+    if path.is_empty() {
+        EditPathStatus::InvalidPath
+    } else {
+        EditPathStatus::Allowed
+    }
 }
 
-pub fn sandbox_available(platform: i64, bwrap: bool, socat: bool) -> bool {
-    platform == 1 || (platform == 2 && bwrap && socat)
+pub fn path_dirs(path: &str, win: bool) -> Vec<&str> {
+    let separator = if win { ';' } else { ':' };
+    path.split(separator).filter(|dir| !dir.is_empty()).collect()
 }
 
-pub fn worker_boundary(mode: i64, shell: bool, sandboxed: bool, channel: bool, web: bool, scoped: bool) -> i64 {
-    if mode == 1 { return 8836; }
-    if mode == 2 { return 32; }
-    if mode == 3 { return 0; }
-    let read_shell = if shell { 1 } else { 0 };
-    let shell_means = if shell && sandboxed { 3 } else { 0 };
-    let extra = if shell && channel { 2 } else { 0 };
-    let web_means = if !web { 0 } else if scoped { 2 } else { 1 };
-    read_shell * 4 + shell_means * (64 + 256 + 4096) + extra * 1024 + web_means * 16384
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Platform {
+    Other,
+    Darwin,
+    Linux,
 }
 
-pub fn worker_prompt(mode: i64, before: &str, between: &str, after: &str, answer: &str, task: &str) -> String {
+pub fn sandbox_available(platform: Platform, bwrap: bool, socat: bool) -> bool {
+    platform == Platform::Darwin || (platform == Platform::Linux && bwrap && socat)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mode {
+    Research,
+    Check,
+    Write,
+    Generate,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Means {
+    EngineRule,
+    Denied,
+    App,
+    Os,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct WorkerBoundary {
+    pub read_files: Means,
+    pub read_shell: Means,
+    pub write_files: Means,
+    pub write_shell: Means,
+    pub shell: Means,
+    pub extra_shell: Option<Means>,
+    pub network_shell: Means,
+    pub network_web: Means,
+}
+
+pub fn worker_boundary(mode: Mode, shell: bool, sandboxed: bool, channel: bool, web: bool, scoped: bool) -> WorkerBoundary {
+    use Means::{App, EngineRule, Os};
+
+    let baseline = WorkerBoundary {
+        read_files: EngineRule,
+        read_shell: EngineRule,
+        write_files: EngineRule,
+        write_shell: EngineRule,
+        shell: EngineRule,
+        extra_shell: None,
+        network_shell: EngineRule,
+        network_web: EngineRule,
+    };
+    match mode {
+        Mode::Check => WorkerBoundary {
+            read_shell: Means::Denied,
+            write_shell: App,
+            shell: App,
+            network_shell: App,
+            ..baseline
+        },
+        Mode::Write => WorkerBoundary {
+            write_files: App,
+            ..baseline
+        },
+        Mode::Generate => baseline,
+        Mode::Research => {
+            let shell_means = if shell && sandboxed { Os } else { EngineRule };
+            let network_web = match (web, scoped) {
+                (false, _) => EngineRule,
+                (true, true) => App,
+                (true, false) => Means::Denied,
+            };
+            WorkerBoundary {
+                read_shell: if shell { Means::Denied } else { EngineRule },
+                write_shell: shell_means,
+                shell: shell_means,
+                extra_shell: (shell && channel).then_some(App),
+                network_shell: shell_means,
+                network_web,
+                ..baseline
+            }
+        }
+    }
+}
+
+pub fn worker_prompt(mode: Mode, before: &str, between: &str, after: &str, answer: &str, task: &str) -> String {
     let mut out = String::with_capacity(before.len() + between.len() + after.len() + answer.len() + task.len() + 2);
     out.push_str(before);
-    if mode != 2 {
+    if mode != Mode::Write {
         out.push_str(task);
         out.push_str(between);
     }
@@ -202,7 +286,7 @@ pub fn worker_prompt(mode: i64, before: &str, between: &str, after: &str, answer
         out.push_str(answer);
         out.push_str("\n\n");
     }
-    if mode == 2 {
+    if mode == Mode::Write {
         out.push_str(between);
         out.push_str(task);
     }

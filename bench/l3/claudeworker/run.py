@@ -23,10 +23,11 @@ CELLS = ("tool_title/M", "activity_target/M", "edit_paths_ok/tiny",
          "same_or_ancestor/tiny", "worker_prompt/M")
 MUTANTS = (
     ("title_limit", "clip(target, 60, false)", "clip(target, 59, false)"),
-    ("unknown_edit_key", "vec_get::<String>(keys, i)) { return 1; }",
-     "vec_get::<String>(keys, i)) { return 2; }"),
-    ("linux_missing_socat", "return platform == 1 || (platform == 2 && bwrap && socat);",
-     "return platform == 1 || (platform == 2 && bwrap);"),
+    ("unknown_edit_key", "vec_get::<String>(keys, i)) { return EditPathStatus::UnknownKey; }",
+     "vec_get::<String>(keys, i)) { return EditPathStatus::InvalidPath; }"),
+    ("linux_missing_socat",
+     "return platform == Platform::Darwin || (platform == Platform::Linux && bwrap && socat);",
+     "return platform == Platform::Darwin || (platform == Platform::Linux && bwrap);"),
 )
 
 
@@ -53,9 +54,12 @@ def pinned_source(copy, scratch, env):
 def build_harness(binding, out, env, link=()):
     main = out / "main.rs"
     hand = HERE / "hand/claudeworker.rs"
-    main.write_text((HERE / "harness.rs").read_text(encoding="utf-8")
-                    .replace("@SOL@", str(binding)).replace("@HAND@", str(hand)),
-                    encoding="utf-8")
+    source = (HERE / "harness.rs").read_text(encoding="utf-8").replace("@HAND@", str(hand))
+    if binding is None:
+        link = ("--cfg", "hand_only", *link)
+    else:
+        source = source.replace("@SOL@", str(binding))
+    main.write_text(source, encoding="utf-8")
     exe = out / "runner"
     rustc = env.get("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
     run([rustc, "--edition=2021", "-O", main, "-o", exe, *link], env)
@@ -84,7 +88,7 @@ def build(root, backend, out, env):
     return build_harness(binding, out, env, link), None
 
 
-def compare(exe, cases, env):
+def compare(exe, cases, env, lanes=("hand", "pruv")):
     output = run([exe], env, payload="".join(case["input"] + "\n" for case in cases)).stdout
     lines = output.splitlines()
     if len(lines) != len(cases):
@@ -92,8 +96,10 @@ def compare(exe, cases, env):
     differences = []
     for i, (case, line) in enumerate(zip(cases, lines), 1):
         expected = case["expected"]
-        hand, pruv = line.split("|")
-        for lane, actual in (("hand", hand), ("pruv", pruv)):
+        outputs = line.split("|")
+        if len(outputs) != len(lanes):
+            raise RuntimeError(f"Expected {len(lanes)} lane outputs for case {i}, got {len(outputs)}")
+        for lane, actual in zip(lanes, outputs):
             if actual != expected:
                 differences.append((i, case["label"], lane, expected, actual, case["input"]))
     return differences
@@ -200,8 +206,8 @@ def main():
                 source = pinned_source(args.lair_copy, scratch, env)
             cases = json.loads(run(["node", HERE / "judge.mjs", source, args.seed, args.random], env).stdout)
             if args.hand_only:
-                exe = build_harness(HERE / "hand/claudeworker.rs", scratch, env)
-                differences = [diff for diff in compare(exe, cases, env) if diff[2] == "hand"]
+                exe = build_harness(None, scratch, env)
+                differences = compare(exe, cases, env, lanes=("hand",))
                 print(f"hand Rust: {len(cases)} cases, {len(differences)} differences")
                 for diff in differences[:8]:
                     print("DIFF", repr(diff)[:1000])

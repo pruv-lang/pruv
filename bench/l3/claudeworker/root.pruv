@@ -7,22 +7,24 @@ pub fn safe_count(valid: bool, value: i64) -> i64
   return 0;
 }
 
-pub fn activity_kind(tool: str) -> i64
-  ensures (string_eq(tool, "Read")) ==> result == 1
-  ensures (string_eq(tool, "Grep")) ==> result == 2
-  ensures (string_eq(tool, "Glob")) ==> result == 3
-  ensures (string_eq(tool, "Bash") || string_eq(tool, "PowerShell")) ==> result == 4
-  ensures (string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch")) ==> result == 5
-  ensures (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> result == 6
-  ensures !(string_eq(tool, "Read") || string_eq(tool, "Grep") || string_eq(tool, "Glob") || string_eq(tool, "Bash") || string_eq(tool, "PowerShell") || string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch") || string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> result == 0
+pub enum ActivityKind { Other, Read, Search, List, Command, Web, Edit }
+
+pub fn activity_kind(tool: str) -> ActivityKind
+  ensures (string_eq(tool, "Read")) ==> result == ActivityKind::Read
+  ensures (string_eq(tool, "Grep")) ==> result == ActivityKind::Search
+  ensures (string_eq(tool, "Glob")) ==> result == ActivityKind::List
+  ensures (string_eq(tool, "Bash") || string_eq(tool, "PowerShell")) ==> result == ActivityKind::Command
+  ensures (string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch")) ==> result == ActivityKind::Web
+  ensures (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> result == ActivityKind::Edit
+  ensures !(string_eq(tool, "Read") || string_eq(tool, "Grep") || string_eq(tool, "Glob") || string_eq(tool, "Bash") || string_eq(tool, "PowerShell") || string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch") || string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> result == ActivityKind::Other
 {
-  if string_eq(tool, "Read") { return 1; }
-  if string_eq(tool, "Grep") { return 2; }
-  if string_eq(tool, "Glob") { return 3; }
-  if string_eq(tool, "Bash") || string_eq(tool, "PowerShell") { return 4; }
-  if string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch") { return 5; }
-  if string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit") { return 6; }
-  return 0;
+  if string_eq(tool, "Read") { return ActivityKind::Read; }
+  if string_eq(tool, "Grep") { return ActivityKind::Search; }
+  if string_eq(tool, "Glob") { return ActivityKind::List; }
+  if string_eq(tool, "Bash") || string_eq(tool, "PowerShell") { return ActivityKind::Command; }
+  if string_eq(tool, "WebSearch") || string_eq(tool, "WebFetch") { return ActivityKind::Web; }
+  if string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit") { return ActivityKind::Edit; }
+  return ActivityKind::Other;
 }
 
 fn run_start(s: str, end: usize, separator: bool) -> usize
@@ -130,52 +132,64 @@ pub fn same_or_ancestor(dir: str, path: str) -> bool
   return true;
 }
 
-pub fn relative_to(dir: str, path: str) -> i64
+pub fn relative_to(dir: str, path: str) -> Option<i64>
   requires len(path) <= 1048576
-  ensures 0 <= result && result <= len(path) && is_char_boundary(path, result)
-  ensures len(path) > 0 ==> result < len(path)
-  ensures string_eq(dir, path) ==> result == 0
-  ensures string_eq(dir, "/") && len(path) == 2 && path[0] == 47 && path[1] < 128 ==> result == 1
+  ensures is_some(result) ==> 0 < some_val(result) && some_val(result) < len(path) && is_char_boundary(path, some_val(result))
+  ensures string_eq(dir, path) ==> !is_some(result)
+  ensures string_eq(dir, "/") && len(path) == 2 && path[0] == 47 && path[1] < 128 ==> is_some(result) && some_val(result) == 1
 {
-  if string_eq(dir, path) || !same_or_ancestor(dir, path) { return 0; }
+  if string_eq(dir, path) || !same_or_ancestor(dir, path) { return None; }
   let mut start: usize = 1;
   if !string_eq(dir, "/") {
     let n: usize = len(dir);
-    if n >= len(path) { return 0; }
+    if n >= len(path) { return None; }
     start = n + 1;
   }
   if start >= len(path) || (start + 1 < len(path) && path[start] == 46 && path[start + 1] == 46) {
-    return 0;
+    return None;
   }
-  if !is_char_boundary(path, i64(start)) { return 0; }
-  return i64(start);
+  if !is_char_boundary(path, i64(start)) { return None; }
+  return Some(i64(start));
 }
 
-pub fn activity_target(dir: str, file: str, pattern: str, location: str, fallback: str) -> String ! alloc
+pub fn activity_target(dir: str, file: str, pattern: str, location: str, fallback: str) -> Option<String> ! alloc
   requires len(file) <= 1048576 && len(location) <= 1048576 && len(pattern) <= 1048576 && len(fallback) <= 1048576
-  ensures len(file) == 0 && len(pattern) == 0 && len(fallback) == 0 ==> len(result) == 0
-  ensures (len(file) > 0 || len(pattern) > 0 || len(fallback) > 0) ==> len(result) > 0
+  ensures is_some(result) == (len(file) > 0 || len(pattern) > 0 || len(fallback) > 0)
+  ensures is_some(result) ==> len(some_val(result)) > 0
 {
   if len(file) > 0 {
-    let start: i64 = relative_to(dir, file);
+    let offset: Option<i64> = relative_to(dir, file);
+    let mut start: i64 = 0;
+    match offset {
+      Some(value) => { start = value; }
+      None => {}
+    }
     let path: ref str = subview(file, start, len(file));
     let cut: Clip = clip(path, 500, false);
-    return string_from(subview(path, 0, cut.end));
+    let target: String = string_from(subview(path, 0, cut.end));
+    return Some(move target);
   }
   if len(pattern) == 0 {
+    if len(fallback) == 0 { return None; }
     let cut: Clip = clip(fallback, 500, false);
-    return string_from(subview(fallback, 0, cut.end));
+    let target: String = string_from(subview(fallback, 0, cut.end));
+    return Some(move target);
   }
   let cut: Clip = clip(pattern, 500, false);
   let mut out: String = string_from(subview(pattern, 0, cut.end));
   if cut.end == len(pattern) && cut.units < 500 && len(location) > 0 {
-    let start: i64 = relative_to(dir, location);
+    let offset: Option<i64> = relative_to(dir, location);
+    let mut start: i64 = 0;
+    match offset {
+      Some(value) => { start = value; }
+      None => {}
+    }
     let path: ref str = subview(location, start, len(location));
     let path_cut: Clip = clip(path, 499 - cut.units, false);
     out = string_push_str(move out, " ");
     out = string_push_str(move out, subview(path, 0, path_cut.end));
   }
-  return move out;
+  return Some(move out);
 }
 
 fn push_part(take out: String, w: str) -> String ! alloc
@@ -211,112 +225,143 @@ pub fn result_text_join(direct: bool, value: str, parts: Vec<String>) -> Option<
   return Some(move out);
 }
 
-fn edit_tool(tool: str) -> i64
-  ensures 0 <= result && result <= 4
-  ensures (result > 0) == (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit"))
+enum EditTool { Unknown, Edit, Write, MultiEdit, NotebookEdit }
+
+fn edit_tool(tool: str) -> EditTool
+  ensures (result != EditTool::Unknown) == (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit"))
 {
-  if string_eq(tool, "Edit") { return 1; }
-  if string_eq(tool, "Write") { return 2; }
-  if string_eq(tool, "MultiEdit") { return 3; }
-  if string_eq(tool, "NotebookEdit") { return 4; }
-  return 0;
+  if string_eq(tool, "Edit") { return EditTool::Edit; }
+  if string_eq(tool, "Write") { return EditTool::Write; }
+  if string_eq(tool, "MultiEdit") { return EditTool::MultiEdit; }
+  if string_eq(tool, "NotebookEdit") { return EditTool::NotebookEdit; }
+  return EditTool::Unknown;
 }
 
-fn edit_key(code: i64, key: str) -> bool {
-  if code == 1 { return string_eq(key, "file_path") || string_eq(key, "old_string") || string_eq(key, "new_string") || string_eq(key, "replace_all"); }
-  if code == 2 { return string_eq(key, "file_path") || string_eq(key, "content"); }
-  if code == 3 { return string_eq(key, "file_path") || string_eq(key, "edits"); }
+fn edit_key(tool: EditTool, key: str) -> bool {
+  if tool == EditTool::Edit { return string_eq(key, "file_path") || string_eq(key, "old_string") || string_eq(key, "new_string") || string_eq(key, "replace_all"); }
+  if tool == EditTool::Write { return string_eq(key, "file_path") || string_eq(key, "content"); }
+  if tool == EditTool::MultiEdit { return string_eq(key, "file_path") || string_eq(key, "edits"); }
   return string_eq(key, "notebook_path") || string_eq(key, "new_source") || string_eq(key, "cell_id") || string_eq(key, "cell_type") || string_eq(key, "edit_mode") || string_eq(key, "cell_number");
 }
 
-pub fn edit_paths_ok(tool: str, keys: Vec<String>, path: str) -> i64
+pub enum EditPathStatus { UnknownTool, UnknownKey, InvalidPath, Allowed }
+
+pub fn edit_paths_ok(tool: str, keys: Vec<String>, path: str) -> EditPathStatus
   requires len(keys) <= 64
-  ensures 0 <= result && result <= 3
-  ensures (result > 0) == (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit"))
-  ensures result == 3 ==> len(path) > 0
-  ensures len(keys) == 0 && (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> ((len(path) == 0 && result == 2) || (len(path) > 0 && result == 3))
+  ensures (result != EditPathStatus::UnknownTool) == (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit"))
+  ensures result == EditPathStatus::Allowed ==> len(path) > 0
+  ensures len(keys) == 0 && (string_eq(tool, "Edit") || string_eq(tool, "Write") || string_eq(tool, "MultiEdit") || string_eq(tool, "NotebookEdit")) ==> ((len(path) == 0 && result == EditPathStatus::InvalidPath) || (len(path) > 0 && result == EditPathStatus::Allowed))
 {
-  let code: i64 = edit_tool(tool);
-  if code == 0 { return 0; }
+  let edit: EditTool = edit_tool(tool);
+  if edit == EditTool::Unknown { return EditPathStatus::UnknownTool; }
   let n: usize = len(keys);
   let mut i: usize = 0;
   while i < n
     invariant i <= n
     decreases n - i
   {
-    if !edit_key(code, vec_get::<String>(keys, i)) { return 1; }
+    if !edit_key(edit, vec_get::<String>(keys, i)) { return EditPathStatus::UnknownKey; }
     i = i + 1;
   }
-  if len(path) == 0 { return 2; }
-  return 3;
+  if len(path) == 0 { return EditPathStatus::InvalidPath; }
+  return EditPathStatus::Allowed;
 }
 
-pub fn path_dirs(path: str, win: bool) -> Vec<i64> ! alloc
+pub fn path_dirs(path: str, win: bool) -> Vec<String> ! alloc
   requires len(path) <= 1048576
-  ensures len(result) <= 2 * len(path)
+  ensures len(result) <= len(path)
   ensures len(path) == 0 ==> len(result) == 0
-  ensures len(path) == 1 && ((win && path[0] != 59) || (!win && path[0] != 58)) ==> len(result) == 2 && result[0] == 0 && result[1] == 1
+  ensures len(path) == 1 && ((win && path[0] == 59) || (!win && path[0] == 58)) ==> len(result) == 0
+  ensures len(path) == 1 && ((win && path[0] != 59) || (!win && path[0] != 58)) ==> len(result) == 1
 {
   let mut separator: u8 = 58;
   if win { separator = 59; }
-  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut out: Vec<String> = vec_new::<String>();
   let mut start: usize = 0;
   let mut i: usize = 0;
   let n: usize = len(path);
   while i < n
-    invariant start <= i && i <= n
-    invariant len(out) <= 2 * i
-    invariant len(out) + 2 <= 2 * i || start == i
-    invariant n == 1 && path[0] != i64(separator) ==> start == 0 && len(out) == 0
+    invariant start <= i && i <= n && is_char_boundary(path, i64(start))
+    invariant len(out) <= start && len(out) <= i
+    invariant n == 1 ==> len(out) == 0
+    invariant n == 1 && i == 1 ==> (start == 1) == (path[0] == i64(separator))
     decreases n - i
   {
     if path[i] == separator {
       if start < i {
-        out = vec_push::<i64>(move out, i64(start));
-        out = vec_push::<i64>(move out, i64(i));
+        out = vec_push::<String>(move out, string_from(subview(path, start, i)));
       }
       start = i + 1;
     }
     i = i + 1;
   }
   if start < i {
-    out = vec_push::<i64>(move out, i64(start));
-    out = vec_push::<i64>(move out, i64(i));
+    out = vec_push::<String>(move out, string_from(subview(path, start, i)));
   }
   return move out;
 }
 
-pub fn sandbox_available(platform: i64, bwrap: bool, socat: bool) -> bool
-  ensures result == (platform == 1 || (platform == 2 && bwrap && socat))
+pub enum Platform { Other, Darwin, Linux }
+
+pub fn sandbox_available(platform: Platform, bwrap: bool, socat: bool) -> bool
+  ensures result == (platform == Platform::Darwin || (platform == Platform::Linux && bwrap && socat))
 {
-  return platform == 1 || (platform == 2 && bwrap && socat);
+  return platform == Platform::Darwin || (platform == Platform::Linux && bwrap && socat);
 }
 
-pub fn worker_boundary(mode: i64, shell: bool, sandboxed: bool, channel: bool, web: bool, scoped: bool) -> i64
-  ensures mode == 1 ==> result == 8836
-  ensures mode == 2 ==> result == 32
-  ensures mode == 3 ==> result == 0
-  ensures mode == 0 && !shell && !web ==> result == 0
-  ensures mode == 0 && shell && sandboxed && channel && web && scoped ==> result == 48068
+pub enum Mode { Research, Check, Write, Generate }
+pub enum Means { EngineRule, Denied, App, Os }
+
+pub struct WorkerBoundary {
+  read_files: Means, read_shell: Means, write_files: Means, write_shell: Means,
+  shell: Means, extra_shell: Option<Means>, network_shell: Means, network_web: Means
+}
+
+pub fn worker_boundary(mode: Mode, shell: bool, sandboxed: bool, channel: bool, web: bool, scoped: bool) -> WorkerBoundary
+  ensures result.read_files == Means::EngineRule
+  ensures mode == Mode::Check || (mode == Mode::Research && shell) ==> result.read_shell == Means::Denied
+  ensures mode != Mode::Check && (mode != Mode::Research || !shell) ==> result.read_shell == Means::EngineRule
+  ensures (result.write_files == Means::App) == (mode == Mode::Write)
+  ensures mode != Mode::Write ==> result.write_files == Means::EngineRule
+  ensures result.shell == result.write_shell && result.network_shell == result.write_shell
+  ensures mode == Mode::Check ==> result.shell == Means::App
+  ensures mode == Mode::Research && shell && sandboxed ==> result.shell == Means::Os
+  ensures mode != Mode::Check && (mode != Mode::Research || !shell || !sandboxed) ==> result.shell == Means::EngineRule
+  ensures is_some(result.extra_shell) == (mode == Mode::Research && shell && channel)
+  ensures is_some(result.extra_shell) ==> some_val(result.extra_shell) == Means::App
+  ensures mode != Mode::Research || !web ==> result.network_web == Means::EngineRule
+  ensures mode == Mode::Research && web && scoped ==> result.network_web == Means::App
+  ensures mode == Mode::Research && web && !scoped ==> result.network_web == Means::Denied
 {
-  if mode == 1 { return 8836; }
-  if mode == 2 { return 32; }
-  if mode == 3 { return 0; }
-  let mut read_shell: i64 = 0;
-  let mut shell_means: i64 = 0;
-  let mut extra: i64 = 0;
-  let mut web_means: i64 = 0;
-  if shell { read_shell = 1; }
-  if shell && sandboxed { shell_means = 3; }
-  if shell && channel { extra = 2; }
-  if web {
-    web_means = 1;
-    if scoped { web_means = 2; }
+  let mut read_shell: Means = Means::EngineRule;
+  let mut write_files: Means = Means::EngineRule;
+  let mut shell_means: Means = Means::EngineRule;
+  let mut extra_shell: Option<Means> = None;
+  let mut network_web: Means = Means::EngineRule;
+  if mode == Mode::Check {
+    read_shell = Means::Denied;
+    shell_means = Means::App;
+  } else if mode == Mode::Write {
+    write_files = Means::App;
+  } else if mode == Mode::Research {
+    if shell {
+      read_shell = Means::Denied;
+      if sandboxed { shell_means = Means::Os; }
+      if channel { extra_shell = Some(Means::App); }
+    }
+    if web {
+      network_web = Means::Denied;
+      if scoped { network_web = Means::App; }
+    }
   }
-  return read_shell * 4 + shell_means * (64 + 256 + 4096) + extra * 1024 + web_means * 16384;
+  return WorkerBoundary {
+    read_files: Means::EngineRule, read_shell: read_shell, write_files: write_files,
+    write_shell: shell_means, shell: shell_means, extra_shell: extra_shell,
+    network_shell: shell_means, network_web: network_web
+  };
 }
 
-pub fn worker_prompt(mode: i64, before: str, between: str, after: str, answer: str, task: str) -> String ! alloc
+pub fn worker_prompt(mode: Mode, before: str, between: str, after: str, answer: str, task: str) -> String ! alloc
   requires len(before) <= 1048576 && len(between) <= 1048576 && len(after) <= 1048576
   requires len(answer) <= 1048576 && len(task) <= 1048576
   ensures len(answer) == 0 ==> len(result) == len(before) + len(between) + len(after) + len(task)
@@ -324,7 +369,7 @@ pub fn worker_prompt(mode: i64, before: str, between: str, after: str, answer: s
 {
   let mut out: String = string_with_capacity(len(before) + len(between) + len(after) + len(answer) + len(task) + 2);
   out = string_push_str(move out, before);
-  if mode != 2 {
+  if mode != Mode::Write {
     out = string_push_str(move out, task);
     out = string_push_str(move out, between);
   }
@@ -332,7 +377,7 @@ pub fn worker_prompt(mode: i64, before: str, between: str, after: str, answer: s
     out = string_push_str(move out, answer);
     out = string_push_str(move out, "\n\n");
   }
-  if mode == 2 {
+  if mode == Mode::Write {
     out = string_push_str(move out, between);
     out = string_push_str(move out, task);
   }
