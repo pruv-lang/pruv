@@ -50,3 +50,21 @@ editor, which lets the caller prove its edit gate without inferring an
 existential witness from the other postconditions. The LLVM host binding
 takes a `PruvOwned<i64>` for the roles vector. The harness prepares this
 buffer before timing.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 4.0-4.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | participant_role-M | 1.135 (1.132-1.174) | over hand in every run |
+| rs/rust | participant_role-L | 1.126 (1.124-1.133) | over hand in every run |
+| rs/rust | folder_editable-M | 0.995 (0.988-0.995) | at or under hand |
+| rs/rust | host_supports-M | 1.006 (0.996-1.017) | noise band (over median) |
+| rs/rust | block_reason-tiny | 1.000 (0.884-1.123) | noise band (under median) |
+| rs/llvm | participant_role-M | 0.760 (0.751-0.773) | at or under hand |
+| rs/llvm | participant_role-L | 0.738 (0.736-0.741) | at or under hand |
+| rs/llvm | folder_editable-M | 1.007 (1.000-1.009) | noise band (over median) |
+| rs/llvm | host_supports-M | 0.973 (0.966-0.983) | at or under hand |
+| rs/llvm | block_reason-tiny | 1.935 (1.838-2.051) | over hand in every run |

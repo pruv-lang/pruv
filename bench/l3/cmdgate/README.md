@@ -79,3 +79,27 @@ the target stays hand Rust 1.0x.
 The cells over 1.0x are rs/rust `origin_code` (M, L) and `needs_workspace` (L); they are owed to a
 later re-measurement. No cell reaches 1.5x. The cause of the very low rs/llvm `needs_workspace` ratio
 has not been isolated, so it is not claimed as a speedup.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 1.6-2.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | usable_commands M | 0.813 (0.787-0.817) | at or under hand |
+| rs/rust | needs_workspace M | 1.001 (0.993-1.004) | noise band (over median) |
+| rs/rust | command_usable M | 0.787 (0.769-0.801) | at or under hand |
+| rs/rust | origin_code M | 1.085 (1.080-1.108) | over hand in every run |
+| rs/rust | usable_commands L | 0.802 (0.790-0.809) | at or under hand |
+| rs/rust | needs_workspace L | 1.003 (0.999-1.005) | noise band (over median) |
+| rs/rust | command_usable L | 0.796 (0.785-0.803) | at or under hand |
+| rs/rust | origin_code L | 1.083 (1.078-1.100) | over hand in every run |
+| rs/llvm | usable_commands M | 0.724 (0.711-0.747) | at or under hand |
+| rs/llvm | needs_workspace M | 0.067 (0.054-0.068) | at or under hand |
+| rs/llvm | command_usable M | 0.736 (0.729-0.743) | at or under hand |
+| rs/llvm | origin_code M | 0.786 (0.784-0.791) | at or under hand |
+| rs/llvm | usable_commands L | 0.728 (0.718-0.734) | at or under hand |
+| rs/llvm | needs_workspace L | 0.066 (0.064-0.067) | at or under hand |
+| rs/llvm | command_usable L | 0.743 (0.731-0.749) | at or under hand |
+| rs/llvm | origin_code L | 0.794 (0.779-0.799) | at or under hand |

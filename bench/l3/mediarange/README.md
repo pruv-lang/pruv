@@ -72,3 +72,21 @@ Hand Rust tests the MPEG and AAC sync bits on a `u8`. Pruv has no bit
 operators below `i64` (`type/small_int_op`, SPEC R-6p-1 / R-6p-5), so the port
 keeps the `i64` value of that byte element read. This is a shape difference
 (row LMAPJS-S1); the timings compare it with the `u8` hand walk.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.2-2.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | byte_range M | 0.775 (0.763-0.787) | at or under hand |
+| rs/rust | byte_range suffix | 0.704 (0.700-0.723) | at or under hand |
+| rs/rust | container_type M audio | 0.970 (0.952-0.995) | at or under hand |
+| rs/rust | container_type M video | 0.961 (0.954-0.982) | at or under hand |
+| rs/rust | container_type L | 0.666 (0.665-0.669) | at or under hand |
+| rs/llvm | byte_range M | 1.128 (1.115-1.136) | over hand in every run |
+| rs/llvm | byte_range suffix | 1.389 (1.373-1.422) | over hand in every run |
+| rs/llvm | container_type M audio | 1.003 (0.991-1.019) | noise band (over median) |
+| rs/llvm | container_type M video | 0.973 (0.966-0.984) | at or under hand |
+| rs/llvm | container_type L | 0.667 (0.661-0.670) | at or under hand |

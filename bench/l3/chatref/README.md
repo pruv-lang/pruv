@@ -89,3 +89,17 @@ The verified port carries those facts in contracts and invariants at byte
 cuts. LMAPHS-G1 describes the missing substring-search builtin. Both
 implementations use the requested shared byte-loop shape. LMAPCA-G1 is listed
 as closed and the port uses no substring comparison requirement.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 5.1-7.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | ref_candidates-L | 1.023 (1.017-1.029) | over hand in every run |
+| rs/rust | chat_ref_text-M | 0.918 (0.901-0.941) | at or under hand |
+| rs/rust | chat_ref_plain-M | 0.944 (0.934-0.962) | at or under hand |
+| rs/llvm | ref_candidates-L | 0.914 (0.895-0.919) | at or under hand |
+| rs/llvm | chat_ref_text-M | 1.273 (1.250-1.289) | over hand in every run |
+| rs/llvm | chat_ref_plain-M | 0.904 (0.901-0.924) | at or under hand |

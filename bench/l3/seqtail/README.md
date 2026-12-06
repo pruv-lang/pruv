@@ -44,3 +44,17 @@ for M (unfinished OSC), L (long chunk without an introducer), and L with
 an existing tail. It reports time per call without a performance gate.
 `--only hand|cases|mutants|perf` selects a subset. Temporary outputs stay
 under this directory and are removed on exit.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | next_tail M | 0.957 (0.957-0.958) | at or under hand |
+| rs/rust | next_tail L | 1.008 (0.993-1.024) | noise band (over median) |
+| rs/rust | next_tail L+previous | 1.030 (1.021-1.036) | over hand in every run |
+| rs/llvm | next_tail M | 0.955 (0.864-0.957) | at or under hand |
+| rs/llvm | next_tail L | 1.079 (1.073-1.092) | over hand in every run |
+| rs/llvm | next_tail L+previous | 1.516 (1.500-1.552) | over hand in every run |

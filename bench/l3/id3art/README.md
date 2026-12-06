@@ -56,3 +56,19 @@ Smoke, PC Linux, 7 rounds, Pruv/hand (not a gate measurement):
 `id3_pictures M` is over 1.5x (LMAPIK-P1): the per-push 2^40 length stop that `arr_push` adds (R-6g4-2a), the
 per-push guard family of LMAPAN-P1. One rs/rust diagnostic run that removed only that test from the generated code
 measured id3_pictures 1.71x -> 0.87x and resync 1.15x -> 1.00x. rs/llvm was not diagnosed this way.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 1.0-19.9 at run start (loaded: 1 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | resync L | 1.166 (1.161-1.178) | over hand in every run |
+| rs/rust | id3_pictures M | 1.338 (1.331-1.372) | over hand in every run |
+| rs/rust | box walk M | 0.999 (0.996-1.014) | noise band (under median) |
+| rs/rust | best_picture M | 0.496 (0.494-0.510) | at or under hand |
+| rs/llvm | resync L | 1.245 (1.242-1.270) | over hand in every run |
+| rs/llvm | id3_pictures M | 0.936 (0.912-0.954) | at or under hand |
+| rs/llvm | box walk M | 0.999 (0.994-1.006) | noise band (under median) |
+| rs/llvm | best_picture M | 0.584 (0.581-0.587) | at or under hand |

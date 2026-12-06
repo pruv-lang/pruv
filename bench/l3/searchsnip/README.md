@@ -47,3 +47,15 @@ No known output differences in that domain. Shared byte scans follow the
 LMAPHS-G1 pattern. The small `finish` helper follows LMAPIQ-G2. Byte walks use
 `u8` and `usize` in both implementations, so LMAPHE-S1 widening is absent.
 Both backends are included in case and mutant checks.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-3.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | snippet M | 0.790 (0.783-0.819) | at or under hand |
+| rs/rust | snippet L | 0.828 (0.822-0.837) | at or under hand |
+| rs/llvm | snippet M | 0.780 (0.771-0.784) | at or under hand |
+| rs/llvm | snippet L | 0.818 (0.800-0.829) | at or under hand |

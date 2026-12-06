@@ -58,3 +58,21 @@ The optional smoke reports median ns/call and the median paired Pruv/hand ratio 
 | `match_all-L` | 128 KiB prefix and two suffix matches |
 | `account_first-M` | 256 results with alternating account details |
 | `setting_index-M` | Full table walk to its final ID |
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | search_filter-M | 1.047 (0.990-1.068) | noise band (over median) |
+| rs/rust | match_all-M | 0.819 (0.811-0.826) | at or under hand |
+| rs/rust | match_all-L | 0.803 (0.799-0.812) | at or under hand |
+| rs/rust | account_first-M | 1.075 (1.069-1.077) | over hand in every run |
+| rs/rust | setting_index-M | 1.172 (1.162-1.186) | over hand in every run |
+| rs/llvm | search_filter-M | 1.023 (0.991-1.059) | noise band (over median) |
+| rs/llvm | match_all-M | 0.975 (0.952-0.977) | at or under hand |
+| rs/llvm | match_all-L | 0.964 (0.952-0.971) | at or under hand |
+| rs/llvm | account_first-M | 1.099 (1.087-1.116) | over hand in every run |
+| rs/llvm | setting_index-M | 0.831 (0.829-0.835) | at or under hand |

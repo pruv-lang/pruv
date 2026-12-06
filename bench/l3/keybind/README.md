@@ -62,3 +62,21 @@ Verified with the default seed and 200 random iterations. Both backends each
 matched all 17,843 cases in hand and Pruv, including 10 assertions for the
 four KD rows. Both killed all four mutants, with 26, 240, 21 and 21 runtime
 mismatches in the order shown by the driver.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 0.8-0.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | normalize_key M | 0.900 (0.830-0.930) | at or under hand |
+| rs/rust | key_from_event M | 1.050 (0.990-1.190) | noise band (over median) |
+| rs/rust | validate_overrides L | 0.970 (0.960-1.090) | noise band (under median) |
+| rs/rust | sanitize_overrides L | 1.020 (0.780-1.050) | noise band (over median) |
+| rs/rust | find_conflict L | 1.000 (0.940-1.100) | noise band (under median) |
+| rs/llvm | normalize_key M | 0.890 (0.880-0.930) | at or under hand |
+| rs/llvm | key_from_event M | 0.850 (0.820-0.960) | at or under hand |
+| rs/llvm | validate_overrides L | 0.950 (0.940-1.060) | noise band (under median) |
+| rs/llvm | sanitize_overrides L | 0.970 (0.930-1.000) | at or under hand |
+| rs/llvm | find_conflict L | 0.970 (0.900-1.000) | at or under hand |

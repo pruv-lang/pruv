@@ -24,3 +24,19 @@ PRUVC_RS=/path/to/pruvc python3 run.py --lair-copy .lair-copy --bench 3
 `--lair-copy`를 생략하면 `LAIR_REPO`에서 `git show`로 두 고정 파일을 가져온다. 기본 저장소 경로는 `~/Projects/lair`다. `.lair-copy`는 임시 입력으로만 사용한다. 전체 비교는 `PRUVC_RS`의 `pruvc`를 쓰고, 없으면 임시 폴더에 빌드하며 기본으로 Rust 및 LLVM 백엔드를 모두 실행한다. `--backend rust` 또는 `--backend llvm`으로 하나를 선택할 수 있다. LLVM 레인을 링크하려면 `clang`이 필요하다. 전체 비교에서 다섯 변이가 증명 거부 또는 판정기 차이로 검출되는지도 확인한다.
 
 벤치마크 셀은 `git_reason_en-M`, `git_reason_en-L`, `wire_reason-M`, `held_body-tiny`다. 중간 Git 입력은 수백 바이트이고 큰 입력은 약 64 KiB다.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.1-2.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | git_reason_en-M | 0.741 (0.734-0.746) | at or under hand |
+| rs/rust | git_reason_en-L | 0.720 (0.690-0.724) | at or under hand |
+| rs/rust | wire_reason-M | 0.948 (0.944-0.960) | at or under hand |
+| rs/rust | held_body-tiny | 0.677 (0.672-0.694) | at or under hand |
+| rs/llvm | git_reason_en-M | 0.890 (0.887-0.895) | at or under hand |
+| rs/llvm | git_reason_en-L | 0.893 (0.886-0.899) | at or under hand |
+| rs/llvm | wire_reason-M | 1.033 (1.015-1.041) | over hand in every run |
+| rs/llvm | held_body-tiny | 0.877 (0.867-0.910) | at or under hand |

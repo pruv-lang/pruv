@@ -42,3 +42,17 @@ Performance (smoke, PC Linux), six rounds, Pruv/hand time in two runs and hand/P
 | history-M, 256 versions | 0.76 / 0.75 | 0.84 / 0.89 | 7 / 7 |
 | plain-M, 128 items | 0.86 / 0.86 | 0.94 / 0.91 | 10 / 10 |
 | sorted-L, 8,192 kinds | 1.02 / 1.01 | 1.00 / 1.01 | 12 / 12 |
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.1-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | history-M | 0.760 (0.752-0.767) | at or under hand |
+| rs/rust | plain-M | 0.860 (0.846-0.867) | at or under hand |
+| rs/rust | sorted-L | 1.034 (1.028-1.037) | over hand in every run |
+| rs/llvm | history-M | 0.862 (0.855-0.890) | at or under hand |
+| rs/llvm | plain-M | 0.932 (0.926-0.957) | at or under hand |
+| rs/llvm | sorted-L | 1.004 (1.000-1.010) | noise band (over median) |

@@ -68,3 +68,21 @@ python3 run.py --lair-copy "$copy" --only perf --bench 3
 ```
 
 The Node judge asserts the pinned lines before evaluating the TypeScript snippets. It drives the original `buildShare` with host fakes for the pre/body/total ladders and observes the actual wire keys, sections, and findings. Body fixtures allocate buffers at and around both file size limits. Total fixtures inject serialization lengths. Case inputs include repeated turn IDs, unfinished turns after the limit, multibyte names, and synthetic redaction fixtures. Both backends run by default. Use `--backend` to select one or `--seed` and `--random` to change the generated cases. Mutants count as killed by a failed proof or a judge mismatch. Linux smoke timings compare checksums for `pick_turns-L`, `report_text-M`, `report_text-L`, `share_link`, and the combined `file_gate` cell. The timings are a smoke check only.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.2-3.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick_turns-L | 1.008 (1.003-1.013) | over hand in every run |
+| rs/rust | report_text-M | 0.992 (0.990-0.999) | at or under hand |
+| rs/rust | report_text-L | 0.999 (0.997-1.008) | noise band (under median) |
+| rs/rust | share_link | 1.004 (0.996-1.006) | noise band (over median) |
+| rs/rust | file_gate | 1.068 (1.064-1.070) | over hand in every run |
+| rs/llvm | pick_turns-L | 1.326 (1.310-1.329) | over hand in every run |
+| rs/llvm | report_text-M | 1.681 (1.672-1.691) | over hand in every run |
+| rs/llvm | report_text-L | 1.645 (1.642-1.687) | over hand in every run |
+| rs/llvm | share_link | 1.007 (0.966-1.019) | noise band (over median) |
+| rs/llvm | file_gate | 1.839 (1.773-1.848) | over hand in every run |

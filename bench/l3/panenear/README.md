@@ -44,3 +44,18 @@ Hand Rust is compared with the source in the inactive cells too. In the ported f
 ## Status
 
 Smoke perf only (PC Linux, 2026-12-05, loaded machine), not a performance claim. Pruv/hand: rs/rust nearest M 0.98, nearest L 0.95, tree L 0.97, leader 1.13, share 1.13; rs/llvm leader 1.45, share 1.46.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with the harness's default round count; WSL 1-min load 0.8-0.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | nearest_pane M | 0.791 (0.764-0.848) | at or under hand |
+| rs/rust | nearest_pane L | 0.884 (0.862-0.898) | at or under hand |
+| rs/rust | tree_boxes L | 0.858 (0.829-0.883) | at or under hand |
+| rs/rust | leader_action M | 1.223 (1.079-1.224) | over hand in every run |
+| rs/rust | set_share M | 0.948 (0.766-0.982) | at or under hand |
+| rs/llvm | leader_action M | 2.009 (2.007-2.013) | over hand in every run |
+| rs/llvm | set_share M | 1.440 (1.416-1.481) | over hand in every run |

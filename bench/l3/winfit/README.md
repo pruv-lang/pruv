@@ -74,3 +74,15 @@ Linux, loaded; owed to REMEAS-n).
 | --- | --- | --- |
 | fit_bounds M (4 areas) | 0.729 | 0.958 |
 | parse_window_plan M (20 windows) | 0.913 | 0.979 |
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with the harness's default round count; WSL 1-min load 1.4-1.5 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | fit_bounds M | 0.916 (0.876-0.947) | at or under hand |
+| rs/rust | parse_window_plan M | 0.938 (0.907-0.958) | at or under hand |
+| rs/llvm | fit_bounds M | 1.178 (1.108-1.236) | over hand in every run |
+| rs/llvm | parse_window_plan M | 0.985 (0.882-1.075) | noise band (under median) |

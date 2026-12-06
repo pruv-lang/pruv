@@ -38,3 +38,23 @@ To prove the integer ranges of builders and counts, serialization limits picked 
 - **LG-BORROWKEY / SPEC R-6g9-22**: the dedup hash keys borrow the input thread strings.
 
 DOM, rendering, `load()` I/O, caches, events and listeners stay with the host.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 0.1-0.8 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | picked_counts L | 1.626 (1.623-1.629) | over hand in every run |
+| rs/rust | picked_over L | 1.610 (1.595-1.634) | over hand in every run |
+| rs/rust | pick_thread L | 0.935 (0.930-0.951) | at or under hand |
+| rs/rust | answer_of L | 0.974 (0.967-0.978) | at or under hand |
+| rs/rust | find_option L | 0.508 (0.507-0.514) | at or under hand |
+| rs/rust | dedup L | 1.010 (1.008-1.013) | over hand in every run |
+| rs/llvm | picked_counts L | 2.326 (2.298-2.356) | over hand in every run |
+| rs/llvm | picked_over L | 2.193 (2.175-2.217) | over hand in every run |
+| rs/llvm | pick_thread L | 2.355 (2.324-2.382) | over hand in every run |
+| rs/llvm | answer_of L | 1.030 (1.012-1.041) | over hand in every run |
+| rs/llvm | find_option L | 0.606 (0.601-0.611) | at or under hand |
+| rs/llvm | dedup L | 1.685 (1.674-1.693) | over hand in every run |
