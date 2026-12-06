@@ -1,0 +1,431 @@
+// Shared validators copied from ../viewinput.
+pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
+
+pub fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
+
+pub fn id_byte(i: i64, c: i64) -> bool {
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn sha256_ok(s: str) -> bool
+    ensures result == (len(s) == 64 && (forall j in 0..len(s): lower_hex(s[j])))
+{
+    if len(s) != 64 { return false; }
+    let mut i: i64 = 0;
+    while i < 64
+        invariant 0 <= i && i <= 64 && len(s) == 64
+        invariant (forall j in 0..i: lower_hex(s[j]))
+        decreases 64 - i
+    {
+        if !lower_hex(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub pred fn id_shape(s: str) -> bool {
+    return len(s) == 36 && (forall pos in 0..len(s): id_byte(pos, s[pos]));
+}
+
+fn space_at(text: str, k: usize, hi: usize) -> usize
+    requires k < hi && hi == len(text)
+    ensures result <= 3 && k + result <= hi
+    ensures result == 0 ==> (text[i64(k)] != 32 && (text[i64(k)] < 9 || text[i64(k)] > 13))
+    ensures (text[i64(k)] >= 33 && text[i64(k)] <= 126) ==> result == 0
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let c: u8 = u8(bytes[k]);
+    if c == 32 || (c >= 9 && c <= 13) { return 1; }
+    if c == 194 && hi - k >= 2 && bytes[k + 1] == 160 { return 2; }
+    if hi - k >= 3 {
+        let d: u8 = u8(bytes[k + 1]);
+        let e: u8 = u8(bytes[k + 2]);
+        if (c == 225 && d == 154 && e == 128)
+            || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+            || (c == 226 && d == 129 && e == 159)
+            || (c == 227 && d == 128 && e == 128)
+            || (c == 239 && d == 187 && e == 191)
+        { return 3; }
+    }
+    return 0;
+}
+
+pub struct NameVerdict {
+    code: i64,
+    start: usize,
+    end: usize,
+}
+
+pub fn path_max() -> i64
+    ensures result == 8192
+{ return 8192; }
+pub fn project_folder_limit() -> usize
+    ensures result == 8
+{ return 8; }
+
+fn control_at(text: str, k: usize, hi: usize) -> bool
+    requires k < hi && hi == len(text)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let c: u8 = u8(bytes[k]);
+    return c < 32 || c == 127
+        || (c == 194 && hi - k >= 2 && bytes[k + 1] >= 128 && bytes[k + 1] <= 159)
+        || (c == 226 && hi - k >= 3 && bytes[k + 1] == 128
+            && (bytes[k + 2] == 168 || bytes[k + 2] == 169));
+}
+
+pub fn folder_name_code(text: str, is_string: bool) -> NameVerdict
+    ensures !is_string ==> result.code == -1
+    ensures is_string && len(text) == 0 ==> result.code == -2
+    ensures (is_string && len(text) == 1 && text[0] >= 33 && text[0] <= 126) ==> (result.code == 1 && result.start == 0 && result.end == 1)
+    ensures result.code == 1 ==> (result.start < result.end && result.end <= len(text))
+{
+    if !is_string { return NameVerdict { code: -1, start: 0, end: 0 }; }
+    let hi: usize = usize(len(text));
+    let bytes: ref [u8] = str_bytes(text);
+    if hi == 1 && bytes[0] >= 33 && bytes[0] <= 126 {
+        return NameVerdict { code: 1, start: 0, end: 1 };
+    }
+    let mut k: usize = 0;
+    let mut start: usize = 0;
+    let mut end: usize = 0;
+    let mut units: usize = 0;
+    let mut trimmed: usize = 0;
+    while k < hi
+        invariant k <= hi && hi == len(text) && start <= k && end <= k
+        invariant end == 0 || start < end
+        invariant units <= 61 && trimmed <= 61
+        invariant trimmed == 0 || start < end
+        decreases hi - k
+    {
+        if control_at(text, k, hi) { return NameVerdict { code: -1, start: 0, end: 0 }; }
+        let step: usize = space_at(text, k, hi);
+        if step > 0 {
+            k = k + step;
+            if end == 0 { start = k; }
+            if end != 0 && units <= 60 { units = units + 1; }
+        } else {
+            let c: u8 = u8(bytes[k]);
+            if units <= 60 && (c < 128 || c >= 192) { units = units + 1; }
+            if units <= 60 && c >= 240 { units = units + 1; }
+            k = k + 1;
+            end = k;
+            trimmed = units;
+        }
+    }
+    if trimmed == 0 || trimmed > 60 { return NameVerdict { code: -2, start: 0, end: 0 }; }
+    return NameVerdict { code: 1, start: start, end: end };
+}
+
+fn path_text(path: str, is_string: bool) -> bool
+    ensures !is_string ==> !result
+    ensures (is_string && len(path) <= 8192) ==> result
+{
+    return is_string && utf16_fits(path, path_max());
+}
+
+fn absolute_path(path: str, is_string: bool, is_absolute: bool) -> bool
+    ensures (!is_string || !is_absolute) ==> !result
+    ensures (is_string && is_absolute && len(path) <= 8192) ==> result
+{
+    return is_absolute && path_text(path, is_string);
+}
+
+pub fn status_path_ok(path: str, is_absolute: bool) -> bool
+    ensures (!is_absolute || len(path) == 0) ==> !result
+    ensures (is_absolute && 1 <= len(path) && len(path) <= 8192 && (forall j in 0..len(path): path[j] != 0)) ==> result
+    ensures result ==> (forall j in 0..len(path): path[j] != 0)
+{
+    let hi: usize = usize(len(path));
+    if hi == 0 || !absolute_path(path, true, is_absolute) { return false; }
+    let bytes: ref [u8] = str_bytes(path);
+    let mut k: usize = 0;
+    while k < hi
+        invariant k <= hi && hi == len(path)
+        invariant forall j in 0..i64(k): path[j] != 0
+        decreases hi - k
+    {
+        if bytes[k] == 0 { return false; }
+        k = k + 1;
+    }
+    return true;
+}
+
+// Place kind: 0 absent, 1 new, 2 object, 3 other.
+// Boolean flag: 0 absent, 1 false, 2 true, 3 other.
+pub fn place_code(kind: i64, path: str, is_string: bool, is_absolute: bool, trust: i64) -> i64
+    ensures kind == 1 ==> result == 1
+    ensures (kind != 1 && kind != 2) ==> result == -3
+    ensures (kind == 2 && is_string && is_absolute && len(path) <= 8192 && 0 <= trust && trust <= 2) ==> result == 2
+{
+    if kind == 1 { return 1; }
+    if kind == 2 && absolute_path(path, is_string, is_absolute) && trust >= 0 && trust <= 2 { return 2; }
+    return -3;
+}
+
+pub fn create_session_folder_verdict(text: str, is_string: bool, kind: i64, path: str, path_string: bool, is_absolute: bool, trust: i64) -> NameVerdict
+    ensures (kind != 0 && kind != 1 && kind != 2) ==> result.code == -3
+    ensures (kind == 0 && is_string && len(text) == 1 && text[0] >= 33 && text[0] <= 126) ==> result.code == 1
+{
+    if kind != 0 && place_code(kind, path, path_string, is_absolute, trust) < 0 {
+        return NameVerdict { code: -3, start: 0, end: 0 };
+    }
+    return folder_name_code(text, is_string);
+}
+
+pub fn set_session_folder_path_verdict(id: str, kind: i64, path: str, is_string: bool, is_absolute: bool, trust: i64) -> i64
+    ensures !id_shape(id) ==> result == 0
+    ensures (id_shape(id) && kind == 1) ==> result == 1
+    ensures (id_shape(id) && kind != 1 && kind != 2) ==> result == -3
+{
+    if !id_ok(id) { return 0; }
+    if place_code(kind, path, is_string, is_absolute, trust) < 0 { return -3; }
+    return 1;
+}
+
+pub fn rename_session_folder_verdict(id: str, text: str, is_string: bool) -> NameVerdict
+    ensures !id_shape(id) ==> result.code == 0
+    ensures (id_shape(id) && is_string && len(text) == 1 && text[0] >= 33 && text[0] <= 126) ==> result.code == 1
+{
+    if !id_ok(id) { return NameVerdict { code: 0, start: 0, end: 0 }; }
+    return folder_name_code(text, is_string);
+}
+
+pub fn reorder_session_folders_verdict(is_array: bool, ids: Vec<String>) -> i64
+    ensures (!is_array || len(ids) > 1000) ==> result == 0
+    ensures (is_array && len(ids) == 0) ==> result == 1
+{
+    let n: usize = usize(len(ids));
+    if !is_array || n > 1000 { return 0; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(ids)
+        decreases n - i
+    {
+        if !id_ok(vec_get::<String>(ids, i64(i))) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Parallel host columns. 0 denotes an every()-skipped hole, 1 a
+// present object, 2 a non-object, and 3 an object with a create value.
+pub fn map_imported_folders_verdict(is_array: bool, trust_boolean: bool, ids: Vec<String>, paths: Vec<String>, facts: [i64], absolute: [i64]) -> i64
+    ensures (!is_array || !trust_boolean || len(ids) > 100 || len(paths) != len(ids) || len(facts) != len(ids) || len(absolute) != len(ids)) ==> result == 0
+    ensures (is_array && trust_boolean && len(ids) == 0 && len(paths) == 0 && len(facts) == 0 && len(absolute) == 0) ==> result == 1
+{
+    let n: usize = usize(len(ids));
+    if !is_array || !trust_boolean || n > 100 || usize(len(paths)) != n || usize(len(facts)) != n || usize(len(absolute)) != n { return 0; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(ids) && n == len(paths) && n == len(facts) && n == len(absolute)
+        decreases n - i
+    {
+        if facts[i] != 0 && (facts[i] != 1 || !id_ok(vec_get::<String>(ids, i64(i))) || !absolute_path(vec_get::<String>(paths, i64(i)), true, absolute[i] == 1)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+pub fn set_project_folders_verdict(id: str, is_array: bool, paths: Vec<String>, facts: [i64]) -> i64
+    ensures (!id_shape(id) || !is_array || len(paths) > 8 || len(facts) != len(paths)) ==> result == 0
+    ensures (id_shape(id) && is_array && len(paths) == 0 && len(facts) == 0) ==> result == 1
+{
+    let n: usize = usize(len(paths));
+    if !id_ok(id) || !is_array || n > project_folder_limit() || usize(len(facts)) != n { return 0; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(paths) && n == len(facts)
+        decreases n - i
+    {
+        if facts[i] != 0 && (facts[i] != 1 || !absolute_path(vec_get::<String>(paths, i64(i)), true, true)) { return 0; }
+        i = i + 1;
+    }
+    return 1;
+}
+
+// Optional value: 0 absent, 1 null, 2 value of expected type, 3 other.
+pub fn nullable_id_code(kind: i64, id: str) -> i64
+    ensures (kind == 0 || kind == 1) ==> result == kind
+    ensures (kind == 2 && id_shape(id)) ==> result == 2
+    ensures (kind == 2 && !id_shape(id)) ==> result == -1
+    ensures (kind != 0 && kind != 1 && kind != 2) ==> result == -1
+{
+    if kind == 0 || kind == 1 { return kind; }
+    if kind == 2 && id_ok(id) { return 2; }
+    return -1;
+}
+
+pub fn relocate_flags_ok(trust: i64, broad: i64, dry_run: i64) -> bool
+    ensures result == ((trust == 0 || trust == 2) && (broad == 0 || broad == 2) && (dry_run == 0 || dry_run == 2))
+{
+    return (trust == 0 || trust == 2) && (broad == 0 || broad == 2) && (dry_run == 0 || dry_run == 2);
+}
+
+fn optional_string(kind: i64) -> bool
+    ensures result == (kind == 0 || kind == 2)
+{
+    return kind == 0 || kind == 2;
+}
+
+fn optional_path(kind: i64, path: str, is_absolute: bool) -> bool
+    ensures kind == 0 ==> result
+    ensures (kind == 2 && is_absolute && len(path) <= 8192) ==> result
+{
+    return kind == 0 || (kind == 2 && absolute_path(path, true, is_absolute));
+}
+
+pub fn relocate_project_verdict(id: str, path: str, is_string: bool, is_absolute: bool, expect: i64, plan: i64, trust: i64, broad: i64, dry_run: i64) -> i64
+    ensures !id_shape(id) ==> result == 0
+    ensures (id_shape(id) && is_string && is_absolute && len(path) <= 8192 && expect == 0 && plan == 0 && trust == 0 && broad == 0 && dry_run == 0) ==> result == 1
+{
+    if !id_ok(id) || !absolute_path(path, is_string, is_absolute) || !optional_string(expect) || !optional_string(plan) { return 0; }
+    if !relocate_flags_ok(trust, broad, dry_run) { return 0; }
+    return 1;
+}
+
+pub fn rename_project_verdict(id: str, name: str, is_string: bool, expect: i64, plan: i64, dry_run: i64) -> i64
+    ensures !id_shape(id) ==> result == 0
+    ensures (id_shape(id) && is_string && len(name) <= 8192 && expect == 0 && plan == 0 && dry_run == 0) ==> result == 1
+{
+    if !id_ok(id) || !path_text(name, is_string) || !optional_string(expect) || !optional_string(plan) { return 0; }
+    if dry_run != 0 && dry_run != 2 { return 0; }
+    return 1;
+}
+
+pub fn relocate_session_verdict(session: str, path_kind: i64, path: str, is_absolute: bool, no_folder: i64, expect_kind: i64, expect: str, expect_absolute: bool, project_kind: i64, project: str, undo_kind: i64, undo: str) -> i64
+    ensures (!id_shape(session) || (no_folder != 2 && path_kind == 0)) ==> result == 0
+    ensures (id_shape(session) && no_folder == 2 && path_kind == 0 && expect_kind == 0 && project_kind == 0 && undo_kind == 0) ==> result == 1
+{
+    if !id_ok(session) || !optional_path(path_kind, path, is_absolute)
+        || (no_folder != 0 && no_folder != 2) || !optional_path(expect_kind, expect, expect_absolute)
+        || nullable_id_code(project_kind, project) < 0 || (undo_kind != 0 && (undo_kind != 2 || !id_ok(undo))) { return 0; }
+    if no_folder != 2 && path_kind == 0 { return 0; }
+    return 1;
+}
+
+pub fn move_session_folder_verdict(session: str, kind: i64, id: str) -> i64
+    ensures (result == 1) == (id_shape(session) && (kind == 1 || (kind == 2 && id_shape(id))))
+{
+    if id_ok(session) && nullable_id_code(kind, id) > 0 { return 1; }
+    return 0;
+}
+
+pub fn set_session_project_verdict(session: str, kind: i64, id: str) -> i64
+    ensures (result == 1) == (id_shape(session) && (kind == 1 || (kind == 2 && id_shape(id))))
+{
+    if id_ok(session) && nullable_id_code(kind, id) > 0 { return 1; }
+    return 0;
+}
+
+pub fn add_project_verdict(path: str, is_string: bool, is_absolute: bool, trust: i64) -> i64
+    ensures (!is_absolute || !is_string || trust < 0 || trust > 2) ==> result == 0
+    ensures (is_absolute && is_string && len(path) <= 8192 && 0 <= trust && trust <= 2) ==> result == 1
+{
+    if absolute_path(path, is_string, is_absolute) && trust >= 0 && trust <= 2 { return 1; }
+    return 0;
+}
+
+pub fn set_folder_root_verdict(path: str, is_string: bool, is_absolute: bool) -> i64
+    ensures (!is_string || !is_absolute) ==> result == 0
+    ensures (is_string && is_absolute && len(path) <= 8192) ==> result == 1
+{
+    if absolute_path(path, is_string, is_absolute) { return 1; }
+    return 0;
+}
+
+pub fn inspect_folder_scope_verdict(path: str, is_string: bool, is_absolute: bool) -> i64
+    ensures (!is_string || !is_absolute) ==> result == 0
+    ensures (is_string && is_absolute && len(path) <= 8192) ==> result == 1
+{
+    if absolute_path(path, is_string, is_absolute) { return 1; }
+    return 0;
+}
+
+pub fn folder_status_verdict(path: str, is_string: bool, is_absolute: bool) -> i64
+    ensures (!is_string || !is_absolute || len(path) == 0) ==> result == 0
+    ensures (is_string && is_absolute && 1 <= len(path) && len(path) <= 8192 && (forall j in 0..len(path): path[j] != 0)) ==> result == 1
+{
+    if is_string && status_path_ok(path, is_absolute) { return 1; }
+    return 0;
+}
+
+pub fn set_workspace_verdict(path: str, is_string: bool) -> i64
+    ensures !is_string ==> result == 0
+    ensures (is_string && len(path) <= 8192) ==> result == 1
+{
+    if path_text(path, is_string) { return 1; }
+    return 0;
+}
+
+pub fn remove_session_folder_verdict(id: str) -> i64
+    ensures (result == 1) == id_shape(id)
+{
+    if id_ok(id) { return 1; }
+    return 0;
+}
+
+pub fn remove_project_verdict(id: str) -> i64
+    ensures (result == 1) == id_shape(id)
+{
+    if id_ok(id) { return 1; }
+    return 0;
+}
+
+pub fn inspect_imported_folders_verdict() -> i64
+    ensures result == 1
+{ return 1; }
+
+pub fn list_chat_folder_projects_verdict() -> i64
+    ensures result == 1
+{ return 1; }
