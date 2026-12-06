@@ -1,0 +1,290 @@
+fn is_space(byte: u8) -> bool
+    ensures result == (byte == 32 || (9 <= byte && byte <= 13))
+{
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn last_close(stat: str) -> usize
+    requires len(stat) <= 1048576
+    ensures result <= len(stat)
+    ensures result > 0 ==> stat[result - 1] == 41
+    ensures forall k in i64(result)..len(stat): stat[k] != 41
+{
+    let mut i: usize = len(stat);
+    while i > 0
+        invariant i <= len(stat)
+        invariant forall k in i64(i)..len(stat): stat[k] != 41
+        decreases i
+    {
+        if stat[i - 1] == 41 { return i; }
+        i = i - 1;
+    }
+    return 0;
+}
+
+fn stat_value(stat: str, mode: i64) -> i64
+    requires len(stat) <= 1048576 && 0 <= mode && mode <= 2
+    ensures mode == 0 ==> 0 <= result && result <= 2
+    ensures mode != 0 ==> result == -1 || (0 < result && result < len(stat))
+    ensures (forall k in 0..len(stat): stat[k] != 41) && mode == 0 ==> result == 0
+    ensures (forall k in 0..len(stat): stat[k] != 41) && mode != 0 ==> result == -1
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && mode == 0 && stat[1] == 83 ==> result == 1
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && mode == 0 && stat[1] == 90 ==> result == 2
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && mode == 1 && stat[1] == 83 ==> result == 39
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && mode == 2 && stat[1] == 83 ==> result == 1
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && mode != 0 && stat[1] == 90 ==> result == -1
+{
+    // Minimal stat with 20 single-byte fields, starting with S or Z.
+    let after: usize = last_close(stat);
+    let mut missing: i64 = -1;
+    if mode == 0 { missing = 0; }
+    if after == 0 { return missing; }
+    assert (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) ==> after == 1;
+    let mut i: usize = after;
+    let mut field: usize = 0;
+    let mut zombie: bool = false;
+    while field < 20
+        invariant after <= i && i <= len(stat)
+        invariant field <= 20
+        invariant (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) ==> field <= 19
+        invariant (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) && field == 0 ==> i == 1
+        invariant (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) && field > 0 ==> i == field * 2 && zombie == (stat[1] == 90)
+        decreases 20 - field
+    {
+        while i < len(stat) && is_space(stat[i])
+            invariant after <= i && i <= len(stat)
+            invariant (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) && field == 0 ==> i == 1
+            invariant (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) && field > 0 ==> field * 2 <= i && i <= field * 2 + 1
+            decreases len(stat) - i
+        {
+            i = i + 1;
+        }
+        if i == len(stat) { return missing; }
+        assert (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) ==> i == field * 2 + 1;
+        let begin: usize = i;
+        i = i + 1;
+        while i < len(stat) && !is_space(stat[i])
+            invariant begin < i && i <= len(stat)
+            invariant (len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48))) ==> i == begin + 1
+            decreases len(stat) - i
+        {
+            i = i + 1;
+        }
+        if field == 0 { zombie = i - begin == 1 && stat[begin] == 90; }
+        if field == 19 {
+            if zombie {
+                if mode == 0 { return 2; }
+                return -1;
+            }
+            if mode == 1 { return i64(begin); }
+            if mode == 2 { return i64(i - begin); }
+            return 1;
+        }
+        field = field + 1;
+    }
+    return missing;
+}
+
+pub fn proc_kind(stat: str) -> i64
+    requires len(stat) <= 1048576
+    ensures 0 <= result && result <= 2
+    ensures (forall k in 0..len(stat): stat[k] != 41) ==> result == 0
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && stat[1] == 83 ==> result == 1
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && stat[1] == 90 ==> result == 2
+{
+    return stat_value(stat, 0);
+}
+
+pub fn proc_start_begin(stat: str) -> i64
+    requires len(stat) <= 1048576
+    ensures result == -1 || (0 < result && result < len(stat))
+    ensures (forall k in 0..len(stat): stat[k] != 41) ==> result == -1
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && stat[1] == 83 ==> result == 39
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && stat[1] == 90 ==> result == -1
+{
+    return stat_value(stat, 1);
+}
+
+pub fn proc_start_len(stat: str) -> i64
+    requires len(stat) <= 1048576
+    ensures result == -1 || (0 < result && result < len(stat))
+    ensures (forall k in 0..len(stat): stat[k] != 41) ==> result == -1
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && stat[1] == 83 ==> result == 1
+    ensures len(stat) == 40 && stat[0] == 41 && (stat[1] == 83 || stat[1] == 90) && (forall k in 2..40: (k % 2 == 0 && stat[k] == 32) || (k % 2 == 1 && stat[k] == 48)) && stat[1] == 90 ==> result == -1
+{
+    return stat_value(stat, 2);
+}
+
+fn flags_at(text: str, start: usize) -> i64
+    requires len(text) <= 1048576 && start <= len(text)
+    ensures -2 <= result && result <= 9007199254740991
+    ensures len(text) - start < 7 ==> result == -2
+    ensures start == 0 && len(text) == 7 && text[0] == 102 && text[1] == 108 && text[2] == 97 && text[3] == 103 && text[4] == 115 && text[5] == 58 && 48 <= text[6] && text[6] <= 55 ==> result == i64(text[6] - 48)
+{
+    // -2 means no match at this line. -1 means the matched number is oversized.
+    if len(text) - start < 7 { return -2; }
+    if !(text[start] == 102 && text[start + 1] == 108 && text[start + 2] == 97
+        && text[start + 3] == 103 && text[start + 4] == 115 && text[start + 5] == 58) {
+        return -2;
+    }
+    ghost let single: bool = start == 0 && len(text) == 7 && text[0] == 102 && text[1] == 108 && text[2] == 97 && text[3] == 103 && text[4] == 115 && text[5] == 58 && 48 <= text[6] && text[6] <= 55;
+    let mut i: usize = start + 6;
+    while i < len(text) && is_space(text[i])
+        invariant i <= len(text)
+        invariant single ==> i == 6
+        decreases len(text) - i
+    {
+        i = i + 1;
+    }
+    let digits: usize = i;
+    let mut value: u64 = 0;
+    while i < len(text) && 48 <= text[i] && text[i] <= 55
+        invariant digits <= i && i <= len(text)
+        invariant value <= 9007199254740992
+        invariant single ==> ((i == 6 && value == 0) || (i == 7 && value == u64(text[6] - 48)))
+        decreases len(text) - i
+    {
+        if value > 1125899906842623 {
+            value = 9007199254740992;
+        } else {
+            value = value * 8 + u64(text[i] - 48);
+        }
+        i = i + 1;
+    }
+    if i == digits { return -2; }
+    let mut parsed: i64 = -1;
+    if value < 9007199254740992 { parsed = i64(value); }
+    while i < len(text) && is_space(text[i])
+        invariant i <= len(text)
+        invariant single ==> i == 7
+        decreases len(text) - i
+    {
+        if text[i] == 10 || text[i] == 13 { return parsed; }
+        i = i + 1;
+    }
+    if i == len(text) { return parsed; }
+    return -2;
+}
+
+pub fn fd_flags(text: str) -> i64
+    requires len(text) <= 1048576
+    ensures -1 <= result && result <= 9007199254740991
+    ensures len(text) < 7 ==> result == -1
+    ensures len(text) == 7 && text[0] == 102 && text[1] == 108 && text[2] == 97 && text[3] == 103 && text[4] == 115 && text[5] == 58 && 48 <= text[6] && text[6] <= 55 ==> result == i64(text[6] - 48)
+{
+    ghost let single: bool = len(text) == 7 && text[0] == 102 && text[1] == 108 && text[2] == 97 && text[3] == 103 && text[4] == 115 && text[5] == 58 && 48 <= text[6] && text[6] <= 55;
+    let mut i: usize = 0;
+    while i < len(text)
+        invariant i <= len(text)
+        invariant single ==> i == 0
+        decreases len(text) - i
+    {
+        if i == 0 || text[i - 1] == 10 || text[i - 1] == 13 {
+            let value: i64 = flags_at(text, i);
+            if value != -2 { return value; }
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn target_digits(target: str, start: usize) -> bool
+    requires len(target) <= 1048576 && start < len(target)
+    ensures result == (start + 1 < len(target) && target[len(target) - 1] == 93
+        && (forall k in i64(start)..len(target) - 1: 48 <= target[k] && target[k] <= 57))
+{
+    let n: usize = len(target);
+    let end: usize = n - 1;
+    if start >= end || target[end] != 93 { return false; }
+    let mut i: usize = start;
+    while i < end
+        invariant start <= i && i <= end
+        invariant forall k in i64(start)..i64(i): 48 <= target[k] && target[k] <= 57
+        decreases end - i
+    {
+        if target[i] < 48 || target[i] > 57 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn target_prefix(target: str) -> usize
+    requires len(target) <= 1048576
+    ensures result == 0 || (result < len(target) && (result == 6 || result == 8))
+    ensures (result == 8) == (len(target) >= 10 && target[0] == 115 && target[1] == 111 && target[2] == 99 && target[3] == 107 && target[4] == 101 && target[5] == 116 && target[6] == 58 && target[7] == 91)
+    ensures (result == 6) == (len(target) >= 8 && target[0] == 112 && target[1] == 105 && target[2] == 112 && target[3] == 101 && target[4] == 58 && target[5] == 91)
+{
+    if len(target) >= 10 && target[0] == 115 && target[1] == 111 && target[2] == 99 && target[3] == 107 && target[4] == 101 && target[5] == 116 && target[6] == 58 && target[7] == 91 {
+        return 8;
+    }
+    if len(target) >= 8 && target[0] == 112 && target[1] == 105 && target[2] == 112 && target[3] == 101 && target[4] == 58 && target[5] == 91 {
+        return 6;
+    }
+    return 0;
+}
+
+pub fn fd_target_ok(target: str) -> bool
+    requires len(target) <= 1048576
+    ensures result == ((len(target) >= 10 && target[0] == 115 && target[1] == 111 && target[2] == 99 && target[3] == 107 && target[4] == 101 && target[5] == 116 && target[6] == 58 && target[7] == 91
+        && target[len(target) - 1] == 93 && (forall k in 8..len(target) - 1: 48 <= target[k] && target[k] <= 57))
+        || (len(target) >= 8 && target[0] == 112 && target[1] == 105 && target[2] == 112 && target[3] == 101 && target[4] == 58 && target[5] == 91
+        && target[len(target) - 1] == 93 && (forall k in 6..len(target) - 1: 48 <= target[k] && target[k] <= 57)))
+{
+    let start: usize = target_prefix(target);
+    return start != 0 && target_digits(target, start);
+}
+
+fn cloexec(flags: i64) -> bool
+    ensures result == ((flags & 524288) != 0)
+{
+    return (flags & 524288) != 0;
+}
+
+pub fn fd_closable(fd: i64, target: str, link: str, flags: i64, seen_before: bool) -> i64
+    requires len(target) <= 1048576 && len(link) <= 1048576
+    ensures 0 <= result && result <= 6
+    ensures (result == 1) == (fd < 4)
+    ensures (result == 2) == (fd >= 4 && seen_before)
+    ensures fd >= 4 && !seen_before && len(target) < 8 ==> result == 3
+    ensures result > 3 || result == 0 ==> ((result == 4) == !string_eq(link, target))
+    ensures result > 4 || result == 0 ==> ((result == 5) == (flags == -1))
+    ensures result == 6 || result == 0 ==> ((result == 6) == ((flags & 524288) != 0))
+{
+    if fd < 4 { return 1; }
+    if seen_before { return 2; }
+    if !fd_target_ok(target) { return 3; }
+    if !string_eq(link, target) { return 4; }
+    if flags == -1 { return 5; }
+    if cloexec(flags) { return 6; }
+    return 0;
+}
+
+pub fn inherit_class(fd: i64, seen_before: bool, target: str, flags: i64) -> i64
+    requires len(target) <= 1048576
+    ensures 0 <= result && result <= 4
+    ensures (result == 0) == (fd < 4 || seen_before)
+    ensures (result == 1) == (fd >= 4 && !seen_before && flags == -1)
+    ensures (result == 2) == (fd >= 4 && !seen_before && flags != -1 && (flags & 524288) != 0)
+    ensures result >= 3 && len(target) < 8 ==> result == 4
+{
+    if fd < 4 || seen_before { return 0; }
+    if flags == -1 { return 1; }
+    if cloexec(flags) { return 2; }
+    if fd_target_ok(target) { return 3; }
+    return 4;
+}
+
+pub fn helper_failure_kind(code: str) -> i64
+    requires len(code) <= 1048576
+    ensures 1 <= result && result <= 5
+    ensures (result == 1) == string_eq(code, "parent")
+    ensures (result == 2) == string_eq(code, "exec")
+    ensures (result == 3) == string_eq(code, "cwd")
+    ensures (result == 4) == string_eq(code, "log")
+{
+    if string_eq(code, "parent") { return 1; }
+    if string_eq(code, "exec") { return 2; }
+    if string_eq(code, "cwd") { return 3; }
+    if string_eq(code, "log") { return 4; }
+    return 5;
+}
