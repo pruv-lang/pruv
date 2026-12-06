@@ -1,0 +1,461 @@
+// Shared predicates from bench/l3/viewinput/root.pruv.
+pub fn digit(c: i64) -> bool
+    ensures result == (c >= 48 && c <= 57)
+{ return c >= 48 && c <= 57; }
+pub fn lower_hex(c: i64) -> bool
+    ensures result == (digit(c) || (c >= 97 && c <= 102))
+{ return digit(c) || (c >= 97 && c <= 102); }
+pub fn id_byte(i: i64, c: i64) -> bool
+    ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && c == 45) || (!(i == 8 || i == 13 || i == 18 || i == 23) && (lower_hex(c) || (c >= 65 && c <= 70))))
+{
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn mcp_id_max() -> i64
+    ensures result == 64
+{
+    return 64;
+}
+
+pub fn mcp_id_ok(s: str) -> bool
+    ensures len(s) == 0 ==> !result
+    ensures 1 <= len(s) && len(s) <= 64 ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (1 <= len(s) && len(s) <= 64)
+{
+    return len(s) > 0 && utf16_fits(s, mcp_id_max());
+}
+
+pub fn url_max() -> i64
+    ensures result == 8192
+{
+    return 8192;
+}
+
+pub fn url_ok(s: str) -> bool
+    ensures len(s) == 0 ==> !result
+    ensures 1 <= len(s) && len(s) <= 8192 ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (1 <= len(s) && len(s) <= 8192)
+{
+    return len(s) > 0 && utf16_fits(s, url_max());
+}
+
+pub fn tool_max() -> i64
+    ensures result == 128
+{
+    return 128;
+}
+
+pub fn tool_ok(s: str) -> bool
+    ensures len(s) == 0 ==> !result
+    ensures 1 <= len(s) && len(s) <= 128 ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (1 <= len(s) && len(s) <= 128)
+{
+    return len(s) > 0 && utf16_fits(s, tool_max());
+}
+
+pub fn site_max() -> i64
+    ensures result == 300
+{
+    return 300;
+}
+
+pub fn site_ok(s: str) -> bool
+    ensures len(s) == 0 ==> result
+    ensures 1 <= len(s) && len(s) <= 300 ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (0 <= len(s) && len(s) <= 300)
+{
+    return utf16_fits(s, site_max());
+}
+
+pub fn email_max() -> i64
+    ensures result == 320
+{
+    return 320;
+}
+
+pub fn email_ok(s: str) -> bool
+    ensures len(s) == 0 ==> result
+    ensures 1 <= len(s) && len(s) <= 320 ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (0 <= len(s) && len(s) <= 320)
+{
+    return utf16_fits(s, email_max());
+}
+
+pub fn key_max() -> i64
+    ensures result == 1200
+{
+    return 1200;
+}
+
+fn key_ok(s: str) -> bool
+    ensures len(s) == 0 ==> !result
+    ensures 1 <= len(s) && len(s) <= 1200 ==> result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (1 <= len(s) && len(s) <= 1200)
+{
+    return len(s) > 0 && utf16_fits(s, key_max());
+}
+
+pub fn policy_code(s: str) -> i64
+    ensures (result == 1) == string_eq(s, "allow")
+    ensures (result == 2) == string_eq(s, "ask")
+    ensures (result == 3) == string_eq(s, "deny")
+    ensures 0 <= result && result <= 3
+{
+    if string_eq(s, "allow") { return 1; }
+    if string_eq(s, "ask") { return 2; }
+    if string_eq(s, "deny") { return 3; }
+    return 0;
+}
+
+pub fn limit_ok(is_int: bool, v: i64) -> bool
+    ensures result == (is_int && v >= 1 && v <= 100)
+{
+    return is_int && v >= 1 && v <= 100;
+}
+
+pub fn import_count_max() -> i64
+    ensures result == 64
+{
+    return 64;
+}
+
+pub fn import_keys_ok(keys: Vec<String>, original_len: i64) -> bool
+    ensures original_len < 1 || original_len > 64 || len(keys) > original_len ==> !result
+    ensures 1 <= original_len && original_len <= 64 && len(keys) <= original_len
+        && (forall j in 0..len(keys): 1 <= len(keys[j]) && len(keys[j]) <= 1200) ==> result
+    ensures (exists j in 0..len(keys): len(keys[j]) == 0
+        || (len(keys[j]) > 1200 && (forall k in 0..len(keys[j]): keys[j][k] < 128))) ==> !result
+{
+    let n: i64 = len(keys);
+    if original_len < 1 || original_len > import_count_max() || n > original_len { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(keys) && 0 <= i && i <= n
+        invariant forall j in 0..i: len(keys[j]) > 0
+            && ((forall k in 0..len(keys[j]): keys[j][k] < 128) ==> len(keys[j]) <= 1200)
+        decreases n - i
+    {
+        if !key_ok(vec_get::<String>(keys, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub struct Verdict {
+    code: i64,
+    keep: i64
+}
+
+fn verdict(code: i64, keep: i64) -> Verdict
+    ensures result.code == code && result.keep == keep
+{
+    return Verdict { code: code, keep: keep };
+}
+
+pub fn kept(present: bool, flag: i64) -> i64
+    ensures present ==> result == flag
+    ensures !present ==> result == 0
+{
+    if present { return flag; }
+    return 0;
+}
+
+pub fn set_claude_user_mcp_verdict(enabled: bool) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((enabled)) ==> result.code == 1
+    ensures result.code == 1 ==> (enabled)
+    ensures result.keep == 0
+{
+    if enabled {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn set_codex_user_mcp_verdict(enabled: bool) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((enabled)) ==> result.code == 1
+    ensures result.code == 1 ==> (enabled)
+    ensures result.keep == 0
+{
+    if enabled {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_save_verdict(server_is_object: bool) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((server_is_object)) ==> result.code == 1
+    ensures result.code == 1 ==> (server_is_object)
+    ensures result.keep == 0
+{
+    if server_is_object {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn set_session_mcp_verdict(session: str, server: str, off: bool) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (1 <= len(server) && len(server) <= 64) && off)) ==> result.code == 1
+    ensures result.code == 1 ==> ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (1 <= len(server) && ((forall j in 0..len(server): server[j] < 128) ==> len(server) <= 64)) && off)
+    ensures result.keep == 0
+{
+    if id_ok(session) && mcp_id_ok(server) && off {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_calls_verdict(id: str, limit_type: i64, is_int: bool, limit: i64) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64) && (limit_type == 0 || (limit_type == 1 && limit_ok(is_int, limit))))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)) && (limit_type == 0 || (limit_type == 1 && limit_ok(is_int, limit))))
+    ensures result.code == 1 ==> result.keep == kept(limit_type == 1, 1)
+    ensures result.code != 1 ==> result.keep == 0
+{
+    if mcp_id_ok(id) && (limit_type == 0 || (limit_type == 1 && limit_ok(is_int, limit))) {
+        return verdict(1, kept(limit_type == 1, 1));
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_login_finish_verdict(id: str, url: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64) && (1 <= len(url) && len(url) <= 8192))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)) && (1 <= len(url) && ((forall j in 0..len(url): url[j] < 128) ==> len(url) <= 8192)))
+    ensures result.keep == 0
+{
+    if mcp_id_ok(id) && url_ok(url) {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_oauth_port_verdict(change: i64) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((change == 0 || change == 1)) ==> result.code == 1
+    ensures result.code == 1 ==> (change == 0 || change == 1)
+    ensures result.code == 1 ==> result.keep == kept(change == 1, 2)
+    ensures result.code != 1 ==> result.keep == 0
+{
+    if change == 0 || change == 1 {
+        return verdict(1, kept(change == 1, 2));
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_delete_verdict(id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)))
+    ensures result.keep == 0
+{
+    if mcp_id_ok(id) {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_get_verdict(id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)))
+    ensures result.keep == 0
+{
+    if mcp_id_ok(id) {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_mentionable_verdict(session: str, engine_ok: bool, mode: i64, project_type: i64, project: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 2
+    ensures (result.code == 1) == ((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))))
+    ensures (!((len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j])))) && (engine_ok && (mode == 0 || mode == 1) && (project_type == 0 || (project_type == 1 && (len(project) == 36 && (forall j in 0..len(project): id_byte(j, project[j]))))))) ==> result.code == 2
+    ensures result.code == 2 ==> (engine_ok && (mode == 0 || mode == 1) && (project_type == 0 || (project_type == 1 && (len(project) == 36 && (forall j in 0..len(project): id_byte(j, project[j]))))))
+    ensures result.code == 2 ==> result.keep == kept(mode == 1, 16) + kept(project_type == 1, 32)
+    ensures result.code != 2 ==> result.keep == 0
+{
+    if id_ok(session) { return verdict(1, 0); }
+    if engine_ok && (mode == 0 || mode == 1) && (project_type == 0 || (project_type == 1 && id_ok(project))) {
+        return verdict(2, kept(mode == 1, 16) + kept(project_type == 1, 32));
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_test_verdict(id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)))
+    ensures result.keep == 0
+{
+    if mcp_id_ok(id) {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_login_verdict(id: str, language: i64) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64) && (language == 0 || language == 1))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)) && (language == 0 || language == 1))
+    ensures result.code == 1 ==> result.keep == kept(language == 1, 4)
+    ensures result.code != 1 ==> result.keep == 0
+{
+    if mcp_id_ok(id) && (language == 0 || language == 1) {
+        return verdict(1, kept(language == 1, 4));
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_login_cancel_verdict(id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)))
+    ensures result.keep == 0
+{
+    if mcp_id_ok(id) {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_logout_verdict(id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)))
+    ensures result.keep == 0
+{
+    if mcp_id_ok(id) {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn issue_source_save_verdict(source: i64, jira_kind_ok: bool, site_type: bool, site: str, email_type: i64, email: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 2
+    ensures (result.code == 1) == (source == 1)
+    ensures (!(source == 1) && (source == 2 && jira_kind_ok && site_type && (0 <= len(site) && len(site) <= 300) && (email_type == 0 || (email_type == 1 && (0 <= len(email) && len(email) <= 320))))) ==> result.code == 2
+    ensures result.code == 2 ==> (source == 2 && jira_kind_ok && site_type && (0 <= len(site) && ((forall j in 0..len(site): site[j] < 128) ==> len(site) <= 300)) && (email_type == 0 || (email_type == 1 && (0 <= len(email) && ((forall j in 0..len(email): email[j] < 128) ==> len(email) <= 320)))))
+    ensures result.code == 2 ==> result.keep == kept(email_type == 1, 8)
+    ensures result.code != 2 ==> result.keep == 0
+{
+    if source == 1 { return verdict(1, 0); }
+    if source == 2 && jira_kind_ok && site_type && site_ok(site) && (email_type == 0 || (email_type == 1 && email_ok(email))) {
+        return verdict(2, kept(email_type == 1, 8));
+    }
+    return verdict(0, 0);
+}
+
+pub fn issue_source_remove_verdict(source: i64) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((source == 1 || source == 2)) ==> result.code == 1
+    ensures result.code == 1 ==> (source == 1 || source == 2)
+    ensures result.keep == 0
+{
+    if source == 1 || source == 2 {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_set_enabled_verdict(id: str, enabled: bool) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64) && enabled)) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)) && enabled)
+    ensures result.keep == 0
+{
+    if mcp_id_ok(id) && enabled {
+        return verdict(1, 0);
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_set_policy_verdict(id: str, default_type: i64, default_policy: str, tool_type: i64, tool: str, policy_type: i64, policy: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures (((1 <= len(id) && len(id) <= 64) && (default_type == 0 || (default_type == 1 && (string_eq(default_policy, "allow") || string_eq(default_policy, "ask") || string_eq(default_policy, "deny")))) && (tool_type == 0 || (tool_type == 1 && (1 <= len(tool) && len(tool) <= 128))) && (policy_type == 0 || policy_type == 1 || (policy_type == 2 && (string_eq(policy, "allow") || string_eq(policy, "ask") || string_eq(policy, "deny")))))) ==> result.code == 1
+    ensures result.code == 1 ==> ((1 <= len(id) && ((forall j in 0..len(id): id[j] < 128) ==> len(id) <= 64)) && (default_type == 0 || (default_type == 1 && (string_eq(default_policy, "allow") || string_eq(default_policy, "ask") || string_eq(default_policy, "deny")))) && (tool_type == 0 || (tool_type == 1 && (1 <= len(tool) && ((forall j in 0..len(tool): tool[j] < 128) ==> len(tool) <= 128)))) && (policy_type == 0 || policy_type == 1 || (policy_type == 2 && (string_eq(policy, "allow") || string_eq(policy, "ask") || string_eq(policy, "deny")))))
+    ensures result.code == 1 ==> result.keep == kept(default_type == 1, 64) + kept(tool_type == 1, 128) + kept(policy_type == 1, 256) + kept(policy_type == 2, 512)
+    ensures result.code != 1 ==> result.keep == 0
+{
+    if mcp_id_ok(id) && (default_type == 0 || (default_type == 1 && policy_code(default_policy) != 0)) && (tool_type == 0 || (tool_type == 1 && tool_ok(tool))) && (policy_type == 0 || policy_type == 1 || (policy_type == 2 && policy_code(policy) != 0)) {
+        return verdict(1, kept(default_type == 1, 64) + kept(tool_type == 1, 128) + kept(policy_type == 1, 256) + kept(policy_type == 2, 512));
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_import_scan_verdict(project_type: i64, project: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((project_type == 0 || (project_type == 1 && (len(project) == 36 && (forall j in 0..len(project): id_byte(j, project[j])))))) ==> result.code == 1
+    ensures result.code == 1 ==> (project_type == 0 || (project_type == 1 && (len(project) == 36 && (forall j in 0..len(project): id_byte(j, project[j])))))
+    ensures result.code == 1 ==> result.keep == kept(project_type == 1, 32)
+    ensures result.code != 1 ==> result.keep == 0
+{
+    if project_type == 0 || (project_type == 1 && id_ok(project)) {
+        return verdict(1, kept(project_type == 1, 32));
+    }
+    return verdict(0, 0);
+}
+
+pub fn mcp_import_verdict(keys_ok: bool, project_type: i64, project: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((keys_ok && (project_type == 0 || (project_type == 1 && (len(project) == 36 && (forall j in 0..len(project): id_byte(j, project[j]))))))) ==> result.code == 1
+    ensures result.code == 1 ==> (keys_ok && (project_type == 0 || (project_type == 1 && (len(project) == 36 && (forall j in 0..len(project): id_byte(j, project[j]))))))
+    ensures result.code == 1 ==> result.keep == kept(project_type == 1, 32)
+    ensures result.code != 1 ==> result.keep == 0
+{
+    if keys_ok && (project_type == 0 || (project_type == 1 && id_ok(project))) {
+        return verdict(1, kept(project_type == 1, 32));
+    }
+    return verdict(0, 0);
+}
