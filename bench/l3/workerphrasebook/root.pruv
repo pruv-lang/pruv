@@ -1,21 +1,21 @@
 // Worker-facing delegation text from Lair 8bd72631. See README.md for codes and units.
 
 // REPORT_MARKER (l403)
-pub fn report_marker() -> str ! alloc
+pub fn report_marker() -> str
   ensures len(result) == 11
 {
   return "LAIR_REPORT";
 }
 
 // REPORT_VERSION (l404)
-pub fn report_version() -> str ! alloc
+pub fn report_version() -> str
   ensures len(result) == 2
 {
   return "v1";
 }
 
 // REPORT_END (l405)
-pub fn report_end() -> str ! alloc
+pub fn report_end() -> str
   ensures len(result) == 21
 {
   return "<<<END_LAIR_REPORT>>>";
@@ -108,7 +108,7 @@ pub fn group_digits(value: i64) -> String ! alloc
   return move s;
 }
 
-pub fn contract_text(item: i64, lang: i64) -> str ! alloc
+pub fn contract_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 7
   ensures item != 0 || lang == 1 || len(result) == 9
   ensures item != 1 || lang != 1 || len(result) == 8
@@ -220,7 +220,7 @@ pub fn contract_text(item: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn report_text(item: i64, lang: i64) -> str ! alloc
+pub fn report_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 4
   ensures item != 0 || lang == 1 || len(result) == 6
   ensures item != 1 || lang != 1 || len(result) == 14
@@ -269,7 +269,7 @@ pub fn report_text(item: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn receive_text(item: i64, lang: i64) -> str ! alloc
+pub fn receive_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 240
   ensures item != 0 || lang == 1 || len(result) == 255
   ensures item != 1 || lang != 1 || len(result) == 326
@@ -297,7 +297,7 @@ pub fn receive_text(item: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn rules_text(item: i64, lang: i64) -> str ! alloc
+pub fn rules_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 4
   ensures item != 0 || lang == 1 || len(result) == 6
   ensures item != 1 || lang != 1 || len(result) == 37
@@ -416,7 +416,7 @@ pub fn rules_text(item: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn rules_name(role: i64, lang: i64) -> str ! alloc
+pub fn rules_name(role: i64, lang: i64) -> str
   ensures role != 0 || lang != 1 || len(result) == 8
   ensures role != 0 || lang == 1 || len(result) == 6
   ensures role != 1 || lang != 1 || len(result) == 6
@@ -486,7 +486,7 @@ pub fn rules_name(role: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn rules_frequency(level: i64, lang: i64) -> str ! alloc
+pub fn rules_frequency(level: i64, lang: i64) -> str
   ensures level != 0 || lang != 1 || len(result) == 203
   ensures level != 0 || lang == 1 || len(result) == 207
   ensures level != 1 || lang != 1 || len(result) == 202
@@ -514,7 +514,7 @@ pub fn rules_frequency(level: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn ability_text(item: i64, lang: i64) -> str ! alloc
+pub fn ability_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 42
   ensures item != 0 || lang == 1 || len(result) == 33
   ensures item != 1 || lang != 1 || len(result) == 29
@@ -619,7 +619,7 @@ pub fn ability_text(item: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn ability_mode_name(mode: i64, lang: i64) -> str ! alloc
+pub fn ability_mode_name(mode: i64, lang: i64) -> str
   ensures mode != 0 || lang != 1 || len(result) == 8
   ensures mode != 0 || lang == 1 || len(result) == 6
   ensures mode != 1 || lang != 1 || len(result) == 8
@@ -654,7 +654,7 @@ pub fn ability_mode_name(mode: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn refuse_text(item: i64, lang: i64) -> str ! alloc
+pub fn refuse_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 54
   ensures item != 0 || lang == 1 || len(result) == 70
   ensures item != 1 || lang != 1 || len(result) == 125
@@ -710,7 +710,7 @@ pub fn refuse_text(item: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn tool_text(item: i64, lang: i64) -> str ! alloc
+pub fn tool_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 169
   ensures item != 0 || lang == 1 || len(result) == 137
   ensures item != 1 || lang != 1 || len(result) == 67
@@ -766,7 +766,7 @@ pub fn tool_text(item: i64, lang: i64) -> str ! alloc
   return "";
 }
 
-pub fn followup_text(item: i64, lang: i64) -> str ! alloc
+pub fn followup_text(item: i64, lang: i64) -> str
   ensures item != 0 || lang != 1 || len(result) == 60
   ensures item != 0 || lang == 1 || len(result) == 50
   ensures item != 1 || lang != 1 || len(result) == 4
@@ -868,7 +868,7 @@ pub fn contract_scope_line(folder: str, lang: i64) -> String ! alloc
   return move s;
 }
 
-pub fn contract_shell_line(shell: str, lang: i64) -> str ! alloc
+pub fn contract_shell_line(shell: str, lang: i64) -> str
   ensures lang != 1 || !(string_eq(shell, "read-only")) || len(result) == 93
   ensures lang != 1 || (string_eq(shell, "read-only")) || len(result) == 0
   ensures lang == 1 || !(string_eq(shell, "read-only")) || len(result) == 104
@@ -926,27 +926,30 @@ pub fn contract_report_example(run_id: str, lang: i64) -> String ! alloc
   ensures lang != 1 || len(result) == 159 + len(run_id)
   ensures lang == 1 || len(result) == 153 + len(run_id)
 {
+  let marker: str = report_marker();
+  let version: str = report_version();
+  let end: str = report_end();
   if lang == 1 {
     let mut s: String = string_with_capacity(159 + len(run_id));
     s = string_push_str(move s, "<<<");
-    s = string_push_str(move s, report_marker());
+    s = string_push_str(move s, marker);
     s = string_push_str(move s, " ");
-    s = string_push_str(move s, report_version());
+    s = string_push_str(move s, version);
     s = string_push_str(move s, " ");
     s = string_push_str(move s, run_id);
     s = string_push_str(move s, ">>>\n{\"outcome\":\"done\",\"summary\":\"one or two sentences\",\"missing\":[],\"evidence\":[\"file:line, address, command you ran\"]}\n");
-    s = string_push_str(move s, report_end());
+    s = string_push_str(move s, end);
     return move s;
   }
   let mut s: String = string_with_capacity(153 + len(run_id));
   s = string_push_str(move s, "<<<");
-  s = string_push_str(move s, report_marker());
+  s = string_push_str(move s, marker);
   s = string_push_str(move s, " ");
-  s = string_push_str(move s, report_version());
+  s = string_push_str(move s, version);
   s = string_push_str(move s, " ");
   s = string_push_str(move s, run_id);
   s = string_push_str(move s, ">>>\n{\"outcome\":\"done\",\"summary\":\"한두 문장\",\"missing\":[],\"evidence\":[\"파일:줄, 주소, 실행한 명령\"]}\n");
-  s = string_push_str(move s, report_end());
+  s = string_push_str(move s, end);
   return move s;
 }
 
@@ -1036,7 +1039,7 @@ pub fn receive_still_running(id: str, mode: str, minutes: i64, lang: i64) -> Str
   return move s;
 }
 
-pub fn rules_review_rounds_meaning(rounds: i64, lang: i64) -> str ! alloc
+pub fn rules_review_rounds_meaning(rounds: i64, lang: i64) -> str
   requires -9007199254740991 <= rounds && rounds <= 9007199254740991
   ensures lang != 1 || !(rounds <= 0) || len(result) == 8
   ensures lang != 1 || (rounds <= 0) || !(rounds == 1) || len(result) == 19
