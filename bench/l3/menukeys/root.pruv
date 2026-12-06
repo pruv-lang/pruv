@@ -1,0 +1,199 @@
+pub struct OpenFlags { anchored: bool, origin_is_hit: bool, refocus: bool }
+pub struct KeyFacts {
+    shift: bool, ctrl: bool, meta: bool, alt: bool, ready: bool,
+    focus_in_menu: bool, in_sub: bool, has_current: bool, current_has_sub: bool, has_sub_owner: bool,
+}
+pub struct KeyAct { action: i64, target: i64 }
+
+pub fn kept_groups(sizes: [i64]) -> Vec<i64> ! alloc
+    ensures len(result) <= len(sizes)
+    ensures (len(result) > 0) == (exists j in 0..len(sizes): sizes[j] > 0)
+    ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(sizes) && sizes[result[j]] > 0
+    ensures forall j in 1..len(result): result[j - 1] < result[j]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, len(sizes));
+    let mut i: usize = 0;
+    while i < usize(len(sizes))
+        invariant i <= len(sizes) && len(out) <= i
+        invariant (len(out) > 0) == (exists j in 0..i64(i): sizes[j] > 0)
+        invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i && sizes[out[j]] > 0
+        invariant forall j in 1..len(out): out[j - 1] < out[j]
+        decreases usize(len(sizes)) - i
+    {
+        if sizes[i] > 0 { out = vec_push::<i64>(move out, i64(i)); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn any_group(sizes: [i64]) -> bool
+    ensures result == (exists j in 0..len(sizes): sizes[j] > 0)
+{
+    let mut i: usize = 0;
+    while i < usize(len(sizes))
+        invariant i <= len(sizes)
+        invariant forall j in 0..i64(i): sizes[j] <= 0
+        decreases usize(len(sizes)) - i
+    {
+        if sizes[i] > 0 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn activate_code(ready: bool, disabled: bool, has_sub: bool, in_main: bool) -> i64
+    ensures (result == 0) == (!ready)
+    ensures (result == 1) == (ready && disabled)
+    ensures (result == 2) == (ready && !disabled && has_sub && in_main)
+    ensures (result == 3) == (ready && !disabled && !(has_sub && in_main))
+{
+    if !ready { return 0; }
+    if disabled { return 1; }
+    if has_sub && in_main { return 2; }
+    return 3;
+}
+
+pub fn reopen_blocked(same_anchor: bool, elapsed: i64) -> bool
+    ensures result == (same_anchor && elapsed < 600)
+{
+    return same_anchor && elapsed < 600;
+}
+
+pub fn selection_extra_applies(has_button: bool, has_extra: bool, has_text: bool, touches: bool,
+                               has_menu: bool, fallback: bool) -> bool
+    ensures result == (!has_button && has_extra && has_text && touches && (has_menu || fallback))
+{
+    return !has_button && has_extra && has_text && touches && (has_menu || fallback);
+}
+
+pub fn open_flags(has_button: bool, reg_anchored: bool, el_is_html: bool, keyboard: bool,
+                  terminal: bool) -> OpenFlags
+    ensures result.anchored == (reg_anchored || has_button)
+    ensures result.origin_is_hit == (!has_button && reg_anchored && el_is_html)
+    ensures result.refocus == (keyboard || terminal)
+{
+    let anchored: bool = reg_anchored || has_button;
+    return OpenFlags { anchored: anchored, origin_is_hit: !has_button && anchored && el_is_html,
+                       refocus: keyboard || terminal };
+}
+
+pub fn open_decision(any_kept: bool, has_hook: bool, hook_open_after_close: bool, state_changed: bool,
+                     state_after_close: bool, hook_open_after_own_close: bool, has_main: bool) -> i64
+    ensures (result == 0) == (any_kept && !(has_hook && (hook_open_after_close || state_changed)) && !(state_after_close || (has_hook && hook_open_after_own_close)) && has_main)
+    ensures (result == 1) == (!any_kept)
+    ensures (result == 2) == (any_kept && (has_hook && (hook_open_after_close || state_changed)))
+    ensures (result == 3) == (any_kept && !(has_hook && (hook_open_after_close || state_changed)) && (state_after_close || (has_hook && hook_open_after_own_close)))
+    ensures (result == 4) == (any_kept && !(has_hook && (hook_open_after_close || state_changed)) && !(state_after_close || (has_hook && hook_open_after_own_close)) && !has_main)
+{
+    if !any_kept { return 1; }
+    if has_hook && (hook_open_after_close || state_changed) { return 2; }
+    if state_after_close || (has_hook && hook_open_after_own_close) { return 3; }
+    if !has_main { return 4; }
+    return 0;
+}
+
+pub fn menu_key(key: i64, facts: KeyFacts, index: i64, count: i64) -> KeyAct
+    requires 0 <= count && count <= 1000000 && -1 <= index && index < count
+    ensures (result.action == 0) == (!facts.ready || (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && !(2 <= key && key <= 11) && !(key == 12 && (!facts.ctrl && !facts.meta && !facts.alt))))
+    ensures (result.action == 1) == ((facts.ready && (key == 0 || (key == 1 && facts.shift))) || (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && (key == 11 || (key == 8 && !(facts.in_sub && facts.has_sub_owner)))))
+    ensures (result.action == 2) == (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && !facts.focus_in_menu)
+    ensures (result.action == 3) == (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && 2 <= key && key <= 5 && count > 0)
+    ensures (result.action == 4) == (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && ((2 <= key && key <= 5 && count == 0) || (key == 6 && !(!facts.in_sub && facts.has_current && facts.current_has_sub)) || (key == 7 && !(facts.in_sub && facts.has_sub_owner)) || ((key == 9 || key == 10) && !(facts.has_current && index >= 0))))
+    ensures (result.action == 5) == (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && key == 6 && (!facts.in_sub && facts.has_current && facts.current_has_sub))
+    ensures (result.action == 6) == (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && (key == 7 || key == 8) && (facts.in_sub && facts.has_sub_owner))
+    ensures (result.action == 7) == (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && (key == 9 || key == 10) && (facts.has_current && index >= 0))
+    ensures (result.action == 8) == (facts.ready && !(key == 0 || (key == 1 && facts.shift)) && facts.focus_in_menu && key == 12 && (!facts.ctrl && !facts.meta && !facts.alt))
+    ensures result.action != 3 && result.action != 8 ==> result.target == -1
+    ensures result.action == 8 ==> result.target == index
+    ensures result.action == 3 && key == 2 ==> (((index < 0 || index == count - 1) && result.target == 0) || (0 <= index && index < count - 1 && result.target == index + 1))
+    ensures result.action == 3 && key == 3 ==> ((index <= 0 && result.target == count - 1) || (index > 0 && result.target == index - 1))
+    ensures result.action == 3 && key == 4 ==> result.target == 0
+    ensures result.action == 3 && key == 5 ==> result.target == count - 1
+{
+    if !facts.ready { return KeyAct { action: 0, target: -1 }; }
+    if key == 0 || (key == 1 && facts.shift) { return KeyAct { action: 1, target: -1 }; }
+    if !facts.focus_in_menu { return KeyAct { action: 2, target: -1 }; }
+    if 2 <= key && key <= 5 {
+        if count == 0 { return KeyAct { action: 4, target: -1 }; }
+        let to: i64 = if key == 2 {
+            if index < 0 { 0 } else { index + 1 }
+        } else if key == 3 {
+            if index < 0 { count - 1 } else { index - 1 }
+        } else if key == 4 { 0 } else { count - 1 };
+        return KeyAct { action: 3, target: (to + count) % count };
+    }
+    if key == 6 {
+        if !facts.in_sub && facts.has_current && facts.current_has_sub {
+            return KeyAct { action: 5, target: -1 };
+        }
+        return KeyAct { action: 4, target: -1 };
+    }
+    if key == 7 || key == 8 {
+        if facts.in_sub && facts.has_sub_owner { return KeyAct { action: 6, target: -1 }; }
+        if key == 8 { return KeyAct { action: 1, target: -1 }; }
+        return KeyAct { action: 4, target: -1 };
+    }
+    if key == 9 || key == 10 {
+        if facts.has_current && index >= 0 { return KeyAct { action: 7, target: -1 }; }
+        return KeyAct { action: 4, target: -1 };
+    }
+    if key == 11 { return KeyAct { action: 1, target: -1 }; }
+    if key == 12 && !facts.ctrl && !facts.meta && !facts.alt {
+        return KeyAct { action: 8, target: index };
+    }
+    return KeyAct { action: 0, target: -1 };
+}
+
+pub fn typeahead(firsts: [i64], index: i64, letter: i64) -> i64
+    requires len(firsts) <= 1000000 && -1 <= index && index < len(firsts)
+    ensures -1 <= result && result < len(firsts)
+    ensures result == -1 ==> (forall j in 0..len(firsts): firsts[j] != letter)
+    ensures result >= 0 ==> firsts[result] == letter
+    ensures result > index && result >= 0 ==> (forall j in index + 1..result: firsts[j] != letter)
+    ensures 0 <= result && result <= index ==> ((forall j in index + 1..len(firsts): firsts[j] != letter) && (forall j in 0..result: firsts[j] != letter))
+{
+    // The index contract makes max(index, -1) equal to index.
+    let start: usize = usize(index + 1);
+    let mut i: usize = start;
+    while i < usize(len(firsts))
+        invariant start == index + 1 && start <= i && i <= len(firsts)
+        invariant forall j in index + 1..i64(i): firsts[j] != letter
+        decreases usize(len(firsts)) - i
+    {
+        if firsts[i] == letter { return i64(i); }
+        i = i + 1;
+    }
+    i = 0;
+    while i < start
+        invariant start == index + 1 && i <= start
+        invariant forall j in index + 1..len(firsts): firsts[j] != letter
+        invariant forall j in 0..i64(i): firsts[j] != letter
+        decreases start - i
+    {
+        if firsts[i] == letter { return i64(i); }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn context_event_gate(in_menu: bool, prevented: bool, web: bool, shift: bool, skip: bool,
+                          since_menu_key: i64, terminal: bool, has_state: bool, since_key_open: i64,
+                          kind: i64, since_touch: i64, long_press: bool, press_pending: bool) -> i64
+    ensures (result == 0) == (!in_menu && (!(!prevented && !(web && shift) && !(skip && (since_menu_key < 400 || !terminal))) || (!(has_state && since_key_open < 400) && (kind == 1 || (kind == 0 && since_touch < 800)) && !long_press)))
+    ensures (result == 1) == (in_menu || ((!prevented && !(web && shift) && !(skip && (since_menu_key < 400 || !terminal))) && ((has_state && since_key_open < 400) || ((kind == 1 || (kind == 0 && since_touch < 800)) && long_press && !press_pending))))
+    ensures (result == 2) == (!in_menu && (!prevented && !(web && shift) && !(skip && (since_menu_key < 400 || !terminal))) && !(has_state && since_key_open < 400) && !(kind == 1 || (kind == 0 && since_touch < 800)))
+    ensures (result == 3) == (!in_menu && (!prevented && !(web && shift) && !(skip && (since_menu_key < 400 || !terminal))) && !(has_state && since_key_open < 400) && (kind == 1 || (kind == 0 && since_touch < 800)) && long_press && press_pending)
+{
+    if in_menu { return 1; }
+    if prevented || (web && shift) { return 0; }
+    if skip && (since_menu_key < 400 || !terminal) { return 0; }
+    if has_state && since_key_open < 400 { return 1; }
+    let from_touch: bool = kind == 1 || (kind == 0 && since_touch < 800);
+    if from_touch {
+        if !long_press { return 0; }
+        if press_pending { return 3; }
+        return 1;
+    }
+    return 2;
+}
