@@ -1,0 +1,50 @@
+// run(): 0 take a slot now (used += 1), 1 wait in the queue, 2 refuse (closed or aborted: AbortError).
+pub fn slot_enter(used: i64, closed: bool, aborted: bool, limit: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures closed || aborted ==> result == 2
+    ensures !closed && !aborted && used >= limit ==> result == 1
+    ensures !closed && !aborted && used < limit ==> result == 0
+{
+    if closed || aborted { return 2; }
+    if used >= limit { return 1; }
+    return 0;
+}
+
+// finally { if (counted) next() }: 0 nothing (a promoted task holds no slot), 1 hand the slot to the first waiter, 2 free it (used -= 1).
+pub fn slot_finish(counted: bool, waiters: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures !counted ==> result == 0
+    ensures counted && waiters > 0 ==> result == 1
+    ensures counted && waiters <= 0 ==> result == 2
+{
+    if !counted { return 0; }
+    if waiters > 0 { return 1; }
+    return 2;
+}
+
+// promote(key): how many waiters with that key start without a slot (the host maps string keys to ids).
+pub fn slot_promote(keys: [i64], key: i64) -> i64
+    requires len(keys) <= 1048576
+    ensures 0 <= result && result <= len(keys)
+    ensures len(keys) == 0 ==> result == 0
+{
+    let n: usize = usize(len(keys));
+    let mut hits: i64 = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && 0 <= hits && hits <= i64(i)
+        decreases n - i
+    {
+        if keys[i] == key { hits = hits + 1; }
+        i = i + 1;
+    }
+    return hits;
+}
+
+// clear(): closed = true and every waiter is stopped (AbortError); returns how many to stop.
+pub fn slot_clear(waiters: i64) -> i64
+    requires 0 <= waiters
+    ensures result == waiters
+{
+    return waiters;
+}

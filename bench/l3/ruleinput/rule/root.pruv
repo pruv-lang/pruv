@@ -1,0 +1,91 @@
+fn byte_len(s: str) -> usize
+    ensures result == len(s)
+{
+    return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+    requires i < len(s)
+{
+    return u8(s[i]);
+}
+
+// `- ${text}`
+pub fn rule_line(text: str) -> String ! alloc
+    requires len(text) <= 1073741824
+    ensures len(result) == len(text) + 2
+{
+    let mut out: String = string_with_capacity(len(text) + 2);
+    out = string_push_char(move out, 45);
+    out = string_push_char(move out, 32);
+    out = string_push_str(move out, text);
+    return move out;
+}
+
+// before.includes('\r\n'): a byte loop (no substring find).
+fn has_crlf(s: str) -> bool {
+    let n: usize = byte_len(s);
+    let mut i: usize = 0;
+    while i + 1 < n
+        invariant i <= n
+        decreases n - i
+    {
+        if byte(s, i) == 13 && byte(s, i + 1) == 10 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The bytes appended to the rule file: gap + line + eol (the host concatenates them after the old bytes).
+pub fn rule_append_text(before: str, line: str) -> String ! alloc
+    requires len(before) <= 1073741824 && len(line) <= 1073741824
+    ensures len(result) >= len(line) + 1
+    ensures len(result) <= len(line) + 4
+{
+    let n: usize = byte_len(before);
+    let crlf: bool = has_crlf(before);
+    let mut out: String = string_with_capacity(len(line) + 4);
+    if n > 0 && byte(before, n - 1) != 10 {
+        if crlf { out = string_push_char(move out, 13); }
+        out = string_push_char(move out, 10);
+    }
+    out = string_push_str(move out, line);
+    if crlf { out = string_push_char(move out, 13); }
+    out = string_push_char(move out, 10);
+    return move out;
+}
+
+// for (const name of NAMES): first existing file; a read problem refuses. -1 none, i the file, -2 - i a problem.
+pub fn rule_scan_pick(present: [i64], problem: [i64]) -> i64
+    requires len(present) == len(problem) && len(present) <= 1048576
+    ensures len(present) == 0 ==> result == -1
+    ensures -1 - len(present) <= result && result < len(present)
+{
+    let n: usize = usize(len(present));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n
+        decreases n - i
+    {
+        if present[i] != 0 {
+            if problem[i] != 0 { return -2 - i64(i); }
+            return i64(i);
+        }
+        i = i + 1;
+    }
+    return -1;
+}
+
+// write(): 0 ok, 1 outside the folder (invalid), 2 not writable (invalid), 3 conflict (stale).
+pub fn rule_write_verdict(inside: bool, writable: bool, conflict: bool) -> i64
+    ensures 0 <= result && result <= 3
+    ensures !inside ==> result == 1
+    ensures inside && !writable ==> result == 2
+    ensures inside && writable && conflict ==> result == 3
+    ensures inside && writable && !conflict ==> result == 0
+{
+    if !inside { return 1; }
+    if !writable { return 2; }
+    if conflict { return 3; }
+    return 0;
+}
