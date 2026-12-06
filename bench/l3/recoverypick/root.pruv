@@ -1,0 +1,364 @@
+pub struct CardPlan {
+    line: i64,
+    pending_buttons: bool,
+    now_disabled: bool,
+    cancel_disabled: bool,
+    no_account: bool,
+    other_button: bool,
+    other_disabled: bool,
+    repaint: bool,
+}
+
+pub fn state_code(limited_now: bool, blocks: bool, state: i64) -> i64
+    ensures limited_now && blocks ==> result == 0
+    ensures limited_now && !blocks ==> result == 1
+    ensures !limited_now && (state == 1 || state == 5) ==> result == 2
+    ensures !limited_now && state == 4 ==> result == 3
+    ensures !limited_now && state != 1 && state != 5 && state != 4 ==> result == 4
+{
+    if limited_now { return if blocks { 0 } else { 1 }; }
+    if state == 1 || state == 5 { return 2; }
+    if state == 4 { return 3; }
+    return 4;
+}
+
+pub fn unusable(blocks: bool, state: i64) -> bool
+    ensures result == (blocks || state == 4)
+{
+    return blocks || state == 4;
+}
+
+pub fn default_is_metered(kind: i64) -> bool
+    ensures result == (kind == 1 || kind == 2)
+{
+    return kind == 1 || kind == 2;
+}
+
+pub fn other_accounts(ids: Vec<String>, mode: i64, current: str) -> Vec<i64> ! alloc
+    requires len(ids) < 1099511627776
+    ensures len(result) <= len(ids) + 1
+    ensures mode != 1 ==> len(result) >= 1 && result[0] == 0
+    ensures mode == 0 ==> len(result) == len(ids) + 1
+    ensures mode == 1 ==> len(result) == len(ids)
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+    ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= len(ids)
+    ensures mode == 1 ==> (forall k in 0..len(result): result[k] == k + 1)
+    ensures mode == 0 ==> (forall k in 0..len(result): result[k] == k)
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if mode != 1 { out = vec_push::<i64>(move out, 0); }
+    let mut i: usize = 0;
+    while i < usize(len(ids))
+        invariant i <= len(ids)
+        invariant len(out) <= i + 1
+        invariant mode != 1 ==> len(out) >= 1 && out[0] == 0
+        invariant mode == 0 ==> len(out) == i + 1
+        invariant mode == 1 ==> len(out) == i
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        invariant forall k in 0..len(out): 0 <= out[k] && out[k] <= i
+        invariant mode == 1 ==> (forall k in 0..len(out): out[k] == k + 1)
+        invariant mode == 0 ==> (forall k in 0..len(out): out[k] == k)
+        decreases len(ids) - i64(i)
+    {
+        if mode != 2 || !string_eq(vec_get::<String>(ids, i64(i)), current) { out = vec_push::<i64>(move out, i64(i) + 1); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub pred fn subscription(j: i64, metered: [bool]) -> bool {
+    return 0 <= j && j < len(metered) && !metered[j];
+}
+
+pub pred fn usable_choice(j: i64, metered: [bool], states: [i64], blocks: [bool]) -> bool {
+    return subscription(j, metered) && !blocks[j] && states[j] != 4;
+}
+
+pub fn account_verdict(keep: [i64], metered: [bool], states: [i64], blocks: [bool]) -> i64
+    requires len(metered) == len(states) && len(states) == len(blocks)
+    ensures (result == 0) == !(exists k in 0..len(keep): subscription(keep[k], metered))
+    ensures (result == 2) == (exists k in 0..len(keep): usable_choice(keep[k], metered, states, blocks))
+    ensures 0 <= result && result <= 2
+{
+    let mut found: bool = false;
+    let mut i: usize = 0;
+    while i < usize(len(keep))
+        invariant i <= len(keep)
+        invariant found == (exists k in 0..i64(i): subscription(keep[k], metered))
+        invariant forall k in 0..i64(i): !usable_choice(keep[k], metered, states, blocks)
+        decreases len(keep) - i64(i)
+    {
+        let index: i64 = keep[i];
+        if index >= 0 && index < len(states) {
+            let j: usize = usize(index);
+            if !metered[j] {
+                if !unusable(blocks[j], states[j]) { return 2; }
+                found = true;
+            }
+        }
+        i = i + 1;
+    }
+    return if found { 1 } else { 0 };
+}
+
+fn key_code(state: i64, metered: bool, credit: bool, blocks: bool) -> i64
+    ensures 0 <= state && state <= 6 && !metered && !credit && !blocks ==> result == state * 8 + 0
+    ensures 0 <= state && state <= 6 && !metered && !credit && blocks ==> result == state * 8 + 1
+    ensures 0 <= state && state <= 6 && !metered && credit && !blocks ==> result == state * 8 + 2
+    ensures 0 <= state && state <= 6 && !metered && credit && blocks ==> result == state * 8 + 3
+    ensures 0 <= state && state <= 6 && metered && !credit && !blocks ==> result == state * 8 + 4
+    ensures 0 <= state && state <= 6 && metered && !credit && blocks ==> result == state * 8 + 5
+    ensures 0 <= state && state <= 6 && metered && credit && !blocks ==> result == state * 8 + 6
+    ensures 0 <= state && state <= 6 && metered && credit && blocks ==> result == state * 8 + 7
+{
+    let flags: i64 = (if metered { 4 } else { 0 }) + (if credit { 2 } else { 0 })
+        + (if blocks { 1 } else { 0 });
+    return wrapping_add(wrapping_mul(state, 8), flags);
+}
+
+pub fn key_codes(states: [i64], metered: [bool], credit: [bool], blocks: [bool]) -> Vec<i64> ! alloc
+    requires len(states) == len(metered) && len(states) == len(credit) && len(states) == len(blocks)
+    ensures len(result) == len(states)
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && !credit[k] && !blocks[k] ==> result[k] == states[k] * 8 + 0
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && !credit[k] && blocks[k] ==> result[k] == states[k] * 8 + 1
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && credit[k] && !blocks[k] ==> result[k] == states[k] * 8 + 2
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && credit[k] && blocks[k] ==> result[k] == states[k] * 8 + 3
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && metered[k] && !credit[k] && !blocks[k] ==> result[k] == states[k] * 8 + 4
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && metered[k] && !credit[k] && blocks[k] ==> result[k] == states[k] * 8 + 5
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && metered[k] && credit[k] && !blocks[k] ==> result[k] == states[k] * 8 + 6
+    ensures forall k in 0..len(states):
+            0 <= states[k] && states[k] <= 6 && metered[k] && credit[k] && blocks[k] ==> result[k] == states[k] * 8 + 7
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: usize = 0;
+    while i < usize(len(states))
+        invariant i <= len(states) && len(out) == i
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && !credit[k] && !blocks[k] ==> out[k] == states[k] * 8 + 0
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && !credit[k] && blocks[k] ==> out[k] == states[k] * 8 + 1
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && credit[k] && !blocks[k] ==> out[k] == states[k] * 8 + 2
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && !metered[k] && credit[k] && blocks[k] ==> out[k] == states[k] * 8 + 3
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && metered[k] && !credit[k] && !blocks[k] ==> out[k] == states[k] * 8 + 4
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && metered[k] && !credit[k] && blocks[k] ==> out[k] == states[k] * 8 + 5
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && metered[k] && credit[k] && !blocks[k] ==> out[k] == states[k] * 8 + 6
+        invariant forall k in 0..i64(i):
+            0 <= states[k] && states[k] <= 6 && metered[k] && credit[k] && blocks[k] ==> out[k] == states[k] * 8 + 7
+        decreases len(states) - i64(i)
+    {
+        out = vec_push::<i64>(move out, key_code(states[i], metered[i], credit[i], blocks[i]));
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn times_max() -> i64
+    ensures result == 64
+{
+    return 64;
+}
+
+fn insert_time(take input: Vec<i64>, at: i64, now: i64) -> Vec<i64> ! alloc
+    requires len(input) <= 64 && at > now
+    requires forall k in 0..len(input): input[k] > now
+    requires forall k in 1..len(input): input[k - 1] < input[k]
+    ensures 1 <= len(result) && len(result) <= 64
+    ensures forall k in 0..len(result): result[k] > now
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+    let mut out: Vec<i64> = move input;
+    let mut i: usize = 0;
+    while i < usize(len(out)) && vec_get::<i64>(out, i64(i)) < at
+        invariant i <= len(out)
+        invariant forall k in 0..i64(i): out[k] < at
+        decreases len(out) - i64(i)
+    {
+        i = i + 1;
+    }
+    if i < usize(len(out)) && vec_get::<i64>(out, i64(i)) == at { return move out; }
+    if i == usize(times_max()) { return move out; }
+    if len(out) < times_max() { out = vec_push::<i64>(move out, at); }
+    let mut j: usize = usize(len(out)) - 1;
+    while j > i
+        invariant i <= j && j < len(out) && len(out) <= 64
+        invariant forall k in 0..len(out): out[k] > now
+        invariant forall k in 0..i64(i): out[k] < at
+        invariant forall k in 1..i64(j): out[k - 1] < out[k]
+        invariant forall k in i64(j) + 2..len(out): out[k - 1] < out[k]
+        invariant j == i && j + 1 < len(out) ==> out[i64(i) + 1] > at
+        invariant j > 0 && j + 1 < len(out) ==> out[i64(j) - 1] < out[i64(j) + 1]
+        invariant j > i ==> out[i64(i)] > at
+        decreases j
+    {
+        let previous: i64 = vec_get::<i64>(out, i64(j - 1));
+        let position: i64 = i64(j);
+        let _discard: i64 = replace(inout out[position], previous);
+        j = j - 1;
+    }
+    let position: i64 = i64(i);
+    let _discard: i64 = replace(inout out[position], at);
+    return move out;
+}
+
+pub fn repaint_update(times: [i64], now: i64, blocks: [bool], next_at: [i64]) -> Vec<i64> ! alloc
+    requires len(blocks) == len(next_at)
+    ensures len(result) <= 64
+    ensures forall k in 0..len(result): result[k] > now
+    ensures forall k in 1..len(result): result[k - 1] < result[k]
+    ensures (len(result) > 0) == ((exists k in 0..len(times): times[k] > now) || (exists k in 0..len(next_at): blocks[k] && next_at[k] > now))
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut i: usize = 0;
+    while i < usize(len(times))
+        invariant i <= len(times) && len(out) <= 64
+        invariant forall k in 0..len(out): out[k] > now
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        invariant (len(out) > 0) == ((exists k in 0..i64(i): times[k] > now))
+        decreases len(times) - i64(i)
+    {
+        if times[i] > now { out = insert_time(move out, times[i], now); }
+        i = i + 1;
+    }
+    let mut j: usize = 0;
+    while j < usize(len(next_at))
+        invariant j <= len(next_at) && len(out) <= 64
+        invariant forall k in 0..len(out): out[k] > now
+        invariant forall k in 1..len(out): out[k - 1] < out[k]
+        invariant (len(out) > 0) == ((exists k in 0..len(times): times[k] > now) || (exists k in 0..i64(j): blocks[k] && next_at[k] > now))
+        decreases len(next_at) - i64(j)
+    {
+        if blocks[j] && next_at[j] > now { out = insert_time(move out, next_at[j], now); }
+        j = j + 1;
+    }
+    return move out;
+}
+
+pub fn timer_delay(times: [i64], now: i64, has_timer: bool, armed_at: i64) -> i64
+    requires 0 <= now && now <= 9007199254740992
+    requires len(times) > 0 ==> 0 <= times[0] && times[0] <= 9007199254740992
+    ensures len(times) == 0 || (has_timer && times[0] == armed_at) ==> result == -1
+    ensures len(times) > 0 && !(has_timer && times[0] == armed_at) ==>
+        (times[0] <= now && result == 1)
+        || (times[0] > now && times[0] - now >= 2147483646 && result == 2147483647)
+        || (times[0] > now && times[0] - now < 2147483646 && result == times[0] - now + 1)
+{
+    if len(times) == 0 { return -1; }
+    let earliest: i64 = times[0];
+    if has_timer && earliest == armed_at { return -1; }
+    if earliest <= now { return 1; }
+    let wait: i64 = earliest - now;
+    if wait >= 2147483646 { return 2147483647; }
+    return wait + 1;
+}
+
+pub fn turn_reset_source(usage_limit: bool, ids: Vec<String>, account_id: str) -> i64
+    ensures -2 <= result && result < len(ids)
+    ensures !usage_limit ==> result == -2
+    ensures usage_limit && len(account_id) == 0 ==> result == -1
+    ensures usage_limit && len(account_id) != 0 ==> result != -1
+    ensures usage_limit && len(account_id) != 0 && result == -2 ==>
+        (forall k in 0..len(ids): !string_eq(ids[k], account_id))
+    ensures forall k in 0..len(ids): k == result ==> string_eq(ids[k], account_id)
+    ensures result >= 0 ==> (forall k in 0..result: !string_eq(ids[k], account_id))
+{
+    if !usage_limit { return -2; }
+    if len(account_id) == 0 { return -1; }
+    let mut i: usize = 0;
+    while i < usize(len(ids))
+        invariant i <= len(ids)
+        invariant forall k in 0..i64(i): !string_eq(ids[k], account_id)
+        decreases len(ids) - i64(i)
+    {
+        if string_eq(vec_get::<String>(ids, i64(i)), account_id) { return i64(i); }
+        i = i + 1;
+    }
+    return -2;
+}
+
+pub fn recovery_key(failed_status: bool, usage_limit_failure: bool, is_last: bool) -> i64
+    ensures is_last && failed_status && usage_limit_failure ==> result == 7
+    ensures is_last && !(failed_status && usage_limit_failure) ==> result == 2
+    ensures !is_last && failed_status && usage_limit_failure ==> result == 1
+    ensures !is_last && !(failed_status && usage_limit_failure) ==> result == -1
+{
+    let limited: bool = failed_status && usage_limit_failure;
+    if is_last { return if limited { 7 } else { 2 }; }
+    return if limited { 1 } else { -1 };
+}
+
+pub fn any_running(statuses: [i64]) -> bool
+    ensures result == (exists k in 0..len(statuses): statuses[k] == 0 || statuses[k] == 1 || statuses[k] == 2)
+{
+    let mut i: usize = 0;
+    while i < usize(len(statuses))
+        invariant i <= len(statuses)
+        invariant forall k in 0..i64(i): statuses[k] != 0 && statuses[k] != 1 && statuses[k] != 2
+        decreases len(statuses) - i64(i)
+    {
+        let status: i64 = statuses[i];
+        if status == 0 || status == 1 || status == 2 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+pub fn card_plan(
+    is_last: bool, has_pending_for_turn: bool, pending_kind: i64, has_end: bool,
+    status: i64, persistence_error: bool, copied: bool, temporary: bool, run_as: bool,
+    running: bool, usage_limit: bool, account_verdict: i64, blocked: bool,
+    busy_now: bool, busy_cancel: bool, busy_account: bool
+) -> CardPlan
+    ensures result.pending_buttons == (is_last && has_pending_for_turn)
+    ensures result.pending_buttons && pending_kind == 0 ==> result.line == 1
+    ensures result.pending_buttons && pending_kind == 1 ==> result.line == 2
+    ensures result.pending_buttons && pending_kind != 0 && pending_kind != 1 ==> result.line == 3
+    ensures !result.pending_buttons && has_end ==> result.line == 4
+    ensures !result.pending_buttons && !has_end ==> result.line == 0
+    ensures result.now_disabled == (is_last && has_pending_for_turn && (blocked || busy_now))
+    ensures result.cancel_disabled == (is_last && has_pending_for_turn && (blocked || busy_cancel))
+    ensures result.repaint == (usage_limit && is_last && status == 4 && !persistence_error && !copied && !temporary && !run_as && !running)
+    ensures result.no_account == (result.repaint && account_verdict == 1)
+    ensures result.other_button == (result.repaint && account_verdict == 2)
+    ensures result.other_disabled == (result.other_button && (blocked || busy_account))
+{
+    let pending: bool = is_last && has_pending_for_turn;
+    let line: i64 = if pending {
+        if pending_kind == 0 { 1 } else if pending_kind == 1 { 2 } else { 3 }
+    } else if has_end { 4 } else { 0 };
+    let repaint: bool = usage_limit && is_last && status == 4 && !persistence_error
+        && !copied && !temporary && !run_as && !running;
+    let other_button: bool = repaint && account_verdict == 2;
+    return CardPlan {
+        line: line,
+        pending_buttons: pending,
+        now_disabled: pending && (blocked || busy_now),
+        cancel_disabled: pending && (blocked || busy_cancel),
+        no_account: repaint && account_verdict == 1,
+        other_button: other_button,
+        other_disabled: other_button && (blocked || busy_account),
+        repaint: repaint,
+    };
+}
+
+pub fn bubble_kind(has_auto: bool, has_recovery: bool, kind: i64) -> i64
+    requires 0 <= kind && kind <= 4
+    ensures has_auto ==> result == 0
+    ensures !has_auto && !has_recovery ==> result == -1
+    ensures !has_auto && has_recovery ==> result == kind + 1
+{
+    if has_auto { return 0; }
+    if !has_recovery { return -1; }
+    return kind + 1;
+}
