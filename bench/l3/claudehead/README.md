@@ -2,8 +2,8 @@
 
 Source: Lair at commit `8bd72631`, `src/backend/engine-import/claude.ts`: `droppedUser`, `claudeProjectName`,
 `plainName`, `engineLine`, `humanText`, `readHead`, `titleOf`, `tailInfo`, and the title-rank and assistant-skip lines of
-`readClaude` (224-225, 228-237). `oneLine` (`tail.ts`) and its helpers `width` / `space_at` / `one_line` are copied
-unchanged from `bench/l3/tailtext`.
+`readClaude` (224-225, 228-237). `oneLine` (`tail.ts`) and its helpers `width` / `space_at` / `one_line` are the
+`bench/l3/tailtext` code with `u8` bytes and `usize` positions.
 
 Files: `hand/claudehead.rs` (hand Rust, written first), `root.pruv` (same 22 functions in the same order), `harness.rs`
 (cases and perf), `judge.mjs` (Node judge), `run.py` (runner), `pruv.json`.
@@ -49,8 +49,15 @@ titles too.
 
 ## Shape
 
-Hand Rust walks bytes as `u8` with `usize` indexes. Pruv has no `usize`, so its positions are `i64` (language
-difference). The runner checks function names and order.
+Hand Rust and `root.pruv` both walk bytes as `u8` with `usize` positions (LMAPKG-S1). The runner checks function names
+and order. A Pruv body reads a `str` through a `str_bytes` view (`let b: ref [u8]`), as hand Rust does with
+`as_bytes()`; indexing a `str` with `usize` is rejected (`type/small_int_unsupported`).
+
+`i64(..)` remains where Pruv accepts only `i64`: `str` indexes in contracts (`type/small_int_unsupported`), `subview`
+bounds, `string_push_char`, `vec_get` and `i64` arithmetic with a `usize` (`type/type_mismatch`). Contracts also write
+it in quantifier ranges and for `is_char_boundary` (not probed without it). Spelling differences: the private helpers take `str` (the
+boundary contracts need it) where hand Rust takes `&[u8]`; `skip_ws` copies its start into a local where hand Rust
+takes `mut i`; `trim_end` returns inside the loop where hand Rust breaks.
 
 ## Contracts
 
@@ -74,7 +81,7 @@ Perf, smoke, PC Linux (7 rounds, ratio Pruv / hand; checksums and allocation cou
 
 | cell | rs/rust | rs/llvm |
 |---|---|---|
-| dropped_user M | 0.460 | 0.481 |
-| dropped_user L | 0.456 | 0.478 |
-| human_blocks M | 0.922 | 0.924 |
-| project_name L | 0.977 | 1.035 |
+| dropped_user M | 0.464 | 0.510 |
+| dropped_user L | 0.461 | 0.507 |
+| human_blocks M | 0.871 | 1.040 |
+| project_name L | 1.007 | 1.024 |
