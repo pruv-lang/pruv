@@ -192,6 +192,9 @@ def rs_main(work, binary, update_golden=False):
                 want = expected[key].copy()
                 if update_golden and got["bindings"] is not None:
                     rs_bindings[key] = got["bindings"]
+                if update_golden and backend == "llvm":   # the .ll text is the Rust compiler's golden too
+                    expected[key]["output"] = got["output"]
+                    want["output"] = got["output"]
                 want["bindings"] = rs_bindings.get(key, want["bindings"])
                 assert got == want, (key, got, want)
     if update_golden:

@@ -99,8 +99,10 @@ def run_case(work, rs, py, check, run, tools):
               all(s.startswith(pre) for s in ll_syms), sorted(s for s in ll_syms if not s.startswith(pre)))
         check("%s: every Rust pruv_abi_/pruv_g6_ symbol is prefixed" % pkg,
               all(s.startswith(pre) for s in rs_syms), sorted(s for s in rs_syms if not s.startswith(pre)))
+        # the plain C entry pruv_abi_<f> is for C hosts; the Rust module calls its `__typed` twin (LG-LLVM-DEBT-5)
+        unnamed = sorted(s for s in ll_syms - rs_syms if s + "__typed" not in rs_syms)
         check("%s: every symbol the .ll names is named by the Rust module too (defined or declared there)" % pkg,
-              ll_syms <= rs_syms, sorted(ll_syms - rs_syms))
+              not unnamed, unnamed)
         # every non-internal define of the .ll is a prefixed program symbol
         for line in ll_text.splitlines():
             if line.startswith("define ") and " internal " not in line and " private " not in line:
