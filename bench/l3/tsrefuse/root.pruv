@@ -1,0 +1,181 @@
+fn tail_matches(code: str, start: usize, underscore: bool) -> bool
+    requires start <= len(code) && len(code) <= 1048576
+    ensures result == (forall k in i64(start)..len(code): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57) || (underscore && code[k] == 95)))
+{
+    let mut i: usize = start;
+    while i < len(code)
+        invariant start <= i && i <= len(code)
+        invariant forall k in i64(start)..i64(i): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57) || (underscore && code[k] == 95))
+        decreases len(code) - i
+    {
+        let byte: u8 = code[i];
+        if !((65 <= byte && byte <= 90) || (48 <= byte && byte <= 57) || (underscore && byte == 95)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn system_code_shape(code: str) -> i64
+    requires len(code) <= 1048576
+    ensures result == 0 || result == 1
+    ensures (result == 1) == ((3 <= len(code) && len(code) <= 21 && code[0] == 69
+        && (forall k in 1..len(code): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57))))
+      || (6 <= len(code) && len(code) <= 64 && code[0] == 69 && code[1] == 82 && code[2] == 82 && code[3] == 95
+        && (forall k in 4..len(code): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57) || code[k] == 95))))
+{
+    let n: usize = len(code);
+    if 6 <= n && n <= 64 && code[0] == 69 && code[1] == 82 && code[2] == 82 && code[3] == 95 {
+        if tail_matches(code, 4, true) { return 1; }
+        return 0;
+    }
+    if 3 <= n && n <= 21 && code[0] == 69 && tail_matches(code, 1, false) {
+        return 1;
+    }
+    return 0;
+}
+
+pub fn code_missing(code: str) -> i64
+    requires len(code) <= 1048576
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (string_eq(code, "ENOENT") || string_eq(code, "ENOTDIR"))
+{
+    if string_eq(code, "ENOENT") || string_eq(code, "ENOTDIR") { return 1; }
+    return 0;
+}
+
+pub fn refusal_kind(has_code: bool, code_known: bool, code: str) -> i64
+    requires len(code) <= 1048576
+    ensures has_code && code_known ==> result == 0
+    ensures has_code && !code_known && (string_eq(code, "ENOENT") || string_eq(code, "ENOTDIR")) ==> result == 1
+    ensures has_code && !code_known && !(string_eq(code, "ENOENT") || string_eq(code, "ENOTDIR")) && ((3 <= len(code) && len(code) <= 21 && code[0] == 69
+        && (forall k in 1..len(code): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57))))
+      || (6 <= len(code) && len(code) <= 64 && code[0] == 69 && code[1] == 82 && code[2] == 82 && code[3] == 95
+        && (forall k in 4..len(code): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57) || code[k] == 95)))) ==> result == 2
+    ensures (!has_code || (!code_known && !(string_eq(code, "ENOENT") || string_eq(code, "ENOTDIR")) && !((3 <= len(code) && len(code) <= 21 && code[0] == 69
+        && (forall k in 1..len(code): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57))))
+      || (6 <= len(code) && len(code) <= 64 && code[0] == 69 && code[1] == 82 && code[2] == 82 && code[3] == 95
+        && (forall k in 4..len(code): ((65 <= code[k] && code[k] <= 90) || (48 <= code[k] && code[k] <= 57) || code[k] == 95)))))) ==> result == 3
+{
+    if has_code && code_known { return 0; }
+    if has_code && code_missing(code) == 1 { return 1; }
+    if has_code && system_code_shape(code) == 1 { return 2; }
+    return 3;
+}
+
+pub fn lower_rules(code: str, contract: i64) -> i64
+    requires len(code) <= 1048576
+    ensures result == 0 || result == 1
+    ensures (result == 1) == (contract < 2 && (string_eq(code, "rules-conflict") || string_eq(code, "rules-revision-required")))
+{
+    if contract < 2 && (string_eq(code, "rules-conflict") || string_eq(code, "rules-revision-required")) { return 1; }
+    return 0;
+}
+
+pub fn phone_lower(code: str, screen_code: bool, phone_code: bool, contract: i64) -> i64
+    requires len(code) <= 1048576
+    ensures result == 0 || result == 1
+    ensures (result == 1) == ((screen_code && !phone_code) || (contract < 2 && (string_eq(code, "rules-conflict") || string_eq(code, "rules-revision-required"))))
+{
+    if screen_code && !phone_code { return 1; }
+    return lower_rules(code, contract);
+}
+
+fn is_space(byte: u8) -> bool
+    ensures result == (byte == 32 || (9 <= byte && byte <= 13))
+{
+    return (byte == 32 || (9 <= byte && byte <= 13));
+}
+
+fn trim_left(text: str) -> usize
+    requires len(text) <= 1048576
+    ensures result <= len(text) && is_char_boundary(text, i64(result))
+    ensures forall k in 0..i64(result): (text[k] == 32 || (9 <= text[k] && text[k] <= 13))
+    ensures result < len(text) ==> !(text[result] == 32 || (9 <= text[result] && text[result] <= 13))
+{
+    let mut lo: usize = 0;
+    while lo < len(text) && is_space(text[lo])
+        invariant lo <= len(text) && is_char_boundary(text, i64(lo))
+        invariant forall k in 0..i64(lo): (text[k] == 32 || (9 <= text[k] && text[k] <= 13))
+        decreases len(text) - lo
+    {
+        lo = lo + 1;
+    }
+    return lo;
+}
+
+fn trim_right(text: str, lo: usize) -> usize
+    requires lo <= len(text) && len(text) <= 1048576
+    ensures lo <= result && result <= len(text) && is_char_boundary(text, i64(result))
+    ensures forall k in i64(result)..len(text): (text[k] == 32 || (9 <= text[k] && text[k] <= 13))
+    ensures result > lo ==> !(text[result - 1] == 32 || (9 <= text[result - 1] && text[result - 1] <= 13))
+{
+    let mut hi: usize = len(text);
+    while hi > lo && is_space(text[hi - 1])
+        invariant lo <= hi && hi <= len(text) && is_char_boundary(text, i64(hi))
+        invariant forall k in i64(hi)..len(text): (text[k] == 32 || (9 <= text[k] && text[k] <= 13))
+        decreases hi - lo
+    {
+        hi = hi - 1;
+    }
+    return hi;
+}
+
+pub fn owner_verdict(has_binary: bool, status_ok: bool, running: bool, tagged: bool, has_user_id: bool, has_login: bool, login: str) -> i64
+    requires len(login) <= 1048576
+    ensures !has_binary ==> result == 1
+    ensures has_binary && !status_ok ==> result == 2
+    ensures has_binary && status_ok && !running ==> result == 3
+    ensures has_binary && status_ok && running && tagged ==> result == 4
+    ensures has_binary && status_ok && running && !tagged && (!has_user_id || !has_login || (forall k in 0..len(login): (login[k] == 32 || (9 <= login[k] && login[k] <= 13)))) ==> result == 5
+    ensures has_binary && status_ok && running && !tagged && has_user_id && has_login && !(forall k in 0..len(login): (login[k] == 32 || (9 <= login[k] && login[k] <= 13))) ==> result == 0
+{
+    if !has_binary { return 1; }
+    if !status_ok { return 2; }
+    if !running { return 3; }
+    if tagged { return 4; }
+    if !has_user_id || !has_login || trim_left(login) == len(login) { return 5; }
+    return 0;
+}
+
+pub fn owner_login(text: str) -> String ! alloc
+    requires len(text) <= 1048576
+    ensures (exists lo in 0..len(text) + 1: (exists hi in lo..len(text) + 1:
+        (forall k in 0..i64(lo): (text[k] == 32 || (9 <= text[k] && text[k] <= 13)))
+        && (forall k in i64(hi)..len(text): (text[k] == 32 || (9 <= text[k] && text[k] <= 13)))
+        && (lo == hi || (!(text[lo] == 32 || (9 <= text[lo] && text[lo] <= 13)) && !(text[hi - 1] == 32 || (9 <= text[hi - 1] && text[hi - 1] <= 13))))
+        && len(result) == hi - lo
+        && (forall k in 0..len(result): ((65 <= text[lo + k] && text[lo + k] <= 90 && result[k] == text[lo + k] + 32)
+        || ((text[lo + k] < 65 || text[lo + k] > 90) && result[k] == text[lo + k])))))
+{
+    let lo: usize = trim_left(text);
+    let hi: usize = trim_right(text, lo);
+    let mut out: String = string_with_capacity(i64(hi - lo));
+    let mut i: usize = lo;
+    while i < hi
+        invariant lo <= i && i <= hi && is_char_boundary(text, i64(i))
+        invariant len(out) == i - lo
+        invariant forall k in 0..len(out): ((65 <= text[i64(lo) + k] && text[i64(lo) + k] <= 90 && out[k] == text[i64(lo) + k] + 32)
+        || ((text[i64(lo) + k] < 65 || text[i64(lo) + k] > 90) && out[k] == text[i64(lo) + k]))
+        decreases hi - i
+    {
+        let byte: u8 = text[i];
+        if 65 <= byte && byte <= 90 {
+            out = string_push_char(move out, byte + 32);
+            i = i + 1;
+        } else {
+            let start: usize = i;
+            i = i + 1;
+            while i < hi && !is_char_boundary(text, i64(i))
+                invariant start < i && i <= hi
+                invariant forall k in i64(start)..i64(i): text[k] < 65 || text[k] > 90
+                decreases hi - i
+            {
+                i = i + 1;
+            }
+            out = string_push_str(move out, subview(text, start, i));
+        }
+    }
+    return move out;
+}
