@@ -9,6 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -150,11 +153,7 @@ def build(compiler, backend, folder, root=ROOT, manifest=MANIFEST):
         if not clang:
             raise RuntimeError("clang is required for rs/llvm")
         link.extend(["--cfg", "pruv_llvm"])
-        for source, name, flags in [(ll, "generated", ["-Wno-override-module"]),
-                                    (REPO / "pruvc/runtime.c", "runtime", ["-std=c11", "-DPRUV_RUST_ALLOCATOR"])]:
-            obj = folder / (name + ".o")
-            command([clang, "-O2", *flags, "-c", source, "-o", obj])
-            link.extend(["-C", f"link-arg={obj}"])
+        link.extend(llvm_lto.bench_link_args(clang, ll, REPO / "pruvc/runtime.c"))
     return harness(folder, rs, link), None
 
 

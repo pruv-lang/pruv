@@ -7,6 +7,9 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -59,10 +62,8 @@ def build(root, backend, out, env):
     if llvm:
         clang = env.get("CLANG", "clang")
         generated, runtime = out / "generated.o", out / "runtime.o"
-        run([clang, "-O2", "-Wno-override-module", "-c", out / "solution.ll", "-o", generated], env)
-        run([clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-             REPO / "pruvc/runtime.c", "-o", runtime], env)
-        link = ["--cfg", "llvm", "-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        llvm_link = llvm_lto.bench_link_args(clang, out / "solution.ll", REPO / "pruvc/runtime.c")
+        link = ["--cfg", "llvm", *llvm_link]
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text(encoding="utf-8")
                     .replace("@SOL@", str(binding)).replace("@HAND@", str(HERE / "hand/actmarks.rs")),

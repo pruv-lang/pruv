@@ -9,6 +9,9 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -61,8 +64,7 @@ def build(compiler, backend, source, out, runtime, env):
     link = []
     if llvm:
         obj = out / "generated.o"
-        run([env["CLANG"], "-O2", "-Wno-override-module", "-c", artifact, "-o", obj], env)
-        link = ["-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"]
+        link = llvm_lto.bench_link_args(env["CLANG"], artifact, REPO / "pruvc/runtime.c")
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text().replace("@SOL@", str(binding))
                     .replace("@HAND@", str(HERE / "hand/gitzparse.rs")))
@@ -143,9 +145,6 @@ def main():
             cases = json.loads(run(["node", HERE / "judge.mjs", copy, args.seed, args.random], env).stdout)
 
         runtime = work / "runtime.o"
-        if "llvm" in backends:
-            run([env["CLANG"], "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR",
-                 "-c", REPO / "pruvc/runtime.c", "-o", runtime], env)
 
         for backend in backends:
             exe, diagnostic, _ = build(compiler, backend, source, work / backend, runtime, env)

@@ -7,6 +7,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 HAND = HERE / "hand/switchgate.rs"
@@ -81,10 +84,7 @@ def build(work, env, args, source=None, backend="rust", verify=True):
                     *flags, env=env)
             obj = work / "sol.o"
             runtime = work / "runtime.o"
-            command(args.clang, "-O2", "-Wno-override-module", "-c", ir, "-o", obj, env=env)
-            command(args.clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-                    HERE.parents[2] / "pruvc/runtime.c", "-o", runtime, env=env)
-            link = ["-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"]
+            link = llvm_lto.bench_link_args(args.clang, ir, HERE.parents[2] / "pruvc/runtime.c")
     harness = work / "main.rs"
     outimpl = ("impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn u8s(&self) -> &[u8] { self.as_slice() } }"
                if backend == "llvm" and source is not None else "")

@@ -159,3 +159,16 @@ def host_objects(rustc, clang, llvm_path, runtime_c, workdir, stem):
     if c.returncode != 0:
         return [], "clang (runtime.c): " + c.stderr[-1500:]
     return ["-C", "link-arg=" + gen_o, "-C", "link-arg=" + rt_o], None
+
+
+def bench_link_args(clang, llvm_path, runtime_c, stem="gen", rustc=None):
+    """The rs/llvm host link for a bench/l3 run.py: gen.ll and runtime.c become objects next to llvm_path through
+    host_objects (ThinLTO when plan() allows it), so the host inlines the `pruv_abi_*` entries like it does for the
+    hand Rust. Returns the rustc link arguments; raises RuntimeError when clang fails. rustc defaults to the compiler
+    every bench harness build uses ($RUSTC, else rustc on PATH), so hand and Pruv share one opt level and target CPU."""
+    llvm_path = os.fspath(llvm_path)
+    rustc = rustc or os.environ.get("RUSTC") or shutil.which("rustc") or os.path.expanduser("~/.cargo/bin/rustc")
+    args, err = host_objects(rustc, os.fspath(clang), llvm_path, os.fspath(runtime_c), os.path.dirname(llvm_path), stem)
+    if err:
+        raise RuntimeError(err)
+    return args

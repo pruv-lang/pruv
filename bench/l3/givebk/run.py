@@ -8,6 +8,9 @@ import random
 import shutil
 import subprocess
 import sys
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -108,11 +111,7 @@ def build(out, rustc, compiler=None, backend='rust', mutant=None, flags=()):
             return None, compiled.stdout + compiled.stderr
         if backend == 'llvm':
             clang = os.environ.get('PRUV_CLANG') or shutil.which('clang') or 'clang'
-            for source, opts in [(output, ['-Wno-override-module']),
-                                 (REPO / 'pruvc/runtime.c', ['-std=c11', '-DPRUV_RUST_ALLOCATOR'])]:
-                obj = out / (source.stem + '.o')
-                checked(clang, '-O2', *opts, '-c', source, '-o', obj)
-                link.extend(['-C', 'link-arg=' + str(obj)])
+            link.extend(llvm_lto.bench_link_args(clang, output, REPO / 'pruvc/runtime.c'))
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@HAND@', str(HERE / 'hand/givebk.rs'))
                        .replace('@SOL@', str(binding)))
