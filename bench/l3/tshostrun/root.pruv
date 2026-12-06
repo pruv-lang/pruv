@@ -1,0 +1,190 @@
+pub fn serve_gate(running: bool, same_on: bool, same_port: bool) -> i64
+  ensures (!running) ==> result == 0
+  ensures !(!running) && (same_on && same_port) ==> result == 1
+  ensures !(!running) && !(same_on && same_port) ==> result == 2
+{
+    if !running { return 0; }
+    if same_on && same_port { return 1; }
+    return 2;
+}
+
+pub fn off_save(origin_present: bool, phase_ready: bool, listed: bool) -> i64
+  ensures (origin_present && phase_ready && listed) ==> result == 1
+  ensures !(origin_present && phase_ready && listed) ==> result == 0
+{
+    if origin_present && phase_ready && listed { return 1; }
+    return 0;
+}
+
+pub fn moving_stage(port_given: bool, mark_present: bool, mark_port_differs: bool) -> i64
+  ensures (port_given && mark_present && mark_port_differs) ==> result == 1
+  ensures !(port_given && mark_present && mark_port_differs) ==> result == 0
+{
+    if port_given && mark_present && mark_port_differs { return 1; }
+    return 0;
+}
+
+pub fn moving_verdict(old_phase: i64, old_owned: bool) -> i64
+  ensures (old_phase == 6 && old_owned) ==> result == 1
+  ensures !(old_phase == 6 && old_owned) && (old_phase != 7 && old_phase != 6 && old_phase != 5) ==> result == 2
+  ensures !(old_phase == 6 && old_owned) && !(old_phase != 7 && old_phase != 6 && old_phase != 5) ==> result == 3
+{
+    if old_phase == 6 && old_owned { return 1; }
+    if old_phase != 7 && old_phase != 6 && old_phase != 5 { return 2; }
+    return 3;
+}
+
+pub fn peek_verdict(moving: bool, peek_phase: i64, peek_origin_present: bool, in_addresses: bool, replacing: bool, count: i64, max: i64) -> i64
+  ensures (moving && peek_phase != 7) ==> result == 1
+  ensures !(moving && peek_phase != 7) && (peek_phase == 7 && peek_origin_present && !in_addresses && !replacing && count >= max) ==> result == 2
+  ensures !(moving && peek_phase != 7) && !(peek_phase == 7 && peek_origin_present && !in_addresses && !replacing && count >= max) ==> result == 0
+{
+    if moving && peek_phase != 7 { return 1; }
+    if peek_phase == 7 && peek_origin_present && !in_addresses && !replacing && count >= max { return 2; }
+    return 0;
+}
+
+pub fn close_verdict(closed_phase: i64) -> i64
+  ensures (closed_phase == 7) ==> result == 0
+  ensures !(closed_phase == 7) && (closed_phase == 1) ==> result == 1
+  ensures !(closed_phase == 7) && !(closed_phase == 1) ==> result == 2
+{
+    if closed_phase == 7 { return 0; }
+    if closed_phase == 1 { return 1; }
+    return 2;
+}
+
+pub fn reopen_needed(moved: bool, served_phase: i64) -> i64
+  ensures (moved && served_phase != 6) ==> result == 1
+  ensures !(moved && served_phase != 6) ==> result == 0
+{
+    if moved && served_phase != 6 { return 1; }
+    return 0;
+}
+
+pub fn reopen_verdict(back_phase: i64, old_origin_listed: bool) -> i64
+  ensures (back_phase != 6 && old_origin_listed) ==> result == 2
+  ensures !(back_phase != 6 && old_origin_listed) ==> result == 1
+{
+    if back_phase != 6 && old_origin_listed { return 2; }
+    return 1;
+}
+
+pub fn open_ok(served_phase: i64, origin_present: bool) -> i64
+  ensures (served_phase == 6 && origin_present) ==> result == 1
+  ensures !(served_phase == 6 && origin_present) ==> result == 0
+{
+    if served_phase == 6 && origin_present { return 1; }
+    return 0;
+}
+
+pub fn patch_plan(old_origin_listed: bool, has_new: bool, count: i64, max: i64, enabled: bool, serve_port_differs: bool, binding_hits: bool) -> i64
+  ensures 0 <= result && result < 128
+  ensures (result / 1 % 2 == 1) == (old_origin_listed)
+  ensures (result / 2 % 2 == 1) == (!old_origin_listed && !has_new && count < max)
+  ensures (result / 4 % 2 == 1) == (!old_origin_listed && !has_new && count >= max)
+  ensures (result / 8 % 2 == 1) == (!enabled)
+  ensures (result / 16 % 2 == 1) == (serve_port_differs)
+  ensures (result / 32 % 2 == 1) == (binding_hits)
+  ensures (result / 64 % 2 == 1) == (old_origin_listed || (!has_new && count < max) || !enabled || serve_port_differs || binding_hits)
+{
+    let mut plan: i64 = 0;
+    if old_origin_listed {
+        plan = 1;
+    } else if !has_new {
+        if count < max { plan = 2; }
+        else { plan = 4; }
+    }
+    if !enabled { plan = plan + 8; }
+    if serve_port_differs { plan = plan + 16; }
+    if binding_hits { plan = plan + 32; }
+    if old_origin_listed || (!has_new && count < max) || !enabled || serve_port_differs || binding_hits {
+        plan = plan + 64;
+    }
+    return plan;
+}
+
+pub fn replace_origin(list: [i64], from: i64, to: i64) -> Vec<i64> ! alloc
+  ensures forall k in 0..len(result): (forall j in 0..k: result[j] != result[k])
+  ensures forall k in 0..len(result): (exists j in 0..len(list): (list[j] == from && result[k] == to) || (list[j] != from && result[k] == list[j]))
+  ensures len(result) <= len(list)
+  ensures len(list) > 0 ==> len(result) > 0
+  ensures len(list) > 0 && list[0] == from ==> result[0] == to
+  ensures len(list) > 0 && list[0] != from ==> result[0] == list[0]
+{
+    let n: usize = len(list);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, i64(n));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(list) && len(out) <= i64(i)
+        invariant forall k in 0..len(out): (forall j in 0..k: out[j] != out[k])
+        invariant forall k in 0..len(out): (exists j in 0..i64(i): (list[j] == from && out[k] == to) || (list[j] != from && out[k] == list[j]))
+        invariant i > 0 ==> len(out) > 0
+        invariant i > 0 && list[0] == from ==> out[0] == to
+        invariant i > 0 && list[0] != from ==> out[0] == list[0]
+        decreases n - i
+    {
+        let mut value: i64 = list[i];
+        if value == from { value = to; }
+        let mut seen: bool = false;
+        let mut j: usize = 0;
+        let size: usize = usize(len(out));
+        while !seen && j < size
+            invariant j <= size && size == len(out)
+            invariant size == 0 ==> !seen
+            invariant !seen ==> (forall k in 0..i64(j): out[k] != value)
+            decreases size - j
+        {
+            if vec_get::<i64>(out, i64(j)) == value { seen = true; }
+            j = j + 1;
+        }
+        if !seen { out = vec_push::<i64>(move out, value); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn bindings_rebind(tailscale_flags: [i64], origin_ids: [i64], old: i64, new_id: i64) -> Vec<i64> ! alloc
+  requires len(tailscale_flags) == len(origin_ids)
+  ensures forall k in 0..len(result): (result[k] == 0) == (tailscale_flags[k] != 0 && (exists j in 0..k: tailscale_flags[j] != 0 && (origin_ids[j] == origin_ids[k] || ((origin_ids[j] == old || origin_ids[j] == new_id) && (origin_ids[k] == old || origin_ids[k] == new_id)))))
+  ensures len(result) == len(tailscale_flags)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] <= 2 && (tailscale_flags[k] == 0 ==> result[k] == 1) && (tailscale_flags[k] != 0 && result[k] != 0 ==> ((result[k] == 2) == (origin_ids[k] == old)))
+{
+    let n: usize = len(tailscale_flags);
+    let mut out: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout out, i64(n));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(tailscale_flags) && n == len(origin_ids) && len(out) == i64(i)
+        invariant forall k in 0..i64(i): (out[k] == 0) == (tailscale_flags[k] != 0 && (exists j in 0..k: tailscale_flags[j] != 0 && (origin_ids[j] == origin_ids[k] || ((origin_ids[j] == old || origin_ids[j] == new_id) && (origin_ids[k] == old || origin_ids[k] == new_id)))))
+        invariant forall k in 0..i64(i): 0 <= out[k] && out[k] <= 2 && (tailscale_flags[k] == 0 ==> out[k] == 1) && (tailscale_flags[k] != 0 && out[k] != 0 ==> ((out[k] == 2) == (origin_ids[k] == old)))
+        decreases n - i
+    {
+        let mut code: i64 = 1;
+        if tailscale_flags[i] != 0 {
+            let mut value: i64 = origin_ids[i];
+            if value == old {
+                value = new_id;
+                code = 2;
+            }
+            let mut j: usize = 0;
+            while code != 0 && j < i
+                invariant j <= i && i < len(tailscale_flags) && len(tailscale_flags) == len(origin_ids)
+                invariant code == 0 || (code == 2 && origin_ids[i] == old) || (code == 1 && origin_ids[i] != old)
+                invariant tailscale_flags[i] != 0
+                invariant (origin_ids[i] == old && value == new_id) || (origin_ids[i] != old && value == origin_ids[i])
+                invariant (code == 0) == (exists k in 0..i64(j): tailscale_flags[k] != 0 && (origin_ids[k] == origin_ids[i] || ((origin_ids[k] == old || origin_ids[k] == new_id) && (origin_ids[i] == old || origin_ids[i] == new_id))))
+                decreases i - j
+            {
+                let mut earlier: i64 = origin_ids[j];
+                if earlier == old { earlier = new_id; }
+                if tailscale_flags[j] != 0 && earlier == value { code = 0; }
+                j = j + 1;
+            }
+        }
+        out = vec_push::<i64>(move out, code);
+        i = i + 1;
+    }
+    return move out;
+}
