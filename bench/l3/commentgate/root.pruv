@@ -1,0 +1,179 @@
+// LMAP-QU. The shared entry surface covers the pure scalar and text checks.
+// Actor/anchor projections and summary stay in hand until their borrowed result
+// and list shapes can cross the public entry boundary. See NOTES.md.
+
+pub fn hex_lower(b: i64) -> bool
+    ensures result == ((48 <= b && b <= 57) || (97 <= b && b <= 102))
+{
+    return (48 <= b && b <= 57) || (97 <= b && b <= 102);
+}
+
+pub fn id_byte(i: i64, b: i64) -> bool
+    ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (b == 45)
+    ensures !(i == 8 || i == 13 || i == 18 || i == 23) ==> result == (hex_lower(b) || (65 <= b && b <= 70))
+{
+    return ((i == 8 || i == 13 || i == 18 || i == 23) && b == 45)
+        || (!(i == 8 || i == 13 || i == 18 || i == 23) && (hex_lower(b) || (65 <= b && b <= 70)));
+}
+
+pub fn id_ok(value: str) -> bool
+    ensures result == (len(value) == 36 && (forall i in 0..len(value): id_byte(i, value[i])))
+{
+    if len(value) != 36 { return false; }
+    let bytes: ref [u8] = str_bytes(value);
+    let mut i: usize = 0;
+    while i < 36
+        invariant i <= 36
+        invariant forall k in 0..i64(i): id_byte(k, value[k])
+        decreases 36 - i64(i)
+    {
+        if !id_byte(i64(i), i64(bytes[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn hash_ok(value: str) -> bool
+    ensures result == (len(value) == 64 && (forall i in 0..len(value): hex_lower(value[i])))
+{
+    if len(value) != 64 { return false; }
+    let bytes: ref [u8] = str_bytes(value);
+    let mut i: usize = 0;
+    while i < 64
+        invariant i <= 64
+        invariant forall k in 0..i64(i): hex_lower(value[k])
+        decreases 64 - i64(i)
+    {
+        if !hex_lower(i64(bytes[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn text_ok(value: str, max: i64) -> bool
+    requires 0 <= max && max <= 1048576
+    ensures len(value) <= max ==> result
+    ensures max == 0 && len(value) > 0 ==> !result
+{
+    if len(value) <= max { return true; }
+    if max == 0 { return false; }
+    let mut used: i64 = 0;
+    for unit in value.encode_utf16()
+        invariant 0 <= used && used <= max
+    {
+        if used == max { return false; }
+        used = used + 1;
+    }
+    return true;
+}
+
+pub fn body_size_ok(value: str) -> bool
+    ensures len(value) <= 4000 ==> result
+{
+    return text_ok(value, 4000);
+}
+
+pub fn count_ok(value: i64) -> bool
+    ensures result == (0 <= value && value <= 1000000000)
+{
+    return 0 <= value && value <= 1000000000;
+}
+
+pub fn js_space(c: i64) -> bool
+    ensures result == ((9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760
+        || (8192 <= c && c <= 8202) || c == 8232 || c == 8233
+        || c == 8239 || c == 8287 || c == 12288 || c == 65279)
+{
+    return (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760
+        || (8192 <= c && c <= 8202) || c == 8232 || c == 8233
+        || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+pub fn has_body(value: str) -> bool
+    ensures len(value) == 0 ==> !result
+    ensures len(value) == 1 ==> result == !js_space(value[0])
+{
+    if len(value) == 1 { return !js_space(value[0]); }
+    for c in value.chars() {
+        if !js_space(i64(c)) { return true; }
+    }
+    return false;
+}
+
+pub fn need_write(writable: bool) -> bool
+    ensures result == writable
+{
+    return writable;
+}
+
+pub fn summary_read_more(index: i64, total: i64, used: i64, budget: i64) -> bool
+    ensures result == (index < total && used <= budget)
+{
+    return index < total && used <= budget;
+}
+
+pub fn next_offset(total: i64, offset: i64, picked: i64) -> Option<i64>
+    requires 0 <= total && total <= 2147483647
+    requires 0 <= offset && offset <= 2147483647
+    requires 0 <= picked && picked <= 2147483647
+    ensures offset + picked < total ==> result == Some(offset + picked)
+    ensures offset + picked >= total ==> result == None
+{
+    let next: i64 = offset + picked;
+    if next < total { return Some(next); }
+    return None;
+}
+
+pub fn needs_body_clip(units: i64, limit: i64) -> bool
+    ensures result == (units > limit)
+{
+    return units > limit;
+}
+
+pub fn anchor_line(line: i64) -> i64
+    requires 0 <= line && line <= 1000000000
+    ensures line == 0 ==> result == 1
+    ensures line > 0 ==> result == line
+{
+    if line == 0 { return 1; }
+    return line;
+}
+
+pub fn same_author(actor_owner: bool, author_owner: bool, actor_id: str, author_id: str) -> bool
+    ensures actor_owner ==> result == author_owner
+    ensures !actor_owner && author_owner ==> !result
+    ensures !actor_owner && !author_owner ==> result == (string_eq(actor_id, author_id))
+{
+    if actor_owner { return author_owner; }
+    return !author_owner && string_eq(actor_id, author_id);
+}
+
+pub fn slash_end(path: str) -> i64
+    ensures 0 <= result && result <= len(path)
+    ensures is_char_boundary(path, result)
+    ensures result > 0 ==> path[result - 1] == 47
+    ensures forall k in result..len(path): path[k] != 47 || !is_char_boundary(path, k + 1)
+{
+    let mut i: i64 = len(path);
+    while i > 0
+        invariant 0 <= i && i <= len(path)
+        invariant forall k in i..len(path): path[k] != 47 || !is_char_boundary(path, k + 1)
+        decreases i
+    {
+        if path[i - 1] == 47 && is_char_boundary(path, i) { return i; }
+        i = i - 1;
+    }
+    return 0;
+}
+
+pub fn renamed_path(from: str, renamed_to: str) -> String ! alloc
+    requires len(from) <= 1048576 && len(renamed_to) <= 1048576
+    ensures len(result) <= len(from) + len(renamed_to)
+    ensures len(from) == 0 && len(renamed_to) == 1 && renamed_to[0] != 47 ==> len(result) == 1
+{
+    let dir: i64 = slash_end(from);
+    let base: i64 = slash_end(renamed_to);
+    let mut out: String = string_with_capacity(dir + len(renamed_to) - base);
+    out = string_push_str(move out, subview(from, 0, dir));
+    return string_push_str(move out, subview(renamed_to, base, len(renamed_to)));
+}
