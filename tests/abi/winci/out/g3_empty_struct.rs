@@ -161,10 +161,10 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_marker_id(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_hold_marker(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_some_marker(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_no_marker(p0: *mut i64);
+    fn pruv_abi_marker_id__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_hold_marker__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_some_marker__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_no_marker__typed(p0: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -172,7 +172,7 @@ pub fn marker_id(m: Marker) -> Marker {
     unsafe {
         let mut pruv__w_m = [0i64; 1];
         let mut pruv__out = [0i64; 1];
-        pruv_abi_marker_id(pruv__w_m.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_marker_id__typed(pruv__w_m.as_ptr(), pruv__out.as_mut_ptr());
         Marker {  }
     }
 }
@@ -182,7 +182,7 @@ pub fn hold_marker(m: Marker) -> pruv_g3_t_6_Holder_1_n6_Marker_0 {
     unsafe {
         let mut pruv__w_m = [0i64; 1];
         let mut pruv__out = [0i64; 1];
-        pruv_abi_hold_marker(pruv__w_m.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_hold_marker__typed(pruv__w_m.as_ptr(), pruv__out.as_mut_ptr());
         pruv_g3_t_6_Holder_1_n6_Marker_0 { value: Marker {  } }
     }
 }
@@ -192,7 +192,7 @@ pub fn some_marker(m: Marker) -> ::std::option::Option<Marker> {
     unsafe {
         let mut pruv__w_m = [0i64; 1];
         let mut pruv__out = [0i64; 2];
-        pruv_abi_some_marker(pruv__w_m.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_some_marker__typed(pruv__w_m.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some(Marker {  }) } else { None })
     }
 }
@@ -201,7 +201,7 @@ pub fn some_marker(m: Marker) -> ::std::option::Option<Marker> {
 pub fn no_marker() -> ::std::option::Option<Marker> {
     unsafe {
         let mut pruv__out = [0i64; 2];
-        pruv_abi_no_marker(pruv__out.as_mut_ptr());
+        pruv_abi_no_marker__typed(pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some(Marker {  }) } else { None })
     }
 }

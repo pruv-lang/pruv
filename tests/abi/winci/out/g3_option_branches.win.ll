@@ -90,7 +90,7 @@ start:
   ret { i1, i1 } %p.x
 }
 
-define internal { i1, i1 } @opt_bool__pruv_entry({ i1, i1 } %p.x) {
+define internal { i1, i1 } @opt_bool__pruv_entry({ i1, i1 } %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -99,6 +99,30 @@ start:
 }
 
 define void @pruv_abi_opt_bool(ptr %a.x, ptr %out) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.x, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.x, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ne i64 %w.5, 0
+  %w.7 = and i1 %w.3, %w.6
+  %w.8 = insertvalue { i1, i1 } zeroinitializer, i1 %w.3, 0
+  %w.9 = insertvalue { i1, i1 } %w.8, i1 %w.7, 1
+  %r = call { i1, i1 } @opt_bool__pruv_entry({ i1, i1 } %w.9)
+  %w.10 = extractvalue { i1, i1 } %r, 0
+  %w.11 = zext i1 %w.10 to i64
+  %w.12 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.11, ptr %w.12
+  %w.13 = extractvalue { i1, i1 } %r, 1
+  %w.14 = and i1 %w.10, %w.13
+  %w.15 = zext i1 %w.14 to i64
+  %w.16 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.15, ptr %w.16
+  ret void
+}
+
+define void @pruv_abi_opt_bool__typed(ptr %a.x, ptr %out) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.x, i64 0
   %w.2 = load i64, ptr %w.1
@@ -131,7 +155,7 @@ start:
   ret { i1, i1 } %t2
 }
 
-define internal { i1, i1 } @some_bool__pruv_entry(i1 %p.b) {
+define internal { i1, i1 } @some_bool__pruv_entry(i1 %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -155,6 +179,22 @@ entry:
   ret void
 }
 
+define void @pruv_abi_some_bool__typed(i64 %a.b, ptr %out) alwaysinline {
+entry:
+  %c.b = icmp ne i64 %a.b, 0
+  %r = call { i1, i1 } @some_bool__pruv_entry(i1 %c.b)
+  %w.1 = extractvalue { i1, i1 } %r, 0
+  %w.2 = zext i1 %w.1 to i64
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue { i1, i1 } %r, 1
+  %w.5 = and i1 %w.1, %w.4
+  %w.6 = zext i1 %w.5 to i64
+  %w.7 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.6, ptr %w.7
+  ret void
+}
+
 define internal { i1, i1 } @none_bool__pruv_body() alwaysinline {
 entry:
   br label %start
@@ -162,7 +202,7 @@ start:
   ret { i1, i1 } zeroinitializer
 }
 
-define internal { i1, i1 } @none_bool__pruv_entry() {
+define internal { i1, i1 } @none_bool__pruv_entry() alwaysinline {
 entry:
   br label %start
 start:
@@ -171,6 +211,21 @@ start:
 }
 
 define void @pruv_abi_none_bool(ptr %out) {
+entry:
+  %r = call { i1, i1 } @none_bool__pruv_entry()
+  %w.1 = extractvalue { i1, i1 } %r, 0
+  %w.2 = zext i1 %w.1 to i64
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue { i1, i1 } %r, 1
+  %w.5 = and i1 %w.1, %w.4
+  %w.6 = zext i1 %w.5 to i64
+  %w.7 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.6, ptr %w.7
+  ret void
+}
+
+define void @pruv_abi_none_bool__typed(ptr %out) alwaysinline {
 entry:
   %r = call { i1, i1 } @none_bool__pruv_entry()
   %w.1 = extractvalue { i1, i1 } %r, 0
@@ -198,7 +253,7 @@ armF.2:
   ret i1 false
 }
 
-define internal i1 @flag__pruv_entry({ i1, i1 } %p.o) {
+define internal i1 @flag__pruv_entry({ i1, i1 } %p.o) alwaysinline {
 entry:
   br label %start
 start:
@@ -222,6 +277,22 @@ entry:
   ret i64 %rz
 }
 
+define i64 @pruv_abi_flag__typed(ptr %a.o) alwaysinline {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.o, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ne i64 %w.5, 0
+  %w.7 = and i1 %w.3, %w.6
+  %w.8 = insertvalue { i1, i1 } zeroinitializer, i1 %w.3, 0
+  %w.9 = insertvalue { i1, i1 } %w.8, i1 %w.7, 1
+  %r = call i1 @flag__pruv_entry({ i1, i1 } %w.9)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
 define internal { i1, %pruv_t_Point } @opt_point__pruv_body({ i1, %pruv_t_Point } %p.o) alwaysinline {
 entry:
   br label %start
@@ -229,7 +300,7 @@ start:
   ret { i1, %pruv_t_Point } %p.o
 }
 
-define internal { i1, %pruv_t_Point } @opt_point__pruv_entry({ i1, %pruv_t_Point } %p.o) {
+define internal { i1, %pruv_t_Point } @opt_point__pruv_entry({ i1, %pruv_t_Point } %p.o) alwaysinline {
 entry:
   br label %start
 start:
@@ -269,6 +340,38 @@ entry:
   ret void
 }
 
+define void @pruv_abi_opt_point__typed(ptr %a.o, ptr %out) alwaysinline {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.o, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = select i1 %w.3, i64 %w.5, i64 0
+  %w.7 = insertvalue %pruv_t_Point zeroinitializer, i64 %w.6, 0
+  %w.8 = getelementptr inbounds i64, ptr %a.o, i64 2
+  %w.9 = load i64, ptr %w.8
+  %w.10 = select i1 %w.3, i64 %w.9, i64 0
+  %w.11 = insertvalue %pruv_t_Point %w.7, i64 %w.10, 1
+  %w.12 = insertvalue { i1, %pruv_t_Point } zeroinitializer, i1 %w.3, 0
+  %w.13 = insertvalue { i1, %pruv_t_Point } %w.12, %pruv_t_Point %w.11, 1
+  %r = call { i1, %pruv_t_Point } @opt_point__pruv_entry({ i1, %pruv_t_Point } %w.13)
+  %w.14 = extractvalue { i1, %pruv_t_Point } %r, 0
+  %w.15 = zext i1 %w.14 to i64
+  %w.16 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.15, ptr %w.16
+  %w.17 = extractvalue { i1, %pruv_t_Point } %r, 1
+  %w.18 = extractvalue %pruv_t_Point %w.17, 0
+  %w.19 = select i1 %w.14, i64 %w.18, i64 0
+  %w.20 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.19, ptr %w.20
+  %w.21 = extractvalue %pruv_t_Point %w.17, 1
+  %w.22 = select i1 %w.14, i64 %w.21, i64 0
+  %w.23 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.22, ptr %w.23
+  ret void
+}
+
 define internal { i1, { i1, i64 } } @opt_res__pruv_body({ i1, { i1, i64 } } %p.o) alwaysinline {
 entry:
   br label %start
@@ -276,7 +379,7 @@ start:
   ret { i1, { i1, i64 } } %p.o
 }
 
-define internal { i1, { i1, i64 } } @opt_res__pruv_entry({ i1, { i1, i64 } } %p.o) {
+define internal { i1, { i1, i64 } } @opt_res__pruv_entry({ i1, { i1, i64 } } %p.o) alwaysinline {
 entry:
   br label %start
 start:
@@ -285,6 +388,40 @@ start:
 }
 
 define void @pruv_abi_opt_res(ptr %a.o, ptr %out) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.o, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ne i64 %w.5, 0
+  %w.7 = and i1 %w.3, %w.6
+  %w.8 = getelementptr inbounds i64, ptr %a.o, i64 2
+  %w.9 = load i64, ptr %w.8
+  %w.10 = select i1 %w.3, i64 %w.9, i64 0
+  %w.11 = insertvalue { i1, i64 } undef, i1 %w.7, 0
+  %w.12 = insertvalue { i1, i64 } %w.11, i64 %w.10, 1
+  %w.13 = insertvalue { i1, { i1, i64 } } zeroinitializer, i1 %w.3, 0
+  %w.14 = insertvalue { i1, { i1, i64 } } %w.13, { i1, i64 } %w.12, 1
+  %r = call { i1, { i1, i64 } } @opt_res__pruv_entry({ i1, { i1, i64 } } %w.14)
+  %w.15 = extractvalue { i1, { i1, i64 } } %r, 0
+  %w.16 = zext i1 %w.15 to i64
+  %w.17 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.16, ptr %w.17
+  %w.18 = extractvalue { i1, { i1, i64 } } %r, 1
+  %w.19 = extractvalue { i1, i64 } %w.18, 0
+  %w.20 = extractvalue { i1, i64 } %w.18, 1
+  %w.21 = and i1 %w.15, %w.19
+  %w.22 = select i1 %w.15, i64 %w.20, i64 0
+  %w.23 = zext i1 %w.21 to i64
+  %w.24 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.23, ptr %w.24
+  %w.25 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.22, ptr %w.25
+  ret void
+}
+
+define void @pruv_abi_opt_res__typed(ptr %a.o, ptr %out) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.o, i64 0
   %w.2 = load i64, ptr %w.1

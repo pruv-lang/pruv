@@ -176,7 +176,7 @@ start:
   ret { ptr, i64, i64 } %t10
 }
 
-define internal { ptr, i64, i64 } @arr__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) {
+define internal { ptr, i64, i64 } @arr__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -194,6 +194,32 @@ ok.1:
 }
 
 define void @pruv_abi_arr(ptr %a.a.a, i64 %a.a.n, ptr %out) {
+entry:
+  %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.6)
+  unreachable
+len.ok.0:
+  %r = call { ptr, i64, i64 } @arr__pruv_entry(ptr %a.a.a, i64 %a.a.n)
+  %x0r = extractvalue { ptr, i64, i64 } %r, 0
+  %x1 = extractvalue { ptr, i64, i64 } %r, 1
+  %x2 = extractvalue { ptr, i64, i64 } %r, 2
+  %o0 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 0
+  %o1 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 1
+  store i64 %x1, ptr %o1
+  %x3 = icmp eq i64 %x2, %x1
+  br i1 %x3, label %shr.same, label %shr.do
+shr.do:
+  %x0 = call ptr @pruv_shrink_v2(ptr %x0r, i64 %x2, i64 %x1, i64 8, i64 8)
+  store ptr %x0, ptr %o0
+  ret void
+shr.same:
+  store ptr %x0r, ptr %o0
+  ret void
+}
+
+define void @pruv_abi_arr__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0

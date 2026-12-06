@@ -165,7 +165,7 @@ endif.2:
   ret { i1, i64 } %t5
 }
 
-define internal { i1, i64 } @get_opt__pruv_entry(i64 %p.x) {
+define internal { i1, i64 } @get_opt__pruv_entry(i64 %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -201,6 +201,19 @@ entry:
   ret void
 }
 
+define void @pruv_abi_get_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.x) alwaysinline {
+entry:
+  %r = call { i1, i64 } @get_opt__pruv_entry(i64 %a.x)
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
 define internal { i1, i64 } @get_res__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
 entry:
   br label %start
@@ -218,7 +231,7 @@ endif.2:
   ret { i1, i64 } %t6
 }
 
-define internal { i1, i64 } @get_res__pruv_entry(i64 %p.a, i64 %p.b) {
+define internal { i1, i64 } @get_res__pruv_entry(i64 %p.a, i64 %p.b) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -267,6 +280,19 @@ entry:
   ret void
 }
 
+define void @pruv_abi_get_res__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a, i64 %a.b) alwaysinline {
+entry:
+  %r = call { i1, i64 } @get_res__pruv_entry(i64 %a.a, i64 %a.b)
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
 define internal { i1, i1 } @mix__pruv_body({ i1, i64 } %p.o, { i1, i1 } %p.p) alwaysinline {
 entry:
   br label %start
@@ -280,7 +306,7 @@ armF.2:
   ret { i1, i1 } zeroinitializer
 }
 
-define internal { i1, i1 } @mix__pruv_entry({ i1, i64 } %p.o, { i1, i1 } %p.p) {
+define internal { i1, i1 } @mix__pruv_entry({ i1, i64 } %p.o, { i1, i1 } %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -289,6 +315,33 @@ start:
 }
 
 define void @pruv_abi_mix(i64 %a.o.t, i64 %a.o.v, ptr %a.p, ptr %out) {
+entry:
+  %c.o.t = icmp ne i64 %a.o.t, 0
+  %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0
+  %c.o.g = insertvalue { i1, i64 } %c.o.g1, i64 %a.o.v, 1
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ne i64 %w.5, 0
+  %w.7 = and i1 %w.3, %w.6
+  %w.8 = insertvalue { i1, i1 } zeroinitializer, i1 %w.3, 0
+  %w.9 = insertvalue { i1, i1 } %w.8, i1 %w.7, 1
+  %r = call { i1, i1 } @mix__pruv_entry({ i1, i64 } %c.o.g, { i1, i1 } %w.9)
+  %w.10 = extractvalue { i1, i1 } %r, 0
+  %w.11 = zext i1 %w.10 to i64
+  %w.12 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.11, ptr %w.12
+  %w.13 = extractvalue { i1, i1 } %r, 1
+  %w.14 = and i1 %w.10, %w.13
+  %w.15 = zext i1 %w.14 to i64
+  %w.16 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.15, ptr %w.16
+  ret void
+}
+
+define void @pruv_abi_mix__typed(i64 %a.o.t, i64 %a.o.v, ptr %a.p, ptr %out) alwaysinline {
 entry:
   %c.o.t = icmp ne i64 %a.o.t, 0
   %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0

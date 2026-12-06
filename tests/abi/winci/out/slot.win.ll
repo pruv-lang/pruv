@@ -169,7 +169,7 @@ endif.2:
   ret %pruv_t_Slot %t9
 }
 
-define internal %pruv_t_Slot @make_slot__pruv_entry(i64 %p.x) {
+define internal %pruv_t_Slot @make_slot__pruv_entry(i64 %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -210,6 +210,24 @@ entry:
   ret void
 }
 
+define void @pruv_abi_make_slot__typed(i64 %a.x, ptr %out) alwaysinline {
+entry:
+  %r = call %pruv_t_Slot @make_slot__pruv_entry(i64 %a.x)
+  %w.1 = extractvalue %pruv_t_Slot %r, 0
+  %w.2 = extractvalue { i1, i64 } %w.1, 0
+  %w.3 = extractvalue { i1, i64 } %w.1, 1
+  %w.4 = select i1 %w.2, i64 %w.3, i64 0
+  %w.5 = zext i1 %w.2 to i64
+  %w.6 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.5, ptr %w.6
+  %w.7 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.4, ptr %w.7
+  %w.8 = extractvalue %pruv_t_Slot %r, 1
+  %w.9 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.8, ptr %w.9
+  ret void
+}
+
 define internal { i1, i64 } @slot_opt__pruv_body(%pruv_t_Slot %p.s) alwaysinline {
 entry:
   br label %start
@@ -228,7 +246,7 @@ armF.2:
   ret { i1, i64 } %t7
 }
 
-define internal { i1, i64 } @slot_opt__pruv_entry(%pruv_t_Slot %p.s) {
+define internal { i1, i64 } @slot_opt__pruv_entry(%pruv_t_Slot %p.s) alwaysinline {
 entry:
   br label %start
 start:
@@ -237,6 +255,30 @@ start:
 }
 
 define void @pruv_abi_slot_opt(ptr sret({ i64, i64 }) align 8 %sret, ptr %a.s) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.s, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = icmp ne i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.s, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = insertvalue { i1, i64 } undef, i1 %w.3, 0
+  %w.7 = insertvalue { i1, i64 } %w.6, i64 %w.5, 1
+  %w.8 = insertvalue %pruv_t_Slot zeroinitializer, { i1, i64 } %w.7, 0
+  %w.9 = getelementptr inbounds i64, ptr %a.s, i64 2
+  %w.10 = load i64, ptr %w.9
+  %w.11 = insertvalue %pruv_t_Slot %w.8, i64 %w.10, 1
+  %r = call { i1, i64 } @slot_opt__pruv_entry(%pruv_t_Slot %w.11)
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
+define void @pruv_abi_slot_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, ptr %a.s) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.s, i64 0
   %w.2 = load i64, ptr %w.1

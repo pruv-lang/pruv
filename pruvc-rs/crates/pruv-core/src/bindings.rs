@@ -432,17 +432,9 @@ fn needs_mangling(n: &str) -> bool {
     n.chars().any(|c| !(c.is_ascii_alphanumeric() || c == '_'))
 }
 
-/// G2 A5: if there is a [bool] parameter, the binding calls pruv_abi_<f>__typed, which has no byte check.
+/// The LLVM host ABI emits a typed entry for every bound function.
 fn typed_abi_name(f: &Function) -> String {
-    // G2 B2: the same for &str
-    // LMAPAP-P1: a read Vec<String> also goes through `__typed` (no per-element descriptor / UTF-8 calls)
-    // LGOPTSTR-L1: a read Option<String> too (the binding's `&str` is valid UTF-8)
-    // LG-LLVM-DEBT-2: a read &PruvOwned<bool|i64> too (abi::typed_owned_scalar)
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some() || crate::abi::typed_owned_scalar(p)) {
-        format!("{}__typed", f.name)
-    } else {
-        f.name.clone()
-    }
+    format!("{}__typed", f.name)
 }
 
 fn rust_ty(t: &str, param: bool) -> String {
@@ -2498,12 +2490,22 @@ mod tests {
     }
 
     #[test]
+    fn scalar_only_typed_call_order() {
+        // LG-LLVM-DEBT-5: a scalar-only entry also calls `__typed`, arguments in declaration order
+        let prog = Program { traits: Default::default(), functions: vec![func("g", vec![("a", "i64"), ("b", "bool"), ("c", "i64")], "i64")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
+        let s = gen_bindings(&prog).unwrap();
+        assert!(s.contains("pub fn g(a: i64, b: bool, c: i64) -> i64 {"), "{s}");
+        assert!(s.contains("pruv_abi_g__typed(a, b as i64, c)"), "{s}");
+        assert!(!s.contains("pruv_abi_g("), "{s}");
+    }
+
+    #[test]
     fn simple_function() {
         let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("x", "i64"), ("a", "array")], "bool")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
         let s = gen_bindings(&prog).unwrap();
-        assert!(s.contains("    fn pruv_abi_f(p0: i64, p1: *const i64, p2: i64) -> i64;"));
+        assert!(s.contains("    fn pruv_abi_f__typed(p0: i64, p1: *const i64, p2: i64) -> i64;"));
         assert!(s.contains("pub fn f(x: i64, a: &[i64]) -> bool {"));
-        assert!(s.contains("        pruv_abi_f(x, a.as_ptr(), a.len() as i64) != 0"));
+        assert!(s.contains("        pruv_abi_f__typed(x, a.as_ptr(), a.len() as i64) != 0"));
         assert!(s.ends_with("    }\n}\n"));
     }
 
@@ -2512,9 +2514,9 @@ mod tests {
         // P10H: with a package name every pruv_abi_* reference is `<pkg>__pruv_abi_*`; without one the names stay
         let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("x", "i64"), ("a", "array")], "bool")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: Some("app".into()), consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
         let s = gen_bindings(&prog).unwrap();
-        assert!(s.contains("    fn app__pruv_abi_f(p0: i64, p1: *const i64, p2: i64) -> i64;"));
-        assert!(s.contains("        app__pruv_abi_f(x, a.as_ptr(), a.len() as i64) != 0"));
-        assert!(!s.contains(" pruv_abi_f(") && !s.contains("\tpruv_abi_f("));
+        assert!(s.contains("    fn app__pruv_abi_f__typed(p0: i64, p1: *const i64, p2: i64) -> i64;"));
+        assert!(s.contains("        app__pruv_abi_f__typed(x, a.as_ptr(), a.len() as i64) != 0"));
+        assert!(!s.contains(" pruv_abi_f__typed(") && !s.contains("\tpruv_abi_f__typed("));
     }
 
     #[test]

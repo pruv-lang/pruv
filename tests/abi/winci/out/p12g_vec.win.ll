@@ -437,6 +437,20 @@ entry:
   ret void
 }
 
+define void @pruv_abi_keep__typed(ptr %a.v, ptr %out) alwaysinline {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 8, i64 8)
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.v = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 8)
+  %result.buf = alloca { ptr, i64, i64 }
+  call void @keep__pruv_body(ptr %result.buf, ptr %a.v)
+  %result.value = load { ptr, i64, i64 }, ptr %result.buf
+  store { ptr, i64, i64 } %result.value, ptr %out
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
 define internal i64 @checked__pruv_body(ptr %p.a, ptr %p.b) alwaysinline {
 entry:
   br label %start
@@ -448,7 +462,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr %p.a, ptr %p.b) {
+define internal i64 @checked__pruv_entry(ptr %p.a, ptr %p.b) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -508,6 +522,36 @@ ovl.ok:
   ret i64 %r
 }
 
+define i64 @pruv_abi_checked__typed(ptr %a.a, ptr %a.b) alwaysinline {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.a, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
+  %buf.a = load ptr, ptr %a.a
+  %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
+  %cap.a = load i64, ptr %cap.ptr.a
+  %buf.b = load ptr, ptr %a.b
+  %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
+  %cap.b = load i64, ptr %cap.ptr.b
+  %ov.0 = call i1 @pruv_overlap(ptr %buf.a, i64 %cap.a, i64 8, ptr %buf.b, i64 %cap.b, i64 1)
+  br i1 %ov.0, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
+  unreachable
+ovl.ok:
+  %v.b = load { ptr, i64, i64 }, ptr %a.b
+  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
+  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
+  call void @pruv_check_bool(ptr %d.b, i64 %n.b)
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.a = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 8)
+  %handoff.slot.b = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.b, ptr %a.b, i64 1)
+  %r = call i64 @checked__pruv_entry(ptr %a.a, ptr %a.b)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
 define internal void @made__pruv_body(ptr %out) alwaysinline {
 entry:
   %g0 = alloca i64
@@ -523,6 +567,15 @@ start:
 }
 
 define void @pruv_abi_made(ptr %out) {
+entry:
+  %result.buf = alloca { ptr, i64, i64 }
+  call void @made__pruv_body(ptr %result.buf)
+  %result.value = load { ptr, i64, i64 }, ptr %result.buf
+  store { ptr, i64, i64 } %result.value, ptr %out
+  ret void
+}
+
+define void @pruv_abi_made__typed(ptr %out) alwaysinline {
 entry:
   %result.buf = alloca { ptr, i64, i64 }
   call void @made__pruv_body(ptr %result.buf)
@@ -600,6 +653,24 @@ start:
 }
 
 define void @pruv_abi_keep_bits(ptr %a.v, ptr %out) {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 1, i64 1)
+  %v.v = load { ptr, i64, i64 }, ptr %a.v
+  %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
+  %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
+  call void @pruv_check_bool(ptr %d.v, i64 %n.v)
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.v = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 1)
+  %result.buf = alloca { ptr, i64, i64 }
+  call void @keep_bits__pruv_body(ptr %result.buf, ptr %a.v)
+  %result.value = load { ptr, i64, i64 }, ptr %result.buf
+  store { ptr, i64, i64 } %result.value, ptr %out
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
+define void @pruv_abi_keep_bits__typed(ptr %a.v, ptr %out) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 1, i64 1)
   %v.v = load { ptr, i64, i64 }, ptr %a.v

@@ -89,7 +89,7 @@ start:
   ret { i1, i64 } %t2
 }
 
-define internal { i1, i64 } @opt_max__pruv_entry() {
+define internal { i1, i64 } @opt_max__pruv_entry() alwaysinline {
 entry:
   br label %start
 start:
@@ -98,6 +98,19 @@ start:
 }
 
 define void @pruv_abi_opt_max(ptr sret({ i64, i64 }) align 8 %sret) {
+entry:
+  %r = call { i1, i64 } @opt_max__pruv_entry()
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
+define void @pruv_abi_opt_max__typed(ptr sret({ i64, i64 }) align 8 %sret) alwaysinline {
 entry:
   %r = call { i1, i64 } @opt_max__pruv_entry()
   %x0 = extractvalue { i1, i64 } %r, 0
@@ -120,7 +133,7 @@ start:
   ret { i1, i64 } %t3
 }
 
-define internal { i1, i64 } @opt_min__pruv_entry() {
+define internal { i1, i64 } @opt_min__pruv_entry() alwaysinline {
 entry:
   br label %start
 start:
@@ -129,6 +142,19 @@ start:
 }
 
 define void @pruv_abi_opt_min(ptr sret({ i64, i64 }) align 8 %sret) {
+entry:
+  %r = call { i1, i64 } @opt_min__pruv_entry()
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
+define void @pruv_abi_opt_min__typed(ptr sret({ i64, i64 }) align 8 %sret) alwaysinline {
 entry:
   %r = call { i1, i64 } @opt_min__pruv_entry()
   %x0 = extractvalue { i1, i64 } %r, 0

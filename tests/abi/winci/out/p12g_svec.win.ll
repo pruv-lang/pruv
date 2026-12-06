@@ -423,6 +423,37 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_length__typed(ptr %a.v) alwaysinline {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
+  call void @pruv_check_bool(ptr %field.v.1, i64 1)
+  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
+  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
+  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
+  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
+  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
+  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
+  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
+  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %r = call i64 @length__pruv_body(ptr %a.v)
+  ret i64 %r
+}
+
 define internal i64 @number__pruv_body(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
 entry:
   br label %start
@@ -437,7 +468,7 @@ start:
   ret i64 %t7
 }
 
-define internal i64 @number__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) {
+define internal i64 @number__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -495,6 +526,37 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_number__typed(ptr %a.v, i64 %a.i) alwaysinline {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
+  call void @pruv_check_bool(ptr %field.v.1, i64 1)
+  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
+  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
+  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
+  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
+  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
+  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
+  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
+  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %r = call i64 @number__pruv_entry(ptr %a.v, i64 %a.i)
+  ret i64 %r
+}
+
 define internal i1 @flagged__pruv_body(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
 entry:
   br label %start
@@ -509,7 +571,7 @@ start:
   ret i1 %t7
 }
 
-define internal i1 @flagged__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) {
+define internal i1 @flagged__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -537,6 +599,38 @@ ok.3:
 }
 
 define i64 @pruv_abi_flagged(ptr %a.v, i64 %a.i) {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
+  call void @pruv_check_bool(ptr %field.v.1, i64 1)
+  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
+  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
+  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
+  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
+  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
+  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
+  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
+  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %r = call i1 @flagged__pruv_entry(ptr %a.v, i64 %a.i)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
+define i64 @pruv_abi_flagged__typed(ptr %a.v, i64 %a.i) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
@@ -596,7 +690,7 @@ strdone.2:
   ret i1 %t17
 }
 
-define internal i1 @first_title__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) {
+define internal i1 @first_title__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -624,6 +718,38 @@ ok.3:
 }
 
 define i64 @pruv_abi_first_title(ptr %a.v, i64 %a.i) {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
+  call void @pruv_check_bool(ptr %field.v.1, i64 1)
+  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
+  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
+  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
+  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
+  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
+  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
+  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
+  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %r = call i1 @first_title__pruv_entry(ptr %a.v, i64 %a.i)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
+define i64 @pruv_abi_first_title__typed(ptr %a.v, i64 %a.i) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
@@ -688,7 +814,7 @@ start:
   ret i64 %t11
 }
 
-define internal i64 @byte_at__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) {
+define internal i64 @byte_at__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -716,6 +842,37 @@ ok.3:
 }
 
 define i64 @pruv_abi_byte_at(ptr %a.v, i64 %a.i) {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
+  call void @pruv_check_bool(ptr %field.v.1, i64 1)
+  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
+  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
+  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
+  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
+  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
+  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
+  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
+  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %r = call i64 @byte_at__pruv_entry(ptr %a.v, i64 %a.i)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_byte_at__typed(ptr %a.v, i64 %a.i) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
@@ -795,6 +952,44 @@ entry:
   ret void
 }
 
+define void @pruv_abi_keep__typed(ptr %a.v, ptr %out) alwaysinline {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
+  call void @pruv_check_bool(ptr %field.v.1, i64 1)
+  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
+  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
+  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
+  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
+  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
+  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
+  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
+  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.v = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.v, ptr %a.v, i64 64, ptr @pruv_vdrop__Item)
+  %result.buf = alloca { ptr, i64, i64 }
+  call void @keep__pruv_body(ptr %result.buf, ptr %a.v)
+  %result.value = load { ptr, i64, i64 }, ptr %result.buf
+  store { ptr, i64, i64 } %result.value, ptr %out
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
 define internal i64 @checked__pruv_body(ptr %p.v, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
@@ -805,7 +1000,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr %p.v, ptr nocapture readonly %p.other) {
+define internal i64 @checked__pruv_entry(ptr %p.v, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -835,6 +1030,66 @@ ok.1:
 }
 
 define i64 @pruv_abi_checked(ptr %a.v, ptr %a.other) {
+entry:
+  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.other, i64 64, i64 8)
+  %d.v = load ptr, ptr %a.v
+  %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
+  %n.v = load i64, ptr %np.v
+  br label %scan.start.v
+  scan.start.v:
+  br label %scan.v
+  scan.v:
+  %i.v = phi i64 [ 0, %scan.start.v ], [ %next.v, %item.v ]
+  %end.v = icmp eq i64 %i.v, %n.v
+  br i1 %end.v, label %done.v, label %item.v
+  item.v:
+  %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
+  call void @pruv_check_bool(ptr %field.v.1, i64 1)
+  %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
+  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
+  %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
+  %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
+  %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
+  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
+  %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
+  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
+  %next.v = add i64 %i.v, 1
+  br label %scan.v
+  done.v:
+  %d.other = load ptr, ptr %a.other
+  %np.other = getelementptr { ptr, i64, i64 }, ptr %a.other, i32 0, i32 1
+  %n.other = load i64, ptr %np.other
+  br label %scan.start.other
+  scan.start.other:
+  br label %scan.other
+  scan.other:
+  %i.other = phi i64 [ 0, %scan.start.other ], [ %next.other, %item.other ]
+  %end.other = icmp eq i64 %i.other, %n.other
+  br i1 %end.other, label %done.other, label %item.other
+  item.other:
+  %field.other.1 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 1
+  call void @pruv_check_bool(ptr %field.other.1, i64 1)
+  %field.other.2 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 2
+  call void @pruv_owned_check_v1(ptr %field.other.2, i64 1, i64 1)
+  %field.other.2.v = load { ptr, i64, i64 }, ptr %field.other.2
+  %field.other.2.d = extractvalue { ptr, i64, i64 } %field.other.2.v, 0
+  %field.other.2.n = extractvalue { ptr, i64, i64 } %field.other.2.v, 1
+  call void @pruv_check_utf8(ptr %field.other.2.d, i64 %field.other.2.n)
+  %field.other.3 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 3
+  call void @pruv_owned_check_v1(ptr %field.other.3, i64 1, i64 1)
+  %next.other = add i64 %i.other, 1
+  br label %scan.other
+  done.other:
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.v = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.v, ptr %a.v, i64 64, ptr @pruv_vdrop__Item)
+  %r = call i64 @checked__pruv_entry(ptr %a.v, ptr %a.other)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
+define i64 @pruv_abi_checked__typed(ptr %a.v, ptr %a.other) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   call void @pruv_owned_check_v1(ptr %a.other, i64 64, i64 8)
@@ -979,6 +1234,15 @@ strready.5:
 }
 
 define void @pruv_abi_made(ptr %out) {
+entry:
+  %result.buf = alloca { ptr, i64, i64 }
+  call void @made__pruv_body(ptr %result.buf)
+  %result.value = load { ptr, i64, i64 }, ptr %result.buf
+  store { ptr, i64, i64 } %result.value, ptr %out
+  ret void
+}
+
+define void @pruv_abi_made__typed(ptr %out) alwaysinline {
 entry:
   %result.buf = alloca { ptr, i64, i64 }
   call void @made__pruv_body(ptr %result.buf)

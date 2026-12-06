@@ -190,25 +190,25 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_read(p0: *const ::std::ffi::c_void) -> i64;
-    fn pruv_abi_overlap(p0: *mut u8, p1: i64, p2: *const ::std::ffi::c_void) -> i64;
-    fn pruv_abi_make(p0: i64, p1: *mut ::std::ffi::c_void);
-    fn pruv_abi_discard(p0: *mut ::std::ffi::c_void) -> i64;
-    fn pruv_abi_keep(p0: *mut ::std::ffi::c_void, p1: i64, p2: *mut ::std::ffi::c_void);
-    fn pruv_abi_take_pair(p0: *mut ::std::ffi::c_void, p1: *mut ::std::ffi::c_void, p2: i64) -> i64;
+    fn pruv_abi_read__typed(p0: *const ::std::ffi::c_void) -> i64;
+    fn pruv_abi_overlap__typed(p0: *mut u8, p1: i64, p2: *const ::std::ffi::c_void) -> i64;
+    fn pruv_abi_make__typed(p0: i64, p1: *mut ::std::ffi::c_void);
+    fn pruv_abi_discard__typed(p0: *mut ::std::ffi::c_void) -> i64;
+    fn pruv_abi_keep__typed(p0: *mut ::std::ffi::c_void, p1: i64, p2: *mut ::std::ffi::c_void);
+    fn pruv_abi_take_pair__typed(p0: *mut ::std::ffi::c_void, p1: *mut ::std::ffi::c_void, p2: i64) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn read(p: &pruv_elements::Packet) -> i64 {
     unsafe {
-        pruv_abi_read((p as *const pruv_elements::Packet).cast())
+        pruv_abi_read__typed((p as *const pruv_elements::Packet).cast())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn overlap(b: &mut [u8], p: &pruv_elements::Packet) -> i64 {
     unsafe {
-        pruv_abi_overlap(b.as_mut_ptr(), b.len() as i64, (p as *const pruv_elements::Packet).cast())
+        pruv_abi_overlap__typed(b.as_mut_ptr(), b.len() as i64, (p as *const pruv_elements::Packet).cast())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -216,7 +216,7 @@ pub fn overlap(b: &mut [u8], p: &pruv_elements::Packet) -> i64 {
 pub fn make(k: i64) -> pruv_elements::Packet {
     unsafe {
         let mut pruv__out = ::std::mem::MaybeUninit::<pruv_elements::Packet>::uninit();
-        pruv_abi_make(k, pruv__out.as_mut_ptr().cast());
+        pruv_abi_make__typed(k, pruv__out.as_mut_ptr().cast());
         pruv__out.assume_init()
     }
 }
@@ -225,7 +225,7 @@ pub fn make(k: i64) -> pruv_elements::Packet {
 pub fn discard(p: pruv_elements::Packet) -> i64 {
     unsafe {
         let mut pruv__take_p = ::std::mem::ManuallyDrop::new(p);
-        pruv_abi_discard((&mut *pruv__take_p as *mut pruv_elements::Packet).cast())
+        pruv_abi_discard__typed((&mut *pruv__take_p as *mut pruv_elements::Packet).cast())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -234,7 +234,7 @@ pub fn keep(p: pruv_elements::Packet, ok: bool) -> pruv_elements::Packet {
     unsafe {
         let mut pruv__take_p = ::std::mem::ManuallyDrop::new(p);
         let mut pruv__out = ::std::mem::MaybeUninit::<pruv_elements::Packet>::uninit();
-        pruv_abi_keep((&mut *pruv__take_p as *mut pruv_elements::Packet).cast(), ok as i64, pruv__out.as_mut_ptr().cast());
+        pruv_abi_keep__typed((&mut *pruv__take_p as *mut pruv_elements::Packet).cast(), ok as i64, pruv__out.as_mut_ptr().cast());
         pruv__out.assume_init()
     }
 }
@@ -244,6 +244,6 @@ pub fn take_pair(first: pruv_elements::Packet, second: pruv_elements::Packet, ok
     unsafe {
         let mut pruv__take_first = ::std::mem::ManuallyDrop::new(first);
         let mut pruv__take_second = ::std::mem::ManuallyDrop::new(second);
-        pruv_abi_take_pair((&mut *pruv__take_first as *mut pruv_elements::Packet).cast(), (&mut *pruv__take_second as *mut pruv_elements::Packet).cast(), ok as i64)
+        pruv_abi_take_pair__typed((&mut *pruv__take_first as *mut pruv_elements::Packet).cast(), (&mut *pruv__take_second as *mut pruv_elements::Packet).cast(), ok as i64)
     }
 }

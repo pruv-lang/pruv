@@ -200,24 +200,24 @@ unsafe fn pruv__adopt_strings(raw: pruv_owned::PruvOwnedRaw) -> ::std::vec::Vec<
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_length(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_matches_text(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_keep(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
-    fn pruv_abi_made(p0: *mut pruv_owned::PruvOwnedRaw);
-    fn pruv_abi_checked(p0: *mut pruv_owned::PruvOwnedRaw, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_length__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_matches_text__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_keep__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
+    fn pruv_abi_made__typed(p0: *mut pruv_owned::PruvOwnedRaw);
+    fn pruv_abi_checked__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn length(s: &pruv_owned::PruvOwned<u8>) -> i64 {
     unsafe {
-        pruv_abi_length(s.as_raw())
+        pruv_abi_length__typed(s.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn matches_text(s: &pruv_owned::PruvOwned<u8>) -> bool {
     unsafe {
-        pruv_abi_matches_text(s.as_raw()) != 0
+        pruv_abi_matches_text__typed(s.as_raw()) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -225,7 +225,7 @@ pub fn matches_text(s: &pruv_owned::PruvOwned<u8>) -> bool {
 pub fn keep(s: pruv_owned::PruvOwned<u8>) -> pruv_owned::PruvOwned<u8> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_keep(&mut s.into_raw(), &mut pruv__out);
+        pruv_abi_keep__typed(&mut s.into_raw(), &mut pruv__out);
         pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
@@ -234,7 +234,7 @@ pub fn keep(s: pruv_owned::PruvOwned<u8>) -> pruv_owned::PruvOwned<u8> {
 pub fn made() -> pruv_owned::PruvOwned<u8> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_made(&mut pruv__out);
+        pruv_abi_made__typed(&mut pruv__out);
         pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
@@ -242,6 +242,6 @@ pub fn made() -> pruv_owned::PruvOwned<u8> {
 #[inline]
 pub fn checked(s: pruv_owned::PruvOwned<u8>, other: &pruv_owned::PruvOwned<u8>) -> i64 {
     unsafe {
-        pruv_abi_checked(&mut s.into_raw(), other.as_raw())
+        pruv_abi_checked__typed(&mut s.into_raw(), other.as_raw())
     }
 }

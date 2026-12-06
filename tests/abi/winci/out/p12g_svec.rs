@@ -176,48 +176,48 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_length(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_number(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
-    fn pruv_abi_flagged(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
-    fn pruv_abi_first_title(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
-    fn pruv_abi_byte_at(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
-    fn pruv_abi_keep(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
-    fn pruv_abi_checked(p0: *mut pruv_owned::PruvOwnedRaw, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
-    fn pruv_abi_made(p0: *mut pruv_owned::PruvOwnedRaw);
+    fn pruv_abi_length__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_number__typed(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
+    fn pruv_abi_flagged__typed(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
+    fn pruv_abi_first_title__typed(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
+    fn pruv_abi_byte_at__typed(p0: *const pruv_owned::PruvOwnedRaw, p1: i64) -> i64;
+    fn pruv_abi_keep__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
+    fn pruv_abi_checked__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_made__typed(p0: *mut pruv_owned::PruvOwnedRaw);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn length(v: &pruv_owned::PruvOwned<pruv_elements::Item>) -> i64 {
     unsafe {
-        pruv_abi_length(v.as_raw())
+        pruv_abi_length__typed(v.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn number(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> i64 {
     unsafe {
-        pruv_abi_number(v.as_raw(), i)
+        pruv_abi_number__typed(v.as_raw(), i)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn flagged(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> bool {
     unsafe {
-        pruv_abi_flagged(v.as_raw(), i) != 0
+        pruv_abi_flagged__typed(v.as_raw(), i) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn first_title(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> bool {
     unsafe {
-        pruv_abi_first_title(v.as_raw(), i) != 0
+        pruv_abi_first_title__typed(v.as_raw(), i) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn byte_at(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> i64 {
     unsafe {
-        pruv_abi_byte_at(v.as_raw(), i)
+        pruv_abi_byte_at__typed(v.as_raw(), i)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -225,7 +225,7 @@ pub fn byte_at(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> i64 {
 pub fn keep(v: pruv_owned::PruvOwned<pruv_elements::Item>) -> pruv_owned::PruvOwned<pruv_elements::Item> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_keep(&mut v.into_raw(), &mut pruv__out);
+        pruv_abi_keep__typed(&mut v.into_raw(), &mut pruv__out);
         pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }
@@ -233,7 +233,7 @@ pub fn keep(v: pruv_owned::PruvOwned<pruv_elements::Item>) -> pruv_owned::PruvOw
 #[inline]
 pub fn checked(v: pruv_owned::PruvOwned<pruv_elements::Item>, other: &pruv_owned::PruvOwned<pruv_elements::Item>) -> i64 {
     unsafe {
-        pruv_abi_checked(&mut v.into_raw(), other.as_raw())
+        pruv_abi_checked__typed(&mut v.into_raw(), other.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -241,7 +241,7 @@ pub fn checked(v: pruv_owned::PruvOwned<pruv_elements::Item>, other: &pruv_owned
 pub fn made() -> pruv_owned::PruvOwned<pruv_elements::Item> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_made(&mut pruv__out);
+        pruv_abi_made__typed(&mut pruv__out);
         pruv_owned::PruvOwned::from_pruv(pruv__out)
     }
 }

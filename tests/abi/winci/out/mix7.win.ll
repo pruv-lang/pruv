@@ -169,7 +169,7 @@ armF.2:
   ret { i1, i64 } %t9
 }
 
-define internal { i1, i64 } @mix__pruv_entry(i64 %p.a, { i1, i64 } %p.o, i64 %p.b, i64 %p.c, i64 %p.d) {
+define internal { i1, i64 } @mix__pruv_entry(i64 %p.a, { i1, i64 } %p.o, i64 %p.b, i64 %p.c, i64 %p.d) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -235,6 +235,22 @@ ok.15:
 }
 
 define void @pruv_abi_mix(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a, i64 %a.o.t, i64 %a.o.v, i64 %a.b, i64 %a.c, i64 %a.d) {
+entry:
+  %c.o.t = icmp ne i64 %a.o.t, 0
+  %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0
+  %c.o.g = insertvalue { i1, i64 } %c.o.g1, i64 %a.o.v, 1
+  %r = call { i1, i64 } @mix__pruv_entry(i64 %a.a, { i1, i64 } %c.o.g, i64 %a.b, i64 %a.c, i64 %a.d)
+  %x0 = extractvalue { i1, i64 } %r, 0
+  %x1 = extractvalue { i1, i64 } %r, 1
+  %x0z = zext i1 %x0 to i64
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  store i64 %x0z, ptr %sl0, align 8
+  store i64 %x1, ptr %sl1, align 8
+  ret void
+}
+
+define void @pruv_abi_mix__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a, i64 %a.o.t, i64 %a.o.v, i64 %a.b, i64 %a.c, i64 %a.d) alwaysinline {
 entry:
   %c.o.t = icmp ne i64 %a.o.t, 0
   %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0

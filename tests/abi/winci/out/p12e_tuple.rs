@@ -156,18 +156,18 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_pack(p0: i8, p1: u8, p2: i64, p3: *mut i64);
-    fn pruv_abi_direct(p0: *const i64) -> i64;
-    fn pruv_abi_nested(p0: *const i64) -> i64;
-    fn pruv_abi_widen(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_opt(p0: *const i64) -> i64;
+    fn pruv_abi_pack__typed(p0: i8, p1: u8, p2: i64, p3: *mut i64);
+    fn pruv_abi_direct__typed(p0: *const i64) -> i64;
+    fn pruv_abi_nested__typed(p0: *const i64) -> i64;
+    fn pruv_abi_widen__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_opt__typed(p0: *const i64) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn pack(x: i8, y: u8, b: bool) -> (i8, u8, bool) {
     unsafe {
         let mut pruv__out = [0i64; 3];
-        pruv_abi_pack(x, y, b as i64, pruv__out.as_mut_ptr());
+        pruv_abi_pack__typed(x, y, b as i64, pruv__out.as_mut_ptr());
         (pruv__out[0] as i8, pruv__out[1] as u8, (pruv__out[2] != 0))
     }
 }
@@ -179,7 +179,7 @@ pub fn direct(p: (i64, bool)) -> i64 {
         let mut pruv__w_p = [0i64; 2];
         pruv__w_p[0] = p.0;
         pruv__w_p[1] = (p.1) as i64;
-        pruv_abi_direct(pruv__w_p.as_ptr())
+        pruv_abi_direct__typed(pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -190,7 +190,7 @@ pub fn nested(p: (i64, Flag)) -> i64 {
         let mut pruv__w_p = [0i64; 2];
         pruv__w_p[0] = p.0;
         pruv__w_p[1] = (p.1.ok) as i64;
-        pruv_abi_nested(pruv__w_p.as_ptr())
+        pruv_abi_nested__typed(pruv__w_p.as_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -202,7 +202,7 @@ pub fn widen(p: ((i8, u16), i32)) -> ((i8, u16), i32) {
         pruv__w_p[1] = (p.0.1) as i64;
         pruv__w_p[2] = (p.1) as i64;
         let mut pruv__out = [0i64; 3];
-        pruv_abi_widen(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_widen__typed(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
         ((pruv__out[0] as i8, pruv__out[1] as u16), pruv__out[2] as i32)
     }
 }
@@ -212,6 +212,6 @@ pub fn opt(p: ::std::option::Option<(i64, bool)>) -> i64 {
     unsafe {
         let mut pruv__w_p = [0i64; 3];
         match p { Some(pruv__b1) => { pruv__w_p[0] = 1; pruv__w_p[1] = pruv__b1.0; pruv__w_p[2] = (pruv__b1.1) as i64; } None => { pruv__w_p[0] = 0; } }
-        pruv_abi_opt(pruv__w_p.as_ptr())
+        pruv_abi_opt__typed(pruv__w_p.as_ptr())
     }
 }

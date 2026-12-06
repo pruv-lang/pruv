@@ -156,15 +156,15 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_make_slot(p0: i64, p1: *mut i64);
-    fn pruv_abi_slot_opt(p0: *const i64) -> Pruv__Tagged;
+    fn pruv_abi_make_slot__typed(p0: i64, p1: *mut i64);
+    fn pruv_abi_slot_opt__typed(p0: *const i64) -> Pruv__Tagged;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn make_slot(x: i64) -> Slot {
     unsafe {
         let mut pruv__out = [0i64; 3];
-        pruv_abi_make_slot(x, pruv__out.as_mut_ptr());
+        pruv_abi_make_slot__typed(x, pruv__out.as_mut_ptr());
         Slot { o: (if pruv__out[0] != 0 { Some(pruv__out[1]) } else { None }), n: pruv__out[2] }
     }
 }
@@ -175,7 +175,7 @@ pub fn slot_opt(s: Slot) -> ::std::option::Option<i64> {
         let mut pruv__w_s = [0i64; 3];
         match s.o { Some(pruv__b1) => { pruv__w_s[0] = 1; pruv__w_s[1] = pruv__b1; } None => { pruv__w_s[0] = 0; pruv__w_s[1] = 0; } }
         pruv__w_s[2] = s.n;
-        let pruv__out = pruv_abi_slot_opt(pruv__w_s.as_ptr());
+        let pruv__out = pruv_abi_slot_opt__typed(pruv__w_s.as_ptr());
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }

@@ -1523,96 +1523,94 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
     }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
-    if f.params.iter().any(|p| p.ty == "array_bool" || p.ty == "str" || !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_opt_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some() || typed_owned_scalar(p)) {
-        // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
-        // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
-        // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
-        // descriptor and UTF-8 calls go, the inline length bound stays
-        let typed_vs: Vec<String> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
-            let e = format!("%field.{}.0", mangle(&p.name));
-            [format!("  call void @pruv_owned_check_v1(ptr {e}, i64 1, i64 1)"), format!("  call void @pruv_check_utf8(ptr {e}.d, i64 {e}.n)")]
-        }).chain(f.params.iter().filter(|p| crate::llvmgen::host_map_param(f, p).is_some()).flat_map(|p| {
-            // LG-MAP-L3: the binding's views are a Rust map's own Strings (valid UTF-8)
+    // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
+    // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
+    // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
+    // descriptor and UTF-8 calls go, the inline length bound stays
+    let typed_vs: Vec<String> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
+        let e = format!("%field.{}.0", mangle(&p.name));
+        [format!("  call void @pruv_owned_check_v1(ptr {e}, i64 1, i64 1)"), format!("  call void @pruv_check_utf8(ptr {e}.d, i64 {e}.n)")]
+    }).chain(f.params.iter().filter(|p| crate::llvmgen::host_map_param(f, p).is_some()).flat_map(|p| {
+        // LG-MAP-L3: the binding's views are a Rust map's own Strings (valid UTF-8)
+        let q = mangle(&p.name);
+        [format!("  call void @pruv_check_utf8(ptr %mk.{q}, i64 %mkl.{q})"), format!("  call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})")]
+    })).chain(f.params.iter().filter(|p| typed_owned_scalar(p)).flat_map(|p| {
+        // LG-LLVM-DEBT-2: the binding passes `&PruvOwned<bool|i64>.as_raw()`, whose fields are private and kept by
+        // the safe API (pruv_owned_alloc_v1 bounds cap <= 2^40 and checks the byte size; push keeps len <= cap;
+        // data is null exactly when cap is 0; the only foreign way in, unsafe from_raw, runs pruv_owned_check_v1
+        // and requires valid T values), so the descriptor check and the per-byte 0/1 scan add nothing
+        let q = mangle(&p.name);
+        let (size, align) = owned_layout(&p.ty, tt);
+        [format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
+         format!("  call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})")]
+    })).collect();
+    // LMAPAU-P1: the binding hands the host `&[String]` buffer itself (Rust's { cap, ptr, len } String read from
+    // 8 bytes in), so an element's third word is the next String's cap or, for the last one, past the buffer: the
+    // typed scan reads only the length word (one scalar load), never the whole element
+    // LG-LLVM-7: the outer descriptor is the binding's own (non-null data exactly when n > 0, 8-aligned, len == cap
+    // == n), so the out-of-line runtime check becomes the one bound it can still miss, inline: cap <= 2^40
+    let cap_msg = if !f.params.iter().any(|p| !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some()) { String::new() } else { m.uses_repr = true; m.string("cap of owned buffer") };
+    let typed_ld: Vec<(String, Option<String>)> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
+        let q = mangle(&p.name);
+        let e = format!("%field.{q}.0");
+        let outer = (format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 24, i64 8)"), Some([
+            format!("  %c0.{q}.p = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"),
+            format!("  %c0.{q} = load i64, ptr %c0.{q}.p"),
+            format!("  %c0.{q}.big = icmp ugt i64 %c0.{q}, {}", 1u64 << 40),
+            format!("  br i1 %c0.{q}.big, label %cap.bad.{q}, label %cap.ok.{q}"),
+            format!("  cap.bad.{q}:"),
+            format!("  call void @pruv_panic_repr(i64 %c0.{q}, ptr {cap_msg})"),
+            "  unreachable".into(),
+            format!("  cap.ok.{q}:"),
+        ].join("\n")));
+        [outer,(format!("  {e}.v = load {{ ptr, i64, i64 }}, ptr {e}"), Some(format!("  {e}.np = getelementptr inbounds {{ ptr, i64, i64 }}, ptr {e}, i32 0, i32 1"))),
+         (format!("  {e}.d = extractvalue {{ ptr, i64, i64 }} {e}.v, 0"), None),
+         (format!("  {e}.n = extractvalue {{ ptr, i64, i64 }} {e}.v, 1"), Some(format!("  {e}.n = load i64, ptr {e}.np")))]
+    }).collect();
+    // LG-LLVM-9: a lazy read Vec<String> (llvmgen::lazy_elem_params) loses the whole element scan here: the
+    // functions that read its elements check each read element's 2^40 bound instead
+    let mut skip: Option<String> = None;
+    let lazy_scan = |line: &str, skip: &mut Option<String>| -> bool {
+        if let Some(end) = skip.as_deref() {
+            if line == end { *skip = None; }
+            return true;
+        }
+        for p in f.params.iter().filter(|p| !p.take && m.lazy_roots.contains(&(f.name.clone(), p.name.clone()))) {
             let q = mangle(&p.name);
-            [format!("  call void @pruv_check_utf8(ptr %mk.{q}, i64 %mkl.{q})"), format!("  call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})")]
-        })).chain(f.params.iter().filter(|p| typed_owned_scalar(p)).flat_map(|p| {
-            // LG-LLVM-DEBT-2: the binding passes `&PruvOwned<bool|i64>.as_raw()`, whose fields are private and kept by
-            // the safe API (pruv_owned_alloc_v1 bounds cap <= 2^40 and checks the byte size; push keeps len <= cap;
-            // data is null exactly when cap is 0; the only foreign way in, unsafe from_raw, runs pruv_owned_check_v1
-            // and requires valid T values), so the descriptor check and the per-byte 0/1 scan add nothing
-            let q = mangle(&p.name);
-            let (size, align) = owned_layout(&p.ty, tt);
-            [format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
-             format!("  call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})")]
-        })).collect();
-        // LMAPAU-P1: the binding hands the host `&[String]` buffer itself (Rust's { cap, ptr, len } String read from
-        // 8 bytes in), so an element's third word is the next String's cap or, for the last one, past the buffer: the
-        // typed scan reads only the length word (one scalar load), never the whole element
-        // LG-LLVM-7: the outer descriptor is the binding's own (non-null data exactly when n > 0, 8-aligned, len == cap
-        // == n), so the out-of-line runtime check becomes the one bound it can still miss, inline: cap <= 2^40
-        let cap_msg = if !f.params.iter().any(|p| !p.take && crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::host_map_param(f, p).is_some()) { String::new() } else { m.uses_repr = true; m.string("cap of owned buffer") };
-        let typed_ld: Vec<(String, Option<String>)> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
-            let q = mangle(&p.name);
-            let e = format!("%field.{q}.0");
-            let outer = (format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 24, i64 8)"), Some([
-                format!("  %c0.{q}.p = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"),
-                format!("  %c0.{q} = load i64, ptr %c0.{q}.p"),
-                format!("  %c0.{q}.big = icmp ugt i64 %c0.{q}, {}", 1u64 << 40),
-                format!("  br i1 %c0.{q}.big, label %cap.bad.{q}, label %cap.ok.{q}"),
-                format!("  cap.bad.{q}:"),
-                format!("  call void @pruv_panic_repr(i64 %c0.{q}, ptr {cap_msg})"),
-                "  unreachable".into(),
-                format!("  cap.ok.{q}:"),
-            ].join("\n")));
-            [outer,(format!("  {e}.v = load {{ ptr, i64, i64 }}, ptr {e}"), Some(format!("  {e}.np = getelementptr inbounds {{ ptr, i64, i64 }}, ptr {e}, i32 0, i32 1"))),
-             (format!("  {e}.d = extractvalue {{ ptr, i64, i64 }} {e}.v, 0"), None),
-             (format!("  {e}.n = extractvalue {{ ptr, i64, i64 }} {e}.v, 1"), Some(format!("  {e}.n = load i64, ptr {e}.np")))]
-        }).collect();
-        // LG-LLVM-9: a lazy read Vec<String> (llvmgen::lazy_elem_params) loses the whole element scan here: the
-        // functions that read its elements check each read element's 2^40 bound instead
-        let mut skip: Option<String> = None;
-        let lazy_scan = |line: &str, skip: &mut Option<String>| -> bool {
-            if let Some(end) = skip.as_deref() {
-                if line == end { *skip = None; }
+            if line == format!("  br label %scan.start.{q}") {
+                *skip = Some(format!("  done.{q}:"));
                 return true;
             }
-            for p in f.params.iter().filter(|p| !p.take && m.lazy_roots.contains(&(f.name.clone(), p.name.clone()))) {
-                let q = mangle(&p.name);
-                if line == format!("  br label %scan.start.{q}") {
-                    *skip = Some(format!("  done.{q}:"));
-                    return true;
-                }
+        }
+        false
+    };
+    let tb: Vec<&str> = body
+        .iter()
+        .filter(|x| !lazy_scan(x, &mut skip))
+        .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| r.as_deref()))
+        .flatten()
+        .filter(|line| {
+            if typed_vs.iter().any(|t| t == *line) {
+                return false;
             }
-            false
-        };
-        let tb: Vec<&str> = body
-            .iter()
-            .filter(|x| !lazy_scan(x, &mut skip))
-            .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| r.as_deref()))
-            .flatten()
-            .filter(|line| {
-                if typed_vs.iter().any(|t| t == *line) {
-                    return false;
+            // LG-LLVM-DEBT-3: only each typed `&str` / `&[bool]` / `Option<&str>` parameter's own check goes (an exact
+            // per-parameter match, with or without tuple inputs); an owned String (`%d.`), a nested descriptor or an
+            // enum's bool leaf keeps its check
+            !f.params.iter().any(|p| {
+                let q = mangle(&p.name);
+                if crate::llvmgen::host_opt_string(f, p) {
+                    return *line == format!("  call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)");
                 }
-                // LG-LLVM-DEBT-3: only each typed `&str` / `&[bool]` / `Option<&str>` parameter's own check goes (an exact
-                // per-parameter match, with or without tuple inputs); an owned String (`%d.`), a nested descriptor or an
-                // enum's bool leaf keeps its check
-                !f.params.iter().any(|p| {
-                    let q = mangle(&p.name);
-                    if crate::llvmgen::host_opt_string(f, p) {
-                        return *line == format!("  call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)");
-                    }
-                    let check = match p.ty.as_str() {
-                        "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
-                    };
-                    *line == format!("  call void @{check}(ptr %a.{q}.a, i64 %a.{q}.n)")
-                })
+                let check = match p.ty.as_str() {
+                    "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
+                };
+                *line == format!("  call void @{check}(ptr %a.{q}.a, i64 %a.{q}.n)")
             })
-            .collect();
-        // LG-LLVM-DEBT-2: only the generated binding calls this entry; alwaysinline lets an LTO-linked host inline it
-        // (its 14-argument glue was over the inline threshold, so every call paid a frame and spilled its arguments)
-        out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
-    }
+        })
+        .collect();
+    // LG-LLVM-DEBT-5: every binding call goes through `__typed`, so a scalar-only entry is inlined by an
+    // LTO-linked host too.
+    out.push_str(&format!("\ndefine {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n")));
     Ok(out)
 }
 
@@ -1625,6 +1623,12 @@ pub(crate) fn typed_owned_scalar(p: &Param) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn assert_scalar_wrappers(actual: &str, raw: &str) {
+        let typed = raw.replacen("@pruv_abi_f(", "@pruv_abi_f__typed(", 1)
+            .replacen(") {", ") alwaysinline {", 1);
+        assert_eq!(actual, format!("{raw}\n{typed}"));
+    }
 
     #[test]
     fn abi_i64_bool() {
@@ -1647,8 +1651,8 @@ mod tests {
             foreign: None,
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
         };
-        assert_eq!(
-            abi_of(&f, &tt, AbiTarget::SysV, &mut Mod::new()).unwrap(),
+        assert_scalar_wrappers(
+            &abi_of(&f, &tt, AbiTarget::SysV, &mut Mod::new()).unwrap(),
             "define i64 @pruv_abi_f(i64 %a.x, i64 %a.b) {\nentry:\n  %c.b = icmp ne i64 %a.b, 0\n  %r = call i1 @f__pruv_entry(i64 %a.x, i1 %c.b)\n  %rz = zext i1 %r to i64\n  ret i64 %rz\n}\n"
         );
         // i64/bool returns are independent of the target
@@ -1679,8 +1683,8 @@ mod tests {
     #[test]
     fn abi_option_sysv() {
         let tt = TypeTable::new(&[]);
-        assert_eq!(
-            abi_of(&opt_fn(), &tt, AbiTarget::SysV, &mut Mod::new()).unwrap(),
+        assert_scalar_wrappers(
+            &abi_of(&opt_fn(), &tt, AbiTarget::SysV, &mut Mod::new()).unwrap(),
             "define { i64, i64 } @pruv_abi_f(i64 %a.x) {\nentry:\n  %r = call { i1, i64 } @f__pruv_entry(i64 %a.x)\n  %x0 = extractvalue { i1, i64 } %r, 0\n  %x1 = extractvalue { i1, i64 } %r, 1\n  %x0z = zext i1 %x0 to i64\n  %t0 = insertvalue { i64, i64 } undef, i64 %x0z, 0\n  %t1 = insertvalue { i64, i64 } %t0, i64 %x1, 1\n  ret { i64, i64 } %t1\n}\n"
         );
     }

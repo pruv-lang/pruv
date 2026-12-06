@@ -150,155 +150,155 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_min_u8(p0: u8, p1: u8) -> u8;
-    fn pruv_abi_max_u8(p0: u8, p1: u8) -> u8;
-    fn pruv_abi_min_u16(p0: u16, p1: u16) -> u16;
-    fn pruv_abi_max_u16(p0: u16, p1: u16) -> u16;
-    fn pruv_abi_min_u32(p0: u32, p1: u32) -> u32;
-    fn pruv_abi_max_u32(p0: u32, p1: u32) -> u32;
-    fn pruv_abi_min_u64(p0: u64, p1: u64) -> u64;
-    fn pruv_abi_max_u64(p0: u64, p1: u64) -> u64;
-    fn pruv_abi_min_usize(p0: usize, p1: usize) -> usize;
-    fn pruv_abi_max_usize(p0: usize, p1: usize) -> usize;
-    fn pruv_abi_min_i8(p0: i8, p1: i8) -> i8;
-    fn pruv_abi_max_i8(p0: i8, p1: i8) -> i8;
-    fn pruv_abi_min_i16(p0: i16, p1: i16) -> i16;
-    fn pruv_abi_max_i16(p0: i16, p1: i16) -> i16;
-    fn pruv_abi_min_i32(p0: i32, p1: i32) -> i32;
-    fn pruv_abi_max_i32(p0: i32, p1: i32) -> i32;
-    fn pruv_abi_min_isize(p0: isize, p1: isize) -> isize;
-    fn pruv_abi_max_isize(p0: isize, p1: isize) -> isize;
-    fn pruv_abi_add_pair(p0: u8, p1: u8, p2: *mut i64);
-    fn pruv_abi_sub_pair(p0: i32, p1: i32, p2: *mut i64);
-    fn pruv_abi_min_i64(p0: i64, p1: i64) -> i64;
-    fn pruv_abi_max_i64(p0: i64, p1: i64) -> i64;
-    fn pruv_abi_nested(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_same_units(p0: *const u16, p1: i64, p2: *const u16, p3: i64) -> i64;
+    fn pruv_abi_min_u8__typed(p0: u8, p1: u8) -> u8;
+    fn pruv_abi_max_u8__typed(p0: u8, p1: u8) -> u8;
+    fn pruv_abi_min_u16__typed(p0: u16, p1: u16) -> u16;
+    fn pruv_abi_max_u16__typed(p0: u16, p1: u16) -> u16;
+    fn pruv_abi_min_u32__typed(p0: u32, p1: u32) -> u32;
+    fn pruv_abi_max_u32__typed(p0: u32, p1: u32) -> u32;
+    fn pruv_abi_min_u64__typed(p0: u64, p1: u64) -> u64;
+    fn pruv_abi_max_u64__typed(p0: u64, p1: u64) -> u64;
+    fn pruv_abi_min_usize__typed(p0: usize, p1: usize) -> usize;
+    fn pruv_abi_max_usize__typed(p0: usize, p1: usize) -> usize;
+    fn pruv_abi_min_i8__typed(p0: i8, p1: i8) -> i8;
+    fn pruv_abi_max_i8__typed(p0: i8, p1: i8) -> i8;
+    fn pruv_abi_min_i16__typed(p0: i16, p1: i16) -> i16;
+    fn pruv_abi_max_i16__typed(p0: i16, p1: i16) -> i16;
+    fn pruv_abi_min_i32__typed(p0: i32, p1: i32) -> i32;
+    fn pruv_abi_max_i32__typed(p0: i32, p1: i32) -> i32;
+    fn pruv_abi_min_isize__typed(p0: isize, p1: isize) -> isize;
+    fn pruv_abi_max_isize__typed(p0: isize, p1: isize) -> isize;
+    fn pruv_abi_add_pair__typed(p0: u8, p1: u8, p2: *mut i64);
+    fn pruv_abi_sub_pair__typed(p0: i32, p1: i32, p2: *mut i64);
+    fn pruv_abi_min_i64__typed(p0: i64, p1: i64) -> i64;
+    fn pruv_abi_max_i64__typed(p0: i64, p1: i64) -> i64;
+    fn pruv_abi_nested__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_same_units__typed(p0: *const u16, p1: i64, p2: *const u16, p3: i64) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_u8(a: u8, b: u8) -> u8 {
     unsafe {
-        pruv_abi_min_u8(a, b)
+        pruv_abi_min_u8__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_u8(a: u8, b: u8) -> u8 {
     unsafe {
-        pruv_abi_max_u8(a, b)
+        pruv_abi_max_u8__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_u16(a: u16, b: u16) -> u16 {
     unsafe {
-        pruv_abi_min_u16(a, b)
+        pruv_abi_min_u16__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_u16(a: u16, b: u16) -> u16 {
     unsafe {
-        pruv_abi_max_u16(a, b)
+        pruv_abi_max_u16__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_u32(a: u32, b: u32) -> u32 {
     unsafe {
-        pruv_abi_min_u32(a, b)
+        pruv_abi_min_u32__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_u32(a: u32, b: u32) -> u32 {
     unsafe {
-        pruv_abi_max_u32(a, b)
+        pruv_abi_max_u32__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_u64(a: u64, b: u64) -> u64 {
     unsafe {
-        pruv_abi_min_u64(a, b)
+        pruv_abi_min_u64__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_u64(a: u64, b: u64) -> u64 {
     unsafe {
-        pruv_abi_max_u64(a, b)
+        pruv_abi_max_u64__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_usize(a: usize, b: usize) -> usize {
     unsafe {
-        pruv_abi_min_usize(a, b)
+        pruv_abi_min_usize__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_usize(a: usize, b: usize) -> usize {
     unsafe {
-        pruv_abi_max_usize(a, b)
+        pruv_abi_max_usize__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_i8(a: i8, b: i8) -> i8 {
     unsafe {
-        pruv_abi_min_i8(a, b)
+        pruv_abi_min_i8__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_i8(a: i8, b: i8) -> i8 {
     unsafe {
-        pruv_abi_max_i8(a, b)
+        pruv_abi_max_i8__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_i16(a: i16, b: i16) -> i16 {
     unsafe {
-        pruv_abi_min_i16(a, b)
+        pruv_abi_min_i16__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_i16(a: i16, b: i16) -> i16 {
     unsafe {
-        pruv_abi_max_i16(a, b)
+        pruv_abi_max_i16__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_i32(a: i32, b: i32) -> i32 {
     unsafe {
-        pruv_abi_min_i32(a, b)
+        pruv_abi_min_i32__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_i32(a: i32, b: i32) -> i32 {
     unsafe {
-        pruv_abi_max_i32(a, b)
+        pruv_abi_max_i32__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn min_isize(a: isize, b: isize) -> isize {
     unsafe {
-        pruv_abi_min_isize(a, b)
+        pruv_abi_min_isize__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_isize(a: isize, b: isize) -> isize {
     unsafe {
-        pruv_abi_max_isize(a, b)
+        pruv_abi_max_isize__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -306,7 +306,7 @@ pub fn max_isize(a: isize, b: isize) -> isize {
 pub fn add_pair(a: u8, b: u8) -> (u8, bool) {
     unsafe {
         let mut pruv__out = [0i64; 2];
-        pruv_abi_add_pair(a, b, pruv__out.as_mut_ptr());
+        pruv_abi_add_pair__typed(a, b, pruv__out.as_mut_ptr());
         (pruv__out[0] as u8, (pruv__out[1] != 0))
     }
 }
@@ -315,7 +315,7 @@ pub fn add_pair(a: u8, b: u8) -> (u8, bool) {
 pub fn sub_pair(a: i32, b: i32) -> (i32, bool) {
     unsafe {
         let mut pruv__out = [0i64; 2];
-        pruv_abi_sub_pair(a, b, pruv__out.as_mut_ptr());
+        pruv_abi_sub_pair__typed(a, b, pruv__out.as_mut_ptr());
         (pruv__out[0] as i32, (pruv__out[1] != 0))
     }
 }
@@ -323,14 +323,14 @@ pub fn sub_pair(a: i32, b: i32) -> (i32, bool) {
 #[inline]
 pub fn min_i64(a: i64, b: i64) -> i64 {
     unsafe {
-        pruv_abi_min_i64(a, b)
+        pruv_abi_min_i64__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn max_i64(a: i64, b: i64) -> i64 {
     unsafe {
-        pruv_abi_max_i64(a, b)
+        pruv_abi_max_i64__typed(a, b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -342,7 +342,7 @@ pub fn nested(x: ((i64, bool), u8)) -> ((i64, bool), u8) {
         pruv__w_x[1] = (x.0.1) as i64;
         pruv__w_x[2] = (x.1) as i64;
         let mut pruv__out = [0i64; 3];
-        pruv_abi_nested(pruv__w_x.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_nested__typed(pruv__w_x.as_ptr(), pruv__out.as_mut_ptr());
         ((pruv__out[0], (pruv__out[1] != 0)), pruv__out[2] as u8)
     }
 }
@@ -350,7 +350,7 @@ pub fn nested(x: ((i64, bool), u8)) -> ((i64, bool), u8) {
 #[inline]
 pub fn same_units(a: &[u16], b: &[u16]) -> bool {
     unsafe {
-        pruv_abi_same_units(a.as_ptr(), a.len() as i64, b.as_ptr(), b.len() as i64) != 0
+        pruv_abi_same_units__typed(a.as_ptr(), a.len() as i64, b.as_ptr(), b.len() as i64) != 0
     }
 }
 #[allow(dead_code, unused_imports, unused_variables, unused_mut, unused_parens, unused_unsafe, non_snake_case, non_camel_case_types, non_upper_case_globals, improper_ctypes_definitions, unreachable_code, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]

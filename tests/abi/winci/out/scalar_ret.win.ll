@@ -154,7 +154,7 @@ start:
   ret i1 %t1
 }
 
-define internal i1 @is_pos__pruv_entry(i64 %p.x) {
+define internal i1 @is_pos__pruv_entry(i64 %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -169,6 +169,13 @@ entry:
   ret i64 %rz
 }
 
+define i64 @pruv_abi_is_pos__typed(i64 %a.x) alwaysinline {
+entry:
+  %r = call i1 @is_pos__pruv_entry(i64 %a.x)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
 define internal i64 @twice__pruv_body(i64 %p.x) alwaysinline {
 entry:
   br label %start
@@ -177,7 +184,7 @@ start:
   ret i64 %t1
 }
 
-define internal i64 @twice__pruv_entry(i64 %p.x) {
+define internal i64 @twice__pruv_entry(i64 %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -206,6 +213,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_twice__typed(i64 %a.x) alwaysinline {
+entry:
+  %r = call i64 @twice__pruv_entry(i64 %a.x)
+  ret i64 %r
+}
+
 define internal void @noop__pruv_body(i64 %p.x) alwaysinline {
 entry:
   br label %start
@@ -213,7 +226,7 @@ start:
   ret void
 }
 
-define internal void @noop__pruv_entry(i64 %p.x) {
+define internal void @noop__pruv_entry(i64 %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -222,6 +235,12 @@ start:
 }
 
 define void @pruv_abi_noop(i64 %a.x) {
+entry:
+  call void @noop__pruv_entry(i64 %a.x)
+  ret void
+}
+
+define void @pruv_abi_noop__typed(i64 %a.x) alwaysinline {
 entry:
   call void @noop__pruv_entry(i64 %a.x)
   ret void

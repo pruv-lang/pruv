@@ -264,6 +264,12 @@ entry:
   ret i8 %r
 }
 
+define i8 @pruv_abi_id_u8__typed(i8 %a.x) alwaysinline {
+entry:
+  %r = call i8 @id_u8__pruv_body(i8 %a.x)
+  ret i8 %r
+}
+
 define internal i16 @id_u16__pruv_body(i16 %p.x) alwaysinline {
 entry:
   br label %start
@@ -272,6 +278,12 @@ start:
 }
 
 define i16 @pruv_abi_id_u16(i16 %a.x) {
+entry:
+  %r = call i16 @id_u16__pruv_body(i16 %a.x)
+  ret i16 %r
+}
+
+define i16 @pruv_abi_id_u16__typed(i16 %a.x) alwaysinline {
 entry:
   %r = call i16 @id_u16__pruv_body(i16 %a.x)
   ret i16 %r
@@ -290,6 +302,12 @@ entry:
   ret i32 %r
 }
 
+define i32 @pruv_abi_id_u32__typed(i32 %a.x) alwaysinline {
+entry:
+  %r = call i32 @id_u32__pruv_body(i32 %a.x)
+  ret i32 %r
+}
+
 define internal i64 @id_u64__pruv_body(i64 %p.x) alwaysinline {
 entry:
   br label %start
@@ -298,6 +316,12 @@ start:
 }
 
 define i64 @pruv_abi_id_u64(i64 %a.x) {
+entry:
+  %r = call i64 @id_u64__pruv_body(i64 %a.x)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_id_u64__typed(i64 %a.x) alwaysinline {
 entry:
   %r = call i64 @id_u64__pruv_body(i64 %a.x)
   ret i64 %r
@@ -316,6 +340,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_id_usize__typed(i64 %a.x) alwaysinline {
+entry:
+  %r = call i64 @id_usize__pruv_body(i64 %a.x)
+  ret i64 %r
+}
+
 define internal i8 @id_i8__pruv_body(i8 %p.x) alwaysinline {
 entry:
   br label %start
@@ -324,6 +354,12 @@ start:
 }
 
 define i8 @pruv_abi_id_i8(i8 %a.x) {
+entry:
+  %r = call i8 @id_i8__pruv_body(i8 %a.x)
+  ret i8 %r
+}
+
+define i8 @pruv_abi_id_i8__typed(i8 %a.x) alwaysinline {
 entry:
   %r = call i8 @id_i8__pruv_body(i8 %a.x)
   ret i8 %r
@@ -342,6 +378,12 @@ entry:
   ret i16 %r
 }
 
+define i16 @pruv_abi_id_i16__typed(i16 %a.x) alwaysinline {
+entry:
+  %r = call i16 @id_i16__pruv_body(i16 %a.x)
+  ret i16 %r
+}
+
 define internal i32 @id_i32__pruv_body(i32 %p.x) alwaysinline {
 entry:
   br label %start
@@ -350,6 +392,12 @@ start:
 }
 
 define i32 @pruv_abi_id_i32(i32 %a.x) {
+entry:
+  %r = call i32 @id_i32__pruv_body(i32 %a.x)
+  ret i32 %r
+}
+
+define i32 @pruv_abi_id_i32__typed(i32 %a.x) alwaysinline {
 entry:
   %r = call i32 @id_i32__pruv_body(i32 %a.x)
   ret i32 %r
@@ -368,6 +416,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_id_isize__typed(i64 %a.x) alwaysinline {
+entry:
+  %r = call i64 @id_isize__pruv_body(i64 %a.x)
+  ret i64 %r
+}
+
 define internal i64 @positive__pruv_body(i64 %p.x) alwaysinline {
 entry:
   br label %start
@@ -375,7 +429,7 @@ start:
   ret i64 %p.x
 }
 
-define internal i64 @positive__pruv_entry(i64 %p.x) {
+define internal i64 @positive__pruv_entry(i64 %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -393,6 +447,12 @@ ok.1:
 }
 
 define i64 @pruv_abi_positive(i64 %a.x) {
+entry:
+  %r = call i64 @positive__pruv_entry(i64 %a.x)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_positive__typed(i64 %a.x) alwaysinline {
 entry:
   %r = call i64 @positive__pruv_entry(i64 %a.x)
   ret i64 %r
@@ -433,6 +493,34 @@ entry:
   ret void
 }
 
+define void @pruv_abi_round_trip__typed(ptr %a.p, ptr %out) alwaysinline {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = trunc i64 %w.2 to i8
+  %w.4 = insertvalue %pruv_t_Mixed zeroinitializer, i8 %w.3, 0
+  %w.5 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.6 = load i64, ptr %w.5
+  %w.7 = trunc i64 %w.6 to i16
+  %w.8 = insertvalue %pruv_t_Mixed %w.4, i16 %w.7, 1
+  %w.9 = getelementptr inbounds i64, ptr %a.p, i64 2
+  %w.10 = load i64, ptr %w.9
+  %w.11 = insertvalue %pruv_t_Mixed %w.8, i64 %w.10, 2
+  %r = call %pruv_t_Mixed @round_trip__pruv_body(%pruv_t_Mixed %w.11)
+  %w.12 = extractvalue %pruv_t_Mixed %r, 0
+  %w.13 = zext i8 %w.12 to i64
+  %w.14 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.13, ptr %w.14
+  %w.15 = extractvalue %pruv_t_Mixed %r, 1
+  %w.16 = sext i16 %w.15 to i64
+  %w.17 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.16, ptr %w.17
+  %w.18 = extractvalue %pruv_t_Mixed %r, 2
+  %w.19 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.18, ptr %w.19
+  ret void
+}
+
 define internal i64 @length__pruv_body(ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) alwaysinline {
 entry:
   br label %start
@@ -441,6 +529,18 @@ start:
 }
 
 define i64 @pruv_abi_length(ptr %a.sid.a, i64 %a.sid.n) {
+entry:
+  %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
+  unreachable
+len.ok.0:
+  %r = call i64 @length__pruv_body(ptr %a.sid.a, i64 %a.sid.n)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_length__typed(ptr %a.sid.a, i64 %a.sid.n) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0
@@ -517,6 +617,32 @@ shr.same:
   ret void
 }
 
+define void @pruv_abi_units__typed(i8 %a.a, i16 %a.b, i64 %a.c, ptr %a.sid.a, i64 %a.sid.n, ptr %out) alwaysinline {
+entry:
+  %ln.p0 = icmp ugt i64 %a.sid.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
+  unreachable
+len.ok.0:
+  %r = call { ptr, i64, i64 } @units__pruv_body(i8 %a.a, i16 %a.b, i64 %a.c, ptr %a.sid.a, i64 %a.sid.n)
+  %x0r = extractvalue { ptr, i64, i64 } %r, 0
+  %x1 = extractvalue { ptr, i64, i64 } %r, 1
+  %x2 = extractvalue { ptr, i64, i64 } %r, 2
+  %o0 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 0
+  %o1 = getelementptr inbounds { ptr, i64 }, ptr %out, i32 0, i32 1
+  store i64 %x1, ptr %o1
+  %x3 = icmp eq i64 %x2, %x1
+  br i1 %x3, label %shr.same, label %shr.do
+shr.do:
+  %x0 = call ptr @pruv_shrink_v2(ptr %x0r, i64 %x2, i64 %x1, i64 2, i64 2)
+  store ptr %x0, ptr %o0
+  ret void
+shr.same:
+  store ptr %x0r, ptr %o0
+  ret void
+}
+
 define internal i64 @checked_length__pruv_body(ptr noalias nocapture %p.bytes.a, i64 %p.bytes.n, ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) alwaysinline {
 entry:
   br label %start
@@ -525,7 +651,7 @@ start:
   ret i64 %p.bytes.n
 }
 
-define internal i64 @checked_length__pruv_entry(ptr noalias nocapture %p.bytes.a, i64 %p.bytes.n, ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) {
+define internal i64 @checked_length__pruv_entry(ptr noalias nocapture %p.bytes.a, i64 %p.bytes.n, ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -560,6 +686,36 @@ ok.5:
 }
 
 define i64 @pruv_abi_checked_length(ptr %a.bytes.a, i64 %a.bytes.n, ptr %a.sid.a, i64 %a.sid.n) {
+entry:
+  %ln.or.0 = or i64 %a.bytes.n, %a.sid.n
+  %ln.any = icmp ugt i64 %ln.or.0, 1099511627776
+  br i1 %ln.any, label %len.slow, label %len.ok
+len.slow:
+  %ln.p0 = icmp ugt i64 %a.bytes.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.bytes.n, ptr @.str.6)
+  unreachable
+len.ok.0:
+  %ln.p1 = icmp ugt i64 %a.sid.n, 1099511627776
+  br i1 %ln.p1, label %len.bad.1, label %len.ok.1
+len.bad.1:
+  call void @pruv_panic_repr(i64 %a.sid.n, ptr @.str.6)
+  unreachable
+len.ok.1:
+  br label %len.ok
+len.ok:
+  %ov.0 = call i1 @pruv_overlap(ptr %a.bytes.a, i64 %a.bytes.n, i64 1, ptr %a.sid.a, i64 %a.sid.n, i64 2)
+  br i1 %ov.0, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.8, ptr @.str.10)
+  unreachable
+ovl.ok:
+  %r = call i64 @checked_length__pruv_entry(ptr %a.bytes.a, i64 %a.bytes.n, ptr %a.sid.a, i64 %a.sid.n)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_checked_length__typed(ptr %a.bytes.a, i64 %a.bytes.n, ptr %a.sid.a, i64 %a.sid.n) alwaysinline {
 entry:
   %ln.or.0 = or i64 %a.bytes.n, %a.sid.n
   %ln.any = icmp ugt i64 %ln.or.0, 1099511627776

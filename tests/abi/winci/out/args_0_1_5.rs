@@ -150,15 +150,15 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_f0() -> Pruv__Tagged;
-    fn pruv_abi_f1(p0: i64) -> Pruv__Tagged;
-    fn pruv_abi_f5(p0: i64, p1: i64, p2: i64, p3: i64, p4: i64) -> Pruv__Tagged;
+    fn pruv_abi_f0__typed() -> Pruv__Tagged;
+    fn pruv_abi_f1__typed(p0: i64) -> Pruv__Tagged;
+    fn pruv_abi_f5__typed(p0: i64, p1: i64, p2: i64, p3: i64, p4: i64) -> Pruv__Tagged;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn f0() -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_f0();
+        let pruv__out = pruv_abi_f0__typed();
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }
@@ -166,7 +166,7 @@ pub fn f0() -> ::std::option::Option<i64> {
 #[inline]
 pub fn f1(a: i64) -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_f1(a);
+        let pruv__out = pruv_abi_f1__typed(a);
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }
@@ -174,7 +174,7 @@ pub fn f1(a: i64) -> ::std::option::Option<i64> {
 #[inline]
 pub fn f5(a: i64, b: i64, c: i64, d: i64, e: i64) -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_f5(a, b, c, d, e);
+        let pruv__out = pruv_abi_f5__typed(a, b, c, d, e);
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }

@@ -161,15 +161,15 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_build(p0: i64, p1: i64, p2: *mut i64);
-    fn pruv_abi_swap_ib(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_build__typed(p0: i64, p1: i64, p2: *mut i64);
+    fn pruv_abi_swap_ib__typed(p0: *const i64, p1: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn build(a: i64, b: bool) -> pruv_g3_t_4_Pair_2_i_b {
     unsafe {
         let mut pruv__out = [0i64; 2];
-        pruv_abi_build(a, b as i64, pruv__out.as_mut_ptr());
+        pruv_abi_build__typed(a, b as i64, pruv__out.as_mut_ptr());
         pruv_g3_t_4_Pair_2_i_b { first: pruv__out[0], second: (pruv__out[1] != 0) }
     }
 }
@@ -181,7 +181,7 @@ pub fn swap_ib(p: pruv_g3_t_4_Pair_2_i_b) -> pruv_g3_t_4_Pair_2_b_i {
         pruv__w_p[0] = p.first;
         pruv__w_p[1] = (p.second) as i64;
         let mut pruv__out = [0i64; 2];
-        pruv_abi_swap_ib(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_swap_ib__typed(pruv__w_p.as_ptr(), pruv__out.as_mut_ptr());
         pruv_g3_t_4_Pair_2_b_i { first: (pruv__out[0] != 0), second: pruv__out[1] }
     }
 }

@@ -93,7 +93,7 @@ armF.2:
   ret i64 %p.d
 }
 
-define internal i64 @unwrap_or__pruv_entry({ i1, i64 } %p.o, i64 %p.d) {
+define internal i64 @unwrap_or__pruv_entry({ i1, i64 } %p.o, i64 %p.d) alwaysinline {
 entry:
   br label %start
 start:
@@ -102,6 +102,15 @@ start:
 }
 
 define i64 @pruv_abi_unwrap_or(i64 %a.o.t, i64 %a.o.v, i64 %a.d) {
+entry:
+  %c.o.t = icmp ne i64 %a.o.t, 0
+  %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0
+  %c.o.g = insertvalue { i1, i64 } %c.o.g1, i64 %a.o.v, 1
+  %r = call i64 @unwrap_or__pruv_entry({ i1, i64 } %c.o.g, i64 %a.d)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_unwrap_or__typed(i64 %a.o.t, i64 %a.o.v, i64 %a.d) alwaysinline {
 entry:
   %c.o.t = icmp ne i64 %a.o.t, 0
   %c.o.g1 = insertvalue { i1, i64 } undef, i1 %c.o.t, 0
@@ -123,7 +132,7 @@ armF.2:
   ret i64 %t2
 }
 
-define internal i64 @res_code__pruv_entry({ i1, i64 } %p.r) {
+define internal i64 @res_code__pruv_entry({ i1, i64 } %p.r) alwaysinline {
 entry:
   br label %start
 start:
@@ -132,6 +141,15 @@ start:
 }
 
 define i64 @pruv_abi_res_code(i64 %a.r.t, i64 %a.r.v) {
+entry:
+  %c.r.t = icmp ne i64 %a.r.t, 0
+  %c.r.g1 = insertvalue { i1, i64 } undef, i1 %c.r.t, 0
+  %c.r.g = insertvalue { i1, i64 } %c.r.g1, i64 %a.r.v, 1
+  %r = call i64 @res_code__pruv_entry({ i1, i64 } %c.r.g)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_res_code__typed(i64 %a.r.t, i64 %a.r.v) alwaysinline {
 entry:
   %c.r.t = icmp ne i64 %a.r.t, 0
   %c.r.g1 = insertvalue { i1, i64 } undef, i1 %c.r.t, 0

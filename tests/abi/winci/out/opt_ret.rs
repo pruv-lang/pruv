@@ -150,13 +150,13 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_get_opt(p0: i64) -> Pruv__Tagged;
+    fn pruv_abi_get_opt__typed(p0: i64) -> Pruv__Tagged;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn get_opt(x: i64) -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_get_opt(x);
+        let pruv__out = pruv_abi_get_opt__typed(x);
         if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
     }
 }

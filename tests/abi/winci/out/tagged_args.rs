@@ -150,15 +150,15 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_unwrap_or(p0: i64, p1: i64, p2: i64) -> i64;
-    fn pruv_abi_res_code(p0: i64, p1: i64) -> i64;
+    fn pruv_abi_unwrap_or__typed(p0: i64, p1: i64, p2: i64) -> i64;
+    fn pruv_abi_res_code__typed(p0: i64, p1: i64) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn unwrap_or(o: ::std::option::Option<i64>, d: i64) -> i64 {
     unsafe {
         let (pruv__t_o, pruv__v_o): (i64, i64) = match o { Some(v) => (1, v), None => (0, 0) };
-        pruv_abi_unwrap_or(pruv__t_o, pruv__v_o, d)
+        pruv_abi_unwrap_or__typed(pruv__t_o, pruv__v_o, d)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -166,6 +166,6 @@ pub fn unwrap_or(o: ::std::option::Option<i64>, d: i64) -> i64 {
 pub fn res_code(r: ::std::result::Result<i64, i64>) -> i64 {
     unsafe {
         let (pruv__t_r, pruv__v_r): (i64, i64) = match r { Ok(v) => (1, v), Err(v) => (0, v) };
-        pruv_abi_res_code(pruv__t_r, pruv__v_r)
+        pruv_abi_res_code__typed(pruv__t_r, pruv__v_r)
     }
 }

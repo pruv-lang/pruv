@@ -145,7 +145,7 @@ start:
   ret %pruv_t_pruv_g3_t_4_Pair_2_i_b %t1
 }
 
-define internal %pruv_t_pruv_g3_t_4_Pair_2_i_b @build__pruv_entry(i64 %p.a, i1 %p.b) {
+define internal %pruv_t_pruv_g3_t_4_Pair_2_i_b @build__pruv_entry(i64 %p.a, i1 %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -167,6 +167,20 @@ entry:
   ret void
 }
 
+define void @pruv_abi_build__typed(i64 %a.a, i64 %a.b, ptr %out) alwaysinline {
+entry:
+  %c.b = icmp ne i64 %a.b, 0
+  %r = call %pruv_t_pruv_g3_t_4_Pair_2_i_b @build__pruv_entry(i64 %a.a, i1 %c.b)
+  %w.1 = extractvalue %pruv_t_pruv_g3_t_4_Pair_2_i_b %r, 0
+  %w.2 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.1, ptr %w.2
+  %w.3 = extractvalue %pruv_t_pruv_g3_t_4_Pair_2_i_b %r, 1
+  %w.4 = zext i1 %w.3 to i64
+  %w.5 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.4, ptr %w.5
+  ret void
+}
+
 define internal %pruv_t_pruv_g3_t_4_Pair_2_b_i @swap_ib__pruv_body(%pruv_t_pruv_g3_t_4_Pair_2_i_b %p.p) alwaysinline {
 entry:
   br label %start
@@ -175,7 +189,7 @@ start:
   ret %pruv_t_pruv_g3_t_4_Pair_2_b_i %t1
 }
 
-define internal %pruv_t_pruv_g3_t_4_Pair_2_b_i @swap_ib__pruv_entry(%pruv_t_pruv_g3_t_4_Pair_2_i_b %p.p) {
+define internal %pruv_t_pruv_g3_t_4_Pair_2_b_i @swap_ib__pruv_entry(%pruv_t_pruv_g3_t_4_Pair_2_i_b %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -184,6 +198,26 @@ start:
 }
 
 define void @pruv_abi_swap_ib(ptr %a.p, ptr %out) {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = insertvalue %pruv_t_pruv_g3_t_4_Pair_2_i_b zeroinitializer, i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.p, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ne i64 %w.5, 0
+  %w.7 = insertvalue %pruv_t_pruv_g3_t_4_Pair_2_i_b %w.3, i1 %w.6, 1
+  %r = call %pruv_t_pruv_g3_t_4_Pair_2_b_i @swap_ib__pruv_entry(%pruv_t_pruv_g3_t_4_Pair_2_i_b %w.7)
+  %w.8 = extractvalue %pruv_t_pruv_g3_t_4_Pair_2_b_i %r, 0
+  %w.9 = zext i1 %w.8 to i64
+  %w.10 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.9, ptr %w.10
+  %w.11 = extractvalue %pruv_t_pruv_g3_t_4_Pair_2_b_i %r, 1
+  %w.12 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.11, ptr %w.12
+  ret void
+}
+
+define void @pruv_abi_swap_ib__typed(ptr %a.p, ptr %out) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load i64, ptr %w.1

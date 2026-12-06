@@ -150,13 +150,13 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_get_res(p0: i64, p1: i64) -> Pruv__Tagged;
+    fn pruv_abi_get_res__typed(p0: i64, p1: i64) -> Pruv__Tagged;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn get_res(a: i64, b: i64) -> ::std::result::Result<i64, i64> {
     unsafe {
-        let pruv__out = pruv_abi_get_res(a, b);
+        let pruv__out = pruv_abi_get_res__typed(a, b);
         if pruv__out.tag != 0 { Ok(pruv__out.value) } else { Err(pruv__out.value) }
     }
 }

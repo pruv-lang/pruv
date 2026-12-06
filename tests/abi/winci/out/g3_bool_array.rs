@@ -155,7 +155,7 @@ pub mod pruv_owned {
 extern "C" {
     fn pruv_abi_first_bool__typed(p0: *const u8, p1: i64) -> i64;
     fn pruv_abi_head_opt__typed(p0: *const u8, p1: i64, p2: *mut i64);
-    fn pruv_abi_fill_bool(p0: i64, p1: i64, p2: *mut Pruv__ArrayBool);
+    fn pruv_abi_fill_bool__typed(p0: i64, p1: i64, p2: *mut Pruv__ArrayBool);
     fn pruv_check_bool(p0: *const u8, p1: i64);
     fn pruv_runtime_rust_allocator_v2();
 }
@@ -181,7 +181,7 @@ pub fn fill_bool(n: i64, v: bool) -> ::std::vec::Vec<bool> {
     unsafe {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         let mut pruv__out = Pruv__ArrayBool { data: ::std::ptr::null_mut(), len: 0 };
-        pruv_abi_fill_bool(n, v as i64, &mut pruv__out);
+        pruv_abi_fill_bool__typed(n, v as i64, &mut pruv__out);
         pruv_check_bool(pruv__out.data, pruv__out.len);
         if pruv__out.len > 0 { ::std::vec::Vec::from_raw_parts(pruv__out.data as *mut bool, pruv__out.len as usize, pruv__out.len as usize) } else { ::std::vec::Vec::new() }
     }

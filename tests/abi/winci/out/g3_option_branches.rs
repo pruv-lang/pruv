@@ -156,12 +156,12 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_opt_bool(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_some_bool(p0: i64, p1: *mut i64);
-    fn pruv_abi_none_bool(p0: *mut i64);
-    fn pruv_abi_flag(p0: *const i64) -> i64;
-    fn pruv_abi_opt_point(p0: *const i64, p1: *mut i64);
-    fn pruv_abi_opt_res(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_opt_bool__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_some_bool__typed(p0: i64, p1: *mut i64);
+    fn pruv_abi_none_bool__typed(p0: *mut i64);
+    fn pruv_abi_flag__typed(p0: *const i64) -> i64;
+    fn pruv_abi_opt_point__typed(p0: *const i64, p1: *mut i64);
+    fn pruv_abi_opt_res__typed(p0: *const i64, p1: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -170,7 +170,7 @@ pub fn opt_bool(x: ::std::option::Option<bool>) -> ::std::option::Option<bool> {
         let mut pruv__w_x = [0i64; 2];
         match x { Some(pruv__b1) => { pruv__w_x[0] = 1; pruv__w_x[1] = (pruv__b1) as i64; } None => { pruv__w_x[0] = 0; } }
         let mut pruv__out = [0i64; 2];
-        pruv_abi_opt_bool(pruv__w_x.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_opt_bool__typed(pruv__w_x.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some((pruv__out[1] != 0)) } else { None })
     }
 }
@@ -179,7 +179,7 @@ pub fn opt_bool(x: ::std::option::Option<bool>) -> ::std::option::Option<bool> {
 pub fn some_bool(b: bool) -> ::std::option::Option<bool> {
     unsafe {
         let mut pruv__out = [0i64; 2];
-        pruv_abi_some_bool(b as i64, pruv__out.as_mut_ptr());
+        pruv_abi_some_bool__typed(b as i64, pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some((pruv__out[1] != 0)) } else { None })
     }
 }
@@ -188,7 +188,7 @@ pub fn some_bool(b: bool) -> ::std::option::Option<bool> {
 pub fn none_bool() -> ::std::option::Option<bool> {
     unsafe {
         let mut pruv__out = [0i64; 2];
-        pruv_abi_none_bool(pruv__out.as_mut_ptr());
+        pruv_abi_none_bool__typed(pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some((pruv__out[1] != 0)) } else { None })
     }
 }
@@ -198,7 +198,7 @@ pub fn flag(o: ::std::option::Option<bool>) -> bool {
     unsafe {
         let mut pruv__w_o = [0i64; 2];
         match o { Some(pruv__b1) => { pruv__w_o[0] = 1; pruv__w_o[1] = (pruv__b1) as i64; } None => { pruv__w_o[0] = 0; } }
-        pruv_abi_flag(pruv__w_o.as_ptr()) != 0
+        pruv_abi_flag__typed(pruv__w_o.as_ptr()) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -208,7 +208,7 @@ pub fn opt_point(o: ::std::option::Option<Point>) -> ::std::option::Option<Point
         let mut pruv__w_o = [0i64; 3];
         match o { Some(pruv__b1) => { pruv__w_o[0] = 1; pruv__w_o[1] = pruv__b1.x; pruv__w_o[2] = pruv__b1.y; } None => { pruv__w_o[0] = 0; } }
         let mut pruv__out = [0i64; 3];
-        pruv_abi_opt_point(pruv__w_o.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_opt_point__typed(pruv__w_o.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some(Point { x: pruv__out[1], y: pruv__out[2] }) } else { None })
     }
 }
@@ -219,7 +219,7 @@ pub fn opt_res(o: ::std::option::Option<::std::result::Result<i64, i64>>) -> ::s
         let mut pruv__w_o = [0i64; 3];
         match o { Some(pruv__b1) => { pruv__w_o[0] = 1; match pruv__b1 { Ok(pruv__b2) => { pruv__w_o[1] = 1; pruv__w_o[2] = pruv__b2; } Err(pruv__b2) => { pruv__w_o[1] = 0; pruv__w_o[2] = pruv__b2; } } } None => { pruv__w_o[0] = 0; } }
         let mut pruv__out = [0i64; 3];
-        pruv_abi_opt_res(pruv__w_o.as_ptr(), pruv__out.as_mut_ptr());
+        pruv_abi_opt_res__typed(pruv__w_o.as_ptr(), pruv__out.as_mut_ptr());
         (if pruv__out[0] != 0 { Some((if pruv__out[1] != 0 { Ok(pruv__out[2]) } else { Err(pruv__out[2]) })) } else { None })
     }
 }

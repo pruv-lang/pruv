@@ -571,6 +571,91 @@ valid.p.ok:
   ret i64 %r
 }
 
+define i64 @pruv_abi_read__typed(ptr %a.p) alwaysinline {
+entry:
+  %tag.p = load i64, ptr %a.p
+  %valid.p = icmp ult i64 %tag.p, 8
+  br i1 %valid.p, label %valid.p.ok, label %valid.p.bad
+valid.p.bad:
+  call void @pruv_panic_repr(i64 %tag.p, ptr @.str.4)
+  unreachable
+valid.p.ok:
+  %empty.p = alloca { ptr, i64, i64 }
+  store { ptr, i64, i64 } zeroinitializer, ptr %empty.p
+  %active.p.1 = icmp eq i64 %tag.p, 1
+  %field.p.1.0 = getelementptr %pruv_v_Packet__Text, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e1$002e0 = select i1 %active.p.1, ptr %field.p.1.0, ptr %empty.p
+  %active.p.2 = icmp eq i64 %tag.p, 2
+  %field.p.2.0 = getelementptr %pruv_v_Packet__Bytes, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e2$002e0 = select i1 %active.p.2, ptr %field.p.2.0, ptr %empty.p
+  %active.p.3 = icmp eq i64 %tag.p, 3
+  %field.p.3.0 = getelementptr %pruv_v_Packet__Numbers, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e3$002e0 = select i1 %active.p.3, ptr %field.p.3.0, ptr %empty.p
+  %active.p.4 = icmp eq i64 %tag.p, 4
+  %field.p.4.0 = getelementptr %pruv_v_Packet__Flags, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e4$002e0 = select i1 %active.p.4, ptr %field.p.4.0, ptr %empty.p
+  %active.p.5 = icmp eq i64 %tag.p, 5
+  %field.p.5.0 = getelementptr %pruv_v_Packet__Items, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e5$002e0 = select i1 %active.p.5, ptr %field.p.5.0, ptr %empty.p
+  %active.p.6 = icmp eq i64 %tag.p, 6
+  %field.p.6.0 = getelementptr %pruv_v_Packet__Record, ptr %a.p, i32 0, i32 1
+  %field.p.6.0.0 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 0
+  %field.p.6.0.1 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 1
+  %field.p.6.0.2 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 2
+  %a.$0025field$002ep$002e6$002e0$002e0 = select i1 %active.p.6, ptr %field.p.6.0.0, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e1 = select i1 %active.p.6, ptr %field.p.6.0.1, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e2 = select i1 %active.p.6, ptr %field.p.6.0.2, ptr %empty.p
+  %active.p.7 = icmp eq i64 %tag.p, 7
+  %field.p.7.0 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e7$002e0 = select i1 %active.p.7, ptr %field.p.7.0, ptr %empty.p
+  %field.p.7.1 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 2
+  %a.$0025field$002ep$002e7$002e1 = select i1 %active.p.7, ptr %field.p.7.1, ptr %empty.p
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e1$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e2$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e3$002e0, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
+  %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
+  %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
+  %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
+  %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
+  %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
+  %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
+  call void @pruv_check_bool(ptr %d.$0025field$002ep$002e4$002e0, i64 %n.$0025field$002ep$002e4$002e0)
+  %d.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %np.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 1
+  %n.$0025field$002ep$002e5$002e0 = load i64, ptr %np.$0025field$002ep$002e5$002e0
+  br label %scan.start.$0025field$002ep$002e5$002e0
+  scan.start.$0025field$002ep$002e5$002e0:
+  br label %scan.$0025field$002ep$002e5$002e0
+  scan.$0025field$002ep$002e5$002e0:
+  %i.$0025field$002ep$002e5$002e0 = phi i64 [ 0, %scan.start.$0025field$002ep$002e5$002e0 ], [ %next.$0025field$002ep$002e5$002e0, %item.$0025field$002ep$002e5$002e0 ]
+  %end.$0025field$002ep$002e5$002e0 = icmp eq i64 %i.$0025field$002ep$002e5$002e0, %n.$0025field$002ep$002e5$002e0
+  br i1 %end.$0025field$002ep$002e5$002e0, label %done.$0025field$002ep$002e5$002e0, label %item.$0025field$002ep$002e5$002e0
+  item.$0025field$002ep$002e5$002e0:
+  %field.$0025field$002ep$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.$0025field$002ep$002e5$002e0.0, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.$0025field$002ep$002e5$002e0.1, i64 1, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
+  %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
+  %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
+  %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
+  br label %scan.$0025field$002ep$002e5$002e0
+  done.$0025field$002ep$002e5$002e0:
+  %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
+  %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
+  %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
+  %r = call i64 @read__pruv_body(ptr %a.p)
+  ret i64 %r
+}
+
 define internal i64 @overlap__pruv_body(ptr noalias nocapture %p.b.a, i64 %p.b.n, ptr noalias nocapture readonly %p.p) alwaysinline {
 entry:
   br label %start
@@ -581,6 +666,160 @@ start:
 }
 
 define i64 @pruv_abi_overlap(ptr %a.b.a, i64 %a.b.n, ptr %a.p) {
+entry:
+  %tag.p = load i64, ptr %a.p
+  %valid.p = icmp ult i64 %tag.p, 8
+  br i1 %valid.p, label %valid.p.ok, label %valid.p.bad
+valid.p.bad:
+  call void @pruv_panic_repr(i64 %tag.p, ptr @.str.4)
+  unreachable
+valid.p.ok:
+  %empty.p = alloca { ptr, i64, i64 }
+  store { ptr, i64, i64 } zeroinitializer, ptr %empty.p
+  %active.p.1 = icmp eq i64 %tag.p, 1
+  %field.p.1.0 = getelementptr %pruv_v_Packet__Text, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e1$002e0 = select i1 %active.p.1, ptr %field.p.1.0, ptr %empty.p
+  %active.p.2 = icmp eq i64 %tag.p, 2
+  %field.p.2.0 = getelementptr %pruv_v_Packet__Bytes, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e2$002e0 = select i1 %active.p.2, ptr %field.p.2.0, ptr %empty.p
+  %active.p.3 = icmp eq i64 %tag.p, 3
+  %field.p.3.0 = getelementptr %pruv_v_Packet__Numbers, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e3$002e0 = select i1 %active.p.3, ptr %field.p.3.0, ptr %empty.p
+  %active.p.4 = icmp eq i64 %tag.p, 4
+  %field.p.4.0 = getelementptr %pruv_v_Packet__Flags, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e4$002e0 = select i1 %active.p.4, ptr %field.p.4.0, ptr %empty.p
+  %active.p.5 = icmp eq i64 %tag.p, 5
+  %field.p.5.0 = getelementptr %pruv_v_Packet__Items, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e5$002e0 = select i1 %active.p.5, ptr %field.p.5.0, ptr %empty.p
+  %active.p.6 = icmp eq i64 %tag.p, 6
+  %field.p.6.0 = getelementptr %pruv_v_Packet__Record, ptr %a.p, i32 0, i32 1
+  %field.p.6.0.0 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 0
+  %field.p.6.0.1 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 1
+  %field.p.6.0.2 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 2
+  %a.$0025field$002ep$002e6$002e0$002e0 = select i1 %active.p.6, ptr %field.p.6.0.0, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e1 = select i1 %active.p.6, ptr %field.p.6.0.1, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e2 = select i1 %active.p.6, ptr %field.p.6.0.2, ptr %empty.p
+  %active.p.7 = icmp eq i64 %tag.p, 7
+  %field.p.7.0 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e7$002e0 = select i1 %active.p.7, ptr %field.p.7.0, ptr %empty.p
+  %field.p.7.1 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 2
+  %a.$0025field$002ep$002e7$002e1 = select i1 %active.p.7, ptr %field.p.7.1, ptr %empty.p
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e1$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e2$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e3$002e0, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.7)
+  unreachable
+len.ok.0:
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
+  %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
+  %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
+  %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
+  %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
+  %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
+  %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
+  call void @pruv_check_bool(ptr %d.$0025field$002ep$002e4$002e0, i64 %n.$0025field$002ep$002e4$002e0)
+  %d.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %np.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 1
+  %n.$0025field$002ep$002e5$002e0 = load i64, ptr %np.$0025field$002ep$002e5$002e0
+  br label %scan.start.$0025field$002ep$002e5$002e0
+  scan.start.$0025field$002ep$002e5$002e0:
+  br label %scan.$0025field$002ep$002e5$002e0
+  scan.$0025field$002ep$002e5$002e0:
+  %i.$0025field$002ep$002e5$002e0 = phi i64 [ 0, %scan.start.$0025field$002ep$002e5$002e0 ], [ %next.$0025field$002ep$002e5$002e0, %item.$0025field$002ep$002e5$002e0 ]
+  %end.$0025field$002ep$002e5$002e0 = icmp eq i64 %i.$0025field$002ep$002e5$002e0, %n.$0025field$002ep$002e5$002e0
+  br i1 %end.$0025field$002ep$002e5$002e0, label %done.$0025field$002ep$002e5$002e0, label %item.$0025field$002ep$002e5$002e0
+  item.$0025field$002ep$002e5$002e0:
+  %field.$0025field$002ep$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.$0025field$002ep$002e5$002e0.0, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.$0025field$002ep$002e5$002e0.1, i64 1, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
+  %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
+  %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
+  %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
+  br label %scan.$0025field$002ep$002e5$002e0
+  done.$0025field$002ep$002e5$002e0:
+  %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
+  %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
+  %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
+  %d.overlap.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %np.overlap.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 1
+  %n.overlap.$0025field$002ep$002e5$002e0 = load i64, ptr %np.overlap.$0025field$002ep$002e5$002e0
+  br label %scan.start.overlap.$0025field$002ep$002e5$002e0
+  scan.start.overlap.$0025field$002ep$002e5$002e0:
+  br label %scan.overlap.$0025field$002ep$002e5$002e0
+  scan.overlap.$0025field$002ep$002e5$002e0:
+  %i.overlap.$0025field$002ep$002e5$002e0 = phi i64 [ 0, %scan.start.overlap.$0025field$002ep$002e5$002e0 ], [ %next.overlap.$0025field$002ep$002e5$002e0, %latch.overlap.$0025field$002ep$002e5$002e0 ]
+  %end.overlap.$0025field$002ep$002e5$002e0 = icmp eq i64 %i.overlap.$0025field$002ep$002e5$002e0, %n.overlap.$0025field$002ep$002e5$002e0
+  br i1 %end.overlap.$0025field$002ep$002e5$002e0, label %done.overlap.$0025field$002ep$002e5$002e0, label %item.overlap.$0025field$002ep$002e5$002e0
+  item.overlap.$0025field$002ep$002e5$002e0:
+  %field.overlap.$0025field$002ep$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.overlap.$0025field$002ep$002e5$002e0, i64 %i.overlap.$0025field$002ep$002e5$002e0, i32 0
+  %field.overlap.$0025field$002ep$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.overlap.$0025field$002ep$002e5$002e0, i64 %i.overlap.$0025field$002ep$002e5$002e0, i32 1
+  %field.overlap.$0025field$002ep$002e5$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.$0025field$002ep$002e5$002e0.1
+  %field.overlap.$0025field$002ep$002e5$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.$0025field$002ep$002e5$002e0.1.ov, 0
+  %field.overlap.$0025field$002ep$002e5$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.$0025field$002ep$002e5$002e0.1.ov, 2
+  %ovf.overlap.$0025field$002ep$002e5$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.$0025field$002ep$002e5$002e0.1.od, i64 %field.overlap.$0025field$002ep$002e5$002e0.1.oc, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
+  br i1 %ovf.overlap.$0025field$002ep$002e5$002e0.1.0, label %ovf.overlap.$0025field$002ep$002e5$002e0.1.0.bad, label %ovf.overlap.$0025field$002ep$002e5$002e0.1.0.ok
+  ovf.overlap.$0025field$002ep$002e5$002e0.1.0.bad:
+  call void @pruv_panic_requires(ptr @.str.5, ptr @.str.6)
+  unreachable
+  ovf.overlap.$0025field$002ep$002e5$002e0.1.0.ok:
+  br label %latch.overlap.$0025field$002ep$002e5$002e0
+  latch.overlap.$0025field$002ep$002e5$002e0:
+  %next.overlap.$0025field$002ep$002e5$002e0 = add i64 %i.overlap.$0025field$002ep$002e5$002e0, 1
+  br label %scan.overlap.$0025field$002ep$002e5$002e0
+  done.overlap.$0025field$002ep$002e5$002e0:
+  %buf.$0025field$002ep$002e1$002e0 = load ptr, ptr %a.$0025field$002ep$002e1$002e0
+  %cp.$0025field$002ep$002e1$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e1$002e0 = load i64, ptr %cp.$0025field$002ep$002e1$002e0
+  %buf.$0025field$002ep$002e2$002e0 = load ptr, ptr %a.$0025field$002ep$002e2$002e0
+  %cp.$0025field$002ep$002e2$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e2$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e2$002e0 = load i64, ptr %cp.$0025field$002ep$002e2$002e0
+  %buf.$0025field$002ep$002e3$002e0 = load ptr, ptr %a.$0025field$002ep$002e3$002e0
+  %cp.$0025field$002ep$002e3$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e3$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e3$002e0 = load i64, ptr %cp.$0025field$002ep$002e3$002e0
+  %buf.$0025field$002ep$002e4$002e0 = load ptr, ptr %a.$0025field$002ep$002e4$002e0
+  %cp.$0025field$002ep$002e4$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e4$002e0 = load i64, ptr %cp.$0025field$002ep$002e4$002e0
+  %buf.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %cp.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e5$002e0 = load i64, ptr %cp.$0025field$002ep$002e5$002e0
+  %buf.$0025field$002ep$002e6$002e0$002e1 = load ptr, ptr %a.$0025field$002ep$002e6$002e0$002e1
+  %cp.$0025field$002ep$002e6$002e0$002e1 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1, i32 0, i32 2
+  %cap.$0025field$002ep$002e6$002e0$002e1 = load i64, ptr %cp.$0025field$002ep$002e6$002e0$002e1
+  %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.p, i64 48, i64 1)
+  %ov.1 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e1$002e0, i64 %cap.$0025field$002ep$002e1$002e0, i64 1)
+  %ov.2 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e2$002e0, i64 %cap.$0025field$002ep$002e2$002e0, i64 1)
+  %ov.3 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e3$002e0, i64 %cap.$0025field$002ep$002e3$002e0, i64 8)
+  %ov.4 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e4$002e0, i64 %cap.$0025field$002ep$002e4$002e0, i64 1)
+  %ov.5 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e5$002e0, i64 %cap.$0025field$002ep$002e5$002e0, i64 40)
+  %ov.6 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e6$002e0$002e1, i64 %cap.$0025field$002ep$002e6$002e0$002e1, i64 1)
+  %ov.or.1 = or i1 %ov.0, %ov.1
+  %ov.or.2 = or i1 %ov.or.1, %ov.2
+  %ov.or.3 = or i1 %ov.or.2, %ov.3
+  %ov.or.4 = or i1 %ov.or.3, %ov.4
+  %ov.or.5 = or i1 %ov.or.4, %ov.5
+  %ov.or.6 = or i1 %ov.or.5, %ov.6
+  br i1 %ov.or.6, label %ovl.bad, label %ovl.ok
+ovl.bad:
+  call void @pruv_panic_requires(ptr @.str.5, ptr @.str.6)
+  unreachable
+ovl.ok:
+  %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %a.p)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_overlap__typed(ptr %a.b.a, i64 %a.b.n, ptr %a.p) alwaysinline {
 entry:
   %tag.p = load i64, ptr %a.p
   %valid.p = icmp ult i64 %tag.p, 8
@@ -921,6 +1160,15 @@ entry:
   ret void
 }
 
+define void @pruv_abi_make__typed(i64 %a.k, ptr %out) alwaysinline {
+entry:
+  %result.buf = alloca %pruv_t_Packet
+  call void @make__pruv_body(ptr %result.buf, i64 %a.k)
+  %result.value = load %pruv_t_Packet, ptr %result.buf
+  store %pruv_t_Packet %result.value, ptr %out
+  ret void
+}
+
 define internal i64 @discard__pruv_body(ptr %p.p) alwaysinline {
 entry:
   br label %start
@@ -931,6 +1179,105 @@ start:
 }
 
 define i64 @pruv_abi_discard(ptr %a.p) {
+entry:
+  %tag.p = load i64, ptr %a.p
+  %valid.p = icmp ult i64 %tag.p, 8
+  br i1 %valid.p, label %valid.p.ok, label %valid.p.bad
+valid.p.bad:
+  call void @pruv_panic_repr(i64 %tag.p, ptr @.str.4)
+  unreachable
+valid.p.ok:
+  %empty.p = alloca { ptr, i64, i64 }
+  store { ptr, i64, i64 } zeroinitializer, ptr %empty.p
+  %active.p.1 = icmp eq i64 %tag.p, 1
+  %field.p.1.0 = getelementptr %pruv_v_Packet__Text, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e1$002e0 = select i1 %active.p.1, ptr %field.p.1.0, ptr %empty.p
+  %active.p.2 = icmp eq i64 %tag.p, 2
+  %field.p.2.0 = getelementptr %pruv_v_Packet__Bytes, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e2$002e0 = select i1 %active.p.2, ptr %field.p.2.0, ptr %empty.p
+  %active.p.3 = icmp eq i64 %tag.p, 3
+  %field.p.3.0 = getelementptr %pruv_v_Packet__Numbers, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e3$002e0 = select i1 %active.p.3, ptr %field.p.3.0, ptr %empty.p
+  %active.p.4 = icmp eq i64 %tag.p, 4
+  %field.p.4.0 = getelementptr %pruv_v_Packet__Flags, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e4$002e0 = select i1 %active.p.4, ptr %field.p.4.0, ptr %empty.p
+  %active.p.5 = icmp eq i64 %tag.p, 5
+  %field.p.5.0 = getelementptr %pruv_v_Packet__Items, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e5$002e0 = select i1 %active.p.5, ptr %field.p.5.0, ptr %empty.p
+  %active.p.6 = icmp eq i64 %tag.p, 6
+  %field.p.6.0 = getelementptr %pruv_v_Packet__Record, ptr %a.p, i32 0, i32 1
+  %field.p.6.0.0 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 0
+  %field.p.6.0.1 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 1
+  %field.p.6.0.2 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 2
+  %a.$0025field$002ep$002e6$002e0$002e0 = select i1 %active.p.6, ptr %field.p.6.0.0, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e1 = select i1 %active.p.6, ptr %field.p.6.0.1, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e2 = select i1 %active.p.6, ptr %field.p.6.0.2, ptr %empty.p
+  %active.p.7 = icmp eq i64 %tag.p, 7
+  %field.p.7.0 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e7$002e0 = select i1 %active.p.7, ptr %field.p.7.0, ptr %empty.p
+  %field.p.7.1 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 2
+  %a.$0025field$002ep$002e7$002e1 = select i1 %active.p.7, ptr %field.p.7.1, ptr %empty.p
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e1$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e2$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e3$002e0, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
+  %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
+  %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
+  %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
+  %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
+  %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
+  %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
+  call void @pruv_check_bool(ptr %d.$0025field$002ep$002e4$002e0, i64 %n.$0025field$002ep$002e4$002e0)
+  %d.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %np.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 1
+  %n.$0025field$002ep$002e5$002e0 = load i64, ptr %np.$0025field$002ep$002e5$002e0
+  br label %scan.start.$0025field$002ep$002e5$002e0
+  scan.start.$0025field$002ep$002e5$002e0:
+  br label %scan.$0025field$002ep$002e5$002e0
+  scan.$0025field$002ep$002e5$002e0:
+  %i.$0025field$002ep$002e5$002e0 = phi i64 [ 0, %scan.start.$0025field$002ep$002e5$002e0 ], [ %next.$0025field$002ep$002e5$002e0, %item.$0025field$002ep$002e5$002e0 ]
+  %end.$0025field$002ep$002e5$002e0 = icmp eq i64 %i.$0025field$002ep$002e5$002e0, %n.$0025field$002ep$002e5$002e0
+  br i1 %end.$0025field$002ep$002e5$002e0, label %done.$0025field$002ep$002e5$002e0, label %item.$0025field$002ep$002e5$002e0
+  item.$0025field$002ep$002e5$002e0:
+  %field.$0025field$002ep$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.$0025field$002ep$002e5$002e0.0, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.$0025field$002ep$002e5$002e0.1, i64 1, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
+  %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
+  %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
+  %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
+  br label %scan.$0025field$002ep$002e5$002e0
+  done.$0025field$002ep$002e5$002e0:
+  %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
+  %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
+  %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.$0025field$002ep$002e1$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e1$002e0, ptr %a.$0025field$002ep$002e1$002e0, i64 1)
+  %handoff.slot.$0025field$002ep$002e2$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e2$002e0, ptr %a.$0025field$002ep$002e2$002e0, i64 1)
+  %handoff.slot.$0025field$002ep$002e3$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e3$002e0, ptr %a.$0025field$002ep$002e3$002e0, i64 8)
+  %handoff.slot.$0025field$002ep$002e4$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e4$002e0, ptr %a.$0025field$002ep$002e4$002e0, i64 1)
+  %handoff.slot.$0025field$002ep$002e5$002e0 = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.$0025field$002ep$002e5$002e0, ptr %a.$0025field$002ep$002e5$002e0, i64 40, ptr @pruv_vdrop__Item)
+  %handoff.slot.$0025field$002ep$002e6$002e0$002e1 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e6$002e0$002e1, ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1)
+  %r = call i64 @discard__pruv_body(ptr %a.p)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
+define i64 @pruv_abi_discard__typed(ptr %a.p) alwaysinline {
 entry:
   %tag.p = load i64, ptr %a.p
   %valid.p = icmp ult i64 %tag.p, 8
@@ -1040,7 +1387,7 @@ start:
   ret void
 }
 
-define internal void @keep__pruv_entry(ptr %out, ptr %p.p, i1 %p.ok) {
+define internal void @keep__pruv_entry(ptr %out, ptr %p.p, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -1159,6 +1506,109 @@ valid.p.ok:
   ret void
 }
 
+define void @pruv_abi_keep__typed(ptr %a.p, i64 %a.ok, ptr %out) alwaysinline {
+entry:
+  %tag.p = load i64, ptr %a.p
+  %valid.p = icmp ult i64 %tag.p, 8
+  br i1 %valid.p, label %valid.p.ok, label %valid.p.bad
+valid.p.bad:
+  call void @pruv_panic_repr(i64 %tag.p, ptr @.str.4)
+  unreachable
+valid.p.ok:
+  %empty.p = alloca { ptr, i64, i64 }
+  store { ptr, i64, i64 } zeroinitializer, ptr %empty.p
+  %active.p.1 = icmp eq i64 %tag.p, 1
+  %field.p.1.0 = getelementptr %pruv_v_Packet__Text, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e1$002e0 = select i1 %active.p.1, ptr %field.p.1.0, ptr %empty.p
+  %active.p.2 = icmp eq i64 %tag.p, 2
+  %field.p.2.0 = getelementptr %pruv_v_Packet__Bytes, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e2$002e0 = select i1 %active.p.2, ptr %field.p.2.0, ptr %empty.p
+  %active.p.3 = icmp eq i64 %tag.p, 3
+  %field.p.3.0 = getelementptr %pruv_v_Packet__Numbers, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e3$002e0 = select i1 %active.p.3, ptr %field.p.3.0, ptr %empty.p
+  %active.p.4 = icmp eq i64 %tag.p, 4
+  %field.p.4.0 = getelementptr %pruv_v_Packet__Flags, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e4$002e0 = select i1 %active.p.4, ptr %field.p.4.0, ptr %empty.p
+  %active.p.5 = icmp eq i64 %tag.p, 5
+  %field.p.5.0 = getelementptr %pruv_v_Packet__Items, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e5$002e0 = select i1 %active.p.5, ptr %field.p.5.0, ptr %empty.p
+  %active.p.6 = icmp eq i64 %tag.p, 6
+  %field.p.6.0 = getelementptr %pruv_v_Packet__Record, ptr %a.p, i32 0, i32 1
+  %field.p.6.0.0 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 0
+  %field.p.6.0.1 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 1
+  %field.p.6.0.2 = getelementptr %pruv_t_Item, ptr %field.p.6.0, i32 0, i32 2
+  %a.$0025field$002ep$002e6$002e0$002e0 = select i1 %active.p.6, ptr %field.p.6.0.0, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e1 = select i1 %active.p.6, ptr %field.p.6.0.1, ptr %empty.p
+  %a.$0025field$002ep$002e6$002e0$002e2 = select i1 %active.p.6, ptr %field.p.6.0.2, ptr %empty.p
+  %active.p.7 = icmp eq i64 %tag.p, 7
+  %field.p.7.0 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 1
+  %a.$0025field$002ep$002e7$002e0 = select i1 %active.p.7, ptr %field.p.7.0, ptr %empty.p
+  %field.p.7.1 = getelementptr %pruv_v_Packet__Scalar, ptr %a.p, i32 0, i32 2
+  %a.$0025field$002ep$002e7$002e1 = select i1 %active.p.7, ptr %field.p.7.1, ptr %empty.p
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e1$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e2$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e3$002e0, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
+  %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
+  %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
+  %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
+  %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
+  %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
+  %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
+  call void @pruv_check_bool(ptr %d.$0025field$002ep$002e4$002e0, i64 %n.$0025field$002ep$002e4$002e0)
+  %d.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %np.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 1
+  %n.$0025field$002ep$002e5$002e0 = load i64, ptr %np.$0025field$002ep$002e5$002e0
+  br label %scan.start.$0025field$002ep$002e5$002e0
+  scan.start.$0025field$002ep$002e5$002e0:
+  br label %scan.$0025field$002ep$002e5$002e0
+  scan.$0025field$002ep$002e5$002e0:
+  %i.$0025field$002ep$002e5$002e0 = phi i64 [ 0, %scan.start.$0025field$002ep$002e5$002e0 ], [ %next.$0025field$002ep$002e5$002e0, %item.$0025field$002ep$002e5$002e0 ]
+  %end.$0025field$002ep$002e5$002e0 = icmp eq i64 %i.$0025field$002ep$002e5$002e0, %n.$0025field$002ep$002e5$002e0
+  br i1 %end.$0025field$002ep$002e5$002e0, label %done.$0025field$002ep$002e5$002e0, label %item.$0025field$002ep$002e5$002e0
+  item.$0025field$002ep$002e5$002e0:
+  %field.$0025field$002ep$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.$0025field$002ep$002e5$002e0.0, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.$0025field$002ep$002e5$002e0, i64 %i.$0025field$002ep$002e5$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.$0025field$002ep$002e5$002e0.1, i64 1, i64 1)
+  %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
+  %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
+  %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
+  %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
+  br label %scan.$0025field$002ep$002e5$002e0
+  done.$0025field$002ep$002e5$002e0:
+  %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
+  %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
+  %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
+  %c.ok = icmp ne i64 %a.ok, 0
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.$0025field$002ep$002e1$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e1$002e0, ptr %a.$0025field$002ep$002e1$002e0, i64 1)
+  %handoff.slot.$0025field$002ep$002e2$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e2$002e0, ptr %a.$0025field$002ep$002e2$002e0, i64 1)
+  %handoff.slot.$0025field$002ep$002e3$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e3$002e0, ptr %a.$0025field$002ep$002e3$002e0, i64 8)
+  %handoff.slot.$0025field$002ep$002e4$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e4$002e0, ptr %a.$0025field$002ep$002e4$002e0, i64 1)
+  %handoff.slot.$0025field$002ep$002e5$002e0 = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.$0025field$002ep$002e5$002e0, ptr %a.$0025field$002ep$002e5$002e0, i64 40, ptr @pruv_vdrop__Item)
+  %handoff.slot.$0025field$002ep$002e6$002e0$002e1 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e6$002e0$002e1, ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1)
+  %result.buf = alloca %pruv_t_Packet
+  call void @keep__pruv_entry(ptr %result.buf, ptr %a.p, i1 %c.ok)
+  %result.value = load %pruv_t_Packet, ptr %result.buf
+  store %pruv_t_Packet %result.value, ptr %out
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret void
+}
+
 define internal i64 @take_pair__pruv_body(ptr %p.first, ptr %p.second, i1 %p.ok) alwaysinline {
 entry:
   br label %start
@@ -1169,7 +1619,7 @@ start:
   ret i64 %t1
 }
 
-define internal i64 @take_pair__pruv_entry(ptr %p.first, ptr %p.second, i1 %p.ok) {
+define internal i64 @take_pair__pruv_entry(ptr %p.first, ptr %p.second, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -1186,6 +1636,197 @@ ok.1:
 }
 
 define i64 @pruv_abi_take_pair(ptr %a.first, ptr %a.second, i64 %a.ok) {
+entry:
+  %tag.first = load i64, ptr %a.first
+  %valid.first = icmp ult i64 %tag.first, 8
+  br i1 %valid.first, label %valid.first.ok, label %valid.first.bad
+valid.first.bad:
+  call void @pruv_panic_repr(i64 %tag.first, ptr @.str.4)
+  unreachable
+valid.first.ok:
+  %empty.first = alloca { ptr, i64, i64 }
+  store { ptr, i64, i64 } zeroinitializer, ptr %empty.first
+  %active.first.1 = icmp eq i64 %tag.first, 1
+  %field.first.1.0 = getelementptr %pruv_v_Packet__Text, ptr %a.first, i32 0, i32 1
+  %a.$0025field$002efirst$002e1$002e0 = select i1 %active.first.1, ptr %field.first.1.0, ptr %empty.first
+  %active.first.2 = icmp eq i64 %tag.first, 2
+  %field.first.2.0 = getelementptr %pruv_v_Packet__Bytes, ptr %a.first, i32 0, i32 1
+  %a.$0025field$002efirst$002e2$002e0 = select i1 %active.first.2, ptr %field.first.2.0, ptr %empty.first
+  %active.first.3 = icmp eq i64 %tag.first, 3
+  %field.first.3.0 = getelementptr %pruv_v_Packet__Numbers, ptr %a.first, i32 0, i32 1
+  %a.$0025field$002efirst$002e3$002e0 = select i1 %active.first.3, ptr %field.first.3.0, ptr %empty.first
+  %active.first.4 = icmp eq i64 %tag.first, 4
+  %field.first.4.0 = getelementptr %pruv_v_Packet__Flags, ptr %a.first, i32 0, i32 1
+  %a.$0025field$002efirst$002e4$002e0 = select i1 %active.first.4, ptr %field.first.4.0, ptr %empty.first
+  %active.first.5 = icmp eq i64 %tag.first, 5
+  %field.first.5.0 = getelementptr %pruv_v_Packet__Items, ptr %a.first, i32 0, i32 1
+  %a.$0025field$002efirst$002e5$002e0 = select i1 %active.first.5, ptr %field.first.5.0, ptr %empty.first
+  %active.first.6 = icmp eq i64 %tag.first, 6
+  %field.first.6.0 = getelementptr %pruv_v_Packet__Record, ptr %a.first, i32 0, i32 1
+  %field.first.6.0.0 = getelementptr %pruv_t_Item, ptr %field.first.6.0, i32 0, i32 0
+  %field.first.6.0.1 = getelementptr %pruv_t_Item, ptr %field.first.6.0, i32 0, i32 1
+  %field.first.6.0.2 = getelementptr %pruv_t_Item, ptr %field.first.6.0, i32 0, i32 2
+  %a.$0025field$002efirst$002e6$002e0$002e0 = select i1 %active.first.6, ptr %field.first.6.0.0, ptr %empty.first
+  %a.$0025field$002efirst$002e6$002e0$002e1 = select i1 %active.first.6, ptr %field.first.6.0.1, ptr %empty.first
+  %a.$0025field$002efirst$002e6$002e0$002e2 = select i1 %active.first.6, ptr %field.first.6.0.2, ptr %empty.first
+  %active.first.7 = icmp eq i64 %tag.first, 7
+  %field.first.7.0 = getelementptr %pruv_v_Packet__Scalar, ptr %a.first, i32 0, i32 1
+  %a.$0025field$002efirst$002e7$002e0 = select i1 %active.first.7, ptr %field.first.7.0, ptr %empty.first
+  %field.first.7.1 = getelementptr %pruv_v_Packet__Scalar, ptr %a.first, i32 0, i32 2
+  %a.$0025field$002efirst$002e7$002e1 = select i1 %active.first.7, ptr %field.first.7.1, ptr %empty.first
+  %tag.second = load i64, ptr %a.second
+  %valid.second = icmp ult i64 %tag.second, 8
+  br i1 %valid.second, label %valid.second.ok, label %valid.second.bad
+valid.second.bad:
+  call void @pruv_panic_repr(i64 %tag.second, ptr @.str.4)
+  unreachable
+valid.second.ok:
+  %empty.second = alloca { ptr, i64, i64 }
+  store { ptr, i64, i64 } zeroinitializer, ptr %empty.second
+  %active.second.1 = icmp eq i64 %tag.second, 1
+  %field.second.1.0 = getelementptr %pruv_v_Packet__Text, ptr %a.second, i32 0, i32 1
+  %a.$0025field$002esecond$002e1$002e0 = select i1 %active.second.1, ptr %field.second.1.0, ptr %empty.second
+  %active.second.2 = icmp eq i64 %tag.second, 2
+  %field.second.2.0 = getelementptr %pruv_v_Packet__Bytes, ptr %a.second, i32 0, i32 1
+  %a.$0025field$002esecond$002e2$002e0 = select i1 %active.second.2, ptr %field.second.2.0, ptr %empty.second
+  %active.second.3 = icmp eq i64 %tag.second, 3
+  %field.second.3.0 = getelementptr %pruv_v_Packet__Numbers, ptr %a.second, i32 0, i32 1
+  %a.$0025field$002esecond$002e3$002e0 = select i1 %active.second.3, ptr %field.second.3.0, ptr %empty.second
+  %active.second.4 = icmp eq i64 %tag.second, 4
+  %field.second.4.0 = getelementptr %pruv_v_Packet__Flags, ptr %a.second, i32 0, i32 1
+  %a.$0025field$002esecond$002e4$002e0 = select i1 %active.second.4, ptr %field.second.4.0, ptr %empty.second
+  %active.second.5 = icmp eq i64 %tag.second, 5
+  %field.second.5.0 = getelementptr %pruv_v_Packet__Items, ptr %a.second, i32 0, i32 1
+  %a.$0025field$002esecond$002e5$002e0 = select i1 %active.second.5, ptr %field.second.5.0, ptr %empty.second
+  %active.second.6 = icmp eq i64 %tag.second, 6
+  %field.second.6.0 = getelementptr %pruv_v_Packet__Record, ptr %a.second, i32 0, i32 1
+  %field.second.6.0.0 = getelementptr %pruv_t_Item, ptr %field.second.6.0, i32 0, i32 0
+  %field.second.6.0.1 = getelementptr %pruv_t_Item, ptr %field.second.6.0, i32 0, i32 1
+  %field.second.6.0.2 = getelementptr %pruv_t_Item, ptr %field.second.6.0, i32 0, i32 2
+  %a.$0025field$002esecond$002e6$002e0$002e0 = select i1 %active.second.6, ptr %field.second.6.0.0, ptr %empty.second
+  %a.$0025field$002esecond$002e6$002e0$002e1 = select i1 %active.second.6, ptr %field.second.6.0.1, ptr %empty.second
+  %a.$0025field$002esecond$002e6$002e0$002e2 = select i1 %active.second.6, ptr %field.second.6.0.2, ptr %empty.second
+  %active.second.7 = icmp eq i64 %tag.second, 7
+  %field.second.7.0 = getelementptr %pruv_v_Packet__Scalar, ptr %a.second, i32 0, i32 1
+  %a.$0025field$002esecond$002e7$002e0 = select i1 %active.second.7, ptr %field.second.7.0, ptr %empty.second
+  %field.second.7.1 = getelementptr %pruv_v_Packet__Scalar, ptr %a.second, i32 0, i32 2
+  %a.$0025field$002esecond$002e7$002e1 = select i1 %active.second.7, ptr %field.second.7.1, ptr %empty.second
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002efirst$002e1$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002efirst$002e2$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002efirst$002e3$002e0, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002efirst$002e4$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002efirst$002e5$002e0, i64 40, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002efirst$002e6$002e0$002e1, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002esecond$002e1$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002esecond$002e2$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002esecond$002e3$002e0, i64 8, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002esecond$002e4$002e0, i64 1, i64 1)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002esecond$002e5$002e0, i64 40, i64 8)
+  call void @pruv_owned_check_v1(ptr %a.$0025field$002esecond$002e6$002e0$002e1, i64 1, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002efirst$002e6$002e0$002e0, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002efirst$002e7$002e1, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002esecond$002e6$002e0$002e0, i64 1)
+  call void @pruv_check_bool(ptr %a.$0025field$002esecond$002e7$002e1, i64 1)
+  %v.$0025field$002efirst$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002efirst$002e1$002e0
+  %d.$0025field$002efirst$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e1$002e0, 0
+  %n.$0025field$002efirst$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e1$002e0, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002efirst$002e1$002e0, i64 %n.$0025field$002efirst$002e1$002e0)
+  %v.$0025field$002efirst$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002efirst$002e4$002e0
+  %d.$0025field$002efirst$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e4$002e0, 0
+  %n.$0025field$002efirst$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e4$002e0, 1
+  call void @pruv_check_bool(ptr %d.$0025field$002efirst$002e4$002e0, i64 %n.$0025field$002efirst$002e4$002e0)
+  %d.$0025field$002efirst$002e5$002e0 = load ptr, ptr %a.$0025field$002efirst$002e5$002e0
+  %np.$0025field$002efirst$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002efirst$002e5$002e0, i32 0, i32 1
+  %n.$0025field$002efirst$002e5$002e0 = load i64, ptr %np.$0025field$002efirst$002e5$002e0
+  br label %scan.start.$0025field$002efirst$002e5$002e0
+  scan.start.$0025field$002efirst$002e5$002e0:
+  br label %scan.$0025field$002efirst$002e5$002e0
+  scan.$0025field$002efirst$002e5$002e0:
+  %i.$0025field$002efirst$002e5$002e0 = phi i64 [ 0, %scan.start.$0025field$002efirst$002e5$002e0 ], [ %next.$0025field$002efirst$002e5$002e0, %item.$0025field$002efirst$002e5$002e0 ]
+  %end.$0025field$002efirst$002e5$002e0 = icmp eq i64 %i.$0025field$002efirst$002e5$002e0, %n.$0025field$002efirst$002e5$002e0
+  br i1 %end.$0025field$002efirst$002e5$002e0, label %done.$0025field$002efirst$002e5$002e0, label %item.$0025field$002efirst$002e5$002e0
+  item.$0025field$002efirst$002e5$002e0:
+  %field.$0025field$002efirst$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.$0025field$002efirst$002e5$002e0, i64 %i.$0025field$002efirst$002e5$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.$0025field$002efirst$002e5$002e0.0, i64 1)
+  %field.$0025field$002efirst$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.$0025field$002efirst$002e5$002e0, i64 %i.$0025field$002efirst$002e5$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.$0025field$002efirst$002e5$002e0.1, i64 1, i64 1)
+  %field.$0025field$002efirst$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002efirst$002e5$002e0.1
+  %field.$0025field$002efirst$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002efirst$002e5$002e0.1.v, 0
+  %field.$0025field$002efirst$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002efirst$002e5$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.$0025field$002efirst$002e5$002e0.1.d, i64 %field.$0025field$002efirst$002e5$002e0.1.n)
+  %next.$0025field$002efirst$002e5$002e0 = add i64 %i.$0025field$002efirst$002e5$002e0, 1
+  br label %scan.$0025field$002efirst$002e5$002e0
+  done.$0025field$002efirst$002e5$002e0:
+  %v.$0025field$002efirst$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002efirst$002e6$002e0$002e1
+  %d.$0025field$002efirst$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e6$002e0$002e1, 0
+  %n.$0025field$002efirst$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e6$002e0$002e1, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002efirst$002e6$002e0$002e1, i64 %n.$0025field$002efirst$002e6$002e0$002e1)
+  %v.$0025field$002esecond$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002esecond$002e1$002e0
+  %d.$0025field$002esecond$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e1$002e0, 0
+  %n.$0025field$002esecond$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e1$002e0, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002esecond$002e1$002e0, i64 %n.$0025field$002esecond$002e1$002e0)
+  %v.$0025field$002esecond$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002esecond$002e4$002e0
+  %d.$0025field$002esecond$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e4$002e0, 0
+  %n.$0025field$002esecond$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e4$002e0, 1
+  call void @pruv_check_bool(ptr %d.$0025field$002esecond$002e4$002e0, i64 %n.$0025field$002esecond$002e4$002e0)
+  %d.$0025field$002esecond$002e5$002e0 = load ptr, ptr %a.$0025field$002esecond$002e5$002e0
+  %np.$0025field$002esecond$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002esecond$002e5$002e0, i32 0, i32 1
+  %n.$0025field$002esecond$002e5$002e0 = load i64, ptr %np.$0025field$002esecond$002e5$002e0
+  br label %scan.start.$0025field$002esecond$002e5$002e0
+  scan.start.$0025field$002esecond$002e5$002e0:
+  br label %scan.$0025field$002esecond$002e5$002e0
+  scan.$0025field$002esecond$002e5$002e0:
+  %i.$0025field$002esecond$002e5$002e0 = phi i64 [ 0, %scan.start.$0025field$002esecond$002e5$002e0 ], [ %next.$0025field$002esecond$002e5$002e0, %item.$0025field$002esecond$002e5$002e0 ]
+  %end.$0025field$002esecond$002e5$002e0 = icmp eq i64 %i.$0025field$002esecond$002e5$002e0, %n.$0025field$002esecond$002e5$002e0
+  br i1 %end.$0025field$002esecond$002e5$002e0, label %done.$0025field$002esecond$002e5$002e0, label %item.$0025field$002esecond$002e5$002e0
+  item.$0025field$002esecond$002e5$002e0:
+  %field.$0025field$002esecond$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.$0025field$002esecond$002e5$002e0, i64 %i.$0025field$002esecond$002e5$002e0, i32 0
+  call void @pruv_check_bool(ptr %field.$0025field$002esecond$002e5$002e0.0, i64 1)
+  %field.$0025field$002esecond$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.$0025field$002esecond$002e5$002e0, i64 %i.$0025field$002esecond$002e5$002e0, i32 1
+  call void @pruv_owned_check_v1(ptr %field.$0025field$002esecond$002e5$002e0.1, i64 1, i64 1)
+  %field.$0025field$002esecond$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002esecond$002e5$002e0.1
+  %field.$0025field$002esecond$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002esecond$002e5$002e0.1.v, 0
+  %field.$0025field$002esecond$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002esecond$002e5$002e0.1.v, 1
+  call void @pruv_check_utf8(ptr %field.$0025field$002esecond$002e5$002e0.1.d, i64 %field.$0025field$002esecond$002e5$002e0.1.n)
+  %next.$0025field$002esecond$002e5$002e0 = add i64 %i.$0025field$002esecond$002e5$002e0, 1
+  br label %scan.$0025field$002esecond$002e5$002e0
+  done.$0025field$002esecond$002e5$002e0:
+  %v.$0025field$002esecond$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002esecond$002e6$002e0$002e1
+  %d.$0025field$002esecond$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e6$002e0$002e1, 0
+  %n.$0025field$002esecond$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e6$002e0$002e1, 1
+  call void @pruv_check_utf8(ptr %d.$0025field$002esecond$002e6$002e0$002e1, i64 %n.$0025field$002esecond$002e6$002e0$002e1)
+  %c.ok = icmp ne i64 %a.ok, 0
+  %handoff.prev = load ptr, ptr @pruv_handoffs
+  %handoff.slot.$0025field$002efirst$002e1$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002efirst$002e1$002e0, ptr %a.$0025field$002efirst$002e1$002e0, i64 1)
+  %handoff.slot.$0025field$002efirst$002e2$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002efirst$002e2$002e0, ptr %a.$0025field$002efirst$002e2$002e0, i64 1)
+  %handoff.slot.$0025field$002efirst$002e3$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002efirst$002e3$002e0, ptr %a.$0025field$002efirst$002e3$002e0, i64 8)
+  %handoff.slot.$0025field$002efirst$002e4$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002efirst$002e4$002e0, ptr %a.$0025field$002efirst$002e4$002e0, i64 1)
+  %handoff.slot.$0025field$002efirst$002e5$002e0 = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.$0025field$002efirst$002e5$002e0, ptr %a.$0025field$002efirst$002e5$002e0, i64 40, ptr @pruv_vdrop__Item)
+  %handoff.slot.$0025field$002efirst$002e6$002e0$002e1 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002efirst$002e6$002e0$002e1, ptr %a.$0025field$002efirst$002e6$002e0$002e1, i64 1)
+  %handoff.slot.$0025field$002esecond$002e1$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002esecond$002e1$002e0, ptr %a.$0025field$002esecond$002e1$002e0, i64 1)
+  %handoff.slot.$0025field$002esecond$002e2$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002esecond$002e2$002e0, ptr %a.$0025field$002esecond$002e2$002e0, i64 1)
+  %handoff.slot.$0025field$002esecond$002e3$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002esecond$002e3$002e0, ptr %a.$0025field$002esecond$002e3$002e0, i64 8)
+  %handoff.slot.$0025field$002esecond$002e4$002e0 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002esecond$002e4$002e0, ptr %a.$0025field$002esecond$002e4$002e0, i64 1)
+  %handoff.slot.$0025field$002esecond$002e5$002e0 = alloca %pruv.record
+  call void @pruv_record_begin(ptr %handoff.slot.$0025field$002esecond$002e5$002e0, ptr %a.$0025field$002esecond$002e5$002e0, i64 40, ptr @pruv_vdrop__Item)
+  %handoff.slot.$0025field$002esecond$002e6$002e0$002e1 = alloca %pruv.handoff
+  call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002esecond$002e6$002e0$002e1, ptr %a.$0025field$002esecond$002e6$002e0$002e1, i64 1)
+  %r = call i64 @take_pair__pruv_entry(ptr %a.first, ptr %a.second, i1 %c.ok)
+  store ptr %handoff.prev, ptr @pruv_handoffs
+  ret i64 %r
+}
+
+define i64 @pruv_abi_take_pair__typed(ptr %a.first, ptr %a.second, i64 %a.ok) alwaysinline {
 entry:
   %tag.first = load i64, ptr %a.first
   %valid.first = icmp ult i64 %tag.first, 8

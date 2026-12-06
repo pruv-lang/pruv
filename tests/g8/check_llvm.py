@@ -57,7 +57,7 @@ def compile_py(src, flags, ll, bindings):
     assert not errors, (src, flags, [vars(e) for e in errors])
 
 
-def structural(src, mode, flags, text, bind, names):
+def structural(src, mode, flags, text, bind, names, typed_entries=True):
     definitions = re.findall(r"^define ([^\n]+)", text, re.M)
     for name in names:
         stem = "pruv_m_f_2_3_std_%d_%s" % (len(name), name)
@@ -71,8 +71,11 @@ def structural(src, mode, flags, text, bind, names):
         if flags and name in ("clamp_i64", "abs_i64", "sum_i64", "array_max_i64"):
             assert any("__pruv_entry(" in line for line in own), name
     exported = re.findall(r"^define (?!internal\b|private\b)[^\n@]*@([^ (]+)\(", text, re.M)
-    assert sorted(exported) == sorted("pruv_abi_" + n for n in public_names(src)), (src, exported)
-    assert sorted(re.findall(r'    fn (pruv_abi_\w+)\(', bind)) == sorted(exported), src
+    raw = ["pruv_abi_" + n for n in public_names(src)]
+    bound = [name + "__typed" for name in raw] if typed_entries else raw
+    expected_exports = raw + bound if typed_entries else raw
+    assert sorted(exported) == sorted(expected_exports), (src, exported)
+    assert sorted(re.findall(r'    fn (pruv_abi_\w+)\(', bind)) == sorted(bound), src
     if flags:
         assert "call void @pruv_panic_oob(" in text
         assert "call void @pruv_panic_arith(" in text
@@ -128,7 +131,7 @@ def main(argv):
             if args.vs_py:
                 pyll, pybind = work / "py.ll", work / "py.rs"
                 compile_py(src, flags, pyll, pybind)
-                structural(src, mode, flags, pyll.read_text(), pybind.read_text(), names)
+                structural(src, mode, flags, pyll.read_text(), pybind.read_text(), names, typed_entries=False)
                 same = pyll.read_bytes() == rsll.read_bytes() and pybind.read_bytes() == rsbind.read_bytes()
                 if same:
                     byte_equal += 1

@@ -186,6 +186,12 @@ entry:
   ret i8 %r
 }
 
+define i8 @pruv_abi_min_u8__typed(i8 %a.a, i8 %a.b) alwaysinline {
+entry:
+  %r = call i8 @min_u8__pruv_body(i8 %a.a, i8 %a.b)
+  ret i8 %r
+}
+
 define internal i8 @max_u8__pruv_body(i8 %p.a, i8 %p.b) alwaysinline {
 entry:
   br label %start
@@ -196,6 +202,12 @@ start:
 }
 
 define i8 @pruv_abi_max_u8(i8 %a.a, i8 %a.b) {
+entry:
+  %r = call i8 @max_u8__pruv_body(i8 %a.a, i8 %a.b)
+  ret i8 %r
+}
+
+define i8 @pruv_abi_max_u8__typed(i8 %a.a, i8 %a.b) alwaysinline {
 entry:
   %r = call i8 @max_u8__pruv_body(i8 %a.a, i8 %a.b)
   ret i8 %r
@@ -216,6 +228,12 @@ entry:
   ret i16 %r
 }
 
+define i16 @pruv_abi_min_u16__typed(i16 %a.a, i16 %a.b) alwaysinline {
+entry:
+  %r = call i16 @min_u16__pruv_body(i16 %a.a, i16 %a.b)
+  ret i16 %r
+}
+
 define internal i16 @max_u16__pruv_body(i16 %p.a, i16 %p.b) alwaysinline {
 entry:
   br label %start
@@ -226,6 +244,12 @@ start:
 }
 
 define i16 @pruv_abi_max_u16(i16 %a.a, i16 %a.b) {
+entry:
+  %r = call i16 @max_u16__pruv_body(i16 %a.a, i16 %a.b)
+  ret i16 %r
+}
+
+define i16 @pruv_abi_max_u16__typed(i16 %a.a, i16 %a.b) alwaysinline {
 entry:
   %r = call i16 @max_u16__pruv_body(i16 %a.a, i16 %a.b)
   ret i16 %r
@@ -246,6 +270,12 @@ entry:
   ret i32 %r
 }
 
+define i32 @pruv_abi_min_u32__typed(i32 %a.a, i32 %a.b) alwaysinline {
+entry:
+  %r = call i32 @min_u32__pruv_body(i32 %a.a, i32 %a.b)
+  ret i32 %r
+}
+
 define internal i32 @max_u32__pruv_body(i32 %p.a, i32 %p.b) alwaysinline {
 entry:
   br label %start
@@ -256,6 +286,12 @@ start:
 }
 
 define i32 @pruv_abi_max_u32(i32 %a.a, i32 %a.b) {
+entry:
+  %r = call i32 @max_u32__pruv_body(i32 %a.a, i32 %a.b)
+  ret i32 %r
+}
+
+define i32 @pruv_abi_max_u32__typed(i32 %a.a, i32 %a.b) alwaysinline {
 entry:
   %r = call i32 @max_u32__pruv_body(i32 %a.a, i32 %a.b)
   ret i32 %r
@@ -276,6 +312,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_min_u64__typed(i64 %a.a, i64 %a.b) alwaysinline {
+entry:
+  %r = call i64 @min_u64__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
 define internal i64 @max_u64__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
 entry:
   br label %start
@@ -286,6 +328,12 @@ start:
 }
 
 define i64 @pruv_abi_max_u64(i64 %a.a, i64 %a.b) {
+entry:
+  %r = call i64 @max_u64__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_max_u64__typed(i64 %a.a, i64 %a.b) alwaysinline {
 entry:
   %r = call i64 @max_u64__pruv_body(i64 %a.a, i64 %a.b)
   ret i64 %r
@@ -306,6 +354,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_min_usize__typed(i64 %a.a, i64 %a.b) alwaysinline {
+entry:
+  %r = call i64 @min_usize__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
 define internal i64 @max_usize__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
 entry:
   br label %start
@@ -316,6 +370,12 @@ start:
 }
 
 define i64 @pruv_abi_max_usize(i64 %a.a, i64 %a.b) {
+entry:
+  %r = call i64 @max_usize__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_max_usize__typed(i64 %a.a, i64 %a.b) alwaysinline {
 entry:
   %r = call i64 @max_usize__pruv_body(i64 %a.a, i64 %a.b)
   ret i64 %r
@@ -336,6 +396,12 @@ entry:
   ret i8 %r
 }
 
+define i8 @pruv_abi_min_i8__typed(i8 %a.a, i8 %a.b) alwaysinline {
+entry:
+  %r = call i8 @min_i8__pruv_body(i8 %a.a, i8 %a.b)
+  ret i8 %r
+}
+
 define internal i8 @max_i8__pruv_body(i8 %p.a, i8 %p.b) alwaysinline {
 entry:
   br label %start
@@ -346,6 +412,12 @@ start:
 }
 
 define i8 @pruv_abi_max_i8(i8 %a.a, i8 %a.b) {
+entry:
+  %r = call i8 @max_i8__pruv_body(i8 %a.a, i8 %a.b)
+  ret i8 %r
+}
+
+define i8 @pruv_abi_max_i8__typed(i8 %a.a, i8 %a.b) alwaysinline {
 entry:
   %r = call i8 @max_i8__pruv_body(i8 %a.a, i8 %a.b)
   ret i8 %r
@@ -366,6 +438,12 @@ entry:
   ret i16 %r
 }
 
+define i16 @pruv_abi_min_i16__typed(i16 %a.a, i16 %a.b) alwaysinline {
+entry:
+  %r = call i16 @min_i16__pruv_body(i16 %a.a, i16 %a.b)
+  ret i16 %r
+}
+
 define internal i16 @max_i16__pruv_body(i16 %p.a, i16 %p.b) alwaysinline {
 entry:
   br label %start
@@ -376,6 +454,12 @@ start:
 }
 
 define i16 @pruv_abi_max_i16(i16 %a.a, i16 %a.b) {
+entry:
+  %r = call i16 @max_i16__pruv_body(i16 %a.a, i16 %a.b)
+  ret i16 %r
+}
+
+define i16 @pruv_abi_max_i16__typed(i16 %a.a, i16 %a.b) alwaysinline {
 entry:
   %r = call i16 @max_i16__pruv_body(i16 %a.a, i16 %a.b)
   ret i16 %r
@@ -396,6 +480,12 @@ entry:
   ret i32 %r
 }
 
+define i32 @pruv_abi_min_i32__typed(i32 %a.a, i32 %a.b) alwaysinline {
+entry:
+  %r = call i32 @min_i32__pruv_body(i32 %a.a, i32 %a.b)
+  ret i32 %r
+}
+
 define internal i32 @max_i32__pruv_body(i32 %p.a, i32 %p.b) alwaysinline {
 entry:
   br label %start
@@ -406,6 +496,12 @@ start:
 }
 
 define i32 @pruv_abi_max_i32(i32 %a.a, i32 %a.b) {
+entry:
+  %r = call i32 @max_i32__pruv_body(i32 %a.a, i32 %a.b)
+  ret i32 %r
+}
+
+define i32 @pruv_abi_max_i32__typed(i32 %a.a, i32 %a.b) alwaysinline {
 entry:
   %r = call i32 @max_i32__pruv_body(i32 %a.a, i32 %a.b)
   ret i32 %r
@@ -426,6 +522,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_min_isize__typed(i64 %a.a, i64 %a.b) alwaysinline {
+entry:
+  %r = call i64 @min_isize__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
 define internal i64 @max_isize__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
 entry:
   br label %start
@@ -436,6 +538,12 @@ start:
 }
 
 define i64 @pruv_abi_max_isize(i64 %a.a, i64 %a.b) {
+entry:
+  %r = call i64 @max_isize__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_max_isize__typed(i64 %a.a, i64 %a.b) alwaysinline {
 entry:
   %r = call i64 @max_isize__pruv_body(i64 %a.a, i64 %a.b)
   ret i64 %r
@@ -461,6 +569,20 @@ start:
 }
 
 define void @pruv_abi_add_pair(i8 %a.a, i8 %a.b, ptr %out) {
+entry:
+  %r = call %pruv_t_Pruv__tup_2_u8_4_bool @add_pair__pruv_body(i8 %a.a, i8 %a.b)
+  %w.1 = extractvalue %pruv_t_Pruv__tup_2_u8_4_bool %r, 0
+  %w.2 = zext i8 %w.1 to i64
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue %pruv_t_Pruv__tup_2_u8_4_bool %r, 1
+  %w.5 = zext i1 %w.4 to i64
+  %w.6 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.5, ptr %w.6
+  ret void
+}
+
+define void @pruv_abi_add_pair__typed(i8 %a.a, i8 %a.b, ptr %out) alwaysinline {
 entry:
   %r = call %pruv_t_Pruv__tup_2_u8_4_bool @add_pair__pruv_body(i8 %a.a, i8 %a.b)
   %w.1 = extractvalue %pruv_t_Pruv__tup_2_u8_4_bool %r, 0
@@ -507,6 +629,20 @@ entry:
   ret void
 }
 
+define void @pruv_abi_sub_pair__typed(i32 %a.a, i32 %a.b, ptr %out) alwaysinline {
+entry:
+  %r = call %pruv_t_Pruv__tup_3_i32_4_bool @sub_pair__pruv_body(i32 %a.a, i32 %a.b)
+  %w.1 = extractvalue %pruv_t_Pruv__tup_3_i32_4_bool %r, 0
+  %w.2 = sext i32 %w.1 to i64
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue %pruv_t_Pruv__tup_3_i32_4_bool %r, 1
+  %w.5 = zext i1 %w.4 to i64
+  %w.6 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.5, ptr %w.6
+  ret void
+}
+
 define internal i64 @min_i64__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
 entry:
   br label %start
@@ -522,6 +658,12 @@ entry:
   ret i64 %r
 }
 
+define i64 @pruv_abi_min_i64__typed(i64 %a.a, i64 %a.b) alwaysinline {
+entry:
+  %r = call i64 @min_i64__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
 define internal i64 @max_i64__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
 entry:
   br label %start
@@ -532,6 +674,12 @@ start:
 }
 
 define i64 @pruv_abi_max_i64(i64 %a.a, i64 %a.b) {
+entry:
+  %r = call i64 @max_i64__pruv_body(i64 %a.a, i64 %a.b)
+  ret i64 %r
+}
+
+define i64 @pruv_abi_max_i64__typed(i64 %a.a, i64 %a.b) alwaysinline {
 entry:
   %r = call i64 @max_i64__pruv_body(i64 %a.a, i64 %a.b)
   ret i64 %r
@@ -609,6 +757,42 @@ enum.ok0:
   ret void
 }
 
+define void @pruv_abi_nested__typed(ptr %a.x, ptr %out) alwaysinline {
+entry:
+  %w.1 = getelementptr inbounds i64, ptr %a.x, i64 0
+  %w.2 = load i64, ptr %w.1
+  %w.3 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool zeroinitializer, i64 %w.2, 0
+  %w.4 = getelementptr inbounds i64, ptr %a.x, i64 1
+  %w.5 = load i64, ptr %w.4
+  %w.6 = icmp ule i64 %w.5, 1
+  %w.7 = icmp ne i64 %w.5, 0
+  %w.8 = insertvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.3, i1 %w.7, 1
+  %w.9 = insertvalue %pruv_t_Pruv__tup_28_Pruv____tup__3__i64__4__bool_2_u8 zeroinitializer, %pruv_t_Pruv__tup_3_i64_4_bool %w.8, 0
+  %w.10 = getelementptr inbounds i64, ptr %a.x, i64 2
+  %w.11 = load i64, ptr %w.10
+  %w.12 = trunc i64 %w.11 to i8
+  %w.13 = insertvalue %pruv_t_Pruv__tup_28_Pruv____tup__3__i64__4__bool_2_u8 %w.9, i8 %w.12, 1
+  br i1 %w.6, label %enum.ok0, label %enum.bad0
+enum.bad0:
+  call void @pruv_panic_repr(i64 %w.5, ptr @.str.0)
+  unreachable
+enum.ok0:
+  %r = call %pruv_t_Pruv__tup_28_Pruv____tup__3__i64__4__bool_2_u8 @nested__pruv_body(%pruv_t_Pruv__tup_28_Pruv____tup__3__i64__4__bool_2_u8 %w.13)
+  %w.14 = extractvalue %pruv_t_Pruv__tup_28_Pruv____tup__3__i64__4__bool_2_u8 %r, 0
+  %w.15 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.14, 0
+  %w.16 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.15, ptr %w.16
+  %w.17 = extractvalue %pruv_t_Pruv__tup_3_i64_4_bool %w.14, 1
+  %w.18 = zext i1 %w.17 to i64
+  %w.19 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 %w.18, ptr %w.19
+  %w.20 = extractvalue %pruv_t_Pruv__tup_28_Pruv____tup__3__i64__4__bool_2_u8 %r, 1
+  %w.21 = zext i8 %w.20 to i64
+  %w.22 = getelementptr inbounds i64, ptr %out, i64 2
+  store i64 %w.21, ptr %w.22
+  ret void
+}
+
 define internal i1 @same_units__pruv_body(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
 entry:
   br label %start
@@ -620,6 +804,31 @@ start:
 }
 
 define i64 @pruv_abi_same_units(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n) {
+entry:
+  %ln.or.0 = or i64 %a.a.n, %a.b.n
+  %ln.any = icmp ugt i64 %ln.or.0, 1099511627776
+  br i1 %ln.any, label %len.slow, label %len.ok
+len.slow:
+  %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.a.n, ptr @.str.1)
+  unreachable
+len.ok.0:
+  %ln.p1 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p1, label %len.bad.1, label %len.ok.1
+len.bad.1:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.1)
+  unreachable
+len.ok.1:
+  br label %len.ok
+len.ok:
+  %r = call i1 @same_units__pruv_body(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n)
+  %rz = zext i1 %r to i64
+  ret i64 %rz
+}
+
+define i64 @pruv_abi_same_units__typed(ptr %a.a.a, i64 %a.a.n, ptr %a.b.a, i64 %a.b.n) alwaysinline {
 entry:
   %ln.or.0 = or i64 %a.a.n, %a.b.n
   %ln.any = icmp ugt i64 %ln.or.0, 1099511627776

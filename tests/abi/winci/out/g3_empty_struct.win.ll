@@ -92,7 +92,7 @@ start:
   ret %pruv_t_Marker %p.m
 }
 
-define internal %pruv_t_Marker @marker_id__pruv_entry(%pruv_t_Marker %p.m) {
+define internal %pruv_t_Marker @marker_id__pruv_entry(%pruv_t_Marker %p.m) alwaysinline {
 entry:
   br label %start
 start:
@@ -108,6 +108,14 @@ entry:
   ret void
 }
 
+define void @pruv_abi_marker_id__typed(ptr %a.m, ptr %out) alwaysinline {
+entry:
+  %r = call %pruv_t_Marker @marker_id__pruv_entry(%pruv_t_Marker zeroinitializer)
+  %w.1 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 0, ptr %w.1
+  ret void
+}
+
 define internal %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 @hold_marker__pruv_body(%pruv_t_Marker %p.m) alwaysinline {
 entry:
   br label %start
@@ -116,7 +124,7 @@ start:
   ret %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 %t1
 }
 
-define internal %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 @hold_marker__pruv_entry(%pruv_t_Marker %p.m) {
+define internal %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 @hold_marker__pruv_entry(%pruv_t_Marker %p.m) alwaysinline {
 entry:
   br label %start
 start:
@@ -125,6 +133,15 @@ start:
 }
 
 define void @pruv_abi_hold_marker(ptr %a.m, ptr %out) {
+entry:
+  %r = call %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 @hold_marker__pruv_entry(%pruv_t_Marker zeroinitializer)
+  %w.1 = extractvalue %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 %r, 0
+  %w.2 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 0, ptr %w.2
+  ret void
+}
+
+define void @pruv_abi_hold_marker__typed(ptr %a.m, ptr %out) alwaysinline {
 entry:
   %r = call %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 @hold_marker__pruv_entry(%pruv_t_Marker zeroinitializer)
   %w.1 = extractvalue %pruv_t_pruv_g3_t_6_Holder_1_n6_Marker_0 %r, 0
@@ -142,7 +159,7 @@ start:
   ret { i1, %pruv_t_Marker } %t2
 }
 
-define internal { i1, %pruv_t_Marker } @some_marker__pruv_entry(%pruv_t_Marker %p.m) {
+define internal { i1, %pruv_t_Marker } @some_marker__pruv_entry(%pruv_t_Marker %p.m) alwaysinline {
 entry:
   br label %start
 start:
@@ -163,6 +180,19 @@ entry:
   ret void
 }
 
+define void @pruv_abi_some_marker__typed(ptr %a.m, ptr %out) alwaysinline {
+entry:
+  %r = call { i1, %pruv_t_Marker } @some_marker__pruv_entry(%pruv_t_Marker zeroinitializer)
+  %w.1 = extractvalue { i1, %pruv_t_Marker } %r, 0
+  %w.2 = zext i1 %w.1 to i64
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue { i1, %pruv_t_Marker } %r, 1
+  %w.5 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 0, ptr %w.5
+  ret void
+}
+
 define internal { i1, %pruv_t_Marker } @no_marker__pruv_body() alwaysinline {
 entry:
   br label %start
@@ -170,7 +200,7 @@ start:
   ret { i1, %pruv_t_Marker } zeroinitializer
 }
 
-define internal { i1, %pruv_t_Marker } @no_marker__pruv_entry() {
+define internal { i1, %pruv_t_Marker } @no_marker__pruv_entry() alwaysinline {
 entry:
   br label %start
 start:
@@ -179,6 +209,19 @@ start:
 }
 
 define void @pruv_abi_no_marker(ptr %out) {
+entry:
+  %r = call { i1, %pruv_t_Marker } @no_marker__pruv_entry()
+  %w.1 = extractvalue { i1, %pruv_t_Marker } %r, 0
+  %w.2 = zext i1 %w.1 to i64
+  %w.3 = getelementptr inbounds i64, ptr %out, i64 0
+  store i64 %w.2, ptr %w.3
+  %w.4 = extractvalue { i1, %pruv_t_Marker } %r, 1
+  %w.5 = getelementptr inbounds i64, ptr %out, i64 1
+  store i64 0, ptr %w.5
+  ret void
+}
+
+define void @pruv_abi_no_marker__typed(ptr %out) alwaysinline {
 entry:
   %r = call { i1, %pruv_t_Marker } @no_marker__pruv_entry()
   %w.1 = extractvalue { i1, %pruv_t_Marker } %r, 0

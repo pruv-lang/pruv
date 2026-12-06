@@ -156,7 +156,7 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_bump(p0: *const i64, p1: i64, p2: *mut i64);
+    fn pruv_abi_bump__typed(p0: *const i64, p1: i64, p2: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
@@ -166,7 +166,7 @@ pub fn bump(c: Cell, d: i64) -> Cell {
         match c.v { Some(pruv__b1) => { pruv__w_c[0] = 1; pruv__w_c[1] = pruv__b1; } None => { pruv__w_c[0] = 0; pruv__w_c[1] = 0; } }
         pruv__w_c[2] = c.n;
         let mut pruv__out = [0i64; 3];
-        pruv_abi_bump(pruv__w_c.as_ptr(), d, pruv__out.as_mut_ptr());
+        pruv_abi_bump__typed(pruv__w_c.as_ptr(), d, pruv__out.as_mut_ptr());
         Cell { v: (if pruv__out[0] != 0 { Some(pruv__out[1]) } else { None }), n: pruv__out[2] }
     }
 }

@@ -234,44 +234,44 @@ unsafe fn pruv__adopt_strings(raw: pruv_owned::PruvOwnedRaw) -> ::std::vec::Vec<
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_update(p0: *mut ::std::ffi::c_void) -> i64;
-    fn pruv_abi_read(p0: *mut ::std::ffi::c_void, p1: *const u8, p2: i64) -> i64;
-    fn pruv_abi_other(p0: *mut ::std::ffi::c_void, p1: *mut u8, p2: i64) -> i64;
-    fn pruv_abi_checked(p0: *mut ::std::ffi::c_void, p1: *mut pruv_owned::PruvOwnedRaw, p2: *const u8, p3: i64) -> i64;
-    fn pruv_abi_records(p0: *mut ::std::ffi::c_void, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_abi_update__typed(p0: *mut ::std::ffi::c_void) -> i64;
+    fn pruv_abi_read__typed(p0: *mut ::std::ffi::c_void, p1: *const u8, p2: i64) -> i64;
+    fn pruv_abi_other__typed(p0: *mut ::std::ffi::c_void, p1: *mut u8, p2: i64) -> i64;
+    fn pruv_abi_checked__typed(p0: *mut ::std::ffi::c_void, p1: *mut pruv_owned::PruvOwnedRaw, p2: *const u8, p3: i64) -> i64;
+    fn pruv_abi_records__typed(p0: *mut ::std::ffi::c_void, p1: *const pruv_owned::PruvOwnedRaw) -> i64;
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn update(st: &mut pruv_elements::State) -> i64 {
     unsafe {
-        pruv_abi_update((st as *mut pruv_elements::State).cast())
+        pruv_abi_update__typed((st as *mut pruv_elements::State).cast())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn read(st: &mut pruv_elements::State, b: &[u8]) -> i64 {
     unsafe {
-        pruv_abi_read((st as *mut pruv_elements::State).cast(), b.as_ptr(), b.len() as i64)
+        pruv_abi_read__typed((st as *mut pruv_elements::State).cast(), b.as_ptr(), b.len() as i64)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn other(st: &mut pruv_elements::State, b: &mut [u8]) -> i64 {
     unsafe {
-        pruv_abi_other((st as *mut pruv_elements::State).cast(), b.as_mut_ptr(), b.len() as i64)
+        pruv_abi_other__typed((st as *mut pruv_elements::State).cast(), b.as_mut_ptr(), b.len() as i64)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn checked(st: &mut pruv_elements::State, v: pruv_owned::PruvOwned<u8>, b: &[u8]) -> i64 {
     unsafe {
-        pruv_abi_checked((st as *mut pruv_elements::State).cast(), &mut v.into_raw(), b.as_ptr(), b.len() as i64)
+        pruv_abi_checked__typed((st as *mut pruv_elements::State).cast(), &mut v.into_raw(), b.as_ptr(), b.len() as i64)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn records(st: &mut pruv_elements::State, v: &pruv_owned::PruvOwned<pruv_elements::Item>) -> i64 {
     unsafe {
-        pruv_abi_records((st as *mut pruv_elements::State).cast(), v.as_raw())
+        pruv_abi_records__typed((st as *mut pruv_elements::State).cast(), v.as_raw())
     }
 }
