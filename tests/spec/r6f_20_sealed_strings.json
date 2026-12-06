@@ -6,17 +6,22 @@
     ],
     "exit": 0,
     "alloc_balance": true,
-    "alloc_adopted": 5,
+    "alloc_adopted": 0,
+    "alloc_taken": 3,
     "bindings_contains": [
-      "pruv__strings_view(pruv__w_s_field_0_src)",
-      "#[derive(Clone, Debug)]\npub struct Names { names:"
+      "let pruv__w_s_field_0 = s.names.view();",
+      "#[derive(Clone, Debug)]\npub struct Names { names:",
+      "pub struct Names { names: pruv_strings::PruvStrings }",
+      "names: pruv_strings::PruvStrings::from_pruv(",
+      "assert!(0 <= raw.len && raw.len <= raw.cap, \"pruv: bad Vec<String> length\");",
+      "assert!(raw.cap != 0 || raw.data.is_null(), \"pruv: owned capacity zero with data\");"
     ],
     "ll_absent": [
       "scan.start.s:",
       "vlen.ok.s:"
     ],
     "stdout_lines": [
-      "3 0"
+      "3 0 3 2"
     ],
     "flags_matrix": [
       [],
@@ -30,7 +35,7 @@
   },
   "gen_contains": [
     "#[derive(Clone, Debug)]\npub struct Names { names:",
-    "pub struct Names { names:",
+    "pub struct Names { names: ::std::vec::Vec<::std::string::String> }",
     "pub fn name_len(s: &Names"
   ],
   "gen_regex_absent": [

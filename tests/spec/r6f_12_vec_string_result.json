@@ -23,6 +23,7 @@
       "[\"abc\", \"end\", \"z\"] 0"
     ],
     "alloc_balance": true,
+    "alloc_taken": 3,
     "alloc_adopted": 7
   },
   "backend": "llvm"

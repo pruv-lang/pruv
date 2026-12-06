@@ -1797,7 +1797,7 @@ must_reject|tests/must_reject/r6g9_23_place_nonowned.pruv	4 cases: error type/in
 must_reject|tests/must_reject/r6g9_23_place_oob.pruv	4 cases: ok 4	VT=2c2560d2811a	Vt=1c7f7f4bf750	vT=86430e14cc65	vt=86430e14cc65
 must_reject|tests/must_reject/r6g9_23_place_read.pruv	4 cases: error type/immutable 4	VT=eeedf76ff91f	Vt=eeedf76ff91f	vT=eeedf76ff91f	vt=eeedf76ff91f
 must_reject|tests/must_reject/r6g9_23_take_from.pruv	4 cases: error type/borrow_signature 4	VT=ec2cd5d496e2	Vt=ec2cd5d496e2	vT=ec2cd5d496e2	vt=ec2cd5d496e2
-must_reject|tests/must_reject/r6g9_23_view_oob.pruv	4 cases: ok 4	VT=db1d83e6c3a4	Vt=f3615ee6cb9e	vT=3eea368a18ee	vt=357cf8addb42
+must_reject|tests/must_reject/r6g9_23_view_oob.pruv	4 cases: ok 4	VT=684d0df2e3d2	Vt=df1619427c86	vT=8d91ae027b8d	vt=309bb5c2ca4e
 must_reject|tests/must_reject/r6p19_arg.pruv	4 cases: error type/borrow_conflict 4	VT=6c7bf78af6ab	Vt=6c7bf78af6ab	vT=6c7bf78af6ab	vt=6c7bf78af6ab
 must_reject|tests/must_reject/r6p19_arg_order.pruv	4 cases: error type/borrow_conflict 4	VT=068fffd7295b	Vt=068fffd7295b	vT=068fffd7295b	vt=068fffd7295b
 must_reject|tests/must_reject/r6p19_array_result.pruv	4 cases: error type/foreign_signature 4	VT=67dd601412aa	Vt=67dd601412aa	vT=67dd601412aa	vt=67dd601412aa

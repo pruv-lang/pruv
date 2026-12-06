@@ -17,6 +17,7 @@
       ]
     ],
     "alloc_balance": true,
+    "alloc_taken": 4,
     "stdout_lines": [
       "5 0",
       "4",
