@@ -1,0 +1,86 @@
+// Pure decisions from Lair b7af0679, src/backend/share-store.ts.
+pub fn valid_meta(v: i64, id_match: i64, id_pattern: i64, session_str: i64, title_str: i64, public_title_str: i64, created_str: i64, expires_str: i64, expires_finite: i64, key_str: i64, key_pattern: i64, size_fin: i64, turns_fin: i64, files_fin: i64, masked_bool: i64, opens_fin: i64) -> i64
+  ensures (result == 1) == (v == 1 && id_match != 0 && id_pattern != 0 && session_str != 0 && title_str != 0 && public_title_str != 0 && created_str != 0 && expires_str != 0 && expires_finite != 0 && key_str != 0 && key_pattern != 0 && size_fin != 0 && turns_fin != 0 && files_fin != 0 && masked_bool != 0 && opens_fin != 0)
+  ensures (v != 1 || id_match == 0 || id_pattern == 0 || session_str == 0 || title_str == 0 || public_title_str == 0 || created_str == 0 || expires_str == 0 || expires_finite == 0 || key_str == 0 || key_pattern == 0 || size_fin == 0 || turns_fin == 0 || files_fin == 0 || masked_bool == 0 || opens_fin == 0) ==> result == 0
+{
+    if v == 1 && id_match != 0 && id_pattern != 0 && session_str != 0 && title_str != 0 && public_title_str != 0 && created_str != 0 && expires_str != 0 && expires_finite != 0 && key_str != 0 && key_pattern != 0 && size_fin != 0 && turns_fin != 0 && files_fin != 0 && masked_bool != 0 && opens_fin != 0 { return 1; }
+    return 0;
+}
+
+pub fn sweep_code(expires: i64, now: i64, has_session: i64) -> i64
+  ensures expires <= now ==> result == 1
+  ensures expires > now && has_session == 0 ==> result == 2
+  ensures expires > now && has_session != 0 ==> result == 0
+{
+    if expires <= now { return 1; }
+    if has_session == 0 { return 2; }
+    return 0;
+}
+
+pub fn list_keep(expires: i64, now: i64, filter_on: i64, session_match: i64) -> i64
+  ensures (result == 1) == ((filter_on == 0 || session_match != 0) && expires > now)
+  ensures !((filter_on == 0 || session_match != 0) && expires > now) ==> result == 0
+{
+    if (filter_on == 0 || session_match != 0) && expires > now { return 1; }
+    return 0;
+}
+
+fn push_sorted(take all: Vec<i64>, created: [i64], idrank: [i64], index: i64) -> Vec<i64> ! alloc
+  requires 0 <= index && index < len(created) && len(all) < 1099511627776
+  requires len(created) == len(idrank)
+  requires forall j in 0..len(all): 0 <= all[j] && all[j] < len(created)
+  ensures len(result) == len(all) + 1
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(created)
+{
+    let limit: i64 = len(all);
+    let mut at: i64 = limit;
+    let mut sorted: Vec<i64> = vec_push::<i64>(move all, index);
+    while at > 0
+      invariant 0 <= at && at <= limit && len(sorted) == limit + 1
+      invariant forall j in 0..len(sorted): 0 <= sorted[j] && sorted[j] < len(created)
+      decreases at
+    {
+        let previous: i64 = vec_get::<i64>(sorted, at - 1);
+        if created[previous] > created[index] || (created[previous] == created[index] && idrank[previous] <= idrank[index]) { return move sorted; }
+        let prior_at: i64 = replace(inout sorted[at], previous);
+        let prior_previous: i64 = replace(inout sorted[at - 1], index);
+        at = at - 1;
+    }
+    return move sorted;
+}
+
+pub fn list_order(created: [i64], idrank: [i64]) -> Vec<i64> ! alloc
+  requires len(created) == len(idrank) && len(created) <= 20000
+  ensures len(result) == len(created)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(created)
+{
+    let n: i64 = len(created);
+    let mut order: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout order, n);
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(order) == i
+      invariant forall j in 0..len(order): 0 <= order[j] && order[j] < n
+      decreases n - i
+    {
+        order = push_sorted(move order, created, idrank, i);
+        i = i + 1;
+    }
+    return move order;
+}
+
+pub fn expires_at(created: i64, days: i64) -> i64
+  requires days == 1 || days == 7 || days == 30
+  requires 0 <= created && created <= 9007199254740991
+  ensures result == created + days * 86400000
+{
+    return created + days * 86400000;
+}
+
+pub fn stale_name(is_revoked_file: i64, kind: i64, live: i64) -> i64
+  ensures (result == 1) == (is_revoked_file == 0 && (kind == 0 || live == 0))
+  ensures !(is_revoked_file == 0 && (kind == 0 || live == 0)) ==> result == 0
+{
+    if is_revoked_file == 0 && (kind == 0 || live == 0) { return 1; }
+    return 0;
+}
