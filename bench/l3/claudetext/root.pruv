@@ -1,0 +1,185 @@
+// LMAP-NM: Claude compaction failure reason, summary cut, message text and minimal summary argv
+// (src/backend/claude-compact.ts and claude-summary.ts at Lair d0be5789).
+// Host (not ported): JSON reads, WireError/wire, channelSettings, the child process, trim(), the cut note text.
+
+const LIM: i64 = 1073741824;
+
+// UTF-16 units of the prefix [0, result): a continuation byte adds 0, a lead byte >= 240 adds 2, else 1.
+// The cut stops before a code point that would pass `limit`, so a straddling astral code point is dropped (KD-2).
+fn cut_at(text: str, limit: i64) -> i64
+  requires 0 <= limit && limit <= 1000000 && len(text) <= LIM
+  ensures 0 <= result && result <= len(text)
+  ensures 2 * len(text) <= limit ==> result == len(text)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text) && 0 <= n && n <= limit && n <= 2 * i
+    decreases len(text) - i
+  {
+    let c: i64 = text[i];
+    if c >= 240 {
+      if n + 2 > limit {
+        break;
+      }
+      n = n + 2;
+    } else if c < 128 || c >= 192 {
+      if n + 1 > limit {
+        break;
+      }
+      n = n + 1;
+    }
+    i = i + 1;
+  }
+  return i;
+}
+
+// failureError (31-35): 0 no reason (empty), 1 raw contains `Not enough messages`, 2 error prefix
+pub fn compact_failure(raw: str) -> i64
+  requires len(raw) <= LIM
+  ensures 0 <= result && result <= 2
+  ensures len(raw) == 0 ==> result == 0
+  ensures result == 0 ==> len(raw) == 0
+  ensures len(raw) > 0 && len(raw) < 19 ==> result == 2
+{
+  if len(raw) == 0 {
+    return 0;
+  }
+  let needle: str = "Not enough messages";
+  let mut i: i64 = 0;
+  while i + 19 <= len(raw)
+    invariant 0 <= i && i <= len(raw)
+    decreases len(raw) - i
+  {
+    let mut k: i64 = 0;
+    while k < 19 && raw[i + k] == needle[k]
+      invariant 0 <= k && k <= 19 && i + 19 <= len(raw)
+      decreases 19 - k
+    {
+      k = k + 1;
+    }
+    if k == 19 {
+      return 1;
+    }
+    i = i + 1;
+  }
+  return 2;
+}
+
+// `raw.slice(0, 2000)` (the reason of the error prefix): whole code points (KD-2)
+pub fn compact_reason(raw: str) -> String ! alloc
+  requires len(raw) <= LIM
+  ensures len(result) <= len(raw)
+  ensures len(raw) <= 1000 && is_char_boundary(raw, 0) && is_char_boundary(raw, len(raw)) ==> len(result) == len(raw)
+{
+  let end: i64 = cut_at(raw, 2000);
+  let mut out: String = string_with_capacity(end);
+  if is_char_boundary(raw, 0) && is_char_boundary(raw, end) {
+    out = string_push_str(move out, subview(raw, 0, end));
+  }
+  return move out;
+}
+
+// summary cut (158-161) on the trimmed value: bytes kept of the first SUMMARY_LIMIT = 60000 UTF-16 units.
+// `value.length > 60000` is a cut exactly when keep < len(value).
+pub fn summary_keep(value: str) -> i64
+  requires len(value) <= LIM
+  ensures 0 <= result && result <= len(value)
+  ensures len(value) <= 30000 ==> result == len(value)
+{
+  return cut_at(value, 60000);
+}
+
+// messageText (38-44): kind 0 string content (`text`), 2 array (`joined` holds the kept blocks' texts, `lens[i]` is the byte
+// length of block i or -1 when skipped), other empty. The kept blocks are joined with a blank line.
+pub fn message_text(kind: i64, text: str, joined: str, lens: [i64]) -> String ! alloc
+  requires len(text) <= LIM && len(joined) <= LIM && len(lens) <= LIM
+  ensures kind == 0 ==> len(result) == len(text)
+  ensures kind != 0 && kind != 2 ==> len(result) == 0
+  ensures kind == 2 ==> len(result) <= len(joined) + 2 * len(lens)
+{
+  let mut out: String = string_with_capacity(len(text) + len(joined) + 2 * len(lens));
+  if kind == 0 {
+    out = string_push_str(move out, text);
+    return move out;
+  }
+  if kind != 2 {
+    return move out;
+  }
+  let mut off: i64 = 0;
+  let mut first: bool = true;
+  let mut j: i64 = 0;
+  while j < len(lens)
+    invariant 0 <= j && j <= len(lens) && 0 <= off && off <= len(joined) && 0 <= len(out) && len(out) <= off + 2 * j
+    decreases len(lens) - j
+  {
+    let l: i64 = lens[j];
+    if l >= 0 {
+      if l > len(joined) - off {
+        break;
+      }
+      if !(is_char_boundary(joined, off) && is_char_boundary(joined, off + l)) {
+        break;
+      }
+      if !first {
+        out = string_push_str(move out, "\n\n");
+      }
+      out = string_push_str(move out, subview(joined, off, off + l));
+      off = off + l;
+      first = false;
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// compact `count` (25): kind 1 holds an exact integer, any other kind is not a number or not a safe integer; -1 is none
+pub fn count_opt(kind: i64, value: i64) -> i64
+  ensures kind != 1 ==> result == -1
+  ensures kind == 1 && value >= 0 && value <= 9007199254740991 ==> result == value
+  ensures kind == 1 && (value < 0 || value > 9007199254740991) ==> result == -1
+{
+  if kind == 1 && value >= 0 && value <= 9007199254740991 {
+    return value;
+  }
+  return -1;
+}
+
+// summary `count` (25): the same test, 0 instead of none
+pub fn count_or_zero(kind: i64, value: i64) -> i64
+  ensures kind != 1 ==> result == 0
+  ensures kind == 1 && value >= 0 && value <= 9007199254740991 ==> result == value
+  ensures kind == 1 && (value < 0 || value > 9007199254740991) ==> result == 0
+{
+  if kind == 1 && value >= 0 && value <= 9007199254740991 {
+    return value;
+  }
+  return 0;
+}
+
+// minimalArgs (47-54): the argv joined by NUL (the host splits on NUL; the empty `--tools` value survives)
+pub fn minimal_args(model: str, thread: str, settings_json: str) -> String ! alloc
+  requires len(model) <= 1024 && len(thread) <= 1024 && len(settings_json) <= LIM
+  ensures len(result) >= len(settings_json) + 376
+  ensures len(result) <= len(settings_json) + 376 + 9 + len(model) + 25 + len(thread)
+  ensures string_eq(model, "default") && len(thread) == 0 ==> len(result) == len(settings_json) + 376
+{
+  let mut s: String = string_with_capacity(len(settings_json) + len(model) + len(thread) + 480);
+  s = string_push_str(move s, "-p\0--output-format\0stream-json\0--input-format\0stream-json\0--verbose\0--permission-prompt-tool\0stdio\0--permission-mode\0manual\0--tools\0\0--settings\0");
+  s = string_push_str(move s, settings_json);
+  s = string_push_str(move s, "\0--strict-mcp-config\0--append-system-prompt\0");
+  s = string_push_str(move s, "You summarize the single text given in the user message. Use no tools. Reply only with the requested summary.");
+  s = string_push_str(move s, "\0--system-prompt-snapshot\0off");
+  if !string_eq(model, "default") {
+    s = string_push_str(move s, "\0--model\0");
+    s = string_push_str(move s, model);
+  }
+  s = string_push_str(move s, "\0--disable-slash-commands");
+  if len(thread) > 0 {
+    s = string_push_str(move s, "\0--resume\0");
+    s = string_push_str(move s, thread);
+    s = string_push_str(move s, "\0--fork-session");
+  }
+  s = string_push_str(move s, "\0--no-session-persistence");
+  return move s;
+}
