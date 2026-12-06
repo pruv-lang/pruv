@@ -714,6 +714,7 @@ Tightened after the debate (`0d3535db`):
 - e79 LG-LLVM-DEBT-4: sealed-record Vec<String> fields cross the llvm entry as PruvStrings (O(1) read/take/result), taken Vec<String> params move host buffers; LMAPLY-P1 fix in, owed to REMEAS; LMAPMI-P1 split into LGD4-F1 (by-value append, lane F) and LGD4-I1 (R-7-7 inline budget).
 - e79 LMAP-MS..NG bench/l3 ports (sandboxclass, agyrules, resetgate, autoupdategate, chainstop, localmodelin, transferchoice, keepalivegate, procterm, webheaders, oidcclaims, aclreport, codexlogin, scriptreason, syncvault); cases diff 0 on both back ends; smoke rows LMAPMY-P1, LMAPMZ-P1, LMAPNA-P1, LMAPNB-P1, LMAPNC-P1, LMAPNF-P1 owed to REMEAS / LG-LLVM-DEBT-5.
 - e80 LMAP-NH..NN bench/l3 ports (grokjudge, sharewindow, secretredact, phonelayer, tailscaleup, claudetext, oauthrules); cases diff 0 on both back ends; smoke over 1.0x owed to REMEAS (NL llvm tiny in the LMAPJE-P1 family, LG-LLVM-DEBT-5); new LMAPNI-G1 (rank_tags length bound).
+- e81 LG-LLVM-DEBT-5 (typed alwaysinline entry for every non-f64 LLVM binding, shared ThinLTO host link for rulesargs/scriptreason/taskportable; whole_kind 2.0x -> 0.6-0.76x) and LMAP-NO..NP bench/l3 ports (sshprompt, clipath); cases diff 0 on both back ends; open rows LGD5-P1/P2/L1/T1/S1, LMAPNO-P1/P2, LMAPNP-P1 (tiny cells) owed to REMEAS / perf-debt.
 
 ## 9. Toward replacing Lair
 
