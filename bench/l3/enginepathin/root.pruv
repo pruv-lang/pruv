@@ -1,0 +1,903 @@
+// LMAP-MK: pure parts of Lair b7af0679 src/backend/engine-path-probe.ts (MINIMUM_VERSIONS / NAME_MARK / VERSION_FOLDER
+// l24-53, the judging part of probeEngineBinary l189-196, enginePathText l200-222), ported from hand/enginepathin.rs.
+// parseSemver / compareVersions are copied unchanged from bench/l3/enginever (LMAP-BQ) with their private fns.
+// Engine names are int codes (0 none, 1 codex, 2 claude, 3 grok, 4 kiro); the host owns execFile, realpath, stat,
+// timeouts, the minimum strings and the wire (textI18n) keys. Offsets are UTF-8 bytes.
+// Texts shorter than this (string room).
+const MAX_TEXT: i64 = 1073741824;
+
+// ---------------------------------------------------------------- byte helpers
+// the ASCII part of the JS `trim()` set (KD-1)
+pub fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+pub fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+// [0-9A-Za-z.-]
+fn is_ident(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 45)
+{
+  return is_digit(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 45;
+}
+
+fn trim_start(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_space(t[result])
+  ensures forall q in lo..result: is_space(t[q])
+  ensures is_char_boundary(t, lo) ==> is_char_boundary(t, result)
+{
+  let mut k: i64 = lo;
+  while k < hi && is_space(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_space(t[q])
+    invariant is_char_boundary(t, lo) ==> is_char_boundary(t, k)
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn trim_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == lo || !is_space(t[result - 1])
+  ensures forall q in result..hi: is_space(t[q])
+  ensures is_char_boundary(t, hi) ==> is_char_boundary(t, result)
+{
+  let mut k: i64 = hi;
+  while k > lo && is_space(t[k - 1])
+    invariant lo <= k && k <= hi
+    invariant forall q in k..hi: is_space(t[q])
+    invariant is_char_boundary(t, hi) ==> is_char_boundary(t, k)
+    decreases k - lo
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+fn digits_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_digit(t[result])
+  ensures forall q in lo..result: is_digit(t[q])
+{
+  let mut k: i64 = lo;
+  while k < hi && is_digit(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_digit(t[q])
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn ident_end(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures lo <= result && result <= hi
+  ensures result == hi || !is_ident(t[result])
+  ensures forall q in lo..result: is_ident(t[q])
+{
+  let mut k: i64 = lo;
+  while k < hi && is_ident(t[k])
+    invariant lo <= k && k <= hi
+    invariant forall q in lo..k: is_ident(t[q])
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// the value of 1 to 15 digits (exact in i64; never f64, LG-26)
+fn read_num(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t) && b - a <= 15
+  requires forall q in a..b: is_digit(t[q])
+  ensures 0 <= result && result <= 999999999999999
+  ensures b - a == 1 ==> result == t[a] - 48
+{
+  let mut v: i64 = 0;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b && 0 <= v
+    invariant k - a <= 1 ==> v <= 9
+    invariant k - a <= 2 ==> v <= 99
+    invariant k - a <= 3 ==> v <= 999
+    invariant k - a <= 4 ==> v <= 9999
+    invariant k - a <= 5 ==> v <= 99999
+    invariant k - a <= 6 ==> v <= 999999
+    invariant k - a <= 7 ==> v <= 9999999
+    invariant k - a <= 8 ==> v <= 99999999
+    invariant k - a <= 9 ==> v <= 999999999
+    invariant k - a <= 10 ==> v <= 9999999999
+    invariant k - a <= 11 ==> v <= 99999999999
+    invariant k - a <= 12 ==> v <= 999999999999
+    invariant k - a <= 13 ==> v <= 9999999999999
+    invariant k - a <= 14 ==> v <= 99999999999999
+    invariant v <= 999999999999999
+    invariant k == a ==> v == 0
+    invariant k == a + 1 ==> v == t[a] - 48
+    decreases b - k
+  {
+    v = v * 10 + (t[k] - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+// ---------------------------------------------------------------- parseSemver (43)
+// /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/ over the trimmed text; pre is t[pre_lo..pre_hi]
+pub struct Semver { ok: bool, major: i64, minor: i64, patch: i64, has_pre: bool, pre_lo: i64, pre_hi: i64 }
+
+fn no_semver() -> Semver
+  ensures !result.ok && !result.has_pre && result.pre_lo == 0 && result.pre_hi == 0
+{
+  return Semver { ok: false, major: 0, minor: 0, patch: 0, has_pre: false, pre_lo: 0, pre_hi: 0 };
+}
+
+fn parse_semver(text: str) -> Semver
+  ensures result.ok ==> len(text) >= 5
+  ensures result.ok ==> 0 <= result.major && result.major <= 999999999999999 && 0 <= result.minor
+    && result.minor <= 999999999999999 && 0 <= result.patch && result.patch <= 999999999999999
+  ensures result.has_pre ==> (result.ok && 0 <= result.pre_lo && result.pre_lo < result.pre_hi && result.pre_hi <= len(text)
+    && result.pre_lo >= 6 && text[result.pre_lo - 1] == 45)
+  ensures result.has_pre ==> forall q in result.pre_lo..result.pre_hi: is_ident(text[q])
+  ensures !result.has_pre ==> result.pre_lo == 0 && result.pre_hi == 0
+  ensures (len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46 && is_digit(text[4]))
+    ==> (result.ok && !result.has_pre && result.major == text[0] - 48 && result.minor == text[2] - 48
+      && result.patch == text[4] - 48)
+{
+  let lo: i64 = trim_start(text, 0, len(text));
+  let hi: i64 = trim_end(text, lo, len(text));
+  let mut k: i64 = lo;
+  if k < hi && text[k] == 118 {
+    k = k + 1;
+  }
+  let e1: i64 = digits_end(text, k, hi);
+  if e1 == k || e1 - k > 15 || e1 == hi || text[e1] != 46 {
+    return no_semver();
+  }
+  let major: i64 = read_num(text, k, e1);
+  let e2: i64 = digits_end(text, e1 + 1, hi);
+  if e2 == e1 + 1 || e2 - (e1 + 1) > 15 || e2 == hi || text[e2] != 46 {
+    return no_semver();
+  }
+  let minor: i64 = read_num(text, e1 + 1, e2);
+  let e3: i64 = digits_end(text, e2 + 1, hi);
+  if e3 == e2 + 1 || e3 - (e2 + 1) > 15 {
+    return no_semver();
+  }
+  let patch: i64 = read_num(text, e2 + 1, e3);
+  k = e3;
+  let mut has_pre: bool = false;
+  let mut pre_lo: i64 = 0;
+  let mut pre_hi: i64 = 0;
+  if k < hi && text[k] == 45 {
+    let e: i64 = ident_end(text, k + 1, hi);
+    if e == k + 1 {
+      return no_semver();
+    }
+    has_pre = true;
+    pre_lo = k + 1;
+    pre_hi = e;
+    k = e;
+  }
+  if k < hi && text[k] == 43 {
+    let e: i64 = ident_end(text, k + 1, hi);
+    if e == k + 1 {
+      return no_semver();
+    }
+    k = e;
+  }
+  if k != hi {
+    return no_semver();
+  }
+  return Semver { ok: true, major: major, minor: minor, patch: patch, has_pre: has_pre, pre_lo: pre_lo, pre_hi: pre_hi };
+}
+
+// parseSemver as one entry per field (LMAPAH-G1); the text is a (has, text) pair (LMAPAS-G1), `undefined` reads as ''
+pub fn parse_semver_ok(has: bool, text: str) -> bool
+  ensures !has ==> !result
+  ensures result ==> len(text) >= 5
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result
+{
+  if !has {
+    return false;
+  }
+  let s: Semver = parse_semver(text);
+  return s.ok;
+}
+
+pub fn parse_semver_major(has: bool, text: str) -> i64
+  ensures 0 <= result && result <= 999999999999999
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result == text[0] - 48
+{
+  if !has {
+    return 0;
+  }
+  let s: Semver = parse_semver(text);
+  if !s.ok {
+    return 0;
+  }
+  return s.major;
+}
+
+pub fn parse_semver_minor(has: bool, text: str) -> i64
+  ensures 0 <= result && result <= 999999999999999
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result == text[2] - 48
+{
+  if !has {
+    return 0;
+  }
+  let s: Semver = parse_semver(text);
+  if !s.ok {
+    return 0;
+  }
+  return s.minor;
+}
+
+pub fn parse_semver_patch(has: bool, text: str) -> i64
+  ensures 0 <= result && result <= 999999999999999
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46
+    && is_digit(text[4])) ==> result == text[4] - 48
+{
+  if !has {
+    return 0;
+  }
+  let s: Semver = parse_semver(text);
+  if !s.ok {
+    return 0;
+  }
+  return s.patch;
+}
+
+pub fn parse_semver_pre_has(has: bool, text: str) -> bool
+  ensures !has ==> !result
+  ensures result ==> len(text) >= 7
+{
+  if !has {
+    return false;
+  }
+  let s: Semver = parse_semver(text);
+  return s.has_pre;
+}
+
+pub fn parse_semver_pre(has: bool, text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures !has ==> len(result) == 0
+  ensures (has && len(text) == 5 && is_digit(text[0]) && text[1] == 46 && is_digit(text[2]) && text[3] == 46 && is_digit(text[4])) ==> len(result) == 0
+{
+  if !has {
+    return string_new();
+  }
+  let s: Semver = parse_semver(text);
+  if !s.has_pre {
+    return string_new();
+  }
+  return string_from(subview(text, s.pre_lo, s.pre_hi));
+}
+
+// ---------------------------------------------------------------- compareVersions (49)
+// the end of the dot-separated id that starts at a
+fn dot_end(t: str, a: i64, hi: i64) -> i64
+  requires 0 <= a && a <= hi && hi <= len(t)
+  ensures a <= result && result <= hi
+  ensures result == hi || t[result] == 46
+  ensures forall q in a..result: t[q] != 46
+{
+  let mut k: i64 = a;
+  while k < hi && t[k] != 46
+    invariant a <= k && k <= hi
+    invariant forall q in a..k: t[q] != 46
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// /^\d+$/
+fn all_digits(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == (a < b && forall q in a..b: is_digit(t[q]))
+{
+  return a < b && digits_end(t, a, b) == b;
+}
+
+fn zeros_end(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures a <= result && result <= b
+  ensures result == b || t[result] != 48
+{
+  let mut k: i64 = a;
+  while k < b && t[k] == 48
+    invariant a <= k && k <= b
+    decreases b - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// Number(x) < Number(y) ? -1 : 1 with exact values (KD-3): no leading zeros, the shorter is less, then bytes
+fn cmp_num(x: str, xa: i64, xb: i64, y: str, ya: i64, yb: i64) -> i64
+  requires 0 <= xa && xa <= xb && xb <= len(x) && 0 <= ya && ya <= yb && yb <= len(y)
+  ensures result == -1 || result == 1
+{
+  let xs: i64 = zeros_end(x, xa, xb);
+  let ys: i64 = zeros_end(y, ya, yb);
+  if xb - xs != yb - ys {
+    if xb - xs < yb - ys {
+      return -1;
+    }
+    return 1;
+  }
+  let mut q: i64 = 0;
+  while xs + q < xb && x[xs + q] == y[ys + q]
+    invariant 0 <= q && xs + q <= xb && ys + q <= yb && xb - xs == yb - ys
+    decreases xb - xs - q
+  {
+    q = q + 1;
+  }
+  if xs + q < xb && x[xs + q] < y[ys + q] {
+    return -1;
+  }
+  return 1;
+}
+
+// x < y ? -1 : 1 (the ids are ASCII, so UTF-16 order is byte order)
+fn cmp_text(x: str, xa: i64, xb: i64, y: str, ya: i64, yb: i64) -> i64
+  requires 0 <= xa && xa <= xb && xb <= len(x) && 0 <= ya && ya <= yb && yb <= len(y)
+  ensures result == -1 || result == 1
+  ensures (xa == xb && ya < yb) ==> result == -1
+{
+  let mut q: i64 = 0;
+  while xa + q < xb && ya + q < yb && x[xa + q] == y[ya + q]
+    invariant 0 <= q && xa + q <= xb && ya + q <= yb
+    decreases xb - xa - q
+  {
+    q = q + 1;
+  }
+  if xa + q == xb {
+    if ya + q == yb {
+      return 1;
+    }
+    return -1;
+  }
+  if ya + q < yb && x[xa + q] < y[ya + q] {
+    return -1;
+  }
+  return 1;
+}
+
+fn same_text(x: str, xa: i64, xb: i64, y: str, ya: i64, yb: i64) -> bool
+  requires 0 <= xa && xa <= xb && xb <= len(x) && 0 <= ya && ya <= yb && yb <= len(y)
+  ensures result ==> xb - xa == yb - ya
+  ensures result == (xb - xa == yb - ya && forall q in 0..xb - xa: x[xa + q] == y[ya + q])
+{
+  if xb - xa != yb - ya {
+    return false;
+  }
+  let mut q: i64 = 0;
+  while xa + q < xb && x[xa + q] == y[ya + q]
+    invariant 0 <= q && xa + q <= xb
+    invariant forall r in 0..q: x[xa + r] == y[ya + r]
+    decreases xb - xa - q
+  {
+    q = q + 1;
+  }
+  return xa + q == xb;
+}
+
+// the prerelease ids of both sides walked in step (both present)
+fn compare_pre(x: str, xlo: i64, xhi: i64, y: str, ylo: i64, yhi: i64) -> i64
+  requires 0 <= xlo && xlo <= xhi && xhi <= len(x) && 0 <= ylo && ylo <= yhi && yhi <= len(y)
+  ensures result == -1 || result == 0 || result == 1
+{
+  let mut xi: i64 = xlo;
+  let mut yi: i64 = ylo;
+  while xi <= xhi && yi <= yhi
+    invariant xlo <= xi && ylo <= yi
+    decreases xhi + 1 - xi
+  {
+    let xe: i64 = dot_end(x, xi, xhi);
+    let ye: i64 = dot_end(y, yi, yhi);
+    if !same_text(x, xi, xe, y, yi, ye) {
+      let xn: bool = all_digits(x, xi, xe);
+      let yn: bool = all_digits(y, yi, ye);
+      if xn && yn {
+        return cmp_num(x, xi, xe, y, yi, ye);
+      }
+      if xn != yn {
+        if xn {
+          return -1;
+        }
+        return 1;
+      }
+      return cmp_text(x, xi, xe, y, yi, ye);
+    }
+    if xe == xhi && ye == yhi {
+      return 0;
+    }
+    if xe == xhi {
+      return -1;
+    }
+    if ye == yhi {
+      return 1;
+    }
+    xi = xe + 1;
+    yi = ye + 1;
+  }
+  return 0;
+}
+
+// compareVersions as (has, value): has is false when either side is unreadable (`undefined`)
+pub fn compare_versions_has(a_has: bool, a: str, b_has: bool, b: str) -> bool
+  ensures (!a_has || !b_has) ==> !result
+  ensures (a_has && b_has && len(a) == 5 && is_digit(a[0]) && a[1] == 46 && is_digit(a[2]) && a[3] == 46 && is_digit(a[4]) && len(b) == 5 && is_digit(b[0]) && b[1] == 46 && is_digit(b[2]) && b[3] == 46 && is_digit(b[4])) ==> result
+{
+  return parse_semver_ok(a_has, a) && parse_semver_ok(b_has, b);
+}
+
+pub fn compare_versions(a_has: bool, a: str, b_has: bool, b: str) -> i64
+  ensures result == -1 || result == 0 || result == 1
+  ensures (!a_has || !b_has) ==> result == 0
+  ensures (a_has && b_has && len(a) == 5 && len(b) == 5 && is_digit(a[0]) && a[1] == 46 && is_digit(a[2]) && a[3] == 46
+    && is_digit(a[4]) && is_digit(b[0]) && b[1] == 46 && is_digit(b[2]) && b[3] == 46 && is_digit(b[4]))
+    ==> ((a[0] < b[0] ==> result == -1) && (a[0] > b[0] ==> result == 1)
+      && ((a[0] == b[0] && a[2] == b[2] && a[4] == b[4]) ==> result == 0))
+{
+  if !a_has || !b_has {
+    return 0;
+  }
+  let l: Semver = parse_semver(a);
+  let r: Semver = parse_semver(b);
+  if !l.ok || !r.ok {
+    return 0;
+  }
+  if l.major != r.major {
+    if l.major < r.major {
+      return -1;
+    }
+    return 1;
+  }
+  if l.minor != r.minor {
+    if l.minor < r.minor {
+      return -1;
+    }
+    return 1;
+  }
+  if l.patch != r.patch {
+    if l.patch < r.patch {
+      return -1;
+    }
+    return 1;
+  }
+  if !l.has_pre || !r.has_pre {
+    if l.has_pre == r.has_pre {
+      return 0;
+    }
+    if l.has_pre {
+      return -1;
+    }
+    return 1;
+  }
+  return compare_pre(a, l.pre_lo, l.pre_hi, b, r.pre_lo, r.pre_hi);
+}
+
+// ================================================================ LMAP-MK pieces (engine-path-probe.ts)
+// ---------------------------------------------------------------- version regex (l181)
+// `\w` and `\b` are the ASCII sets in JS without the u flag: [0-9A-Za-z_]; every byte >= 128 is a non-word byte.
+fn is_dig(b: u8) -> bool {
+  return b >= 48 && b <= 57;
+}
+
+fn is_word(b: u8) -> bool {
+  return is_dig(b) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95;
+}
+
+// [\w.-]
+fn is_pre_byte(b: u8) -> bool {
+  return is_word(b) || b == 46 || b == 45;
+}
+
+fn run_end(bytes: [u8], i: usize, n: usize) -> usize
+  requires i <= n && n <= usize(len(bytes))
+  ensures i <= result && result <= n
+{
+  let mut k: usize = i;
+  while k < n && is_dig(u8(bytes[k]))
+    invariant i <= k && k <= n && n <= usize(len(bytes))
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn pre_end(bytes: [u8], i: usize, n: usize) -> usize
+  requires i <= n && n <= usize(len(bytes))
+  ensures i <= result && result <= n
+{
+  let mut k: usize = i;
+  while k < n && is_pre_byte(u8(bytes[k]))
+    invariant i <= k && k <= n && n <= usize(len(bytes))
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+// the end of `\d+\.\d+\.\d+(?:-[\w.-]+)?` matched at p, or 0 when it does not match there (a match is never empty)
+fn match_end(bytes: [u8], p: usize, n: usize) -> usize
+  requires p < n && n <= usize(len(bytes))
+  ensures result == 0 || (p < result && result <= n)
+{
+  let a: usize = run_end(bytes, p, n);
+  if a == p || a >= n || u8(bytes[a]) != 46 {
+    return 0;
+  }
+  let b: usize = run_end(bytes, a + 1, n);
+  if b == a + 1 || b >= n || u8(bytes[b]) != 46 {
+    return 0;
+  }
+  let c: usize = run_end(bytes, b + 1, n);
+  if c == b + 1 {
+    return 0;
+  }
+  if c + 1 < n && u8(bytes[c]) == 45 && is_pre_byte(u8(bytes[c + 1])) {
+    return pre_end(bytes, c + 1, n);
+  }
+  return c;
+}
+
+// [found, start, end] of the first match as UTF-8 byte offsets; [0, 0, 0] when there is none
+pub fn version_span(text: str) -> Vec<i64> ! alloc
+  requires len(text) <= 196608
+  ensures len(result) == 3
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 0 ==> (result[1] == 0 && result[2] == 0)
+  ensures result[0] == 1 ==> (0 <= result[1] && result[1] < result[2] && result[2] <= i64(len(text)))
+{
+  let bytes: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut p: usize = 0;
+  let mut s: usize = 0;
+  let mut e: usize = 0;
+  while p < n && e == 0
+    invariant p <= n && n <= usize(len(bytes)) && (e == 0 || (s < e && e <= n))
+    decreases n - p
+  {
+    if is_dig(u8(bytes[p])) && (p == 0 || !is_word(u8(bytes[p - 1]))) {
+      let m: usize = match_end(bytes, p, n);
+      if m != 0 {
+        s = p;
+        e = m;
+      }
+    }
+    p = p + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if e == 0 {
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+  } else {
+    out = vec_push::<i64>(move out, 1);
+    out = vec_push::<i64>(move out, i64(s));
+    out = vec_push::<i64>(move out, i64(e));
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- minimum version (l190)
+// compareVersions(version, minimum) with `undefined` as code 2
+pub fn version_cmp(version: str, minimum: str) -> i64
+  requires len(version) <= 196608 && len(minimum) <= 4096
+  ensures result == -1 || result == 0 || result == 1 || result == 2
+{
+  if !compare_versions_has(true, version, true, minimum) {
+    return 2;
+  }
+  return compare_versions(true, version, true, minimum);
+}
+
+// `minimum && (compareVersions(version, minimum) ?? -1) < 0`; an empty minimum means none
+pub fn version_too_old(version: str, minimum: str) -> bool
+  requires len(version) <= 196608 && len(minimum) <= 4096
+  ensures len(minimum) == 0 ==> !result
+{
+  if len(minimum) == 0 {
+    return false;
+  }
+  let code: i64 = version_cmp(version, minimum);
+  return code == 2 || code < 0;
+}
+
+// ---------------------------------------------------------------- name mark (l36-41)
+// engine codes: 0 none, 1 codex, 2 claude, 3 grok, 4 kiro. The mark is lower case ASCII (the /i flag folds ASCII only).
+fn mark_text(engine: i64) -> str
+  ensures engine != 1 || len(result) == 5
+  ensures engine != 2 || len(result) == 11
+  ensures engine != 3 || len(result) == 4
+  ensures engine != 4 || len(result) == 4
+  ensures (engine < 1 || engine > 4) ==> len(result) == 0
+{
+  if engine == 1 { return "codex"; }
+  if engine == 2 { return "claude code"; }
+  if engine == 3 { return "grok"; }
+  if engine == 4 { return "kiro"; }
+  return "";
+}
+
+fn lower(b: u8) -> u8
+  ensures result >= b
+{
+  if b >= 65 && b <= 90 { return b + 32; }
+  return b;
+}
+
+// does t hold the pattern at i (case-insensitive ASCII when ci, the pattern lower case then)
+fn word_at(t: [u8], i: usize, n: usize, pat: [u8], ci: bool) -> bool
+  requires i <= n && n <= usize(len(t))
+{
+  let m: usize = usize(len(pat));
+  if i + m > n {
+    return false;
+  }
+  let mut j: usize = 0;
+  while j < m
+    invariant j <= m && m == usize(len(pat)) && i + m <= n && n <= usize(len(t))
+    decreases m - j
+  {
+    let x: u8 = u8(t[i + j]);
+    let y: u8 = u8(pat[j]);
+    if ci {
+      if lower(x) != y { return false; }
+    } else {
+      if x != y { return false; }
+    }
+    j = j + 1;
+  }
+  return true;
+}
+
+pub fn name_mark_ok(engine: i64, text: str) -> bool
+  requires len(text) <= 196608
+  ensures (engine < 1 || engine > 4) ==> result
+{
+  let mark: str = mark_text(engine);
+  if len(mark) == 0 {
+    return true;
+  }
+  let t: ref [u8] = str_bytes(text);
+  let pat: ref [u8] = str_bytes(mark);
+  let n: usize = usize(len(text));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= usize(len(t))
+    decreases n - i
+  {
+    if word_at(t, i, n, pat, true) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- version folder (l47)
+fn is_sep(b: u8) -> bool {
+  return b == 92 || b == 47;
+}
+
+// `v?\d` at i; the v is lower case only unless ci
+fn ver_at(t: [u8], i: usize, n: usize, ci: bool) -> bool
+  requires n <= usize(len(t))
+{
+  let mut k: usize = i;
+  if k < n && (u8(t[k]) == 118 || (ci && u8(t[k]) == 86)) {
+    k = k + 1;
+  }
+  return k < n && is_dig(u8(t[k]));
+}
+
+// /[\\/]<word>[\\/]v?\d/ at the separator i
+fn kw_folder(t: [u8], i: usize, n: usize, pat: [u8], ci: bool) -> bool
+  requires i < n && n <= usize(len(t))
+{
+  let m: usize = usize(len(pat));
+  if !word_at(t, i + 1, n, pat, ci) {
+    return false;
+  }
+  let k: usize = i + 1 + m;
+  return k < n && is_sep(u8(t[k])) && ver_at(t, k + 1, n, ci);
+}
+
+// /[\\/]Cellar[\\/][^\\/]+[\\/]v?\d/ at the separator i
+fn cellar_folder(t: [u8], i: usize, n: usize, pat: [u8]) -> bool
+  requires i < n && n <= usize(len(t))
+{
+  let m: usize = usize(len(pat));
+  if !word_at(t, i + 1, n, pat, false) {
+    return false;
+  }
+  let a: usize = i + 1 + m;
+  if a >= n || !is_sep(u8(t[a])) {
+    return false;
+  }
+  let mut k: usize = a + 1;
+  while k < n && !is_sep(u8(t[k]))
+    invariant a + 1 <= k && k <= n && n <= usize(len(t))
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  return k > a + 1 && k < n && ver_at(t, k + 1, n, false);
+}
+
+pub fn folder_warn(chosen: str) -> bool
+  requires len(chosen) <= 4096
+{
+  let t: ref [u8] = str_bytes(chosen);
+  let n: usize = usize(len(chosen));
+  let versions: str = "versions";
+  let releases: str = "releases";
+  let cellar: str = "Cellar";
+  let vb: ref [u8] = str_bytes(versions);
+  let rb: ref [u8] = str_bytes(releases);
+  let cb: ref [u8] = str_bytes(cellar);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= usize(len(t))
+    decreases n - i
+  {
+    if is_sep(u8(t[i])) {
+      if kw_folder(t, i, n, vb, true) || kw_folder(t, i, n, rb, true) || cellar_folder(t, i, n, cb) {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- the judging part of probeEngineBinary (l189-196)
+// 0 ok, 1 ok with the version-folder warning, 2 wrong-program, 3 too-old. exit_ok is `output.code === 0`.
+pub fn probe_verdict(exit_ok: bool, engine: i64, output: str, chosen: str, minimum: str) -> i64 ! alloc
+  requires len(output) <= 196608 && len(chosen) <= 4096 && len(minimum) <= 4096
+  ensures 0 <= result && result <= 3
+  ensures !exit_ok ==> result == 2
+{
+  if !exit_ok {
+    return 2;
+  }
+  let span: Vec<i64> = version_span(output);
+  if vec_get::<i64>(span, 0) == 0 {
+    return 2;
+  }
+  if !name_mark_ok(engine, output) {
+    return 2;
+  }
+  let s: i64 = vec_get::<i64>(span, 1);
+  let e: i64 = vec_get::<i64>(span, 2);
+  if !(is_char_boundary(output, s) && is_char_boundary(output, e)) {
+    return 2;
+  }
+  let version: ref str = subview(output, s, e);
+  if version_too_old(version, minimum) {
+    return 3;
+  }
+  if folder_warn(chosen) {
+    return 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- enginePathText (l200-222): the Korean `text` only
+// reason codes: 0 missing, 1 directory, 2 broken-link, 3 not-executable, 4 windows-exe, 5 wrong-program, 6 too-old,
+// 7 installing, 8 env-locked, 9 not-absolute, 10 write-failed, 11 version-folder. The wire keys (textI18n) are a host
+// table over the same codes. A var the reason does not use is ignored; the host passes '' for `undefined`.
+pub fn path_text(reason: i64, name: str, path: str, version: str, minimum: str, env: str, cause: str) -> String ! alloc
+  requires 0 <= reason && reason <= 11
+  requires len(name) <= 65536 && len(path) <= 65536 && len(version) <= 65536 && len(minimum) <= 65536
+  requires len(env) <= 65536 && len(cause) <= 65536
+  ensures len(result) >= 55
+  ensures reason != 11 || len(result) == 160
+  ensures reason != 0 || len(result) == len(path) + 79
+  ensures reason != 5 || len(result) == len(name) + len(path) + 67
+  ensures reason != 6 || len(result) == len(name) + len(version) + len(minimum) + 84
+  ensures reason != 7 || len(result) == len(name) + 127
+  ensures reason != 10 || len(result) == len(cause) + 55
+{
+  let mut o: String = string_with_capacity(512);
+  if reason == 0 {
+    o = string_push_str(move o, "이 경로에 파일이 없어(");
+    o = string_push_str(move o, path);
+    o = string_push_str(move o, "). 경로를 확인한 뒤 다시 시도해 줘.");
+    return move o;
+  }
+  if reason == 1 {
+    o = string_push_str(move o, "이 경로는 폴더이거나 앱 묶음(.app)이야(");
+    o = string_push_str(move o, path);
+    o = string_push_str(move o, "). 실행 파일 자체를 골라 줘.");
+    return move o;
+  }
+  if reason == 2 {
+    o = string_push_str(move o, "이 경로는 끊어진 링크야(");
+    o = string_push_str(move o, path);
+    o = string_push_str(move o, "). 링크가 가리키는 파일이 있는지 확인해 줘.");
+    return move o;
+  }
+  if reason == 3 {
+    o = string_push_str(move o, "이 파일에는 실행 권한이 없어(");
+    o = string_push_str(move o, path);
+    o = string_push_str(move o, "). 실행할 수 있는 파일을 골라 줘.");
+    return move o;
+  }
+  if reason == 4 {
+    o = string_push_str(move o, "Windows 에서는 .exe 파일이 필요해(");
+    o = string_push_str(move o, path);
+    o = string_push_str(move o, "). 명령 셈 옆의 npm 패키지에서 실제 실행 파일을 찾지 못했어.");
+    return move o;
+  }
+  if reason == 5 {
+    o = string_push_str(move o, "이 파일은 ");
+    o = string_push_str(move o, name);
+    o = string_push_str(move o, "이 아니거나 버전 출력을 읽지 못했어(");
+    o = string_push_str(move o, path);
+    o = string_push_str(move o, ").");
+    return move o;
+  }
+  if reason == 6 {
+    o = string_push_str(move o, "이 ");
+    o = string_push_str(move o, name);
+    o = string_push_str(move o, " 버전(");
+    o = string_push_str(move o, version);
+    o = string_push_str(move o, ")이 최소 버전(");
+    o = string_push_str(move o, minimum);
+    o = string_push_str(move o, ")보다 낮아. 업데이트한 파일을 골라 줘.");
+    return move o;
+  }
+  if reason == 7 {
+    o = string_push_str(move o, name);
+    o = string_push_str(move o, "을 설치하거나 업데이트하는 중이라 지금은 실행 파일을 바꿀 수 없어. 끝난 뒤 다시 시도해 줘.");
+    return move o;
+  }
+  if reason == 8 {
+    o = string_push_str(move o, "환경 변수 ");
+    o = string_push_str(move o, env);
+    o = string_push_str(move o, "로 지정돼 있어 여기서 바꿀 수 없어.");
+    return move o;
+  }
+  if reason == 9 {
+    o = string_push_str(move o, "전체 경로를 넣어 줘(");
+    o = string_push_str(move o, path);
+    o = string_push_str(move o, "). 예: /usr/local/bin/claude 또는 D:\\tools\\claude.exe");
+    return move o;
+  }
+  if reason == 10 {
+    o = string_push_str(move o, "설정 파일을 쓰지 못해 저장하지 않았어. ");
+    o = string_push_str(move o, cause);
+    return move o;
+  }
+  if reason == 11 {
+    o = string_push_str(move o, "이 경로는 버전 폴더 안이라 업데이트 뒤에 끊길 수 있어. 가능하면 업데이트해도 바뀌지 않는 경로(예: 링크)를 골라 줘.");
+    return move o;
+  }
+  return move o;
+}
