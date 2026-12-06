@@ -1,0 +1,344 @@
+// Lair 8bd72631. UTF-8 strings are borrowed by all validators.
+pub fn digit(c: i64) -> bool
+    ensures result == (c >= 48 && c <= 57)
+{ return c >= 48 && c <= 57; }
+
+pub fn lower_hex(c: i64) -> bool
+    ensures result == (digit(c) || (c >= 97 && c <= 102))
+{ return digit(c) || (c >= 97 && c <= 102); }
+
+pub fn id_byte(i: i64, c: i64) -> bool
+    ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && c == 45) || ((i != 8 && i != 13 && i != 18 && i != 23) && (lower_hex(c) || (c >= 65 && c <= 70))))
+{
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn sha256_ok(s: str) -> bool
+    ensures result == (len(s) == 64 && (forall j in 0..len(s): lower_hex(s[j])))
+{
+    if len(s) != 64 { return false; }
+    let mut i: i64 = 0;
+    while i < 64
+        invariant 0 <= i && i <= 64 && len(s) == 64
+        invariant (forall j in 0..i: lower_hex(s[j]))
+        decreases 64 - i
+    {
+        if !lower_hex(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn text_ok(s: str, max: i64, allow_empty: bool) -> bool
+    ensures ((len(s) <= max && (forall j in 0..len(s): s[j] > 0 && s[j] < 128)) && (allow_empty || len(s) > 0)) ==> result
+    ensures (max < 0 || (!allow_empty && len(s) == 0) || ((exists j in 0..len(s): s[j] == 0) || (len(s) > max && (forall j in 0..len(s): s[j] < 128)))) ==> !result
+{
+    let n: i64 = len(s);
+    if max < 0 || (!allow_empty && n == 0) { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max
+        invariant (forall j in 0..i: s[j] != 0)
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        invariant max >= 0 && (allow_empty || n > 0)
+        decreases n - i
+    {
+        let c: i64 = s[i];
+        let w: i64 = width(c);
+        if c == 0 || w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+// Byte width of a trim character at a UTF-8 character boundary.
+fn space_width(s: str, i: i64) -> i64
+    requires 0 <= i && i < len(s)
+    ensures 0 <= result && result <= 3 && result <= len(s) - i
+    ensures (s[i] >= 9 && s[i] <= 13 || s[i] == 32) ==> result == 1
+    ensures (s[i] >= 33 && s[i] < 128) ==> result == 0
+{
+    let a: i64 = s[i];
+    if (a >= 9 && a <= 13) || a == 32 { return 1; }
+    if len(s) - i < 2 { return 0; }
+    let b: i64 = s[i + 1];
+    if a == 194 && b == 160 { return 2; }
+    if len(s) - i < 3 { return 0; }
+    let c: i64 = s[i + 2];
+    if (a == 225 && b == 154 && c == 128)
+        || (a == 226 && b == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+        || (a == 226 && b == 129 && c == 159)
+        || (a == 227 && b == 128 && c == 128)
+        || (a == 239 && b == 187 && c == 191) { return 3; }
+    return 0;
+}
+
+pub fn glob_code(present: bool, is_text: bool, s: str) -> i64
+    ensures -1 <= result && result <= 1
+    ensures !present ==> result == 0
+    ensures (present && (!is_text || ((exists j in 0..len(s): s[j] == 0) || (len(s) > 2000 && (forall j in 0..len(s): s[j] < 128))))) ==> result == -1
+    ensures (present && is_text && len(s) == 0) ==> result == 0
+    ensures (present && is_text && len(s) == 1 && s[0] >= 33 && s[0] < 128) ==> result == 1
+{
+    if !present { return 0; }
+    if !is_text || !text_ok(s, 2000, true) { return -1; }
+    let mut i: i64 = 0;
+    while i < len(s)
+        invariant 0 <= i && i <= len(s)
+        invariant len(s) == 1 && s[0] >= 33 && s[0] < 128 ==> i == 0
+        decreases len(s) - i
+    {
+        let w: i64 = space_width(s, i);
+        if w == 0 { return 1; }
+        i = i + w;
+    }
+    return 0;
+}
+
+pub fn budget_ok(is_int: bool, v: i64) -> bool
+    ensures result == (is_int && v >= 1000 && v <= 8000)
+{ return is_int && v >= 1000 && v <= 8000; }
+pub fn include_bit() -> i64
+    ensures result == 1
+{ return 1; }
+pub fn exclude_bit() -> i64
+    ensures result == 2
+{ return 2; }
+pub fn budget_bit() -> i64
+    ensures result == 4
+{ return 4; }
+pub fn restore_bit() -> i64
+    ensures result == 8
+{ return 8; }
+
+fn path_ok(is_text: bool, s: str) -> bool
+    ensures (is_text && (len(s) > 0 && len(s) <= 4096 && (forall j in 0..len(s): s[j] > 0 && s[j] < 128))) ==> result
+    ensures (!is_text || (len(s) == 0 || (exists j in 0..len(s): s[j] == 0) || (len(s) > 4096 && (forall j in 0..len(s): s[j] < 128)))) ==> !result
+{ return is_text && text_ok(s, 4096, false); }
+
+fn glob_mask(ip: bool, it: bool, inc: str, ep: bool, et: bool, exc: str) -> i64
+    ensures -1 <= result && result <= 3
+    ensures (!ip && !ep) ==> result == 0
+    ensures ((ip && !it) || (ep && !et)) ==> result == -1
+{
+    let include: i64 = glob_code(ip, it, inc);
+    let exclude: i64 = glob_code(ep, et, exc);
+    if include < 0 || exclude < 0 { return -1; }
+    return include * include_bit() + exclude * exclude_bit();
+}
+
+pub fn list_dir_verdict(ft: bool, folder: str, pt: bool, path: str) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && pt && (len(path) <= 4096 && (forall j in 0..len(path): path[j] > 0 && path[j] < 128)) && true) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !pt || ((exists j in 0..len(path): path[j] == 0) || (len(path) > 4096 && (forall j in 0..len(path): path[j] < 128))) || false) ==> result == -1
+{
+    if path_ok(ft, folder) && pt && text_ok(path, 4096, true) { return 0; }
+    return -1;
+}
+
+pub fn read_text_verdict(ft: bool, folder: str, pt: bool, path: str) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && pt && (len(path) > 0 && len(path) <= 4096 && (forall j in 0..len(path): path[j] > 0 && path[j] < 128)) && true) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !pt || (len(path) == 0 || (exists j in 0..len(path): path[j] == 0) || (len(path) > 4096 && (forall j in 0..len(path): path[j] < 128))) || false) ==> result == -1
+{
+    if path_ok(ft, folder) && path_ok(pt, path) { return 0; }
+    return -1;
+}
+
+pub fn write_text_verdict(ft: bool, folder: str, pt: bool, path: str,
+                          tt: bool, text: str, vt: bool, version: str) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && pt && (len(path) > 0 && len(path) <= 4096 && (forall j in 0..len(path): path[j] > 0 && path[j] < 128)) && tt && len(text) <= 2097152 && vt && (len(version) == 64 && (forall j in 0..len(version): lower_hex(version[j])))) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !pt || (len(path) == 0 || (exists j in 0..len(path): path[j] == 0) || (len(path) > 4096 && (forall j in 0..len(path): path[j] < 128))) || !tt || !vt || !(len(version) == 64 && (forall j in 0..len(version): lower_hex(version[j]))) || (len(text) > 2097152 && (forall j in 0..len(text): text[j] < 128))) ==> result == -1
+{
+    if path_ok(ft, folder) && path_ok(pt, path) && tt && utf16_fits(text, 2097152)
+        && vt && sha256_ok(version) { return 0; }
+    return -1;
+}
+
+pub fn search_verdict(ft: bool, folder: str, qt: bool, query: str,
+                      ip: bool, it: bool, inc: str, ep: bool, et: bool, exc: str,
+                      bi: bool, budget: i64) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && qt && (len(query) > 0 && len(query) <= 1000 && (forall j in 0..len(query): query[j] > 0 && query[j] < 128)) && !ip && !ep) ==> ((budget_ok(bi, budget) && result == 4) || (!budget_ok(bi, budget) && result == 0))
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !qt || (len(query) == 0 || (exists j in 0..len(query): query[j] == 0) || (len(query) > 1000 && (forall j in 0..len(query): query[j] < 128))) || (ip && !it) || (ep && !et)) ==> result == -1
+{
+    if !path_ok(ft, folder) || !qt || !text_ok(query, 1000, false) { return -1; }
+    let mask: i64 = glob_mask(ip, it, inc, ep, et, exc);
+    if mask < 0 { return -1; }
+    if budget_ok(bi, budget) { return mask + budget_bit(); }
+    return mask;
+}
+
+pub fn quick_open_verdict(ft: bool, folder: str, qt: bool, query: str, bi: bool, budget: i64) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && qt && (len(query) <= 200 && (forall j in 0..len(query): query[j] > 0 && query[j] < 128)) && true) ==> ((budget_ok(bi, budget) && result == 4) || (!budget_ok(bi, budget) && result == 0))
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !qt || ((exists j in 0..len(query): query[j] == 0) || (len(query) > 200 && (forall j in 0..len(query): query[j] < 128))) || false) ==> result == -1
+{
+    if !path_ok(ft, folder) || !qt || !text_ok(query, 200, true) { return -1; }
+    if budget_ok(bi, budget) { return budget_bit(); }
+    return 0;
+}
+
+pub fn create_verdict(ft: bool, folder: str, pt: bool, path: str, dir_bool: bool) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && pt && (len(path) > 0 && len(path) <= 4096 && (forall j in 0..len(path): path[j] > 0 && path[j] < 128)) && dir_bool) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !pt || (len(path) == 0 || (exists j in 0..len(path): path[j] == 0) || (len(path) > 4096 && (forall j in 0..len(path): path[j] < 128))) || !dir_bool) ==> result == -1
+{
+    if dir_bool { return read_text_verdict(ft, folder, pt, path); }
+    return -1;
+}
+
+pub fn rename_verdict(ft: bool, folder: str, at: bool, from: str, bt: bool, to: str) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && at && (len(from) > 0 && len(from) <= 4096 && (forall j in 0..len(from): from[j] > 0 && from[j] < 128)) && bt && (len(to) > 0 && len(to) <= 4096 && (forall j in 0..len(to): to[j] > 0 && to[j] < 128)) && true) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !at || (len(from) == 0 || (exists j in 0..len(from): from[j] == 0) || (len(from) > 4096 && (forall j in 0..len(from): from[j] < 128))) || !bt || (len(to) == 0 || (exists j in 0..len(to): to[j] == 0) || (len(to) > 4096 && (forall j in 0..len(to): to[j] < 128))) || false) ==> result == -1
+{
+    if path_ok(ft, folder) && path_ok(at, from) && path_ok(bt, to) { return 0; }
+    return -1;
+}
+
+pub fn trash_verdict(ft: bool, folder: str, pt: bool, path: str,
+                     rp: bool, rt: bool, restore: str) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && pt && (len(path) > 0 && len(path) <= 4096 && (forall j in 0..len(path): path[j] > 0 && path[j] < 128)) && (!rp || (rt && (len(restore) == 36 && (forall j in 0..len(restore): id_byte(j, restore[j])))))) ==> ((rp && result == 8) || (!rp && result == 0))
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !pt || (len(path) == 0 || (exists j in 0..len(path): path[j] == 0) || (len(path) > 4096 && (forall j in 0..len(path): path[j] < 128))) || (rp && (!rt || !(len(restore) == 36 && (forall j in 0..len(restore): id_byte(j, restore[j])))))) ==> result == -1
+{
+    if read_text_verdict(ft, folder, pt, path) < 0 { return -1; }
+    if !rp { return 0; }
+    if rt && id_ok(restore) { return restore_bit(); }
+    return -1;
+}
+
+pub fn replace_head_verdict(ft: bool, folder: str, mode: i64, qt: bool, query: str,
+                            rt: bool, replacement: str,
+                            ip: bool, it: bool, inc: str, ep: bool, et: bool, exc: str) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && qt && (len(query) > 0 && len(query) <= 1000 && (forall j in 0..len(query): query[j] > 0 && query[j] < 128)) && rt && (len(replacement) <= 10000 && (forall j in 0..len(replacement): replacement[j] > 0 && replacement[j] < 128)) && (mode == 0 || mode == 1) && !ip && !ep) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !qt || (len(query) == 0 || (exists j in 0..len(query): query[j] == 0) || (len(query) > 1000 && (forall j in 0..len(query): query[j] < 128))) || !rt || ((exists j in 0..len(replacement): replacement[j] == 0) || (len(replacement) > 10000 && (forall j in 0..len(replacement): replacement[j] < 128))) || (mode != 0 && mode != 1) || (ip && !it) || (ep && !et)) ==> result == -1
+{
+    if !path_ok(ft, folder) || (mode != 0 && mode != 1) || !qt || !text_ok(query, 1000, false)
+        || !rt || !text_ok(replacement, 10000, true) { return -1; }
+    return glob_mask(ip, it, inc, ep, et, exc);
+}
+
+pub fn exists_verdict(ft: bool, folder: str, is_array: bool, count: i64, paths: Vec<String>) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && is_array && count >= 0 && count <= 20 && len(paths) == 0) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || !is_array || count < 0 || count > 20 || len(paths) > count) ==> result == -1
+{
+    if !is_array || count < 0 || count > 20 || len(paths) > count || !path_ok(ft, folder) { return -1; }
+    let mut i: i64 = 0;
+    while i < len(paths)
+        invariant 0 <= i && i <= len(paths)
+        decreases len(paths) - i
+    {
+        if !text_ok(vec_get::<String>(paths, i), 4096, false) { return -1; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn scripts_verdict(ft: bool, folder: str) -> i64
+    ensures (ft && (len(folder) > 0 && len(folder) <= 4096 && (forall j in 0..len(folder): folder[j] > 0 && folder[j] < 128)) && true) ==> result == 0
+    ensures (!ft || (len(folder) == 0 || (exists j in 0..len(folder): folder[j] == 0) || (len(folder) > 4096 && (forall j in 0..len(folder): folder[j] < 128))) || false) ==> result == -1
+{
+    if path_ok(ft, folder) { return 0; }
+    return -1;
+}
+
+fn coordinates_ok(line: i64, start: i64, end: i64) -> bool
+    ensures result == (line >= 1 && line <= 9007199254740991 && start >= 0 && end >= start && end <= 9007199254740991)
+{
+    return line >= 1 && line <= 9007199254740991 && start >= 0
+        && end >= start && end <= 9007199254740991;
+}
+
+pub fn match_ok(line: i64, start: i64, end: i64, text: str) -> bool
+    ensures (line >= 1 && line <= 9007199254740991 && start >= 0 && end >= start && end <= 9007199254740991 && (len(text) <= 10000 && (forall j in 0..len(text): text[j] > 0 && text[j] < 128))) ==> result
+    ensures (!(line >= 1 && line <= 9007199254740991 && start >= 0 && end >= start && end <= 9007199254740991) || ((exists j in 0..len(text): text[j] == 0) || (len(text) > 10000 && (forall j in 0..len(text): text[j] < 128)))) ==> !result
+{
+    return coordinates_ok(line, start, end) && text_ok(text, 10000, true);
+}
+
+pub fn replace_targets_verdict(is_array: bool, count: i64, paths: Vec<String>, versions: Vec<String>,
+                               counts: [i64], lines: [i64], starts: [i64], ends: [i64],
+                               texts: Vec<String>) -> i64
+    ensures (!is_array || count < 0 || count > 2000) ==> result == -1
+    ensures (is_array && count == 0) ==> result == 0
+    ensures (count > 0 && (len(paths) == 0 || len(versions) == 0 || len(counts) == 0)) ==> result == -1
+    ensures (count > 0 && len(counts) > 0 && (counts[0] < 0 || counts[0] > 20000)) ==> result == -1
+{
+    if !is_array || count < 0 || count > 2000 { return -1; }
+    let mut i: usize = 0;
+    let mut total: i64 = 0;
+    while i64(i) < count
+        invariant 0 <= i64(i) && i64(i) <= count && count <= 2000 && 0 <= total && total <= 20000
+        invariant i64(i) > 0 ==> len(paths) > 0 && len(versions) > 0 && len(counts) > 0 && counts[0] >= 0 && counts[0] <= 20000
+        decreases count - i64(i)
+    {
+        if i64(i) >= len(paths) || i64(i) >= len(versions) || i64(i) >= len(counts) { return -1; }
+        let size: i64 = counts[i];
+        if !text_ok(vec_get::<String>(paths, i64(i)), 4096, false) || !sha256_ok(vec_get::<String>(versions, i64(i))) || size < 0 { return -1; }
+        if size > 20000 - total { return -1; }
+        let limit: i64 = total + size;
+        while total < limit
+            invariant 0 <= total && total <= limit && limit <= 20000
+            decreases limit - total
+        {
+            let j: usize = usize(total);
+            if total >= len(lines) || total >= len(starts) || total >= len(ends) || total >= len(texts) { return -1; }
+            if !match_ok(lines[j], starts[j], ends[j], vec_get::<String>(texts, total)) { return -1; }
+            total = total + 1;
+        }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn action_ok(has_record: bool, kind: i64, verdict: i64) -> bool
+    ensures result == (has_record && kind >= 0 && kind <= 11 && verdict >= 0)
+{
+    return has_record && kind >= 0 && kind <= 11 && verdict >= 0;
+}
