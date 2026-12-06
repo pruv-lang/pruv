@@ -1,0 +1,101 @@
+pub fn text_language_source(has_session: bool) -> i64
+  ensures has_session ==> result == 1
+  ensures !has_session ==> result == 0
+{
+  if has_session { return 1; }
+  return 0;
+}
+
+pub fn engine_language_source(follows_screen: bool) -> i64
+  ensures follows_screen ==> result == 1
+  ensures !follows_screen ==> result == 0
+{
+  if follows_screen { return 1; }
+  return 0;
+}
+
+pub fn lineage_pick(earlier_found: bool, retry_of_present: bool, retry_found: bool) -> i64
+  ensures !earlier_found ==> result == 0
+  ensures earlier_found && retry_of_present && retry_found ==> result == 2
+  ensures earlier_found && !(retry_of_present && retry_found) ==> result == 1
+{
+  if !earlier_found { return 0; }
+  if retry_of_present && retry_found { return 2; }
+  return 1;
+}
+
+pub fn answer_lang_source(has_current: bool, current_lang_present: bool, asked_present: bool) -> i64
+  ensures has_current && current_lang_present ==> result == 1
+  ensures has_current && !current_lang_present ==> result == 0
+  ensures !has_current && asked_present ==> result == 2
+  ensures !has_current && !asked_present ==> result == 3
+{
+  if has_current {
+    if current_lang_present { return 1; }
+    return 0;
+  }
+  if asked_present { return 2; }
+  return 3;
+}
+
+pub fn postpone_verdict(id_matches: bool, save_ok: bool) -> i64
+  ensures !id_matches ==> result == 0
+  ensures id_matches && save_ok ==> result == 1
+  ensures id_matches && !save_ok ==> result == 2
+{
+  if !id_matches { return 0; }
+  if save_ok { return 1; }
+  return 2;
+}
+
+pub fn save_root_control(path: str) -> bool
+  requires len(path) <= 4096
+  ensures result == !(forall j in 0..len(path): !(path[usize(j)] < 32 || path[usize(j)] == 127
+      || (path[usize(j)] == 194 && len(path) - j >= 2 && 128 <= path[usize(j + 1)] && path[usize(j + 1)] <= 159)
+      || (path[usize(j)] == 226 && len(path) - j >= 3 && path[usize(j + 1)] == 128
+        && (path[usize(j + 2)] == 168 || path[usize(j + 2)] == 169))))
+{
+  let n: usize = usize(len(path));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    invariant forall j in 0..i64(i): !(path[usize(j)] < 32 || path[usize(j)] == 127
+      || (path[usize(j)] == 194 && len(path) - j >= 2 && 128 <= path[usize(j + 1)] && path[usize(j + 1)] <= 159)
+      || (path[usize(j)] == 226 && len(path) - j >= 3 && path[usize(j + 1)] == 128
+        && (path[usize(j + 2)] == 168 || path[usize(j + 2)] == 169)))
+    decreases n - i
+  {
+    let c: u8 = path[i];
+    if c < 32 || c == 127 {
+      return true;
+    }
+    if c == 194 && n - i >= 2 && 128 <= path[i + 1] && path[i + 1] <= 159 {
+      return true;
+    }
+    if c == 226 && n - i >= 3 && path[i + 1] == 128 && (path[i + 2] == 168 || path[i + 2] == 169) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn save_root_check(control: bool, present: bool) -> i64
+  ensures control ==> result == 1
+  ensures !control && !present ==> result == 2
+  ensures !control && present ==> result == 0
+{
+  if control { return 1; }
+  if !present { return 2; }
+  return 0;
+}
+
+pub fn real_root_verdict(resolved: bool, is_dir: bool, same_path: bool) -> i64
+  ensures (!resolved || !is_dir) ==> result == 2
+  ensures resolved && is_dir && !same_path ==> result == 1
+  ensures resolved && is_dir && same_path ==> result == 0
+{
+  if !resolved || !is_dir { return 2; }
+  if !same_path { return 1; }
+  return 0;
+}

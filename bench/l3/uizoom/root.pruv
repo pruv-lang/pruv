@@ -1,0 +1,64 @@
+// LMAP-OP, Lair ea9c703a, src/desktop/ui-zoom.ts.
+
+pub fn zoom_saved_index(version_ok: bool, is_number: bool, table_index: i64, reset_index: i64) -> i64
+  requires -1 <= table_index
+  requires 0 <= reset_index
+  ensures (version_ok && is_number && table_index >= 0) ==> result == table_index
+  ensures (!version_ok || !is_number || table_index < 0) ==> result == reset_index
+{
+  if version_ok && is_number && table_index >= 0 {
+    return table_index;
+  } else {
+    return reset_index;
+  }
+}
+
+pub fn zoom_step_index(current: i64, direction: i64, n_steps: i64, reset_index: i64) -> i64
+  requires 0 <= current && current < n_steps
+  requires -1 <= direction && direction <= 1
+  requires 0 <= reset_index && reset_index < n_steps
+  ensures direction == 0 ==> result == reset_index
+  ensures (direction > 0 && current < n_steps - 1) ==> result == current + 1
+  ensures (direction < 0 && current > 0) ==> result == current - 1
+  ensures (direction > 0 && current == n_steps - 1) ==> result == current
+  ensures (direction < 0 && current == 0) ==> result == current
+{
+  if direction == 0 {
+    return reset_index;
+  } else if direction > 0 && current < n_steps - 1 {
+    return current + 1;
+  } else if direction < 0 && current > 0 {
+    return current - 1;
+  } else {
+    return current;
+  }
+}
+
+pub fn zoom_set_index(is_number: bool, table_index: i64) -> i64
+  requires -1 <= table_index
+  ensures (is_number && table_index >= 0) ==> result == table_index
+  ensures (!is_number || table_index < 0) ==> result == -1
+{
+  if is_number && table_index >= 0 {
+    return table_index;
+  } else {
+    return -1;
+  }
+}
+
+pub fn zoom_change_plan(next: i64, current: i64) -> i64
+  ensures next == current ==> result == 0
+  ensures next != current ==> result == 1
+{
+  if next == current {
+    return 0;
+  } else {
+    return 1;
+  }
+}
+
+pub fn zoom_action_steps(browser_consumed: bool) -> bool
+  ensures result == (!browser_consumed)
+{
+  return !browser_consumed;
+}
