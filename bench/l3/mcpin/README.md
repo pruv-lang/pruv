@@ -54,9 +54,21 @@ all four files with `git show` from `/Users/spica4345/Projects/lair`.
 
 ## Performance
 
-Smoke only (PC Linux, median of 5 rounds), owed to REMEAS-n. Only two cells
-exceed 1.0x: `import_keys_ok` M is 1.31x on rs/rust (range 1.25-1.95) and
-2.29x on rs/llvm (2.04-2.67). The Pruv port re-scans the length of each
-`Vec<String>` item on every call (LMAPIZ-P1 / LMAPGC-P1), recorded as
-LMAPLR-P1. `import_keys_ok` L is 0.98x / 0.90x, `url_ok` L is 0.90x / 0.98x
-and `mcp_oauth_port` tiny is 0.96x / 0.96x.
+`key_rows_new` validates the keys once and stores them in the sealed `KeyRows` record (R-6f-20);
+`import_keys_ok` borrows the record, like hand Rust's `KeyRows` newtype. The timed
+`import_keys_ok` calls reuse a record built once outside the timed region.
+
+PC Linux, 15 rounds alternating hand and Pruv, Pruv/hand median (min-max), 2026-12-06:
+
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| `import_keys_ok` M | 1.038 (0.94-1.15) | 1.018 (0.96-1.13) |
+| `import_keys_ok` L | 1.002 (0.97-1.06) | 0.989 (0.95-1.03) |
+| `key_rows_new` L (clone + build + check) | 1.008 (0.98-1.05) | 1.774 (1.72-1.80) |
+| `url_ok` L | 0.996 | 1.000 |
+| `mcp_oauth_port` tiny | 0.985 | 0.995 |
+
+Before the port `import_keys_ok` M was 1.31x (rs/rust) and 2.29x (rs/llvm). The hand and Pruv
+distributions of the M cell now overlap on both back ends (noise). The remaining over-1.0x cell is the
+one-time rs/llvm constructor crossing of `Vec<String>` (1.77x, paid once per record). Memory was not
+measured by this harness; both lanes move the same `Vec<String>` into the record and allocate nothing in the entry.

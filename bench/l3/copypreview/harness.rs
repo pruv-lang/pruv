@@ -36,7 +36,8 @@ macro_rules! case {
         let array = |i: usize| ints(words[i]);
         match words[0] {
             "manifest" => {
-                let result = $lane::manifest_counts(&array(1), &array(2));
+                let rows = $lane::manifest_new(&array(1), &array(2));
+                let result = $lane::manifest_counts(&rows);
                 csv([result.included, result.bytes, result.excluded])
             }
             "parent" => $lane::parent_code(&text(1), &array(2)).to_string(),
@@ -96,9 +97,19 @@ macro_rules! time_lane {
             "manifest_counts-L" => {
                 let include: Vec<_> = (0..16384).map(|i| i64::from(i % 3 != 0)).collect();
                 let sizes: Vec<i64> = (0..16384).map(|i| i + 1).collect();
+                let rows = $lane::manifest_new(&include, &sizes);
                 measure($iterations, |_| {
-                    let result = $lane::manifest_counts(black_box(&include), black_box(&sizes));
+                    let result = $lane::manifest_counts(black_box(&rows));
                     result.included + result.bytes + result.excluded
+                });
+            }
+            "manifest_new-L" => {
+                let include: Vec<_> = (0..16384).map(|i| i64::from(i % 3 != 0)).collect();
+                let sizes: Vec<i64> = (0..16384).map(|i| i + 1).collect();
+                measure($iterations, |_| {
+                    let rows = $lane::manifest_new(black_box(&include), black_box(&sizes));
+                    black_box(&rows);
+                    1
                 });
             }
             cell => panic!("unknown cell {cell}"),

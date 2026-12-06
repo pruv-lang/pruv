@@ -22,34 +22,18 @@ Tested on PC Linux:
 - 5/5 mutants are killed by proof.
 - Structure diff is 0. No known differences (KD) are recorded.
 
-Performance is a smoke measurement, PC Linux, 11 rounds, Pruv/hand time ratio:
+Performance after GAP-SEAL-1 (PC Linux, `run.py --only perf --rounds 11`, 3 runs, hand and Pruv alternated; ratio = Pruv / hand, range over the 3 runs). `plan_problem` takes a sealed `TurnIds` record built once by `turn_ids_new`, outside the timed entry. Memory is not measured by this harness.
 
 | Cell | rs/rust | rs/llvm |
 |---|---|---|
-| `plan_problem-L` | 7443x | 8919x |
-| `plan_problem-L-long-scans` | 3.193x | 3.027x |
-| `plan_problem-M` | 1.576x | 1.817x |
-| `previous_language-L` | 1.474x | 1.545x |
-| `previous_language-M` | 0.997x | 0.979x |
+| `plan_problem-L` | 1.002-1.007 (noise) | 1.14-1.21 |
+| `plan_problem-L-long-scans` | 0.85-0.87 | 1.25-1.27 |
+| `plan_problem-M` | 1.02-1.04 | 1.12-1.14 |
+| `turn_ids_new-L` (one-time constructor) | 1.02-1.05 | 1.09-1.11 |
+| `turn_ids_new-L-long-scans` | 1.02-1.03 | 1.15-1.18 |
+| `previous_language-L` | 1.45-1.50 | 1.49-1.50 |
+| `previous_language-M` | 0.92-1.07 | 1.08-1.15 |
 
-The `plan_problem` cost comes from entry checks (LMAPEK-P1, LMAPEN-P1). Hand Rust is O(1) in `plan_problem-L`, so that ratio measures the entry checks. The cause of the `previous_language-L` ratio is open. Cells over 1.0x are owed to REMEAS-n.
+The entry checks no longer run per call: `plan_problem-L` went from 1.02 (rs/rust) and 1.42 (rs/llvm) before sealing to the values above, and `plan_problem-M` from 1.08/1.56. The remaining rs/llvm excess on tiny entries is the LLVM IR bundle (next compiler bundle). The `previous_language-L` ratio is untouched by this change and stays open. Cells over 1.0x keep their GAPS rows.
 
 A host without `~/Projects/lair` must pass `--lair-copy <dir>`, where the directory holds the Lair files listed above at `85998d42`.
-
-## Perf (PC Linux, REMEAS-2, K=5)
-
-Measured 2026-12-05 on tree 9b1fc918, `run.py --only perf` 5 times with 15 rounds per run. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
-
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | plan_problem-L | 1.021 (0.986-1.061) | noise band (over median) |
-| rs/rust | plan_problem-L-long-scans | 0.865 (0.846-0.902) | at or under hand |
-| rs/rust | plan_problem-M | 1.080 (1.074-1.108) | over hand in every run |
-| rs/rust | previous_language-L | 1.484 (1.471-1.524) | over hand in every run |
-| rs/rust | previous_language-M | 1.201 (1.085-1.411) | over hand in every run |
-| rs/llvm | plan_problem-L | 1.419 (1.405-1.452) | over hand in every run |
-| rs/llvm | plan_problem-L-long-scans | 1.123 (1.095-1.127) | over hand in every run |
-| rs/llvm | plan_problem-M | 1.562 (1.551-1.573) | over hand in every run |
-| rs/llvm | previous_language-L | 1.499 (1.490-1.506) | over hand in every run |
-| rs/llvm | previous_language-M | 0.774 (0.680-0.788) | at or under hand |

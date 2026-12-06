@@ -124,7 +124,16 @@ pub fn wait_answer_verdict(id: bool, event: bool, record: bool, count: i64, entr
 }
 
 pub fn transfer_count(count: i64) -> bool { count >= 1 && count <= 100 }
-pub fn export_verdict(array: bool, strings: bool, ids: &[String]) -> bool {
+pub struct IdRows {
+    ids: Vec<String>,
+}
+
+pub fn id_rows_new(ids: Vec<String>) -> IdRows {
+    IdRows { ids }
+}
+
+pub fn export_verdict(array: bool, strings: bool, rows: &IdRows) -> bool {
+    let ids = &rows.ids;
     let n = ids.len();
     if !array || !strings || !transfer_count(n as i64) { return false; }
     let mut i = 0;

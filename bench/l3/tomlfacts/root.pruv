@@ -1,0 +1,636 @@
+// LMAP-PQ: the pure half of Lair 330f069f src/backend/migrate/work-checkup-extras.ts (tomlScan 51-84, closeHookGroup
+// 90-93, feedInlineHooks 96-107, codexExtFacts 110-167, packNames 283-287, packHooks 304-307, verdictOf 311-317), ported
+// from hand/tomlfacts.rs with the same structure. Text is UTF-8 walked as `u8` with `usize` positions. The scan keeps one
+// reusable `bare` (strings and comments dropped, `""` placeholders) and carries the multi-line string state as a code
+// (0 none, 1 `'''`, 2 `"""`). Table codes: 0 top level, 1 skills.config, 2 hooks handler, 3 hooks group, 4 features,
+// 5 skills, 6 agents(.x), 7 other. Facts code = flags + 8 * hooks count; flags: 1 skillsConfig, 2 agentsOff, 4 hooksOff.
+// README.md has the structure table and the known differences.
+
+fn is_ws(c: u8) -> bool
+    ensures result == (c == 32 || (9 <= c && c <= 13))
+{
+    return c == 32 || (9 <= c && c <= 13);
+}
+
+fn ws_skip(s: str, from: usize) -> usize
+    requires from <= len(s)
+    ensures from <= result && result <= len(s)
+    ensures forall q in i64(from)..i64(result): (s[q] == 32 || (9 <= s[q] && s[q] <= 13))
+    ensures result < len(s) ==> !(s[result] == 32 || (9 <= s[result] && s[result] <= 13))
+{
+    let n: usize = len(s);
+    let mut at: usize = from;
+    while at < n && is_ws(s[at])
+        invariant from <= at && at <= n
+        invariant forall q in i64(from)..i64(at): (s[q] == 32 || (9 <= s[q] && s[q] <= 13))
+        decreases n - at
+    {
+        at = at + 1;
+    }
+    return at;
+}
+
+// literal at `at`: the position after it, or len + 1
+fn word(s: str, at: usize, lit: str) -> usize
+    ensures result == len(s) + 1 || (at <= result && result <= len(s))
+    ensures (result <= len(s) && len(lit) > 0 && lit[len(lit) - 1] < 128) ==> is_char_boundary(s, i64(result))
+{
+    let n: usize = len(s);
+    let w: usize = len(lit);
+    if at > n || n - at < w { return n + 1; }
+    let mut k: usize = 0;
+    while k < w
+        invariant k <= w && at + w <= n
+        invariant k > 0 ==> s[at + k - 1] == lit[k - 1]
+        decreases w - k
+    {
+        if s[at + k] != lit[k] { return n + 1; }
+        k = k + 1;
+    }
+    return at + w;
+}
+
+// `\s*]]` at `at`: the position after it, or len + 1
+fn close_pair(s: str, at: usize) -> usize
+    requires at <= len(s)
+    ensures result == len(s) + 1 || (at <= result && result <= len(s))
+{
+    let n: usize = len(s);
+    let p: usize = ws_skip(s, at);
+    if p + 1 < n && s[p] == 93 && s[p + 1] == 93 { return p + 2; }
+    return n + 1;
+}
+
+// no `\n`, `\r`, U+2028 or U+2029 in [from, to): the text a JS `.*` can match
+fn dot_text(s: str, from: usize, to: usize) -> bool
+    requires from <= to && to <= len(s)
+{
+    let mut at: usize = from;
+    while at < to
+        invariant from <= at && at <= to
+        decreases to - at
+    {
+        let c: u8 = s[at];
+        if c == 10 || c == 13 { return false; }
+        if c == 226 && at + 2 < to && s[at + 1] == 128 && (s[at + 2] == 168 || s[at + 2] == 169) { return false; }
+        at = at + 1;
+    }
+    return true;
+}
+
+// `key\s*=` at `at`: the position after the `=`, or len + 1
+fn key_eq(s: str, at: usize, key: str) -> usize
+    requires at <= len(s)
+    ensures result == len(s) + 1 || (at <= result && result <= len(s))
+{
+    let n: usize = len(s);
+    let p: usize = word(s, at, key);
+    if p > n { return n + 1; }
+    let q: usize = ws_skip(s, p);
+    if q < n && s[q] == 61 { return q + 1; }
+    return n + 1;
+}
+
+// `key\s*=\s*false\s*$` at `at`
+fn key_false(s: str, at: usize, key: str) -> bool
+    requires at <= len(s)
+{
+    let n: usize = len(s);
+    let p: usize = key_eq(s, at, key);
+    if p > n { return false; }
+    let q: usize = word(s, ws_skip(s, p), "false");
+    return q <= n && ws_skip(s, q) == n;
+}
+
+fn same(s: str, a: usize, e: usize, lit: str) -> bool
+    requires a <= e && e <= len(s)
+{
+    return word(s, a, lit) == e;
+}
+
+// the table code of the head text [a, e) (already trimmed)
+fn head_code(s: str, a: usize, e: usize) -> i64
+    requires a <= e && e <= len(s)
+    ensures 0 <= result && result <= 7
+{
+    let n: usize = len(s);
+    if e == a { return 0; }
+    let w: usize = e - a;
+    if same(s, a, e, "features") { return 4; }
+    if same(s, a, e, "skills") { return 5; }
+    if w >= 6 && word(s, a, "agents") <= n {
+        if w == 6 { return 6; }
+        if w >= 8 && s[a + 6] == 46 && dot_text(s, a + 7, e) { return 6; }
+    }
+    return 7;
+}
+
+// the head `[ name ]` filling the line: its table code, 7 when the line is not a plain head
+fn head_table(s: str, at: usize) -> i64
+    requires at < len(s)
+    ensures 0 <= result && result <= 7
+{
+    let n: usize = len(s);
+    let q: usize = at + 1;
+    let mut k: usize = q;
+    while k < n && s[k] != 91 && s[k] != 93
+        invariant q <= k && k <= n
+        decreases n - k
+    {
+        k = k + 1;
+    }
+    if k >= n || s[k] == 91 { return 7; }
+    if ws_skip(s, k + 1) != n { return 7; }
+    let a: usize = ws_skip(s, q);
+    let mut e: usize = k;
+    while e > a && is_ws(s[e - 1])
+        invariant a <= e && e <= k
+        decreases e - a
+    {
+        e = e - 1;
+    }
+    return head_code(s, a, e);
+}
+
+// the letters of an event name starting at `at`: the end position (== at when none)
+fn letters(s: str, at: usize) -> usize
+    requires at <= len(s)
+    ensures at <= result && result <= len(s)
+    ensures result > at ==> is_char_boundary(s, i64(result))
+{
+    let n: usize = len(s);
+    let mut e: usize = at;
+    while e < n && ((65 <= s[e] && s[e] <= 90) || (97 <= s[e] && s[e] <= 122))
+        invariant at <= e && e <= n
+        invariant e > at ==> s[e - 1] < 128
+        decreases n - e
+    {
+        e = e + 1;
+    }
+    return e;
+}
+
+// Texts shorter than this (string push room).
+pub const TEXT_LIMIT: i64 = 1073741824;
+// Room for the running counters (sums of lengths below TEXT_LIMIT).
+pub const BIG: i64 = 1099511627776;
+
+pub struct Scan { mode: i64, bare: String }
+
+// tomlScan: one line [ls, le) of the text into `bare` (cleared first); the multi-line state out. `bare` goes in and out
+// by value (`inout String` is LG-15), the hand takes `&mut String`. `i` may step past `le` by a skipped escape.
+fn scan_line(text: str, ls: usize, le: usize, open: i64, take bare_in: String) -> Scan ! alloc
+    requires ls <= le && le <= len(text) && len(text) < TEXT_LIMIT
+    requires is_char_boundary(text, i64(ls)) && is_char_boundary(text, i64(le))
+    requires open == 0 || open == 1 || open == 2
+    ensures result.mode == 0 || result.mode == 1 || result.mode == 2
+    ensures len(result.bare) <= 2 * (i64(le) - i64(ls)) + 4
+{
+    let mut bare: String = string_truncate(move bare_in, 0);
+    let mut mode: i64 = open;
+    let mut run: usize = ls;
+    let mut i: usize = ls;
+    while i < le
+        invariant ls <= run && run <= i && i <= le + 2
+        invariant run <= le ==> is_char_boundary(text, i64(run))
+        invariant len(bare) <= 2 * (i64(i) - i64(ls))
+        invariant mode == 0 ==> len(bare) + (i64(i) - i64(run)) <= 2 * (i64(i) - i64(ls))
+        invariant mode == 0 || mode == 1 || mode == 2
+        decreases i64(le) - i64(i)
+    {
+        let c: u8 = text[i];
+        if mode == 1 {
+            if i + 3 <= le && c == 39 && text[i + 1] == 39 && text[i + 2] == 39 {
+                mode = 0;
+                i = i + 3;
+                run = i;
+            } else {
+                i = i + 1;
+            }
+        } else if mode == 2 {
+            if c == 92 {
+                i = i + 2;
+            } else if i + 3 <= le && c == 34 && text[i + 1] == 34 && text[i + 2] == 34 {
+                mode = 0;
+                i = i + 3;
+                run = i;
+            } else {
+                i = i + 1;
+            }
+        } else if c == 35 {
+            bare = string_push_str(move bare, subview(text, i64(run), i64(i)));
+            return Scan { mode: mode, bare: move bare };
+        } else if i + 3 <= le && c == 39 && text[i + 1] == 39 && text[i + 2] == 39 {
+            bare = string_push_str(move bare, subview(text, i64(run), i64(i)));
+            bare = string_push_str(move bare, "\"\"");
+            mode = 1;
+            i = i + 3;
+        } else if i + 3 <= le && c == 34 && text[i + 1] == 34 && text[i + 2] == 34 {
+            bare = string_push_str(move bare, subview(text, i64(run), i64(i)));
+            bare = string_push_str(move bare, "\"\"");
+            mode = 2;
+            i = i + 3;
+        } else if c == 34 {
+            bare = string_push_str(move bare, subview(text, i64(run), i64(i)));
+            bare = string_push_str(move bare, "\"\"");
+            let mut k: usize = i + 1;
+            while k < le && text[k] != 34
+                invariant i < k && k <= le + 1
+                decreases i64(le) - i64(k)
+            {
+                if text[k] == 92 { k = k + 2; } else { k = k + 1; }
+            }
+            i = k + 1;
+            run = i;
+        } else if c == 39 {
+            bare = string_push_str(move bare, subview(text, i64(run), i64(i)));
+            bare = string_push_str(move bare, "\"\"");
+            let mut end: usize = i + 1;
+            while end < le && text[end] != 39
+                invariant i < end && end <= le
+                decreases le - end
+            {
+                end = end + 1;
+            }
+            if end < le { i = end + 1; } else { i = le; }
+            run = i;
+        } else {
+            i = i + 1;
+        }
+    }
+    if mode == 0 && run < le {
+        bare = string_push_str(move bare, subview(text, i64(run), i64(le)));
+    }
+    return Scan { mode: mode, bare: move bare };
+}
+
+// closeHookGroup: what closing the open group adds to the total (the handler tables plus inline elements, 0 groups add 1)
+fn close_group(group: bool, nested: i64, inline_count: i64) -> i64
+    requires 0 <= nested && nested <= BIG && 0 <= inline_count && inline_count <= BIG
+    ensures 0 <= result && result <= nested + inline_count + 1
+{
+    if !group { return 0; }
+    if nested + inline_count != 0 { return nested + inline_count; }
+    return 1;
+}
+
+pub struct Feed { depth: i64, brace: i64, count: i64 }
+
+// feedInlineHooks: the bracket and brace depth after the text [from, len) of `bare`, and the element count
+fn feed_inline(s: str, from: usize, depth: i64, brace: i64, count: i64) -> Feed
+    requires from <= len(s) && len(s) <= 2 * TEXT_LIMIT + 4
+    requires 0 <= count && count <= BIG && -BIG <= depth && depth <= BIG && -BIG <= brace && brace <= BIG
+    ensures 0 <= result.count && result.count <= count + (len(s) - i64(from))
+    ensures depth - (len(s) - i64(from)) <= result.depth && result.depth <= depth + (len(s) - i64(from))
+    ensures brace - (len(s) - i64(from)) <= result.brace && result.brace <= brace + (len(s) - i64(from))
+{
+    let n: usize = len(s);
+    let mut depth_now: i64 = depth;
+    let mut brace_now: i64 = brace;
+    let mut count_now: i64 = count;
+    let mut k: usize = from;
+    while k < n
+        invariant from <= k && k <= n
+        invariant 0 <= count_now && count_now <= count + (i64(k) - i64(from))
+        invariant depth - (i64(k) - i64(from)) <= depth_now && depth_now <= depth + (i64(k) - i64(from))
+        invariant brace - (i64(k) - i64(from)) <= brace_now && brace_now <= brace + (i64(k) - i64(from))
+        decreases n - k
+    {
+        let c: u8 = s[k];
+        if c == 91 {
+            depth_now = depth_now + 1;
+        } else if c == 93 {
+            depth_now = depth_now - 1;
+        } else if c == 123 {
+            if brace_now == 0 { count_now = count_now + 1; }
+            brace_now = brace_now + 1;
+        } else if c == 125 {
+            brace_now = brace_now - 1;
+        }
+        k = k + 1;
+    }
+    return Feed { depth: depth_now, brace: brace_now, count: count_now };
+}
+
+pub struct Events { names: Vec<String>, order: Vec<i64> }
+
+// the event name [from, to) of `s` joins the byte-sorted set `names` / `order` (order holds indexes into names), once
+fn add_event(s: str, from: usize, to: usize, take names_in: Vec<String>, take order_in: Vec<i64>) -> Events ! alloc
+    requires from <= to && to <= len(s) && is_char_boundary(s, i64(from)) && is_char_boundary(s, i64(to))
+    requires len(order_in) == len(names_in) && len(names_in) + 1 < TEXT_LIMIT
+    requires forall q in 0..len(order_in): 0 <= order_in[q] && order_in[q] < len(names_in)
+    ensures len(result.order) == len(result.names) && len(result.names) <= len(names_in) + 1
+    ensures forall q in 0..len(result.order): 0 <= result.order[q] && result.order[q] < len(result.names)
+{
+    let mut names: Vec<String> = move names_in;
+    let mut order: Vec<i64> = move order_in;
+    let mut lo: usize = 0;
+    let mut hi: usize = len(order);
+    while lo < hi
+        invariant lo <= hi && hi <= len(order) && len(order) == len(names) && len(names) + 1 < TEXT_LIMIT
+        invariant forall q in 0..len(order): 0 <= order[q] && order[q] < len(names)
+        decreases hi - lo
+    {
+        let mid: usize = (lo + hi) / 2;
+        let c: i64 = str_cmp(subview(s, i64(from), i64(to)), vec_get::<String>(names, usize(vec_get::<i64>(order, mid))));
+        if c == 0 { return Events { names: move names, order: move order }; }
+        if c < 0 { hi = mid; } else { lo = mid + 1; }
+    }
+    names = vec_push::<String>(move names, string_from(subview(s, i64(from), i64(to))));
+    order = vec_push::<i64>(move order, i64(len(names)) - 1);
+    let mut at: usize = usize(len(order)) - 1;
+    while at > lo
+        invariant lo <= at && at < len(order) && len(order) == len(names) && len(names) <= TEXT_LIMIT
+        invariant forall q in 0..len(order): 0 <= order[q] && order[q] < len(names)
+        decreases at
+    {
+        let upper: i64 = vec_get::<i64>(order, at);
+        let lower: i64 = replace(inout order[at - 1], upper);
+        let dropped: i64 = replace(inout order[at], lower);
+        at = at - 1;
+    }
+    return Events { names: move names, order: move order };
+}
+
+pub struct Facts { code: i64, names: Vec<String>, order: Vec<i64> }
+
+// codexExtFacts: the facts code; with `collect` the event names land sorted by bytes in `names` / `order`
+fn facts(text: str, collect: bool, take names_in: Vec<String>, take order_in: Vec<i64>) -> Facts ! alloc
+    requires len(text) < TEXT_LIMIT && len(order_in) == len(names_in) && len(names_in) + len(text) + 2 < TEXT_LIMIT
+    requires forall q in 0..len(order_in): 0 <= order_in[q] && order_in[q] < len(names_in)
+    ensures len(result.order) == len(result.names) && len(result.names) < TEXT_LIMIT && result.code >= 0
+    ensures forall q in 0..len(result.order): 0 <= result.order[q] && result.order[q] < len(result.names)
+{
+    let n: usize = len(text);
+    let mut names: Vec<String> = move names_in;
+    let mut order: Vec<i64> = move order_in;
+    let mut flags: i64 = 0;
+    let mut total: i64 = 0;
+    let mut group: bool = false;
+    let mut nested: i64 = 0;
+    let mut inline_count: i64 = 0;
+    let mut inline_on: bool = false;
+    let mut depth: i64 = 0;
+    let mut brace: i64 = 0;
+    let mut table: i64 = 0;
+    let mut multi: i64 = 0;
+    let mut bare: String = string_with_capacity(0);
+    let mut ls: usize = 0;
+    while ls < n
+        invariant ls <= n + 1 && len(text) < TEXT_LIMIT && 0 <= flags && flags <= 7
+        invariant len(order) == len(names) && len(names) <= len(names_in) + i64(ls) && len(names_in) + len(text) + 2 < TEXT_LIMIT
+        invariant forall q in 0..len(order): 0 <= order[q] && order[q] < len(names)
+        invariant multi == 0 || multi == 1 || multi == 2
+        invariant ls <= n ==> (ls == 0 || is_char_boundary(text, i64(ls)))
+        invariant 0 <= nested && nested <= 4 * i64(ls) && 0 <= inline_count && inline_count <= 4 * i64(ls)
+        invariant -4 * i64(ls) <= depth && depth <= 4 * i64(ls) && -4 * i64(ls) <= brace && brace <= 4 * i64(ls)
+        invariant 0 <= total && total + nested + inline_count + 1 <= 4 * i64(ls) + 1
+        decreases n - ls
+    {
+        let mut stop: usize = ls;
+        while stop < n && text[stop] != 10
+            invariant ls <= stop && stop <= n
+            decreases n - stop
+        {
+            stop = stop + 1;
+        }
+        let mut le: usize = stop;
+        if stop < n && le > ls && text[le - 1] == 13 { le = le - 1; }
+        let opened: i64 = multi;
+        let sc: Scan = scan_line(text, ls, le, multi, move bare);
+        multi = sc.mode;
+        let bl: i64 = len(sc.bare);
+        assert bl <= 2 * (i64(le) - i64(ls)) + 4;
+        let kept: String = move sc.bare;
+        assert len(kept) == bl;
+        bare = move kept;
+        ls = stop + 1;
+        let m: usize = len(bare);
+        if inline_on {
+            let f: Feed = feed_inline(bare, 0, depth, brace, inline_count);
+            depth = f.depth;
+            brace = f.brace;
+            inline_count = f.count;
+            if depth <= 0 { inline_on = false; }
+            continue;
+        }
+        if opened != 0 { continue; }
+        let p: usize = ws_skip(bare, 0);
+        if p < m && bare[p] == 91 {
+            if p + 1 < m && bare[p + 1] == 91 {
+                let r: usize = word(bare, ws_skip(bare, p + 2), "skills.config");
+                if r <= m && close_pair(bare, r) <= m {
+                    total = total + close_group(group, nested, inline_count);
+                    group = false;
+                    nested = 0;
+                    inline_count = 0;
+                    flags = flags | 1;
+                    table = 1;
+                    continue;
+                }
+                let r2: usize = word(bare, ws_skip(bare, p + 2), "hooks.");
+                if r2 <= m {
+                    let e: usize = letters(bare, r2);
+                    if e > r2 {
+                        let w: usize = word(bare, e, ".hooks");
+                        let nest: bool = w <= m && close_pair(bare, w) <= m;
+                        if nest || close_pair(bare, e) <= m {
+                            if collect {
+                                let ev: Events = add_event(bare, r2, e, move names, move order);
+                                let kept_names: Vec<String> = move ev.names;
+                                let kept_order: Vec<i64> = move ev.order;
+                                names = move kept_names;
+                                order = move kept_order;
+                            }
+                            if nest {
+                                if !group { group = true; nested = 0; inline_count = 0; }
+                                nested = nested + 1;
+                                table = 2;
+                            } else {
+                                total = total + close_group(group, nested, inline_count);
+                                group = true;
+                                nested = 0;
+                                inline_count = 0;
+                                table = 3;
+                            }
+                            continue;
+                        }
+                    }
+                }
+            }
+            total = total + close_group(group, nested, inline_count);
+            group = false;
+            nested = 0;
+            inline_count = 0;
+            table = head_table(bare, p);
+            continue;
+        }
+        if table == 3 {
+            let r3: usize = key_eq(bare, p, "hooks");
+            if r3 <= m && dot_text(bare, r3, m) {
+                inline_on = true;
+                let f: Feed = feed_inline(bare, r3, 0, 0, inline_count);
+                depth = f.depth;
+                brace = f.brace;
+                inline_count = f.count;
+                if depth <= 0 { inline_on = false; }
+            }
+        }
+        if table == 4 && key_false(bare, p, "hooks") { flags = flags | 4; }
+        if table == 0 {
+            if key_false(bare, p, "features.hooks") { flags = flags | 4; }
+            if key_eq(bare, p, "skills.config") <= m { flags = flags | 1; }
+            if key_false(bare, p, "agents.enabled") { flags = flags | 2; }
+        }
+        if table == 5 && key_eq(bare, p, "config") <= m { flags = flags | 1; }
+        if table == 6 && key_false(bare, p, "enabled") { flags = flags | 2; }
+    }
+    total = total + close_group(group, nested, inline_count);
+    return Facts { code: flags + total * 8, names: move names, order: move order };
+}
+
+// an owned copy of a borrowed text (a Vec<String> element goes out only as a direct text argument)
+fn own(s: str) -> String ! alloc {
+    return string_from(s);
+}
+
+pub fn toml_facts(text: str) -> i64 ! alloc
+    requires len(text) + 4 < TEXT_LIMIT
+    ensures result >= 0
+{
+    let r: Facts = facts(text, false, vec_new::<String>(), vec_new::<i64>());
+    return r.code;
+}
+
+pub fn toml_hooks_count(text: str) -> i64 ! alloc
+    requires len(text) + 4 < TEXT_LIMIT
+{
+    return toml_facts(text) / 8;
+}
+
+pub fn toml_hooks_events(text: str) -> Vec<String> ! alloc
+    requires len(text) + 4 < TEXT_LIMIT
+{
+    let r: Facts = facts(text, true, vec_new::<String>(), vec_new::<i64>());
+    let names: Vec<String> = move r.names;
+    let order: Vec<i64> = move r.order;
+    let mut out: Vec<String> = vec_new::<String>();
+    let mut k: usize = 0;
+    while k < len(order)
+        invariant k <= len(order) && len(order) == len(names) && len(out) == k && len(names) < TEXT_LIMIT
+        invariant forall q in 0..len(order): 0 <= order[q] && order[q] < len(names)
+        decreases len(order) - k
+    {
+        out = vec_push::<String>(move out, own(vec_get::<String>(names, usize(vec_get::<i64>(order, k)))));
+        k = k + 1;
+    }
+    return move out;
+}
+
+// packNames / packHooks: counts and flags; names are the first eight of the sorted list (UTF-8 byte order, KD-3).
+// `found` / `events` are `Vec<String>` params (LMAPIZ-P1).
+pub fn pack_names_count(found: Vec<String>) -> i64 {
+    if len(found) == 0 { return 0; }
+    if len(found) > 200 { return 200; }
+    return len(found);
+}
+
+pub fn pack_names_more(found: Vec<String>) -> bool {
+    return len(found) > 200;
+}
+
+// the first eight of `found` in byte order; `dedup` drops repeats (packHooks)
+fn first_eight(found: Vec<String>, dedup: bool) -> Vec<String> ! alloc
+    requires len(found) < TEXT_LIMIT
+{
+    let mut win: Vec<i64> = vec_new::<i64>();
+    let mut i: usize = 0;
+    while i < len(found)
+        invariant i <= len(found) && len(found) < TEXT_LIMIT && len(win) <= 8
+        invariant forall q in 0..len(win): 0 <= win[q] && win[q] < len(found)
+        decreases len(found) - i
+    {
+        let mut at: usize = len(win);
+        let mut dup: bool = false;
+        while at > 0 && !dup
+            invariant at <= len(win) && len(win) <= 8
+            invariant forall q in 0..len(win): 0 <= win[q] && win[q] < len(found)
+            invariant i < len(found)
+            decreases at
+        {
+            let c: i64 = str_cmp(vec_get::<String>(found, usize(vec_get::<i64>(win, at - 1))), vec_get::<String>(found, i));
+            if c > 0 {
+                at = at - 1;
+            } else {
+                if dedup && c == 0 { dup = true; }
+                break;
+            }
+        }
+        if !dup && at < 8 {
+            if len(win) < 8 {
+                win = vec_push::<i64>(move win, i64(i));
+            } else {
+                let gone: i64 = replace(inout win[7], i64(i));
+            }
+            let mut k: usize = usize(len(win)) - 1;
+            while k > at
+                invariant at <= k && k < len(win) && len(win) <= 8
+                invariant forall q in 0..len(win): 0 <= win[q] && win[q] < len(found)
+                decreases k
+            {
+                let upper: i64 = vec_get::<i64>(win, k);
+                let lower: i64 = replace(inout win[k - 1], upper);
+                let dropped: i64 = replace(inout win[k], lower);
+                k = k - 1;
+            }
+        }
+        i = i + 1;
+    }
+    let mut out: Vec<String> = vec_new::<String>();
+    let mut k: usize = 0;
+    while k < len(win)
+        invariant k <= len(win) && len(win) <= 8 && len(out) == k
+        invariant forall q in 0..len(win): 0 <= win[q] && win[q] < len(found)
+        decreases len(win) - k
+    {
+        out = vec_push::<String>(move out, own(vec_get::<String>(found, usize(vec_get::<i64>(win, k)))));
+        k = k + 1;
+    }
+    return move out;
+}
+
+pub fn pack_names_list(found: Vec<String>) -> Vec<String> ! alloc
+    requires len(found) < TEXT_LIMIT
+{
+    return first_eight(found, false);
+}
+
+pub fn pack_hooks_count(count: i64) -> i64 {
+    if count <= 0 { return 0; }
+    if count > 200 { return 200; }
+    return count;
+}
+
+pub fn pack_hooks_more(count: i64) -> bool {
+    return count > 200;
+}
+
+pub fn pack_hooks_names(events: Vec<String>) -> Vec<String> ! alloc
+    requires len(events) < TEXT_LIMIT
+{
+    return first_eight(events, true);
+}
+
+// verdictOf over the counts of engine states: 0 used, 1 only, 2 off, 3 unknown, 4 unread
+pub fn pack_verdict(reads: i64, off: i64, unknown: i64, unread: i64) -> i64
+    requires 0 <= reads && reads <= TEXT_LIMIT && 0 <= off && off <= TEXT_LIMIT
+    requires 0 <= unknown && unknown <= TEXT_LIMIT && 0 <= unread && unread <= TEXT_LIMIT
+{
+    if reads > 0 {
+        if reads == reads + off + unknown + unread { return 0; }
+        return 1;
+    }
+    if off > 0 { return 2; }
+    if unknown > 0 { return 3; }
+    return 4;
+}

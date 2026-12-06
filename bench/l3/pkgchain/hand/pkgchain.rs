@@ -90,8 +90,19 @@ pub fn note_changed(paths: &[String], slots: &[i64], reads: &[String], reads_seq
 pub fn listing(child: i64, pre: i64) -> i64 {
     if child >= 0 { child } else { pre }
 }
-pub fn only_dir(folder: &str, path: &str, known: i64, first: &[i64], count: &[i64],
-                error: &[i64], dropped: &[i64], kind: &[i64], skip: &[i64]) -> i64 {
+pub struct Tree {
+    first: Vec<i64>, count: Vec<i64>, error: Vec<i64>, dropped: Vec<i64>,
+    kind: Vec<i64>, skip: Vec<i64>, child: Vec<i64>, pre: Vec<i64>,
+}
+pub fn tree_new(first: &[i64], count: &[i64], error: &[i64], dropped: &[i64], kind: &[i64],
+                skip: &[i64], child: &[i64], pre: &[i64]) -> Tree {
+    Tree { first: first.to_vec(), count: count.to_vec(), error: error.to_vec(),
+           dropped: dropped.to_vec(), kind: kind.to_vec(), skip: skip.to_vec(),
+           child: child.to_vec(), pre: pre.to_vec() }
+}
+pub fn only_dir(folder: &str, path: &str, known: i64, rows: &Tree) -> i64 {
+    let (first, count, error, dropped, kind, skip) =
+        (&rows.first, &rows.count, &rows.error, &rows.dropped, &rows.kind, &rows.skip);
     if known < 0 { return -1; }
     let d = known as usize;
     if error[d] != 0 || dropped[d] != 0 || count[d] != 1 { return -1; }
@@ -102,34 +113,33 @@ pub fn only_dir(folder: &str, path: &str, known: i64, first: &[i64], count: &[i6
     }
     entry
 }
-pub fn chain_of(folder: &str, packages: bool, entry: i64, first: &[i64], count: &[i64],
-                error: &[i64], dropped: &[i64], kind: &[i64], skip: &[i64],
-                paths: &[String], child: &[i64], pre: &[i64]) -> Vec<i64> {
+pub fn chain_of(folder: &str, packages: bool, entry: i64, rows: &Tree, paths: &[String]) -> Vec<i64> {
+    let (kind, child, pre) = (&rows.kind, &rows.child, &rows.pre);
     let mut chain = Vec::with_capacity(chain_max() as usize);
     chain.push(entry);
     if !packages || kind[entry as usize] != 0 { return chain; }
     let mut cur = entry;
     while chain.len() < chain_max() as usize {
         let i = cur as usize;
-        let next = only_dir(folder, &paths[i], listing(child[i], pre[i]), first, count, error, dropped, kind, skip);
+        let next = only_dir(folder, &paths[i], listing(child[i], pre[i]), rows);
         if next < 0 { break; }
         chain.push(next);
         cur = next;
     }
     chain
 }
-pub fn extended_chain(folder: &str, packages: bool, from: &str, known: i64, first: &[i64],
-                      count: &[i64], error: &[i64], dropped: &[i64], kind: &[i64], skip: &[i64],
-                      paths: &[String], child: &[i64], pre: &[i64]) -> Vec<i64> {
+pub fn extended_chain(folder: &str, packages: bool, from: &str, known: i64, rows: &Tree,
+                      paths: &[String]) -> Vec<i64> {
+    let (child, pre) = (&rows.child, &rows.pre);
     let mut chain = Vec::with_capacity(chain_max() as usize);
     if !packages { return chain; }
     let mut cur = -1;
     let mut dir = known;
     while chain.len() < chain_max() as usize {
         let next = if cur < 0 {
-            only_dir(folder, from, dir, first, count, error, dropped, kind, skip)
+            only_dir(folder, from, dir, rows)
         } else {
-            only_dir(folder, &paths[cur as usize], dir, first, count, error, dropped, kind, skip)
+            only_dir(folder, &paths[cur as usize], dir, rows)
         };
         if next < 0 { break; }
         chain.push(next);
@@ -139,10 +149,9 @@ pub fn extended_chain(folder: &str, packages: bool, from: &str, known: i64, firs
     }
     chain
 }
-pub fn chain_end(folder: &str, packages: bool, from: &str, known: i64, first: &[i64],
-                 count: &[i64], error: &[i64], dropped: &[i64], kind: &[i64], skip: &[i64],
-                 paths: &[String], child: &[i64], pre: &[i64]) -> i64 {
-    let chain = extended_chain(folder, packages, from, known, first, count, error, dropped, kind, skip, paths, child, pre);
+pub fn chain_end(folder: &str, packages: bool, from: &str, known: i64, rows: &Tree,
+                 paths: &[String]) -> i64 {
+    let chain = extended_chain(folder, packages, from, known, rows, paths);
     if chain.is_empty() { -1 } else { chain[chain.len() - 1] }
 }
 pub fn chain_label(chain: &[i64], names: &[String]) -> String {
