@@ -1,0 +1,286 @@
+// Migrate undo judge ladders (Lair src/backend/migrate/work-undo.ts at 9045eacf, pure parts only).
+// Codes follow the MigrateUndoCode union order; 0 means the item may be undone.
+const GONE: i64 = 1;
+const RUNNING: i64 = 2;
+const THREAD_REQUESTS: i64 = 3;
+const THREAD_DRAFT: i64 = 4;
+const THREAD_ATTACHMENTS: i64 = 5;
+const THREAD_CHANGED: i64 = 6;
+const THREAD_LINKED: i64 = 7;
+const PROJECT_EXISTED: i64 = 8;
+const PROJECT_CHATS: i64 = 9;
+const PROJECT_SOURCES: i64 = 10;
+const PROJECT_FOLDERS: i64 = 11;
+const PROJECT_RULES: i64 = 12;
+const PROJECT_CHANGED: i64 = 13;
+const PROJECT_LINKED: i64 = 14;
+const MCP_APPLIED: i64 = 15;
+const MCP_CALLED: i64 = 16;
+const MCP_CHANGED: i64 = 17;
+const MEMORY_CHANGED: i64 = 20;
+const UNKNOWN: i64 = 21;
+
+// Items of other kinds (rule, common) are left out; kinds are 0 memory, 1 mcp, 2 thread, 3 project.
+// Order: kind ascending, then seq descending, ties keep the ledger order (stable).
+pub fn undo_order(kinds: [i64], seqs: [i64]) -> Vec<i64> ! alloc
+  requires len(kinds) == len(seqs) && len(kinds) <= 1048576
+  ensures len(result) <= len(kinds)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(kinds)
+  ensures forall j in 0..len(result): 0 <= kinds[result[j]] && kinds[result[j]] <= 3
+  ensures (exists j in 0..len(kinds): 0 <= kinds[j] && kinds[j] <= 3) ==> len(result) > 0
+{
+    let n: usize = len(kinds);
+    let mut order: Vec<i64> = vec_new::<i64>();
+    vec_reserve::<i64>(inout order, i64(n));
+    let mut i: usize = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(order) <= i
+      invariant forall j in 0..len(order): 0 <= order[j] && order[j] < i
+      invariant forall j in 0..len(order): 0 <= kinds[order[j]] && kinds[order[j]] <= 3
+      invariant (exists j in 0..i64(i): 0 <= kinds[j] && kinds[j] <= 3) ==> len(order) > 0
+      decreases n - i
+    {
+        let kind: i64 = kinds[i];
+        if 0 <= kind && kind <= 3 {
+            order = vec_push::<i64>(move order, i64(i));
+            let mut at: usize = usize(len(order)) - 1;
+            while at > 0
+              invariant 0 <= at && at < len(order) && len(order) <= i + 1
+              invariant forall j in 0..len(order): 0 <= order[j] && order[j] <= i
+              invariant forall j in 0..len(order): 0 <= kinds[order[j]] && kinds[order[j]] <= 3
+              decreases at
+            {
+                let previous: i64 = vec_get::<i64>(order, at - 1);
+                if kinds[previous] < kind || (kinds[previous] == kind && seqs[previous] >= seqs[i]) {
+                    break;
+                }
+                let old_at: i64 = replace(inout order[at], previous);
+                let old_previous: i64 = replace(inout order[at - 1], i64(i));
+                at = at - 1;
+            }
+        }
+        i = i + 1;
+    }
+    return move order;
+}
+
+/// created === true && undoneAt === undefined
+pub fn is_open(created: bool, undone: bool) -> bool
+  ensures result == (created && !undone)
+{
+    return created && !undone;
+}
+
+/// isOpen && skipped !== 'gone'
+pub fn is_target(created: bool, undone: bool, skipped_gone: bool) -> bool
+  ensures result == (created && !undone && !skipped_gone)
+{
+    return is_open(created, undone) && !skipped_gone;
+}
+
+// kind 0: undefined, null, false or ''; 1: array with count items; 2: object with count keys; 3: any other value.
+pub fn empty_value(kind: i64, count: i64) -> bool
+  requires 0 <= kind && kind <= 3 && 0 <= count
+  ensures result == (kind == 0 || ((kind == 1 || kind == 2) && count == 0))
+{
+    if kind == 0 { return true; }
+    if kind == 1 || kind == 2 { return count == 0; }
+    return false;
+}
+
+/// Index of the first field that is not allowed and not empty, or -1.
+pub fn foreign_field(allowed: [bool], empty: [bool]) -> i64
+  requires len(allowed) == len(empty) && len(allowed) <= 1024
+  ensures -1 <= result && result < len(allowed)
+  ensures (result == -1) == (forall j in 0..len(allowed): allowed[j] || empty[j])
+  ensures result >= 0 ==> !allowed[result] && !empty[result]
+  ensures result >= 0 ==> (forall j in 0..result: allowed[j] || empty[j])
+{
+    let mut i: usize = 0;
+    while i < len(allowed)
+      invariant 0 <= i && i <= len(allowed)
+      invariant forall j in 0..i64(i): allowed[j] || empty[j]
+      decreases len(allowed) - i
+    {
+        if !allowed[i] && !empty[i] { return i64(i); }
+        i = i + 1;
+    }
+    return -1;
+}
+
+/// Thread field walk: 0 clean, 1 a foreign field changed, 2 a foreign attachment field (wins over 1).
+pub fn thread_fields(allowed: [bool], empty: [bool], attach: [bool]) -> i64
+  requires len(allowed) == len(empty) && len(allowed) == len(attach) && len(allowed) <= 1024
+  ensures 0 <= result && result <= 2
+  ensures (result == 0) == (forall j in 0..len(allowed): allowed[j] || empty[j])
+  ensures (result == 2) == (exists j in 0..len(allowed): !allowed[j] && !empty[j] && attach[j])
+{
+    let mut attachments: bool = false;
+    let mut changed: bool = false;
+    let mut i: usize = 0;
+    while i < len(allowed)
+      invariant 0 <= i && i <= len(allowed)
+      invariant (attachments || changed) == (exists j in 0..i64(i): !allowed[j] && !empty[j])
+      invariant attachments == (exists j in 0..i64(i): !allowed[j] && !empty[j] && attach[j])
+      decreases len(allowed) - i
+    {
+        let is_allowed: bool = allowed[i];
+        let is_empty: bool = empty[i];
+        let is_attach: bool = attach[i];
+        if !is_allowed && !is_empty {
+            if is_attach { attachments = true; } else { changed = true; }
+        }
+        i = i + 1;
+    }
+    if attachments { return 2; }
+    if changed { return 1; }
+    return 0;
+}
+
+fn find(text: str, start: usize, end: usize, byte: u8) -> usize
+    requires start <= end && end <= len(text)
+    ensures start <= result && result <= end
+    ensures result < end ==> text[i64(result)] == i64(byte)
+    ensures forall k in i64(start)..i64(result): text[k] != i64(byte)
+{
+    let mut at: usize = start;
+    while at < end
+        invariant start <= at && at <= end
+        invariant forall k in i64(start)..i64(at): text[k] != i64(byte)
+        decreases end - at
+    {
+        if text[at] == byte { return at; }
+        at = at + 1;
+    }
+    return at;
+}
+
+fn equal(a: str, lo: usize, hi: usize, b: str, other: usize, stop: usize) -> bool
+    requires lo <= hi && hi <= len(a) && other <= stop && stop <= len(b)
+{
+    if hi - lo != stop - other { return false; }
+    let mut i: usize = 0;
+    while i < hi - lo
+        invariant i <= hi - lo
+        decreases hi - lo - i
+    {
+        if a[lo + i] != b[other + i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+/// Thread judge. source_ref is the ledger sourceRef: the text after its first newline is the thread id.
+pub fn judge_thread(found: bool, blocked: bool, bad_turns: bool, draft_nonblank: bool, attachments: bool, changed: bool,
+                    baseline_object: bool, baseline_same: bool, source_ref: str, folder_nonempty: bool,
+                    origin_present: bool, origin_thread: str, imported_at: i64, started_at: i64, path_same: bool,
+                    slot_count: i64, slot_present: bool, slot_thread: str, slot_last_ok: bool,
+                    linked_ref: bool, linked_store: bool) -> i64
+  requires len(source_ref) <= 1048576 && len(origin_thread) <= 1048576 && len(slot_thread) <= 1048576
+  ensures 0 <= result && result <= UNKNOWN
+  ensures !found ==> result == GONE
+  ensures found && blocked ==> result == RUNNING
+  ensures found && !blocked && bad_turns ==> result == THREAD_REQUESTS
+  ensures found && !blocked && !bad_turns && draft_nonblank ==> result == THREAD_DRAFT
+  ensures found && !blocked && !bad_turns && !draft_nonblank && attachments ==> result == THREAD_ATTACHMENTS
+  ensures found && !blocked && !bad_turns && !draft_nonblank && !attachments && changed ==> result == THREAD_CHANGED
+  ensures found && !blocked && !bad_turns && !draft_nonblank && !attachments && !changed && !baseline_object ==> result == THREAD_CHANGED
+  ensures found && !blocked && !bad_turns && !draft_nonblank && !attachments && !changed && baseline_object && !baseline_same ==> result == THREAD_CHANGED
+  ensures found && !blocked && !bad_turns && !draft_nonblank && !attachments && !changed && baseline_object && baseline_same && (len(source_ref) == 0 || (forall k in 0..len(source_ref) - 1: source_ref[k] != 10)) ==> result == UNKNOWN
+  ensures found && !blocked && !bad_turns && !draft_nonblank && !attachments && !changed && baseline_object && baseline_same && !folder_nonempty ==> result == UNKNOWN
+  ensures found && !blocked && !bad_turns && !draft_nonblank && !attachments && !changed && baseline_object && baseline_same && folder_nonempty && (exists k in 0..len(source_ref) - 1: source_ref[k] == 10) && (!origin_present || imported_at < started_at || !path_same || slot_count != 1 || !slot_present || !slot_last_ok) ==> result == THREAD_CHANGED
+  ensures result == THREAD_LINKED ==> (linked_ref || linked_store)
+  ensures result == 0 ==> found && !blocked && !bad_turns && !draft_nonblank && !attachments && !changed && baseline_object && baseline_same && folder_nonempty && (exists k in 0..len(source_ref) - 1: source_ref[k] == 10) && origin_present && imported_at >= started_at && path_same && slot_count == 1 && slot_present && slot_last_ok && !linked_ref && !linked_store
+{
+    if !found { return GONE; }
+    if blocked { return RUNNING; }
+    if bad_turns { return THREAD_REQUESTS; }
+    if draft_nonblank { return THREAD_DRAFT; }
+    if attachments { return THREAD_ATTACHMENTS; }
+    if changed { return THREAD_CHANGED; }
+    if !baseline_object { return THREAD_CHANGED; }
+    if !baseline_same { return THREAD_CHANGED; }
+    let n: usize = usize(len(source_ref));
+    let split: usize = find(source_ref, 0, n, 10);
+    if split + 1 >= n || !folder_nonempty { return UNKNOWN; }
+    let from: usize = split + 1;
+    if !origin_present || !equal(source_ref, from, n, origin_thread, 0, usize(len(origin_thread))) || imported_at < started_at {
+        return THREAD_CHANGED;
+    }
+    if !path_same { return THREAD_CHANGED; }
+    if slot_count != 1 || !slot_present || !equal(source_ref, from, n, slot_thread, 0, usize(len(slot_thread))) || !slot_last_ok {
+        return THREAD_CHANGED;
+    }
+    if linked_ref || linked_store { return THREAD_LINKED; }
+    return 0;
+}
+
+/// MCP judge. secret_lost fuses the three secret checks (all give mcp-changed).
+pub fn judge_mcp(found: bool, applied: bool, called: bool, baseline_object: bool, baseline_same: bool,
+                 tools_nonempty: bool, secret_lost: bool) -> i64
+  ensures 0 <= result && result <= UNKNOWN
+  ensures !found ==> result == GONE
+  ensures found && applied ==> result == MCP_APPLIED
+  ensures found && !applied && called ==> result == MCP_CALLED
+  ensures found && !applied && !called && !baseline_object ==> result == MCP_CHANGED
+  ensures found && !applied && !called && baseline_object && !baseline_same ==> result == MCP_CHANGED
+  ensures found && !applied && !called && baseline_object && baseline_same && tools_nonempty ==> result == MCP_CHANGED
+  ensures found && !applied && !called && baseline_object && baseline_same && !tools_nonempty && secret_lost ==> result == MCP_CHANGED
+  ensures result == 0 ==> found && !applied && !called && baseline_object && baseline_same && !tools_nonempty && !secret_lost
+{
+    if !found { return GONE; }
+    if applied { return MCP_APPLIED; }
+    if called { return MCP_CALLED; }
+    if !baseline_object { return MCP_CHANGED; }
+    if !baseline_same { return MCP_CHANGED; }
+    if tools_nonempty { return MCP_CHANGED; }
+    if secret_lost { return MCP_CHANGED; }
+    return 0;
+}
+
+pub fn judge_memory(found: bool, rev_is_number: bool, rev_equal: bool) -> i64
+  ensures !found ==> result == GONE
+  ensures found && rev_is_number && rev_equal ==> result == 0
+  ensures found && !(rev_is_number && rev_equal) ==> result == MEMORY_CHANGED
+{
+    if !found { return GONE; }
+    if rev_is_number && rev_equal { return 0; }
+    return MEMORY_CHANGED;
+}
+
+/// Project judge. rules_state: 0 none, 1 rules file newer than the project, 2 unreadable. foreign_index is
+/// foreign_field's result; name_differs and path_differs are host flags (all three give project-changed).
+pub fn judge_project(found: bool, created_at: i64, started_at: i64, chats_outside: bool, sources: bool, folders: bool,
+                     rules_state: i64, foreign_index: i64, name_differs: bool, path_differs: bool,
+                     worktrees: i64, schedules: i64, browser_keys: i64, checkpoints: i64, github_prs: i64,
+                     rule_targets: i64, delegations: i64, memory_project: bool, doc_comments: bool,
+                     mcp_scope: bool, skill_scope: bool, participants: i64, coedit_busy: bool) -> i64
+  requires 0 <= rules_state && rules_state <= 2
+  ensures 0 <= result && result <= UNKNOWN
+  ensures !found ==> result == GONE
+  ensures found && created_at < started_at ==> result == PROJECT_EXISTED
+  ensures found && !(created_at < started_at) && chats_outside ==> result == PROJECT_CHATS
+  ensures found && !(created_at < started_at) && !chats_outside && sources ==> result == PROJECT_SOURCES
+  ensures found && !(created_at < started_at) && !chats_outside && !sources && folders ==> result == PROJECT_FOLDERS
+  ensures found && !(created_at < started_at) && !chats_outside && !sources && !folders && rules_state == 1 ==> result == PROJECT_RULES
+  ensures found && !(created_at < started_at) && !chats_outside && !sources && !folders && !(rules_state == 1) && (foreign_index >= 0 || name_differs || path_differs) ==> result == PROJECT_CHANGED
+  ensures found && !(created_at < started_at) && !chats_outside && !sources && !folders && !(rules_state == 1) && !((foreign_index >= 0 || name_differs || path_differs)) && (worktrees > 0 || schedules > 0 || browser_keys > 0 || checkpoints > 0 || github_prs > 0 || rule_targets > 0 || delegations > 0) ==> result == PROJECT_LINKED
+  ensures found && !(created_at < started_at) && !chats_outside && !sources && !folders && !(rules_state == 1) && !((foreign_index >= 0 || name_differs || path_differs)) && !((worktrees > 0 || schedules > 0 || browser_keys > 0 || checkpoints > 0 || github_prs > 0 || rule_targets > 0 || delegations > 0)) && (memory_project || doc_comments || mcp_scope || skill_scope || participants > 0 || coedit_busy) ==> result == PROJECT_LINKED
+  ensures found && !(created_at < started_at) && !chats_outside && !sources && !folders && !(rules_state == 1) && !((foreign_index >= 0 || name_differs || path_differs)) && !((worktrees > 0 || schedules > 0 || browser_keys > 0 || checkpoints > 0 || github_prs > 0 || rule_targets > 0 || delegations > 0)) && !((memory_project || doc_comments || mcp_scope || skill_scope || participants > 0 || coedit_busy)) && rules_state == 2 ==> result == UNKNOWN
+  ensures result == 0 ==> found && !(created_at < started_at) && !chats_outside && !sources && !folders && !(rules_state == 1) && !((foreign_index >= 0 || name_differs || path_differs)) && !((worktrees > 0 || schedules > 0 || browser_keys > 0 || checkpoints > 0 || github_prs > 0 || rule_targets > 0 || delegations > 0)) && !((memory_project || doc_comments || mcp_scope || skill_scope || participants > 0 || coedit_busy)) && !(rules_state == 2)
+{
+    if !found { return GONE; }
+    if created_at < started_at { return PROJECT_EXISTED; }
+    if chats_outside { return PROJECT_CHATS; }
+    if sources { return PROJECT_SOURCES; }
+    if folders { return PROJECT_FOLDERS; }
+    if rules_state == 1 { return PROJECT_RULES; }
+    if foreign_index >= 0 || name_differs || path_differs { return PROJECT_CHANGED; }
+    if worktrees > 0 || schedules > 0 || browser_keys > 0 || checkpoints > 0 || github_prs > 0
+       || rule_targets > 0 || delegations > 0 { return PROJECT_LINKED; }
+    if memory_project || doc_comments || mcp_scope || skill_scope || participants > 0 || coedit_busy {
+        return PROJECT_LINKED;
+    }
+    if rules_state == 2 { return UNKNOWN; }
+    return 0;
+}
