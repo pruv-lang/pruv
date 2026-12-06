@@ -1,0 +1,252 @@
+// Pure planning operations from Lair b7af0679, workspace-index.ts.
+fn next_delimiter(text: str, start: i64, byte: i64) -> i64
+  requires 0 <= start && start <= len(text) && len(text) <= 4194304
+  ensures start <= result && result <= len(text)
+{
+    let mut at: i64 = start;
+    while at < len(text)
+      invariant start <= at && at <= len(text)
+      decreases len(text) - at
+    {
+        if i64(text[at]) == byte { return at; }
+        at = at + 1;
+    }
+    return at;
+}
+
+fn same_name(a: str, start: i64, end: i64, b: str, other: i64, stop: i64) -> bool
+  requires 0 <= start && start <= end && end <= len(a)
+  requires len(a) <= 1048576 && len(b) <= 1048576
+{
+    if other < 0 || other > stop || stop > len(b) || end - start != stop - other { return false; }
+    let mut i: i64 = 0;
+    while i < end - start
+      invariant 0 <= i && i <= end - start && end - start == stop - other
+      invariant 0 <= other && other <= stop && stop <= len(b)
+      decreases end - start - i
+    {
+        if a[start + i] != b[other + i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn seen(out: [i64], pending: str, add: str, text: str, start: i64, end: i64) -> bool
+  requires len(out) <= 1503 && len(pending) <= 1048576 && len(add) <= 1048576
+  requires len(text) <= 1048576 && 0 <= start && start <= end && end <= len(text)
+{
+    let mut at: i64 = 3;
+    while at + 2 < len(out)
+      invariant 3 <= at && at <= 1503
+      decreases 1503 - at
+    {
+        let other: i64 = out[at + 1];
+        let stop: i64 = out[at + 2];
+        let duplicate: bool = if out[at] == 0 {
+            same_name(text, start, end, pending, other, stop)
+        } else {
+            same_name(text, start, end, add, other, stop)
+        };
+        if duplicate { return true; }
+        at = at + 3;
+    }
+    return false;
+}
+
+fn rebuild(hidden: i64) -> Vec<i64> ! alloc
+  ensures len(result) == 3 && result[0] == 1 && result[1] == hidden && result[2] == 0
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 1);
+    out = vec_push::<i64>(move out, hidden);
+    out = vec_push::<i64>(move out, 0);
+    return move out;
+}
+
+fn merge_source(take out: Vec<i64>, pending: str, add: str, text: str, src: i64, hidden: i64) -> Vec<i64> ! alloc
+  requires len(pending) <= 1048576 && len(add) <= 1048576 && len(text) <= 1048576
+  requires len(out) >= 3 && out[0] == 0 && out[1] == hidden
+  requires 0 <= out[2] && out[2] <= 500 && len(out) == 3 + 3 * out[2]
+  ensures len(result) >= 3 && result[1] == hidden
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 1 ==> len(result) == 3 && result[2] == 0
+  ensures result[0] == 0 ==> 0 <= result[2] && result[2] <= 500 && len(result) == 3 + 3 * result[2]
+{
+    let mut buffer: Vec<i64> = move out;
+    let mut start: i64 = 0;
+    let mut count: i64 = vec_get::<i64>(buffer, 2);
+    while start < len(text)
+      invariant 0 <= start && start <= len(text) && len(text) <= 1048576
+      invariant 0 <= count && count <= 500 && len(buffer) == 3 + 3 * count
+      invariant buffer[0] == 0 && buffer[1] == hidden
+      decreases len(text) - start
+    {
+        let end: i64 = next_delimiter(text, start, 10);
+        if end == len(text) { break; }
+        if !seen(buffer, pending, add, text, start, end) {
+            if count + 1 > 500 { return rebuild(hidden); }
+            buffer = vec_push::<i64>(move buffer, src);
+            buffer = vec_push::<i64>(move buffer, start);
+            buffer = vec_push::<i64>(move buffer, end);
+            count = count + 1;
+        }
+        start = end + 1;
+    }
+    let previous: i64 = replace(inout buffer[2], count);
+    return move buffer;
+}
+
+pub fn merge_events(pending: str, pending_hidden: i64, pending_rebuild: i64, add: str, add_null: i64, add_hidden: i64) -> Vec<i64> ! alloc
+  requires len(pending) <= 1048576 && len(add) <= 1048576
+  requires 0 <= pending_hidden && pending_hidden <= 1099511627776 && 0 <= add_hidden && add_hidden <= 1099511627776
+  ensures len(result) >= 3
+  ensures result[0] == 0 || result[0] == 1
+  ensures result[0] == 1 ==> len(result) == 3 && result[2] == 0
+  ensures result[0] == 0 ==> result[2] <= 500 && len(result) == 3 + 3 * result[2]
+  ensures pending_rebuild != 0 ==> result[0] == 1 && result[1] == pending_hidden
+  ensures add_null != 0 ==> result[0] == 1
+  ensures pending_rebuild == 0 ==> result[1] == pending_hidden + add_hidden
+{
+    if pending_rebuild != 0 { return rebuild(pending_hidden); }
+    let hidden: i64 = pending_hidden + add_hidden;
+    if add_null != 0 { return rebuild(hidden); }
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, hidden);
+    out = vec_push::<i64>(move out, 0);
+    out = merge_source(move out, pending, add, pending, 0, hidden);
+    if vec_get::<i64>(out, 0) != 0 { return move out; }
+    return merge_source(move out, pending, add, add, 1, hidden);
+}
+
+pub fn classify(listable: i64, parts_len: i64, kind: i64, skipped: i64, plain: i64, has_file: i64, has_dir: i64) -> i64
+  requires 0 <= parts_len && 0 <= kind && kind <= 3
+  ensures result == 0 || result == 1 || result == 9 || result == 17 || result == 25 || result == 2 || result == 34 || result == 42 || result == 3 || result == 12 || result == 76 || result == 5 || result == 13 || result == 21
+  ensures (listable == 0 || parts_len == 0) ==> result == 0
+  ensures listable != 0 && parts_len > 0 && kind == 1 && skipped != 0 && has_file == 0 && has_dir == 0 ==> result == 1
+  ensures listable != 0 && parts_len > 0 && kind == 1 && skipped != 0 && has_file == 0 && has_dir != 0 ==> result == 9
+  ensures listable != 0 && parts_len > 0 && kind == 1 && skipped != 0 && has_file != 0 && has_dir == 0 ==> result == 17
+  ensures listable != 0 && parts_len > 0 && kind == 1 && skipped != 0 && has_file != 0 && has_dir != 0 ==> result == 25
+  ensures listable != 0 && parts_len > 0 && kind == 2 && parts_len <= 13 && plain != 0 && has_dir != 0 ==> result == 42
+  ensures listable != 0 && parts_len > 0 && kind == 2 && parts_len <= 13 && plain != 0 && has_dir == 0 && has_file == 0 ==> result == 34
+  ensures listable != 0 && parts_len > 0 && kind == 2 && parts_len <= 13 && plain != 0 && has_dir == 0 && has_file != 0 ==> result == 2
+  ensures listable != 0 && parts_len > 0 && kind == 1 && skipped == 0 && parts_len <= 12 ==> result == 3
+  ensures listable != 0 && parts_len > 12 && kind == 1 && skipped == 0 && plain != 0 ==> result == 76
+  ensures listable != 0 && parts_len > 12 && kind == 1 && skipped == 0 && plain == 0 ==> result == 12
+  ensures listable != 0 && parts_len > 0 && kind != 1 && (kind != 2 || parts_len > 13 || plain == 0) && has_file != 0 ==> result == 21
+  ensures listable != 0 && parts_len > 0 && kind != 1 && (kind != 2 || parts_len > 13 || plain == 0) && has_file == 0 && has_dir != 0 ==> result == 13
+  ensures listable != 0 && parts_len > 0 && kind != 1 && (kind != 2 || parts_len > 13 || plain == 0) && has_file == 0 && has_dir == 0 ==> result == 5
+{
+    if listable == 0 || parts_len == 0 { return 0; }
+    if kind == 1 && skipped != 0 {
+        let removed: i64 = if has_file != 0 { 16 } else { 0 };
+        let tree: i64 = if has_dir != 0 { 8 } else { 0 };
+        return 1 + removed + tree;
+    }
+    if kind == 2 && parts_len <= 13 && plain != 0 {
+        let tree: i64 = if has_dir != 0 { 8 } else { 0 };
+        let added: i64 = if has_file == 0 || has_dir != 0 { 32 } else { 0 };
+        return 2 + tree + added;
+    }
+    if kind == 1 && parts_len <= 12 { return 3; }
+    if kind == 1 { return if plain != 0 { 76 } else { 12 }; }
+    if has_file != 0 { return 21; }
+    if has_dir != 0 { return 13; }
+    return 5;
+}
+
+pub fn plain_needed(listable: i64, parts_len: i64, kind: i64, skipped: i64) -> i64
+  ensures result == 0 || result == 1
+  ensures (result == 1) == (listable != 0 && parts_len > 0 && ((kind == 2 && parts_len <= 13) || (kind == 1 && skipped == 0 && parts_len > 12)))
+{
+    if listable != 0 && parts_len > 0 && ((kind == 2 && parts_len <= 13) || (kind == 1 && skipped == 0 && parts_len > 12)) { return 1; }
+    return 0;
+}
+
+pub fn over_limit(visited: i64, limit: i64) -> i64
+  requires 0 <= visited && visited <= 1099511627776 && 0 <= limit && limit <= 200000
+  ensures result == 0 || result == 1
+  ensures result == 1 ==> visited * 10 > limit * 9
+  ensures result == 0 ==> visited * 10 <= limit * 9
+{
+    if visited * 10 > limit * 9 { return 1; }
+    return 0;
+}
+
+pub fn usable(disposed: i64, truncated: i64, settled_over: i64) -> i64
+  ensures result == 0 || result == 1
+  ensures (result == 1) == (disposed == 0 && truncated == 0 && settled_over == 0)
+{
+    if disposed == 0 && truncated == 0 && settled_over == 0 { return 1; }
+    return 0;
+}
+
+fn prefix_match(keys: str, start: i64, end: i64, relative: str) -> bool
+  requires 0 <= start && start <= end && end <= len(keys)
+  requires len(keys) <= 4194304 && len(relative) <= 4096
+{
+    let n: i64 = len(relative);
+    if end - start < n || (end - start > n && keys[start + n] != 47) { return false; }
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && n <= end - start
+      decreases n - i
+    {
+        if keys[start + i] != relative[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn remove_tree_pick(keys: str, relative: str) -> Vec<i64> ! alloc
+  requires len(keys) <= 4194304 && len(relative) <= 4096
+  ensures len(result) >= 2 && result[0] == len(result) - 2
+  ensures 0 <= result[1] && result[1] <= result[0]
+  ensures forall j in 2..len(result): result[j] == 0 || result[j] == 1
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 0);
+    out = vec_push::<i64>(move out, 0);
+    let mut start: i64 = 0;
+    let mut deleted: i64 = 0;
+    while start < len(keys)
+      invariant 0 <= start && start <= len(keys)
+      invariant 2 <= len(out) && len(out) <= start + 2 && 0 <= deleted && deleted <= len(out) - 2
+      invariant forall j in 2..len(out): out[j] == 0 || out[j] == 1
+      decreases len(keys) - start
+    {
+        let end: i64 = next_delimiter(keys, start, 10);
+        if end == len(keys) { break; }
+        let flag: i64 = if prefix_match(keys, start, end, relative) { 1 } else { 0 };
+        out = vec_push::<i64>(move out, flag);
+        deleted = deleted + flag;
+        start = end + 1;
+    }
+    let count: i64 = len(out) - 2;
+    let old_count: i64 = replace(inout out[0], count);
+    let old_deleted: i64 = replace(inout out[1], deleted);
+    return move out;
+}
+
+pub fn put_dirs(relative: str) -> Vec<i64> ! alloc
+  requires len(relative) <= 4096
+  ensures len(result) >= 1 && result[0] == len(result) - 1
+  ensures forall j in 1..len(result): 0 < result[j] && result[j] < len(relative)
+  ensures forall j in 2..len(result): result[j - 1] < result[j]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    out = vec_push::<i64>(move out, 0);
+    let mut at: i64 = next_delimiter(relative, 0, 47);
+    while at > 0 && at < len(relative)
+      invariant 0 <= at && at <= len(relative) && 1 <= len(out) && len(out) <= at + 1
+      invariant forall j in 1..len(out): 0 < out[j] && out[j] < at
+      invariant forall j in 2..len(out): out[j - 1] < out[j]
+      decreases len(relative) - at
+    {
+        out = vec_push::<i64>(move out, at);
+        at = next_delimiter(relative, at + 1, 47);
+    }
+    let count: i64 = len(out) - 1;
+    let previous: i64 = replace(inout out[0], count);
+    return move out;
+}
