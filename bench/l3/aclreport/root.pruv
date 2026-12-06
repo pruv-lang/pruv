@@ -1,0 +1,329 @@
+fn unsafe_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= 3 && i + result <= len(s)
+  ensures result == 1 ==> s[i] < 128
+  ensures result >= 2 ==> s[i] >= 192
+  ensures result > 0 ==> is_char_boundary(s, i + result)
+{
+  let n: i64 = len(s);
+  let c: i64 = s[i];
+  if (c < 32 && c != 9 && c != 10 && c != 13) || c == 127 {
+    return 1;
+  }
+  if i + 1 < n && ((c == 194 && 128 <= s[i + 1] && s[i + 1] <= 159) || (c == 216 && s[i + 1] == 156)) {
+    return 2;
+  }
+  if i + 2 < n && c == 226 {
+    let d: i64 = s[i + 1];
+    let e: i64 = s[i + 2];
+    if (d == 128 && (e == 142 || e == 143 || (170 <= e && e <= 174))) || (d == 129 && 166 <= e && e <= 169) {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+pub fn strip_unsafe_text(text: str) -> String ! alloc
+  requires len(text) <= 17179869184
+  ensures len(result) <= len(text)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_with_capacity(n);
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= run && run <= i && i <= n && len(out) <= run && is_char_boundary(text, run)
+    decreases n - i
+  {
+    let w: i64 = unsafe_at(text, i);
+    if w > 0 {
+      out = string_push_str(move out, subview(text, run, i));
+      i = i + w;
+      run = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(text, run, n));
+  return move out;
+}
+
+fn find(text: str, start: usize, end: usize, byte: u8) -> usize
+    requires start <= end && end <= len(text)
+    ensures start <= result && result <= end
+{
+    let mut at: usize = start;
+    while at < end
+        invariant start <= at && at <= end
+        decreases end - at
+    {
+        if text[at] == byte { return at; }
+        at = at + 1;
+    }
+    return at;
+}
+
+fn space(byte: u8) -> bool {
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn trim(text: str, start: usize, end: usize) -> (usize, usize)
+    requires start <= end && end <= len(text)
+    ensures start <= result.0 && result.0 <= result.1 && result.1 <= end
+{
+    let mut lo: usize = start;
+    let mut hi: usize = end;
+    while lo < hi && space(text[lo])
+        invariant start <= lo && lo <= hi && hi <= end
+        decreases hi - lo
+    { lo = lo + 1; }
+    while lo < hi && space(text[hi - 1])
+        invariant start <= lo && lo <= hi && hi <= end
+        decreases hi - lo
+    { hi = hi - 1; }
+    return (lo, hi);
+}
+
+fn equal(a: str, lo: usize, hi: usize, b: str, other: usize, stop: usize) -> bool
+    requires lo <= hi && hi <= len(a) && other <= stop && stop <= len(b)
+{
+    if hi - lo != stop - other { return false; }
+    let mut i: usize = 0;
+    while i < hi - lo
+        invariant i <= hi - lo
+        decreases hi - lo - i
+    {
+        if a[lo + i] != b[other + i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn literal(text: str, lo: usize, hi: usize, word: str) -> bool
+    requires lo <= hi && hi <= len(text)
+{
+    return equal(text, lo, hi, word, 0, usize(len(word)));
+}
+
+fn advance(end: usize, limit: usize) -> usize
+    requires end <= limit
+    ensures end <= result && result <= limit
+    ensures end < limit ==> end < result
+{
+    if end < limit { return end + 1; }
+    return end;
+}
+
+fn digit(c: u8) -> bool
+    ensures result == (48 <= c && c <= 57)
+{
+    return 48 <= c && c <= 57;
+}
+
+fn sid_ok(text: str, lo: usize, hi: usize) -> bool
+    requires lo <= hi && hi <= len(text)
+{
+    if hi - lo < 7 || !literal(text, lo, lo + 4, "S-1-") { return false; }
+    let mut at: usize = lo + 4;
+    let mut separated: bool = false;
+    let mut has_digit: bool = false;
+    while at < hi
+        invariant lo <= at && at <= hi
+        decreases hi - at
+    {
+        let c: u8 = text[at];
+        if digit(c) {
+            has_digit = true;
+        } else if c == 45 && has_digit {
+            separated = true;
+            has_digit = false;
+        } else {
+            return false;
+        }
+        at = at + 1;
+    }
+    return separated && has_digit;
+}
+
+fn rights32(text: str, lo: usize, hi: usize) -> i64
+    requires lo <= hi && hi <= len(text)
+    ensures -1 <= result && result <= 4294967295
+{
+    let (start, unused_end): (usize, usize) = trim(text, lo, hi);
+    let mut at: usize = start;
+    if at == hi { return -1; }
+    let negative: bool = text[at] == 45;
+    if negative || text[at] == 43 { at = at + 1; }
+    if at == hi || !digit(text[at]) { return -1; }
+    let mut value: i64 = 0;
+    while at < hi && digit(text[at])
+        invariant lo <= at && at <= hi && 0 <= value && value <= 9007199254740991
+        decreases hi - at
+    {
+        value = value * 10 + i64(text[at]) - 48;
+        if value > 9007199254740991 { return -1; }
+        at = at + 1;
+    }
+    if negative { value = -value; }
+    return value & 4294967295;
+}
+
+pub fn judge_acl(output: str, mask: i64) -> i64
+    ensures 0 <= result && result <= 3
+    ensures len(output) == 0 ==> result == 2
+{
+    let n: usize = usize(len(output));
+    let mut user_lo: usize = 0;
+    let mut user_hi: usize = 0;
+    let mut owner_lo: usize = 0;
+    let mut owner_hi: usize = 0;
+    let mut ended: bool = false;
+    let mut reparse: bool = false;
+    let mut unsafe_acl: bool = false;
+    let mut unknown: bool = false;
+    let mut entries: bool = false;
+    let mut at: usize = 0;
+    while at < n
+        invariant at <= n && user_lo <= user_hi && user_hi <= n && owner_lo <= owner_hi && owner_hi <= n
+        invariant n == 0 ==> !reparse && !ended
+        decreases n - at
+    {
+        let end: usize = find(output, at, n, 10);
+        let (lo, hi): (usize, usize) = trim(output, at, end);
+        let tag_end: usize = find(output, lo, hi, 32);
+        let sid: usize = advance(tag_end, hi);
+        let sid_end: usize = find(output, sid, hi, 32);
+        at = advance(end, n);
+        if literal(output, lo, tag_end, "REPARSE") {
+            reparse = true;
+        } else if literal(output, lo, tag_end, "USER") {
+            user_lo = sid;
+            user_hi = sid;
+            if sid_ok(output, sid, sid_end) { user_hi = sid_end; }
+        } else if literal(output, lo, tag_end, "OWNER") {
+            owner_lo = sid;
+            owner_hi = sid_end;
+        } else if literal(output, lo, tag_end, "END") {
+            ended = true;
+        } else if literal(output, lo, tag_end, "ACE") {
+            entries = true;
+            let kind: usize = advance(sid_end, hi);
+            let kind_end: usize = find(output, kind, hi, 32);
+            if !literal(output, kind, kind_end, "Allow") { continue; }
+            let rights: usize = advance(kind_end, hi);
+            let rights_end: usize = find(output, rights, hi, 32);
+            let inherit: usize = advance(rights_end, hi);
+            let inherit_end: usize = find(output, inherit, hi, 32);
+            let value: i64 = rights32(output, rights, rights_end);
+            if !sid_ok(output, sid, sid_end) || value < 0 {
+                unknown = true;
+                continue;
+            }
+            if (value & (mask & 4294967295)) == 0 { continue; }
+            if equal(output, sid, sid_end, output, user_lo, user_hi)
+                || literal(output, sid, sid_end, "S-1-5-18")
+                || literal(output, sid, sid_end, "S-1-5-32-544")
+                || (literal(output, sid, sid_end, "S-1-3-0") && literal(output, inherit, inherit_end, "1"))
+            { continue; }
+            unsafe_acl = true;
+        }
+    }
+    if reparse { return 3; }
+    if user_lo == user_hi || !ended || !entries { return 2; }
+    if !sid_ok(output, owner_lo, owner_hi) {
+        unknown = true;
+    } else if !equal(output, owner_lo, owner_hi, output, user_lo, user_hi)
+        && !literal(output, owner_lo, owner_hi, "S-1-5-32-544")
+    {
+        unsafe_acl = true;
+    }
+    if unsafe_acl { return 1; }
+    if unknown { return 2; }
+    return 0;
+}
+
+// Kind: 0 nullish, 1 string, 2 other.
+pub fn optional_text(kind: i64, units: i64, max: i64) -> i64
+    requires 0 <= units && 0 <= max
+    ensures kind == 0 ==> result == 0
+    ensures kind != 0 && (kind != 1 || units > max) ==> result == 2
+    ensures kind == 1 && units <= max && units == 0 ==> result == 0
+    ensures kind == 1 && units <= max && units > 0 ==> result == 1
+{
+    if kind == 0 { return 0; }
+    if kind != 1 || units > max { return 2; }
+    if units == 0 { return 0; }
+    return 1;
+}
+
+pub fn session_id_plain_ok(input: str) -> bool
+    ensures len(input) == 0 || len(input) > 128 ==> !result
+    ensures len(input) == 1 && input[0] == 65 ==> result
+{
+    let n: usize = usize(len(input));
+    if n == 0 || n > 128 { return false; }
+    let mut at: usize = 0;
+    while at < n
+        invariant at <= n
+        decreases n - at
+    {
+        let c: u8 = input[at];
+        if !(digit(c) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
+            || c == 46 || c == 95 || c == 45)
+        { return false; }
+        at = at + 1;
+    }
+    return true;
+}
+
+pub fn session_id_ok(is_text: bool, text: str, open_session: bool) -> bool
+    ensures !is_text || len(text) == 0 ==> !result
+    ensures is_text && len(text) == 1 && text[0] == 65 ==> result
+{
+    if !is_text { return false; }
+    if len(text) >= 7 && literal(text, 0, 7, "lair://") { return open_session; }
+    return session_id_plain_ok(text);
+}
+
+pub fn line_id_ok(is_text: bool, id: str) -> bool
+    ensures result == (is_text && len(id) != 0)
+{
+    return is_text && len(id) != 0;
+}
+
+pub fn line_clean(text: str) -> String ! alloc
+    requires len(text) <= 17179869184
+    ensures len(result) <= len(text)
+{
+    let clean: String = strip_unsafe_text(text);
+
+    let n: usize = usize(len(clean));
+    let mut at: usize = 0;
+    let mut units: i64 = 0;
+    while at < n
+        invariant at <= n && 0 <= units && units <= 500
+        decreases n - at
+    {
+        let c: u8 = clean[at];
+        if c < 128 || 192 <= c {
+            let mut width_units: i64 = 1;
+            if c >= 240 { width_units = 2; }
+            if units + width_units > 500 {
+                return string_truncate(move clean, i64(at));
+            }
+            units = units + width_units;
+        }
+        at = at + 1;
+    }
+    return move clean;
+}
+
+pub fn socket_choice(inside_len: i64, outside_len: i64, limit: i64) -> i64
+    ensures inside_len <= limit ==> result == 0
+    ensures inside_len > limit && outside_len <= limit ==> result == 1
+    ensures inside_len > limit && outside_len > limit ==> result == 2
+{
+    if inside_len <= limit { return 0; }
+    if outside_len <= limit { return 1; }
+    return 2;
+}

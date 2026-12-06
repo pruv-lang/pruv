@@ -1,0 +1,414 @@
+fn find(text: str, start: usize, end: usize, byte: u8) -> usize
+    requires start <= end && end <= len(text)
+    ensures start <= result && result <= end
+{
+    let mut at: usize = start;
+    while at < end
+        invariant start <= at && at <= end
+        decreases end - at
+    {
+        if text[at] == byte { return at; }
+        at = at + 1;
+    }
+    return at;
+}
+
+fn space(byte: u8) -> bool {
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn trim(text: str, start: usize, end: usize) -> (usize, usize)
+    requires start <= end && end <= len(text)
+    ensures start <= result.0 && result.0 <= result.1 && result.1 <= end
+{
+    let mut lo: usize = start;
+    let mut hi: usize = end;
+    while lo < hi && space(text[lo])
+        invariant start <= lo && lo <= hi
+        decreases hi - lo
+    { lo = lo + 1; }
+    while lo < hi && space(text[hi - 1])
+        invariant lo <= hi && hi <= end
+        decreases hi - lo
+    { hi = hi - 1; }
+    return (lo, hi);
+}
+
+fn fold(byte: u8) -> u8 {
+    if 65 <= byte && byte <= 90 { return byte + 32; }
+    return byte;
+}
+
+fn equal(a: str, start: usize, end: usize, b: str, other: usize, limit: usize, insensitive: bool) -> bool
+    requires start <= end && end <= len(a)
+    requires other <= limit && limit <= len(b)
+{
+    if end - start != limit - other { return false; }
+    let mut i: usize = 0;
+    while i < end - start
+        invariant i <= end - start
+        decreases end - start - i
+    {
+        let x: u8 = a[start + i];
+        let y: u8 = b[other + i];
+        if insensitive {
+            if fold(x) != fold(y) { return false; }
+        } else if x != y { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn advance(end: usize, limit: usize) -> usize
+    requires end <= limit
+    ensures end <= result && result <= limit
+    ensures end < limit ==> end < result
+{
+    if end < limit { return end + 1; }
+    return end;
+}
+
+fn scan_ladder(raw: str, names: str, malformed: bool) -> i64 ! alloc
+    ensures 0 <= result && result <= 2000
+    ensures !malformed ==> result <= 1000
+    ensures len(raw) == 0 || len(names) == 0 ==> result == 0
+{
+    let rn: usize = usize(len(raw));
+    let nn: usize = usize(len(names));
+    let mut seen: Vec<bool> = vec_new::<bool>();
+    let mut start: usize = 0;
+    while start < nn && len(seen) < 1000
+        invariant start <= nn && len(seen) <= 1000
+        invariant nn == 0 ==> len(seen) == 0
+        decreases nn - start
+    {
+        seen = vec_push::<bool>(move seen, false);
+        start = advance(find(names, start, nn, 10), nn);
+    }
+    let mut duplicate: i64 = 0;
+    let mut invalid: i64 = 0;
+    let mut at: usize = 0;
+    while at < rn
+        invariant at <= rn && len(seen) <= 1000
+        invariant 0 <= duplicate && duplicate <= len(seen)
+        invariant 0 <= invalid && invalid <= len(seen)
+        invariant !malformed ==> invalid == 0
+        invariant nn == 0 || rn == 0 ==> duplicate == 0 && invalid == 0
+        decreases rn - at
+    {
+        let end: usize = find(raw, at, rn, 10);
+        let value: usize = advance(end, rn);
+        let stop: usize = find(raw, value, rn, 10);
+        start = 0;
+        let mut index: usize = 0;
+        while start < nn && index < usize(len(seen))
+            invariant start <= nn && len(seen) <= 1000
+            invariant index <= len(seen)
+            invariant 0 <= duplicate && duplicate <= len(seen)
+            invariant 0 <= invalid && invalid <= len(seen)
+            invariant !malformed ==> invalid == 0
+            invariant nn == 0 ==> duplicate == 0 && invalid == 0
+            decreases nn - start
+        {
+            let next: usize = find(names, start, nn, 10);
+            if equal(raw, at, end, names, start, next, true) {
+                let code: i64 = i64(index) + 1;
+                if vec_get::<bool>(seen, index) && (duplicate == 0 || code < duplicate) {
+                    duplicate = code;
+                }
+                if malformed && !vec_get::<bool>(seen, index) && (invalid == 0 || code < invalid) {
+                    let (lo, hi): (usize, usize) = trim(raw, value, stop);
+                    if lo == hi || find(raw, lo, hi, 44) < hi { invalid = code; }
+                }
+                let previous: bool = replace(inout seen[index], true);
+            }
+            start = advance(next, nn);
+            index = index + 1;
+        }
+        at = advance(stop, rn);
+    }
+    if duplicate != 0 { return duplicate; }
+    if invalid != 0 { return 1000 + invalid; }
+    return 0;
+}
+
+pub fn header_dup(raw: str, names: str) -> i64 ! alloc
+    ensures 0 <= result && result <= 1000
+    ensures len(raw) == 0 || len(names) == 0 ==> result == 0
+{
+    return scan_ladder(raw, names, false);
+}
+
+pub fn header_verdict(raw: str, names: str) -> i64 ! alloc
+    ensures 0 <= result && result <= 2000
+    ensures len(raw) == 0 || len(names) == 0 ==> result == 0
+{
+    return scan_ladder(raw, names, true);
+}
+
+fn single(raw: str, name: str) -> (i64, usize, usize)
+    ensures 0 <= result.0 && result.0 <= 2
+    ensures result.1 <= result.2 && result.2 <= len(raw)
+    ensures len(raw) == 0 ==> result.0 == 1
+{
+    let n: usize = usize(len(raw));
+    let mut at: usize = 0;
+    let mut code: i64 = 1;
+    let mut lo: usize = 0;
+    let mut hi: usize = 0;
+    while at < n
+        invariant at <= n && lo <= hi && hi <= n
+        invariant code == 0 || code == 1
+        invariant n == 0 ==> code == 1
+        decreases n - at
+    {
+        let end: usize = find(raw, at, n, 10);
+        let value: usize = advance(end, n);
+        let stop: usize = find(raw, value, n, 10);
+        if equal(raw, at, end, name, 0, usize(len(name)), true) {
+            if code == 0 { return (2, 0, 0); }
+            code = 0;
+            lo = value;
+            hi = stop;
+        }
+        at = advance(stop, n);
+    }
+    return (code, lo, hi);
+}
+
+pub fn header_one(raw: str, name: str) -> (i64, i64, i64)
+    ensures 0 <= result.0 && result.0 <= 4
+    ensures result.0 == 0 ==> 0 <= result.1 && result.2 > 0 && result.1 + result.2 <= len(raw)
+    ensures result.0 != 0 ==> result.1 == 0 && result.2 == 0
+    ensures len(raw) == 0 ==> result.0 == 1
+{
+    let (code, start, end): (i64, usize, usize) = single(raw, name);
+    if code != 0 { return (code, 0, 0); }
+    let (lo, hi): (usize, usize) = trim(raw, start, end);
+    if lo == hi { return (3, 0, 0); }
+    if find(raw, lo, hi, 44) < hi { return (4, 0, 0); }
+    return (0, i64(lo), i64(hi - lo));
+}
+
+pub fn ws_protocols(raw: str) -> Vec<i64> ! alloc
+    requires len(raw) <= 1073741824
+    ensures 1 <= len(result) && (result[0] == 0 || (result[0] == 1 && len(result) == 1))
+    ensures len(raw) == 0 ==> len(result) == 1 && result[0] == 0
+{
+    let (code, start, end): (i64, usize, usize) = single(raw, "sec-websocket-protocol");
+    let mut out: Vec<i64> = vec_new::<i64>();
+    if code == 2 { return vec_push::<i64>(move out, 1); }
+    out = vec_push::<i64>(move out, 0);
+    let mut at: usize = start;
+    while at < end
+        invariant start <= at && at <= end
+        invariant 1 <= len(out) && len(out) <= 1 + 2 * i64(at - start) && out[0] == 0
+        decreases end - at
+    {
+        let stop: usize = find(raw, at, end, 44);
+        let (lo, hi): (usize, usize) = trim(raw, at, stop);
+        if lo < hi {
+            out = vec_push::<i64>(move out, i64(lo));
+            out = vec_push::<i64>(move out, i64(hi - lo));
+        }
+        at = advance(stop, end);
+    }
+    return move out;
+}
+
+fn hex_digit(byte: u8) -> i64
+    ensures -1 <= result && result <= 15
+{
+    let lower: u8 = fold(byte);
+    if 48 <= lower && lower <= 57 { return i64(lower - 48); }
+    if 97 <= lower && lower <= 102 { return i64(lower - 87); }
+    return -1;
+}
+
+fn escape(text: str, at: usize, end: usize) -> i64
+    requires at <= end && end <= len(text)
+    ensures -1 <= result && result <= 255
+    ensures result >= 0 ==> end - at >= 3
+{
+    if end - at < 3 { return -1; }
+    let hi: i64 = hex_digit(text[at + 1]);
+    let lo: i64 = hex_digit(text[at + 2]);
+    if hi < 0 || lo < 0 { return -1; }
+    return hi * 16 + lo;
+}
+
+fn valid_percent(text: str, start: usize, end: usize) -> bool
+    requires start <= end && end <= len(text)
+{
+    let mut i: usize = start;
+    while i < end
+        invariant start <= i && i <= end
+        decreases end - i
+    {
+        if text[i] == 37 {
+            if escape(text, i, end) < 0 { return false; }
+            i = i + 3;
+        } else { i = i + 1; }
+    }
+    return true;
+}
+
+fn row(code: i64) -> Vec<i64> ! alloc
+    ensures len(result) == 1 && result[0] == code
+{
+    let out: Vec<i64> = vec_new::<i64>();
+    return vec_push::<i64>(move out, code);
+}
+
+pub fn pct_decode(text: str) -> Vec<i64> ! alloc
+    requires len(text) <= 1073741824
+    ensures 1 <= len(result) && len(result) <= len(text) + 1
+    ensures result[0] == 0 || (result[0] == 1 && len(result) == 1)
+    ensures len(text) == 0 ==> len(result) == 1 && result[0] == 0
+    ensures len(text) == 1 && text[0] != 37 ==> len(result) == 2 && result[0] == 0 && result[1] == text[0]
+{
+    let mut out: Vec<i64> = row(0);
+    let n: usize = usize(len(text));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && 1 <= len(out) && len(out) <= 1 + i64(i) && out[0] == 0
+        invariant len(text) == 1 && text[0] != 37 && i == 1 ==> len(out) == 2 && out[1] == text[0]
+        decreases n - i
+    {
+        if text[i] == 37 {
+            let byte: i64 = escape(text, i, n);
+            if byte < 0 { return row(1); }
+            out = vec_push::<i64>(move out, byte);
+            i = i + 3;
+        } else {
+            out = vec_push::<i64>(move out, i64(text[i]));
+            i = i + 1;
+        }
+    }
+    return move out;
+}
+
+pub fn parse_cookies(cookie: str) -> Vec<i64> ! alloc
+    requires len(cookie) <= 1073741824
+    ensures 1 <= len(result) && (result[0] == 0 || (result[0] == 1 && len(result) == 1))
+    ensures len(cookie) == 0 ==> len(result) == 1 && result[0] == 0
+{
+    let mut out: Vec<i64> = row(0);
+    let n: usize = usize(len(cookie));
+    if n == 0 { return move out; }
+    let mut at: usize = 0;
+    while at <= n
+        invariant at <= n && 1 <= len(out) && len(out) <= 1 + 4 * i64(at) && out[0] == 0
+        decreases n + 1 - at
+    {
+        let end: usize = find(cookie, at, n, 59);
+        let eq: usize = find(cookie, at, end, 61);
+        if eq == at || eq == end { return row(1); }
+        let (key, key_end): (usize, usize) = trim(cookie, at, eq);
+        if key == key_end { return row(1); }
+        let mut prev: i64 = 1;
+        while prev + 1 < len(out)
+            invariant 1 <= prev && prev <= len(out) + 4
+            decreases len(out) + 4 - prev
+        {
+            let pos: i64 = vec_get::<i64>(out, prev);
+            let size: i64 = vec_get::<i64>(out, prev + 1);
+            if 0 <= pos && pos <= len(cookie) && 0 <= size && size <= len(cookie) - pos
+                && equal(cookie, key, key_end, cookie, usize(pos), usize(pos + size), false) {
+                return row(1);
+            }
+            prev = prev + 4;
+        }
+        let (value, value_end): (usize, usize) = trim(cookie, eq + 1, end);
+        if !valid_percent(cookie, value, value_end) { return row(1); }
+        out = vec_push::<i64>(move out, i64(key));
+        out = vec_push::<i64>(move out, i64(key_end - key));
+        out = vec_push::<i64>(move out, i64(value));
+        out = vec_push::<i64>(move out, i64(value_end - value));
+        if end == n { return move out; }
+        at = end + 1;
+    }
+    return row(1);
+}
+
+pub fn cookie_policy(ssh: bool, development: bool, packaged: bool) -> i64
+    ensures ssh ==> result == 2
+    ensures !ssh && !packaged && development ==> result == 1
+    ensures !ssh && (packaged || !development) ==> result == 0
+{
+    if ssh { return 2; }
+    if !packaged && development { return 1; }
+    return 0;
+}
+
+fn uri_safe(byte: u8) -> bool
+    ensures result ==> byte < 128
+{
+    return (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122)
+        || (48 <= byte && byte <= 57) || byte == 45 || byte == 95
+        || byte == 46 || byte == 33 || byte == 126 || byte == 42
+        || byte == 39 || byte == 40 || byte == 41;
+}
+
+fn hex_upper(nibble: u8) -> u8
+    requires nibble <= 15
+    ensures 48 <= result && result <= 70
+{
+    if nibble < 10 { return nibble + 48; }
+    return nibble + 55;
+}
+
+pub fn set_cookie_text(name: str, value: str, max_age_flag: bool, max_age: i64, clear: bool, secure: bool) -> String ! alloc
+    requires len(name) <= 1073741824 && len(value) <= 1073741824
+    ensures len(result) >= len(name) + 33
+    ensures clear && !secure ==> len(result) == len(name) + 44
+    ensures clear && secure ==> len(result) == len(name) + 52
+{
+    let mut out: String = string_from(name);
+    out = string_push_char(move out, 61);
+    if !clear {
+        let n: usize = usize(len(value));
+        let mut i: usize = 0;
+        while i < n
+            invariant i <= n
+            invariant len(name) + 1 <= len(out) && len(out) <= len(name) + 1 + 3 * i64(i)
+            decreases n - i
+        {
+            let byte: u8 = value[i];
+            if uri_safe(byte) {
+                out = string_push_char(move out, byte);
+            } else {
+                out = string_push_char(move out, 37);
+                out = string_push_char(move out, hex_upper(byte / 16));
+                out = string_push_char(move out, hex_upper(byte % 16));
+            }
+            i = i + 1;
+        }
+    }
+    out = string_push_str(move out, "; Path=/; HttpOnly");
+    if secure { out = string_push_str(move out, "; Secure"); }
+    out = string_push_str(move out, "; SameSite=Lax");
+    if clear {
+        out = string_push_str(move out, "; Max-Age=0");
+    } else if max_age_flag {
+        out = string_push_str(move out, "; Max-Age=");
+        let mut age: i64 = max_age;
+        if age < 0 { age = 0; }
+        out = string_push_int(move out, age);
+    }
+    return move out;
+}
+
+pub fn expiry_ms(mode_code: i64) -> i64
+    ensures mode_code == 1 ==> result == 43200000
+    ensures mode_code != 1 ==> result == 2592000000
+{
+    if mode_code == 1 { return 12 * 3600000; }
+    return 30 * 24 * 3600000;
+}
+
+pub fn web_expired(has_credential: bool, expires_ms: i64, now_ms: i64) -> bool
+    ensures result == (!has_credential || expires_ms <= now_ms)
+{
+    return !has_credential || expires_ms <= now_ms;
+}
