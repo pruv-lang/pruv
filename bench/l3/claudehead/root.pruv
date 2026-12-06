@@ -1,0 +1,509 @@
+// Lair 8bd72631, Claude line decisions. UTF-8 byte walks with JS whitespace.
+
+// Units a byte adds (bench/l3/chunks `width`, on a `u8` byte as in hand Rust): 0 for a continuation byte (128..=191), 2 for a
+// 4-byte lead (a surrogate pair), else 1.
+fn width(c: u8) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// JS `\s` at byte `i`: the byte length of the char there if it is one of TAB, LF, VT, FF, CR, SP, U+00A0, U+1680,
+// U+2000..=U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF, else 0.
+fn space_at(s: str, i: usize) -> usize
+  requires i < usize(len(s))
+  ensures result <= 3 && i + result <= usize(len(s))
+  ensures (result == 1) == (s[i64(i)] == 32 || (s[i64(i)] >= 9 && s[i64(i)] <= 13))
+  ensures (result == 2) == (s[i64(i)] == 194 && i + 1 < len(s) && s[i64(i) + 1] == 160)
+  ensures (result == 3) == (i + 2 < len(s) && ((s[i64(i)] == 226 && s[i64(i) + 1] == 128 && ((s[i64(i) + 2] >= 128 && s[i64(i) + 2] <= 138) || s[i64(i) + 2] == 168 || s[i64(i) + 2] == 169 || s[i64(i) + 2] == 175)) || (s[i64(i)] == 226 && s[i64(i) + 1] == 129 && s[i64(i) + 2] == 159) || (s[i64(i)] == 225 && s[i64(i) + 1] == 154 && s[i64(i) + 2] == 128) || (s[i64(i)] == 227 && s[i64(i) + 1] == 128 && s[i64(i) + 2] == 128) || (s[i64(i)] == 239 && s[i64(i) + 1] == 187 && s[i64(i) + 2] == 191)))
+{
+  let b: ref [u8] = str_bytes(s);
+  let n: usize = usize(len(s));
+  let c: u8 = b[i];
+  if c < 128 {
+    if c == 32 || (c >= 9 && c <= 13) {
+      return 1;
+    }
+    return 0;
+  }
+  if c == 194 {
+    if i + 1 < n && b[i + 1] == 160 {
+      return 2;
+    }
+    return 0;
+  }
+  if i + 2 >= n {
+    return 0;
+  }
+  let d: u8 = b[i + 1];
+  let e: u8 = b[i + 2];
+  if c == 226 {
+    if d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) {
+      return 3;
+    }
+    if d == 129 && e == 159 {
+      return 3;
+    }
+    return 0;
+  }
+  if (c == 225 && d == 154 && e == 128) || (c == 227 && d == 128 && e == 128) || (c == 239 && d == 187 && e == 191) {
+    return 3;
+  }
+  return 0;
+}
+
+// oneLine(text, max): `text.replace(/\s+/g, ' ').trim().slice(0, max)` in one pass. A non-space run is pushed as one
+// borrowed copy, a gap between runs as one ' ' (only once a later run starts: so no leading or trailing space), and
+// the pass stops at the first char that would pass `max` UTF-16 units (a 4-byte char that would split stops before
+// it: KD-1).
+pub fn one_line(text: str, max: i64) -> String ! alloc
+  requires 0 <= max && len(text) <= 1099511627772
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) <= max ==> len(result) == len(text))
+  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) > max ==> len(result) == max)
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut out: String = string_new();
+  let mut units: i64 = 0;
+  let mut gap: bool = false;
+  let mut run: bool = false;
+  let mut end: usize = n;
+  let mut a: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant n == usize(len(text)) && a <= i && i <= n && end <= n && 0 <= units && units <= max && units <= 2 * i64(i) && (gap ==> units + 2 <= 2 * i64(i))
+    invariant end < n ==> (i == n && (text[i64(end)] < 128 || text[i64(end)] >= 192))
+    invariant run ==> (is_char_boundary(text, i64(a)) && a <= end && len(out) <= i64(a) && !gap)
+    invariant !run ==> len(out) <= i64(i)
+    invariant gap ==> len(out) < i64(i)
+    invariant (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(out) == 0 && !gap && (((i > 0 && end == n) || (0 < end && end < n)) ==> (run && a == 0)) && (end == n ==> units == i64(i)) && (end < n ==> (units == max && i64(end) == max)))
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c >= 128 && c < 192 {
+      i = i + 1;
+    } else {
+      let w: usize = space_at(text, i);
+      if w > 0 {
+        if run {
+          out = string_push_str(move out, subview(text, i64(a), i64(i)));
+          run = false;
+          gap = true;
+        }
+        i = i + w;
+      } else if gap && units >= max {
+        end = i;
+        i = n;
+      } else {
+        if gap {
+          out = string_push_char(move out, 32);
+          units = units + 1;
+          gap = false;
+        }
+        let u: i64 = width(c);
+        if units + u > max {
+          end = i;
+          i = n;
+        } else {
+          if !run {
+            a = i;
+            run = true;
+          }
+          units = units + u;
+          i = i + 1;
+        }
+      }
+    }
+  }
+  if run {
+    out = string_push_str(move out, subview(text, i64(a), i64(end)));
+  }
+  return move out;
+}
+
+fn trim_start(s: str) -> usize
+  ensures result <= usize(len(s)) && is_char_boundary(s, i64(result))
+  ensures len(s) > 0 && s[0] > 32 && s[0] < 127 ==> result == 0
+{
+  return skip_ws(s, 0);
+}
+
+fn space_before(s: str, end: usize) -> usize
+  requires end <= usize(len(s))
+  ensures result <= 3 && result <= end
+  ensures result > 0 ==> is_char_boundary(s, i64(end - result))
+  ensures end > 0 && s[i64(end) - 1] > 32 && s[i64(end) - 1] < 127 ==> result == 0
+  ensures result > 0 ==> s[i64(end - result)] <= 32 || s[i64(end - result)] >= 127
+{
+  let mut w: usize = 1;
+  while w <= 3 && w <= end
+    invariant 1 <= w && w <= 4
+    decreases 4 - w
+  {
+    if space_at(s, end - w) == w {
+      return w;
+    }
+    w = w + 1;
+  }
+  return 0;
+}
+
+fn trim_end(s: str, from: usize) -> usize
+  requires from <= usize(len(s))
+  ensures from <= result && result <= usize(len(s)) && is_char_boundary(s, i64(result))
+  ensures len(s) > from && s[len(s) - 1] > 32 && s[len(s) - 1] < 127 ==> result == usize(len(s))
+  ensures from < len(s) && s[i64(from)] > 32 && s[i64(from)] < 127 ==> result > from
+{
+  let mut end: usize = usize(len(s));
+  while end > from
+    invariant from <= end && end <= usize(len(s)) && is_char_boundary(s, i64(end))
+    invariant len(s) > from && s[len(s) - 1] > 32 && s[len(s) - 1] < 127 ==> end == usize(len(s))
+    invariant from < len(s) && s[i64(from)] > 32 && s[i64(from)] < 127 ==> end > from
+    decreases end - from
+  {
+    let w: usize = space_before(s, end);
+    if w == 0 || w > end - from { return end; }
+    end = end - w;
+  }
+  return end;
+}
+
+// LMAPHS-G1: literal comparison by byte.
+fn lit_at(t: str, i: usize, lit: str) -> bool
+  requires i <= usize(len(t))
+  ensures result == (len(lit) <= len(t) - i64(i) && (forall k in 0..len(lit): t[i64(i) + k] == lit[k]))
+{
+  let b: ref [u8] = str_bytes(t);
+  let l: ref [u8] = str_bytes(lit);
+  if usize(len(lit)) > usize(len(t)) - i { return false; }
+  let mut k: usize = 0;
+  while k < usize(len(lit))
+    invariant k <= usize(len(lit))
+    invariant forall j in 0..i64(k): t[i64(i) + j] == lit[j]
+    decreases usize(len(lit)) - k
+  {
+    if b[i + k] != l[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn skip_ws(t: str, start: usize) -> usize
+  requires start <= usize(len(t))
+  ensures start <= result && result <= usize(len(t))
+  ensures is_char_boundary(t, i64(start)) ==> is_char_boundary(t, i64(result))
+  ensures start < len(t) && t[i64(start)] > 32 && t[i64(start)] < 127 ==> result == start
+{
+  let mut i: usize = start;
+  while i < usize(len(t))
+    invariant start <= i && i <= usize(len(t))
+    invariant is_char_boundary(t, i64(start)) ==> is_char_boundary(t, i64(i))
+    invariant start < len(t) && t[i64(start)] > 32 && t[i64(start)] < 127 ==> i == start
+    decreases usize(len(t)) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { return i; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn pair_at(t: str, i: usize, key: str, value: str) -> bool
+  requires i <= usize(len(t))
+  ensures result ==> len(key) < len(t) - i64(i) && len(value) <= len(t) - i64(i) - len(key) - 1 && (forall j in 0..len(key): t[i64(i) + j] == key[j])
+  ensures len(key) < len(t) - i64(i) && len(value) <= len(t) - i64(i) - len(key) - 1
+    && (forall j in 0..len(key): t[i64(i) + j] == key[j])
+    && t[i64(i) + len(key)] == 58
+    && (len(value) == 0 || (value[0] > 32 && value[0] < 127))
+    && (forall j in 0..len(value): t[i64(i) + len(key) + 1 + j] == value[j]) ==> result
+{
+  let b: ref [u8] = str_bytes(t);
+  if !lit_at(t, i, key) { return false; }
+  let colon: usize = skip_ws(t, i + usize(len(key)));
+  return colon < usize(len(t)) && b[colon] == 58 && lit_at(t, skip_ws(t, colon + 1), value);
+}
+
+fn find_pair(t: str, key: str, value: str) -> bool
+  ensures result ==> len(key) < len(t) && len(value) <= len(t) - len(key) - 1
+  ensures result && len(value) == len(t) - len(key) - 1 ==> (forall j in 0..len(key): t[j] == key[j])
+  ensures len(key) > 0 && key[0] == 34 && len(key) < len(t) && len(value) <= len(t) - len(key) - 1
+    && (forall j in 0..len(key): t[j] == key[j]) && t[len(key)] == 58
+    && (len(value) == 0 || (value[0] > 32 && value[0] < 127))
+    && (forall j in 0..len(value): t[len(key) + 1 + j] == value[j]) ==> result
+{
+  let b: ref [u8] = str_bytes(t);
+  let mut i: usize = 0;
+  while i < usize(len(t))
+    invariant i <= usize(len(t))
+    invariant len(key) > 0 && key[0] == 34 && len(key) < len(t) && len(value) <= len(t) - len(key) - 1
+    && (forall j in 0..len(key): t[j] == key[j]) && t[len(key)] == 58
+    && (len(value) == 0 || (value[0] > 32 && value[0] < 127))
+    && (forall j in 0..len(value): t[len(key) + 1 + j] == value[j]) ==> i == 0
+    decreases usize(len(t)) - i
+  {
+    if b[i] == 34 && pair_at(t, i, key, value) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn tool_result_head(t: str) -> bool
+  ensures result ==> len(t) > 13
+{
+  let b: ref [u8] = str_bytes(t);
+  let mut i: usize = 0;
+  while i < usize(len(t))
+    invariant i <= usize(len(t))
+    decreases usize(len(t)) - i
+  {
+    if b[i] == 34 && lit_at(t, i, "\"content\"") {
+      let colon: usize = skip_ws(t, i + 9);
+      if colon < usize(len(t)) && b[colon] == 58 {
+        let array: usize = skip_ws(t, colon + 1);
+        if array < usize(len(t)) && b[array] == 91 {
+          let block: usize = skip_ws(t, array + 1);
+          if block < usize(len(t)) && b[block] == 123 {
+            let mut k: usize = block + 1;
+            while k < usize(len(t)) && b[k] != 123 && b[k] != 125
+              invariant block + 1 <= k && k <= usize(len(t))
+              decreases usize(len(t)) - k
+            {
+              if pair_at(t, k, "\"type\"", "\"tool_result\"") { return true; }
+              k = k + 1;
+            }
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn dropped_user(head: str) -> bool
+  ensures result ==> len(head) >= 13
+  ensures len(head) == 13 && (forall k in 0..13: head[k] == "\"type\":\"user\""[k]) ==> result
+{
+  return find_pair(head, "\"type\"", "\"user\"") && !tool_result_head(head)
+    && !find_pair(head, "\"isMeta\"", "true") && !find_pair(head, "\"isSidechain\"", "true");
+}
+
+pub fn project_name(folder: str, fixed: str) -> String ! alloc
+  requires len(folder) <= 549755813886 && len(fixed) <= 1099511627776
+  ensures len(result) <= 2 * len(folder) || len(result) <= len(fixed)
+  ensures len(fixed) == 0 && len(folder) > 0 && (folder[0] < 128 || folder[0] >= 192) ==> len(result) > 0
+  ensures len(fixed) > 0 && fixed[0] > 32 && fixed[0] < 127 ==> len(result) > 0
+{
+  let b: ref [u8] = str_bytes(folder);
+  let from: usize = trim_start(fixed);
+  if from < usize(len(fixed)) {
+    let end: usize = trim_end(fixed, from);
+    return string_from(subview(fixed, i64(from), i64(end)));
+  }
+  let mut out: String = string_with_capacity(len(folder));
+  let mut i: usize = 0;
+  while i < usize(len(folder))
+    invariant i <= usize(len(folder)) && len(out) <= 2 * i64(i)
+    invariant len(folder) > 0 && (folder[0] < 128 || folder[0] >= 192) && i > 0 ==> len(out) > 0
+    decreases usize(len(folder)) - i
+  {
+    let c: u8 = b[i];
+    if (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) {
+      out = string_push_char(move out, i64(c));
+    } else if c < 128 || c >= 192 {
+      out = string_push_char(move out, 45);
+      if c >= 240 {
+        out = string_push_char(move out, 45);
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn plain_name(name: str) -> bool
+  ensures result == (len(name) > 0 && !(len(name) == 1 && name[0] == 46) && !(len(name) == 2 && name[0] == 46 && name[1] == 46) && (forall j in 0..len(name): name[j] != 0 && name[j] != 47 && name[j] != 92))
+{
+  let b: ref [u8] = str_bytes(name);
+  let n: usize = usize(len(name));
+  if n == 0 || (n == 1 && b[0] == 46) || (n == 2 && b[0] == 46 && b[1] == 46) {
+    return false;
+  }
+  let mut i: usize = 0;
+  while i < n
+    invariant n == usize(len(name)) && i <= n
+    invariant forall j in 0..i64(i): name[j] != 0 && name[j] != 47 && name[j] != 92
+    decreases n - i
+  {
+    if b[i] == 0 || b[i] == 47 || b[i] == 92 { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// LGCF-E1: the trim loops cannot be called from the postcondition.
+pub fn engine_line(origin_is_task: bool, text: str) -> bool
+  ensures result ==> len(text) >= 29
+  ensures len(text) == 29 && (forall k in 0..29: text[k] == "[Request interrupted by user]"[k]) ==> result
+{
+  let a: usize = trim_start(text);
+  let end: usize = trim_end(text, a);
+  let n: usize = end - a;
+  return (n == 29 && lit_at(text, a, "[Request interrupted by user]"))
+    || (n == 42 && lit_at(text, a, "[Request interrupted by user for tool use]"))
+    || (origin_is_task && n >= 39 && lit_at(text, a, "<task-notification>")
+      && lit_at(text, end - 20, "</task-notification>"));
+}
+
+pub fn human_string(is_user: bool, is_meta: bool, is_side: bool, origin_is_task: bool, content: str) -> bool
+  ensures result ==> is_user && !is_meta && !is_side && len(content) > 0
+  ensures is_user && !is_meta && !is_side && 0 < len(content) && len(content) < 29 && content[0] > 32 && content[0] < 127 ==> result
+{
+  return is_user && !is_meta && !is_side && trim_start(content) < usize(len(content))
+    && !engine_line(origin_is_task, content);
+}
+
+pub struct Human {
+  found: bool,
+  text: String,
+}
+
+pub fn human_blocks(is_user: bool, is_meta: bool, is_side: bool, origin_is_task: bool, kinds: [i64], texts: Vec<String>) -> Human ! alloc
+  requires len(kinds) == len(texts)
+  ensures result.found == (len(result.text) > 0)
+  ensures is_user && !is_meta && !is_side && len(kinds) == 1 && kinds[0] == 1 && len(texts[0]) == 1 && texts[0][0] > 32 && texts[0][0] < 127 ==> result.found
+  ensures result.found ==> is_user && !is_meta && !is_side && (forall j in 0..len(kinds): kinds[j] != 2)
+{
+  if !is_user || is_meta || is_side {
+    return Human { found: false, text: string_new() };
+  }
+  let mut out: String = string_new();
+  let mut first: bool = true;
+  let mut i: usize = 0;
+  while i < usize(len(kinds))
+    invariant i <= usize(len(kinds)) && len(kinds) == len(texts)
+    invariant forall j in 0..i64(i): kinds[j] != 2
+    invariant len(out) <= 1099511627776
+    invariant i == 0 ==> first && len(out) == 0
+    invariant len(kinds) == 1 && kinds[0] == 1 && len(texts[0]) == 1 && texts[0][0] > 32 && texts[0][0] < 127 && i == 1
+      ==> len(out) == 1 && out[0] == texts[0][0]
+    decreases usize(len(kinds)) - i
+  {
+    if kinds[i] == 2 { return Human { found: false, text: string_new() }; }
+    if kinds[i] == 1 {
+      // LG-BORROW-F: borrow the vector element for the single append.
+      let item: ref str = vec_get::<String>(texts, i64(i));
+      let sep: usize = if first { 0 } else { 2 };
+      // String builders are capped at 2^40 bytes.
+      if usize(len(out)) + usize(len(item)) + sep > 1099511627776 {
+        return Human { found: false, text: string_new() };
+      }
+      if !first {
+        out = string_push_str(move out, "\n\n");
+      }
+      out = string_push_str(move out, item);
+      first = false;
+    }
+    i = i + 1;
+  }
+  if trim_start(out) == usize(len(out)) || engine_line(origin_is_task, out) {
+    return Human { found: false, text: string_new() };
+  }
+  return Human { found: true, text: move out };
+}
+
+pub fn head_step(have_title: bool, have_cwd: bool, have_entry: bool, line_has_cwd: bool, line_has_entry: bool, line_human: bool) -> i64
+  ensures 0 <= result && result < 16
+  ensures (result % 2 == 1) == (!have_title && line_human)
+  ensures (result / 2 % 2 == 1) == (!have_cwd && line_has_cwd)
+  ensures (result / 4 % 2 == 1) == (!have_entry && line_has_entry)
+  ensures (result >= 8) == ((have_title || line_human) && (have_cwd || line_has_cwd) && (have_entry || line_has_entry))
+{
+  let mut bits: i64 = 0;
+  if !have_title && line_human { bits = bits + 1; }
+  if !have_cwd && line_has_cwd { bits = bits + 2; }
+  if !have_entry && line_has_entry { bits = bits + 4; }
+  if (have_title || line_human) && (have_cwd || line_has_cwd) && (have_entry || line_has_entry) {
+    bits = bits + 8;
+  }
+  return bits;
+}
+
+pub struct TitlePick {
+  rank: i64,
+  field: i64,
+}
+
+pub fn title_pick(kind: i64, first: str, second: str) -> TitlePick
+  ensures 0 <= result.rank && result.rank <= 3
+  ensures 0 <= result.field && result.field <= 2
+  ensures (result.field == 0) == (result.rank == 0)
+  ensures result.field > 0 ==> 1 <= kind && kind <= 3 && result.rank == 4 - kind
+  ensures result.field == 1 ==> len(first) > 0
+  ensures result.field == 2 ==> len(second) > 0
+  ensures 1 <= kind && kind <= 3 && len(first) > 0 && first[0] > 32 && first[0] < 127 ==> result.field == 1
+  ensures 1 <= kind && kind <= 3 && len(first) == 0 && len(second) > 0 && second[0] > 32 && second[0] < 127 ==> result.field == 2
+{
+  if kind < 1 || kind > 3 { return TitlePick { rank: 0, field: 0 }; }
+  if trim_start(first) < usize(len(first)) { return TitlePick { rank: 4 - kind, field: 1 }; }
+  if trim_start(second) < usize(len(second)) { return TitlePick { rank: 4 - kind, field: 2 }; }
+  return TitlePick { rank: 0, field: 0 };
+}
+
+pub fn title_take(rank: i64, current: i64) -> bool
+  ensures result == (rank > 0 && rank >= current)
+{
+  return rank > 0 && rank >= current;
+}
+
+pub fn tail_pick(ranks: [i64]) -> i64
+  ensures -1 <= result && result < len(ranks)
+  ensures (result == -1) == (forall j in 0..len(ranks): ranks[j] <= 0)
+  ensures result >= 0 ==> ranks[result] > 0 && (forall j in 0..len(ranks): ranks[j] <= ranks[result])
+  ensures result >= 0 ==> (forall j in result + 1..len(ranks): ranks[j] < ranks[result])
+{
+  let mut best: i64 = 0;
+  let mut pick: i64 = -1;
+  let mut i: usize = 0;
+  while i < usize(len(ranks))
+    invariant i <= usize(len(ranks))
+    invariant -1 <= pick && pick < i64(i)
+    invariant pick < 0 ==> best == 0
+    invariant pick >= 0 ==> best > 0 && best == ranks[pick]
+    invariant forall j in 0..i64(i): ranks[j] <= best
+    invariant forall j in pick + 1..i64(i): pick < 0 || ranks[j] < best
+    decreases usize(len(ranks)) - i
+  {
+    if title_take(ranks[i], best) {
+      best = ranks[i];
+      pick = i64(i);
+    }
+    i = i + 1;
+  }
+  return pick;
+}
+
+pub fn assistant_step(is_assistant: bool, is_side: bool, model: str, api_error: bool) -> i64
+  ensures 0 <= result && result <= 2
+  ensures !is_assistant || is_side ==> result == 0
+  ensures is_assistant && !is_side && len(model) == 0 ==> result == 1
+  ensures is_assistant && !is_side && len(model) > 0 && !(len(model) == 11 && (forall k in 0..11: model[k] == "<synthetic>"[k])) ==> result == 2
+  ensures is_assistant && !is_side && len(model) == 11 && (forall k in 0..11: model[k] == "<synthetic>"[k]) ==> ((result == 1 && api_error) || (result == 0 && !api_error))
+{
+  if !is_assistant || is_side { return 0; }
+  if len(model) == 11 && lit_at(model, 0, "<synthetic>") {
+    if !api_error { return 0; }
+    return 1;
+  }
+  if len(model) == 0 { return 1; }
+  return 2;
+}
