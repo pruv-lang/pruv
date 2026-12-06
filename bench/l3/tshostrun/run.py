@@ -9,6 +9,9 @@ import re
 import shutil
 import subprocess
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -60,11 +63,7 @@ def build(compiler, backend, source, work):
     link = []
     if backend == "llvm":
         clang = os.getenv("CLANG", "clang")
-        for path, opts in [(ir, ["-Wno-override-module"]),
-                           (REPO / "pruvc/runtime.c", ["-std=c11", "-DPRUV_RUST_ALLOCATOR"])]:
-            obj = work / (path.stem + ".o")
-            checked([clang, "-O2", *opts, "-c", path, "-o", obj])
-            link += ["-C", f"link-arg={obj}"]
+        link.extend(llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c"))
     harness = work / "main.rs"
     harness.write_text((HERE / "harness.rs").read_text().replace("@SOL@", str(rs))
                        .replace("@HAND@", str(HERE / "hand/tshostrun.rs"))

@@ -12,6 +12,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "tests"))
+import llvm_lto  # noqa: E402
+
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 HAND = HERE / "hand/coeditext.rs"
@@ -109,8 +112,7 @@ def link(folder, env, *, hand=HAND, binding=None, llvm_objects=()):
     rustc = env.get("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
     exe = folder / "runner"
     flags = ["--cfg", "hand_only"] if binding is None else []
-    for obj in llvm_objects:
-        flags.extend(("-C", f"link-arg={obj}"))
+    flags.extend(llvm_objects)
     run([rustc, "-O", "--edition", "2021", source, "-o", exe, *flags], env)
     return exe
 
@@ -132,12 +134,7 @@ def build(compiler, backend, folder, env, root=ROOT, manifest=MANIFEST):
     objects = ()
     if llvm:
         clang = env.get("CLANG", "clang")
-        obj, runtime = folder / "solution.o", Path(env["TMPDIR"]) / "runtime.o"
-        run([clang, "-O2", "-Wno-override-module", "-c", ir, "-o", obj], env)
-        if not runtime.is_file():
-            run([clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR",
-                 "-c", REPO / "pruvc/runtime.c", "-o", runtime], env)
-        objects = (obj, runtime)
+        objects = llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c")
     return link(folder, env, binding=binding, llvm_objects=objects), None
 
 

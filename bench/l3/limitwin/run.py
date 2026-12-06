@@ -11,6 +11,9 @@ import shutil
 from statistics import median
 import subprocess
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -93,10 +96,7 @@ def build(compiler, backend, work, env, root=ROOT, manifest=MANIFEST):
     if llvm:
         clang = env.get("CLANG", "clang")
         generated, runtime = work / "generated.o", work / "runtime.o"
-        run([clang, "-O2", "-Wno-override-module", "-c", ir, "-o", generated], env)
-        run([clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-             REPO / "pruvc/runtime.c", "-o", runtime], env)
-        flags = ["-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        flags = llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c")
     return link(work, env, solution=binding, flags=flags), None
 
 

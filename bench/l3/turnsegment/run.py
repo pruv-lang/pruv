@@ -12,6 +12,9 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -104,11 +107,7 @@ def build(compiler, backend, source, out, env):
         if not clang:
             raise RuntimeError("clang not found.")
         generated, runtime = out / "generated.o", out.parent / "runtime.o"
-        run([clang, "-O2", "-Wno-override-module", "-c", ir, "-o", generated], env)
-        if not runtime.exists():
-            run([clang, "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR", "-c",
-                 REPO / "pruvc/runtime.c", "-o", runtime], env)
-        flags = ["-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        flags = llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c")
     # The judge needs an ordered snapshot of the sealed state. Add a read-only
     # observer inside each compiler-generated module's privacy boundary.
     generated_source = binding.read_text(encoding="utf-8")

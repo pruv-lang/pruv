@@ -8,6 +8,9 @@ import shutil
 import statistics
 import subprocess
 import tempfile
+import os as _os, sys as _sys
+_sys.path.insert(0, _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', '..', '..', 'tests'))
+import llvm_lto  # noqa: E402
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
@@ -83,8 +86,8 @@ def build(compiler, backend, source, out, runtime, env):
     link = []
     if llvm:
         generated = out / "generated.o"
-        run([clang(env), "-O2", "-Wno-override-module", "-c", artifact, "-o", generated], env)
-        link = ["--cfg", "llvm", "-C", f"link-arg={generated}", "-C", f"link-arg={runtime}"]
+        llvm_link = llvm_lto.bench_link_args(clang(env), artifact, REPO / "pruvc/runtime.c")
+        link = ["--cfg", "llvm", *llvm_link]
     return make_harness(out, binding, env, link), "", False
 
 
@@ -163,9 +166,6 @@ def main():
 
         runtime = work / "runtime.o"
         backends = tuple(dict.fromkeys(args.backend or ("rust", "llvm")))
-        if "llvm" in backends:
-            run([clang(env), "-O2", "-std=c11", "-DPRUV_RUST_ALLOCATOR",
-                 "-c", REPO / "pruvc/runtime.c", "-o", runtime], env)
 
         failed = False
         source = (HERE / "root.pruv").read_text()
