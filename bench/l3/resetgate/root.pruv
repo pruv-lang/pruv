@@ -1,0 +1,64 @@
+// LMAP-MU: reset-credit consume pre-send ladder and post-send limitsRead rule
+// (src/backend/requests/reset-credit.ts at Lair 417befa1, lines 44-80). Host: every deps.* answer, the send,
+// randomUUID, abort controllers, reread and try/finally.
+// Outcome codes (ResetCreditOutcome order): 0 reset, 1 nothingToReset, 2 noCredit, 3 alreadyRedeemed, 4 unknown,
+// 5 unsupported, 6 busy, 7 unavailable. The gate answers -1 when the request goes on to the send.
+
+// The pre-send ladder in the order of the TS: an earlier leaf wins. `default_kind`: 0 other / unknown, 1 api-key,
+// 2 bedrock. `blocked` is the host's engineLoginRemoved (default account) or Boolean(accountAuthBlocked) (other
+// account). `count` is the host count with NaN, fractions and Infinity mapped to the sign of `<= 0` (KD-1).
+pub fn consume_gate(has_sender: bool, is_default: bool, default_kind: i64, found: bool, found_engine_ok: bool,
+                    provider: bool, provider_invalid: bool, blocked: bool, closing: bool, locked: bool,
+                    count_known: bool, count: i64, busy: bool) -> i64
+    requires 0 <= default_kind && default_kind <= 2
+    ensures result == -1 || result == 2 || result == 5 || result == 6 || result == 7
+    ensures !has_sender ==> result == 5
+    ensures (has_sender && is_default && default_kind != 0) ==> result == 5
+    ensures (has_sender && !is_default && (!found || !found_engine_ok)) ==> result == 7
+    ensures (has_sender && !is_default && found && found_engine_ok && (provider || provider_invalid)) ==> result == 5
+    ensures result == 2 ==> has_sender && !blocked && !closing && !locked && count_known && count <= 0
+    ensures result == 6 ==> has_sender && !blocked && !closing && !locked && count_known && count > 0 && busy
+    ensures result == 7 ==> has_sender && (blocked || closing || locked || !count_known || (!is_default && (!found || !found_engine_ok)))
+    ensures result == -1 ==> has_sender && !blocked && !closing && !locked && count_known && count > 0 && !busy
+    ensures (has_sender && !blocked && !closing && !locked && count_known && count > 0 && !busy
+             && (is_default && default_kind == 0
+                 || !is_default && found && found_engine_ok && !provider && !provider_invalid)) ==> result == -1
+{
+    if !has_sender { return 5; }
+    if is_default {
+        if default_kind != 0 { return 5; }
+    } else {
+        if !found || !found_engine_ok { return 7; }
+        if provider || provider_invalid { return 5; }
+    }
+    if blocked || closing || locked { return 7; }
+    if !count_known { return 7; }
+    if count <= 0 { return 2; }
+    if busy { return 6; }
+    return -1;
+}
+
+// limitsRead after the send: the app is not closing and the count is known again after the reread.
+pub fn limits_read(closing: bool, count_known: bool) -> bool
+    ensures result == (!closing && count_known)
+{
+    return !closing && count_known;
+}
+
+// The final result after the send, packed as outcome * 3 + limits (0 absent, 1 false, 2 true). A throw is `unknown`
+// (4); `unsupported` (5) from the send carries no limitsRead.
+pub fn after_send(threw: bool, outcome: i64, closing: bool, count_known: bool) -> i64
+    requires 0 <= outcome && outcome <= 7
+    ensures 0 <= result && result <= 23
+    ensures threw ==> (result == 13 || result == 14)
+    ensures (!threw && outcome == 5) ==> result == 15
+    ensures (!threw && outcome != 5) ==> (result == outcome * 3 + 1 || result == outcome * 3 + 2)
+    ensures (!threw && outcome != 5 && (closing || !count_known)) ==> result == outcome * 3 + 1
+    ensures (!threw && outcome != 5 && !closing && count_known) ==> result == outcome * 3 + 2
+{
+    let mut code: i64 = outcome;
+    if threw { code = 4; }
+    if code == 5 { return 15; }
+    if limits_read(closing, count_known) { return code * 3 + 2; }
+    return code * 3 + 1;
+}
