@@ -720,6 +720,8 @@ Tightened after the debate (`0d3535db`):
 - e84 LMAP-OK (rulestext), LMAP-OE..OG (keptplan, editorplan, netrecords) bench/l3 ports and REMEAS-10 PC perf sections for 47 folders; cases diff 0 on both back ends; open rows LMAPOK-P1, LMAPOE-P1, LMAPOF-P1, LMAPOG-P1/P2 and REMEAS10-P1/P2/M1 owed to REMEAS-11 / perf-debt.
 - e85 LMAP-OL..OX bench/l3 ports (keyvalid, workerlimit, taskopex, actionstore, uizoom, savelang, actionrun, updbatch, closedtab, endhook, sessmove, remoteres, pathstore); cases diff 0 on both back ends, mutants all caught; open rows LMAPON-G1 (literal sum typed i64), LMAPOO-H1, LMAPOR-P1/L1, LMAPOLON-P1, LMAPOSOU-P1, LMAPOW-P1 (rs/llvm borrowed-key HashSet ~2x at L) owed to REMEAS-12 / perf-debt.
 
+- e86 LMAP-OY..PD bench/l3 ports (scanguide, workmcp, chanwalk, givebk, agentwait, deferrest); cases diff 0 on both back ends, mutants all caught; smoke over 1.0x owed to GAP-fix bundles: LMAPPA-P1 (chanwalk server_name_ok rs/llvm 1.5-1.76x), LMAPPBPD-P1 (givebk/agentwait/deferrest rs/llvm up to 3.01x), OZ workmcp 1.075x.
+
 ## 9. Toward replacing Lair
 
 The reset applies to every later migration step (BLUEPRINT L track). L3 backend pieces follow §6. L4, the screen, is built on Rust UI tools (GPUI, Slint, iced) in Rust shape from the start; Electron is the behaviour oracle there too.
