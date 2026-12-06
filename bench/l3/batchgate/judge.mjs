@@ -5,11 +5,12 @@
 //   S -> one DeliveryBatches call (settle / runEnded / expire) on a session: `calls|queue|waits|timers`
 //   Q -> steerDeliveries l66-72 queue rewrite; R -> acceptSteeredDelivery l126-132; H -> holdUnconfirmedSteers (whole function)
 import { readFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
 import { join } from 'node:path';
+import { stripTypeScriptTypes } from 'node:module';
 
 const [lair, casesPath] = process.argv.slice(2);
-const m = await import(pathToFileURL(join(lair, 'lair.ts')).href);
+const source = stripTypeScriptTypes(readFileSync(join(lair, 'lair.ts'), 'utf8'));
+const m = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
 const list = (v, sep = ',') => v.length ? v.join(sep) : '_';
 const STATUS = ['running', 'completed', 'failed', 'timeout', 'stopped'];
 const TURN = ['running', 'completed', 'failed', 'interrupted', 'unknown'];
@@ -65,6 +66,89 @@ const shape = (orig, queue) => orig.map(q => {
   return !found ? '2' : found.delivery === undefined ? '0' : `1:${list(found.delivery)}`;
 }).join(' ');
 
+function steerCase(c) {
+  const calls = [];
+  const mark = (name, value) => { calls.push(name); return value; };
+  const [present, closing, blocked, preparing, target, aborted, halted] = c.gates;
+  let start = 0;
+  const queue = c.queue.map(([held, has, text, attachments], i) => {
+    const end = Math.max(start, Math.min(c.flat.length, c.ends[i]));
+    const delivery = c.flat.slice(start, end);
+    start = end;
+    return { id: `q${i}`, state: held ? 'held' : 'pending', ...(has ? { delivery } : {}),
+      text: text ? 'text' : '', attachments: attachments ? ['attachment'] : [] };
+  });
+  const turn = { id: 't', budget: 'same',
+    steers: Array.from({ length: c.steers }, (_, i) => ({ id: `s${i}` })) };
+  // The shallow save copy also spreads the turn, so keep the gate probe out of the spread.
+  Object.defineProperty(turn, 'execution', {
+    get: () => mark('engine', c.engine === 0 ? undefined : { engine: ['codex', 'claude', 'other'][c.engine] }),
+  });
+  const session = { id: 's', queue, turns: [turn],
+    delegations: [...new Set(c.flat)].filter(id => !c.missing.includes(id)).map(id => ({ id })) };
+  const undelivered = new Set(c.undelivered);
+  globalThis.__undelivered = { has: id => mark(`undelivered:${id}`, undelivered.has(id)) };
+  globalThis.__script = {
+    child: id => mark(`child:${id}`, c.child.includes(id)),
+    budget: ({ id }) => mark(`budget:${id}`, c.bad_budget.includes(id) ? 'other' : 'same'),
+  };
+  const text = 'é'.repeat(Math.floor(c.bytes / 2)) + (c.bytes % 2 ? 'x' : '');
+  const active = { canReadMore: Boolean(c.cut), controller: { signal: {
+    get aborted() { return mark('aborted', aborted); },
+  } } };
+  m.steerDeliveries({
+    session: () => mark('session', present ? session : undefined),
+    closing: () => mark('closing', closing),
+    storageError: () => mark('storage', blocked ? 'blocked' : ''),
+    preparing: () => mark('preparing', preparing),
+    steerTarget: () => mark('target', target ? { active, turn } : undefined),
+    budgetHalted: () => mark('halted', halted),
+    delivery: (ids, opts) => mark(`compose:${Number(opts.cutLong)}:${list(ids)}`, {
+      included: c.included, get steerText() { return mark('text', text); },
+    }),
+    save: next => {
+      const saved = next.turns[0].steers.at(-1);
+      calls.push(`save:${saved.id}:${saved.status}:${Number(saved.deliveryCut)}:${list(saved.delivery)}`);
+      if (c.save_fail) throw new Error('save');
+    },
+    reportError: () => calls.push('error'),
+    changed: () => calls.push('changed'),
+    deliverSteer: (_session, _turn, id, payload, _active, included) => {
+      calls.push(`send:${id}:${payload === text ? Buffer.byteLength(payload) : 'bad-text'}:${list(included)}`);
+    },
+  }, session);
+  return `${list(calls, ' ')}|${shape(queue, session.queue)};${turn.steers.length}`;
+}
+
+function releaseCase(c) {
+  const calls = [];
+  const makeSession = steers => ({ id: 's', turns: [{ id: 't', ...(steers.length ? {
+    steers: steers.map(([id, status]) => ({ id, status: ['sending', 'accepted', 'delivered', 'unknown', 'stopped'][status], createdAt: id })),
+  } : {}) }] });
+  const session = makeSession(c.original);
+  const separate = c.live !== null;
+  const live = separate ? makeSession(c.live) : session;
+  const chain = c.steps === null ? undefined : { steps: c.steps.map(id => ({ id })) };
+  globalThis.__script = {
+    restore: (next, step, at) => {
+      calls.push(`restore:${step.id}:${at}`);
+      (next.queue ??= []).push(step.id);
+    },
+    release: step => calls.push(`claim:${step.id}`),
+  };
+  m.releaseSteers({
+    session: () => { calls.push('session'); return separate ? live : undefined; },
+    save: () => { calls.push('save'); if (c.save_fail) throw new Error('save'); },
+    storageFailed: () => calls.push('storageFailed'),
+    reportError: () => calls.push('error'),
+  }, session, session.turns[0], chain);
+  const kept = s => {
+    const steers = s.turns[0].steers;
+    return steers ? `${steers.length}:${steers.map(x => x.id).join(',')}` : '_';
+  };
+  return `${list(calls, ' ')}|${kept(session)};${kept(live)};${list(session.queue ?? [])};${list(live.queue ?? [])};${chain?.steps.length ?? 0}`;
+}
+
 function one(c0) {
   const c = structuredClone(c0);
   switch (c.p) {
@@ -89,6 +173,8 @@ function one(c0) {
       const out = c.steers.map(s => { const e = events.filter(x => x.s === s.id).map(x => x.k).join(''); return e === '' ? '0' : e === 'RQ' ? '1' : e === 'Q' ? '2' : 'bad' + e; });
       return out.join(' ');
     }
+    case 'P': return steerCase(c);
+    case 'X': return releaseCase(c);
     default: throw new Error('bad case ' + c.p);
   }
 }

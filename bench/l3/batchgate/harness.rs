@@ -226,9 +226,140 @@ macro_rules! lane {
                 for it in items { ids.extend(it.ids.iter().cloned()); ends.push(ids.len() as i64); }
                 (ids, ends)
             }
+            fn listed(values: &[String], sep: &str) -> String {
+                if values.is_empty() { "_".into() } else { values.join(sep) }
+            }
+            fn steer_case(t: &mut Toks) -> String {
+                let [present, closing, blocked, preparing, target, aborted, halted] = std::array::from_fn(|_| t.int());
+                let (engine, steers, bytes, cut, save_fail) = (t.int(), t.int(), t.int(), t.int(), t.int());
+                let n = t.int();
+                let rows: Vec<[i64; 5]> = (0..n).map(|_| std::array::from_fn(|_| t.int())).collect();
+                let (ids, child, bad_budget, missing, undelivered, included) =
+                    (t.ids(), t.ids(), t.ids(), t.ids(), t.ids(), t.ids());
+                let pre = |count, engine| m::steer_pre(present, closing, blocked, preparing, target, aborted,
+                    halted, count, engine, steers);
+                // The service looks up the target before it can evaluate the queue or engine.
+                let early = pre(1, 2);
+                let gates = ["session", "closing", "storage", "preparing", "target", "aborted", "halted"];
+                let mut calls: Vec<String> = gates[..if early == 0 { gates.len() } else { early as usize }]
+                    .iter().map(|&s| s.into()).collect();
+                let mut prev = 0;
+                let mut items: Vec<Item> = rows.iter().enumerate().map(|(i, row)| {
+                    let end = (row[4].max(0) as usize).clamp(prev, ids.len());
+                    let item = Item { id: format!("q{i}"), sel: 0, has: row[1], ids: ids[prev..end].to_vec() };
+                    prev = end;
+                    item
+                }).collect();
+                let (flat_ids, ends) = flat(&items);
+                let inc: Vec<i64> = flat_ids.iter().map(|id| included.contains(id) as i64).collect();
+                let und: Vec<i64> = flat_ids.iter().map(|id| undelivered.contains(id) as i64).collect();
+                let rewrite = |items: &[Item]| {
+                    let selected: Vec<i64> = items.iter().map(|it| it.sel).collect();
+                    m::queue_rewrite(&selected, &ends, &inc, &und)
+                };
+                let mut result = items.iter().map(|it| {
+                    if it.has == 0 { "0".into() } else { format!("1:{}", listed(&it.ids, ",")) }
+                }).collect::<Vec<_>>().join(" ");
+                let mut steer_count = steers;
+                if early == 0 {
+                    let field = |i: usize| rows.iter().map(|row| row[i]).collect::<Vec<_>>();
+                    let children: Vec<i64> = ids.iter().map(|id| child.contains(id) as i64).collect();
+                    let budget_ok: Vec<i64> = ids.iter().map(|id| (missing.contains(id) || !bad_budget.contains(id)) as i64).collect();
+                    // Produce the trace of the fake lookups as the host evaluates per-id inputs.
+                    for (row, item) in rows.iter().zip(&items) {
+                        if row[0] != 0 || row[1] == 0 || row[2] != 0 || row[3] != 0 { continue; }
+                        if item.ids.iter().any(|id| {
+                            calls.push(format!("child:{id}"));
+                            child.contains(id)
+                        }) { continue; }
+                        for id in &item.ids {
+                            if missing.contains(id) { continue; }
+                            calls.push(format!("budget:{id}"));
+                            if bad_budget.contains(id) { break; }
+                        }
+                    }
+                    let qualifying = m::qualifying_items(&field(0), &field(1), &field(2), &field(3), &field(4),
+                        &children, &budget_ok);
+                    for (item, &flag) in items.iter_mut().zip(qualifying.ints()) { item.sel = flag; }
+                    let count = items.iter().filter(|it| it.sel != 0).count() as i64;
+                    let verdict = pre(count, engine);
+                    if verdict != 8 { calls.push("engine".into()); }
+                    if verdict == 0 {
+                        let composed: Vec<String> = items.iter().filter(|it| it.sel != 0)
+                            .flat_map(|it| it.ids.iter().cloned()).collect();
+                        calls.push(format!("compose:{cut}:{}", listed(&composed, ",")));
+                        let post = m::steer_post(engine, included.len() as i64, bytes);
+                        if post != 10 { calls.push("text".into()); }
+                        if post == 0 {
+                            let rewritten = rewrite(&items);
+                            for item in items.iter().filter(|it| it.sel != 0) {
+                                for id in item.ids.iter().filter(|id| !included.contains(id)) {
+                                    calls.push(format!("undelivered:{id}"));
+                                }
+                            }
+                            let payload = listed(&included, ",");
+                            calls.push(format!("save:new:sending:{cut}:{payload}"));
+                            if save_fail != 0 {
+                                calls.push("error".into());
+                            } else {
+                                result = shape(&items, rewritten.ints(), &ends);
+                                steer_count += 1;
+                                calls.push("changed".into());
+                                calls.push(format!("send:new:{bytes}:{payload}"));
+                            }
+                        }
+                    }
+                }
+                format!("{}|{result};{steer_count}", listed(&calls, " "))
+            }
+            fn release_case(t: &mut Toks) -> String {
+                let (separate, save_fail, steps) = (t.int() != 0, t.int() != 0, t.ids());
+                let read_steers = |t: &mut Toks| -> Vec<(String, i64)> {
+                    (0..t.int()).map(|_| (t.s(), t.int())).collect()
+                };
+                let original = read_steers(t);
+                let live = read_steers(t);
+                let mut calls = Vec::new();
+                let mut queue = Vec::new();
+                if !steps.is_empty() {
+                    calls.push("session".into());
+                    let status: Vec<i64> = steps.iter().map(|step|
+                        original.iter().find(|(id, _)| id == step).map_or(-1, |(_, status)| *status)).collect();
+                    let picked = m::release_pick(&status);
+                    for (step, &pick) in steps.iter().zip(picked.ints()) {
+                        if pick != 0 {
+                            calls.push(format!("restore:{step}:{step}"));
+                            queue.push(step.clone());
+                            calls.push(format!("claim:{step}"));
+                        }
+                    }
+                }
+                let keep = |steers: &[(String, i64)]| {
+                    if steps.is_empty() {
+                        let ids: Vec<_> = steers.iter().map(|(id, _)| id.clone()).collect();
+                        return if ids.is_empty() { "_".into() } else { format!("{}:{}", ids.len(), ids.join(",")) };
+                    }
+                    let is_step: Vec<i64> = steers.iter().map(|(id, _)| steps.contains(id) as i64).collect();
+                    let flags = m::steers_keep(&is_step);
+                    let (count, kept) = flags.ints().split_last().unwrap();
+                    let ids: Vec<_> = steers.iter().zip(kept).filter(|(_, &flag)| flag != 0)
+                        .map(|((id, _), _)| id.clone()).collect();
+                    if *count == 0 { "_".into() } else { format!("{count}:{}", ids.join(",")) }
+                };
+                let original_kept = keep(&original);
+                let live_kept = if separate { keep(&live) } else { original_kept.clone() };
+                if separate && !steps.is_empty() {
+                    calls.push("save".into());
+                    if save_fail { calls.extend(["storageFailed".into(), "error".into()]); }
+                }
+                let queue = listed(&queue, ",");
+                format!("{}|{original_kept};{live_kept};{queue};{queue};0", listed(&calls, " "))
+            }
             pub fn case(line: &str) -> String {
                 let mut t = Toks { t: line.split(' ').collect(), k: 0 };
                 match t.next() {
+                    "P" => steer_case(&mut t),
+                    "X" => release_case(&mut t),
                     "S" => scenario(&mut t),
                     "Q" => {
                         let its = items(&mut t);
