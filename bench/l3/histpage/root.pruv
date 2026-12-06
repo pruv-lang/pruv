@@ -1,0 +1,345 @@
+pub struct Window {
+    text: String,
+    from: i64,
+    total: i64,
+}
+
+fn step(byte: u8) -> i64
+    ensures 0 <= result && result <= 2
+    ensures (result == 0) == (128 <= byte && byte < 192)
+    ensures byte < 128 ==> result == 1
+    ensures byte >= 240 ==> result == 2
+{
+    if byte >= 240 { return 2; }
+    if byte < 128 || byte >= 192 { return 1; }
+    return 0;
+}
+
+pub fn text_units(text: str) -> i64
+    ensures 0 <= result && result <= 2 * len(text)
+    ensures (forall k in 0..len(text): text[k] < 128) ==> result == len(text)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut count: i64 = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text) && 0 <= count && count <= 2 * i64(i)
+        invariant (forall k in 0..len(text): text[k] < 128) ==> count == i64(i)
+        decreases len(bytes) - i64(i)
+    {
+        count = count + step(u8(bytes[i]));
+        i = i + 1;
+    }
+    return count;
+}
+
+pub fn page_start(text: str, offset: i64, from: i64, total: i64) -> i64
+    requires 0 <= offset && 0 <= from && from <= total
+    ensures 0 <= result && result <= total && result <= offset
+    ensures offset <= from ==> result == offset
+    ensures offset <= total ==> offset - 1 <= result
+    ensures offset >= total ==> total - 1 <= result
+    ensures from < offset && offset <= total && offset - from == 1 && len(text) > 0 && text[0] >= 240 ==> result == offset - 1
+    ensures offset <= total && (forall k in 0..len(text): text[k] < 128) ==> result == offset
+{
+    let mut start: i64 = offset;
+    if start > total { start = total; }
+    if start <= from { return start; }
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut left: i64 = start - from;
+    while i < usize(len(bytes)) && left > 0
+        invariant i <= len(bytes) && len(bytes) == len(text) && 0 <= left && left <= start - from
+        invariant from < offset && offset <= total && offset - from == 1 && len(text) > 0 && text[0] >= 240 ==> i == 0 && left == 1
+        decreases len(bytes) - i64(i)
+    {
+        let units: i64 = step(u8(bytes[i]));
+        if units > left { return start - 1; }
+        left = left - units;
+        i = i + 1;
+    }
+    return start;
+}
+
+pub fn next_offset(end: i64, total: i64) -> i64
+    ensures end < total ==> result == end
+    ensures end >= total ==> result == -1
+{
+    if end < total { return end; }
+    return -1;
+}
+
+pub fn part_code(has_part: bool, part: str) -> i64
+    ensures !has_part ==> result == 1
+    ensures has_part && string_eq(part, "task") ==> result == 0
+    ensures has_part && string_eq(part, "result") ==> result == 1
+    ensures has_part && string_eq(part, "partial") ==> result == 2
+    ensures has_part && string_eq(part, "activity") ==> result == 3
+    ensures has_part && !string_eq(part, "task") && !string_eq(part, "result") && !string_eq(part, "partial") && !string_eq(part, "activity") ==> result == -1
+{
+    if !has_part { return 1; }
+    if string_eq(part, "task") { return 0; }
+    if string_eq(part, "result") { return 1; }
+    if string_eq(part, "partial") { return 2; }
+    if string_eq(part, "activity") { return 3; }
+    return -1;
+}
+
+fn trailing_space(text: str, end: usize) -> usize
+    requires 0 < end && end <= len(text)
+    ensures result <= end
+    ensures result > 0 ==> is_char_boundary(text, i64(end - result))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let z: u8 = u8(bytes[end - 1]);
+    if (9 <= z && z <= 13) || z == 32 { return 1; }
+    if end < 2 { return 0; }
+    let y: u8 = u8(bytes[end - 2]);
+    if y == 194 && z == 160 { return 2; }
+    if end < 3 { return 0; }
+    let x: u8 = u8(bytes[end - 3]);
+    if x == 225 && y == 154 && z == 128 { return 3; }
+    if x == 226 && y == 128 && ((128 <= z && z <= 138) || z == 168 || z == 169 || z == 175) { return 3; }
+    if x == 226 && y == 129 && z == 159 { return 3; }
+    if x == 227 && y == 128 && z == 128 { return 3; }
+    if x == 239 && y == 187 && z == 191 { return 3; }
+    return 0;
+}
+
+pub fn entry_text(state: str, kind: str, target: str, has_exit: bool, exit_code: i64, tail: str, truncated: bool) -> String ! alloc
+    requires len(state) + len(kind) + len(target) + 3 * len(tail) <= 1099511627700
+    ensures len(result) >= len(state) + len(kind) + len(target) + 2
+    ensures len(tail) == 0 && !has_exit ==> len(result) == len(state) + len(kind) + len(target) + 2
+{
+    let mut out: String = string_from(state);
+    out = string_push_str(move out, " ");
+    out = string_push_str(move out, kind);
+    out = string_push_str(move out, " ");
+    out = string_push_str(move out, target);
+    if has_exit {
+        out = string_push_str(move out, " (exit ");
+        out = string_push_int(move out, exit_code);
+        out = string_push_str(move out, ")");
+    }
+    let bytes: ref [u8] = str_bytes(tail);
+    let mut end: usize = usize(len(bytes));
+    if end > 0 {
+        while end > 0
+            invariant end <= len(tail) && is_char_boundary(tail, i64(end))
+            invariant len(out) <= len(state) + len(kind) + len(target) + 30
+            invariant len(out) >= len(state) + len(kind) + len(target) + 2
+            decreases i64(end)
+        {
+            let space: usize = trailing_space(tail, end);
+            if space == 0 { break; }
+            end = end - space;
+        }
+        let mut start: usize = 0;
+        let mut i: usize = 0;
+        out = string_push_str(move out, "\n  ");
+        while i < end
+            invariant start <= i && i <= end && end <= len(tail) && len(bytes) == len(tail)
+            invariant is_char_boundary(tail, i64(start)) && is_char_boundary(tail, i64(end))
+            invariant len(out) >= len(state) + len(kind) + len(target) + 2
+            invariant len(out) <= len(state) + len(kind) + len(target) + 33 + 3 * i64(start)
+            decreases i64(end) - i64(i)
+        {
+            if bytes[i] == 10 {
+                out = string_push_str(move out, subview(tail, i64(start), i64(i)));
+                out = string_push_str(move out, "\n  ");
+                start = i + 1;
+            }
+            i = i + 1;
+        }
+        out = string_push_str(move out, subview(tail, i64(start), i64(end)));
+        if truncated { out = string_push_str(move out, "\n  …(truncated)"); }
+    }
+    return move out;
+}
+
+struct Span {
+    lo: usize,
+    hi: usize,
+    narrow: bool,
+    units: i64,
+}
+
+fn width(byte: u8) -> usize
+    ensures 1 <= result && result <= 4
+    ensures byte >= 240 ==> result == 4
+{
+    if byte >= 240 { return 4; }
+    if byte >= 224 { return 3; }
+    if byte >= 192 { return 2; }
+    return 1;
+}
+
+fn span(text: str, from: i64, to: i64) -> Span
+    requires from <= to && to - from <= 274877906944
+    ensures result.lo <= result.hi && result.hi <= len(text)
+    ensures 0 <= result.units && result.units <= 2 * len(text)
+    ensures from <= 0 ==> !result.narrow
+    ensures result.lo < result.hi ==> i64(result.hi) - i64(result.lo) <= 4 * result.units
+    ensures result.lo < result.hi ==> i64(result.hi) - i64(result.lo) <= 4 * to && i64(result.hi) - i64(result.lo) <= 4 * (to - from)
+    ensures result.lo < result.hi ==> i64(result.hi) - i64(result.lo) <= 4 * (result.units - from)
+{
+    if to <= 0 || from >= 2 * len(text) {
+        return Span { lo: 0, hi: 0, narrow: false, units: text_units(text) };
+    }
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut lo: usize = 0;
+    let mut hi: usize = 0;
+    let mut narrow: bool = false;
+    let mut count: i64 = 0;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text) && 0 <= count && count <= 2 * i64(i)
+        invariant lo <= hi && hi <= i
+        invariant from <= 0 ==> !narrow
+        invariant lo < hi ==> i64(i) - i64(lo) <= 4 * count
+        invariant lo < hi ==> i64(i) - i64(lo) <= 4 * (count - from)
+        invariant lo < hi ==> i64(hi) - i64(lo) <= 4 * to && i64(hi) - i64(lo) <= 4 * (to - from)
+        decreases len(bytes) - i64(i)
+    {
+        let byte: u8 = u8(bytes[i]);
+        let size: usize = width(byte);
+        if size > usize(len(bytes)) - i { break; }
+        let mut units: i64 = 1;
+        if byte >= 240 { units = 2; }
+        let next: i64 = count + units;
+        if count < from && next > from { narrow = true; }
+        if count >= from && next <= to {
+            if lo == hi { lo = i; }
+            hi = i + size;
+        }
+        count = next;
+        i = i + size;
+    }
+    return Span { lo: lo, hi: hi, narrow: narrow, units: count };
+}
+
+fn add_units(a: i64, b: i64) -> i64
+    requires a >= 0 && b >= 0
+    ensures result >= a
+    ensures b <= 9223372036854775807 - a ==> result == a + b
+    ensures b > 9223372036854775807 - a ==> result == 9223372036854775807
+{
+    if b > 9223372036854775807 - a { return 9223372036854775807; }
+    return a + b;
+}
+
+pub fn activity_window(entries: Vec<String>, offset: i64, budget: i64) -> Window ! alloc
+    requires 0 <= offset && 0 <= budget && budget <= 274877906941 && offset <= 9223372036854775805 - budget
+    ensures 0 <= result.from && result.from <= result.total
+    ensures len(entries) == 0 ==> result.total == 0 && len(result.text) == 0
+    ensures len(entries) > 1 ==> result.total >= len(entries) - 1
+    ensures offset == 0 ==> result.from == 0
+    ensures len(entries) > 1 && offset == 0 && result.total <= budget + 2 ==> len(result.text) > 0
+    ensures len(result.text) <= 4 * (budget + 3)
+{
+    let mut want_from: i64 = 0;
+    if offset > 0 { want_from = offset - 1; }
+    let want_to: i64 = offset + budget + 2;
+    let mut text: String = string_from("");
+    let mut from: i64 = want_from;
+    let mut total: i64 = 0;
+    let mut i: usize = 0;
+    while i < usize(len(entries))
+        invariant i <= len(entries) && 0 <= total && (i > 0 ==> total >= i64(i) - 1)
+        invariant want_from <= from && from <= want_from + 1
+        invariant offset == 0 ==> from == 0
+        invariant i == 0 ==> total == 0 && len(text) == 0
+        invariant i > 1 && offset == 0 && total <= want_to ==> len(text) > 0
+        invariant total <= want_from ==> len(text) == 0
+        invariant total > want_from ==> len(text) <= 4 * (total - want_from)
+        invariant len(text) <= 4 * (want_to - want_from)
+        decreases len(entries) - i64(i)
+    {
+        if i > 0 {
+            if total >= want_from && total < want_to { text = string_push_str(move text, "\n"); }
+            total = add_units(total, 1);
+        }
+        let entry: ref str = vec_get::<String>(entries, i64(i));
+        let range: Span = span(entry, want_from - total, want_to - total);
+        if range.narrow { from = want_from + 1; }
+        if range.lo < range.hi && is_char_boundary(entry, i64(range.lo)) && is_char_boundary(entry, i64(range.hi)) {
+            text = string_push_str(move text, subview(entry, i64(range.lo), i64(range.hi)));
+        }
+        total = add_units(total, range.units);
+        i = i + 1;
+    }
+    if from > total { from = total; }
+    return Window { text: move text, from: from, total: total };
+}
+
+pub fn clip_len(text: str, chars: i64) -> usize
+    requires chars >= 0
+    ensures result <= len(text)
+    ensures is_char_boundary(text, i64(result))
+    ensures (forall k in 0..len(text): text[k] < 128) && chars <= len(text) ==> result == chars
+    ensures len(text) <= chars ==> result == len(text)
+    ensures chars == 0 ==> result == 0
+{
+    if chars == 0 { return 0; }
+    if chars >= len(text) { return usize(len(text)); }
+    let bytes: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut left: i64 = chars;
+    while i < usize(len(bytes))
+        invariant i <= len(bytes) && len(bytes) == len(text) && 0 <= left && left <= chars
+        invariant chars - left <= 2 * i64(i)
+        invariant (forall k in 0..len(text): text[k] < 128) ==> chars - left == i64(i)
+        decreases len(bytes) - i64(i)
+    {
+        let units: i64 = step(u8(bytes[i]));
+        if units > left { return i; }
+        left = left - units;
+        i = i + 1;
+    }
+    return i;
+}
+
+pub fn queue_kind(has_waiting: bool, prep: bool, children: bool, engine_update: bool, admin: bool) -> i64
+    ensures !has_waiting ==> result == 0
+    ensures has_waiting && prep ==> result == 1
+    ensures has_waiting && !prep && children ==> result == 2
+    ensures has_waiting && !prep && !children && engine_update ==> result == 3
+    ensures has_waiting && !prep && !children && !engine_update && admin ==> result == 4
+    ensures has_waiting && !prep && !children && !engine_update && !admin ==> result == 5
+{
+    if !has_waiting { return 0; }
+    if prep { return 1; }
+    if children { return 2; }
+    if engine_update { return 3; }
+    if admin { return 4; }
+    return 5;
+}
+
+pub fn queue_flags(text: str, attachments: i64, delivery: bool, mode: bool, held: str, stuck: str, waiting_kind: i64) -> i64
+    requires 0 <= waiting_kind && waiting_kind <= 5
+    ensures waiting_kind * 64 <= result && result < waiting_kind * 64 + 64
+    ensures (attachments > 0) == ((result / 2) % 2 == 1)
+    ensures (forall k in 0..len(text): text[k] < 128) ==> ((len(text) > 200) == (result % 2 == 1))
+    ensures (delivery) == ((result / 4) % 2 == 1)
+    ensures (mode) == ((result / 8) % 2 == 1)
+    ensures (len(held) > 0) == ((result / 16) % 2 == 1)
+    ensures (waiting_kind != 0 && len(stuck) > 0) == ((result / 32) % 2 == 1)
+{
+    let mut flags: i64 = waiting_kind * 64;
+    if clip_len(text, 200) < usize(len(text)) { flags = flags + 1; }
+    if attachments > 0 { flags = flags + 2; }
+    if delivery { flags = flags + 4; }
+    if mode { flags = flags + 8; }
+    if len(held) > 0 { flags = flags + 16; }
+    if waiting_kind != 0 && len(stuck) > 0 { flags = flags + 32; }
+    return flags;
+}
+
+pub fn trim_truncated(was: bool, text: str, chars: i64) -> bool
+    requires chars >= 0
+    ensures was ==> result
+    ensures !was && len(text) <= chars ==> !result
+    ensures (forall k in 0..len(text): text[k] < 128) && chars < len(text) ==> result
+{
+    return was || clip_len(text, chars) < usize(len(text));
+}
