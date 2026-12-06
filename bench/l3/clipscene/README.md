@@ -114,3 +114,15 @@ Timing has no pass threshold.
 - Seed 77 with 2,000 random trials (Mac): 16,166 cases per lane, zero differences.
 - Both backends verified and built, and each caught six of six mutants: the verifier caught the difference threshold, gray weight and poster tie; the judge caught the trim pair tie, trim drop tie and slice clamp.
 - Smoke only (PC Linux, three rounds, median Pruv/hand): `select_plan M` 0.80x rs/rust and 0.77x rs/llvm, `frame_score L` 0.66x rs/rust and 0.68x rs/llvm. No cell is over 1.0x. These are not accepted performance numbers; a counted measurement is owed to REMEAS-n.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.1-2.2 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | select_plan M | 0.855 (0.846-0.870) | at or under hand |
+| rs/rust | frame_score L | 0.851 (0.837-0.852) | at or under hand |
+| rs/llvm | select_plan M | 0.752 (0.751-0.772) | at or under hand |
+| rs/llvm | frame_score L | 0.864 (0.851-0.875) | at or under hand |

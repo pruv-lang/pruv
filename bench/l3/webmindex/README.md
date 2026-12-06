@@ -124,3 +124,21 @@ hand Rust time**. A ratio above 1.0× means Pruv took longer.
 Two rs/llvm cells exceed 1.0× (`scan_clusters` 1.006×, `ebml_header` 1.026×):
 smoke only, owed to REMEAS-n. No cell reaches 1.5×. The cause of the cells
 where Pruv is faster than hand Rust was not investigated.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-3.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | scan | 0.752 (0.739-0.769) | at or under hand |
+| rs/rust | tracks | 0.514 (0.510-0.523) | at or under hand |
+| rs/rust | header | 0.535 (0.529-0.539) | at or under hand |
+| rs/rust | cues-M | 0.574 (0.549-0.581) | at or under hand |
+| rs/rust | cues-L | 0.546 (0.543-0.549) | at or under hand |
+| rs/llvm | scan | 1.001 (0.982-1.023) | noise band (over median) |
+| rs/llvm | tracks | 0.573 (0.564-0.577) | at or under hand |
+| rs/llvm | header | 0.978 (0.963-1.048) | noise band (under median) |
+| rs/llvm | cues-M | 0.475 (0.472-0.482) | at or under hand |
+| rs/llvm | cues-L | 0.495 (0.484-0.500) | at or under hand |

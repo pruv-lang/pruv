@@ -86,3 +86,19 @@ count. The default backend selection runs both `rust` and `llvm`.
 `--bench N` takes N samples per lane for `vv_leq-M`, `need_copy-L`,
 `safe_file_name-M`, and `turn_field-tiny`. Both lanes reuse the same
 inputs and call the entries directly in the timed loop.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.1-3.4 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | vv_leq-M | 1.008 (1.005-1.009) | over hand in every run |
+| rs/rust | need_copy-L | 1.011 (1.009-1.015) | over hand in every run |
+| rs/rust | safe_file_name-M | 0.865 (0.860-0.873) | at or under hand |
+| rs/rust | turn_field-tiny | 0.926 (0.924-0.939) | at or under hand |
+| rs/llvm | vv_leq-M | 0.331 (0.323-0.332) | at or under hand |
+| rs/llvm | need_copy-L | 1.285 (1.235-1.293) | over hand in every run |
+| rs/llvm | safe_file_name-M | 0.840 (0.836-0.845) | at or under hand |
+| rs/llvm | turn_field-tiny | 1.379 (1.349-1.400) | over hand in every run |

@@ -93,3 +93,17 @@ three mutants (ratio by proof, parser and browser filter by the oracle).
 | Tools M | 0.889 | 0.908 |
 
 Smoke only (PC Linux, 5 rounds), owed to REMEAS-n.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 4.6-5.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | table-L | 0.991 (0.980-1.001) | noise band (under median) |
+| rs/rust | parameters-M | 0.978 (0.965-0.993) | at or under hand |
+| rs/rust | tools-M | 0.940 (0.917-0.950) | at or under hand |
+| rs/llvm | table-L | 1.009 (1.003-1.041) | over hand in every run |
+| rs/llvm | parameters-M | 0.896 (0.880-0.897) | at or under hand |
+| rs/llvm | tools-M | 0.766 (0.755-0.769) | at or under hand |

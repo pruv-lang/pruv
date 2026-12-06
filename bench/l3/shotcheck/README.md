@@ -50,3 +50,19 @@ Compiler diagnostics met while porting:
 - Bit operators on small integers: ``operator `&` is unsupported on integer types other than i64``
 - Float-to-integer conversion in a contract: `i64(f) of an f64 is unsupported in contracts`
 - General `dip_rows` postcondition: `solver gave up proving postcondition (line 241) in crate::dip_rows (canceled); a contract over f64 arithmetic of two variables was not proved by the P18b facts or the exact query (RUST_PARITY 18): require f64_is_finite and ranges of the operands, clamp the result or branch on f64_is_finite`
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 0.9-33.8 at run start (loaded: 4 of 5 runs started above 8). Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | crc32-L | 1.001 (0.994-1.346) | noise band (over median) |
+| rs/rust | filter_strip-L | 0.427 (0.346-0.456) | at or under hand |
+| rs/rust | valid_accelerator-M | 0.996 (0.973-1.040) | noise band (under median) |
+| rs/rust | parse_shot-M | 1.071 (1.067-1.154) | over hand in every run |
+| rs/llvm | crc32-L | 0.999 (0.987-1.019) | noise band (under median) |
+| rs/llvm | filter_strip-L | 0.451 (0.423-0.465) | at or under hand |
+| rs/llvm | valid_accelerator-M | 1.009 (0.996-1.011) | noise band (over median) |
+| rs/llvm | parse_shot-M | 1.634 (1.380-1.635) | over hand in every run |

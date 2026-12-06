@@ -49,3 +49,21 @@ bash work/gate/linuxrun.sh -C "$PWD" -- 'python3 bench/l3/gitrestore/run.py --la
 ## Checks (PC Linux)
 
 2,667 cases per backend, 0 unexplained differences, hand and Pruv agree, 5/5 mutants killed on each backend, structure diff 0 over 15 functions.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 1.9-2.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | dirty_kinds-M | 0.987 (0.984-1.010) | noise band (under median) |
+| rs/rust | dirty_kinds-L | 1.002 (0.998-1.007) | noise band (over median) |
+| rs/rust | protect_note-M | 1.003 (0.994-1.005) | noise band (over median) |
+| rs/rust | excluded_at-L | 0.922 (0.917-0.926) | at or under hand |
+| rs/rust | safe_parts_ok-M | 0.956 (0.950-0.958) | at or under hand |
+| rs/llvm | dirty_kinds-M | 0.431 (0.430-0.433) | at or under hand |
+| rs/llvm | dirty_kinds-L | 1.998 (1.983-2.005) | over hand in every run |
+| rs/llvm | protect_note-M | 0.864 (0.859-0.888) | at or under hand |
+| rs/llvm | excluded_at-L | 0.747 (0.738-0.751) | at or under hand |
+| rs/llvm | safe_parts_ok-M | 0.997 (0.986-1.000) | at or under hand |

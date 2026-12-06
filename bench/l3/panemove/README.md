@@ -93,3 +93,17 @@ commit. The runner copies the source to a temporary oracle directory and checks
 each used line before evaluating the pure functions. Performance smoke
 alternates hand and Pruv and reports move sizes M (8 leaves) and L (64 leaves)
 and edge size M. It is scheduled on PC Linux outside the correctness gate.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.7 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | move_leaf M | 0.936 (0.926-0.953) | at or under hand |
+| rs/rust | move_leaf L | 0.964 (0.951-0.982) | at or under hand |
+| rs/rust | edge_at M | 1.040 (1.040-1.040) | over hand in every run |
+| rs/llvm | move_leaf M | 2.184 (2.159-2.243) | over hand in every run |
+| rs/llvm | move_leaf L | 1.725 (1.701-1.746) | over hand in every run |
+| rs/llvm | edge_at M | 1.800 (1.800-1.840) | over hand in every run |

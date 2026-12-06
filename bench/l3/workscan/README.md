@@ -114,3 +114,19 @@ about stored values (LMAPDO-V1), so the loop keeps a run-time index guard,
 mirrored in hand, that returns an empty vector. The `tally_rows` and
 `opencode_rows` contracts therefore pin only the empty input and the row
 width; their values are covered by the oracle run alone.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 0.7-0.9 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | add_sampled-M | 0.968 (0.955-0.991) | at or under hand |
+| rs/rust | tally_rows-L | 0.979 (0.971-0.984) | at or under hand |
+| rs/rust | head_field-M | 0.927 (0.920-0.935) | at or under hand |
+| rs/rust | share_out-M | 1.002 (0.994-1.016) | noise band (over median) |
+| rs/llvm | add_sampled-M | 0.540 (0.535-0.548) | at or under hand |
+| rs/llvm | tally_rows-L | 0.646 (0.631-0.649) | at or under hand |
+| rs/llvm | head_field-M | 0.881 (0.874-0.886) | at or under hand |
+| rs/llvm | share_out-M | 1.151 (1.147-1.157) | over hand in every run |

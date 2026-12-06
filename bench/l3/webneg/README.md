@@ -37,3 +37,17 @@ to select work, `--seed N --random N` to set input generation, or
 `--rounds N` for timing. `--smoke` adds one timing round to a full run.
 The timing cells alternate lane order and report allocations per call
 after checking the checksums.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | pick-typical-M | 0.958 (0.935-1.000) | at or under hand |
+| rs/rust | pick-long-M | 0.879 (0.874-0.903) | at or under hand |
+| rs/rust | etag-M | 1.032 (1.024-1.040) | over hand in every run |
+| rs/llvm | pick-typical-M | 1.003 (0.997-1.009) | noise band (over median) |
+| rs/llvm | pick-long-M | 0.992 (0.962-1.027) | noise band (under median) |
+| rs/llvm | etag-M | 0.819 (0.809-0.825) | at or under hand |

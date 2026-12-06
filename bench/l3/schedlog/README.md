@@ -97,3 +97,19 @@ verifier rejected the exclusive-floor mutant.
 These are smoke ratios from a loaded machine (PC Linux, 20 cores, 1-minute load
 61.33, 9 rounds). No cell reached 1.5×. The two above-parity cells are owed to a
 quiet remeasurement in REMEAS-n; there is no performance gate.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.2-2.3 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | merge_first 50+50 | 1.034 (1.013-1.053) | over hand in every run |
+| rs/rust | visible_rows 50+50 | 0.815 (0.805-0.886) | at or under hand |
+| rs/rust | merge_first 500+500 | 1.038 (1.030-1.046) | over hand in every run |
+| rs/rust | visible_rows 500+500 | 0.887 (0.876-0.900) | at or under hand |
+| rs/llvm | merge_first 50+50 | 0.527 (0.523-0.546) | at or under hand |
+| rs/llvm | visible_rows 50+50 | 0.679 (0.669-0.681) | at or under hand |
+| rs/llvm | merge_first 500+500 | 1.676 (1.152-1.710) | over hand in every run |
+| rs/llvm | visible_rows 500+500 | 0.823 (0.821-0.828) | at or under hand |

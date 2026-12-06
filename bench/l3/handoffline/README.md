@@ -88,3 +88,17 @@ timing repetitions. `--smoke` includes a single timing round with a full
 run or a hand-only run. Timing covers a small completed compaction with tokens, a handoff
 with every optional part, and a long failure line. It alternates lane
 order by round and reports output checksums and allocations per call.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.0-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | compaction-tiny | 0.375 (0.359-0.380) | at or under hand |
+| rs/rust | handoff-M | 1.011 (1.000-1.018) | noise band (over median) |
+| rs/rust | failure-L | 1.000 (0.996-1.003) | noise band (under median) |
+| rs/llvm | compaction-tiny | 1.134 (1.113-1.150) | over hand in every run |
+| rs/llvm | handoff-M | 0.662 (0.649-0.665) | at or under hand |
+| rs/llvm | failure-L | 0.999 (0.994-1.008) | noise band (under median) |

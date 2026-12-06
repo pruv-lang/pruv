@@ -55,3 +55,17 @@ Compiler diagnostics encountered during the port:
 - `solver gave up proving precondition of crate::pair (line 712) in crate::derived_rgb (timeout)`
 
 The table lookups return static literals. The key lookup takes a borrowed `str`, String places are passed to Pruv helpers, and length bounds discharge the builder and vector append obligations.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 1.5-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | parse_color-M | 0.849 (0.835-0.855) | at or under hand |
+| rs/rust | theme_vars-L | 1.008 (1.006-1.021) | over hand in every run |
+| rs/rust | asset_url-M | 0.995 (0.987-1.008) | noise band (under median) |
+| rs/llvm | parse_color-M | 1.025 (1.016-1.033) | over hand in every run |
+| rs/llvm | theme_vars-L | 0.696 (0.693-0.722) | at or under hand |
+| rs/llvm | asset_url-M | 0.949 (0.932-0.952) | at or under hand |

@@ -88,3 +88,17 @@ All ratios here and above are smoke only, owed to REMEAS-n. The rs/llvm
 `unified_diff` L cell is above 1.5x and off the gate. Its inferred, unprofiled
 cause is the `line_starts` byte loop and per-line push
 (LGLLVM7-O1 / LMAPAN-P2 / LMAPDV-P1 family).
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with 15 rounds; WSL 1-min load 2.1-2.1 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | unified_diff L | 1.150 (1.120-1.170) | over hand in every run |
+| rs/rust | unified_diff M | 0.960 (0.940-0.970) | at or under hand |
+| rs/rust | turn_files_md M | 0.590 (0.580-0.590) | at or under hand |
+| rs/llvm | unified_diff L | 1.610 (1.570-1.620) | over hand in every run |
+| rs/llvm | unified_diff M | 1.050 (1.010-1.070) | over hand in every run |
+| rs/llvm | turn_files_md M | 0.690 (0.670-0.690) | at or under hand |

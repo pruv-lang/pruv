@@ -48,3 +48,19 @@ The judge checks the pinned source before evaluating it with host fakes.
 
 Smoke measurements alternate the hand and generated runners per round. They
 remain provisional until a quiet REMEAS run.
+
+## Perf (PC Linux, REMEAS-7, K=5)
+
+Measured 2026-12-06 on main 24a2956d, perf mode of run.py with the harness's default round count; WSL 1-min load 0.9-1.0 at run start. Ratio = Pruv / hand,
+median (min-max) of the per-run ratios. These numbers replace the earlier smoke figures above.
+
+| back end | cell | ratio | verdict |
+|---|---|---|---|
+| rs/rust | enforce_limits L | 0.880 (0.863-0.902) | at or under hand |
+| rs/rust | row_buttons M | 0.998 (0.995-1.000) | at or under hand |
+| rs/rust | bytes_text M | 0.712 (0.659-0.743) | at or under hand |
+| rs/rust | read_entry M | 1.023 (0.844-1.110) | noise band (over median) |
+| rs/llvm | enforce_limits L | 0.915 (0.908-0.927) | at or under hand |
+| rs/llvm | row_buttons M | 1.981 (1.977-1.989) | over hand in every run |
+| rs/llvm | bytes_text M | 0.676 (0.658-0.707) | at or under hand |
+| rs/llvm | read_entry M | 1.044 (0.966-1.076) | noise band (over median) |
