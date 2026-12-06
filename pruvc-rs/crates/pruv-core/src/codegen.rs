@@ -6291,12 +6291,13 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 ));
             }
             if x.name == "vec_get" {
-                let i = self.e(arg(&x.args, 1)?)?;
+                let pos = arg(&x.args, 1)?;
                 // LG7-B4: view-list checks key on `verified` (not `--foreign-checks` / `trusted rust fn`)
                 if self.verified {
-                    return Ok(format!("(*unsafe {{ {list}.get_unchecked(({i}) as usize) }})"));
+                    let index = self.idx_usize(pos)?;
+                    return Ok(format!("(*unsafe {{ {list}.get_unchecked({index}) }})"));
                 }
-                let index = format!("<usize as ::std::convert::TryFrom<i64>>::try_from({i}).unwrap_or(usize::MAX)");
+                let index = self.checked_vec_index(pos)?;
                 if self.verified {
                     return Ok(format!("{list}[{index}]"));
                 }
@@ -6388,11 +6389,12 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if x.name == "vec_get" && x.ty.as_deref() == Some("str") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(&x.args[0])?;
-            let i = self.e(&x.args[1])?;
+            let pos = &x.args[1];
             if self.unchecked_collections() {
-                return Ok(format!("(unsafe {{ ({v}).get_unchecked(({i}) as usize) }}.as_str())"));
+                let i = self.idx_usize(pos)?;
+                return Ok(format!("(unsafe {{ ({v}).get_unchecked({i}) }}.as_str())"));
             }
-            let index = format!("<usize as ::std::convert::TryFrom<i64>>::try_from({i}).unwrap_or(usize::MAX)");
+            let index = self.checked_vec_index(pos)?;
             if self.verified {
                 return Ok(format!("(({v})[{index}].as_str())"));
             }
@@ -6401,16 +6403,17 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if x.name == "vec_get" && low.first().is_some_and(|elem| self.is_recursive(&elem.to_key())) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
-            let i = self.e(arg(&x.args, 1)?)?;
+            let pos = arg(&x.args, 1)?;
             if self.unchecked_collections() {
-                return Ok(format!("(*unsafe {{ ({v}).get_unchecked(({i}) as usize) }})"));
+                let i = self.idx_usize(pos)?;
+                return Ok(format!("(*unsafe {{ ({v}).get_unchecked({i}) }})"));
             }
             let fail = if self.fg.as_ref().is_some_and(|fg| fg.req) {
                 r#"pruv_g6_req("vec_get", "0 <= i && i < len(v)")"#
             } else {
                 r#"pruv_g6_repr("index")"#
             };
-            let index = format!("<usize as ::std::convert::TryFrom<i64>>::try_from({i}).unwrap_or(usize::MAX)");
+            let index = self.checked_vec_index(pos)?;
             return Ok(format!("(*({v}).get({index}).unwrap_or_else(|| {fail}))"));
         }
         // A bound proof can depend on an unchecked user foreign postcondition.
@@ -6419,24 +6422,27 @@ pruv_hi <= (pruv_b.len() as i128) && \
         if x.name == "vec_get" && deque {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
-            let i = self.e(arg(&x.args, 1)?)?;
-            return Ok(format!("({v})[<usize as ::std::convert::TryFrom<i64>>::try_from({i}).unwrap_or(usize::MAX)]"));
+            let pos = arg(&x.args, 1)?;
+            let index = self.checked_vec_index(pos)?;
+            return Ok(format!("({v})[{index}]"));
         }
         if x.name == "vec_get" && self.unchecked_collections() {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
-            let i = self.e(arg(&x.args, 1)?)?;
+            let pos = arg(&x.args, 1)?;
+            let i = self.idx_usize(pos)?;
             if low.first().is_some_and(|t| self.is_ext(Some(&t.to_key()))) {
                 // L-gaps 13 (R-6e-3): an owned aggregate element is a place, borrowed by `&` at a read-only argument
-                return Ok(format!("(*unsafe {{ ({v}).get_unchecked(({i}) as usize) }})"));
+                return Ok(format!("(*unsafe {{ ({v}).get_unchecked({i}) }})"));
             }
-            return Ok(format!("(unsafe {{ *({}).get_unchecked(({}) as usize) }})", v, i));
+            return Ok(format!("(unsafe {{ *({v}).get_unchecked({i}) }})"));
         }
         if x.name == "vec_get" && low.first().is_some_and(|t| self.is_ext(Some(&t.to_key()))) {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             let v = self.e(arg(&x.args, 0)?)?;
-            let i = self.e(arg(&x.args, 1)?)?;
-            return Ok(format!("({})[({}) as usize]", v, i));
+            let pos = arg(&x.args, 1)?;
+            let index = self.checked_vec_index(pos)?;
+            return Ok(format!("({v})[{index}]"));
         }
         if x.name == "vec_push" && !deque
             && matches!(x.args.first(), Some(Expr::Call(call)) if call.name == "vec_new")
@@ -6490,6 +6496,19 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 args.push(self.e(xa)?); // R-6e-23b: an owned str moved into the call
             } else if p.ty == GType::str() || ((x.name == "file_write_bytes" || x.name == "proc_write_bytes" || x.name == "net_write_bytes" || x.name == "ev_write" || x.name == "ev_proc_write" || x.name == "ev_proc_write_for") && p.ty == GType::new("array_u8", vec![])) {
                 args.push(self.arr_ref(xa)?);
+            } else if x.name == "vec_get" && p.ty == GType::i64() {
+                args.push(self.idx_i64(xa)?);
+            } else if matches!(x.name.as_str(), "string_push_char" | "string_prepend_char")
+                && p.name == "c" && expr_ty(xa).as_deref() == Some("u8")
+            {
+                let byte = self.e(xa)?;
+                let op = &x.name;
+                let fail = if self.fg.as_ref().is_some_and(|fg| fg.req) {
+                    format!(r#"pruv_g6_req({op:?}, "a u8 pushed as a char must be ASCII (< 128)")"#)
+                } else {
+                    r#"pruv_g6_repr("char")"#.into()
+                };
+                args.push(format!("{{ let pruv_b = {byte}; if pruv_b >= 128 {{ {fail}; }} pruv_b as i64 }}"));
             } else if p.name == "c" && is_char_key(expr_ty(xa).as_deref()) {
                 args.push(format!("(({}) as i64)", self.e(xa)?)); // R-6g8-2b: a char code point for the i64 shim
             } else {
@@ -6547,7 +6566,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             || !call.args.get(1).is_some_and(|c| {
                 matches!(method, "truncate" | "push_str")
                     || is_char_key(expr_ty(c).as_deref())
-                    || expr_ty(c).as_deref() == Some("i64")
+                    || matches!(expr_ty(c).as_deref(), Some("i64" | "u8"))
             })
             || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
@@ -6578,6 +6597,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
         }
         let c = if method == "push_str" {
             self.arr_ref(&call.args[1])?
+        } else if matches!(method, "push" | "insert") && expr_ty(&call.args[1]).as_deref() == Some("u8") {
+            format!("{} as char", self.e(&call.args[1])?)
         } else if method != "truncate" && expr_ty(&call.args[1]).as_deref() == Some("i64") {
             // PERF-RS-1: an `i64` scalar; verified code proved it is a Unicode scalar value (R-6g8-2 requires)
             match &call.args[1] {
@@ -6771,6 +6792,14 @@ pruv_hi <= (pruv_b.len() as i128) && \
 
     /// P3: an index as an i64 expression (the shared checked/--no-verify helpers take i64).
     /// A u64/usize index above i64::MAX becomes negative and still fails the bounds check.
+    fn checked_vec_index(&mut self, e: &Expr) -> R<String> {
+        if expr_ty(e).as_deref() == Some("usize") {
+            return self.e(e);
+        }
+        let i = self.idx_i64(e)?;
+        Ok(format!("<usize as ::std::convert::TryFrom<i64>>::try_from({i}).unwrap_or(usize::MAX)"))
+    }
+
     fn idx_i64(&mut self, e: &Expr) -> R<String> {
         let i = self.e(e)?;
         Ok(match expr_ty(e).as_deref().and_then(crate::intwidth::of) {
@@ -6911,21 +6940,24 @@ pruv_hi <= (pruv_b.len() as i128) && \
             Expr::Index(x) if !self.mut_slots.is_empty() && self.mut_slot(&place_key(&x.array)).is_some() => {
                 // P16: the rewritten `*x` of an iter_mut body
                 let (binder, stored, ty) = self.mut_slot(&place_key(&x.array)).unwrap();
-                if stored != ty {
+                // R-6p-5e: a byte compare retypes the read to its stored u8, so no widening then
+                if stored != ty && x.ty.as_deref() != Some(stored.as_str()) {
                     return Ok(format!("((*{binder}) as {ty})"));
                 }
                 Ok(format!("(*{binder})"))
             }
-            Expr::Index(x) if expr_ty(&x.array).as_deref() == Some("str") => {
-                // G2 B2: split before reaching elem_of
+            Expr::Index(x) if matches!(expr_ty(&x.array).as_deref(), Some("str" | "string")) => {
+                let byte = x.ty.as_deref() == Some("u8");
                 if !self.verified {
                     let a = self.arr_ref(&x.array)?;
-                    let i = self.e(&x.index)?;
-                    return Ok(format!("pruv_get_str({}, {})", a, i));
+                    let i = self.idx_i64(&x.index)?;
+                    let value = format!("pruv_get_str({a}, {i})");
+                    return Ok(if byte { format!("({value} as u8)") } else { value });
                 }
                 let a = self.e(&x.array)?;
-                let i = self.e(&x.index)?;
-                Ok(format!("((unsafe {{ *{}.as_bytes().get_unchecked(({}) as usize) }}) as i64)", a, i))
+                let i = self.idx_usize(&x.index)?;
+                let value = format!("(unsafe {{ *{a}.as_bytes().get_unchecked({i}) }})");
+                Ok(if byte { value } else { format!("({value} as i64)") })
             }
             Expr::Index(x) if expr_ty(&x.array).as_deref().and_then(direct_elem).is_some() => {
                 // A fixed array or f64 element is read at its own type (no widening)
@@ -6943,13 +6975,14 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     let a = self.arr_ref(&x.array)?;
                     let i = self.idx_i64(&x.index)?;
                     if elem != "i64" {
-                        return Ok(format!("pruv_get_{elem}({}, {})", a, i));
+                        let value = format!("pruv_get_{elem}({a}, {i})");
+                        return Ok(if x.ty.as_deref() == Some("u8") { format!("({value} as u8)") } else { value });
                     }
                     return Ok(format!("pruv_get({}, {})", a, i));
                 }
                 let a = self.e(&x.array)?;
                 let i = self.idx_usize(&x.index)?;
-                if matches!(elem, "u8" | "u16") || self.layout(&x.array) != "i64" {
+                if x.ty.as_deref() != Some("u8") && (matches!(elem, "u8" | "u16") || self.layout(&x.array) != "i64") {
                     return Ok(format!("((unsafe {{ *{}.get_unchecked({}) }}) as i64)", a, i));
                 }
                 Ok(format!("(unsafe {{ *{}.get_unchecked({}) }})", a, i))
@@ -7117,7 +7150,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     let src = arg(a, 0)?;
                     let source = expr_ty(src).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
                     let value = self.e(src)?;
-                    return if !self.verified && !source.fits_in(target) {
+                    return if target.name == "usize" && matches!(src, Expr::Call(c) if c.name == "len" && source == target) {
+                        Ok(value)
+                    } else if !self.verified && !source.fits_in(target) {
                         Ok(format!("{}::try_from({value}).unwrap_or_else(|_| pruv_ovf(\"cast out of range\"))", target.name))
                     } else if target.is_char() && !source.fits_in(target) {
                         // P7: a proven u32 -> char (R-6t-2); Rust `as char` only takes u8
@@ -7127,10 +7162,15 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     };
                 }
                 if n == "len" {
-                    if let Some(s) = self.lit_call(arg(a, 0)?)? {
-                        return Ok(format!("({s}.len() as i64)")); // STR-LIT-1
-                    }
-                    return Ok(format!("({}.len() as i64)", self.e(arg(a, 0)?)?));
+                    let value = match self.lit_call(arg(a, 0)?)? {
+                        Some(s) => s,
+                        None => self.e(arg(a, 0)?)?,
+                    };
+                    return Ok(if x.ty.as_deref() == Some("usize") {
+                        format!("{value}.len()")
+                    } else {
+                        format!("({value}.len() as i64)")
+                    });
                 }
                 if n == "alloc" {
                     let elem = x.ty.as_deref().and_then(array_elem_name).unwrap_or("i64");
@@ -7644,8 +7684,8 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 if n == "subview" {
                     let source = arg(a, 0)?;
                     let b = self.arr_ref(source)?;
-                    let lo = self.e(arg(a, 1)?)?;
-                    let hi = self.e(arg(a, 2)?)?;
+                    let lo = self.idx_i64(arg(a, 1)?)?;
+                    let hi = self.idx_i64(arg(a, 2)?)?;
                     if x.ty.as_deref() == Some("str") {
                         let string_source = matches!(expr_ty(source).as_deref(), Some("str" | "string"));
                         if self.verified && !string_source {

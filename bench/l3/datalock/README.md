@@ -67,3 +67,5 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | host_id_ok n=100000 | 1.033 (0.782-1.151) | noise band (over median) |
 | rs/llvm | metadata_code n=100000 | 0.892 (0.719-1.036) | noise band (under median) |
 | rs/llvm | children_survive n=200 | 0.930 (0.799-1.074) | noise band (under median) |
+
+LG-USIZE: positions usize, bytes u8

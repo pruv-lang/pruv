@@ -63,8 +63,9 @@ rest of that run therefore preserves the first regex match. Lookahead
 does not consume later candidate starts. The judge covers failures followed
 by successful matches and competing matches.
 
-Rust uses `u8` bytes and `usize` offsets. Pruv uses the same borrowed byte
-view with its native i64 indices. The sort uses Rust's vector APIs and
+LG-USIZE: positions usize, bytes u8
+
+The sort uses Rust's vector APIs and
 Pruv's reserve, push and replace primitives. LLVM's generated
 `PruvOwned<i64>` exposes the same result through `as_slice()`. The harness
 borrows that slice directly, as it does for Rust's Vec.

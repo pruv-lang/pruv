@@ -6583,17 +6583,17 @@ impl<'a> FnGen<'a> {
         }
     }
 
-    pub fn index_ptr(&mut self, a: &V, i: &V) -> R<String> {
-        // P3: an unsigned index of another width is zero-extended to i64 (64-bit ones are already i64 in IR;
-        // the unsigned bounds compare below also catches a u64 index above i64 max)
-        let widened;
-        let i = match i.k {
+    fn index_word(&mut self, i: V) -> R<V> {
+        match i.k {
             Kind::Narrow(w) if w.bits < 64 => {
-                widened = V::new(Kind::I64, self.op(format!("zext {} {} to i64", w.llvm(), i.a))?);
-                &widened
+                Ok(V::new(Kind::I64, self.op(format!("zext {} {} to i64", w.llvm(), i.a))?))
             }
-            _ => i,
-        };
+            _ => Ok(V::new(Kind::I64, i.a)),
+        }
+    }
+
+    pub fn index_ptr(&mut self, a: &V, i: &V) -> R<String> {
+        let i = self.index_word(i.clone())?;
         if !self.verified {
             let ok = self.op(format!("icmp ult i64 {}, {}", i.a, a.b))?;
             self.guard(&ok, Fail::Oob(i.a.clone(), a.b.clone()), false)?;
@@ -7128,7 +7128,15 @@ impl<'a> FnGen<'a> {
             }
             Expr::Index(x) => {
                 let a = self.ev(&x.array, false)?;
-                let a = self.scalar_vec_view(a)?;
+                let a = if a.ty.as_deref() == Some("string") {
+                    let (data, len) = self.string_bytes(a)?;
+                    let mut view = V::with_b(Kind::Arr, data, len);
+                    view.ty = Some(STR.into());
+                    view.layout = "i8";
+                    view
+                } else {
+                    self.scalar_vec_view(a)?
+                };
                 let i = self.ev(&x.index, false)?;
                 let g = self.index_ptr(&a, &i)?;
                 if a.ty.as_deref() == Some(ARRAY_F64) {
@@ -7142,6 +7150,9 @@ impl<'a> FnGen<'a> {
                 }
                 if is_u8_ty(&a.ty) || is_strv(&a.ty) {
                     let x8 = self.op(format!("load i8, ptr {}", g))?;
+                    if x.ty.as_deref() == Some("u8") {
+                        return Ok(V::new(vkind("u8"), x8));
+                    }
                     let r = self.op(format!("zext i8 {} to i64", x8))?;
                     return Ok(V::new(Kind::I64, r));
                 }
@@ -7571,30 +7582,31 @@ impl<'a> FnGen<'a> {
             return self.utf8_char(&ptr, n == "pruv_str_char_width");
         }
         if n == "len" {
+            let kind = vkind(e.ty.as_deref().unwrap_or("i64"));
             if let Some(f) = expr_ty(arg(a, 0)?).as_deref().and_then(fixed_key) {
                 // P7-1: the length is the constant N (a literal operand is still evaluated)
                 if !matches!(arg(a, 0)?, Expr::Var(_)) {
                     self.fixed_ptr(arg(a, 0)?)?;
                 }
-                return Ok(V::new(Kind::I64, f.fixed_parts().unwrap().1.to_string()));
+                return Ok(V::new(kind, f.fixed_parts().unwrap().1.to_string()));
             }
             let x = self.ev(arg(a, 0)?, false)?;
             if x.ty.as_deref().and_then(native_vec_elem).is_some() {
                 let header = native_vec_header(x.ty.as_deref().is_some_and(native_deque));
                 let len = self.op(format!("extractvalue {header} {}, 1", x.a))?;
-                return Ok(V::new(Kind::I64, len));
+                return Ok(V::new(kind, len));
             }
             if x.k == Kind::Coll {
                 // G6 A3
                 let ty = need_ty(&x.ty)?.to_string();
                 if native_map_value(&ty).is_some() {
-                    return Ok(V::new(Kind::I64, self.op(format!("load i64, ptr {}", x.a))?));
+                    return Ok(V::new(kind, self.op(format!("load i64, ptr {}", x.a))?));
                 }
                 let sym = crate::foreign_shim::len_sym(&ty)?;
                 let r = self.g6_call(&sym, "i64", &[("ptr".to_string(), x.a.clone())])?;
-                return Ok(V::new(Kind::I64, r));
+                return Ok(V::new(kind, r));
             }
-            return Ok(V::new(Kind::I64, x.b));
+            return Ok(V::new(kind, x.b));
         }
         if n == "string_to_str" && !self.funcs.contains_key(n) {
             // P3 M5: string_to_str of an unboxed String local (an owned str array): move it out in a take position
@@ -8261,6 +8273,8 @@ impl<'a> FnGen<'a> {
             }
             let lo = self.ev(arg(a, 1)?, false)?;
             let hi = self.ev(arg(a, 2)?, false)?;
+            let lo = self.index_word(lo)?;
+            let hi = self.index_word(hi)?;
             let string_view = e.ty.as_deref() == Some(STR);
             let string_source = string_view && matches!(expr_ty(source).as_deref(), Some("str" | "string"));
             if !self.verified {
@@ -8576,7 +8590,7 @@ impl<'a> FnGen<'a> {
             let detail = match name {
                 "string_byte" => "index",
                 "string_reserve" | "string_with_capacity" => "capacity",
-                _ if rule.starts_with("c is") => "char",
+                _ if rule.starts_with("c is") || rule.starts_with("a u8 pushed") => "char",
                 _ => "length",
             };
             format!("pruv: invalid representation: {detail}\n")
@@ -8709,6 +8723,11 @@ impl<'a> FnGen<'a> {
         // LG-LLVM-6 (per-push guards): a `char` value is a Unicode scalar by its type (a literal, a decoded char of a
         // valid str, or a checked conversion), as Rust's `push(c: char)` takes it; only an i64 code point is checked
         let typed_char = matches!(y.k, Kind::Narrow(w) if w.is_char());
+        let ascii_byte = matches!(n, "string_push_char" | "string_prepend_char") && y.k == vkind("u8");
+        if ascii_byte {
+            let ok = self.op(format!("icmp ult i8 {}, 128", y.a))?;
+            self.string_guard(&ok, n, "a u8 pushed as a char must be ASCII (< 128)")?;
+        }
         if let Kind::Narrow(w) = y.k {
             if w.is_char() {
                 // R-6g8-2b: a char argument is its code point (u32), widened to the i64 shim value
@@ -8731,7 +8750,7 @@ impl<'a> FnGen<'a> {
         // per call below).
         let mut fast: Option<(String, String)> = None;
         let orig_cap = cap.clone();
-        let fast_join = if n == "string_push_char" && self.m.foreign_budget.is_none() {
+        let fast_join = if n == "string_push_char" && !ascii_byte && self.m.foreign_budget.is_none() {
             let small = self.op(format!("icmp ult i64 {}, 128", y.a))?;
             let room = self.op(format!("icmp ult i64 {len}, {cap}"))?;
             let bound = self.op(format!("icmp ult i64 {len}, 1099511627773"))?;
@@ -8780,6 +8799,10 @@ impl<'a> FnGen<'a> {
             (bytes, count)
         } else if n == "string_push_str" {
             (y.a.clone(), y.b.clone())
+        } else if ascii_byte {
+            let ok = self.op(format!("icmp ule i64 {len}, 1099511627772"))?;
+            self.string_guard(&ok, n, "len(s) + 4 <= 2^40")?;
+            (String::new(), "1".into())
         } else {
             if !typed_char {
                 let unicode = self.op(format!("icmp ule i64 {}, 1114111", y.a))?;
@@ -8851,7 +8874,9 @@ impl<'a> FnGen<'a> {
         } else {
             self.op(format!("getelementptr inbounds i8, ptr {dst}, i64 {len}"))?
         };
-        if matches!(n, "string_push_char" | "string_prepend_char") {
+        if ascii_byte {
+            self.ins(format!("store i8 {}, ptr {slot}", y.a))?;
+        } else if matches!(n, "string_push_char" | "string_prepend_char") {
             self.encode_char(&y.a, &slot)?;
         } else {
             self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {slot}, ptr {src}, i64 {add}, i1 false)"))?;
@@ -9137,6 +9162,7 @@ impl<'a> FnGen<'a> {
             "vec_get" => {
                 let v = self.ev(arg(&e.args, 0)?, false)?;
                 let i = self.ev(arg(&e.args, 1)?, false)?;
+                let i = self.index_word(i)?;
                 let vec = NativeVec::unpack(self, &v.a, deque)?;
                 if self.m.vec_get_checked {
                     let ok = self.op(format!("icmp ult i64 {}, {}", i.a, vec.len))?;
@@ -9223,6 +9249,7 @@ impl<'a> FnGen<'a> {
             "vec_get" => {
                 let v = self.ev(arg(&e.args, 0)?, false)?;
                 let i = self.ev(arg(&e.args, 1)?, false)?;
+                let i = self.index_word(i)?;
                 // LG7-B4: view-list checks key on `!verified` only
                 if !self.verified {
                     let len = self.op(format!("extractvalue {ARR} {}, 1", v.a))?;
@@ -9748,7 +9775,10 @@ impl<'a> FnGen<'a> {
                 }
                 _ => x,
             };
-            let v = self.ev(x, p.take)?;
+            let mut v = self.ev(x, p.take)?;
+            if n == "vec_get" && p.ty == crate::gtype::GType::i64() {
+                v = self.index_word(v)?;
+            }
             if n == "map_insert" && v.k == Kind::Agg {
                 args.push(("ptr".into(), self.spill(&v)?));
             } else {

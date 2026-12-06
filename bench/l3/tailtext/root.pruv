@@ -5,7 +5,7 @@
 
 // Units a byte adds (copied unchanged from bench/l3/chunks `width`): 0 for a continuation byte (128..=191), 2 for a
 // 4-byte lead (a surrogate pair), else 1.
-fn width(c: i64) -> i64
+fn width(c: u8) -> i64
   ensures (c >= 128 && c < 192) ==> result == 0
   ensures c >= 240 ==> result == 2
   ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
@@ -21,15 +21,15 @@ fn width(c: i64) -> i64
 
 // JS `\s` at byte `i`: the byte length of the char there if it is one of TAB, LF, VT, FF, CR, SP, U+00A0, U+1680,
 // U+2000..=U+200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF, else 0.
-fn space_at(s: str, i: i64) -> i64
+fn space_at(s: str, i: usize) -> usize
   requires 0 <= i && i < len(s)
   ensures 0 <= result && result <= 3 && i + result <= len(s)
   ensures (result == 1) == (s[i] == 32 || (s[i] >= 9 && s[i] <= 13))
   ensures (result == 2) == (s[i] == 194 && i + 1 < len(s) && s[i + 1] == 160)
   ensures (result == 3) == (i + 2 < len(s) && ((s[i] == 226 && s[i + 1] == 128 && ((s[i + 2] >= 128 && s[i + 2] <= 138) || s[i + 2] == 168 || s[i + 2] == 169 || s[i + 2] == 175)) || (s[i] == 226 && s[i + 1] == 129 && s[i + 2] == 159) || (s[i] == 225 && s[i + 1] == 154 && s[i + 2] == 128) || (s[i] == 227 && s[i + 1] == 128 && s[i + 2] == 128) || (s[i] == 239 && s[i + 1] == 187 && s[i + 2] == 191)))
 {
-  let n: i64 = len(s);
-  let c: i64 = s[i];
+  let n: usize = len(s);
+  let c: u8 = s[i];
   if c < 128 {
     if c == 32 || (c >= 9 && c <= 13) {
       return 1;
@@ -45,8 +45,8 @@ fn space_at(s: str, i: i64) -> i64
   if i + 2 >= n {
     return 0;
   }
-  let d: i64 = s[i + 1];
-  let e: i64 = s[i + 2];
+  let d: u8 = s[i + 1];
+  let e: u8 = s[i + 2];
   if c == 226 {
     if d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175) {
       return 3;
@@ -69,31 +69,31 @@ fn space_at(s: str, i: i64) -> i64
 pub fn one_line(text: str, max: i64) -> String ! alloc
   requires 0 <= max && len(text) <= 1099511627772
   ensures len(result) <= len(text)
-  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) <= max ==> len(result) == len(text))
-  ensures (forall k in 0..len(text): text[k] > 32 && text[k] < 127) ==> (len(text) > max ==> len(result) == max)
+  ensures (forall k in 0..len(text): text[usize(k)] > 32 && text[usize(k)] < 127) ==> (len(text) <= max ==> len(result) == len(text))
+  ensures (forall k in 0..len(text): text[usize(k)] > 32 && text[usize(k)] < 127) ==> (len(text) > max ==> len(result) == max)
 {
-  let n: i64 = len(text);
+  let n: usize = len(text);
   let mut out: String = string_new();
   let mut units: i64 = 0;
   let mut gap: bool = false;
   let mut run: bool = false;
-  let mut end: i64 = n;
-  let mut a: i64 = 0;
-  let mut i: i64 = 0;
+  let mut end: usize = n;
+  let mut a: usize = 0;
+  let mut i: usize = 0;
   while i < n
-    invariant 0 <= a && a <= i && i <= n && end <= n && 0 <= units && units <= max && units <= 2 * i && (gap ==> units + 2 <= 2 * i)
+    invariant 0 <= a && a <= i && i <= n && end <= n && 0 <= units && units <= max && units <= 2 * i64(i) && (gap ==> units + 2 <= 2 * i64(i))
     invariant end < n ==> (i == n && (text[end] < 128 || text[end] >= 192))
-    invariant run ==> (is_char_boundary(text, a) && a <= end && len(out) <= a && !gap)
+    invariant run ==> (is_char_boundary(text, i64(a)) && a <= end && len(out) <= a && !gap)
     invariant !run ==> len(out) <= i
     invariant gap ==> len(out) < i
-    invariant (forall k in 0..n: text[k] > 32 && text[k] < 127) ==> (len(out) == 0 && !gap && (((i > 0 && end == n) || (0 < end && end < n)) ==> (run && a == 0)) && (end == n ==> units == i) && (end < n ==> (units == max && end == max)))
+    invariant (forall k in 0..i64(n): text[usize(k)] > 32 && text[usize(k)] < 127) ==> (len(out) == 0 && !gap && (((i > 0 && end == n) || (0 < end && end < n)) ==> (run && a == 0)) && (end == n ==> units == i) && (end < n ==> (units == max && end == max)))
     decreases n - i
   {
-    let c: i64 = text[i];
+    let c: u8 = text[i];
     if c >= 128 && c < 192 {
       i = i + 1;
     } else {
-      let w: i64 = space_at(text, i);
+      let w: usize = space_at(text, i);
       if w > 0 {
         if run {
           out = string_push_str(move out, subview(text, a, i));
@@ -132,21 +132,21 @@ pub fn one_line(text: str, max: i64) -> String ! alloc
 }
 
 // The thread id length cap of `{0,127}` after the first char.
-fn thread_max() -> i64
+fn thread_max() -> usize
   ensures result == 128
 {
   return 128;
 }
 
 // `[A-Za-z0-9]`
-fn is_alnum(c: i64) -> bool
+fn is_alnum(c: u8) -> bool
   ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122))
 {
   return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
 }
 
 // `[A-Za-z0-9_-]`
-fn is_thread_byte(c: i64) -> bool
+fn is_thread_byte(c: u8) -> bool
   ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45)
 {
   return is_alnum(c) || c == 95 || c == 45;
@@ -155,19 +155,19 @@ fn is_thread_byte(c: i64) -> bool
 // validThread(thread): `/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/` as a byte loop (all accepted text is ASCII, so bytes
 // are UTF-16 units).
 pub fn valid_thread(thread: str) -> bool
-  ensures result == (1 <= len(thread) && len(thread) <= 128 && ((thread[0] >= 48 && thread[0] <= 57) || (thread[0] >= 65 && thread[0] <= 90) || (thread[0] >= 97 && thread[0] <= 122)) && (forall k in 1..len(thread): (thread[k] >= 48 && thread[k] <= 57) || (thread[k] >= 65 && thread[k] <= 90) || (thread[k] >= 97 && thread[k] <= 122) || thread[k] == 95 || thread[k] == 45))
+  ensures result == (1 <= len(thread) && len(thread) <= 128 && ((thread[0] >= 48 && thread[0] <= 57) || (thread[0] >= 65 && thread[0] <= 90) || (thread[0] >= 97 && thread[0] <= 122)) && (forall k in 1..len(thread): (thread[usize(k)] >= 48 && thread[usize(k)] <= 57) || (thread[usize(k)] >= 65 && thread[usize(k)] <= 90) || (thread[usize(k)] >= 97 && thread[usize(k)] <= 122) || thread[usize(k)] == 95 || thread[usize(k)] == 45))
 {
-  let n: i64 = len(thread);
+  let n: usize = len(thread);
   if n < 1 || n > thread_max() {
     return false;
   }
-  if !is_alnum(thread[0]) {
+  if !is_alnum(thread[usize(0)]) {
     return false;
   }
-  let mut k: i64 = 1;
+  let mut k: usize = 1;
   while k < n
     invariant 1 <= k && k <= n
-    invariant forall j in 1..k: (thread[j] >= 48 && thread[j] <= 57) || (thread[j] >= 65 && thread[j] <= 90) || (thread[j] >= 97 && thread[j] <= 122) || thread[j] == 95 || thread[j] == 45
+    invariant forall j in 1..i64(k): (thread[usize(j)] >= 48 && thread[usize(j)] <= 57) || (thread[usize(j)] >= 65 && thread[usize(j)] <= 90) || (thread[usize(j)] >= 97 && thread[usize(j)] <= 122) || thread[usize(j)] == 95 || thread[usize(j)] == 45
     decreases n - k
   {
     if !is_thread_byte(thread[k]) {
@@ -182,25 +182,25 @@ pub fn valid_thread(thread: str) -> bool
 // boundary, then trailing U+FFFD (EF BF BD) stripped (also real ones already at the cut end, as the TS does), one copy.
 pub fn clip_bytes(text: str, max: i64) -> String ! alloc
   requires 0 <= max
-  ensures len(text) <= max ==> (len(result) == len(text) && forall k in 0..len(text): result[k] == text[k])
-  ensures len(text) > max ==> (len(result) <= max && forall k in 0..len(result): result[k] == text[k])
+  ensures len(text) <= max ==> (len(result) == len(text) && forall k in 0..len(text): result[usize(k)] == text[usize(k)])
+  ensures len(text) > max ==> (len(result) <= max && forall k in 0..len(result): result[usize(k)] == text[usize(k)])
   ensures len(text) > max ==> !(len(result) >= 3 && result[len(result) - 3] == 239 && result[len(result) - 2] == 191 && result[len(result) - 1] == 189)
-  ensures (len(text) > max && (forall k in 0..len(text): text[k] < 128)) ==> len(result) == max
+  ensures (len(text) > max && (forall k in 0..len(text): text[usize(k)] < 128)) ==> len(result) == max
 {
   if len(text) <= max {
     return string_from(text);
   }
-  let mut e: i64 = max;
+  let mut e: usize = usize(max);
   while e > 0 && text[e] >= 128 && text[e] < 192
     invariant 0 <= e && e <= max
-    invariant (forall k in 0..len(text): text[k] < 128) ==> e == max
+    invariant (forall k in 0..len(text): text[usize(k)] < 128) ==> e == max
     decreases e
   {
     e = e - 1;
   }
   while e >= 3 && text[e - 3] == 239 && text[e - 2] == 191 && text[e - 1] == 189
-    invariant 0 <= e && e <= max && is_char_boundary(text, e)
-    invariant (forall k in 0..len(text): text[k] < 128) ==> e == max
+    invariant 0 <= e && e <= max && is_char_boundary(text, i64(e))
+    invariant (forall k in 0..len(text): text[usize(k)] < 128) ==> e == max
     decreases e
   {
     e = e - 3;

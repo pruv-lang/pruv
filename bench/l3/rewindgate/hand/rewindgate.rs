@@ -4,15 +4,15 @@ pub fn array_max() -> i64 { return 5000; }
 pub fn ids_max() -> i64 { return 100; }
 pub fn reason_max() -> i64 { return 500; }
 
-fn lower_hex(c: i64) -> bool {
+fn lower_hex(c: u8) -> bool {
     return (48 <= c && c <= 57) || (97 <= c && c <= 102);
 }
 
 pub fn identifier_ok(s: &str) -> bool {
-    if (s.len() as i64) != 36 { return false; }
-    let mut i: i64 = 0;
-    while i < (s.len() as i64) {
-        let c: i64 = (s.as_bytes()[i as usize] as i64);
+    if s.len() != 36 { return false; }
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c: u8 = s.as_bytes()[i];
         if i == 8 || i == 13 || i == 18 || i == 23 {
             if c != 45 { return false; }
         } else if !(lower_hex(c) || (65 <= c && c <= 70)) {
@@ -24,10 +24,10 @@ pub fn identifier_ok(s: &str) -> bool {
 }
 
 pub fn request_number_ok(s: &str) -> bool {
-    if (s.len() as i64) < 8 || (s.len() as i64) > 200 { return false; }
-    let mut i: i64 = 0;
-    while i < (s.len() as i64) {
-        let c: i64 = (s.as_bytes()[i as usize] as i64);
+    if s.len() < 8 || s.len() > 200 { return false; }
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c: u8 = s.as_bytes()[i];
         if !((48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
             || c == 46 || c == 95 || c == 45) { return false; }
         i = i + 1;
@@ -36,27 +36,27 @@ pub fn request_number_ok(s: &str) -> bool {
 }
 
 pub fn sha256_ok(s: &str) -> bool {
-    if (s.len() as i64) != 64 { return false; }
-    let mut i: i64 = 0;
-    while i < (s.len() as i64) {
-        if !lower_hex((s.as_bytes()[i as usize] as i64)) { return false; }
+    if s.len() != 64 { return false; }
+    let mut i: usize = 0;
+    while i < s.len() {
+        if !lower_hex(s.as_bytes()[i]) { return false; }
         i = i + 1;
     }
     return true;
 }
 
-fn unit_size(c: i64) -> i64 {
+fn unit_size(c: u8) -> i64 {
     if 128 <= c && c <= 191 { return 0; }
     if c >= 240 { return 2; }
     return 1;
 }
 
 pub fn overwrite_path_ok(s: &str) -> bool {
-    if (s.len() as i64) == 0 { return false; }
+    if s.len() == 0 { return false; }
     let mut units: i64 = 0;
-    let mut i: i64 = 0;
-    while i < (s.len() as i64) {
-        let c: i64 = (s.as_bytes()[i as usize] as i64);
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c: u8 = s.as_bytes()[i];
         if c == 0 { return false; }
         units = units + unit_size(c);
         if units > file_path_max() { return false; }
@@ -67,9 +67,9 @@ pub fn overwrite_path_ok(s: &str) -> bool {
 
 pub fn trashed_path_ok(s: &str) -> bool {
     let mut units: i64 = 0;
-    let mut i: i64 = 0;
-    while i < (s.len() as i64) {
-        let c: i64 = (s.as_bytes()[i as usize] as i64);
+    let mut i: usize = 0;
+    while i < s.len() {
+        let c: u8 = s.as_bytes()[i];
         units = units + unit_size(c);
         if units > file_path_max() { return false; }
         i = i + 1;
@@ -78,29 +78,29 @@ pub fn trashed_path_ok(s: &str) -> bool {
 }
 
 pub fn overwrite_ok(items: &Vec<String>) -> bool {
-    if (items.len() as i64) > array_max() { return false; }
-    let mut i: i64 = 0;
-    while i < (items.len() as i64) {
-        if !overwrite_path_ok(&items[i as usize]) { return false; }
+    if items.len() > array_max() as usize { return false; }
+    let mut i: usize = 0;
+    while i < items.len() {
+        if !overwrite_path_ok(&items[i]) { return false; }
         i = i + 1;
     }
     return true;
 }
 
 pub fn trashed_paths_ok(items: &Vec<String>) -> bool {
-    if (items.len() as i64) > array_max() { return false; }
-    let mut i: i64 = 0;
-    while i < (items.len() as i64) {
-        if !trashed_path_ok(&items[i as usize]) { return false; }
+    if items.len() > array_max() as usize { return false; }
+    let mut i: usize = 0;
+    while i < items.len() {
+        if !trashed_path_ok(&items[i]) { return false; }
         i = i + 1;
     }
     return true;
 }
 
 pub fn attachment_ids_ok(items: &Vec<String>) -> bool {
-    let mut i: i64 = 0;
-    while i < (items.len() as i64) {
-        if !identifier_ok(&items[i as usize]) { return false; }
+    let mut i: usize = 0;
+    while i < items.len() {
+        if !identifier_ok(&items[i]) { return false; }
         i = i + 1;
     }
     return true;
@@ -192,12 +192,12 @@ pub fn trashed_keep(trashed: bool, unknown: bool) -> bool {
 
 pub fn reason_cut(s: &str) -> i64 {
     let mut units: i64 = 0;
-    let mut i: i64 = 0;
-    while i < (s.len() as i64) {
-        let size: i64 = unit_size((s.as_bytes()[i as usize] as i64));
-        if units + size > reason_max() { return i; }
+    let mut i: usize = 0;
+    while i < s.len() {
+        let size: i64 = unit_size(s.as_bytes()[i]);
+        if units + size > reason_max() { return i as i64; }
         units = units + size;
         i = i + 1;
     }
-    return i;
+    return i as i64;
 }

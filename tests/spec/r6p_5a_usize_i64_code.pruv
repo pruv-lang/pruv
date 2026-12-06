@@ -1,4 +1,4 @@
 // spec: R-6p-5a reject
 // SD-LANG 6: outside contracts a usize and an i64 are not compared directly
 struct Collector { drafts: Vec<i64>, begun: usize }
-fn full(c: Collector) -> bool { return len(c.drafts) == c.begun; }
+fn full(c: Collector) -> bool { let n: i64 = len(c.drafts); return n == c.begun; }

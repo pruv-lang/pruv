@@ -3750,7 +3750,7 @@ impl<'a> FnVerifier<'a> {
                 }
                 if code {
                     // P7-1: a fixed array holds only values of its element type
-                    let width = arr.fix.as_ref().and_then(|f| intwidth::of(&f.fixed_shape()?.0.name)).unwrap_or(&intwidth::I64);
+                    let width = expr_int_width(x.ty.as_deref());
                     let w = in_int_range(&self.z, &v, width);
                     self.assume(st, g, w);
                 }
@@ -6861,8 +6861,12 @@ impl<'a> FnVerifier<'a> {
                 let sv = argv(0)?.try_arr()?.clone();
                 let c = argv(1)?.try_ast()?.clone();
                 if code {
-                    let scalar = z.and(&[c.ge_i(0), c.le_i(0x10FFFF), z.or(&[c.lt_i(0xD800), c.gt_i(0xDFFF)])]);
-                    self.prove_core(&st, g, &scalar, pos(e), "call_requires", &what, None);
+                    let (scalar, rule) = if crate::infer::expr_ty(&x.args[1]).is_some_and(|ty| ty == "u8") {
+                        (c.lt_i(128), "a u8 pushed as a char must be ASCII (< 128)")
+                    } else {
+                        (z.and(&[c.ge_i(0), c.le_i(0x10FFFF), z.or(&[c.lt_i(0xD800), c.gt_i(0xDFFF)])]), what.as_str())
+                    };
+                    self.prove_core(&st, g, &scalar, pos(e), "call_requires", rule, None);
                     let room = sv.n.add_i(4).le_i(MAX_LEN);
                     self.prove_core(&st, g, &room, pos(e), "call_requires", &what, None);
                 }

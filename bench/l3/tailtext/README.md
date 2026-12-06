@@ -105,3 +105,5 @@ median (min-max) of the per-run ratios. These numbers replace the earlier ones a
 | rs/llvm | clip64 cell=M | 0.978 (0.916-0.978) | at or under hand |
 | rs/llvm | one200 cell=M | 1.125 (1.098-1.132) | over hand in every run |
 | rs/llvm | one4k cell=M | 1.131 (1.096-1.442) | over hand in every run |
+
+LG-USIZE: positions usize, bytes u8

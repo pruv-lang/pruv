@@ -21,3 +21,5 @@ Run `python3 run.py --only perf --rounds 7` for the M sanitize cell and the L tr
 | KD-1 | A JavaScript string can contain an isolated UTF-16 surrogate. The UTF-8 `str` inputs cannot represent one. | The judge checks preservation by the raw operations away from the cut, the low-surrogate skip at the cut, and removal by sanitize. It also checks that UTF-8 encoding substitutes U+FFFD for either isolated surrogate. |
 
 The unchanged `term_plain` exposes a length bound. The verifier rejected an exact sanitize postcondition for input `"a"` with `verify/ensures: cannot prove postcondition (line 308) in crate::sanitize_display`, allowing an abstract terminal-cleaner result of `"b"`. The Node comparison checks byte preservation for the full sanitize pipeline.
+
+LG-USIZE: positions usize, bytes u8

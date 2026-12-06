@@ -1,0 +1,5 @@
+fn f(b: u8) -> i64 ! alloc {
+  let mut s: String = string_new();
+  s = string_push_char(move s, b);
+  return len(s);
+}

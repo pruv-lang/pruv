@@ -20,7 +20,7 @@ pub fn array_max() -> i64 { return 5000; }
 pub fn ids_max() -> i64 { return 100; }
 pub fn reason_max() -> i64 { return 500; }
 
-fn lower_hex(c: i64) -> bool
+fn lower_hex(c: u8) -> bool
     ensures result == ((48 <= c && c <= 57) || (97 <= c && c <= 102))
 {
     return (48 <= c && c <= 57) || (97 <= c && c <= 102);
@@ -30,13 +30,13 @@ pub fn identifier_ok(s: str) -> bool
     ensures result == uuid_shape(s)
 {
     if len(s) != 36 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(s)
         invariant 0 <= i && i <= len(s)
-        invariant forall j in 0..i: ((j == 8 || j == 13 || j == 18 || j == 23) ==> s[j] == 45) && (!(j == 8 || j == 13 || j == 18 || j == 23) ==> (((48 <= s[j] && s[j] <= 57) || (97 <= s[j] && s[j] <= 102)) || (65 <= s[j] && s[j] <= 70)))
+        invariant forall j in 0..i64(i): ((j == 8 || j == 13 || j == 18 || j == 23) ==> s[usize(j)] == 45) && (!(j == 8 || j == 13 || j == 18 || j == 23) ==> (((48 <= s[usize(j)] && s[usize(j)] <= 57) || (97 <= s[usize(j)] && s[usize(j)] <= 102)) || (65 <= s[usize(j)] && s[usize(j)] <= 70)))
         decreases len(s) - i
     {
-        let c: i64 = s[i];
+        let c: u8 = s[i];
         if i == 8 || i == 13 || i == 18 || i == 23 {
             if c != 45 { return false; }
         } else if !(lower_hex(c) || (65 <= c && c <= 70)) {
@@ -51,13 +51,13 @@ pub fn request_number_ok(s: str) -> bool
     ensures result == request_shape(s)
 {
     if len(s) < 8 || len(s) > 200 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(s)
         invariant 0 <= i && i <= len(s)
-        invariant forall j in 0..i: ((48 <= s[j] && s[j] <= 57) || (65 <= s[j] && s[j] <= 90) || (97 <= s[j] && s[j] <= 122) || s[j] == 46 || s[j] == 95 || s[j] == 45)
+        invariant forall j in 0..i64(i): ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (65 <= s[usize(j)] && s[usize(j)] <= 90) || (97 <= s[usize(j)] && s[usize(j)] <= 122) || s[usize(j)] == 46 || s[usize(j)] == 95 || s[usize(j)] == 45)
         decreases len(s) - i
     {
-        let c: i64 = s[i];
+        let c: u8 = s[i];
         if !((48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122)
             || c == 46 || c == 95 || c == 45) { return false; }
         i = i + 1;
@@ -69,10 +69,10 @@ pub fn sha256_ok(s: str) -> bool
     ensures result == hash_shape(s)
 {
     if len(s) != 64 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(s)
         invariant 0 <= i && i <= len(s)
-        invariant forall j in 0..i: ((48 <= s[j] && s[j] <= 57) || (97 <= s[j] && s[j] <= 102))
+        invariant forall j in 0..i64(i): ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (97 <= s[usize(j)] && s[usize(j)] <= 102))
         decreases len(s) - i
     {
         if !lower_hex(s[i]) { return false; }
@@ -81,7 +81,10 @@ pub fn sha256_ok(s: str) -> bool
     return true;
 }
 
-fn unit_size(c: i64) -> i64
+fn unit_size(c: u8) -> i64
+    ensures 128 <= c && c <= 191 ==> result == 0
+    ensures c >= 240 ==> result == 2
+    ensures (c < 128 || c > 191) && c < 240 ==> result == 1
 {
     if 128 <= c && c <= 191 { return 0; }
     if c >= 240 { return 2; }
@@ -93,23 +96,23 @@ pub fn overwrite_path_ok(s: str) -> bool
 {
     if len(s) == 0 { return false; }
     let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(s)
         invariant 0 <= i && i <= len(s)
         invariant 0 <= units && units <= file_path_max()
-        invariant units <= 2 * i
-        invariant forall j in 0..i: s[j] != 0
-        invariant units == (count(j in 0..i: s[j] < 128 || s[j] >= 192) + count(j in 0..i: s[j] >= 240))
+        invariant units <= 2 * i64(i)
+        invariant forall j in 0..i64(i): s[usize(j)] != 0
+        invariant units == (count(j in 0..i64(i): s[usize(j)] < 128 || s[usize(j)] >= 192) + count(j in 0..i64(i): s[usize(j)] >= 240))
         decreases len(s) - i
     {
-        let c: i64 = s[i];
+        let c: u8 = s[i];
         if c == 0 { return false; }
         units = units + unit_size(c);
         if units > file_path_max() {
-            assert count(j in 0..len(s): s[j] < 128 || s[j] >= 192) == count(j in 0..i + 1: s[j] < 128 || s[j] >= 192) + count(j in i + 1..len(s): s[j] < 128 || s[j] >= 192);
-            assert 0 <= count(j in i + 1..len(s): s[j] < 128 || s[j] >= 192);
-            assert count(j in 0..len(s): s[j] >= 240) == count(j in 0..i + 1: s[j] >= 240) + count(j in i + 1..len(s): s[j] >= 240);
-            assert 0 <= count(j in i + 1..len(s): s[j] >= 240);
+            assert count(j in 0..len(s): s[usize(j)] < 128 || s[usize(j)] >= 192) == count(j in 0..i64(i) + 1: s[usize(j)] < 128 || s[usize(j)] >= 192) + count(j in i64(i) + 1..len(s): s[usize(j)] < 128 || s[usize(j)] >= 192);
+            assert 0 <= count(j in i64(i) + 1..len(s): s[usize(j)] < 128 || s[usize(j)] >= 192);
+            assert count(j in 0..len(s): s[usize(j)] >= 240) == count(j in 0..i64(i) + 1: s[usize(j)] >= 240) + count(j in i64(i) + 1..len(s): s[usize(j)] >= 240);
+            assert 0 <= count(j in i64(i) + 1..len(s): s[usize(j)] >= 240);
             return false;
         }
         i = i + 1;
@@ -121,21 +124,21 @@ pub fn trashed_path_ok(s: str) -> bool
     ensures result == trashed_path_shape(s)
 {
     let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(s)
         invariant 0 <= i && i <= len(s)
         invariant 0 <= units && units <= file_path_max()
-        invariant units <= 2 * i
-        invariant units == (count(j in 0..i: s[j] < 128 || s[j] >= 192) + count(j in 0..i: s[j] >= 240))
+        invariant units <= 2 * i64(i)
+        invariant units == (count(j in 0..i64(i): s[usize(j)] < 128 || s[usize(j)] >= 192) + count(j in 0..i64(i): s[usize(j)] >= 240))
         decreases len(s) - i
     {
-        let c: i64 = s[i];
+        let c: u8 = s[i];
         units = units + unit_size(c);
         if units > file_path_max() {
-            assert count(j in 0..len(s): s[j] < 128 || s[j] >= 192) == count(j in 0..i + 1: s[j] < 128 || s[j] >= 192) + count(j in i + 1..len(s): s[j] < 128 || s[j] >= 192);
-            assert 0 <= count(j in i + 1..len(s): s[j] < 128 || s[j] >= 192);
-            assert count(j in 0..len(s): s[j] >= 240) == count(j in 0..i + 1: s[j] >= 240) + count(j in i + 1..len(s): s[j] >= 240);
-            assert 0 <= count(j in i + 1..len(s): s[j] >= 240);
+            assert count(j in 0..len(s): s[usize(j)] < 128 || s[usize(j)] >= 192) == count(j in 0..i64(i) + 1: s[usize(j)] < 128 || s[usize(j)] >= 192) + count(j in i64(i) + 1..len(s): s[usize(j)] < 128 || s[usize(j)] >= 192);
+            assert 0 <= count(j in i64(i) + 1..len(s): s[usize(j)] < 128 || s[usize(j)] >= 192);
+            assert count(j in 0..len(s): s[usize(j)] >= 240) == count(j in 0..i64(i) + 1: s[usize(j)] >= 240) + count(j in i64(i) + 1..len(s): s[usize(j)] >= 240);
+            assert 0 <= count(j in i64(i) + 1..len(s): s[usize(j)] >= 240);
             return false;
         }
         i = i + 1;
@@ -144,13 +147,13 @@ pub fn trashed_path_ok(s: str) -> bool
 }
 
 pub fn overwrite_ok(items: Vec<String>) -> bool
-    ensures result == (len(items) <= array_max() && (forall j in 0..len(items): overwrite_path_shape(items[j])))
+    ensures result == (len(items) <= array_max() && (forall j in 0..len(items): overwrite_path_shape(items[usize(j)])))
 {
-    if len(items) > array_max() { return false; }
-    let mut i: i64 = 0;
+    if len(items) > usize(array_max()) { return false; }
+    let mut i: usize = 0;
     while i < len(items)
         invariant 0 <= i && i <= len(items)
-        invariant forall j in 0..i: overwrite_path_shape(items[j])
+        invariant forall j in 0..i64(i): overwrite_path_shape(items[usize(j)])
         decreases len(items) - i
     {
         if !overwrite_path_ok(vec_get::<String>(items, i)) { return false; }
@@ -160,13 +163,13 @@ pub fn overwrite_ok(items: Vec<String>) -> bool
 }
 
 pub fn trashed_paths_ok(items: Vec<String>) -> bool
-    ensures result == (len(items) <= array_max() && (forall j in 0..len(items): trashed_path_shape(items[j])))
+    ensures result == (len(items) <= array_max() && (forall j in 0..len(items): trashed_path_shape(items[usize(j)])))
 {
-    if len(items) > array_max() { return false; }
-    let mut i: i64 = 0;
+    if len(items) > usize(array_max()) { return false; }
+    let mut i: usize = 0;
     while i < len(items)
         invariant 0 <= i && i <= len(items)
-        invariant forall j in 0..i: trashed_path_shape(items[j])
+        invariant forall j in 0..i64(i): trashed_path_shape(items[usize(j)])
         decreases len(items) - i
     {
         if !trashed_path_ok(vec_get::<String>(items, i)) { return false; }
@@ -176,12 +179,12 @@ pub fn trashed_paths_ok(items: Vec<String>) -> bool
 }
 
 pub fn attachment_ids_ok(items: Vec<String>) -> bool
-    ensures result == (forall j in 0..len(items): uuid_shape(items[j]))
+    ensures result == (forall j in 0..len(items): uuid_shape(items[usize(j)]))
 {
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(items)
         invariant 0 <= i && i <= len(items)
-        invariant forall j in 0..i: uuid_shape(items[j])
+        invariant forall j in 0..i64(i): uuid_shape(items[usize(j)])
         decreases len(items) - i
     {
         if !identifier_ok(vec_get::<String>(items, i)) { return false; }
@@ -333,7 +336,7 @@ pub fn restore_plan_ok(
 
 pub fn restore_input_ok(request_id: str, plan_hash: str, overwrite_is_array: bool, overwrite: Vec<String>) -> bool
     ensures result == (request_shape(request_id) && hash_shape(plan_hash) && overwrite_is_array
-      && len(overwrite) <= array_max() && (forall j in 0..len(overwrite): overwrite_path_shape(overwrite[j])))
+      && len(overwrite) <= array_max() && (forall j in 0..len(overwrite): overwrite_path_shape(overwrite[usize(j)])))
 {
     return request_number_ok(request_id) && sha256_ok(plan_hash) && overwrite_is_array && overwrite_ok(overwrite);
 }
@@ -344,7 +347,7 @@ pub fn restore_run_ok(
 ) -> bool
     ensures result == (uuid_shape(session_id) && uuid_shape(turn_id) && (apply_state == 0 || apply_state == 1)
       && request_shape(request_id) && hash_shape(plan_hash) && overwrite_is_array && len(overwrite) <= array_max()
-      && (forall j in 0..len(overwrite): overwrite_path_shape(overwrite[j])))
+      && (forall j in 0..len(overwrite): overwrite_path_shape(overwrite[usize(j)])))
 {
     return identifier_ok(session_id) && identifier_ok(turn_id) && (apply_state == 0 || apply_state == 1)
         && restore_input_ok(request_id, plan_hash, overwrite_is_array, overwrite);
@@ -355,7 +358,7 @@ pub fn restore_undo_ok(
 ) -> bool
     ensures result == (uuid_shape(session_id) && uuid_shape(op_id) && request_shape(request_id)
       && hash_shape(plan_hash) && overwrite_is_array && len(overwrite) <= array_max()
-      && (forall j in 0..len(overwrite): overwrite_path_shape(overwrite[j])))
+      && (forall j in 0..len(overwrite): overwrite_path_shape(overwrite[usize(j)])))
 {
     return identifier_ok(session_id) && identifier_ok(op_id)
         && restore_input_ok(request_id, plan_hash, overwrite_is_array, overwrite);
@@ -384,21 +387,21 @@ pub fn trashed_keep(trashed: bool, unknown: bool) -> bool
 pub fn reason_cut(s: str) -> i64
     ensures 0 <= result && result <= len(s)
     ensures is_char_boundary(s, result)
-    ensures (count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240)) <= reason_max()
-    ensures result < len(s) ==> (count(k in 0..result: s[k] < 128 || s[k] >= 192) + count(k in 0..result: s[k] >= 240)) + 1 + (count(k in result..result + 1: s[k] >= 240)) > reason_max()
+    ensures (count(k in 0..result: s[usize(k)] < 128 || s[usize(k)] >= 192) + count(k in 0..result: s[usize(k)] >= 240)) <= reason_max()
+    ensures result < len(s) ==> (count(k in 0..result: s[usize(k)] < 128 || s[usize(k)] >= 192) + count(k in 0..result: s[usize(k)] >= 240)) + 1 + (count(k in result..result + 1: s[usize(k)] >= 240)) > reason_max()
 {
     let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(s)
         invariant 0 <= i && i <= len(s)
         invariant 0 <= units && units <= reason_max()
-        invariant units == (count(k in 0..i: s[k] < 128 || s[k] >= 192) + count(k in 0..i: s[k] >= 240))
+        invariant units == (count(k in 0..i64(i): s[usize(k)] < 128 || s[usize(k)] >= 192) + count(k in 0..i64(i): s[usize(k)] >= 240))
         decreases len(s) - i
     {
         let size: i64 = unit_size(s[i]);
-        if units + size > reason_max() { return i; }
+        if units + size > reason_max() { return i64(i); }
         units = units + size;
         i = i + 1;
     }
-    return i;
+    return i64(i);
 }

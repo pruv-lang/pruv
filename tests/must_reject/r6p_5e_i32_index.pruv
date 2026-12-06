@@ -1,0 +1,3 @@
+fn f(s: str, i: i32) -> i64 {
+  return s[i];
+}

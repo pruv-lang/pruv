@@ -1,5 +1,5 @@
 // spec: R-6g8-2c reject
-// a u8 is not a char: the field prepend still needs an i64 code point
+// a u8 prepended as a char must be proved ASCII (< 128, R-6p-5e)
 pub struct Doc { title: String, n: i64 }
 pub fn tag(inout d: Doc, b: u8) -> () ! alloc requires len(d.title) <= 1000 {
   d.title = string_prepend_char(move d.title, b);

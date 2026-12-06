@@ -66,7 +66,8 @@ const FS_SMB2: i64 = 4283649346;
 const FS_FUSE: i64 = 1702057286;
 const FS_NFSD: i64 = 1852207972;
 
-fn is_hex(b: i64) -> bool
+fn is_hex(b: u8) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70))
 {
   return (b >= 48 && b <= 57) || (b >= 97 && b <= 102) || (b >= 65 && b <= 70);
 }
@@ -75,22 +76,22 @@ fn is_hex(b: i64) -> bool
 pub fn host_id_ok(text: str) -> bool
   ensures result ==> len(text) == 36
   ensures result ==> (text[8] == 45 && text[13] == 45 && text[18] == 45 && text[23] == 45)
-  ensures result ==> forall q in 0..36: (q == 8 || q == 13 || q == 18 || q == 23 || ((text[q] >= 48 && text[q] <= 57) || (text[q] >= 97 && text[q] <= 102) || (text[q] >= 65 && text[q] <= 70)))
+  ensures result ==> forall q in 0..36: (q == 8 || q == 13 || q == 18 || q == 23 || ((text[usize(q)] >= 48 && text[usize(q)] <= 57) || (text[usize(q)] >= 97 && text[usize(q)] <= 102) || (text[usize(q)] >= 65 && text[usize(q)] <= 70)))
 {
   if len(text) != 36 {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < 36
     invariant 0 <= k && k <= 36 && len(text) == 36
     invariant k <= 8 || text[8] == 45
     invariant k <= 13 || text[13] == 45
     invariant k <= 18 || text[18] == 45
     invariant k <= 23 || text[23] == 45
-    invariant forall q in 0..k: (q == 8 || q == 13 || q == 18 || q == 23 || ((text[q] >= 48 && text[q] <= 57) || (text[q] >= 97 && text[q] <= 102) || (text[q] >= 65 && text[q] <= 70)))
+    invariant forall q in 0..i64(k): (q == 8 || q == 13 || q == 18 || q == 23 || ((text[usize(q)] >= 48 && text[usize(q)] <= 57) || (text[usize(q)] >= 97 && text[usize(q)] <= 102) || (text[usize(q)] >= 65 && text[usize(q)] <= 70)))
     decreases 36 - k
   {
-    let b: i64 = text[k];
+    let b: u8 = text[k];
     if k == 8 || k == 13 || k == 18 || k == 23 {
       if b != 45 {
         return false;
@@ -140,7 +141,7 @@ pub fn local_fs_ok(linux: bool, type_known: bool, fs_type: i64) -> bool
   return !(fs_type == FS_NFS || fs_type == FS_SMB2 || fs_type == FS_FUSE || fs_type == FS_NFSD);
 }
 
-fn space(b: i64) -> bool
+fn space(b: u8) -> bool
   ensures result == (b == 32 || (b >= 9 && b <= 13))
 {
   return b == 32 || (b >= 9 && b <= 13);
@@ -148,12 +149,12 @@ fn space(b: i64) -> bool
 
 // `!input.trim()` (l181), ASCII whitespace (KD-1)
 fn blank(input: str) -> bool
-  ensures result == forall q in 0..len(input): space(input[q])
+  ensures result == forall q in 0..len(input): (input[usize(q)] == 32 || (input[usize(q)] >= 9 && input[usize(q)] <= 13))
 {
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(input)
     invariant 0 <= k && k <= len(input)
-    invariant forall q in 0..k: space(input[q])
+    invariant forall q in 0..i64(k): (input[usize(q)] == 32 || (input[usize(q)] >= 9 && input[usize(q)] <= 13))
     decreases len(input) - k
   {
     if !space(input[k]) {
@@ -167,12 +168,12 @@ fn blank(input: str) -> bool
 // `path === input || path === input.replace(/\/+$/, '')` (l195)
 fn path_same(path: str, input: str) -> bool
   ensures result ==> len(path) <= len(input)
-  ensures result ==> forall q in 0..len(path): path[q] == input[q]
+  ensures result ==> forall q in 0..len(path): path[usize(q)] == input[usize(q)]
 {
   if string_eq(path, input) {
     return true;
   }
-  let mut n: i64 = len(input);
+  let mut n: usize = len(input);
   while n > 0 && input[n - 1] == 47
     invariant 0 <= n && n <= len(input)
     decreases n
@@ -182,10 +183,10 @@ fn path_same(path: str, input: str) -> bool
   if len(path) != n {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < n
     invariant 0 <= k && k <= n && n == len(path) && n <= len(input)
-    invariant forall q in 0..k: path[q] == input[q]
+    invariant forall q in 0..i64(k): path[usize(q)] == input[usize(q)]
     decreases n - k
   {
     if path[k] != input[k] {
@@ -203,8 +204,8 @@ pub fn resolve_code(input: str, real_ok: bool, path: str, stat_ok: bool, is_dir:
   ensures result == OK || result == PATH_EMPTY || result == DIR_NOT_FOUND || result == DIR_STAT_FAILED
     || result == DIR_NOT_DIRECTORY || result == INPUT_PATH_FAILED || result == PATH_SYMLINK || result == UNIX_USER
     || result == DIR_OWNER || result == DIR_MODE || result == FS_CHECK_FAILED || result == NOT_LOCAL_FS
-  ensures (forall q in 0..len(input): (input[q] == 32 || (input[q] >= 9 && input[q] <= 13))) ==> result == PATH_EMPTY
-  ensures result == PATH_EMPTY ==> forall q in 0..len(input): (input[q] == 32 || (input[q] >= 9 && input[q] <= 13))
+  ensures (forall q in 0..len(input): (input[usize(q)] == 32 || (input[usize(q)] >= 9 && input[usize(q)] <= 13))) ==> result == PATH_EMPTY
+  ensures result == PATH_EMPTY ==> forall q in 0..len(input): (input[usize(q)] == 32 || (input[usize(q)] >= 9 && input[usize(q)] <= 13))
   ensures result != PATH_EMPTY && !real_ok ==> result == DIR_NOT_FOUND
   ensures result != PATH_EMPTY && real_ok && !stat_ok ==> result == DIR_STAT_FAILED
   ensures result != PATH_EMPTY && real_ok && stat_ok && (!is_dir || is_link) ==> result == DIR_NOT_DIRECTORY
@@ -295,7 +296,7 @@ pub fn children_code(kind: i64, child: [i64], pid: [i64], start: [i64]) -> i64
   requires len(pid) == len(child) && len(start) == len(child)
   ensures kind == K_ABSENT ==> result == OK
   ensures kind != K_ABSENT && kind != K_ARR ==> result == META_CHILDREN
-  ensures kind == K_ARR ==> (result == OK) == (forall q in 0..len(child): (child[q] == K_OBJ && pid[q] == K_NUM && start[q] == K_STR))
+  ensures kind == K_ARR ==> (result == OK) == (forall q in 0..len(child): (child[usize(q)] == K_OBJ && pid[usize(q)] == K_NUM && start[usize(q)] == K_STR))
   ensures kind == K_ARR ==> (result == OK || result == META_CHILD)
 {
   if kind == K_ABSENT {
@@ -304,10 +305,10 @@ pub fn children_code(kind: i64, child: [i64], pid: [i64], start: [i64]) -> i64
   if kind != K_ARR {
     return META_CHILDREN;
   }
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(child)
     invariant 0 <= i && i <= len(child)
-    invariant forall q in 0..i: child_ok(child[q], pid[q], start[q])
+    invariant forall q in 0..i64(i): child_ok(child[usize(q)], pid[usize(q)], start[usize(q)])
     decreases len(child) - i
   {
     if child[i] != K_OBJ || pid[i] != K_NUM || start[i] != K_STR {
@@ -474,16 +475,16 @@ fn settled(p: i64) -> bool
 // the children loops of verifyPreviousOwner (l336), assertNoRegisteredChildrenSurvive (l540), release (l490)
 pub fn children_survive(presence: [i64]) -> i64
   ensures result == OK || result == CHILD_ALIVE || result == CHILD_UNKNOWN
-  ensures (result == OK) == (forall q in 0..len(presence): (presence[q] != ALIVE && presence[q] != UNKNOWN))
-  ensures result == CHILD_ALIVE ==> exists q in 0..len(presence): presence[q] == ALIVE
+  ensures (result == OK) == (forall q in 0..len(presence): (presence[usize(q)] != ALIVE && presence[usize(q)] != UNKNOWN))
+  ensures result == CHILD_ALIVE ==> exists q in 0..len(presence): presence[usize(q)] == ALIVE
     && (forall r in 0..q: (presence[r] != ALIVE && presence[r] != UNKNOWN))
-  ensures result == CHILD_UNKNOWN ==> exists q in 0..len(presence): presence[q] == UNKNOWN
+  ensures result == CHILD_UNKNOWN ==> exists q in 0..len(presence): presence[usize(q)] == UNKNOWN
     && (forall r in 0..q: (presence[r] != ALIVE && presence[r] != UNKNOWN))
 {
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < len(presence)
     invariant 0 <= i && i <= len(presence)
-    invariant forall q in 0..i: settled(presence[q])
+    invariant forall q in 0..i64(i): settled(presence[usize(q)])
     decreases len(presence) - i
   {
     if presence[i] == ALIVE {
@@ -507,10 +508,10 @@ pub fn previous_code(has_meta: bool, self_known: bool, self_start: str, meta_pid
   ensures result == IN_USE ==> owner == ALIVE && (!released_present || len(released) == 0) && meta_pid == my_pid || owner == ALIVE
   ensures result == IN_USE || result == OWNER_UNKNOWN ==> !released_present || len(released) == 0
   ensures has_meta && self_known && len(self_start) > 0 && meta_pid != my_pid && released_present && len(released) > 0
-    ==> ((result == OK) == (forall q in 0..len(children): (children[q] != ALIVE && children[q] != UNKNOWN))) && (result == OK || result == CHILD_ALIVE || result == CHILD_UNKNOWN)
+    ==> ((result == OK) == (forall q in 0..len(children): (children[usize(q)] != ALIVE && children[usize(q)] != UNKNOWN))) && (result == OK || result == CHILD_ALIVE || result == CHILD_UNKNOWN)
   ensures has_meta && self_known && len(self_start) > 0 && meta_pid != my_pid && (!released_present || len(released) == 0)
     ==> ((owner == ALIVE && result == IN_USE) || (owner == UNKNOWN && result == OWNER_UNKNOWN)
-      || (owner != ALIVE && owner != UNKNOWN && ((result == OK) == (forall q in 0..len(children): (children[q] != ALIVE && children[q] != UNKNOWN)))))
+      || (owner != ALIVE && owner != UNKNOWN && ((result == OK) == (forall q in 0..len(children): (children[usize(q)] != ALIVE && children[usize(q)] != UNKNOWN)))))
 {
   if !has_meta {
     return OK;

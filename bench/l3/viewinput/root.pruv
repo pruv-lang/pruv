@@ -43,24 +43,33 @@ pub fn capture_max() -> i64
 { return 64; }
 
 
-pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
-pub fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
-pub fn id_byte(i: i64, c: i64) -> bool {
+pub fn digit(c: u8) -> bool
+    ensures result == (c >= 48 && c <= 57)
+{ return c >= 48 && c <= 57; }
+pub fn lower_hex(c: u8) -> bool
+    ensures result == ((c >= 48 && c <= 57) || (c >= 97 && c <= 102))
+{ return digit(c) || (c >= 97 && c <= 102); }
+pub fn id_byte(i: usize, c: u8) -> bool
+    ensures (i == 8 || i == 13 || i == 18 || i == 23) ==> result == (c == 45)
+    ensures (i != 8 && i != 13 && i != 18 && i != 23) ==> result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102))
+{
     if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
     return lower_hex(c) || (c >= 65 && c <= 70);
 }
-pub fn capture_byte(c: i64) -> bool {
+pub fn capture_byte(c: u8) -> bool
+    ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45)
+{
     return digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45;
 }
 
 pub fn id_ok(s: str) -> bool
-    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): ((j == 8 || j == 13 || j == 18 || j == 23) && s[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (97 <= s[usize(j)] && s[usize(j)] <= 102) || (65 <= s[usize(j)] && s[usize(j)] <= 70)))))
 {
     if len(s) != 36 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 36
         invariant 0 <= i && i <= 36 && len(s) == 36
-        invariant (forall j in 0..i: id_byte(j, s[j]))
+        invariant (forall j in 0..i64(i): ((j == 8 || j == 13 || j == 18 || j == 23) && s[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (97 <= s[usize(j)] && s[usize(j)] <= 102) || (65 <= s[usize(j)] && s[usize(j)] <= 70))))
         decreases 36 - i
     {
         if !id_byte(i, s[i]) { return false; }
@@ -70,13 +79,13 @@ pub fn id_ok(s: str) -> bool
 }
 
 pub fn sha256_ok(s: str) -> bool
-    ensures result == (len(s) == 64 && (forall j in 0..len(s): lower_hex(s[j])))
+    ensures result == (len(s) == 64 && (forall j in 0..len(s): ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (97 <= s[usize(j)] && s[usize(j)] <= 102))))
 {
     if len(s) != 64 { return false; }
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < 64
         invariant 0 <= i && i <= 64 && len(s) == 64
-        invariant (forall j in 0..i: lower_hex(s[j]))
+        invariant (forall j in 0..i64(i): ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (97 <= s[usize(j)] && s[usize(j)] <= 102)))
         decreases 64 - i
     {
         if !lower_hex(s[i]) { return false; }
@@ -86,14 +95,14 @@ pub fn sha256_ok(s: str) -> bool
 }
 
 pub fn capture_id_ok(s: str) -> bool
-    ensures result == (8 <= len(s) && len(s) <= 64 && (forall j in 0..len(s): capture_byte(s[j])))
+    ensures result == (8 <= len(s) && len(s) <= 64 && (forall j in 0..len(s): ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (65 <= s[usize(j)] && s[usize(j)] <= 90) || (97 <= s[usize(j)] && s[usize(j)] <= 122) || s[usize(j)] == 45)))
 {
-    let n: i64 = len(s);
-    if n < capture_min() || n > capture_max() { return false; }
-    let mut i: i64 = 0;
+    let n: usize = len(s);
+    if n < usize(capture_min()) || n > usize(capture_max()) { return false; }
+    let mut i: usize = 0;
     while i < n
         invariant 0 <= i && i <= n && n == len(s) && 8 <= n && n <= 64
-        invariant (forall j in 0..i: capture_byte(s[j]))
+        invariant (forall j in 0..i64(i): ((48 <= s[usize(j)] && s[usize(j)] <= 57) || (65 <= s[usize(j)] && s[usize(j)] <= 90) || (97 <= s[usize(j)] && s[usize(j)] <= 122) || s[usize(j)] == 45))
         decreases n - i
     {
         if !capture_byte(s[i]) { return false; }
@@ -102,7 +111,7 @@ pub fn capture_id_ok(s: str) -> bool
     return true;
 }
 
-fn width(c: i64) -> i64
+fn width(c: u8) -> i64
     ensures 0 <= result && result <= 2
     ensures c < 128 ==> result == 1
 {
@@ -114,16 +123,16 @@ fn width(c: i64) -> i64
 pub fn utf16_fits(s: str, max: i64) -> bool
     ensures len(s) <= max ==> result
     ensures max < 0 ==> !result
-    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+    ensures (forall j in 0..len(s): s[usize(j)] < 128) ==> result == (len(s) <= max)
 {
-    let n: i64 = len(s);
-    if n <= max { return true; }
+    let n: usize = len(s);
+    if i64(n) <= max { return true; }
     if max < 0 { return false; }
     let mut units: i64 = 0;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < n
         invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
-        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        invariant (forall j in 0..i64(i): s[usize(j)] < 128) ==> units == i
         decreases n - i
     {
         let w: i64 = width(s[i]);
@@ -135,13 +144,13 @@ pub fn utf16_fits(s: str, max: i64) -> bool
 }
 
 pub fn no_nul(s: str) -> bool
-    ensures result == (forall j in 0..len(s): s[j] != 0)
+    ensures result == (forall j in 0..len(s): s[usize(j)] != 0)
 {
-    let n: i64 = len(s);
-    let mut i: i64 = 0;
+    let n: usize = len(s);
+    let mut i: usize = 0;
     while i < n
         invariant 0 <= i && i <= n && n == len(s)
-        invariant (forall j in 0..i: s[j] != 0)
+        invariant (forall j in 0..i64(i): s[usize(j)] != 0)
         decreases n - i
     {
         if s[i] == 0 { return false; }
@@ -152,8 +161,8 @@ pub fn no_nul(s: str) -> bool
 
 pub fn path_ok(path: str, is_absolute: bool) -> bool
     ensures (!is_absolute || len(path) == 0) ==> !result
-    ensures (is_absolute && 0 < len(path) && len(path) <= 32768 && (forall j in 0..len(path): path[j] != 0)) ==> result
-    ensures (len(path) > 32768 && (forall j in 0..len(path): path[j] < 128)) ==> !result
+    ensures (is_absolute && 0 < len(path) && len(path) <= 32768 && (forall j in 0..len(path): path[usize(j)] != 0)) ==> result
+    ensures (len(path) > 32768 && (forall j in 0..len(path): path[usize(j)] < 128)) ==> !result
 {
     return len(path) > 0 && utf16_fits(path, path_max()) && is_absolute && no_nul(path);
 }
@@ -166,7 +175,7 @@ pub fn size_ok(present: bool, is_int: bool, value: i64, max: i64) -> bool
 
 pub fn doc_target_ok(is_object: bool, project_id: str, source_id: str,
                      session_string: bool, workspace_string: bool) -> bool
-    ensures result == (is_object && (((len(project_id) == 36 && (forall j in 0..len(project_id): id_byte(j, project_id[j]))) && (len(source_id) == 36 && (forall j in 0..len(source_id): id_byte(j, source_id[j])))) || session_string || workspace_string))
+    ensures result == (is_object && (((len(project_id) == 36 && (forall j in 0..len(project_id): ((j == 8 || j == 13 || j == 18 || j == 23) && project_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= project_id[usize(j)] && project_id[usize(j)] <= 57) || (65 <= project_id[usize(j)] && project_id[usize(j)] <= 70) || (97 <= project_id[usize(j)] && project_id[usize(j)] <= 102))))) && (len(source_id) == 36 && (forall j in 0..len(source_id): ((j == 8 || j == 13 || j == 18 || j == 23) && source_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= source_id[usize(j)] && source_id[usize(j)] <= 57) || (65 <= source_id[usize(j)] && source_id[usize(j)] <= 70) || (97 <= source_id[usize(j)] && source_id[usize(j)] <= 102)))))) || session_string || workspace_string))
 {
     return is_object && ((id_ok(project_id) && id_ok(source_id)) || session_string || workspace_string);
 }
@@ -181,7 +190,7 @@ pub fn doc_view_ok(is_object: bool, kind: i64, sheet_type: i64, sheet: str,
     ensures (kind != 1 && kind != 2 && kind != 3) ==> !result
     ensures (is_object && kind == 2 && (sheet_type == 0 || (sheet_type == 1 && len(sheet) <= 200))) ==> result == (size_ok(row_p, row_i, row, 10000000) && size_ok(col_p, col_i, col, 100000) && size_ok(rows_p, rows_i, rows, 1000) && size_ok(cols_p, cols_i, cols, 200))
     ensures (kind == 2 && !(size_ok(row_p, row_i, row, 10000000) && size_ok(col_p, col_i, col, 100000) && size_ok(rows_p, rows_i, rows, 1000) && size_ok(cols_p, cols_i, cols, 200))) ==> !result
-    ensures (kind == 2 && sheet_type == 1 && len(sheet) > 200 && (forall j in 0..len(sheet): sheet[j] < 128)) ==> !result
+    ensures (kind == 2 && sheet_type == 1 && len(sheet) > 200 && (forall j in 0..len(sheet): sheet[usize(j)] < 128)) ==> !result
     ensures (kind == 3) ==> result == (is_object && line_p && size_ok(line_p, line_i, line, 2000000000) && size_ok(before_p, before_i, before, 5000) && size_ok(after_p, after_i, after, 5000))
 {
     return is_object && (kind == 1
@@ -205,8 +214,8 @@ fn verdict(code: i64, excerpt: bool, expect_source: bool, remote_outside_ok: boo
 }
 
 pub fn source_change_code(action: i64, project_id: str, path: str, is_absolute: bool, source_id: str) -> Verdict
-    ensures (result.code == 2) == (action == 2 && (len(project_id) == 36 && (forall j in 0..len(project_id): id_byte(j, project_id[j]))) && (len(source_id) == 36 && (forall j in 0..len(source_id): id_byte(j, source_id[j]))))
-    ensures (result.code == 3) == (action == 3 && (len(project_id) == 36 && (forall j in 0..len(project_id): id_byte(j, project_id[j]))) && (len(source_id) == 36 && (forall j in 0..len(source_id): id_byte(j, source_id[j]))))
+    ensures (result.code == 2) == (action == 2 && (len(project_id) == 36 && (forall j in 0..len(project_id): ((j == 8 || j == 13 || j == 18 || j == 23) && project_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= project_id[usize(j)] && project_id[usize(j)] <= 57) || (65 <= project_id[usize(j)] && project_id[usize(j)] <= 70) || (97 <= project_id[usize(j)] && project_id[usize(j)] <= 102))))) && (len(source_id) == 36 && (forall j in 0..len(source_id): ((j == 8 || j == 13 || j == 18 || j == 23) && source_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= source_id[usize(j)] && source_id[usize(j)] <= 57) || (65 <= source_id[usize(j)] && source_id[usize(j)] <= 70) || (97 <= source_id[usize(j)] && source_id[usize(j)] <= 102))))))
+    ensures (result.code == 3) == (action == 3 && (len(project_id) == 36 && (forall j in 0..len(project_id): ((j == 8 || j == 13 || j == 18 || j == 23) && project_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= project_id[usize(j)] && project_id[usize(j)] <= 57) || (65 <= project_id[usize(j)] && project_id[usize(j)] <= 70) || (97 <= project_id[usize(j)] && project_id[usize(j)] <= 102))))) && (len(source_id) == 36 && (forall j in 0..len(source_id): ((j == 8 || j == 13 || j == 18 || j == 23) && source_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= source_id[usize(j)] && source_id[usize(j)] <= 57) || (65 <= source_id[usize(j)] && source_id[usize(j)] <= 70) || (97 <= source_id[usize(j)] && source_id[usize(j)] <= 102))))))
 {
     if !id_ok(project_id) { return verdict(0, false, false, false, false, false); }
     if action == 1 && path_ok(path, is_absolute) { return verdict(1, false, false, false, false, false); }
@@ -226,12 +235,12 @@ pub fn source_view_code(action: i64, project_id: str, session_id: str, turn_id: 
                         line_p: bool, line_i: bool, line: i64, before_p: bool, before_i: bool, before: i64,
                         after_p: bool, after_i: bool, after: i64,
                         expect_type: i64, expect_source: str, remote_outside_ok: bool, by_device: str) -> Verdict
-    ensures (result.code == 1) == (action == 1 && (len(project_id) == 36 && (forall j in 0..len(project_id): id_byte(j, project_id[j]))))
-    ensures (result.code == 2) == (action == 2 && (len(session_id) == 36 && (forall j in 0..len(session_id): id_byte(j, session_id[j]))) && (len(turn_id) == 36 && (forall j in 0..len(turn_id): id_byte(j, turn_id[j]))) && s_int && s >= 1 && c_int && c >= 1)
+    ensures (result.code == 1) == (action == 1 && (len(project_id) == 36 && (forall j in 0..len(project_id): ((j == 8 || j == 13 || j == 18 || j == 23) && project_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= project_id[usize(j)] && project_id[usize(j)] <= 57) || (65 <= project_id[usize(j)] && project_id[usize(j)] <= 70) || (97 <= project_id[usize(j)] && project_id[usize(j)] <= 102))))))
+    ensures (result.code == 2) == (action == 2 && (len(session_id) == 36 && (forall j in 0..len(session_id): ((j == 8 || j == 13 || j == 18 || j == 23) && session_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= session_id[usize(j)] && session_id[usize(j)] <= 57) || (65 <= session_id[usize(j)] && session_id[usize(j)] <= 70) || (97 <= session_id[usize(j)] && session_id[usize(j)] <= 102))))) && (len(turn_id) == 36 && (forall j in 0..len(turn_id): ((j == 8 || j == 13 || j == 18 || j == 23) && turn_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= turn_id[usize(j)] && turn_id[usize(j)] <= 57) || (65 <= turn_id[usize(j)] && turn_id[usize(j)] <= 70) || (97 <= turn_id[usize(j)] && turn_id[usize(j)] <= 102))))) && s_int && s >= 1 && c_int && c >= 1)
     ensures result.excerpt == (result.code == 2 && excerpt)
     ensures result.expect_source == (result.code == 3 && expect_type == 1)
     ensures result.remote_outside_ok == (result.code == 3 && remote_outside_ok)
-    ensures result.by_device == (result.code == 3 && (len(by_device) == 36 && (forall j in 0..len(by_device): id_byte(j, by_device[j]))))
+    ensures result.by_device == (result.code == 3 && (len(by_device) == 36 && (forall j in 0..len(by_device): ((j == 8 || j == 13 || j == 18 || j == 23) && by_device[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= by_device[usize(j)] && by_device[usize(j)] <= 57) || (65 <= by_device[usize(j)] && by_device[usize(j)] <= 70) || (97 <= by_device[usize(j)] && by_device[usize(j)] <= 102))))))
 {
     if action == 1 && id_ok(project_id) { return verdict(1, false, false, false, false, false); }
     if action == 2 && id_ok(session_id) && id_ok(turn_id) && s_int && s >= minimum() && c_int && c >= minimum() {
@@ -248,21 +257,21 @@ pub fn source_view_code(action: i64, project_id: str, session_id: str, turn_id: 
 }
 
 pub fn session_images_code(session_id: str) -> Verdict
-    ensures (result.code == 1) == (len(session_id) == 36 && (forall j in 0..len(session_id): id_byte(j, session_id[j])))
+    ensures (result.code == 1) == (len(session_id) == 36 && (forall j in 0..len(session_id): ((j == 8 || j == 13 || j == 18 || j == 23) && session_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= session_id[usize(j)] && session_id[usize(j)] <= 57) || (65 <= session_id[usize(j)] && session_id[usize(j)] <= 70) || (97 <= session_id[usize(j)] && session_id[usize(j)] <= 102)))))
 {
     if id_ok(session_id) { return verdict(1, false, false, false, false, false); }
     return verdict(0, false, false, false, false, false);
 }
 
 pub fn browser_stop_code(session_id: str, turn_id: str) -> Verdict
-    ensures (result.code == 1) == ((len(session_id) == 36 && (forall j in 0..len(session_id): id_byte(j, session_id[j]))) && (len(turn_id) == 36 && (forall j in 0..len(turn_id): id_byte(j, turn_id[j]))))
+    ensures (result.code == 1) == ((len(session_id) == 36 && (forall j in 0..len(session_id): ((j == 8 || j == 13 || j == 18 || j == 23) && session_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= session_id[usize(j)] && session_id[usize(j)] <= 57) || (65 <= session_id[usize(j)] && session_id[usize(j)] <= 70) || (97 <= session_id[usize(j)] && session_id[usize(j)] <= 102))))) && (len(turn_id) == 36 && (forall j in 0..len(turn_id): ((j == 8 || j == 13 || j == 18 || j == 23) && turn_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= turn_id[usize(j)] && turn_id[usize(j)] <= 57) || (65 <= turn_id[usize(j)] && turn_id[usize(j)] <= 70) || (97 <= turn_id[usize(j)] && turn_id[usize(j)] <= 102))))))
 {
     if id_ok(session_id) && id_ok(turn_id) { return verdict(1, false, false, false, false, false); }
     return verdict(0, false, false, false, false, false);
 }
 
 pub fn browser_capture_code(session_id: str, turn_id: str, capture_id: str, thumb_type: i64) -> Verdict
-    ensures (result.code == 1) == ((len(session_id) == 36 && (forall j in 0..len(session_id): id_byte(j, session_id[j]))) && (len(turn_id) == 36 && (forall j in 0..len(turn_id): id_byte(j, turn_id[j]))) && (8 <= len(capture_id) && len(capture_id) <= 64 && (forall j in 0..len(capture_id): capture_byte(capture_id[j]))) && (thumb_type == 0 || thumb_type == 1 || thumb_type == 2))
+    ensures (result.code == 1) == ((len(session_id) == 36 && (forall j in 0..len(session_id): ((j == 8 || j == 13 || j == 18 || j == 23) && session_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= session_id[usize(j)] && session_id[usize(j)] <= 57) || (65 <= session_id[usize(j)] && session_id[usize(j)] <= 70) || (97 <= session_id[usize(j)] && session_id[usize(j)] <= 102))))) && (len(turn_id) == 36 && (forall j in 0..len(turn_id): ((j == 8 || j == 13 || j == 18 || j == 23) && turn_id[usize(j)] == 45 || (j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= turn_id[usize(j)] && turn_id[usize(j)] <= 57) || (65 <= turn_id[usize(j)] && turn_id[usize(j)] <= 70) || (97 <= turn_id[usize(j)] && turn_id[usize(j)] <= 102))))) && (8 <= len(capture_id) && len(capture_id) <= 64 && (forall j in 0..len(capture_id): ((48 <= capture_id[usize(j)] && capture_id[usize(j)] <= 57) || (65 <= capture_id[usize(j)] && capture_id[usize(j)] <= 90) || (97 <= capture_id[usize(j)] && capture_id[usize(j)] <= 122) || capture_id[usize(j)] == 45))) && (thumb_type == 0 || thumb_type == 1 || thumb_type == 2))
     ensures result.thumb == (result.code == 1 && thumb_type == 1)
 {
     if id_ok(session_id) && id_ok(turn_id) && capture_id_ok(capture_id)

@@ -49,15 +49,9 @@ titles too.
 
 ## Shape
 
-Hand Rust and `root.pruv` both walk bytes as `u8` with `usize` positions (LMAPKG-S1). The runner checks function names
-and order. A Pruv body reads a `str` through a `str_bytes` view (`let b: ref [u8]`), as hand Rust does with
-`as_bytes()`; indexing a `str` with `usize` is rejected (`type/small_int_unsupported`).
+LG-USIZE: positions usize, bytes u8
 
-`i64(..)` remains where Pruv accepts only `i64`: `str` indexes in contracts (`type/small_int_unsupported`), `subview`
-bounds, `string_push_char`, `vec_get` and `i64` arithmetic with a `usize` (`type/type_mismatch`). Contracts also write
-it in quantifier ranges and for `is_char_boundary` (not probed without it). Spelling differences: the private helpers take `str` (the
-boundary contracts need it) where hand Rust takes `&[u8]`; `skip_ws` copies its start into a local where hand Rust
-takes `mut i`; `trim_end` returns inside the loop where hand Rust breaks.
+The runner checks function names and order. The Pruv helpers take `str` for boundary contracts, and the hand Rust helpers take `&[u8]`. Pruv copies the starting position into a local in `skip_ws` and returns inside the loop in `trim_end`.
 
 ## Contracts
 

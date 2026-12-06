@@ -212,13 +212,13 @@ pub fn utf8_ok(a: &[u8]) -> bool {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 fn decode_kind__pruv_body(data: &[u8]) -> i64 {
-    if (((((data.len() as i64) >= 3i64) && (((unsafe { *data.get_unchecked((0i64) as usize) }) as i64) == 239i64)) && (((unsafe { *data.get_unchecked((1i64) as usize) }) as i64) == 187i64)) && (((unsafe { *data.get_unchecked((2i64) as usize) }) as i64) == 191i64)) {
+    if (((((data.len() as i64) >= 3i64) && ((unsafe { *data.get_unchecked((0i64) as usize) }) == 239u8)) && ((unsafe { *data.get_unchecked((1i64) as usize) }) == 187u8)) && ((unsafe { *data.get_unchecked((2i64) as usize) }) == 191u8)) {
         return 0i64;
     }
-    if ((((data.len() as i64) >= 2i64) && (((unsafe { *data.get_unchecked((0i64) as usize) }) as i64) == 255i64)) && (((unsafe { *data.get_unchecked((1i64) as usize) }) as i64) == 254i64)) {
+    if ((((data.len() as i64) >= 2i64) && ((unsafe { *data.get_unchecked((0i64) as usize) }) == 255u8)) && ((unsafe { *data.get_unchecked((1i64) as usize) }) == 254u8)) {
         return 1i64;
     }
-    if ((((data.len() as i64) >= 2i64) && (((unsafe { *data.get_unchecked((0i64) as usize) }) as i64) == 254i64)) && (((unsafe { *data.get_unchecked((1i64) as usize) }) as i64) == 255i64)) {
+    if ((((data.len() as i64) >= 2i64) && ((unsafe { *data.get_unchecked((0i64) as usize) }) == 254u8)) && ((unsafe { *data.get_unchecked((1i64) as usize) }) == 255u8)) {
         return 2i64;
     }
     if utf8_ok__pruv_body(data) {
@@ -272,7 +272,7 @@ pub fn decode_text(data: &[u8]) -> ::std::string::String {
 fn looks_binary__pruv_body(data: &[u8]) -> bool {
     let mut i: i64 = 0i64;
     while ((i < (data.len() as i64)) && (i < 8192i64)) {
-        if (((unsafe { *data.get_unchecked((i) as usize) }) as i64) == 0i64) {
+        if ((unsafe { *data.get_unchecked((i) as usize) }) == 0u8) {
             return true;
         }
         i = (i + 1i64);

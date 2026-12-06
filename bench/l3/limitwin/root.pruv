@@ -1,7 +1,7 @@
 pub struct Label { code: i64, n: i64 }
 pub struct Usage { status: i64, input: i64, output: i64, cached: i64 }
 pub struct Version { major: i64, minor: i64, patch: i64 }
-struct Run { end: i64, value: i64 }
+struct Run { end: usize, value: i64 }
 
 const STALE_MS: i64 = 1800000;
 const SAFE: i64 = 9007199254740991;
@@ -113,18 +113,18 @@ pub fn sorted_windows(order_idx: [i64], has_scope: [bool], scope_rank: [i64]) ->
   ensures len(result) == len(order_idx)
   ensures forall j in 0..len(result): 0 <= result[j] && result[j] < len(order_idx)
 {
-    let n: i64 = len(order_idx);
+    let n: usize = len(order_idx);
     let mut order: Vec<i64> = vec_new::<i64>();
-    vec_reserve::<i64>(inout order, n);
-    let mut i: i64 = 0;
+    vec_reserve::<i64>(inout order, i64(n));
+    let mut i: usize = 0;
     while i < n
       invariant 0 <= i && i <= n && len(order) == i
-      invariant forall j in 0..i: 0 <= order[j] && order[j] < i
+      invariant forall j in 0..i64(i): 0 <= order[j] && order[j] < i
       decreases n - i
     {
         let rank: i64 = window_rank(order_idx[i], has_scope[i]);
-        order = vec_push::<i64>(move order, i);
-        let mut at: i64 = i;
+        order = vec_push::<i64>(move order, i64(i));
+        let mut at: usize = i;
         while at > 0
           invariant 0 <= at && at <= i && i < n && len(order) == i + 1
           invariant forall j in 0..len(order): 0 <= order[j] && order[j] <= i
@@ -136,7 +136,7 @@ pub fn sorted_windows(order_idx: [i64], has_scope: [bool], scope_rank: [i64]) ->
                 break;
             }
             let old_at: i64 = replace(inout order[at], previous);
-            let old_previous: i64 = replace(inout order[at - 1], i);
+            let old_previous: i64 = replace(inout order[at - 1], i64(i));
             at = at - 1;
         }
         i = i + 1;
@@ -160,24 +160,24 @@ pub fn top_window(passed: [bool], has_scope: [bool], used_micro: [i64]) -> i64
   ensures result >= 0 ==> (forall j in 0..result: passed[j] || has_scope[j] != has_scope[result] || used_micro[j] < used_micro[result])
 {
     let mut best: i64 = -1;
-    let mut i: i64 = 0;
+    let mut i: usize = 0;
     while i < len(passed)
       invariant 0 <= i && i <= len(passed) && -1 <= best && best < i
-      invariant (best == -1) == (forall j in 0..i: passed[j])
+      invariant (best == -1) == (forall j in 0..i64(i): passed[j])
       invariant best >= 0 ==> !passed[best]
-      invariant (best >= 0 && has_scope[best]) ==> (forall j in 0..i: passed[j] || has_scope[j])
-      invariant best >= 0 ==> (forall j in 0..i: passed[j] || has_scope[j] != has_scope[best] || used_micro[j] <= used_micro[best])
+      invariant (best >= 0 && has_scope[best]) ==> (forall j in 0..i64(i): passed[j] || has_scope[j])
+      invariant best >= 0 ==> (forall j in 0..i64(i): passed[j] || has_scope[j] != has_scope[best] || used_micro[j] <= used_micro[best])
       invariant best >= 0 ==> (forall j in 0..best: passed[j] || has_scope[j] != has_scope[best] || used_micro[j] < used_micro[best])
       decreases len(passed) - i
     {
         if !passed[i] {
             if best < 0 {
-                best = i;
+                best = i64(i);
             } else {
                 let prior: i64 = best;
                 if (has_scope[prior] && !has_scope[i]) ||
                    (has_scope[prior] == has_scope[i] && used_micro[i] > used_micro[prior]) {
-                    best = i;
+                    best = i64(i);
                 }
             }
         }
@@ -217,23 +217,23 @@ pub fn read_usage(usage_kind: i64, ik: i64, iv: i64, ok: i64, ov: i64, ck: i64, 
     return Usage { status: 1, input: iv, output: ov, cached: cv };
 }
 
-fn digit_run(bytes: [u8], start: i64) -> Run
+fn digit_run(bytes: [u8], start: usize) -> Run
   requires 0 <= start && start <= len(bytes)
   ensures start <= result.end && result.end <= len(bytes)
   ensures (result.end > start) == (start < len(bytes) && bytes[start] >= 48 && bytes[start] <= 57)
   ensures result.end < len(bytes) ==> !(bytes[result.end] >= 48 && bytes[result.end] <= 57)
   ensures result.end == start + 1 ==> result.value == bytes[start] - 48
-  ensures forall j in start..result.end: (bytes[j] >= 48 && bytes[j] <= 57)
+  ensures forall j in i64(start)..i64(result.end): (bytes[j] >= 48 && bytes[j] <= 57)
   ensures 0 <= result.value && result.value <= SAFE
 {
-    let mut end: i64 = start;
+    let mut end: usize = start;
     let mut value: i64 = 0;
     while end < len(bytes) && bytes[end] >= 48 && bytes[end] <= 57
       invariant start <= end && end <= len(bytes)
       invariant 0 <= value && value <= SAFE
       invariant end == start ==> value == 0
       invariant end == start + 1 ==> value == bytes[start] - 48
-      invariant forall j in start..end: (bytes[j] >= 48 && bytes[j] <= 57)
+      invariant forall j in i64(start)..i64(end): (bytes[j] >= 48 && bytes[j] <= 57)
       invariant end > start ==> bytes[start] >= 48 && bytes[start] <= 57
       decreases len(bytes) - end
     {
@@ -252,8 +252,8 @@ pub fn parse_version(text: str) -> Option<Version>
   ensures !is_some(result) || (0 <= some_val(result).major && some_val(result).major <= SAFE && 0 <= some_val(result).minor && some_val(result).minor <= SAFE && 0 <= some_val(result).patch && some_val(result).patch <= SAFE)
 {
     let bytes: ref [u8] = str_bytes(text);
-    let n: i64 = len(bytes);
-    let mut at: i64 = 0;
+    let n: usize = len(bytes);
+    let mut at: usize = 0;
     while at < n
       invariant 0 <= at && at <= n
       invariant (len(text) == 5 && (text[0] >= 48 && text[0] <= 57) && text[1] == 46 && (text[2] >= 48 && text[2] <= 57) && text[3] == 46 && (text[4] >= 48 && text[4] <= 57)) ==> at == 0
@@ -264,10 +264,10 @@ pub fn parse_version(text: str) -> Option<Version>
             at = at + 1;
         } else {
             if major.end < n && bytes[major.end] == 46 {
-                let second: i64 = major.end + 1;
+                let second: usize = major.end + 1;
                 let minor: Run = digit_run(bytes, second);
                 if minor.end > second && minor.end < n && bytes[minor.end] == 46 {
-                    let third: i64 = minor.end + 1;
+                    let third: usize = minor.end + 1;
                     let patch: Run = digit_run(bytes, third);
                     if patch.end > third {
                         return Some(Version { major: major.value, minor: minor.value, patch: patch.value });

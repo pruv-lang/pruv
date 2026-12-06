@@ -489,8 +489,8 @@ match e {                                  // statement; every variant exactly o
   keep such functions, write the program in explicit mode, where unmarked functions are private.
 
 ## 6b. Byte arrays, bool arrays and strings (G2)
-Full contract: `docs/G2_SPEC.md`. Reading `[u8]` or `str` gives an `i64` (not a scalar `u8`, section 6p), reading `[bool]`
-gives a `bool`, and element arithmetic stays i64.
+Full contract: `docs/G2_SPEC.md`. Reading `[u8]` gives an `i64` and reading `[bool]` gives a `bool`.
+In code, reading `str` gives a `u8` with an unsigned index and an `i64` with an `i64` index (R-6p-5e).
 
 **Arrays `[u8]` and `[bool]`.** Same positions and rules as `[i64]` (parameters read-only, `let mut` locals mutable,
 return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <= U <= 255`; `[bool; <=N]` (length only).
@@ -509,7 +509,8 @@ return a parameter with `copy`). Refinements: `[u8 | L..=U; <=N]` with `0 <= L <
 **Strings `str`.** A `str` is always valid UTF-8 and its bytes never change (`let mut s: str` may only be reassigned).
 - Literals `"..."` hold any Unicode text; escapes are only `\" \\ \n \r \t \0` (a real newline or other control
   character inside is an error). In code a literal creates a new string and needs `alloc`; in contracts it is free.
-- `len(s)` is the number of **bytes**; `s[i]` is byte `i` as an i64 in `0..=255` (index must be proven in range).
+- `len(s)` is the number of **bytes**. The read `s[i]` requires a proven in-range index and gives byte `i` in
+  `0..=255`. In code its type is `u8` for an unsigned index and `i64` for an `i64` index (R-6p-5e).
 - `copy(s)` (needs `alloc`) returns an independent copy. A `str` follows the array ownership rules: a `let` or
   assignment from another `str` variable, and returning a parameter, need `copy(s)`. Like an owned array, an owned
   `str` local can be handed over with `move t` (`text = move t`, `let x = move t`, `return move t`, a struct field
@@ -956,7 +957,8 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   describe collection fields and the permitted nesting. Operations (`vec_*` and `map_*` take explicit type arguments, `string_*` and `len` take none): `vec_new`, `vec_push`,
   `vec_get`, `map_new`, `map_insert`, `map_get` (returns `Option<V>`), `string_new`, `string_push_str`, `string_push_char`, `string_byte`,
   `string_to_str` (copies into a `str`), `string_into_str` (consumes the `String`; no copy, R-6e-23), `string_from` (copies a `str` into a new `String`), `str_into_string` (consumes an owned `str`; no copy, R-6e-23b), `vec_clear`, `string_eq`, and `len`.
-  Allocating operations need `! alloc`. In contracts only: `v[i]`, `s[i]`,
+  Allocating operations need `! alloc`. Byte reads `s[i]` on `String` work in code and contracts (R-6p-5e).
+  In contracts only: `v[i]` on `Vec`,
   `map_lookup::<K, V>(m, k)` and `map_updated::<K, V>(after, before, k, v)` (the whole new map: k set, size, others kept).
   A map whose values grow in a loop (counters, histograms) needs either a saturating update (`if c < LIMIT { c + 1 }`)
   (preferred) or an invariant bounding every value (quantifying over all keys is expensive and may time out); an
@@ -3168,8 +3170,8 @@ borrowed value is live.
 - R-6g8-2b **A `char` pushed as is.** The scalar argument `c` of `string_push_char` and `string_prepend_char`
   may also be a `char` value (a `chars()` binder, a `char` parameter or local, a char literal); its code point is
   the `c` of R-6g8-2, so the scalar-value requires holds by the type and only `len(s) + 4 <= 2^40` is left to
-  prove. An integer literal or any other non-`char` type must still be `i64` (`type/type_mismatch`, for example
-  a `u8`), and `string_push_str` does not take a `char`. The statement `x = string_push_char(move x, c)` on a
+  prove. A `u8` argument must be proved ASCII (`c < 128`, `verify/call_requires`, R-6p-5e); an integer
+  literal takes `i64`. Other types are `type/type_mismatch`; `string_push_str` takes text. The statement `x = string_push_char(move x, c)` on a
   local `x` with a `char` `c` is emitted by the Rust backend as hand `x.push(c);` in verified code (as LG1 MI,
   not with `--foreign-checks all`, a trusted function or cost mode, which keep the checking wrapper), and
   `x = string_prepend_char(move x, c)` is hand `x.insert(0, c);` under the same conditions (SD-LANG-13; field places
@@ -4701,9 +4703,10 @@ read by the checker, the verifier and both backends.
   positive divisor (`verify/div`), so Pruv never depends on truncating versus flooring division. Unary `-`, `!`,
   bitwise operators and shifts on any width other than `i64` and `u64` (R-6p-20) stay `type/small_int_op`. **Indexes:** an array index
   (`a[i]` read or write on `[i64]`, `[u8]`, `[u16]` or `[bool]`) may be `i64` or any unsigned width
-  (`u8 u16 u32 u64 usize`); the verifier proves `0 <= i < len(a)` as for `i64`. `len(a)` stays `i64` and keeps the
-  2^40 cap (TIDY_SPEC 4.2-3); write `usize(len(a))` to compare it with a `usize`. A signed index other than `i64`, and
-  any non-`i64` index of `Vec`, `str` or a hash map, is `type/small_int_unsupported`; numeric range bounds are P4.
+  (`u8 u16 u32 u64 usize`); the verifier proves `0 <= i < len(a)` as for `i64`. `len(a)` defaults to `i64` and keeps the
+  2^40 cap (TIDY_SPEC 4.2-3) and takes `usize` in the contexts of R-6p-5e. `Vec`, `str` and `String`
+  also accept unsigned positions as in R-6p-5e. A signed index other than `i64` is `type/small_int_unsupported`.
+  Hash maps use keyed operations without bracket syntax. Numeric range bounds are P4.
   **Measures:** a `decreases` measure may be of any integer type. **Arrays** of these widths (`[u32]`, `[usize]`, ...)
   are `parse/small_int_unsupported` (parity row P3-1). Code: Rust spells each type by its name, proven arithmetic is
   plain operators, and a proven `usize` index is `*a.get_unchecked(i)` (other unsigned widths add `as usize`); LLVM
@@ -4716,7 +4719,7 @@ read by the checker, the verifier and both backends.
   [false contract](tests/spec/r6p_5_reject_contract.pruv).
 - R-6p-5a **`usize` and `i64` compared in contracts (SD-LANG 6, 2026-11-30).** In a contract (a `pred` body,
   `requires`, `ensures`, loop `invariant` or `assert`) a comparison `==`, `!=`, `<`, `<=`, `>`, `>=` may have one
-  `usize` operand and one `i64` operand, as in `len(c.drafts) == c.begun` with a `usize` field. The comparison is
+  `usize` operand and one `i64` operand, as in `i64(n) == c.begun` with a `usize` field. The comparison is
   between the two unbounded integers of the proof model (R-6p-5), so nothing is cast or truncated and no range
   obligation arises. A bare integer literal operand still takes the other operand's type. Runtime `requires`
   checks evaluate both operands as `i128` with their own signedness on both backends. In code the mix stays
@@ -4736,6 +4739,26 @@ read by the checker, the verifier and both backends.
   Tests: [expression argument](tests/spec/r6p_5b_usize_pred_expr_arg.pruv), [accept](tests/spec/r6p_5b_usize_pred.pruv), [wrong ensures](tests/spec/r6p_5b_usize_pred_ensures.pruv),
   [mixed arithmetic](tests/spec/r6p_5b_usize_pred_mixed.pruv), [i64 argument](tests/spec/r6p_5b_usize_pred_i64_arg.pruv),
   [runtime](tests/runtime/r6p_5b_usize_pred.pruv).
+- R-6p-5e **usize positions and u8 bytes on str and Vec (LG-USIZE, 2026-12-06).** `s[i]` on `str` or
+  `String`, the bounds of a string `subview`, the index of `vec_get(v, i)` and `v[i]` in a contract accept
+  `i64` or `u8 u16 u32 u64 usize`. A string read in code returns `u8` for an unsigned index and `i64` for
+  an `i64` index; contracts observe the same unbounded byte integer. The verifier uses the existing index
+  bounds and scalar ranges, including 0..=255 for the byte. A direct `len(x)` takes `usize` when expected or
+  when compared, added or subtracted with a `usize` operand. Multiplication or remainder with a `usize` operand
+  keeps `len(x)` as `i64` and fails with `type/type_mismatch`. `usize(len(x))` also uses the native length word.
+  Rust emits `x.len()` and proven `get_unchecked(i)` for a `usize` index. Two `u8` operands, or a byte and a bare
+  literal in 0..=255, compare as `u8` in Rust and `i8` in LLVM. `string_push_char` and `string_prepend_char`
+  accept an ASCII `u8` (R-6g8-2b). Rust's in-place form uses `b as char` and LLVM writes one byte. With
+  `--no-verify` a non-ASCII byte fails the runtime requires check. Signed narrow indexes remain rejected.
+  Hash maps still use keyed operations without bracket syntax. Mixing `i64` and `usize` variables in code or in
+  contract arithmetic is `type/type_mismatch`. R-6p-5a comparisons and explicit 64-bit contract casts still apply.
+  Tests: [accept](tests/spec/r6p_5e_accept.pruv), [reject](tests/spec/r6p_5e_reject.pruv),
+  [reject mix](tests/spec/r6p_5e_reject_mix.pruv), [runtime](tests/runtime/r6p_5e_usize_str.pruv),
+  [push ASCII guard](tests/runtime/r6p_5e_push_char_u8_guard.pruv),
+  [prepend ASCII guard](tests/runtime/r6p_5e_prepend_char_u8_guard.pruv),
+  must_reject `r6p_5e_i32_index`, `r6p_5e_mix_code`, `r6p_5e_len_i64_mix`, `r6p_5e_push_char_high`,
+  `r6p_5e_contract_arith`, `r6p_5e_oob`, `r6p_5e_vec_get_oob`, `r6p_5e_str_contract_oob`,
+  `r6p_5e_vec_contract_oob`, `r6p_5e_len_mul`, `r6p_5e_len_rem`.
 - R-6p-5c **Euclidean division `div_euclid` / `rem_euclid` (SD-LANG-1, 2026-12-01).** `div_euclid(a, b)` and
   `rem_euclid(a, b)` take two `i64` operands and return `i64`, with Rust's `i64::div_euclid` / `i64::rem_euclid`
   meaning: `a == b * q + r` with `0 <= r < |b|`. The proof obligation (code `verify/div`, message "divisor != 0 and

@@ -40,7 +40,7 @@ None expected.
 
 | Row | Effect |
 |---|---|
-| **LMAPEH-P1** | The hand byte loops use `usize` indices and Pruv uses `i64` indices. Both lanes widen each byte to `i64`. The loop bounds, borrows, and allocation points match. |
+| **LMAPEH-P1** | LG-USIZE: positions usize, bytes u8 |
 | **LGCF-E1** | Loop functions cannot be called from contracts, so reader contracts restate the byte facts with `forall`. The document-path and add-path compositions, and non-ASCII UTF-16 unit counts, are covered by cases rather than by exact contracts. |
 
 ## Results

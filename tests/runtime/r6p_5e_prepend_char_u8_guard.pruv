@@ -1,0 +1,6 @@
+// R-6p-5e: reject a non-ASCII u8 even with --no-verify.
+pub fn guarded(b: u8) -> i64 ! alloc {
+  let mut s: String = string_new();
+  s = string_prepend_char(move s, b);
+  return len(s);
+}
