@@ -1,0 +1,266 @@
+// Pure classifications from Lair 8bd72631.
+pub struct Counts { included: i64, bytes: i64, excluded: i64 }
+
+pub fn manifest_counts(include: [i64], sizes: [i64]) -> Counts
+  requires len(sizes) == len(include) && len(include) <= 200000
+  requires forall q in 0..len(sizes): 0 <= sizes[q] && sizes[q] <= 1099511627776
+  ensures result.included >= 0 && result.excluded >= 0 && result.included + result.excluded == len(include)
+  ensures 0 <= result.bytes && result.bytes <= result.included * 1099511627776
+  ensures result.included == count(q in 0..len(include): include[q] != 0)
+  ensures len(include) == 1 && include[0] != 0 ==> result.bytes == sizes[0]
+{
+  let mut included: i64 = 0;
+  let mut bytes: i64 = 0;
+  let mut excluded: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(include)
+    invariant 0 <= i && i <= len(include) && included >= 0 && excluded >= 0 && included + excluded == i
+    invariant 0 <= bytes && bytes <= included * 1099511627776
+    invariant included == count(q in 0..i: include[q] != 0)
+    invariant len(include) == 1 && i == 1 && include[0] != 0 ==> bytes == sizes[0]
+    decreases len(include) - i
+  {
+    if include[i] != 0 {
+      included = included + 1;
+      bytes = bytes + sizes[i];
+    } else {
+      excluded = excluded + 1;
+    }
+    i = i + 1;
+  }
+  return Counts { included: included, bytes: bytes, excluded: excluded };
+}
+
+pub fn parent_code(path: str, parents: [i64]) -> i64
+  ensures 0 <= result && result <= 3
+  ensures len(path) == 0 ==> result == 0
+  ensures len(path) > 0 && path[0] == 47 && len(parents) == 0 ==> result == 1
+  ensures len(path) > 0 && path[0] == 47 && len(parents) > 0 && parents[0] == 2 ==> result == 2
+{
+  let mut parent: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(path)
+    invariant 0 <= parent && parent <= len(parents) && 0 <= i && i <= len(path)
+    invariant i == 0 ==> parent == 0
+    invariant len(path) > 0 && path[0] == 47 && (len(parents) == 0 || parents[0] == 2) ==> i == 0
+    decreases len(path) - i
+  {
+    if path[i] == 47 {
+      if parent == len(parents) { return 1; }
+      let kind: i64 = parents[parent];
+      if kind == 0 { return 1; }
+      if kind == 2 { return 2; }
+      if kind != 1 { return 3; }
+      parent = parent + 1;
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+pub fn original_code(parent: i64, new_file: bool, kind: i64, equal: bool) -> i64
+  ensures 0 <= result && result <= 7
+  ensures parent == 2 ==> result == 1
+  ensures parent == 3 ==> result == 2
+  ensures parent != 2 && parent != 3 && (parent == 1 || kind == 0) && new_file ==> result == 0
+  ensures parent != 1 && parent != 2 && parent != 3 && kind != 0 && new_file ==> result == 3
+  ensures parent != 2 && parent != 3 && (parent == 1 || kind == 0) && !new_file ==> result == 4
+  ensures parent != 1 && parent != 2 && parent != 3 && kind == 2 && !new_file ==> result == 5
+  ensures parent != 1 && parent != 2 && parent != 3 && kind == 1 && !new_file ==> result == 6
+  ensures parent != 1 && parent != 2 && parent != 3 && kind != 0 && kind != 1 && kind != 2 && !new_file ==>
+    (equal && result == 0) || (!equal && result == 7)
+{
+  if parent == 2 { return 1; }
+  if parent == 3 { return 2; }
+  let missing: bool = parent == 1 || kind == 0;
+  if new_file { return if missing { 0 } else { 3 }; }
+  if missing { return 4; }
+  if kind == 2 { return 5; }
+  if kind == 1 { return 6; }
+  if !equal { return 7; }
+  return 0;
+}
+
+pub fn excluded_above(path: str, text: str, ends: [i64], include: [i64]) -> i64 ! alloc
+  requires len(ends) == len(include)
+  requires forall q in 0..len(ends): 0 <= ends[q] && ends[q] <= len(text) && is_char_boundary(text, ends[q])
+    && (q > 0 ==> ends[q - 1] <= ends[q])
+  ensures -1 <= result && result < len(ends)
+  ensures result >= 0 ==> include[result] == 0
+  ensures len(path) == 0 ==> result == -1
+{
+  let mut known: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut start: i64 = 0;
+  let mut j: i64 = 0;
+  while j < len(ends)
+    invariant 0 <= j && j <= len(ends) && len(known) <= j
+    invariant 0 <= start && start <= len(text) && is_char_boundary(text, start)
+    invariant (j == 0 && start == 0) || (j > 0 && start == ends[j - 1])
+    decreases len(ends) - j
+  {
+    let end: i64 = ends[j];
+    known = map_insert::<ref str, i64>(move known, subview(text, start, end), j);
+    start = end;
+    j = j + 1;
+  }
+  let mut i: i64 = 0;
+  while i < len(path)
+    invariant 0 <= i && i <= len(path)
+    decreases len(path) - i
+  {
+    if path[i] == 47 {
+      let prefix: ref str = subview(path, 0, i);
+      match map_get::<ref str, i64>(known, prefix) {
+        Some(found) => {
+          if 0 <= found && found < len(include) && include[found] == 0 { return found; }
+        },
+        None => {},
+      }
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+pub fn apply_code(include: bool, dir: bool, entry: i64, above: bool,
+                  read_ok: bool, equal: bool, original_ok: bool) -> i64
+  ensures 0 <= result && result <= 9
+  ensures !include && (dir || entry == 1) ==> result == 0
+  ensures !include && !dir && entry == 0 ==> result == 1
+  ensures !include && !dir && entry != 0 && entry != 1 ==> result == 2
+  ensures include && entry == 1 ==> result == 3
+  ensures include && entry == 0 && above ==> result == 4
+  ensures include && entry != 1 && !(entry == 0 && above) && !read_ok ==> result == 5
+  ensures include && entry != 1 && !(entry == 0 && above) && read_ok ==>
+    (entry != 0 && equal && result == 0)
+    || ((entry == 0 || !equal) && ((original_ok && entry == 0 && result == 6)
+      || (original_ok && entry != 0 && result == 7)
+      || (!original_ok && entry == 0 && result == 8)
+      || (!original_ok && entry != 0 && result == 9)))
+{
+  if !include {
+    if dir || entry == 1 { return 0; }
+    return if entry == 0 { 1 } else { 2 };
+  }
+  if entry == 1 { return 3; }
+  if entry == 0 && above { return 4; }
+  if !read_ok { return 5; }
+  if entry != 0 && equal { return 0; }
+  if original_ok { return if entry == 0 { 6 } else { 7 }; }
+  return if entry == 0 { 8 } else { 9 };
+}
+
+pub struct Actions { write: i64, conflicts: i64 }
+
+pub fn apply_counts(codes: [i64]) -> Actions
+  ensures 0 <= result.write && 0 <= result.conflicts && result.write + result.conflicts <= len(codes)
+  ensures result.write == count(q in 0..len(codes): codes[q] == 6 || codes[q] == 7)
+  ensures result.conflicts == count(q in 0..len(codes): codes[q] == 8 || codes[q] == 9)
+{
+  let mut write: i64 = 0;
+  let mut conflicts: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(codes)
+    invariant 0 <= i && i <= len(codes) && 0 <= write && 0 <= conflicts && write + conflicts <= i
+    invariant write == count(q in 0..i: codes[q] == 6 || codes[q] == 7)
+    invariant conflicts == count(q in 0..i: codes[q] == 8 || codes[q] == 9)
+    decreases len(codes) - i
+  {
+    let code: i64 = codes[i];
+    if code == 6 || code == 7 { write = write + 1; }
+    if code == 8 || code == 9 { conflicts = conflicts + 1; }
+    i = i + 1;
+  }
+  return Actions { write: write, conflicts: conflicts };
+}
+
+fn skip_segment(segment: str) -> bool
+  ensures len(segment) == 0 ==> !result
+  ensures len(segment) == 4 && segment[0] == 46 && segment[1] == 103 && segment[2] == 105 && segment[3] == 116 ==> result
+{
+  return string_eq(segment, ".git") || string_eq(segment, "node_modules") || string_eq(segment, ".venv")
+    || string_eq(segment, "dist") || string_eq(segment, "build") || string_eq(segment, ".lair-worktrees");
+}
+
+pub fn in_skip_dir(path: str) -> bool
+  ensures len(path) == 0 ==> !result
+  ensures len(path) == 4 && path[0] == 46 && path[1] == 103 && path[2] == 105 && path[3] == 116 ==> result
+{
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(path)
+    invariant 0 <= start && start <= i && i <= len(path) && is_char_boundary(path, start)
+    invariant len(path) == 4 && path[0] == 46 && path[1] == 103 && path[2] == 105 && path[3] == 116 ==> start == 0
+    decreases len(path) - i
+  {
+    if path[i] == 47 {
+      if skip_segment(subview(path, start, i)) { return true; }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return skip_segment(subview(path, start, len(path)));
+}
+
+pub fn clean_code(kind: i64, included: bool, rule_dir: bool, size_eq: bool, sha_eq: bool) -> i64
+  ensures 0 <= result && result <= 5
+  ensures kind == 0 ==> result == 0
+  ensures kind != 0 && kind != 1 && kind != 3 ==> result == 1
+  ensures kind == 1 ==> result == 2
+  ensures kind == 3 && !included ==> (rule_dir && result == 3) || (!rule_dir && result == 4)
+  ensures kind == 3 && included ==> (size_eq && sha_eq && result == 0) || (!(size_eq && sha_eq) && result == 5)
+{
+  if kind == 0 { return 0; }
+  if kind != 1 && kind != 3 { return 1; }
+  if kind == 1 { return 2; }
+  if !included { return if rule_dir { 3 } else { 4 }; }
+  if size_eq && sha_eq { return 0; }
+  return 5;
+}
+
+pub fn lose_name(count: i64) -> bool
+  ensures result == (count < 10)
+{
+  return count < 10;
+}
+
+pub fn deleted_list(paths: Vec<String>, include: [i64], scan: Vec<String>) -> Vec<i64> ! alloc
+  requires len(paths) == len(include)
+  ensures len(result) <= len(paths)
+  ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(paths) && include[result[q]] != 0
+{
+  let mut present: HashSet<ref str> = set_new::<ref str>();
+  let mut j: i64 = 0;
+  while j < len(scan)
+    invariant 0 <= j && j <= len(scan) && len(present) <= j
+    decreases len(scan) - j
+  {
+    let inserted: bool = set_insert::<ref str>(inout present, vec_get::<String>(scan, j));
+    j = j + 1;
+  }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(paths)
+    invariant 0 <= i && i <= len(paths) && len(out) <= i
+    invariant forall q in 0..len(out): 0 <= out[q] && out[q] < i && include[out[q]] != 0
+    decreases len(paths) - i
+  {
+    if include[i] != 0 && !set_contains::<ref str>(present, vec_get::<String>(paths, i)) {
+      out = vec_push::<i64>(move out, i);
+      let mut pos: i64 = len(out) - 1;
+      while pos > 0
+        invariant len(out) <= i + 1 && 0 <= pos && pos < len(out)
+        invariant forall q in 0..len(out): 0 <= out[q] && out[q] <= i && include[out[q]] != 0
+        decreases pos
+      {
+        let prev: i64 = vec_get::<i64>(out, pos - 1);
+        if str_cmp(vec_get::<String>(paths, prev), vec_get::<String>(paths, i)) <= 0 { break; }
+        let old: i64 = replace(inout out[pos], prev);
+        pos = pos - 1;
+      }
+      let old: i64 = replace(inout out[pos], i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
