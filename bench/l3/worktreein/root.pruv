@@ -1,0 +1,450 @@
+// Shared predicates from bench/l3/viewinput/root.pruv.
+pub struct Verdict {
+    code: i64,
+    keep_step: bool,
+    keep_turn: bool,
+    keep_from: bool
+}
+
+pub fn digit(c: i64) -> bool
+    ensures result == (48 <= c && c <= 57)
+{ return c >= 48 && c <= 57; }
+
+pub fn lower_hex(c: i64) -> bool
+    ensures result == (digit(c) || (97 <= c && c <= 102))
+{ return digit(c) || (c >= 97 && c <= 102); }
+
+pub fn id_byte(i: i64, c: i64) -> bool
+    ensures result == (((i == 8 || i == 13 || i == 18 || i == 23) && c == 45) || (!(i == 8 || i == 13 || i == 18 || i == 23) && (lower_hex(c) || (65 <= c && c <= 70))))
+{
+    if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn id_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): id_byte(j, s[j])))
+{
+    if len(s) != 36 { return false; }
+    let mut i: i64 = 0;
+    while i < 36
+        invariant 0 <= i && i <= 36 && len(s) == 36
+        invariant (forall j in 0..i: id_byte(j, s[j]))
+        decreases 36 - i
+    {
+        if !id_byte(i, s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn sha256_ok(s: str) -> bool
+    ensures result == (len(s) == 64 && (forall j in 0..len(s): lower_hex(s[j])))
+{
+    if len(s) != 64 { return false; }
+    let mut i: i64 = 0;
+    while i < 64
+        invariant 0 <= i && i <= 64 && len(s) == 64
+        invariant (forall j in 0..i: lower_hex(s[j]))
+        decreases 64 - i
+    {
+        if !lower_hex(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn width(c: i64) -> i64
+    ensures 0 <= result && result <= 2
+    ensures c < 128 ==> result == 1
+{
+    if c >= 128 && c < 192 { return 0; }
+    if c >= 240 { return 2; }
+    return 1;
+}
+
+pub fn utf16_fits(s: str, max: i64) -> bool
+    ensures len(s) <= max ==> result
+    ensures max < 0 ==> !result
+    ensures (forall j in 0..len(s): s[j] < 128) ==> result == (len(s) <= max)
+{
+    let n: i64 = len(s);
+    if n <= max { return true; }
+    if max < 0 { return false; }
+    let mut units: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+        invariant n == len(s) && 0 <= i && i <= n && 0 <= units && units <= max && max < n
+        invariant (forall j in 0..i: s[j] < 128) ==> units == i
+        decreases n - i
+    {
+        let w: i64 = width(s[i]);
+        if w > max - units { return false; }
+        units = units + w;
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn no_nul(s: str) -> bool
+    ensures result == (forall j in 0..len(s): s[j] != 0)
+{
+    let n: i64 = len(s);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(s)
+        invariant (forall j in 0..i: s[j] != 0)
+        decreases n - i
+    {
+        if s[i] == 0 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn path_max() -> i64
+    ensures result == 8192
+{
+    return 8192;
+}
+
+pub fn path_ok(s: str) -> bool
+    ensures (len(s) > 0 && len(s) <= 8192 && (forall j in 0..len(s): s[j] != 0)) ==> result
+    ensures ((len(s) > 8192 && (forall j in 0..len(s): s[j] < 128)) || len(s) == 0 || !(forall j in 0..len(s): s[j] != 0)) ==> !result
+{
+    return len(s) > 0 && utf16_fits(s, path_max()) && no_nul(s);
+}
+
+pub fn file_path_max() -> i64
+    ensures result == 4096
+{
+    return 4096;
+}
+
+pub fn file_path_ok(s: str) -> bool
+    ensures (len(s) > 0 && len(s) <= 4096) ==> result
+    ensures ((len(s) > 4096 && (forall j in 0..len(s): s[j] < 128)) || len(s) == 0) ==> !result
+{
+    return len(s) > 0 && utf16_fits(s, file_path_max());
+}
+
+pub fn branch_name_max() -> i64
+    ensures result == 300
+{
+    return 300;
+}
+
+pub fn branch_name_ok(s: str) -> bool
+    ensures (len(s) <= 300) ==> result
+    ensures ((len(s) > 300 && (forall j in 0..len(s): s[j] < 128))) ==> !result
+{
+    return utf16_fits(s, branch_name_max());
+}
+
+pub fn command_max() -> i64
+    ensures result == 10000
+{
+    return 10000;
+}
+
+pub fn command_ok(s: str) -> bool
+    ensures (len(s) <= 10000 && (forall j in 0..len(s): s[j] != 0)) ==> result
+    ensures ((len(s) > 10000 && (forall j in 0..len(s): s[j] < 128)) || !(forall j in 0..len(s): s[j] != 0)) ==> !result
+{
+    return utf16_fits(s, command_max()) && no_nul(s);
+}
+
+pub fn message_max() -> i64
+    ensures result == 4000
+{
+    return 4000;
+}
+
+pub fn message_ok(s: str) -> bool
+    ensures (len(s) <= 4000 && (forall j in 0..len(s): s[j] != 0)) ==> result
+    ensures ((len(s) > 4000 && (forall j in 0..len(s): s[j] < 128)) || !(forall j in 0..len(s): s[j] != 0)) ==> !result
+{
+    return utf16_fits(s, message_max()) && no_nul(s);
+}
+
+pub fn head_min() -> i64
+    ensures result == 40
+{
+    return 40;
+}
+
+pub fn head_max() -> i64
+    ensures result == 64
+{
+    return 64;
+}
+
+pub fn step_token_len() -> i64
+    ensures result == 36
+{
+    return 36;
+}
+
+pub fn hex_byte(c: i64) -> bool
+    ensures result == (lower_hex(c) || (c >= 65 && c <= 70))
+{
+    return lower_hex(c) || (c >= 65 && c <= 70);
+}
+
+pub fn token_byte(c: i64) -> bool
+    ensures result == (hex_byte(c) || c == 45)
+{
+    return hex_byte(c) || c == 45;
+}
+
+pub fn head_ok(s: str) -> bool
+    ensures result == (40 <= len(s) && len(s) <= 64 && (forall j in 0..len(s): hex_byte(s[j])))
+{
+    let n: i64 = len(s);
+    if n < head_min() || n > head_max() { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(s)
+        invariant (forall j in 0..i: hex_byte(s[j]))
+        decreases n - i
+    {
+        if !hex_byte(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn step_token_ok(s: str) -> bool
+    ensures result == (len(s) == 36 && (forall j in 0..len(s): token_byte(s[j])))
+{
+    let n: i64 = len(s);
+    if n != step_token_len() { return false; }
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(s)
+        invariant (forall j in 0..i: token_byte(s[j]))
+        decreases n - i
+    {
+        if !token_byte(s[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn action_code(s: str) -> i64
+    ensures string_eq(s, "settings") ==> result == 1
+    ensures string_eq(s, "preview") ==> result == 2
+    ensures string_eq(s, "output") ==> result == 3
+    ensures string_eq(s, "env") ==> result == 4
+    ensures string_eq(s, "save-command") ==> result == 5
+    ensures string_eq(s, "approve") ==> result == 6
+    ensures string_eq(s, "rerun") ==> result == 7
+    ensures string_eq(s, "skip") ==> result == 8
+    ensures string_eq(s, "apply") ==> result == 9
+    ensures string_eq(s, "clean") ==> result == 10
+    ensures string_eq(s, "merge") ==> result == 11
+    ensures string_eq(s, "sync-base") ==> result == 12
+    ensures string_eq(s, "recheck") ==> result == 13
+    ensures string_eq(s, "list") ==> result == 14
+    ensures string_eq(s, "base-files") ==> result == 15
+    ensures string_eq(s, "base-file") ==> result == 16
+    ensures string_eq(s, "compare-files") ==> result == 17
+    ensures string_eq(s, "compare-file") ==> result == 18
+    ensures string_eq(s, "delegation-files") ==> result == 19
+    ensures string_eq(s, "delegation-file") ==> result == 20
+    ensures string_eq(s, "create") ==> result == 21
+    ensures string_eq(s, "switch") ==> result == 22
+    ensures string_eq(s, "rename") ==> result == 23
+    ensures !(string_eq(s, "settings") || string_eq(s, "preview") || string_eq(s, "output") || string_eq(s, "env") || string_eq(s, "save-command") || string_eq(s, "approve") || string_eq(s, "rerun") || string_eq(s, "skip") || string_eq(s, "apply") || string_eq(s, "clean") || string_eq(s, "merge") || string_eq(s, "sync-base") || string_eq(s, "recheck") || string_eq(s, "list") || string_eq(s, "base-files") || string_eq(s, "base-file") || string_eq(s, "compare-files") || string_eq(s, "compare-file") || string_eq(s, "delegation-files") || string_eq(s, "delegation-file") || string_eq(s, "create") || string_eq(s, "switch") || string_eq(s, "rename")) ==> result == 0
+{
+    if string_eq(s, "settings") { return 1; }
+    if string_eq(s, "preview") { return 2; }
+    if string_eq(s, "output") { return 3; }
+    if string_eq(s, "env") { return 4; }
+    if string_eq(s, "save-command") { return 5; }
+    if string_eq(s, "approve") { return 6; }
+    if string_eq(s, "rerun") { return 7; }
+    if string_eq(s, "skip") { return 8; }
+    if string_eq(s, "apply") { return 9; }
+    if string_eq(s, "clean") { return 10; }
+    if string_eq(s, "merge") { return 11; }
+    if string_eq(s, "sync-base") { return 12; }
+    if string_eq(s, "recheck") { return 13; }
+    if string_eq(s, "list") { return 14; }
+    if string_eq(s, "base-files") { return 15; }
+    if string_eq(s, "base-file") { return 16; }
+    if string_eq(s, "compare-files") { return 17; }
+    if string_eq(s, "compare-file") { return 18; }
+    if string_eq(s, "delegation-files") { return 19; }
+    if string_eq(s, "delegation-file") { return 20; }
+    if string_eq(s, "create") { return 21; }
+    if string_eq(s, "switch") { return 22; }
+    if string_eq(s, "rename") { return 23; }
+    return 0;
+}
+
+pub fn method_code(s: str) -> i64
+    ensures string_eq(s, "squash") ==> result == 1
+    ensures string_eq(s, "merge") ==> result == 2
+    ensures !(string_eq(s, "squash") || string_eq(s, "merge")) ==> result == 0
+{
+    if string_eq(s, "squash") { return 1; }
+    if string_eq(s, "merge") { return 2; }
+    return 0;
+}
+
+fn verdict(code: i64, keep_step: bool, keep_turn: bool, keep_from: bool) -> Verdict
+    ensures result.code == code
+    ensures result.keep_step == keep_step
+    ensures result.keep_turn == keep_turn
+    ensures result.keep_from == keep_from
+{
+    return Verdict { code: code, keep_step: keep_step, keep_turn: keep_turn, keep_from: keep_from };
+}
+
+pub fn worktree_status_verdict(id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 1
+    ensures len(id) != 36 ==> result.code == 0
+    ensures !result.keep_step
+    ensures !result.keep_turn
+    ensures !result.keep_from
+{
+    if id_ok(id) { return verdict(1, false, false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn worktree_prep_view_verdict(action: i64, source: str, id: str, cwd: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 3
+    ensures ((action == 1 || action == 2) && (len(source) > 0 && len(source) <= 8192 && (forall j in 0..len(source): source[j] != 0))) ==> result.code == 1
+    ensures ((action == 3) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 2
+    ensures ((action == 4) && (len(cwd) > 0 && len(cwd) <= 8192 && (forall j in 0..len(cwd): cwd[j] != 0))) ==> result.code == 3
+    ensures !(action == 1 || action == 2 || action == 3 || action == 4) ==> result.code == 0
+    ensures !result.keep_step
+    ensures !result.keep_turn
+    ensures !result.keep_from
+{
+    if (action == 1 || action == 2) && path_ok(source) { return verdict(1, false, false, false); }
+    if action == 3 && id_ok(id) { return verdict(2, false, false, false); }
+    if action == 4 && path_ok(cwd) { return verdict(3, false, false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn worktree_prep_verdict(action: i64, source: str, command: str, command_string: bool, hash: str, id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 3
+    ensures ((action == 5) && (len(source) > 0 && len(source) <= 8192 && (forall j in 0..len(source): source[j] != 0)) && command_string && (len(command) <= 10000 && (forall j in 0..len(command): command[j] != 0))) ==> result.code == 1
+    ensures ((action == 6) && (len(source) > 0 && len(source) <= 8192 && (forall j in 0..len(source): source[j] != 0)) && (len(hash) == 64 && (forall j in 0..len(hash): lower_hex(hash[j])))) ==> result.code == 2
+    ensures ((action == 7 || action == 8) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 3
+    ensures !(action == 5 || action == 6 || action == 7 || action == 8) ==> result.code == 0
+    ensures !result.keep_step
+    ensures !result.keep_turn
+    ensures !result.keep_from
+{
+    if action == 5 && path_ok(source) && command_string && command_ok(command) { return verdict(1, false, false, false); }
+    if action == 6 && path_ok(source) && sha256_ok(hash) { return verdict(2, false, false, false); }
+    if (action == 7 || action == 8) && id_ok(id) { return verdict(3, false, false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn worktree_merge_view_verdict(action: i64, id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((action == 11 || action == 10) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 1
+    ensures !(action == 11 || action == 10) ==> result.code == 0
+    ensures !result.keep_step
+    ensures !result.keep_turn
+    ensures !result.keep_from
+{
+    if (action == 11 || action == 10) && id_ok(id) { return verdict(1, false, false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn worktree_merge_verdict(action: i64, id: str, method: i64, message: str, message_string: bool, head: str, discard: i64, delete_branch: i64, step: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 3
+    ensures !(len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) ==> result.code == 0
+    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 11) && (method == 1 || method == 2) && message_string && (len(message) <= 4000 && (forall j in 0..len(message): message[j] != 0)) && (40 <= len(head) && len(head) <= 64 && (forall j in 0..len(head): hex_byte(head[j])))) ==> result.code == 1
+    ensures result.code == 1 ==> result.keep_step == ((len(step) == 36 && (forall j in 0..len(step): token_byte(step[j]))))
+    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 12 || action == 13)) ==> result.code == 2
+    ensures result.code == 2 ==> result.keep_step == ((len(step) == 36 && (forall j in 0..len(step): token_byte(step[j]))))
+    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 10) && discard == 1 && delete_branch == 1) ==> result.code == 3
+    ensures result.code == 3 ==> result.keep_step == ((len(step) == 36 && (forall j in 0..len(step): token_byte(step[j]))))
+    ensures !(action == 11 || action == 12 || action == 13 || action == 10) ==> result.code == 0
+    ensures result.code == 0 ==> !result.keep_step
+    ensures !result.keep_turn
+    ensures !result.keep_from
+{
+    if !(id_ok(id)) { return verdict(0, false, false, false); }
+    if action == 11 && (method == 1 || method == 2) && message_string && message_ok(message) && head_ok(head) { return verdict(1, step_token_ok(step), false, false); }
+    if action == 12 || action == 13 { return verdict(2, step_token_ok(step), false, false); }
+    if action == 10 && discard == 1 && delete_branch == 1 { return verdict(3, step_token_ok(step), false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn copy_view_verdict(action: i64, id: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 1
+    ensures ((action == 9 || action == 10) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 1
+    ensures !(action == 9 || action == 10) ==> result.code == 0
+    ensures !result.keep_step
+    ensures !result.keep_turn
+    ensures !result.keep_from
+{
+    if (action == 9 || action == 10) && id_ok(id) { return verdict(1, false, false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn copy_change_verdict(action: i64, id: str, expect: str, discard: i64) -> Verdict
+    ensures 0 <= result.code && result.code <= 2
+    ensures !(len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) ==> result.code == 0
+    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 9) && (len(expect) == 64 && (forall j in 0..len(expect): lower_hex(expect[j])))) ==> result.code == 1
+    ensures ((len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (action == 10) && discard == 1) ==> result.code == 2
+    ensures !(action == 9 || action == 10) ==> result.code == 0
+    ensures !result.keep_step
+    ensures !result.keep_turn
+    ensures !result.keep_from
+{
+    if !(id_ok(id)) { return verdict(0, false, false, false); }
+    if action == 9 && sha256_ok(expect) { return verdict(1, false, false, false); }
+    if action == 10 && discard == 1 { return verdict(2, false, false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn branch_view_verdict(action: i64, folder: str, id: str, file: str, session: str, turn: str, turn_type: i64, after: str, delegation: str, attempt: str) -> Verdict
+    ensures 0 <= result.code && result.code <= 7
+    ensures ((action == 14) && (len(folder) > 0 && len(folder) <= 8192 && (forall j in 0..len(folder): folder[j] != 0))) ==> result.code == 1
+    ensures ((action == 15) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j])))) ==> result.code == 2
+    ensures ((action == 16) && (len(id) == 36 && (forall j in 0..len(id): id_byte(j, id[j]))) && (len(file) > 0 && len(file) <= 4096)) ==> result.code == 3
+    ensures ((action == 17) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (turn_type == 0 || (turn_type == 1 && (len(turn) == 36 && (forall j in 0..len(turn): id_byte(j, turn[j])))))) ==> result.code == 4
+    ensures result.code == 4 ==> result.keep_turn == (turn_type == 1)
+    ensures ((action == 18) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(after) == 36 && (forall j in 0..len(after): id_byte(j, after[j]))) && (len(file) > 0 && len(file) <= 4096)) ==> result.code == 5
+    ensures ((action == 19) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j])))) ==> result.code == 6
+    ensures ((action == 20) && (len(session) == 36 && (forall j in 0..len(session): id_byte(j, session[j]))) && (len(delegation) == 36 && (forall j in 0..len(delegation): id_byte(j, delegation[j]))) && (len(attempt) == 36 && (forall j in 0..len(attempt): id_byte(j, attempt[j]))) && (len(file) > 0 && len(file) <= 4096)) ==> result.code == 7
+    ensures !(action == 14 || action == 15 || action == 16 || action == 17 || action == 18 || action == 19 || action == 20) ==> result.code == 0
+    ensures !result.keep_step
+    ensures result.code == 0 ==> !result.keep_turn
+    ensures !result.keep_from
+{
+    if action == 14 && path_ok(folder) { return verdict(1, false, false, false); }
+    if action == 15 && id_ok(id) { return verdict(2, false, false, false); }
+    if action == 16 && id_ok(id) && file_path_ok(file) { return verdict(3, false, false, false); }
+    if action == 17 && id_ok(session) && (turn_type == 0 || (turn_type == 1 && id_ok(turn))) { return verdict(4, false, turn_type == 1, false); }
+    if action == 18 && id_ok(session) && id_ok(after) && file_path_ok(file) { return verdict(5, false, false, false); }
+    if action == 19 && id_ok(session) && id_ok(delegation) && id_ok(attempt) { return verdict(6, false, false, false); }
+    if action == 20 && id_ok(session) && id_ok(delegation) && id_ok(attempt) && file_path_ok(file) { return verdict(7, false, false, false); }
+    return verdict(0, false, false, false);
+}
+
+pub fn branch_change_verdict(action: i64, folder: str, name: str, name_string: bool, from_name: str, from_type: i64) -> Verdict
+    ensures 0 <= result.code && result.code <= 2
+    ensures (!name_string || len(folder) == 0) ==> result.code == 0
+    ensures ((len(folder) > 0 && len(folder) <= 8192 && (forall j in 0..len(folder): folder[j] != 0)) && name_string && (len(name) <= 300) && (action == 21 || action == 22)) ==> result.code == 1
+    ensures ((len(folder) > 0 && len(folder) <= 8192 && (forall j in 0..len(folder): folder[j] != 0)) && name_string && (len(name) <= 300) && (action == 23) && (from_type == 0 || (from_type == 1 && (len(from_name) <= 300)))) ==> result.code == 2
+    ensures result.code == 2 ==> result.keep_from == (from_type == 1)
+    ensures !(action == 21 || action == 22 || action == 23) ==> result.code == 0
+    ensures !result.keep_step
+    ensures !result.keep_turn
+    ensures result.code == 0 ==> !result.keep_from
+{
+    if !(path_ok(folder) && name_string && branch_name_ok(name)) { return verdict(0, false, false, false); }
+    if action == 21 || action == 22 { return verdict(1, false, false, false); }
+    if action == 23 && (from_type == 0 || (from_type == 1 && branch_name_ok(from_name))) { return verdict(2, false, false, from_type == 1); }
+    return verdict(0, false, false, false);
+}
+
