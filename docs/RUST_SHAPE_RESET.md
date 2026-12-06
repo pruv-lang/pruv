@@ -711,6 +711,8 @@ Tightened after the debate (`0d3535db`):
 - e78 LMAP-LX..LZ, MG..MI, MM..MO bench/l3 ports (incl. turnsegment, githeadin, keptpathin, resetfacts, folderwake, wsindexplan, sharesweep); cases diff 0 on both back ends; LMAPLY-P1 (turnsegment rs/llvm 14.5x) and LMAPMI-P1 (resetfacts 2.4x) go to LG-LLVM-DEBT-4.
 - e77 fix: r6e_31h_not_array expects immutable after LG-ELEMVIEW (e76 CI red on spec_trace).
 - e78 LMAP-MJ..MR bench/l3 ports (handoffdraft, enginepathin, uploadnames, filetargetin, browsereffect, memorypin); cases diff 0 on both back ends; smoke rows LMAPML-P1, LMAPMP-P1, LMAPMQ-P1, LMAPMR-P1 owed to REMEAS; LMAPMP-G1 (`str == str` rejected).
+- e79 LG-LLVM-DEBT-4: sealed-record Vec<String> fields cross the llvm entry as PruvStrings (O(1) read/take/result), taken Vec<String> params move host buffers; LMAPLY-P1 fix in, owed to REMEAS; LMAPMI-P1 split into LGD4-F1 (by-value append, lane F) and LGD4-I1 (R-7-7 inline budget).
+- e79 LMAP-MS..NG bench/l3 ports (sandboxclass, agyrules, resetgate, autoupdategate, chainstop, localmodelin, transferchoice, keepalivegate, procterm, webheaders, oidcclaims, aclreport, codexlogin, scriptreason, syncvault); cases diff 0 on both back ends; smoke rows LMAPMY-P1, LMAPMZ-P1, LMAPNA-P1, LMAPNB-P1, LMAPNC-P1, LMAPNF-P1 owed to REMEAS / LG-LLVM-DEBT-5.
 
 ## 9. Toward replacing Lair
 
