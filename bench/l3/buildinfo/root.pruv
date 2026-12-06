@@ -1,0 +1,96 @@
+pub fn root_verdict(dist_name: str, app_name: str) -> i64
+  ensures string_eq(dist_name, "dist") && string_eq(app_name, "app") ==> result == 1
+  ensures !(string_eq(dist_name, "dist") && string_eq(app_name, "app")) ==> result == 0
+{
+  if string_eq(dist_name, "dist") && string_eq(app_name, "app") { return 1; }
+  return 0;
+}
+
+pub fn build_verdict(flags: i64, release: i64, store: i64) -> i64
+  requires 0 <= flags && flags <= 2
+  ensures flags == 0 ==> result == 0
+  ensures flags == 2 && release >= 1 && store >= 0 ==> result == 1
+  ensures flags != 0 && (flags != 2 || release < 1 || store < 0) ==> result == 2
+{
+  if flags == 0 { return 0; }
+  if flags == 2 && release >= 1 && store >= 0 { return 1; }
+  return 2;
+}
+
+fn forward(s: str, start: usize, slash: bool) -> usize
+  requires start <= len(s)
+  ensures start <= result && result <= len(s)
+  ensures result < len(s) ==> (s[result] == 47) != slash
+  ensures forall k in i64(start)..i64(result): (s[k] == 47) == slash
+{
+  let mut at: usize = start;
+  while at < len(s) && ((s[at] == 47) == slash)
+    invariant start <= at && at <= len(s)
+    invariant forall k in i64(start)..i64(at): (s[k] == 47) == slash
+    decreases len(s) - at
+  {
+    at = at + 1;
+  }
+  return at;
+}
+
+fn backward(s: str, end: usize, slash: bool) -> usize
+  requires end <= len(s)
+  ensures result <= end
+  ensures result > 0 ==> (s[result - 1] == 47) != slash
+  ensures forall k in i64(result)..i64(end): (s[k] == 47) == slash
+{
+  let mut at: usize = end;
+  while at > 0 && ((s[at - 1] == 47) == slash)
+    invariant at <= end && end <= len(s)
+    invariant forall k in i64(at)..i64(end): (s[k] == 47) == slash
+    decreases at
+  {
+    at = at - 1;
+  }
+  return at;
+}
+
+fn is_versions(s: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(s)
+  ensures result == (hi - lo == 8 && s[lo] == 118 && s[lo + 1] == 101 &&
+    s[lo + 2] == 114 && s[lo + 3] == 115 && s[lo + 4] == 105 &&
+    s[lo + 5] == 111 && s[lo + 6] == 110 && s[lo + 7] == 115)
+{
+  return hi - lo == 8 && s[lo] == 118 && s[lo + 1] == 101 &&
+    s[lo + 2] == 114 && s[lo + 3] == 115 && s[lo + 4] == 105 &&
+    s[lo + 5] == 111 && s[lo + 6] == 110 && s[lo + 7] == 115;
+}
+
+pub fn install_split(root: str) -> i64
+  ensures -1 <= result && result <= len(root)
+  ensures len(root) < 10 ==> result == -1
+  ensures string_eq(root, "versions/x") ==> result == 0
+  ensures string_eq(root, "/versions/x") ==> result == 1
+  ensures string_eq(root, "//versions/x") ==> result == 2
+{
+  let running_end: usize = backward(root, len(root), true);
+  let running_start: usize = backward(root, running_end, false);
+  let versions_end: usize = backward(root, running_start, true);
+  let versions_start: usize = backward(root, versions_end, false);
+  if !is_versions(root, versions_start, versions_end) { return -1; }
+  if versions_start <= 2 && root[0] == 47 { return i64(versions_start); }
+  if versions_start == 0 { return 0; }
+  return i64(versions_start - 1);
+}
+
+pub fn current_target(target: str) -> i64
+  ensures result == -1 || (9 <= result && result < len(target))
+  ensures len(target) < 10 ==> result == -1
+  ensures string_eq(target, "versions/x") ==> result == 9
+  ensures string_eq(target, "/versions//x/") ==> result == 11
+{
+  let first: usize = forward(target, 0, true);
+  let first_end: usize = forward(target, first, false);
+  if !is_versions(target, first, first_end) { return -1; }
+  let second: usize = forward(target, first_end, true);
+  let second_end: usize = forward(target, second, false);
+  let tail: usize = forward(target, second_end, true);
+  if second == second_end || tail != len(target) { return -1; }
+  return i64(second);
+}
