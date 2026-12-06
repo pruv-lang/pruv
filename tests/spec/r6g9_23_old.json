@@ -1,0 +1,22 @@
+{
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "79"
+    ],
+    "alloc_balance": true,
+    "gen_contains": [
+      "::std::mem::replace("
+    ]
+  }
+}

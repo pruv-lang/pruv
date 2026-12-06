@@ -1324,7 +1324,7 @@ pub struct FnVerifier<'a> {
     /// G4 A1: the file tag of the function being proved (0 in legacy mode). A function of an explicit-mode program has a
     /// nonzero tag, so `fn_tag != 0` is the explicit visibility mode (Python `s.explicit`); legacy programs keep tag 0.
     pub(crate) fn_tag: u32,
-    /// G5 A1 (`s.snap`): immutable entry snapshots of inout array and struct parameters; separate from the current
+    /// G5 A1 (`s.snap`): immutable entry snapshots of inout parameters; separate from the current
     /// environment. Empty for a function without inout parameters.
     pub(crate) snap: Env,
     iter_places: Vec<Expr>,
@@ -4895,6 +4895,7 @@ impl<'a> FnVerifier<'a> {
                 let string_source = string_view && match &x.args[0] {
                     Expr::Var(v) => matches!(v.ty.as_deref(), Some("str" | "string")),
                     Expr::FieldAccess(f) => matches!(f.ty.as_deref(), Some("str" | "string")),
+                    Expr::Call(c) => c.name == "vec_get" && c.ty.as_deref() == Some("str"),
                     _ => false,
                 };
                 let range_code = if string_source { "string_slice_range" } else { "index_oob" };
@@ -8663,7 +8664,12 @@ impl<'a> FnVerifier<'a> {
         self.snap = Env(f
             .params
             .iter()
-            .filter(|p| p.mode_pos.is_some() && (GType::from_key(&p.ty).is_array() || GType::from_key(&p.ty).is_fixed() || p.ty.starts_with("vecdeque<") || intwidth::of(&p.ty).is_some() || p.ty == "bool" || matches!(self.inv_decls.get(&p.ty), Some(ast::TypeDecl::Struct(s)) if s.tparams.is_empty())))
+            .filter(|p| {
+                let ty = GType::from_key(&p.ty);
+                p.mode_pos.is_some() && (ty.is_array() || ty.is_fixed() || ty.is_vector()
+                    || intwidth::of(&p.ty).is_some() || p.ty == "bool"
+                    || matches!(self.inv_decls.get(&p.ty), Some(ast::TypeDecl::Struct(s)) if s.tparams.is_empty()))
+            })
             .map(|p| (p.name.clone(), env.get(&p.name).clone()))
             .collect());
         let mut st = State::new(env.clone(), pc);

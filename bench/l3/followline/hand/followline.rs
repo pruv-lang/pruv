@@ -59,17 +59,17 @@ pub fn resolve(ids: &[String], reference: &str) -> i64 {
     found
 }
 
-fn origin_of<'a>(id: &'a str, retry_of: &'a str, has_retry: bool) -> &'a str {
-    if has_retry { return retry_of; }
-    id
+fn origin_of<'a>(ids: &'a [String], retry_of: &'a [String], has_retry: &[bool], i: usize) -> &'a str {
+    if has_retry[i] { return &retry_of[i]; }
+    &ids[i]
 }
 
 pub fn next_attempt(ids: &[String], retry_of: &[String], has_retry: &[bool], attempts: &[i64], prior: i64) -> i64 {
-    let origin = origin_of(&ids[prior as usize], &retry_of[prior as usize], has_retry[prior as usize]);
+    let origin = origin_of(ids, retry_of, has_retry, prior as usize);
     let mut top = first_attempt();
     let mut i = 0;
     while i < ids.len() {
-        if origin_of(&ids[i], &retry_of[i], has_retry[i]) == origin && attempts[i] > top {
+        if origin_of(ids, retry_of, has_retry, i) == origin && attempts[i] > top {
             top = attempts[i];
         }
         i += 1;
@@ -99,7 +99,7 @@ pub fn superseded(ids: &[String], retry_of: &[String], has_retry: &[bool], follo
     let mut i = 0;
     while i < ids.len() {
         if has_followup[i] { done.insert(owned_key(&followup_of[i])); }
-        let origin = origin_of(&ids[i], &retry_of[i], has_retry[i]);
+        let origin = origin_of(ids, retry_of, has_retry, i);
         let mut previous = 0;
         if let Some(value) = top.get(origin) { previous = *value; }
         if attempts[i] > previous { previous = attempts[i]; }
@@ -108,7 +108,7 @@ pub fn superseded(ids: &[String], retry_of: &[String], has_retry: &[bool], follo
     }
     i = 0;
     while i < ids.len() {
-        let origin = origin_of(&ids[i], &retry_of[i], has_retry[i]);
+        let origin = origin_of(ids, retry_of, has_retry, i);
         let mut previous = 0;
         if let Some(value) = top.get(origin) { previous = *value; }
         if previous > attempts[i] { done.insert(owned_key(&ids[i])); }
@@ -131,14 +131,14 @@ fn latest_with_flags(ids: &[String], retry_of: &[String], has_retry: &[bool], fo
     let mut steps = 0;
     while steps < ids.len() && flags[latest] {
         let id: &str = &ids[latest];
-        let origin = origin_of(&ids[latest], &retry_of[latest], has_retry[latest]);
+        let origin = origin_of(ids, retry_of, has_retry, latest);
         let mut next = -1;
         let mut i = 0;
         while i < ids.len() {
             let other: &str = &followup_of[i];
             if !seen.contains(ids[i].as_str()) &&
                 ((has_followup[i] && other == id) ||
-                 (origin_of(&ids[i], &retry_of[i], has_retry[i]) == origin && attempts[i] > attempts[latest])) {
+                 (origin_of(ids, retry_of, has_retry, i) == origin && attempts[i] > attempts[latest])) {
                 next = i as i64;
                 break;
             }

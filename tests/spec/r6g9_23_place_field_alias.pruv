@@ -1,0 +1,5 @@
+// spec: R-6g9-23 reject
+struct Flat { kinds: Vec<i64>, marker: i64 }
+fn f(inout flat: Flat) -> () {
+  flat.kinds[0] = flat.marker;
+}

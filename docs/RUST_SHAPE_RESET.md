@@ -694,6 +694,12 @@ Tightened after the debate (`0d3535db`):
 - e70 LMAP-LG bench/l3/budgetcard: budget bar / work card decisions (23 entries), 10,804 cases x 2 seeds 0 unexplained on both back ends, mutants 4/4; smoke rs/llvm visible_parts M 1.84x (LMAPLG-P1), toggle_card_plan L 1.54x (LMAPLG-P2), owed to REMEAS-n.
 - e70 LMAP-LH bench/l3/pkgmanifest: package-manifest.ts verdicts, structure 0 diff, 2,377 cases 0 unexplained on both back ends, mutants 16/16; smoke rs/llvm item_errors / walk_errors up to 2.09x (LMAPLH-P1, LGBK-L1), owed to REMEAS-n.
 - e70 REMEAS-8 (partial): PC Linux K=5 on 13 smoke folders (panespec..crsession); cells above 1.5x all on existing rows (LMAPFU-P1, LMAPFW-P1, LMAPGC-P1); applogtext L timed out; rest goes to REMEAS-9.
+- e71 LMAP-LI bench/l3/keymenu (Lair 8bd72631 renderer keybindings buildTable / commandsOnAccelerator): rs/rust + rs/llvm 760/760, mutants 4/4; smoke only, owed to REMEAS-n (max rs/rust 1.39x, rs/llvm 2.38x commands_on miss, LMAPLI-P1).
+- e71 LMAP-LJ bench/l3/gitzparse (Lair 8bd72631 checkpoints.ts refPart verdict, parseNames, diff name-status / numstat, listTree): 3,159 cases 0 unexplained on both back ends, mutants 5/5, structure diff 0; smoke only, rs/llvm tree-L 1.9x (LGBK-L1 / LMAPKN-P1, LMAPLJ-P1) owed to REMEAS-n.
+- e71 LMAP-LK bench/l3/recoverypick: recovery-view.ts account pick, recovery-card verdicts and repaint time set, structure diff 0, 18,333 cases 0 differences on rs/rust and rs/llvm, mutants 6/6; smoke (PC Linux) max 1.27x; contract gaps LMAPLK-C1; owed to REMEAS-n.
+- e71 LG-ELEMVIEW: R-6g9-23 Vec element views and places - `-> ref str from(v)` returning a Vec<String> element view, `old(v)` on inout Vec params, `v[i] = e` / `s.f[i] = e` for Vec<i64>/Vec<bool>. Ported asyncreply, followline, flatyaml. LMAPGI-G1 / LMAPBC-G1 (code) / LMAPBF-G1 (part) fix in, owed to REMEAS-2; LMAPGN-G1 and Vec<String> element assignment open.
+- e71 LMAP-LL bench/l3/phonepatch: phone patch planning ported; 5,366 cases 0 differences on both back ends (PC Linux), mutants 3/3; smoke rs/rust <= 1.07x, rs/llvm turns_plan L 4.16x (LGBK-L1, LMAPLL-P1); owed to REMEAS-n.
+- e71 LMAP-LM bench/l3/changesinput: changes.ts request field-shape verdicts, structure 0 diff, 1,744 cases 0 unexplained on both back ends, mutants 3/3; smoke max rs/rust 1.17x (push tiny), rs/llvm 1.14x (entries_ok M), owed to REMEAS-n.
 
 ## 9. Toward replacing Lair
 

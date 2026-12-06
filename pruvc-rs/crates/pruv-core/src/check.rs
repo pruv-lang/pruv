@@ -1716,6 +1716,25 @@ fn elem_type(at: &GType) -> GType {
 }
 
 impl Checker {
+    fn scalar_vec_store_type(s: &IndexAssign, ty: &GType) -> Res<Option<GType>> {
+        if ty.name != "vec" || ty.owner.is_some() {
+            return Ok(None);
+        }
+        let [elem] = ty.args.as_slice() else { return Ok(None) };
+        if *elem != i64t() && *elem != boolt() {
+            return Err(terr(s.line, s.col, "inout_argument",
+                "vector element assignment requires Vec<i64> or Vec<bool>", ""));
+        }
+        for operand in [&s.index, &s.value] {
+            if mentions(operand, &s.name) {
+                return Err(terr(operand.line(), operand.col(), "inout_alias",
+                    format!("an operand of a vector element assignment may not mention {}", s.name),
+                    "compute the operand in a local first"));
+            }
+        }
+        Ok(Some(elem.clone()))
+    }
+
     /// R-6t-4c: a `[u8]` / `[u16]` element read is i64-typed; stored into a u8 / u16 place it is
     /// rewritten to the cast `u8(a[i])` / `u16(a[i])`, whose range the element facts prove.
     fn narrow_elem_read(value: &mut Expr, want: &GType, scope: &Scope) {
@@ -5531,14 +5550,15 @@ impl Checker {
                         "build a new str with substr() or copy() instead",
                     ));
                 }
-                if !(cur.args.is_empty() && crate::typeinfo::is_array_name(&cur.name)) && !cur.is_fixed() {
+                let vec_elem = Self::scalar_vec_store_type(s, &cur)?;
+                if vec_elem.is_none() && !(cur.args.is_empty() && crate::typeinfo::is_array_name(&cur.name) || cur.is_fixed()) {
                     return Err(terr(s.line, s.col, "not_array", format!("{} is not an array", place), ""));
                 }
                 if !v.mutable && !matches!(v.kind, "inout" | "map_inout") {
                     return Err(terr(s.line, s.col, "immutable", format!("{} is not mutable", s.name), Self::immutable_fix(v.kind)));
                 }
                 self.expect_index(&mut s.index, scope, false)?;
-                let want_val = elem_type(&cur);
+                let want_val = vec_elem.unwrap_or_else(|| elem_type(&cur));
                 self.expect(&mut s.value, &want_val, scope, false, None)?;
                 if Self::is_iteration_binder(&s.value, scope) {
                     self.own(&s.value, scope)?;
@@ -5557,7 +5577,8 @@ impl Checker {
                         "build a new str with substr() or copy() instead",
                     ));
                 }
-                if !v.ty.is_array() && !v.ty.is_fixed() {
+                let vec_elem = Self::scalar_vec_store_type(s, &v.ty)?;
+                if vec_elem.is_none() && !v.ty.is_array() && !v.ty.is_fixed() {
                     return Err(terr(s.line, s.col, "not_array", format!("{} is not an array", s.name), ""));
                 }
                 if !v.mutable && v.kind != "inout" {
@@ -5572,7 +5593,7 @@ impl Checker {
                 }
                 self.expect_index(&mut s.index, scope, false)?;
                                 // G2 A5: stored value is bool for a bool array; G3: exactly T for a [T]
-                let want_val = elem_type(&v.ty);
+                let want_val = vec_elem.unwrap_or_else(|| elem_type(&v.ty));
                 Self::narrow_elem_read(&mut s.value, &want_val, scope);
                 self.expect(&mut s.value, &want_val, scope, false, None)?;
                 if Self::is_iteration_binder(&s.value, scope) {
@@ -7372,12 +7393,19 @@ impl Checker {
                     return Err(terr(x.line, x.col, "arity", format!("subview takes 3 argument(s), got {}", x.args.len()), ""));
                 }
                 let source_is_place = place_root(&x.args[0]).is_some();
+                let string_element = string_view && matches!(&x.args[0], Expr::Call(call)
+                    if call.name == "vec_get" && !self.funcs.contains_key("vec_get")
+                        && call.targs.as_ref().is_some_and(|args| args.len() == 1 && args[0].name == "string"));
                 self.in_view = true;
                 let r = (|| -> Res<()> {
                     // Check the source first so a nested view is reported where it is.
                     if string_view {
-                        let got = self.expr(&mut x.args[0], scope, c)?;
-                        if !source_is_place {
+                        let got = if string_element {
+                            self.text_expr(&mut x.args[0], scope, c)?
+                        } else {
+                            self.expr(&mut x.args[0], scope, c)?
+                        };
+                        if !source_is_place && !string_element {
                             return Err(Self::view_context(x));
                         }
                         if got != GType::array_u8() && !(string_key && got.to_key() == "string") {
@@ -7386,7 +7414,7 @@ impl Checker {
                     } else {
                         self.expect(&mut x.args[0], ty, scope, c, None)?;
                     }
-                    if !source_is_place {
+                    if !source_is_place && !string_element {
                         return Err(Self::view_context(x));
                     }
                     if string_view {
@@ -9360,6 +9388,15 @@ impl Checker {
         if e.args.len() != 2 {
             return Err(terr(line, col, "arity", format!("{} takes 2 argument(s), got {}", n, e.args.len()), ""));
         }
+        for arg in e.args.iter().take(if n == "swap" { 2 } else { 1 }) {
+            if let Expr::InoutArg(arg) = arg {
+                let (base, path) = field_place(&arg.expr);
+                if !path.is_empty() && matches!(base, Expr::Index(_)) {
+                    return Err(terr(arg.line, arg.col, "inout_argument",
+                        "fields of indexed elements are not inout places", ""));
+                }
+            }
+        }
         let element = |a: &Expr| matches!(a, Expr::InoutArg(x) if matches!(&*x.expr, Expr::Index(_)));
         if element(&e.args[0]) || (n == "swap" && element(&e.args[1])) {
             return self.mem_index_call(e, scope);
@@ -9949,7 +9986,9 @@ impl Checker {
         let Expr::Var(root) = base else { return Err(bad_operand()) };
         let entry = scope.get(&root.name).filter(|x| {
             // LB6 OS (R-6g5-4): a whole scalar inout also has an entry value
-            x.kind == "inout" && (!root_field && (x.ty.is_array() || x.ty.is_fixed() || x.ty.name == "vecdeque")
+            let vector_param = x.ty.name == "vecdeque"
+                || x.ty.is_vector() && self.cur_params.contains(&root.name);
+            x.kind == "inout" && (!root_field && (x.ty.is_array() || x.ty.is_fixed() || vector_param)
                 || self.plain_struct(&x.ty).is_some()
                 || whole && (x.ty.int_width().is_some() || x.ty == boolt()))
         }).ok_or_else(bad_operand)?;
@@ -9972,7 +10011,7 @@ impl Checker {
         let checked = self.expr(&mut lowered, scope, true);
         // Ordinary len also accepts strings and collections, which are excluded here.
         if let Expr::Call(c) = &lowered {
-            if len && expr_ty(&c.args[0]).as_deref().is_some_and(|ty| { let t = GType::from_key(ty); !t.is_array() && !t.is_fixed() && t.name != "vecdeque" }) {
+            if len && expr_ty(&c.args[0]).as_deref().is_some_and(|ty| { let t = GType::from_key(ty); !t.is_array() && !t.is_fixed() && !t.is_vector() }) {
                 return Err(bad_operand());
             }
         }
@@ -10367,7 +10406,11 @@ impl Checker {
         let is_builtin = matches!(n.as_str(), "len" | "alloc" | "copy" | "print" | "is_char_boundary" | "substr" | "utf8_valid" | "utf8_valid_span" | "str_from_utf8" | "truncate" | "eq_range" | "find_byte" | "floor_char_boundary" | "resize" | "copy_range" | "copy_within" | "arr_reserve" | "arr_push" | "arr_append" | "arr_truncate" | "arr_sort" | "arr_binary_search" | "subview" | "str_into_bytes" | "str_bytes" | "div_euclid" | "rem_euclid" | "trailing_zeros")
             || is_bit_builtin(&n)
             || is_word_builtin(&n);
-        let is_old = n == "old" && self.uses_inout && !self.funcs.contains_key(&n); // G5 A0: contextual builtin
+        // Diagnose old(v) on a read vector even in a program without inout. An ordinary
+        // function named old in such a program still takes precedence (G5 A0).
+        let is_old = n == "old" && !self.funcs.contains_key(&n)
+            && (self.uses_inout || matches!(e.args.first(), Some(Expr::Var(v))
+                if scope.get(&v.name).is_some_and(|entry| entry.ty.is_vector())));
         if targs.is_some() && !self.funcs.contains_key(&n) && (is_builtin || contract_only(&n).is_some() || is_old) {
             return Err(terr(line, col, "type_arity", format!("builtin {} takes no type arguments", n), "remove the `::<...>`"));
         }

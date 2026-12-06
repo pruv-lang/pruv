@@ -261,17 +261,6 @@ fn item_id_json(kind: str, item_id: str, index: i64) -> String ! alloc
   return move id;
 }
 
-// the trimmed answer `answer[lo..hi]` as a JSON string body (the slice is taken here: a Vec<String> element is passed
-// whole)
-fn push_answer(take out: String, answer: str, lo: i64, hi: i64) -> String ! alloc
-  requires 0 <= lo && lo <= hi && hi <= len(answer)
-  requires is_char_boundary(answer, lo) && is_char_boundary(answer, hi)
-  requires len(out) + 6 * (hi - lo) + 8 <= TEXT_MAX
-  ensures len(result) >= len(out) + (hi - lo) && len(result) <= len(out) + 6 * (hi - lo)
-{
-  return push_json_text(move out, subview(answer, lo, hi));
-}
-
 // buildAsyncReply: one `{"answer","question","questionItemId"}` row per entry with a non-blank answer, the rows as a
 // JSON array between OPEN and CLOSE lines; '' when no row is left.
 pub fn build_async_reply(item_ids: Vec<String>, indexes: Vec<i64>, questions: Vec<String>, answers: Vec<String>) -> String ! alloc
@@ -288,8 +277,9 @@ pub fn build_async_reply(item_ids: Vec<String>, indexes: Vec<i64>, questions: Ve
     invariant (rows == 0) == (len(out) == 0)
     decreases len(answers) - k
   {
-    let lo: i64 = trim_lo(vec_get::<String>(answers, k));
-    let hi: i64 = trim_hi(vec_get::<String>(answers, k), lo);
+    let answer: ref str = vec_get::<String>(answers, k);
+    let lo: i64 = trim_lo(answer);
+    let hi: i64 = trim_hi(answer, lo);
     if lo < hi {
       // the room guard (never taken below 2^40 bytes; the hand has no such check)
       let lq: i64 = len(vec_get::<String>(questions, k));
@@ -305,7 +295,7 @@ pub fn build_async_reply(item_ids: Vec<String>, indexes: Vec<i64>, questions: Ve
         out = string_push_char(move out, 44);
       }
       out = string_push_str(move out, "{\"answer\":\"");
-      out = push_answer(move out, vec_get::<String>(answers, k), lo, hi);
+      out = push_json_text(move out, subview(answer, lo, hi));
       out = string_push_str(move out, "\",\"question\":\"");
       let question: String = clip_question(vec_get::<String>(questions, k));
       out = push_json_text(move out, question);

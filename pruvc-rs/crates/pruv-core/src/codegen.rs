@@ -1269,6 +1269,14 @@ fn direct_elem(t: &str) -> Option<GType> {
     fixed_key(t)?.fixed_parts().map(|(e, _)| e.clone())
 }
 
+fn direct_store_elem(t: &str) -> Option<GType> {
+    match t {
+        "vec<i64>" => Some(GType::i64()),
+        "vec<bool>" => Some(GType::bool()),
+        _ => direct_elem(t),
+    }
+}
+
 /// The array element type name of the expression ("i64" if it is not an array).
 /// R-6f-14: the P3 prefilter view of a quantifier. A `-` over an integer literal becomes the negated literal, and a
 /// variable of type `Vec<i64>` reads as a plain i64 array (both index as `x[k]` and have `x.len()`), so fast_forall and
@@ -2505,7 +2513,7 @@ impl<'a> Gen<'a> {
             if let Some(t)=self.closure_type(f,p){return t}
             let ty = if p.borrowed_keys {
                 format!("&{}", Self::key_table_rty(&p.ty, "&str"))
-            } else if f.borrowed_result && crate::borrowed::table_type(&f.ret) && p.ty == "vec<string>" && f.borrow_from.as_ref().is_some_and(|from| from.contains(&p.name)) {
+            } else if crate::borrowed::lends_string_vec(f, &p.name) {
                 "&[::std::string::String]".into()
             } else if p.mode_pos.is_some() {
                 // G5 A2: resizable arrays borrow the Vec; other arrays borrow its slice
@@ -5401,7 +5409,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 let v = self.e(&x.value)?;
                 let place = format!("{}.{}", x.name, x.fields.join("."));
                 let fty = self.field_path_ty(&x.name, &x.fields);
-                if let Some(elem) = fty.as_deref().and_then(direct_elem) {
+                if let Some(elem) = fty.as_deref().and_then(direct_store_elem) {
                     let elem = rty_g(&elem, false);
                     let text = if self.verified {
                         format!("{{ let pruv_i: i64 = {i}; let pruv_x: {elem} = {v}; unsafe {{ *{place}.get_unchecked_mut(pruv_i as usize) = pruv_x; }} }}")
@@ -5432,9 +5440,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 };
                 self.emit(ind, &text);
             }
-            Stmt::IndexAssign(x) if self.vars.get(&x.name).and_then(|t| direct_elem(t)).is_some() => {
+            Stmt::IndexAssign(x) if self.vars.get(&x.name).and_then(|t| direct_store_elem(t)).is_some() => {
                 // P7-1: index and value first, then the store (the value may read the array)
-                let elem = rty_g(&direct_elem(&self.vars[&x.name]).unwrap(), false);
+                let elem = rty_g(&direct_store_elem(&self.vars[&x.name]).unwrap(), false);
                 let v = |s: &mut Self| s.e(&x.value);
                 if self.verified {
                     let i = self.idx_usize(&x.index)?;

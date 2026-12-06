@@ -1,0 +1,5 @@
+// spec: R-6g9-23 reject
+fn f() -> () ! alloc {
+  let mut v: Vec<ref str> = vec_new::<ref str>();
+  let old: i64 = replace(inout v[0].field, 1);
+}

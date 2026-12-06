@@ -53,6 +53,17 @@ pub(crate) fn table_type(ty: &str) -> bool {
     ty.starts_with("hashmap<string,") || ty == "hashset<string>"
 }
 
+fn vec_string(ty: &str) -> bool {
+    matches!(ty, "vec<string>" | "Vec<String>")
+}
+
+/// R-6g9-22 and R-6g9-23 lend read Vec<String> parameters as slices.
+pub(crate) fn lends_string_vec(f: &Function, name: &str) -> bool {
+    f.borrowed_result && (f.ret == "str" || table_type(&f.ret))
+        && f.borrow_from.as_ref().is_some_and(|from| from.iter().any(|n| n == name))
+        && f.params.iter().any(|p| p.name == name && vec_string(&p.ty))
+}
+
 pub(crate) fn key_table(l: &Let) -> bool { l.borrowed && table_type(&l.ty) }
 
 pub(crate) fn key_call(c: &Call) -> bool {
@@ -402,7 +413,9 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
                         }
                         continue;
                     }
-                    if p.take || !(is_view_base(&p.ty) || (table_type(&f.ret) && matches!(p.ty.as_str(), "vec<string>" | "Vec<String>") && p.mode_pos.is_none()) || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
+                    let read_vec = (f.ret == "str" || table_type(&f.ret))
+                        && vec_string(&p.ty) && p.mode_pos.is_none();
+                    if p.take || !(is_view_base(&p.ty) || read_vec || (borrowing.contains(&p.ty) && p.mode_pos.is_none())) {
                         return Err(signature(f.line, f.col));
                     }
                 }
@@ -433,19 +446,15 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         for e in f.decreases.iter().chain(&f.cost) {
             table_uses(e, &names, &functions)?;
         }
-        // R-6g9-22: a `from` Vec<String> parameter of a table result is a Rust `&'a [String]`; it reaches another
-        // user function only as the same kind of parameter.
-        let slice_param = |g: &Function, n: &str| g.borrowed_result && table_type(&g.ret)
-            && g.borrow_from.as_ref().is_some_and(|from| from.iter().any(|x| x == n))
-            && g.params.iter().any(|p| p.name == n && matches!(p.ty.as_str(), "vec<string>" | "Vec<String>"));
+        // A lent Vec slice can be forwarded to another lent slice parameter.
         let mut bad = None;
         let mut visit = |n: Node<'_>| {
             let Node::Expr(Expr::Call(c)) = n else { return };
             let Some(callee) = functions.get(c.name.as_str()) else { return };
             for (i, a) in c.args.iter().enumerate() {
                 if let Expr::Var(v) = a {
-                    if bad.is_none() && slice_param(f, &v.name)
-                        && !callee.params.get(i).is_some_and(|q| slice_param(callee, &q.name)) {
+                    if bad.is_none() && lends_string_vec(f, &v.name)
+                        && !callee.params.get(i).is_some_and(|q| lends_string_vec(callee, &q.name)) {
                         bad = Some((v.line, v.col));
                     }
                 }

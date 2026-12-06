@@ -1269,7 +1269,8 @@ fn tree_count(t: Tree) -> i64
   `map_contains`, `set_contains` or `set_remove` (looked up by `&str`, no copy), as the inserted key of a
   borrowed-key table (R-6g9-22), as an operand of `string_eq`,
   `len` or `str_bytes`, as a `ref str` view value (the pushed value of `vec_push::<ref str>(inout parts, ...)`, the
-  separator of `vec_join::<ref str>(parts, ...)`, R-6g9-10), or as the value of a borrowed local `let e: ref str = vec_get::<String>(P, i)`. Every other use, including an owned
+  separator of `vec_join::<ref str>(parts, ...)`, R-6g9-10), as the value of a borrowed local `let e: ref str = vec_get::<String>(P, i)`, or as the returned value (directly or as
+  the source of a returned `subview`) of a function whose `from` list names `P` (R-6g9-23). Every other use, including an owned
   `String` or `str` local (`let e: str = vec_get::<String>(P, i)`) and an owned argument, is
   `type/foreign_owned_type`.
   The borrowed local has the element's value (the same length and bytes the verifier reads for `vec_get`); the range
@@ -2696,6 +2697,8 @@ set_at(inout w, 0, 7);
   a parameter is its entry value; in `ensures` an `inout` parameter is its final value. `len(a) == len(old(a))` is
   always known for an `inout` parameter whose length the callee cannot change. If the callee can change the length,
   only `ensures` relate `len(a)` and `len(old(a))`. `old` is a proof object: no copy, no run-time check. Arrays still cannot be compared with `==`.
+  For an `inout v: Vec<T>` parameter, `old(v)`, `len(old(v))` and `old(v)[k]` use the entry contents
+  and length under R-6g9-23.
 - **Frame.** After `f(inout a, ...)` the caller knows only what `f`'s `ensures` says about `a`: fresh contents, and the
   same length when the callee cannot change it. An unconstrained element is arbitrary, even if the body never writes it, so state the frame
   (`k != i ==> a[k] == old(a)[k]`). Other variables keep their values. The `requires` are proved on the pre-call
@@ -3545,6 +3548,7 @@ borrowed value is live.
   alias and same-`Vec` rules. An element of any other `Vec<T>` or of a `VecDeque<S>` is
   `type/inout_argument`. Change an owned-aggregate element through a `vec_at_mut` arm, or move the
   front element of a `VecDeque<S>` out with `vec_pop_front`.
+  R-6g9-23 also admits `P = e;` for `Vec<i64>` and `Vec<bool>` elements, including vectors stored in struct fields.
   - *Proof.* Here `old` is the value just before the call. After `swap`, `P == old(Q)` and `Q == old(P)` (lengths and bytes of owned values included); after
     `replace`, the result is `old(P)` and `P == e`. There is no obligation of its own; a refined local passed as a place must satisfy its range after the call
     (`verify/refinement_assign`, as for any `inout` argument). An element place stores into the array: each index
@@ -3778,6 +3782,40 @@ borrowed value is live.
     [arm binder](tests/spec/r6g9_22_arm_name.pruv),
     [decreases](tests/spec/r6g9_22_decreases_targ.pruv), [exact spelling](tests/spec/r6g9_22_type_case.pruv),
     [f64, bool and u8 values](tests/spec/r6g9_22_values.pruv).
+
+- R-6g9-23 **Vector element views, writes and entry snapshots.** A function returning `ref str` can list a read `Vec<String>`
+  parameter in `from`. It can return `vec_get::<String>(v, i)`, a `ref str` local bound to that element,
+  or a `subview` of either. A view of a local vector cannot escape (`type/borrow_escape`).
+  Listing an `inout` or `take` vector, or a vector of another element type, gives `type/borrow_signature`.
+  The result borrows the caller's argument root through its last use. Writing, moving or passing that
+  root as `inout` while the view lives gives `type/borrow_conflict`.
+  The verifier checks the element index at the read, models the text as the selected element's bytes and
+  length, and uses the callee's ensures for the fresh result at a call. Rust lends `&'a [String]` and
+  returns `&'a str`. LLVM returns the element's pointer and length. Both borrow the bytes in place.
+  Tests include [returned views](tests/spec/r6g9_23_views.pruv), [local escape](tests/spec/r6g9_23_escape.pruv),
+  [live view](tests/spec/r6g9_23_live.pruv), [inout source](tests/spec/r6g9_23_inout_from.pruv),
+  [take source](tests/spec/r6g9_23_take_from.pruv), [wrong element type](tests/spec/r6g9_23_nonstring_from.pruv),
+  [out-of-range read](tests/spec/r6g9_23_view_oob.pruv) (`verify/call_requires` at the `vec_get`), and the
+  [unchecked out-of-range read](tests/spec/r6g9_23_view_nocheck.pruv) that stops at run time (exit 101) under `--no-verify`.
+  For an `inout v: Vec<T>` parameter, `old(v)` freezes the verifier's element array and length at function
+  entry. `len(old(v))` and `old(v)[k]` read that snapshot in ensures, invariants and asserts.
+  Using `old(v)` in executable code gives `type/old_context`. Applying it to a read parameter
+  gives `type/old_argument`. Tests cover the [entry snapshot](tests/spec/r6g9_23_old.pruv),
+  the [entry length](tests/spec/r6g9_23_old_len.pruv),
+  a [false postcondition](tests/spec/r6g9_23_old_wrong.pruv), the [executable context](tests/spec/r6g9_23_old_context.pruv),
+  and the [read parameter](tests/spec/r6g9_23_old_argument.pruv).
+  Assignment places for `Vec<i64>` and `Vec<bool>` have the grammar `P ::= v[i] | s.f[i]`, where `f`
+  may be a struct field path and the root is a `let mut` local or an `inout` parameter.
+  An index or value that mentions the root gives `type/inout_alias`, a live view gives
+  `type/borrow_conflict`, and a read parameter or immutable local gives `type/immutable`.
+  A field of an indexed element is rejected as an `inout` argument (`type/inout_argument`).
+  The verifier checks `0 <= i < len(vector)` (`verify/index_oob`), stores the element at
+  `i`, preserves length, and rebuilds the containing struct for a field write.
+  Tests cover [writes](tests/spec/r6g9_23_place_write.pruv), [live views](tests/spec/r6g9_23_place_live.pruv),
+  [index aliases](tests/spec/r6g9_23_place_alias.pruv), [field aliases](tests/spec/r6g9_23_place_field_alias.pruv),
+  [read parameters](tests/spec/r6g9_23_place_read.pruv), [immutable locals](tests/spec/r6g9_23_place_local.pruv), [a non-owned element path](tests/spec/r6g9_23_place_nonowned.pruv),
+  [out-of-range writes](tests/spec/r6g9_23_place_oob.pruv), and the [unchecked out-of-range write](tests/spec/r6g9_23_place_nocheck.pruv)
+  that stops at run time (exit 101) under `--no-verify`.
 
 ## 6h. Files (G10)
 

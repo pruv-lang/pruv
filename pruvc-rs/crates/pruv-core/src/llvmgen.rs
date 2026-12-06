@@ -5955,18 +5955,24 @@ impl<'a> FnGen<'a> {
                         self.ins(format!("store {} {}, ptr {}", fixed_elem_ir(&el), v, g))?;
                         return self.end_temps();
                     }
-                    let dp = self.op(format!("load ptr, ptr {}", gp))?;
-                    let lp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", ARR, gp))?;
-                    let ln = self.op(format!("load i64, ptr {}", lp))?;
-                    let mut av = V::with_b(Kind::Arr, dp, ln);
-                    av.ty = elem_ty(&fty);
-                    av
+                    if crate::gtype::key_is_scalar_vec(&fty) {
+                        let header = self.op(format!("load {ARR}, ptr {gp}"))?;
+                        V::agg(header, &fty)
+                    } else {
+                        let dp = self.op(format!("load ptr, ptr {}", gp))?;
+                        let lp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", ARR, gp))?;
+                        let ln = self.op(format!("load i64, ptr {}", lp))?;
+                        let mut av = V::with_b(Kind::Arr, dp, ln);
+                        av.ty = elem_ty(&fty);
+                        av
+                    }
                 } else {
                     match bind {
                         Bind::Ssa(sv) => sv,
                         Bind::Slot(sl) => self.load(&sl)?,
                     }
                 };
+                let a = self.scalar_vec_view(a)?;
                 let g = self.index_ptr(&a, &i)?;
                 if a.ty.as_deref() == Some(ARRAY_F64) {
                     self.ins(format!("store double {}, ptr {g}", v.a))?;

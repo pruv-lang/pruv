@@ -1,0 +1,17 @@
+// spec: R-6g9-23 accept
+// old(v) keeps the entry length: the truncate changes len(v), len(old(v)) stays the entry value.
+fn shrink(inout v: Vec<i64>) -> ()
+  requires len(v) == 2
+  ensures len(v) == len(old(v)) - 1
+  ensures len(old(v)) == 2 && v[0] == old(v)[0]
+{
+  vec_truncate::<i64>(inout v, 1);
+  assert len(v) == len(old(v)) - 1;
+}
+fn checksum() -> i64 ! alloc
+  ensures result == 71
+{
+  let mut v: Vec<i64> = vec_push::<i64>(vec_push::<i64>(vec_new::<i64>(), 7), 3);
+  shrink(inout v);
+  return vec_get::<i64>(v, 0) * 10 + len(v);
+}

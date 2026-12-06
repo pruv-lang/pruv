@@ -1,0 +1,25 @@
+{
+  "gen_contains": [
+    "*ints.get_unchecked_mut(",
+    "*bits.get_unchecked_mut(",
+    "*flat.kinds.get_unchecked_mut(",
+    "*flat.spoken.get_unchecked_mut("
+  ],
+  "run": {
+    "backends": [
+      "rust",
+      "llvm"
+    ],
+    "exit": 0,
+    "flags_matrix": [
+      [],
+      [
+        "--no-verify"
+      ]
+    ],
+    "stdout_lines": [
+      "7523"
+    ],
+    "alloc_balance": true
+  }
+}
