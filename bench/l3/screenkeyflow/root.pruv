@@ -1,0 +1,192 @@
+fn is_ime_key(key: str) -> bool
+    ensures result == (string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified"))
+{
+    return string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode")
+        || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode")
+        || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead")
+        || string_eq(key, "Unidentified");
+}
+
+fn modifier_class(code: str) -> i64
+    ensures (string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight")) ==> result == 1
+    ensures (string_eq(code, "ControlLeft") || string_eq(code, "ControlRight")) ==> result == 2
+    ensures (string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) ==> result == 3
+    ensures !(string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight") || string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") || string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) ==> result == 0
+{
+    if string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight") { return 1; }
+    if string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") { return 2; }
+    if string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight") { return 3; }
+    return 0;
+}
+
+fn is_one_char(key: str) -> bool
+    ensures result == (len(key) >= 1 && (forall k in 1..len(key): 128 <= key[k] && key[k] < 192))
+{
+    let bytes: ref [u8] = str_bytes(key);
+    if len(bytes) == 0 { return false; }
+    let mut i: usize = 1;
+    while i < usize(len(bytes))
+        invariant 1 <= i && i <= len(bytes)
+        invariant forall k in 1..i64(i): 128 <= key[k] && key[k] < 192
+        decreases len(bytes) - i64(i)
+    {
+        let byte: u8 = u8(bytes[i]);
+        if byte < 128 || byte >= 192 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn input_ready(has_state: bool, input_problem: bool, phase_open: bool, video_width: i64) -> bool
+    ensures has_state && !input_problem && phase_open && video_width != 0 ==> result
+    ensures !(has_state && !input_problem && phase_open && video_width != 0) ==> !result
+{
+    return has_state && !input_problem && phase_open && video_width != 0;
+}
+
+pub fn pointer_ready(
+    has_state: bool, input_problem: bool, phase_open: bool, video_width: i64, pointer_hold: bool
+) -> bool
+    ensures has_state && !input_problem && phase_open && video_width != 0 && !pointer_hold ==> result
+    ensures !(has_state && !input_problem && phase_open && video_width != 0) || pointer_hold ==> !result
+{
+    return input_ready(has_state, input_problem, phase_open, video_width) && !pointer_hold;
+}
+
+pub fn host_code_index(code: str, guest_mac: bool, host_mac: bool) -> i64
+    ensures guest_mac == host_mac ==> result == -1
+    ensures guest_mac != host_mac && string_eq(code, "MetaLeft") ==> result == 0
+    ensures guest_mac != host_mac && string_eq(code, "MetaRight") ==> result == 1
+    ensures guest_mac != host_mac && string_eq(code, "OSLeft") ==> result == 2
+    ensures guest_mac != host_mac && string_eq(code, "OSRight") ==> result == 3
+    ensures guest_mac != host_mac && string_eq(code, "ControlLeft") ==> result == 4
+    ensures guest_mac != host_mac && string_eq(code, "ControlRight") ==> result == 5
+    ensures !(string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight") || string_eq(code, "ControlLeft") || string_eq(code, "ControlRight")) ==> result == -1
+{
+    if guest_mac == host_mac { return -1; }
+    if string_eq(code, "MetaLeft") { return 0; }
+    if string_eq(code, "MetaRight") { return 1; }
+    if string_eq(code, "OSLeft") { return 2; }
+    if string_eq(code, "OSRight") { return 3; }
+    if string_eq(code, "ControlLeft") { return 4; }
+    if string_eq(code, "ControlRight") { return 5; }
+    return -1;
+}
+
+pub fn holds_paste_modifier(code: str, guest_mac: bool, host_mac: bool) -> bool
+    ensures host_mac && guest_mac ==> result == string_eq(code, "MetaLeft")
+    ensures host_mac && !guest_mac ==> result == string_eq(code, "ControlLeft")
+    ensures !host_mac && !guest_mac ==> result == string_eq(code, "ControlLeft")
+    ensures !host_mac && guest_mac ==> result == (string_eq(code, "MetaLeft") || string_eq(code, "OSLeft"))
+{
+    let idx: i64 = host_code_index(code, guest_mac, host_mac);
+    if idx < 0 {
+        if host_mac { return string_eq(code, "MetaLeft"); }
+        return string_eq(code, "ControlLeft");
+    }
+    if host_mac { return idx == 4; }
+    return idx == 0 || idx == 2;
+}
+
+pub fn release_plan(down_sent: bool, phase_open: bool) -> i64
+    ensures !down_sent && !phase_open ==> result == 35
+    ensures !down_sent && phase_open ==> result == 564
+    ensures down_sent && !phase_open ==> result == 291
+    ensures down_sent && phase_open ==> result == 4660
+{
+    let mut out: i64 = 0;
+    if down_sent { out = out * 16 + 1; }
+    out = out * 16 + 2;
+    out = out * 16 + 3;
+    if phase_open { out = out * 16 + 4; }
+    return out;
+}
+
+pub fn paste_plan(ok: bool, empty: bool, held: bool) -> i64
+    ensures !ok ==> result == 5
+    ensures ok && empty ==> result == 6
+    ensures ok && !empty && held ==> result == 35
+    ensures ok && !empty && !held ==> result == 4660
+{
+    if !ok { return 5; }
+    if empty { return 6; }
+    let mut out: i64 = 0;
+    if !held { out = out * 16 + 1; }
+    out = out * 16 + 2;
+    out = out * 16 + 3;
+    if !held { out = out * 16 + 4; }
+    return out;
+}
+
+pub fn on_key(
+    root: bool, is_down: bool, sent_has_code: bool, inside_root: bool, grab: bool,
+    palette: bool, target_is_ime: bool, input_ready_now: bool, event_composing: bool,
+    composing: bool, key_code: i64, alt_graph: bool, meta: bool, ctrl: bool,
+    alt: bool, repeat: bool, guest_mac: bool, code: str, key: str
+) -> i64
+    ensures !root ==> result == 0
+    ensures root && !is_down && sent_has_code && !inside_root ==> result == 3
+    ensures root && !is_down && sent_has_code && inside_root ==> result == 786
+    ensures root && !is_down && !sent_has_code && inside_root ==> result == 1
+    ensures root && is_down && !inside_root ==> result == 0
+    ensures root && is_down && inside_root && !grab && palette && !string_eq(key, "Escape") ==> result == 0
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && (!target_is_ime || !input_ready_now) ==> result == 1
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && (event_composing || composing || key_code == 229 || (string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified"))) ==> result == 1
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && string_eq(code, "KeyV") && !alt && ((guest_mac && meta && !ctrl) || (!guest_mac && ctrl && !meta)) && repeat ==> result == 18
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && string_eq(code, "KeyV") && !alt && ((guest_mac && meta && !ctrl) || (!guest_mac && ctrl && !meta)) && !repeat ==> result == 292
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && !(string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight") || string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") || string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) && !string_eq(code, "KeyV") && grab && meta && !alt_graph && !repeat && guest_mac ==> result == 4691
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && !(string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight") || string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") || string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) && !string_eq(code, "KeyV") && grab && meta && !alt_graph && !repeat && !guest_mac ==> result == 1213753
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && !(string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight") || string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") || string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) && !string_eq(code, "KeyV") && !meta && !ctrl && (!alt || guest_mac) && !repeat && len(key) == 1 && key[0] < 128 && !(string_eq(key, " ") && string_eq(code, "Space")) ==> result == 294
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && !(string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight") || string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") || string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) && !string_eq(code, "KeyV") && !meta && !ctrl && (!alt || guest_mac) && !repeat && len(key) > 1 && key[1] < 128 ==> result == 293
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && !(string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight") || string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") || string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) && !string_eq(code, "KeyV") && !meta && !ctrl && (!alt || guest_mac) && !repeat && string_eq(key, " ") && string_eq(code, "Space") ==> result == 293
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && (string_eq(code, "ControlLeft") || string_eq(code, "ControlRight") || string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) && !grab ==> result == 1
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && (string_eq(code, "MetaLeft") || string_eq(code, "MetaRight") || string_eq(code, "OSLeft") || string_eq(code, "OSRight")) && !guest_mac ==> result == 1
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && (string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight")) && (repeat || sent_has_code) ==> result == 18
+    ensures root && is_down && inside_root && (grab || !palette || string_eq(key, "Escape")) && target_is_ime && input_ready_now && !event_composing && !composing && key_code != 229 && !(string_eq(key, "CapsLock") || string_eq(key, "HangulMode") || string_eq(key, "Hangul") || string_eq(key, "HanjaMode") || string_eq(key, "Hanja") || string_eq(key, "Lang1") || string_eq(key, "Lang2") || string_eq(key, "KanaMode") || string_eq(key, "Convert") || string_eq(key, "NonConvert") || string_eq(key, "Process") || string_eq(key, "Dead") || string_eq(key, "Unidentified")) && (string_eq(code, "ShiftLeft") || string_eq(code, "ShiftRight") || string_eq(code, "AltLeft") || string_eq(code, "AltRight")) && !repeat && !sent_has_code ==> result == 293
+{
+    let mut out: i64 = 0;
+    if !root { return out; }
+    let sent: bool = !is_down && sent_has_code;
+    if sent { out = out * 16 + 3; }
+    if !inside_root { return out; }
+    if is_down && !grab && palette && !string_eq(key, "Escape") { return out; }
+    out = out * 16 + 1;
+    if !is_down {
+        if sent { out = out * 16 + 2; }
+        return out;
+    }
+    if !target_is_ime || !input_ready_now { return out; }
+    if event_composing || composing || key_code == 229 || is_ime_key(key) { return out; }
+    let shortcut: bool = !alt_graph && (meta || ctrl || (alt && !guest_mac));
+    if string_eq(code, "KeyV") && ((guest_mac && meta && !ctrl) || (!guest_mac && ctrl && !meta)) && !alt {
+        out = out * 16 + 2;
+        if !repeat { out = out * 16 + 4; }
+        return out;
+    }
+    let class: i64 = modifier_class(code);
+    if class != 0 {
+        if class >= 2 && !grab { return out; }
+        if !guest_mac && class == 3 { return out; }
+        out = out * 16 + 2;
+        if !repeat && !sent_has_code { out = out * 16 + 5; }
+        return out;
+    }
+    if (meta || ctrl) && !grab { return out; }
+    if !shortcut && is_one_char(key) && !(string_eq(key, " ") && string_eq(code, "Space")) {
+        out = out * 16 + 2;
+        out = out * 16 + 6;
+        return out;
+    }
+    out = out * 16 + 2;
+    let win_combo: bool = !guest_mac && meta;
+    if win_combo && repeat { return out; }
+    if repeat && sent_has_code {
+        out = out * 16 + 7;
+        return out;
+    }
+    if win_combo { out = out * 16 + 8; }
+    out = out * 16 + 5;
+    if meta { out = out * 16 + 3; }
+    if win_combo { out = out * 16 + 9; }
+    return out;
+}
