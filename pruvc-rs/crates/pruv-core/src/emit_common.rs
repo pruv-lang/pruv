@@ -536,10 +536,15 @@ pub fn emit_public_types(prog: &Program) -> String {
 /// `emit_public_types` over a given table (Python `emit_public_types(prog, order)`): G9: an extended type derives Clone,
 /// never Copy; a boxed field (recursive edge) is `::std::boxed::Box<Child>`.
 pub fn emit_public_types_with(prog: &Program, tt: &TypeTable) -> String {
-    emit_record_types(prog, tt, &Default::default())
+    emit_record_types(prog, tt, &Default::default(), false)
 }
 
-pub(crate) fn emit_record_types(prog: &Program, tt: &TypeTable, float_records: &std::collections::HashSet<&str>) -> String {
+pub(crate) fn emit_record_types(
+    prog: &Program,
+    tt: &TypeTable,
+    float_records: &std::collections::HashSet<&str>,
+    llvm_bindings: bool,
+) -> String {
     let (ext, boxed): (std::collections::HashSet<&str>, std::collections::HashSet<&str>) = match &prog.g9 {
         Some(m) => (m.extended.iter().map(|s| s.as_str()).collect(), m.boxed.iter().map(|s| s.as_str()).collect()),
         None => (Default::default(), Default::default()),
@@ -593,6 +598,8 @@ pub(crate) fn emit_record_types(prog: &Program, tt: &TypeTable, float_records: &
                         .map(|f| {
                             let ty = if f.borrowed {
                                 format!("&'a {}", &rty(&f.ty, true)[1..])
+                            } else if llvm_bindings && sealed && f.ty == "vec<string>" {
+                                "pruv_strings::PruvStrings".into()
                             } else if tt.decl(&f.ty).is_some_and(crate::borrowed::borrowing_struct) {
                                 format!("{}<'a>", f.ty)
                             } else {

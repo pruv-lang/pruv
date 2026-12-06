@@ -2624,11 +2624,19 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Nested boundary types and inout parameters are excluded; in explicit mode a private function may still take or return
   `Vec<S>` (without explicit mode every function is an entry, so `Vec<S>` is rejected).
   On LLVM, a sealed entry whose signature also has `[f64]` or `Vec<f64>` is `codegen/unsupported_type`, and a taken
-  `String` or scalar-vector field buffer with no capacity crosses as null (a taken `Vec<String>` field is a fresh Pruv buffer
-  of capacity at least 1). Private ownership preserves representation facts established at construction,
+  `String` or scalar-vector field buffer with no capacity crosses as null (a taken `Vec<String>` field crosses as its own
+  descriptor, except that capacity 0 becomes a fresh Pruv buffer of capacity 1). Private ownership preserves representation facts established at construction,
   allowing consumers to omit field representation checks while still checking their requires clauses.
-  The raw C ABI excludes sealed records. On LLVM, a sealed `Vec<String>` field borrows the host element buffer in constant time
-  when the host String layout supports the descriptor view. Tests cover [field bounds](tests/spec/r6f_20_sealed_basic.pruv),
+  The raw C ABI excludes sealed records. On LLVM (LG-LLVM-DEBT-4), a sealed `Vec<String>` field has the binding type
+  `pruv_strings::PruvStrings`, which owns the Pruv descriptor (outer `cap * 24 / 8` block of `{ data, len, cap }` slots,
+  each element a `cap / 1` block of the Rust allocator) and offers `len`, `is_empty`, `get`, `iter` (`&str`),
+  `Index<usize, Output = str>`, Clone and Debug. Read, take and result pass that descriptor in constant time, with no
+  per-element check: only Pruv constructs it (private field of a sealed record; Clone copies exact lengths), so its
+  representation facts are those of Pruv construction; adoption keeps the O(1) checks `cap == 0 ==> data == null`
+  and `0 <= len <= cap`. The Rust backend keeps `Vec<String>`. A standalone taken `Vec<String>` parameter moves its
+  host buffers (`{ cap, ptr, len }` String order, probed once per process; like a taken `String` its binding needs the
+  Rust allocator runtime, `pruv_runtime_rust_allocator_v2`) instead of copying each String; a String
+  with capacity above 2^40 is still copied through the checked allocator, and other layouts copy as before. Tests cover [field bounds](tests/spec/r6f_20_sealed_basic.pruv),
   [string lengths](tests/spec/r6f_20_sealed_strings.pruv), [optional results](tests/spec/r6f_20_sealed_option.pruv),
   [empty taken fields](tests/spec/r6f_20_sealed_grow.pruv), [private sealed types](tests/spec/r6f_20_sealed_internal.pruv),
   [direct invalid result](tests/spec/r6f_20_sealed_bad_direct.pruv), [f64 vectors on LLVM](tests/spec/r6f_20_sealed_f64_llvm.pruv)
@@ -6673,7 +6681,8 @@ docs/RUST_PARITY_SPEC.md section 17.
    `Vec<i64>` / `Vec<bool>` passed through the LLVM `__typed` entry gets the bound from the binding's `PruvOwned<T>`
    type instead, R-6p-12; in verified output a read `Vec<String>` that meets R-6f-9's lazy conditions gets its
    string-length bound from a checked `requires` element bound `<= 2^40`, the `vec_get` check, or, for elements a
-   function sees only through equality, R-6f-9a, which gives no real length bound but a renamed input that meets it).
+   function sees only through equality, R-6f-9a, which gives no real length bound but a renamed input that meets it;
+   a sealed record's `Vec<String>` field on LLVM gets every representation fact from Pruv construction, R-6f-20).
 Variables not assigned in a loop keep their values across it; assigned ones are only known through invariants.
 A variable counts as assigned if the loop body assigns it, stores into its elements, or passes it as an `inout`
 argument (section 6g); an `inout` array keeps only its length across the loop.

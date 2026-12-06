@@ -11,7 +11,7 @@ macro_rules! observe {
             for (i, turn) in state.turns.iter().enumerate() {
                 rows.push(format!(
                     "{},{},{},{},{},{},{},{}",
-                    state.sessions[i], turn, state.started[i], state.delegations[i],
+                    &state.sessions[i], turn, state.started[i], state.delegations[i],
                     state.ended[i], state.noticed[i], state.timers[i], state.generations[i]
                 ));
             }
