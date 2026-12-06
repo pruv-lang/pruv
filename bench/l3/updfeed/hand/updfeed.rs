@@ -137,12 +137,12 @@ pub fn info_code(is_obj: bool, format_one: bool, channel: &str, release: i64, re
     if !assets_obj {
         return 16;
     }
-    let n = desktop_key_count() + link_key_count();
+    let n = (desktop_key_count() + link_key_count()) as usize;
     let mut i = 0;
     while i < n {
-        let c = asset_codes[i as usize];
+        let c = asset_codes[i];
         if c != 0 {
-            return 100 * (i + 1) + c;
+            return 100 * (i as i64 + 1) + c;
         }
         i += 1;
     }
@@ -150,10 +150,10 @@ pub fn info_code(is_obj: bool, format_one: bool, channel: &str, release: i64, re
         return 17;
     }
     let mut j = 0;
-    while j < server_key_count() {
-        let c = server_codes[j as usize];
+    while j < server_key_count() as usize {
+        let c = server_codes[j];
         if c != 0 {
-            return 100 * (n + j + 1) + c;
+            return 100 * (n as i64 + j as i64 + 1) + c;
         }
         j += 1;
     }
@@ -174,7 +174,7 @@ pub fn changes_ok(version_same: bool, kinds: &[i64], ko: &[String], en: &[String
         return false;
     }
     let n = kinds.len();
-    if n < 1 || n as i64 > changes_max_items() {
+    if n < 1 || n > changes_max_items() as usize {
         return false;
     }
     let mut i = 0;

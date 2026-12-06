@@ -39,4 +39,4 @@ Smoke, PC Linux: medians of 11 rounds after warm-up, with alternating run order.
 | M | 1,000,000 `branch_input_code` calls | 0.958x | 1.005x |
 | L | `overwrite_ok` over 5,000 paths | 1.016x | 1.027x |
 
-The hand Rust byte walks widen each byte to `i64` and use an `i64` counter, the same shape as the Pruv (see LMAPEV-P1); the ratios are against that shape.
+LG-USIZE: positions usize, bytes u8

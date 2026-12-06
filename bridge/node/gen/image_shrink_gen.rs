@@ -70,10 +70,10 @@ fn pruv_m_f_1_21_orientation_from_tiff__pruv_body(b: &[u8], tiff: i64, end: i64)
         return 1i64;
     }
     let mut little: i64 = 0i64;
-    if ((((unsafe { *b.get_unchecked((tiff) as usize) }) as i64) == 73i64) && (((unsafe { *b.get_unchecked(((tiff + 1i64)) as usize) }) as i64) == 73i64)) {
+    if (((unsafe { *b.get_unchecked((tiff) as usize) }) == 73u8) && ((unsafe { *b.get_unchecked(((tiff + 1i64)) as usize) }) == 73u8)) {
         little = 1i64;
     } else {
-        if ((((unsafe { *b.get_unchecked((tiff) as usize) }) as i64) == 77i64) && (((unsafe { *b.get_unchecked(((tiff + 1i64)) as usize) }) as i64) == 77i64)) {
+        if (((unsafe { *b.get_unchecked((tiff) as usize) }) == 77u8) && ((unsafe { *b.get_unchecked(((tiff + 1i64)) as usize) }) == 77u8)) {
             little = 0i64;
         } else {
             return 1i64;
@@ -110,7 +110,7 @@ fn pruv_m_f_1_21_orientation_from_tiff__pruv_body(b: &[u8], tiff: i64, end: i64)
 fn jpeg_orientation__pruv_body(b: &[u8]) -> i64 {
     let mut pos: i64 = 2i64;
     while ((pos + 4i64) <= (b.len() as i64)) {
-        if (((unsafe { *b.get_unchecked((pos) as usize) }) as i64) != 255i64) {
+        if ((unsafe { *b.get_unchecked((pos) as usize) }) != 255u8) {
             return 1i64;
         }
         let marker: i64 = ((unsafe { *b.get_unchecked(((pos + 1i64)) as usize) }) as i64);
@@ -131,7 +131,7 @@ fn jpeg_orientation__pruv_body(b: &[u8]) -> i64 {
                 if (end > (b.len() as i64)) {
                     end = (b.len() as i64);
                 }
-                if ((((((((marker == 225i64) && ((pos + 10i64) <= end)) && (((unsafe { *b.get_unchecked(((pos + 4i64)) as usize) }) as i64) == 69i64)) && (((unsafe { *b.get_unchecked(((pos + 5i64)) as usize) }) as i64) == 120i64)) && (((unsafe { *b.get_unchecked(((pos + 6i64)) as usize) }) as i64) == 105i64)) && (((unsafe { *b.get_unchecked(((pos + 7i64)) as usize) }) as i64) == 102i64)) && (((unsafe { *b.get_unchecked(((pos + 8i64)) as usize) }) as i64) == 0i64)) && (((unsafe { *b.get_unchecked(((pos + 9i64)) as usize) }) as i64) == 0i64)) {
+                if ((((((((marker == 225i64) && ((pos + 10i64) <= end)) && ((unsafe { *b.get_unchecked(((pos + 4i64)) as usize) }) == 69u8)) && ((unsafe { *b.get_unchecked(((pos + 5i64)) as usize) }) == 120u8)) && ((unsafe { *b.get_unchecked(((pos + 6i64)) as usize) }) == 105u8)) && ((unsafe { *b.get_unchecked(((pos + 7i64)) as usize) }) == 102u8)) && ((unsafe { *b.get_unchecked(((pos + 8i64)) as usize) }) == 0u8)) && ((unsafe { *b.get_unchecked(((pos + 9i64)) as usize) }) == 0u8)) {
                     return pruv_m_f_1_21_orientation_from_tiff__pruv_body(b, (pos + 10i64), end);
                 }
                 pos = ((pos + 2i64) + length);

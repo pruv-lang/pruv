@@ -1,0 +1,19 @@
+pub fn score() -> usize ! alloc {
+  let s: str = "a:/";
+  let mut i: usize = 0;
+  while i < len(s)
+    invariant i <= len(s)
+    decreases len(s) - i
+  {
+    let b: u8 = s[i];
+    if b == 58 {
+      let mut out: String = string_new();
+      out = string_push_char(move out, b);
+      out = string_prepend_char(move out, b);
+      let n: usize = len(out);
+      return i + n;
+    }
+    i = i + 1;
+  }
+  return usize(len(s));
+}

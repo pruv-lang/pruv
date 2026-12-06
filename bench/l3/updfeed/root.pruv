@@ -48,7 +48,7 @@ pub fn changes_max_text() -> i64
 
 // ---------------------------------------------------------------- text
 // Units a byte adds: 0 for a continuation byte (128..=191), 2 for a 4-byte lead (a surrogate pair), else 1.
-fn width(c: i64) -> i64
+fn width(c: u8) -> i64
   ensures (c >= 128 && c < 192) ==> result == 0
   ensures c >= 240 ==> result == 2
   ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
@@ -68,10 +68,10 @@ pub fn units(s: str) -> i64
   ensures (forall k in 0..len(s): s[k] < 128) ==> result == len(s)
 {
   let mut n: i64 = 0;
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < len(s)
-    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * k
-    invariant (forall j in 0..k: s[j] < 128) ==> n == k
+    invariant 0 <= k && k <= len(s) && 0 <= n && n <= 2 * i64(k)
+    invariant (forall j in 0..i64(k): s[usize(j)] < 128) ==> n == i64(k)
     decreases len(s) - k
   {
     n = n + width(s[k]);
@@ -105,13 +105,13 @@ pub fn sha_ok(s: str) -> bool
   if len(s) != 64 {
     return false;
   }
-  let mut k: i64 = 0;
+  let mut k: usize = 0;
   while k < 64
     invariant 0 <= k && k <= 64 && len(s) == 64
-    invariant forall j in 0..k: (s[j] >= 48 && s[j] <= 57) || (s[j] >= 97 && s[j] <= 102)
+    invariant forall j in 0..i64(k): (s[usize(j)] >= 48 && s[usize(j)] <= 57) || (s[usize(j)] >= 97 && s[usize(j)] <= 102)
     decreases 64 - k
   {
-    let c: i64 = s[k];
+    let c: u8 = s[k];
     if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
       return false;
     }
@@ -166,12 +166,12 @@ pub fn info_code(is_obj: bool, format_one: bool, channel: str, release: i64, rel
                  asset_codes: [i64], server_kind: i64, server_codes: [i64]) -> i64
   requires len(asset_codes) == 6 && len(server_codes) == 3
   requires forall i in 0..6: 0 <= asset_codes[i] && asset_codes[i] <= 7
-  requires forall j in 0..3: 0 <= server_codes[j] && server_codes[j] <= 7
+  requires forall j in 0..3: 0 <= server_codes[usize(j)] && server_codes[usize(j)] <= 7
   ensures (!is_obj || !format_one) ==> result == 11
   ensures (is_obj && format_one && len(channel) == 0) ==> result == 12
   ensures (result == 0) == (is_obj && format_one && len(channel) > 0 && release_ok && release > 0 && version_str
     && published_str && notes_str && store_ok && store >= 0 && assets_obj && (forall i in 0..6: asset_codes[i] == 0)
-    && server_kind != 2 && (forall j in 0..3: server_codes[j] == 0))
+    && server_kind != 2 && (forall j in 0..3: server_codes[usize(j)] == 0))
 {
   if !is_obj || !format_one {
     return 11;
@@ -191,31 +191,31 @@ pub fn info_code(is_obj: bool, format_one: bool, channel: str, release: i64, rel
   if !assets_obj {
     return 16;
   }
-  let n: i64 = desktop_key_count() + link_key_count();
-  let mut i: i64 = 0;
+  let n: usize = usize(desktop_key_count() + link_key_count());
+  let mut i: usize = 0;
   while i < n
     invariant 0 <= i && i <= n && n == 6
-    invariant forall k in 0..i: asset_codes[k] == 0
+    invariant forall k in 0..i64(i): asset_codes[k] == 0
     decreases n - i
   {
     let c: i64 = asset_codes[i];
     if c != 0 {
-      return 100 * (i + 1) + c;
+      return 100 * (i64(i) + 1) + c;
     }
     i = i + 1;
   }
   if server_kind == 2 {
     return 17;
   }
-  let mut j: i64 = 0;
-  while j < server_key_count()
+  let mut j: usize = 0;
+  while j < usize(server_key_count())
     invariant 0 <= j && j <= 3
-    invariant forall k in 0..j: server_codes[k] == 0
+    invariant forall k in 0..i64(j): server_codes[k] == 0
     decreases 3 - j
   {
-    let c: i64 = server_codes[j];
+    let c: i64 = server_codes[usize(j)];
     if c != 0 {
-      return 100 * (n + j + 1) + c;
+      return 100 * (i64(n) + i64(j) + 1) + c;
     }
     j = j + 1;
   }
@@ -244,14 +244,14 @@ pub fn changes_ok(version_same: bool, kinds: [i64], ko: Vec<String>, en: Vec<Str
   if !version_same {
     return false;
   }
-  let n: i64 = len(kinds);
-  if n < 1 || n > changes_max_items() {
+  let n: usize = len(kinds);
+  if n < 1 || n > usize(changes_max_items()) {
     return false;
   }
-  let mut i: i64 = 0;
+  let mut i: usize = 0;
   while i < n
     invariant 0 <= i && i <= n
-    invariant forall j in 0..i: 0 <= kinds[j] && kinds[j] < 4
+    invariant forall j in 0..i64(i): 0 <= kinds[usize(j)] && kinds[usize(j)] < 4
     decreases n - i
   {
     let k: i64 = kinds[i];

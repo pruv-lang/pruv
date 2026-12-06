@@ -20,64 +20,62 @@ pub fn path_max() -> i64 { return 32768; }
 pub fn capture_min() -> i64 { return 8; }
 pub fn capture_max() -> i64 { return 64; }
 
-fn str_len(s: &str) -> i64 { s.len() as i64 }
-fn byte(s: &str, i: usize) -> i64 { s.as_bytes()[i] as i64 }
 
-pub fn digit(c: i64) -> bool { return c >= 48 && c <= 57; }
-pub fn lower_hex(c: i64) -> bool { return digit(c) || (c >= 97 && c <= 102); }
-pub fn id_byte(i: i64, c: i64) -> bool {
+pub fn digit(c: u8) -> bool { return c >= 48 && c <= 57; }
+pub fn lower_hex(c: u8) -> bool { return digit(c) || (c >= 97 && c <= 102); }
+pub fn id_byte(i: usize, c: u8) -> bool {
     if i == 8 || i == 13 || i == 18 || i == 23 { return c == 45; }
     return lower_hex(c) || (c >= 65 && c <= 70);
 }
-pub fn capture_byte(c: i64) -> bool {
+pub fn capture_byte(c: u8) -> bool {
     return digit(c) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45;
 }
 
 pub fn id_ok(s: &str) -> bool {
-    if str_len(s) != 36 { return false; }
+    if s.len() != 36 { return false; }
     let mut i: usize = 0;
     while i < 36 {
-        if !id_byte(i as i64, byte(s, i)) { return false; }
+        if !id_byte(i, s.as_bytes()[i]) { return false; }
         i = i + 1;
     }
     return true;
 }
 
 pub fn sha256_ok(s: &str) -> bool {
-    if str_len(s) != 64 { return false; }
+    if s.len() != 64 { return false; }
     let mut i: usize = 0;
     while i < 64 {
-        if !lower_hex(byte(s, i)) { return false; }
+        if !lower_hex(s.as_bytes()[i]) { return false; }
         i = i + 1;
     }
     return true;
 }
 
 pub fn capture_id_ok(s: &str) -> bool {
-    let n: i64 = str_len(s);
-    if n < capture_min() || n > capture_max() { return false; }
+    let n: usize = s.len();
+    if n < capture_min() as usize || n > capture_max() as usize { return false; }
     let mut i: usize = 0;
-    while i < n as usize {
-        if !capture_byte(byte(s, i)) { return false; }
+    while i < n {
+        if !capture_byte(s.as_bytes()[i]) { return false; }
         i = i + 1;
     }
     return true;
 }
 
-fn width(c: i64) -> i64 {
+fn width(c: u8) -> i64 {
     if c >= 128 && c < 192 { return 0; }
     if c >= 240 { return 2; }
     return 1;
 }
 
 pub fn utf16_fits(s: &str, max: i64) -> bool {
-    let n: i64 = str_len(s);
-    if n <= max { return true; }
+    let n: usize = s.len();
+    if n as i64 <= max { return true; }
     if max < 0 { return false; }
     let mut units: i64 = 0;
     let mut i: usize = 0;
-    while i < n as usize {
-        let w: i64 = width(byte(s, i));
+    while i < n {
+        let w: i64 = width(s.as_bytes()[i]);
         if w > max - units { return false; }
         units = units + w;
         i = i + 1;
@@ -86,17 +84,17 @@ pub fn utf16_fits(s: &str, max: i64) -> bool {
 }
 
 pub fn no_nul(s: &str) -> bool {
-    let n: i64 = str_len(s);
+    let n: usize = s.len();
     let mut i: usize = 0;
-    while i < n as usize {
-        if byte(s, i) == 0 { return false; }
+    while i < n {
+        if s.as_bytes()[i] == 0 { return false; }
         i = i + 1;
     }
     return true;
 }
 
 pub fn path_ok(path: &str, is_absolute: bool) -> bool {
-    return str_len(path) > 0 && utf16_fits(path, path_max()) && is_absolute && no_nul(path);
+    return path.len() > 0 && utf16_fits(path, path_max()) && is_absolute && no_nul(path);
 }
 
 pub fn size_ok(present: bool, is_int: bool, value: i64, max: i64) -> bool {

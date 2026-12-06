@@ -14,12 +14,12 @@ pub fn kept_groups(sizes: [i64]) -> Vec<i64> ! alloc
     let mut out: Vec<i64> = vec_new::<i64>();
     vec_reserve::<i64>(inout out, len(sizes));
     let mut i: usize = 0;
-    while i < usize(len(sizes))
+    while i < len(sizes)
         invariant i <= len(sizes) && len(out) <= i
         invariant (len(out) > 0) == (exists j in 0..i64(i): sizes[j] > 0)
         invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i && sizes[out[j]] > 0
         invariant forall j in 1..len(out): out[j - 1] < out[j]
-        decreases usize(len(sizes)) - i
+        decreases len(sizes) - i
     {
         if sizes[i] > 0 { out = vec_push::<i64>(move out, i64(i)); }
         i = i + 1;
@@ -31,10 +31,10 @@ pub fn any_group(sizes: [i64]) -> bool
     ensures result == (exists j in 0..len(sizes): sizes[j] > 0)
 {
     let mut i: usize = 0;
-    while i < usize(len(sizes))
+    while i < len(sizes)
         invariant i <= len(sizes)
         invariant forall j in 0..i64(i): sizes[j] <= 0
-        decreases usize(len(sizes)) - i
+        decreases len(sizes) - i
     {
         if sizes[i] > 0 { return true; }
         i = i + 1;
@@ -156,10 +156,10 @@ pub fn typeahead(firsts: [i64], index: i64, letter: i64) -> i64
     // The index contract makes max(index, -1) equal to index.
     let start: usize = usize(index + 1);
     let mut i: usize = start;
-    while i < usize(len(firsts))
+    while i < len(firsts)
         invariant start == index + 1 && start <= i && i <= len(firsts)
         invariant forall j in index + 1..i64(i): firsts[j] != letter
-        decreases usize(len(firsts)) - i
+        decreases len(firsts) - i
     {
         if firsts[i] == letter { return i64(i); }
         i = i + 1;

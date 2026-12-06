@@ -1684,6 +1684,23 @@ fn array_lit_length(call: &Call) -> GType {
     GType::const_arg(crate::ast::array_repeat_len(&call.name).unwrap_or(call.args.len() as u64))
 }
 
+// Ordinary [u8] reads retain their i64 type outside byte comparisons.
+fn specialize_byte_comparison(x: &mut Binary) {
+    fn byte_read(e: &Expr) -> bool {
+        matches!(e, Expr::Index(i) if expr_ty(&i.array).as_deref() == Some("array_u8"))
+    }
+    fn byte_literal(e: &Expr) -> bool {
+        matches!(e, Expr::IntLit(l) if bare_lit(e) && l.value.parse::<u8>().is_ok())
+    }
+    if (byte_read(&x.left) && (byte_read(&x.right) || byte_literal(&x.right)))
+        || (byte_literal(&x.left) && byte_read(&x.right))
+    {
+        let ty = GType::from_key("u8");
+        set_ty(&mut x.left, &ty);
+        set_ty(&mut x.right, &ty);
+    }
+}
+
 fn elem_type(at: &GType) -> GType {
     if let Some((e, _)) = at.fixed_shape() {
         return e.clone(); // P7-1: [T; N] reads exactly T
@@ -7372,8 +7389,14 @@ impl Checker {
                     if !source_is_place {
                         return Err(Self::view_context(x));
                     }
-                    self.expect(&mut x.args[1], &i64t(), scope, c, None)?;
-                    self.expect(&mut x.args[2], &i64t(), scope, c, None).map(|_| ())
+                    if string_view {
+                        self.expect_index(&mut x.args[1], scope, c)?;
+                        self.expect_index(&mut x.args[2], scope, c)?;
+                    } else {
+                        self.expect(&mut x.args[1], &i64t(), scope, c, None)?;
+                        self.expect(&mut x.args[2], &i64t(), scope, c, None)?;
+                    }
+                    Ok(())
                 })();
                 self.in_view = false;
                 r?;
@@ -7393,7 +7416,7 @@ impl Checker {
         if ty.name == "vecdeque" && matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "vec_new" | "vec_push")) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
-        if is_narrow(ty) && matches!(e, Expr::IntLit(_)) {
+        if is_narrow(ty) && (matches!(e, Expr::IntLit(_)) || (ty.to_key() == "usize" && self.builtin_len(e))) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
         }
         // R-6w-2: the parameter type is the expected type of each value `if` arm (a narrow literal, a tuple literal)
@@ -7579,6 +7602,11 @@ impl Checker {
                 return Ok(t);
             }
         }
+        if ty.to_key() == "usize" && self.builtin_len(e) {
+            self.expr(e, scope, contract)?;
+            set_ty(e, ty);
+            return Ok(ty.clone());
+        }
         fill_ctor_targs(e, ty);
         resolve_tuple_lit(e, ty);
         let t = self.expr(e, scope, contract)?;
@@ -7745,7 +7773,7 @@ impl Checker {
         if let Some(rt) = rt {
             return Ok(mixed(lt, rt));
         }
-        if bare_lit(right) {
+        if bare_lit(right) || self.builtin_len(right) {
             return Ok(false);
         }
         let saved = right.clone();
@@ -7757,7 +7785,20 @@ impl Checker {
         Ok(false)
     }
 
-    fn scalar_left(&mut self, left: &mut Expr, right: &mut Expr, scope: &Scope, c: bool) -> Res<(GType, Option<GType>)> {
+    fn builtin_len(&self, e: &Expr) -> bool {
+        matches!(e, Expr::Call(call) if call.name == "len" && !self.funcs.contains_key("len"))
+    }
+
+    fn scalar_left(&mut self, x: &mut Binary, scope: &Scope, c: bool) -> Res<(GType, Option<GType>)> {
+        let (left, right) = (&mut x.left, &mut x.right);
+        if matches!(x.op.as_str(), "+" | "-" | "==" | "!=" | "<" | "<=" | ">" | ">=")
+            && self.builtin_len(left) && !bare_lit(right) && !self.builtin_len(right)
+        {
+            let rt = self.expr(right, scope, c)?;
+            let lt = if rt.to_key() == "usize" { self.expect(left, &rt, scope, c, None)? }
+                else { self.expr(left, scope, c)? };
+            return Ok((lt, Some(rt)));
+        }
         if bare_lit(left) && !bare_lit(right) {
             let rt = self.expr(right, scope, c)?;
             let lt = if is_narrow(&rt) { self.expect(left, &rt, scope, c, None)? } else { self.expr(left, scope, c)? };
@@ -7877,7 +7918,7 @@ impl Checker {
                     "+" | "-" | "*" | "/" | "%" | "<" | "<=" | ">" | ">=" => {
                         let ordering = matches!(op.as_str(), "<" | "<=" | ">" | ">=");
                         let operation = Some(if ordering { "ordering" } else { "arithmetic" });
-                        let (lt, rt) = self.scalar_left(&mut x.left, &mut x.right, scope, c)?;
+                        let (lt, rt) = self.scalar_left(x, scope, c)?;
                         let lt = if lt.int_width().is_some() {
                             lt
                         } else if is_f64(&lt) {
@@ -7899,8 +7940,14 @@ impl Checker {
                         }
                         if let Some(rt) = rt {
                             self.check_expected_type(&x.right, &lt, operation, rt)?;
+                        } else if !ordering && !matches!(op.as_str(), "+" | "-") && self.builtin_len(&x.right) {
+                            let rt = self.expr(&mut x.right, scope, c)?;
+                            self.check_expected_type(&x.right, &lt, operation, rt)?;
                         } else {
                             self.expect(&mut x.right, &lt, scope, c, operation)?;
+                        }
+                        if ordering && !c {
+                            specialize_byte_comparison(x);
                         }
                         Ok(if ordering { boolt() } else { lt })
                     }
@@ -7930,7 +7977,7 @@ impl Checker {
                         Ok(i64t())
                     }
                     "==" | "!=" => {
-                        let (lt, rt) = self.scalar_left(&mut x.left, &mut x.right, scope, c)?;
+                        let (lt, rt) = self.scalar_left(x, scope, c)?;
                         if lt.is_collection_owner() {
                             // G6
                             return Err(terr(
@@ -8010,6 +8057,9 @@ impl Checker {
                             self.check_expected_type(&x.right, &lt, None, rt)?;
                         } else {
                             self.expect(&mut x.right, &lt, scope, c, None)?;
+                        }
+                        if !c {
+                            specialize_byte_comparison(x);
                         }
                         Ok(boolt())
                     }
@@ -8128,9 +8178,8 @@ impl Checker {
                     ));
                 }
                 let it = self.expect_index(&mut x.index, scope, c)?;
-                if is_narrow(&it) && !at.is_array() {
-                    return Err(small_int_unsupported(x.index.line(), x.index.col(),
-                        format!("a {} index is allowed on an array only; here it must be i64", it.name), "write i64(x)"));
+                if at == strt() || at.to_key() == "string" {
+                    return Ok(if !c && it != i64t() { GType::from_key("u8") } else { i64t() });
                 }
                 if at.is_collection() {
                     // G6: contract-only observation of a Vec / String
@@ -10148,7 +10197,7 @@ impl Checker {
             e.ty = Some(unitt().to_key());
             return Ok(unitt());
         }
-        self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
+        self.expect_index(&mut e.args[1], scope, c)?;
         e.ty = Some(elem.to_key());
         Ok(elem)
     }
@@ -10245,7 +10294,11 @@ impl Checker {
                 return Err(terr(line, col, "type_arity", "integer casts take no type arguments", ""));
             }
             let arg = &mut e.args[0];
-            let source = self.expr(arg, scope, c)?;
+            let source = if target.name == "usize" && self.builtin_len(arg) {
+                self.expect(arg, &GType::from_key("usize"), scope, c, None)?
+            } else {
+                self.expr(arg, scope, c)?
+            };
             if is_f64(&source) {
                 // P18a (RUST_PARITY §15.6): i64(f) truncates toward zero; f is finite and in [-2^63, 2^63)
                 if target.name != "i64" {
@@ -10923,13 +10976,13 @@ impl Checker {
                         }
                     } else if i == 0 && want_deque && n == "vec_push" {
                         self.expect(arg, &GType::new("vecdeque", want.args), scope, c, None)?;
+                    } else if i == 1 && n == "vec_get" {
+                        self.expect_index(arg, scope, c)?;
                     } else if i == 1 && matches!(n.as_str(), "string_push_char" | "string_prepend_char")
                         && !matches!(arg, Expr::IntLit(l) if l.kind == crate::ast::LitKind::Int)
                     {
-                        // R-6g8-2b (r1): a `char` value is taken as is (it is a scalar value by its type);
-                        // any other type must be the i64 code point
                         let got = self.expr(arg, scope, c)?;
-                        if !got.int_width().is_some_and(|w| w.is_char()) {
+                        if !got.int_width().is_some_and(|w| w.is_char() || w.name == "u8") {
                             self.check_expected_type(arg, &want, None, got)?;
                         }
                     } else if i == 0 && matches!(n.as_str(), "vec_push" | "vec_get") {

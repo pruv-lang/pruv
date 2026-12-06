@@ -92,3 +92,5 @@ median (min-max) of the per-run ratios. These counted numbers replace the earlie
 | rs/llvm | changes_ok_M | 1.010 (1.000-1.040) | noise band (over median) |
 | rs/llvm | changes_ok_L | 1.000 (1.000-1.020) | noise band (under median) |
 | rs/llvm | pick_update_L | 1.170 (1.140-1.200) | over hand in every run |
+
+LG-USIZE: positions usize, bytes u8

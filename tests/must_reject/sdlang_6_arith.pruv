@@ -1,5 +1,5 @@
 struct Collector { drafts: Vec<i64>, begun: usize }
 fn total(c: Collector) -> i64 requires c.begun < 100
-  ensures result == len(c.drafts) + c.begun {
+  ensures result == i64(len(c.drafts)) + c.begun {
   return 0;
 }

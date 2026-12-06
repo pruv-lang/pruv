@@ -1,0 +1,46 @@
+// spec: R-6p-5e accept
+pub fn walk(s: str, t: str, j: usize) -> usize
+  requires j < len(t)
+{
+  let mut i: usize = 0;
+  while i < len(s)
+    invariant i <= len(s)
+    decreases len(s) - i
+  {
+    if s[i] == 58 && s[i] == t[j] { return i; }
+    i = i + 1;
+  }
+  return usize(len(s));
+}
+
+pub fn slash(s: str, i: usize) -> usize ! alloc
+  requires i < len(s) && s[i] == 47
+{
+  let b: u8 = s[i];
+  let mut out: String = string_new();
+  out = string_push_char(move out, b);
+  return len(out);
+}
+
+pub fn slice_len(s: str, a: usize, b: usize) -> i64 ! alloc
+  requires a <= b && b <= len(s)
+  requires is_char_boundary(s, i64(a)) && is_char_boundary(s, i64(b))
+{
+  let part: String = string_from(subview(s, a, b));
+  return len(part);
+}
+
+pub fn text_at(v: Vec<String>, i: usize) -> i64 requires i < len(v) {
+  return len(vec_get::<String>(v, i));
+}
+
+pub fn value_at(v: Vec<i64>, i: usize) -> i64
+  requires i < len(v) && v[i] == 7
+  ensures result == 7
+{
+  return vec_get::<i64>(v, i);
+}
+
+pub fn byte_array(b: [u8], i: usize) -> bool requires i < len(b) {
+  return b[i] == 58;
+}

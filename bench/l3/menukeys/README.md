@@ -85,3 +85,5 @@ quantified loop invariant. The verifier returned `verify_unknown` during invaria
 The judge checks complete output and catches the mutant that drops later positive groups.
 `typeahead` verifies matches, misses, and firstness across both halves. The scalar decisions and
 key-action contracts cover each code, time threshold, and wrap case.
+
+LG-USIZE: positions usize, bytes u8
