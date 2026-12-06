@@ -1,0 +1,335 @@
+pub struct Voice { uri: String, name: String, lang: String, default: bool }
+
+enum Language { Korean, English, Other }
+struct Cut { end: usize, units: i64 }
+
+fn novelty(name: str) -> bool {
+    return string_eq(name, "Albert")
+        || string_eq(name, "Bad News")
+        || string_eq(name, "Bahh")
+        || string_eq(name, "Bells")
+        || string_eq(name, "Boing")
+        || string_eq(name, "Bubbles")
+        || string_eq(name, "Cellos")
+        || string_eq(name, "Fred")
+        || string_eq(name, "Good News")
+        || string_eq(name, "Jester")
+        || string_eq(name, "Junior")
+        || string_eq(name, "Kathy")
+        || string_eq(name, "Organ")
+        || string_eq(name, "Ralph")
+        || string_eq(name, "Superstar")
+        || string_eq(name, "Trinoids")
+        || string_eq(name, "Whisper")
+        || string_eq(name, "Wobble")
+        || string_eq(name, "Zarvox");
+}
+
+fn hangul(cp: i64) -> bool {
+    return (12593 <= cp && cp <= 12686) || (44032 <= cp && cp <= 55203);
+}
+
+fn letter(byte: u8) -> bool
+  ensures result == ((65 <= byte && byte <= 90) || (97 <= byte && byte <= 122))
+{
+    return (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122);
+}
+
+fn width(text: str, at: usize) -> usize
+  requires at < usize(len(text))
+  ensures 1 <= result && result <= 4 && at + result <= usize(len(text))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let b: u8 = bytes[at];
+    let left: usize = usize(len(text)) - at;
+    if b >= 240 && left >= 4 { return 4; }
+    if b >= 224 && left >= 3 { return 3; }
+    if b >= 192 && left >= 2 { return 2; }
+    return 1;
+}
+
+fn scalar(text: str, at: usize, w: usize) -> i64
+  requires 1 <= w && w <= 4 && at + w <= usize(len(text))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let b: u8 = bytes[at];
+    // Supplementary scalars are outside every classified range.
+    if w == 4 { return 65536; }
+    if w == 3 {
+        return i64(b % 16) * 4096 + i64(bytes[at + 1] % 64) * 64 + i64(bytes[at + 2] % 64);
+    }
+    if w == 2 { return i64(b % 32) * 64 + i64(bytes[at + 1] % 64); }
+    return i64(b);
+}
+
+fn language(sentence: str) -> Language {
+    let bytes: ref [u8] = str_bytes(sentence);
+    let end: usize = usize(len(sentence));
+    let mut at: usize = 0;
+    let mut english: bool = false;
+    while at < end
+      invariant at <= end && end == usize(len(sentence))
+      decreases end - at
+    {
+        let w: usize = width(sentence, at);
+        if hangul(scalar(sentence, at, w)) { return Language::Korean; }
+        english = english || letter(u8(bytes[at]));
+        at = at + w;
+    }
+    if english { return Language::English; }
+    return Language::Other;
+}
+
+fn lower(byte: u8) -> u8 {
+    if 65 <= byte && byte <= 90 { return u8(i64(byte) + 32); }
+    return byte;
+}
+
+fn language_match(lang: str, wanted: Language) -> bool {
+    if len(lang) < 2 { return false; }
+    let bytes: ref [u8] = str_bytes(lang);
+    let a: u8 = lower(u8(bytes[0]));
+    let b: u8 = lower(u8(bytes[1]));
+    match wanted {
+        Language::Korean => { return a == 107 && b == 111; }
+        Language::English => { return a == 101 && b == 110; }
+        Language::Other => { return false; }
+    }
+}
+
+fn present(value: Option<i64>) -> bool
+  ensures result == is_some(value)
+{
+    match value {
+        Some(index) => { return true; }
+        None => { return false; }
+    }
+}
+
+pub fn pick_voice(voices: Vec<Voice>, setting: str, sentence: str) -> Option<i64>
+  requires len(voices) <= 1048576 && len(setting) <= 1048576 && len(sentence) <= 1048576
+  ensures is_some(result) == (len(voices) > 0)
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(voices)
+{
+    let wanted: Language = language(sentence);
+    let mut first: Option<i64> = None;
+    let mut default_voice: Option<i64> = None;
+    let mut ordinary: Option<i64> = None;
+    let mut lang_first: Option<i64> = None;
+    let mut lang_default: Option<i64> = None;
+    let mut lang_ordinary: Option<i64> = None;
+    let mut index: usize = 0;
+    let end: usize = usize(len(voices));
+    while index < end
+      invariant index <= end && end == usize(len(voices))
+      invariant is_some(first) == (index > 0)
+      invariant is_some(first) ==> 0 <= some_val(first) && some_val(first) < i64(index)
+      invariant is_some(ordinary) ==> 0 <= some_val(ordinary) && some_val(ordinary) < i64(index)
+      invariant is_some(default_voice) ==> 0 <= some_val(default_voice) && some_val(default_voice) < i64(index)
+      invariant is_some(lang_first) ==> 0 <= some_val(lang_first) && some_val(lang_first) < i64(index)
+      invariant is_some(lang_default) ==> 0 <= some_val(lang_default) && some_val(lang_default) < i64(index)
+      invariant is_some(lang_ordinary) ==> 0 <= some_val(lang_ordinary) && some_val(lang_ordinary) < i64(index)
+      decreases end - index
+    {
+        let voice: ref Voice = vec_get::<Voice>(voices, index);
+        if !string_eq(setting, "auto") && string_eq(voice.uri, setting) { return Some(i64(index)); }
+        let ordinary_name: bool = !novelty(voice.name);
+        if !present(first) { first = Some(i64(index)); }
+        if voice.default && !present(default_voice) { default_voice = Some(i64(index)); }
+        if ordinary_name && !present(ordinary) { ordinary = Some(i64(index)); }
+        if language_match(voice.lang, wanted) {
+            if !present(lang_first) { lang_first = Some(i64(index)); }
+            if voice.default && !present(lang_default) { lang_default = Some(i64(index)); }
+            if ordinary_name && !present(lang_ordinary) { lang_ordinary = Some(i64(index)); }
+        }
+        index = index + 1;
+    }
+    if end == 0 { return None; }
+    if present(lang_default) { return lang_default; }
+    if present(lang_ordinary) { return lang_ordinary; }
+    if present(lang_first) { return lang_first; }
+    if present(default_voice) { return default_voice; }
+    if present(ordinary) { return ordinary; }
+    return first;
+}
+
+fn speakable(cp: i64) -> bool {
+    return (48 <= cp && cp <= 57) || (65 <= cp && cp <= 90) || (97 <= cp && cp <= 122)
+        || (192 <= cp && cp <= 255 && cp != 215 && cp != 247)
+        || hangul(cp) || (19968 <= cp && cp <= 40959)
+        || (65296 <= cp && cp <= 65305) || (65313 <= cp && cp <= 65338)
+        || (65345 <= cp && cp <= 65370);
+}
+
+pub fn keep_piece(text: str) -> bool
+  requires len(text) <= 1048576
+  ensures len(text) == 0 ==> !result
+  ensures len(text) == 1 ==> result == ((48 <= text[0] && text[0] <= 57)
+      || (65 <= text[0] && text[0] <= 90) || (97 <= text[0] && text[0] <= 122))
+{
+    if len(text) == 1 { return letter(u8(text[0])) || (48 <= text[0] && text[0] <= 57); }
+    let end: usize = usize(len(text));
+    let mut at: usize = 0;
+    while at < end
+      invariant at <= end && end == usize(len(text))
+      decreases end - at
+    {
+        let w: usize = width(text, at);
+        if speakable(scalar(text, at, w)) { return true; }
+        at = at + w;
+    }
+    return false;
+}
+
+fn trim_space(byte: u8) -> bool
+  ensures result == (byte == 32 || (9 <= byte && byte <= 13))
+{
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn trim_lo(text: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+  ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut at: usize = lo;
+    while at < hi
+      invariant lo <= at && at <= hi && is_char_boundary(text, i64(at))
+      decreases hi - at
+    {
+        if !trim_space(u8(bytes[at])) { break; }
+        at = at + 1;
+        // The next byte after ASCII is a scalar boundary in valid UTF-8.
+        if !is_char_boundary(text, i64(at)) { return lo; }
+    }
+    return at;
+}
+
+fn trim_hi(text: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+  ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let mut at: usize = hi;
+    while at > lo
+      invariant lo <= at && at <= hi && is_char_boundary(text, i64(at))
+      decreases at - lo
+    {
+        if !trim_space(u8(bytes[at - 1])) { break; }
+        if !is_char_boundary(text, i64(at - 1)) { break; }
+        at = at - 1;
+    }
+    return at;
+}
+
+fn unit_count(text: str) -> i64
+  requires len(text) <= 1048576
+  ensures 0 <= result && result <= len(text)
+{
+    let end: usize = usize(len(text));
+    let mut at: usize = 0;
+    let mut units: i64 = 0;
+    while at < end
+      invariant at <= end && end == usize(len(text)) && 0 <= units && units <= i64(at)
+      decreases end - at
+    {
+        let w: usize = width(text, at);
+        if w == 4 { units = units + 2; } else { units = units + 1; }
+        at = at + w;
+    }
+    return units;
+}
+
+fn choose_cut(text: str, lo: usize, hi: usize, max: usize) -> Cut
+  requires lo < hi && hi <= usize(len(text)) && len(text) <= 1048576
+  requires is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+  requires 1 <= max && max <= 1048576
+  ensures lo < result.end && result.end <= hi && is_char_boundary(text, i64(result.end))
+  ensures 1 <= result.units && result.units <= i64(result.end - lo)
+{
+    let mut at: usize = lo;
+    let mut units: i64 = 0;
+    let mut comma: Option<Cut> = None;
+    let mut space: Option<Cut> = None;
+    while at < hi && units < i64(max)
+      invariant lo <= at && at <= hi && is_char_boundary(text, i64(at))
+      invariant (at == lo) == (units == 0) && 0 <= units && units <= i64(at - lo)
+      invariant is_some(comma) ==> (lo < some_val(comma).end && some_val(comma).end <= hi
+          && is_char_boundary(text, i64(some_val(comma).end))
+          && 1 <= some_val(comma).units && some_val(comma).units <= i64(some_val(comma).end - lo))
+      invariant is_some(space) ==> (lo < some_val(space).end && some_val(space).end <= hi
+          && is_char_boundary(text, i64(some_val(space).end))
+          && 1 <= some_val(space).units && some_val(space).units <= i64(some_val(space).end - lo))
+      decreases hi - at
+    {
+        let w: usize = width(text, at);
+        let mut step: i64 = 1;
+        if w == 4 { step = 2; }
+        if units + step > i64(max) && at > lo { break; }
+        let next: usize = at + w;
+        if next > hi || !is_char_boundary(text, i64(next)) {
+            // A valid UTF-8 scalar cannot cross the given end boundary.
+            return Cut { end: hi, units: i64(hi - lo) };
+        }
+        units = units + step;
+        if at > lo {
+            let cp: i64 = scalar(text, at, w);
+            if cp == 44 || cp == 65292 || cp == 12289 || cp == 59 {
+                comma = Some(Cut { end: next, units: units });
+            }
+            if cp == 32 { space = Some(Cut { end: next, units: units }); }
+        }
+        at = next;
+    }
+    match comma {
+        Some(cut) => { return cut; }
+        None => {}
+    }
+    match space {
+        Some(cut) => { return cut; }
+        None => {}
+    }
+    return Cut { end: at, units: units };
+}
+
+fn owned_piece(text: str, lo: usize, hi: usize) -> String ! alloc
+  requires lo <= hi && hi <= usize(len(text))
+  requires is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+  ensures len(result) == i64(hi - lo)
+  ensures forall k in 0..len(result): result[k] == text[i64(lo) + k]
+{
+    return string_from(subview(text, i64(lo), i64(hi)));
+}
+
+pub fn split_long(sentence: str, max: usize) -> Vec<String> ! alloc
+  requires len(sentence) <= 1048576 && 1 <= max && max <= 1048576
+  ensures (len(result) == 0) == (len(sentence) == 0)
+  ensures 0 < len(sentence) && len(sentence) <= i64(max) ==> len(result) == 1
+{
+    let mut parts: Vec<String> = vec_new::<String>();
+    let mut lo: usize = 0;
+    let mut hi: usize = usize(len(sentence));
+    let mut units: i64 = unit_count(sentence);
+    while lo < hi && units > i64(max)
+      invariant lo <= hi && hi <= usize(len(sentence))
+      invariant is_char_boundary(sentence, i64(lo)) && is_char_boundary(sentence, i64(hi))
+      invariant units <= len(sentence) && len(parts) <= i64(lo)
+      invariant (lo == 0) == (len(parts) == 0) && (lo == 0 ==> hi == usize(len(sentence)))
+      invariant len(sentence) <= i64(max) ==> units <= i64(max) && lo == 0
+      decreases hi - lo
+    {
+        let cut: Cut = choose_cut(sentence, lo, hi, max);
+        let start: usize = trim_lo(sentence, lo, cut.end);
+        let finish: usize = trim_hi(sentence, start, cut.end);
+        parts = vec_push::<String>(move parts, owned_piece(sentence, start, finish));
+        let next_lo: usize = trim_lo(sentence, cut.end, hi);
+        let next_hi: usize = trim_hi(sentence, next_lo, hi);
+        units = units - cut.units - i64(next_lo - cut.end) - i64(hi - next_hi);
+        lo = next_lo;
+        hi = next_hi;
+    }
+    if lo < hi {
+        parts = vec_push::<String>(move parts, owned_piece(sentence, lo, hi));
+    }
+    return move parts;
+}
