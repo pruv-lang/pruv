@@ -1,0 +1,472 @@
+fn units(byte: u8) -> usize
+  ensures 1 <= result && result <= 2
+{
+  if byte >= 240 { return 2; }
+  return 1;
+}
+
+fn next(s: str, i: usize) -> usize
+  requires i < len(s)
+  ensures i < result && result <= len(s) && is_char_boundary(s, i64(result))
+{
+  let mut end: usize = i + 1;
+  while end < usize(len(s)) && !is_char_boundary(s, i64(end))
+    invariant i < end && end <= len(s)
+    decreases usize(len(s)) - end
+  {
+    end = end + 1;
+  }
+  return end;
+}
+
+fn control(byte: u8) -> bool
+  ensures result == (byte < 32 || byte == 127)
+{
+  return byte < 32 || byte == 127;
+}
+
+// C0, DEL, NEL (U+0085), LS (U+2028) and PS (U+2029).
+fn clean_control(c: str, byte: u8) -> bool {
+  return control(byte) || string_eq(c, "") || string_eq(c, " ") || string_eq(c, " ");
+}
+
+// ECMAScript WhiteSpace and LineTerminator. The byte range is U+2000–U+200A.
+fn whitespace(c: str, byte: u8) -> bool {
+  if (9 <= byte && byte <= 13) || byte == 32 { return true; }
+  if byte < 128 { return false; }
+  if len(c) == 3 && c[0] == 226 && c[1] == 128 && 128 <= c[2] && c[2] <= 138 { return true; }
+  return string_eq(c, " ") || string_eq(c, " ") || string_eq(c, " ") || string_eq(c, " ") ||
+    string_eq(c, " ") || string_eq(c, " ") || string_eq(c, "　") || string_eq(c, "﻿");
+}
+
+fn clip(s: str, max: usize) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
+  ensures max >= 2 && len(s) > 0 ==> result > 0
+  ensures max == 0 ==> result == 0
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut left: usize = max;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i))
+    invariant max >= 2 && i == 0 ==> left == max
+    invariant max == 0 ==> i == 0 && left == 0
+    decreases usize(len(b)) - i
+  {
+    let width: usize = units(u8(b[i]));
+    if width > left { return i; }
+    left = left - width;
+    i = next(s, i);
+  }
+  return i;
+}
+
+pub fn slice_units(s: str, max: usize) -> String ! alloc
+  ensures max >= 2 && len(s) > 0 ==> len(result) > 0
+  ensures max == 0 ==> len(result) == 0
+{
+  let end: usize = clip(s, max);
+  return string_from(subview(s, 0, i64(end)));
+}
+
+pub fn clean_str(s: str, max: usize) -> String ! alloc
+  requires len(s) <= 549755813800
+  ensures max >= 2 && len(s) > 0 ==> len(result) > 0
+  ensures max == 0 ==> len(result) == 0
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut out: String = string_new();
+  let mut left: usize = max;
+  let mut in_run: bool = false;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i)) && len(out) <= i
+    invariant max >= 2 && i == 0 ==> left == max
+    invariant i > 0 || in_run ==> len(out) > 0
+    invariant max == 0 ==> i == 0 && left == 0
+    decreases usize(len(b)) - i
+  {
+    let byte: u8 = u8(b[i]);
+    let width: usize = units(byte);
+    if width > left { return move out; }
+    left = left - width;
+    let end: usize = next(s, i);
+    let scalar: ref str = subview(s, i64(i), i64(end));
+    if clean_control(scalar, byte) {
+      if !in_run { out = string_push_char(move out, 32); }
+      in_run = true;
+    } else {
+      out = string_push_str(move out, scalar);
+      in_run = false;
+    }
+    i = end;
+  }
+  return move out;
+}
+
+fn crlf(b: [u8], i: usize) -> bool
+  requires i < len(b)
+  ensures result ==> i + 1 < len(b) && b[i + 1] == 10
+{
+  return b[i] == 13 && i + 1 < usize(len(b)) && b[i + 1] == 10;
+}
+
+pub fn cut_text(s: str, max: usize) -> String ! alloc
+  ensures max >= 2 && len(s) > 0 ==> len(result) > 0
+  ensures max == 0 ==> len(result) == 0
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut out: String = string_new();
+  let mut left: usize = max;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i)) && len(out) <= i
+    invariant max >= 2 && i == 0 ==> left == max
+    invariant i > 0 ==> len(out) > 0
+    invariant max == 0 ==> i == 0 && left == 0
+    decreases usize(len(b)) - i
+  {
+    let mut start: usize = i;
+    if crlf(b, i) && is_char_boundary(s, i64(i + 1)) { start = i + 1; }
+    let width: usize = units(u8(b[start]));
+    if width > left { return move out; }
+    left = left - width;
+    let end: usize = next(s, start);
+    out = string_push_str(move out, subview(s, i64(start), i64(end)));
+    i = end;
+  }
+  return move out;
+}
+
+pub fn cut_truncated(s: str, max: usize) -> bool
+  ensures max == 0 ==> result == (len(s) > 0)
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut left: usize = max;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b)
+    invariant max == 0 ==> i == 0 && left == 0
+    decreases usize(len(b)) - i
+  {
+    let mut start: usize = i;
+    if crlf(b, i) { start = i + 1; }
+    let width: usize = units(u8(b[start]));
+    if width > left { return true; }
+    left = left - width;
+    i = next(s, start);
+  }
+  return false;
+}
+
+fn letter(byte: u8) -> bool
+  ensures result == ((65 <= byte && byte <= 90) || (97 <= byte && byte <= 122))
+{
+  return (65 <= byte && byte <= 90) || (97 <= byte && byte <= 122);
+}
+fn digit(byte: u8) -> bool
+  ensures result == (48 <= byte && byte <= 57)
+{ return 48 <= byte && byte <= 57; }
+
+fn key_ok(s: str, jira: bool) -> bool
+  ensures len(s) < 3 ==> !result
+  ensures len(s) == 3 && s[0] == 65 && s[1] == 45 && s[2] == 49 ==> result
+{
+  let b: ref [u8] = str_bytes(s);
+  let n: usize = usize(len(b));
+  if n < 3 || !letter(u8(b[0])) { return false; }
+  let mut i: usize = 1;
+  while i < n && (letter(u8(b[i])) || digit(u8(b[i])) || (jira && b[i] == 95))
+    invariant n == len(b) && 1 <= i && i <= n
+    invariant len(s) == 3 && s[0] == 65 && s[1] == 45 && s[2] == 49 ==> i == 1
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  if i >= n - 1 || b[i] != 45 { return false; }
+  i = i + 1;
+  while i < n
+    invariant n == len(b) && i <= n
+    invariant len(s) == 3 && s[0] == 65 && s[1] == 45 && s[2] == 49 ==> i >= 2
+    decreases n - i
+  {
+    if !digit(u8(b[i])) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn linear_key_ok(s: str) -> bool
+  ensures len(s) < 3 ==> !result
+  ensures len(s) == 3 && s[0] == 65 && s[1] == 45 && s[2] == 49 ==> result
+{
+  return key_ok(s, false);
+}
+pub fn jira_key_ok(s: str) -> bool
+  ensures len(s) < 3 ==> !result
+  ensures len(s) == 3 && s[0] == 65 && s[1] == 45 && s[2] == 49 ==> result
+{
+  return key_ok(s, true);
+}
+
+fn lower_hex(byte: u8) -> bool
+  ensures byte == 48 ==> result
+{ return digit(byte) || (97 <= byte && byte <= 102); }
+
+pub fn token_stamp_ok(s: str) -> bool
+  ensures len(s) != 16 ==> !result
+  ensures len(s) == 16 && (forall j in 0..len(s): s[j] == 48) ==> result
+{
+  let b: ref [u8] = str_bytes(s);
+  if len(b) != 16 { return false; }
+  let mut i: usize = 0;
+  while i < 16
+    invariant i <= 16
+    decreases 16 - i
+  {
+    if !lower_hex(u8(b[i])) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn cloud_id_at(s: str, start: usize) -> bool
+  requires start <= len(s)
+  ensures len(s) - i64(start) < 8 || 64 < len(s) - i64(start) ==> !result
+  ensures 8 <= len(s) - i64(start) && len(s) - i64(start) <= 64 &&
+    (forall j in i64(start)..len(s): s[j] == 45) ==> result
+{
+  let b: ref [u8] = str_bytes(s);
+  let n: usize = usize(len(b));
+  let size: usize = n - start;
+  if size < 8 || size > 64 { return false; }
+  let mut i: usize = start;
+  while i < n
+    invariant n == len(b) && start <= i && i <= n
+    decreases n - i
+  {
+    let byte: u8 = u8(b[i]);
+    if !(letter(byte) || digit(byte) || byte == 45) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn cloud_id_ok(s: str) -> bool
+  ensures len(s) < 8 || len(s) > 64 ==> !result
+  ensures 8 <= len(s) && len(s) <= 64 && (forall j in 0..len(s): s[j] == 45) ==> result
+{
+  return cloud_id_at(s, 0);
+}
+
+fn matches_at(s: str, needle: str, start: usize) -> bool
+  requires start <= len(s)
+  ensures result ==> start + usize(len(needle)) <= len(s)
+{
+  let b: ref [u8] = str_bytes(s);
+  let n: ref [u8] = str_bytes(needle);
+  if usize(len(n)) > usize(len(b)) - start { return false; }
+  let mut i: usize = 0;
+  while i < usize(len(n))
+    invariant i <= len(n)
+    decreases usize(len(n)) - i
+  {
+    if b[start + i] != n[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn api_base_ok(s: str) -> bool {
+  let prefix: str = "https://api.atlassian.com/ex/jira/";
+  if !matches_at(s, prefix, 0) { return false; }
+  return cloud_id_at(s, usize(len(prefix)));
+}
+
+pub fn email_ok(s: str) -> bool {
+  let b: ref [u8] = str_bytes(s);
+  let mut left: usize = 320;
+  let mut at: bool = false;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i))
+    decreases usize(len(b)) - i
+  {
+    let byte: u8 = u8(b[i]);
+    let width: usize = units(byte);
+    if width > left { return false; }
+    left = left - width;
+    let end: usize = next(s, i);
+    if whitespace(subview(s, i64(i), i64(end)), byte) { return false; }
+    if byte == 64 {
+      if at || i == 0 || end == usize(len(b)) { return false; }
+      at = true;
+    }
+    i = end;
+  }
+  return at;
+}
+
+pub fn status_code(status: i64) -> i64
+  ensures status == 401 ==> result == 1
+  ensures status == 403 ==> result == 2
+  ensures status == 404 ==> result == 3
+  ensures status == 429 ==> result == 4
+  ensures status != 401 && status != 403 && status != 404 && status != 429 ==> result == 5
+{
+  if status == 401 { return 1; }
+  if status == 403 { return 2; }
+  if status == 404 { return 3; }
+  if status == 429 { return 4; }
+  return 5;
+}
+
+fn contains(s: str, needle: str) -> bool
+  ensures len(s) == 0 ==> !result
+{
+  let mut i: usize = 0;
+  while i < usize(len(s))
+    invariant i <= len(s)
+    decreases usize(len(s)) - i
+  {
+    if matches_at(s, needle, i) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn linear_error_code(status: i64, type_lower: str) -> i64
+  ensures status == 401 ==> result == 1
+  ensures len(type_lower) == 0 && status <= 400 ==> result == 6
+  ensures len(type_lower) == 0 && status == 404 ==> result == 13
+{
+  if status == 401 || contains(type_lower, "authentication") { return 1; }
+  if status == 403 || contains(type_lower, "forbidden") { return 2; }
+  if status == 429 || contains(type_lower, "ratelimit") { return 4; }
+  if status >= 400 && status != 400 { return 10 + status_code(status); }
+  return 6;
+}
+
+fn quote_into(take initial: String, s: str) -> String ! alloc
+  requires len(initial) + 2 * len(s) <= 549755813800
+  ensures len(result) >= len(initial) + len(s)
+  ensures len(result) <= len(initial) + 2 * len(s)
+  ensures len(s) == 1 && s[0] == 34 ==> len(result) == len(initial) + 2
+  ensures len(s) == 0 ==> len(result) == len(initial)
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut out: String = move initial;
+  let base: i64 = len(out);
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i))
+    invariant base + i64(i) <= len(out) && len(out) <= base + 2 * i64(i)
+    invariant len(s) == 1 && s[0] == 34 ==> len(out) == base + 2 * i64(i)
+    decreases usize(len(b)) - i
+  {
+    let byte: u8 = u8(b[i]);
+    let end: usize = next(s, i);
+    if control(byte) && end == i + 1 {
+      out = string_push_char(move out, 32);
+    } else {
+      if byte == 92 || byte == 34 { out = string_push_char(move out, 92); }
+      out = string_push_str(move out, subview(s, i64(i), i64(end)));
+    }
+    i = end;
+  }
+  return move out;
+}
+
+pub fn jira_quote(s: str) -> String ! alloc
+  requires len(s) <= 274877906900
+  ensures len(result) >= len(s)
+  ensures len(s) == 1 && s[0] == 34 ==> len(result) == 2
+  ensures len(s) == 0 ==> len(result) == 0
+{
+  return quote_into(string_new(), s);
+}
+
+fn trim_start(s: str) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= len(b) && is_char_boundary(s, i64(i))
+    decreases usize(len(b)) - i
+  {
+    let end: usize = next(s, i);
+    if !whitespace(subview(s, i64(i), i64(end)), u8(b[i])) { return i; }
+    i = end;
+  }
+  return i;
+}
+
+fn trim_end(s: str) -> usize
+  ensures result <= len(s) && is_char_boundary(s, i64(result))
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut end: usize = usize(len(b));
+  while end > 0
+    invariant end <= len(b) && is_char_boundary(s, i64(end))
+    decreases end
+  {
+    let mut start: usize = end - 1;
+    while start > 0 && !is_char_boundary(s, i64(start))
+      invariant start < end
+      decreases start
+    {
+      start = start - 1;
+    }
+    if !whitespace(subview(s, i64(start), i64(end)), u8(b[start])) { return end; }
+    end = start;
+  }
+  return end;
+}
+
+fn query_view(s: str) -> ref str from(s)
+  ensures len(result) <= len(s)
+{
+  let rest: ref str = subview(s, i64(trim_start(s)), len(s));
+  let trimmed: ref str = subview(rest, 0, i64(trim_end(rest)));
+  let clipped: ref str = subview(trimmed, 0, i64(clip(trimmed, 200)));
+  return subview(clipped, 0, i64(trim_end(clipped)));
+}
+
+pub fn search_query(s: str) -> String ! alloc {
+  return string_from(query_view(s));
+}
+
+pub fn jql(s: str) -> String ! alloc
+  requires len(s) <= 274877906800
+  ensures len(result) >= 8
+{
+  let query: ref str = query_view(s);
+  if len(query) == 0 {
+    return string_from("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC");
+  }
+  if jira_key_ok(query) {
+    let mut key: String = string_from("key = \"");
+    let b: ref [u8] = str_bytes(query);
+    let mut i: usize = 0;
+    while i < usize(len(b))
+      invariant i <= len(b) && 7 <= len(key) && len(key) <= 7 + 4 * i64(i)
+      decreases usize(len(b)) - i
+    {
+      let byte: u8 = u8(b[i]);
+      let mut upper: i64 = i64(byte);
+      if 97 <= byte && byte <= 122 { upper = upper - 32; }
+      key = string_push_char(move key, upper);
+      i = i + 1;
+    }
+    return string_push_str(move key, "\"");
+  }
+  let out: String = quote_into(string_from("text ~ \""), query);
+  return string_push_str(move out, "\" AND statusCategory != Done ORDER BY updated DESC");
+}
+
+pub fn tenant_ok(status: i64, valid_id: bool) -> bool
+  ensures result == (status == 200 && valid_id)
+{
+  return status == 200 && valid_id;
+}
