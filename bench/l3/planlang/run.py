@@ -20,23 +20,23 @@ HAND = HERE / "hand/planlang.rs"
 MANIFEST = HERE / "pruv.json"
 BACKENDS = ("rust", "llvm")
 FORWARD_FIND = """    let mut i: i64 = 0;
-    while i < len(turn_ids)
-        invariant 0 <= i && i <= len(turn_ids)
-        invariant forall k in 0..i: !string_eq(turn_ids[k], plan_turn_id)
-        decreases len(turn_ids) - i
+    while i < len(rows.turn_ids)
+        invariant 0 <= i && i <= len(rows.turn_ids)
+        invariant forall k in 0..i: !string_eq(rows.turn_ids[k], plan_turn_id)
+        decreases len(rows.turn_ids) - i
     {
-        if string_eq(vec_get::<String>(turn_ids, i), plan_turn_id) { break; }
+        if string_eq(vec_get::<String>(rows.turn_ids, i), plan_turn_id) { break; }
         i = i + 1;
     }"""
-BACKWARD_FIND = """    let mut i: i64 = len(turn_ids);
-    let mut cursor: i64 = len(turn_ids);
+BACKWARD_FIND = """    let mut i: i64 = len(rows.turn_ids);
+    let mut cursor: i64 = len(rows.turn_ids);
     while cursor > 0
-        invariant 0 <= cursor && cursor <= len(turn_ids)
-        invariant i == len(turn_ids)
+        invariant 0 <= cursor && cursor <= len(rows.turn_ids)
+        invariant i == len(rows.turn_ids)
         decreases cursor
     {
         cursor = cursor - 1;
-        if string_eq(vec_get::<String>(turn_ids, cursor), plan_turn_id) {
+        if string_eq(vec_get::<String>(rows.turn_ids, cursor), plan_turn_id) {
             i = cursor;
             break;
         }
@@ -61,7 +61,7 @@ FIRST_LANGUAGE = """    let mut i: i64 = 0;
     }"""
 MUTANTS = (
     ("last_match", FORWARD_FIND, BACKWARD_FIND),
-    ("compare_indices", "!string_eq(vec_get::<String>(turn_ids, latest), plan_turn_id)", "latest != i"),
+    ("compare_indices", "!string_eq(vec_get::<String>(rows.turn_ids, latest), plan_turn_id)", "latest != i"),
     ("ignore_copied", "    if copied[i] { return 2; }\n", ""),
     ("dismissed_before_copied",
      "    if copied[i] { return 2; }\n    if plan_status[i] == 2 { return 3; }",
@@ -196,6 +196,7 @@ def perf_run(tools, work, rounds):
         rows = subprocess.check_output([binary, "perf", str(rounds)], text=True, timeout=120)
         times = defaultdict(list)
         cells = ("plan_problem-L", "plan_problem-L-long-scans", "plan_problem-M",
+                 "turn_ids_new-L", "turn_ids_new-L-long-scans",
                  "previous_language-L", "previous_language-M")
         for row in rows.splitlines():
             lane, cell, ns = row.split()

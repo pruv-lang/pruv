@@ -40,13 +40,15 @@ fn cases() {
             codes.push(words.next().unwrap().parse().unwrap());
         }
         assert!(words.next().is_none());
+        let hand_rows = hand::turn_ids_new(ids.clone());
+        let sol_rows = sol::turn_ids_new(ids);
         println!(
             "{},{},{}|{},{},{}",
             hand::latest_plan(&statuses),
-            hand::plan_problem(&ids, &statuses, &copied, &target),
+            hand::plan_problem(&hand_rows, &statuses, &copied, &target),
             hand::previous_language(&codes),
             sol::latest_plan(&statuses),
-            sol::plan_problem(&ids, &statuses, &copied, &target),
+            sol::plan_problem(&sol_rows, &statuses, &copied, &target),
             sol::previous_language(&codes),
         );
     }
@@ -85,13 +87,24 @@ fn perf(rounds: usize) {
             statuses[i] = 0;
         }
         let copied = vec![false; n];
+        // The validated record is built once at the boundary, outside the timed calls.
+        let hand_rows = hand::turn_ids_new(ids.clone());
+        let sol_rows = sol::turn_ids_new(ids.clone());
         timed(rounds, cell, reps, || {
-            black_box(hand::plan_problem(black_box(&ids), black_box(&statuses),
+            black_box(hand::plan_problem(black_box(&hand_rows), black_box(&statuses),
                 black_box(&copied), black_box("target")));
         }, || {
-            black_box(sol::plan_problem(black_box(&ids), black_box(&statuses),
+            black_box(sol::plan_problem(black_box(&sol_rows), black_box(&statuses),
                 black_box(&copied), black_box("target")));
         });
+        if n > 100 {
+            let name = format!("turn_ids_new-{}", &cell["plan_problem-".len()..]);
+            timed(rounds, &name, 5, || {
+                black_box(hand::turn_ids_new(black_box(&ids).clone()));
+            }, || {
+                black_box(sol::turn_ids_new(black_box(&ids).clone()));
+            });
+        }
     }
     for (cell, n, reps) in [
         ("previous_language-L", 100_000, 50),

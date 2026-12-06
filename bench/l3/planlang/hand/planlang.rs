@@ -9,12 +9,21 @@ pub fn latest_plan(plan_status: &[i64]) -> i64 {
     -1
 }
 
+pub struct TurnIds {
+    turn_ids: Vec<String>,
+}
+
+pub fn turn_ids_new(turn_ids: Vec<String>) -> TurnIds {
+    TurnIds { turn_ids }
+}
+
 pub fn plan_problem(
-    turn_ids: &[String],
+    rows: &TurnIds,
     plan_status: &[i64],
     copied: &[bool],
     plan_turn_id: &str,
 ) -> i64 {
+    let turn_ids = &rows.turn_ids;
     let mut i = 0i64;
     while i < turn_ids.len() as i64 {
         if turn_ids[i as usize] == plan_turn_id {
