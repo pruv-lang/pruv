@@ -1,0 +1,146 @@
+{
+  "src/renderer/delegation-result.ts": {
+    "15:20": [
+      "const CACHE_MAX_ENTRIES = 50;",
+      "const CACHE_MAX_CHARS = 2_000_000;",
+      "const AUTO_READ_COUNT = RECORD_VIEW_RECENT_RESULTS;",
+      "const OPEN_MAX = 50;",
+      "const FOLD_LINES = 12;",
+      "const FOLD_CHARS = 1200;"
+    ],
+    "32:33": [
+      "const cache = new Map<string, ResultEntry>();",
+      "let cacheChars = 0;"
+    ],
+    "73:76": [
+      "function hasResultArea(item: Delegation): boolean {",
+      "  return item.status === 'completed' && Boolean(item.hasResult) && Boolean(item.completedAt)",
+      "    && (RESULT_AREA_MODES as readonly string[]).includes(item.mode);",
+      "}"
+    ],
+    "80:98": [
+      "function cacheGet(key: string): ResultEntry | undefined {",
+      "  const hit = cache.get(key);",
+      "  if (!hit) return undefined;",
+      "  cache.delete(key);",
+      "  cache.set(key, hit);",
+      "  return hit;",
+      "}",
+      "",
+      "function cachePut(key: string, entry: ResultEntry): void {",
+      "  const old = cache.get(key);",
+      "  if (old) { cacheChars -= old.text.length; cache.delete(key); }",
+      "  cache.set(key, entry);",
+      "  cacheChars += entry.text.length;",
+      "  while (cache.size > 1 && (cache.size > CACHE_MAX_ENTRIES || cacheChars > CACHE_MAX_CHARS)) {",
+      "    const oldest = cache.keys().next().value as string;",
+      "    cacheChars -= cache.get(oldest)?.text.length ?? 0;",
+      "    cache.delete(oldest);",
+      "  }",
+      "}"
+    ],
+    "117:117": [
+      "const autoReadMemo = new WeakMap<readonly Delegation[], ReadonlySet<string>>();"
+    ],
+    "123:140": [
+      "export function autoReadIds(items: readonly Delegation[]): ReadonlySet<string> {",
+      "  const known = autoReadMemo.get(items);",
+      "  if (known) return known;",
+      "  const best: Array<{ id: string; at: number }> = [];",
+      "  for (const item of items) {",
+      "    if (!hasResultArea(item)) continue;",
+      "    const at = Date.parse(item.completedAt!);",
+      "    const rank = Number.isFinite(at) ? at : 0;",
+      "    let index = best.length;",
+      "    while (index > 0 && best[index - 1].at < rank) index -= 1;",
+      "    if (index >= AUTO_READ_COUNT) continue;",
+      "    best.splice(index, 0, { id: item.id, at: rank });",
+      "    if (best.length > AUTO_READ_COUNT) best.pop();",
+      "  }",
+      "  const ids: ReadonlySet<string> = new Set(best.map(entry => entry.id));",
+      "  autoReadMemo.set(items, ids);",
+      "  return ids;",
+      "}"
+    ],
+    "142:147": [
+      "function isLong(text: string): boolean {",
+      "  if (text.length > FOLD_CHARS) return true;",
+      "  let lines = 1;",
+      "  for (let at = text.indexOf('\\n'); at !== -1; at = text.indexOf('\\n', at + 1)) if (++lines > FOLD_LINES) return true;",
+      "  return false;",
+      "}"
+    ],
+    "266:273": [
+      "const SHELL_WRAP = /^(?:\\S*\\/)?(?:zsh|bash|sh)\\s+-[a-z]*c\\s+([\\s\\S]+)$/;",
+      "function displayTarget(text: string): string {",
+      "  const inner = SHELL_WRAP.exec(text.trim())?.[1]?.trim();",
+      "  if (!inner) return text;",
+      "  const quote = inner[0];",
+      "  // 따옴표 하나로 감싼 인자 하나일 때만 벗긴다. `'a' && echo 'b'` 같은 복합 명령은 원문 그대로.",
+      "  return inner.length >= 2 && (quote === '\"' || quote === \"'\") && inner.endsWith(quote) && !inner.slice(1, -1).includes(quote) ? inner.slice(1, -1) : text;",
+      "}"
+    ],
+    "279:324": [
+      "export function activitySection(activity: readonly DelegationActivity[] | undefined): HTMLElement[] {",
+      "  if (!activity?.length) return [];",
+      "  const counts: Record<string, number> = {};",
+      "  let failed = 0;",
+      "  const list = node('ul', 'ld-activity-list');",
+      "  let last: { key: string; entry: DelegationActivity; shown: string; n: number } | null = null;",
+      "  const flush = (): void => {",
+      "    if (!last) return;",
+      "    const { entry, shown, n } = last;",
+      "    const row = node('li', `ld-activity is-${entry.state}`);",
+      "    const line = node('div', 'ld-activity-row');",
+      "    line.append(node('span', 'ld-activity-state', resultText(`result.deleg.activity.state.${entry.state}`)),",
+      "      node('span', 'ld-activity-kind', resultText(`result.deleg.activity.kind.${entry.kind}`)));",
+      "    const target = node('code', 'ld-activity-target', shown);",
+      "    target.title = entry.target ?? entry.tool;",
+      "    line.append(target);",
+      "    if (n > 1) line.append(node('span', 'ld-activity-exit', `×${n}`));",
+      "    else if (typeof entry.exitCode === 'number') line.append(node('span', 'ld-activity-exit', resultText('result.deleg.activity.exit', { code: entry.exitCode })));",
+      "    row.append(line);",
+      "    if (n === 1 && entry.outputTail) {",
+      "      const details = node('details', 'ld-activity-output');",
+      "      details.append(node('summary', '', resultText(entry.outputTruncated ? 'result.deleg.activity.outputTailCut' : 'result.deleg.activity.outputTail')), node('pre', 'lair-preview-text', entry.outputTail));",
+      "      row.append(details);",
+      "    }",
+      "    list.append(row);",
+      "    last = null;",
+      "  };",
+      "  for (const entry of activity) {",
+      "    counts[entry.kind] = (counts[entry.kind] ?? 0) + 1;",
+      "    if (entry.state === 'error') failed += 1;",
+      "    const shown = displayTarget(entry.target ?? entry.tool);",
+      "    const key = `${entry.kind}\\n${shown}\\n${entry.state}\\n${entry.target ?? entry.tool}`;",
+      "    // 출력·종료 코드가 있는 항목은 묶으면 잃으므로 늘 한 줄로 둔다.",
+      "    const mergeable = !entry.outputTail && typeof entry.exitCode !== 'number';",
+      "    if (mergeable && last && last.key === key && !last.entry.outputTail && typeof last.entry.exitCode !== 'number' && (entry.state === 'ok' || entry.state === 'started')) { last.n += 1; continue; }",
+      "    flush();",
+      "    last = { key, entry, shown, n: 1 };",
+      "  }",
+      "  flush();",
+      "  const chips = node('p', 'ld-activity-chips');",
+      "  for (const kind of WORKER_ACTIVITY_KINDS) if (counts[kind]) chips.append(node('span', 'ld-activity-chip', resultText('result.deleg.activity.count', { name: resultText(`result.deleg.activity.kind.${kind}`), n: counts[kind] })));",
+      "  if (failed > 0) chips.append(node('span', 'ld-activity-chip is-error', resultText('result.deleg.activity.count', { name: resultText('result.deleg.activity.failed'), n: failed })));",
+      "  const log = node('details', 'ld-activity-log');",
+      "  log.append(node('summary', '', resultText('result.deleg.activity.logSummary', { n: activity.length })), list);",
+      "  return [node('div', 'lair-rules-heading', resultText('result.deleg.activity.doneHeading')), chips, node('p', 'ld-activity-note', resultText('result.deleg.activity.note')), log];",
+      "}"
+    ]
+  },
+  "src/shared/turn-diff.ts": {
+    "31:31": [
+      "export const RECORD_VIEW_RECENT_RESULTS = 3;"
+    ],
+    "33:33": [
+      "export const RESULT_AREA_MODES = ['research', 'generate', 'check'] as const;"
+    ]
+  },
+  "src/shared/schedule-lists.ts": {
+    "19:20": [
+      "export const WORKER_ACTIVITY_KINDS = ['read', 'search', 'list', 'command', 'web', 'edit', 'other'] as const;",
+      "export const WORKER_ACTIVITY_STATES = ['started', 'ok', 'error', 'unknown'] as const;"
+    ]
+  }
+}

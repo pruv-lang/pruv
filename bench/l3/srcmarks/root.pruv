@@ -1,0 +1,236 @@
+pub enum SourceKind { Tab, Selection, Pick }
+// Option<SourceMark> in a Vec<record> entry field is rejected (R-6p-21 gap, GAPS LMAPRX-G1): the mark is an enum with an Unmarked variant here.
+pub enum SourceMark { Unmarked, Changed, Closed }
+
+pub struct SourceRow {
+  session: String,
+  attachment: String,
+  kind: SourceKind,
+  tab_id: String,
+  url: String,
+  title: String,
+  mark: SourceMark,
+}
+
+// A `Vec<String>` param next to a `take Sources` has no C ABI on rs/llvm (GAPS LMAPRX-G2): the live id list travels in a record.
+pub struct LiveIds { ids: Vec<String> }
+pub struct Sources { rows: Vec<SourceRow> }
+pub struct TabChangeOut { rows: Vec<SourceRow>, changed: bool }
+
+fn copy_of(s: str) -> String ! alloc {
+  return string_from(s);
+}
+
+// Run-time length guards (key text never passes 2^39 bytes, far above the judged range; mirrored in hand).
+fn append(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(s) > 549755813888 - len(o) { return move o; }
+  o = string_push_str(move o, s);
+  return move o;
+}
+
+fn pipe(take out: String) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(o) >= 549755813888 { return move o; }
+  o = string_push_char(move o, 124);
+  return move o;
+}
+
+// Index of the row for (session, attachment). Option<usize> is rejected (LMAPRO-G1): Option<i64> here, Option<usize> in hand.
+fn find_row(rows: Vec<SourceRow>, session: str, attachment: str) -> Option<i64> {
+  let n: usize = len(rows);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(rows) == n
+    decreases n - i
+  {
+    if string_eq(vec_get::<SourceRow>(rows, i).session, session)
+      && string_eq(vec_get::<SourceRow>(rows, i).attachment, attachment) { return Some::<i64>(i64(i)); }
+    i = i + 1;
+  }
+  return None::<i64>;
+}
+
+pub fn has_any(s: Sources) -> bool {
+  return len(s.rows) > 0;
+}
+
+pub fn set_source(take s: Sources, session: str, attachment: str, kind: SourceKind, tab_id: str, url: str, title: str) -> Sources ! alloc
+  requires len(s.rows) <= 1048576
+{
+  let mut v: Sources = move s;
+  match find_row(v.rows, session, attachment) {
+    Some(at) => { if at >= 0 && at < i64(len(v.rows)) { vec_drain::<SourceRow>(inout v.rows, at, at + 1); } }
+    None => {}
+  }
+  v.rows = vec_push::<SourceRow>(move v.rows, SourceRow {
+    session: copy_of(session), attachment: copy_of(attachment), kind: kind,
+    tab_id: copy_of(tab_id), url: copy_of(url), title: copy_of(title), mark: SourceMark::Unmarked });
+  return move v;
+}
+
+pub fn drop_source(take s: Sources, session: str, attachment: str) -> Sources {
+  let mut v: Sources = move s;
+  match find_row(v.rows, session, attachment) {
+    Some(at) => { if at >= 0 && at < i64(len(v.rows)) { vec_drain::<SourceRow>(inout v.rows, at, at + 1); } }
+    None => {}
+  }
+  return move v;
+}
+
+// Moves row `from` into slot `to` (to < from) without copying text; the old row at `to` is dropped.
+fn move_row(inout rows: Vec<SourceRow>, from: usize, to: usize) -> () ! alloc
+  requires to < from && from < len(rows)
+  ensures len(rows) == len(old(rows))
+{
+  let mut session: String = string_new();
+  let mut attachment: String = string_new();
+  let mut tab_id: String = string_new();
+  let mut url: String = string_new();
+  let mut title: String = string_new();
+  let mut kind: SourceKind = SourceKind::Tab;
+  let mut mark: SourceMark = SourceMark::Unmarked;
+  match vec_at_mut::<SourceRow>(inout rows, i64(from)) {
+    Some(slot) => {
+      session = replace(inout slot.session, string_new());
+      attachment = replace(inout slot.attachment, string_new());
+      tab_id = replace(inout slot.tab_id, string_new());
+      url = replace(inout slot.url, string_new());
+      title = replace(inout slot.title, string_new());
+      kind = slot.kind;
+      mark = slot.mark;
+    }
+    None => {}
+  }
+  match vec_at_mut::<SourceRow>(inout rows, i64(to)) {
+    Some(slot) => {
+      slot.session = move session;
+      slot.attachment = move attachment;
+      slot.tab_id = move tab_id;
+      slot.url = move url;
+      slot.title = move title;
+      slot.kind = kind;
+      slot.mark = mark;
+    }
+    None => {}
+  }
+}
+
+fn listed(list: Vec<String>, text: str) -> bool {
+  let n: usize = len(list);
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n && len(list) == n
+    decreases n - k
+  {
+    if string_eq(vec_get::<String>(list, k), text) { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// Rows of `session` whose attachment is not in `live` are dropped; the others keep their order (compacted in place).
+pub fn prune_sources(take s: Sources, session: str, live: LiveIds) -> Sources ! alloc {
+  let mut v: Sources = move s;
+  let n: usize = len(v.rows);
+  let mut w: usize = 0;
+  let mut j: usize = 0;
+  while j < n
+    invariant j <= n && w <= j && len(v.rows) == n
+    decreases n - j
+  {
+    if !string_eq(vec_get::<SourceRow>(v.rows, j).session, session)
+      || listed(live.ids, vec_get::<SourceRow>(v.rows, j).attachment) {
+      if w < j { move_row(inout v.rows, j, w); }
+      w = w + 1;
+    }
+    j = j + 1;
+  }
+  vec_truncate::<SourceRow>(inout v.rows, i64(w));
+  return move v;
+}
+
+// Rows of sessions that are not in `live_sessions` are dropped; the others keep their order.
+pub fn prune_closed(take s: Sources, live_sessions: LiveIds) -> Sources ! alloc {
+  let mut v: Sources = move s;
+  let n: usize = len(v.rows);
+  let mut w: usize = 0;
+  let mut j: usize = 0;
+  while j < n
+    invariant j <= n && w <= j && len(v.rows) == n
+    decreases n - j
+  {
+    if listed(live_sessions.ids, vec_get::<SourceRow>(v.rows, j).session) {
+      if w < j { move_row(inout v.rows, j, w); }
+      w = w + 1;
+    }
+    j = j + 1;
+  }
+  vec_truncate::<SourceRow>(inout v.rows, i64(w));
+  return move v;
+}
+
+// One tab notification: the tab's copies not already Closed become Closed (tab closed), Changed (url or title differ) or Unmarked.
+pub fn tab_change(take s: Sources, tab_id: str, closed: bool, url: str, title: str) -> TabChangeOut {
+  let mut rows: Vec<SourceRow> = move s.rows;
+  let n: usize = len(rows);
+  let mut changed: bool = false;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(rows) == n
+    decreases n - i
+  {
+    match vec_at_mut::<SourceRow>(inout rows, i64(i)) {
+      Some(slot) => {
+        if slot.kind == SourceKind::Tab && string_eq(slot.tab_id, tab_id) && slot.mark != SourceMark::Closed {
+          let mut next: SourceMark = SourceMark::Unmarked;
+          if closed { next = SourceMark::Closed; }
+          else if !string_eq(slot.url, url) || !string_eq(slot.title, title) { next = SourceMark::Changed; }
+          if slot.mark != next {
+            slot.mark = next;
+            changed = true;
+          }
+        }
+      }
+      None => {}
+    }
+    i = i + 1;
+  }
+  return TabChangeOut { rows: move rows, changed: changed };
+}
+
+fn key_of(rows: Vec<SourceRow>, at: usize) -> String ! alloc
+  requires at < len(rows)
+{
+  let mut out: String = string_new();
+  if vec_get::<SourceRow>(rows, at).kind == SourceKind::Tab { out = append(move out, "tab"); }
+  else if vec_get::<SourceRow>(rows, at).kind == SourceKind::Selection { out = append(move out, "selection"); }
+  else { out = append(move out, "pick"); }
+  out = pipe(move out);
+  out = append(move out, vec_get::<SourceRow>(rows, at).tab_id);
+  out = pipe(move out);
+  out = append(move out, vec_get::<SourceRow>(rows, at).title);
+  out = pipe(move out);
+  out = append(move out, vec_get::<SourceRow>(rows, at).url);
+  out = pipe(move out);
+  if vec_get::<SourceRow>(rows, at).mark == SourceMark::Changed { out = append(move out, "changed"); }
+  else if vec_get::<SourceRow>(rows, at).mark == SourceMark::Closed { out = append(move out, "closed"); }
+  return move out;
+}
+
+// `kind|tabId|title|url|mark`, or "" when the attachment has no row.
+pub fn source_key(s: Sources, session: str, attachment: str) -> String ! alloc {
+  match find_row(s.rows, session, attachment) {
+    Some(found) => {
+      if found >= 0 && found < i64(len(s.rows)) { return key_of(s.rows, usize(found)); }
+      return string_new();
+    }
+    None => { return string_new(); }
+  }
+}
