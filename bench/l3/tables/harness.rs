@@ -24,11 +24,19 @@ fn unhex(s: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 
+trait Limit { fn limit(self) -> Option<i64>; }
+impl Limit for Option<i64> { fn limit(self) -> Option<i64> { self } }
+#[cfg(llvm)]
+impl Limit for sol::pruv_elements::PruvOption<i64> {
+    fn limit(self) -> Option<i64> { match self { Self::None => None, Self::Some(v) => Some(v) } }
+}
+
 macro_rules! side {
     ($name:ident, $m:ident) => {
         mod $name {
             use super::$m as m;
             use m::*;
+            use crate::Limit;
             pub fn mode(i: i64) -> Mode { [Mode::Research, Mode::Generate, Mode::Write, Mode::Check][i as usize] }
             pub fn platform(i: i64) -> Platform { [Platform::Darwin, Platform::Win32, Platform::Linux, Platform::Other][i as usize] }
             pub fn code(i: i64) -> TunnelCode {
@@ -39,12 +47,12 @@ macro_rules! side {
                  RouteFailed, TokenInvalid, TokenStorageUnavailable, TokenLocked, EdgeDown, DoorOff, PublicUnreachable,
                  PublicProtected, DeleteBusy, DeleteFailed, DnsCleanupFailed, TargetChanged, Busy, GuestMode, Failed, Spawn, NotReady, Exited][i as usize]
             }
-            fn files(x: Files) -> &'static str { match x { Files::Scope => "scope", Files::Copy => "copy", Files::No => "none" } }
-            fn shell(x: Shell) -> &'static str {
-                match x { Shell::No => "none", Shell::ReadOnly => "read-only", Shell::Approval => "approval", Shell::Copy => "copy" }
-            }
-            fn write(x: Write) -> &'static str { match x { Write::No => "none", Write::Copy => "copy" } }
-            fn web(x: Web) -> &'static str { match x { Web::Policy => "policy", Web::No => "none" } }
+            // Caps fields are read by variant index: the LLVM entry record carries its own copy of the enums
+            // (sol::pruv_elements::*) and a PruvOption, the rs/rust record the module's own types.
+            fn files(x: i64) -> &'static str { ["scope", "copy", "none"][x as usize] }
+            fn shell(x: i64) -> &'static str { ["none", "read-only", "approval", "copy"][x as usize] }
+            fn write(x: i64) -> &'static str { ["none", "copy"][x as usize] }
+            fn web(x: i64) -> &'static str { ["policy", "none"][x as usize] }
             fn group(g: Group) -> &'static str {
                 match g { Group::Notifications => "notifications", Group::Chat => "chat", Group::Run => "run",
                     Group::Recovery => "recovery", Group::App => "app", Group::NewChat => "newChat" }
@@ -61,8 +69,8 @@ macro_rules! side {
             }
             pub fn caps_line(name: &str, mode_i: i64) -> String {
                 let c = effective_capabilities(engine_of(name), mode(mode_i));
-                format!("{} {} {} {} {}", files(c.files), shell(c.shell), write(c.write), web(c.web),
-                    c.output_limit.map_or("none".to_string(), |v| v.to_string()))
+                format!("{} {} {} {} {}", files(c.files as i64), shell(c.shell as i64), write(c.write as i64), web(c.web as i64),
+                    c.output_limit.limit().map_or("none".to_string(), |v| v.to_string()))
             }
             fn key_index(k: SettingKey) -> usize {
                 use SettingKey::*;
@@ -142,6 +150,7 @@ fn xs(n: usize) -> Vec<u64> {
 macro_rules! lanes {
     ($m:ident, $r:expr) => {{
         use $m::*;
+        use crate::Limit;
         let r: &Vec<u64> = $r;
         let lookup = move || -> u64 { r.iter().map(|&x| {
             setting_key_of(black_box(NAMES[(x % 12) as usize])).map_or(7, |k| group_of(k) as u64)
@@ -151,7 +160,7 @@ macro_rules! lanes {
             let e = [Some(Engine::Codex), Some(Engine::Claude), Some(Engine::Grok), Some(Engine::Kiro), Some(Engine::Cursor), None][(x % 6) as usize];
             let mo = [Mode::Research, Mode::Generate, Mode::Write, Mode::Check][((x >> 8) % 4) as usize];
             let c = effective_capabilities(black_box(e), black_box(mo));
-            c.files as u64 + c.shell as u64 + c.output_limit.unwrap_or(1) as u64 }).sum() };
+            c.files as u64 + c.shell as u64 + c.output_limit.limit().unwrap_or(1) as u64 }).sum() };
         let parse = move || -> u64 { r.iter().map(|&x| {
             let k = [SettingKey::OsNotifications, SettingKey::SubSessionRunning, SettingKey::AutoCompactTokens, SettingKey::AnswerDetail,
                 SettingKey::RequestBudget, SettingKey::NewChatEngine][(x % 6) as usize];

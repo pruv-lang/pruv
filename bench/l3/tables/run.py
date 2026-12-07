@@ -240,7 +240,8 @@ def build(backend, src, tag):
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs'])
                        .replace('@HAND@', str(HERE / 'hand' / 'tables.rs')))
     exe = out / 'runner'
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *(['--cfg', 'llvm'] if built['ll'] else []), *extra],
+                       capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-2000:])
     return exe, None
