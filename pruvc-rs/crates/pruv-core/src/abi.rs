@@ -831,6 +831,10 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
             }
             roots.push((p.ty.as_str(), ptr));
         } else if host_descriptor(tt, &p.ty) || p.ty == "vec<string>" || p.take && p.ty == "array_u8" {
+            // a read Vec<String> the binding passes as the host's `&[String]` view (typed_ld below) has Rust String
+            // elements, not owned descriptors: its own scan checks it, and walking it here read each element as
+            // { ptr, len, cap } and panicked on the next String's cap word (GAPFIX-3B)
+            if p.ty == "vec<string>" && !p.take && crate::llvmgen::host_vec_string(f, p) { continue; }
             roots.push((p.ty.as_str(), ptr));
         } else if p.mode_pos.is_some() && is_array_name(&p.ty) {
             let size = match p.ty.as_str() { "array" => 8, "array_u16" => 2, _ => 1 };
@@ -1891,10 +1895,16 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
         false
     };
+    let mut typed_done: std::collections::HashSet<String> = std::collections::HashSet::new();
     let tb: Vec<&str> = body
         .iter()
         .filter(|x| !lazy_scan(x, &mut skip))
-        .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| r.as_deref()))
+        .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| {
+            // R-6p-21: a record param's phased checks (tags, descriptors, bytes, UTF-8, overlap) re-emit the same
+            // descriptor check for a `&[String]` param; the first one dominates the rest, so only it is replaced
+            // and the repeats go (their %c0.<q> names would otherwise be defined once per phase)
+            if typed_done.insert(x.clone()) { r.as_deref() } else { None }
+        }))
         .flatten()
         .filter(|line| {
             if typed_vs.iter().any(|t| t == *line) {

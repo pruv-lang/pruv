@@ -66,17 +66,18 @@ fails on any difference not explained below.
 - KD-7: the permission callback is a `perms` table the host fills for the logins it knows; `Retry` and an absent login
   are different (absent goes to `needPermission`), as in Lair.
 
-## Shape differences (Pruv vs hand; each has a GAPS row `LMAPQL-*`)
+## Shape differences (Pruv vs hand; each has a GAPS row)
 
-Hand Rust is not reshaped for these. See `work/lgapplan/GAPS.md` rows LMAPQL-G1 .. G8.
+Hand Rust is not reshaped. Records, enum fields, `Option` fields and `Vec` fields are the hand shape (R-6p-21, GAPFIX-3):
+`Event { kind: EventKind, at_ms: Option<i64>, .. }`, `State { latest: Option<Event>, pending: Vec<Event>, .. }`,
+`SkipLine { event: Option<Event>, .. }`. What is still different (`work/lgapplan/GAPS.md`):
 
-- `sort_by` -> insertion sort over an index `Vec<i64>` (no comparator sort).
-- `enum` fields -> `i64` codes in the entry records (`Event.kind`, `Perm.verdict`, `SkipLine.skip`).
-- `Option<i64>` fields -> `(has, value)` pairs.
-- `Option<Event>` (`latest`, `SkipLine.event`) -> a `Vec<Event>` of 0 or 1, and an index into the skipped events.
-- structs with Vec fields (`Repeat`, `State`, `PollResult`, `MatchOutput`) -> flattened parameters and one entry per
-  output piece (`match_events_list` parts 0-3, `match_events_keys` parts 0-1, `match_events_skipped`,
-  `match_events_partial`), each recomputing the match.
+- `sort_by` -> insertion sort over an index `Vec<i64>` (no comparator sort; LMAPQL-G7 / GAPFIX-5).
+- `match_events` returns a struct of Vecs: one entry per output piece (`match_events_list` parts 0-3,
+  `match_events_keys` parts 0-1, `match_events_skipped`, `match_events_partial`, `match_events_latest`), each recomputing
+  the match (struct-of-Vecs results, GAPFIX-4).
+- the entries take `take state: State`: `match state.latest { Some(e) => .. }` on a read param is `type/foreign_borrow`
+  (GAPFIX3B-G1).
 - closure verdict -> `Vec<Perm>` table.
-- `Vec<&Event>` / `Vec<&PolledPr>` -> index `Vec<i64>` and copies.
+- `Vec<&Event>` / `Vec<&PolledPr>` -> index `Vec<i64>` and copies (`copy_event` where a borrowed element must become an owned one).
 - a record field cannot be a borrowed set key -> the pending keys are copied to a `Vec<String>` first.

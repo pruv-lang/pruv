@@ -1,8 +1,8 @@
 // LMAP-QL: pure parts of Lair src/backend/github-events.ts (Lair commit 5f14b25b), ported from hand/ghevents.rs.
-// README.md has the structure table. Where the hand Rust uses a type an rs/llvm host entry cannot carry, this file
-// uses the nearest form and the row is in work/lgapplan/GAPS.md: enum fields -> i64 codes, Option<i64> fields ->
-// (has, value), Option<Event> -> Vec<Event> of 0 or 1, a result struct of Vecs -> one entry per piece, sort_by ->
-// insertion sort (LMAPKG-G1). Text is UTF-8; `===` is byte equality; lower() folds ASCII only (KD-1).
+// README.md has the structure table. Enums, Option fields and Vec fields are real record fields (R-6p-21), the same
+// shapes as the hand Rust. What still differs has a row in work/lgapplan/GAPS.md: a result struct of Vecs -> one entry
+// per piece (GAPFIX-4), growable inout Vec -> `Acc`, sort_by -> insertion sort, Vec of refs -> index Vecs and copies.
+// Text is UTF-8; `===` is byte equality; lower() folds ASCII only (KD-1).
 
 pub const EVENT_OLD_MS: i64 = 604800000;
 pub const EVENT_FORGET_MS: i64 = 7776000000;
@@ -20,31 +20,22 @@ pub const VEC_ROOM: i64 = 549755813888;
 // Date.parse range
 pub const TIME_MAX: i64 = 8640000000000000;
 
-// EventKind
-pub const PR_OPENED: i64 = 0;
-pub const CHECKS_FAILED: i64 = 1;
-pub const ISSUE_LABELED: i64 = 2;
-// Verdict
-pub const ALLOW: i64 = 0;
-pub const DENY: i64 = 1;
-pub const RETRY: i64 = 2;
-// Skip
-pub const SKIP_TOO_OLD: i64 = 0;
-pub const SKIP_NO_PERMISSION: i64 = 1;
-pub const SKIP_TOO_MANY: i64 = 2;
-pub const SKIP_PARTIAL: i64 = 3;
+pub enum EventKind { PrOpened, ChecksFailed, IssueLabeled }
+
+pub enum Verdict { Allow, Deny, Retry }
+
+pub enum Skip { TooOld, NoPermission, TooMany, Partial }
 
 pub struct Needs { opened: bool, updated: bool, labels: bool }
 
 // ---------------------------------------------------------------- needsOf, mergeNeeds
-pub fn needs_of(event: i64, drafts: bool) -> Needs
-  requires 0 <= event && event <= 2
-  ensures event == 0 ==> result.opened && result.updated == !drafts && !result.labels
-  ensures event == 1 ==> !result.opened && result.updated && !result.labels
-  ensures event == 2 ==> !result.opened && !result.updated && result.labels
+pub fn needs_of(event: EventKind, drafts: bool) -> Needs
+  ensures event == EventKind::PrOpened ==> result.opened && result.updated == !drafts && !result.labels
+  ensures event == EventKind::ChecksFailed ==> !result.opened && result.updated && !result.labels
+  ensures event == EventKind::IssueLabeled ==> !result.opened && !result.updated && result.labels
 {
-  if event == PR_OPENED { return Needs { opened: true, updated: !drafts, labels: false }; }
-  if event == CHECKS_FAILED { return Needs { opened: false, updated: true, labels: false }; }
+  if event == EventKind::PrOpened { return Needs { opened: true, updated: !drafts, labels: false }; }
+  if event == EventKind::ChecksFailed { return Needs { opened: false, updated: true, labels: false }; }
   return Needs { opened: false, updated: false, labels: true };
 }
 
@@ -189,30 +180,38 @@ pub fn draft_key(repo: str, number: i64) -> String ! alloc
 // ---------------------------------------------------------------- records
 pub struct PolledPr {
   number: i64, title: String, url: String, is_draft: bool,
-  created_at: String, has_created: bool, created_ms: i64, has_updated: bool, updated_ms: i64,
+  created_at: String, created_ms: Option<i64>, updated_ms: Option<i64>,
   author: String, base_ref: String, head_ref: String, head_oid: String, rollup: String, rollup_oid: String
 }
 
 pub struct PolledLabel {
-  id: String, created_at: String, has_created: bool, created_ms: i64, label: String, actor: String,
+  id: String, created_at: String, created_ms: Option<i64>, label: String, actor: String,
   number: i64, title: String, url: String
 }
 
-pub struct Event {
-  kind: i64, repo: String, key: String, number: i64, title: String, url: String, actor: String, at: String,
-  has_at_ms: bool, at_ms: i64, base_branch: String, head_branch: String, head_oid: String, ready: bool, label: String
+pub struct PollResult {
+  opened: Vec<PolledPr>, updated: Vec<PolledPr>, labels: Vec<PolledLabel>, issue_count: i64,
+  issue_last_updated_ms: Option<i64>, label_window_full_ms: Vec<i64>
 }
 
-// `event` is an index into the skipped-events list, -1 for a line without an event (hand Rust: Option<Event>)
-pub struct SkipLine { skip: i64, count: i64, event: i64 }
+pub struct Event {
+  kind: EventKind, repo: String, key: String, number: i64, title: String, url: String, actor: String, at: String,
+  at_ms: Option<i64>, base_branch: String, head_branch: String, head_oid: String, ready: bool, label: String
+}
 
-pub struct Perm { login: String, verdict: i64 }
+pub struct SkipLine { skip: Skip, count: i64, event: Option<Event> }
+
+pub struct Perm { login: String, verdict: Verdict }
+
+pub struct Repeat { event: EventKind, drafts: bool, anyone: bool, branch: String, authors: Vec<String>, labels: Vec<String> }
+
+pub struct State { seen_keys: Vec<String>, pending: Vec<Event>, latest: Option<Event>, partial: bool, armed: i64, primed: bool }
 
 struct Acc { seen: Vec<String>, old: Vec<Event>, fresh: Vec<Event> }
 
 struct Out {
-  add: Vec<Event>, pending: Vec<Event>, seen: Vec<String>, skipped: Vec<SkipLine>, skipped_events: Vec<Event>, partial: bool,
-  latest: Vec<Event>, need: Vec<String>
+  add: Vec<Event>, pending: Vec<Event>, seen: Vec<String>, skipped: Vec<SkipLine>, partial: bool,
+  latest: Option<Event>, need: Vec<String>
 }
 
 // One field of a record copy: a String field passed here is lent as `str`, so the copy is one allocation.
@@ -225,24 +224,16 @@ fn own(s: str) -> String ! alloc
 fn copy_event(e: Event) -> Event ! alloc
 {
   return Event { kind: e.kind, repo: own(e.repo), key: own(e.key), number: e.number, title: own(e.title), url: own(e.url),
-    actor: own(e.actor), at: own(e.at), has_at_ms: e.has_at_ms, at_ms: e.at_ms, base_branch: own(e.base_branch),
+    actor: own(e.actor), at: own(e.at), at_ms: e.at_ms, base_branch: own(e.base_branch),
     head_branch: own(e.head_branch), head_oid: own(e.head_oid), ready: e.ready, label: own(e.label) };
 }
 
-fn empty_event() -> Event ! alloc
-{
-  return Event { kind: 0, repo: string_new(), key: string_new(), number: 0, title: string_new(), url: string_new(),
-    actor: string_new(), at: string_new(), has_at_ms: false, at_ms: 0, base_branch: string_new(),
-    head_branch: string_new(), head_oid: string_new(), ready: false, label: string_new() };
-}
-
-fn pr_event(pr: PolledPr, kind: i64, repo: str, take key: String, at: str, has_at: bool, at_ms: i64, ready: bool) -> Event ! alloc
+fn pr_event(pr: PolledPr, kind: EventKind, repo: str, take key: String, at: str, at_ms: Option<i64>, ready: bool) -> Event ! alloc
 {
   return Event { kind: kind, repo: own(repo), key: move key, number: pr.number, title: own(pr.title), url: own(pr.url),
-    actor: own(pr.author), at: own(at), has_at_ms: has_at, at_ms: at_ms, base_branch: own(pr.base_ref),
+    actor: own(pr.author), at: own(at), at_ms: at_ms, base_branch: own(pr.base_ref),
     head_branch: own(pr.head_ref), head_oid: own(pr.head_oid), ready: ready, label: string_new() };
 }
-
 // ---------------------------------------------------------------- text helpers
 // ASCII fold (KD-1: Unicode toLowerCase is not modelled); other bytes are copied as runs
 fn lower(s: str) -> String ! alloc
@@ -318,8 +309,8 @@ fn known_has(known: HashSet<ref str>, k: str) -> bool
   return set_contains::<ref str>(known, k);
 }
 
-// the permission the host looked up for `login`, -1 when it has not
-fn verdict_of(perms: Vec<Perm>, login: str) -> i64
+// the permission the host looked up for `login`; None when it has not (hand `verdict_of`)
+fn verdict_of(perms: Vec<Perm>, login: str) -> Option<Verdict>
   requires len(perms) < LIST_LIMIT
 {
   let mut i: i64 = 0;
@@ -327,10 +318,10 @@ fn verdict_of(perms: Vec<Perm>, login: str) -> i64
     invariant 0 <= i && i <= len(perms)
     decreases len(perms) - i
   {
-    if string_eq(vec_get::<Perm>(perms, i).login, login) { return vec_get::<Perm>(perms, i).verdict; }
+    if string_eq(vec_get::<Perm>(perms, i).login, login) { return Some(vec_get::<Perm>(perms, i).verdict); }
     i = i + 1;
   }
-  return -1;
+  return None;
 }
 
 // ---------------------------------------------------------------- byTime and the stable sort
@@ -338,9 +329,19 @@ fn verdict_of(perms: Vec<Perm>, login: str) -> i64
 fn by_time(a: Event, b: Event) -> i64
   ensures -1 <= result && result <= 1
 {
-  if a.has_at_ms && b.has_at_ms && a.at_ms != b.at_ms {
-    if a.at_ms < b.at_ms { return -1; }
-    return 1;
+  match a.at_ms {
+    Some(x) => {
+      match b.at_ms {
+        Some(y) => {
+          if x != y {
+            if x < y { return -1; }
+            return 1;
+          }
+        },
+        None => {}
+      }
+    },
+    None => {}
   }
   if a.number != b.number {
     if a.number < b.number { return -1; }
@@ -403,88 +404,6 @@ fn sorted_events(list: Vec<Event>, desc: bool) -> Vec<Event> ! alloc
     i = i + 1;
   }
   return move out;
-}
-
-// ---------------------------------------------------------------- matchEvents
-// One polled PR (already in number order, last duplicate only): the branch and author filters, then the
-// pr-opened or checks-failed rule. `known` holds the keys of state.seen and state.pending.
-fn on_pr(pr: PolledPr, event: i64, drafts: bool, branch: str, authors: Vec<String>, repo: str, known: HashSet<ref str>,
-         armed: i64, primed: bool, now_iso: str, now: i64, take acc: Acc) -> Acc ! alloc
-  requires 0 <= event && event <= 1
-  requires len(authors) < LIST_LIMIT && len(branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(pr.head_oid) <= MAX_TEXT
-  requires len(acc.seen) < VEC_ROOM && len(acc.old) < VEC_ROOM && len(acc.fresh) < VEC_ROOM
-  ensures len(result.seen) <= len(acc.seen) + 1 && len(result.old) <= len(acc.old) + 1 && len(result.fresh) <= len(acc.fresh) + 1
-{
-  let mut a: Acc = move acc;
-  if len(branch) > 0 && !string_eq(pr.base_ref, branch) { return move a; }
-  if len(authors) > 0 && !has_lower(authors, pr.author) { return move a; }
-  if event == PR_OPENED {
-    if pr.is_draft && !drafts {
-      let dk: String = draft_key(repo, pr.number);
-      if !known_has(known, dk) { a.seen = vec_push::<String>(move a.seen, move dk); }
-      return move a;
-    }
-    let key: String = key_of("pr:", repo, pr.number, 1, "");
-    if known_has(known, key) {
-      a.old = vec_push::<Event>(move a.old, pr_event(pr, PR_OPENED, repo, move key, pr.created_at, pr.has_created, pr.created_ms, false));
-      return move a;
-    }
-    let dk: String = draft_key(repo, pr.number);
-    if !drafts && known_has(known, dk) {
-      if !primed && pr.has_created && pr.created_ms <= armed {
-        a.seen = vec_push::<String>(move a.seen, move key);
-        return move a;
-      }
-      a.fresh = vec_push::<Event>(move a.fresh, pr_event(pr, PR_OPENED, repo, move key, now_iso, true, now, true));
-      return move a;
-    }
-    if pr.has_created && pr.created_ms > armed {
-      a.fresh = vec_push::<Event>(move a.fresh, pr_event(pr, PR_OPENED, repo, move key, pr.created_at, true, pr.created_ms, false));
-    } else if !primed {
-      a.seen = vec_push::<String>(move a.seen, move key);
-    }
-    return move a;
-  }
-  if pr.is_draft { return move a; }
-  if !(string_eq(pr.rollup, "FAILURE") || string_eq(pr.rollup, "ERROR")) || len(pr.head_oid) == 0
-     || !string_eq(pr.rollup_oid, pr.head_oid) { return move a; }
-  let key: String = key_of("checks:", repo, pr.number, 2, pr.head_oid);
-  if known_has(known, key) {
-    a.old = vec_push::<Event>(move a.old, pr_event(pr, CHECKS_FAILED, repo, move key, now_iso, true, now, false));
-  } else if !primed {
-    a.seen = vec_push::<String>(move a.seen, move key);
-  } else {
-    a.fresh = vec_push::<Event>(move a.fresh, pr_event(pr, CHECKS_FAILED, repo, move key, now_iso, true, now, false));
-  }
-  return move a;
-}
-
-fn label_event(item: PolledLabel, repo: str, take key: String) -> Event ! alloc
-{
-  return Event { kind: ISSUE_LABELED, repo: own(repo), key: move key, number: item.number, title: own(item.title),
-    url: own(item.url), actor: own(item.actor), at: own(item.created_at), has_at_ms: item.has_created,
-    at_ms: item.created_ms, base_branch: string_new(), head_branch: string_new(), head_oid: string_new(),
-    ready: false, label: own(item.label) };
-}
-
-fn on_label(item: PolledLabel, labels: Vec<String>, authors: Vec<String>, repo: str, known: HashSet<ref str>, armed: i64,
-            take acc: Acc) -> Acc ! alloc
-  requires len(labels) < LIST_LIMIT && len(authors) < LIST_LIMIT && len(repo) <= MAX_TEXT && len(item.id) <= MAX_TEXT
-  requires len(acc.old) < VEC_ROOM && len(acc.fresh) < VEC_ROOM
-  ensures len(result.old) <= len(acc.old) + 1 && len(result.fresh) <= len(acc.fresh) + 1 && len(result.seen) == len(acc.seen)
-{
-  let mut a: Acc = move acc;
-  if !has_lower(labels, item.label) { return move a; }
-  if len(authors) > 0 && !has_lower(authors, item.actor) { return move a; }
-  let key: String = key_of("label:", repo, 0, 0, item.id);
-  if known_has(known, key) {
-    a.old = vec_push::<Event>(move a.old, label_event(item, repo, move key));
-    return move a;
-  }
-  if item.has_created && item.created_ms > armed {
-    a.fresh = vec_push::<Event>(move a.fresh, label_event(item, repo, move key));
-  }
-  return move a;
 }
 
 // the PR rows by number (the later row of a repeated number wins): ids 0..n_opened are `opened`, then `updated`
@@ -577,16 +496,116 @@ fn clamp_ms(x: i64) -> i64
   return x;
 }
 
+// ---------------------------------------------------------------- matchEvents
+// One polled PR (already in number order, last duplicate only): the branch and author filters, then the
+// pr-opened or checks-failed rule. `known` holds the keys of state.seen and state.pending.
+fn on_pr(pr: PolledPr, event: EventKind, drafts: bool, branch: str, authors: Vec<String>, repo: str, known: HashSet<ref str>,
+         armed: i64, primed: bool, now_iso: str, now: i64, take acc: Acc) -> Acc ! alloc
+  requires event == EventKind::PrOpened || event == EventKind::ChecksFailed
+  requires len(authors) < LIST_LIMIT && len(branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(pr.head_oid) <= MAX_TEXT
+  requires len(acc.seen) < VEC_ROOM && len(acc.old) < VEC_ROOM && len(acc.fresh) < VEC_ROOM
+  ensures len(result.seen) <= len(acc.seen) + 1 && len(result.old) <= len(acc.old) + 1 && len(result.fresh) <= len(acc.fresh) + 1
+{
+  let mut a: Acc = move acc;
+  if len(branch) > 0 && !string_eq(pr.base_ref, branch) { return move a; }
+  if len(authors) > 0 && !has_lower(authors, pr.author) { return move a; }
+  // matches!(pr.created_ms, Some(c) if c <= armed) and `c > armed`
+  let mut created_le: bool = false;
+  let mut created_gt: bool = false;
+  match pr.created_ms {
+    Some(c) => { created_le = c <= armed; created_gt = c > armed; },
+    None => {}
+  }
+  if event == EventKind::PrOpened {
+    if pr.is_draft && !drafts {
+      let dk: String = draft_key(repo, pr.number);
+      if !known_has(known, dk) { a.seen = vec_push::<String>(move a.seen, move dk); }
+      return move a;
+    }
+    let key: String = key_of("pr:", repo, pr.number, 1, "");
+    if known_has(known, key) {
+      a.old = vec_push::<Event>(move a.old, pr_event(pr, EventKind::PrOpened, repo, move key, pr.created_at, pr.created_ms, false));
+      return move a;
+    }
+    let dk: String = draft_key(repo, pr.number);
+    if !drafts && known_has(known, dk) {
+      if !primed && created_le {
+        a.seen = vec_push::<String>(move a.seen, move key);
+        return move a;
+      }
+      a.fresh = vec_push::<Event>(move a.fresh, pr_event(pr, EventKind::PrOpened, repo, move key, now_iso, Some(now), true));
+      return move a;
+    }
+    if created_gt {
+      a.fresh = vec_push::<Event>(move a.fresh, pr_event(pr, EventKind::PrOpened, repo, move key, pr.created_at, pr.created_ms, false));
+    } else if !primed {
+      a.seen = vec_push::<String>(move a.seen, move key);
+    }
+    return move a;
+  }
+  if pr.is_draft { return move a; }
+  if !(string_eq(pr.rollup, "FAILURE") || string_eq(pr.rollup, "ERROR")) || len(pr.head_oid) == 0
+     || !string_eq(pr.rollup_oid, pr.head_oid) { return move a; }
+  let key: String = key_of("checks:", repo, pr.number, 2, pr.head_oid);
+  if known_has(known, key) {
+    a.old = vec_push::<Event>(move a.old, pr_event(pr, EventKind::ChecksFailed, repo, move key, now_iso, Some(now), false));
+  } else if !primed {
+    a.seen = vec_push::<String>(move a.seen, move key);
+  } else {
+    a.fresh = vec_push::<Event>(move a.fresh, pr_event(pr, EventKind::ChecksFailed, repo, move key, now_iso, Some(now), false));
+  }
+  return move a;
+}
+
+fn label_event(item: PolledLabel, repo: str, take key: String) -> Event ! alloc
+{
+  return Event { kind: EventKind::IssueLabeled, repo: own(repo), key: move key, number: item.number, title: own(item.title),
+    url: own(item.url), actor: own(item.actor), at: own(item.created_at), at_ms: item.created_ms,
+    base_branch: string_new(), head_branch: string_new(), head_oid: string_new(),
+    ready: false, label: own(item.label) };
+}
+
+fn on_label(item: PolledLabel, labels: Vec<String>, authors: Vec<String>, repo: str, known: HashSet<ref str>, armed: i64,
+            take acc: Acc) -> Acc ! alloc
+  requires len(labels) < LIST_LIMIT && len(authors) < LIST_LIMIT && len(repo) <= MAX_TEXT && len(item.id) <= MAX_TEXT
+  requires len(acc.old) < VEC_ROOM && len(acc.fresh) < VEC_ROOM
+  ensures len(result.old) <= len(acc.old) + 1 && len(result.fresh) <= len(acc.fresh) + 1 && len(result.seen) == len(acc.seen)
+{
+  let mut a: Acc = move acc;
+  if !has_lower(labels, item.label) { return move a; }
+  if len(authors) > 0 && !has_lower(authors, item.actor) { return move a; }
+  let key: String = key_of("label:", repo, 0, 0, item.id);
+  if known_has(known, key) {
+    a.old = vec_push::<Event>(move a.old, label_event(item, repo, move key));
+    return move a;
+  }
+  match item.created_ms {
+    Some(c) => {
+      if c > armed {
+        a.fresh = vec_push::<Event>(move a.fresh, label_event(item, repo, move key));
+      }
+    },
+    None => {}
+  }
+  return move a;
+}
+
 // 0 keep, 1 too old (seen + a skip line), 2 forgotten (dropped silently)
 fn age_class(e: Event, now_ms: i64) -> i64
   requires 0 - TIME_MAX <= now_ms && now_ms <= TIME_MAX
   ensures 0 <= result && result <= 2
 {
-  if e.kind == CHECKS_FAILED || e.ready || !e.has_at_ms { return 0; }
-  let age: i64 = now_ms - clamp_ms(e.at_ms);
-  if age > EVENT_FORGET_MS { return 2; }
-  if age > EVENT_OLD_MS { return 1; }
-  return 0;
+  let mut class: i64 = 0;
+  if e.kind != EventKind::ChecksFailed && !e.ready {
+    match e.at_ms {
+      Some(t) => {
+        let age: i64 = now_ms - clamp_ms(t);
+        if age > EVENT_FORGET_MS { class = 2; } else if age > EVENT_OLD_MS { class = 1; }
+      },
+      None => {}
+    }
+  }
+  return class;
 }
 
 fn keys_of(list: Vec<Event>) -> Vec<String> ! alloc
@@ -605,64 +624,61 @@ fn keys_of(list: Vec<Event>) -> Vec<String> ! alloc
   return move out;
 }
 
-fn match_core(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<String>, labels: Vec<String>, repo: str,
-  seen_keys: Vec<String>, pending: Vec<Event>, latest: Vec<Event>, prev_partial: bool, armed: i64, primed: bool,
-  opened: Vec<PolledPr>, updated: Vec<PolledPr>, plabels: Vec<PolledLabel>, issue_count: i64, has_issue_last: bool,
-  issue_last_ms: i64, window_full: Vec<i64>, now: i64, now_iso: str, has_since: bool, since: i64, perms: Vec<Perm>) -> Out ! alloc
-  requires 0 <= event && event <= 2
-  requires len(branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
-  requires len(authors) < LIST_LIMIT && len(labels) < LIST_LIMIT && len(seen_keys) < LIST_LIMIT
-  requires len(pending) < LIST_LIMIT && len(latest) <= 1 && len(opened) < LIST_LIMIT && len(updated) < LIST_LIMIT
-  requires len(plabels) < LIST_LIMIT && len(window_full) < LIST_LIMIT && len(perms) < LIST_LIMIT
+fn match_core(repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
+  perms: Vec<Perm>) -> Out ! alloc
+  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
+  requires len(repeat.authors) < LIST_LIMIT && len(repeat.labels) < LIST_LIMIT && len(state.seen_keys) < LIST_LIMIT
+  requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
+  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
 {
   // a record field cannot be a borrowed set key (GAPS row), so the pending keys are copied out first
-  let pending_keys: Vec<String> = keys_of(pending);
+  let pending_keys: Vec<String> = keys_of(state.pending);
   let mut known: HashSet<ref str> = set_new::<ref str>();
   let mut k: i64 = 0;
-  while k < len(seen_keys)
-    invariant 0 <= k && k <= len(seen_keys) && len(known) <= k
-    decreases len(seen_keys) - k
+  while k < len(state.seen_keys)
+    invariant 0 <= k && k <= len(state.seen_keys) && len(known) <= k
+    decreases len(state.seen_keys) - k
   {
-    let key: ref str = vec_get::<String>(seen_keys, k);
+    let key: ref str = vec_get::<String>(state.seen_keys, k);
     let _added: bool = set_insert::<ref str>(inout known, key);
     k = k + 1;
   }
   k = 0;
   while k < len(pending_keys)
-    invariant 0 <= k && k <= len(pending_keys) && len(known) <= len(seen_keys) + k
+    invariant 0 <= k && k <= len(pending_keys) && len(known) <= len(state.seen_keys) + k
     decreases len(pending_keys) - k
   {
     let key: ref str = vec_get::<String>(pending_keys, k);
     let _added: bool = set_insert::<ref str>(inout known, key);
     k = k + 1;
   }
-  let authors_l: Vec<String> = lowered_list(authors);
-  let labels_l: Vec<String> = lowered_list(labels);
-  let open: bool = anyone || len(authors_l) > 0;
-  let armed_ms: i64 = clamp_ms(armed);
+  let authors_l: Vec<String> = lowered_list(repeat.authors);
+  let labels_l: Vec<String> = lowered_list(repeat.labels);
+  let open: bool = repeat.anyone || len(authors_l) > 0;
+  let armed_ms: i64 = clamp_ms(state.armed);
   let now_ms: i64 = clamp_ms(now);
 
   let mut acc: Acc = Acc { seen: vec_new::<String>(), old: vec_new::<Event>(), fresh: vec_new::<Event>() };
-  if event == PR_OPENED || event == CHECKS_FAILED {
-    let order: Vec<i64> = pr_order(opened, updated);
-    let no: i64 = len(opened);
+  if repeat.event == EventKind::PrOpened || repeat.event == EventKind::ChecksFailed {
+    let order: Vec<i64> = pr_order(poll.opened, poll.updated);
+    let no: i64 = len(poll.opened);
     let mut at: i64 = 0;
     while at < len(order)
-      invariant 0 <= at && at <= len(order) && len(order) == len(opened) + len(updated) && no == len(opened)
+      invariant 0 <= at && at <= len(order) && len(order) == len(poll.opened) + len(poll.updated) && no == len(poll.opened)
       invariant len(acc.seen) <= at && len(acc.old) <= at && len(acc.fresh) <= at
-      invariant forall q in 0..len(order): 0 <= order[q] && order[q] < len(opened) + len(updated)
+      invariant forall q in 0..len(order): 0 <= order[q] && order[q] < len(poll.opened) + len(poll.updated)
       decreases len(order) - at
     {
       let id: i64 = vec_get::<i64>(order, at);
-      let last: bool = at + 1 >= len(order) || pr_number_at(opened, updated, vec_get::<i64>(order, at + 1)) != pr_number_at(opened, updated, id);
+      let last: bool = at + 1 >= len(order) || pr_number_at(poll.opened, poll.updated, vec_get::<i64>(order, at + 1)) != pr_number_at(poll.opened, poll.updated, id);
       if last && len(repo) <= MAX_TEXT {
         if id < no {
-          if len(vec_get::<PolledPr>(opened, id).head_oid) <= MAX_TEXT {
-            acc = on_pr(vec_get::<PolledPr>(opened, id), event, drafts, branch, authors_l, repo, known, armed_ms, primed, now_iso, now, move acc);
+          if len(vec_get::<PolledPr>(poll.opened, id).head_oid) <= MAX_TEXT {
+            acc = on_pr(vec_get::<PolledPr>(poll.opened, id), repeat.event, repeat.drafts, repeat.branch, authors_l, repo, known, armed_ms, state.primed, now_iso, now, move acc);
           }
         } else {
-          if len(vec_get::<PolledPr>(updated, id - no).head_oid) <= MAX_TEXT {
-            acc = on_pr(vec_get::<PolledPr>(updated, id - no), event, drafts, branch, authors_l, repo, known, armed_ms, primed, now_iso, now, move acc);
+          if len(vec_get::<PolledPr>(poll.updated, id - no).head_oid) <= MAX_TEXT {
+            acc = on_pr(vec_get::<PolledPr>(poll.updated, id - no), repeat.event, repeat.drafts, repeat.branch, authors_l, repo, known, armed_ms, state.primed, now_iso, now, move acc);
           }
         }
       }
@@ -670,13 +686,13 @@ fn match_core(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<
     }
   } else {
     let mut at: i64 = 0;
-    while at < len(plabels)
-      invariant 0 <= at && at <= len(plabels)
+    while at < len(poll.labels)
+      invariant 0 <= at && at <= len(poll.labels)
       invariant len(acc.seen) == 0 && len(acc.old) <= at && len(acc.fresh) <= at
-      decreases len(plabels) - at
+      decreases len(poll.labels) - at
     {
-      if len(vec_get::<PolledLabel>(plabels, at).id) <= MAX_TEXT {
-        acc = on_label(vec_get::<PolledLabel>(plabels, at), labels_l, authors_l, repo, known, armed_ms, move acc);
+      if len(vec_get::<PolledLabel>(poll.labels, at).id) <= MAX_TEXT {
+        acc = on_label(vec_get::<PolledLabel>(poll.labels, at), labels_l, authors_l, repo, known, armed_ms, move acc);
       }
       at = at + 1;
     }
@@ -687,12 +703,11 @@ fn match_core(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<
 
   // age of timed events (G6); ready and checks events carry the time noticed, so they are not timed
   let mut skipped: Vec<SkipLine> = vec_new::<SkipLine>();
-  let mut skipped_events: Vec<Event> = vec_new::<Event>();
   let mut aged: Vec<Event> = vec_new::<Event>();
   let seen0: i64 = len(seen);
   k = 0;
   while k < len(fresh)
-    invariant 0 <= k && k <= len(fresh) && len(aged) <= k && len(skipped) <= k && len(skipped_events) == len(skipped)
+    invariant 0 <= k && k <= len(fresh) && len(aged) <= k && len(skipped) <= k
     invariant len(seen) <= seen0 + k
     decreases len(fresh) - k
   {
@@ -701,8 +716,7 @@ fn match_core(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<
       k = k + 1;
     } else if class == 1 {
       seen = vec_push::<String>(move seen, own(vec_get::<Event>(fresh, k).key));
-      skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: SKIP_TOO_OLD, count: 0, event: len(skipped_events) });
-      skipped_events = vec_push::<Event>(move skipped_events, copy_event(vec_get::<Event>(fresh, k)));
+      skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: Skip::TooOld, count: 0, event: Some(copy_event(vec_get::<Event>(fresh, k))) });
       k = k + 1;
     } else {
       aged = vec_push::<Event>(move aged, copy_event(vec_get::<Event>(fresh, k)));
@@ -714,40 +728,40 @@ fn match_core(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<
   let mut need: Vec<String> = vec_new::<String>();
   let mut add: Vec<Event> = vec_new::<Event>();
   let seen1: i64 = len(seen);
+  let skipped1: i64 = len(skipped);
   k = 0;
   while k < len(aged)
-    invariant 0 <= k && k <= len(aged) && len(add) <= k && len(need) <= k && len(skipped) <= len(fresh) + k
-    invariant len(skipped_events) == len(skipped) && len(seen) <= seen1 + k
+    invariant 0 <= k && k <= len(aged) && len(add) <= k && len(need) <= k && len(skipped) <= skipped1 + k
+    invariant len(seen) <= seen1 + k
     decreases len(aged) - k
   {
-    let mut v: i64 = ALLOW;
+    let mut verdict: Option<Verdict> = Some(Verdict::Allow);
     if !open {
       if len(vec_get::<Event>(aged, k).actor) == 0 {
-        v = DENY;
+        verdict = Some(Verdict::Deny);
       } else {
-        v = verdict_of(perms, vec_get::<Event>(aged, k).actor);
-        if v == -1 && len(vec_get::<Event>(aged, k).actor) <= MAX_TEXT {
+        verdict = verdict_of(perms, vec_get::<Event>(aged, k).actor);
+        if verdict == None && len(vec_get::<Event>(aged, k).actor) <= MAX_TEXT {
           need = push_need(move need, vec_get::<Event>(aged, k).actor);
         }
       }
     }
-    if v == ALLOW {
+    if verdict == Some(Verdict::Allow) {
       add = vec_push::<Event>(move add, copy_event(vec_get::<Event>(aged, k)));
-    } else if v == DENY {
+    } else if verdict == Some(Verdict::Deny) {
       seen = vec_push::<String>(move seen, own(vec_get::<Event>(aged, k).key));
-      skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: SKIP_NO_PERMISSION, count: 0, event: len(skipped_events) });
-      skipped_events = vec_push::<Event>(move skipped_events, copy_event(vec_get::<Event>(aged, k)));
+      skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: Skip::NoPermission, count: 0, event: Some(copy_event(vec_get::<Event>(aged, k))) });
     }
     k = k + 1;
   }
 
   let add_sorted: Vec<Event> = sorted_events(add, false);
-  let all: Vec<Event> = sorted_events(concat_events(pending, add_sorted), false);
+  let all: Vec<Event> = sorted_events(concat_events(state.pending, add_sorted), false);
   let n_all: i64 = len(all);
   let mut drop: i64 = 0;
   if n_all > PENDING_MAX { drop = n_all - PENDING_MAX; }
   if drop > 0 {
-    skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: SKIP_TOO_MANY, count: drop, event: -1 });
+    skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: Skip::TooMany, count: drop, event: None });
     k = 0;
     while k < drop
       invariant 0 <= k && k <= drop && drop <= n_all && n_all == len(all) && len(seen) <= seen1 + len(aged) + k
@@ -771,7 +785,7 @@ fn match_core(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<
   let candidates: Vec<Event> = sorted_events(concat_events(old, add_sorted), true);
   if len(candidates) > 0 && !open && len(vec_get::<Event>(candidates, 0).actor) > 0
      && len(vec_get::<Event>(candidates, 0).actor) <= MAX_TEXT
-     && verdict_of(perms, vec_get::<Event>(candidates, 0).actor) == -1 {
+     && verdict_of(perms, vec_get::<Event>(candidates, 0).actor) == None {
     need = push_need(move need, vec_get::<Event>(candidates, 0).actor);
   }
   let mut best: i64 = -1;
@@ -781,125 +795,145 @@ fn match_core(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<
     decreases len(candidates) - k
   {
     if open || (len(vec_get::<Event>(candidates, k).actor) > 0
-        && verdict_of(perms, vec_get::<Event>(candidates, k).actor) == ALLOW) {
+        && verdict_of(perms, vec_get::<Event>(candidates, k).actor) == Some(Verdict::Allow)) {
       best = k;
     }
     k = k + 1;
   }
-  let mut latest_out: Vec<Event> = vec_new::<Event>();
+  let mut latest_out: Option<Event> = None;
   if best >= 0 {
-    if len(latest) > 0 && string_eq(vec_get::<Event>(latest, 0).key, vec_get::<Event>(candidates, best).key) {
-      latest_out = vec_push::<Event>(move latest_out, copy_event(vec_get::<Event>(latest, 0)));
-    } else {
-      latest_out = vec_push::<Event>(move latest_out, copy_event(vec_get::<Event>(candidates, best)));
+    match state.latest {
+      Some(l) => {
+        if string_eq(l.key, vec_get::<Event>(candidates, best).key) {
+          latest_out = Some(copy_event(l));
+        } else {
+          latest_out = Some(copy_event(vec_get::<Event>(candidates, best)));
+        }
+      },
+      None => { latest_out = Some(copy_event(vec_get::<Event>(candidates, best))); }
     }
-  } else if len(latest) > 0 {
-    latest_out = vec_push::<Event>(move latest_out, copy_event(vec_get::<Event>(latest, 0)));
+  } else {
+    match state.latest {
+      Some(l) => { latest_out = Some(copy_event(l)); },
+      None => {}
+    }
   }
 
   // a full window changed after the last good poll: part of it may have been missed (G5)
-  let since_ms: i64 = clamp_ms(since);
   let mut partial: bool = false;
-  if has_since {
-    if len(opened) >= PR_WINDOW_CREATED && vec_get::<PolledPr>(opened, len(opened) - 1).has_created
-       && clamp_ms(vec_get::<PolledPr>(opened, len(opened) - 1).created_ms) > since_ms { partial = true; }
-    if len(updated) >= PR_WINDOW_UPDATED && vec_get::<PolledPr>(updated, len(updated) - 1).has_updated
-       && clamp_ms(vec_get::<PolledPr>(updated, len(updated) - 1).updated_ms) > since_ms { partial = true; }
-    if issue_count >= ISSUE_WINDOW && has_issue_last && clamp_ms(issue_last_ms) > since_ms { partial = true; }
-    k = 0;
-    while k < len(window_full)
-      invariant 0 <= k && k <= len(window_full)
-      decreases len(window_full) - k
-    {
-      if clamp_ms(vec_get::<i64>(window_full, k)) > since_ms { partial = true; }
-      k = k + 1;
-    }
+  match since {
+    Some(s0) => {
+      let since_ms: i64 = clamp_ms(s0);
+      if len(poll.opened) >= PR_WINDOW_CREATED {
+        match vec_get::<PolledPr>(poll.opened, len(poll.opened) - 1).created_ms {
+          Some(t) => { if clamp_ms(t) > since_ms { partial = true; } },
+          None => {}
+        }
+      }
+      if len(poll.updated) >= PR_WINDOW_UPDATED {
+        match vec_get::<PolledPr>(poll.updated, len(poll.updated) - 1).updated_ms {
+          Some(t) => { if clamp_ms(t) > since_ms { partial = true; } },
+          None => {}
+        }
+      }
+      if poll.issue_count >= ISSUE_WINDOW {
+        match poll.issue_last_updated_ms {
+          Some(t) => { if clamp_ms(t) > since_ms { partial = true; } },
+          None => {}
+        }
+      }
+      k = 0;
+      while k < len(poll.label_window_full_ms)
+        invariant 0 <= k && k <= len(poll.label_window_full_ms)
+        decreases len(poll.label_window_full_ms) - k
+      {
+        if clamp_ms(vec_get::<i64>(poll.label_window_full_ms, k)) > since_ms { partial = true; }
+        k = k + 1;
+      }
+    },
+    None => {}
   }
-  if partial && !prev_partial {
-    skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: SKIP_PARTIAL, count: 0, event: -1 });
+  if partial && !state.partial {
+    skipped = vec_push::<SkipLine>(move skipped, SkipLine { skip: Skip::Partial, count: 0, event: None });
   }
   return Out { add: move add_sorted, pending: move pending_out, seen: move seen, skipped: move skipped,
-    skipped_events: move skipped_events, partial: partial, latest: move latest_out, need: move need };
+    partial: partial, latest: move latest_out, need: move need };
 }
 
 // ---------------------------------------------------------------- matchEvents, one entry per piece of MatchOutput
-// (LMAPAH-G1: a struct result of Vecs has no C ABI on rs/llvm, so each piece is its own entry and recomputes the match)
-// `part`: 0 add, 1 pending, 2 latest (0 or 1 events), 3 the events of the skip lines
-pub fn match_events_list(part: i64, event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<String>, labels: Vec<String>, repo: str,
-  seen_keys: Vec<String>, pending: Vec<Event>, latest: Vec<Event>, prev_partial: bool, armed: i64, primed: bool,
-  opened: Vec<PolledPr>, updated: Vec<PolledPr>, plabels: Vec<PolledLabel>, issue_count: i64, has_issue_last: bool,
-  issue_last_ms: i64, window_full: Vec<i64>, now: i64, now_iso: str, has_since: bool, since: i64, perms: Vec<Perm>) -> Vec<Event> ! alloc
-  requires 0 <= part && part <= 3
-  requires 0 <= event && event <= 2
-  requires len(branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
-  requires len(authors) < LIST_LIMIT && len(labels) < LIST_LIMIT && len(seen_keys) < LIST_LIMIT
-  requires len(pending) < LIST_LIMIT && len(latest) <= 1 && len(opened) < LIST_LIMIT && len(updated) < LIST_LIMIT
-  requires len(plabels) < LIST_LIMIT && len(window_full) < LIST_LIMIT && len(perms) < LIST_LIMIT
+// (GAPFIX-4: a struct result of Vecs has no C ABI on rs/llvm, so each piece is its own entry and recomputes the match)
+// `part`: 0 add, 1 pending
+pub fn match_events_list(part: i64, repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
+  perms: Vec<Perm>) -> Vec<Event> ! alloc
+  requires 0 <= part && part <= 1
+  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
+  requires len(repeat.authors) < LIST_LIMIT && len(repeat.labels) < LIST_LIMIT && len(state.seen_keys) < LIST_LIMIT
+  requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
+  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
 {
-  let o: Out = match_core(event, drafts, anyone, branch, authors, labels, repo, seen_keys, pending, latest, prev_partial, armed, primed,
-    opened, updated, plabels, issue_count, has_issue_last, issue_last_ms, window_full, now, now_iso, has_since, since, perms);
+  let o: Out = match_core(repeat, repo, move state, poll, now, now_iso, since, perms);
   if part == 0 { return move o.add; }
-  if part == 1 { return move o.pending; }
-  if part == 2 { return move o.latest; }
-  return move o.skipped_events;
+  return move o.pending;
 }
 
 // `part`: 0 seen, 1 needPermission
-pub fn match_events_keys(part: i64, event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<String>, labels: Vec<String>, repo: str,
-  seen_keys: Vec<String>, pending: Vec<Event>, latest: Vec<Event>, prev_partial: bool, armed: i64, primed: bool,
-  opened: Vec<PolledPr>, updated: Vec<PolledPr>, plabels: Vec<PolledLabel>, issue_count: i64, has_issue_last: bool,
-  issue_last_ms: i64, window_full: Vec<i64>, now: i64, now_iso: str, has_since: bool, since: i64, perms: Vec<Perm>) -> Vec<String> ! alloc
+pub fn match_events_keys(part: i64, repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
+  perms: Vec<Perm>) -> Vec<String> ! alloc
   requires 0 <= part && part <= 1
-  requires 0 <= event && event <= 2
-  requires len(branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
-  requires len(authors) < LIST_LIMIT && len(labels) < LIST_LIMIT && len(seen_keys) < LIST_LIMIT
-  requires len(pending) < LIST_LIMIT && len(latest) <= 1 && len(opened) < LIST_LIMIT && len(updated) < LIST_LIMIT
-  requires len(plabels) < LIST_LIMIT && len(window_full) < LIST_LIMIT && len(perms) < LIST_LIMIT
+  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
+  requires len(repeat.authors) < LIST_LIMIT && len(repeat.labels) < LIST_LIMIT && len(state.seen_keys) < LIST_LIMIT
+  requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
+  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
 {
-  let o: Out = match_core(event, drafts, anyone, branch, authors, labels, repo, seen_keys, pending, latest, prev_partial, armed, primed,
-    opened, updated, plabels, issue_count, has_issue_last, issue_last_ms, window_full, now, now_iso, has_since, since, perms);
+  let o: Out = match_core(repeat, repo, move state, poll, now, now_iso, since, perms);
   if part == 0 { return move o.seen; }
   return move o.need;
 }
 
-pub fn match_events_skipped(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<String>, labels: Vec<String>, repo: str,
-  seen_keys: Vec<String>, pending: Vec<Event>, latest: Vec<Event>, prev_partial: bool, armed: i64, primed: bool,
-  opened: Vec<PolledPr>, updated: Vec<PolledPr>, plabels: Vec<PolledLabel>, issue_count: i64, has_issue_last: bool,
-  issue_last_ms: i64, window_full: Vec<i64>, now: i64, now_iso: str, has_since: bool, since: i64, perms: Vec<Perm>) -> Vec<SkipLine> ! alloc
-  requires 0 <= event && event <= 2
-  requires len(branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
-  requires len(authors) < LIST_LIMIT && len(labels) < LIST_LIMIT && len(seen_keys) < LIST_LIMIT
-  requires len(pending) < LIST_LIMIT && len(latest) <= 1 && len(opened) < LIST_LIMIT && len(updated) < LIST_LIMIT
-  requires len(plabels) < LIST_LIMIT && len(window_full) < LIST_LIMIT && len(perms) < LIST_LIMIT
+pub fn match_events_skipped(repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
+  perms: Vec<Perm>) -> Vec<SkipLine> ! alloc
+  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
+  requires len(repeat.authors) < LIST_LIMIT && len(repeat.labels) < LIST_LIMIT && len(state.seen_keys) < LIST_LIMIT
+  requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
+  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
 {
-  let o: Out = match_core(event, drafts, anyone, branch, authors, labels, repo, seen_keys, pending, latest, prev_partial, armed, primed,
-    opened, updated, plabels, issue_count, has_issue_last, issue_last_ms, window_full, now, now_iso, has_since, since, perms);
+  let o: Out = match_core(repeat, repo, move state, poll, now, now_iso, since, perms);
   return move o.skipped;
 }
 
-pub fn match_events_partial(event: i64, drafts: bool, anyone: bool, branch: str, authors: Vec<String>, labels: Vec<String>, repo: str,
-  seen_keys: Vec<String>, pending: Vec<Event>, latest: Vec<Event>, prev_partial: bool, armed: i64, primed: bool,
-  opened: Vec<PolledPr>, updated: Vec<PolledPr>, plabels: Vec<PolledLabel>, issue_count: i64, has_issue_last: bool,
-  issue_last_ms: i64, window_full: Vec<i64>, now: i64, now_iso: str, has_since: bool, since: i64, perms: Vec<Perm>) -> bool ! alloc
-  requires 0 <= event && event <= 2
-  requires len(branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
-  requires len(authors) < LIST_LIMIT && len(labels) < LIST_LIMIT && len(seen_keys) < LIST_LIMIT
-  requires len(pending) < LIST_LIMIT && len(latest) <= 1 && len(opened) < LIST_LIMIT && len(updated) < LIST_LIMIT
-  requires len(plabels) < LIST_LIMIT && len(window_full) < LIST_LIMIT && len(perms) < LIST_LIMIT
+pub fn match_events_partial(repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
+  perms: Vec<Perm>) -> bool ! alloc
+  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
+  requires len(repeat.authors) < LIST_LIMIT && len(repeat.labels) < LIST_LIMIT && len(state.seen_keys) < LIST_LIMIT
+  requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
+  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
 {
-  let o: Out = match_core(event, drafts, anyone, branch, authors, labels, repo, seen_keys, pending, latest, prev_partial, armed, primed,
-    opened, updated, plabels, issue_count, has_issue_last, issue_last_ms, window_full, now, now_iso, has_since, since, perms);
+  let o: Out = match_core(repeat, repo, move state, poll, now, now_iso, since, perms);
   return o.partial;
 }
 
+pub fn match_events_latest(repeat: Repeat, repo: str, take state: State, poll: PollResult, now: i64, now_iso: str, since: Option<i64>,
+  perms: Vec<Perm>) -> Option<Event> ! alloc
+  requires len(repeat.branch) <= MAX_TEXT && len(repo) <= MAX_TEXT && len(now_iso) <= MAX_TEXT
+  requires len(repeat.authors) < LIST_LIMIT && len(repeat.labels) < LIST_LIMIT && len(state.seen_keys) < LIST_LIMIT
+  requires len(state.pending) < LIST_LIMIT && len(poll.opened) < LIST_LIMIT && len(poll.updated) < LIST_LIMIT
+  requires len(poll.labels) < LIST_LIMIT && len(poll.label_window_full_ms) < LIST_LIMIT && len(perms) < LIST_LIMIT
+{
+  let o: Out = match_core(repeat, repo, move state, poll, now, now_iso, since, perms);
+  match o.latest {
+    Some(e) => { return Some(move e); },
+    None => { return None; }
+  }
+}
+
 // ---------------------------------------------------------------- mergeSeen
-pub struct SeenEntry { key: String, at: String, has_at_ms: bool, at_ms: i64 }
+pub struct SeenEntry { key: String, at: String, at_ms: Option<i64> }
 
 struct Merged { seen: Vec<SeenEntry>, overflow: i64 }
 
 fn copy_seen(e: SeenEntry) -> SeenEntry ! alloc
 {
-  return SeenEntry { key: own(e.key), at: own(e.at), has_at_ms: e.has_at_ms, at_ms: e.at_ms };
+  return SeenEntry { key: own(e.key), at: own(e.at), at_ms: e.at_ms };
 }
 
 fn entry_keys(list: Vec<SeenEntry>) -> Vec<String> ! alloc
@@ -940,7 +974,12 @@ fn merge_core(current: Vec<SeenEntry>, keys: Vec<String>, now: i64, stamp: str) 
     invariant 0 <= i && i <= len(current) && len(fresh) <= i
     decreases len(current) - i
   {
-    if !vec_get::<SeenEntry>(current, i).has_at_ms || now_ms - clamp_ms(vec_get::<SeenEntry>(current, i).at_ms) <= EVENT_FORGET_MS {
+    let mut keep: bool = true;
+    match vec_get::<SeenEntry>(current, i).at_ms {
+      Some(t) => { keep = now_ms - clamp_ms(t) <= EVENT_FORGET_MS; },
+      None => {}
+    }
+    if keep {
       fresh = vec_push::<SeenEntry>(move fresh, copy_seen(vec_get::<SeenEntry>(current, i)));
     }
     i = i + 1;
@@ -953,7 +992,7 @@ fn merge_core(current: Vec<SeenEntry>, keys: Vec<String>, now: i64, stamp: str) 
   {
     let key: ref str = vec_get::<String>(keys, i);
     if set_insert::<ref str>(inout have, key) {
-      fresh = vec_push::<SeenEntry>(move fresh, SeenEntry { key: own(key), at: own(stamp), has_at_ms: true, at_ms: now });
+      fresh = vec_push::<SeenEntry>(move fresh, SeenEntry { key: own(key), at: own(stamp), at_ms: Some(now) });
     }
     i = i + 1;
   }
@@ -984,3 +1023,4 @@ pub fn merge_seen_overflow(current: Vec<SeenEntry>, keys: Vec<String>, now: i64,
   let m: Merged = merge_core(current, keys, now, stamp);
   return m.overflow;
 }
+

@@ -2579,6 +2579,7 @@ runtime|tests/runtime/g9_r28_ctor_scalar_select.pruv	1 case: obl=5 1	default=915
 runtime|tests/runtime/g9_r29_ret_move_position.pruv	1 case: obl=35 1	default=05c7fc5f776a
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	default=b734a4ca6c38
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	default=dd8cc5ef846b
+runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	default=079c3e3f497d
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	default=96991fc1a587
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	default=ef0a48a95990
 runtime|tests/runtime/kd_m6_small_result.pruv	1 case: obl=103 1	default=9d301f2c26dd
@@ -2943,6 +2944,8 @@ runtime|tests/runtime/r6p19_p12i_narrow.pruv	1 case: obl=0 1	default=97acb3206ef
 runtime|tests/runtime/r6p19_p12i_two_views.pruv	1 case: obl=0 1	default=550d4f3c9ddb
 runtime|tests/runtime/r6p19_view.pruv	1 case: obl=0 1	default=c1f7f7a53892
 runtime|tests/runtime/r6p_21_entry_record.pruv	1 case: obl=8 1	default=c7bd081a28c1
+runtime|tests/runtime/r6p_21_entry_vec_string.pruv	1 case: obl=18 1	default=1a22cb4f531a
+runtime|tests/runtime/r6p_21_entry_vec_string_host.pruv	1 case: obl=18 1	default=1563a97e545e
 runtime|tests/runtime/r6p_5b_usize_pred.pruv	1 case: obl=8 1	default=c03136f50961
 runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	default=abb14b532491
 runtime|tests/runtime/r6p_5c_euclid_guard.pruv	1 case: obl=1 1	default=57371352d6e1
