@@ -1,0 +1,43 @@
+{
+  "commit": "c324aeda",
+  "files": {
+    "src/renderer/start-suggest.ts": {
+      "55": "const baseName = (path: string): string => path.split(/[\\\\/]+/).filter(Boolean).pop() ?? path;",
+      "62": "function norm(path: string): string {",
+      "63": "  if (/^([a-z]:|\\\\\\\\|\\/\\/)/i.test(path)) {",
+      "64": "    const slashed = path.replace(/\\\\/g, '/');",
+      "65": "    return (slashed.replace(/\\/+$/, '') || slashed).toLowerCase();",
+      "66": "  }",
+      "67": "  return path.replace(/\\/+$/, '') || path;",
+      "68": "}",
+      "69": "",
+      "70": "const stampOf = (input: SuggestInput): number => {",
+      "71": "  const ms = input.lastAt ? Date.parse(input.lastAt) : Number.NaN;",
+      "72": "  return Number.isFinite(ms) ? ms : Number.NEGATIVE_INFINITY;",
+      "73": "};",
+      "76": "export function setSuggestions(rows: readonly SuggestInput[], folders: readonly string[]): void {",
+      "77": "  const byKey = new Map<string, SuggestInput>();",
+      "78": "  for (const row of rows) if (!byKey.has(norm(row.folder))) byKey.set(norm(row.folder), row);",
+      "79": "  for (const folder of folders) if (!byKey.has(norm(folder))) byKey.set(norm(folder), { folder, name: baseName(folder) });",
+      "80": "  candidates = [...byKey.values()].sort((a, b) => stampOf(b) - stampOf(a)).slice(0, MAX_ROWS);",
+      "81": "  chosen.clear();",
+      "82": "  rowErrors.clear();",
+      "83": "  persist();",
+      "84": "}",
+      "98": "function entries(): Entry[] {",
+      "99": "  const snapshot = app.snapshot;",
+      "100": "  if (!candidates.length || !snapshot) return [];",
+      "101": "  const skip = new Set<string>(snapshot.projects.map(project => norm(project.path)));",
+      "102": "  if (snapshot.workspace.path) skip.add(norm(snapshot.workspace.path));",
+      "103": "  return candidates.filter(item => !skip.has(norm(item.folder))).map(item => {",
+      "104": "    const key = norm(item.folder);",
+      "105": "    return { item, key, on: chosen.has(key) };",
+      "106": "  });",
+      "107": "}",
+      "110": "export function suggestKey(): string {",
+      "111": "  const list = entries();",
+      "112": "  return list.length ? [uiLanguage(), list.map(entry => `${entry.key}:${entry.on ? 1 : 0}:${rowErrors.has(entry.key) ? 'x' : ''}`).join(',')].join('|') : '';",
+      "113": "}"
+    }
+  }
+}
