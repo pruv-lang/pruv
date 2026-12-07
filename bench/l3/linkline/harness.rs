@@ -80,22 +80,47 @@ fn measure(work: impl FnOnce()) {
     println!("{elapsed} {calls} {peak}");
 }
 
-fn port_facts(facts: &hand::SlotFacts) -> port::SlotFacts {
-    port::SlotFacts {
+// The LLVM entry takes its own record (port::pruv_elements::SlotFacts, repr(C), PruvOption fields) by reference;
+// the Rust entry takes port::SlotFacts by value.
+#[cfg(linkline_llvm)]
+type PortFacts = port::pruv_elements::SlotFacts;
+#[cfg(not(linkline_llvm))]
+type PortFacts = port::SlotFacts;
+
+#[cfg(linkline_llvm)]
+fn port_option<T>(value: Option<T>) -> port::pruv_elements::PruvOption<T> {
+    match value { Some(item) => port::pruv_elements::PruvOption::Some(item), None => port::pruv_elements::PruvOption::None }
+}
+#[cfg(not(linkline_llvm))]
+fn port_option<T>(value: Option<T>) -> Option<T> { value }
+
+#[cfg(linkline_llvm)]
+#[inline(always)]
+fn port_plan(facts: &PortFacts) -> Option<port::LinePlan> { port::line_plan(facts) }
+#[cfg(not(linkline_llvm))]
+#[inline(always)]
+fn port_plan(facts: &PortFacts) -> Option<port::LinePlan> { port::line_plan(*facts) }
+
+fn port_facts(facts: &hand::SlotFacts) -> PortFacts {
+    #[cfg(linkline_llvm)]
+    use port::pruv_elements::{KeyKind, SlotFacts};
+    #[cfg(not(linkline_llvm))]
+    use port::{KeyKind, SlotFacts};
+    SlotFacts {
         pane_terminal: facts.pane_terminal,
         key: match facts.key {
-            hand::KeyKind::Session => port::KeyKind::Session,
-            hand::KeyKind::New => port::KeyKind::New,
-            hand::KeyKind::None => port::KeyKind::Missing,
+            hand::KeyKind::Session => KeyKind::Session,
+            hand::KeyKind::New => KeyKind::New,
+            hand::KeyKind::None => KeyKind::Missing,
         },
         has_slot: facts.has_slot,
-        incoming: facts.incoming.map(|item| port::Incoming { cli: item.cli, has_prompt: item.has_prompt }),
-        shown: facts.shown.map(|item| port::Shown {
+        incoming: port_option(facts.incoming.map(|item| port::Incoming { cli: item.cli, has_prompt: item.has_prompt })),
+        shown: port_option(facts.shown.map(|item| port::Shown {
             cli: item.cli,
             has_text: item.has_text,
             has_ticket: item.has_ticket,
             note_count: i64::try_from(item.note_count).unwrap(),
-        }),
+        })),
         text_empty: facts.text_empty,
         hold_active: facts.hold_active,
     }
@@ -188,7 +213,7 @@ fn cases() {
         let (hand, port) = match fields.next().unwrap() {
             "plan" => {
                 let facts = read_facts(&mut fields);
-                (show_plan(hand::line_plan(&facts)), show_plan(port::line_plan(port_facts(&facts)).map(materialize)))
+                (show_plan(hand::line_plan(&facts)), show_plan(port_plan(&port_facts(&facts)).map(materialize)))
             }
             "prefix" => {
                 let key = decode(fields.next().unwrap());
@@ -273,7 +298,7 @@ fn perf(lane: &str, cell: &str) {
                 cycle(&facts, 1_000_000, |facts| { black_box(hand::line_plan(facts)); });
             } else {
                 let inputs: Vec<_> = facts.iter().map(port_facts).collect();
-                cycle(&inputs, 1_000_000, |facts| { black_box(port::line_plan(*facts).map(materialize)); });
+                cycle(&inputs, 1_000_000, |facts| { black_box(port_plan(facts).map(materialize)); });
             }
         }
         "is_new_key" => {

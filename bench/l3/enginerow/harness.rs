@@ -9,6 +9,46 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
+
+// Lane modules. Both re-export the lane's entry module. The LLVM entry takes and returns its own
+// records (sol::pruv_elements::*: repr(C), no Copy/Debug, menu_state by reference) and takes the batch as a
+// PruvOwned, so the llvm lane maps the names onto those types; `items` builds the batch argument.
+mod hm {
+    pub use super::hand::*;
+    pub fn items<C: FromIterator<Item>>(iter: impl Iterator<Item = Item>) -> C { iter.collect() }
+}
+#[cfg(not(enginerow_llvm))]
+mod solm {
+    pub use super::sol::*;
+    pub fn items<C: FromIterator<Item>>(iter: impl Iterator<Item = Item>) -> C { iter.collect() }
+}
+#[cfg(enginerow_llvm)]
+mod solm {
+    pub use super::sol::pruv_elements::{CopyKind, Item, ItemState, MenuFacts, MenuState, UpdateBy};
+    pub use super::sol::*;
+    use super::sol::pruv_owned::PruvOwned;
+    pub fn items(iter: impl Iterator<Item = Item>) -> PruvOwned<Item> {
+        // Exact-size sources (the perf range) push straight into the buffer; the rest go through a Vec to get a capacity.
+        match iter.size_hint() {
+            (low, Some(high)) if low == high => {
+                let mut owned = PruvOwned::with_capacity(high);
+                for item in iter { owned.push(item); }
+                owned
+            }
+            _ => {
+                let items: Vec<Item> = iter.collect();
+                let mut owned = PruvOwned::with_capacity(items.len());
+                for item in items { owned.push(item); }
+                owned
+            }
+        }
+    }
+    #[inline(always)]
+    pub fn menu_state(facts: MenuFacts) -> MenuState { super::sol::menu_state(&facts) }
+}
+
+fn copy_kind_name(kind: usize) -> &'static str { ["NoCommand", "Guide", "App", "Manual"][kind] }
+
 fn bits<const N: usize>(flags: [bool; N]) -> String {
     flags.map(|flag| u8::from(flag).to_string()).join(",")
 }
@@ -63,7 +103,7 @@ macro_rules! summary_counts {
 
 macro_rules! summary {
     ($m:ident, $states:expr) => {{
-        let items = $states.map(|state| $m::Item {
+        let items = $m::items($states.map(|state| $m::Item {
             state: match state {
                 "updated" => $m::ItemState::Updated,
                 "latest" => $m::ItemState::Latest,
@@ -72,7 +112,7 @@ macro_rules! summary {
                 "unverified" => $m::ItemState::Unverified,
                 _ => $m::ItemState::Other,
             },
-        }).collect();
+        }));
         summary_counts!($m, items)
     }};
 }
@@ -89,7 +129,7 @@ fn check_line(line: &str) -> (String, String) {
     let mut fields = line.split('\t');
     let op = fields.next().unwrap();
     macro_rules! both {
-        ($call:ident) => { ($call!(hand), $call!(sol)) };
+        ($call:ident) => { ($call!(hm), $call!(solm)) };
     }
     match op {
         "compare_of" => {
@@ -138,16 +178,16 @@ fn check_line(line: &str) -> (String, String) {
             macro_rules! call {
                 ($m:ident) => {{
                     let s = $m::menu_state(menu_facts!($m, by, values));
-                    format!("{},{:?}", bits([s.can_recheck, s.can_update]), s.copy_kind)
+                    format!("{},{}", bits([s.can_recheck, s.can_update]), copy_kind_name(s.copy_kind as usize))
                 }};
             }
             both!(call)
         }
         "batch_summary" => {
             let render = |counts: [u32; 5]| counts.map(|n| n.to_string()).join(",");
-            let hand = render(summary!(hand, fields.clone()));
+            let hand = render(summary!(hm, fields.clone()));
             #[cfg(pruv_batch)]
-            let pruv = render(summary!(sol, fields));
+            let pruv = render(summary!(solm, fields));
             #[cfg(not(pruv_batch))]
             let pruv = "-".to_owned();
             (hand, pruv)
@@ -235,21 +275,22 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
         ($m:ident) => {
             measure(rounds, 100_000, |i| {
                 use $m::ItemState::*;
-                let states = [Updated, Latest, Failed, Cancelled, Unverified, Other];
-                let items = (0..i % 33)
-                    .map(|offset| $m::Item { state: states[(i + offset) % states.len()] })
-                    .collect();
+                let items = $m::items((0..i % 33).map(|offset| $m::Item {
+                    state: match (i + offset) % 6 {
+                        0 => Updated, 1 => Latest, 2 => Failed, 3 => Cancelled, 4 => Unverified, _ => Other,
+                    },
+                }));
                 let counts = summary_counts!($m, items);
                 counts.into_iter().enumerate().map(|(slot, n)| (slot + 1) * n as usize).sum()
             })
         };
     }
     match (cell, lane) {
-        ("batch_summary", "hand") => batch!(hand),
+        ("batch_summary", "hand") => batch!(hm),
         #[cfg(pruv_batch)]
-        ("batch_summary", "pruv") => batch!(sol),
-        (_, "hand") => scalar!(hand),
-        (_, "pruv") => scalar!(sol),
+        ("batch_summary", "pruv") => batch!(solm),
+        (_, "hand") => scalar!(hm),
+        (_, "pruv") => scalar!(solm),
         _ => panic!("unknown lane {lane}"),
     }
 }

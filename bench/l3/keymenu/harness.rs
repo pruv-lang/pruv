@@ -48,7 +48,7 @@ enum Answer {
     Accel(Option<String>),
     Lookup(Vec<i64>),
     #[cfg(not(hand_only))]
-    PruvBuild(sol::Tables),
+    PruvBuild(@TABLES@),
     #[cfg(not(hand_only))]
     PruvLookup(PruvWords),
 }

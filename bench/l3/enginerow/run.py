@@ -170,7 +170,7 @@ def build(backend, folder, source=None):
                     .replace("@SOL@", str(binding))
                     .replace("@HAND@", str(HERE / "hand/enginerow.rs")), encoding="utf-8")
     executable = folder / "runner"
-    cfg = ["--cfg", "pruv_batch"] if batch else []
+    cfg = (["--cfg", "pruv_batch"] if batch else []) + (["--cfg", "enginerow_llvm"] if backend == "llvm" else [])
     run([rustc, "--edition=2021", "-O", *cfg, main, "-o", executable, *extra])
     return executable, batch, ""
 

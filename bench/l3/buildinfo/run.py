@@ -14,7 +14,7 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 FILES = ("README.md", "hand/buildinfo.rs", "root.pruv", "pruv.json", "harness.rs",
-         "judge.mjs", "run.py", "NOTES_DRAFT.md")
+         "judge.mjs", "run.py")
 ENTRIES = ("root_verdict", "build_verdict", "install_split", "current_target")
 MUTANTS = {
     "ignore app name": ('if string_eq(dist_name, "dist") && string_eq(app_name, "app")',
