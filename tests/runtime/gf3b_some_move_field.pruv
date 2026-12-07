@@ -1,0 +1,29 @@
+// GAPFIX-3B: `Some(move e)` of a match on an owned local's Option<record> field path returns the payload and
+// empties that field, so the local's drop frees nothing twice (llvm once loaded the SSA payload as a pointer)
+pub struct Ev { key: String, n: i64, at: Option<i64> }
+pub struct Out { latest: Option<Ev>, k: i64 }
+
+fn mk() -> Out ! alloc
+{
+  return Out { latest: Some(Ev { key: string_from("a"), n: 2, at: Some(5) }), k: 1 };
+}
+
+fn pick() -> Option<Ev> ! alloc
+{
+  let o: Out = mk();
+  match o.latest {
+    Some(e) => { return Some(move e); },
+    None => { return None; }
+  }
+}
+
+pub fn probe() -> i64 ! alloc
+{
+  let r: Option<Ev> = pick();
+  match r {
+    Some(e) => { return e.n; },
+    None => { return 0; }
+  }
+}
+
+pub fn main() -> () { return; }

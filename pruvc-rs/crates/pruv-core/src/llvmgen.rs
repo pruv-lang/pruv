@@ -4462,6 +4462,13 @@ impl<'a> FnGen<'a> {
                         let own = V::agg(dst, &x);
                         bind.push((b0.clone(), Bind::Slot(own.clone())));
                         owner = Some(own);
+                    } else if let Some(slot) = self.gmatch_field_owner(st_, &ty, &x)? {
+                        // GAPFIX-3B: the `Some(q)` binder of an owned local's `Option<P>` field path (`match o.f`) that
+                        // no arm names `o` in: `move q` takes the payload out of that field and zeroes it, so the
+                        // drop of `o` frees nothing twice (before, q was a bare SSA aggregate and a move loaded it
+                        // as if it were a pointer)
+                        let gp = self.op(format!("getelementptr inbounds {}, ptr {}, i32 0, i32 1", st(&ty, false), slot.a))?;
+                        bind.push((b0.clone(), Bind::Slot(V::agg(gp, &x))));
                     } else {
                     let v = self.get(sv, &ty, 1, &x, false)?;
                     // L-gaps 20: an `Option<[T; N]>` payload is unpacked into fresh storage the binder owns
@@ -4483,6 +4490,47 @@ impl<'a> FnGen<'a> {
             self.dead = true;
         }
         Ok(())
+    }
+
+    /// GAPFIX-3B: the storage of the `Option<P>` field path `o.a.b` a match scrutinizes, when `o` is an owned local
+    /// struct that no arm (binder or body) names again, so a `move` of the payload binder may empty that storage
+    fn gmatch_field_owner(&mut self, st_: &Match, ty: &str, x: &str) -> R<Option<Slot>> {
+        if !self.is_ext(x) || !self.record_option(ty) {
+            return Ok(None);
+        }
+        let (root, path) = crate::check::field_place(&st_.scrutinee);
+        let Expr::Var(rv) = root else { return Ok(None) };
+        if path.is_empty() || self.pinned.contains(&rv.name) {
+            return Ok(None);
+        }
+        let Bind::Slot(rs) = self.lookup(&rv.name)? else { return Ok(None) };
+        if rs.k != Kind::Agg || !self.owned_slot(&rs) {
+            return Ok(None);
+        }
+        let mut named = HashSet::new();
+        for a in &st_.arms {
+            named.extend(a.binders.iter().cloned());
+            crate::refine::stmt_names(&a.body, &mut named);
+        }
+        if named.contains(&rv.name) {
+            return Ok(None);
+        }
+        let mut cur = rs.a.clone();
+        let mut cty = need_ty(&rs.ty)?.to_string();
+        for fname in &path {
+            if self.fb(&cty, None, fname) {
+                return Ok(None);
+            }
+            let i = t_field_index(self.tt, &cty, fname, None)?;
+            let fds = t_fields(self.tt, &cty, None)?;
+            let next = fds.get(i).ok_or_else(|| IDX_ERR.to_string())?.ty.clone();
+            cur = g9_gep(self, &lty(&cty), &cur, i)?;
+            cty = next;
+        }
+        if cty != ty {
+            return Ok(None);
+        }
+        Ok(Some(V::agg(cur, &cty)))
     }
 
     /// SD-LANG-17 end audit (B): the owned `Option<P>` local slot a match scrutinizes when the arm body assigns it
