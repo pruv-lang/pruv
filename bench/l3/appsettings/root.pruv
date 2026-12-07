@@ -1,0 +1,540 @@
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum Approval { Full, Ask, Plan }
+pub enum MentionKind { File, Chat, Tab, Mcp, Changes, Terminal, Note, Board, Clipboard }
+pub enum EmptyPaneOpen { Grow, Sidebar, NewSet }
+pub enum EnableVerdict { Same, LastEngine, Save }
+pub enum ConsentPlan { ForgetOnly, ClearAndAsk, Clear, Record, KeepAndSave, KeepOnly }
+pub enum Edit { Keep, Set, Delete }
+pub enum ChatVerdict { Save, EngineOff, AccountUnavailable, RemovedLogin }
+pub enum AccountEdit { Keep, Set, Delete }
+pub struct EngineFlag { engine: Engine, on: bool }
+pub struct Pick { engine: Engine, saved: bool }
+pub struct AcctPick { engine: Engine, is_null: bool, account: String, known: bool, account_engine: Engine }
+pub struct AutoIn { cur_on: bool, has_on: bool, on: bool, has_engine: bool, engine: Engine, has_enabled: bool, enabled: bool }
+pub struct AutoPlan { noop: bool, delete: bool, on: bool }
+pub struct ApprovalIn { approval: Approval, consent: bool, has_consent: bool, saved: Option<Approval>, answered: bool }
+pub struct ApprovalPlan { keep_user_consent: bool, noop: bool, consent_now: bool }
+pub struct HiddenRow { kind: MentionKind }
+pub struct ViewIn { change_marks: Option<bool>, empty_pane_open: Option<EmptyPaneOpen>, has_hidden: bool }
+pub struct Views { change_marks: bool, empty_pane_open: EmptyPaneOpen, auto_compact: Option<i64>, phone: Option<i64>, output_folder_off: bool }
+pub struct ViewDefaults { change_marks: bool, empty_pane_open: EmptyPaneOpen }
+pub struct ViewOptions { change_marks: bool, empty_pane_open: EmptyPaneOpen, hidden: Vec<HiddenRow> }
+pub struct AppViews { view: Views, engine_enabled: Vec<bool>, output_root: bool, worktree_root: bool, answer_detail: bool }
+pub struct ViewPlan { change_marks: Edit, empty_pane_open: Edit, hidden: Edit }
+pub struct ChatIn { engine_on: bool, account_edit: AccountEdit, account_pickable: bool, account_matches: bool, account_nonempty: bool, had_account: bool, removed_login: bool, keep_effort: bool, keep_speed: bool }
+pub struct ChatPlan { verdict: ChatVerdict, account: Edit, effort: Edit, speed: Edit }
+pub struct ReleasePlan { record: Edit, show_after_update: Edit }
+
+fn engines(i: usize) -> Engine
+    requires i < 10
+{
+    if i == 0 { return Engine::Codex; }
+    if i == 1 { return Engine::Claude; }
+    if i == 2 { return Engine::Agy; }
+    if i == 3 { return Engine::Grok; }
+    if i == 4 { return Engine::Opencode; }
+    if i == 5 { return Engine::Kiro; }
+    if i == 6 { return Engine::Qwen; }
+    if i == 7 { return Engine::Gemini; }
+    if i == 8 { return Engine::Copilot; }
+    return Engine::Cursor;
+}
+
+fn engine_index(engine: Engine) -> usize
+    ensures result < 10
+{
+    let mut i: usize = 0;
+    while i < 10
+        invariant i <= 10
+        decreases 10 - i
+    {
+        if engines(i) == engine { return i; }
+        i = i + 1;
+    }
+    return 0;
+}
+
+pub fn engine_enabled_map(saved: Vec<EngineFlag>) -> Vec<bool> ! alloc
+    ensures len(result) == 10
+{
+    let mut out: Vec<bool> = vec_new::<bool>();
+    let mut i: usize = 0;
+    while i < 10
+        invariant i <= 10 && len(out) == i64(i)
+        decreases 10 - i
+    {
+        let mut on: bool = i < 4;
+        let mut j: usize = 0;
+        while j < usize(len(saved))
+            invariant j <= usize(len(saved))
+            decreases usize(len(saved)) - j
+        {
+            if vec_get::<EngineFlag>(saved, j).engine == engines(i) {
+                on = vec_get::<EngineFlag>(saved, j).on;
+            }
+            j = j + 1;
+        }
+        out = vec_push::<bool>(move out, on);
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn new_chat_engine(saved: Option<Engine>, on: Vec<bool>) -> Pick
+    requires len(on) == 10
+{
+    match saved {
+        Some(e) => { if vec_get::<bool>(on, engine_index(e)) { return Pick { engine: e, saved: true }; } },
+        None => {},
+    }
+    let mut i: usize = 0;
+    while i < 10
+        invariant i <= 10
+        decreases 10 - i
+    {
+        if vec_get::<bool>(on, i) { return Pick { engine: engines(i), saved: false }; }
+        i = i + 1;
+    }
+    return Pick { engine: Engine::Codex, saved: false };
+}
+
+pub fn kept_accounts(rows: Vec<AcctPick>) -> Vec<bool> ! alloc
+    requires len(rows) <= 2000
+    ensures len(result) == len(rows)
+{
+    let mut out: Vec<bool> = vec_new::<bool>();
+    let mut i: usize = 0;
+    while i < usize(len(rows))
+        invariant i <= usize(len(rows)) && len(out) == i64(i)
+        decreases usize(len(rows)) - i
+    {
+        let keep: bool = vec_get::<AcctPick>(rows, i).is_null || (vec_get::<AcctPick>(rows, i).known
+            && vec_get::<AcctPick>(rows, i).account_engine == vec_get::<AcctPick>(rows, i).engine);
+        out = vec_push::<bool>(move out, keep);
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn set_engine_enabled(on: Vec<bool>, engine: Engine, enabled: bool) -> EnableVerdict
+    requires len(on) == 10
+{
+    let at: usize = engine_index(engine);
+    if vec_get::<bool>(on, at) == enabled { return EnableVerdict::Same; }
+    if enabled { return EnableVerdict::Save; }
+    let mut i: usize = 0;
+    while i < 10
+        invariant i <= 10
+        decreases 10 - i
+    {
+        if i != at && vec_get::<bool>(on, i) { return EnableVerdict::Save; }
+        i = i + 1;
+    }
+    return EnableVerdict::LastEngine;
+}
+
+fn update_off_at(input: AutoIn, at: usize, i: usize, old: bool) -> bool {
+    if input.has_engine && input.has_enabled && i == at { return !input.enabled; }
+    return old;
+}
+
+pub fn auto_update(input: AutoIn, cur_off: Vec<bool>) -> AutoPlan
+    requires len(cur_off) == 10
+    ensures input.has_on ==> result.on == input.on
+    ensures !input.has_on ==> result.on == input.cur_on
+{
+    let mut on: bool = input.cur_on;
+    if input.has_on { on = input.on; }
+    let at: usize = engine_index(input.engine);
+    let mut same: bool = on == input.cur_on;
+    let mut any_off: bool = false;
+    let mut i: usize = 0;
+    while i < 10
+        invariant i <= 10
+        decreases 10 - i
+    {
+        let old: bool = vec_get::<bool>(cur_off, i);
+        let next: bool = update_off_at(input, at, i, old);
+        same = same && old == next;
+        any_off = any_off || next;
+        i = i + 1;
+    }
+    return AutoPlan { noop: same, delete: !on && !any_off, on: on };
+}
+
+pub fn auto_update_off(input: AutoIn, cur_off: Vec<bool>) -> Vec<bool> ! alloc
+    requires len(cur_off) == 10
+    ensures len(result) == 10
+{
+    let at: usize = engine_index(input.engine);
+    let mut out: Vec<bool> = vec_new::<bool>();
+    let mut i: usize = 0;
+    while i < 10
+        invariant i <= 10 && len(out) == i64(i)
+        decreases 10 - i
+    {
+        out = vec_push::<bool>(move out, update_off_at(input, at, i, vec_get::<bool>(cur_off, i)));
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn approval_plan(input: ApprovalIn) -> ApprovalPlan
+    ensures result.consent_now == (input.consent && !input.has_consent)
+{
+    let consent_now: bool = input.consent && !input.has_consent;
+    let keep: bool = input.approval == Approval::Full && input.consent && input.has_consent;
+    let mut same: bool = false;
+    match input.saved {
+        Some(a) => { same = a == input.approval; },
+        None => {},
+    }
+    return ApprovalPlan { keep_user_consent: keep, noop: same && !consent_now && input.answered, consent_now: consent_now };
+}
+
+pub fn consent_plan(on: bool, has_consent: bool, saved: Option<Approval>, answered: bool) -> ConsentPlan {
+    if !on {
+        let mut full: bool = true;
+        match saved {
+            Some(a) => { full = a == Approval::Full; },
+            None => {},
+        }
+        if full { return ConsentPlan::ClearAndAsk; }
+        if has_consent { return ConsentPlan::Clear; }
+        return ConsentPlan::ForgetOnly;
+    }
+    if !has_consent { return ConsentPlan::Record; }
+    if answered { return ConsentPlan::KeepOnly; }
+    return ConsentPlan::KeepAndSave;
+}
+
+fn mention_kinds(i: usize) -> MentionKind
+    requires i < 9
+{
+    if i == 0 { return MentionKind::File; }
+    if i == 1 { return MentionKind::Chat; }
+    if i == 2 { return MentionKind::Tab; }
+    if i == 3 { return MentionKind::Mcp; }
+    if i == 4 { return MentionKind::Changes; }
+    if i == 5 { return MentionKind::Terminal; }
+    if i == 6 { return MentionKind::Note; }
+    if i == 7 { return MentionKind::Board; }
+    return MentionKind::Clipboard;
+}
+
+fn mention_name(kind: MentionKind) -> str {
+    match kind {
+        MentionKind::File => { return "file"; },
+        MentionKind::Chat => { return "chat"; },
+        MentionKind::Tab => { return "tab"; },
+        MentionKind::Mcp => { return "mcp"; },
+        MentionKind::Changes => { return "changes"; },
+        MentionKind::Terminal => { return "terminal"; },
+        MentionKind::Note => { return "note"; },
+        MentionKind::Board => { return "board"; },
+        MentionKind::Clipboard => { return "clipboard"; },
+    }
+}
+
+pub fn hidden_kinds(given: Vec<String>) -> Vec<HiddenRow> ! alloc
+    ensures len(result) <= 9
+    ensures len(given) == 0 ==> len(result) == 0
+{
+    let mut out: Vec<HiddenRow> = vec_new::<HiddenRow>();
+    let mut i: usize = 0;
+    while i < 9
+        invariant i <= 9 && len(out) <= i64(i)
+        invariant len(given) == 0 ==> len(out) == 0
+        decreases 9 - i
+    {
+        let name: str = mention_name(mention_kinds(i));
+        let mut j: usize = 0;
+        let mut found: bool = false;
+        while j < usize(len(given))
+            invariant j <= usize(len(given))
+            invariant len(given) == 0 ==> !found
+            decreases usize(len(given)) - j
+        {
+            if string_eq(vec_get::<String>(given, j), name) {
+                found = true;
+                break;
+            }
+            j = j + 1;
+        }
+        if found { out = vec_push::<HiddenRow>(move out, HiddenRow { kind: mention_kinds(i) }); }
+        i = i + 1;
+    }
+    return move out;
+}
+
+pub fn auto_compact_default() -> i64
+    ensures result == 150000
+{
+    return 150000;
+}
+pub fn legacy_percent_0() -> i64
+    ensures result == 50
+{
+    return 50;
+}
+pub fn legacy_tokens_0() -> i64
+    ensures result == 150000
+{
+    return 150000;
+}
+pub fn legacy_percent_1() -> i64
+    ensures result == 70
+{
+    return 70;
+}
+pub fn legacy_tokens_1() -> i64
+    ensures result == 250000
+{
+    return 250000;
+}
+
+
+pub fn effective_auto_compact(stored: Option<i64>) -> Option<i64>
+    ensures !is_some(stored) ==> result == Some(150000)
+    ensures stored == Some(0) ==> !is_some(result)
+    ensures is_some(stored) && stored != Some(0) ==> result == stored
+{
+    match stored {
+        Some(tokens) => {
+            if tokens == 0 { return None; }
+            return Some(tokens);
+        },
+        None => { return Some(auto_compact_default()); },
+    }
+}
+
+pub fn auto_compact_to_phone(tokens: Option<i64>) -> Option<i64> {
+    match tokens {
+        Some(n) => {
+            if n == legacy_tokens_0() { return Some(legacy_percent_0()); }
+            if n == legacy_tokens_1() { return Some(legacy_percent_1()); }
+            return Some(legacy_percent_0());
+        },
+        None => { return None; },
+    }
+}
+
+fn view_defaults(input: ViewIn) -> ViewDefaults {
+    let mut marks: bool = true;
+    let mut pane: EmptyPaneOpen = EmptyPaneOpen::Grow;
+    match input.change_marks {
+        Some(on) => { marks = on; },
+        None => {},
+    }
+    match input.empty_pane_open {
+        Some(value) => { pane = value; },
+        None => {},
+    }
+    return ViewDefaults { change_marks: marks, empty_pane_open: pane };
+}
+
+pub fn view_options_of(input: ViewIn, hidden: Vec<HiddenRow>) -> ViewOptions ! alloc
+    requires len(hidden) <= 9
+    ensures len(result.hidden) == len(hidden)
+{
+    let defaults: ViewDefaults = view_defaults(input);
+    let mut rows: Vec<HiddenRow> = vec_new::<HiddenRow>();
+    let mut i: usize = 0;
+    while i < usize(len(hidden))
+        invariant i <= usize(len(hidden)) && len(rows) == i64(i)
+        decreases usize(len(hidden)) - i
+    {
+        rows = vec_push::<HiddenRow>(move rows, HiddenRow { kind: vec_get::<HiddenRow>(hidden, i).kind });
+        i = i + 1;
+    }
+    return ViewOptions { change_marks: defaults.change_marks, empty_pane_open: defaults.empty_pane_open, hidden: move rows };
+}
+
+pub fn view_options(input: ViewIn, stored_tokens: Option<i64>, off: bool) -> Views
+    ensures result.output_folder_off == off
+{
+    let defaults: ViewDefaults = view_defaults(input);
+    let tokens: Option<i64> = effective_auto_compact(stored_tokens);
+    return Views { change_marks: defaults.change_marks, empty_pane_open: defaults.empty_pane_open, auto_compact: tokens, phone: auto_compact_to_phone(tokens), output_folder_off: off };
+}
+
+pub fn app_setting_views(input: ViewIn, stored_tokens: Option<i64>, off: bool, saved: Vec<EngineFlag>, output_root: str, worktree_root: str, answer_detail: str) -> AppViews ! alloc
+    ensures len(result.engine_enabled) == 10
+    ensures result.output_root == (len(output_root) > 0)
+    ensures result.worktree_root == (len(worktree_root) > 0)
+    ensures result.answer_detail == (len(answer_detail) > 0)
+{
+    let view: Views = view_options(input, stored_tokens, off);
+    let enabled: Vec<bool> = engine_enabled_map(saved);
+    return AppViews { view: view, engine_enabled: move enabled, output_root: len(output_root) > 0,
+        worktree_root: len(worktree_root) > 0, answer_detail: len(answer_detail) > 0 };
+}
+
+pub fn set_view_options(input: ViewIn, hidden: Vec<HiddenRow>) -> ViewPlan {
+    let mut marks: Edit = Edit::Keep;
+    let mut pane: Edit = Edit::Keep;
+    let mut kinds: Edit = Edit::Keep;
+    match input.change_marks {
+        Some(on) => {
+            marks = Edit::Set;
+            if on { marks = Edit::Delete; }
+        },
+        None => {},
+    }
+    match input.empty_pane_open {
+        Some(value) => {
+            pane = Edit::Set;
+            if value == EmptyPaneOpen::Grow { pane = Edit::Delete; }
+        },
+        None => {},
+    }
+    if input.has_hidden {
+        kinds = Edit::Set;
+        if len(hidden) == 0 { kinds = Edit::Delete; }
+    }
+    return ViewPlan { change_marks: marks, empty_pane_open: pane, hidden: kinds };
+}
+
+pub fn set_new_chat_default(input: ChatIn) -> ChatPlan {
+    let mut verdict: ChatVerdict = ChatVerdict::Save;
+    let mut account: Edit = Edit::Keep;
+    let mut present: bool = input.had_account;
+    if !input.engine_on { verdict = ChatVerdict::EngineOff; }
+    else if input.account_edit == AccountEdit::Set && (!input.account_pickable || !input.account_matches) {
+        verdict = ChatVerdict::AccountUnavailable;
+    } else {
+        if input.account_edit == AccountEdit::Delete {
+            account = Edit::Delete;
+            present = false;
+        } else if input.account_edit == AccountEdit::Set && input.account_nonempty {
+            account = Edit::Set;
+            present = true;
+        }
+        if !present && input.removed_login { verdict = ChatVerdict::RemovedLogin; }
+    }
+    if verdict != ChatVerdict::Save {
+        return ChatPlan { verdict: verdict, account: Edit::Keep, effort: Edit::Keep, speed: Edit::Keep };
+    }
+    let mut effort: Edit = Edit::Delete;
+    let mut speed: Edit = Edit::Delete;
+    if input.keep_effort { effort = Edit::Set; }
+    if input.keep_speed { speed = Edit::Set; }
+    return ChatPlan { verdict: verdict, account: account, effort: effort, speed: speed };
+}
+
+pub fn set_release_notes_seen(current: Option<String>, version: str) -> Edit
+    ensures !is_some(current) ==> result == Edit::Set
+{
+    match current {
+        Some(value) => { if string_eq(value, version) { return Edit::Keep; } },
+        None => {},
+    }
+    return Edit::Set;
+}
+
+pub fn set_release_notes_after_update(enabled: bool, has_rest: bool) -> ReleasePlan
+    ensures !enabled ==> result.record == Edit::Set && result.show_after_update == Edit::Set
+    ensures enabled && has_rest ==> result.record == Edit::Set && result.show_after_update == Edit::Delete
+    ensures enabled && !has_rest ==> result.record == Edit::Delete && result.show_after_update == Edit::Delete
+{
+    if !enabled { return ReleasePlan { record: Edit::Set, show_after_update: Edit::Set }; }
+    if has_rest { return ReleasePlan { record: Edit::Set, show_after_update: Edit::Delete }; }
+    return ReleasePlan { record: Edit::Delete, show_after_update: Edit::Delete };
+}
+
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+pub fn consent_by(by: str) -> String ! alloc
+    ensures len(result) > 0
+    ensures len(by) == 0 ==> string_eq(result, "이 컴퓨터")
+{
+    let n: usize = usize(len(by));
+    let start: usize = trim_start(by, 0, n);
+    let end: usize = trim_end(by, start, n);
+    if start == end { return string_from("이 컴퓨터"); }
+    let bytes: ref [u8] = str_bytes(by);
+    let mut cut: usize = start;
+    let mut i: usize = start;
+    let mut units: usize = 0;
+    while i < end
+        invariant start <= cut && cut <= i && i <= end
+        invariant units <= 80
+        invariant is_char_boundary(by, i64(cut))
+        decreases end - i
+    {
+        let b: u8 = bytes[i];
+        if b < 128 || b >= 192 {
+            let mut width: usize = 1;
+            if b >= 240 { width = 2; }
+            if units + width > 80 { break; }
+            units = units + width;
+        }
+        i = i + 1;
+        if is_char_boundary(by, i64(i)) { cut = i; }
+    }
+    if cut == start { return string_from("이 컴퓨터"); }
+    return string_from(substr(by, i64(start), i64(cut)));
+}

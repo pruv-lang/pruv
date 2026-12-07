@@ -1,0 +1,240 @@
+pub enum FileKey { OpenDefault, Reveal, CopyPath, CopyRelative, Rename, Trash }
+
+pub struct Mods { meta: bool, ctrl: bool, alt: bool, shift: bool }
+
+pub enum RowKey { Ignore, Eat, Run(k: FileKey) }
+
+pub enum Group { Open, Copy, Edit }
+
+pub enum Item { Preview, OpenDefault, OpenWith, Reveal, Terminal, Attach, CopyPath, CopyRelative, CopyName, Jump, Rename, Trash }
+
+pub struct Spec { has_preview: bool, preview_blocked: bool, has_open: bool, dir: bool, has_abs: bool, has_rel: bool, has_attach: bool, attach_blocked: bool, jump: bool, has_rename: bool, rename_blocked: bool, has_trash: bool, trash_blocked: bool, keys: bool }
+
+pub struct MenuRow { group: Group, item: Item, enter_label: bool, has_shortcut: bool, shortcut: FileKey, disabled: bool }
+
+pub struct Editor { id: String, name: String, line: bool }
+
+struct Rank { index: usize, last: bool }
+
+fn key_at(index: usize) -> FileKey
+    ensures (index == 4) == (result == FileKey::Rename)
+{
+    return match index {
+        0 => FileKey::OpenDefault,
+        1 => FileKey::Reveal,
+        2 => FileKey::CopyPath,
+        3 => FileKey::CopyRelative,
+        4 => FileKey::Rename,
+        _ => FileKey::Trash,
+    };
+}
+
+fn key_off(id: FileKey, web: bool) -> bool
+    ensures result == (web && id == FileKey::Reveal)
+{
+    return web && id == FileKey::Reveal;
+}
+
+fn key_matches(id: FileKey, code: str, mods: Mods, mac: bool) -> bool
+    ensures (string_eq(code, "F2") && !mods.meta && !mods.ctrl && !mods.alt && !mods.shift) ==> result == (id == FileKey::Rename)
+    ensures len(code) == 0 ==> !result
+{
+    return match id {
+        FileKey::OpenDefault => string_eq(code, "Enter") && (if mac { mods.meta && !mods.ctrl && !mods.alt && !mods.shift } else { !mods.meta && mods.ctrl && !mods.alt && !mods.shift }),
+        FileKey::Reveal => string_eq(code, "KeyR") && (if mac { mods.meta && !mods.ctrl && mods.alt && !mods.shift } else { !mods.meta && !mods.ctrl && mods.alt && mods.shift }),
+        FileKey::CopyPath => string_eq(code, "KeyC") && (if mac { mods.meta && !mods.ctrl && mods.alt && !mods.shift } else { !mods.meta && !mods.ctrl && mods.alt && mods.shift }),
+        FileKey::CopyRelative => string_eq(code, "KeyC") && (if mac { mods.meta && !mods.ctrl && mods.alt && mods.shift } else { !mods.meta && mods.ctrl && mods.alt && mods.shift }),
+        FileKey::Rename => string_eq(code, "F2") && !mods.meta && !mods.ctrl && !mods.alt && !mods.shift,
+        FileKey::Trash => if mac { string_eq(code, "Backspace") && mods.meta && !mods.ctrl && !mods.alt && !mods.shift } else { string_eq(code, "Delete") && !mods.meta && !mods.ctrl && !mods.alt && !mods.shift },
+    };
+}
+
+pub fn key_id_of(code: str, mods: Mods, mac: bool, web: bool) -> Option<FileKey>
+    ensures (string_eq(code, "F2") && !mods.meta && !mods.ctrl && !mods.alt && !mods.shift) ==> result == Some(FileKey::Rename)
+    ensures len(code) == 0 ==> !is_some(result)
+{
+    for index in 0..6
+        invariant (string_eq(code, "F2") && !mods.meta && !mods.ctrl && !mods.alt && !mods.shift) ==> index <= 4
+    {
+        let id: FileKey = key_at(usize(index));
+        if !key_off(id, web) && key_matches(id, code, mods, mac) { return Some(id); }
+    }
+    return None;
+}
+
+pub fn key_label(id: FileKey, mac: bool, web: bool) -> Option<String> ! alloc
+    ensures is_some(result) == !(web && id == FileKey::Reveal)
+    ensures id == FileKey::Rename ==> string_eq(some_val(result), "F2")
+{
+    if key_off(id, web) { return None; }
+    return Some(match id {
+        FileKey::OpenDefault => if mac { string_from("⌘↩") } else { string_from("Ctrl+Enter") },
+        FileKey::Reveal => if mac { string_from("⌥⌘R") } else { string_from("Shift+Alt+R") },
+        FileKey::CopyPath => if mac { string_from("⌥⌘C") } else { string_from("Shift+Alt+C") },
+        FileKey::CopyRelative => if mac { string_from("⌥⇧⌘C") } else { string_from("Ctrl+Shift+Alt+C") },
+        FileKey::Rename => string_from("F2"),
+        FileKey::Trash => if mac { string_from("⌘⌫") } else { string_from("Delete") },
+    });
+}
+
+pub fn row_key(composing: bool, on_row: bool, id: Option<FileKey>, can_rename: bool, can_trash: bool, has_open: bool, has_abs: bool, has_rel: bool) -> RowKey
+    ensures composing || !on_row || !is_some(id) ==> result == RowKey::Ignore
+    ensures !composing && on_row && id == Some(FileKey::Rename) && !can_rename ==> result == RowKey::Eat
+    ensures !composing && on_row && id == Some(FileKey::Rename) && can_rename ==> result == RowKey::Run(FileKey::Rename)
+{
+    if composing || !on_row { return RowKey::Ignore; }
+    match id {
+        Some(key) => {
+            let has_action: bool = match key {
+                FileKey::OpenDefault => has_open,
+                FileKey::Reveal => has_open,
+                FileKey::CopyPath => has_abs,
+                FileKey::CopyRelative => has_rel,
+                FileKey::Rename => can_rename,
+                FileKey::Trash => can_trash,
+            };
+            if has_action { return RowKey::Run(key); }
+            if key == FileKey::Rename { return RowKey::Eat; }
+            return RowKey::Ignore;
+        }
+        None => { return RowKey::Ignore; }
+    }
+}
+
+struct End { offset: usize }
+
+fn terminal_end(has_abs: bool, abs: str, dir: bool) -> Option<End>
+    ensures is_some(result) ==> (0 < some_val(result).offset && some_val(result).offset <= len(abs) && is_char_boundary(abs, i64(some_val(result).offset)))
+    ensures (!has_abs || len(abs) == 0) ==> !is_some(result)
+    ensures has_abs && len(abs) > 0 && dir ==> is_some(result) && some_val(result).offset == len(abs)
+{
+    let n: usize = len(abs);
+    if !has_abs || n == 0 { return None; }
+    if dir { return Some(End { offset: n }); }
+    let mut cut: usize = n;
+    while cut > 0
+        invariant cut <= n
+        decreases cut
+    {
+        cut = cut - 1;
+        let byte: u8 = abs[cut];
+        if byte == 47 || byte == 92 {
+            if cut == 0 || abs[cut - 1] == 58 { return Some(End { offset: cut + 1 }); }
+            return Some(End { offset: cut });
+        }
+    }
+    return None;
+}
+
+pub fn terminal_folder(has_abs: bool, abs: str, dir: bool) -> Option<String> ! alloc
+    ensures (!has_abs || len(abs) == 0) ==> !is_some(result)
+    ensures has_abs && len(abs) > 0 && dir ==> is_some(result) && string_eq(some_val(result), abs)
+{
+    match terminal_end(has_abs, abs, dir) {
+        Some(end) => { return Some(string_from(subview(abs, 0, end.offset))); }
+        None => { return None; }
+    }
+}
+
+fn menu_row(group: Group, item: Item, keys: bool, web: bool, disabled: bool) -> MenuRow {
+    let id: Option<FileKey> = match item {
+        Item::OpenDefault => Some(FileKey::OpenDefault),
+        Item::Reveal => Some(FileKey::Reveal),
+        Item::CopyPath => Some(FileKey::CopyPath),
+        Item::CopyRelative => Some(FileKey::CopyRelative),
+        Item::Rename => Some(FileKey::Rename),
+        Item::Trash => Some(FileKey::Trash),
+        _ => None,
+    };
+    let mut shortcut: Option<FileKey> = None;
+    match id {
+        Some(key) => { if keys && !key_off(key, web) { shortcut = Some(key); } }
+        None => {}
+    }
+    return MenuRow {
+        group: group, item: item, enter_label: keys && item == Item::Preview,
+        has_shortcut: match shortcut { Some(_) => true, None => false },
+        shortcut: match shortcut { Some(key) => key, None => FileKey::OpenDefault },
+        disabled: disabled,
+    };
+}
+
+pub fn file_menu_rows(spec: Spec, abs: str, name: str, mac: bool, web: bool, editor_blocked: bool) -> Vec<MenuRow> ! alloc
+    ensures len(result) <= 12
+    ensures spec.has_open ==> len(result) >= 3
+    ensures spec.has_preview || len(name) > 0 ==> len(result) > 0
+{
+    let mut rows: Vec<MenuRow> = vec_new::<MenuRow>();
+    if spec.has_preview {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Open, Item::Preview, spec.keys, web, spec.preview_blocked));
+    }
+    if spec.has_open {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Open, Item::OpenDefault, spec.keys, web, editor_blocked));
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Open, Item::OpenWith, spec.keys, web, editor_blocked));
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Open, Item::Reveal, spec.keys, web, false));
+    }
+    if match terminal_end(spec.has_abs, abs, spec.dir) { Some(_) => true, None => false } {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Open, Item::Terminal, spec.keys, web, false));
+    }
+    if spec.has_attach {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Copy, Item::Attach, spec.keys, web, spec.attach_blocked));
+    }
+    if spec.has_abs && len(abs) != 0 {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Copy, Item::CopyPath, spec.keys, web, false));
+    }
+    if spec.has_rel {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Copy, Item::CopyRelative, spec.keys, web, false));
+    }
+    if len(name) != 0 {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Copy, Item::CopyName, spec.keys, web, false));
+    }
+    if spec.jump {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Copy, Item::Jump, spec.keys, web, false));
+    }
+    if spec.has_rename {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Edit, Item::Rename, spec.keys, web, spec.rename_blocked));
+    }
+    if spec.has_trash {
+        rows = vec_push::<MenuRow>(move rows, menu_row(Group::Edit, Item::Trash, spec.keys, web, spec.trash_blocked));
+    }
+    return move rows;
+}
+
+fn own(text: str) -> String ! alloc {
+    return string_from(text);
+}
+
+fn by_last(a: Rank, b: Rank) -> i64 {
+    if a.last && !b.last { return -1; }
+    if b.last && !a.last { return 1; }
+    return 0;
+}
+
+pub fn memo_editors(take list: Vec<Editor>, has_last: bool, last: str) -> Vec<Editor> ! alloc
+    requires len(list) <= 2000
+    ensures len(result) <= len(list)
+    ensures len(list) == 1 && !string_eq(list[0].id, "default") && !string_eq(list[0].id, "reveal") ==> len(result) == 1
+{
+    let mut ranked: Vec<Rank> = vec_new::<Rank>();
+    for index in 0..len(list)
+        invariant len(ranked) <= index
+        invariant len(list) == 1 && index == 1 && !string_eq(list[0].id, "default") && !string_eq(list[0].id, "reveal") ==> len(ranked) == 1
+        invariant forall k in 0..len(ranked): ranked[k].index < len(list)
+    {
+        let editor : ref Editor = vec_get::<Editor>(list, index);
+        if !(string_eq(editor.id, "default")) && !(string_eq(editor.id, "reveal")) {
+            ranked = vec_push::<Rank>(move ranked, Rank { index: usize(index), last: has_last && string_eq(editor.id, last) });
+        }
+    }
+    vec_sort_by::<Rank>(inout ranked, by_last);
+    let mut out: Vec<Editor> = vec_new::<Editor>();
+    vec_reserve::<Editor>(inout out, len(ranked));
+    for i in 0..len(ranked)
+        invariant len(out) == i
+    {
+        let index: usize = vec_get::<Rank>(ranked, i).index;
+        let editor : ref Editor = vec_get::<Editor>(list, index);
+        out = vec_push::<Editor>(move out, Editor { id: own(editor.id), name: own(editor.name), line: editor.line });
+    }
+    return move out;
+}
