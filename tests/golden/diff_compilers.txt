@@ -1383,7 +1383,6 @@ must_reject|must_reject/lg_ownout_nested_option.pruv	2 cases: exit 2	llvm=387f84
 must_reject|must_reject/lg_ownout_option_view.pruv	2 cases: exit 2	llvm=a06be6f54e95	rust=a06be6f54e95
 must_reject|must_reject/lg_ownout_result_match_twice.pruv	2 cases: exit 2	llvm=6c706847f262	rust=6c706847f262
 must_reject|must_reject/lg_ownout_result_view.pruv	2 cases: exit 2	llvm=e011b8702a57	rust=e011b8702a57
-must_reject|must_reject/lg_ownout_slice.pruv	2 cases: exit 2	llvm=dca071bc21d1	rust=dca071bc21d1
 must_reject|must_reject/lg_ownout_wrong_error.pruv	2 cases: exit 2	llvm=228309d97acf	rust=228309d97acf
 must_reject|must_reject/lg_sealed_field_struct.pruv	2 cases: exit 2	llvm=435dfce0e056	rust=435dfce0e056
 must_reject|must_reject/lg_sealed_field_view.pruv	2 cases: exit 2	llvm=aa440019e586	rust=aa440019e586
@@ -1942,9 +1941,12 @@ must_reject|must_reject/r6p19_u16_result.pruv	2 cases: exit 2	llvm=6ab2f10aa7c9	
 must_reject|must_reject/r6p19_user_root.pruv	2 cases: exit 2	llvm=adc9cfcfb358	rust=adc9cfcfb358
 must_reject|must_reject/r6p_13_result_string.pruv	2 cases: exit 2	llvm=5834d759b5a8	rust=5834d759b5a8
 must_reject|must_reject/r6p_14_struct_vec_inout.pruv	2 cases: exit 2	llvm=f674100f0164	rust=f674100f0164
+must_reject|must_reject/r6p_21_deep_entry.pruv	2 cases: exit 2	llvm=366f985e0678	rust=366f985e0678
 must_reject|must_reject/r6p_21_fixed.pruv	2 cases: exit 2	llvm=0b7b8b21a0ad	rust=0b7b8b21a0ad
 must_reject|must_reject/r6p_21_generic.pruv	2 cases: exit 2	llvm=8554279ce54d	rust=8554279ce54d
+must_reject|must_reject/r6p_21_illegal_holder.pruv	2 cases: exit 2	llvm=c594fa03d358	rust=c594fa03d358
 must_reject|must_reject/r6p_21_inout.pruv	2 cases: exit 2	llvm=4585895c6f8e	rust=22536a71c91a
+must_reject|must_reject/r6p_21_nested_option_result.pruv	2 cases: exit 2	llvm=cf6f1bfde1a3	rust=cf6f1bfde1a3
 must_reject|must_reject/r6p_21_recursive.pruv	2 cases: exit 2	llvm=3d7d3e6a6ee8	rust=3d7d3e6a6ee8
 must_reject|must_reject/r6p_23_false_bound.pruv	2 cases: exit 2	llvm=a2cb9948d697	rust=a2cb9948d697
 must_reject|must_reject/r6p_23_literal.pruv	2 cases: exit 2	llvm=a3867b08799d	rust=a3867b08799d
@@ -2327,7 +2329,6 @@ must_reject|must_reject/sdl6_option_buffer_wrong.pruv	2 cases: exit 2	llvm=6429e
 must_reject|must_reject/sdl7_option_buffer_requires.pruv	2 cases: exit 2	llvm=60a1b3ca95c9	rust=60a1b3ca95c9
 must_reject|must_reject/sdl7_option_u16_oob.pruv	2 cases: exit 2	llvm=204040dbfcd1	rust=204040dbfcd1
 must_reject|must_reject/sdl7_tuple_chars_count.pruv	2 cases: exit 2	llvm=87004270f989	rust=87004270f989
-must_reject|must_reject/sdl8_entry_nested_string.pruv	2 cases: exit 2	llvm=f95478419009	rust=f95478419009
 must_reject|must_reject/sdl8_entry_result_struct.pruv	2 cases: exit 2	llvm=4983fa81c5f9	rust=4983fa81c5f9
 must_reject|must_reject/sdl8_entry_struct_option.pruv	2 cases: exit 2	llvm=e7068d057efa	rust=e7068d057efa
 must_reject|must_reject/sdl8_field_match_inout.pruv	2 cases: exit 2	llvm=098f89b6d771	rust=098f89b6d771
@@ -3263,7 +3264,7 @@ runtime|runtime/gapfix5b2_pop_enum [default]	2 cases: exit 2	llvm=28f672335f4d	r
 runtime|runtime/gapfix5b2_swap_same [--no-verify]	2 cases: exit 2	llvm=26f27de27a5d	rust=e98ea77df25f
 runtime|runtime/gapfix5b_insert_stop [--no-verify]	2 cases: exit 2	llvm=2f1a64df0795	rust=3af6a35ac987
 runtime|runtime/gapfix5b_owned_vec [--foreign-checks all]	2 cases: exit 2	llvm=a76d776db082	rust=5ec068f0c11a
-runtime|runtime/gapfix5b_owned_vec [--no-verify]	2 cases: exit 2	llvm=d245e8edaaff	rust=e4aaaf54c0a4
+runtime|runtime/gapfix5b_owned_vec [--no-verify]	2 cases: exit 2	llvm=695f5f973992	rust=e4aaaf54c0a4
 runtime|runtime/gapfix5b_owned_vec [default]	2 cases: exit 2	llvm=a8d356e45d21	rust=c4e956009d3e
 runtime|runtime/gapfix5b_remove_stop [--no-verify]	2 cases: exit 2	llvm=68a58ea241b2	rust=7ee55cb35e28
 runtime|runtime/gf3b_some_move_field [--no-verify]	2 cases: exit 2	llvm=487e0c7e95d9	rust=025d65879db0
@@ -3434,8 +3435,8 @@ runtime|runtime/lg27_elem_inv [default]	2 cases: exit 2	llvm=d00788870602	rust=a
 runtime|runtime/lg27_string_to_str_w [--no-verify]	2 cases: exit 2	llvm=75fe3a50a845	rust=bdd3cf9beb1c
 runtime|runtime/lg27_string_to_str_w [--trust-callers]	2 cases: exit 2	llvm=1fb987805183	rust=18fe613258ba
 runtime|runtime/lg27_string_to_str_w [default]	2 cases: exit 2	llvm=a2700a8725dc	rust=38d85f9a2e7a
-runtime|runtime/lg2_rt_u8_field_move [--no-verify]	2 cases: exit 2	llvm=7e0a74955e87	rust=fd38627e4050
-runtime|runtime/lg2_rt_u8_field_move [default]	2 cases: exit 2	llvm=97a00d406160	rust=83a13f38d946
+runtime|runtime/lg2_rt_u8_field_move [--no-verify]	2 cases: exit 2	llvm=0e42a42067b9	rust=fd38627e4050
+runtime|runtime/lg2_rt_u8_field_move [default]	2 cases: exit 2	llvm=61b98aace094	rust=83a13f38d946
 runtime|runtime/lg2_rt_utf8 [--no-verify]	2 cases: exit 2	llvm=64387870112d	rust=4eab1d809ee4
 runtime|runtime/lg2_rt_utf8 [default]	2 cases: exit 2	llvm=eb4bc4b68d91	rust=06cc4d05b5a6
 runtime|runtime/lg2_rt_utf8_panic [--no-verify]	2 cases: exit 2	llvm=6c6366ebe814	rust=7e245511599d
@@ -3468,8 +3469,8 @@ runtime|runtime/lg37_rt_move [--no-verify]	2 cases: exit 2	llvm=31212fc25f41	rus
 runtime|runtime/lg37_rt_move [default]	2 cases: exit 2	llvm=0e368a0e9ef5	rust=387ad2ac7018
 runtime|runtime/lg3_rt_inout_struct [--no-verify]	2 cases: exit 2	llvm=7b8bfb3e6449	rust=d741b05b813d
 runtime|runtime/lg3_rt_inout_struct [default]	2 cases: exit 2	llvm=886e79d25879	rust=1f169d0c2f98
-runtime|runtime/lg3_rt_take_field [--no-verify]	2 cases: exit 2	llvm=47fbbf60eb70	rust=9fc2f94f4282
-runtime|runtime/lg3_rt_take_field [default]	2 cases: exit 2	llvm=8b604fa33e8a	rust=1d8e4cfb683d
+runtime|runtime/lg3_rt_take_field [--no-verify]	2 cases: exit 2	llvm=a8c102cfe782	rust=9fc2f94f4282
+runtime|runtime/lg3_rt_take_field [default]	2 cases: exit 2	llvm=4977bf974090	rust=1d8e4cfb683d
 runtime|runtime/lg3_rt_vec_reserve [--no-verify]	2 cases: exit 2	llvm=f155035f9c94	rust=03a424daaeed
 runtime|runtime/lg3_rt_vec_reserve [default]	2 cases: exit 2	llvm=1abb7ecaaeed	rust=94a2891d1055
 runtime|runtime/lg4_rt_agg_frame [--no-verify]	2 cases: exit 2	llvm=3c79cec149f6	rust=b96d74d19405
@@ -3518,8 +3519,8 @@ runtime|runtime/lg9_rt_field_move_nested [--no-verify]	2 cases: exit 2	llvm=d931
 runtime|runtime/lg9_rt_field_move_nested [default]	2 cases: exit 2	llvm=78fffd26fd46	rust=17f8adbf86b9
 runtime|runtime/lg9_rt_match_str_return [--no-verify]	2 cases: exit 2	llvm=9eeef5184724	rust=05befb1ce17c
 runtime|runtime/lg9_rt_match_str_return [default]	2 cases: exit 2	llvm=7bd2f312e7a0	rust=e6fe111e25de
-runtime|runtime/lg9_rt_record_move [--no-verify]	2 cases: exit 2	llvm=6f3af024b6e0	rust=304f64ed3e53
-runtime|runtime/lg9_rt_record_move [default]	2 cases: exit 2	llvm=2d95a0a3fc96	rust=ce9f9ebc4ef0
+runtime|runtime/lg9_rt_record_move [--no-verify]	2 cases: exit 2	llvm=a0bbd0a8788e	rust=304f64ed3e53
+runtime|runtime/lg9_rt_record_move [default]	2 cases: exit 2	llvm=cebd3b09b0dd	rust=ce9f9ebc4ef0
 runtime|runtime/lg9_rt_take_field_move [--no-verify]	2 cases: exit 2	llvm=0c1ac4ba79bc	rust=bd0338623602
 runtime|runtime/lg9_rt_take_field_move [default]	2 cases: exit 2	llvm=e49f9947249d	rust=a93aa2324525
 runtime|runtime/lg9_rt_take_record [--no-verify]	2 cases: exit 2	llvm=041ce0b36fec	rust=40e476fa78fb
@@ -3575,6 +3576,8 @@ runtime|runtime/lgset1_set [--no-verify]	2 cases: exit 2	llvm=78f30919a292	rust=
 runtime|runtime/lgset1_set [default]	2 cases: exit 2	llvm=3430ff964d81	rust=e03074b5a116
 runtime|runtime/m12_09_u64_enum [--no-verify]	2 cases: exit 2	llvm=1637a7883cc6	rust=0e2619845ff2
 runtime|runtime/m12_09_u64_enum [default]	2 cases: exit 2	llvm=82baee600c1a	rust=a9c191a577e5
+runtime|runtime/mixed_vec_params [--no-verify]	2 cases: exit 2	llvm=c51ebed9c5f1	rust=a36208254c0c
+runtime|runtime/mixed_vec_params [default]	2 cases: exit 2	llvm=f753778eea5d	rust=ad73728f1b54
 runtime|runtime/p12h_owned [--no-verify]	2 cases: exit 2	llvm=266bbf5adc30	rust=266bbf5adc30
 runtime|runtime/p12h_requires [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=798d7e8789ac	rust=879e077fdeed
 runtime|runtime/p12h_requires [--no-verify]	2 cases: exit 2	llvm=3c5e36b0b9ae	rust=7b2cd50b7885
@@ -3934,8 +3937,8 @@ runtime|runtime/r6e_31f_more_elems [--no-verify]	2 cases: exit 2	llvm=7fefe1423e
 runtime|runtime/r6e_31f_more_elems [default]	2 cases: exit 2	llvm=465daa4807ea	rust=25eddd23554a
 runtime|runtime/r6e_31g_option_struct [--no-verify]	2 cases: exit 2	llvm=0cd96d145862	rust=eefb403ae6e9
 runtime|runtime/r6e_31g_option_struct [default]	2 cases: exit 2	llvm=dcb5d821e33f	rust=f54931aeff75
-runtime|runtime/r6e_32b_from_deque [--foreign-checks all]	2 cases: exit 2	llvm=a012b2bb5a77	rust=0364890da2bb
-runtime|runtime/r6e_32b_from_deque [default]	2 cases: exit 2	llvm=e48c8f0a042a	rust=1ed7d57c23e3
+runtime|runtime/r6e_32b_from_deque [--foreign-checks all]	2 cases: exit 2	llvm=8523ee252676	rust=0364890da2bb
+runtime|runtime/r6e_32b_from_deque [default]	2 cases: exit 2	llvm=140685c76560	rust=1ed7d57c23e3
 runtime|runtime/r6g4_6a_fixed_src [--no-verify]	2 cases: exit 2	llvm=bba1195b402b	rust=5354a52da66a
 runtime|runtime/r6g4_6a_fixed_src [default]	2 cases: exit 2	llvm=fd9a1060e4f5	rust=8bb3966e34ca
 runtime|runtime/r6g8_2d_boundary_string [--no-verify]	2 cases: exit 2	llvm=d2d6da1bb7dc	rust=497d871897dc
@@ -3944,8 +3947,8 @@ runtime|runtime/r6g8_2d_boundary_take [--no-verify]	2 cases: exit 2	llvm=408c630
 runtime|runtime/r6g8_2d_boundary_take [default]	2 cases: exit 2	llvm=a9b1dacf5d93	rust=76c3b3e6db3e
 runtime|runtime/r6g8_2d_string_truncate [default]	2 cases: exit 2	llvm=53a764029e09	rust=37c5667c0093
 runtime|runtime/r6g8_2d_string_truncate_nv [--no-verify]	2 cases: exit 2	llvm=aa34b31feb3c	rust=409fd248f56a
-runtime|runtime/r6g9_21_ref_struct [--no-verify]	2 cases: exit 2	llvm=8907207019c6	rust=f116ef05921d
-runtime|runtime/r6g9_21_ref_struct [default]	2 cases: exit 2	llvm=bd4c67ffb1a5	rust=ef3ed4207883
+runtime|runtime/r6g9_21_ref_struct [--no-verify]	2 cases: exit 2	llvm=9df4d72e49b0	rust=f116ef05921d
+runtime|runtime/r6g9_21_ref_struct [default]	2 cases: exit 2	llvm=bc4f4c58daab	rust=ef3ed4207883
 runtime|runtime/r6g9_21_ref_value [--no-verify]	2 cases: exit 2	llvm=8fa0b26ffcbe	rust=aa46df064d67
 runtime|runtime/r6g9_21_ref_value [default]	2 cases: exit 2	llvm=8ade931978f9	rust=7f7f9cab6ac3
 runtime|runtime/r6o_7_lemma [default]	2 cases: exit 2	llvm=ffe6c3f34d24	rust=f61df348c156
@@ -3967,6 +3970,10 @@ runtime|runtime/r6p_21_entry_vec_string [--no-verify]	2 cases: exit 2	llvm=7af61
 runtime|runtime/r6p_21_entry_vec_string [default]	2 cases: exit 2	llvm=f986b9e506d1	rust=ce4e7b5dc7a1
 runtime|runtime/r6p_21_entry_vec_string_host [--no-verify]	2 cases: exit 2	llvm=7af6151b209b	rust=985d17d35adc
 runtime|runtime/r6p_21_entry_vec_string_host [default]	2 cases: exit 2	llvm=f986b9e506d1	rust=ce4e7b5dc7a1
+runtime|runtime/r6p_21_owned_fields [--no-verify]	2 cases: exit 2	llvm=9c7fdb36c100	rust=2b4b8aa081cf
+runtime|runtime/r6p_21_owned_fields [default]	2 cases: exit 2	llvm=0877a42da394	rust=520937b0cedc
+runtime|runtime/r6p_21_vec_option_enum [--no-verify]	2 cases: exit 2	llvm=d54bcb861b1b	rust=94571d01cbad
+runtime|runtime/r6p_21_vec_option_enum [default]	2 cases: exit 2	llvm=f3e598ccd71d	rust=0dce0e386e7b
 runtime|runtime/r6p_23_boundaries [--no-verify]	2 cases: exit 2	llvm=9a9bb93a6990	rust=b30d1709df88
 runtime|runtime/r6p_23_boundaries [default]	2 cases: exit 2	llvm=8282aa885896	rust=7660c792c1cb
 runtime|runtime/r6p_23_mixed [--no-verify]	2 cases: exit 2	llvm=290c394aa313	rust=4ae52f9bdb91
@@ -4121,8 +4128,8 @@ runtime|runtime/sdl15_str_field_move	2 cases: exit 2	llvm=23a3535d584f	rust=630e
 runtime|runtime/sdl15_str_into_string	2 cases: exit 2	llvm=443ac92671aa	rust=0bf23d094dee
 runtime|runtime/sdl17_append_sources [--no-verify]	2 cases: exit 2	llvm=028accd2f5c0	rust=a03f72258c0d
 runtime|runtime/sdl17_append_sources [default]	2 cases: exit 2	llvm=e9cea0833984	rust=bd4f05681dcf
-runtime|runtime/sdl17_drain_ring [--no-verify]	2 cases: exit 2	llvm=7a19c9d76c84	rust=ad82a4512d5a
-runtime|runtime/sdl17_drain_ring [default]	2 cases: exit 2	llvm=dbb1a7831b59	rust=aa6505edefa0
+runtime|runtime/sdl17_drain_ring [--no-verify]	2 cases: exit 2	llvm=cc9e3746058e	rust=ad82a4512d5a
+runtime|runtime/sdl17_drain_ring [default]	2 cases: exit 2	llvm=bfe08244175f	rust=aa6505edefa0
 runtime|runtime/sdl17_opt_arm_reassign [--no-verify]	2 cases: exit 2	llvm=326a78fe2d4d	rust=02abb84ec582
 runtime|runtime/sdl17_opt_arm_reassign [default]	2 cases: exit 2	llvm=b1f4a8d42de4	rust=f79ec604efa9
 runtime|runtime/sdl17_opt_drop	2 cases: exit 2	llvm=080f8e8277d6	rust=23449885b84f

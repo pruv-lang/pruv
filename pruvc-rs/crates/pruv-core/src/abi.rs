@@ -634,7 +634,11 @@ fn record_field_checks(ptr: &str, ty: &str) -> (Option<String>, Vec<String>) {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum RecordCheck { Tags, Descriptors, Elements, Bool, Utf8, Regions }
+enum RecordCheck {
+    Tags, Descriptors, Elements, Bool, Utf8, Regions,
+    // Validate one mixed argument, including each initialized element, before starting the next.
+    Argument,
+}
 
 type Region = (String, String, usize);
 
@@ -695,7 +699,7 @@ impl<'a> RecordScan<'a> {
         } else {
             self.op(format!("load i64, ptr {ptr}"))
         };
-        if check == RecordCheck::Tags {
+        if matches!(check, RecordCheck::Tags | RecordCheck::Argument) {
             let ok = self.op(format!("icmp ult i64 {tag}, {count}"));
             self.require(&ok, format!("call void @pruv_panic_repr(i64 {tag}, ptr {})", self.repr));
         }
@@ -717,7 +721,7 @@ impl<'a> RecordScan<'a> {
             self.fields(&lty(ty), ptr, &record.fields, 0, check, region);
         } else if let Some(elem) = host_option_payload(ty) {
             if crate::intwidth::is_wide_arg(elem) {
-                if check == RecordCheck::Tags { self.tag(ptr, 2, check, true); }
+                if matches!(check, RecordCheck::Tags | RecordCheck::Argument) { self.tag(ptr, 2, check, true); }
                 return;
             }
             let payload_off = field_layout(self.tt, elem).1;
@@ -732,12 +736,12 @@ impl<'a> RecordScan<'a> {
                 self.active(&tag, k, |scan| scan.fields(&format!("%pruv_v_{ty}__{}", variant.name),
                     ptr, &variant.fields, 1, check, region));
             }
-        } else if ty == "bool" && check == RecordCheck::Bool {
+        } else if ty == "bool" && matches!(check, RecordCheck::Bool | RecordCheck::Argument) {
             self.line(format!("call void @pruv_check_bool(ptr {ptr}, i64 1)"));
         } else if matches!(ty, "string" | "array_u8" | "array" | "array_u16") || ty.starts_with("vec<") {
             if check == RecordCheck::Tags { return; }
             let (size, align) = owned_layout(ty, self.tt);
-            if check == RecordCheck::Descriptors {
+            if matches!(check, RecordCheck::Descriptors | RecordCheck::Argument) {
                 self.line(format!("call void @pruv_owned_check_v1(ptr {ptr}, i64 {size}, i64 {align})"));
             }
             let data = self.op(format!("load ptr, ptr {ptr}"));
@@ -748,10 +752,10 @@ impl<'a> RecordScan<'a> {
                 let cap = self.op(format!("load i64, ptr {cap}"));
                 region(self, ptr, (data.clone(), cap, size));
             }
-            if check == RecordCheck::Utf8 && ty == "string" {
+            if matches!(check, RecordCheck::Utf8 | RecordCheck::Argument) && ty == "string" {
                 self.line(format!("call void @pruv_check_utf8(ptr {data}, i64 {len})"));
             }
-            if check == RecordCheck::Bool && ty == "vec<bool>" {
+            if matches!(check, RecordCheck::Bool | RecordCheck::Argument) && ty == "vec<bool>" {
                 self.line(format!("call void @pruv_check_bool(ptr {data}, i64 {len})"));
             }
             if check == RecordCheck::Descriptors { return; }
@@ -794,15 +798,28 @@ impl<'a> RecordScan<'a> {
     }
 }
 
-fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>, Vec<String>, Vec<String>) {
+// A raw mixed entry needs a complete region list. Other ABI forms (e.g. sealed word
+// records and borrowed views) use their own marshalling and can only use the typed entry.
+fn mixed_raw_signature(tt: &TypeTable, f: &Function) -> bool {
+    use crate::llvmgen::{host_descriptor, host_record_param, host_record_result, host_state, host_vec_string_ret, mixed_vec_string};
+    let scalar = |t: &str| t == "bool" || crate::intwidth::of(t).is_some();
+    f.params.iter().all(|p| scalar(&p.ty) || mixed_vec_string(tt, f, p)
+        || host_descriptor(tt, &p.ty) || host_record_param(tt, p).is_some()
+        || host_state(tt, p).is_some() || p.take && p.ty == "array_u8"
+        || p.mode_pos.is_some() && is_array_name(&p.ty))
+        && (f.ret == "unit" || scalar(&f.ret) || host_descriptor(tt, &f.ret)
+            || host_vec_string_ret(f) || host_record_result(tt, &f.ret).is_some())
+}
+
+fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) -> R<(Vec<String>, Vec<String>, Vec<String>)> {
     use crate::llvmgen::{host_record_param, host_vec_struct, host_state, host_descriptor, expanded_host_record};
     let expanded_vector = |ty: &str| host_vec_struct(tt, ty).is_some_and(expanded_host_record);
-    let needed = f.params.iter().any(|p| host_record_param(tt, p).is_some()
+    let needed = mixed || f.params.iter().any(|p| host_record_param(tt, p).is_some()
         || crate::llvmgen::enum_with_expanded_records(tt, &p.ty)
         || expanded_vector(&p.ty)
         || crate::llvmgen::host_tuple(tt, &p.ty).is_some_and(|tuple|
             tuple.fields.iter().any(|field| expanded_vector(&field.ty))));
-    if !needed { return (vec![], vec![], vec![]); }
+    if !needed { return Ok((vec![], vec![], vec![])); }
     m.uses_repr = true;
     m.overlap = true;
     m.record_checks = true;
@@ -814,6 +831,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
     let mut roots = Vec::new();
     let mut inouts = Vec::new();
     for p in &f.params {
+        let first = roots.len();
         let ptr = format!("%a.{}", mangle(&p.name));
         if let Some(tuple) = crate::llvmgen::host_tuple(tt, &p.ty) {
             scan.aligned_pointer(&ptr, 8);
@@ -831,7 +849,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
         } else if let Some(record) = host_record_param(tt, p).or_else(|| host_state(tt, p)) {
             let (size, align) = record_layout(tt, record);
             scan.aligned_pointer(&ptr, align);
-            if p.mode_pos.is_some() {
+            if mixed || p.mode_pos.is_some() {
                 inouts.push((ptr.clone(), size.to_string(), 1));
             }
             roots.push((p.ty.as_str(), ptr));
@@ -840,25 +858,50 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
             // elements, not owned descriptors: its own scan checks it, and walking it here read each element as
             // { ptr, len, cap } and panicked on the next String's cap word (GAPFIX-3B)
             if p.ty == "vec<string>" && !p.take && crate::llvmgen::host_vec_string(f, p) { continue; }
+            if mixed {
+                scan.aligned_pointer(&ptr, 8);
+                inouts.push((ptr.clone(), "24".into(), 1));
+            }
             roots.push((p.ty.as_str(), ptr));
         } else if p.mode_pos.is_some() && is_array_name(&p.ty) {
             let size = match p.ty.as_str() { "array" => 8, "array_u16" => 2, _ => 1 };
+            if mixed {
+                let valid = scan.op(format!("icmp ule i64 {ptr}.n, {}", 1u64 << 40));
+                let msg = m.string("array length");
+                scan.require(&valid, format!("call void @pruv_panic_repr(i64 {ptr}.n, ptr {msg})"));
+                if p.ty == "array_bool" {
+                    scan.line(format!("call void @pruv_check_bool(ptr {ptr}.a, i64 {ptr}.n)"));
+                }
+            }
             inouts.push((format!("{ptr}.a"), format!("{ptr}.n"), size));
         } else if p.mode_pos.is_some() {
             inouts.push((ptr, "1".into(), crate::intwidth::of(&p.ty).map_or(1, |w| w.bits as usize / 8)));
         }
+        if mixed {
+            for (ty, slot) in &roots[first..] {
+                scan.walk(ty, slot, RecordCheck::Argument, &mut |_, _, _| {});
+            }
+        }
     }
     if wide_option(&f.ret) || crate::llvmgen::host_record_result(tt, &f.ret).is_some() {
         inouts.push(("%out".into(), field_layout(tt, &f.ret).0.to_string(), 1));
+    } else if crate::llvmgen::host_record(tt, &f.ret).is_some_and(|record|
+        !expanded_host_record(record) && record.fields.iter().any(|field| field.ty == "array_u8")) {
+        // R-6f-16 byte-buffer results occupy whole words, including narrow scalar fields.
+        inouts.push(("%out".into(), words(tt, &f.ret)?.to_string(), 8));
     } else if host_descriptor(tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) {
         inouts.push(("%out".into(), "24".into(), 1));
     }
-    for phase in [RecordCheck::Tags, RecordCheck::Descriptors, RecordCheck::Elements] {
-        for (ty, ptr) in &roots { scan.walk(ty, ptr, phase, &mut |_, _, _| {}); }
+    if !mixed {
+        for phase in [RecordCheck::Tags, RecordCheck::Descriptors, RecordCheck::Elements] {
+            for (ty, ptr) in &roots { scan.walk(ty, ptr, phase, &mut |_, _, _| {}); }
+        }
     }
     let descriptors = std::mem::take(&mut scan.lines);
-    for phase in [RecordCheck::Bool, RecordCheck::Utf8] {
-        for (ty, ptr) in &roots { scan.walk(ty, ptr, phase, &mut |_, _, _| {}); }
+    if !mixed {
+        for phase in [RecordCheck::Bool, RecordCheck::Utf8] {
+            for (ty, ptr) in &roots { scan.walk(ty, ptr, phase, &mut |_, _, _| {}); }
+        }
     }
     let content = std::mem::take(&mut scan.lines);
     // GAPFIX-3C: walk the validated descriptor tree once, push every owned region and every inout region into a runtime
@@ -870,8 +913,10 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
     scan.lines.push(OVL_BEGIN.into());
     scan.line("%regions = alloca [5 x i64]".into());
     scan.line("store [5 x i64] zeroinitializer, ptr %regions".into());
+    // The mixed sweep also compares argument slots, inout regions and the result to one another.
+    let kind = if mixed { 0 } else { 1 };
     for (ptr, len, eb) in &inouts {
-        scan.line(format!("call void @pruv_region_push_v1(ptr %regions, ptr {ptr}, i64 {len}, i64 {eb}, i64 1)"));
+        scan.line(format!("call void @pruv_region_push_v1(ptr %regions, ptr {ptr}, i64 {len}, i64 {eb}, i64 {kind})"));
     }
     for (ty, ptr) in roots.iter() {
         scan.walk(ty, ptr, RecordCheck::Regions, &mut |scan, _, (data, cap, size)| {
@@ -882,7 +927,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
     let ok = scan.op(format!("icmp eq i32 {hit}, 0"));
     scan.require(&ok, failure);
     scan.lines.push(OVL_END.into());
-    (descriptors, content, scan.lines)
+    Ok((descriptors, content, scan.lines))
 }
 
 /// RGN: marker lines around every argument-overlap block (R-6p-14, R-6p-15, R-6p-17, R-6p-21 region list, flat pairs).
@@ -930,7 +975,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut tags = Vec::new();
     let mut inputs = Vec::new();
     let mut enum_regions = Vec::new();
-    let (record_descriptors, record_contents, record_overlap) = scan_entry_records(f, tt, m);
+    let mixed = f.params.iter().any(|p| crate::llvmgen::mixed_vec_string(tt, f, p));
+    let (record_descriptors, record_contents, record_overlap) = scan_entry_records(f, tt, m, mixed)?;
     // A standalone scalar option only needs a valid pointer and a byte tag.
     // The record walker already checks these roots when it scans a compound entry.
     if record_descriptors.is_empty() && f.params.iter().any(|p| wide_option(&p.ty)) {
@@ -1051,6 +1097,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let ptr = format!("%a.{q}");
             ext.push(format!("ptr {ptr}"));
             args.push(format!("ptr {ptr}"));
+            if mixed { continue; } // Already validated and registered by the record walker.
             let msg = m.string("data of owned buffer");
             m.uses_repr = true;
             descriptors.extend([
@@ -1142,6 +1189,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 format!("br label %mlatch.{q}"), format!("mlatch.{q}:"),
                 format!("%mnext.{q} = add i64 %mi.{q}, 1"), format!("br label %mscan.{q}"), format!("mdone.{q}:"),
             ]);
+        } else if mixed && !field && (crate::llvmgen::mixed_vec_string(tt, f, p) || crate::llvmgen::host_descriptor(tt, &p.ty)) {
+            // The native descriptor goes directly to the body after the ordered record scan.
+            ext.push(format!("ptr %a.{q}"));
+            args.push(format!("ptr %a.{q}"));
         } else if !field && crate::llvmgen::host_vec_string(f, p) {
             // L-LG13: the outer descriptor of { ptr, i64, i64 } elements, then each element's descriptor and UTF-8
             descriptors.push(format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 24, i64 8)"));
@@ -1458,7 +1509,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let argl = args.join(", ");
     let mut body: Vec<String> = Vec::new();
     // Overlap check of an inout entry: the very first lines (before representation / enum checks, requires, body)
-    {
+    if !mixed {
         // pointer-carrying arguments in declaration order: (ptr, len, elem bytes, is inout); the result storage is last
         let mut ptrs: Vec<(String, String, usize, bool)> = Vec::new();
         let mut taken = std::collections::HashSet::new();
@@ -1615,12 +1666,12 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
     body.extend(record_overlap);
-    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) || crate::llvmgen::host_vec_string(f, p))).map(|(p,_)| p).collect();
+    let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) || crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(tt, f, p))).map(|(p,_)| p).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
         for p in &takes {
             let q = mangle(&p.name);
-            if crate::llvmgen::host_vec_string(f, p) {
+            if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(tt, f, p) {
                 body.push(format!("  %handoff.slot.{q} = alloca %pruv.record"));
                 body.push(format!("  call void @pruv_record_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 24, ptr @pruv_vdrop__string)"));
                 m.vec_elems.insert(("string".to_string(), false));
@@ -1913,7 +1964,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         // LG-MAP-L3: the binding's views are a Rust map's own Strings (valid UTF-8)
         let q = mangle(&p.name);
         [format!("  call void @pruv_check_utf8(ptr %mk.{q}, i64 %mkl.{q})"), format!("  call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})")]
-    })).chain(f.params.iter().filter(|p| typed_owned_scalar(p)).flat_map(|p| {
+    })).chain(f.params.iter().filter(|p| !mixed && typed_owned_scalar(p)).flat_map(|p| {
         // LG-LLVM-DEBT-2: the binding passes `&PruvOwned<bool|i64>.as_raw()`, whose fields are private and kept by
         // the safe API (pruv_owned_alloc_v1 bounds cap <= 2^40 and checks the byte size; push keeps len <= cap;
         // data is null exactly when cap is 0; the only foreign way in, unsafe from_raw, runs pruv_owned_check_v1
@@ -2045,7 +2096,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let typed = format!("define {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n"));
     // GAPFIX-1b: a relaxed Vec<String> signature (take next to other takes / arrays, read next to `inout` arrays) has no
     // raw C symbol: the raw entry checks no overlap of string element buffers, the typed one is called from safe Rust
-    if crate::llvmgen::vec_string_typed_only(f) { return Ok(typed); }
+    if crate::llvmgen::vec_string_typed_only(f) || mixed && !mixed_raw_signature(tt, f) { return Ok(typed); }
     out.push_str(&format!("\n{typed}"));
     Ok(out)
 }

@@ -1,4 +1,4 @@
-// spec: R-6f-9 reject
-// LG-LLVM-4 / LMAPHM-G1: a read Vec<String> host parameter on LLVM may sit beside read parameters and `inout` arrays,
-// but not beside a `take` of another type (a taken String could free bytes a borrowed element shares).
+// spec: R-6f-9 accept
+// LG-LLVM-4 / LMAPHM-G1 rejected a read Vec<String> beside a `take` of another type. Since GAPFIX-7b stage B the pair uses
+// the native descriptor form: the raw entry's overlap sweep rejects shared storage (exit 101), the typed entry relies on Rust borrows.
 pub fn n(words: Vec<String>, take s: String) -> i64 { return len(words) + len(s); }

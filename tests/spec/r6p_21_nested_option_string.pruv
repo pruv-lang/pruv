@@ -1,0 +1,6 @@
+// spec: R-6p-21 accept
+// Was SD-LANG-8 must_reject sdl8_entry_nested_string (R-6e-31a). Since GAPFIX-7b stage C a direct record field one level
+// deep is an R-6p-21 entry record field, so a record holding a record with an Option<String> field is a native read param.
+pub struct In { o: Option<String>, k: i64 }
+pub struct Out { n: i64, inner: In }
+pub fn f(s: Out) -> i64 { return s.n; }

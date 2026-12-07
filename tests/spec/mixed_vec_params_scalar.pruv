@@ -1,0 +1,10 @@
+// spec: R-6f-9 accept
+pub fn count(take numbers: Vec<i64>, ids: Vec<String>) -> i64 {
+    return len(numbers) + len(ids);
+}
+pub fn keep_text(numbers: Vec<i64>, take ids: Vec<String>, labels: Vec<String>) -> Vec<String> {
+    return move ids;
+}
+pub fn string_size(words: Vec<String>, take s: String) -> i64 {
+    return len(words) + len(s);
+}

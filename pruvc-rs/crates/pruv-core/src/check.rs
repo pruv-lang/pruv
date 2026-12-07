@@ -3565,6 +3565,7 @@ impl Checker {
         ty.owner.is_none() && ty.args.is_empty()
             && (self.struct_decl(&ty.name).is_some_and(|s| s.sealed) || self.holder_records.contains(&ty.name)
                 || crate::llvmgen::host_record_result(&self.tt, &ty.name).is_some()
+                    && !crate::llvmgen::nested_owning_record(&self.tt, &ty.name)
                 || matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d))
                 if d.tparams.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
                     && d.fields.iter().all(|f| {
@@ -3771,7 +3772,10 @@ impl Checker {
                 {
                     return Err(terr(fd.line, fd.col, "foreign_owned_type", format!("field {} cannot have the collection type {}", fd.name, tn(&ft)), ""));
                 }
-                if crate::llvmgen::host_record(&self.tt, d.name()).is_none() {
+                let entry_enum_option = crate::llvmgen::host_option_payload(&fd.ty)
+                    .is_some_and(|t| crate::llvmgen::host_enum(&self.tt, t).is_some())
+                    && crate::llvmgen::host_record_any(&self.tt, d.name()).is_some();
+                if !entry_enum_option && crate::llvmgen::host_record(&self.tt, d.name()).is_none() {
                     self.ext_misuse(fd.line, fd.col, &ft, None)?;
                 }
             }
@@ -3827,7 +3831,8 @@ impl Checker {
     fn entry_record_payload<'a>(&self, ty: &'a GType) -> Option<&'a GType> {
         let payload = ty.args.first()?;
         ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none())
-            && !crate::gtype::is_tuple_name(&payload.name) && self.is_result_record(payload)).then_some(payload)
+            && !crate::gtype::is_tuple_name(&payload.name) && self.is_result_record(payload)
+            && !crate::llvmgen::nested_owning_record(&self.tt, &payload.name)).then_some(payload)
     }
 
     fn is_result_record(&self, ty: &GType) -> bool {
@@ -3846,7 +3851,7 @@ impl Checker {
         // R-6f-16 (LMAPAH-G1): an owned `String` or `Option<String>` field also makes a result record
         // tuples are synthetic structs too; R-6f-16 widens declared struct fields only
         let strings = strings && crate::gtype::tuple_components(&ty.name).is_none();
-        let string_field = |key: &str| strings && (key == "string" || key == "option<string>");
+        let string_field = |key: &str| strings && matches!(key, "string" | "option<string>" | "array_u8");
         d.fields.iter().any(|f| GType::from_key(&f.ty).is_collection() || string_field(&f.ty))
             && d.fields.iter().all(|f| {
                 if crate::gtype::key_is_scalar_vec(&f.ty) || f.ty == "vec<string>" || string_field(&f.ty) {
@@ -9109,7 +9114,7 @@ impl Checker {
             && !(self.entry_owned_sum && self.cur_ret == ctor_ty) {
             // LB8 R-6g7-1: Ok::<(), E>(()), Err::<(), E>(e)
             self.check_arg(e.line, e.col, &x, None)?;
-            if result || !self.plain_collection_struct(&x) {
+            if result || !self.plain_collection_struct(&x) && crate::llvmgen::host_enum(&self.tt, &x.name).is_none() {
                 // R-6e-31g: Some(p) of a plain collection struct is an owned payload
                 self.ext_misuse(e.line, e.col, &x, Some("arg"))?; // G9 A0
             }

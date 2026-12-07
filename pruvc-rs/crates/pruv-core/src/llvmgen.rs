@@ -116,13 +116,14 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
 
 pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     let elem = ty.strip_prefix("vec<")?.strip_suffix('>')?;
-    host_record(tt, elem)
+    // GAPFIX-7b: a vector element may also hold `Option<E>` fields (no element had them before, so no ABI moves)
+    record_on_path(tt, elem, &mut HashSet::new(), FieldForms::Elements).filter(|s| !scalar_option_record(s))
 }
 
 /// `host_vec_struct` for a vector reached as a field of an entry record or enum payload (no legacy-ABI exception).
 pub(crate) fn host_vec_struct_any<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     let elem = ty.strip_prefix("vec<")?.strip_suffix('>')?;
-    host_record_any(tt, elem)
+    record_on_path(tt, elem, &mut HashSet::new(), FieldForms::Elements)
 }
 
 pub(crate) fn host_descriptor_any(tt: &TypeTable, ty: &str) -> bool {
@@ -145,14 +146,16 @@ pub(crate) fn wide_option(ty: &str) -> bool {
     host_option_payload(ty).is_some_and(crate::intwidth::is_wide_arg)
 }
 
+// Shared by declaration legality, vector elements and inout state. Entry-only field forms
+// are considered separately, after declaration checking, for top-level record parameters and results.
 pub(crate) fn host_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    record_on_path(tt, ty, &mut HashSet::new()).filter(|s| !scalar_option_record(s))
+    record_on_path(tt, ty, &mut HashSet::new(), FieldForms::Declaration).filter(|s| !scalar_option_record(s))
 }
 
 /// A record reached as a field or element of an entry record: the legacy-ABI exception above applies only to a
 /// record that is itself an entry argument or result.
 pub(crate) fn host_record_any<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    record_on_path(tt, ty, &mut HashSet::new())
+    record_on_path(tt, ty, &mut HashSet::new(), FieldForms::Entry)
 }
 
 /// A record of integers, bools and `Option<i64|bool>` fields keeps its word ABI (R-6p-3 typed entries and their Rust
@@ -163,34 +166,73 @@ fn scalar_option_record(s: &StructDecl) -> bool {
         && s.fields.iter().all(|f| opt(&f.ty) || f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char()))
 }
 
-fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> Option<&'a StructDecl> {
+/// Which field forms `record_on_path` admits beyond the shared R-6p-21 set: declarations (legality, inout state, the
+/// legacy top-level exception) admit none; vector elements also admit `Option<E>`; entry records (top-level read /
+/// take params, results, their Option payloads) also admit one level of direct record fields (GAPFIX-7b).
+#[derive(Clone, Copy, PartialEq)]
+enum FieldForms { Declaration, Elements, Entry }
+
+fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, forms: FieldForms) -> Option<&'a StructDecl> {
+    let entry_fields = forms == FieldForms::Entry;
+    let enum_options = forms != FieldForms::Declaration;
     let TypeDecl::Struct(s) = tt.decl(ty)? else { return None };
     if s.sealed || s.host.is_some() || crate::gtype::is_tuple_name(ty) || ty.starts_with(G3_TYPE_PREFIX)
         || !s.tparams.is_empty() || s.fields.is_empty() || !s.invariants.is_empty() || !path.insert(ty.into()) {
         return None;
     }
     let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty)
-        || record_vector_field(tt, &f.ty, path)
+        || record_vector_field(tt, &f.ty, path, forms)
         || host_option_payload(&f.ty).is_some_and(|t|
-            matches!(t, "i64" | "bool" | "string") || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path).is_some())
+            matches!(t, "i64" | "bool" | "string") || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path, forms).is_some()
+                || enum_options && enum_on_path(tt, t, path).is_some())
+        || entry_fields && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(child))
+            if child.fields.iter().all(|field| !matches!(tt.decl(&field.ty), Some(TypeDecl::Struct(_)))))
+            && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some()
+            // a value-only nested record keeps the record on its earlier (word / value) ABI
+            && field_owns_storage(tt, &f.ty)
         || enum_on_path(tt, &f.ty, path).is_some()));
     path.remove(ty);
     valid.then_some(s)
 }
 
-fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>) -> bool {
+fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>, forms: FieldForms) -> bool {
+    let forms = if forms == FieldForms::Declaration { forms } else { FieldForms::Elements };
     crate::gtype::key_is_scalar_vec(ty) || ty == "vec<string>"
         || ty.strip_prefix("vec<").and_then(|t| t.strip_suffix('>'))
-            .is_some_and(|t| record_on_path(tt, t, path).is_some())
+            .is_some_and(|t| record_on_path(tt, t, path, forms).is_some())
 }
 
 pub(crate) fn host_record_param<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
     if p.mode_pos.is_some() { return None; }
-    host_record_result(tt, &p.ty)
+    host_record_any(tt, &p.ty).filter(|s| native_record_result(tt, s) || flat_owned_param_record(s))
+}
+
+// Flat text and byte records use native parameter storage and retain word results.
+fn flat_owned_param_record(s: &StructDecl) -> bool {
+    !expanded_host_record(s) && s.fields.iter().any(|f| matches!(f.ty.as_str(), "string" | "array_u8"))
+}
+
+// Called only after record_on_path established that the layout is acyclic.
+fn field_owns_storage(tt: &TypeTable, ty: &str) -> bool {
+    matches!(ty, "string" | "array_u8") || ty.starts_with("vec<")
+        || host_option_payload(ty).is_some_and(|t| field_owns_storage(tt, t))
+        || tt.decl(ty).is_some_and(|d| d.all_fields().iter().any(|f| field_owns_storage(tt, &f.ty)))
 }
 
 pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    host_record(tt, ty).filter(|s| expanded_host_record(s))
+    host_record_any(tt, ty).filter(|s| native_record_result(tt, s))
+}
+
+fn native_record_result(tt: &TypeTable, s: &StructDecl) -> bool {
+    expanded_host_record(s) && !scalar_option_record(s)
+        && (s.fields.iter().any(|f| field_owns_storage(tt, &f.ty)) || host_record(tt, &s.name).is_some())
+}
+
+/// GAPFIX-7b stage C: a record with a direct record field that owns storage. Such a record is native only as a
+/// direct entry param or result, not as an `Option` / `Result` payload.
+pub(crate) fn nested_owning_record(tt: &TypeTable, ty: &str) -> bool {
+    host_record_any(tt, ty).is_some_and(|s| s.fields.iter().any(|f|
+        matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_))) && field_owns_storage(tt, &f.ty)))
 }
 
 pub(crate) fn expanded_host_record(s: &StructDecl) -> bool {
@@ -259,9 +301,9 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
         payload = true;
         if f.borrowed { return false; }
         if wide_option(&f.ty) || matches!(f.ty.as_str(), "string" | "array_u8")
-            || f.ty != "vec<string>" && record_vector_field(tt, &f.ty, path) {
+            || f.ty != "vec<string>" && record_vector_field(tt, &f.ty, path, FieldForms::Declaration) {
             owned = true;
-        } else if let Some(s) = record_on_path(tt, &f.ty, path) {
+        } else if let Some(s) = record_on_path(tt, &f.ty, path, FieldForms::Declaration) {
             owned |= s.fields.iter().any(|f| f.ty != "bool" && crate::intwidth::of(&f.ty).is_none());
         } else if !matches!(f.ty.as_str(), "i64" | "bool") {
             return false;
@@ -1757,13 +1799,27 @@ pub(crate) fn host_string_sum_nested(t: &str) -> bool {
 /// bool / integer; a read one (LG-LLVM-4) sits next to read parameters only. GAPFIX-1b relaxes both (take next to read
 /// arrays or other takes, read next to `inout` arrays); `host_vec_string_c` tells the classic form from the relaxed
 /// one, and a relaxed signature gets no raw C entry because that entry cannot check overlap of string buffers.
-pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
+pub(crate) fn lg13_param(f: &Function, p: &Param) -> bool {
     p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
         || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))
         // LGC2-P1: a taken vector may sit next to read parameters and other taken Vec<String> (a move ends every
         // borrow of it, and two owned values are distinct); a read one (LMAPHM-G1) next to `inout` arrays too.
         || o.mode_pos.is_none() && !o.take || o.take && o.ty == "vec<string>" && o.mode_pos.is_none() && p.take
         || !p.take && o.mode_pos.is_some() && is_array_name(&o.ty))
+}
+
+/// LG-13 is a signature ABI. A read and a take may qualify differently in isolation.
+pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
+    lg13_param(f, p) && f.params.iter().filter(|o| o.ty == "vec<string>" && o.name != p.name)
+        .all(|o| lg13_param(f, o))
+}
+
+/// Use native String descriptors only where the existing LG-13 ABI has no parameter form.
+pub(crate) fn mixed_vec_string(tt: &TypeTable, f: &Function, p: &Param) -> bool {
+    p.ty == "vec<string>" && p.mode_pos.is_none() && !host_vec_string(f, p)
+        && f.params.iter().any(|other| host_descriptor(tt, &other.ty)
+            || host_record_param(tt, other).is_some() || host_state(tt, other).is_some()
+            || other.take && other.ty == "array_u8")
 }
 
 /// GAPFIX-1b: the pre-LGC2-P1 rule. The raw `pruv_abi_<f>` C symbol has no cross-argument check of string element
@@ -1849,7 +1905,7 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
     let ty = if is_gopt(ty) && (ty.starts_with("option<") || g_error(ty) == "i64") { g_arg(ty) } else { ty };
     let Some(TypeDecl::Struct(s)) = tt.decl(ty) else { return false };
     if s.sealed { return true; }
-    let owned = |t: &str| matches!(t, "string" | "option<string>" | "vec<i64>" | "vec<bool>" | "vec<string>")
+    let owned = |t: &str| matches!(t, "array_u8" | "string" | "option<string>" | "vec<i64>" | "vec<bool>" | "vec<string>")
         || host_plain_record_vector(tt, t).is_some();
     !crate::gtype::is_tuple_name(ty) && s.tparams.is_empty()
         && s.fields.iter().any(|f| owned(&f.ty))
@@ -1860,7 +1916,7 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
         (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some_and(expanded_host_record)) ||
-        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
+        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -3642,7 +3698,8 @@ impl<'a> FnGen<'a> {
     }
 
     fn record_option(&self, ty: &str) -> bool {
-        self.ext_option(ty) && matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Struct(_)))
+        self.ext_option(ty) && (matches!(self.tt.decl(g_arg(ty)), Some(TypeDecl::Struct(_)))
+            || ty.starts_with("option<") && host_enum(self.tt, g_arg(ty)).is_some())
     }
 
     fn owned_field(&self, ty: &str) -> bool {
@@ -14500,11 +14557,11 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // LG-MAP-L3: a host entry's read HashMap<String, V> parameters have a view-table ABI (host_map_param)
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
         && !host_unsupported_ext(f, tt)
-        && (host || !host_owned_result_record(tt, &f.ret))
+        && (host || !host_owned_result_record(tt, &f.ret) && !f.params.iter().any(|p| host_record_param(tt, p).is_some()))
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
-        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
+        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
         && (!has_take_array(f) || host && host_take_bytes(f))
         // GAPFIX-2: a borrowed view result crosses the host boundary only at an explicit-mode host entry (R-6f-7)
         && (host || !f.borrowed_result)
@@ -14807,8 +14864,12 @@ pub fn gen_llvm_with_specializations(
             let extended = prog.g9.as_ref().is_some_and(|meta|
                 std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty| meta.extended.contains(ty)));
             crate::emit_common::has_llvm_unsupported_int_sig(f, table)
-                || (extended || prog.raw_entries.as_deref() == Some("c"))
-                    && crate::emit_common::has_int_sig(f, table, true)
+                || (extended || prog.raw_entries.as_deref() == Some("c")) && {
+                    // GAPFIX-7b audit: a native record param's own narrow fields have a C layout; other params still count
+                    let mut rest = f.clone();
+                    rest.params.retain(|p| host_record_param(table, p).is_none());
+                    crate::emit_common::has_int_sig(&rest, table, true)
+                }
         } {
             return Err(GenError::Diag(crate::diagnostic::PruvError::new(
                 "codegen", f.line, f.col, "small_int_unsupported",
@@ -15141,7 +15202,7 @@ fn gen_llvm_body(
     }
     m.record_handoffs = prog.functions.iter().zip(&hosts).filter(|(_, h)| **h).flat_map(|(f, _)| &f.params).filter(|p| p.take).filter_map(|p| host_vec_struct(&tt, &p.ty).map(|s| s.name.clone())).collect();
     // L-LG13: a taken Vec<String> is restored to the host on a failing check like a record vector
-    if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && host_vec_string(f, p))) {
+    if prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| p.take && (host_vec_string(f, p) || mixed_vec_string(&tt, f, p)))) {
         m.record_handoffs.insert("string".to_string());
     }
     for p in prog.functions.iter().zip(&hosts).filter(|(_,h)| **h).flat_map(|(f,_)| &f.params).filter(|p| p.take) {
@@ -15287,7 +15348,7 @@ fn gen_llvm_body(
     // G9 A3: buffer fields count as uses of the buffer runtime declarations
     let host_fields = |ty: &str| prog.functions.iter().zip(&hosts).any(|(f, h)| *h && f.params.iter().any(|p| host_vec_struct(&tt, &p.ty).or_else(|| host_state(&tt, p)).is_some_and(|s| s.fields.iter().any(|field| field.ty == ty))));
     let enum_inputs = prog.functions.iter().zip(&hosts).any(|(f,h)| *h && f.params.iter().any(|p| host_enum(&tt,&p.ty).is_some() || host_tuple(&tt,&p.ty).is_some()));
-    let has_str = m.record_checks || enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| host_vec_string(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some())) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
+    let has_str = m.record_checks || enum_inputs || host_fields("string") || prog.functions.iter().any(|f| f.params.iter().any(|p| lg13_param(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some())) || prog.functions.iter().any(|f| f.params.iter().any(|p| p.ty == "string")) || crate::typeinfo::uses_str(prog, !verified) || type_has_field(prog, "str"); // G2 B2
     let g9_u8 = type_has_field(prog, "array_u8") || type_has_field(prog, "array_bool");
     // G6 A3: bridge marker and the shim symbols used, sorted by symbol
     let mut g6decls = String::new();

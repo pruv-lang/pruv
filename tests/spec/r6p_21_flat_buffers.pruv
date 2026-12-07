@@ -1,0 +1,11 @@
+// spec: R-6f-16 R-6p-21 accept
+pub struct Gate { at: i64, hits: i64, spoken: [u8] }
+pub fn gate_read(g: Gate) -> i64 { return len(g.spoken); }
+pub fn gate_keep(take g: Gate) -> Gate { return move g; }
+pub fn gate_make() -> Gate ! alloc {
+    let bytes: [u8] = alloc(3, 255);
+    return Gate { at: 7, hits: 9, spoken: move bytes };
+}
+pub struct Target { name: String, n: i64 }
+pub fn target_read(t: Target) -> i64 { return len(t.name); }
+pub fn target_take(take t: Target) -> i64 { return t.n; }

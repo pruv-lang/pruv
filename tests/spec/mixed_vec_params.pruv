@@ -1,0 +1,19 @@
+// spec: R-6f-9 R-6p-14 R-6p-21 accept
+pub struct Row { id: String, n: i64 }
+pub struct Gate { at: i64, spoken: [u8] }
+
+pub fn keep(take rows: Vec<Row>, ids: Vec<String>) -> Vec<Row> { return move rows; }
+pub fn reverse(ids: Vec<String>, take rows: Vec<Row>) -> Vec<Row> { return move rows; }
+pub fn read_rows(rows: Vec<Row>, ids: Vec<String>) -> i64 { return len(rows) + len(ids); }
+pub fn select_rows(rows: Vec<Row>, ids: Vec<String>) -> Vec<Row> ! alloc {
+    if len(rows) > 0 && len(ids) > 0 {
+        return vec_push::<Row>(vec_new::<Row>(), Row { id: string_from("selected"), n: vec_get::<Row>(rows, 0).n });
+    }
+    return vec_new::<Row>();
+}
+pub fn keep_ids(take rows: Vec<Row>, take ids: Vec<String>, ready: bool) -> Vec<String>
+  requires ready
+{ return move ids; }
+pub fn gate_read(g: Gate, ids: Vec<String>) -> i64 { return len(g.spoken) + len(ids); }
+pub fn gate_take(take g: Gate, ids: Vec<String>) -> i64 { return len(g.spoken) + len(ids); }
+pub fn scalar(take numbers: Vec<i64>, ids: Vec<String>) -> i64 { return len(numbers) + len(ids); }

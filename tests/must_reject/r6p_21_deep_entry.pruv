@@ -1,0 +1,6 @@
+pub struct Inner { name: String }
+pub struct Middle { child: Inner }
+pub struct Outer { child: Middle }
+pub fn make() -> Outer ! alloc {
+    return Outer { child: Middle { child: Inner { name: string_from("abc") } } };
+}

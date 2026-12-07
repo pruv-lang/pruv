@@ -1,0 +1,5 @@
+// spec: R-6f-16 accept
+// Was must_reject lg_ownout_slice. Since GAPFIX-7b a [u8] field joins the R-6f-16 word-buffer result path
+// (Rust binding: adopted Vec<u8>).
+pub struct R { data: [u8] }
+pub fn f(take bytes: [u8]) -> R { return R { data: move bytes }; }

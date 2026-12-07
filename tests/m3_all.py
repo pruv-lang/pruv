@@ -74,6 +74,8 @@ STAGES = [
     ("abi_owned_string", "tests/abi/check_owned_string.py", "pruvc", "--pruvc", [], []),
     ("abi_owned_struct_vec", "tests/abi/check_owned_struct_vec.py", "pruvc", "--pruvc", [], []),
     ("abi_owned_tuple", "tests/abi/check_owned_tuple.py", "pruvc", "--pruvc", [], []),
+    ("abi_mixed_vec_params", "tests/abi/check_mixed_vec_params.py", "pruvc", "--pruvc", [], []),
+    ("abi_entry_record_fields", "tests/abi/check_entry_record_fields.py", "pruvc", "--pruvc", [], []),
     ("abi_owned_enum", "tests/abi/check_owned_enum.py", "pruvc", "--pruvc", [], []),
     ("abi_owned_state", "tests/abi/check_owned_state.py", "pruvc", "--pruvc", [], []),
     ("abi_owned_vec", "tests/abi/check_owned_vec.py", "pruvc", "--pruvc", [], []),

@@ -1,0 +1,8 @@
+// spec: R-6p-21 accept
+pub struct Target { name: String, n: i64 }
+pub struct Change { target: Target, ok: bool }
+pub fn change(n: i64) -> Change ! alloc {
+    return Change { target: Target { name: string_from("abc"), n: n }, ok: true };
+}
+pub fn change_read(c: Change) -> i64 { return len(c.target.name); }
+pub fn change_take(take c: Change) -> i64 { return c.target.n; }
