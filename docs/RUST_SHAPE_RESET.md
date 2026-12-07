@@ -744,3 +744,4 @@ Tightened after the debate (`0d3535db`):
 
 The reset applies to every later migration step (BLUEPRINT L track). L3 backend pieces follow §6. L4, the screen, is built on Rust UI tools (GPUI, Slint, iced) in Rust shape from the start; Electron is the behaviour oracle there too.
 - e104 (2026-12-07): LMAP-ST peopleinv and LMAP-SU ccsettings ports; harness fixes for ghparse, tables, limitchip, approvalcard, wsmutate, versionfold rs/llvm entry record types; delegprefill perf lanes timed on own-typed inputs; local prebuilt pinned Z3 with a version lock (8ead6a5f).
+- e105 (2026-12-07): GAPFIX-5c (typed entry validates once; String UTF-8 checked at PruvOwned::push), RGN (typed entry drops argument-overlap checks; raw C entry unchanged), LMAP-SX mentionrank port, LMAP-SY migrunview / themepkg sorts moved into Pruv; e104 gate folded in.
