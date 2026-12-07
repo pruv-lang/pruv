@@ -1,0 +1,312 @@
+pub enum CandKind { Tool, Link, Copy, Move, UserMove, UserCopy }
+pub enum Engine { Claude, Codex, Unset }
+pub enum RuleTool { Cursor, Windsurf, Devin, Gemini, Copilot, Aider, Cline, Roo, Unset }
+pub enum Section { Bridge, Cond, Tool, User }
+pub enum Action { Create, Append, LinkCreate, LinkAppend, ReplaceLink, Strip, Unset }
+pub enum ActionText { Create, Append, AppendPlain, LinkCreate, LinkAppend, ReplaceLink, Strip, Unset }
+pub enum Applied { Created, Inserted, Updated, Removed, Same, Drift, Skipped, Unset }
+pub enum RunText { Running, Count, Ready }
+pub enum RuleCode { TooLarge, NotUtf8, Unreadable, Sensitive, TargetBroken, TargetOutside, TargetOtherTool, TargetUnwritable, TargetTooLarge, Marker, CommonTooLarge, Off, RuleStale, CommonNotApplied, WriteFailed, Conflict }
+
+pub struct Cand {
+    key: String,
+    kind: CandKind,
+    group: String,
+    source_engine: Engine,
+    tool: RuleTool,
+    display: String
+}
+
+pub struct Target {
+    engine: Engine,
+    path: String,
+    consented: bool
+}
+
+pub struct AppliedLine {
+    action: Applied,
+    with_reason: bool
+}
+
+pub struct Choice {
+    run: RunText,
+    count: u32,
+    run_disabled: bool,
+    candidates_disabled: bool,
+    claude_checked: bool,
+    claude_disabled: bool,
+    claude_forced: bool,
+    codex_checked: bool,
+    codex_disabled: bool,
+    codex_forced: bool,
+    first_write: Vec<String>
+}
+
+pub fn action_text(action: Action, has_lines: bool) -> ActionText {
+  match action {
+    Action::Create => { return ActionText::Create; }
+    Action::Append => { if !has_lines { return ActionText::AppendPlain; } return ActionText::Append; }
+    Action::LinkCreate => { return ActionText::LinkCreate; }
+    Action::LinkAppend => { return ActionText::LinkAppend; }
+    Action::ReplaceLink => { return ActionText::ReplaceLink; }
+    Action::Strip => { return ActionText::Strip; }
+    Action::Unset => { return ActionText::Unset; }
+  }
+}
+
+pub fn applied_line(action: Applied) -> AppliedLine
+  ensures result.action == action
+  ensures result.with_reason == (action == Applied::Drift || action == Applied::Skipped)
+{
+  return AppliedLine { action: action, with_reason: action == Applied::Drift || action == Applied::Skipped };
+}
+
+pub fn section_of(kind: CandKind, always: bool) -> Section
+  ensures (result == Section::Bridge) == (kind == CandKind::Link || kind == CandKind::Copy || kind == CandKind::Move)
+  ensures (result == Section::Cond) == (!always && (kind == CandKind::Tool || kind == CandKind::UserCopy))
+  ensures (result == Section::Tool) == (always && kind == CandKind::Tool)
+  ensures (result == Section::User) == (kind == CandKind::UserMove || (always && kind == CandKind::UserCopy))
+{
+  if kind == CandKind::Link || kind == CandKind::Copy || kind == CandKind::Move { return Section::Bridge; }
+  if !always && (kind == CandKind::Tool || kind == CandKind::UserCopy) { return Section::Cond; }
+  if kind == CandKind::Tool { return Section::Tool; }
+  return Section::User;
+}
+
+pub fn is_user(kind: CandKind) -> bool
+  ensures result == (kind == CandKind::UserMove || kind == CandKind::UserCopy)
+{
+  return kind == CandKind::UserMove || kind == CandKind::UserCopy;
+}
+
+fn tool_name(tool: RuleTool) -> str
+  ensures len(result) <= 14
+{
+  match tool {
+    RuleTool::Cursor => { return "Cursor"; }
+    RuleTool::Windsurf => { return "Windsurf"; }
+    RuleTool::Devin => { return "Devin"; }
+    RuleTool::Gemini => { return "Gemini CLI"; }
+    RuleTool::Copilot => { return "GitHub Copilot"; }
+    RuleTool::Aider => { return "Aider"; }
+    RuleTool::Cline => { return "Cline"; }
+    RuleTool::Roo => { return "Roo Code"; }
+    RuleTool::Unset => { return ""; }
+  }
+}
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+pub fn title_of(tool: RuleTool, display: str) -> String ! alloc
+  ensures len(result) >= len(display)
+  ensures tool == RuleTool::Unset ==> len(result) == len(display)
+{
+  if tool == RuleTool::Unset { return string_from(display); }
+  let name: str = tool_name(tool);
+  let prefix: String = string_from(name);
+  let title: String = string_push_str(move prefix, " · ");
+  if len(display) > 1099511627776 - len(title) { return string_from(display); }
+  return string_push_str(move title, display);
+}
+
+pub fn rule_code(code: str) -> Option<RuleCode> {
+  if string_eq(code, "too-large") { return Some(RuleCode::TooLarge); }
+  if string_eq(code, "not-utf8") { return Some(RuleCode::NotUtf8); }
+  if string_eq(code, "unreadable") { return Some(RuleCode::Unreadable); }
+  if string_eq(code, "sensitive") { return Some(RuleCode::Sensitive); }
+  if string_eq(code, "target-broken") { return Some(RuleCode::TargetBroken); }
+  if string_eq(code, "target-outside") { return Some(RuleCode::TargetOutside); }
+  if string_eq(code, "target-other-tool") { return Some(RuleCode::TargetOtherTool); }
+  if string_eq(code, "target-unwritable") { return Some(RuleCode::TargetUnwritable); }
+  if string_eq(code, "target-too-large") { return Some(RuleCode::TargetTooLarge); }
+  if string_eq(code, "marker") { return Some(RuleCode::Marker); }
+  if string_eq(code, "common-too-large") { return Some(RuleCode::CommonTooLarge); }
+  if string_eq(code, "off") { return Some(RuleCode::Off); }
+  if string_eq(code, "rule-stale") { return Some(RuleCode::RuleStale); }
+  if string_eq(code, "common-not-applied") { return Some(RuleCode::CommonNotApplied); }
+  if string_eq(code, "write-failed") { return Some(RuleCode::WriteFailed); }
+  if string_eq(code, "conflict") { return Some(RuleCode::Conflict); }
+  return None;
+}
+
+fn candidate_index(cands: Vec<Cand>, key: str) -> usize
+  ensures i64(result) <= len(cands)
+{
+  let n: usize = len(cands);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(cands)
+    decreases n - i
+  {
+    let cand: ref Cand = vec_get::<Cand>(cands, i);
+    if string_eq(cand.key, key) { return i; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn conflicts(cands: Vec<Cand>, chosen: usize, group: str, key: str) -> bool {
+  if len(group) == 0 { return false; }
+  let n: usize = len(cands);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(cands)
+    decreases n - i
+  {
+    let cand: ref Cand = vec_get::<Cand>(cands, i);
+    if i != chosen && string_eq(cand.group, group) && string_eq(cand.key, key) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn remove_key(cands: Vec<Cand>, chosen: usize, old: str, is_key: bool, on: bool, busy: bool) -> bool
+  ensures busy ==> !result
+{
+  if busy || chosen >= len(cands) { return false; }
+  if !on { return is_key; }
+  let cand: ref Cand = vec_get::<Cand>(cands, chosen);
+  return conflicts(cands, chosen, cand.group, old);
+}
+
+pub fn toggle(cands: Vec<Cand>, picked: Vec<String>, key: str, on: bool, busy: bool) -> Vec<String> ! alloc
+  requires len(picked) <= 200
+  ensures len(result) <= len(picked) + 1
+  ensures busy ==> len(result) == len(picked)
+{
+  let chosen: usize = candidate_index(cands, key);
+  let n: usize = len(picked);
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, i64(n) + 1);
+  let mut kept_key: bool = false;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(picked) && len(out) <= i64(i)
+    invariant busy ==> len(out) == i64(i)
+    decreases n - i
+  {
+    let old: ref str = vec_get::<String>(picked, i);
+    let is_key: bool = string_eq(old, key);
+    if !remove_key(cands, chosen, old, is_key, on, busy) {
+      out = vec_push::<String>(move out, string_from(old));
+      kept_key = kept_key || is_key;
+    }
+    i = i + 1;
+  }
+  if !busy && chosen < len(cands) && on && !kept_key {
+    out = vec_push::<String>(move out, string_from(key));
+  }
+  return move out;
+}
+
+fn listed(picked: Vec<String>, key: str) -> bool {
+  let n: usize = len(picked);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(picked)
+    decreases n - i
+  {
+    if string_eq(vec_get::<String>(picked, i), key) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn choice(cands: Vec<Cand>, picked: Vec<String>, extra_claude: bool, extra_codex: bool,
+              targets: Vec<Target>, busy: bool) -> Choice ! alloc
+  requires len(picked) <= 200
+  ensures i64(result.count) == len(picked)
+  ensures result.run_disabled == (busy || len(picked) == 0)
+  ensures result.candidates_disabled == busy
+  ensures (result.run == RunText::Running) == busy
+  ensures (result.run == RunText::Count) == (!busy && len(picked) != 0)
+  ensures (result.run == RunText::Ready) == (!busy && len(picked) == 0)
+  ensures result.claude_checked == (result.claude_forced || extra_claude)
+  ensures result.codex_checked == (result.codex_forced || extra_codex)
+  ensures result.claude_disabled == (busy || result.claude_forced)
+  ensures result.codex_disabled == (busy || result.codex_forced)
+  ensures len(result.first_write) <= len(targets)
+{
+  let mut any_user: bool = false;
+  let mut claude_forced: bool = false;
+  let mut codex_forced: bool = false;
+  let n: usize = len(cands);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(cands)
+    decreases n - i
+  {
+    let cand: ref Cand = vec_get::<Cand>(cands, i);
+    if is_user(cand.kind) && listed(picked, cand.key) {
+      any_user = true;
+      if cand.kind == CandKind::UserMove {
+        claude_forced = claude_forced || cand.source_engine == Engine::Claude;
+        codex_forced = codex_forced || cand.source_engine == Engine::Codex;
+      }
+    }
+    i = i + 1;
+  }
+  let claude_checked: bool = claude_forced || extra_claude;
+  let codex_checked: bool = codex_forced || extra_codex;
+  let mut first_write: Vec<String> = vec_new::<String>();
+  if any_user {
+    let m: usize = len(targets);
+    let mut j: usize = 0;
+    while j < m
+      invariant j <= m && m == len(targets) && len(first_write) <= i64(j)
+      decreases m - j
+    {
+      let target: ref Target = vec_get::<Target>(targets, j);
+      if !target.consented && ((claude_checked && target.engine == Engine::Claude)
+                          || (codex_checked && target.engine == Engine::Codex)) {
+        first_write = vec_push::<String>(move first_write, copy_text(target.path));
+      }
+      j = j + 1;
+    }
+  }
+  let count: u32 = u32(len(picked));
+  let run: RunText = if busy { RunText::Running } else if count != 0 { RunText::Count } else { RunText::Ready };
+  return Choice {
+    run: run, count: count, run_disabled: busy || count == 0, candidates_disabled: busy,
+    claude_checked: claude_checked, claude_disabled: busy || claude_forced, claude_forced: claude_forced,
+    codex_checked: codex_checked, codex_disabled: busy || codex_forced, codex_forced: codex_forced,
+    first_write: move first_write
+  };
+}
+
+pub fn name_of(cands: Vec<Cand>, key: str) -> String ! alloc {
+  let chosen: usize = candidate_index(cands, key);
+  if chosen < len(cands) {
+    let cand: ref Cand = vec_get::<Cand>(cands, chosen);
+    return title_of(cand.tool, cand.display);
+  }
+  let bytes: ref [u8] = str_bytes(key);
+  let n: usize = len(bytes);
+  let mut start: usize = 0;
+  while start < n
+    invariant start <= n && n == len(bytes)
+    decreases n - start
+  {
+    let b: u8 = bytes[start];
+    if b == 58 { break; }
+    start = start + 1;
+  }
+  let mut end: usize = n;
+  while end > start
+    invariant start <= end && end <= n && n == len(bytes)
+    decreases end - start
+  {
+    let b: u8 = bytes[end - 1];
+    if b == 58 { break; }
+    end = end - 1;
+  }
+  if end - start <= 1 { return string_from(key); }
+  let lo: usize = start + 1;
+  let hi: usize = end - 1;
+  if !is_char_boundary(key, i64(lo)) || !is_char_boundary(key, i64(hi)) { return string_from(key); }
+  return string_from(subview(key, lo, hi));
+}

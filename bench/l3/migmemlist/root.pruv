@@ -1,0 +1,599 @@
+// Normalization copied from bench/l3/memtext.
+pub fn is_ws(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// First index in a..b whose byte is not whitespace (b if none).
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+fn push_text(take base: String, s: str) -> String ! alloc
+  ensures len(result) >= len(base)
+  ensures len(result) <= len(base) + len(s)
+{
+  if len(s) > 1099511627776 - len(base) { return move base; }
+  return string_push_str(move base, s);
+}
+
+fn trim_start(s: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(s)
+  ensures a <= result && result <= b
+  ensures forall k in a..result: is_ws(s[k])
+  ensures result == b || !is_ws(s[result])
+{
+  let mut i: i64 = a;
+  while i < b && is_ws(s[i])
+    invariant a <= i && i <= b
+    invariant forall k in a..i: is_ws(s[k])
+    decreases b - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// End of s[a..b] without trailing whitespace (a if all whitespace).
+fn trim_end(s: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(s)
+  ensures a <= result && result <= b
+  ensures forall k in result..b: is_ws(s[k])
+  ensures result == a || !is_ws(s[result - 1])
+{
+  let mut j: i64 = b;
+  while j > a && is_ws(s[j - 1])
+    invariant a <= j && j <= b
+    invariant forall k in j..b: is_ws(s[k])
+    decreases j - a
+  {
+    j = j - 1;
+  }
+  return j;
+}
+
+// Width of the whitespace char at i (1 for ASCII, 3 for U+2028 / U+2029), 0 if not whitespace.
+fn ws_width(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures result == 0 || result == 1 || result == 3
+  ensures (result == 1) == (is_ws(s[i]))
+  ensures (result == 3) == ((s[i] == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169)))
+{
+  if is_ws(s[i]) {
+    return 1;
+  }
+  if s[i] == 226 && i + 2 < len(s) && s[i + 1] == 128 && (s[i + 2] == 168 || s[i + 2] == 169) {
+    return 3;
+  }
+  return 0;
+}
+
+// CR, LF, or the lead byte of U+2028 / U+2029 (called only where ws_width > 0).
+fn is_break(s: str, i: i64) -> bool
+  requires 0 <= i && i < len(s)
+  ensures result == (s[i] == 13 || s[i] == 10 || s[i] == 226)
+{
+  return s[i] == 13 || s[i] == 10 || s[i] == 226;
+}
+
+// Width of the control char at i (1 for U+0000-U+001F and U+007F, 2 for U+0080-U+009F), 0 if not a control.
+fn control_width(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures result == 0 || result == 1 || result == 2
+  ensures (result == 1) == ((s[i] < 32 || s[i] == 127))
+  ensures (result == 2) == ((s[i] == 194 && i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] <= 159))
+{
+  if s[i] < 32 || s[i] == 127 {
+    return 1;
+  }
+  if s[i] == 194 && i + 1 < len(s) && s[i + 1] >= 128 && s[i + 1] <= 159 {
+    return 2;
+  }
+  return 0;
+}
+
+// Pass 1, /\s*[\r\n\u2028\u2029]+\s*/g -> ' ': a whitespace run holding a line break becomes one space.
+fn join_breaks(text: str) -> String ! alloc
+  requires len(text) <= 549755813888
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): !is_ws(text[k]) && text[k] != 226) ==> len(result) == len(text)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_with_capacity(n);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= start && start <= i && i <= n
+    invariant is_char_boundary(text, start)
+    invariant len(out) <= start
+    invariant (forall k in 0..i: !is_ws(text[k]) && text[k] != 226) ==> start == 0 && len(out) == 0
+    decreases n - i
+  {
+    if ws_width(text, i) == 0 {
+      i = i + 1;
+      continue;
+    }
+    let mut j: i64 = i;
+    let mut brk: bool = false;
+    while j < n && ws_width(text, j) > 0
+      invariant i <= j && j <= n
+      invariant is_char_boundary(text, j)
+      decreases n - j
+    {
+      if is_break(text, j) {
+        brk = true;
+      }
+      j = j + ws_width(text, j);
+    }
+    if brk {
+      out = string_push_str(move out, subview(text, start, i));
+      out = string_push_char(move out, ' ');
+      start = j;
+    }
+    i = j;
+  }
+  out = string_push_str(move out, subview(text, start, n));
+  return move out;
+}
+
+// Pass 2, /[\u0000-\u001f\u007f-\u009f]/g -> '': controls removed.
+fn drop_controls(text: str) -> String ! alloc
+  requires len(text) <= 549755813888
+  ensures len(result) <= len(text)
+  ensures (forall k in 0..len(text): text[k] >= 32 && text[k] != 127 && text[k] != 194) ==> len(result) == len(text)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_with_capacity(n);
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= start && start <= i && i <= n
+    invariant is_char_boundary(text, start)
+    invariant len(out) <= start
+    invariant (forall k in 0..i: text[k] >= 32 && text[k] != 127 && text[k] != 194) ==> start == 0 && len(out) == 0
+    decreases n - i
+  {
+    let w: i64 = control_width(text, i);
+    if w > 0 {
+      out = string_push_str(move out, subview(text, start, i));
+      start = i + w;
+      i = i + w;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(text, start, n));
+  return move out;
+}
+
+// join_breaks, then drop_controls, then trim; empty -> None.
+pub fn normalize_memory_text(text: str) -> Option<String> ! alloc
+  requires len(text) <= 549755813888
+  ensures len(text) == 0 ==> !is_some(result)
+  ensures is_some(result) ==> 1 <= len(some_val(result)) && len(some_val(result)) <= len(text)
+{
+  let joined: String = join_breaks(text);
+  let clean: String = drop_controls(string_into_str(move joined));
+  let c: str = string_into_str(move clean);
+  let lo: i64 = trim_start(c, 0, len(c));
+  let hi: i64 = trim_end(c, lo, len(c));
+  if lo == hi {
+    return None;
+  }
+  let mut o: String = string_with_capacity(hi - lo);
+  o = string_push_str(move o, subview(c, lo, hi));
+  return Some(move o);
+}
+
+
+pub enum Scope { Global, Project }
+pub enum Why { Unset, Empty, Over }
+pub enum BarWhy { Unset, Over, TooMany }
+pub enum MemoryCode { MemoryStale, Sensitive, Limit, TooLong, Empty, ProjectUnregistered, WriteFailed }
+
+pub struct Origin { tool: Option<String>, app: Option<String>, display: Option<String>, section: Option<String> }
+pub struct ScopeIn { scope: Scope, project_id: String, used: u32 }
+pub struct ScopeOpt { scope: Scope, key: String, project_id: String, used: u32 }
+pub struct RowFacts {
+  key: String, scope_key: String, text: String, draft: String, chars: u32,
+  ready: bool, editing: bool, original_sensitive: bool, draft_sensitive: bool
+}
+pub struct Effective { chars: u32, edited: bool, ok: bool, why: Why }
+pub struct UsageLine { key: String, used: u32, add: u64, exceeded: bool }
+pub struct BarVerdict { why: BarWhy, run_disabled: bool }
+pub struct ApplyItem {
+  key: String, scope: Scope, scope_key: String, project_id: Option<String>,
+  text: Option<String>, confirm_sensitive: bool, title: String
+}
+struct ScopeAdd { key: String, chars: u32 }
+
+pub fn memory_tool_name(tool: str) -> ref str from(tool) {
+  if string_eq(tool, "claude") { return "Claude Code"; }
+  if string_eq(tool, "codex") { return "Codex"; }
+  if string_eq(tool, "qwen") { return "Qwen Code"; }
+  if string_eq(tool, "gemini") { return "Gemini CLI"; }
+  if string_eq(tool, "grok") { return "Grok"; }
+  if string_eq(tool, "windsurf") { return "Windsurf"; }
+  return tool;
+}
+
+pub fn memory_app_name(app: str) -> ref str from(app) {
+  if string_eq(app, "chatgpt") { return "ChatGPT"; }
+  if string_eq(app, "claude") { return "Claude"; }
+  if string_eq(app, "gemini") { return "Gemini"; }
+  if string_eq(app, "copilot") { return "Copilot"; }
+  if string_eq(app, "perplexity") { return "Perplexity"; }
+  if string_eq(app, "other") { return "migrate.mem.app.other"; }
+  return app;
+}
+
+fn append_origin(take out: String, part: str) -> String ! alloc {
+  let mut next: String = move out;
+  if len(part) != 0 {
+    if len(next) != 0 { next = push_text(move next, " · "); }
+    next = push_text(move next, part);
+  }
+  return move next;
+}
+
+pub fn origin_text(take origin: Origin) -> String ! alloc {
+  let tool: Option<String> = move origin.tool;
+  let app: Option<String> = move origin.app;
+  let display: Option<String> = move origin.display;
+  let section: Option<String> = move origin.section;
+  let mut out: String = string_new();
+  let mut who_from_tool: bool = false;
+  match tool {
+    Some(name) => {
+      if len(name) != 0 {
+        out = append_origin(move out, memory_tool_name(name));
+        who_from_tool = true;
+      }
+    }
+    None => {}
+  }
+  if !who_from_tool {
+    match app {
+      Some(name) => { out = append_origin(move out, memory_app_name(name)); }
+      None => {}
+    }
+  }
+  match display {
+    Some(part) => { out = append_origin(move out, part); }
+    None => {}
+  }
+  match section {
+    Some(part) => { out = append_origin(move out, part); }
+    None => {}
+  }
+  return move out;
+}
+
+pub fn memory_code(code: str) -> Option<MemoryCode> {
+  if string_eq(code, "memory-stale") { return Some(MemoryCode::MemoryStale); }
+  if string_eq(code, "sensitive") { return Some(MemoryCode::Sensitive); }
+  if string_eq(code, "limit") { return Some(MemoryCode::Limit); }
+  if string_eq(code, "too-long") { return Some(MemoryCode::TooLong); }
+  if string_eq(code, "empty") { return Some(MemoryCode::Empty); }
+  if string_eq(code, "project-unregistered") { return Some(MemoryCode::ProjectUnregistered); }
+  if string_eq(code, "write-failed") { return Some(MemoryCode::WriteFailed); }
+  return None;
+}
+
+fn char_start(byte: u8) -> bool {
+  return byte < 128 || byte >= 192;
+}
+
+fn memory_chars(text: str) -> u32
+  requires len(text) <= 4294967295
+  ensures i64(result) <= len(text)
+{
+  let bytes: ref [u8] = str_bytes(text);
+  let n: usize = len(bytes);
+  let mut i: usize = 0;
+  let mut count: u32 = 0;
+  while i < n
+    invariant i <= n && n == len(bytes) && i64(n) == len(text)
+    invariant i64(count) <= i64(i)
+    decreases n - i
+  {
+    let byte: u8 = bytes[i];
+    if char_start(byte) { count = count + 1; }
+    i = i + 1;
+  }
+  return count;
+}
+
+pub fn snippet(text: str, max: usize) -> String ! alloc
+  ensures len(result) <= len(text) + 3
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  let bytes: ref [u8] = str_bytes(text);
+  let n: usize = len(bytes);
+  let mut count: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(bytes) && i64(n) == len(text)
+    invariant count <= i && count <= max
+    decreases n - i
+  {
+    let byte: u8 = bytes[i];
+    if char_start(byte) {
+      if count == max {
+        if !is_char_boundary(text, i64(i)) { return string_from(text); }
+        let mut out: String = string_from(subview(text, 0, i));
+        out = push_text(move out, "…");
+        return move out;
+      }
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  return string_from(text);
+}
+
+pub fn scope_options(scopes: Vec<ScopeIn>) -> Vec<ScopeOpt> ! alloc
+  requires len(scopes) <= 400
+  ensures 1 <= len(result) && len(result) <= len(scopes) + 1
+{
+  let n: usize = len(scopes);
+  let mut found: bool = false;
+  let mut at: usize = 0;
+  while at < n && !found
+    invariant at <= n && n == len(scopes)
+    invariant !found ==> (forall k in 0..i64(at): scopes[k].scope != Scope::Global)
+    invariant found ==> (exists k in 0..i64(at): scopes[k].scope == Scope::Global)
+    decreases n - at
+  {
+    if vec_get::<ScopeIn>(scopes, at).scope == Scope::Global { found = true; }
+    at = at + 1;
+  }
+  let mut options: Vec<ScopeOpt> = vec_new::<ScopeOpt>();
+  if !found {
+    options = vec_push::<ScopeOpt>(move options, ScopeOpt { scope: Scope::Global, key: string_from("global"), project_id: string_new(), used: 0 });
+  }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(scopes)
+    invariant len(options) <= i64(i) + 1
+    invariant len(options) > 0 || (exists k in i64(i)..i64(n): scopes[k].scope == Scope::Global)
+    decreases n - i
+  {
+    let scope: Scope = vec_get::<ScopeIn>(scopes, i).scope;
+    let used: u32 = vec_get::<ScopeIn>(scopes, i).used;
+    if scope == Scope::Global {
+      options = vec_push::<ScopeOpt>(move options, ScopeOpt { scope: Scope::Global, key: string_from("global"), project_id: string_new(), used: used });
+    } else if len(vec_get::<ScopeIn>(scopes, i).project_id) != 0 {
+      let mut key: String = string_from("p:");
+      key = push_text(move key, vec_get::<ScopeIn>(scopes, i).project_id);
+      let id: String = copy_text(vec_get::<ScopeIn>(scopes, i).project_id);
+      options = vec_push::<ScopeOpt>(move options, ScopeOpt { scope: Scope::Project, key: move key, project_id: move id, used: used });
+    }
+    i = i + 1;
+  }
+  return move options;
+}
+
+fn edited(editing: bool, draft: str, text: str) -> bool {
+  return editing && !string_eq(draft, text);
+}
+
+fn effective_facts(editing: bool, ready: bool, original_chars: u32, draft: str, text: str, item_max: u32) -> Effective ! alloc
+  ensures !editing ==> result.chars == original_chars && !result.edited && result.ok == ready && result.why == Why::Unset
+  ensures editing ==> result.ok == (result.chars > 0 && result.chars <= item_max)
+  ensures editing ==> (result.why == Why::Empty) == (result.chars == 0)
+  ensures editing ==> (result.why == Why::Over) == (result.chars > item_max)
+{
+  if !editing {
+    return Effective { chars: original_chars, edited: false, ok: ready, why: Why::Unset };
+  }
+  let mut chars: u32 = 0;
+  if len(draft) <= 4294967295 {
+    match normalize_memory_text(draft) {
+      Some(norm) => { chars = memory_chars(norm); }
+      None => {}
+    }
+  }
+  let changed: bool = edited(editing, draft, text);
+  if chars == 0 { return Effective { chars: chars, edited: changed, ok: false, why: Why::Empty }; }
+  if chars > item_max { return Effective { chars: chars, edited: changed, ok: false, why: Why::Over }; }
+  return Effective { chars: chars, edited: changed, ok: true, why: Why::Unset };
+}
+
+pub fn effective(editing: bool, ready: bool, chars: u32, draft: str, text: str, item_max: u32) -> Effective ! alloc
+  requires len(draft) <= 4294967295
+  ensures !editing ==> result.chars == chars && !result.edited && result.ok == ready && result.why == Why::Unset
+  ensures editing ==> result.ok == (result.chars > 0 && result.chars <= item_max)
+{
+  return effective_facts(editing, ready, chars, draft, text, item_max);
+}
+
+fn sensitivity(changed: bool, original_sensitive: bool, draft_sensitive: bool) -> bool
+  ensures result == ((changed && draft_sensitive) || (!changed && original_sensitive))
+{
+  if changed { return draft_sensitive; }
+  return original_sensitive;
+}
+
+pub fn sensitive_now(editing: bool, draft: str, text: str, original_sensitive: bool, draft_sensitive: bool) -> bool {
+  return sensitivity(edited(editing, draft, text), original_sensitive, draft_sensitive);
+}
+
+fn find_row(rows: Vec<RowFacts>, key: str) -> usize
+  ensures result <= len(rows)
+{
+  let n: usize = len(rows);
+  let mut i: usize = n;
+  while i > 0
+    invariant i <= n && n == len(rows)
+    decreases i
+  {
+    i = i - 1;
+    if string_eq(vec_get::<RowFacts>(rows, i).key, key) { return i; }
+  }
+  return n;
+}
+
+fn add_for(adds: Vec<ScopeAdd>, key: str) -> u64
+  requires len(adds) <= 400
+  ensures i64(result) <= len(adds) * 4294967295
+{
+  let n: usize = len(adds);
+  let mut sum: u64 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(adds) && n <= 400
+    invariant i64(sum) <= i64(i) * 4294967295
+    decreases n - i
+  {
+    if string_eq(vec_get::<ScopeAdd>(adds, i).key, key) {
+      sum = sum + u64(vec_get::<ScopeAdd>(adds, i).chars);
+    }
+    i = i + 1;
+  }
+  return sum;
+}
+
+pub fn bar_lines(rows: Vec<RowFacts>, picked: Vec<String>, options: Vec<ScopeOpt>, item_max: u32, scope_max: u32) -> Vec<UsageLine> ! alloc
+  requires len(rows) <= 400 && len(picked) <= 400 && len(options) <= 401
+  ensures len(result) <= len(options)
+  ensures forall k in 0..len(result): result[k].exceeded == (i64(result[k].used) + i64(result[k].add) > i64(scope_max))
+{
+  let mut adds: Vec<ScopeAdd> = vec_new::<ScopeAdd>();
+  let total: usize = len(picked);
+  let mut i: usize = 0;
+  while i < total
+    invariant i <= total && total == len(picked) && total <= 400
+    invariant len(adds) <= i64(i)
+    decreases total - i
+  {
+    let at: usize = find_row(rows, vec_get::<String>(picked, i));
+    if at < len(rows) {
+      let eff: Effective = effective_facts(vec_get::<RowFacts>(rows, at).editing, vec_get::<RowFacts>(rows, at).ready,
+        vec_get::<RowFacts>(rows, at).chars, vec_get::<RowFacts>(rows, at).draft, vec_get::<RowFacts>(rows, at).text, item_max);
+      let key: String = copy_text(vec_get::<RowFacts>(rows, at).scope_key);
+      adds = vec_push::<ScopeAdd>(move adds, ScopeAdd { key: move key, chars: eff.chars });
+    }
+    i = i + 1;
+  }
+  let mut lines: Vec<UsageLine> = vec_new::<UsageLine>();
+  let n: usize = len(options);
+  let mut j: usize = 0;
+  while j < n
+    invariant j <= n && n == len(options) && len(adds) <= 400
+    invariant len(lines) <= i64(j)
+    invariant forall k in 0..len(lines): lines[k].exceeded == (i64(lines[k].used) + i64(lines[k].add) > i64(scope_max))
+    decreases n - j
+  {
+    let add: u64 = add_for(adds, vec_get::<ScopeOpt>(options, j).key);
+    if add != 0 || string_eq(vec_get::<ScopeOpt>(options, j).key, "global") {
+      let used: u32 = vec_get::<ScopeOpt>(options, j).used;
+      let exceeded: bool = u64(used) + add > u64(scope_max);
+      let key: String = copy_text(vec_get::<ScopeOpt>(options, j).key);
+      lines = vec_push::<UsageLine>(move lines, UsageLine { key: move key, used: used, add: add, exceeded: exceeded });
+    }
+    j = j + 1;
+  }
+  return move lines;
+}
+
+pub fn bar_over(lines: Vec<UsageLine>) -> Vec<String> ! alloc
+  requires len(lines) <= 401
+  ensures len(result) == count(k in 0..len(lines): lines[k].exceeded)
+{
+  let n: usize = len(lines);
+  let mut i: usize = 0;
+  let mut over: Vec<String> = vec_new::<String>();
+  while i < n
+    invariant i <= n && n == len(lines)
+    invariant len(over) == count(k in 0..i64(i): lines[k].exceeded)
+    decreases n - i
+  {
+    if vec_get::<UsageLine>(lines, i).exceeded {
+      over = vec_push::<String>(move over, copy_text(vec_get::<UsageLine>(lines, i).key));
+    }
+    i = i + 1;
+  }
+  return move over;
+}
+
+pub fn bar_verdict(picked: u32, over: bool, apply_max: u32, busy: bool) -> BarVerdict
+  ensures result.run_disabled == (busy || picked == 0 || over || picked > apply_max)
+  ensures (result.why == BarWhy::Over) == over
+  ensures (result.why == BarWhy::TooMany) == (!over && picked > apply_max)
+{
+  let disabled: bool = busy || picked == 0 || over || picked > apply_max;
+  if over { return BarVerdict { why: BarWhy::Over, run_disabled: disabled }; }
+  if picked > apply_max { return BarVerdict { why: BarWhy::TooMany, run_disabled: disabled }; }
+  return BarVerdict { why: BarWhy::Unset, run_disabled: disabled };
+}
+
+fn option_index(options: Vec<ScopeOpt>, key: str) -> usize
+  requires len(options) > 0
+  ensures result < len(options)
+{
+  let n: usize = len(options);
+  let mut i: usize = n;
+  while i > 0
+    invariant i <= n && n == len(options)
+    decreases i
+  {
+    i = i - 1;
+    if string_eq(vec_get::<ScopeOpt>(options, i).key, key) { return i; }
+  }
+  return 0;
+}
+
+fn title_of(changed: bool, draft: str, text: str) -> String ! alloc {
+  if changed {
+    if len(draft) <= 549755813888 {
+      match normalize_memory_text(draft) {
+        Some(norm) => { return snippet(norm, 80); }
+        None => {}
+      }
+    }
+    return string_new();
+  }
+  return snippet(text, 80);
+}
+
+pub fn apply_items(rows: Vec<RowFacts>, picked: Vec<String>, options: Vec<ScopeOpt>) -> Vec<ApplyItem> ! alloc
+  requires len(rows) <= 400 && len(picked) <= 400 && 0 < len(options) && len(options) <= 401
+  ensures len(result) <= len(picked)
+  ensures len(rows) == 0 ==> len(result) == 0
+{
+  let mut items: Vec<ApplyItem> = vec_new::<ApplyItem>();
+  let n: usize = len(picked);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(picked) && 0 < len(options)
+    invariant len(items) <= i64(i) && (len(rows) == 0 ==> len(items) == 0)
+    decreases n - i
+  {
+    let at: usize = find_row(rows, vec_get::<String>(picked, i));
+    if at < len(rows) {
+      let opt: usize = option_index(options, vec_get::<RowFacts>(rows, at).scope_key);
+      let scope: Scope = vec_get::<ScopeOpt>(options, opt).scope;
+      let mut project_id: Option<String> = None;
+      if scope == Scope::Project && len(vec_get::<ScopeOpt>(options, opt).project_id) != 0 {
+        project_id = Some(copy_text(vec_get::<ScopeOpt>(options, opt).project_id));
+      }
+      let changed: bool = edited(vec_get::<RowFacts>(rows, at).editing, vec_get::<RowFacts>(rows, at).draft, vec_get::<RowFacts>(rows, at).text);
+      let mut text: Option<String> = None;
+      if changed { text = Some(copy_text(vec_get::<RowFacts>(rows, at).draft)); }
+      let title: String = title_of(changed, vec_get::<RowFacts>(rows, at).draft, vec_get::<RowFacts>(rows, at).text);
+      let confirm: bool = sensitivity(changed, vec_get::<RowFacts>(rows, at).original_sensitive, vec_get::<RowFacts>(rows, at).draft_sensitive);
+      let key: String = copy_text(vec_get::<String>(picked, i));
+      let scope_key: String = copy_text(vec_get::<ScopeOpt>(options, opt).key);
+      items = vec_push::<ApplyItem>(move items, ApplyItem {
+        key: move key, scope: scope, scope_key: move scope_key, project_id: move project_id,
+        text: move text, confirm_sensitive: confirm, title: move title
+      });
+    }
+    i = i + 1;
+  }
+  return move items;
+}
