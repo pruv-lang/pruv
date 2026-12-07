@@ -1,0 +1,354 @@
+pub enum Engine { Claude, Codex, Grok, Opencode, Qwen }
+pub enum ScanState { Running, Paused, Idle }
+pub enum Delay { FullPage, Running, Paused, Idle }
+pub enum ItemKind { Thread, Project, Other }
+pub enum Outcome { Imported, Already, NeedsAction, Failed, Other }
+pub enum Verdict { Success(index: i64), NeedsAction(index: i64), Failed(index: i64), NoReason }
+
+pub struct Position { index: u32 }
+pub struct EngineValue { engine: Engine }
+pub struct EngineCount { engine: Engine, count: u32, approx: bool }
+pub struct EngineState { engine: Engine, probed: bool, installed: bool }
+pub struct ScanRow {
+    id: String, stamp: Option<i64>, other: bool, broad: bool, engines: Vec<EngineCount>,
+    name: String, last_at: String, branch: String,
+}
+pub struct Confirmed { engines: Vec<EngineValue>, changed: bool }
+pub struct Visible { positions: Vec<Position>, keep_picked: bool }
+pub struct RunItem { kind: ItemKind, outcome: Outcome, has_session: bool, has_reason: bool }
+
+fn newer(a: Option<i64>, b: Option<i64>) -> bool
+  ensures result == (is_some(a) && (!is_some(b) || some_val(a) > some_val(b)))
+{
+  match a {
+    None => { return false; }
+    Some(x) => {
+      match b { None => { return true; } Some(y) => { return x > y; } }
+    }
+  }
+}
+
+fn put_position(inout order: Vec<Position>, at: i64, index: u32) -> ()
+  requires 0 <= at && at < len(order)
+  ensures len(order) == old(len(order))
+{
+  match vec_at_mut::<Position>(inout order, at) {
+    Some(p) => { p.index = index; }
+    None => {}
+  }
+}
+
+pub fn order_rows(rows: Vec<ScanRow>) -> Vec<Position> ! alloc
+  requires len(rows) <= 2000
+  ensures len(result) == len(rows)
+{
+  let mut order: Vec<Position> = vec_new::<Position>();
+  let mut i: i64 = 0;
+  while i < len(rows)
+    invariant 0 <= i && i <= len(rows) && len(order) == i
+    decreases len(rows) - i
+  {
+    let index: u32 = u32(i);
+    let stamp: Option<i64> = vec_get::<ScanRow>(rows, i).stamp;
+    order = vec_push::<Position>(move order, Position { index: index });
+    let mut slot: i64 = i;
+    while slot > 0
+      invariant 0 <= slot && slot <= i && len(order) == i + 1
+      decreases slot
+    {
+      let prev: u32 = vec_get::<Position>(order, slot - 1).index;
+      if i64(prev) >= len(rows) { break; }
+      if !newer(stamp, vec_get::<ScanRow>(rows, i64(prev)).stamp) { break; }
+      put_position(inout order, slot, prev);
+      put_position(inout order, slot - 1, index);
+      slot = slot - 1;
+    }
+    i = i + 1;
+  }
+  return move order;
+}
+
+fn contains(engines: Vec<EngineValue>, engine: Engine) -> bool {
+  let mut i: i64 = 0;
+  while i < len(engines)
+    invariant 0 <= i && i <= len(engines)
+    decreases len(engines) - i
+  {
+    if vec_get::<EngineValue>(engines, i).engine == engine { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn any_confirmed(engines: Vec<EngineCount>, confirmed: Vec<EngineValue>) -> bool {
+  let mut i: i64 = 0;
+  while i < len(engines)
+    invariant 0 <= i && i <= len(engines)
+    decreases len(engines) - i
+  {
+    if contains(confirmed, vec_get::<EngineCount>(engines, i).engine) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn visible_rows(rows: Vec<ScanRow>, order: Vec<Position>, confirmed: Vec<EngineValue>, picked: Option<String>) -> Visible ! alloc
+  requires len(rows) <= 2000 && len(order) <= 2000 && len(confirmed) <= 5
+  ensures len(result.positions) <= len(order)
+  ensures !is_some(picked) ==> !result.keep_picked
+  ensures len(order) == 0 ==> !result.keep_picked
+{
+  let mut positions: Vec<Position> = vec_new::<Position>();
+  let mut keep: bool = false;
+  let mut i: i64 = 0;
+  while i < len(order)
+    invariant 0 <= i && i <= len(order) && len(positions) <= i && (keep ==> is_some(picked) && i > 0)
+    decreases len(order) - i
+  {
+    let index: u32 = vec_get::<Position>(order, i).index;
+    if i64(index) < len(rows) {
+      let row: ref ScanRow = vec_get::<ScanRow>(rows, i64(index));
+      if !row.other && !row.broad && any_confirmed(row.engines, confirmed) {
+        positions = vec_push::<Position>(move positions, Position { index: index });
+        match picked {
+          Some(id) => { if string_eq(row.id, id) { keep = true; } }
+          None => {}
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return Visible { positions: move positions, keep_picked: keep };
+}
+
+pub fn fill_confirmed(states: Vec<EngineState>, take old_set: Vec<EngineValue>) -> Confirmed ! alloc
+  requires len(states) <= 32 && len(old_set) <= 5
+  ensures len(result.engines) <= len(states)
+  ensures len(states) == 0 ==> len(result.engines) == 0
+{
+  let mut next: Vec<EngineValue> = vec_new::<EngineValue>();
+  let mut i: i64 = 0;
+  while i < len(states)
+    invariant 0 <= i && i <= len(states) && len(next) <= i
+    decreases len(states) - i
+  {
+    let state: ref EngineState = vec_get::<EngineState>(states, i);
+    if state.probed && state.installed && !contains(next, state.engine) {
+      next = vec_push::<EngineValue>(move next, EngineValue { engine: state.engine });
+    }
+    i = i + 1;
+  }
+  let mut changed: bool = len(next) != len(old_set);
+  let mut j: i64 = 0;
+  while !changed && j < len(next)
+    invariant 0 <= j && j <= len(next) && (!changed ==> len(next) == len(old_set))
+    decreases len(next) - j
+  {
+    if !contains(old_set, vec_get::<EngineValue>(next, j).engine) { changed = true; }
+    j = j + 1;
+  }
+  if changed { return Confirmed { engines: move next, changed: true }; }
+  return Confirmed { engines: move old_set, changed: false };
+}
+
+fn take_row(inout src: ScanRow) -> ScanRow ! alloc {
+  let id: String = replace(inout src.id, string_from(""));
+  let name: String = replace(inout src.name, string_from(""));
+  let last_at: String = replace(inout src.last_at, string_from(""));
+  let branch: String = replace(inout src.branch, string_from(""));
+  let engines: Vec<EngineCount> = replace(inout src.engines, vec_new::<EngineCount>());
+  return ScanRow { id: move id, stamp: src.stamp, other: src.other, broad: src.broad, engines: move engines, name: move name, last_at: move last_at, branch: move branch };
+}
+
+fn write_row(inout dst: ScanRow, take incoming_row: ScanRow) -> () ! alloc {
+  let mut row: ScanRow = move incoming_row;
+  dst.stamp = row.stamp;
+  dst.other = row.other;
+  dst.broad = row.broad;
+  swap(inout dst.id, inout row.id);
+  swap(inout dst.name, inout row.name);
+  swap(inout dst.last_at, inout row.last_at);
+  swap(inout dst.branch, inout row.branch);
+  swap(inout dst.engines, inout row.engines);
+}
+
+fn upsert_one(take rows: Vec<ScanRow>, take row: ScanRow) -> Vec<ScanRow> ! alloc
+  requires len(rows) <= 4000
+  ensures len(result) == len(rows) || len(result) == len(rows) + 1
+{
+  let mut out: Vec<ScanRow> = move rows;
+  let mut i: i64 = 0;
+  while i < len(out) && !string_eq(vec_get::<ScanRow>(out, i).id, row.id)
+    invariant 0 <= i && i <= len(out) && len(out) == len(rows)
+    decreases len(out) - i
+  {
+    i = i + 1;
+  }
+  if i < len(out) {
+    match vec_at_mut::<ScanRow>(inout out, i) {
+      Some(dst) => { write_row(inout dst, move row); }
+      None => {}
+    }
+    return move out;
+  }
+  return vec_push::<ScanRow>(move out, move row);
+}
+
+pub fn upsert_rows(take rows: Vec<ScanRow>, take incoming: Vec<ScanRow>) -> Vec<ScanRow> ! alloc
+  requires len(rows) <= 2000 && len(incoming) <= 2000
+  ensures len(rows) <= len(result) && len(result) <= len(rows) + len(incoming)
+{
+  let mut out: Vec<ScanRow> = move rows;
+  let mut pending: Vec<ScanRow> = move incoming;
+  let mut i: i64 = 0;
+  while i < len(pending)
+    invariant 0 <= i && i <= len(pending) && len(pending) == len(incoming)
+    invariant len(rows) <= len(out) && len(out) <= len(rows) + i
+    decreases len(pending) - i
+  {
+    match vec_at_mut::<ScanRow>(inout pending, i) {
+      Some(src) => {
+        let row: ScanRow = take_row(inout src);
+        out = upsert_one(move out, move row);
+      }
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn scan_delay(more: bool, state: ScanState) -> Delay
+  ensures (result == Delay::FullPage) == more
+  ensures !more && state == ScanState::Running ==> result == Delay::Running
+  ensures !more && state == ScanState::Paused ==> result == Delay::Paused
+  ensures !more && state == ScanState::Idle ==> result == Delay::Idle
+{
+  if more { return Delay::FullPage; }
+  if state == ScanState::Running { return Delay::Running; }
+  if state == ScanState::Paused { return Delay::Paused; }
+  return Delay::Idle;
+}
+
+fn engine_text(engine: Engine) -> str
+  ensures len(result) <= 8
+{
+  if engine == Engine::Claude { return "claude"; }
+  if engine == Engine::Codex { return "codex"; }
+  if engine == Engine::Grok { return "grok"; }
+  if engine == Engine::Opencode { return "opencode"; }
+  return "qwen";
+}
+
+fn append_text(take buffer: String, text: str) -> String ! alloc
+  requires len(buffer) + len(text) <= 1099511627776
+  ensures len(result) == len(buffer) + len(text)
+{
+  return string_push_str(move buffer, text);
+}
+
+fn append_row(take buffer: String, row: ScanRow) -> String ! alloc
+  requires len(buffer) <= 10000000000
+  requires len(row.id) <= 1000000 && len(row.name) <= 1000000 && len(row.last_at) <= 1000000 && len(row.branch) <= 1000000
+  requires len(row.engines) <= 1000
+  ensures len(result) <= len(buffer) + 4100000
+{
+  let mut out: String = move buffer;
+  out = append_text(move out, row.id);
+  out = string_push_str(move out, ":");
+  out = append_text(move out, row.name);
+  out = string_push_str(move out, ":");
+  out = append_text(move out, row.last_at);
+  out = string_push_str(move out, ":");
+  let mut j: i64 = 0;
+  while j < len(row.engines)
+    invariant 0 <= j && j <= len(row.engines) && len(out) <= len(buffer) + 3000003 + 32 * j
+    decreases len(row.engines) - j
+  {
+    let entry: ref EngineCount = vec_get::<EngineCount>(row.engines, j);
+    if j > 0 { out = string_push_str(move out, "+"); }
+    let label: str = engine_text(entry.engine);
+    out = string_push_str(move out, label);
+    out = string_push_int(move out, i64(entry.count));
+    if entry.approx { out = string_push_str(move out, "~"); }
+    j = j + 1;
+  }
+  out = string_push_str(move out, ":");
+  return append_text(move out, row.branch);
+}
+
+pub fn signature(rows: Vec<ScanRow>, shown: u32, language: str, picked: str, run_key: str) -> String ! alloc
+  requires len(rows) <= 2000
+  requires len(language) <= 1000000 && len(picked) <= 1000000 && len(run_key) <= 1000000
+  ensures len(result) <= 3000046 + 4100001 * len(rows)
+{
+  let mut out: String = string_from(language);
+  out = string_push_str(move out, "|");
+  out = string_push_int(move out, len(rows));
+  out = string_push_str(move out, "|");
+  let mut i: i64 = 0;
+  while i < len(rows) && i < i64(shown)
+    invariant 0 <= i && i <= len(rows) && len(out) <= len(language) + 22 + 4100001 * i
+    decreases len(rows) - i
+  {
+    if i > 0 { out = string_push_str(move out, ","); }
+    let row: ref ScanRow = vec_get::<ScanRow>(rows, i);
+    if len(row.id) > 1000000 || len(row.name) > 1000000 || len(row.last_at) > 1000000 || len(row.branch) > 1000000 || len(row.engines) > 1000 {
+      return string_from("");
+    }
+    out = append_row(move out, row);
+    i = i + 1;
+  }
+  out = string_push_str(move out, "|");
+  out = string_push_int(move out, i64(shown));
+  out = string_push_str(move out, "|");
+  out = string_push_str(move out, picked);
+  out = string_push_str(move out, "|");
+  return string_push_str(move out, run_key);
+}
+
+fn no_reason(verdict: Verdict) -> bool {
+  match verdict {
+    Verdict::NoReason => { return true; }
+    _ => { return false; }
+  }
+}
+
+pub fn judge(items: Vec<RunItem>) -> Verdict
+  requires len(items) <= 400
+  ensures len(items) == 0 ==> is_variant(result, Verdict::NoReason)
+  ensures is_variant(result, Verdict::Success) ==> 0 <= variant_field(result, Verdict::Success, index) && variant_field(result, Verdict::Success, index) < len(items)
+  ensures is_variant(result, Verdict::NeedsAction) ==> 0 <= variant_field(result, Verdict::NeedsAction, index) && variant_field(result, Verdict::NeedsAction, index) < len(items)
+  ensures is_variant(result, Verdict::Failed) ==> 0 <= variant_field(result, Verdict::Failed, index) && variant_field(result, Verdict::Failed, index) < len(items)
+{
+  let mut thread: Verdict = Verdict::NoReason;
+  let mut project: Verdict = Verdict::NoReason;
+  let mut i: i64 = 0;
+  while i < len(items)
+    invariant 0 <= i && i <= len(items)
+    invariant is_variant(thread, Verdict::NeedsAction) ==> 0 <= variant_field(thread, Verdict::NeedsAction, index) && variant_field(thread, Verdict::NeedsAction, index) < i
+    invariant is_variant(thread, Verdict::Failed) ==> 0 <= variant_field(thread, Verdict::Failed, index) && variant_field(thread, Verdict::Failed, index) < i
+    invariant is_variant(project, Verdict::NeedsAction) ==> 0 <= variant_field(project, Verdict::NeedsAction, index) && variant_field(project, Verdict::NeedsAction, index) < i
+    invariant is_variant(project, Verdict::Failed) ==> 0 <= variant_field(project, Verdict::Failed, index) && variant_field(project, Verdict::Failed, index) < i
+    invariant !is_variant(thread, Verdict::Success) && !is_variant(project, Verdict::Success)
+    invariant i == 0 ==> is_variant(thread, Verdict::NoReason) && is_variant(project, Verdict::NoReason)
+    decreases len(items) - i
+  {
+    let item: ref RunItem = vec_get::<RunItem>(items, i);
+    let index: u32 = u32(i);
+    if item.kind == ItemKind::Thread && item.has_session &&
+      (item.outcome == Outcome::Imported || item.outcome == Outcome::Already) {
+      return Verdict::Success(i64(index));
+    }
+    let mut reason: Verdict = Verdict::NoReason;
+    if item.has_reason {
+      if item.outcome == Outcome::NeedsAction { reason = Verdict::NeedsAction(i64(index)); }
+      if item.outcome == Outcome::Failed { reason = Verdict::Failed(i64(index)); }
+    }
+    if item.kind == ItemKind::Thread && no_reason(thread) { thread = reason; }
+    if item.kind == ItemKind::Project && no_reason(project) { project = reason; }
+    i = i + 1;
+  }
+  if !no_reason(thread) { return thread; }
+  return project;
+}
