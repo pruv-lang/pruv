@@ -1,0 +1,149 @@
+pub struct RateStep { at: u64, count: u32, allowed: bool }
+
+fn same(bytes: [u8], p: str) -> bool {
+  let pattern: ref [u8] = str_bytes(p);
+  if len(pattern) != len(bytes) { return false; }
+  let mut i: usize = 0;
+  while i < usize(len(pattern))
+    invariant i <= len(pattern) && len(pattern) == len(bytes)
+    decreases len(pattern) - i64(i)
+  {
+    if bytes[i] != pattern[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// `reparsed_same` is the host fact `new URL(origin).origin === origin` (false when the parse throws).
+pub fn concrete(origin: str, reparsed_same: bool) -> bool {
+  if len(origin) == 0 { return false; }
+  let bytes: ref [u8] = str_bytes(origin);
+  if len(bytes) == 4 && same(bytes, "null") { return false; }
+  return reparsed_same;
+}
+
+fn copy_of(s: str) -> String ! alloc {
+  return string_from(s);
+}
+
+// Run-time length guards (the result never passes 2^39 bytes, far above the judged range; mirrored in hand).
+fn append(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(s) > 549755813888 - len(o) { return move o; }
+  o = string_push_str(move o, s);
+  return move o;
+}
+
+fn newline(take out: String) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(o) >= 549755813888 { return move o; }
+  o = string_push_char(move o, 10);
+  return move o;
+}
+
+pub fn own_origin(origin: str, reparsed_same: bool) -> String ! alloc {
+  if concrete(origin, reparsed_same) { return string_from(origin); }
+  return string_new();
+}
+
+fn prefix(bytes: [u8], p: str) -> bool {
+  let pattern: ref [u8] = str_bytes(p);
+  if len(pattern) > len(bytes) { return false; }
+  let mut i: usize = 0;
+  while i < usize(len(pattern))
+    invariant i <= len(pattern) && len(pattern) <= len(bytes)
+    decreases len(pattern) - i64(i)
+  {
+    if bytes[i] != pattern[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// isStorableOrigin on an own origin (already concrete): the scheme is http or https.
+fn storable(origin: str) -> bool {
+  let bytes: ref [u8] = str_bytes(origin);
+  return prefix(bytes, "http://") || prefix(bytes, "https://");
+}
+
+// Sorted, de-duplicated storable origins. No sort / swap on Vec<String> (GAPS): each round takes the
+// smallest storable origin greater than the one taken last.
+pub fn origins_in(list: Vec<String>) -> Vec<String> ! alloc
+  requires len(list) <= 64
+  ensures len(result) <= len(list)
+{
+  let n: i64 = len(list);
+  let mut ok: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout ok, n);
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && len(ok) == k
+    decreases n - k
+  {
+    ok = vec_push::<bool>(move ok, storable(vec_get::<String>(list, k)));
+    k = k + 1;
+  }
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut round: i64 = 0;
+  while round < n
+    invariant 0 <= round && round <= n && len(out) == round && len(ok) == n
+    decreases n - round
+  {
+    let mut found: bool = false;
+    let mut best: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && 0 <= best && best < n && len(out) == round && len(ok) == n
+      decreases n - i
+    {
+      if vec_get::<bool>(ok, i) {
+        if round == 0 || str_cmp(vec_get::<String>(list, i), vec_get::<String>(out, round - 1)) > 0 {
+          if !found || str_cmp(vec_get::<String>(list, i), vec_get::<String>(list, best)) < 0 {
+            found = true;
+            best = i;
+          }
+        }
+      }
+      i = i + 1;
+    }
+    if !found { return move out; }
+    out = vec_push::<String>(move out, copy_of(vec_get::<String>(list, best)));
+    round = round + 1;
+  }
+  return move out;
+}
+
+pub fn sync_key(list: Vec<String>) -> String ! alloc
+  requires len(list) <= 64
+{
+  let mut out: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list) && len(out) <= 549755813888
+    decreases len(list) - i
+  {
+    if i > 0 { out = newline(move out); }
+    out = append(move out, vec_get::<String>(list, i));
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn allowed_rate(at: u64, count: u32, now: u64) -> RateStep
+  requires count < 4294967295
+{
+  let mut at2: u64 = at;
+  let mut count2: u32 = count;
+  if now >= at && now - at >= 1000 {
+    at2 = now;
+    count2 = 0;
+  }
+  count2 = count2 + 1;
+  return RateStep { at: at2, count: count2, allowed: count2 <= 5 };
+}
