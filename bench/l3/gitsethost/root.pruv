@@ -1,0 +1,200 @@
+pub enum Service { Github, GithubEnterprise, Gitlab, Bitbucket, Azure, Other }
+pub enum Helper { Osxkeychain, Manager, Libsecret, Wincred, Store, Cache, Nothing, Other }
+pub enum CheckResult { HostKey, Other }
+
+pub struct TerminalFacts {
+    participant: bool,
+    has_folder: bool,
+    pane_has_folder: bool,
+    showing_new: bool,
+    has_terminal: bool,
+    has_tree: bool,
+    narrow: bool,
+    pane_count: u32,
+    max_leaves: u32,
+}
+
+pub fn service_of(text: str) -> Service
+  ensures (result == Service::Github) == string_eq(text, "github")
+  ensures (result == Service::GithubEnterprise) == string_eq(text, "github-enterprise")
+  ensures (result == Service::Gitlab) == string_eq(text, "gitlab")
+  ensures (result == Service::Bitbucket) == string_eq(text, "bitbucket")
+  ensures (result == Service::Azure) == string_eq(text, "azure")
+{
+  if string_eq(text, "github") { return Service::Github; }
+  if string_eq(text, "github-enterprise") { return Service::GithubEnterprise; }
+  if string_eq(text, "gitlab") { return Service::Gitlab; }
+  if string_eq(text, "bitbucket") { return Service::Bitbucket; }
+  if string_eq(text, "azure") { return Service::Azure; }
+  return Service::Other;
+}
+
+pub fn helper_of(text: str) -> Helper
+  ensures (result == Helper::Osxkeychain) == string_eq(text, "osxkeychain")
+  ensures (result == Helper::Manager) == string_eq(text, "manager")
+  ensures (result == Helper::Libsecret) == string_eq(text, "libsecret")
+  ensures (result == Helper::Wincred) == string_eq(text, "wincred")
+  ensures (result == Helper::Store) == string_eq(text, "store")
+  ensures (result == Helper::Cache) == string_eq(text, "cache")
+  ensures (result == Helper::Nothing) == string_eq(text, "none")
+{
+  if string_eq(text, "osxkeychain") { return Helper::Osxkeychain; }
+  if string_eq(text, "manager") { return Helper::Manager; }
+  if string_eq(text, "libsecret") { return Helper::Libsecret; }
+  if string_eq(text, "wincred") { return Helper::Wincred; }
+  if string_eq(text, "store") { return Helper::Store; }
+  if string_eq(text, "cache") { return Helper::Cache; }
+  if string_eq(text, "none") { return Helper::Nothing; }
+  return Helper::Other;
+}
+
+pub fn allowed_value(byte: i64, user: bool) -> bool {
+  return (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+      || (byte >= 48 && byte <= 57) || byte == 46 || byte == 45 || (user && byte == 95);
+}
+fn allowed_byte(byte: u8, user: bool) -> bool
+  ensures result == allowed_value(i64(byte), user)
+{
+  return (byte >= 65 && byte <= 90) || (byte >= 97 && byte <= 122)
+      || (byte >= 48 && byte <= 57) || byte == 46 || byte == 45 || (user && byte == 95);
+}
+
+fn text_ok(text: str, user: bool) -> bool
+  ensures result == (len(text) > 0 && (!user || len(text) <= 64)
+    && (forall i in 0..len(text): allowed_value(text[i], user)))
+{
+  if len(text) == 0 || (user && len(text) > 64) { return false; }
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text)
+    invariant forall j in 0..i: allowed_value(text[j], user)
+    decreases len(text) - i
+  {
+    if !allowed_byte(u8(text[i]), user) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn builder(cap: i64) -> String ! alloc
+  requires 0 <= cap && cap <= 1048676
+  ensures len(result) == 0
+{
+  return string_with_capacity(cap);
+}
+
+pub fn login_command(host: str) -> Option<String> ! alloc
+  requires len(host) <= 1048576
+  ensures is_some(result) == (len(host) > 0 && (forall i in 0..len(host): allowed_value(host[i], false)))
+  ensures is_some(result) ==> (len(some_val(result)) >= len("gh auth login --hostname ") && (forall i in 0..len("gh auth login --hostname "): some_val(result)[i] == "gh auth login --hostname "[i]) && len(some_val(result)) == 25 + len(host))
+{
+  if !text_ok(host, false) { return None; }
+  let mut s: String = builder(25 + len(host));
+  s = string_push_str(move s, "gh auth login --hostname ");
+  s = string_push_str(move s, host);
+  return Some(move s);
+}
+
+pub fn web_url(host: str) -> String ! alloc
+  requires len(host) <= 1048576
+  ensures len(result) >= len("https://") && (forall i in 0..len("https://"): result[i] == "https://"[i])
+  ensures string_eq(host, "ssh.dev.azure.com") ==> string_eq(result, "https://dev.azure.com")
+  ensures !string_eq(host, "ssh.dev.azure.com") ==> len(result) == 8 + len(host)
+{
+  let azure: bool = string_eq(host, "ssh.dev.azure.com");
+  let capacity: i64 = if azure { 21 } else { 8 + len(host) };
+  let mut s: String = builder(capacity);
+  s = string_push_str(move s, "https://");
+  if azure {
+    s = string_push_str(move s, "dev.azure.com");
+  } else {
+    s = string_push_str(move s, host);
+  }
+  return move s;
+}
+
+pub fn ssh_page_url(service: Service, host: str) -> Option<String> ! alloc
+  requires len(host) <= 1048576
+  ensures is_some(result) == ((len(host) > 0 && (forall i in 0..len(host): allowed_value(host[i], false))) && (service == Service::Github || service == Service::GithubEnterprise || service == Service::Gitlab || service == Service::Bitbucket))
+  ensures is_some(result) ==> (len(some_val(result)) >= len("https://") && (forall i in 0..len("https://"): some_val(result)[i] == "https://"[i]))
+{
+  if !text_ok(host, false) { return None; }
+  if service == Service::Bitbucket {
+    return Some(string_from("https://bitbucket.org/account/settings/ssh-keys/"));
+  }
+  let suffix: str = match service {
+    Service::Github => "/settings/keys",
+    Service::GithubEnterprise => "/settings/keys",
+    Service::Gitlab => "/-/user_settings/ssh_keys",
+    _ => "",
+  };
+  if len(suffix) == 0 { return None; }
+  let mut s: String = builder(8 + len(host) + len(suffix));
+  s = string_push_str(move s, "https://");
+  s = string_push_str(move s, host);
+  s = string_push_str(move s, suffix);
+  return Some(move s);
+}
+
+pub fn fingerprint_url(service: Service) -> Option<String> ! alloc
+  ensures is_some(result) == (service == Service::Github || service == Service::Gitlab || service == Service::Bitbucket)
+  ensures is_some(result) ==> (len(some_val(result)) >= len("https://") && (forall i in 0..len("https://"): some_val(result)[i] == "https://"[i]))
+{
+  let url: str = match service {
+    Service::Github => "https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints",
+    Service::Gitlab => "https://docs.gitlab.com/user/gitlab_com/",
+    Service::Bitbucket => "https://support.atlassian.com/bitbucket-cloud/docs/configure-ssh-and-two-step-verification/",
+    _ => "",
+  };
+  if len(url) == 0 { return None; }
+  return Some(string_from(url));
+}
+
+fn append_host_key(host: str, user: str, port: Option<i64>) -> String ! alloc
+  requires len(host) <= 1048576 && len(user) <= 64
+  ensures len(result) >= len("ssh -T ") && (forall i in 0..len("ssh -T "): result[i] == "ssh -T "[i])
+{
+  let mut s: String = builder(17 + len(user) + len(host));
+  s = string_push_str(move s, "ssh -T ");
+  match port {
+    Some(p) => {
+      if p >= 1 && p <= 65535 {
+        s = string_push_str(move s, "-p ");
+        s = string_push_int(move s, p);
+        s = string_push_str(move s, " ");
+      }
+    }
+    None => {}
+  }
+  s = string_push_str(move s, user);
+  s = string_push_str(move s, "@");
+  s = string_push_str(move s, host);
+  return move s;
+}
+
+pub fn host_key_command(check: CheckResult, host: str, user: Option<String>, port: Option<i64>) -> Option<String> ! alloc
+  requires len(host) <= 1048576
+  ensures is_some(result) == (check == CheckResult::HostKey && (len(host) > 0 && (forall i in 0..len(host): allowed_value(host[i], false))))
+  ensures is_some(result) ==> (len(some_val(result)) >= len("ssh -T ") && (forall i in 0..len("ssh -T "): some_val(result)[i] == "ssh -T "[i]))
+{
+  if check != CheckResult::HostKey || !text_ok(host, false) { return None; }
+  match user {
+    Some(value) => {
+      if text_ok(value, true) {
+        return Some(append_host_key(host, value, port));
+      }
+    }
+    None => {}
+  }
+  return Some(append_host_key(host, "git", port));
+}
+
+pub fn terminal_openable(f: TerminalFacts) -> bool
+  ensures result == (!f.participant && (f.has_folder || f.pane_has_folder)
+    && ((f.showing_new && !f.has_terminal) || (f.has_tree && !f.narrow && f.pane_count < f.max_leaves)))
+{
+  if f.participant { return false; }
+  if !f.has_folder && !f.pane_has_folder { return false; }
+  if f.showing_new && !f.has_terminal { return true; }
+  return f.has_tree && !f.narrow && f.pane_count < f.max_leaves;
+}
