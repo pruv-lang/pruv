@@ -25,6 +25,8 @@ MUTANTS = (
      "if len(out) == 0 || command != direct"),
 )
 ABI = {"rust": "Vec<i64>", "llvm": "sol::pruv_owned::PruvOwned<i64>"}
+# The LLVM entry record carries its own Tables type (sol::pruv_elements::Tables).
+TABLES = {"rust": "sol::Tables", "llvm": "sol::pruv_elements::Tables"}
 
 
 def command(*args, allowed=(0,), **kwargs):
@@ -83,7 +85,7 @@ def main():
     def build(backend, source, name):
         return common.build(
             g2, run, "rs", backend, source, WORK / backend / name,
-            harness.replace("@WORDS@", ABI[backend]), "keymenu",
+            harness.replace("@WORDS@", ABI[backend]).replace("@TABLES@", TABLES[backend]), "keymenu",
             ["--manifest", str(source.with_name("pruv.json")), "--proof-cache", str(WORK / "proofs")],
         )
 
@@ -112,7 +114,7 @@ def main():
     if args.only != "perf":
         hand_src = WORK / "hand.rs"
         hand_exe = WORK / "hand"
-        hand_src.write_text(harness.replace("@WORDS@", "Vec<i64>"))
+        hand_src.write_text(harness.replace("@WORDS@", "Vec<i64>").replace("@TABLES@", "sol::Tables"))
         command(g2.RUSTC, "-O", "--edition", "2021", "--cfg", "hand_only", hand_src, "-o", hand_exe)
         failed |= not compare(hand_exe, "hand", "hand")
     for backend in ("rust", "llvm"):
