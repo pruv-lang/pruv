@@ -1,1 +1,1 @@
-{"stage":"type","code":"immutable","line":6}
+{"run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["701 751"], "alloc_balance": true}}

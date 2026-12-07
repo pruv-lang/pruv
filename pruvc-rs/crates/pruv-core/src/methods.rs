@@ -390,8 +390,26 @@ impl Resolver<'_> {
                         return Ok(());
                     }
                     let owner = GType::from_key(&ty);
-                    if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse" | "sort_by" | "sort_by_key")
+                    if matches!(owner.name.as_str(), "vec" | "Vec") && m == "swap"
                         && owner.args.len() == 1 && owner.args[0].view_base().is_none()
+                    {
+                        if c.targs.is_some() || c.args.len() != 3 {
+                            return Err(terr(c.line, c.col, "arity", ".swap takes two indices and no type arguments".into(), ""));
+                        }
+                        let receiver = c.args.remove(0);
+                        let local = format!("{}::swap", self.cur_mod);
+                        c.name = if self.fn_ret.contains_key(&local) { local } else { "swap".into() };
+                        for arg in &mut c.args {
+                            let (line, col) = (arg.line(), arg.col());
+                            let index = Expr::Index(Index { line, col, ty: None,
+                                array: Box::new(receiver.clone()), index: Box::new(arg.clone()) });
+                            *arg = Expr::InoutArg(InoutArg { line, col, expr: Box::new(index),
+                                ty: None, post_refine: Vec::new() });
+                        }
+                        return Ok(());
+                    }
+                    if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse" | "sort_by" | "sort_by_key" | "remove" | "insert" | "pop")
+                        && owner.args.len() == 1 && (m == "pop" || owner.args[0].view_base().is_none())
                     {
                         if c.targs.is_some() {
                             return Err(terr(c.line, c.col, "arity", format!(".{m} takes no type arguments"), ""));

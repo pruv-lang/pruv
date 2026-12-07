@@ -28,16 +28,6 @@ fn newer(a: Option<i64>, b: Option<i64>) -> bool
   }
 }
 
-fn put_position(inout order: Vec<Position>, at: i64, index: u32) -> ()
-  requires 0 <= at && at < len(order)
-  ensures len(order) == old(len(order))
-{
-  match vec_at_mut::<Position>(inout order, at) {
-    Some(p) => { p.index = index; }
-    None => {}
-  }
-}
-
 pub fn order_rows(rows: Vec<ScanRow>) -> Vec<Position> ! alloc
   requires len(rows) <= 2000
   ensures len(result) == len(rows)
@@ -59,8 +49,7 @@ pub fn order_rows(rows: Vec<ScanRow>) -> Vec<Position> ! alloc
       let prev: u32 = vec_get::<Position>(order, slot - 1).index;
       if i64(prev) >= len(rows) { break; }
       if !newer(stamp, vec_get::<ScanRow>(rows, i64(prev)).stamp) { break; }
-      put_position(inout order, slot, prev);
-      put_position(inout order, slot - 1, index);
+      swap(inout order[slot], inout order[slot - 1]);
       slot = slot - 1;
     }
     i = i + 1;
@@ -160,18 +149,6 @@ fn take_row(inout src: ScanRow) -> ScanRow ! alloc {
   return ScanRow { id: move id, stamp: src.stamp, other: src.other, broad: src.broad, engines: move engines, name: move name, last_at: move last_at, branch: move branch };
 }
 
-fn write_row(inout dst: ScanRow, take incoming_row: ScanRow) -> () ! alloc {
-  let mut row: ScanRow = move incoming_row;
-  dst.stamp = row.stamp;
-  dst.other = row.other;
-  dst.broad = row.broad;
-  swap(inout dst.id, inout row.id);
-  swap(inout dst.name, inout row.name);
-  swap(inout dst.last_at, inout row.last_at);
-  swap(inout dst.branch, inout row.branch);
-  swap(inout dst.engines, inout row.engines);
-}
-
 fn upsert_one(take rows: Vec<ScanRow>, take row: ScanRow) -> Vec<ScanRow> ! alloc
   requires len(rows) <= 4000
   ensures len(result) == len(rows) || len(result) == len(rows) + 1
@@ -185,10 +162,7 @@ fn upsert_one(take rows: Vec<ScanRow>, take row: ScanRow) -> Vec<ScanRow> ! allo
     i = i + 1;
   }
   if i < len(out) {
-    match vec_at_mut::<ScanRow>(inout out, i) {
-      Some(dst) => { write_row(inout dst, move row); }
-      None => {}
-    }
+    out[i] = move row;
     return move out;
   }
   return vec_push::<ScanRow>(move out, move row);

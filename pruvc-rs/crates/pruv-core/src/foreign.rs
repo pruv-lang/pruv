@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 136] = [
+pub const CATALOG_NAMES: [&str; 139] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -176,6 +176,9 @@ pub const CATALOG_NAMES: [&str; 136] = [
     "string_reserve",
     "string_prepend_char",
     "vec_drain",
+    "vec_remove",
+    "vec_insert",
+    "vec_pop_owned",
     "string_truncate",
     "map_contains",
 ];
@@ -231,7 +234,7 @@ pub fn is_net_op(name: &str) -> bool {
 }
 
 pub fn shadowable_catalog(name: &str) -> bool {
-    matches!(name, "vec_reverse" | "vec_truncate")
+    matches!(name, "vec_reverse" | "vec_truncate" | "vec_remove" | "vec_insert" | "vec_pop")
 }
 
 pub fn is_vec_sort(name: &str) -> bool {
@@ -363,6 +366,18 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
             effects: vec![], tparams: tp_t(),
         },
         // SD-LANG-13 (qwen gap 32): `vec_drain(inout v, a, b)` removes `[a, b)` in place (statement only)
+        "vec_remove" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![inout("v", vec_of(t())), p("i", GType::i64(), false)],
+            ret: t(), effects: vec![], tparams: tp_t(),
+        },
+        "vec_insert" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![inout("v", vec_of(t())), p("i", GType::i64(), false), p("x", t(), true)],
+            ret: GType::unit(), effects: alloc(), tparams: tp_t(),
+        },
+        "vec_pop_owned" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![inout("v", vec_of(t()))],
+            ret: mk_option(t()), effects: vec![], tparams: tp_t(),
+        },
         "vec_drain" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("v", vec_of(t()), false), p("a", GType::i64(), false), p("b", GType::i64(), false)],
             ret: GType::unit(), effects: vec![], tparams: tp_t(),
@@ -1155,6 +1170,7 @@ struct Ownership<'a> {
     partial: bool,
     map_binders: Vec<String>,
     bor: HashSet<String>,
+    inout_vecs: HashSet<String>,
     /// binders of the user-enum match arms being checked (payload views; only owned collection fields are collections)
     arm_bor: Vec<String>,
     /// binders of the value `match` arms being walked (they view the scrutinee; only the move hint reads this)
@@ -1200,6 +1216,8 @@ fn handle_lost(kind: &str, line: i64, col: i64, msg: String) -> PruvError {
 impl<'a> Ownership<'a> {
     fn run(&mut self, f: &Function) -> Res<()> {
         self.bor = f.params.iter().filter(|p| !p.take && (crate::gtype::key_is_collection_owner(&p.ty) || self.aggregates.contains(&p.ty)))
+            .map(|p| p.name.clone()).collect();
+        self.inout_vecs = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty.starts_with("vec<"))
             .map(|p| p.name.clone()).collect();
         self.proc = f
             .params
@@ -1342,6 +1360,16 @@ impl<'a> Ownership<'a> {
                 Ok(Some(st))
             }
             Stmt::Assign(a) => {
+                if let Expr::Call(call) = &a.value {
+                    if call.name == "vec_push" && !self.funcs.contains_key(&call.name)
+                        && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == a.name && m.fields.is_empty()
+                            && m.ty.as_deref().is_some_and(|ty| ty.starts_with("vec<")))
+                        && self.inout_vecs.contains(&a.name) && !st.contains(&a.name)
+                    {
+                        self.consume(&call.args[1], &mut st, "argument")?;
+                        return Ok(Some(st));
+                    }
+                }
                 self.consume(&a.value, &mut st, "assign")?; // the right-hand side is consumed first
                 let mut kind = self.borrowed_handles.get(&a.name);
                 if kind.is_none() && matches!(st.get(&a.name), Some(V::Live) | Some(V::Maybe)) {
@@ -1358,7 +1386,7 @@ impl<'a> Ownership<'a> {
             }
             Stmt::IndexAssign(a) => {
                 self.expr(&a.index, &mut st)?;
-                self.expr(&a.value, &mut st)?;
+                self.consume(&a.value, &mut st, "assign")?;
                 if a.fields.is_empty() {
                     self.use_(&a.name, a.line, a.col, &st)?;
                 } else {
@@ -2308,7 +2336,7 @@ fn ctor_moves<'e>(e: &'e Expr, out: &mut Vec<&'e Move>) {
 pub fn check_ownership(f: &Function, funcs: &Takes, aggregates: &HashSet<String>, enums: &HashSet<String>,
                        variants: &HashMap<(String, String), Vec<String>>) -> Res<()> {
     Ownership {
-        funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
+        funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
         string_error_binders: HashSet::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),
@@ -2874,7 +2902,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 136);
+        assert_eq!(CATALOG_NAMES.len(), 139);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

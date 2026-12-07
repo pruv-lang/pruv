@@ -758,8 +758,9 @@ fn expr_accesses(functions: &HashMap<&str, &Function>, e: &Expr, visit: &mut imp
             }
             // L-gaps 8 (P10-M1): `inout v[i]` (swap/replace of an element) writes the array v
             if let Expr::Index(ix) = &*arg.expr {
-                if let Expr::Var(v) = &*ix.array {
-                    visit(&v.name, &[], Access::Write);
+                let (root, path) = field_place(&ix.array);
+                if let Expr::Var(v) = root {
+                    visit(&v.name, &path, Access::Write);
                 }
             }
             expr_accesses(functions, &arg.expr, visit);

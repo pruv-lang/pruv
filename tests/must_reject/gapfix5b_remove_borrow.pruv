@@ -1,0 +1,5 @@
+fn f(inout v: Vec<String>) -> i64 ! alloc requires len(v) == 1 {
+  let view: ref str = vec_get::<String>(v, 0);
+  let x: String = vec_remove::<String>(inout v, 0);
+  return len(view);
+}

@@ -1,0 +1,72 @@
+// GAPFIX5B-A1 (b): `match v.pop()` over an enum element with owned data (a Vec payload) reads the popped value after
+// the statement temporaries are released; the payload must stay alive for the arms and be dropped once. The noise
+// vectors have the payload's buffer size, so a released payload buffer is reused and a stale read shows other values.
+enum Tree { Leaf(n: i64), Branch(children: Vec<Tree>) }
+
+fn leaves(n: i64, base: i64) -> Vec<Tree> ! alloc
+  requires 0 <= n && n <= 4 && 1 <= base && base <= 10
+  ensures len(result) == n
+{
+  let mut out: Vec<Tree> = vec_new::<Tree>();
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n && len(out) == i decreases n - i {
+    out = vec_push::<Tree>(move out, Tree::Leaf(base * (i + 1)));
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn first_leaf(t: Tree) -> i64 {
+  match t {
+    Tree::Leaf(n) => { return n; }
+    Tree::Branch(children) => {
+      if len(children) == 0 { return -1; }
+      match vec_get::<Tree>(children, 0) {
+        Tree::Leaf(n) => { return n; }
+        Tree::Branch(inner) => { return 0 - len(inner); }
+      }
+    }
+  }
+}
+
+fn reset(inout v: Vec<Tree>) -> () ! alloc ensures len(v) == 0 {
+  v = vec_new::<Tree>();
+}
+
+// pop across a call boundary
+fn take_last(inout v: Vec<Tree>) -> i64 ! alloc, io ensures len(v) <= len(old(v)) {
+  match v.pop() {
+    Some(t) => {
+      let noise: Vec<Tree> = leaves(2, 7);
+      print(len(noise));
+      return first_leaf(t);
+    }
+    None => { return 0; }
+  }
+}
+
+pub fn run() -> () ! io, alloc {
+  let mut v: Vec<Tree> = vec_new::<Tree>();
+  v = vec_push::<Tree>(move v, Tree::Leaf(1));
+  v = vec_push::<Tree>(move v, Tree::Branch(leaves(3, 10)));
+  match v.pop() {
+    Some(t) => {
+      let noise: Vec<Tree> = leaves(3, 7);
+      match t {
+        Tree::Branch(children) => { print(len(children)); print(first_leaf(vec_get::<Tree>(children, 2))); }
+        Tree::Leaf(n) => { print(n); }
+      }
+      print(len(noise));
+    }
+    None => { print(0); }
+  }
+  v = vec_push::<Tree>(move v, Tree::Branch(leaves(2, 10)));
+  print(take_last(inout v));
+  print(take_last(inout v));
+  print(take_last(inout v));
+  print(len(v));
+  v = vec_push::<Tree>(move v, Tree::Branch(leaves(1, 10)));
+  // whole reassignment across a call boundary drops the old elements
+  reset(inout v);
+  print(len(v));
+}

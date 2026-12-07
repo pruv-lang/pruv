@@ -1,0 +1,175 @@
+// R-6z2-5 runtime (GAPFIX-5L): long comparator / keyed sorts take the merge path (more than 20 elements; the scratch
+// buffer is on the stack up to 4 KiB, on the heap beyond). Checks order, stability (ids rise within equal keys) and
+// that the result is a permutation (the ids sum to 0 + 1 + ... + n - 1).
+struct Item { k: i64, id: i64 }
+struct Tag { k: i64, name: String, id: i64 }
+
+fn item_key(e: Item) -> i64 { return e.k; }
+
+fn item_desc(a: Item, b: Item) -> i64 {
+  if a.k < b.k { return 1; }
+  if a.k > b.k { return -1; }
+  return 0;
+}
+
+fn tag_key(e: Tag) -> i64 { return e.k; }
+
+fn int_cmp(a: i64, b: i64) -> i64 {
+  if a < b { return -1; }
+  if a > b { return 1; }
+  return 0;
+}
+
+fn bool_key(x: bool) -> i64 {
+  if x { return 1; }
+  return 0;
+}
+
+fn clamp(x: i64) -> i64 ensures 0 <= result && result < 10000 {
+  if x >= 0 && x < 10000 { return x; }
+  return 0;
+}
+
+fn items(n: i64, m: i64) -> Vec<Item> ! alloc
+  requires 0 <= n && n <= 5000 && 1 <= m && m <= 1000
+  ensures len(result) == n
+{
+  let mut v: Vec<Item> = vec_new::<Item>();
+  for i in 0..n invariant len(v) == i {
+    v = vec_push::<Item>(move v, Item { k: (i * 7919) % m, id: i });
+  }
+  return move v;
+}
+
+// every id in 0..n appears exactly once (a full permutation check, not only a sum)
+fn ids_ok(ids: Vec<i64>) -> bool ! alloc
+  requires len(ids) <= 5000
+{
+  let n: i64 = len(ids);
+  let mut seen: Vec<bool> = vec_new::<bool>();
+  for i in 0..n invariant len(seen) == i {
+    seen = vec_push::<bool>(move seen, false);
+  }
+  let mut ok: bool = true;
+  for i in 0..n invariant len(seen) == n {
+    let x: i64 = vec_get::<i64>(ids, i);
+    if x < 0 || x >= n { ok = false; } else {
+      if vec_get::<bool>(seen, x) { ok = false; }
+      seen[x] = true;
+    }
+  }
+  return ok;
+}
+
+// keyed ascending (desc false) or comparator descending (desc true)
+fn check_items(v: Vec<Item>, desc: bool) -> bool ! alloc
+  requires len(v) <= 5000
+{
+  let n: i64 = len(v);
+  let mut ok: bool = true;
+  let mut sum: i64 = 0;
+  let mut ids: Vec<i64> = vec_new::<i64>();
+  for i in 0..n invariant 0 <= sum && sum <= i * 10000 && len(ids) == i {
+    let x: Item = vec_get::<Item>(v, i);
+    sum = sum + clamp(x.id);
+    ids = vec_push::<i64>(move ids, x.id);
+    if i > 0 {
+      let p: Item = vec_get::<Item>(v, i - 1);
+      if p.k == x.k {
+        if p.id >= x.id { ok = false; }
+      } else {
+        if desc {
+          if p.k < x.k { ok = false; }
+        } else {
+          if p.k > x.k { ok = false; }
+        }
+      }
+    }
+  }
+  return ok && sum == n * (n - 1) / 2 && ids_ok(ids);
+}
+
+fn check_tags(v: Vec<Tag>) -> bool ! alloc
+  requires len(v) <= 5000
+{
+  let n: i64 = len(v);
+  let mut ok: bool = true;
+  let mut sum: i64 = 0;
+  let mut ids: Vec<i64> = vec_new::<i64>();
+  for i in 0..n invariant 0 <= sum && sum <= i * 10000 && len(ids) == i {
+    let xk: i64 = vec_get::<Tag>(v, i).k;
+    let xi: i64 = vec_get::<Tag>(v, i).id;
+    sum = sum + clamp(xi);
+    ids = vec_push::<i64>(move ids, xi);
+    if len(vec_get::<Tag>(v, i).name) != 1 + clamp(xi) % 2 { ok = false; }
+    if i > 0 {
+      let pk: i64 = vec_get::<Tag>(v, i - 1).k;
+      let pi: i64 = vec_get::<Tag>(v, i - 1).id;
+      if pk > xk || pk == xk && pi >= xi { ok = false; }
+    }
+  }
+  return ok && sum == n * (n - 1) / 2 && ids_ok(ids);
+}
+
+pub fn keyed_items(n: i64, m: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000 && 1 <= m && m <= 1000
+{
+  let mut v: Vec<Item> = items(n, m);
+  v.sort_by_key(item_key);
+  return len(v) == n && check_items(v, false);
+}
+
+pub fn desc_items(n: i64, m: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000 && 1 <= m && m <= 1000
+{
+  let mut v: Vec<Item> = items(n, m);
+  vec_sort_by::<Item>(inout v, item_desc);
+  return len(v) == n && check_items(v, true);
+}
+
+pub fn keyed_tags(n: i64, m: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000 && 1 <= m && m <= 1000
+{
+  let mut v: Vec<Tag> = vec_new::<Tag>();
+  for i in 0..n invariant len(v) == i {
+    let s: String = if i % 2 == 0 { string_from("a") } else { string_from("bc") };
+    v = vec_push::<Tag>(move v, Tag { k: (i * 31) % m, name: move s, id: i });
+  }
+  v.sort_by_key(tag_key);
+  return len(v) == n && check_tags(v);
+}
+
+// ints that are already sorted, reversed, or mixed; the result must ascend
+pub fn ints(n: i64, shape: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000 && 0 <= shape && shape <= 2
+{
+  let mut v: Vec<i64> = vec_new::<i64>();
+  for i in 0..n invariant len(v) == i {
+    let x: i64 = if shape == 0 { i } else { if shape == 1 { n - i } else { (i * 7919) % 101 } };
+    v = vec_push::<i64>(move v, x);
+  }
+  vec_sort_by::<i64>(inout v, int_cmp);
+  let mut ok: bool = len(v) == n;
+  for i in 1..n invariant true {
+    if i < len(v) && vec_get::<i64>(v, i - 1) > vec_get::<i64>(v, i) { ok = false; }
+  }
+  return ok;
+}
+
+pub fn bools(n: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000
+{
+  let mut v: Vec<bool> = vec_new::<bool>();
+  let mut trues: i64 = 0;
+  for i in 0..n invariant len(v) == i && 0 <= trues && trues <= i {
+    let b: bool = i % 3 == 1;
+    if b { trues = trues + 1; }
+    v = vec_push::<bool>(move v, b);
+  }
+  v.sort_by_key(bool_key);
+  let mut ok: bool = len(v) == n;
+  for i in 0..n invariant true {
+    if i < len(v) && vec_get::<bool>(v, i) != (i >= n - trues) { ok = false; }
+  }
+  return ok;
+}

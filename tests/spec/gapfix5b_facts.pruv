@@ -1,0 +1,51 @@
+// spec: R-6e-33 accept
+struct D { n: i64, tag: String }
+struct Boxed { v: Vec<D>, sibling: i64 }
+
+fn edit(inout s: Boxed) -> i64 ! alloc
+  requires len(s.v) == 3 && s.v[0].n == 10 && s.v[1].n == 20 && s.v[2].n == 30
+  ensures len(s.v) == 2 && s.sibling == old(s).sibling && result == 40
+{
+  s.v.swap(0, 2);
+  assert s.v[0].n == 30 && s.v[2].n == 10;
+  let old_d: D = replace(inout s.v[0], D { n: 40, tag: string_from("a") });
+  assert old_d.n == 30;
+  s.v[1] = D { n: 50, tag: string_from("b") };
+  let removed: D = vec_remove::<D>(inout s.v, 0);
+  assert len(s.v) == 2 && s.v[0].n == 50 && s.v[1].n == 10;
+  s.v.insert(1, D { n: 60, tag: string_from("c") });
+  assert len(s.v) == 3 && s.v[0].n == 50 && s.v[1].n == 60 && s.v[2].n == 10;
+  match s.v.pop() {
+    Some(last) => { assert last.n == 10 && len(s.v) == 2 && s.v[1].n == 60; }
+    None => { assert false; }
+  }
+  return removed.n;
+}
+
+fn exchange(inout v: Vec<i64>, inout w: Vec<i64>) -> i64 ! alloc
+  requires len(v) == 5 && len(w) == 0
+  ensures len(v) == 0 && len(w) == 0 && result == 5
+{
+  swap(inout v, inout w);
+  let prior: Vec<i64> = replace(inout w, vec_new::<i64>());
+  return len(prior);
+}
+
+pub fn run() -> () ! io, alloc {
+  let mut s: Boxed = Boxed { v: vec_new::<D>(), sibling: 1 };
+  s.v = vec_push::<D>(move s.v, D { n: 10, tag: string_from("x") });
+  s.v = vec_push::<D>(move s.v, D { n: 20, tag: string_from("y") });
+  s.v = vec_push::<D>(move s.v, D { n: 30, tag: string_from("z") });
+  print(edit(inout s));
+  print(s.sibling);
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 1);
+  v = vec_push::<i64>(move v, 2);
+  v = vec_push::<i64>(move v, 3);
+  v = vec_push::<i64>(move v, 4);
+  v.insert(2, 9);
+  assert len(v) == 5 && v[1] == 2 && v[2] == 9 && v[3] == 3 && v[4] == 4;
+  print(vec_get::<i64>(v, 2));
+  let mut w: Vec<i64> = vec_new::<i64>();
+  print(exchange(inout v, inout w));
+}

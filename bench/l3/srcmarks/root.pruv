@@ -84,44 +84,6 @@ pub fn drop_source(take s: Sources, session: str, attachment: str) -> Sources {
   return move v;
 }
 
-// Moves row `from` into slot `to` (to < from) without copying text; the old row at `to` is dropped.
-fn move_row(inout rows: Vec<SourceRow>, from: usize, to: usize) -> () ! alloc
-  requires to < from && from < len(rows)
-  ensures len(rows) == len(old(rows))
-{
-  let mut session: String = string_new();
-  let mut attachment: String = string_new();
-  let mut tab_id: String = string_new();
-  let mut url: String = string_new();
-  let mut title: String = string_new();
-  let mut kind: SourceKind = SourceKind::Tab;
-  let mut mark: SourceMark = SourceMark::Unmarked;
-  match vec_at_mut::<SourceRow>(inout rows, i64(from)) {
-    Some(slot) => {
-      session = replace(inout slot.session, string_new());
-      attachment = replace(inout slot.attachment, string_new());
-      tab_id = replace(inout slot.tab_id, string_new());
-      url = replace(inout slot.url, string_new());
-      title = replace(inout slot.title, string_new());
-      kind = slot.kind;
-      mark = slot.mark;
-    }
-    None => {}
-  }
-  match vec_at_mut::<SourceRow>(inout rows, i64(to)) {
-    Some(slot) => {
-      slot.session = move session;
-      slot.attachment = move attachment;
-      slot.tab_id = move tab_id;
-      slot.url = move url;
-      slot.title = move title;
-      slot.kind = kind;
-      slot.mark = mark;
-    }
-    None => {}
-  }
-}
-
 fn listed(list: Vec<String>, text: str) -> bool {
   let n: usize = len(list);
   let mut k: usize = 0;
@@ -147,7 +109,7 @@ pub fn prune_sources(take s: Sources, session: str, live: LiveIds) -> Sources ! 
   {
     if !string_eq(vec_get::<SourceRow>(v.rows, j).session, session)
       || listed(live.ids, vec_get::<SourceRow>(v.rows, j).attachment) {
-      if w < j { move_row(inout v.rows, j, w); }
+      if w < j { v.rows.swap(w, j); }
       w = w + 1;
     }
     j = j + 1;
@@ -167,7 +129,7 @@ pub fn prune_closed(take s: Sources, live_sessions: LiveIds) -> Sources ! alloc 
     decreases n - j
   {
     if listed(live_sessions.ids, vec_get::<SourceRow>(v.rows, j).session) {
-      if w < j { move_row(inout v.rows, j, w); }
+      if w < j { v.rows.swap(w, j); }
       w = w + 1;
     }
     j = j + 1;

@@ -1,5 +1,27 @@
-// spec: R-6z2-5 reject
-fn key(x: i64) -> i64 { return x; }
-fn sort(inout v: Vec<i64>) -> () {
-  v.sort_by_key(key);
+// spec: R-6z2-5 accept
+// GAPFIX-5L: both comparator sorts lower on LLVM as on Rust (stable, direct callback calls).
+fn desc(a: i64, b: i64) -> i64 {
+  if a > b { return -1; }
+  if a < b { return 1; }
+  return 0;
+}
+
+fn last_digit(x: i64) -> i64 {
+  if x >= 0 { return x % 10; }
+  return 0;
+}
+
+pub fn run() -> bool ! alloc {
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, 25);
+  v = vec_push::<i64>(move v, 3);
+  v = vec_push::<i64>(move v, 14);
+  v = vec_push::<i64>(move v, 3);
+  v = vec_push::<i64>(move v, 7);
+  v.sort_by(desc);
+  let first: bool = vec_get::<i64>(v, 0) == 25 && vec_get::<i64>(v, 1) == 14 && vec_get::<i64>(v, 2) == 7
+    && vec_get::<i64>(v, 3) == 3 && vec_get::<i64>(v, 4) == 3;
+  vec_sort_by_key::<i64>(inout v, last_digit);
+  return first && vec_get::<i64>(v, 0) == 3 && vec_get::<i64>(v, 1) == 3 && vec_get::<i64>(v, 2) == 14
+    && vec_get::<i64>(v, 3) == 25 && vec_get::<i64>(v, 4) == 7;
 }

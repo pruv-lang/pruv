@@ -1,0 +1,36 @@
+// GAPFIX5B-A1 (a): temporaries made while evaluating the value of an element write (insert, replace, `v[i] = e`,
+// push into an inout vector) are dropped once, on both back ends (alloc_balance on LLVM).
+struct D { n: i64, tag: String }
+
+fn mk(n: i64) -> D ! alloc requires 0 <= n && n <= 100 ensures result.n == n {
+  return D { n: n, tag: string_from("t") };
+}
+
+fn pick(n: i64) -> String ! alloc {
+  if n == 1 { return string_from("bb"); }
+  return string_from("c");
+}
+
+pub fn run() -> () ! io, alloc {
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v.insert(0, len(alloc(1, 0)));
+  vec_insert::<i64>(inout v, 1, len(alloc(3, 0)) + len(string_from("ab")));
+  let old: i64 = replace(inout v[0], len(alloc(5, 0)));
+  v[1] = len(alloc(7, 0));
+  v = vec_push::<i64>(move v, len(alloc(9, 0)));
+  print(old);
+  print(vec_get::<i64>(v, 0) + vec_get::<i64>(v, 1) + vec_get::<i64>(v, 2));
+
+  let mut ds: Vec<D> = vec_new::<D>();
+  ds.insert(0, mk(len(alloc(2, 0))));
+  ds.insert(1, D { n: len(alloc(4, 0)), tag: string_from("x") });
+  let before: D = replace(inout ds[0], mk(len(alloc(6, 0))));
+  ds[1] = mk(len(alloc(8, 0)));
+  print(before.n);
+  print(vec_get::<D>(ds, 0).n + vec_get::<D>(ds, 1).n);
+
+  let mut text: Vec<String> = vec_new::<String>();
+  text.insert(0, string_from("a"));
+  text.insert(0, pick(len(alloc(1, 0))));
+  print(len(vec_get::<String>(text, 0)) + len(vec_get::<String>(text, 1)));
+}

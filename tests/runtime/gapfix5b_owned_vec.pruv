@@ -1,0 +1,85 @@
+struct D { n: i64, tag: String }
+
+fn sw(inout v: Vec<D>, take d: D) -> i64 requires len(v) == 2
+  ensures len(v) == 2 && v[1].n == old(v)[0].n && result == old(v)[1].n
+{
+  swap(inout v[0], inout v[1]);
+  let before: D = replace(inout v[0], move d);
+  return before.n;
+}
+
+fn edit_text(inout v: Vec<String>) -> i64 ! alloc requires len(v) == 2
+  ensures len(v) == 2 && result == len(old(v)[1]) && len(v[0]) == 3
+{
+  v.swap(0, 1);
+  let before: String = replace(inout v[0], string_from("new"));
+  return len(before);
+}
+
+fn add_int(inout v: Vec<i64>, x: i64) -> () ! alloc
+  requires len(v) < 1000 ensures len(v) == len(old(v)) + 1 && v[len(v) - 1] == x
+{
+  v = vec_push::<i64>(move v, x);
+}
+
+fn add_text(inout v: Vec<String>) -> () ! alloc requires len(v) < 1000
+  ensures len(v) == len(old(v)) + 1 && len(v[len(v) - 1]) == 2
+{
+  v = vec_push::<String>(move v, string_from("ab"));
+}
+
+fn add_record(inout v: Vec<D>, n: i64) -> () ! alloc requires len(v) < 1000
+  ensures len(v) == len(old(v)) + 1 && v[len(v) - 1].n == n
+{
+  v = vec_push::<D>(move v, D { n: n, tag: string_from("tag") });
+}
+
+fn reset(inout v: Vec<String>) -> () ! alloc ensures len(v) == 0 {
+  v = vec_new::<String>();
+}
+
+pub fn run() -> () ! io, alloc {
+  let mut records: Vec<D> = vec_new::<D>();
+  add_record(inout records, 10);
+  add_record(inout records, 20);
+  print(sw(inout records, D { n: 30, tag: string_from("aa") }));
+  records.swap(0, 1);
+  let previous: D = replace(inout records[0], D { n: 40, tag: string_from("bbb") });
+  print(previous.n);
+  replace(inout records[1], D { n: 45, tag: string_from("unused old value") });
+  records[1] = D { n: 50, tag: string_from("c") };
+  let removed: D = vec_remove::<D>(inout records, 0);
+  print(removed.n);
+  records.insert(0, D { n: 60, tag: string_from("dd") });
+  let first: D = records.remove(0);
+  print(first.n);
+  match records.pop() {
+    Some(last) => { print(last.n); }
+    None => { print(0); }
+  }
+
+  let mut text: Vec<String> = vec_new::<String>();
+  add_text(inout text);
+  add_text(inout text);
+  print(edit_text(inout text));
+  swap(inout text[0], inout text[1]);
+  let old_text: String = replace(inout text[0], string_from("x"));
+  print(len(old_text));
+  text[0] = string_from("four");
+  vec_insert::<String>(inout text, 1, string_from("a"));
+  let shifted: String = vec_remove::<String>(inout text, 0);
+  print(len(shifted));
+  match vec_pop::<String>(inout text) {
+    Some(s) => { print(len(s)); }
+    None => { print(0); }
+  }
+  reset(inout text);
+  match text.pop() {
+    Some(s) => { print(len(s)); }
+    None => { print(len(text)); }
+  }
+
+  let mut ints: Vec<i64> = vec_new::<i64>();
+  add_int(inout ints, 42);
+  print(vec_remove::<i64>(inout ints, 0));
+}

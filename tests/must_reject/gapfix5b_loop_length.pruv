@@ -1,0 +1,12 @@
+fn f(inout v: Vec<i64>, go: bool) -> i64 ! alloc requires len(v) == 1 {
+  let last: i64 = len(v) - 1;
+  let mut count: i64 = 0;
+  while go && count < 1 && len(v) < 1000
+    invariant 0 <= count && count <= 1
+    decreases 1 - count
+  {
+    v.insert(0, 7);
+    count = count + 1;
+  }
+  return vec_get::<i64>(v, last);
+}
