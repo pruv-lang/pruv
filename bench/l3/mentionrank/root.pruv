@@ -1,0 +1,247 @@
+pub enum Kind { Chat, File, Tab, Mcp, Terminal, Changes, Note }
+pub enum Auth { NoAuth, SignedOut, SigningIn, SignedIn, NeedsLogin }
+pub enum AuthState { SignedOut, SigningIn, SignedIn, NeedsLogin }
+pub struct Sess { id: String, title: String, updated_ms: i64, score: Option<i64> }
+pub struct ChatItem { name: String, path: String, id: String }
+pub struct MTab { id: String, title: String, host: String, url: String, shown: bool, last_used: i64, score: Option<i64> }
+pub struct TabItem { name: String, path: String, id: String, host: String, url: String, shown: bool, last_used: i64 }
+pub struct Srv { id: String, label: String, score: Option<i64>, auth: Auth }
+pub struct McpItem { name: String, id: String, login: bool }
+pub struct ItemFacts { has_source: bool, source: Kind, has_more: bool, more: Kind, chat: bool, tab: bool, mcp: bool }
+pub struct Hidden { chat: bool, file: bool, tab: bool, mcp: bool, terminal: bool, changes: bool, note: bool }
+pub struct PickRow { all: bool, kind: Kind }
+
+fn eligible(score: Option<i64>) -> bool {
+  return match score { Some(value) => value >= 0, None => false };
+}
+
+fn descending(a: i64, b: i64) -> i64 {
+  if a > b { return -1; }
+  if a < b { return 1; }
+  return 0;
+}
+
+fn by_score(a: Option<i64>, b: Option<i64>) -> i64 {
+  match a {
+    Some(left) => {
+      match b {
+        Some(right) => { return descending(left, right); }
+        None => { return -1; }
+      }
+    }
+    None => {
+      match b {
+        Some(_) => { return 1; }
+        None => { return 0; }
+      }
+    }
+  }
+}
+
+fn chat_rank(a: Sess, b: Sess) -> i64 {
+  let rank: i64 = by_score(a.score, b.score);
+  if rank != 0 { return rank; }
+  return descending(a.updated_ms, b.updated_ms);
+}
+
+fn tab_rank(a: MTab, b: MTab) -> i64 {
+  let rank: i64 = by_score(a.score, b.score);
+  if rank != 0 { return rank; }
+  return descending(a.last_used, b.last_used);
+}
+
+fn shown_first(a: MTab, b: MTab) -> i64 {
+  if a.shown {
+    if b.shown { return 0; }
+    return -1;
+  }
+  if b.shown { return 1; }
+  return descending(a.last_used, b.last_used);
+}
+
+fn server_rank(a: Srv, b: Srv) -> i64 { return by_score(a.score, b.score); }
+
+fn end_index(limit: Option<i64>, fallback: i64, count: i64) -> i64
+  requires count >= 0
+  ensures 0 <= result && result <= count
+{
+  let end: i64 = match limit { Some(value) => value, None => fallback };
+  if end < 0 {
+    if end <= 0 - count { return 0; }
+    return count + end;
+  }
+  if end < count { return end; }
+  return count;
+}
+
+fn chat_eligible(row: Sess, has_current: bool, current: str) -> bool {
+  return eligible(row.score) && !(has_current && string_eq(row.id, current));
+}
+
+fn own(text: str) -> String ! alloc { return string_from(text); }
+
+fn chat_path(title: str, untitled: str) -> String ! alloc {
+  if len(title) == 0 { return string_from(untitled); }
+  return own(title);
+}
+
+pub fn chat_items(take rows: Vec<Sess>, has_current: bool, current: str, tokens: bool, limit: Option<i64>, untitled: str) -> Vec<ChatItem> ! alloc
+  requires len(rows) <= 5000
+  ensures len(result) <= 5000
+{
+  let mut sorted: Vec<Sess> = move rows;
+  vec_sort_by::<Sess>(inout sorted, chat_rank);
+  let mut count: i64 = 0;
+  for i in 0..len(sorted)
+    invariant 0 <= count && count <= i
+  {
+    if chat_eligible(vec_get::<Sess>(sorted, i), has_current, current) { count = count + 1; }
+  }
+  let mut fallback: i64 = 5;
+  if tokens { fallback = 8; }
+  let end: i64 = end_index(limit, fallback, count);
+  let mut out: Vec<ChatItem> = vec_new::<ChatItem>();
+  vec_reserve::<ChatItem>(inout out, end);
+  for i in 0..len(sorted)
+    invariant len(out) <= end
+  {
+    if len(out) >= end { break; }
+    let row: ref Sess = vec_get::<Sess>(sorted, i);
+    if chat_eligible(row, has_current, current) {
+      out = vec_push::<ChatItem>(move out, ChatItem {
+        name: own(row.title), path: chat_path(row.title, untitled), id: own(row.id)
+      });
+    }
+  }
+  return move out;
+}
+
+fn tab_path(title: str, host: str, url: str) -> String ! alloc {
+  if len(title) != 0 { return own(title); }
+  if len(host) != 0 { return own(host); }
+  return own(url);
+}
+
+pub fn tab_items(take rows: Vec<MTab>, has_current: bool, tokens: bool, limit: Option<i64>) -> Vec<TabItem> ! alloc
+  requires len(rows) <= 500
+  ensures !has_current ==> len(result) == 0
+{
+  let mut out: Vec<TabItem> = vec_new::<TabItem>();
+  if !has_current { return move out; }
+  let mut sorted: Vec<MTab> = move rows;
+  let mut count: i64 = len(sorted);
+  let mut fallback: i64 = 4;
+  if tokens {
+    fallback = 8;
+    vec_sort_by::<MTab>(inout sorted, tab_rank);
+    count = 0;
+    for i in 0..len(sorted)
+      invariant 0 <= count && count <= i
+    {
+      if eligible(vec_get::<MTab>(sorted, i).score) { count = count + 1; }
+    }
+  } else {
+    vec_sort_by::<MTab>(inout sorted, shown_first);
+  }
+  let end: i64 = end_index(limit, fallback, count);
+  vec_reserve::<TabItem>(inout out, end);
+  for i in 0..len(sorted)
+    invariant len(out) <= end
+  {
+    if len(out) >= end { break; }
+    let row: ref MTab = vec_get::<MTab>(sorted, i);
+    out = vec_push::<TabItem>(move out, TabItem {
+      name: own(row.title), path: tab_path(row.title, row.host, row.url),
+      id: own(row.id), host: own(row.host), url: own(row.url),
+      shown: row.shown, last_used: row.last_used
+    });
+  }
+  return move out;
+}
+
+// Login predicate copied from mentionnote/root.pruv.
+pub fn mcp_login(auth: Option<AuthState>) -> bool {
+  match auth {
+    Some(state) => {
+      match state {
+        AuthState::SignedIn => { return false; }
+        AuthState::SigningIn => { return false; }
+        _ => { return true; }
+      }
+    }
+    None => { return false; }
+  }
+}
+
+fn login_auth(auth: Auth) -> Option<AuthState> {
+  return match auth {
+    Auth::NoAuth => None,
+    Auth::SignedOut => Some(AuthState::SignedOut),
+    Auth::SigningIn => Some(AuthState::SigningIn),
+    Auth::SignedIn => Some(AuthState::SignedIn),
+    Auth::NeedsLogin => Some(AuthState::NeedsLogin)
+  };
+}
+
+pub fn mcp_items(take servers: Vec<Srv>, tokens: bool) -> Vec<McpItem> ! alloc
+  requires len(servers) <= 64
+  ensures tokens ==> len(result) <= 8
+{
+  let mut sorted: Vec<Srv> = move servers;
+  vec_sort_by::<Srv>(inout sorted, server_rank);
+  let mut out: Vec<McpItem> = vec_new::<McpItem>();
+  let cap: i64 = end_index(None::<i64>, 8, len(sorted));
+  if tokens { vec_reserve::<McpItem>(inout out, cap); }
+  else { vec_reserve::<McpItem>(inout out, len(sorted)); }
+  for i in 0..len(sorted)
+    invariant tokens ==> len(out) <= 8
+    invariant len(out) <= i
+  {
+    if tokens && len(out) >= 8 { break; }
+    let row: ref Srv = vec_get::<Srv>(sorted, i);
+    if !eligible(row.score) { break; }
+    out = vec_push::<McpItem>(move out, McpItem {
+      name: own(row.label), id: own(row.id), login: mcp_login(login_auth(row.auth))
+    });
+  }
+  return move out;
+}
+
+pub fn item_kind(item: ItemFacts) -> Kind {
+  if item.has_source { return item.source; }
+  if item.has_more { return item.more; }
+  if item.chat { return Kind::Chat; }
+  if item.tab { return Kind::Tab; }
+  if item.mcp { return Kind::Mcp; }
+  return Kind::File;
+}
+
+pub fn available_picks(hidden: Hidden, has_folder: bool, has_tabs: bool, has_mcp: bool) -> Vec<PickRow> ! alloc
+  ensures 1 <= len(result) && len(result) <= 8
+  ensures result[0].all
+{
+  let mut out: Vec<PickRow> = vec_new::<PickRow>();
+  out = vec_push::<PickRow>(move out, PickRow { all: true, kind: Kind::Chat });
+  if !hidden.chat {
+    out = vec_push::<PickRow>(move out, PickRow { all: false, kind: Kind::Chat });
+  }
+  if !hidden.file && has_folder {
+    out = vec_push::<PickRow>(move out, PickRow { all: false, kind: Kind::File });
+  }
+  if !hidden.tab && has_tabs {
+    out = vec_push::<PickRow>(move out, PickRow { all: false, kind: Kind::Tab });
+  }
+  if !hidden.mcp && has_mcp {
+    out = vec_push::<PickRow>(move out, PickRow { all: false, kind: Kind::Mcp });
+  }
+  if !hidden.terminal {
+    out = vec_push::<PickRow>(move out, PickRow { all: false, kind: Kind::Terminal });
+  }
+  if !hidden.changes {
+    out = vec_push::<PickRow>(move out, PickRow { all: false, kind: Kind::Changes });
+  }
+  if !hidden.note {
+    out = vec_push::<PickRow>(move out, PickRow { all: false, kind: Kind::Note });
+  }
+  return move out;
+}
