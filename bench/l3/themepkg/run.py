@@ -35,6 +35,8 @@ def lair_dir(copy, scratch):
 
 BACKENDS = ("rust", "llvm")
 MUTANTS = (
+    ("range_sort_missing", "    vec_sort_by_key::<ZipRange>(inout ranges, start_key);\n", ""),
+    ("range_sort_descending", "return i64(range.start);", "return -i64(range.start);"),
     ("image_extension", 'text_is(ext, "jpg")', 'text_is(ext, "jpeg")'),
     ("font_extension", 'text_is(ext, "woff2")', 'text_is(ext, "woff")'),
     ("signature_dot", 'b != 46 {', 'b != 43 {'),

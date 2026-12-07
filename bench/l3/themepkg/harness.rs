@@ -94,9 +94,7 @@ fn rows(input: &[hand::FileRow]) -> Records<PruvFileRow> {
 fn read_pruv(data: &[u8]) -> Result<Records<PruvZipEntry>, sol::Failure> {
     if let Some(error) = sol::zip_failure(data) { return Err(error); }
     let ranges = sol::zip_ranges(data);
-    let mut ranges = ranges.as_slice().to_vec();
-    ranges.sort_by_key(|range| range.start);
-    if ranges.windows(2).any(|pair| pair[1].start < pair[0].end) { return Err(sol::Failure::BadZip); }
+    if ranges.as_slice().windows(2).any(|pair| pair[1].start < pair[0].end) { return Err(sol::Failure::BadZip); }
     Ok(sol::zip_entries(data))
 }
 #[cfg(not(hand_only))]
