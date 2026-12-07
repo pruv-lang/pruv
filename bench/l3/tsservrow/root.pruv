@@ -1,0 +1,283 @@
+pub enum TsPhase { Missing, Stopped, NeedsLogin, NeedsMachineAuth, Ready, On, Conflict, NeedsApproval, Denied, Error }
+
+pub enum RowKind { Known, Reading, Unknown }
+
+pub enum CopyKind { Nothing, Command, OffCommand, Hint }
+
+pub enum Guard { Blocked, Allowed, Force }
+
+pub enum Why { Free, Locked, Waiting, Held }
+
+pub enum ItemKind { Missing, Stopped, NeedsLogin, NeedsMachineAuth, Ready, ReadyAddress, On, OnNoAddress, NotOwned, Detail, Conflict, CommandBox, NeedsApproval, Denied, DeniedNoHint, Error, ErrorDetail, HumanBox, Download, Start, SignIn, Admin, TurnOn, TurnOff, OpenOnPort, Approval, Reopen, Quit, Copy, Reread }
+
+pub struct TsState {
+    has: bool,
+    phase: TsPhase,
+    serve_port: Option<i64>,
+    owned: Option<bool>,
+    suggested_port: Option<i64>,
+    https_allowed: Option<bool>,
+    address: Option<String>,
+    command: String,
+    off_command: String,
+    existing_proxy: Option<String>,
+    approval_url: Option<String>,
+    hint: Option<String>,
+    detail: Option<String>,
+}
+
+pub struct GateIn {
+    has_deps: bool,
+    has_state: bool,
+    confirming: bool,
+    flowing: bool,
+    busy: bool,
+    locked: bool,
+}
+
+pub struct UiIn {
+    phase: TsPhase,
+    locked: bool,
+    flowing: bool,
+    busy: bool,
+    waiting: bool,
+    has_box: bool,
+    has_hint: bool,
+    reading: bool,
+    confirming: bool,
+    has_address: bool,
+    not_owned: bool,
+    has_detail: bool,
+    has_port: bool,
+    has_approval: bool,
+    has_up_hint: bool,
+}
+
+pub struct Wait {
+    present: bool,
+    expired: bool,
+    can_reopen: bool,
+}
+
+pub struct Item {
+    kind: ItemKind,
+    disabled: bool,
+    why: Why,
+}
+
+pub struct CopyTarget {
+    kind: CopyKind,
+    text: String,
+}
+
+pub fn ts_phase(state: TsState) -> Option<TsPhase>
+    ensures is_some(result) == state.has
+    ensures state.has ==> result == Some(state.phase)
+{
+    if state.has { return Some(state.phase); }
+    return None;
+}
+
+pub fn ts_is_on(state: TsState) -> bool
+    ensures result == (state.has && state.phase == TsPhase::On)
+{
+    return state.has && state.phase == TsPhase::On;
+}
+
+pub fn ts_address(take state: TsState) -> Option<String> ! alloc {
+    if !state.has || state.phase != TsPhase::On { return None; }
+    let saved: Option<String> = move state.address;
+    match saved {
+        Some(address) => {
+            if len(address) != 0 { return Some(move address); }
+            return None;
+        },
+        None => { return None; }
+    }
+}
+
+pub fn ts_suggested_port(state: TsState) -> Option<i64>
+    ensures (state.has && state.phase == TsPhase::Conflict) ==> result == state.suggested_port
+    ensures !(state.has && state.phase == TsPhase::Conflict) ==> !is_some(result)
+{
+    if state.has && state.phase == TsPhase::Conflict { return state.suggested_port; }
+    return None;
+}
+
+pub fn port_address(original: str, origin: str, parsed: bool, default_port: Option<i64>, port: i64) -> String ! alloc
+    requires len(origin) <= 256
+{
+    if !parsed || port < 0 || port > 65535 { return string_from(original); }
+    let mut is_default: bool = false;
+    match default_port {
+        Some(value) => { is_default = value == port; },
+        None => { return string_from(original); }
+    }
+    let mut out: String = string_from(origin);
+    if !is_default {
+        out = string_push_str(move out, ":");
+        out = string_push_int(move out, port);
+    }
+    return move out;
+}
+
+pub fn open_guard(gate: GateIn) -> Guard
+    ensures (result == Guard::Blocked) == (!gate.has_deps || !gate.has_state || gate.confirming || gate.flowing || gate.busy || gate.locked)
+    ensures result == Guard::Allowed || result == Guard::Blocked
+{
+    if !gate.has_deps || !gate.has_state || gate.confirming || gate.flowing || gate.busy || gate.locked {
+        return Guard::Blocked;
+    }
+    return Guard::Allowed;
+}
+
+pub fn off_guard(gate: GateIn, owned: Option<bool>) -> Guard {
+    if open_guard(gate) == Guard::Blocked { return Guard::Blocked; }
+    if owned == Some(false) { return Guard::Force; }
+    return Guard::Allowed;
+}
+
+pub fn resume_human(has: bool, phase: TsPhase, same_generation: bool) -> Option<TsPhase>
+    ensures is_some(result) == (has && same_generation && (phase == TsPhase::Missing || phase == TsPhase::NeedsMachineAuth))
+    ensures is_some(result) ==> result == Some(phase)
+{
+    if has && same_generation && (phase == TsPhase::Missing || phase == TsPhase::NeedsMachineAuth) {
+        return Some(phase);
+    }
+    return None;
+}
+
+pub fn copy_target(take state: TsState) -> CopyTarget ! alloc {
+    if state.has {
+        match state.phase {
+            TsPhase::Ready => { let text: String = move state.command; return CopyTarget { kind: CopyKind::Command, text: move text }; },
+            TsPhase::Conflict => { let text: String = move state.command; return CopyTarget { kind: CopyKind::Command, text: move text }; },
+            TsPhase::NeedsApproval => { let text: String = move state.command; return CopyTarget { kind: CopyKind::Command, text: move text }; },
+            TsPhase::On => { let text: String = move state.off_command; return CopyTarget { kind: CopyKind::OffCommand, text: move text }; },
+            TsPhase::Denied => {
+                let saved: Option<String> = move state.hint;
+                match saved {
+                    Some(hint) => { return CopyTarget { kind: CopyKind::Hint, text: move hint }; },
+                    None => { let text: String = move state.command; return CopyTarget { kind: CopyKind::Command, text: move text }; }
+                }
+            },
+            _ => {}
+        }
+    }
+    return CopyTarget { kind: CopyKind::Nothing, text: string_from("") };
+}
+
+fn item(kind: ItemKind, why: Why) -> Item {
+    return Item { kind: kind, disabled: why != Why::Free, why: why };
+}
+
+pub fn row_kind(has: bool, reading: bool) -> RowKind
+    ensures has ==> result == RowKind::Known
+    ensures (!has && reading) ==> result == RowKind::Reading
+    ensures (!has && !reading) ==> result == RowKind::Unknown
+{
+    if has { return RowKind::Known; }
+    if reading { return RowKind::Reading; }
+    return RowKind::Unknown;
+}
+
+pub fn refresh_item(reading: bool) -> Item {
+    let mut why: Why = Why::Free;
+    if reading { why = Why::Waiting; }
+    return item(ItemKind::Reread, why);
+}
+
+pub fn describe(ui: UiIn) -> Vec<Item> ! alloc
+    ensures len(result) >= 1
+{
+    let mut out: Vec<Item> = vec_new::<Item>();
+    let mut hold: Why = Why::Free;
+    if ui.locked || ui.flowing || (ui.waiting && !ui.has_box) { hold = Why::Held; }
+    match ui.phase {
+        TsPhase::Missing => { out = vec_push::<Item>(move out, item(ItemKind::Missing, Why::Free)); },
+        TsPhase::Stopped => { out = vec_push::<Item>(move out, item(ItemKind::Stopped, Why::Free)); },
+        TsPhase::NeedsLogin => { out = vec_push::<Item>(move out, item(ItemKind::NeedsLogin, Why::Free)); },
+        TsPhase::NeedsMachineAuth => { out = vec_push::<Item>(move out, item(ItemKind::NeedsMachineAuth, Why::Free)); },
+        TsPhase::Ready => {
+            let mut kind: ItemKind = ItemKind::Ready;
+            if ui.has_address { kind = ItemKind::ReadyAddress; }
+            out = vec_push::<Item>(move out, item(kind, Why::Free));
+        },
+        TsPhase::On => {
+            let mut kind: ItemKind = ItemKind::OnNoAddress;
+            if ui.has_address { kind = ItemKind::On; }
+            out = vec_push::<Item>(move out, item(kind, Why::Free));
+            if ui.not_owned { out = vec_push::<Item>(move out, item(ItemKind::NotOwned, Why::Free)); }
+            if ui.has_detail { out = vec_push::<Item>(move out, item(ItemKind::Detail, Why::Free)); }
+        },
+        TsPhase::Conflict => {
+            out = vec_push::<Item>(move out, item(ItemKind::Conflict, Why::Free));
+            out = vec_push::<Item>(move out, item(ItemKind::CommandBox, Why::Free));
+        },
+        TsPhase::NeedsApproval => { out = vec_push::<Item>(move out, item(ItemKind::NeedsApproval, Why::Free)); },
+        TsPhase::Denied => {
+            let mut kind: ItemKind = ItemKind::DeniedNoHint;
+            if ui.has_hint { kind = ItemKind::Denied; }
+            out = vec_push::<Item>(move out, item(kind, Why::Free));
+            if ui.has_hint { out = vec_push::<Item>(move out, item(ItemKind::CommandBox, Why::Free)); }
+        },
+        TsPhase::Error => {
+            let mut kind: ItemKind = ItemKind::Error;
+            if ui.has_detail { kind = ItemKind::ErrorDetail; }
+            out = vec_push::<Item>(move out, item(kind, Why::Free));
+        }
+    }
+    if ui.has_up_hint && !ui.has_box && (ui.phase == TsPhase::Stopped || ui.phase == TsPhase::NeedsLogin) {
+        out = vec_push::<Item>(move out, item(ItemKind::Denied, Why::Free));
+        out = vec_push::<Item>(move out, item(ItemKind::CommandBox, Why::Free));
+    }
+    if ui.has_box { out = vec_push::<Item>(move out, item(ItemKind::HumanBox, Why::Free)); }
+    match ui.phase {
+        TsPhase::Missing => { if !ui.has_box { out = vec_push::<Item>(move out, item(ItemKind::Download, hold)); } },
+        TsPhase::Stopped => { if !ui.has_box { out = vec_push::<Item>(move out, item(ItemKind::Start, hold)); } },
+        TsPhase::NeedsLogin => { if !ui.has_box { out = vec_push::<Item>(move out, item(ItemKind::SignIn, hold)); } },
+        TsPhase::NeedsMachineAuth => { if !ui.has_box { out = vec_push::<Item>(move out, item(ItemKind::Admin, hold)); } },
+        TsPhase::Ready => { out = vec_push::<Item>(move out, item(ItemKind::TurnOn, hold)); },
+        TsPhase::On => { out = vec_push::<Item>(move out, item(ItemKind::TurnOff, hold)); },
+        TsPhase::Conflict => { if ui.has_port { out = vec_push::<Item>(move out, item(ItemKind::OpenOnPort, hold)); } },
+        TsPhase::NeedsApproval => {
+            if !ui.has_box {
+                if ui.has_approval { out = vec_push::<Item>(move out, item(ItemKind::Approval, Why::Free)); }
+                out = vec_push::<Item>(move out, item(ItemKind::Reopen, hold));
+            }
+        },
+        _ => {}
+    }
+    return move out;
+}
+
+pub fn menu_groups(ui: UiIn, has_deps: bool, has_state: bool, wait: Wait, copy_has_text: bool) -> Vec<Item> ! alloc
+    ensures (len(result) == 0) == !has_deps
+{
+    let mut out: Vec<Item> = vec_new::<Item>();
+    if !has_deps { return move out; }
+    let mut lock: Why = Why::Free;
+    if ui.busy || ui.reading || ui.confirming || ui.flowing { lock = Why::Waiting; }
+    if ui.locked { lock = Why::Locked; }
+    if wait.present {
+        if !wait.expired && wait.can_reopen { out = vec_push::<Item>(move out, item(ItemKind::Reopen, Why::Free)); }
+        out = vec_push::<Item>(move out, item(ItemKind::Quit, Why::Free));
+    } else if has_state {
+        let mut other: Why = lock;
+        if ui.waiting { other = Why::Waiting; }
+        match ui.phase {
+            TsPhase::Missing => { out = vec_push::<Item>(move out, item(ItemKind::Download, other)); },
+            TsPhase::Stopped => { out = vec_push::<Item>(move out, item(ItemKind::Start, other)); },
+            TsPhase::NeedsLogin => { out = vec_push::<Item>(move out, item(ItemKind::SignIn, other)); },
+            TsPhase::NeedsMachineAuth => { out = vec_push::<Item>(move out, item(ItemKind::Admin, other)); },
+            TsPhase::Ready => { out = vec_push::<Item>(move out, item(ItemKind::TurnOn, other)); },
+            TsPhase::NeedsApproval => { out = vec_push::<Item>(move out, item(ItemKind::Reopen, other)); },
+            TsPhase::On => { out = vec_push::<Item>(move out, item(ItemKind::TurnOff, lock)); },
+            TsPhase::Conflict => { if ui.has_port { out = vec_push::<Item>(move out, item(ItemKind::OpenOnPort, other)); } },
+            _ => {}
+        }
+        if copy_has_text { out = vec_push::<Item>(move out, item(ItemKind::Copy, Why::Free)); }
+    }
+    out = vec_push::<Item>(move out, refresh_item(ui.reading));
+    return move out;
+}

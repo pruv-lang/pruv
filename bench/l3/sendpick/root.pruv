@@ -1,0 +1,321 @@
+pub enum SendErr { NotFound, Disconnected, VersionMismatch, RemoteDenied, Unconfirmed }
+pub enum TurnStatus { Running, Completed, Failed, Cancelled }
+pub struct Turn { status: TurnStatus, reply: Option<String>, prompt: String }
+pub struct Host { host_id: String, name: String, current: bool }
+pub enum View { Loading, Failed, Empty, Rows }
+pub enum PillMode { Name, Radios }
+pub struct ListIn { loading: bool, failed: bool, rows: Vec<String>, picked: Option<String>, new_chat: bool }
+pub struct ListOut { view: View, picked: Option<String>, new_chat: bool }
+
+const ALL_TURNS_MAX: i64 = 200;
+const MAX_TEXT: i64 = 1099511627776;
+
+pub fn send_error_code(code: Option<String>) -> Option<SendErr>
+  ensures (is_some(result) && some_val(result) == SendErr::NotFound) == (is_some(code) && string_eq(some_val(code), "computer-not-found"))
+  ensures (is_some(result) && some_val(result) == SendErr::Disconnected) == (is_some(code) && string_eq(some_val(code), "computer-disconnected"))
+  ensures (is_some(result) && some_val(result) == SendErr::VersionMismatch) == (is_some(code) && string_eq(some_val(code), "computer-version-mismatch"))
+  ensures (is_some(result) && some_val(result) == SendErr::RemoteDenied) == (is_some(code) && string_eq(some_val(code), "remote-denied"))
+  ensures (is_some(result) && some_val(result) == SendErr::Unconfirmed) == (is_some(code) && string_eq(some_val(code), "unconfirmed"))
+{
+  match code {
+    Some(text) => {
+      if string_eq(text, "computer-not-found") { return Some(SendErr::NotFound); }
+      if string_eq(text, "computer-disconnected") { return Some(SendErr::Disconnected); }
+      if string_eq(text, "computer-version-mismatch") { return Some(SendErr::VersionMismatch); }
+      if string_eq(text, "remote-denied") { return Some(SendErr::RemoteDenied); }
+      if string_eq(text, "unconfirmed") { return Some(SendErr::Unconfirmed); }
+    },
+    None => {}
+  }
+  return None;
+}
+
+pub fn receivable(hosts: Vec<Host>, wired: bool) -> Vec<Host> ! alloc
+  requires len(hosts) <= 64
+  ensures len(result) <= len(hosts)
+  ensures !wired ==> len(result) == 0
+  ensures wired && len(hosts) == 1 && !hosts[0].current ==> len(result) == 1
+{
+  let mut out: Vec<Host> = vec_new::<Host>();
+  if wired {
+    let mut i: usize = 0;
+    while i < len(hosts)
+      invariant i <= len(hosts) && len(out) <= i
+      invariant len(hosts) == 1 && i == 1 && !hosts[0].current ==> len(out) == 1
+      decreases len(hosts) - i
+    {
+      let host: ref Host = vec_get::<Host>(hosts, i);
+      if !host.current {
+        out = vec_push::<Host>(move out, Host { host_id: own(host.host_id), name: own(host.name), current: host.current });
+      }
+      i = i + 1;
+    }
+  }
+  return move out;
+}
+
+pub fn available(hosts: Vec<Host>, wired: bool) -> bool
+  requires len(hosts) <= 64
+  ensures result == (wired && (exists k in 0..len(hosts): !hosts[k].current))
+{
+  if wired {
+    let mut i: usize = 0;
+    while i < len(hosts)
+      invariant i <= len(hosts)
+      invariant forall k in 0..i64(i): hosts[k].current
+      decreases len(hosts) - i
+    {
+      let host: ref Host = vec_get::<Host>(hosts, i);
+      if !host.current { return true; }
+      i = i + 1;
+    }
+  }
+  return false;
+}
+
+fn space_width(s: str, at: i64, end: i64) -> i64
+  requires 0 <= at && at < end && end <= len(s)
+  ensures 0 <= result && result <= 3 && result <= end - at
+  ensures end - at == 1 && s[at] == 120 ==> result == 0
+  ensures (result == 1) == (s[at] == 32 || (9 <= s[at] && s[at] <= 13))
+{
+  let a: i64 = s[at];
+  if a == 32 || (a >= 9 && a <= 13) { return 1; }
+  if end - at >= 2 && a == 194 && s[at + 1] == 160 { return 2; }
+  if end - at >= 3 {
+    let b: i64 = s[at + 1];
+    let c: i64 = s[at + 2];
+    if (a == 225 && b == 154 && c == 128)
+       || (a == 226 && b == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+       || (a == 226 && b == 129 && c == 159)
+       || (a == 227 && b == 128 && c == 128)
+       || (a == 239 && b == 187 && c == 191) { return 3; }
+  }
+  return 0;
+}
+
+fn trim_bounds(s: str) -> (i64, i64)
+  ensures 0 <= result.0 && result.0 <= result.1 && result.1 <= len(s) && is_char_boundary(s, result.0) && is_char_boundary(s, result.1)
+  ensures string_eq(s, "x") ==> result.0 == 0 && result.1 == 1
+{
+  let mut start: i64 = 0;
+  let mut end: i64 = len(s);
+  while start < end
+    invariant 0 <= start && start <= end && end == len(s)
+    invariant string_eq(s, "x") ==> start == 0 && end == 1
+    decreases end - start
+  {
+    let width: i64 = space_width(s, start, end);
+    if width == 0 { break; }
+    start = start + width;
+  }
+  while end > start
+    invariant 0 <= start && start <= end && end <= len(s)
+    invariant string_eq(s, "x") ==> start == 0 && end == 1
+    decreases end - start
+  {
+    if space_width(s, end - 1, end) == 1 { end = end - 1; }
+    else if end - start >= 2 && space_width(s, end - 2, end) == 2 { end = end - 2; }
+    else if end - start >= 3 && space_width(s, end - 3, end) == 3 { end = end - 3; }
+    else { break; }
+  }
+  if !is_char_boundary(s, start) || !is_char_boundary(s, end) { return (0, len(s)); }
+  return (start, end);
+}
+
+fn nonblank(s: str) -> bool
+  ensures string_eq(s, "x") ==> result
+{
+  let bounds: (i64, i64) = trim_bounds(s);
+  return bounds.0 < bounds.1;
+}
+
+pub fn last_replied(turns: Vec<Turn>) -> Option<i64>
+  requires len(turns) <= 202
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(turns) && turns[some_val(result)].status == TurnStatus::Completed
+  ensures len(turns) == 0 ==> !is_some(result)
+  ensures len(turns) == 1 && turns[0].status == TurnStatus::Completed && is_some(turns[0].reply) && string_eq(some_val(turns[0].reply), "x") ==> result == Some(0)
+{
+  let mut end: usize = usize(len(turns));
+  while end > 0
+    invariant end <= len(turns)
+    invariant len(turns) == 1 && turns[0].status == TurnStatus::Completed && is_some(turns[0].reply) && string_eq(some_val(turns[0].reply), "x") ==> end == 1
+    decreases end
+  {
+    end = end - 1;
+    let turn: ref Turn = vec_get::<Turn>(turns, end);
+    if turn.status == TurnStatus::Completed {
+      match turn.reply {
+        Some(reply) => { if nonblank(reply) { return Some(i64(end)); } },
+        None => {}
+      }
+    }
+  }
+  return None;
+}
+
+pub fn last_turn_steps() -> (i64, i64, i64)
+  ensures result.0 == 1 && result.1 == 20 && result.2 == 200
+{
+  return (1, 20, ALL_TURNS_MAX);
+}
+
+pub fn content_all(turns: Vec<Turn>, request: str, response: str, cut_line: str) -> Option<String> ! alloc
+  requires len(turns) <= 202
+  requires len(request) <= 65536 && len(response) <= 65536 && len(cut_line) <= 65536
+  ensures len(turns) == 0 ==> !is_some(result)
+  ensures is_some(result) ==> len(some_val(result)) >= 5
+  ensures len(turns) == 1 && turns[0].status == TurnStatus::Completed && is_some(turns[0].reply) && string_eq(some_val(turns[0].reply), "x") && len(turns[0].prompt) <= 65536 ==> is_some(result)
+{
+  let cut: bool = len(turns) > ALL_TURNS_MAX;
+  let mut i: usize = 0;
+  if cut { i = usize(len(turns) - ALL_TURNS_MAX); }
+  let mut out: String = string_new();
+  let mut found: bool = false;
+  while i < len(turns)
+    invariant i <= len(turns) && len(out) <= MAX_TEXT
+    invariant found ==> len(out) >= 5 && i > 0
+    invariant i == 0 ==> len(out) == 0
+    invariant len(turns) == 1 && turns[0].status == TurnStatus::Completed && is_some(turns[0].reply) && string_eq(some_val(turns[0].reply), "x") && len(turns[0].prompt) <= 65536 && i == 1 ==> found
+    decreases len(turns) - i
+  {
+    let turn: ref Turn = vec_get::<Turn>(turns, i);
+    if turn.status == TurnStatus::Completed {
+      match turn.reply {
+        Some(reply) => {
+          let r: (i64, i64) = trim_bounds(reply);
+          if r.0 < r.1 {
+            let q: (i64, i64) = trim_bounds(turn.prompt);
+            if len(out) + (r.1 - r.0) + (q.1 - q.0) + len(request) + len(response) + len(cut_line) + 11 > MAX_TEXT { return None; }
+            if found { out = string_push_str(move out, "\n\n---\n\n"); }
+            else if cut {
+              out = string_push_str(move out, cut_line);
+              out = string_push_str(move out, "\n\n");
+            }
+            found = true;
+            out = string_push_str(move out, request);
+            out = string_push_str(move out, "\n");
+            out = string_push_str(move out, trimmed(turn.prompt, q.0, q.1));
+            out = string_push_str(move out, "\n\n");
+            out = string_push_str(move out, response);
+            out = string_push_str(move out, "\n");
+            out = string_push_str(move out, trimmed(reply, r.0, r.1));
+          }
+        },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  if found { return Some(move out); }
+  return None;
+}
+
+pub fn target_key(session: str, host: str, picked: Option<String>) -> String ! alloc
+  requires len(session) <= 65536 && len(host) <= 65536
+  requires is_some(picked) ==> len(some_val(picked)) <= 65536
+  ensures !is_some(picked) ==> len(result) == len(session) + len(host) + 2
+  ensures is_some(picked) ==> len(result) == len(session) + len(host) + 2 + len(some_val(picked))
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, session);
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, host);
+  out = string_push_str(move out, "\n");
+  match picked {
+    Some(id) => { out = string_push_str(move out, id); },
+    None => {}
+  }
+  return move out;
+}
+
+pub fn locked(sending: bool, unconfirmed: bool) -> bool
+  ensures result == (sending || unconfirmed)
+{ return sending || unconfirmed; }
+
+pub fn send_disabled(busy: bool, loading: bool, picked: bool, new_chat: bool, sending: bool, unconfirmed: bool) -> bool
+  ensures result == (busy || loading || (!picked && !new_chat) || sending || unconfirmed)
+{ return busy || loading || (!picked && !new_chat) || locked(sending, unconfirmed); }
+
+pub fn submit_blocked(busy: bool, loading: bool, sending: bool, unconfirmed: bool) -> bool
+  ensures result == (busy || loading || sending || unconfirmed)
+{ return busy || loading || locked(sending, unconfirmed); }
+
+pub fn submit_stale(closed: bool, sending: bool, unconfirmed: bool) -> bool
+  ensures result == (closed || sending || unconfirmed)
+{ return closed || locked(sending, unconfirmed); }
+
+pub fn lock_on_error(code: Option<String>) -> bool
+  ensures result == (is_some(code) && string_eq(some_val(code), "unconfirmed"))
+{
+  match send_error_code(code) {
+    Some(kind) => { return kind == SendErr::Unconfirmed; },
+    None => { return false; }
+  }
+}
+
+pub fn pill_mode(count: i64) -> PillMode
+  requires 0 <= count && count <= 64
+  ensures (result == PillMode::Name) == (count <= 1)
+{
+  if count <= 1 { return PillMode::Name; }
+  return PillMode::Radios;
+}
+
+pub fn row_selected(picked: Option<String>, id: Option<String>) -> bool
+  ensures result == ((!is_some(picked) && !is_some(id)) || (is_some(picked) && is_some(id) && string_eq(some_val(picked), some_val(id))))
+{
+  match picked {
+    Some(p) => {
+      match id {
+        Some(row) => { return string_eq(p, row); },
+        None => { return false; }
+      }
+    },
+    None => { match id { Some(other) => { return false; }, None => { return true; } } }
+  }
+}
+
+pub fn paint_list(input: ListIn) -> ListOut ! alloc
+  requires len(input.rows) <= 64
+  ensures result.new_chat == input.new_chat
+  ensures is_some(result.picked) == (is_some(input.picked) && (input.loading || input.failed || (exists k in 0..len(input.rows): string_eq(input.rows[k], some_val(input.picked)))))
+  ensures is_some(result.picked) ==> string_eq(some_val(result.picked), some_val(input.picked))
+  ensures (result.view == View::Loading) == input.loading
+  ensures (result.view == View::Failed) == (!input.loading && input.failed)
+  ensures (result.view == View::Empty) == (!input.loading && !input.failed && len(input.rows) == 0)
+  ensures (result.view == View::Rows) == (!input.loading && !input.failed && len(input.rows) > 0)
+{
+  let mut view: View = View::Rows;
+  if input.loading { view = View::Loading; }
+  else if input.failed { view = View::Failed; }
+  else if len(input.rows) == 0 { view = View::Empty; }
+  match input.picked {
+    Some(id) => {
+      if !input.loading && !input.failed {
+        let mut i: usize = 0;
+        while i < len(input.rows)
+          invariant i <= len(input.rows)
+          invariant forall k in 0..i64(i): !string_eq(input.rows[k], id)
+          decreases len(input.rows) - i
+        {
+          let row: ref str = vec_get::<String>(input.rows, i);
+          if string_eq(row, id) { return ListOut { view: view, picked: Some(own(id)), new_chat: input.new_chat }; }
+          i = i + 1;
+        }
+        return ListOut { view: view, picked: None, new_chat: input.new_chat };
+      }
+      return ListOut { view: view, picked: Some(own(id)), new_chat: input.new_chat };
+    },
+    None => { return ListOut { view: view, picked: None, new_chat: input.new_chat }; }
+  }
+}
+
+fn own(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{ return string_from(s); }
+
+fn trimmed(s: str, lo: i64, hi: i64) -> ref str from(s)
+  requires 0 <= lo && lo <= hi && hi <= len(s) && is_char_boundary(s, lo) && is_char_boundary(s, hi)
+  ensures len(result) == hi - lo
+{ return subview(s, lo, hi); }
