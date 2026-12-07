@@ -749,3 +749,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e107 (2026-12-08): GAPFIX-7 stage A, LMAP-TB/TC, LMAP-TD/TE ports, opencode SQLite template build serialized.
 - e108 (2026-12-08): GAPFIX-7b (entry record ABI leftovers; delegprefill, migrunview, srcmarks, foldersuggest re-ported), LMAP-TF/TG roletarget and schedpick ports, LMAP-TH/TI budgetstate and budgetwire ports; Windows gate lane on cargo-nextest.
 - e109 (2026-12-08): LMAP-TJ/TK docomit and subresult ports.
+- e110 (2026-12-08): PERFDEBT-2 typed-entry root checks (LLVMSLOW-C1) and LLVM sort ping-pong merge.
