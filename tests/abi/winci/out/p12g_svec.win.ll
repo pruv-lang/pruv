@@ -678,16 +678,14 @@ start:
   %t10 = extractvalue { ptr, i64, i64 } %t8, 1
   %t11 = extractvalue { ptr, i64, i64 } %t8, 2
   %t12 = icmp eq i64 %t10, 1
-  %t13 = icmp ne i64 %t10, 0
-  %t14 = and i1 %t12, %t13
-  br i1 %t14, label %strcmp.1, label %strdone.2
+  br i1 %t12, label %strcmp.1, label %strdone.2
 strcmp.1:
-  %t15 = call i32 @memcmp(ptr %t9, ptr @.str.7, i64 %t10)
-  %t16 = icmp eq i32 %t15, 0
+  %t13 = call i32 @memcmp(ptr %t9, ptr @.str.7, i64 1)
+  %t14 = icmp eq i32 %t13, 0
   br label %strdone.2
 strdone.2:
-  %t17 = phi i1 [%t12, %start], [%t16, %strcmp.1]
-  ret i1 %t17
+  %t15 = phi i1 [%t12, %start], [%t14, %strcmp.1]
+  ret i1 %t15
 }
 
 define internal i1 @first_title__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
