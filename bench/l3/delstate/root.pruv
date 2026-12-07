@@ -1,0 +1,397 @@
+// LMAP-TS: Lair 6abd85a4d src/backend/delegation-write.ts write-attempt state decisions. Same structure as hand/delstate.rs.
+pub enum AStatus { Preparing, Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
+pub enum DStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
+pub enum Outcome { Applied, Discarded }
+pub enum Refusal { AlreadyApplied, AlreadyDiscarded, RunningApply, ReapFailed, Blocked, OpsFull, NoFileList, NoChangedFiles }
+pub enum ApplyMode { Auto, Pick, Off }
+
+pub struct Att { status: AStatus, blocked: bool, reap_failed: bool, files_error: bool, has_place: bool, has_error: bool, files: Option<usize> }
+
+// `workerDirectory` (79-81): the '/' parts of scopeRel then startRel, empties dropped, joined with '/'
+fn add_parts(take out: String, base: i64, rel: str) -> String ! alloc
+  requires len(out) == base && 0 <= base && base < 1000000000 && len(rel) < 1000000000
+  ensures len(result) <= base + len(rel) + 2
+{
+  let mut res: String = move out;
+  let mut lo: i64 = 0;
+  let mut k: i64 = 0;
+  while k <= len(rel)
+    invariant 0 <= k && k <= len(rel) + 1 && 0 <= lo && lo <= k && len(res) <= base + lo + 1 && 0 <= base && base < 1000000000
+    decreases len(rel) - k + 1
+  {
+    if k == len(rel) || rel[k] == 47 {
+      if k > lo && is_char_boundary(rel, lo) && is_char_boundary(rel, k) {
+        if len(res) > 0 { res = string_push_str(move res, "/"); }
+        res = string_push_str(move res, subview(rel, lo, k));
+      }
+      lo = k + 1;
+    }
+    k = k + 1;
+  }
+  return move res;
+}
+
+pub fn worker_tail(scope_rel: str, start_rel: str) -> String ! alloc
+  requires len(scope_rel) < 100000000 && len(start_rel) < 100000000
+{
+  let mut out: String = string_with_capacity(len(scope_rel) + len(start_rel) + 1);
+  out = add_parts(move out, 0, scope_rel);
+  let b2: i64 = len(out);
+  out = add_parts(move out, b2, start_rel);
+  return move out;
+}
+
+// `attemptLive` (906), copied from bench/l3/delrestore
+pub fn attempt_live(status: AStatus) -> bool {
+  return status == AStatus::Preparing || status == AStatus::Running;
+}
+
+// `applicableCandidate` (911-913)
+fn applicable(a: ref Att) -> bool {
+  if a.status != AStatus::Completed || a.blocked || a.reap_failed || a.files_error { return false; }
+  match a.files {
+    None => { return false; },
+    Some(n) => { return n > 0; },
+  }
+}
+
+fn has_files(a: ref Att) -> bool {
+  match a.files {
+    None => { return false; },
+    Some(n) => { return n > 0; },
+  }
+}
+
+// `applyProblem` (916-926) for the attempt at `pick`
+pub fn apply_problem(item_running: bool, outcome: Option<Outcome>, ops: usize, attempts: Vec<Att>, pick: usize) -> Option<Refusal>
+  requires pick < len(attempts)
+{
+  match outcome {
+    Some(o) => { if o == Outcome::Applied { return Some(Refusal::AlreadyApplied); } return Some(Refusal::AlreadyDiscarded); },
+    None => {},
+  }
+  let mut live: bool = item_running;
+  let mut i: usize = 0;
+  while i < len(attempts)
+    invariant i <= len(attempts)
+    decreases len(attempts) - i
+  {
+    if attempt_live(vec_get::<Att>(attempts, i).status) { live = true; }
+    i = i + 1;
+  }
+  if live { return Some(Refusal::RunningApply); }
+  let a: ref Att = vec_get::<Att>(attempts, pick);
+  if a.reap_failed { return Some(Refusal::ReapFailed); }
+  if a.blocked { return Some(Refusal::Blocked); }
+  if ops >= 40 { return Some(Refusal::OpsFull); }
+  match a.files {
+    None => { return Some(Refusal::NoFileList); },
+    Some(n) => {
+      if a.files_error { return Some(Refusal::NoFileList); }
+      if n == 0 { return Some(Refusal::NoChangedFiles); }
+    },
+  }
+  return None;
+}
+
+// `writeWaitingPick` (928-930)
+pub fn write_waiting_pick(write_mode: bool, has_write: bool, outcome: Option<Outcome>, scheduled: bool, attempts: Vec<Att>) -> bool
+{
+  let mut open: bool = write_mode && has_write && !scheduled;
+  match outcome {
+    Some(o) => { open = false; },
+    None => {},
+  }
+  if !open { return false; }
+  let mut i: usize = 0;
+  while i < len(attempts)
+    invariant i <= len(attempts)
+    decreases len(attempts) - i
+  {
+    if has_files(vec_get::<Att>(attempts, i)) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `writeApplyWaiting` (935-939)
+pub fn write_apply_waiting(write_mode: bool, has_write: bool, item_running: bool, outcome: Option<Outcome>, scheduled: bool, attempts: Vec<Att>) -> usize
+  ensures result <= len(attempts)
+{
+  let mut open: bool = write_mode && has_write && !item_running && !scheduled;
+  match outcome {
+    Some(o) => { open = false; },
+    None => {},
+  }
+  if !open { return 0; }
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(attempts)
+    invariant i <= len(attempts) && n <= i
+    decreases len(attempts) - i
+  {
+    let a: ref Att = vec_get::<Att>(attempts, i);
+    if a.has_place && applicable(a) { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+// `liveAttempts` (941)
+pub fn live_attempts(attempts: Vec<Att>) -> usize
+  ensures result <= len(attempts)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(attempts)
+    invariant i <= len(attempts) && n <= i
+    decreases len(attempts) - i
+  {
+    if attempt_live(vec_get::<Att>(attempts, i).status) { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn dstatus(s: AStatus) -> DStatus {
+  if s == AStatus::Preparing || s == AStatus::Running { return DStatus::Running; }
+  if s == AStatus::Completed { return DStatus::Completed; }
+  if s == AStatus::Failed { return DStatus::Failed; }
+  if s == AStatus::Timeout { return DStatus::Timeout; }
+  if s == AStatus::Stopped { return DStatus::Stopped; }
+  if s == AStatus::Interrupted { return DStatus::Interrupted; }
+  return DStatus::Unknown;
+}
+
+// `aggregateStatus` (944-952)
+pub fn aggregate_status(attempts: Vec<Att>, map_interrupted: bool) -> DStatus
+{
+  let mut running: bool = false;
+  let mut completed: bool = false;
+  let mut failed: bool = false;
+  let mut timeout: bool = false;
+  let mut stopped: bool = false;
+  let mut interrupted: bool = false;
+  let mut unknown: bool = false;
+  let mut i: usize = 0;
+  while i < len(attempts)
+    invariant i <= len(attempts)
+    decreases len(attempts) - i
+  {
+    let d: DStatus = dstatus(vec_get::<Att>(attempts, i).status);
+    if d == DStatus::Running { running = true; }
+    else if d == DStatus::Completed { completed = true; }
+    else if d == DStatus::Failed { failed = true; }
+    else if d == DStatus::Timeout { timeout = true; }
+    else if d == DStatus::Stopped { stopped = true; }
+    else if d == DStatus::Interrupted { interrupted = true; }
+    else { unknown = true; }
+    i = i + 1;
+  }
+  if completed { return DStatus::Completed; }
+  let mut distinct: usize = 0;
+  if running { distinct = distinct + 1; }
+  if failed { distinct = distinct + 1; }
+  if timeout { distinct = distinct + 1; }
+  if stopped { distinct = distinct + 1; }
+  if interrupted { distinct = distinct + 1; }
+  if unknown { distinct = distinct + 1; }
+  let mut status: DStatus = DStatus::Interrupted;
+  if distinct == 1 {
+    if running { status = DStatus::Running; }
+    else if failed { status = DStatus::Failed; }
+    else if timeout { status = DStatus::Timeout; }
+    else if stopped { status = DStatus::Stopped; }
+    else if interrupted { status = DStatus::Interrupted; }
+    else { status = DStatus::Unknown; }
+  } else if failed { status = DStatus::Failed; }
+  else if timeout { status = DStatus::Timeout; }
+  else if stopped { status = DStatus::Stopped; }
+  if status == DStatus::Interrupted && map_interrupted { return DStatus::Failed; }
+  return status;
+}
+
+// the byte end of the first `units` UTF-16 units of `text` (a pair that would be split is dropped whole) and whether the text is longer
+pub struct UnitCut { end: usize, over: bool }
+pub fn clip_text(text: str, units: usize) -> UnitCut
+  requires units < 1000000000
+  ensures result.end <= len(text)
+{
+  let limit: i64 = i64(units);
+  let mut i: i64 = 0;
+  let mut used: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text) && 0 <= used && used <= limit
+    decreases len(text) - i
+  {
+    let c: i64 = text[i];
+    let mut width: i64 = 1;
+    let mut w: i64 = 1;
+    if c >= 240 { width = 4; w = 2; }
+    else if c >= 224 { width = 3; }
+    else if c >= 192 { width = 2; }
+    if w > limit - used { return UnitCut { end: usize(i), over: true }; }
+    used = used + w;
+    if width > len(text) - i { return UnitCut { end: usize(len(text)), over: false }; }
+    i = i + width;
+  }
+  return UnitCut { end: usize(len(text)), over: false };
+}
+
+// `settleAttempt` (958-980): what the pick reads of `got`
+pub struct Got { unconfirmed: bool, error: Option<String>, files: Option<usize>, blocked: bool, ignored_new: bool }
+pub struct Settled { clear_pid: bool, result_unknown: bool, error: Option<String>, keep_ignored: bool, remove_place: bool }
+pub fn settle_attempt(got: Got, reap_failed: bool, has_place: bool) -> Settled ! alloc
+{
+  let mut error: Option<String> = None;
+  match got.error {
+    Some(e) => {
+      if len(e) > 0 {
+        let end: usize = clip_text(e, 4000).end;
+        if is_char_boundary(e, i64(end)) { error = Some(string_from(subview(e, 0, i64(end)))); }
+      }
+    },
+    None => {},
+  }
+  let mut empty: bool = has_place && !got.blocked;
+  match got.files {
+    Some(n) => { if n != 0 { empty = false; } },
+    None => { empty = false; },
+  }
+  return Settled { clear_pid: !got.unconfirmed && !reap_failed, result_unknown: got.unconfirmed, error: move error,
+    keep_ignored: empty && got.ignored_new, remove_place: empty && !got.ignored_new };
+}
+
+// `settleWriteRecord` (986-1004) picks
+pub struct AutoPick { auto: Option<usize>, candidates: usize, mode: ApplyMode, first_error: Option<usize> }
+pub fn settle_pick(attempts: Vec<Att>, policy_on: bool, recovered: bool) -> AutoPick
+  ensures result.candidates <= len(attempts)
+{
+  let mut candidates: usize = 0;
+  let mut only: Option<usize> = None;
+  let mut first_error: Option<usize> = None;
+  let mut i: usize = 0;
+  while i < len(attempts)
+    invariant i <= len(attempts) && candidates <= i
+    decreases len(attempts) - i
+  {
+    let a: ref Att = vec_get::<Att>(attempts, i);
+    if applicable(a) {
+      candidates = candidates + 1;
+      match only {
+        None => { only = Some(i); },
+        Some(x) => {},
+      }
+    }
+    if a.has_error {
+      match first_error {
+        None => { first_error = Some(i); },
+        Some(x) => {},
+      }
+    }
+    i = i + 1;
+  }
+  let mut auto: Option<usize> = None;
+  if policy_on && !recovered && candidates == 1 { auto = only; }
+  let mut mode: ApplyMode = ApplyMode::Off;
+  match auto {
+    Some(x) => { mode = ApplyMode::Auto; },
+    None => { if policy_on && candidates > 1 { mode = ApplyMode::Pick; } },
+  }
+  return AutoPick { auto: auto, candidates: candidates, mode: mode, first_error: first_error };
+}
+
+// `cutPaths` (1007-1008): the host formats `… 외 N개`
+pub struct Cut { kept: usize, rest: usize }
+pub fn cut_paths(n: usize) -> Cut
+  ensures result.kept + result.rest == n
+{
+  if n > 40 { return Cut { kept: 40, rest: n - 40 }; }
+  return Cut { kept: n, rest: 0 };
+}
+
+// `placeSweepSets` (1042-1063): insertion-ordered sets, borrowed keys + owned order vec
+pub struct AttP { placed: String, status: AStatus, place_dir: Option<String>, place_removed: bool, worker_started: bool, start_cp: bool }
+pub struct DelegW { id: String, root: String, attempts: Vec<AttP> }
+pub struct Sweep { live: Vec<String>, roots: Vec<String>, known: Vec<String>, released: Vec<String> }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+pub fn sweep_sets(delegs: Vec<DelegW>, dropped: Vec<String>) -> Sweep ! alloc
+{
+  let mut s_live: HashSet<String> = set_new::<String>();
+  let mut s_roots: HashSet<ref str> = set_new::<ref str>();
+  let mut s_known: HashSet<ref str> = set_new::<ref str>();
+  let mut s_rel: HashSet<String> = set_new::<String>();
+  let mut live: Vec<String> = vec_new::<String>();
+  let mut roots: Vec<String> = vec_new::<String>();
+  let mut known: Vec<String> = vec_new::<String>();
+  let mut released: Vec<String> = vec_new::<String>();
+  let nd: i64 = len(dropped);
+  let mut d: i64 = 0;
+  while d < nd
+    invariant 0 <= d && d <= nd
+    decreases nd - d
+  {
+    let k: ref str = vec_get::<String>(dropped, d);
+    if len(s_known) < 1099511627776 {
+      let added: bool = set_insert::<ref str>(inout s_known, k);
+      if added && len(known) < 1000000000 { known = vec_push::<String>(move known, string_from(k)); }
+    }
+    d = d + 1;
+  }
+  let n: i64 = len(delegs);
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    let item: ref DelegW = vec_get::<DelegW>(delegs, i);
+    if len(s_known) < 1099511627776 {
+      let a1: bool = set_insert::<ref str>(inout s_known, item.id);
+      if a1 && len(known) < 1000000000 { known = vec_push::<String>(move known, copy_text(item.id)); }
+    }
+    if len(s_roots) < 1099511627776 {
+      let a2: bool = set_insert::<ref str>(inout s_roots, item.root);
+      if a2 && len(roots) < 1000000000 { roots = vec_push::<String>(move roots, copy_text(item.root)); }
+    }
+    let na: i64 = len(item.attempts);
+    let mut j: i64 = 0;
+    while j < na
+      invariant 0 <= j && j <= na
+      decreases na - j
+    {
+      let a: ref AttP = vec_get::<AttP>(item.attempts, j);
+      match a.place_dir {
+        Some(dir) => {
+          if !attempt_live(a.status) && !a.worker_started && !a.start_cp {
+            if len(s_rel) < 1099511627776 {
+              let r1: bool = set_insert::<String>(inout s_rel, copy_text(dir));
+              if r1 && len(released) < 1000000000 { released = vec_push::<String>(move released, string_from(dir)); }
+            }
+            if len(s_rel) < 1099511627776 {
+              let r2: bool = set_insert::<String>(inout s_rel, copy_text(a.placed));
+              if r2 && len(released) < 1000000000 { released = vec_push::<String>(move released, copy_text(a.placed)); }
+            }
+          } else {
+            if len(s_live) < 1099511627776 {
+              let l1: bool = set_insert::<String>(inout s_live, copy_text(dir));
+              if l1 && len(live) < 1000000000 { live = vec_push::<String>(move live, string_from(dir)); }
+            }
+          }
+        },
+        None => {
+          if a.place_removed && len(s_rel) < 1099511627776 {
+            let r3: bool = set_insert::<String>(inout s_rel, copy_text(a.placed));
+            if r3 && len(released) < 1000000000 { released = vec_push::<String>(move released, copy_text(a.placed)); }
+          }
+        },
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return Sweep { live: move live, roots: move roots, known: move known, released: move released };
+}
