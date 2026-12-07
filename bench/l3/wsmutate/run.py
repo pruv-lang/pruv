@@ -264,7 +264,7 @@ def main():
         kinds = list(policies((args.lair_copy / POLICY).read_text(encoding="utf-8")))
         perf_kinds = kinds[::max(1, len(kinds) // 60)][:60]
         perf_kinds += ["skill-translate-run", "code-complete", "unregistered"]
-        run([sys.executable, HERE / "gen_table.py", "--check"])
+        run([sys.executable, HERE / "gen_table.py", "--check", "--lair-copy", args.lair_copy])
         if args.mode == "perf":
             return perf_mode(scratch, perf_kinds, args.rounds)
         pin = json.loads((HERE / "lair-lines.json").read_text(encoding="utf-8"))

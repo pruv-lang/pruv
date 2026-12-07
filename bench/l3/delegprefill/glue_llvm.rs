@@ -234,3 +234,36 @@ fn plain_mode(v: &WorkerMode) -> sol::WorkerMode {
         WorkerMode::Check => sol::WorkerMode::Check,
     }
 }
+
+// Perf inputs already in the port's types (built before the timed region); `call` keeps the port's own result.
+pub(super) enum Input {
+    Timeout(sol::WorkerMode), Prefill(pe::StoredDelegation), Block(sol::BlockFacts), Engine(pe::EngineFacts),
+    Models(Option<String>, PruvOwned<pe::AccountModels>, Vec<String>), Change(pe::Target, bool, bool, sol::WorkerMode),
+}
+
+pub(super) fn input(case: &Case) -> Input {
+    match case {
+        Case::Timeout(mode) => Input::Timeout(plain_mode(mode)),
+        Case::Prefill(item) => Input::Prefill(to_stored_delegation(item)),
+        Case::Block(facts) => Input::Block(to_block_facts(facts)),
+        Case::Engine(facts) => Input::Engine(to_engine_facts(facts)),
+        Case::Models(account, accounts, models) => {
+            let mut rows = PruvOwned::with_capacity(accounts.len());
+            for account in accounts { rows.push(to_account_models(account)); }
+            Input::Models(account.clone(), rows, models.clone())
+        }
+        Case::Change(target, supported, touched, mode) =>
+            Input::Change(to_target(target), *supported, *touched, plain_mode(mode)),
+    }
+}
+
+pub(super) fn call(input: &Input) {
+    match input {
+        Input::Timeout(mode) => { black_box(sol::timeout_default(*mode)); }
+        Input::Prefill(item) => { black_box(sol::prefill_of(item)); }
+        Input::Block(facts) => { black_box(sol::open_block(*facts)); }
+        Input::Engine(facts) => { black_box(sol::engine_ready(facts)); }
+        Input::Models(account, accounts, models) => { black_box(sol::models_of(account, accounts, models)); }
+        Input::Change(target, supported, touched, mode) => { black_box(sol::mode_changed(target, *supported, *touched, *mode)); }
+    }
+}

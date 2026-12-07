@@ -17,6 +17,9 @@ sys.dont_write_bytecode = True
 HERE = Path(__file__).resolve().parent
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand/versionfold.rs'
+REPO = HERE.parents[2]
+sys.path.insert(0, str(REPO / 'tests'))
+import llvm_lto  # noqa: E402
 BACKENDS = ('rust', 'llvm')
 MUTANTS = (
     ('freeze_full_merge', 'vec_get::<String>(ats, last)) > 0 {', 'vec_get::<String>(ats, last)) > 1 {'),
@@ -66,9 +69,9 @@ def build(tools, source, target, backend):
         return None, result
     link = []
     if result['ll']:
-        link, error = tools.build_llvm_objects(result['ll'], 'versionfold', str(target))
-        if error:
-            raise RuntimeError(error)
+        # The shared bench/l3 host link (ThinLTO when the plan allows it), so the host inlines the entries as it
+        # does for the hand Rust; plain clang objects kept the calls opaque and warned about mixed target triples.
+        link = llvm_lto.bench_link_args(tools.CLANG, result['ll'], REPO / 'pruvc/runtime.c', rustc=tools.RUSTC)
     harness = target / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text()
                        .replace('@HAND@', str(HAND)).replace('@SOL@', result['rs']))
