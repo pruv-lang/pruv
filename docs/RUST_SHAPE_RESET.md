@@ -743,3 +743,4 @@ Tightened after the debate (`0d3535db`):
 ## 9. Toward replacing Lair
 
 The reset applies to every later migration step (BLUEPRINT L track). L3 backend pieces follow §6. L4, the screen, is built on Rust UI tools (GPUI, Slint, iced) in Rust shape from the start; Electron is the behaviour oracle there too.
+- e104 (2026-12-07): LMAP-ST peopleinv and LMAP-SU ccsettings ports; harness fixes for ghparse, tables, limitchip, approvalcard, wsmutate, versionfold rs/llvm entry record types; delegprefill perf lanes timed on own-typed inputs; local prebuilt pinned Z3 with a version lock (8ead6a5f).

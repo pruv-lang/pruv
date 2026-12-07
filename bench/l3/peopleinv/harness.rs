@@ -88,7 +88,7 @@ mod native {
     pub type Vector<T> = PruvOwned<T>;
     pub type Text = PruvOwned<u8>;
     pub type OptionalField = PruvOption<Text>;
-    pub fn vector<T>(values: Vec<T>) -> Vector<T> {
+    pub fn vector<T: super::sol::pruv_owned::PruvElement>(values: Vec<T>) -> Vector<T> {
         let mut out = PruvOwned::with_capacity(values.len().max(1));
         for value in values { out.push(value); }
         out

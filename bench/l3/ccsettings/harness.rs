@@ -41,7 +41,7 @@ mod pruv_lane {
         }
     }
 
-    pub fn vector<T>(values: Vec<T>) -> PruvOwned<T> {
+    pub fn vector<T: super::sol::pruv_owned::PruvElement>(values: Vec<T>) -> PruvOwned<T> {
         let mut out = PruvOwned::with_capacity(values.len());
         for value in values {
             out.push(value);
