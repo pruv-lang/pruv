@@ -1303,7 +1303,6 @@ must_reject|tests/must_reject/lg_ownout_nested_option.pruv	1 case: obl=0 1	defau
 must_reject|tests/must_reject/lg_ownout_option_view.pruv	1 case: obl=0 1	default=37fe35ab25cc
 must_reject|tests/must_reject/lg_ownout_result_match_twice.pruv	1 case: obl=0 1	default=a9bd0420b04b
 must_reject|tests/must_reject/lg_ownout_result_view.pruv	1 case: obl=0 1	default=9ba2581e75f4
-must_reject|tests/must_reject/lg_ownout_slice.pruv	1 case: obl=0 1	default=74ef6669a2e6
 must_reject|tests/must_reject/lg_ownout_wrong_error.pruv	1 case: obl=0 1	default=eb75196da211
 must_reject|tests/must_reject/lg_sealed_field_struct.pruv	1 case: obl=0 1	default=8aa68284e5fd
 must_reject|tests/must_reject/lg_sealed_field_view.pruv	1 case: obl=0 1	default=42489bccc7b7
@@ -1862,9 +1861,13 @@ must_reject|tests/must_reject/r6p19_u16_result.pruv	1 case: obl=0 1	default=b58c
 must_reject|tests/must_reject/r6p19_user_root.pruv	1 case: obl=0 1	default=08b15b6e8503
 must_reject|tests/must_reject/r6p_13_result_string.pruv	1 case: obl=0 1	default=330cf4869c4c
 must_reject|tests/must_reject/r6p_14_struct_vec_inout.pruv	1 case: obl=0 1	default=a0b7ac0b9899
+must_reject|tests/must_reject/r6p_21_deep_entry.pruv	1 case: obl=0 1	default=ad49b13cda2e
 must_reject|tests/must_reject/r6p_21_fixed.pruv	1 case: obl=0 1	default=a8d7d97cb05e
 must_reject|tests/must_reject/r6p_21_generic.pruv	1 case: obl=0 1	default=74c5103cdf56
+must_reject|tests/must_reject/r6p_21_illegal_holder.pruv	1 case: obl=0 1	default=e11b6341fc1c
 must_reject|tests/must_reject/r6p_21_inout.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/r6p_21_nested_option_result.pruv	1 case: obl=0 1	default=11a3f54f9450
+must_reject|tests/must_reject/r6p_21_nested_result_payload.pruv	1 case: obl=0 1	default=57480f40fb7f
 must_reject|tests/must_reject/r6p_21_recursive.pruv	1 case: obl=0 1	default=eaae0839a787
 must_reject|tests/must_reject/r6p_23_false_bound.pruv	1 case: obl=2 1	default=973b20a50459
 must_reject|tests/must_reject/r6p_23_literal.pruv	1 case: obl=0 1	default=fa4d4390e224
@@ -2247,7 +2250,6 @@ must_reject|tests/must_reject/sdl6_option_buffer_wrong.pruv	1 case: obl=1 1	defa
 must_reject|tests/must_reject/sdl7_option_buffer_requires.pruv	1 case: obl=3 1	default=0844f56dfc96
 must_reject|tests/must_reject/sdl7_option_u16_oob.pruv	1 case: obl=1 1	default=909dfd343d02
 must_reject|tests/must_reject/sdl7_tuple_chars_count.pruv	1 case: obl=12 1	default=49934100678f
-must_reject|tests/must_reject/sdl8_entry_nested_string.pruv	1 case: obl=0 1	default=7f4597eba8d9
 must_reject|tests/must_reject/sdl8_entry_result_struct.pruv	1 case: obl=0 1	default=3dfd25f50d99
 must_reject|tests/must_reject/sdl8_entry_struct_option.pruv	1 case: obl=0 1	default=70382d14fc04
 must_reject|tests/must_reject/sdl8_field_match_inout.pruv	1 case: obl=0 1	default=41afbae5546e
@@ -2750,6 +2752,7 @@ runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	default=e1f197d7
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=42 1	default=1d39c746b87a
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=65 1	default=12613f44b601
 runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	default=8ba53bd1b4ed
+runtime|tests/runtime/mixed_vec_params.pruv	1 case: obl=18 1	default=ee98c6f0de4d
 runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	default=81d2ede11bd3
 runtime|tests/runtime/p12h_requires.pruv	1 case: obl=1 1	default=82ccd473a953
 runtime|tests/runtime/p12h_trusted.pruv	1 case: obl=0 1	default=5800168507f8
@@ -2982,6 +2985,8 @@ runtime|tests/runtime/r6p19_view.pruv	1 case: obl=0 1	default=c1f7f7a53892
 runtime|tests/runtime/r6p_21_entry_record.pruv	1 case: obl=8 1	default=c7bd081a28c1
 runtime|tests/runtime/r6p_21_entry_vec_string.pruv	1 case: obl=18 1	default=1a22cb4f531a
 runtime|tests/runtime/r6p_21_entry_vec_string_host.pruv	1 case: obl=18 1	default=1563a97e545e
+runtime|tests/runtime/r6p_21_owned_fields.pruv	1 case: obl=6 1	default=a350ab28c8ef
+runtime|tests/runtime/r6p_21_vec_option_enum.pruv	1 case: obl=18 1	default=029d6fcfbe81
 runtime|tests/runtime/r6p_23_boundaries.pruv	1 case: obl=16 1	default=d007d7eb3dc2
 runtime|tests/runtime/r6p_23_mixed.pruv	1 case: obl=159 1	default=21f33452c442
 runtime|tests/runtime/r6p_5b_usize_pred.pruv	1 case: obl=8 1	default=c03136f50961

@@ -67,8 +67,8 @@ fn to_target(s: &Target) -> sol::Target {
 
 fn to_requested(s: &Requested) -> sol::Requested {
     sol::Requested {
-        mode: match &s.mode { Option::Some(v) => Option::Some(sol::WorkerModeValue { value: to_worker_mode(v) }), Option::None => Option::None },
-        role: match &s.role { Option::Some(v) => Option::Some(sol::RoleValue { value: to_role(v) }), Option::None => Option::None },
+        mode: match &s.mode { Option::Some(v) => Option::Some(to_worker_mode(v)), Option::None => Option::None },
+        role: match &s.role { Option::Some(v) => Option::Some(to_role(v)), Option::None => Option::None },
         target: match &s.target { Option::Some(v) => Option::Some(to_target(v)), Option::None => Option::None },
         folder: match &s.folder { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
         timeout: match &s.timeout { Option::Some(v) => Option::Some(*v), Option::None => Option::None },
@@ -78,8 +78,8 @@ fn to_requested(s: &Requested) -> sol::Requested {
 fn to_direct(s: &Direct) -> sol::Direct {
     sol::Direct {
         task: (&s.task).to_string(),
-        mode: match &s.mode { Option::Some(v) => Option::Some(sol::WorkerModeValue { value: to_worker_mode(v) }), Option::None => Option::None },
-        role: match &s.role { Option::Some(v) => Option::Some(sol::RoleValue { value: to_role(v) }), Option::None => Option::None },
+        mode: match &s.mode { Option::Some(v) => Option::Some(to_worker_mode(v)), Option::None => Option::None },
+        role: match &s.role { Option::Some(v) => Option::Some(to_role(v)), Option::None => Option::None },
         target: match &s.target { Option::Some(v) => Option::Some(to_target(v)), Option::None => Option::None },
         folder: match &s.folder { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
         timeout: match &s.timeout { Option::Some(v) => Option::Some(*v), Option::None => Option::None },
@@ -97,7 +97,7 @@ fn to_stored_delegation(s: &StoredDelegation) -> sol::StoredDelegation {
         speed: match &s.speed { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
         account_id: match &s.account_id { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
         timeout_minutes: match &s.timeout_minutes { Option::Some(v) => Option::Some(*v), Option::None => Option::None },
-        resolved_by: match &s.resolved_by { Option::Some(v) => Option::Some(sol::ResolvedByValue { value: to_resolved_by(v) }), Option::None => Option::None },
+        resolved_by: match &s.resolved_by { Option::Some(v) => Option::Some(to_resolved_by(v)), Option::None => Option::None },
         requested: match &s.requested { Option::Some(v) => Option::Some(to_requested(v)), Option::None => Option::None },
         direct: match &s.direct { Option::Some(v) => Option::Some(to_direct(v)), Option::None => Option::None },
     }
@@ -179,8 +179,8 @@ fn from_target(s: &sol::Target) -> Target {
 fn from_prefill(s: &sol::Prefill) -> Prefill {
     Prefill {
         task: match &s.task { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
-        mode: match &s.mode { Option::Some(v) => Option::Some(from_worker_mode(&v.value)), Option::None => Option::None },
-        role: match &s.role { Option::Some(v) => Option::Some(from_role(&v.value)), Option::None => Option::None },
+        mode: match &s.mode { Option::Some(v) => Option::Some(from_worker_mode(v)), Option::None => Option::None },
+        role: match &s.role { Option::Some(v) => Option::Some(from_role(v)), Option::None => Option::None },
         target: match &s.target { Option::Some(v) => Option::Some(from_target(v)), Option::None => Option::None },
         folder: match &s.folder { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
         timeout: match &s.timeout { Option::Some(v) => Option::Some(*v), Option::None => Option::None },
@@ -191,11 +191,11 @@ fn from_prefill(s: &sol::Prefill) -> Prefill {
 fn from_mode_change(s: &sol::ModeChange) -> ModeChange {
     ModeChange {
         target: Target {
-            engine: match &s.engine { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
-            model: match &s.model { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
-            effort: match &s.effort { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
-            account: match &s.account { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
-            speed: match &s.speed { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
+            engine: match &s.target.engine { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
+            model: match &s.target.model { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
+            effort: match &s.target.effort { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
+            account: match &s.target.account { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
+            speed: match &s.target.speed { Option::Some(v) => Option::Some(v.to_string()), Option::None => Option::None },
         },
         timeout: match &s.timeout { Option::Some(v) => Option::Some(*v), Option::None => Option::None },
     }

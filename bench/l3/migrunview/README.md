@@ -18,8 +18,8 @@ The host handles DOM, `t()` / i18n text, `ENGINE_LABELS`, polling, the `items` M
 - `result_plan` receives items in Map insertion order and stably sorts them by `RunItem.seq: u32` in both Pruv and hand Rust.
   Placement indices refer to the sorted rows. The pinned Lair renderer keys its Map by `seq`, and the ledger uses
   `(run_id, seq)` as its primary key.
-- `RunItem` carries the sequence number, enums and bools. `Outcome` / `UndoMark` carry an `Unset` variant instead of `Option<enum>`
-  (LMAPSC-G1: the record ABI refuses `Option<enum>` fields); `card_of` itself keeps `Option<Outcome> -> Option<Card>`.
+- `RunItem` carries the sequence number, enums, `Option<Outcome>` / `Option<UndoMark>` and bools, as the hand row does
+  (GAPFIX-7b, R-6p-21: `Option<enum>` fields in record vector elements; the earlier `Unset` variants are gone).
 - `ResultPlan` carries two `Vec<Placed>` (cards, undo list) plus the heading as `heading_kind` + two `u32`
   (LMAPSE-G2: a record nested in an entry record is `codegen/unsupported_type` on rs/llvm). Hand Rust keeps
   `Heading` as an enum with `u32` payload.

@@ -627,7 +627,7 @@ pub(crate) fn rs_de(tt: &TypeTable, ty: &str, arr: &str, off: i64) -> Result<Str
                             let adopt = if s.sealed { "pruv_strings::PruvStrings::from_pruv" } else { "pruv__adopt_strings" };
                             format!("{adopt}(pruv_owned::PruvOwnedRaw {{ data: {arr}[{o}] as *mut u8, len: {arr}[{}], cap: {arr}[{}] }})", o+1, o+2)
                         }
-                        t if s.sealed && matches!(t, "array_u8" | "array_bool" | "array") || crate::gtype::key_is_scalar_vec(t) || crate::llvmgen::host_plain_record_vector(tt, t).is_some() => format!("pruv__adopt_vec({arr}[{o}] as *mut _, {arr}[{}], {arr}[{}])", o+1, o+2),
+                        t if t == "array_u8" || s.sealed && matches!(t, "array_bool" | "array") || crate::gtype::key_is_scalar_vec(t) || crate::llvmgen::host_plain_record_vector(tt, t).is_some() => format!("pruv__adopt_vec({arr}[{o}] as *mut _, {arr}[{}], {arr}[{}])", o+1, o+2),
                         _ => rs_de(tt, &f.ty, arr, o)?,
                     }
                 } else {
@@ -900,7 +900,8 @@ pub fn owned_collection_abi_error(
             let expanded = |ty: &str| crate::llvmgen::host_record_result(&tt, ty).is_some()
                 || crate::llvmgen::host_vec_struct(&tt, ty).is_some_and(crate::llvmgen::expanded_host_record)
                 || crate::llvmgen::enum_with_expanded_records(&tt, ty);
-            let roots = std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str())).filter(|ty| expanded(ty));
+            let roots = std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str())).filter(|ty| expanded(ty))
+                .chain(f.params.iter().filter(|p| crate::llvmgen::host_record_param(&tt, p).is_some()).map(|p| p.ty.as_str()));
             for ty in abi_type_order(&tt, roots) {
                 if let Some(index) = prog.types.iter().position(|d| d.name() == ty) {
                     let public = g4.and_then(|g| g.ty_meta.get(index)).map(|m| m.is_pub)
@@ -933,7 +934,7 @@ pub fn owned_collection_abi_error(
             let mut work: Vec<_> = ret.into_iter().chain(f.params.iter().filter(|p| crate::llvmgen::host_state(&tt, p).is_none()
                 && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_record_param(&tt, p).is_none())
                 // L-LG13: a sole Vec<String> parameter next to plain scalars has a descriptor C ABI
-                && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_vec_string(f, p))
+                && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_vec_string(f, p) && !crate::llvmgen::mixed_vec_string(&tt, f, p))
                 // LGOPTSTR-L1: so does a read Option<String> one (present flag, ptr, len)
                 && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_opt_string(f, p))
                 // LG-MAP-L3 (LG16-L2): so does a read HashMap<String, V> one (a descriptor of entry views)
@@ -1343,7 +1344,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut helper = OWNED_V1.to_string();
         // GAPFIX-5c: the trait exists in every mode, so generic host helpers can name the `push` bound
         helper = helper.replace("pub mod pruv_owned {", &format!("pub mod pruv_owned {{{RECORD_ELEMENTS}"));
-        if !records.is_empty() || !enums.is_empty() {
+        let mixed_strings = prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
+            .any(|(f, mark)| mark.host_entry && f.params.iter().any(|p| crate::llvmgen::mixed_vec_string(&tt, f, p)));
+        if mixed_strings || !records.is_empty() || !enums.is_empty() {
             helper = helper
                 .replace("pub fn push(&mut self, value: T) {", "pub fn push(&mut self, value: T) where T: PruvElement {\n            value.pruv_check();")
                 .replace("initialized, valid T values.", "initialized, valid T values, including UTF-8 in all String positions.")
@@ -1352,7 +1355,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 .replace("from_slice(src: &[T]) -> Self", "from_slice(src: &[T]) -> Self where T: Copy")
                 .replace("unsafe { pruv_owned_free_v1(self.raw.data", "if self.raw.len > 0 { unsafe { ::std::ptr::drop_in_place(::std::ptr::slice_from_raw_parts_mut(self.raw.data.cast::<T>(), self.len())) } }\n            unsafe { pruv_owned_free_v1(self.raw.data");
         }
-        if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some() || !p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || crate::llvmgen::native_vec_elem(&p.ty).is_some_and(|e| records.contains(e))))) {
+        if mixed_strings || prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some() || !p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || crate::llvmgen::native_vec_elem(&p.ty).is_some_and(|e| records.contains(e))))) {
             helper = helper.replace("        pub fn into_raw", "        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.raw }\n\n        pub fn into_raw");
         }
         o.push(helper);
@@ -1362,7 +1365,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     if prog.types.iter().any(|d| sealed_strings(d.name())) {
         o.push(PRUV_STRINGS.to_string());
     }
-    if prog.functions.iter().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::host_vec_string(f, p))) {
+    // Helper inclusion historically scans private functions as well as entries. Preserve
+    // the per-parameter LG-13 predicate here so those modules keep identical bindings.
+    if prog.functions.iter().any(|f| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::lg13_param(f, p))) {
         o.push("impl pruv_owned::PruvOwned<u8> {
     pub fn from_str(s: &str) -> Self { Self::from_slice(s.as_bytes()) }
     // PERFRM4-E3: the owned bytes become the String's buffer (same Rust layout cap / 1); only the UTF-8 check remains
@@ -1378,14 +1383,14 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 || crate::intwidth::of(&f.ty).is_some())
             && !prog.functions.iter().flat_map(|f| &f.params).any(|p|
                 p.ty == ty || crate::llvmgen::host_vec_struct(&tt, &p.ty).is_some_and(|s| s.name == ty)));
-    let adopts = prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&f.ret).is_some() || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::host_vec_string(f, p)));
+    let adopts = prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&f.ret).is_some() || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::lg13_param(f, p)));
     if adopts {
         o.push(ADOPT.to_string());
     }
-    if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_vec_string(f, p))) {
+    if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::lg13_param(f, p))) {
         o.push(STRINGS_VIEW.to_string());
     }
-    if prog.functions.iter().any(|f| f.params.iter().any(|p| p.take && crate::llvmgen::host_vec_string(f, p))) {
+    if prog.functions.iter().any(|f| f.params.iter().any(|p| p.take && crate::llvmgen::lg13_param(f, p))) {
         o.push(STRINGS_TAKE.to_string());
     }
     // G3: specializations of generic functions are private (no ABI symbol, not callable from the bindings)
@@ -1429,7 +1434,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("*const pruv_owned::PruvOwnedRaw"); // LG-MAP-L3: descriptor of entry views
      } else if crate::llvmgen::host_opt_string(f, p) {
                 ps.extend(["i64", "*const u8", "i64"]); // LGOPTSTR-L1: present flag, pointer, length
-            } else if crate::llvmgen::host_vec_string(f, p) {
+            } else if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if wide_option(&p.ty) || crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
@@ -1525,6 +1530,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else if crate::llvmgen::host_vec_string(f, p) {
                     // L-LG13
                     format!("{}: {}", p.name, if p.take { "::std::vec::Vec<::std::string::String>" } else { "&[::std::string::String]" })
+                } else if crate::llvmgen::mixed_vec_string(&tt, f, p) {
+                    format!("{}: {}pruv_owned::PruvOwned<pruv_owned::PruvOwned<u8>>", p.name, if p.take { "" } else { "&" })
                 } else if wide_option(&p.ty) {
                     format!("{}: &pruv_elements::PruvOption<{}>", p.name, g_arg(&p.ty))
                 } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {
@@ -1603,7 +1610,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else {
                     args.push(format!("({} as *const pruv_elements::{}).cast()",p.name,p.ty));
                 }
-            } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
+            } else if crate::llvmgen::host_descriptor(&tt, &p.ty) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 args.push(if p.take { format!("&mut {}.into_raw()", p.name) } else { format!("{}.as_raw()", p.name) });
             } else if crate::llvmgen::host_state(&tt, p).is_some() {
                 args.push(format!("({} as *mut pruv_elements::{}).cast()", p.name, p.ty));

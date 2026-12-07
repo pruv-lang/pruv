@@ -79,7 +79,7 @@ def build(backend, folder, source=None):
 
 
 def mutants():
-    row_branch = "    if !listed(keys, key) {\n      keys = vec_push::<String>(move keys, move key);\n      order = place(move order, all, i);"
+    row_branch = "    if !listed(keys, key) {\n      keys = vec_push::<String>(move keys, move key);\n      order = place(move order, rows, i);"
     row_condition = "if !listed(keys, key)"
     yield from (
         ("windows_no_forward_unc", " || (a == 47 && b == 47)", ""),
@@ -99,7 +99,7 @@ def mutants():
         ("merge_none_first", "  match a {",
          "  match b { None => { return false; }, Some(z) => { match a { None => { return true; }, Some(w) => {} } } } match a {"),
         ("merge_no_dedup", row_branch, row_branch.replace(row_condition, "if true")),
-        ("merge_folders_first", "while k < len(order) && k < i64(max)", "while k < len(order) && k < i64(max) && k < i64(split) + 0"),
+        ("merge_no_folders", "  let mut f: i64 = 0;", "  let mut f: i64 = len(folders);"),
         ("merge_inclusive_max", "k < i64(max)", "k <= i64(max)"),
         ("merge_unstable_ties", "if !newer(stamp_at(rows, index), stamp_at(rows, previous))",
          "if newer(stamp_at(rows, previous), stamp_at(rows, index))"),

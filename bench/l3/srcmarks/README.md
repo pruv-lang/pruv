@@ -16,7 +16,7 @@ Host side (not ported): the fake-able `tabAttachBridge().onTab` subscription (wa
 
 Redesign: the nested `Map<session, Map<attachment, Entry>>` plus `copiesByTab` index becomes one `Sources { rows: Vec<SourceRow> }` table in insertion order; `tab_change` scans the rows instead of using the per-tab index (measured: `tab_change`, 50 rows per tab and 1 row per tab). Row order across sessions differs from the nested Map, so the judge compares per-session attachment order and keys, not the flat order.
 
-Shape differences from hand Rust (GAPS `LMAPRX-G1`, `LMAPRX-G2`, `LMAPRO-G1`, `LMAPRQ-G1`): the mark is an enum with an `Unmarked` variant in Pruv (hand: `Option<SourceMark>`); the live id list travels in `LiveIds { ids }`; `find_row` returns `Option<i64>` (hand `Option<usize>`); compaction moves the row fields with `replace` (no record swap; hand `swap`); `tab_change` returns the rows in a flat record.
+Shape differences from hand Rust (GAPS `LMAPRO-G1`): `find_row` returns `Option<i64>` (hand `Option<usize>`). GAPFIX-7b removed the earlier ones: the mark is `Option<SourceMark>` and the live id lists are `Vec<String>` read parameters next to `take Sources` (LMAPRX-G1 / LMAPRX-G2); compaction uses `swap` like hand Rust, and `TabChangeOut { rows, changed }` matches the hand struct.
 
 ## Run
 

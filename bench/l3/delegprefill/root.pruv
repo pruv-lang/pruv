@@ -5,9 +5,6 @@ pub enum ResolvedBy { Target, Role, ModeRole, Auto, Setting }
 pub enum OpenBlock { Participant, InputClosed, NoChat, Temporary }
 pub enum EngineState { Checking, Ready, Missing, UnsupportedVersion, LoginRequired, UsageLimit, Unknown }
 
-pub struct WorkerModeValue { value: WorkerMode }
-pub struct RoleValue { value: Role }
-pub struct ResolvedByValue { value: ResolvedBy }
 pub struct Target {
     engine: Option<String>,
     model: Option<String>,
@@ -17,8 +14,8 @@ pub struct Target {
 }
 
 pub struct Requested {
-    mode: Option<WorkerModeValue>,
-    role: Option<RoleValue>,
+    mode: Option<WorkerMode>,
+    role: Option<Role>,
     target: Option<Target>,
     folder: Option<String>,
     timeout: Option<i64>
@@ -26,8 +23,8 @@ pub struct Requested {
 
 pub struct Direct {
     task: String,
-    mode: Option<WorkerModeValue>,
-    role: Option<RoleValue>,
+    mode: Option<WorkerMode>,
+    role: Option<Role>,
     target: Option<Target>,
     folder: Option<String>,
     timeout: Option<i64>
@@ -43,15 +40,15 @@ pub struct StoredDelegation {
     speed: Option<String>,
     account_id: Option<String>,
     timeout_minutes: Option<i64>,
-    resolved_by: Option<ResolvedByValue>,
+    resolved_by: Option<ResolvedBy>,
     requested: Option<Requested>,
     direct: Option<Direct>
 }
 
 pub struct Prefill {
     task: Option<String>,
-    mode: Option<WorkerModeValue>,
-    role: Option<RoleValue>,
+    mode: Option<WorkerMode>,
+    role: Option<Role>,
     target: Option<Target>,
     folder: Option<String>,
     timeout: Option<i64>,
@@ -82,11 +79,7 @@ pub struct AccountModels {
 }
 
 pub struct ModeChange {
-    engine: Option<String>,
-    model: Option<String>,
-    effort: Option<String>,
-    account: Option<String>,
-    speed: Option<String>,
+    target: Target,
     timeout: Option<i64>
 }
 
@@ -153,24 +146,24 @@ fn copy_maybe_target(t: Option<Target>) -> Option<Target> ! alloc
   }
 }
 
-fn run_mode(mode: DelegMode) -> Option<WorkerModeValue>
+fn run_mode(mode: DelegMode) -> Option<WorkerMode>
   ensures is_some(result) == (mode != DelegMode::Command)
-  ensures mode == DelegMode::Research ==> some_val(result).value == WorkerMode::Research
-  ensures mode == DelegMode::Generate ==> some_val(result).value == WorkerMode::Generate
-  ensures mode == DelegMode::Write ==> some_val(result).value == WorkerMode::Write
-  ensures mode == DelegMode::Check ==> some_val(result).value == WorkerMode::Check
+  ensures mode == DelegMode::Research ==> some_val(result) == WorkerMode::Research
+  ensures mode == DelegMode::Generate ==> some_val(result) == WorkerMode::Generate
+  ensures mode == DelegMode::Write ==> some_val(result) == WorkerMode::Write
+  ensures mode == DelegMode::Check ==> some_val(result) == WorkerMode::Check
 {
   match mode {
-    DelegMode::Research => { return Some(WorkerModeValue { value: WorkerMode::Research }); },
-    DelegMode::Generate => { return Some(WorkerModeValue { value: WorkerMode::Generate }); },
-    DelegMode::Write => { return Some(WorkerModeValue { value: WorkerMode::Write }); },
-    DelegMode::Check => { return Some(WorkerModeValue { value: WorkerMode::Check }); },
+    DelegMode::Research => { return Some(WorkerMode::Research); },
+    DelegMode::Generate => { return Some(WorkerMode::Generate); },
+    DelegMode::Write => { return Some(WorkerMode::Write); },
+    DelegMode::Check => { return Some(WorkerMode::Check); },
     DelegMode::Command => { return None; }
   }
 }
 
 fn run_target(item: StoredDelegation) -> Option<Target> ! alloc
-  ensures is_some(result) == (is_some(item.resolved_by) && some_val(item.resolved_by).value == ResolvedBy::Target && is_some(item.engine) && len(some_val(item.engine)) > 0)
+  ensures is_some(result) == (is_some(item.resolved_by) && some_val(item.resolved_by) == ResolvedBy::Target && is_some(item.engine) && len(some_val(item.engine)) > 0)
   ensures is_some(result) ==> (is_some(some_val(result).engine) == (is_some(item.engine) && len(some_val(item.engine)) > 0))
   ensures is_some(result) && is_some(some_val(result).engine) ==> string_eq(some_val(some_val(result).engine), some_val(item.engine))
   ensures is_some(result) ==> (is_some(some_val(result).model) == (is_some(item.model) && len(some_val(item.model)) > 0))
@@ -183,7 +176,7 @@ fn run_target(item: StoredDelegation) -> Option<Target> ! alloc
 {
   match item.resolved_by {
     Some(by) => {
-      if by.value == ResolvedBy::Target {
+      if by == ResolvedBy::Target {
         match item.engine {
           Some(e) => {
             if len(e) > 0 {
@@ -200,10 +193,10 @@ fn run_target(item: StoredDelegation) -> Option<Target> ! alloc
   return None;
 }
 
-fn prefer_mode(first: Option<WorkerModeValue>, second: Option<WorkerModeValue>) -> Option<WorkerModeValue>
+fn prefer_mode(first: Option<WorkerMode>, second: Option<WorkerMode>) -> Option<WorkerMode>
   ensures is_some(result) == (is_some(first) || is_some(second))
-  ensures is_some(first) ==> some_val(result).value == some_val(first).value
-  ensures !is_some(first) ==> (is_some(second) ==> some_val(result).value == some_val(second).value)
+  ensures is_some(first) ==> some_val(result) == some_val(first)
+  ensures !is_some(first) ==> (is_some(second) ==> some_val(result) == some_val(second))
 {
   match first {
     Some(value) => { return Some(value); },
@@ -211,10 +204,10 @@ fn prefer_mode(first: Option<WorkerModeValue>, second: Option<WorkerModeValue>) 
   }
 }
 
-fn prefer_role(first: Option<RoleValue>, second: Option<RoleValue>) -> Option<RoleValue>
+fn prefer_role(first: Option<Role>, second: Option<Role>) -> Option<Role>
   ensures is_some(result) == (is_some(first) || is_some(second))
-  ensures is_some(first) ==> some_val(result).value == some_val(first).value
-  ensures !is_some(first) ==> (is_some(second) ==> some_val(result).value == some_val(second).value)
+  ensures is_some(first) ==> some_val(result) == some_val(first)
+  ensures !is_some(first) ==> (is_some(second) ==> some_val(result) == some_val(second))
 {
   match first {
     Some(value) => { return Some(value); },
@@ -261,7 +254,7 @@ pub fn prefill_of(item: StoredDelegation) -> Prefill ! alloc
   ensures is_some(item.direct) ==> string_eq(some_val(result.task), some_val(item.direct).task)
   ensures !is_some(item.direct) ==> string_eq(some_val(result.task), item.task)
   ensures result.from_run ==> (is_some(result.mode) == (item.mode != DelegMode::Command) && !is_some(result.role))
-  ensures result.from_run ==> is_some(result.target) == (is_some(item.resolved_by) && some_val(item.resolved_by).value == ResolvedBy::Target && is_some(item.engine) && len(some_val(item.engine)) > 0)
+  ensures result.from_run ==> is_some(result.target) == (is_some(item.resolved_by) && some_val(item.resolved_by) == ResolvedBy::Target && is_some(item.engine) && len(some_val(item.engine)) > 0)
   ensures result.from_run ==> (is_some(result.folder) == (len(item.directory) > 0) && result.timeout == item.timeout_minutes)
   ensures !result.from_run ==> (is_some(result.mode) == ((is_some(item.requested) && is_some(some_val(item.requested).mode)) || (is_some(item.direct) && is_some(some_val(item.direct).mode))))
   ensures !result.from_run ==> (is_some(result.role) == ((is_some(item.requested) && is_some(some_val(item.requested).role)) || (is_some(item.direct) && is_some(some_val(item.direct).role))))
@@ -273,10 +266,10 @@ pub fn prefill_of(item: StoredDelegation) -> Prefill ! alloc
   ensures (is_some(item.requested) && is_some(some_val(item.requested).folder)) ==> string_eq(some_val(result.folder), some_val(some_val(item.requested).folder))
   ensures !(is_some(item.requested) && is_some(some_val(item.requested).folder)) && (is_some(item.direct) && is_some(some_val(item.direct).folder)) ==> string_eq(some_val(result.folder), some_val(some_val(item.direct).folder))
   ensures result.from_run && is_some(result.folder) ==> string_eq(some_val(result.folder), item.directory)
-  ensures result.from_run && item.mode == DelegMode::Research ==> some_val(result.mode).value == WorkerMode::Research
-  ensures result.from_run && item.mode == DelegMode::Generate ==> some_val(result.mode).value == WorkerMode::Generate
-  ensures result.from_run && item.mode == DelegMode::Write ==> some_val(result.mode).value == WorkerMode::Write
-  ensures result.from_run && item.mode == DelegMode::Check ==> some_val(result.mode).value == WorkerMode::Check
+  ensures result.from_run && item.mode == DelegMode::Research ==> some_val(result.mode) == WorkerMode::Research
+  ensures result.from_run && item.mode == DelegMode::Generate ==> some_val(result.mode) == WorkerMode::Generate
+  ensures result.from_run && item.mode == DelegMode::Write ==> some_val(result.mode) == WorkerMode::Write
+  ensures result.from_run && item.mode == DelegMode::Check ==> some_val(result.mode) == WorkerMode::Check
   ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).engine) == (is_some(item.engine) && len(some_val(item.engine)) > 0))
   ensures result.from_run && is_some(result.target) && is_some(some_val(result.target).engine) ==> string_eq(some_val(some_val(result.target).engine), some_val(item.engine))
   ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).model) == (is_some(item.model) && len(some_val(item.model)) > 0))
@@ -286,10 +279,10 @@ pub fn prefill_of(item: StoredDelegation) -> Prefill ! alloc
   ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).speed) == (is_some(item.speed) && len(some_val(item.speed)) > 0))
   ensures result.from_run && is_some(result.target) && is_some(some_val(result.target).speed) ==> string_eq(some_val(some_val(result.target).speed), some_val(item.speed))
   ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).account) == is_some(item.account_id) && (is_some(item.account_id) ==> string_eq(some_val(some_val(result.target).account), some_val(item.account_id))))
-  ensures (is_some(item.requested) && is_some(some_val(item.requested).mode)) ==> some_val(result.mode).value == some_val(some_val(item.requested).mode).value
-  ensures !(is_some(item.requested) && is_some(some_val(item.requested).mode)) && (is_some(item.direct) && is_some(some_val(item.direct).mode)) ==> some_val(result.mode).value == some_val(some_val(item.direct).mode).value
-  ensures (is_some(item.requested) && is_some(some_val(item.requested).role)) ==> some_val(result.role).value == some_val(some_val(item.requested).role).value
-  ensures !(is_some(item.requested) && is_some(some_val(item.requested).role)) && (is_some(item.direct) && is_some(some_val(item.direct).role)) ==> some_val(result.role).value == some_val(some_val(item.direct).role).value
+  ensures (is_some(item.requested) && is_some(some_val(item.requested).mode)) ==> some_val(result.mode) == some_val(some_val(item.requested).mode)
+  ensures !(is_some(item.requested) && is_some(some_val(item.requested).mode)) && (is_some(item.direct) && is_some(some_val(item.direct).mode)) ==> some_val(result.mode) == some_val(some_val(item.direct).mode)
+  ensures (is_some(item.requested) && is_some(some_val(item.requested).role)) ==> some_val(result.role) == some_val(some_val(item.requested).role)
+  ensures !(is_some(item.requested) && is_some(some_val(item.requested).role)) && (is_some(item.direct) && is_some(some_val(item.direct).role)) ==> some_val(result.role) == some_val(some_val(item.direct).role)
   ensures (is_some(item.requested) && is_some(some_val(item.requested).target)) ==>
     same_target(some_val(result.target), some_val(some_val(item.requested).target))
   ensures !(is_some(item.requested) && is_some(some_val(item.requested).target)) && (is_some(item.direct) && is_some(some_val(item.direct).target)) ==>
@@ -299,8 +292,8 @@ pub fn prefill_of(item: StoredDelegation) -> Prefill ! alloc
   let direct: Option<Direct> = item.direct;
   let mut task: String = own(item.task);
   let mut from_run: bool = true;
-  let mut mode: Option<WorkerModeValue> = None;
-  let mut role: Option<RoleValue> = None;
+  let mut mode: Option<WorkerMode> = None;
+  let mut role: Option<Role> = None;
   let mut target: Option<Target> = None;
   let mut folder: Option<String> = None;
   let mut timeout: Option<i64> = None;
@@ -422,18 +415,18 @@ pub fn mode_changed(t: Target, supported: bool, touched: bool, mode: WorkerMode)
   ensures is_some(result.timeout) == !touched
   ensures !touched && (mode == WorkerMode::Write || mode == WorkerMode::Check) ==> result.timeout == Some(30)
   ensures !touched && (mode != WorkerMode::Write && mode != WorkerMode::Check) ==> result.timeout == Some(15)
-  ensures is_some(t.engine) && !supported ==> !is_some(result.engine) && !is_some(result.model) && !is_some(result.effort) && !is_some(result.account) && !is_some(result.speed)
-  ensures (!is_some(t.engine) || supported) ==> (is_some(result.engine) == is_some(t.engine) && (is_some(t.engine) ==> string_eq(some_val(result.engine), some_val(t.engine)))) && (is_some(result.model) == is_some(t.model) && (is_some(t.model) ==> string_eq(some_val(result.model), some_val(t.model)))) && (is_some(result.effort) == is_some(t.effort) && (is_some(t.effort) ==> string_eq(some_val(result.effort), some_val(t.effort)))) && (is_some(result.account) == is_some(t.account) && (is_some(t.account) ==> string_eq(some_val(result.account), some_val(t.account)))) && (is_some(result.speed) == is_some(t.speed) && (is_some(t.speed) ==> string_eq(some_val(result.speed), some_val(t.speed))))
+  ensures is_some(t.engine) && !supported ==> !is_some(result.target.engine) && !is_some(result.target.model) && !is_some(result.target.effort) && !is_some(result.target.account) && !is_some(result.target.speed)
+  ensures (!is_some(t.engine) || supported) ==> (is_some(result.target.engine) == is_some(t.engine) && (is_some(t.engine) ==> string_eq(some_val(result.target.engine), some_val(t.engine)))) && (is_some(result.target.model) == is_some(t.model) && (is_some(t.model) ==> string_eq(some_val(result.target.model), some_val(t.model)))) && (is_some(result.target.effort) == is_some(t.effort) && (is_some(t.effort) ==> string_eq(some_val(result.target.effort), some_val(t.effort)))) && (is_some(result.target.account) == is_some(t.account) && (is_some(t.account) ==> string_eq(some_val(result.target.account), some_val(t.account)))) && (is_some(result.target.speed) == is_some(t.speed) && (is_some(t.speed) ==> string_eq(some_val(result.target.speed), some_val(t.speed))))
 {
   let mut timeout: Option<i64> = None;
   if !touched { timeout = Some(timeout_default(mode)); }
   match t.engine {
     Some(engine) => {
       if !supported {
-        return ModeChange { engine: None, model: None, effort: None, account: None, speed: None, timeout: timeout };
+        return ModeChange { target: Target { engine: None, model: None, effort: None, account: None, speed: None }, timeout: timeout };
       }
     },
     None => {}
   }
-  return ModeChange { engine: copy_text(t.engine), model: copy_text(t.model), effort: copy_text(t.effort), account: copy_text(t.account), speed: copy_text(t.speed), timeout: timeout };
+  return ModeChange { target: Target { engine: copy_text(t.engine), model: copy_text(t.model), effort: copy_text(t.effort), account: copy_text(t.account), speed: copy_text(t.speed) }, timeout: timeout };
 }

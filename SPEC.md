@@ -2464,7 +2464,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   owned aggregate (a `[bool]` or `str` field, a generic struct) is not covered by this rule (an `[i64]` field
   is covered since L-gaps 13, [accept](tests/spec/lgaps13_entry_i64_buffer.pruv)); it keeps
   the plain-value and R-6e-6 entry rules and is otherwise `type/entry_signature`.
-  R-6p-21 admits eligible LLVM records as read and take parameters, including records with a `Vec<S>` field on both backends.
+  R-6p-21 admits eligible LLVM records as read and take parameters, including records with a `Vec<S>` field on both backends
+  and (GAPFIX-7b) flat records whose owned fields are only `String` or `[u8]` ([accept](tests/spec/r6f_6_llvm.pruv)).
   Other owned aggregates retain `codegen/unsupported_type` on LLVM and under `raw_entries` "c".
 - R-6f-7 **Borrowed view entry results (LGAP-CONTRACT LG-3, 2026-12-04).** In explicit mode a root `pub` non-generic
   host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
@@ -2512,12 +2513,11 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `vec_get(words, i)` or the whole vector passed to a function parameter of the same kind checks each string where
   `vec_get` reads it instead, with the same message, so a call that never reads an element has no per-element loop
   (an unread element cannot change the result). Other parameters, `take` ones and `--no-verify` keep the loop.
-  An `inout` `Vec<String>` stays `type/entry_signature`. LLVM (LGAP-LLVM) checks no cross-argument overlap for the
-  parameter, so it takes a `take` one next to plain bool / integer parameters, read parameters (`str`, arrays, `Vec`; a read
-  `Vec<String>` next to a `take` one stays rejected) and other `take Vec<String>` ones (LGC2-P1: a move ends every borrow of the vector and two
+  An `inout` `Vec<String>` stays `type/entry_signature`. The original LLVM (LGAP-LLVM) parameter forms are as follows. LLVM takes a `take` one next to plain bool / integer parameters, read parameters (`str`, arrays, `Vec`; a read
+  `Vec<String>` next to a `take` one is outside LG-13) and other `take Vec<String>` ones (LGC2-P1: a move ends every borrow of the vector and two
   owned values are distinct, so the typed Rust binding, whose caller is safe Rust, cannot alias them), and a read one
   (LG-LLVM-4, LMAPAJ-G1 / LMAPAK-N1) next to any parameters that are read or `inout` arrays (LMAPHM-G1: `&mut [T]`
-  cannot alias `&[String]`); no `take` of another type next to it; otherwise `codegen/unsupported_type`. The
+  cannot alias `&[String]`). The
   signatures only this relaxation accepts have no raw C `pruv_abi_<f>` symbol (the raw entry checks no overlap of string element buffers), only
   `pruv_abi_<f>__typed`, the unchecked entry that only the safe Rust binding is supported to call (it stays a linkable
   symbol, so C code that declares it by hand is outside the supported ABI), so the documented C name fails to link instead of aliasing arguments
@@ -2542,6 +2542,15 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [entry reached from a bounded one](tests/spec/lgllvmdebt3_bounded_direct.pruv)). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
   [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
   [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
+  When these forms do not cover a read or taken `Vec<String>` beside an R-6p-14 record vector, an R-6p-21
+  record, an inout state, or another R-6p-11 owned descriptor, LLVM passes the R-6p-21 field layout directly.
+  The outer descriptor holds String descriptors of size 24 and alignment 8. The Rust binding borrows
+  `&PruvOwned<PruvOwned<u8>>` or consumes `PruvOwned<PruvOwned<u8>>` by value, transferring both allocation
+  levels without copying. A signature already covered by LG-13 or GAPFIX-1b keeps its binding and entry symbols.
+  The raw mixed entry supports native descriptors, native record parameters, inout arrays or state and plain
+  bool/integer arguments with a unit, bool/integer, descriptor or native record result. Additional ABI forms
+  (for example a read `str` view or a sealed word record) have only the typed symbol in a new mixed signature.
+  See [mixed arguments](tests/spec/mixed_vec_params.pruv) and [C and Rust callers](tests/abi/check_mixed_vec_params.py).
 - R-6f-9a **Equality-only reads of `Vec<String>` elements.** In verified Rust and LLVM output, a string
   `vec_get(q, i)` or `q[i]` directly used as an argument of `string_eq` is an equality operand, as is an
   argument of `str_cmp` tested directly for equality or inequality with literal zero. An equality index qualifies for the R-6f-9 lazy walk in any contract or loop invariant the back end
@@ -2624,18 +2633,19 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   such a parameter in an entry that also has an `inout`, `out` or `take` parameter. Tests:
   [runtime](tests/spec/r6f_15_string_option_param.pruv), [take](tests/spec/r6f_15_take.pruv),
   [LLVM](tests/spec/r6f_15_llvm_string_option_param.pruv), [LLVM reject](tests/spec/r6f_15_llvm.pruv).
-- R-6f-16 **String fields in struct entry results (LG-REC-OUT LMAPAH-G1, 2026-12-04).** An R-6f-3 struct result may also
-  have owned `String` and `Option<String>` fields next to its plain and R-6f-3 collection fields, and one such field is
+- R-6f-16 **String and byte-buffer fields in struct entry results (LG-REC-OUT LMAPAH-G1, 2026-12-04).** An R-6f-3 struct result may also
+  have owned `String`, `[u8]` and `Option<String>` fields next to its plain and R-6f-3 collection fields, and one such field is
   enough to make it a result record (a TS `{ family: string; style?: string; weight: number; italic: boolean }`). The
   Rust entry returns it by value as hand Rust does (`pub fn e(..) -> R`, fields `pub`, `::std::string::String` /
   `::std::option::Option<::std::string::String>`), so the host owns the moved-out strings without a copy; each string
   length is trusted like an R-6p-8 `String` result. Only entry results are widened: an enum payload struct with a
   `String` field, a tuple result with a `String` component, an `Option<Vec<T>>`, `Option<[T]>` or other owned-option
   field (R-6e-31a; only a declared `Option<String>` field is exempt) stay `type/entry_signature`; a parameter of such a
-  struct keeps the R-6f-6 rule. A root entry may also return `Option<R>` or `Result<R, i64>`; inside that entry a local
+  struct follows R-6f-6 and the native read and take layouts of R-6p-21. A root entry may also return `Option<R>` or `Result<R, i64>`; inside that entry a local
   of exactly the result type may hold the sum, and `Some(r)` / `Ok(r)` of an owned local moves it (no `alloc` for a
-  copy). Matching such a local by value moves the payload, so a second match is `type/foreign_move`. LLVM passes a record with plain and owned string fields through the final word-buffer pointer.
-  Each string occupies three words (pointer, length, capacity). An option adds a tag and a result also reserves
+  copy). Matching such a local by value moves the payload, so a second match is `type/foreign_move`. LLVM passes flat records with plain fields and owned String or byte-buffer fields through the final word-buffer pointer.
+  Each String or byte-buffer field occupies three words (pointer, length, capacity). The Rust binding adopts
+  a byte buffer as `Vec<u8>` using the same capacity convention. An option adds a tag and a result also reserves
   a word for the error. The Rust binding adopts each active string buffer with positive capacity and copies
   borrowed bytes with zero capacity. A plain scalar-field record returned by one LLVM entry can be passed
   directly to an `inout` parameter of the same type. Tests: [inout](tests/spec/lg_ownout_gate.pruv), [record](tests/spec/r6f_16_string_record_result.pruv),
@@ -5075,6 +5085,10 @@ read by the checker, the verifier and both backends.
   and String bytes. Inout state follows R-6p-15. Bindings borrow or consume `PruvOwned<pruv_elements::S>`. Drop releases nested
   buffers then the outer allocation. C callers free each initialized owned field with layout (1,1)
   and then the outer buffer with S's size and alignment, using capacity in each call.
+  In the mixed descriptor form of R-6f-9, the raw entry checks arguments in declaration order. For each
+  vector it validates the outer descriptor and the initialized elements, including String descriptors and UTF-8,
+  before inspecting the next argument. One R-6p-21 overlap sweep follows all representation checks.
+  A failing requires after handoff releases each taken vector's initialized owned fields and then its outer buffer.
   `--owned-header PATH` emits the C11 layout and a per-record inline free function.
   Tests: [narrow field layout](tests/spec/r6p_14_struct_vec.pruv), [empty result](tests/spec/r6f_1_llvm_entry.pruv), [C caller](tests/abi/winci/c_caller_p12g_svec.c), [entries](tests/abi/winci/src/p12g_svec.pruv),
   [Rust caller, failure order and allocation counts](tests/abi/check_owned_struct_vec.py),
@@ -5229,22 +5243,37 @@ read by the checker, the verifier and both backends.
 
 - R-6p-21 **Option, enum and vector fields in LLVM entry records.** A nonempty public non-generic
   R-6p-14 record without effective invariants may have a public non-generic fieldless enum or an
-  enum with R-6p-16 owned payloads, an Option of i64, bool, String or S, or a Vec of i64, bool,
+  enum with R-6p-16 owned payloads, an Option of i64, bool, String, S or either enum kind, or a Vec of i64, bool,
   String or S, where S is an eligible record. The record uses the same native layout as a read
   parameter through `const S *`, a take parameter through `S *`, a result through a final `S *out`,
-  or a `Vec<S>` element. LLVM lays out fields in declaration order with natural alignment.
+  or a `Vec<S>` element. For a top-level owned record, an eligible direct record field is inlined
+  at natural alignment and may not itself have a direct record field. Only a direct record field that owns storage
+  makes the record native this way; a record whose direct record fields are all value-only keeps its earlier ABI
+  ([test](tests/spec/r6f_16_value_nested_result.pruv)), and value-only direct record fields next to an owning one are
+  inlined the same way ([test](tests/spec/r6p_21_nested_mixed_fields.pruv)). A record with an owning direct record
+  field is native only as a direct parameter or result, not as an `Option` or `Result` payload
+  ([Option](tests/must_reject/r6p_21_nested_option_result.pruv), [Result](tests/must_reject/r6p_21_nested_result_payload.pruv)). Narrow integer fields of a native record parameter have
+  their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
+  R-6e-6 declaration restrictions still apply.
+  A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word
+  results. Adding support for enum options and direct record fields preserves the ABI of value-only records.
+  LLVM lays out fields in declaration order with natural alignment.
   A fieldless enum is its zero-based i64 tag. An owned enum aligns the variant union to eight
   bytes after that tag. An option has a one-byte tag (0 None, 1 Some), the payload at the payload's natural alignment
   after it (byte 1 for a bool, byte 8 for an 8-aligned payload) and size
   `round_up(align + sizeof(payload), align)`, the same layout as LLVM `{ i1, T }`; a tag above 1 is
-  a representation failure. String, [u8] and Vec use
+  a representation failure. An enum option stores the enum at byte 8. A Some tag activates the enum tag
+  check, followed by checks and cleanup of the selected variant. String, [u8] and Vec use
   R-6p-11 descriptors. Vector element size and alignment follow the element's native layout.
   Under every trust mode the raw C entry validates tags before inspecting active payloads, then descriptors in
   field order and initialized vector elements (including their tags and descriptors), then bool bytes before String UTF-8.
   The `--rust-bindings` typed entry checks top-level records, their by-value fields and active payloads, and outer vector descriptors.
   Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and pushing an element with ill-formed UTF-8
   in a String position panics with the byte offset before insertion. The raw C entry checks a region list through each active allocation's full capacity in bytes,
-  including spare capacity, against inout regions and other active owned buffers. RGN (2026-12-07): the typed entry checks no
+  including spare capacity, against inout regions and other active owned buffers. For the mixed descriptor
+  form of R-6f-9 the same sweep covers every outer buffer, every active String buffer, the argument slots,
+  inout regions and the result slot. Any overlap exits 101 with `pruv: requires violated: <entry>: overlapping argument storage`
+  before ownership transfer. RGN (2026-12-07): the typed entry checks no
   argument overlap (no region list, no R-6p-14 / R-6p-15 / R-6p-17 overlap calls): its only supported caller is the safe Rust binding,
   where a taken argument is moved, an inout one is `&mut`, the result slot is binding-local and each `PruvOwned` owns its
   allocation alone, so rustc refuses every alias with a taken or inout argument and only read arguments can share bytes
@@ -5260,7 +5289,10 @@ read by the checker, the verifier and both backends.
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
   fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only
   integer, bool, String and [u8] fields.
-  Tests: [Option Vec reject](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py).
+  Tests: [Option Vec reject](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py). GAPFIX-7b: [enum options](tests/spec/r6p_21_option_enum.pruv), [String and byte buffers](tests/spec/r6p_21_flat_buffers.pruv),
+  [nested record](tests/spec/r6p_21_nested_record.pruv), [owned fields runtime](tests/runtime/r6p_21_owned_fields.pruv),
+  [enum options in `Vec<S>` elements](tests/runtime/r6p_21_vec_option_enum.pruv), [depth 2 reject](tests/must_reject/r6p_21_deep_entry.pruv),
+  [illegal holder reject](tests/must_reject/r6p_21_illegal_holder.pruv), [C and Rust callers](tests/abi/check_entry_record_fields.py).
 
 - R-6p-23 **Wide integer type arguments.** For each `w` in `u64 usize u32 i32`, the Rust backend emits
   `Option<w>` and `Vec<w>` with the Pruv spelling. Both backends admit locals, read parameters, results,

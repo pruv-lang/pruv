@@ -1,0 +1,6 @@
+// spec: R-6f-16 accept
+// GAPFIX-7b audit: a value-only nested record field (no owned storage) keeps the record on the R-6f-16 word
+// result path; the LLVM IR and the Rust binding match the compiler before GAPFIX-7b byte for byte.
+pub struct Flags { a: bool, b: bool }
+pub struct R { flags: Flags, s: String }
+pub fn make(take s: String) -> R { return R { flags: Flags { a: true, b: false }, s: move s }; }

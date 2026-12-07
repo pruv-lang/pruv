@@ -78,13 +78,6 @@ fn sol_rows(rows: &[hand::SuggestRow]) -> SolVec<elements::SuggestRow> {
     input
 }
 
-fn joined(rows: &[hand::SuggestRow], folders: &[String]) -> Vec<hand::SuggestRow> {
-    let mut all: Vec<hand::SuggestRow> = rows.iter()
-        .map(|r| hand::SuggestRow { folder: r.folder.clone(), stamp: r.stamp }).collect();
-    all.extend(folders.iter().map(|f| hand::SuggestRow { folder: f.clone(), stamp: None }));
-    all
-}
-
 fn sol_keys(rows: &[hand::KeyRow]) -> SolVec<elements::KeyRow> {
     let mut input = SolVec::with_capacity(rows.len());
     for row in rows {
@@ -133,7 +126,7 @@ fn check(line: &str) -> (String, String) {
             }).collect();
             let folders = strings(&mut fields);
             let h = hand::merge_suggestions(&rows, &folders, max);
-            let p = sol::merge_suggestions(&sol_rows(&joined(&rows, &folders)), rows.len() as u32, max);
+            let p = sol::merge_suggestions(&sol_rows(&rows), &folders, max);
             (indices(h.iter().map(|r| r.index)), indices(p.as_slice().iter().map(|r| r.index)))
         }
         "visible_rows" => {
@@ -251,10 +244,10 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
                     index_weight(hand::merge_suggestions(rows, folders, 10).iter().map(|r| r.index))
                 });
             } else {
-                let inputs: Vec<_> = inputs.into_iter().map(|(rows, folders)| (sol_rows(&joined(&rows, &folders)), rows.len() as u32)).collect();
+                let inputs: Vec<_> = inputs.into_iter().map(|(rows, folders)| (sol_rows(&rows), folders)).collect();
                 measure(rounds, 2_000, |i| {
-                    let (all, split) = &inputs[i % inputs.len()];
-                    index_weight(sol::merge_suggestions(all, *split, 10).as_slice().iter().map(|r| r.index))
+                    let (rows, folders) = &inputs[i % inputs.len()];
+                    index_weight(sol::merge_suggestions(rows, folders, 10).as_slice().iter().map(|r| r.index))
                 });
             }
         }

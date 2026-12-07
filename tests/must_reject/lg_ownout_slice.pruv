@@ -1,3 +1,0 @@
-// spec: R-6f-16 reject
-pub struct R { data: [u8] }
-pub fn f(bytes: [u8]) -> R { return R { data: bytes }; }

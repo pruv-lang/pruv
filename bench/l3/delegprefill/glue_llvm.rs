@@ -76,8 +76,8 @@ fn to_target(s: &Target) -> pe::Target {
 
 fn to_requested(s: &Requested) -> pe::Requested {
     pe::Requested {
-        mode: match &s.mode { Option::Some(v) => pe::PruvOption::Some(pe::WorkerModeValue { value: to_worker_mode(v) }), Option::None => pe::PruvOption::None },
-        role: match &s.role { Option::Some(v) => pe::PruvOption::Some(pe::RoleValue { value: to_role(v) }), Option::None => pe::PruvOption::None },
+        mode: match &s.mode { Option::Some(v) => pe::PruvOption::Some(to_worker_mode(v)), Option::None => pe::PruvOption::None },
+        role: match &s.role { Option::Some(v) => pe::PruvOption::Some(to_role(v)), Option::None => pe::PruvOption::None },
         target: match &s.target { Option::Some(v) => pe::PruvOption::Some(to_target(v)), Option::None => pe::PruvOption::None },
         folder: match &s.folder { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
         timeout: match &s.timeout { Option::Some(v) => pe::PruvOption::Some(*v), Option::None => pe::PruvOption::None },
@@ -87,8 +87,8 @@ fn to_requested(s: &Requested) -> pe::Requested {
 fn to_direct(s: &Direct) -> pe::Direct {
     pe::Direct {
         task: PruvOwned::from_slice((&s.task).as_bytes()),
-        mode: match &s.mode { Option::Some(v) => pe::PruvOption::Some(pe::WorkerModeValue { value: to_worker_mode(v) }), Option::None => pe::PruvOption::None },
-        role: match &s.role { Option::Some(v) => pe::PruvOption::Some(pe::RoleValue { value: to_role(v) }), Option::None => pe::PruvOption::None },
+        mode: match &s.mode { Option::Some(v) => pe::PruvOption::Some(to_worker_mode(v)), Option::None => pe::PruvOption::None },
+        role: match &s.role { Option::Some(v) => pe::PruvOption::Some(to_role(v)), Option::None => pe::PruvOption::None },
         target: match &s.target { Option::Some(v) => pe::PruvOption::Some(to_target(v)), Option::None => pe::PruvOption::None },
         folder: match &s.folder { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
         timeout: match &s.timeout { Option::Some(v) => pe::PruvOption::Some(*v), Option::None => pe::PruvOption::None },
@@ -106,7 +106,7 @@ fn to_stored_delegation(s: &StoredDelegation) -> pe::StoredDelegation {
         speed: match &s.speed { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
         account_id: match &s.account_id { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
         timeout_minutes: match &s.timeout_minutes { Option::Some(v) => pe::PruvOption::Some(*v), Option::None => pe::PruvOption::None },
-        resolved_by: match &s.resolved_by { Option::Some(v) => pe::PruvOption::Some(pe::ResolvedByValue { value: to_resolved_by(v) }), Option::None => pe::PruvOption::None },
+        resolved_by: match &s.resolved_by { Option::Some(v) => pe::PruvOption::Some(to_resolved_by(v)), Option::None => pe::PruvOption::None },
         requested: match &s.requested { Option::Some(v) => pe::PruvOption::Some(to_requested(v)), Option::None => pe::PruvOption::None },
         direct: match &s.direct { Option::Some(v) => pe::PruvOption::Some(to_direct(v)), Option::None => pe::PruvOption::None },
     }
@@ -188,8 +188,8 @@ fn from_target(s: &pe::Target) -> Target {
 fn from_prefill(s: &pe::Prefill) -> Prefill {
     Prefill {
         task: match &s.task { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
-        mode: match &s.mode { pe::PruvOption::Some(v) => Option::Some(from_worker_mode(&v.value)), pe::PruvOption::None => Option::None },
-        role: match &s.role { pe::PruvOption::Some(v) => Option::Some(from_role(&v.value)), pe::PruvOption::None => Option::None },
+        mode: match &s.mode { pe::PruvOption::Some(v) => Option::Some(from_worker_mode(v)), pe::PruvOption::None => Option::None },
+        role: match &s.role { pe::PruvOption::Some(v) => Option::Some(from_role(v)), pe::PruvOption::None => Option::None },
         target: match &s.target { pe::PruvOption::Some(v) => Option::Some(from_target(v)), pe::PruvOption::None => Option::None },
         folder: match &s.folder { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
         timeout: match &s.timeout { pe::PruvOption::Some(v) => Option::Some(*v), pe::PruvOption::None => Option::None },
@@ -200,11 +200,11 @@ fn from_prefill(s: &pe::Prefill) -> Prefill {
 fn from_mode_change(s: &pe::ModeChange) -> ModeChange {
     ModeChange {
         target: Target {
-            engine: match &s.engine { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
-            model: match &s.model { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
-            effort: match &s.effort { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
-            account: match &s.account { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
-            speed: match &s.speed { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
+            engine: match &s.target.engine { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
+            model: match &s.target.model { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
+            effort: match &s.target.effort { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
+            account: match &s.target.account { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
+            speed: match &s.target.speed { pe::PruvOption::Some(v) => Option::Some(String::from_utf8(v.as_slice().to_vec()).unwrap()), pe::PruvOption::None => Option::None },
         },
         timeout: match &s.timeout { pe::PruvOption::Some(v) => Option::Some(*v), pe::PruvOption::None => Option::None },
     }

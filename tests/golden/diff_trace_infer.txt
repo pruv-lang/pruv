@@ -1303,7 +1303,6 @@ must_reject|tests/must_reject/lg_ownout_nested_option.pruv	1 case: obl=0 1	--inf
 must_reject|tests/must_reject/lg_ownout_option_view.pruv	1 case: obl=0 1	--infer=05a2419e7c51
 must_reject|tests/must_reject/lg_ownout_result_match_twice.pruv	1 case: obl=0 1	--infer=ba40cfe0f94c
 must_reject|tests/must_reject/lg_ownout_result_view.pruv	1 case: obl=0 1	--infer=676dae611609
-must_reject|tests/must_reject/lg_ownout_slice.pruv	1 case: obl=0 1	--infer=4d52d2c89934
 must_reject|tests/must_reject/lg_ownout_wrong_error.pruv	1 case: obl=0 1	--infer=d69938d72335
 must_reject|tests/must_reject/lg_sealed_field_struct.pruv	1 case: obl=0 1	--infer=05f436b742f1
 must_reject|tests/must_reject/lg_sealed_field_view.pruv	1 case: obl=0 1	--infer=3782a5eebb7d
@@ -1862,9 +1861,13 @@ must_reject|tests/must_reject/r6p19_u16_result.pruv	1 case: obl=0 1	--infer=aec8
 must_reject|tests/must_reject/r6p19_user_root.pruv	1 case: obl=0 1	--infer=ac27aeea88be
 must_reject|tests/must_reject/r6p_13_result_string.pruv	1 case: obl=0 1	--infer=c96fbdfed100
 must_reject|tests/must_reject/r6p_14_struct_vec_inout.pruv	1 case: obl=0 1	--infer=f219b4402497
+must_reject|tests/must_reject/r6p_21_deep_entry.pruv	1 case: obl=0 1	--infer=63f5580c8030
 must_reject|tests/must_reject/r6p_21_fixed.pruv	1 case: obl=0 1	--infer=f5509228cc0c
 must_reject|tests/must_reject/r6p_21_generic.pruv	1 case: obl=0 1	--infer=a4f0a05c4047
+must_reject|tests/must_reject/r6p_21_illegal_holder.pruv	1 case: obl=0 1	--infer=7f5a161ad617
 must_reject|tests/must_reject/r6p_21_inout.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+must_reject|tests/must_reject/r6p_21_nested_option_result.pruv	1 case: obl=0 1	--infer=4445f8cb78a2
+must_reject|tests/must_reject/r6p_21_nested_result_payload.pruv	1 case: obl=0 1	--infer=a20cfa069fa0
 must_reject|tests/must_reject/r6p_21_recursive.pruv	1 case: obl=0 1	--infer=378f341f1c1e
 must_reject|tests/must_reject/r6p_23_false_bound.pruv	1 case: obl=2 1	--infer=26819d217457
 must_reject|tests/must_reject/r6p_23_literal.pruv	1 case: obl=0 1	--infer=1a8c18d6fb3e
@@ -2247,7 +2250,6 @@ must_reject|tests/must_reject/sdl6_option_buffer_wrong.pruv	1 case: obl=1 1	--in
 must_reject|tests/must_reject/sdl7_option_buffer_requires.pruv	1 case: obl=3 1	--infer=66b0fafabf7e
 must_reject|tests/must_reject/sdl7_option_u16_oob.pruv	1 case: obl=1 1	--infer=25249f3c9938
 must_reject|tests/must_reject/sdl7_tuple_chars_count.pruv	1 case: obl=20 1	--infer=bcc207c04959
-must_reject|tests/must_reject/sdl8_entry_nested_string.pruv	1 case: obl=0 1	--infer=5b18cec76516
 must_reject|tests/must_reject/sdl8_entry_result_struct.pruv	1 case: obl=0 1	--infer=f6b721b47f78
 must_reject|tests/must_reject/sdl8_entry_struct_option.pruv	1 case: obl=0 1	--infer=f1d8511df65f
 must_reject|tests/must_reject/sdl8_field_match_inout.pruv	1 case: obl=0 1	--infer=8c062077c315
@@ -2750,6 +2752,7 @@ runtime|tests/runtime/lgmapl_map_contains.pruv	1 case: obl=21 1	--infer=58796db0
 runtime|tests/runtime/lgmapl_set_param.pruv	1 case: obl=101 1	--infer=93bd75fde6ad
 runtime|tests/runtime/lgset1_set.pruv	1 case: obl=141 1	--infer=d02c46b6c059
 runtime|tests/runtime/m12_09_u64_enum.pruv	1 case: obl=13 1	--infer=9b4882ed006b
+runtime|tests/runtime/mixed_vec_params.pruv	1 case: obl=18 1	--infer=3346ffc7f8f4
 runtime|tests/runtime/p12h_owned.pruv	1 case: obl=0 1	--infer=29e7d836a040
 runtime|tests/runtime/p12h_requires.pruv	1 case: obl=1 1	--infer=24023df5c95b
 runtime|tests/runtime/p12h_trusted.pruv	1 case: obl=0 1	--infer=33b2c605648a
@@ -2982,6 +2985,8 @@ runtime|tests/runtime/r6p19_view.pruv	1 case: obl=0 1	--infer=886cfef21a2c
 runtime|tests/runtime/r6p_21_entry_record.pruv	1 case: obl=8 1	--infer=0d312800d879
 runtime|tests/runtime/r6p_21_entry_vec_string.pruv	1 case: obl=18 1	--infer=b6001075fb15
 runtime|tests/runtime/r6p_21_entry_vec_string_host.pruv	1 case: obl=18 1	--infer=8ef2132133bf
+runtime|tests/runtime/r6p_21_owned_fields.pruv	1 case: obl=6 1	--infer=92761d071790
+runtime|tests/runtime/r6p_21_vec_option_enum.pruv	1 case: obl=44 1	--infer=37a036246cf4
 runtime|tests/runtime/r6p_23_boundaries.pruv	1 case: obl=16 1	--infer=e7edc4e7cdeb
 runtime|tests/runtime/r6p_23_mixed.pruv	1 case: obl=333 1	--infer=3a25e6e83136
 runtime|tests/runtime/r6p_5b_usize_pred.pruv	1 case: obl=8 1	--infer=ad754650e938

@@ -1,0 +1,48 @@
+pub enum Mode { Fast, Slow }
+pub struct Req { mode: Option<Mode>, who: Option<String>, n: i64 }
+pub fn req_read(r: Req) -> i64 { return r.n; }
+pub fn req_keep(take r: Req) -> Req { return move r; }
+pub enum Message { Empty, Text(s: String) }
+pub struct Envelope { msg: Option<Message>, n: i64 }
+pub fn envelope() -> Envelope ! alloc {
+    return Envelope { msg: Some(Message::Text(string_from("owned"))), n: 11 };
+}
+pub fn discard(take e: Envelope) -> i64 { return e.n; }
+
+pub struct Gate { at: i64, hits: i64, spoken: [u8] }
+pub fn gate_read(g: Gate) -> i64 { return len(g.spoken); }
+pub fn gate_keep(take g: Gate) -> Gate { return move g; }
+pub fn gate_pair(take g: Gate, other: Gate) -> i64 { return other.hits; }
+pub fn gate_make() -> Gate ! alloc {
+    let bytes: [u8] = alloc(3, 255);
+    return Gate { at: 7, hits: 9, spoken: move bytes };
+}
+
+pub struct Target { name: String, n: i64 }
+pub fn target_read(t: Target) -> i64 { return len(t.name); }
+pub fn target_take(take t: Target) -> i64 { return t.n; }
+
+pub struct Change { target: Target, ok: bool }
+pub fn change(n: i64) -> Change ! alloc {
+    return Change { target: Target { name: string_from("abc"), n: n }, ok: true };
+}
+pub fn change_read(c: Change) -> i64 { return len(c.target.name); }
+pub fn change_take(take c: Change) -> i64 { return c.target.n; }
+
+pub fn run() -> () ! alloc, io {
+    let req: Req = Req { mode: Some(Mode::Slow), who: Some(string_from("who")), n: 42 };
+    let kept: Req = req_keep(move req);
+    print(req_read(kept));
+    let e: Envelope = envelope();
+    print(discard(move e));
+    let g: Gate = gate_make();
+    let out: Gate = gate_keep(move g);
+    print(gate_read(out));
+    print(out.hits);
+    let t: Target = Target { name: string_from("name"), n: 19 };
+    print(target_read(t));
+    print(target_take(move t));
+    let c: Change = change(23);
+    print(change_read(c));
+    print(change_take(move c));
+}

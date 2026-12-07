@@ -1,0 +1,29 @@
+pub enum Outcome { Imported, Already, Failed }
+pub enum Note { Plain, Text(s: String) }
+pub struct RunItem { seq: u32, outcome: Option<Outcome>, note: Option<Note>, copy_left: bool }
+pub fn imported(items: Vec<RunItem>) -> i64 {
+    let mut n: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(items)
+      invariant 0 <= i && i <= len(items) && 0 <= n && n <= i
+      decreases len(items) - i
+    {
+        match vec_get::<RunItem>(items, i).outcome {
+            Some(o) => { if o == Outcome::Imported { n = n + 1; } },
+            None => {}
+        }
+        i = i + 1;
+    }
+    return n;
+}
+pub fn keep(take items: Vec<RunItem>) -> Vec<RunItem> { return move items; }
+pub fn run() -> () ! alloc, io {
+    let mut v: Vec<RunItem> = vec_new::<RunItem>();
+    v = vec_push::<RunItem>(move v, RunItem { seq: 1, outcome: Some(Outcome::Imported), note: None, copy_left: false });
+    v = vec_push::<RunItem>(move v, RunItem { seq: 2, outcome: None, note: Some(Note::Text(string_from("x"))), copy_left: true });
+    v = vec_push::<RunItem>(move v, RunItem { seq: 3, outcome: Some(Outcome::Failed), note: Some(Note::Plain), copy_left: false });
+    v = vec_push::<RunItem>(move v, RunItem { seq: 4, outcome: Some(Outcome::Imported), note: None, copy_left: false });
+    print(imported(v));
+    let w: Vec<RunItem> = keep(move v);
+    print(len(w));
+}
