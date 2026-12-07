@@ -1,0 +1,591 @@
+pub struct Span { from: i64, to: i64 }
+pub enum Loc { Page(page: i64), Block(from: i64, to: i64), Lines(from: i64, to: i64), Cells(sheet: String, range: String), Image }
+pub struct Head { n: i64, loc: Loc }
+pub enum PartKind { Page, PartialPage, Block, Lines }
+pub struct Part { kind: PartKind, spans: Vec<Span> }
+pub enum Extent { Pages(n: i64), Blocks(n: i64), Lines(n: i64), Sheets(n: i64), Image, Empty }
+
+fn span_order(a: Span, b: Span) -> i64 {
+  if a.from < b.from { return -1; }
+  if a.from > b.from { return 1; }
+  return 0;
+}
+
+fn merge_spans(take spans: Vec<Span>) -> Vec<Span> ! alloc
+  requires len(spans) < 1099511627776
+{
+  let mut sorted: Vec<Span> = move spans;
+  vec_sort_by::<Span>(inout sorted, span_order);
+  let mut result: Vec<Span> = vec_new::<Span>();
+  let mut pending: Option<Span> = None;
+  for i in 0..len(sorted)
+    invariant len(result) <= i
+  {
+    let from: i64 = vec_get::<Span>(sorted, i).from;
+    let to: i64 = vec_get::<Span>(sorted, i).to;
+    let mut merged: bool = false;
+    match pending {
+      Some(last) => {
+        if from <= last.to || (last.to < 9223372036854775807 && from == last.to + 1) {
+          let end: i64 = if last.to > to { last.to } else { to };
+          pending = Some(Span { from: last.from, to: end });
+          merged = true;
+        } else {
+          result = vec_push::<Span>(move result, Span { from: last.from, to: last.to });
+        }
+      }
+      None => {}
+    }
+    if !merged { pending = Some(Span { from: from, to: to }); }
+  }
+  match pending {
+    Some(last) => { result = vec_push::<Span>(move result, Span { from: last.from, to: last.to }); }
+    None => {}
+  }
+  return move result;
+}
+
+pub fn number_ranges(values: Vec<i64>) -> Vec<Span> ! alloc
+  requires len(values) < 1099511627776
+{
+  let mut spans: Vec<Span> = vec_new::<Span>();
+  vec_reserve::<Span>(inout spans, len(values));
+  for i in 0..len(values)
+    invariant len(spans) == i
+  {
+    let value: i64 = vec_get::<i64>(values, i);
+    spans = vec_push::<Span>(move spans, Span { from: value, to: value });
+  }
+  return merge_spans(move spans);
+}
+
+pub fn omitted_parts(heads: Vec<Head>, included: Vec<i64>) -> Vec<Part> ! alloc
+  requires len(heads) < 1099511627776 && len(included) < 1099511627776
+{
+  let mut kept: HashSet<i64> = set_new::<i64>();
+  for i in 0..len(included)
+    invariant len(kept) <= i
+  { let _added: bool = set_insert::<i64>(inout kept, vec_get::<i64>(included, i)); }
+  let mut pages: Vec<i64> = vec_new::<i64>();
+  let mut some: HashSet<i64> = set_new::<i64>();
+  let mut miss: HashSet<i64> = set_new::<i64>();
+  let mut blocks: Vec<Span> = vec_new::<Span>();
+  let mut lines: Vec<Span> = vec_new::<Span>();
+  for i in 0..len(heads)
+    invariant len(pages) <= i && len(some) <= i && len(miss) <= i && len(blocks) <= i && len(lines) <= i
+  {
+    let keep: bool = set_contains::<i64>(kept, vec_get::<Head>(heads, i).n);
+    match vec_get::<Head>(heads, i).loc {
+      Loc::Page(page) => {
+        if !set_contains::<i64>(some, page) && !set_contains::<i64>(miss, page) {
+          pages = vec_push::<i64>(move pages, page);
+        }
+        if keep { let _seen: bool = set_insert::<i64>(inout some, page); }
+        else { let _missed: bool = set_insert::<i64>(inout miss, page); }
+      }
+      Loc::Block(from, to) => {
+        if !keep { blocks = vec_push::<Span>(move blocks, Span { from: from, to: to }); }
+      }
+      Loc::Lines(from, to) => {
+        if !keep { lines = vec_push::<Span>(move lines, Span { from: from, to: to }); }
+      }
+      _ => {}
+    }
+  }
+  let mut missing: Vec<i64> = vec_new::<i64>();
+  let mut partial: Vec<i64> = vec_new::<i64>();
+  for i in 0..len(pages)
+    invariant len(missing) <= i && len(partial) <= i
+  {
+    let page: i64 = vec_get::<i64>(pages, i);
+    if !set_contains::<i64>(some, page) { missing = vec_push::<i64>(move missing, page); }
+    else if set_contains::<i64>(miss, page) { partial = vec_push::<i64>(move partial, page); }
+  }
+  let mut parts: Vec<Part> = vec_new::<Part>();
+  if len(missing) > 0 { parts = vec_push::<Part>(move parts, Part { kind: PartKind::Page, spans: number_ranges(missing) }); }
+  if len(partial) > 0 { parts = vec_push::<Part>(move parts, Part { kind: PartKind::PartialPage, spans: number_ranges(partial) }); }
+  if len(blocks) > 0 { parts = vec_push::<Part>(move parts, Part { kind: PartKind::Block, spans: merge_spans(move blocks) }); }
+  if len(lines) > 0 { parts = vec_push::<Part>(move parts, Part { kind: PartKind::Lines, spans: merge_spans(move lines) }); }
+  return move parts;
+}
+
+fn cell_name(sheet: str, range: str) -> String ! alloc {
+  let mut name: String = string_new();
+  if len(sheet) + len(range) >= 1099511627776 { return move name; }
+  name = string_push_str(move name, sheet);
+  name = string_push_str(move name, "!");
+  name = string_push_str(move name, range);
+  return move name;
+}
+
+pub struct CellSummary { names: Vec<String>, more: i64 }
+
+pub fn omitted_cells(heads: Vec<Head>, included: Vec<i64>) -> CellSummary ! alloc
+  requires len(heads) < 1099511627776 && len(included) < 1099511627776
+{
+  let mut kept: HashSet<i64> = set_new::<i64>();
+  for i in 0..len(included)
+    invariant len(kept) <= i
+  { let _added: bool = set_insert::<i64>(inout kept, vec_get::<i64>(included, i)); }
+  let mut cells: Vec<String> = vec_new::<String>();
+  let mut more: i64 = 0;
+  for i in 0..len(heads)
+    invariant len(cells) <= i && 0 <= more && more <= i
+  {
+    if set_contains::<i64>(kept, vec_get::<Head>(heads, i).n) { continue; }
+    match vec_get::<Head>(heads, i).loc {
+      Loc::Cells(sheet, range) => {
+        if len(cells) < 5 { cells = vec_push::<String>(move cells, cell_name(sheet, range)); }
+        else { more = more + 1; }
+      }
+      _ => {}
+    }
+  }
+  return CellSummary { names: move cells, more: more };
+}
+
+pub fn range_text(spans: Vec<Span>, sep: str) -> String ! alloc
+  requires len(spans) <= 1000000 && len(sep) <= 16
+{
+  let mut out: String = string_new();
+  for i in 0..len(spans)
+    invariant len(out) <= i * 58
+  {
+    let from: i64 = vec_get::<Span>(spans, i).from;
+    let to: i64 = vec_get::<Span>(spans, i).to;
+    if i > 0 { out = string_push_str(move out, ", "); }
+    out = string_push_int(move out, from);
+    if from != to {
+      out = string_push_str(move out, sep);
+      out = string_push_int(move out, to);
+    }
+  }
+  return move out;
+}
+
+pub fn extent_of(pages: Option<i64>, blocks: Option<i64>, lines: Option<i64>, sheets: i64, image: bool) -> Extent
+  requires 0 <= sheets && sheets <= 1099511627776
+{
+  match pages { Some(n) => { if n != 0 { return Extent::Pages(n); } } None => {} }
+  match blocks { Some(n) => { if n != 0 { return Extent::Blocks(n); } } None => {} }
+  match lines { Some(n) => { if n != 0 { return Extent::Lines(n); } } None => {} }
+  if sheets != 0 { return Extent::Sheets(sheets); }
+  if image { return Extent::Image; }
+  return Extent::Empty;
+}
+
+pub fn evidence_int(value: Option<i64>, min: i64) -> Option<i64>
+  ensures is_some(result) == (is_some(value) && some_val(value) >= min && -9007199254740991 <= some_val(value) && some_val(value) <= 9007199254740991)
+  ensures is_some(result) ==> some_val(result) == some_val(value)
+{
+  match value {
+    Some(n) => {
+      if n >= min && -9007199254740991 <= n && n <= 9007199254740991 { return Some(n); }
+    }
+    None => {}
+  }
+  return None::<i64>;
+}
+
+pub fn evidence_text(value: str, max: i64) -> String ! alloc
+  ensures len(result) <= len(value)
+{
+  let mut out: String = string_new();
+  let mut units: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(value)
+    invariant 0 <= i && i <= len(value) && 0 <= units && units <= 2 * i
+    invariant len(out) <= i && is_char_boundary(value, i)
+    decreases len(value) - i
+  {
+    let byte: i64 = value[i];
+    let mut end: i64 = i + 1;
+    while end < len(value) && !is_char_boundary(value, end)
+      invariant i + 1 <= end && end <= len(value)
+      decreases len(value) - end
+    {
+      end = end + 1;
+    }
+    if byte != 0 {
+      let width: i64 = if byte >= 240 { 2 } else { 1 };
+      if units + width > max { break; }
+      out = string_push_str(move out, subview(value, i, end));
+      units = units + width;
+    }
+    i = end;
+  }
+  return move out;
+}
+
+pub fn hex64(value: str) -> bool
+  ensures result == (len(value) == 64 && forall i in 0..len(value): (48 <= value[i] && value[i] <= 57) || (97 <= value[i] && value[i] <= 102))
+{
+  if len(value) != 64 { return false; }
+  for i in 0..len(value)
+    invariant forall k in 0..i: (48 <= value[k] && value[k] <= 57) || (97 <= value[k] && value[k] <= 102)
+  {
+    let b: i64 = value[i];
+    if !((48 <= b && b <= 57) || (97 <= b && b <= 102)) { return false; }
+  }
+  return true;
+}
+
+pub enum LocKind { Page, Block, Lines, Cells, Image, Unknown }
+pub enum LocBounds { Page(page: i64), Block(from: i64, to: i64), Lines(from: i64, to: i64), Cells(row1: i64, row2: i64, col1: i64, col2: i64), Image }
+
+pub fn normalize_loc(kind: LocKind, a: Option<i64>, b: Option<i64>, c: Option<i64>, d: Option<i64>,
+                     sheet_present: bool, range_nonempty: bool) -> Option<LocBounds>
+{
+  match kind {
+    LocKind::Image => { return Some(LocBounds::Image); }
+    LocKind::Page => {
+      match evidence_int(a, 1) { Some(page) => { return Some(LocBounds::Page(page)); } None => {} }
+      return None::<LocBounds>;
+    }
+    LocKind::Unknown => { return None::<LocBounds>; }
+    _ => {}
+  }
+  match evidence_int(a, 1) {
+    Some(from) => {
+      match evidence_int(b, 1) {
+        Some(to) => {
+          if to < from { return None::<LocBounds>; }
+          match kind {
+            LocKind::Block => { return Some(LocBounds::Block(from, to)); }
+            LocKind::Lines => { return Some(LocBounds::Lines(from, to)); }
+            LocKind::Cells => {
+              if !sheet_present || !range_nonempty { return None::<LocBounds>; }
+              match evidence_int(c, 1) {
+                Some(lo) => {
+                  match evidence_int(d, 1) {
+                    Some(hi) => { if hi >= lo { return Some(LocBounds::Cells(from, to, lo, hi)); } }
+                    None => {}
+                  }
+                }
+                None => {}
+              }
+            }
+            _ => {}
+          }
+        }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return None::<LocBounds>;
+}
+
+pub struct Window { offset: i64, words: Vec<i64> }
+
+pub fn pick_excerpt(wanted: Vec<i64>, windows: Vec<Window>) -> i64 ! alloc
+  requires len(wanted) < 1099511627776
+{
+  let mut terms: HashSet<i64> = set_new::<i64>();
+  for i in 0..len(wanted)
+    invariant len(terms) <= i
+  {
+    let _added: bool = set_insert::<i64>(inout terms, vec_get::<i64>(wanted, i));
+  }
+  let mut best: i64 = 0;
+  let mut best_score: i64 = 0;
+  for i in 0..len(windows) {
+    let mut found: HashSet<i64> = set_new::<i64>();
+    for j in 0..len(vec_get::<Window>(windows, i).words)
+      invariant len(found) <= j
+    {
+      let word: i64 = vec_get::<i64>(vec_get::<Window>(windows, i).words, j);
+      if set_contains::<i64>(terms, word) {
+        let _added: bool = set_insert::<i64>(inout found, word);
+      }
+    }
+    if len(found) > best_score {
+      best = vec_get::<Window>(windows, i).offset;
+      best_score = len(found);
+    }
+  }
+  return best;
+}
+
+pub enum SourceFields { Valid, Invalid }
+pub struct SourceCandidate { number: Option<i64>, fields: SourceFields }
+pub enum CiteScope { Current, Prior, Invalid }
+pub struct RefCandidate { source: Option<i64>, chunk: Option<i64>, valid_fields: bool, scope: CiteScope }
+pub enum EvidencePick { Source, Item, Cite, Unknown, ItemsDropped, CitedDropped }
+pub struct EvidencePickRow { pick: EvidencePick, value: i64 }
+
+fn reference_key(row: RefCandidate) -> Option<String> ! alloc {
+  if !row.valid_fields { return None::<String>; }
+  match evidence_int(row.source, 1) {
+    Some(source) => {
+      match evidence_int(row.chunk, 1) {
+        Some(chunk) => {
+          let mut key: String = string_new();
+          key = string_push_int(move key, source);
+          key = string_push_str(move key, "-");
+          key = string_push_int(move key, chunk);
+          return Some(move key);
+        }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return None::<String>;
+}
+
+fn is_unknown(value: str) -> bool {
+  if len(value) < 4 || len(value) > 14 || value[0] != 83 { return false; }
+  let mut i: i64 = 1;
+  while i < len(value) && 48 <= value[i] && value[i] <= 57
+    invariant 1 <= i && i <= len(value)
+    decreases len(value) - i
+  {
+    i = i + 1;
+  }
+  if i < 2 || i > 7 || i == len(value) || value[i] != 45 { return false; }
+  let right: i64 = i + 1;
+  if len(value) - right < 1 || len(value) - right > 6 { return false; }
+  while i + 1 < len(value)
+    invariant right - 1 <= i && i < len(value)
+    decreases len(value) - i
+  {
+    i = i + 1;
+    if value[i] < 48 || value[i] > 57 { return false; }
+  }
+  return true;
+}
+
+pub fn normalize_evidence(sources: Vec<SourceCandidate>, items: Vec<RefCandidate>, cited: Vec<RefCandidate>,
+                          unknown: Vec<String>, items_dropped: i64, cited_dropped: i64) -> Vec<EvidencePickRow> ! alloc
+  requires len(sources) <= 1000000 && len(items) <= 1000000 && len(cited) <= 1000000 && len(unknown) <= 1000000
+  requires 0 <= items_dropped && items_dropped <= 1000000 && 0 <= cited_dropped && cited_dropped <= 1000000
+{
+  let mut picks: Vec<EvidencePickRow> = vec_new::<EvidencePickRow>();
+  let mut numbers: HashSet<i64> = set_new::<i64>();
+  for i in 0..len(sources)
+    invariant len(picks) == len(numbers) && len(numbers) <= i
+  {
+    if len(picks) >= 64 { break; }
+    match vec_get::<SourceCandidate>(sources, i).fields { SourceFields::Invalid => { continue; } _ => {} }
+    match evidence_int(vec_get::<SourceCandidate>(sources, i).number, 1) {
+      Some(n) => {
+        let added: bool = set_insert::<i64>(inout numbers, n);
+        if added { picks = vec_push::<EvidencePickRow>(move picks, EvidencePickRow { pick: EvidencePick::Source, value: i }); }
+      }
+      None => {}
+    }
+  }
+  let mut items_kept: i64 = 0;
+  let mut item_count: i64 = items_dropped;
+  let mut item_keys: HashSet<String> = set_new::<String>();
+  for i in 0..len(items)
+    invariant len(item_keys) <= i && items_kept <= i && 0 <= items_kept && len(picks) <= len(sources) + i
+    invariant items_dropped <= item_count && item_count <= items_dropped + i
+  {
+    match reference_key(vec_get::<RefCandidate>(items, i)) {
+      Some(key) => {
+        match vec_get::<RefCandidate>(items, i).source {
+          Some(s) => { if !set_contains::<i64>(numbers, s) { continue; } }
+          None => { continue; }
+        }
+        let added: bool = set_insert::<String>(inout item_keys, key);
+        if !added { continue; }
+        if items_kept >= 400 { item_count = item_count + 1; }
+        else { picks = vec_push::<EvidencePickRow>(move picks, EvidencePickRow { pick: EvidencePick::Item, value: i }); items_kept = items_kept + 1; }
+      }
+      None => {}
+    }
+  }
+  let mut cited_kept: i64 = 0;
+  let mut cite_count: i64 = cited_dropped;
+  let mut cited_keys: HashSet<String> = set_new::<String>();
+  for i in 0..len(cited)
+    invariant len(cited_keys) <= i && cited_kept <= i && 0 <= cited_kept && len(picks) <= len(sources) + len(items) + i
+    invariant cited_dropped <= cite_count && cite_count <= cited_dropped + i
+  {
+    match reference_key(vec_get::<RefCandidate>(cited, i)) {
+      Some(key) => {
+        match vec_get::<RefCandidate>(cited, i).scope {
+          CiteScope::Invalid => { continue; }
+          CiteScope::Prior => {}
+          CiteScope::Current => {
+            match vec_get::<RefCandidate>(cited, i).source {
+              Some(s) => { if !set_contains::<i64>(numbers, s) { continue; } }
+              None => { continue; }
+            }
+            if item_count == 0 && !set_contains::<String>(item_keys, key) { continue; }
+          }
+        }
+        let added: bool = set_insert::<String>(inout cited_keys, key);
+        if !added { continue; }
+        if cited_kept >= 30 { cite_count = cite_count + 1; }
+        else { picks = vec_push::<EvidencePickRow>(move picks, EvidencePickRow { pick: EvidencePick::Cite, value: i }); cited_kept = cited_kept + 1; }
+      }
+      None => {}
+    }
+  }
+  let mut seen_unknown: HashSet<String> = set_new::<String>();
+  for i in 0..len(unknown)
+    invariant len(seen_unknown) <= i && len(picks) <= len(sources) + len(items) + len(cited) + i
+  {
+    if len(seen_unknown) >= 30 { break; }
+    let value: ref str = vec_get::<String>(unknown, i);
+    if is_unknown(value) && len(value) >= 1 && is_char_boundary(value, 1) {
+      let key: ref str = subview(value, 1, len(value));
+      if !set_contains::<String>(cited_keys, key) {
+        let added: bool = set_insert::<String>(inout seen_unknown, value);
+        if added { picks = vec_push::<EvidencePickRow>(move picks, EvidencePickRow { pick: EvidencePick::Unknown, value: i }); }
+      }
+    }
+  }
+  picks = vec_push::<EvidencePickRow>(move picks, EvidencePickRow { pick: EvidencePick::ItemsDropped, value: item_count });
+  picks = vec_push::<EvidencePickRow>(move picks, EvidencePickRow { pick: EvidencePick::CitedDropped, value: cite_count });
+  return move picks;
+}
+
+pub struct StringSlot { text: String, index: i64 }
+
+pub fn evidence_strings(slots: Vec<StringSlot>, max: i64, each: i64) -> Vec<StringSlot> ! alloc
+  requires 0 <= max && max <= 20 && 0 <= each && each <= 400
+  ensures len(result) <= max && len(result) <= len(slots)
+{
+  let mut out: Vec<StringSlot> = vec_new::<StringSlot>();
+  for i in 0..len(slots)
+    invariant len(out) <= i && len(out) <= max
+  {
+    if len(out) >= max { break; }
+    if len(vec_get::<StringSlot>(slots, i).text) == 0 { continue; }
+    out = vec_push::<StringSlot>(move out, StringSlot {
+      text: evidence_text(vec_get::<StringSlot>(slots, i).text, each),
+      index: vec_get::<StringSlot>(slots, i).index
+    });
+  }
+  return move out;
+}
+
+pub enum Origin { Request, Project, Unknown }
+pub struct SkippedCandidate { name: String, reason: String, origin: Origin }
+
+pub fn normalize_skipped(rows: Vec<SkippedCandidate>) -> Vec<i64> ! alloc
+  ensures len(result) <= 16 && len(result) <= len(rows)
+{
+  let mut picked: Vec<i64> = vec_new::<i64>();
+  for i in 0..len(rows)
+    invariant len(picked) <= i && len(picked) <= 16
+  {
+    if len(picked) >= 16 { break; }
+    match vec_get::<SkippedCandidate>(rows, i).origin {
+      Origin::Unknown => { continue; }
+      _ => {}
+    }
+    let name: String = evidence_text(vec_get::<SkippedCandidate>(rows, i).name, 200);
+    if len(name) == 0 { continue; }
+    let reason: String = evidence_text(vec_get::<SkippedCandidate>(rows, i).reason, 300);
+    if len(reason) > 0 {
+      picked = vec_push::<i64>(move picked, i);
+    }
+  }
+  return move picked;
+}
+
+pub enum TrimAction { Done, CutItems(count: i64), DropExcerpts, DropCite, DropSkipped, ShortenNotes, ClearNotes, DropSource }
+
+pub fn trim_action(bytes: i64, items: i64, cited: i64, sources: i64,
+                   excerpts_done: bool, skipped_done: bool, short_done: bool, clear_done: bool) -> TrimAction {
+  if bytes <= 65536 { return TrimAction::Done; }
+  if items > 0 {
+    let cut: i64 = if items >= 4 { items / 4 } else { 1 };
+    return TrimAction::CutItems(cut);
+  }
+  if !excerpts_done { return TrimAction::DropExcerpts; }
+  if cited > 0 { return TrimAction::DropCite; }
+  if !skipped_done { return TrimAction::DropSkipped; }
+  if !short_done { return TrimAction::ShortenNotes; }
+  if !clear_done { return TrimAction::ClearNotes; }
+  if sources > 0 { return TrimAction::DropSource; }
+  return TrimAction::Done;
+}
+
+pub fn normalize_budget(chars: Option<i64>, known: Option<bool>, note_present: bool) -> Option<i64> {
+  if !note_present { return None::<i64>; }
+  match known {
+    Some(_) => { return evidence_int(chars, 0); }
+    None => { return None::<i64>; }
+  }
+}
+
+pub enum LocLabel { Page(page: i64), Block(from: i64, to: i64), Lines(from: i64, to: i64), Cells(name: String), Image }
+
+pub fn loc_label(loc: Loc) -> LocLabel ! alloc {
+  match loc {
+    Loc::Page(page) => { return LocLabel::Page(page); }
+    Loc::Block(from, to) => { return LocLabel::Block(from, to); }
+    Loc::Lines(from, to) => { return LocLabel::Lines(from, to); }
+    Loc::Cells(sheet, range) => { return LocLabel::Cells(cell_name(sheet, range)); }
+    Loc::Image => { return LocLabel::Image; }
+  }
+}
+
+pub enum DocKind { Pdf, Docx, Xlsx, Csv, Text, Image, Unknown, Invalid }
+pub enum SourceMode { Full, Search, Invalid }
+
+pub fn source_fields(name: str, kind: DocKind, origin: Origin, mode: SourceMode,
+                     source_version: str, version: str, included: Option<i64>, total: Option<i64>,
+                     attachment: bool, project: bool, source: bool) -> Option<i64> ! alloc {
+  match kind { DocKind::Invalid => { return None::<i64>; } _ => {} }
+  match mode { SourceMode::Invalid => { return None::<i64>; } _ => {} }
+  match origin {
+    Origin::Request => { if !attachment { return None::<i64>; } }
+    Origin::Project => { if !project || !source { return None::<i64>; } }
+    Origin::Unknown => { return None::<i64>; }
+  }
+  if !hex64(source_version) || !hex64(version) { return None::<i64>; }
+  let clean: String = evidence_text(name, 200);
+  if len(clean) == 0 { return None::<i64>; }
+  match evidence_int(included, 0) {
+    Some(n) => {
+      match evidence_int(total, 0) {
+        Some(m) => { if m >= n { return Some(m); } return Some(n); }
+        None => {}
+      }
+    }
+    None => {}
+  }
+  return None::<i64>;
+}
+
+pub fn excerpt_offsets(chunk: [u16], wanted: bool) -> Vec<i64> ! alloc
+  requires len(chunk) <= 16777216
+  ensures len(result) >= 1 && result[0] == 0
+{
+  let mut out: Vec<i64> = vec_push::<i64>(vec_new::<i64>(), 0);
+  if !wanted || len(chunk) <= 400 { return move out; }
+  let mut cursor: i64 = 0;
+  let mut line_head: Option<i64> = None;
+  let mut at: i64 = 100;
+  while at < len(chunk)
+    invariant 100 <= at && at <= len(chunk) + 100
+    invariant 0 <= cursor && cursor <= at
+    invariant is_some(line_head) ==> 1 <= some_val(line_head) && some_val(line_head) <= cursor
+    invariant 1 <= len(out) && len(out) <= at && out[0] == 0
+    decreases len(chunk) + 100 - at
+  {
+    while cursor < at
+      invariant 0 <= cursor && cursor <= at
+      invariant is_some(line_head) ==> 1 <= some_val(line_head) && some_val(line_head) <= cursor
+      decreases at - cursor
+    {
+      if chunk[cursor] == 10 { line_head = Some(cursor + 1); }
+      cursor = cursor + 1;
+    }
+    let mut from: i64 = at;
+    match line_head {
+      Some(head) => { if at - head <= 150 { from = head; } }
+      None => {}
+    }
+    out = vec_push::<i64>(move out, from);
+    at = at + 100;
+  }
+  return move out;
+}
