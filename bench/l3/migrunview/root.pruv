@@ -1,0 +1,268 @@
+pub enum ItemKind { Project, Thread, Mcp, RuleFile, CommonRule, Memory }
+pub enum ItemState { Planned, Done }
+pub enum Outcome { Imported, Already, NeedsAction, Failed, Skipped, Unset }
+pub enum UndoMark { Undone, Skipped, Unset }
+pub enum Card { Imported, Already, Need, Fail, UndoList }
+pub enum RunState { Running, Done, Failed, Cancelled, Undone }
+pub enum RunKind { Work, Mcp, Rules, Memory }
+pub enum UndoReason { Gone, Running, ThreadRequests, ThreadDraft, ThreadAttachments, ThreadChanged, ThreadLinked, ProjectExisted, ProjectChats, ProjectSources, ProjectFolders, ProjectRules, ProjectChanged, ProjectLinked, McpApplied, McpCalled, McpChanged, RuleChanged, CommonChanged, MemoryChanged, Unknown }
+pub enum NeedReason { RuleCode, MemoryCode, EngineMissing, FolderBroad, FolderOutside, ProjectLimit, NoWorkspace, CodexUnsupported, McpSecretFailed, Unknown }
+pub enum FailReason { RuleCode, MemoryCode, FolderMissing, FolderRefused, NotFound, ReadFailed, Timeout, GrokExists, GrokLoadFailed, Busy, OpenFailed, Interrupted, Cancelled, McpNotFound, McpLimit, McpOverlap, McpInvalid, McpRefused, McpSecretFailed, Unknown }
+pub enum Refused { Gone, Running, Busy, Nothing, Unknown }
+
+pub enum Target { Text(text: String), CommonMarker, MemoryFallback }
+pub enum HeadingKind { Undone, UndonePartial, Cancelled, Failed, Mcp, Rules, Memory, Partial, Done }
+// LMAPSE-G2: a record nested in an entry record has no C ABI on rs/llvm, so ResultPlan carries the heading flat.
+pub struct Heading { kind: HeadingKind, a: u32, b: u32 }
+pub struct TargetFacts { kind: ItemKind, folder: String, title: String, display: String, origin: Option<String> }
+// LMAPSC-G1: the record ABI does not accept Option<enum> fields.
+pub struct RunItem { kind: ItemKind, state: ItemState, outcome: Outcome, omitted_before: bool, undo: UndoMark, copy_left: bool }
+pub struct RunFacts { state: RunState, kind: RunKind, undone: u32, undoable: u32, folders: u32 }
+pub struct Placed { card: Card, index: u32 }
+pub struct ResultPlan {
+  cards: Vec<Placed>, undo_list: Vec<Placed>, omitted: u32, has_undo: bool,
+  undone: u32, skipped: u32, heading_kind: HeadingKind, heading_a: u32, heading_b: u32, show_undo_button: bool
+}
+
+fn separator(byte: u8) -> bool
+{
+  return byte == 47 || byte == 92;
+}
+
+pub fn base_name(folder: str) -> String ! alloc
+  ensures len(result) <= len(folder)
+  ensures len(folder) > 0 ==> len(result) > 0
+{
+  let bytes: ref [u8] = str_bytes(folder);
+  let n: usize = len(bytes);
+  let mut end: usize = n;
+  while end > 0
+    invariant end <= n && n == len(bytes)
+    decreases end
+  {
+    let last: u8 = bytes[end - 1];
+    if !separator(last) { break; }
+    end = end - 1;
+  }
+  if end == 0 { return string_from(folder); }
+  let mut start: usize = end - 1;
+  while start > 0
+    invariant start < end && end <= n && n == len(bytes)
+    decreases start
+  {
+    let prev: u8 = bytes[start - 1];
+    if separator(prev) { break; }
+    start = start - 1;
+  }
+  // ASCII separators cannot split a UTF-8 sequence; the guard only discharges the verifier's boundary obligation.
+  if !is_char_boundary(folder, i64(start)) || !is_char_boundary(folder, i64(end)) { return string_from(folder); }
+  return string_from(subview(folder, start, end));
+}
+
+fn is_rule_item(kind: ItemKind) -> bool {
+  return kind == ItemKind::RuleFile || kind == ItemKind::CommonRule;
+}
+
+fn is_memory_item(kind: ItemKind) -> bool {
+  return kind == ItemKind::Memory;
+}
+
+pub fn target_of(take facts: TargetFacts) -> Target ! alloc {
+  if is_memory_item(facts.kind) {
+    let origin_line: Option<String> = move facts.origin;
+    match origin_line {
+      Some(origin) => { return Target::Text(move origin); }
+      None => {}
+    }
+    if len(facts.title) != 0 { let text: String = move facts.title; return Target::Text(move text); }
+    return Target::MemoryFallback;
+  }
+  if is_rule_item(facts.kind) {
+    if len(facts.display) != 0 { let text: String = move facts.display; return Target::Text(move text); }
+    if len(facts.title) != 0 { let text: String = move facts.title; return Target::Text(move text); }
+    if facts.kind == ItemKind::CommonRule { return Target::CommonMarker; }
+  }
+  if facts.kind != ItemKind::Project && len(facts.title) != 0 { let text: String = move facts.title; return Target::Text(move text); }
+  return Target::Text(base_name(facts.folder));
+}
+
+pub fn card_of(state: ItemState, outcome: Option<Outcome>) -> Option<Card>
+  ensures (result == None) == (state != ItemState::Done || outcome == None || outcome == Some(Outcome::Unset))
+{
+  if state != ItemState::Done { return None; }
+  match outcome {
+    Some(value) => {
+      match value {
+        Outcome::Imported => { return Some(Card::Imported); }
+        Outcome::Already => { return Some(Card::Already); }
+        Outcome::NeedsAction => { return Some(Card::Need); }
+        Outcome::Failed => { return Some(Card::Fail); }
+        Outcome::Skipped => { return Some(Card::Fail); }
+        Outcome::Unset => { return None; }
+      }
+    }
+    None => { return None; }
+  }
+}
+
+pub fn undo_reason(code: str) -> UndoReason {
+  if string_eq(code, "gone") { return UndoReason::Gone; }
+  if string_eq(code, "running") { return UndoReason::Running; }
+  if string_eq(code, "thread-requests") { return UndoReason::ThreadRequests; }
+  if string_eq(code, "thread-draft") { return UndoReason::ThreadDraft; }
+  if string_eq(code, "thread-attachments") { return UndoReason::ThreadAttachments; }
+  if string_eq(code, "thread-changed") { return UndoReason::ThreadChanged; }
+  if string_eq(code, "thread-linked") { return UndoReason::ThreadLinked; }
+  if string_eq(code, "project-existed") { return UndoReason::ProjectExisted; }
+  if string_eq(code, "project-chats") { return UndoReason::ProjectChats; }
+  if string_eq(code, "project-sources") { return UndoReason::ProjectSources; }
+  if string_eq(code, "project-folders") { return UndoReason::ProjectFolders; }
+  if string_eq(code, "project-rules") { return UndoReason::ProjectRules; }
+  if string_eq(code, "project-changed") { return UndoReason::ProjectChanged; }
+  if string_eq(code, "project-linked") { return UndoReason::ProjectLinked; }
+  if string_eq(code, "mcp-applied") { return UndoReason::McpApplied; }
+  if string_eq(code, "mcp-called") { return UndoReason::McpCalled; }
+  if string_eq(code, "mcp-changed") { return UndoReason::McpChanged; }
+  if string_eq(code, "rule-changed") { return UndoReason::RuleChanged; }
+  if string_eq(code, "common-changed") { return UndoReason::CommonChanged; }
+  if string_eq(code, "memory-changed") { return UndoReason::MemoryChanged; }
+  return UndoReason::Unknown;
+}
+
+pub fn need_reason(kind: ItemKind, code: str, known_rule: bool, known_memory: bool) -> NeedReason {
+  if is_rule_item(kind) && known_rule { return NeedReason::RuleCode; }
+  if is_memory_item(kind) && known_memory { return NeedReason::MemoryCode; }
+  if string_eq(code, "engine-missing") { return NeedReason::EngineMissing; }
+  if string_eq(code, "folder-broad") { return NeedReason::FolderBroad; }
+  if string_eq(code, "folder-outside") { return NeedReason::FolderOutside; }
+  if string_eq(code, "project-limit") { return NeedReason::ProjectLimit; }
+  if string_eq(code, "no-workspace") { return NeedReason::NoWorkspace; }
+  if string_eq(code, "codex-unsupported") { return NeedReason::CodexUnsupported; }
+  if string_eq(code, "mcp-secret-failed") { return NeedReason::McpSecretFailed; }
+  return NeedReason::Unknown;
+}
+
+pub fn fail_reason(kind: ItemKind, code: str, known_rule: bool, known_memory: bool) -> FailReason {
+  if is_rule_item(kind) && known_rule { return FailReason::RuleCode; }
+  if is_memory_item(kind) && known_memory { return FailReason::MemoryCode; }
+  if string_eq(code, "folder-missing") { return FailReason::FolderMissing; }
+  if string_eq(code, "folder-refused") { return FailReason::FolderRefused; }
+  if string_eq(code, "not-found") { return FailReason::NotFound; }
+  if string_eq(code, "read-failed") { return FailReason::ReadFailed; }
+  if string_eq(code, "timeout") { return FailReason::Timeout; }
+  if string_eq(code, "grok-exists") { return FailReason::GrokExists; }
+  if string_eq(code, "grok-load-failed") { return FailReason::GrokLoadFailed; }
+  if string_eq(code, "busy") { return FailReason::Busy; }
+  if string_eq(code, "open-failed") { return FailReason::OpenFailed; }
+  if string_eq(code, "interrupted") { return FailReason::Interrupted; }
+  if string_eq(code, "cancelled") { return FailReason::Cancelled; }
+  if string_eq(code, "mcp-not-found") { return FailReason::McpNotFound; }
+  if string_eq(code, "mcp-limit") { return FailReason::McpLimit; }
+  if string_eq(code, "mcp-overlap") { return FailReason::McpOverlap; }
+  if string_eq(code, "mcp-invalid") { return FailReason::McpInvalid; }
+  if string_eq(code, "mcp-refused") { return FailReason::McpRefused; }
+  if string_eq(code, "mcp-secret-failed") { return FailReason::McpSecretFailed; }
+  return FailReason::Unknown;
+}
+
+pub fn refused_reason(code: str) -> Refused {
+  if string_eq(code, "gone") { return Refused::Gone; }
+  if string_eq(code, "running") { return Refused::Running; }
+  if string_eq(code, "busy") { return Refused::Busy; }
+  if string_eq(code, "nothing") { return Refused::Nothing; }
+  return Refused::Unknown;
+}
+
+pub fn done_folders(items: Vec<RunItem>) -> u32
+  requires len(items) <= 1048576
+  ensures i64(result) == count(k in 0..len(items): items[k].kind == ItemKind::Project && items[k].state == ItemState::Done)
+{
+  let n: usize = len(items);
+  let mut done: u32 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant n == len(items) && i <= n && i64(done) <= i64(i)
+    invariant i64(done) == count(k in 0..i64(i): items[k].kind == ItemKind::Project && items[k].state == ItemState::Done)
+    decreases n - i
+  {
+    let item: RunItem = vec_get::<RunItem>(items, i);
+    if item.kind == ItemKind::Project && item.state == ItemState::Done {
+      done = done + 1;
+    }
+    i = i + 1;
+  }
+  return done;
+}
+
+fn result_heading(run: RunFacts, moved: u32) -> Heading {
+  if run.state == RunState::Undone { return Heading { kind: HeadingKind::Undone, a: 0, b: 0 }; }
+  if run.undone > 0 && run.undoable > 0 { return Heading { kind: HeadingKind::UndonePartial, a: run.undone, b: run.undoable }; }
+  if run.state == RunState::Cancelled { return Heading { kind: HeadingKind::Cancelled, a: 0, b: 0 }; }
+  if run.state == RunState::Failed { return Heading { kind: HeadingKind::Failed, a: 0, b: 0 }; }
+  if run.kind == RunKind::Mcp { return Heading { kind: HeadingKind::Mcp, a: 0, b: 0 }; }
+  if run.kind == RunKind::Rules { return Heading { kind: HeadingKind::Rules, a: 0, b: 0 }; }
+  if run.kind == RunKind::Memory { return Heading { kind: HeadingKind::Memory, a: 0, b: 0 }; }
+  if moved < run.folders { return Heading { kind: HeadingKind::Partial, a: moved, b: run.folders }; }
+  return Heading { kind: HeadingKind::Done, a: run.folders, b: 0 };
+}
+
+pub fn result_plan(items: Vec<RunItem>, run: RunFacts) -> ResultPlan ! alloc
+  requires len(items) <= 1048576
+  ensures len(result.cards) == count(k in 0..len(items): items[k].state == ItemState::Done && items[k].outcome != Outcome::Unset)
+  ensures len(result.undo_list) == i64(result.skipped) + count(k in 0..len(items): items[k].copy_left)
+  ensures i64(result.omitted) == count(k in 0..len(items): items[k].omitted_before)
+  ensures i64(result.undone) == count(k in 0..len(items): items[k].undo == UndoMark::Undone)
+  ensures i64(result.skipped) == count(k in 0..len(items): items[k].undo == UndoMark::Skipped)
+  ensures result.has_undo == (result.undone > 0 || result.skipped > 0)
+  ensures result.show_undo_button == (run.undoable > 0 && run.state != RunState::Running)
+{
+  let n: usize = len(items);
+  let mut cards: Vec<Placed> = vec_new::<Placed>();
+  let mut undo_list: Vec<Placed> = vec_new::<Placed>();
+  let mut omitted: u32 = 0;
+  let mut moved: u32 = 0;
+  let mut undone: u32 = 0;
+  let mut skipped: u32 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant n == len(items) && i <= n && i64(omitted) <= i64(i) && i64(moved) <= i64(i) && i64(undone) <= i64(i) && i64(skipped) <= i64(i)
+    invariant len(cards) == count(k in 0..i64(i): items[k].state == ItemState::Done && items[k].outcome != Outcome::Unset)
+    invariant len(undo_list) == i64(skipped)
+    invariant i64(omitted) == count(k in 0..i64(i): items[k].omitted_before)
+    invariant i64(undone) == count(k in 0..i64(i): items[k].undo == UndoMark::Undone)
+    invariant i64(skipped) == count(k in 0..i64(i): items[k].undo == UndoMark::Skipped)
+    decreases n - i
+  {
+    let item: RunItem = vec_get::<RunItem>(items, i);
+    match card_of(item.state, Some(item.outcome)) {
+      Some(card) => { cards = vec_push::<Placed>(move cards, Placed { card: card, index: u32(i) }); }
+      None => {}
+    }
+    if item.omitted_before { omitted = omitted + 1; }
+    if item.kind == ItemKind::Project && (item.outcome == Outcome::Imported || item.outcome == Outcome::Already) { moved = moved + 1; }
+    if item.undo == UndoMark::Undone { undone = undone + 1; }
+    if item.undo == UndoMark::Skipped {
+      skipped = skipped + 1;
+      undo_list = vec_push::<Placed>(move undo_list, Placed { card: Card::UndoList, index: u32(i) });
+    }
+    i = i + 1;
+  }
+  let mut j: usize = 0;
+  while j < n
+    invariant n == len(items) && j <= n
+    invariant len(undo_list) == i64(skipped) + count(k in 0..i64(j): items[k].copy_left)
+    decreases n - j
+  {
+    if vec_get::<RunItem>(items, j).copy_left {
+      undo_list = vec_push::<Placed>(move undo_list, Placed { card: Card::UndoList, index: u32(j) });
+    }
+    j = j + 1;
+  }
+  let heading: Heading = result_heading(run, moved);
+  return ResultPlan {
+    cards: move cards, undo_list: move undo_list, omitted: omitted,
+    has_undo: undone > 0 || skipped > 0, undone: undone, skipped: skipped,
+    heading_kind: heading.kind, heading_a: heading.a, heading_b: heading.b,
+    show_undo_button: run.undoable > 0 && run.state != RunState::Running
+  };
+}
