@@ -128,3 +128,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/llvm | rows_M | 2.014 (1.982-2.072) | over hand in every run |
 | rs/llvm | rows_L | 2.366 (1.888-2.459) | over hand in every run |
 | rs/llvm | editor_row | 4.964 (4.823-5.111) | over hand in every run |
+
+## Re-measure on the R-6p-21 ABI (GAPFIX-3B2, 2026-12-07, PC Linux, K=3 alternating processes x 5 rounds)
+
+Not re-ported: the `[RowFacts]` / `&[RowFacts]` slice param is still not an entry spelling (GAPFIX-8, LMAPKW-G1 stays open).
+`run.py --only perf --k 3` now runs one process per lane and reports time, allocs, peak heap and RSS (RSS 1.000 everywhere,
+allocs and peak heap equal). Ratio = Pruv / hand:
+
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| rows M | 1.097 | 1.853 |
+| rows L | 1.223 | 2.354 |
+| editor_row | 0.981 | 1.559 |
