@@ -269,7 +269,17 @@ def _db_key(db):
     return hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:20]
 
 
+_TEMPLATE_LOCK = threading.Lock()
+
+
 def build_template(db):
+    """Serialized: reference cases run on several threads, and a second thread must not see opencode.db while the first is still
+    copying it into place (a half-copied template gave a one-off F01 initial-tree mismatch on a loaded lane)."""
+    with _TEMPLATE_LOCK:
+        return _build_template(db)
+
+
+def _build_template(db):
     """The closed template image of a db spec (cached by content, built once) -> directory holding opencode.db (+ -wal/-shm for WAL
     cases). One image is copied identically to every side (place_db); nothing is rebuilt per side, so physical insertion order is
     shared. WAL: the writer stays open with autocheckpoint disabled while db/-wal/-shm are copied; the WAL-only row is asserted
