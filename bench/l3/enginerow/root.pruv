@@ -1,0 +1,102 @@
+pub enum Compare { Newer, Same, Older, Unknown }
+pub struct CompareFacts { has_latest: bool, tag: Option<Compare>, newer: bool }
+
+pub fn compare_of(f: CompareFacts) -> Compare {
+  if !f.has_latest { return Compare::Unknown; }
+  match f.tag {
+    Some(tag) => { return tag; }
+    None => {
+      if f.newer { return Compare::Newer; }
+      return Compare::Unknown;
+    }
+  }
+}
+
+pub fn path_needed(missing: bool, from_setting: bool, explicit_unusable: bool) -> bool
+  ensures result == (missing || (from_setting && explicit_unusable))
+{
+  return missing || (from_setting && explicit_unusable);
+}
+
+pub struct SwitchFacts {
+  on: bool, tools_open: bool, busy: bool, backend_unavailable: bool, only_engine_on: bool
+}
+pub struct SwitchState { on: bool, can_toggle: bool }
+
+pub fn switch_state(f: SwitchFacts) -> SwitchState {
+  return SwitchState {
+    on: f.on,
+    can_toggle: f.tools_open && !f.busy && !f.backend_unavailable && !f.only_engine_on
+  };
+}
+
+pub enum IncludedFlag { Absent, True, False }
+pub struct AutoState { show: bool, included: bool }
+
+pub fn auto_state(by_app: bool, auto_on: bool, update_open: bool, included_flag: IncludedFlag) -> AutoState {
+  return AutoState { show: by_app && auto_on && update_open, included: included_flag != IncludedFlag::False };
+}
+
+pub enum ItemState { Updated, Latest, Failed, Cancelled, Unverified, Other }
+pub struct Item { state: ItemState }
+pub struct Summary { updated: u32, latest: u32, failed: u32, cancelled: u32, unverified: u32 }
+
+pub fn batch_summary(take states: Vec<Item>) -> Summary
+  requires len(states) <= 32
+{
+  let mut i: usize = 0;
+  let mut updated: u32 = 0;
+  let mut latest: u32 = 0;
+  let mut failed: u32 = 0;
+  let mut cancelled: u32 = 0;
+  let mut unverified: u32 = 0;
+  while i < len(states)
+    invariant i <= len(states)
+    invariant usize(updated) <= i && usize(latest) <= i && usize(failed) <= i && usize(cancelled) <= i && usize(unverified) <= i
+    decreases len(states) - i
+  {
+    let item: Item = vec_get::<Item>(states, i);
+    let state: ItemState = item.state;
+    if state == ItemState::Updated { updated = updated + 1; }
+    if state == ItemState::Latest { latest = latest + 1; }
+    if state == ItemState::Failed { failed = failed + 1; }
+    if state == ItemState::Cancelled { cancelled = cancelled + 1; }
+    if state == ItemState::Unverified { unverified = unverified + 1; }
+    i = i + 1;
+  }
+  return Summary { updated: updated, latest: latest, failed: failed, cancelled: cancelled, unverified: unverified };
+}
+
+pub enum UpdateBy { Guide, App, Other }
+pub enum CopyKind { NoCommand, Guide, App, Manual }
+pub struct MenuFacts {
+  by: UpdateBy, install: bool, tools_open: bool, open_batch: bool, update_open: bool,
+  table_command_present: bool, table_command_nonempty: bool, update_command_nonempty: bool,
+  missing: bool, manual_command_nonempty: bool
+}
+pub struct MenuState { can_recheck: bool, can_update: bool, copy_kind: CopyKind }
+
+fn copy_kind(f: MenuFacts) -> CopyKind {
+  if f.by == UpdateBy::Guide {
+    if f.table_command_present {
+      if f.table_command_nonempty { return CopyKind::Guide; }
+    } else {
+      if f.update_command_nonempty { return CopyKind::Guide; }
+    }
+  } else {
+    if f.by == UpdateBy::App {
+      if f.update_command_nonempty { return CopyKind::App; }
+    } else {
+      if f.missing && f.manual_command_nonempty { return CopyKind::Manual; }
+    }
+  }
+  return CopyKind::NoCommand;
+}
+
+pub fn menu_state(f: MenuFacts) -> MenuState {
+  return MenuState {
+    can_recheck: !f.install && f.tools_open,
+    can_update: f.by == UpdateBy::App && !f.install && !f.open_batch && f.update_open,
+    copy_kind: copy_kind(f)
+  };
+}

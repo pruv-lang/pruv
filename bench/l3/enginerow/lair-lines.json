@@ -1,0 +1,55 @@
+{
+  "src/renderer/acp-engines-view.ts": {
+    "252:256": [
+      "function compareOf(info: EngineInfo): 'newer' | 'same' | 'older' | 'unknown' {",
+      "  const latest = info.latest;",
+      "  if (!latest) return 'unknown';",
+      "  return latest.compare ?? (latest.newer ? 'newer' : 'unknown');",
+      "}"
+    ],
+    "496:498": [
+      "function pathNeeded(info: EngineInfo): boolean {",
+      "  return info.state === 'missing' || (info.binaryPath?.from === 'setting' && Boolean(info.locate?.explicitUnusable));",
+      "}"
+    ],
+    "574:576": [
+      "export function engineSwitchState(id: EngineId): { on: boolean; canToggle: boolean } {",
+      "  return { on: engineOn(id), canToggle: toolsOpen() && !busy && !app.backendUnavailable && !onlyEngineOn(id) };",
+      "}"
+    ],
+    "767:773": [
+      "export function engineAutoState(id: EngineId): { show: boolean; included: boolean } {",
+      "  const auto = app.snapshot?.engineUpdates?.auto;",
+      "  const show = Boolean(auto?.on) && updateOpen();",
+      "  const update = infoOf(id)?.source?.update;",
+      "  if (update?.by !== 'app') return { show: false, included: auto?.engines[id] !== false };",
+      "  return { show, included: auto?.engines[id] !== false };",
+      "}"
+    ],
+    "781:789": [
+      "function batchSummary(batch: EngineUpdateBatchView): string {",
+      "  const count = (state: EngineUpdateBatchView['items'][number]['state']) => batch.items.filter(item => item.state === state).length;",
+      "  const parts: string[] = [];",
+      "  for (const state of ['updated', 'latest', 'failed', 'cancelled', 'unverified'] as const) {",
+      "    const n = count(state);",
+      "    if (n > 0) parts.push(hubText(`engines.head.res.${state}`, { n }));",
+      "  }",
+      "  return parts.join(' · ');",
+      "}"
+    ],
+    "944:955": [
+      "export function engineMenuState(id: EngineId): { canRecheck: boolean; canUpdate: boolean; copyCommand?: string } {",
+      "  const info = infoOf(id);",
+      "  const update = info?.source?.update;",
+      "  const state = {",
+      "    canRecheck: !info?.install && toolsOpen(),",
+      "    canUpdate: update?.by === 'app' && !info?.install && !openBatch() && updateOpen(),",
+      "  };",
+      "  const command = update?.by === 'guide' ? ENGINE_COMMANDS[id].update ?? update.command",
+      "    : update?.by === 'app' ? update.command",
+      "    : info?.state === 'missing' ? manualInstallCommand(id) : undefined;",
+      "  return command ? { ...state, copyCommand: command } : state;",
+      "}"
+    ]
+  }
+}

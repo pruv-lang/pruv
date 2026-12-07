@@ -1,0 +1,149 @@
+pub enum Op { Read, Click, Wait, Evaluate, Fetch, Fill, Press, Goto, HandoffShow, ClearSiteData, Screenshot, Cookies, Other }
+pub struct TextList { count: usize, max_len: usize, all_nonempty: bool }
+pub struct Headers { count: usize, max_name: usize, max_value: usize, all_names_nonempty: bool }
+pub enum SentFlag { True, False, Other }
+pub enum ErrKind { Ambiguous, Timeout, Other }
+pub enum Outcome { Sent, Ambiguous(n: i64), Timeout, NotFound, Failed }
+
+pub fn optional_text(n: i64, max: i64) -> bool
+  ensures result == (n > 0 && n <= max)
+{ return n > 0 && n <= max; }
+
+pub fn text(n: usize, max: usize) -> bool
+  ensures result == (n > 0 && n <= max)
+{ return n > 0 && n <= max; }
+
+pub fn count(value: Option<i64>, max: i64) -> bool
+  ensures result == (!is_some(value) || (some_val(value) >= 0 && some_val(value) <= max))
+{ match value { Some(n) => { return n >= 0 && n <= max; } None => { return true; } } }
+
+fn present(value: Option<i64>) -> bool
+  ensures result == is_some(value)
+{ match value { Some(n) => { return true; } None => { return false; } } }
+
+fn equal(value: Option<i64>, wanted: i64) -> bool
+  ensures result == (is_some(value) && some_val(value) == wanted)
+{ match value { Some(n) => { return n == wanted; } None => { return false; } } }
+
+fn body_fits(body: Option<i64>) -> bool
+  ensures result == (!is_some(body) || some_val(body) <= 1048576)
+{ match body { Some(n) => { return n <= 1048576; } None => { return true; } } }
+
+pub fn read_op_valid(shape: bool, selectors: TextList, attrs: TextList, offset: Option<i64>, limit: Option<i64>) -> bool
+  ensures result == (shape && selectors.count <= 200 && selectors.max_len <= 1000 && selectors.all_nonempty
+        && attrs.count <= 20 && attrs.max_len <= 100 && attrs.all_nonempty
+        && (!is_some(offset) || (some_val(offset) >= 0 && some_val(offset) <= 9007199254740991)) && (!is_some(limit) || (some_val(limit) >= 0 && some_val(limit) <= 500)))
+{ return shape && selectors.count <= 200 && selectors.max_len <= 1000 && selectors.all_nonempty
+        && attrs.count <= 20 && attrs.max_len <= 100 && attrs.all_nonempty
+        && count(offset, 9007199254740991) && count(limit, 500); }
+
+pub fn evaluate_op_valid(expression: usize) -> bool
+  ensures result == (text(expression, 100000))
+{ return text(expression, 100000); }
+
+pub fn fetch_op_valid(shape: bool, url: usize, method_allowed: bool, body: Option<i64>, headers: Headers) -> bool
+  ensures result == (shape && text(url, 10000) && method_allowed && (!is_some(body) || some_val(body) <= 1048576)
+        && headers.count <= 50 && headers.max_name <= 200 && headers.max_value <= 8000 && headers.all_names_nonempty)
+{ return shape && text(url, 10000) && method_allowed && body_fits(body)
+        && headers.count <= 50 && headers.max_name <= 200 && headers.max_value <= 8000 && headers.all_names_nonempty; }
+
+pub fn fill_op_valid(value_is_text: bool, selector: usize, value: usize) -> bool
+  ensures result == (value_is_text && text(selector, 1000) && value <= 10000)
+{ return value_is_text && text(selector, 1000) && value <= 10000; }
+
+pub fn press_op_valid(key: usize) -> bool
+  ensures result == (text(key, 40))
+{ return text(key, 40); }
+
+pub fn goto_op_valid(url: usize) -> bool
+  ensures result == (text(url, 10000))
+{ return text(url, 10000); }
+
+pub fn handoff_show_op_valid(title: usize) -> bool
+  ensures result == (text(title, 10000))
+{ return text(title, 10000); }
+
+pub fn clear_site_data_op_valid(kinds_allowed: bool) -> bool
+  ensures result == (kinds_allowed)
+{ return kinds_allowed; }
+
+pub fn screenshot_op_valid() -> bool
+  ensures result == (true)
+{ return true; }
+
+pub fn cookies_op_valid() -> bool
+  ensures result == (true)
+{ return true; }
+
+pub fn other_op_valid() -> bool
+  ensures result == (false)
+{ return false; }
+
+pub fn fit_result(size: usize) -> bool
+  ensures result == (size <= 262144)
+{ return size <= 262144; }
+
+pub fn click_op_valid(shape: bool, selector: Option<i64>, index: Option<i64>, x: Option<i64>, y: Option<i64>) -> bool
+  ensures result == (shape && ((is_some(selector) && optional_text(some_val(selector), 1000) && ((is_some(index) && some_val(index) == -1) || (!is_some(index) || (some_val(index) >= 0 && some_val(index) <= 10000))))
+        || (!is_some(selector) && is_some(x) && is_some(y) && (!is_some(x) || (some_val(x) >= 0 && some_val(x) <= 100000)) && (!is_some(y) || (some_val(y) >= 0 && some_val(y) <= 100000)))))
+{
+    match selector {
+        Some(n) => { return shape && optional_text(n, 1000) && (equal(index, -1) || count(index, 10000)); }
+        None => { return shape && present(x) && present(y) && count(x, 100000) && count(y, 100000); }
+    }
+}
+
+pub fn wait_op_valid(shape: bool, selector: Option<i64>, url: Option<i64>, expression: Option<i64>, timeout: Option<i64>) -> bool
+  ensures result == (shape && ((is_some(selector) && optional_text(some_val(selector), 1000) && !is_some(url) && !is_some(expression))
+        || (!is_some(selector) && is_some(url) && optional_text(some_val(url), 4000) && !is_some(expression))
+        || (!is_some(selector) && !is_some(url) && is_some(expression) && optional_text(some_val(expression), 100000))) && (!is_some(timeout) || (some_val(timeout) >= 0 && some_val(timeout) <= 60000)) && !(is_some(timeout) && some_val(timeout) == 0))
+{
+    let mut one: bool = false;
+    match selector {
+        Some(n) => { one = optional_text(n, 1000) && !present(url) && !present(expression); }
+        None => {
+            match url {
+                Some(n) => { one = optional_text(n, 4000) && !present(expression); }
+                None => {
+                    match expression {
+                        Some(n) => { one = optional_text(n, 100000); }
+                        None => {}
+                    }
+                }
+            }
+        }
+    }
+    return shape && one && count(timeout, 60000) && !equal(timeout, 0);
+}
+
+pub fn outcome_of(sent: SentFlag, error: ErrKind, matched: Option<i64>) -> Outcome
+  ensures (result == Outcome::Sent) == (sent == SentFlag::True)
+  ensures (result == Outcome::Failed) == (sent == SentFlag::Other)
+  ensures is_variant(result, Outcome::Ambiguous) == (sent == SentFlag::False && error == ErrKind::Ambiguous && is_some(matched))
+  ensures is_variant(result, Outcome::Ambiguous) ==> variant_field(result, Outcome::Ambiguous, n) == some_val(matched)
+  ensures (result == Outcome::Timeout) == (sent == SentFlag::False && error == ErrKind::Timeout)
+  ensures (result == Outcome::NotFound) == (sent == SentFlag::False && error != ErrKind::Timeout && (error != ErrKind::Ambiguous || !is_some(matched)))
+{
+    if sent == SentFlag::True { return Outcome::Sent; }
+    if sent == SentFlag::False {
+        if error == ErrKind::Ambiguous {
+            match matched { Some(n) => { return Outcome::Ambiguous(n); } None => {} }
+        }
+        if error == ErrKind::Timeout { return Outcome::Timeout; }
+        return Outcome::NotFound;
+    }
+    return Outcome::Failed;
+}
+
+pub fn guard_script(deadline: f64) -> String ! alloc
+  requires -9007199254740992.0 <= deadline && deadline <= 9007199254740992.0
+  ensures 62 <= len(result) && len(result) <= 78
+  ensures forall k in 0..len("if (Date.now() >= "): result[(0) + k] == "if (Date.now() >= "[k]
+  ensures forall k in 0..len(") return { sent: false, error: 'timeout' };"): result[(len(result) - 43) + k] == ") return { sent: false, error: 'timeout' };"[k]
+{
+    let mut script: String = string_with_capacity(96);
+    script = string_push_str(move script, "if (Date.now() >= ");
+    script = string_push_int(move script, i64(f64_floor(deadline)));
+    script = string_push_str(move script, ") return { sent: false, error: 'timeout' };");
+    return move script;
+}

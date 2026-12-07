@@ -1,0 +1,123 @@
+pub enum KeyKind { Session, New, Missing }
+pub enum LineTextKind {
+    PendingSetupCli, PendingSetupLink, PendingCli, PendingLink, FromCli, FromLink, PickFolder
+}
+pub enum ActionKind { Replace, Discard, DontSend, Close, PickFolder }
+pub struct Incoming { cli: bool, has_prompt: bool }
+pub struct Shown { cli: bool, has_text: bool, has_ticket: bool, note_count: i64 }
+pub struct SlotFacts {
+    pane_terminal: bool, key: KeyKind, has_slot: bool, incoming: Option<Incoming>,
+    shown: Option<Shown>, text_empty: bool, hold_active: bool
+}
+pub struct LinePlan {
+    body: Option<LineTextKind>, note_count: i64, footer: Option<LineTextKind>,
+    first: Option<ActionKind>, primary: Option<ActionKind>, secondary: Option<ActionKind>,
+    close_shown: bool
+}
+
+pub fn line_plan(facts: SlotFacts) -> Option<LinePlan>
+    requires !is_some(facts.shown) || (0 <= some_val(facts.shown).note_count && some_val(facts.shown).note_count <= 2)
+    ensures is_some(result) == (!facts.pane_terminal && facts.key != KeyKind::Missing && facts.has_slot
+        && (is_some(facts.incoming) || is_some(facts.shown) || (facts.key == KeyKind::New && facts.hold_active)))
+    ensures is_some(result) ==> (some_val(result).close_shown ==
+        (!is_some(facts.incoming) && is_some(facts.shown) && some_val(facts.shown).has_text && facts.text_empty))
+    ensures is_some(result) ==> (is_some(some_val(result).first) == (facts.key == KeyKind::New && facts.hold_active))
+    ensures is_some(result) ==> (is_some(some_val(result).footer) == (facts.key == KeyKind::New && facts.hold_active))
+    ensures is_some(result) && is_some(some_val(result).first) ==> some_val(some_val(result).first) == ActionKind::PickFolder
+    ensures is_some(result) && is_some(some_val(result).footer) ==> some_val(some_val(result).footer) == LineTextKind::PickFolder
+    ensures is_some(result) && is_some(facts.incoming) ==>
+        is_some(some_val(result).body) && some_val(result).note_count == 0
+        && is_some(some_val(result).primary) && some_val(some_val(result).primary) == ActionKind::Replace
+        && is_some(some_val(result).secondary) && some_val(some_val(result).secondary) == ActionKind::Discard
+    ensures is_some(result) && is_some(facts.incoming) && is_some(some_val(result).body) ==>
+        ((some_val(some_val(result).body) == LineTextKind::PendingCli) ==
+            (some_val(facts.incoming).has_prompt && some_val(facts.incoming).cli))
+        && ((some_val(some_val(result).body) == LineTextKind::PendingLink) ==
+            (some_val(facts.incoming).has_prompt && !some_val(facts.incoming).cli))
+        && ((some_val(some_val(result).body) == LineTextKind::PendingSetupCli) ==
+            (!some_val(facts.incoming).has_prompt && some_val(facts.incoming).cli))
+        && ((some_val(some_val(result).body) == LineTextKind::PendingSetupLink) ==
+            (!some_val(facts.incoming).has_prompt && !some_val(facts.incoming).cli))
+    ensures is_some(result) && !is_some(facts.incoming) ==> !is_some(some_val(result).secondary)
+    ensures is_some(result) && !is_some(facts.incoming) && is_some(facts.shown) && !some_val(result).close_shown ==>
+        some_val(result).note_count == some_val(facts.shown).note_count && is_some(some_val(result).primary)
+        && (some_val(some_val(result).primary) == ActionKind::DontSend) == some_val(facts.shown).has_ticket
+        && (some_val(some_val(result).primary) == ActionKind::Close) == !some_val(facts.shown).has_ticket
+        && is_some(some_val(result).body) == some_val(facts.shown).has_text
+    ensures is_some(result) && !is_some(facts.incoming) && is_some(facts.shown) && is_some(some_val(result).body) ==>
+        ((some_val(some_val(result).body) == LineTextKind::FromCli) == some_val(facts.shown).cli)
+        && ((some_val(some_val(result).body) == LineTextKind::FromLink) == !some_val(facts.shown).cli)
+    ensures is_some(result) && !is_some(facts.incoming) && (!is_some(facts.shown) || some_val(result).close_shown) ==>
+        !is_some(some_val(result).body) && some_val(result).note_count == 0 && !is_some(some_val(result).primary)
+{
+    if facts.pane_terminal || facts.key == KeyKind::Missing || !facts.has_slot { return None; }
+    let hold: bool = facts.key == KeyKind::New && facts.hold_active;
+    let mut first: Option<ActionKind> = None;
+    let mut body: Option<LineTextKind> = None;
+    let mut note_count: i64 = 0;
+    let mut primary: Option<ActionKind> = None;
+    let mut secondary: Option<ActionKind> = None;
+    let mut footer: Option<LineTextKind> = None;
+    let mut close_shown: bool = false;
+    if hold { first = Some(ActionKind::PickFolder); }
+    match facts.incoming {
+        Some(incoming) => {
+            if incoming.has_prompt {
+                body = Some(if incoming.cli { LineTextKind::PendingCli } else { LineTextKind::PendingLink });
+            } else {
+                body = Some(if incoming.cli { LineTextKind::PendingSetupCli } else { LineTextKind::PendingSetupLink });
+            }
+            primary = Some(ActionKind::Replace);
+            secondary = Some(ActionKind::Discard);
+        },
+        None => {
+            match facts.shown {
+                Some(shown) => {
+                    if shown.has_text && facts.text_empty {
+                        close_shown = true;
+                    } else {
+                        if shown.has_text {
+                            body = Some(if shown.cli { LineTextKind::FromCli } else { LineTextKind::FromLink });
+                        }
+                        note_count = shown.note_count;
+                        primary = Some(if shown.has_ticket { ActionKind::DontSend } else { ActionKind::Close });
+                    }
+                },
+                None => {}
+            }
+        }
+    }
+    if hold { footer = Some(LineTextKind::PickFolder); }
+    if !hold && !close_shown {
+        match primary { Some(action) => {}, None => { return None; } }
+    }
+    return Some(LinePlan {
+        body: body, note_count: note_count, footer: footer,
+        first: first, primary: primary, secondary: secondary, close_shown: close_shown
+    });
+}
+
+pub fn is_new_key(key: str) -> bool
+    ensures result == (len(key) >= 4 && key[0] == 110 && key[1] == 101 && key[2] == 119 && key[3] == 58)
+{
+    let bytes: ref [u8] = str_bytes(key);
+    return len(bytes) >= 4 && bytes[0] == 110 && bytes[1] == 101 && bytes[2] == 119 && bytes[3] == 58;
+}
+
+pub fn new_key_of(pane_id: str) -> String ! alloc
+    requires len(pane_id) <= 1048576
+    ensures len(result) == 4 + len(pane_id)
+    ensures result[0] == 110 && result[1] == 101 && result[2] == 119 && result[3] == 58
+    ensures forall i in 0..len(pane_id): result[i + 4] == pane_id[i]
+{
+    let mut key: String = string_with_capacity(4 + len(pane_id));
+    key = string_push_str(move key, "new:");
+    key = string_push_str(move key, pane_id);
+    return move key;
+}
+
+pub fn hold_active(pane_matches: bool, showing_new: bool, terminal: bool) -> bool
+    ensures result == (pane_matches && showing_new && !terminal)
+{
+    return pane_matches && showing_new && !terminal;
+}

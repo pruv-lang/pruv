@@ -1,0 +1,101 @@
+pub enum Layer { Global, Project, Session }
+pub enum AccountRef { Default, Named(name: String) }
+pub enum EmptyAccountKind { Rep(name: String), Main, Default, Chat(name: String), ChatDefault }
+
+fn chat_account(layer: Layer, has_session: bool, run_as: bool, chat_matches: bool, account: str) -> Option<ref str> from(account)
+  ensures is_some(result) == (layer == Layer::Session && has_session && !run_as && chat_matches)
+  ensures is_some(result) ==> string_eq(some_val(result), account)
+{
+    if layer == Layer::Session && has_session && !run_as && chat_matches { return Some(account); }
+    return None;
+}
+
+pub fn inherited_account(rep: str, layer: Layer, has_session: bool, run_as: bool, chat_matches: bool, account: str) -> AccountRef ! alloc
+  ensures is_variant(result, AccountRef::Default) ==
+      (string_eq(rep, "default") || (len(rep) == 0 && (!(layer == Layer::Session && has_session && !run_as && chat_matches) || len(account) == 0)))
+  ensures is_variant(result, AccountRef::Named) && len(rep) != 0 ==> string_eq(variant_field(result, AccountRef::Named, name), rep)
+  ensures is_variant(result, AccountRef::Named) && len(rep) == 0 ==> string_eq(variant_field(result, AccountRef::Named, name), account)
+{
+    if string_eq(rep, "default") { return AccountRef::Default; }
+    if len(rep) != 0 { return AccountRef::Named(string_from(rep)); }
+    match chat_account(layer, has_session, run_as, chat_matches, account) {
+        Some(id) => {
+            if len(id) != 0 { return AccountRef::Named(string_from(id)); }
+        },
+        None => {},
+    }
+    return AccountRef::Default;
+}
+
+pub fn empty_account_kind(rep: str, layer: Layer, has_session: bool, run_as: bool, chat_matches: bool, account: str) -> EmptyAccountKind ! alloc
+  ensures is_variant(result, EmptyAccountKind::Rep) == (len(rep) != 0)
+  ensures is_variant(result, EmptyAccountKind::Rep) ==> string_eq(variant_field(result, EmptyAccountKind::Rep, name), rep)
+  ensures is_variant(result, EmptyAccountKind::Main) == (len(rep) == 0 && layer != Layer::Session)
+  ensures is_variant(result, EmptyAccountKind::Default) == (len(rep) == 0 && layer == Layer::Session && !(has_session && !run_as && chat_matches))
+  ensures is_variant(result, EmptyAccountKind::ChatDefault) == (len(rep) == 0 && (layer == Layer::Session && has_session && !run_as && chat_matches) && len(account) == 0)
+  ensures is_variant(result, EmptyAccountKind::Chat) ==> string_eq(variant_field(result, EmptyAccountKind::Chat, name), account)
+{
+    if len(rep) != 0 { return EmptyAccountKind::Rep(string_from(rep)); }
+    if layer != Layer::Session { return EmptyAccountKind::Main; }
+    match chat_account(layer, has_session, run_as, chat_matches, account) {
+        Some(id) => {
+            if len(id) != 0 { return EmptyAccountKind::Chat(string_from(id)); }
+            return EmptyAccountKind::ChatDefault;
+        },
+        None => { return EmptyAccountKind::Default; },
+    }
+}
+
+pub enum EngineId { Codex, Claude, Grok, Agy, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor, Retired }
+pub fn engine_label(engine: EngineId) -> str
+  ensures engine == EngineId::Codex ==> string_eq(result, "Codex")
+  ensures engine == EngineId::Claude ==> string_eq(result, "Claude")
+  ensures engine == EngineId::Grok ==> string_eq(result, "Grok")
+  ensures engine == EngineId::Agy ==> string_eq(result, "Antigravity")
+  ensures engine == EngineId::Opencode ==> string_eq(result, "OpenCode")
+  ensures engine == EngineId::Kiro ==> string_eq(result, "Kiro")
+  ensures engine == EngineId::Qwen ==> string_eq(result, "Qwen Code")
+  ensures engine == EngineId::Gemini ==> string_eq(result, "Gemini CLI")
+  ensures engine == EngineId::Copilot ==> string_eq(result, "GitHub Copilot")
+  ensures engine == EngineId::Cursor ==> string_eq(result, "Cursor")
+  ensures engine == EngineId::Retired ==> string_eq(result, "")
+{
+    match engine {
+        EngineId::Codex => { return "Codex"; },
+        EngineId::Claude => { return "Claude"; },
+        EngineId::Grok => { return "Grok"; },
+        EngineId::Agy => { return "Antigravity"; },
+        EngineId::Opencode => { return "OpenCode"; },
+        EngineId::Kiro => { return "Kiro"; },
+        EngineId::Qwen => { return "Qwen Code"; },
+        EngineId::Gemini => { return "Gemini CLI"; },
+        EngineId::Copilot => { return "GitHub Copilot"; },
+        EngineId::Cursor => { return "Cursor"; },
+        EngineId::Retired => { return ""; },
+    }
+}
+
+pub fn target_text(engine: EngineId, model: str, effort: str, speed: str) -> String ! alloc
+  requires len(model) <= 1048576 && len(effort) <= 1048576 && len(speed) <= 1048576
+  ensures len(result) >= 4 + len(model)
+  ensures engine == EngineId::Retired && len(effort) == 0 && len(speed) == 0 ==> len(result) == 4 + len(model)
+  ensures engine == EngineId::Retired && len(effort) != 0 && len(speed) == 0 ==> len(result) == 8 + len(model) + len(effort)
+  ensures engine == EngineId::Retired && len(effort) == 0 && len(speed) != 0 ==> len(result) == 8 + len(model) + len(speed)
+  ensures engine == EngineId::Retired && len(effort) != 0 && len(speed) != 0 ==> len(result) == 12 + len(model) + len(effort) + len(speed)
+{
+    let mut text: String = string_new();
+    let label: str = engine_label(engine);
+    text = string_push_str(move text, label);
+    text = string_push_str(move text, " · ");
+    text = string_push_str(move text, model);
+    if len(effort) != 0 {
+        text = string_push_str(move text, " · ");
+        text = string_push_str(move text, effort);
+    }
+    if len(speed) != 0 {
+        text = string_push_str(move text, " · ");
+        text = string_push_str(move text, speed);
+    }
+    return move text;
+}
+
