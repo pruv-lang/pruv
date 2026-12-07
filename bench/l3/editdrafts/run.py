@@ -27,10 +27,10 @@ SMOKE_CELLS = (
 )
 
 MUTANTS = (
-    ("collision_append", "out = vec_push::<Draft>(move out, copy_draft(replacement));\n        replaced = true;",
-     "replaced = false;"),
-    ("no_delete", "live = update(live, row.key, replacement);",
-     "live = vec_push::<Draft>(move live, copy_draft(replacement));"),
+    ("collision_append",
+     "match vec_at_mut::<Draft>(inout live, k) {\n              Some(r) => { r = move draft; }\n              None => {}\n            }",
+     "live = vec_push::<Draft>(move live, move draft);"),
+    ("no_delete", "Some(k) => { vec_drain::<Draft>(inout live, k, k + 1); }", "Some(k) => {}"),
     ("dir_prefix", "two >= one || !separator(candidate[two])", "two >= one"),
     ("no_trim", "while end > 0 && separator(path[end - 1])",
      "while end > 0 && false"),

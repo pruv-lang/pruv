@@ -109,38 +109,19 @@ fn copy_draft(row: Draft) -> Draft ! alloc
     text: own(row.text), version: own(row.version) };
 }
 
-// One delete/set. A destination equal to old_key is appended after deletion.
-fn update(live: Vec<Draft>, old_key: str, replacement: Draft) -> Vec<Draft> ! alloc
-  requires len(live) <= 800
-  ensures 1 <= len(result) && len(result) <= len(live) + 1
+// Hand `drafts.iter().position(|row| row.key == key)`.
+fn position(v: Vec<Draft>, key: str) -> Option<i64>
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < i64(len(v))
 {
-  let mut out: Vec<Draft> = vec_new::<Draft>();
-  let mut deleted: bool = false;
-  let mut replaced: bool = false;
   let mut i: usize = 0;
-  while i < len(live)
-    invariant i <= len(live) && len(out) <= i
-    invariant replaced ==> len(out) > 0
-    invariant i == 0 ==> !deleted && !replaced
-    decreases len(live) - i
+  while i < len(v)
+    invariant i <= len(v)
+    decreases len(v) - i
   {
-    let row: ref Draft = vec_get::<Draft>(live, i);
-    if !deleted && string_eq(row.key, old_key) {
-      deleted = true;
-    } else {
-      if !replaced && string_eq(row.key, replacement.key) {
-        out = vec_push::<Draft>(move out, copy_draft(replacement));
-        replaced = true;
-      } else {
-        out = vec_push::<Draft>(move out, copy_draft(row));
-      }
-    }
+    if string_eq(vec_get::<Draft>(v, i).key, key) { return Some(i64(i)); }
     i = i + 1;
   }
-  if !replaced {
-    out = vec_push::<Draft>(move out, copy_draft(replacement));
-  }
-  return move out;
+  return None;
 }
 
 fn moved_key(to: str, end: usize, key: str, base: usize) -> String ! alloc
@@ -158,38 +139,54 @@ fn name_of(path: str, start: usize) -> String ! alloc
   return own(subview(path, start, len(path)));
 }
 
+// Hand shape: `for mut draft in drafts.clone()`; remove the old entry, then replace in place or push.
 pub fn move_drafts(take drafts: Vec<Draft>, from: str, to: str, dir: bool, linux: bool) -> Vec<Draft> ! alloc
   requires len(drafts) <= 400 && len(from) <= 260 && len(to) <= 260
   ensures len(result) <= 2 * len(drafts)
   ensures len(drafts) > 0 ==> len(result) > 0
 {
+  let n: usize = len(drafts);
   let base: usize = trim_end(from);
   let end: usize = trim_end(to);
-  let mut live: Vec<Draft> = vec_new::<Draft>();
+  let mut snap: Vec<Draft> = vec_new::<Draft>();
+  vec_reserve::<Draft>(inout snap, i64(n));
   let mut i: usize = 0;
-  while i < len(drafts)
-    invariant i <= len(drafts) && len(live) == i
-    decreases len(drafts) - i
+  while i < n
+    invariant i <= n && len(snap) == i && n == len(drafts)
+    decreases n - i
   {
-    live = vec_push::<Draft>(move live, copy_draft(vec_get::<Draft>(drafts, i)));
+    snap = vec_push::<Draft>(move snap, copy_draft(vec_get::<Draft>(drafts, i)));
     i = i + 1;
   }
+  let mut live: Vec<Draft> = move drafts;
   i = 0;
-  while i < len(drafts)
-    invariant i <= len(drafts) && len(live) <= len(drafts) + i
-    invariant len(drafts) > 0 ==> len(live) > 0
-    decreases len(drafts) - i
+  while i < n
+    invariant i <= n && len(snap) == n && len(live) <= n + i
+    invariant n > 0 ==> len(live) > 0
+    decreases n - i
   {
-    let row: ref Draft = vec_get::<Draft>(drafts, i);
+    let row: ref Draft = vec_get::<Draft>(snap, i);
     if within_at(row.key, from, trim_end(row.key), base, dir, linux) {
       // A String cannot represent a concatenation beyond the Pruv length limit.
       if len(row.key) - base + end <= 1099511627776 {
         let next: String = moved_key(to, end, row.key, base);
         let start: usize = name_start(next);
         let name: String = name_of(next, start);
-        let replacement: Draft = Draft { key: move next, name: move name,
+        let draft: Draft = Draft { key: move next, name: move name,
           text: own(row.text), version: own(row.version) };
-        live = update(live, row.key, replacement);
+        match position(live, row.key) {
+          Some(k) => { vec_drain::<Draft>(inout live, k, k + 1); }
+          None => {}
+        }
+        match position(live, draft.key) {
+          Some(k) => {
+            match vec_at_mut::<Draft>(inout live, k) {
+              Some(r) => { r = move draft; }
+              None => {}
+            }
+          }
+          None => { live = vec_push::<Draft>(move live, move draft); }
+        }
       }
     }
     i = i + 1;
