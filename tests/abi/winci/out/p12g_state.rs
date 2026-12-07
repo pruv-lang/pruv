@@ -27,6 +27,11 @@ pub mod pruv_elements {
 pub struct Item {
     pub text: super::pruv_owned::PruvOwned<u8>,
 }
+impl super::pruv_owned::PruvElement for Item {
+    fn pruv_check(&self) {
+        super::pruv_owned::pruv_check_str(&self.text);
+    }
+}
 impl Item { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 #[repr(C)]
 pub struct State {
@@ -37,6 +42,11 @@ pub struct State {
     pub n: i64,
     pub title: super::pruv_owned::PruvOwned<u8>,
     pub bytes: super::pruv_owned::PruvOwned<u8>,
+}
+impl super::pruv_owned::PruvElement for State {
+    fn pruv_check(&self) {
+        super::pruv_owned::pruv_check_str(&self.title);
+    }
 }
 impl State { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 }
@@ -98,6 +108,28 @@ pub unsafe extern "C" fn pruv_host_realloc_v2(data: *mut u8, len: i64, m: i64, s
 #[allow(dead_code, non_snake_case, unused)]
 // P12f: in a module whose name starts with the reserved `pruv_` prefix, so no user type can collide with it.
 pub mod pruv_owned {
+    pub trait PruvElement { fn pruv_check(&self) {} }
+
+    macro_rules! scalar_elements {
+        ($($ty:ty),+) => { $(impl PruvElement for $ty {})+ };
+    }
+    scalar_elements!(i64, bool, u8, f64, u16, u32, u64, i8, i16, i32, usize, isize);
+    // The `take Vec<String>` fallback writes { data, len, cap } triples through `push`. No host vector parameter
+    // has this element type, so no typed entry reads these values as checked elements.
+    impl PruvElement for [i64; 3] {}
+
+    pub fn pruv_check_str(bytes: &PruvOwned<u8>) {
+        if let Err(error) = ::std::str::from_utf8(bytes.as_slice()) {
+            panic!("pruv: invalid representation: {} (str UTF-8, byte offset)", error.valid_up_to());
+        }
+    }
+
+    // Host vector elements admit String but not [u8], so an element with this layout is a String.
+    // A [u8] record field has the same layout and accepts arbitrary bytes.
+    impl PruvElement for PruvOwned<u8> {
+        fn pruv_check(&self) { pruv_check_str(self); }
+    }
+
     #[repr(C)]
     pub struct PruvOwnedRaw { pub data: *mut u8, pub len: i64, pub cap: i64 }
 
@@ -138,7 +170,8 @@ pub mod pruv_owned {
             result
         }
 
-        pub fn push(&mut self, value: T) {
+        pub fn push(&mut self, value: T) where T: PruvElement {
+            value.pruv_check();
             assert!(self.len() < self.capacity(), "owned buffer is full");
             unsafe { self.raw.data.cast::<T>().add(self.len()).write(value) };
             self.raw.len += 1;
@@ -160,7 +193,7 @@ pub mod pruv_owned {
 
         /// # Safety
         /// Transfer exclusive ownership of an ABI allocation with T's layout
-        /// and a prefix of len initialized, valid T values.
+        /// and a prefix of len initialized, valid T values, including UTF-8 in all String positions.
         pub unsafe fn from_raw(raw: PruvOwnedRaw) -> Self {
             assert_eq!(unsafe { pruv_owned_abi_version }, 1);
             unsafe { pruv_owned_check_v1(&raw, Self::SIZE, Self::ALIGN) };

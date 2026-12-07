@@ -19,7 +19,8 @@ def check(work, compiler):
         check_process([exe], 0, "", "2 2")
         for mode, reason in [("enum", "256 (record tag or pointer)"),
                              ("option", "2 (record tag or pointer)"),
-                             ("bool", "2 (bool 0..=1)")]:
+                             ("bool", "2 (bool 0..=1)"), ("row_utf8", "0 (str UTF-8, byte offset)"),
+                             ("row_descriptor", "2 (len of owned buffer)")]:
             check_process([exe, mode], 101, f"pruv: invalid representation: {reason}\n", "2 0")
         child = subprocess.run([exe, "overlap"], text=True, capture_output=True)
         assert child.returncode == 101 and "overlapping argument storage" in child.stderr, child
@@ -44,6 +45,23 @@ fn event() -> sol::pruv_elements::Event {
     }
 }
 fn main() {
+    use sol::pruv_owned::PruvOwned;
+    if let Some(mode) = std::env::args().nth(1) {
+        let mut row = event();
+        let bad = PruvOwned::from_slice(&[b'a', 0xff]);
+        match mode.as_str() {
+            "string" => {
+                row.labels = PruvOwned::with_capacity(1);
+                row.labels.push(bad);
+            }
+            "record" => {
+                row.key = bad;
+                PruvOwned::with_capacity(1).push(row);
+            }
+            _ => unreachable!(),
+        }
+        return;
+    }
     let item = sol::keep(event());
     assert_eq!(sol::read(&item), 2);
     let mut rows = sol::pruv_owned::PruvOwned::with_capacity(2);
@@ -57,6 +75,10 @@ fn main() {
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
     check_process([exe], 0, "", "6 6")
+    for mode in ("record", "string"):
+        child = subprocess.run([exe, mode], text=True, capture_output=True)
+        assert child.returncode == 101, child
+        assert "pruv: invalid representation: 1 (str UTF-8, byte offset)" in child.stderr, child
 
 
 NESTED = """pub struct S { flag: Option<bool> }

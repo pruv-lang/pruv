@@ -636,15 +636,15 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
+  br label %elemchk.record.174.start
+elemchk.record.174.start:
+  br label %elemchk.record.174.loop
+elemchk.record.174.loop:
+  %elemchk.record.174.i = phi i64 [ 0, %elemchk.record.174.start ], [ %elemchk.record.174.next, %elemchk.record.174.latch ]
+  %record.175 = icmp eq i64 %elemchk.record.174.i, %record.173
+  br i1 %record.175, label %elemchk.record.174.done, label %elemchk.record.174.item
+elemchk.record.174.item:
+  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %elemchk.record.174.i
   call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
   %record.177 = load ptr, ptr %record.176
   %record.178 = getelementptr i64, ptr %record.176, i64 1
@@ -652,24 +652,24 @@ record.174.item:
   %record.180 = load ptr, ptr %record.176
   %record.181 = getelementptr i64, ptr %record.176, i64 1
   %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
+  br label %elemchk.record.174.latch
+elemchk.record.174.latch:
+  %elemchk.record.174.next = add i64 %elemchk.record.174.i, 1
+  br label %elemchk.record.174.loop
+elemchk.record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
+  br label %elemchk.record.187.start
+elemchk.record.187.start:
+  br label %elemchk.record.187.loop
+elemchk.record.187.loop:
+  %elemchk.record.187.i = phi i64 [ 0, %elemchk.record.187.start ], [ %elemchk.record.187.next, %elemchk.record.187.latch ]
+  %record.188 = icmp eq i64 %elemchk.record.187.i, %record.186
+  br i1 %record.188, label %elemchk.record.187.done, label %elemchk.record.187.item
+elemchk.record.187.item:
+  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %elemchk.record.187.i
   %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
@@ -680,11 +680,11 @@ record.187.item:
   %record.196 = load ptr, ptr %record.195
   %record.197 = getelementptr i64, ptr %record.195, i64 1
   %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
+  br label %elemchk.record.187.latch
+elemchk.record.187.latch:
+  %elemchk.record.187.next = add i64 %elemchk.record.187.i, 1
+  br label %elemchk.record.187.loop
+elemchk.record.187.done:
   %record.199 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.200 = load i64, ptr %record.199
   %record.202 = icmp eq i64 %record.200, 1
@@ -759,45 +759,45 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
+  br label %elemchk.record.256.start
+elemchk.record.256.start:
+  br label %elemchk.record.256.loop
+elemchk.record.256.loop:
+  %elemchk.record.256.i = phi i64 [ 0, %elemchk.record.256.start ], [ %elemchk.record.256.next, %elemchk.record.256.latch ]
+  %record.257 = icmp eq i64 %elemchk.record.256.i, %record.255
+  br i1 %record.257, label %elemchk.record.256.done, label %elemchk.record.256.item
+elemchk.record.256.item:
+  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %elemchk.record.256.i
   %record.259 = load ptr, ptr %record.258
   %record.260 = getelementptr i64, ptr %record.258, i64 1
   %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
+  br label %elemchk.record.256.latch
+elemchk.record.256.latch:
+  %elemchk.record.256.next = add i64 %elemchk.record.256.i, 1
+  br label %elemchk.record.256.loop
+elemchk.record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
+  br label %elemchk.record.266.start
+elemchk.record.266.start:
+  br label %elemchk.record.266.loop
+elemchk.record.266.loop:
+  %elemchk.record.266.i = phi i64 [ 0, %elemchk.record.266.start ], [ %elemchk.record.266.next, %elemchk.record.266.latch ]
+  %record.267 = icmp eq i64 %elemchk.record.266.i, %record.265
+  br i1 %record.267, label %elemchk.record.266.done, label %elemchk.record.266.item
+elemchk.record.266.item:
+  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %elemchk.record.266.i
   %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
   %record.270 = load ptr, ptr %record.269
   %record.271 = getelementptr i64, ptr %record.269, i64 1
   %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
+  br label %elemchk.record.266.latch
+elemchk.record.266.latch:
+  %elemchk.record.266.next = add i64 %elemchk.record.266.i, 1
+  br label %elemchk.record.266.loop
+elemchk.record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -873,46 +873,46 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
+  br label %elemchk.record.330.start
+elemchk.record.330.start:
+  br label %elemchk.record.330.loop
+elemchk.record.330.loop:
+  %elemchk.record.330.i = phi i64 [ 0, %elemchk.record.330.start ], [ %elemchk.record.330.next, %elemchk.record.330.latch ]
+  %record.331 = icmp eq i64 %elemchk.record.330.i, %record.329
+  br i1 %record.331, label %elemchk.record.330.done, label %elemchk.record.330.item
+elemchk.record.330.item:
+  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %elemchk.record.330.i
   %record.333 = load ptr, ptr %record.332
   %record.334 = getelementptr i64, ptr %record.332, i64 1
   %record.335 = load i64, ptr %record.334
   call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
+  br label %elemchk.record.330.latch
+elemchk.record.330.latch:
+  %elemchk.record.330.next = add i64 %elemchk.record.330.i, 1
+  br label %elemchk.record.330.loop
+elemchk.record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
+  br label %elemchk.record.340.start
+elemchk.record.340.start:
+  br label %elemchk.record.340.loop
+elemchk.record.340.loop:
+  %elemchk.record.340.i = phi i64 [ 0, %elemchk.record.340.start ], [ %elemchk.record.340.next, %elemchk.record.340.latch ]
+  %record.341 = icmp eq i64 %elemchk.record.340.i, %record.339
+  br i1 %record.341, label %elemchk.record.340.done, label %elemchk.record.340.item
+elemchk.record.340.item:
+  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %elemchk.record.340.i
   %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
   %record.344 = load ptr, ptr %record.343
   %record.345 = getelementptr i64, ptr %record.343, i64 1
   %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
+  br label %elemchk.record.340.latch
+elemchk.record.340.latch:
+  %elemchk.record.340.next = add i64 %elemchk.record.340.i, 1
+  br label %elemchk.record.340.loop
+elemchk.record.340.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   %record.347 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
@@ -1323,55 +1323,10 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
-  call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
-  %record.177 = load ptr, ptr %record.176
-  %record.178 = getelementptr i64, ptr %record.176, i64 1
-  %record.179 = load i64, ptr %record.178
-  %record.180 = load ptr, ptr %record.176
-  %record.181 = getelementptr i64, ptr %record.176, i64 1
-  %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
-  %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
-  %record.192 = load ptr, ptr %record.191
-  %record.193 = getelementptr i64, ptr %record.191, i64 1
-  %record.194 = load i64, ptr %record.193
-  %record.195 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.196 = load ptr, ptr %record.195
-  %record.197 = getelementptr i64, ptr %record.195, i64 1
-  %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
   %record.199 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.200 = load i64, ptr %record.199
   %record.202 = icmp eq i64 %record.200, 1
@@ -1446,45 +1401,10 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
-  %record.259 = load ptr, ptr %record.258
-  %record.260 = getelementptr i64, ptr %record.258, i64 1
-  %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
-  %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
-  %record.270 = load ptr, ptr %record.269
-  %record.271 = getelementptr i64, ptr %record.269, i64 1
-  %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -1560,46 +1480,10 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
-  %record.333 = load ptr, ptr %record.332
-  %record.334 = getelementptr i64, ptr %record.332, i64 1
-  %record.335 = load i64, ptr %record.334
-  call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
-  %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
-  %record.344 = load ptr, ptr %record.343
-  %record.345 = getelementptr i64, ptr %record.343, i64 1
-  %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   %record.347 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
@@ -2021,15 +1905,15 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
+  br label %elemchk.record.174.start
+elemchk.record.174.start:
+  br label %elemchk.record.174.loop
+elemchk.record.174.loop:
+  %elemchk.record.174.i = phi i64 [ 0, %elemchk.record.174.start ], [ %elemchk.record.174.next, %elemchk.record.174.latch ]
+  %record.175 = icmp eq i64 %elemchk.record.174.i, %record.173
+  br i1 %record.175, label %elemchk.record.174.done, label %elemchk.record.174.item
+elemchk.record.174.item:
+  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %elemchk.record.174.i
   call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
   %record.177 = load ptr, ptr %record.176
   %record.178 = getelementptr i64, ptr %record.176, i64 1
@@ -2037,24 +1921,24 @@ record.174.item:
   %record.180 = load ptr, ptr %record.176
   %record.181 = getelementptr i64, ptr %record.176, i64 1
   %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
+  br label %elemchk.record.174.latch
+elemchk.record.174.latch:
+  %elemchk.record.174.next = add i64 %elemchk.record.174.i, 1
+  br label %elemchk.record.174.loop
+elemchk.record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
+  br label %elemchk.record.187.start
+elemchk.record.187.start:
+  br label %elemchk.record.187.loop
+elemchk.record.187.loop:
+  %elemchk.record.187.i = phi i64 [ 0, %elemchk.record.187.start ], [ %elemchk.record.187.next, %elemchk.record.187.latch ]
+  %record.188 = icmp eq i64 %elemchk.record.187.i, %record.186
+  br i1 %record.188, label %elemchk.record.187.done, label %elemchk.record.187.item
+elemchk.record.187.item:
+  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %elemchk.record.187.i
   %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
@@ -2065,11 +1949,11 @@ record.187.item:
   %record.196 = load ptr, ptr %record.195
   %record.197 = getelementptr i64, ptr %record.195, i64 1
   %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
+  br label %elemchk.record.187.latch
+elemchk.record.187.latch:
+  %elemchk.record.187.next = add i64 %elemchk.record.187.i, 1
+  br label %elemchk.record.187.loop
+elemchk.record.187.done:
   %record.199 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.200 = load i64, ptr %record.199
   %record.202 = icmp eq i64 %record.200, 1
@@ -2144,45 +2028,45 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
+  br label %elemchk.record.256.start
+elemchk.record.256.start:
+  br label %elemchk.record.256.loop
+elemchk.record.256.loop:
+  %elemchk.record.256.i = phi i64 [ 0, %elemchk.record.256.start ], [ %elemchk.record.256.next, %elemchk.record.256.latch ]
+  %record.257 = icmp eq i64 %elemchk.record.256.i, %record.255
+  br i1 %record.257, label %elemchk.record.256.done, label %elemchk.record.256.item
+elemchk.record.256.item:
+  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %elemchk.record.256.i
   %record.259 = load ptr, ptr %record.258
   %record.260 = getelementptr i64, ptr %record.258, i64 1
   %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
+  br label %elemchk.record.256.latch
+elemchk.record.256.latch:
+  %elemchk.record.256.next = add i64 %elemchk.record.256.i, 1
+  br label %elemchk.record.256.loop
+elemchk.record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
+  br label %elemchk.record.266.start
+elemchk.record.266.start:
+  br label %elemchk.record.266.loop
+elemchk.record.266.loop:
+  %elemchk.record.266.i = phi i64 [ 0, %elemchk.record.266.start ], [ %elemchk.record.266.next, %elemchk.record.266.latch ]
+  %record.267 = icmp eq i64 %elemchk.record.266.i, %record.265
+  br i1 %record.267, label %elemchk.record.266.done, label %elemchk.record.266.item
+elemchk.record.266.item:
+  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %elemchk.record.266.i
   %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
   %record.270 = load ptr, ptr %record.269
   %record.271 = getelementptr i64, ptr %record.269, i64 1
   %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
+  br label %elemchk.record.266.latch
+elemchk.record.266.latch:
+  %elemchk.record.266.next = add i64 %elemchk.record.266.i, 1
+  br label %elemchk.record.266.loop
+elemchk.record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -2258,46 +2142,46 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
+  br label %elemchk.record.330.start
+elemchk.record.330.start:
+  br label %elemchk.record.330.loop
+elemchk.record.330.loop:
+  %elemchk.record.330.i = phi i64 [ 0, %elemchk.record.330.start ], [ %elemchk.record.330.next, %elemchk.record.330.latch ]
+  %record.331 = icmp eq i64 %elemchk.record.330.i, %record.329
+  br i1 %record.331, label %elemchk.record.330.done, label %elemchk.record.330.item
+elemchk.record.330.item:
+  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %elemchk.record.330.i
   %record.333 = load ptr, ptr %record.332
   %record.334 = getelementptr i64, ptr %record.332, i64 1
   %record.335 = load i64, ptr %record.334
   call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
+  br label %elemchk.record.330.latch
+elemchk.record.330.latch:
+  %elemchk.record.330.next = add i64 %elemchk.record.330.i, 1
+  br label %elemchk.record.330.loop
+elemchk.record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
+  br label %elemchk.record.340.start
+elemchk.record.340.start:
+  br label %elemchk.record.340.loop
+elemchk.record.340.loop:
+  %elemchk.record.340.i = phi i64 [ 0, %elemchk.record.340.start ], [ %elemchk.record.340.next, %elemchk.record.340.latch ]
+  %record.341 = icmp eq i64 %elemchk.record.340.i, %record.339
+  br i1 %record.341, label %elemchk.record.340.done, label %elemchk.record.340.item
+elemchk.record.340.item:
+  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %elemchk.record.340.i
   %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
   %record.344 = load ptr, ptr %record.343
   %record.345 = getelementptr i64, ptr %record.343, i64 1
   %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
+  br label %elemchk.record.340.latch
+elemchk.record.340.latch:
+  %elemchk.record.340.next = add i64 %elemchk.record.340.i, 1
+  br label %elemchk.record.340.loop
+elemchk.record.340.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   call void @pruv_region_push_v1(ptr %regions, ptr %out, i64 248, i64 1, i64 1)
@@ -2712,55 +2596,10 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
-  call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
-  %record.177 = load ptr, ptr %record.176
-  %record.178 = getelementptr i64, ptr %record.176, i64 1
-  %record.179 = load i64, ptr %record.178
-  %record.180 = load ptr, ptr %record.176
-  %record.181 = getelementptr i64, ptr %record.176, i64 1
-  %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
-  %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
-  %record.192 = load ptr, ptr %record.191
-  %record.193 = getelementptr i64, ptr %record.191, i64 1
-  %record.194 = load i64, ptr %record.193
-  %record.195 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.196 = load ptr, ptr %record.195
-  %record.197 = getelementptr i64, ptr %record.195, i64 1
-  %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
   %record.199 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.200 = load i64, ptr %record.199
   %record.202 = icmp eq i64 %record.200, 1
@@ -2835,45 +2674,10 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
-  %record.259 = load ptr, ptr %record.258
-  %record.260 = getelementptr i64, ptr %record.258, i64 1
-  %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
-  %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
-  %record.270 = load ptr, ptr %record.269
-  %record.271 = getelementptr i64, ptr %record.269, i64 1
-  %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -2949,46 +2753,10 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
-  %record.333 = load ptr, ptr %record.332
-  %record.334 = getelementptr i64, ptr %record.332, i64 1
-  %record.335 = load i64, ptr %record.334
-  call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
-  %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
-  %record.344 = load ptr, ptr %record.343
-  %record.345 = getelementptr i64, ptr %record.343, i64 1
-  %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   call void @pruv_region_push_v1(ptr %regions, ptr %out, i64 248, i64 1, i64 1)
@@ -3415,15 +3183,15 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
+  br label %elemchk.record.174.start
+elemchk.record.174.start:
+  br label %elemchk.record.174.loop
+elemchk.record.174.loop:
+  %elemchk.record.174.i = phi i64 [ 0, %elemchk.record.174.start ], [ %elemchk.record.174.next, %elemchk.record.174.latch ]
+  %record.175 = icmp eq i64 %elemchk.record.174.i, %record.173
+  br i1 %record.175, label %elemchk.record.174.done, label %elemchk.record.174.item
+elemchk.record.174.item:
+  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %elemchk.record.174.i
   call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
   %record.177 = load ptr, ptr %record.176
   %record.178 = getelementptr i64, ptr %record.176, i64 1
@@ -3431,24 +3199,24 @@ record.174.item:
   %record.180 = load ptr, ptr %record.176
   %record.181 = getelementptr i64, ptr %record.176, i64 1
   %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
+  br label %elemchk.record.174.latch
+elemchk.record.174.latch:
+  %elemchk.record.174.next = add i64 %elemchk.record.174.i, 1
+  br label %elemchk.record.174.loop
+elemchk.record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
+  br label %elemchk.record.187.start
+elemchk.record.187.start:
+  br label %elemchk.record.187.loop
+elemchk.record.187.loop:
+  %elemchk.record.187.i = phi i64 [ 0, %elemchk.record.187.start ], [ %elemchk.record.187.next, %elemchk.record.187.latch ]
+  %record.188 = icmp eq i64 %elemchk.record.187.i, %record.186
+  br i1 %record.188, label %elemchk.record.187.done, label %elemchk.record.187.item
+elemchk.record.187.item:
+  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %elemchk.record.187.i
   %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
@@ -3459,11 +3227,11 @@ record.187.item:
   %record.196 = load ptr, ptr %record.195
   %record.197 = getelementptr i64, ptr %record.195, i64 1
   %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
+  br label %elemchk.record.187.latch
+elemchk.record.187.latch:
+  %elemchk.record.187.next = add i64 %elemchk.record.187.i, 1
+  br label %elemchk.record.187.loop
+elemchk.record.187.done:
   %record.199 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.200 = load i64, ptr %record.199
   %record.202 = icmp eq i64 %record.200, 1
@@ -3538,45 +3306,45 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
+  br label %elemchk.record.256.start
+elemchk.record.256.start:
+  br label %elemchk.record.256.loop
+elemchk.record.256.loop:
+  %elemchk.record.256.i = phi i64 [ 0, %elemchk.record.256.start ], [ %elemchk.record.256.next, %elemchk.record.256.latch ]
+  %record.257 = icmp eq i64 %elemchk.record.256.i, %record.255
+  br i1 %record.257, label %elemchk.record.256.done, label %elemchk.record.256.item
+elemchk.record.256.item:
+  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %elemchk.record.256.i
   %record.259 = load ptr, ptr %record.258
   %record.260 = getelementptr i64, ptr %record.258, i64 1
   %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
+  br label %elemchk.record.256.latch
+elemchk.record.256.latch:
+  %elemchk.record.256.next = add i64 %elemchk.record.256.i, 1
+  br label %elemchk.record.256.loop
+elemchk.record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
+  br label %elemchk.record.266.start
+elemchk.record.266.start:
+  br label %elemchk.record.266.loop
+elemchk.record.266.loop:
+  %elemchk.record.266.i = phi i64 [ 0, %elemchk.record.266.start ], [ %elemchk.record.266.next, %elemchk.record.266.latch ]
+  %record.267 = icmp eq i64 %elemchk.record.266.i, %record.265
+  br i1 %record.267, label %elemchk.record.266.done, label %elemchk.record.266.item
+elemchk.record.266.item:
+  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %elemchk.record.266.i
   %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
   %record.270 = load ptr, ptr %record.269
   %record.271 = getelementptr i64, ptr %record.269, i64 1
   %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
+  br label %elemchk.record.266.latch
+elemchk.record.266.latch:
+  %elemchk.record.266.next = add i64 %elemchk.record.266.i, 1
+  br label %elemchk.record.266.loop
+elemchk.record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -3652,46 +3420,46 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
+  br label %elemchk.record.330.start
+elemchk.record.330.start:
+  br label %elemchk.record.330.loop
+elemchk.record.330.loop:
+  %elemchk.record.330.i = phi i64 [ 0, %elemchk.record.330.start ], [ %elemchk.record.330.next, %elemchk.record.330.latch ]
+  %record.331 = icmp eq i64 %elemchk.record.330.i, %record.329
+  br i1 %record.331, label %elemchk.record.330.done, label %elemchk.record.330.item
+elemchk.record.330.item:
+  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %elemchk.record.330.i
   %record.333 = load ptr, ptr %record.332
   %record.334 = getelementptr i64, ptr %record.332, i64 1
   %record.335 = load i64, ptr %record.334
   call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
+  br label %elemchk.record.330.latch
+elemchk.record.330.latch:
+  %elemchk.record.330.next = add i64 %elemchk.record.330.i, 1
+  br label %elemchk.record.330.loop
+elemchk.record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
+  br label %elemchk.record.340.start
+elemchk.record.340.start:
+  br label %elemchk.record.340.loop
+elemchk.record.340.loop:
+  %elemchk.record.340.i = phi i64 [ 0, %elemchk.record.340.start ], [ %elemchk.record.340.next, %elemchk.record.340.latch ]
+  %record.341 = icmp eq i64 %elemchk.record.340.i, %record.339
+  br i1 %record.341, label %elemchk.record.340.done, label %elemchk.record.340.item
+elemchk.record.340.item:
+  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %elemchk.record.340.i
   %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
   %record.344 = load ptr, ptr %record.343
   %record.345 = getelementptr i64, ptr %record.343, i64 1
   %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
+  br label %elemchk.record.340.latch
+elemchk.record.340.latch:
+  %elemchk.record.340.next = add i64 %elemchk.record.340.i, 1
+  br label %elemchk.record.340.loop
+elemchk.record.340.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   %record.347 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
@@ -4102,55 +3870,10 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
-  call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
-  %record.177 = load ptr, ptr %record.176
-  %record.178 = getelementptr i64, ptr %record.176, i64 1
-  %record.179 = load i64, ptr %record.178
-  %record.180 = load ptr, ptr %record.176
-  %record.181 = getelementptr i64, ptr %record.176, i64 1
-  %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
-  %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
-  %record.192 = load ptr, ptr %record.191
-  %record.193 = getelementptr i64, ptr %record.191, i64 1
-  %record.194 = load i64, ptr %record.193
-  %record.195 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.196 = load ptr, ptr %record.195
-  %record.197 = getelementptr i64, ptr %record.195, i64 1
-  %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
   %record.199 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.200 = load i64, ptr %record.199
   %record.202 = icmp eq i64 %record.200, 1
@@ -4225,45 +3948,10 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
-  %record.259 = load ptr, ptr %record.258
-  %record.260 = getelementptr i64, ptr %record.258, i64 1
-  %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
-  %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
-  %record.270 = load ptr, ptr %record.269
-  %record.271 = getelementptr i64, ptr %record.269, i64 1
-  %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -4339,46 +4027,10 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
-  %record.333 = load ptr, ptr %record.332
-  %record.334 = getelementptr i64, ptr %record.332, i64 1
-  %record.335 = load i64, ptr %record.334
-  call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
-  %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
-  %record.344 = load ptr, ptr %record.343
-  %record.345 = getelementptr i64, ptr %record.343, i64 1
-  %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   %record.347 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
@@ -4551,15 +4203,15 @@ entry:
   %record.4 = load ptr, ptr %a.v
   %record.5 = getelementptr i64, ptr %a.v, i64 1
   %record.6 = load i64, ptr %record.5
-  br label %record.7.start
-record.7.start:
-  br label %record.7.loop
-record.7.loop:
-  %record.7.i = phi i64 [ 0, %record.7.start ], [ %record.7.next, %record.7.latch ]
-  %record.8 = icmp eq i64 %record.7.i, %record.6
-  br i1 %record.8, label %record.7.done, label %record.7.item
-record.7.item:
-  %record.9 = getelementptr %pruv_t_Event, ptr %record.4, i64 %record.7.i
+  br label %elemchk.record.7.start
+elemchk.record.7.start:
+  br label %elemchk.record.7.loop
+elemchk.record.7.loop:
+  %elemchk.record.7.i = phi i64 [ 0, %elemchk.record.7.start ], [ %elemchk.record.7.next, %elemchk.record.7.latch ]
+  %record.8 = icmp eq i64 %elemchk.record.7.i, %record.6
+  br i1 %record.8, label %elemchk.record.7.done, label %elemchk.record.7.item
+elemchk.record.7.item:
+  %record.9 = getelementptr %pruv_t_Event, ptr %record.4, i64 %elemchk.record.7.i
   %record.10 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
   %record.11 = load i64, ptr %record.10
   %record.12 = icmp ult i64 %record.11, 2
@@ -4804,15 +4456,15 @@ record.166.done:
   %record.174 = load ptr, ptr %record.173
   %record.175 = getelementptr i64, ptr %record.173, i64 1
   %record.176 = load i64, ptr %record.175
-  br label %record.177.start
-record.177.start:
-  br label %record.177.loop
-record.177.loop:
-  %record.177.i = phi i64 [ 0, %record.177.start ], [ %record.177.next, %record.177.latch ]
-  %record.178 = icmp eq i64 %record.177.i, %record.176
-  br i1 %record.178, label %record.177.done, label %record.177.item
-record.177.item:
-  %record.179 = getelementptr { ptr, i64, i64 }, ptr %record.174, i64 %record.177.i
+  br label %elemchk.record.177.start
+elemchk.record.177.start:
+  br label %elemchk.record.177.loop
+elemchk.record.177.loop:
+  %elemchk.record.177.i = phi i64 [ 0, %elemchk.record.177.start ], [ %elemchk.record.177.next, %elemchk.record.177.latch ]
+  %record.178 = icmp eq i64 %elemchk.record.177.i, %record.176
+  br i1 %record.178, label %elemchk.record.177.done, label %elemchk.record.177.item
+elemchk.record.177.item:
+  %record.179 = getelementptr { ptr, i64, i64 }, ptr %record.174, i64 %elemchk.record.177.i
   call void @pruv_owned_check_v1(ptr %record.179, i64 1, i64 1)
   %record.180 = load ptr, ptr %record.179
   %record.181 = getelementptr i64, ptr %record.179, i64 1
@@ -4820,24 +4472,24 @@ record.177.item:
   %record.183 = load ptr, ptr %record.179
   %record.184 = getelementptr i64, ptr %record.179, i64 1
   %record.185 = load i64, ptr %record.184
-  br label %record.177.latch
-record.177.latch:
-  %record.177.next = add i64 %record.177.i, 1
-  br label %record.177.loop
-record.177.done:
+  br label %elemchk.record.177.latch
+elemchk.record.177.latch:
+  %elemchk.record.177.next = add i64 %elemchk.record.177.i, 1
+  br label %elemchk.record.177.loop
+elemchk.record.177.done:
   %record.186 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
   %record.187 = load ptr, ptr %record.186
   %record.188 = getelementptr i64, ptr %record.186, i64 1
   %record.189 = load i64, ptr %record.188
-  br label %record.190.start
-record.190.start:
-  br label %record.190.loop
-record.190.loop:
-  %record.190.i = phi i64 [ 0, %record.190.start ], [ %record.190.next, %record.190.latch ]
-  %record.191 = icmp eq i64 %record.190.i, %record.189
-  br i1 %record.191, label %record.190.done, label %record.190.item
-record.190.item:
-  %record.192 = getelementptr %pruv_t_Inner, ptr %record.187, i64 %record.190.i
+  br label %elemchk.record.190.start
+elemchk.record.190.start:
+  br label %elemchk.record.190.loop
+elemchk.record.190.loop:
+  %elemchk.record.190.i = phi i64 [ 0, %elemchk.record.190.start ], [ %elemchk.record.190.next, %elemchk.record.190.latch ]
+  %record.191 = icmp eq i64 %elemchk.record.190.i, %record.189
+  br i1 %record.191, label %elemchk.record.190.done, label %elemchk.record.190.item
+elemchk.record.190.item:
+  %record.192 = getelementptr %pruv_t_Inner, ptr %record.187, i64 %elemchk.record.190.i
   %record.193 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
   %record.194 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
   call void @pruv_owned_check_v1(ptr %record.194, i64 8, i64 8)
@@ -4848,29 +4500,29 @@ record.190.item:
   %record.199 = load ptr, ptr %record.198
   %record.200 = getelementptr i64, ptr %record.198, i64 1
   %record.201 = load i64, ptr %record.200
-  br label %record.190.latch
-record.190.latch:
-  %record.190.next = add i64 %record.190.i, 1
-  br label %record.190.loop
-record.190.done:
-  br label %record.7.latch
-record.7.latch:
-  %record.7.next = add i64 %record.7.i, 1
-  br label %record.7.loop
-record.7.done:
+  br label %elemchk.record.190.latch
+elemchk.record.190.latch:
+  %elemchk.record.190.next = add i64 %elemchk.record.190.i, 1
+  br label %elemchk.record.190.loop
+elemchk.record.190.done:
+  br label %elemchk.record.7.latch
+elemchk.record.7.latch:
+  %elemchk.record.7.next = add i64 %elemchk.record.7.i, 1
+  br label %elemchk.record.7.loop
+elemchk.record.7.done:
   call void @pruv_owned_check_v1(ptr %a.v, i64 248, i64 8)
   %record.202 = load ptr, ptr %a.v
   %record.203 = getelementptr i64, ptr %a.v, i64 1
   %record.204 = load i64, ptr %record.203
-  br label %record.205.start
-record.205.start:
-  br label %record.205.loop
-record.205.loop:
-  %record.205.i = phi i64 [ 0, %record.205.start ], [ %record.205.next, %record.205.latch ]
-  %record.206 = icmp eq i64 %record.205.i, %record.204
-  br i1 %record.206, label %record.205.done, label %record.205.item
-record.205.item:
-  %record.207 = getelementptr %pruv_t_Event, ptr %record.202, i64 %record.205.i
+  br label %elemchk.record.205.start
+elemchk.record.205.start:
+  br label %elemchk.record.205.loop
+elemchk.record.205.loop:
+  %elemchk.record.205.i = phi i64 [ 0, %elemchk.record.205.start ], [ %elemchk.record.205.next, %elemchk.record.205.latch ]
+  %record.206 = icmp eq i64 %elemchk.record.205.i, %record.204
+  br i1 %record.206, label %elemchk.record.205.done, label %elemchk.record.205.item
+elemchk.record.205.item:
+  %record.207 = getelementptr %pruv_t_Event, ptr %record.202, i64 %elemchk.record.205.i
   %record.208 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 0
   %record.209 = load i64, ptr %record.208
   %record.211 = icmp eq i64 %record.209, 1
@@ -4945,62 +4597,62 @@ record.254.done:
   %record.262 = load ptr, ptr %record.261
   %record.263 = getelementptr i64, ptr %record.261, i64 1
   %record.264 = load i64, ptr %record.263
-  br label %record.265.start
-record.265.start:
-  br label %record.265.loop
-record.265.loop:
-  %record.265.i = phi i64 [ 0, %record.265.start ], [ %record.265.next, %record.265.latch ]
-  %record.266 = icmp eq i64 %record.265.i, %record.264
-  br i1 %record.266, label %record.265.done, label %record.265.item
-record.265.item:
-  %record.267 = getelementptr { ptr, i64, i64 }, ptr %record.262, i64 %record.265.i
+  br label %elemchk.record.265.start
+elemchk.record.265.start:
+  br label %elemchk.record.265.loop
+elemchk.record.265.loop:
+  %elemchk.record.265.i = phi i64 [ 0, %elemchk.record.265.start ], [ %elemchk.record.265.next, %elemchk.record.265.latch ]
+  %record.266 = icmp eq i64 %elemchk.record.265.i, %record.264
+  br i1 %record.266, label %elemchk.record.265.done, label %elemchk.record.265.item
+elemchk.record.265.item:
+  %record.267 = getelementptr { ptr, i64, i64 }, ptr %record.262, i64 %elemchk.record.265.i
   %record.268 = load ptr, ptr %record.267
   %record.269 = getelementptr i64, ptr %record.267, i64 1
   %record.270 = load i64, ptr %record.269
-  br label %record.265.latch
-record.265.latch:
-  %record.265.next = add i64 %record.265.i, 1
-  br label %record.265.loop
-record.265.done:
+  br label %elemchk.record.265.latch
+elemchk.record.265.latch:
+  %elemchk.record.265.next = add i64 %elemchk.record.265.i, 1
+  br label %elemchk.record.265.loop
+elemchk.record.265.done:
   %record.271 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 10
   %record.272 = load ptr, ptr %record.271
   %record.273 = getelementptr i64, ptr %record.271, i64 1
   %record.274 = load i64, ptr %record.273
-  br label %record.275.start
-record.275.start:
-  br label %record.275.loop
-record.275.loop:
-  %record.275.i = phi i64 [ 0, %record.275.start ], [ %record.275.next, %record.275.latch ]
-  %record.276 = icmp eq i64 %record.275.i, %record.274
-  br i1 %record.276, label %record.275.done, label %record.275.item
-record.275.item:
-  %record.277 = getelementptr %pruv_t_Inner, ptr %record.272, i64 %record.275.i
+  br label %elemchk.record.275.start
+elemchk.record.275.start:
+  br label %elemchk.record.275.loop
+elemchk.record.275.loop:
+  %elemchk.record.275.i = phi i64 [ 0, %elemchk.record.275.start ], [ %elemchk.record.275.next, %elemchk.record.275.latch ]
+  %record.276 = icmp eq i64 %elemchk.record.275.i, %record.274
+  br i1 %record.276, label %elemchk.record.275.done, label %elemchk.record.275.item
+elemchk.record.275.item:
+  %record.277 = getelementptr %pruv_t_Inner, ptr %record.272, i64 %elemchk.record.275.i
   %record.278 = getelementptr %pruv_t_Inner, ptr %record.277, i32 0, i32 0
   %record.279 = load ptr, ptr %record.278
   %record.280 = getelementptr i64, ptr %record.278, i64 1
   %record.281 = load i64, ptr %record.280
-  br label %record.275.latch
-record.275.latch:
-  %record.275.next = add i64 %record.275.i, 1
-  br label %record.275.loop
-record.275.done:
-  br label %record.205.latch
-record.205.latch:
-  %record.205.next = add i64 %record.205.i, 1
-  br label %record.205.loop
-record.205.done:
+  br label %elemchk.record.275.latch
+elemchk.record.275.latch:
+  %elemchk.record.275.next = add i64 %elemchk.record.275.i, 1
+  br label %elemchk.record.275.loop
+elemchk.record.275.done:
+  br label %elemchk.record.205.latch
+elemchk.record.205.latch:
+  %elemchk.record.205.next = add i64 %elemchk.record.205.i, 1
+  br label %elemchk.record.205.loop
+elemchk.record.205.done:
   %record.282 = load ptr, ptr %a.v
   %record.283 = getelementptr i64, ptr %a.v, i64 1
   %record.284 = load i64, ptr %record.283
-  br label %record.285.start
-record.285.start:
-  br label %record.285.loop
-record.285.loop:
-  %record.285.i = phi i64 [ 0, %record.285.start ], [ %record.285.next, %record.285.latch ]
-  %record.286 = icmp eq i64 %record.285.i, %record.284
-  br i1 %record.286, label %record.285.done, label %record.285.item
-record.285.item:
-  %record.287 = getelementptr %pruv_t_Event, ptr %record.282, i64 %record.285.i
+  br label %elemchk.record.285.start
+elemchk.record.285.start:
+  br label %elemchk.record.285.loop
+elemchk.record.285.loop:
+  %elemchk.record.285.i = phi i64 [ 0, %elemchk.record.285.start ], [ %elemchk.record.285.next, %elemchk.record.285.latch ]
+  %record.286 = icmp eq i64 %elemchk.record.285.i, %record.284
+  br i1 %record.286, label %elemchk.record.285.done, label %elemchk.record.285.item
+elemchk.record.285.item:
+  %record.287 = getelementptr %pruv_t_Event, ptr %record.282, i64 %elemchk.record.285.i
   %record.288 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 0
   %record.289 = load i64, ptr %record.288
   %record.291 = icmp eq i64 %record.289, 1
@@ -5076,51 +4728,51 @@ record.334.done:
   %record.342 = load ptr, ptr %record.341
   %record.343 = getelementptr i64, ptr %record.341, i64 1
   %record.344 = load i64, ptr %record.343
-  br label %record.345.start
-record.345.start:
-  br label %record.345.loop
-record.345.loop:
-  %record.345.i = phi i64 [ 0, %record.345.start ], [ %record.345.next, %record.345.latch ]
-  %record.346 = icmp eq i64 %record.345.i, %record.344
-  br i1 %record.346, label %record.345.done, label %record.345.item
-record.345.item:
-  %record.347 = getelementptr { ptr, i64, i64 }, ptr %record.342, i64 %record.345.i
+  br label %elemchk.record.345.start
+elemchk.record.345.start:
+  br label %elemchk.record.345.loop
+elemchk.record.345.loop:
+  %elemchk.record.345.i = phi i64 [ 0, %elemchk.record.345.start ], [ %elemchk.record.345.next, %elemchk.record.345.latch ]
+  %record.346 = icmp eq i64 %elemchk.record.345.i, %record.344
+  br i1 %record.346, label %elemchk.record.345.done, label %elemchk.record.345.item
+elemchk.record.345.item:
+  %record.347 = getelementptr { ptr, i64, i64 }, ptr %record.342, i64 %elemchk.record.345.i
   %record.348 = load ptr, ptr %record.347
   %record.349 = getelementptr i64, ptr %record.347, i64 1
   %record.350 = load i64, ptr %record.349
   call void @pruv_check_utf8(ptr %record.348, i64 %record.350)
-  br label %record.345.latch
-record.345.latch:
-  %record.345.next = add i64 %record.345.i, 1
-  br label %record.345.loop
-record.345.done:
+  br label %elemchk.record.345.latch
+elemchk.record.345.latch:
+  %elemchk.record.345.next = add i64 %elemchk.record.345.i, 1
+  br label %elemchk.record.345.loop
+elemchk.record.345.done:
   %record.351 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 10
   %record.352 = load ptr, ptr %record.351
   %record.353 = getelementptr i64, ptr %record.351, i64 1
   %record.354 = load i64, ptr %record.353
-  br label %record.355.start
-record.355.start:
-  br label %record.355.loop
-record.355.loop:
-  %record.355.i = phi i64 [ 0, %record.355.start ], [ %record.355.next, %record.355.latch ]
-  %record.356 = icmp eq i64 %record.355.i, %record.354
-  br i1 %record.356, label %record.355.done, label %record.355.item
-record.355.item:
-  %record.357 = getelementptr %pruv_t_Inner, ptr %record.352, i64 %record.355.i
+  br label %elemchk.record.355.start
+elemchk.record.355.start:
+  br label %elemchk.record.355.loop
+elemchk.record.355.loop:
+  %elemchk.record.355.i = phi i64 [ 0, %elemchk.record.355.start ], [ %elemchk.record.355.next, %elemchk.record.355.latch ]
+  %record.356 = icmp eq i64 %elemchk.record.355.i, %record.354
+  br i1 %record.356, label %elemchk.record.355.done, label %elemchk.record.355.item
+elemchk.record.355.item:
+  %record.357 = getelementptr %pruv_t_Inner, ptr %record.352, i64 %elemchk.record.355.i
   %record.358 = getelementptr %pruv_t_Inner, ptr %record.357, i32 0, i32 0
   %record.359 = load ptr, ptr %record.358
   %record.360 = getelementptr i64, ptr %record.358, i64 1
   %record.361 = load i64, ptr %record.360
-  br label %record.355.latch
-record.355.latch:
-  %record.355.next = add i64 %record.355.i, 1
-  br label %record.355.loop
-record.355.done:
-  br label %record.285.latch
-record.285.latch:
-  %record.285.next = add i64 %record.285.i, 1
-  br label %record.285.loop
-record.285.done:
+  br label %elemchk.record.355.latch
+elemchk.record.355.latch:
+  %elemchk.record.355.next = add i64 %elemchk.record.355.i, 1
+  br label %elemchk.record.355.loop
+elemchk.record.355.done:
+  br label %elemchk.record.285.latch
+elemchk.record.285.latch:
+  %elemchk.record.285.next = add i64 %elemchk.record.285.i, 1
+  br label %elemchk.record.285.loop
+elemchk.record.285.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   %record.362 = load ptr, ptr %a.v
@@ -5304,576 +4956,13 @@ entry:
   %record.4 = load ptr, ptr %a.v
   %record.5 = getelementptr i64, ptr %a.v, i64 1
   %record.6 = load i64, ptr %record.5
-  br label %record.7.start
-record.7.start:
-  br label %record.7.loop
-record.7.loop:
-  %record.7.i = phi i64 [ 0, %record.7.start ], [ %record.7.next, %record.7.latch ]
-  %record.8 = icmp eq i64 %record.7.i, %record.6
-  br i1 %record.8, label %record.7.done, label %record.7.item
-record.7.item:
-  %record.9 = getelementptr %pruv_t_Event, ptr %record.4, i64 %record.7.i
-  %record.10 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
-  %record.11 = load i64, ptr %record.10
-  %record.12 = icmp ult i64 %record.11, 2
-  br i1 %record.12, label %record.13.ok, label %record.13.bad
-record.13.bad:
-  call void @pruv_panic_repr(i64 %record.11, ptr @.str.0)
-  unreachable
-record.13.ok:
-  %record.15 = icmp eq i64 %record.11, 1
-  br i1 %record.15, label %record.14.active, label %record.14.done
-record.14.active:
-  %record.16 = getelementptr %pruv_v_EventKind__Text, ptr %record.10, i32 0, i32 1
-  br label %record.14.done
-record.14.done:
-  %record.17 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 1
-  %record.18 = load i64, ptr %record.17
-  %record.19 = icmp ult i64 %record.18, 2
-  br i1 %record.19, label %record.20.ok, label %record.20.bad
-record.20.bad:
-  call void @pruv_panic_repr(i64 %record.18, ptr @.str.0)
-  unreachable
-record.20.ok:
-  %record.21 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 2
-  %record.22 = load i8, ptr %record.21
-  %record.23 = zext i8 %record.22 to i64
-  %record.24 = icmp ult i64 %record.23, 2
-  br i1 %record.24, label %record.25.ok, label %record.25.bad
-record.25.bad:
-  call void @pruv_panic_repr(i64 %record.23, ptr @.str.0)
-  unreachable
-record.25.ok:
-  %record.27 = icmp eq i64 %record.23, 1
-  br i1 %record.27, label %record.26.active, label %record.26.done
-record.26.active:
-  %record.28 = getelementptr i8, ptr %record.21, i64 8
-  br label %record.26.done
-record.26.done:
-  %record.29 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 3
-  %record.30 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 4
-  %record.31 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 5
-  %record.32 = load i8, ptr %record.31
-  %record.33 = zext i8 %record.32 to i64
-  %record.34 = icmp ult i64 %record.33, 2
-  br i1 %record.34, label %record.35.ok, label %record.35.bad
-record.35.bad:
-  call void @pruv_panic_repr(i64 %record.33, ptr @.str.0)
-  unreachable
-record.35.ok:
-  %record.37 = icmp eq i64 %record.33, 1
-  br i1 %record.37, label %record.36.active, label %record.36.done
-record.36.active:
-  %record.38 = getelementptr i8, ptr %record.31, i64 8
-  %record.39 = getelementptr %pruv_t_Inner, ptr %record.38, i32 0, i32 0
-  br label %record.36.done
-record.36.done:
-  %record.40 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 6
-  %record.41 = load i8, ptr %record.40
-  %record.42 = zext i8 %record.41 to i64
-  %record.43 = icmp ult i64 %record.42, 2
-  br i1 %record.43, label %record.44.ok, label %record.44.bad
-record.44.bad:
-  call void @pruv_panic_repr(i64 %record.42, ptr @.str.0)
-  unreachable
-record.44.ok:
-  %record.46 = icmp eq i64 %record.42, 1
-  br i1 %record.46, label %record.45.active, label %record.45.done
-record.45.active:
-  %record.47 = getelementptr i8, ptr %record.40, i64 8
-  br label %record.45.done
-record.45.done:
-  %record.48 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 7
-  %record.49 = load i8, ptr %record.48
-  %record.50 = zext i8 %record.49 to i64
-  %record.51 = icmp ult i64 %record.50, 2
-  br i1 %record.51, label %record.52.ok, label %record.52.bad
-record.52.bad:
-  call void @pruv_panic_repr(i64 %record.50, ptr @.str.0)
-  unreachable
-record.52.ok:
-  %record.54 = icmp eq i64 %record.50, 1
-  br i1 %record.54, label %record.53.active, label %record.53.done
-record.53.active:
-  %record.55 = getelementptr i8, ptr %record.48, i64 1
-  br label %record.53.done
-record.53.done:
-  %record.56 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 8
-  %record.57 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 9
-  %record.58 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
-  %record.59 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
-  %record.60 = load i64, ptr %record.59
-  %record.62 = icmp eq i64 %record.60, 1
-  br i1 %record.62, label %record.61.active, label %record.61.done
-record.61.active:
-  %record.63 = getelementptr %pruv_v_EventKind__Text, ptr %record.59, i32 0, i32 1
-  call void @pruv_owned_check_v1(ptr %record.63, i64 1, i64 1)
-  %record.64 = load ptr, ptr %record.63
-  %record.65 = getelementptr i64, ptr %record.63, i64 1
-  %record.66 = load i64, ptr %record.65
-  br label %record.61.done
-record.61.done:
-  %record.67 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 1
-  %record.68 = load i64, ptr %record.67
-  %record.69 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 2
-  %record.70 = load i8, ptr %record.69
-  %record.71 = zext i8 %record.70 to i64
-  %record.73 = icmp eq i64 %record.71, 1
-  br i1 %record.73, label %record.72.active, label %record.72.done
-record.72.active:
-  %record.74 = getelementptr i8, ptr %record.69, i64 8
-  br label %record.72.done
-record.72.done:
-  %record.75 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 3
-  call void @pruv_owned_check_v1(ptr %record.75, i64 1, i64 1)
-  %record.76 = load ptr, ptr %record.75
-  %record.77 = getelementptr i64, ptr %record.75, i64 1
-  %record.78 = load i64, ptr %record.77
-  %record.79 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 4
-  call void @pruv_owned_check_v1(ptr %record.79, i64 8, i64 8)
-  %record.80 = load ptr, ptr %record.79
-  %record.81 = getelementptr i64, ptr %record.79, i64 1
-  %record.82 = load i64, ptr %record.81
-  %record.83 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 5
-  %record.84 = load i8, ptr %record.83
-  %record.85 = zext i8 %record.84 to i64
-  %record.87 = icmp eq i64 %record.85, 1
-  br i1 %record.87, label %record.86.active, label %record.86.done
-record.86.active:
-  %record.88 = getelementptr i8, ptr %record.83, i64 8
-  %record.89 = getelementptr %pruv_t_Inner, ptr %record.88, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.89, i64 8, i64 8)
-  %record.90 = load ptr, ptr %record.89
-  %record.91 = getelementptr i64, ptr %record.89, i64 1
-  %record.92 = load i64, ptr %record.91
-  br label %record.86.done
-record.86.done:
-  %record.93 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 6
-  %record.94 = load i8, ptr %record.93
-  %record.95 = zext i8 %record.94 to i64
-  %record.97 = icmp eq i64 %record.95, 1
-  br i1 %record.97, label %record.96.active, label %record.96.done
-record.96.active:
-  %record.98 = getelementptr i8, ptr %record.93, i64 8
-  call void @pruv_owned_check_v1(ptr %record.98, i64 1, i64 1)
-  %record.99 = load ptr, ptr %record.98
-  %record.100 = getelementptr i64, ptr %record.98, i64 1
-  %record.101 = load i64, ptr %record.100
-  br label %record.96.done
-record.96.done:
-  %record.102 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 7
-  %record.103 = load i8, ptr %record.102
-  %record.104 = zext i8 %record.103 to i64
-  %record.106 = icmp eq i64 %record.104, 1
-  br i1 %record.106, label %record.105.active, label %record.105.done
-record.105.active:
-  %record.107 = getelementptr i8, ptr %record.102, i64 1
-  br label %record.105.done
-record.105.done:
-  %record.108 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 8
-  call void @pruv_owned_check_v1(ptr %record.108, i64 1, i64 1)
-  %record.109 = load ptr, ptr %record.108
-  %record.110 = getelementptr i64, ptr %record.108, i64 1
-  %record.111 = load i64, ptr %record.110
-  %record.112 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 9
-  call void @pruv_owned_check_v1(ptr %record.112, i64 24, i64 8)
-  %record.113 = load ptr, ptr %record.112
-  %record.114 = getelementptr i64, ptr %record.112, i64 1
-  %record.115 = load i64, ptr %record.114
-  %record.116 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
-  call void @pruv_owned_check_v1(ptr %record.116, i64 24, i64 8)
-  %record.117 = load ptr, ptr %record.116
-  %record.118 = getelementptr i64, ptr %record.116, i64 1
-  %record.119 = load i64, ptr %record.118
-  %record.120 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
-  %record.121 = load i64, ptr %record.120
-  %record.123 = icmp eq i64 %record.121, 1
-  br i1 %record.123, label %record.122.active, label %record.122.done
-record.122.active:
-  %record.124 = getelementptr %pruv_v_EventKind__Text, ptr %record.120, i32 0, i32 1
-  %record.125 = load ptr, ptr %record.124
-  %record.126 = getelementptr i64, ptr %record.124, i64 1
-  %record.127 = load i64, ptr %record.126
-  br label %record.122.done
-record.122.done:
-  %record.128 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 1
-  %record.129 = load i64, ptr %record.128
-  %record.130 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 2
-  %record.131 = load i8, ptr %record.130
-  %record.132 = zext i8 %record.131 to i64
-  %record.134 = icmp eq i64 %record.132, 1
-  br i1 %record.134, label %record.133.active, label %record.133.done
-record.133.active:
-  %record.135 = getelementptr i8, ptr %record.130, i64 8
-  br label %record.133.done
-record.133.done:
-  %record.136 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 3
-  %record.137 = load ptr, ptr %record.136
-  %record.138 = getelementptr i64, ptr %record.136, i64 1
-  %record.139 = load i64, ptr %record.138
-  %record.140 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 4
-  %record.141 = load ptr, ptr %record.140
-  %record.142 = getelementptr i64, ptr %record.140, i64 1
-  %record.143 = load i64, ptr %record.142
-  %record.144 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 5
-  %record.145 = load i8, ptr %record.144
-  %record.146 = zext i8 %record.145 to i64
-  %record.148 = icmp eq i64 %record.146, 1
-  br i1 %record.148, label %record.147.active, label %record.147.done
-record.147.active:
-  %record.149 = getelementptr i8, ptr %record.144, i64 8
-  %record.150 = getelementptr %pruv_t_Inner, ptr %record.149, i32 0, i32 0
-  %record.151 = load ptr, ptr %record.150
-  %record.152 = getelementptr i64, ptr %record.150, i64 1
-  %record.153 = load i64, ptr %record.152
-  br label %record.147.done
-record.147.done:
-  %record.154 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 6
-  %record.155 = load i8, ptr %record.154
-  %record.156 = zext i8 %record.155 to i64
-  %record.158 = icmp eq i64 %record.156, 1
-  br i1 %record.158, label %record.157.active, label %record.157.done
-record.157.active:
-  %record.159 = getelementptr i8, ptr %record.154, i64 8
-  %record.160 = load ptr, ptr %record.159
-  %record.161 = getelementptr i64, ptr %record.159, i64 1
-  %record.162 = load i64, ptr %record.161
-  br label %record.157.done
-record.157.done:
-  %record.163 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 7
-  %record.164 = load i8, ptr %record.163
-  %record.165 = zext i8 %record.164 to i64
-  %record.167 = icmp eq i64 %record.165, 1
-  br i1 %record.167, label %record.166.active, label %record.166.done
-record.166.active:
-  %record.168 = getelementptr i8, ptr %record.163, i64 1
-  br label %record.166.done
-record.166.done:
-  %record.169 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 8
-  %record.170 = load ptr, ptr %record.169
-  %record.171 = getelementptr i64, ptr %record.169, i64 1
-  %record.172 = load i64, ptr %record.171
-  %record.173 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 9
-  %record.174 = load ptr, ptr %record.173
-  %record.175 = getelementptr i64, ptr %record.173, i64 1
-  %record.176 = load i64, ptr %record.175
-  br label %record.177.start
-record.177.start:
-  br label %record.177.loop
-record.177.loop:
-  %record.177.i = phi i64 [ 0, %record.177.start ], [ %record.177.next, %record.177.latch ]
-  %record.178 = icmp eq i64 %record.177.i, %record.176
-  br i1 %record.178, label %record.177.done, label %record.177.item
-record.177.item:
-  %record.179 = getelementptr { ptr, i64, i64 }, ptr %record.174, i64 %record.177.i
-  call void @pruv_owned_check_v1(ptr %record.179, i64 1, i64 1)
-  %record.180 = load ptr, ptr %record.179
-  %record.181 = getelementptr i64, ptr %record.179, i64 1
-  %record.182 = load i64, ptr %record.181
-  %record.183 = load ptr, ptr %record.179
-  %record.184 = getelementptr i64, ptr %record.179, i64 1
-  %record.185 = load i64, ptr %record.184
-  br label %record.177.latch
-record.177.latch:
-  %record.177.next = add i64 %record.177.i, 1
-  br label %record.177.loop
-record.177.done:
-  %record.186 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
-  %record.187 = load ptr, ptr %record.186
-  %record.188 = getelementptr i64, ptr %record.186, i64 1
-  %record.189 = load i64, ptr %record.188
-  br label %record.190.start
-record.190.start:
-  br label %record.190.loop
-record.190.loop:
-  %record.190.i = phi i64 [ 0, %record.190.start ], [ %record.190.next, %record.190.latch ]
-  %record.191 = icmp eq i64 %record.190.i, %record.189
-  br i1 %record.191, label %record.190.done, label %record.190.item
-record.190.item:
-  %record.192 = getelementptr %pruv_t_Inner, ptr %record.187, i64 %record.190.i
-  %record.193 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
-  %record.194 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.194, i64 8, i64 8)
-  %record.195 = load ptr, ptr %record.194
-  %record.196 = getelementptr i64, ptr %record.194, i64 1
-  %record.197 = load i64, ptr %record.196
-  %record.198 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
-  %record.199 = load ptr, ptr %record.198
-  %record.200 = getelementptr i64, ptr %record.198, i64 1
-  %record.201 = load i64, ptr %record.200
-  br label %record.190.latch
-record.190.latch:
-  %record.190.next = add i64 %record.190.i, 1
-  br label %record.190.loop
-record.190.done:
-  br label %record.7.latch
-record.7.latch:
-  %record.7.next = add i64 %record.7.i, 1
-  br label %record.7.loop
-record.7.done:
   call void @pruv_owned_check_v1(ptr %a.v, i64 248, i64 8)
   %record.202 = load ptr, ptr %a.v
   %record.203 = getelementptr i64, ptr %a.v, i64 1
   %record.204 = load i64, ptr %record.203
-  br label %record.205.start
-record.205.start:
-  br label %record.205.loop
-record.205.loop:
-  %record.205.i = phi i64 [ 0, %record.205.start ], [ %record.205.next, %record.205.latch ]
-  %record.206 = icmp eq i64 %record.205.i, %record.204
-  br i1 %record.206, label %record.205.done, label %record.205.item
-record.205.item:
-  %record.207 = getelementptr %pruv_t_Event, ptr %record.202, i64 %record.205.i
-  %record.208 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 0
-  %record.209 = load i64, ptr %record.208
-  %record.211 = icmp eq i64 %record.209, 1
-  br i1 %record.211, label %record.210.active, label %record.210.done
-record.210.active:
-  %record.212 = getelementptr %pruv_v_EventKind__Text, ptr %record.208, i32 0, i32 1
-  %record.213 = load ptr, ptr %record.212
-  %record.214 = getelementptr i64, ptr %record.212, i64 1
-  %record.215 = load i64, ptr %record.214
-  br label %record.210.done
-record.210.done:
-  %record.216 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 1
-  %record.217 = load i64, ptr %record.216
-  %record.218 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 2
-  %record.219 = load i8, ptr %record.218
-  %record.220 = zext i8 %record.219 to i64
-  %record.222 = icmp eq i64 %record.220, 1
-  br i1 %record.222, label %record.221.active, label %record.221.done
-record.221.active:
-  %record.223 = getelementptr i8, ptr %record.218, i64 8
-  br label %record.221.done
-record.221.done:
-  %record.224 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 3
-  %record.225 = load ptr, ptr %record.224
-  %record.226 = getelementptr i64, ptr %record.224, i64 1
-  %record.227 = load i64, ptr %record.226
-  %record.228 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 4
-  %record.229 = load ptr, ptr %record.228
-  %record.230 = getelementptr i64, ptr %record.228, i64 1
-  %record.231 = load i64, ptr %record.230
-  %record.232 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 5
-  %record.233 = load i8, ptr %record.232
-  %record.234 = zext i8 %record.233 to i64
-  %record.236 = icmp eq i64 %record.234, 1
-  br i1 %record.236, label %record.235.active, label %record.235.done
-record.235.active:
-  %record.237 = getelementptr i8, ptr %record.232, i64 8
-  %record.238 = getelementptr %pruv_t_Inner, ptr %record.237, i32 0, i32 0
-  %record.239 = load ptr, ptr %record.238
-  %record.240 = getelementptr i64, ptr %record.238, i64 1
-  %record.241 = load i64, ptr %record.240
-  br label %record.235.done
-record.235.done:
-  %record.242 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 6
-  %record.243 = load i8, ptr %record.242
-  %record.244 = zext i8 %record.243 to i64
-  %record.246 = icmp eq i64 %record.244, 1
-  br i1 %record.246, label %record.245.active, label %record.245.done
-record.245.active:
-  %record.247 = getelementptr i8, ptr %record.242, i64 8
-  %record.248 = load ptr, ptr %record.247
-  %record.249 = getelementptr i64, ptr %record.247, i64 1
-  %record.250 = load i64, ptr %record.249
-  br label %record.245.done
-record.245.done:
-  %record.251 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 7
-  %record.252 = load i8, ptr %record.251
-  %record.253 = zext i8 %record.252 to i64
-  %record.255 = icmp eq i64 %record.253, 1
-  br i1 %record.255, label %record.254.active, label %record.254.done
-record.254.active:
-  %record.256 = getelementptr i8, ptr %record.251, i64 1
-  call void @pruv_check_bool(ptr %record.256, i64 1)
-  br label %record.254.done
-record.254.done:
-  %record.257 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 8
-  %record.258 = load ptr, ptr %record.257
-  %record.259 = getelementptr i64, ptr %record.257, i64 1
-  %record.260 = load i64, ptr %record.259
-  call void @pruv_check_bool(ptr %record.258, i64 %record.260)
-  %record.261 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 9
-  %record.262 = load ptr, ptr %record.261
-  %record.263 = getelementptr i64, ptr %record.261, i64 1
-  %record.264 = load i64, ptr %record.263
-  br label %record.265.start
-record.265.start:
-  br label %record.265.loop
-record.265.loop:
-  %record.265.i = phi i64 [ 0, %record.265.start ], [ %record.265.next, %record.265.latch ]
-  %record.266 = icmp eq i64 %record.265.i, %record.264
-  br i1 %record.266, label %record.265.done, label %record.265.item
-record.265.item:
-  %record.267 = getelementptr { ptr, i64, i64 }, ptr %record.262, i64 %record.265.i
-  %record.268 = load ptr, ptr %record.267
-  %record.269 = getelementptr i64, ptr %record.267, i64 1
-  %record.270 = load i64, ptr %record.269
-  br label %record.265.latch
-record.265.latch:
-  %record.265.next = add i64 %record.265.i, 1
-  br label %record.265.loop
-record.265.done:
-  %record.271 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 10
-  %record.272 = load ptr, ptr %record.271
-  %record.273 = getelementptr i64, ptr %record.271, i64 1
-  %record.274 = load i64, ptr %record.273
-  br label %record.275.start
-record.275.start:
-  br label %record.275.loop
-record.275.loop:
-  %record.275.i = phi i64 [ 0, %record.275.start ], [ %record.275.next, %record.275.latch ]
-  %record.276 = icmp eq i64 %record.275.i, %record.274
-  br i1 %record.276, label %record.275.done, label %record.275.item
-record.275.item:
-  %record.277 = getelementptr %pruv_t_Inner, ptr %record.272, i64 %record.275.i
-  %record.278 = getelementptr %pruv_t_Inner, ptr %record.277, i32 0, i32 0
-  %record.279 = load ptr, ptr %record.278
-  %record.280 = getelementptr i64, ptr %record.278, i64 1
-  %record.281 = load i64, ptr %record.280
-  br label %record.275.latch
-record.275.latch:
-  %record.275.next = add i64 %record.275.i, 1
-  br label %record.275.loop
-record.275.done:
-  br label %record.205.latch
-record.205.latch:
-  %record.205.next = add i64 %record.205.i, 1
-  br label %record.205.loop
-record.205.done:
   %record.282 = load ptr, ptr %a.v
   %record.283 = getelementptr i64, ptr %a.v, i64 1
   %record.284 = load i64, ptr %record.283
-  br label %record.285.start
-record.285.start:
-  br label %record.285.loop
-record.285.loop:
-  %record.285.i = phi i64 [ 0, %record.285.start ], [ %record.285.next, %record.285.latch ]
-  %record.286 = icmp eq i64 %record.285.i, %record.284
-  br i1 %record.286, label %record.285.done, label %record.285.item
-record.285.item:
-  %record.287 = getelementptr %pruv_t_Event, ptr %record.282, i64 %record.285.i
-  %record.288 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 0
-  %record.289 = load i64, ptr %record.288
-  %record.291 = icmp eq i64 %record.289, 1
-  br i1 %record.291, label %record.290.active, label %record.290.done
-record.290.active:
-  %record.292 = getelementptr %pruv_v_EventKind__Text, ptr %record.288, i32 0, i32 1
-  %record.293 = load ptr, ptr %record.292
-  %record.294 = getelementptr i64, ptr %record.292, i64 1
-  %record.295 = load i64, ptr %record.294
-  call void @pruv_check_utf8(ptr %record.293, i64 %record.295)
-  br label %record.290.done
-record.290.done:
-  %record.296 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 1
-  %record.297 = load i64, ptr %record.296
-  %record.298 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 2
-  %record.299 = load i8, ptr %record.298
-  %record.300 = zext i8 %record.299 to i64
-  %record.302 = icmp eq i64 %record.300, 1
-  br i1 %record.302, label %record.301.active, label %record.301.done
-record.301.active:
-  %record.303 = getelementptr i8, ptr %record.298, i64 8
-  br label %record.301.done
-record.301.done:
-  %record.304 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 3
-  %record.305 = load ptr, ptr %record.304
-  %record.306 = getelementptr i64, ptr %record.304, i64 1
-  %record.307 = load i64, ptr %record.306
-  call void @pruv_check_utf8(ptr %record.305, i64 %record.307)
-  %record.308 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 4
-  %record.309 = load ptr, ptr %record.308
-  %record.310 = getelementptr i64, ptr %record.308, i64 1
-  %record.311 = load i64, ptr %record.310
-  %record.312 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 5
-  %record.313 = load i8, ptr %record.312
-  %record.314 = zext i8 %record.313 to i64
-  %record.316 = icmp eq i64 %record.314, 1
-  br i1 %record.316, label %record.315.active, label %record.315.done
-record.315.active:
-  %record.317 = getelementptr i8, ptr %record.312, i64 8
-  %record.318 = getelementptr %pruv_t_Inner, ptr %record.317, i32 0, i32 0
-  %record.319 = load ptr, ptr %record.318
-  %record.320 = getelementptr i64, ptr %record.318, i64 1
-  %record.321 = load i64, ptr %record.320
-  br label %record.315.done
-record.315.done:
-  %record.322 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 6
-  %record.323 = load i8, ptr %record.322
-  %record.324 = zext i8 %record.323 to i64
-  %record.326 = icmp eq i64 %record.324, 1
-  br i1 %record.326, label %record.325.active, label %record.325.done
-record.325.active:
-  %record.327 = getelementptr i8, ptr %record.322, i64 8
-  %record.328 = load ptr, ptr %record.327
-  %record.329 = getelementptr i64, ptr %record.327, i64 1
-  %record.330 = load i64, ptr %record.329
-  call void @pruv_check_utf8(ptr %record.328, i64 %record.330)
-  br label %record.325.done
-record.325.done:
-  %record.331 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 7
-  %record.332 = load i8, ptr %record.331
-  %record.333 = zext i8 %record.332 to i64
-  %record.335 = icmp eq i64 %record.333, 1
-  br i1 %record.335, label %record.334.active, label %record.334.done
-record.334.active:
-  %record.336 = getelementptr i8, ptr %record.331, i64 1
-  br label %record.334.done
-record.334.done:
-  %record.337 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 8
-  %record.338 = load ptr, ptr %record.337
-  %record.339 = getelementptr i64, ptr %record.337, i64 1
-  %record.340 = load i64, ptr %record.339
-  %record.341 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 9
-  %record.342 = load ptr, ptr %record.341
-  %record.343 = getelementptr i64, ptr %record.341, i64 1
-  %record.344 = load i64, ptr %record.343
-  br label %record.345.start
-record.345.start:
-  br label %record.345.loop
-record.345.loop:
-  %record.345.i = phi i64 [ 0, %record.345.start ], [ %record.345.next, %record.345.latch ]
-  %record.346 = icmp eq i64 %record.345.i, %record.344
-  br i1 %record.346, label %record.345.done, label %record.345.item
-record.345.item:
-  %record.347 = getelementptr { ptr, i64, i64 }, ptr %record.342, i64 %record.345.i
-  %record.348 = load ptr, ptr %record.347
-  %record.349 = getelementptr i64, ptr %record.347, i64 1
-  %record.350 = load i64, ptr %record.349
-  call void @pruv_check_utf8(ptr %record.348, i64 %record.350)
-  br label %record.345.latch
-record.345.latch:
-  %record.345.next = add i64 %record.345.i, 1
-  br label %record.345.loop
-record.345.done:
-  %record.351 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 10
-  %record.352 = load ptr, ptr %record.351
-  %record.353 = getelementptr i64, ptr %record.351, i64 1
-  %record.354 = load i64, ptr %record.353
-  br label %record.355.start
-record.355.start:
-  br label %record.355.loop
-record.355.loop:
-  %record.355.i = phi i64 [ 0, %record.355.start ], [ %record.355.next, %record.355.latch ]
-  %record.356 = icmp eq i64 %record.355.i, %record.354
-  br i1 %record.356, label %record.355.done, label %record.355.item
-record.355.item:
-  %record.357 = getelementptr %pruv_t_Inner, ptr %record.352, i64 %record.355.i
-  %record.358 = getelementptr %pruv_t_Inner, ptr %record.357, i32 0, i32 0
-  %record.359 = load ptr, ptr %record.358
-  %record.360 = getelementptr i64, ptr %record.358, i64 1
-  %record.361 = load i64, ptr %record.360
-  br label %record.355.latch
-record.355.latch:
-  %record.355.next = add i64 %record.355.i, 1
-  br label %record.355.loop
-record.355.done:
-  br label %record.285.latch
-record.285.latch:
-  %record.285.next = add i64 %record.285.i, 1
-  br label %record.285.loop
-record.285.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   %record.362 = load ptr, ptr %a.v
@@ -6068,15 +5157,15 @@ entry:
   %record.4 = load ptr, ptr %a.v
   %record.5 = getelementptr i64, ptr %a.v, i64 1
   %record.6 = load i64, ptr %record.5
-  br label %record.7.start
-record.7.start:
-  br label %record.7.loop
-record.7.loop:
-  %record.7.i = phi i64 [ 0, %record.7.start ], [ %record.7.next, %record.7.latch ]
-  %record.8 = icmp eq i64 %record.7.i, %record.6
-  br i1 %record.8, label %record.7.done, label %record.7.item
-record.7.item:
-  %record.9 = getelementptr %pruv_t_Event, ptr %record.4, i64 %record.7.i
+  br label %elemchk.record.7.start
+elemchk.record.7.start:
+  br label %elemchk.record.7.loop
+elemchk.record.7.loop:
+  %elemchk.record.7.i = phi i64 [ 0, %elemchk.record.7.start ], [ %elemchk.record.7.next, %elemchk.record.7.latch ]
+  %record.8 = icmp eq i64 %elemchk.record.7.i, %record.6
+  br i1 %record.8, label %elemchk.record.7.done, label %elemchk.record.7.item
+elemchk.record.7.item:
+  %record.9 = getelementptr %pruv_t_Event, ptr %record.4, i64 %elemchk.record.7.i
   %record.10 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
   %record.11 = load i64, ptr %record.10
   %record.12 = icmp ult i64 %record.11, 2
@@ -6321,15 +5410,15 @@ record.166.done:
   %record.174 = load ptr, ptr %record.173
   %record.175 = getelementptr i64, ptr %record.173, i64 1
   %record.176 = load i64, ptr %record.175
-  br label %record.177.start
-record.177.start:
-  br label %record.177.loop
-record.177.loop:
-  %record.177.i = phi i64 [ 0, %record.177.start ], [ %record.177.next, %record.177.latch ]
-  %record.178 = icmp eq i64 %record.177.i, %record.176
-  br i1 %record.178, label %record.177.done, label %record.177.item
-record.177.item:
-  %record.179 = getelementptr { ptr, i64, i64 }, ptr %record.174, i64 %record.177.i
+  br label %elemchk.record.177.start
+elemchk.record.177.start:
+  br label %elemchk.record.177.loop
+elemchk.record.177.loop:
+  %elemchk.record.177.i = phi i64 [ 0, %elemchk.record.177.start ], [ %elemchk.record.177.next, %elemchk.record.177.latch ]
+  %record.178 = icmp eq i64 %elemchk.record.177.i, %record.176
+  br i1 %record.178, label %elemchk.record.177.done, label %elemchk.record.177.item
+elemchk.record.177.item:
+  %record.179 = getelementptr { ptr, i64, i64 }, ptr %record.174, i64 %elemchk.record.177.i
   call void @pruv_owned_check_v1(ptr %record.179, i64 1, i64 1)
   %record.180 = load ptr, ptr %record.179
   %record.181 = getelementptr i64, ptr %record.179, i64 1
@@ -6337,24 +5426,24 @@ record.177.item:
   %record.183 = load ptr, ptr %record.179
   %record.184 = getelementptr i64, ptr %record.179, i64 1
   %record.185 = load i64, ptr %record.184
-  br label %record.177.latch
-record.177.latch:
-  %record.177.next = add i64 %record.177.i, 1
-  br label %record.177.loop
-record.177.done:
+  br label %elemchk.record.177.latch
+elemchk.record.177.latch:
+  %elemchk.record.177.next = add i64 %elemchk.record.177.i, 1
+  br label %elemchk.record.177.loop
+elemchk.record.177.done:
   %record.186 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
   %record.187 = load ptr, ptr %record.186
   %record.188 = getelementptr i64, ptr %record.186, i64 1
   %record.189 = load i64, ptr %record.188
-  br label %record.190.start
-record.190.start:
-  br label %record.190.loop
-record.190.loop:
-  %record.190.i = phi i64 [ 0, %record.190.start ], [ %record.190.next, %record.190.latch ]
-  %record.191 = icmp eq i64 %record.190.i, %record.189
-  br i1 %record.191, label %record.190.done, label %record.190.item
-record.190.item:
-  %record.192 = getelementptr %pruv_t_Inner, ptr %record.187, i64 %record.190.i
+  br label %elemchk.record.190.start
+elemchk.record.190.start:
+  br label %elemchk.record.190.loop
+elemchk.record.190.loop:
+  %elemchk.record.190.i = phi i64 [ 0, %elemchk.record.190.start ], [ %elemchk.record.190.next, %elemchk.record.190.latch ]
+  %record.191 = icmp eq i64 %elemchk.record.190.i, %record.189
+  br i1 %record.191, label %elemchk.record.190.done, label %elemchk.record.190.item
+elemchk.record.190.item:
+  %record.192 = getelementptr %pruv_t_Inner, ptr %record.187, i64 %elemchk.record.190.i
   %record.193 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
   %record.194 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
   call void @pruv_owned_check_v1(ptr %record.194, i64 8, i64 8)
@@ -6365,29 +5454,29 @@ record.190.item:
   %record.199 = load ptr, ptr %record.198
   %record.200 = getelementptr i64, ptr %record.198, i64 1
   %record.201 = load i64, ptr %record.200
-  br label %record.190.latch
-record.190.latch:
-  %record.190.next = add i64 %record.190.i, 1
-  br label %record.190.loop
-record.190.done:
-  br label %record.7.latch
-record.7.latch:
-  %record.7.next = add i64 %record.7.i, 1
-  br label %record.7.loop
-record.7.done:
+  br label %elemchk.record.190.latch
+elemchk.record.190.latch:
+  %elemchk.record.190.next = add i64 %elemchk.record.190.i, 1
+  br label %elemchk.record.190.loop
+elemchk.record.190.done:
+  br label %elemchk.record.7.latch
+elemchk.record.7.latch:
+  %elemchk.record.7.next = add i64 %elemchk.record.7.i, 1
+  br label %elemchk.record.7.loop
+elemchk.record.7.done:
   call void @pruv_owned_check_v1(ptr %a.v, i64 248, i64 8)
   %record.202 = load ptr, ptr %a.v
   %record.203 = getelementptr i64, ptr %a.v, i64 1
   %record.204 = load i64, ptr %record.203
-  br label %record.205.start
-record.205.start:
-  br label %record.205.loop
-record.205.loop:
-  %record.205.i = phi i64 [ 0, %record.205.start ], [ %record.205.next, %record.205.latch ]
-  %record.206 = icmp eq i64 %record.205.i, %record.204
-  br i1 %record.206, label %record.205.done, label %record.205.item
-record.205.item:
-  %record.207 = getelementptr %pruv_t_Event, ptr %record.202, i64 %record.205.i
+  br label %elemchk.record.205.start
+elemchk.record.205.start:
+  br label %elemchk.record.205.loop
+elemchk.record.205.loop:
+  %elemchk.record.205.i = phi i64 [ 0, %elemchk.record.205.start ], [ %elemchk.record.205.next, %elemchk.record.205.latch ]
+  %record.206 = icmp eq i64 %elemchk.record.205.i, %record.204
+  br i1 %record.206, label %elemchk.record.205.done, label %elemchk.record.205.item
+elemchk.record.205.item:
+  %record.207 = getelementptr %pruv_t_Event, ptr %record.202, i64 %elemchk.record.205.i
   %record.208 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 0
   %record.209 = load i64, ptr %record.208
   %record.211 = icmp eq i64 %record.209, 1
@@ -6462,62 +5551,62 @@ record.254.done:
   %record.262 = load ptr, ptr %record.261
   %record.263 = getelementptr i64, ptr %record.261, i64 1
   %record.264 = load i64, ptr %record.263
-  br label %record.265.start
-record.265.start:
-  br label %record.265.loop
-record.265.loop:
-  %record.265.i = phi i64 [ 0, %record.265.start ], [ %record.265.next, %record.265.latch ]
-  %record.266 = icmp eq i64 %record.265.i, %record.264
-  br i1 %record.266, label %record.265.done, label %record.265.item
-record.265.item:
-  %record.267 = getelementptr { ptr, i64, i64 }, ptr %record.262, i64 %record.265.i
+  br label %elemchk.record.265.start
+elemchk.record.265.start:
+  br label %elemchk.record.265.loop
+elemchk.record.265.loop:
+  %elemchk.record.265.i = phi i64 [ 0, %elemchk.record.265.start ], [ %elemchk.record.265.next, %elemchk.record.265.latch ]
+  %record.266 = icmp eq i64 %elemchk.record.265.i, %record.264
+  br i1 %record.266, label %elemchk.record.265.done, label %elemchk.record.265.item
+elemchk.record.265.item:
+  %record.267 = getelementptr { ptr, i64, i64 }, ptr %record.262, i64 %elemchk.record.265.i
   %record.268 = load ptr, ptr %record.267
   %record.269 = getelementptr i64, ptr %record.267, i64 1
   %record.270 = load i64, ptr %record.269
-  br label %record.265.latch
-record.265.latch:
-  %record.265.next = add i64 %record.265.i, 1
-  br label %record.265.loop
-record.265.done:
+  br label %elemchk.record.265.latch
+elemchk.record.265.latch:
+  %elemchk.record.265.next = add i64 %elemchk.record.265.i, 1
+  br label %elemchk.record.265.loop
+elemchk.record.265.done:
   %record.271 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 10
   %record.272 = load ptr, ptr %record.271
   %record.273 = getelementptr i64, ptr %record.271, i64 1
   %record.274 = load i64, ptr %record.273
-  br label %record.275.start
-record.275.start:
-  br label %record.275.loop
-record.275.loop:
-  %record.275.i = phi i64 [ 0, %record.275.start ], [ %record.275.next, %record.275.latch ]
-  %record.276 = icmp eq i64 %record.275.i, %record.274
-  br i1 %record.276, label %record.275.done, label %record.275.item
-record.275.item:
-  %record.277 = getelementptr %pruv_t_Inner, ptr %record.272, i64 %record.275.i
+  br label %elemchk.record.275.start
+elemchk.record.275.start:
+  br label %elemchk.record.275.loop
+elemchk.record.275.loop:
+  %elemchk.record.275.i = phi i64 [ 0, %elemchk.record.275.start ], [ %elemchk.record.275.next, %elemchk.record.275.latch ]
+  %record.276 = icmp eq i64 %elemchk.record.275.i, %record.274
+  br i1 %record.276, label %elemchk.record.275.done, label %elemchk.record.275.item
+elemchk.record.275.item:
+  %record.277 = getelementptr %pruv_t_Inner, ptr %record.272, i64 %elemchk.record.275.i
   %record.278 = getelementptr %pruv_t_Inner, ptr %record.277, i32 0, i32 0
   %record.279 = load ptr, ptr %record.278
   %record.280 = getelementptr i64, ptr %record.278, i64 1
   %record.281 = load i64, ptr %record.280
-  br label %record.275.latch
-record.275.latch:
-  %record.275.next = add i64 %record.275.i, 1
-  br label %record.275.loop
-record.275.done:
-  br label %record.205.latch
-record.205.latch:
-  %record.205.next = add i64 %record.205.i, 1
-  br label %record.205.loop
-record.205.done:
+  br label %elemchk.record.275.latch
+elemchk.record.275.latch:
+  %elemchk.record.275.next = add i64 %elemchk.record.275.i, 1
+  br label %elemchk.record.275.loop
+elemchk.record.275.done:
+  br label %elemchk.record.205.latch
+elemchk.record.205.latch:
+  %elemchk.record.205.next = add i64 %elemchk.record.205.i, 1
+  br label %elemchk.record.205.loop
+elemchk.record.205.done:
   %record.282 = load ptr, ptr %a.v
   %record.283 = getelementptr i64, ptr %a.v, i64 1
   %record.284 = load i64, ptr %record.283
-  br label %record.285.start
-record.285.start:
-  br label %record.285.loop
-record.285.loop:
-  %record.285.i = phi i64 [ 0, %record.285.start ], [ %record.285.next, %record.285.latch ]
-  %record.286 = icmp eq i64 %record.285.i, %record.284
-  br i1 %record.286, label %record.285.done, label %record.285.item
-record.285.item:
-  %record.287 = getelementptr %pruv_t_Event, ptr %record.282, i64 %record.285.i
+  br label %elemchk.record.285.start
+elemchk.record.285.start:
+  br label %elemchk.record.285.loop
+elemchk.record.285.loop:
+  %elemchk.record.285.i = phi i64 [ 0, %elemchk.record.285.start ], [ %elemchk.record.285.next, %elemchk.record.285.latch ]
+  %record.286 = icmp eq i64 %elemchk.record.285.i, %record.284
+  br i1 %record.286, label %elemchk.record.285.done, label %elemchk.record.285.item
+elemchk.record.285.item:
+  %record.287 = getelementptr %pruv_t_Event, ptr %record.282, i64 %elemchk.record.285.i
   %record.288 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 0
   %record.289 = load i64, ptr %record.288
   %record.291 = icmp eq i64 %record.289, 1
@@ -6593,51 +5682,51 @@ record.334.done:
   %record.342 = load ptr, ptr %record.341
   %record.343 = getelementptr i64, ptr %record.341, i64 1
   %record.344 = load i64, ptr %record.343
-  br label %record.345.start
-record.345.start:
-  br label %record.345.loop
-record.345.loop:
-  %record.345.i = phi i64 [ 0, %record.345.start ], [ %record.345.next, %record.345.latch ]
-  %record.346 = icmp eq i64 %record.345.i, %record.344
-  br i1 %record.346, label %record.345.done, label %record.345.item
-record.345.item:
-  %record.347 = getelementptr { ptr, i64, i64 }, ptr %record.342, i64 %record.345.i
+  br label %elemchk.record.345.start
+elemchk.record.345.start:
+  br label %elemchk.record.345.loop
+elemchk.record.345.loop:
+  %elemchk.record.345.i = phi i64 [ 0, %elemchk.record.345.start ], [ %elemchk.record.345.next, %elemchk.record.345.latch ]
+  %record.346 = icmp eq i64 %elemchk.record.345.i, %record.344
+  br i1 %record.346, label %elemchk.record.345.done, label %elemchk.record.345.item
+elemchk.record.345.item:
+  %record.347 = getelementptr { ptr, i64, i64 }, ptr %record.342, i64 %elemchk.record.345.i
   %record.348 = load ptr, ptr %record.347
   %record.349 = getelementptr i64, ptr %record.347, i64 1
   %record.350 = load i64, ptr %record.349
   call void @pruv_check_utf8(ptr %record.348, i64 %record.350)
-  br label %record.345.latch
-record.345.latch:
-  %record.345.next = add i64 %record.345.i, 1
-  br label %record.345.loop
-record.345.done:
+  br label %elemchk.record.345.latch
+elemchk.record.345.latch:
+  %elemchk.record.345.next = add i64 %elemchk.record.345.i, 1
+  br label %elemchk.record.345.loop
+elemchk.record.345.done:
   %record.351 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 10
   %record.352 = load ptr, ptr %record.351
   %record.353 = getelementptr i64, ptr %record.351, i64 1
   %record.354 = load i64, ptr %record.353
-  br label %record.355.start
-record.355.start:
-  br label %record.355.loop
-record.355.loop:
-  %record.355.i = phi i64 [ 0, %record.355.start ], [ %record.355.next, %record.355.latch ]
-  %record.356 = icmp eq i64 %record.355.i, %record.354
-  br i1 %record.356, label %record.355.done, label %record.355.item
-record.355.item:
-  %record.357 = getelementptr %pruv_t_Inner, ptr %record.352, i64 %record.355.i
+  br label %elemchk.record.355.start
+elemchk.record.355.start:
+  br label %elemchk.record.355.loop
+elemchk.record.355.loop:
+  %elemchk.record.355.i = phi i64 [ 0, %elemchk.record.355.start ], [ %elemchk.record.355.next, %elemchk.record.355.latch ]
+  %record.356 = icmp eq i64 %elemchk.record.355.i, %record.354
+  br i1 %record.356, label %elemchk.record.355.done, label %elemchk.record.355.item
+elemchk.record.355.item:
+  %record.357 = getelementptr %pruv_t_Inner, ptr %record.352, i64 %elemchk.record.355.i
   %record.358 = getelementptr %pruv_t_Inner, ptr %record.357, i32 0, i32 0
   %record.359 = load ptr, ptr %record.358
   %record.360 = getelementptr i64, ptr %record.358, i64 1
   %record.361 = load i64, ptr %record.360
-  br label %record.355.latch
-record.355.latch:
-  %record.355.next = add i64 %record.355.i, 1
-  br label %record.355.loop
-record.355.done:
-  br label %record.285.latch
-record.285.latch:
-  %record.285.next = add i64 %record.285.i, 1
-  br label %record.285.loop
-record.285.done:
+  br label %elemchk.record.355.latch
+elemchk.record.355.latch:
+  %elemchk.record.355.next = add i64 %elemchk.record.355.i, 1
+  br label %elemchk.record.355.loop
+elemchk.record.355.done:
+  br label %elemchk.record.285.latch
+elemchk.record.285.latch:
+  %elemchk.record.285.next = add i64 %elemchk.record.285.i, 1
+  br label %elemchk.record.285.loop
+elemchk.record.285.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   call void @pruv_region_push_v1(ptr %regions, ptr %out, i64 24, i64 1, i64 1)
@@ -6829,576 +5918,13 @@ entry:
   %record.4 = load ptr, ptr %a.v
   %record.5 = getelementptr i64, ptr %a.v, i64 1
   %record.6 = load i64, ptr %record.5
-  br label %record.7.start
-record.7.start:
-  br label %record.7.loop
-record.7.loop:
-  %record.7.i = phi i64 [ 0, %record.7.start ], [ %record.7.next, %record.7.latch ]
-  %record.8 = icmp eq i64 %record.7.i, %record.6
-  br i1 %record.8, label %record.7.done, label %record.7.item
-record.7.item:
-  %record.9 = getelementptr %pruv_t_Event, ptr %record.4, i64 %record.7.i
-  %record.10 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
-  %record.11 = load i64, ptr %record.10
-  %record.12 = icmp ult i64 %record.11, 2
-  br i1 %record.12, label %record.13.ok, label %record.13.bad
-record.13.bad:
-  call void @pruv_panic_repr(i64 %record.11, ptr @.str.0)
-  unreachable
-record.13.ok:
-  %record.15 = icmp eq i64 %record.11, 1
-  br i1 %record.15, label %record.14.active, label %record.14.done
-record.14.active:
-  %record.16 = getelementptr %pruv_v_EventKind__Text, ptr %record.10, i32 0, i32 1
-  br label %record.14.done
-record.14.done:
-  %record.17 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 1
-  %record.18 = load i64, ptr %record.17
-  %record.19 = icmp ult i64 %record.18, 2
-  br i1 %record.19, label %record.20.ok, label %record.20.bad
-record.20.bad:
-  call void @pruv_panic_repr(i64 %record.18, ptr @.str.0)
-  unreachable
-record.20.ok:
-  %record.21 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 2
-  %record.22 = load i8, ptr %record.21
-  %record.23 = zext i8 %record.22 to i64
-  %record.24 = icmp ult i64 %record.23, 2
-  br i1 %record.24, label %record.25.ok, label %record.25.bad
-record.25.bad:
-  call void @pruv_panic_repr(i64 %record.23, ptr @.str.0)
-  unreachable
-record.25.ok:
-  %record.27 = icmp eq i64 %record.23, 1
-  br i1 %record.27, label %record.26.active, label %record.26.done
-record.26.active:
-  %record.28 = getelementptr i8, ptr %record.21, i64 8
-  br label %record.26.done
-record.26.done:
-  %record.29 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 3
-  %record.30 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 4
-  %record.31 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 5
-  %record.32 = load i8, ptr %record.31
-  %record.33 = zext i8 %record.32 to i64
-  %record.34 = icmp ult i64 %record.33, 2
-  br i1 %record.34, label %record.35.ok, label %record.35.bad
-record.35.bad:
-  call void @pruv_panic_repr(i64 %record.33, ptr @.str.0)
-  unreachable
-record.35.ok:
-  %record.37 = icmp eq i64 %record.33, 1
-  br i1 %record.37, label %record.36.active, label %record.36.done
-record.36.active:
-  %record.38 = getelementptr i8, ptr %record.31, i64 8
-  %record.39 = getelementptr %pruv_t_Inner, ptr %record.38, i32 0, i32 0
-  br label %record.36.done
-record.36.done:
-  %record.40 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 6
-  %record.41 = load i8, ptr %record.40
-  %record.42 = zext i8 %record.41 to i64
-  %record.43 = icmp ult i64 %record.42, 2
-  br i1 %record.43, label %record.44.ok, label %record.44.bad
-record.44.bad:
-  call void @pruv_panic_repr(i64 %record.42, ptr @.str.0)
-  unreachable
-record.44.ok:
-  %record.46 = icmp eq i64 %record.42, 1
-  br i1 %record.46, label %record.45.active, label %record.45.done
-record.45.active:
-  %record.47 = getelementptr i8, ptr %record.40, i64 8
-  br label %record.45.done
-record.45.done:
-  %record.48 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 7
-  %record.49 = load i8, ptr %record.48
-  %record.50 = zext i8 %record.49 to i64
-  %record.51 = icmp ult i64 %record.50, 2
-  br i1 %record.51, label %record.52.ok, label %record.52.bad
-record.52.bad:
-  call void @pruv_panic_repr(i64 %record.50, ptr @.str.0)
-  unreachable
-record.52.ok:
-  %record.54 = icmp eq i64 %record.50, 1
-  br i1 %record.54, label %record.53.active, label %record.53.done
-record.53.active:
-  %record.55 = getelementptr i8, ptr %record.48, i64 1
-  br label %record.53.done
-record.53.done:
-  %record.56 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 8
-  %record.57 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 9
-  %record.58 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
-  %record.59 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
-  %record.60 = load i64, ptr %record.59
-  %record.62 = icmp eq i64 %record.60, 1
-  br i1 %record.62, label %record.61.active, label %record.61.done
-record.61.active:
-  %record.63 = getelementptr %pruv_v_EventKind__Text, ptr %record.59, i32 0, i32 1
-  call void @pruv_owned_check_v1(ptr %record.63, i64 1, i64 1)
-  %record.64 = load ptr, ptr %record.63
-  %record.65 = getelementptr i64, ptr %record.63, i64 1
-  %record.66 = load i64, ptr %record.65
-  br label %record.61.done
-record.61.done:
-  %record.67 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 1
-  %record.68 = load i64, ptr %record.67
-  %record.69 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 2
-  %record.70 = load i8, ptr %record.69
-  %record.71 = zext i8 %record.70 to i64
-  %record.73 = icmp eq i64 %record.71, 1
-  br i1 %record.73, label %record.72.active, label %record.72.done
-record.72.active:
-  %record.74 = getelementptr i8, ptr %record.69, i64 8
-  br label %record.72.done
-record.72.done:
-  %record.75 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 3
-  call void @pruv_owned_check_v1(ptr %record.75, i64 1, i64 1)
-  %record.76 = load ptr, ptr %record.75
-  %record.77 = getelementptr i64, ptr %record.75, i64 1
-  %record.78 = load i64, ptr %record.77
-  %record.79 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 4
-  call void @pruv_owned_check_v1(ptr %record.79, i64 8, i64 8)
-  %record.80 = load ptr, ptr %record.79
-  %record.81 = getelementptr i64, ptr %record.79, i64 1
-  %record.82 = load i64, ptr %record.81
-  %record.83 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 5
-  %record.84 = load i8, ptr %record.83
-  %record.85 = zext i8 %record.84 to i64
-  %record.87 = icmp eq i64 %record.85, 1
-  br i1 %record.87, label %record.86.active, label %record.86.done
-record.86.active:
-  %record.88 = getelementptr i8, ptr %record.83, i64 8
-  %record.89 = getelementptr %pruv_t_Inner, ptr %record.88, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.89, i64 8, i64 8)
-  %record.90 = load ptr, ptr %record.89
-  %record.91 = getelementptr i64, ptr %record.89, i64 1
-  %record.92 = load i64, ptr %record.91
-  br label %record.86.done
-record.86.done:
-  %record.93 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 6
-  %record.94 = load i8, ptr %record.93
-  %record.95 = zext i8 %record.94 to i64
-  %record.97 = icmp eq i64 %record.95, 1
-  br i1 %record.97, label %record.96.active, label %record.96.done
-record.96.active:
-  %record.98 = getelementptr i8, ptr %record.93, i64 8
-  call void @pruv_owned_check_v1(ptr %record.98, i64 1, i64 1)
-  %record.99 = load ptr, ptr %record.98
-  %record.100 = getelementptr i64, ptr %record.98, i64 1
-  %record.101 = load i64, ptr %record.100
-  br label %record.96.done
-record.96.done:
-  %record.102 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 7
-  %record.103 = load i8, ptr %record.102
-  %record.104 = zext i8 %record.103 to i64
-  %record.106 = icmp eq i64 %record.104, 1
-  br i1 %record.106, label %record.105.active, label %record.105.done
-record.105.active:
-  %record.107 = getelementptr i8, ptr %record.102, i64 1
-  br label %record.105.done
-record.105.done:
-  %record.108 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 8
-  call void @pruv_owned_check_v1(ptr %record.108, i64 1, i64 1)
-  %record.109 = load ptr, ptr %record.108
-  %record.110 = getelementptr i64, ptr %record.108, i64 1
-  %record.111 = load i64, ptr %record.110
-  %record.112 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 9
-  call void @pruv_owned_check_v1(ptr %record.112, i64 24, i64 8)
-  %record.113 = load ptr, ptr %record.112
-  %record.114 = getelementptr i64, ptr %record.112, i64 1
-  %record.115 = load i64, ptr %record.114
-  %record.116 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
-  call void @pruv_owned_check_v1(ptr %record.116, i64 24, i64 8)
-  %record.117 = load ptr, ptr %record.116
-  %record.118 = getelementptr i64, ptr %record.116, i64 1
-  %record.119 = load i64, ptr %record.118
-  %record.120 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 0
-  %record.121 = load i64, ptr %record.120
-  %record.123 = icmp eq i64 %record.121, 1
-  br i1 %record.123, label %record.122.active, label %record.122.done
-record.122.active:
-  %record.124 = getelementptr %pruv_v_EventKind__Text, ptr %record.120, i32 0, i32 1
-  %record.125 = load ptr, ptr %record.124
-  %record.126 = getelementptr i64, ptr %record.124, i64 1
-  %record.127 = load i64, ptr %record.126
-  br label %record.122.done
-record.122.done:
-  %record.128 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 1
-  %record.129 = load i64, ptr %record.128
-  %record.130 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 2
-  %record.131 = load i8, ptr %record.130
-  %record.132 = zext i8 %record.131 to i64
-  %record.134 = icmp eq i64 %record.132, 1
-  br i1 %record.134, label %record.133.active, label %record.133.done
-record.133.active:
-  %record.135 = getelementptr i8, ptr %record.130, i64 8
-  br label %record.133.done
-record.133.done:
-  %record.136 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 3
-  %record.137 = load ptr, ptr %record.136
-  %record.138 = getelementptr i64, ptr %record.136, i64 1
-  %record.139 = load i64, ptr %record.138
-  %record.140 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 4
-  %record.141 = load ptr, ptr %record.140
-  %record.142 = getelementptr i64, ptr %record.140, i64 1
-  %record.143 = load i64, ptr %record.142
-  %record.144 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 5
-  %record.145 = load i8, ptr %record.144
-  %record.146 = zext i8 %record.145 to i64
-  %record.148 = icmp eq i64 %record.146, 1
-  br i1 %record.148, label %record.147.active, label %record.147.done
-record.147.active:
-  %record.149 = getelementptr i8, ptr %record.144, i64 8
-  %record.150 = getelementptr %pruv_t_Inner, ptr %record.149, i32 0, i32 0
-  %record.151 = load ptr, ptr %record.150
-  %record.152 = getelementptr i64, ptr %record.150, i64 1
-  %record.153 = load i64, ptr %record.152
-  br label %record.147.done
-record.147.done:
-  %record.154 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 6
-  %record.155 = load i8, ptr %record.154
-  %record.156 = zext i8 %record.155 to i64
-  %record.158 = icmp eq i64 %record.156, 1
-  br i1 %record.158, label %record.157.active, label %record.157.done
-record.157.active:
-  %record.159 = getelementptr i8, ptr %record.154, i64 8
-  %record.160 = load ptr, ptr %record.159
-  %record.161 = getelementptr i64, ptr %record.159, i64 1
-  %record.162 = load i64, ptr %record.161
-  br label %record.157.done
-record.157.done:
-  %record.163 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 7
-  %record.164 = load i8, ptr %record.163
-  %record.165 = zext i8 %record.164 to i64
-  %record.167 = icmp eq i64 %record.165, 1
-  br i1 %record.167, label %record.166.active, label %record.166.done
-record.166.active:
-  %record.168 = getelementptr i8, ptr %record.163, i64 1
-  br label %record.166.done
-record.166.done:
-  %record.169 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 8
-  %record.170 = load ptr, ptr %record.169
-  %record.171 = getelementptr i64, ptr %record.169, i64 1
-  %record.172 = load i64, ptr %record.171
-  %record.173 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 9
-  %record.174 = load ptr, ptr %record.173
-  %record.175 = getelementptr i64, ptr %record.173, i64 1
-  %record.176 = load i64, ptr %record.175
-  br label %record.177.start
-record.177.start:
-  br label %record.177.loop
-record.177.loop:
-  %record.177.i = phi i64 [ 0, %record.177.start ], [ %record.177.next, %record.177.latch ]
-  %record.178 = icmp eq i64 %record.177.i, %record.176
-  br i1 %record.178, label %record.177.done, label %record.177.item
-record.177.item:
-  %record.179 = getelementptr { ptr, i64, i64 }, ptr %record.174, i64 %record.177.i
-  call void @pruv_owned_check_v1(ptr %record.179, i64 1, i64 1)
-  %record.180 = load ptr, ptr %record.179
-  %record.181 = getelementptr i64, ptr %record.179, i64 1
-  %record.182 = load i64, ptr %record.181
-  %record.183 = load ptr, ptr %record.179
-  %record.184 = getelementptr i64, ptr %record.179, i64 1
-  %record.185 = load i64, ptr %record.184
-  br label %record.177.latch
-record.177.latch:
-  %record.177.next = add i64 %record.177.i, 1
-  br label %record.177.loop
-record.177.done:
-  %record.186 = getelementptr %pruv_t_Event, ptr %record.9, i32 0, i32 10
-  %record.187 = load ptr, ptr %record.186
-  %record.188 = getelementptr i64, ptr %record.186, i64 1
-  %record.189 = load i64, ptr %record.188
-  br label %record.190.start
-record.190.start:
-  br label %record.190.loop
-record.190.loop:
-  %record.190.i = phi i64 [ 0, %record.190.start ], [ %record.190.next, %record.190.latch ]
-  %record.191 = icmp eq i64 %record.190.i, %record.189
-  br i1 %record.191, label %record.190.done, label %record.190.item
-record.190.item:
-  %record.192 = getelementptr %pruv_t_Inner, ptr %record.187, i64 %record.190.i
-  %record.193 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
-  %record.194 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.194, i64 8, i64 8)
-  %record.195 = load ptr, ptr %record.194
-  %record.196 = getelementptr i64, ptr %record.194, i64 1
-  %record.197 = load i64, ptr %record.196
-  %record.198 = getelementptr %pruv_t_Inner, ptr %record.192, i32 0, i32 0
-  %record.199 = load ptr, ptr %record.198
-  %record.200 = getelementptr i64, ptr %record.198, i64 1
-  %record.201 = load i64, ptr %record.200
-  br label %record.190.latch
-record.190.latch:
-  %record.190.next = add i64 %record.190.i, 1
-  br label %record.190.loop
-record.190.done:
-  br label %record.7.latch
-record.7.latch:
-  %record.7.next = add i64 %record.7.i, 1
-  br label %record.7.loop
-record.7.done:
   call void @pruv_owned_check_v1(ptr %a.v, i64 248, i64 8)
   %record.202 = load ptr, ptr %a.v
   %record.203 = getelementptr i64, ptr %a.v, i64 1
   %record.204 = load i64, ptr %record.203
-  br label %record.205.start
-record.205.start:
-  br label %record.205.loop
-record.205.loop:
-  %record.205.i = phi i64 [ 0, %record.205.start ], [ %record.205.next, %record.205.latch ]
-  %record.206 = icmp eq i64 %record.205.i, %record.204
-  br i1 %record.206, label %record.205.done, label %record.205.item
-record.205.item:
-  %record.207 = getelementptr %pruv_t_Event, ptr %record.202, i64 %record.205.i
-  %record.208 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 0
-  %record.209 = load i64, ptr %record.208
-  %record.211 = icmp eq i64 %record.209, 1
-  br i1 %record.211, label %record.210.active, label %record.210.done
-record.210.active:
-  %record.212 = getelementptr %pruv_v_EventKind__Text, ptr %record.208, i32 0, i32 1
-  %record.213 = load ptr, ptr %record.212
-  %record.214 = getelementptr i64, ptr %record.212, i64 1
-  %record.215 = load i64, ptr %record.214
-  br label %record.210.done
-record.210.done:
-  %record.216 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 1
-  %record.217 = load i64, ptr %record.216
-  %record.218 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 2
-  %record.219 = load i8, ptr %record.218
-  %record.220 = zext i8 %record.219 to i64
-  %record.222 = icmp eq i64 %record.220, 1
-  br i1 %record.222, label %record.221.active, label %record.221.done
-record.221.active:
-  %record.223 = getelementptr i8, ptr %record.218, i64 8
-  br label %record.221.done
-record.221.done:
-  %record.224 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 3
-  %record.225 = load ptr, ptr %record.224
-  %record.226 = getelementptr i64, ptr %record.224, i64 1
-  %record.227 = load i64, ptr %record.226
-  %record.228 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 4
-  %record.229 = load ptr, ptr %record.228
-  %record.230 = getelementptr i64, ptr %record.228, i64 1
-  %record.231 = load i64, ptr %record.230
-  %record.232 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 5
-  %record.233 = load i8, ptr %record.232
-  %record.234 = zext i8 %record.233 to i64
-  %record.236 = icmp eq i64 %record.234, 1
-  br i1 %record.236, label %record.235.active, label %record.235.done
-record.235.active:
-  %record.237 = getelementptr i8, ptr %record.232, i64 8
-  %record.238 = getelementptr %pruv_t_Inner, ptr %record.237, i32 0, i32 0
-  %record.239 = load ptr, ptr %record.238
-  %record.240 = getelementptr i64, ptr %record.238, i64 1
-  %record.241 = load i64, ptr %record.240
-  br label %record.235.done
-record.235.done:
-  %record.242 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 6
-  %record.243 = load i8, ptr %record.242
-  %record.244 = zext i8 %record.243 to i64
-  %record.246 = icmp eq i64 %record.244, 1
-  br i1 %record.246, label %record.245.active, label %record.245.done
-record.245.active:
-  %record.247 = getelementptr i8, ptr %record.242, i64 8
-  %record.248 = load ptr, ptr %record.247
-  %record.249 = getelementptr i64, ptr %record.247, i64 1
-  %record.250 = load i64, ptr %record.249
-  br label %record.245.done
-record.245.done:
-  %record.251 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 7
-  %record.252 = load i8, ptr %record.251
-  %record.253 = zext i8 %record.252 to i64
-  %record.255 = icmp eq i64 %record.253, 1
-  br i1 %record.255, label %record.254.active, label %record.254.done
-record.254.active:
-  %record.256 = getelementptr i8, ptr %record.251, i64 1
-  call void @pruv_check_bool(ptr %record.256, i64 1)
-  br label %record.254.done
-record.254.done:
-  %record.257 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 8
-  %record.258 = load ptr, ptr %record.257
-  %record.259 = getelementptr i64, ptr %record.257, i64 1
-  %record.260 = load i64, ptr %record.259
-  call void @pruv_check_bool(ptr %record.258, i64 %record.260)
-  %record.261 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 9
-  %record.262 = load ptr, ptr %record.261
-  %record.263 = getelementptr i64, ptr %record.261, i64 1
-  %record.264 = load i64, ptr %record.263
-  br label %record.265.start
-record.265.start:
-  br label %record.265.loop
-record.265.loop:
-  %record.265.i = phi i64 [ 0, %record.265.start ], [ %record.265.next, %record.265.latch ]
-  %record.266 = icmp eq i64 %record.265.i, %record.264
-  br i1 %record.266, label %record.265.done, label %record.265.item
-record.265.item:
-  %record.267 = getelementptr { ptr, i64, i64 }, ptr %record.262, i64 %record.265.i
-  %record.268 = load ptr, ptr %record.267
-  %record.269 = getelementptr i64, ptr %record.267, i64 1
-  %record.270 = load i64, ptr %record.269
-  br label %record.265.latch
-record.265.latch:
-  %record.265.next = add i64 %record.265.i, 1
-  br label %record.265.loop
-record.265.done:
-  %record.271 = getelementptr %pruv_t_Event, ptr %record.207, i32 0, i32 10
-  %record.272 = load ptr, ptr %record.271
-  %record.273 = getelementptr i64, ptr %record.271, i64 1
-  %record.274 = load i64, ptr %record.273
-  br label %record.275.start
-record.275.start:
-  br label %record.275.loop
-record.275.loop:
-  %record.275.i = phi i64 [ 0, %record.275.start ], [ %record.275.next, %record.275.latch ]
-  %record.276 = icmp eq i64 %record.275.i, %record.274
-  br i1 %record.276, label %record.275.done, label %record.275.item
-record.275.item:
-  %record.277 = getelementptr %pruv_t_Inner, ptr %record.272, i64 %record.275.i
-  %record.278 = getelementptr %pruv_t_Inner, ptr %record.277, i32 0, i32 0
-  %record.279 = load ptr, ptr %record.278
-  %record.280 = getelementptr i64, ptr %record.278, i64 1
-  %record.281 = load i64, ptr %record.280
-  br label %record.275.latch
-record.275.latch:
-  %record.275.next = add i64 %record.275.i, 1
-  br label %record.275.loop
-record.275.done:
-  br label %record.205.latch
-record.205.latch:
-  %record.205.next = add i64 %record.205.i, 1
-  br label %record.205.loop
-record.205.done:
   %record.282 = load ptr, ptr %a.v
   %record.283 = getelementptr i64, ptr %a.v, i64 1
   %record.284 = load i64, ptr %record.283
-  br label %record.285.start
-record.285.start:
-  br label %record.285.loop
-record.285.loop:
-  %record.285.i = phi i64 [ 0, %record.285.start ], [ %record.285.next, %record.285.latch ]
-  %record.286 = icmp eq i64 %record.285.i, %record.284
-  br i1 %record.286, label %record.285.done, label %record.285.item
-record.285.item:
-  %record.287 = getelementptr %pruv_t_Event, ptr %record.282, i64 %record.285.i
-  %record.288 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 0
-  %record.289 = load i64, ptr %record.288
-  %record.291 = icmp eq i64 %record.289, 1
-  br i1 %record.291, label %record.290.active, label %record.290.done
-record.290.active:
-  %record.292 = getelementptr %pruv_v_EventKind__Text, ptr %record.288, i32 0, i32 1
-  %record.293 = load ptr, ptr %record.292
-  %record.294 = getelementptr i64, ptr %record.292, i64 1
-  %record.295 = load i64, ptr %record.294
-  call void @pruv_check_utf8(ptr %record.293, i64 %record.295)
-  br label %record.290.done
-record.290.done:
-  %record.296 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 1
-  %record.297 = load i64, ptr %record.296
-  %record.298 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 2
-  %record.299 = load i8, ptr %record.298
-  %record.300 = zext i8 %record.299 to i64
-  %record.302 = icmp eq i64 %record.300, 1
-  br i1 %record.302, label %record.301.active, label %record.301.done
-record.301.active:
-  %record.303 = getelementptr i8, ptr %record.298, i64 8
-  br label %record.301.done
-record.301.done:
-  %record.304 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 3
-  %record.305 = load ptr, ptr %record.304
-  %record.306 = getelementptr i64, ptr %record.304, i64 1
-  %record.307 = load i64, ptr %record.306
-  call void @pruv_check_utf8(ptr %record.305, i64 %record.307)
-  %record.308 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 4
-  %record.309 = load ptr, ptr %record.308
-  %record.310 = getelementptr i64, ptr %record.308, i64 1
-  %record.311 = load i64, ptr %record.310
-  %record.312 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 5
-  %record.313 = load i8, ptr %record.312
-  %record.314 = zext i8 %record.313 to i64
-  %record.316 = icmp eq i64 %record.314, 1
-  br i1 %record.316, label %record.315.active, label %record.315.done
-record.315.active:
-  %record.317 = getelementptr i8, ptr %record.312, i64 8
-  %record.318 = getelementptr %pruv_t_Inner, ptr %record.317, i32 0, i32 0
-  %record.319 = load ptr, ptr %record.318
-  %record.320 = getelementptr i64, ptr %record.318, i64 1
-  %record.321 = load i64, ptr %record.320
-  br label %record.315.done
-record.315.done:
-  %record.322 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 6
-  %record.323 = load i8, ptr %record.322
-  %record.324 = zext i8 %record.323 to i64
-  %record.326 = icmp eq i64 %record.324, 1
-  br i1 %record.326, label %record.325.active, label %record.325.done
-record.325.active:
-  %record.327 = getelementptr i8, ptr %record.322, i64 8
-  %record.328 = load ptr, ptr %record.327
-  %record.329 = getelementptr i64, ptr %record.327, i64 1
-  %record.330 = load i64, ptr %record.329
-  call void @pruv_check_utf8(ptr %record.328, i64 %record.330)
-  br label %record.325.done
-record.325.done:
-  %record.331 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 7
-  %record.332 = load i8, ptr %record.331
-  %record.333 = zext i8 %record.332 to i64
-  %record.335 = icmp eq i64 %record.333, 1
-  br i1 %record.335, label %record.334.active, label %record.334.done
-record.334.active:
-  %record.336 = getelementptr i8, ptr %record.331, i64 1
-  br label %record.334.done
-record.334.done:
-  %record.337 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 8
-  %record.338 = load ptr, ptr %record.337
-  %record.339 = getelementptr i64, ptr %record.337, i64 1
-  %record.340 = load i64, ptr %record.339
-  %record.341 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 9
-  %record.342 = load ptr, ptr %record.341
-  %record.343 = getelementptr i64, ptr %record.341, i64 1
-  %record.344 = load i64, ptr %record.343
-  br label %record.345.start
-record.345.start:
-  br label %record.345.loop
-record.345.loop:
-  %record.345.i = phi i64 [ 0, %record.345.start ], [ %record.345.next, %record.345.latch ]
-  %record.346 = icmp eq i64 %record.345.i, %record.344
-  br i1 %record.346, label %record.345.done, label %record.345.item
-record.345.item:
-  %record.347 = getelementptr { ptr, i64, i64 }, ptr %record.342, i64 %record.345.i
-  %record.348 = load ptr, ptr %record.347
-  %record.349 = getelementptr i64, ptr %record.347, i64 1
-  %record.350 = load i64, ptr %record.349
-  call void @pruv_check_utf8(ptr %record.348, i64 %record.350)
-  br label %record.345.latch
-record.345.latch:
-  %record.345.next = add i64 %record.345.i, 1
-  br label %record.345.loop
-record.345.done:
-  %record.351 = getelementptr %pruv_t_Event, ptr %record.287, i32 0, i32 10
-  %record.352 = load ptr, ptr %record.351
-  %record.353 = getelementptr i64, ptr %record.351, i64 1
-  %record.354 = load i64, ptr %record.353
-  br label %record.355.start
-record.355.start:
-  br label %record.355.loop
-record.355.loop:
-  %record.355.i = phi i64 [ 0, %record.355.start ], [ %record.355.next, %record.355.latch ]
-  %record.356 = icmp eq i64 %record.355.i, %record.354
-  br i1 %record.356, label %record.355.done, label %record.355.item
-record.355.item:
-  %record.357 = getelementptr %pruv_t_Inner, ptr %record.352, i64 %record.355.i
-  %record.358 = getelementptr %pruv_t_Inner, ptr %record.357, i32 0, i32 0
-  %record.359 = load ptr, ptr %record.358
-  %record.360 = getelementptr i64, ptr %record.358, i64 1
-  %record.361 = load i64, ptr %record.360
-  br label %record.355.latch
-record.355.latch:
-  %record.355.next = add i64 %record.355.i, 1
-  br label %record.355.loop
-record.355.done:
-  br label %record.285.latch
-record.285.latch:
-  %record.285.next = add i64 %record.285.i, 1
-  br label %record.285.loop
-record.285.done:
   %regions = alloca [5 x i64]
   store [5 x i64] zeroinitializer, ptr %regions
   call void @pruv_region_push_v1(ptr %regions, ptr %out, i64 24, i64 1, i64 1)
@@ -7848,15 +6374,15 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
+  br label %elemchk.record.174.start
+elemchk.record.174.start:
+  br label %elemchk.record.174.loop
+elemchk.record.174.loop:
+  %elemchk.record.174.i = phi i64 [ 0, %elemchk.record.174.start ], [ %elemchk.record.174.next, %elemchk.record.174.latch ]
+  %record.175 = icmp eq i64 %elemchk.record.174.i, %record.173
+  br i1 %record.175, label %elemchk.record.174.done, label %elemchk.record.174.item
+elemchk.record.174.item:
+  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %elemchk.record.174.i
   call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
   %record.177 = load ptr, ptr %record.176
   %record.178 = getelementptr i64, ptr %record.176, i64 1
@@ -7864,24 +6390,24 @@ record.174.item:
   %record.180 = load ptr, ptr %record.176
   %record.181 = getelementptr i64, ptr %record.176, i64 1
   %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
+  br label %elemchk.record.174.latch
+elemchk.record.174.latch:
+  %elemchk.record.174.next = add i64 %elemchk.record.174.i, 1
+  br label %elemchk.record.174.loop
+elemchk.record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
+  br label %elemchk.record.187.start
+elemchk.record.187.start:
+  br label %elemchk.record.187.loop
+elemchk.record.187.loop:
+  %elemchk.record.187.i = phi i64 [ 0, %elemchk.record.187.start ], [ %elemchk.record.187.next, %elemchk.record.187.latch ]
+  %record.188 = icmp eq i64 %elemchk.record.187.i, %record.186
+  br i1 %record.188, label %elemchk.record.187.done, label %elemchk.record.187.item
+elemchk.record.187.item:
+  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %elemchk.record.187.i
   %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
   call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
@@ -7892,11 +6418,11 @@ record.187.item:
   %record.196 = load ptr, ptr %record.195
   %record.197 = getelementptr i64, ptr %record.195, i64 1
   %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
+  br label %elemchk.record.187.latch
+elemchk.record.187.latch:
+  %elemchk.record.187.next = add i64 %elemchk.record.187.i, 1
+  br label %elemchk.record.187.loop
+elemchk.record.187.done:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0
 len.bad.0:
@@ -7977,45 +6503,45 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
+  br label %elemchk.record.256.start
+elemchk.record.256.start:
+  br label %elemchk.record.256.loop
+elemchk.record.256.loop:
+  %elemchk.record.256.i = phi i64 [ 0, %elemchk.record.256.start ], [ %elemchk.record.256.next, %elemchk.record.256.latch ]
+  %record.257 = icmp eq i64 %elemchk.record.256.i, %record.255
+  br i1 %record.257, label %elemchk.record.256.done, label %elemchk.record.256.item
+elemchk.record.256.item:
+  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %elemchk.record.256.i
   %record.259 = load ptr, ptr %record.258
   %record.260 = getelementptr i64, ptr %record.258, i64 1
   %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
+  br label %elemchk.record.256.latch
+elemchk.record.256.latch:
+  %elemchk.record.256.next = add i64 %elemchk.record.256.i, 1
+  br label %elemchk.record.256.loop
+elemchk.record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
+  br label %elemchk.record.266.start
+elemchk.record.266.start:
+  br label %elemchk.record.266.loop
+elemchk.record.266.loop:
+  %elemchk.record.266.i = phi i64 [ 0, %elemchk.record.266.start ], [ %elemchk.record.266.next, %elemchk.record.266.latch ]
+  %record.267 = icmp eq i64 %elemchk.record.266.i, %record.265
+  br i1 %record.267, label %elemchk.record.266.done, label %elemchk.record.266.item
+elemchk.record.266.item:
+  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %elemchk.record.266.i
   %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
   %record.270 = load ptr, ptr %record.269
   %record.271 = getelementptr i64, ptr %record.269, i64 1
   %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
+  br label %elemchk.record.266.latch
+elemchk.record.266.latch:
+  %elemchk.record.266.next = add i64 %elemchk.record.266.i, 1
+  br label %elemchk.record.266.loop
+elemchk.record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -8091,46 +6617,46 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
+  br label %elemchk.record.330.start
+elemchk.record.330.start:
+  br label %elemchk.record.330.loop
+elemchk.record.330.loop:
+  %elemchk.record.330.i = phi i64 [ 0, %elemchk.record.330.start ], [ %elemchk.record.330.next, %elemchk.record.330.latch ]
+  %record.331 = icmp eq i64 %elemchk.record.330.i, %record.329
+  br i1 %record.331, label %elemchk.record.330.done, label %elemchk.record.330.item
+elemchk.record.330.item:
+  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %elemchk.record.330.i
   %record.333 = load ptr, ptr %record.332
   %record.334 = getelementptr i64, ptr %record.332, i64 1
   %record.335 = load i64, ptr %record.334
   call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
+  br label %elemchk.record.330.latch
+elemchk.record.330.latch:
+  %elemchk.record.330.next = add i64 %elemchk.record.330.i, 1
+  br label %elemchk.record.330.loop
+elemchk.record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
+  br label %elemchk.record.340.start
+elemchk.record.340.start:
+  br label %elemchk.record.340.loop
+elemchk.record.340.loop:
+  %elemchk.record.340.i = phi i64 [ 0, %elemchk.record.340.start ], [ %elemchk.record.340.next, %elemchk.record.340.latch ]
+  %record.341 = icmp eq i64 %elemchk.record.340.i, %record.339
+  br i1 %record.341, label %elemchk.record.340.done, label %elemchk.record.340.item
+elemchk.record.340.item:
+  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %elemchk.record.340.i
   %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
   %record.344 = load ptr, ptr %record.343
   %record.345 = getelementptr i64, ptr %record.343, i64 1
   %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
+  br label %elemchk.record.340.latch
+elemchk.record.340.latch:
+  %elemchk.record.340.next = add i64 %elemchk.record.340.i, 1
+  br label %elemchk.record.340.loop
+elemchk.record.340.done:
   %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.e, i64 248, i64 1)
   br i1 %ov.0, label %ovl.bad, label %ovl.ok
 ovl.bad:
@@ -8548,55 +7074,10 @@ record.163.done:
   %record.171 = load ptr, ptr %record.170
   %record.172 = getelementptr i64, ptr %record.170, i64 1
   %record.173 = load i64, ptr %record.172
-  br label %record.174.start
-record.174.start:
-  br label %record.174.loop
-record.174.loop:
-  %record.174.i = phi i64 [ 0, %record.174.start ], [ %record.174.next, %record.174.latch ]
-  %record.175 = icmp eq i64 %record.174.i, %record.173
-  br i1 %record.175, label %record.174.done, label %record.174.item
-record.174.item:
-  %record.176 = getelementptr { ptr, i64, i64 }, ptr %record.171, i64 %record.174.i
-  call void @pruv_owned_check_v1(ptr %record.176, i64 1, i64 1)
-  %record.177 = load ptr, ptr %record.176
-  %record.178 = getelementptr i64, ptr %record.176, i64 1
-  %record.179 = load i64, ptr %record.178
-  %record.180 = load ptr, ptr %record.176
-  %record.181 = getelementptr i64, ptr %record.176, i64 1
-  %record.182 = load i64, ptr %record.181
-  br label %record.174.latch
-record.174.latch:
-  %record.174.next = add i64 %record.174.i, 1
-  br label %record.174.loop
-record.174.done:
   %record.183 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.184 = load ptr, ptr %record.183
   %record.185 = getelementptr i64, ptr %record.183, i64 1
   %record.186 = load i64, ptr %record.185
-  br label %record.187.start
-record.187.start:
-  br label %record.187.loop
-record.187.loop:
-  %record.187.i = phi i64 [ 0, %record.187.start ], [ %record.187.next, %record.187.latch ]
-  %record.188 = icmp eq i64 %record.187.i, %record.186
-  br i1 %record.188, label %record.187.done, label %record.187.item
-record.187.item:
-  %record.189 = getelementptr %pruv_t_Inner, ptr %record.184, i64 %record.187.i
-  %record.190 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.191 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  call void @pruv_owned_check_v1(ptr %record.191, i64 8, i64 8)
-  %record.192 = load ptr, ptr %record.191
-  %record.193 = getelementptr i64, ptr %record.191, i64 1
-  %record.194 = load i64, ptr %record.193
-  %record.195 = getelementptr %pruv_t_Inner, ptr %record.189, i32 0, i32 0
-  %record.196 = load ptr, ptr %record.195
-  %record.197 = getelementptr i64, ptr %record.195, i64 1
-  %record.198 = load i64, ptr %record.197
-  br label %record.187.latch
-record.187.latch:
-  %record.187.next = add i64 %record.187.i, 1
-  br label %record.187.loop
-record.187.done:
   %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0
 len.bad.0:
@@ -8677,45 +7158,10 @@ record.245.done:
   %record.253 = load ptr, ptr %record.252
   %record.254 = getelementptr i64, ptr %record.252, i64 1
   %record.255 = load i64, ptr %record.254
-  br label %record.256.start
-record.256.start:
-  br label %record.256.loop
-record.256.loop:
-  %record.256.i = phi i64 [ 0, %record.256.start ], [ %record.256.next, %record.256.latch ]
-  %record.257 = icmp eq i64 %record.256.i, %record.255
-  br i1 %record.257, label %record.256.done, label %record.256.item
-record.256.item:
-  %record.258 = getelementptr { ptr, i64, i64 }, ptr %record.253, i64 %record.256.i
-  %record.259 = load ptr, ptr %record.258
-  %record.260 = getelementptr i64, ptr %record.258, i64 1
-  %record.261 = load i64, ptr %record.260
-  br label %record.256.latch
-record.256.latch:
-  %record.256.next = add i64 %record.256.i, 1
-  br label %record.256.loop
-record.256.done:
   %record.262 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.263 = load ptr, ptr %record.262
   %record.264 = getelementptr i64, ptr %record.262, i64 1
   %record.265 = load i64, ptr %record.264
-  br label %record.266.start
-record.266.start:
-  br label %record.266.loop
-record.266.loop:
-  %record.266.i = phi i64 [ 0, %record.266.start ], [ %record.266.next, %record.266.latch ]
-  %record.267 = icmp eq i64 %record.266.i, %record.265
-  br i1 %record.267, label %record.266.done, label %record.266.item
-record.266.item:
-  %record.268 = getelementptr %pruv_t_Inner, ptr %record.263, i64 %record.266.i
-  %record.269 = getelementptr %pruv_t_Inner, ptr %record.268, i32 0, i32 0
-  %record.270 = load ptr, ptr %record.269
-  %record.271 = getelementptr i64, ptr %record.269, i64 1
-  %record.272 = load i64, ptr %record.271
-  br label %record.266.latch
-record.266.latch:
-  %record.266.next = add i64 %record.266.i, 1
-  br label %record.266.loop
-record.266.done:
   %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.274 = load i64, ptr %record.273
   %record.276 = icmp eq i64 %record.274, 1
@@ -8791,46 +7237,10 @@ record.319.done:
   %record.327 = load ptr, ptr %record.326
   %record.328 = getelementptr i64, ptr %record.326, i64 1
   %record.329 = load i64, ptr %record.328
-  br label %record.330.start
-record.330.start:
-  br label %record.330.loop
-record.330.loop:
-  %record.330.i = phi i64 [ 0, %record.330.start ], [ %record.330.next, %record.330.latch ]
-  %record.331 = icmp eq i64 %record.330.i, %record.329
-  br i1 %record.331, label %record.330.done, label %record.330.item
-record.330.item:
-  %record.332 = getelementptr { ptr, i64, i64 }, ptr %record.327, i64 %record.330.i
-  %record.333 = load ptr, ptr %record.332
-  %record.334 = getelementptr i64, ptr %record.332, i64 1
-  %record.335 = load i64, ptr %record.334
-  call void @pruv_check_utf8(ptr %record.333, i64 %record.335)
-  br label %record.330.latch
-record.330.latch:
-  %record.330.next = add i64 %record.330.i, 1
-  br label %record.330.loop
-record.330.done:
   %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
   %record.337 = load ptr, ptr %record.336
   %record.338 = getelementptr i64, ptr %record.336, i64 1
   %record.339 = load i64, ptr %record.338
-  br label %record.340.start
-record.340.start:
-  br label %record.340.loop
-record.340.loop:
-  %record.340.i = phi i64 [ 0, %record.340.start ], [ %record.340.next, %record.340.latch ]
-  %record.341 = icmp eq i64 %record.340.i, %record.339
-  br i1 %record.341, label %record.340.done, label %record.340.item
-record.340.item:
-  %record.342 = getelementptr %pruv_t_Inner, ptr %record.337, i64 %record.340.i
-  %record.343 = getelementptr %pruv_t_Inner, ptr %record.342, i32 0, i32 0
-  %record.344 = load ptr, ptr %record.343
-  %record.345 = getelementptr i64, ptr %record.343, i64 1
-  %record.346 = load i64, ptr %record.345
-  br label %record.340.latch
-record.340.latch:
-  %record.340.next = add i64 %record.340.i, 1
-  br label %record.340.loop
-record.340.done:
   %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.e, i64 248, i64 1)
   br i1 %ov.0, label %ovl.bad, label %ovl.ok
 ovl.bad:

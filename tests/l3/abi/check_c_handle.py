@@ -172,7 +172,8 @@ def main(work, rs=None, py=None, vs_py=False, gargs=None):
     other = build("crate")
     if other:
         t = other[0].read_text()
-        check("crate: no pruv_c", "pruv_c" not in t and "extern \"C\" fn pruv_h_" not in t)
+        # module match: the PruvElement methods (pruv_check, pruv_check_str) are in every bindings mode (GAPFIX-5c)
+        check("crate: no pruv_c", "mod pruv_c" not in t and "pruv_c::" not in t and "extern \"C\" fn pruv_h_" not in t)
     built = build("c")
     if built is None:
         for line in fails:

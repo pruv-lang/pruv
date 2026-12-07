@@ -2459,6 +2459,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   `String` or `[u8]` fields. A borrowed `x: S` is `x: &S` in Rust and a `take x: S` is `x: S`, moved into the
   body without a copy; a `[u8]` field is `Vec<u8>`. Outside R-6p-8, field lengths (at most 2^40, section 7
   item 6) are trusted, not checked per call, for both the borrowed and the `take` form; the host caller must keep them. `requires` on `x` are checked at entry unless `--trust-callers`.
+  The rs/rust backend retains R-6p-8's per-element 2^40 length checks because Rust String and Vec lengths can exceed 2^40 on 64-bit hosts; on 32-bit hosts the check is dead since `isize::MAX < 2^40`.
   A `take` parameter follows R-6e-12 in the body (`type/foreign_move` after a move). A struct that is not an
   owned aggregate (a `[bool]` or `str` field, a generic struct) is not covered by this rule (an `[i64]` field
   is covered since L-gaps 13, [accept](tests/spec/lgaps13_entry_i64_buffer.pruv)); it keeps
@@ -5060,9 +5061,11 @@ read by the checker, the verifier and both backends.
   a final `pruv_owned_v1 *out` written only on normal return. Elements have the LLVM
   struct layout in declaration order, including alignment padding and trailing padding.
   S is a nonempty public non-generic record without effective invariants. R-6p-16 also admits S inline and as a vector element in enum payloads. Supported fields are integer
-  scalars, one-byte booleans, String or [u8] descriptors, and the fields specified in R-6p-21. For the flat fields covered here, under all trust modes the wrapper
+  scalars, one-byte booleans, String or [u8] descriptors, and the fields specified in R-6p-21. For the flat fields covered here, under all trust modes the raw C entry
   checks all outer descriptors, then each initialized element's bool bytes, nested descriptors
-  and UTF-8 strings. With an `inout` array or record in the same signature, each element's String
+  and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) keeps the outer descriptor checks and every overlap check
+  and skips this per-element validation, here and in the R-6p-21 record scan. The safe binding checks String positions at `PruvOwned::push`; ill-formed UTF-8 panics before insertion.
+  With an `inout` array or record in the same signature, each element's String
   and [u8] buffer (data through capacity) must not overlap any inout region either; an overlap is a
   requires stop (`inout argument overlaps another argument`). Failure exits 101 before ownership
   transfers. Take transfers before requires. The overlap scan is O(elements × inout arguments).
@@ -5234,9 +5237,11 @@ read by the checker, the verifier and both backends.
   `round_up(align + sizeof(payload), align)`, the same layout as LLVM `{ i1, T }`; a tag above 1 is
   a representation failure. String, [u8] and Vec use
   R-6p-11 descriptors. Vector element size and alignment follow the element's native layout.
-  Under every trust mode, validate tags before inspecting active payloads, then descriptors in
-  field order and initialized vector elements (including their tags and descriptors). Check bool
-  bytes before String UTF-8. Then check each active allocation through its full capacity in bytes,
+  Under every trust mode the raw C entry validates tags before inspecting active payloads, then descriptors in
+  field order and initialized vector elements (including their tags and descriptors), then bool bytes before String UTF-8.
+  The `--rust-bindings` typed entry checks top-level records, their by-value fields and active payloads, and outer vector descriptors.
+  Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and pushing an element with ill-formed UTF-8
+  in a String position panics with the byte offset before insertion. Both entries check the same region list through each active allocation's full capacity in bytes,
   including spare capacity, against inout regions and other active owned buffers. Representation
   and overlap failures exit 101 before ownership transfer and release nothing. None and inactive
   variants leave their payload bytes unexamined. Cleanup visits active owned fields in declaration

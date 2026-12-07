@@ -438,15 +438,11 @@ entry:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  call void @pruv_check_bool(ptr %field.v.1, i64 1)
   %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
   %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
   %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
   %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
   %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
@@ -541,15 +537,11 @@ entry:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  call void @pruv_check_bool(ptr %field.v.1, i64 1)
   %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
   %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
   %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
   %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
   %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
@@ -645,15 +637,11 @@ entry:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  call void @pruv_check_bool(ptr %field.v.1, i64 1)
   %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
   %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
   %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
   %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
   %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
@@ -762,15 +750,11 @@ entry:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  call void @pruv_check_bool(ptr %field.v.1, i64 1)
   %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
   %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
   %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
   %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
   %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
@@ -885,15 +869,11 @@ entry:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  call void @pruv_check_bool(ptr %field.v.1, i64 1)
   %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
   %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
   %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
   %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
   %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
@@ -965,15 +945,11 @@ entry:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  call void @pruv_check_bool(ptr %field.v.1, i64 1)
   %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
   %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
   %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
   %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
   %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
@@ -1103,15 +1079,11 @@ entry:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.1 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 1
-  call void @pruv_check_bool(ptr %field.v.1, i64 1)
   %field.v.2 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 2
-  call void @pruv_owned_check_v1(ptr %field.v.2, i64 1, i64 1)
   %field.v.2.v = load { ptr, i64, i64 }, ptr %field.v.2
   %field.v.2.d = extractvalue { ptr, i64, i64 } %field.v.2.v, 0
   %field.v.2.n = extractvalue { ptr, i64, i64 } %field.v.2.v, 1
-  call void @pruv_check_utf8(ptr %field.v.2.d, i64 %field.v.2.n)
   %field.v.3 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 3
-  call void @pruv_owned_check_v1(ptr %field.v.3, i64 1, i64 1)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
@@ -1127,15 +1099,11 @@ entry:
   br i1 %end.other, label %done.other, label %item.other
   item.other:
   %field.other.1 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 1
-  call void @pruv_check_bool(ptr %field.other.1, i64 1)
   %field.other.2 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 2
-  call void @pruv_owned_check_v1(ptr %field.other.2, i64 1, i64 1)
   %field.other.2.v = load { ptr, i64, i64 }, ptr %field.other.2
   %field.other.2.d = extractvalue { ptr, i64, i64 } %field.other.2.v, 0
   %field.other.2.n = extractvalue { ptr, i64, i64 } %field.other.2.v, 1
-  call void @pruv_check_utf8(ptr %field.other.2.d, i64 %field.other.2.n)
   %field.other.3 = getelementptr %pruv_t_Item, ptr %d.other, i64 %i.other, i32 3
-  call void @pruv_owned_check_v1(ptr %field.other.3, i64 1, i64 1)
   %next.other = add i64 %i.other, 1
   br label %scan.other
   done.other:

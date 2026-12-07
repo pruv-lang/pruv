@@ -753,6 +753,7 @@ impl<'a> RecordScan<'a> {
             if check == RecordCheck::Descriptors { return; }
             if let Some(elem) = native_vec_elem(ty).filter(|t| *t == "string" || host_record_any(self.tt, t).is_some()) {
                 let id = self.name();
+                let id = if check == RecordCheck::Regions { id } else { format!("elemchk.{id}") };
                 self.line(format!("br label %{id}.start"));
                 self.lines.push(format!("{id}.start:"));
                 self.line(format!("br label %{id}.loop"));
@@ -1889,6 +1890,23 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let (size, align) = owned_layout(&p.ty, tt);
         [format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
          format!("  call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})")]
+    })).chain(f.params.iter().filter_map(|p| crate::llvmgen::host_vec_struct(tt, &p.ty).map(|s| (p, s))).flat_map(|(p, s)| {
+        // GAPFIX-5c: the flat R-6p-14 element scan (a Vec<record> param outside the R-6p-21 record scan). The binding
+        // built every element through PruvOwned::push (PruvElement: UTF-8 of String fields), nested descriptors come
+        // from the private-field PruvOwned API (pruv_owned_alloc_v1 bounds cap <= 2^40) and bools are Rust bools, so
+        // the typed entry drops the per-element checks; the per-element overlap calls (inout regions) stay.
+        let q = mangle(&p.name);
+        s.fields.iter().enumerate().flat_map(move |(i, field)| {
+            let ptrs = [format!("%field.{q}.{i}"), format!("%field.descriptors.{q}.{i}")];
+            let ty = field.ty.clone();
+            ptrs.into_iter().flat_map(move |ptr| match ty.as_str() {
+                "bool" => vec![format!("  call void @pruv_check_bool(ptr {ptr}, i64 1)")],
+                "string" => vec![format!("  call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)"),
+                                 format!("  call void @pruv_check_utf8(ptr {ptr}.d, i64 {ptr}.n)")],
+                "array_u8" => vec![format!("  call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)")],
+                _ => vec![],
+            })
+        })
     })).collect();
     // LMAPAU-P1: the binding hands the host `&[String]` buffer itself (Rust's { cap, ptr, len } String read from
     // 8 bytes in), so an element's third word is the next String's cap or, for the last one, past the buffer: the
@@ -1916,9 +1934,16 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // LG-LLVM-9: a lazy read Vec<String> (llvmgen::lazy_elem_params) loses the whole element scan here: the
     // functions that read its elements check each read element's 2^40 bound instead
     let mut skip: Option<String> = None;
-    let lazy_scan = |line: &str, skip: &mut Option<String>| -> bool {
+    let skip_typed_loop = |line: &str, skip: &mut Option<String>| -> bool {
         if let Some(end) = skip.as_deref() {
             if line == end { *skip = None; }
+            return true;
+        }
+        // GAPFIX-5c: private PruvOwned fields, pruv_owned_alloc_v1's cap <= 2^40, push-time
+        // PruvElement checks, Rust-valid bool/enum tags and no mutable element access guarantee
+        // the initialized prefix. The loop exports no SSA values. Keep the separate region walk.
+        if let Some(id) = line.strip_prefix("  br label %elemchk.").and_then(|s| s.strip_suffix(".start")) {
+            *skip = Some(format!("elemchk.{id}.done:"));
             return true;
         }
         for p in f.params.iter().filter(|p| !p.take && m.lazy_roots.contains(&(f.name.clone(), p.name.clone()))) {
@@ -1933,7 +1958,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut typed_done: std::collections::HashSet<String> = std::collections::HashSet::new();
     let tb: Vec<&str> = body
         .iter()
-        .filter(|x| !lazy_scan(x, &mut skip))
+        .filter(|x| !skip_typed_loop(x, &mut skip))
         .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| {
             // R-6p-21: a record param's phased checks (tags, descriptors, bytes, UTF-8, overlap) re-emit the same
             // descriptor check for a `&[String]` param; the first one dominates the rest, so only it is replaced
@@ -2034,6 +2059,61 @@ mod tests {
             foreign: None,
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
         }
+    }
+
+    #[test]
+    fn typed_flat_record_vec_skips_element_checks() {
+        // GAPFIX-5c, work/gapplan5/repro e09: the flat R-6p-14 element scan
+        let mut prog = crate::parser::parse_source("
+            pub struct Row { id: String, n: i64, ok: bool }
+            pub fn count(rows: Vec<Row>) -> i64 { return len(rows); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = crate::llvmgen::new_tt(&prog);
+        let mut m = Mod::new();
+        m.explicit = true;
+        let ir = abi_of(&prog.functions[0], &tt, AbiTarget::SysV, &mut m).unwrap();
+        let (raw, typed) = ir.split_once("define i64 @pruv_abi_count__typed").unwrap();
+        for call in ["@pruv_check_utf8(ptr %field.", "@pruv_owned_check_v1(ptr %field.", "@pruv_check_bool(ptr %field."] {
+            assert!(raw.contains(call), "{call}");
+            assert!(!typed.contains(call), "{call}");
+        }
+        assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+    }
+
+    #[test]
+    fn typed_record_scan_keeps_root_checks_and_region_walk() {
+        let mut prog = crate::parser::parse_source("
+            pub struct Row { id: String, n: Option<i64> }
+            pub fn count(rows: Vec<Row>) -> i64 { return len(rows); }
+            pub fn read(row: Row) -> i64 { return 0; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = crate::llvmgen::new_tt(&prog);
+        let emit = |f| {
+            let mut m = Mod::new();
+            m.explicit = true;
+            abi_of(f, &tt, AbiTarget::SysV, &mut m).unwrap()
+        };
+        let count = emit(&prog.functions[0]);
+        let (raw, typed) = count.split_once("define i64 @pruv_abi_count__typed").unwrap();
+        for call in ["@pruv_check_utf8", "@pruv_owned_check_v1(ptr %record."] {
+            let before = raw.split_once(call).unwrap().0;
+            let id = before.rsplit_once("  br label %elemchk.").unwrap().1.split_once(".start").unwrap().0;
+            assert!(!before.contains(&format!("elemchk.{id}.done:")));
+            assert!(!typed.contains(call));
+        }
+        assert!(!typed.contains("elemchk."));
+        assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        let region = |body: &str| body.split_once("  %regions = alloca").unwrap().1
+            .split_once("call i32 @pruv_region_check_v1(ptr %regions)").unwrap().0.to_owned();
+        assert!(region(typed).contains("@pruv_region_push_v1"));
+        assert_eq!(region(typed), region(raw));
+
+        let read = emit(&prog.functions[1]);
+        let typed = read.split_once("define i64 @pruv_abi_read__typed").unwrap().1;
+        assert!(typed.contains("@pruv_check_utf8"));
+        assert!(typed.contains("@pruv_owned_check_v1(ptr %record."));
     }
 
     #[test]
