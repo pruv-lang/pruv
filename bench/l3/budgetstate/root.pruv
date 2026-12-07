@@ -1,0 +1,869 @@
+pub enum BState {
+    Open,
+    Halted,
+    Closed,
+}
+
+pub enum Counter {
+    Time,
+    Delegations,
+    Commands,
+    Reviews,
+    Checks,
+}
+
+pub enum ChargeVerdict {
+    Pass,
+    Refuse(reason: Counter),
+}
+
+pub enum ClockStep {
+    Keep,
+    Settle,
+    Begin,
+}
+
+pub enum ArmStep {
+    NoTimer,
+    FireNow,
+    Wait(ms: i64),
+}
+
+pub enum FireStep {
+    Ignore,
+    Rearm,
+    Halt,
+}
+
+pub enum Size {
+    One,
+    Two,
+    Four,
+    Eight,
+    Unlimited,
+}
+
+pub enum Origin {
+    User,
+    Schedule,
+    Direct,
+    Release,
+}
+
+pub enum AttachStep {
+    Reuse,
+    OpenNew,
+}
+
+pub enum UserStep {
+    Attach,
+    OpenNew,
+    Replace,
+    ReplaceAndCarry,
+}
+
+pub enum End {
+    Quiet,
+    UserEnd,
+    UserMessage,
+}
+
+pub enum Choice {
+    Extend,
+    End,
+}
+
+pub enum Decide {
+    NotFound,
+    NotHalted,
+    Extended,
+    Ended,
+}
+
+pub enum CardErr {
+    Fine,
+    Missing,
+    Deliverable,
+    DoneLines,
+    TargetsBad,
+    VerifyBad,
+    Conflicts,
+    StateBad,
+}
+
+pub struct Limits {
+    time_minutes: i64,
+    delegations: i64,
+    commands: i64,
+    reviews: i64,
+    checks: i64,
+}
+
+pub struct Used {
+    active_ms: i64,
+    delegations: i64,
+    commands: i64,
+    reviews: i64,
+    checks: i64,
+    tools: i64,
+    failures: i64,
+    retries: i64,
+}
+
+pub struct Budget {
+    state: BState,
+    unlimited: bool,
+    limits: Limits,
+    used: Used,
+    halt_reason: Option<Counter>,
+    ended_quiet: bool,
+}
+
+pub struct Charge {
+    delegations: i64,
+    commands: i64,
+    reviews: i64,
+    checks: i64,
+    retries: i64,
+}
+
+pub struct Run {
+    key: String,
+    waiting: bool,
+}
+
+pub struct Unit {
+    time_minutes: i64,
+    delegations: i64,
+    commands: i64,
+    reviews: i64,
+    checks: i64,
+    default_unlimited: bool,
+}
+
+pub struct Verify {
+    label: String,
+    status: Option<String>,
+}
+
+pub struct Targets {
+    present: bool,
+    confirmed: i64,
+    candidate: i64,
+    unknown: i64,
+    note: Option<String>,
+}
+
+pub struct Closed {
+    state: BState,
+    how: End,
+    at: i64,
+}
+
+pub struct Span {
+    lo: usize,
+    hi: usize,
+    units: usize,
+}
+
+pub fn is_halted(state: Option<BState>) -> bool
+    ensures result == (is_some(state) && some_val(state) == BState::Halted)
+{
+    return match state {
+        Some(value) => value == BState::Halted,
+        None => false,
+    };
+}
+
+pub fn attach(state: Option<BState>) -> AttachStep
+    ensures (result == AttachStep::Reuse) == ((is_some(state) && some_val(state) != BState::Closed))
+    ensures (result == AttachStep::OpenNew) == (!(is_some(state) && some_val(state) != BState::Closed))
+{
+    match state {
+        Some(value) => {
+            if value != BState::Closed { return AttachStep::Reuse; }
+        }
+        None => {}
+    }
+    return AttachStep::OpenNew;
+}
+
+pub fn user_message_step(state: Option<BState>, origin: Origin) -> UserStep
+    ensures (result == UserStep::OpenNew) == ((!is_some(state) || some_val(state) == BState::Closed))
+    ensures (result == UserStep::Attach) == (!(!is_some(state) || some_val(state) == BState::Closed) && (some_val(state) == BState::Open))
+    ensures (result == UserStep::Replace) == (!(!is_some(state) || some_val(state) == BState::Closed) && !(some_val(state) == BState::Open)
+        && (origin == Origin::Schedule))
+    ensures (result == UserStep::ReplaceAndCarry) == (!(!is_some(state) || some_val(state) == BState::Closed)
+        && !(some_val(state) == BState::Open) && !(origin == Origin::Schedule))
+{
+    match state {
+        Some(value) => {
+            if value == BState::Open { return UserStep::Attach; }
+            if value == BState::Closed { return UserStep::OpenNew; }
+        }
+        None => { return UserStep::OpenNew; }
+    }
+    if origin == Origin::Schedule { return UserStep::Replace; }
+    return UserStep::ReplaceAndCarry;
+}
+
+pub fn reopen_ok(found: bool, state: BState, ended_quiet: bool) -> bool
+    ensures result == (found && state == BState::Closed && ended_quiet)
+{
+    return found && state == BState::Closed && ended_quiet;
+}
+
+pub fn close(how: End, now: i64) -> Closed
+    ensures result.state == BState::Closed && result.how == how && result.at == now
+{
+    return Closed { state: BState::Closed, how: how, at: now };
+}
+
+pub fn halt_ok(found: bool, state: BState) -> bool
+    ensures result == (found && state == BState::Open)
+{
+    return found && state == BState::Open;
+}
+
+pub fn close_ok(state: BState, runs: usize, quiet: bool) -> bool
+    ensures result == (state == BState::Open && runs == 0 && quiet)
+{
+    return state == BState::Open && runs == 0 && quiet;
+}
+
+pub fn has_card(found: bool, card: bool) -> bool
+    ensures result == (found && card)
+{
+    return found && card;
+}
+
+// Refuse the first over-limit counter before applying any usage.
+pub fn charge_verdict(b: Budget, what: Charge) -> ChargeVerdict
+    requires -1000000000000 <= b.used.delegations && b.used.delegations <= 1000000000000 && -1000000000000 <= b.used.commands
+        && b.used.commands <= 1000000000000 && -1000000000000 <= b.used.reviews && b.used.reviews <= 1000000000000
+        && -1000000000000 <= b.used.checks && b.used.checks <= 1000000000000 && -1000000000000 <= what.delegations
+        && what.delegations <= 1000000000000 && -1000000000000 <= what.commands && what.commands <= 1000000000000
+        && -1000000000000 <= what.reviews && what.reviews <= 1000000000000 && -1000000000000 <= what.checks && what.checks <= 1000000000000
+    ensures (result == ChargeVerdict::Pass) == (b.state == BState::Closed || (b.state == BState::Open && (b.unlimited
+        || (!(what.delegations > 0 && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))))
+    ensures b.state == BState::Halted && is_some(b.halt_reason) ==> result == ChargeVerdict::Refuse(some_val(b.halt_reason))
+    ensures b.state == BState::Halted && !is_some(b.halt_reason) ==> result == ChargeVerdict::Refuse(Counter::Delegations)
+    ensures b.state == BState::Open && !b.unlimited && (what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) ==> result == ChargeVerdict::Refuse(Counter::Delegations)
+    ensures b.state == BState::Open && !b.unlimited && !(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && (what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) ==> result == ChargeVerdict::Refuse(Counter::Commands)
+    ensures b.state == BState::Open && !b.unlimited && !(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && (what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        ==> result == ChargeVerdict::Refuse(Counter::Reviews)
+    ensures b.state == BState::Open && !b.unlimited && !(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && (what.checks > 0 && b.used.checks + what.checks > b.limits.checks) ==> result == ChargeVerdict::Refuse(Counter::Checks)
+{
+    if b.state == BState::Closed { return ChargeVerdict::Pass; }
+    if b.state == BState::Halted {
+        match b.halt_reason {
+            Some(reason) => { return ChargeVerdict::Refuse(reason); }
+            None => { return ChargeVerdict::Refuse(Counter::Delegations); }
+        }
+    }
+    if !b.unlimited {
+        if what.delegations > 0 && b.used.delegations + what.delegations > b.limits.delegations { return ChargeVerdict::Refuse(Counter::Delegations); }
+        if what.commands > 0 && b.used.commands + what.commands > b.limits.commands { return ChargeVerdict::Refuse(Counter::Commands); }
+        if what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews { return ChargeVerdict::Refuse(Counter::Reviews); }
+        if what.checks > 0 && b.used.checks + what.checks > b.limits.checks { return ChargeVerdict::Refuse(Counter::Checks); }
+    }
+    return ChargeVerdict::Pass;
+}
+
+pub fn charged(b: Budget, what: Charge) -> Used
+    requires -1000000000000 <= b.used.delegations && b.used.delegations <= 1000000000000 && -1000000000000 <= b.used.commands
+        && b.used.commands <= 1000000000000 && -1000000000000 <= b.used.reviews && b.used.reviews <= 1000000000000
+        && -1000000000000 <= b.used.checks && b.used.checks <= 1000000000000 && -1000000000000 <= b.used.retries
+        && b.used.retries <= 1000000000000 && -1000000000000 <= what.delegations && what.delegations <= 1000000000000
+        && -1000000000000 <= what.commands && what.commands <= 1000000000000 && -1000000000000 <= what.reviews
+        && what.reviews <= 1000000000000 && -1000000000000 <= what.checks && what.checks <= 1000000000000 && -1000000000000 <= what.retries
+        && what.retries <= 1000000000000
+    ensures result.active_ms == b.used.active_ms
+    ensures result.tools == b.used.tools
+    ensures result.failures == b.used.failures
+    ensures (b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks))))
+        ==> result.delegations == b.used.delegations + what.delegations
+    ensures (b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.commands == b.used.commands + what.commands
+    ensures (b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.reviews == b.used.reviews + what.reviews
+    ensures (b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.checks == b.used.checks + what.checks
+    ensures (b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.retries == b.used.retries + what.retries
+    ensures !(b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.delegations == b.used.delegations
+    ensures !(b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.commands == b.used.commands
+    ensures !(b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.reviews == b.used.reviews
+    ensures !(b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.checks == b.used.checks
+    ensures !(b.state == BState::Open && (b.unlimited || (!(what.delegations > 0
+        && b.used.delegations + what.delegations > b.limits.delegations) && !(what.commands > 0
+        && b.used.commands + what.commands > b.limits.commands) && !(what.reviews > 0 && b.used.reviews + what.reviews > b.limits.reviews)
+        && !(what.checks > 0 && b.used.checks + what.checks > b.limits.checks)))) ==> result.retries == b.used.retries
+{
+    if b.state != BState::Open || charge_verdict(b, what) != ChargeVerdict::Pass { return b.used; }
+    return Used {
+        active_ms: b.used.active_ms,
+        delegations: b.used.delegations + what.delegations,
+        commands: b.used.commands + what.commands,
+        reviews: b.used.reviews + what.reviews,
+        checks: b.used.checks + what.checks,
+        tools: b.used.tools,
+        failures: b.used.failures,
+        retries: b.used.retries + what.retries,
+    };
+}
+
+pub fn note_failure(used: Used, found: bool) -> Used
+    requires -1000000000000 <= used.failures && used.failures <= 1000000000000
+    ensures (found) ==> result.failures == used.failures + 1
+    ensures !(found) ==> result.failures == used.failures
+    ensures result.active_ms == used.active_ms
+    ensures result.delegations == used.delegations
+    ensures result.commands == used.commands
+    ensures result.reviews == used.reviews
+    ensures result.checks == used.checks
+    ensures result.tools == used.tools
+    ensures result.retries == used.retries
+{
+    if !(found) { return used; }
+    return Used {
+        active_ms: used.active_ms,
+        delegations: used.delegations,
+        commands: used.commands,
+        reviews: used.reviews,
+        checks: used.checks,
+        tools: used.tools,
+        failures: used.failures + 1,
+        retries: used.retries,
+    };
+}
+
+pub fn note_tool(used: Used, found: bool, seen: bool) -> Used
+    requires -1000000000000 <= used.tools && used.tools <= 1000000000000
+    ensures (found && !seen) ==> result.tools == used.tools + 1
+    ensures !(found && !seen) ==> result.tools == used.tools
+    ensures result.active_ms == used.active_ms
+    ensures result.delegations == used.delegations
+    ensures result.commands == used.commands
+    ensures result.reviews == used.reviews
+    ensures result.checks == used.checks
+    ensures result.failures == used.failures
+    ensures result.retries == used.retries
+{
+    if !(found && !seen) { return used; }
+    return Used {
+        active_ms: used.active_ms,
+        delegations: used.delegations,
+        commands: used.commands,
+        reviews: used.reviews,
+        checks: used.checks,
+        tools: used.tools + 1,
+        failures: used.failures,
+        retries: used.retries,
+    };
+}
+
+pub fn clock_step(state: BState, runs: Vec<Run>, since: Option<i64>) -> ClockStep
+    ensures (result == ClockStep::Begin) == ((state == BState::Open && (exists j in 0..len(runs): !runs[j].waiting)) && !is_some(since))
+    ensures (result == ClockStep::Settle) == (!(state == BState::Open && (exists j in 0..len(runs): !runs[j].waiting)) && is_some(since))
+    ensures (result == ClockStep::Keep) == ((state == BState::Open && (exists j in 0..len(runs): !runs[j].waiting)) == is_some(since))
+{
+    let mut consuming: bool = false;
+    if state == BState::Open {
+        let mut i: usize = 0;
+        while i < len(runs) && !consuming
+            invariant i <= len(runs)
+            invariant consuming == (exists j in 0..i64(i): !runs[j].waiting)
+            decreases len(runs) - i
+        {
+            consuming = !vec_get::<Run>(runs, i).waiting;
+            i = i + 1;
+        }
+    }
+    if consuming == (match since { Some(_) => true, None => false }) { return ClockStep::Keep; }
+    if consuming { return ClockStep::Begin; }
+    return ClockStep::Settle;
+}
+
+pub fn arm_step(unlimited: bool, time_minutes: i64, active_ms: i64) -> ArmStep
+    requires -1000000000000 <= time_minutes && time_minutes <= 1000000000000 && -1000000000000 <= active_ms && active_ms <= 1000000000000
+    ensures (result == ArmStep::NoTimer) == unlimited
+    ensures (result == ArmStep::FireNow) == (!unlimited && time_minutes * 60000 <= active_ms)
+    ensures !unlimited && time_minutes * 60000 > active_ms ==> result == ArmStep::Wait(time_minutes * 60000 - active_ms)
+{
+    if unlimited { return ArmStep::NoTimer; }
+    let left: i64 = time_minutes * 60000 - active_ms;
+    if left <= 0 { return ArmStep::FireNow; }
+    return ArmStep::Wait(left);
+}
+
+pub fn fire_step(state: BState, unlimited: bool, active_ms: i64, time_minutes: i64, runs: usize) -> FireStep
+    requires -1000000000000 <= time_minutes && time_minutes <= 1000000000000
+    ensures (result == FireStep::Ignore) == ((state != BState::Open || unlimited))
+    ensures (result == FireStep::Rearm) == (!(state != BState::Open || unlimited) && (active_ms < time_minutes * 60000 && runs > 0))
+    ensures (result == FireStep::Halt) == (!(state != BState::Open || unlimited) && !(active_ms < time_minutes * 60000 && runs > 0))
+{
+    if state != BState::Open || unlimited { return FireStep::Ignore; }
+    if active_ms < time_minutes * 60000 && runs > 0 { return FireStep::Rearm; }
+    return FireStep::Halt;
+}
+
+pub fn settle_added(now: i64, since: Option<i64>) -> i64
+    requires -9007199254740991 <= now && now <= 9007199254740991
+    requires is_some(since) ==> (-9007199254740991 <= some_val(since) && some_val(since) <= 9007199254740991)
+    ensures is_some(since) && now > some_val(since) ==> result == now - some_val(since)
+    ensures (!is_some(since) || now <= some_val(since)) ==> result == 0
+{
+    match since {
+        Some(start) => {
+            if now > start { return now - start; }
+        }
+        None => {}
+    }
+    return 0;
+}
+
+fn size_times(size: Option<Size>) -> i64
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result == 2
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result == 4
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result == 8
+    ensures (!is_some(size) || some_val(size) == Size::One || some_val(size) == Size::Unlimited) ==> result == 1
+    ensures result == 1 || result == 2 || result == 4 || result == 8
+{
+    match size {
+        Some(value) => {
+            if value == Size::Two { return 2; }
+            if value == Size::Four { return 4; }
+            if value == Size::Eight { return 8; }
+        }
+        None => {}
+    }
+    return 1;
+}
+
+pub fn opened_unlimited(unit: Unit, size: Option<Size>) -> bool
+    ensures result == ((is_some(size) && some_val(size) == Size::Unlimited) || (!is_some(size) && unit.default_unlimited))
+{
+    return match size {
+        Some(value) => value == Size::Unlimited,
+        None => unit.default_unlimited,
+    };
+}
+
+pub fn opened_limits(unit: Unit, size: Option<Size>) -> Limits
+    requires -1000000000000 <= unit.time_minutes && unit.time_minutes <= 1000000000000 && -1000000000000 <= unit.delegations
+        && unit.delegations <= 1000000000000 && -1000000000000 <= unit.commands && unit.commands <= 1000000000000
+        && -1000000000000 <= unit.reviews && unit.reviews <= 1000000000000 && -1000000000000 <= unit.checks && unit.checks <= 1000000000000
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.time_minutes == 2 * unit.time_minutes
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.delegations == 2 * unit.delegations
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.commands == 2 * unit.commands
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.reviews == 2 * unit.reviews
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.checks == 2 * unit.checks
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.time_minutes == 4 * unit.time_minutes
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.delegations == 4 * unit.delegations
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.commands == 4 * unit.commands
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.reviews == 4 * unit.reviews
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.checks == 4 * unit.checks
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.time_minutes == 8 * unit.time_minutes
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.delegations == 8 * unit.delegations
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.commands == 8 * unit.commands
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.reviews == 8 * unit.reviews
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.checks == 8 * unit.checks
+    ensures (!is_some(size) || some_val(size) == Size::One || some_val(size) == Size::Unlimited) ==> result.time_minutes == 1 * unit.time_minutes
+    ensures (!is_some(size) || some_val(size) == Size::One || some_val(size) == Size::Unlimited) ==> result.delegations == 1 * unit.delegations
+    ensures (!is_some(size) || some_val(size) == Size::One || some_val(size) == Size::Unlimited) ==> result.commands == 1 * unit.commands
+    ensures (!is_some(size) || some_val(size) == Size::One || some_val(size) == Size::Unlimited) ==> result.reviews == 1 * unit.reviews
+    ensures (!is_some(size) || some_val(size) == Size::One || some_val(size) == Size::Unlimited) ==> result.checks == 1 * unit.checks
+{
+    let times: i64 = size_times(size);
+    return Limits {
+        time_minutes: times * unit.time_minutes,
+        delegations: times * unit.delegations,
+        commands: times * unit.commands,
+        reviews: times * unit.reviews,
+        checks: times * unit.checks,
+    };
+}
+
+fn max_limit(a: i64, b: i64) -> i64
+    ensures a >= b ==> result == a
+    ensures a < b ==> result == b
+{
+    if a >= b { return a; }
+    return b;
+}
+
+// Some(old limits) still reports a change when first switching to unlimited.
+pub fn raised(state: BState, unlimited: bool, limits: Limits, unit: Unit, size: Size) -> Option<Limits>
+    requires -1000000000000 <= unit.time_minutes && unit.time_minutes <= 1000000000000 && -1000000000000 <= unit.delegations
+        && unit.delegations <= 1000000000000 && -1000000000000 <= unit.commands && unit.commands <= 1000000000000
+        && -1000000000000 <= unit.reviews && unit.reviews <= 1000000000000 && -1000000000000 <= unit.checks && unit.checks <= 1000000000000
+    ensures (!is_some(result)) == (!(state != BState::Closed && size != Size::One) || (size == Size::Unlimited && unlimited)
+        || (size == Size::Two && limits.time_minutes >= 2 * unit.time_minutes && limits.delegations >= 2 * unit.delegations
+        && limits.commands >= 2 * unit.commands && limits.reviews >= 2 * unit.reviews && limits.checks >= 2 * unit.checks)
+        || (size == Size::Four && limits.time_minutes >= 4 * unit.time_minutes && limits.delegations >= 4 * unit.delegations
+        && limits.commands >= 4 * unit.commands && limits.reviews >= 4 * unit.reviews && limits.checks >= 4 * unit.checks)
+        || (size == Size::Eight && limits.time_minutes >= 8 * unit.time_minutes && limits.delegations >= 8 * unit.delegations
+        && limits.commands >= 8 * unit.commands && limits.reviews >= 8 * unit.reviews && limits.checks >= 8 * unit.checks))
+    ensures is_some(result) && size == Size::Unlimited ==> some_val(result).time_minutes == limits.time_minutes
+    ensures is_some(result) && size == Size::Unlimited ==> some_val(result).delegations == limits.delegations
+    ensures is_some(result) && size == Size::Unlimited ==> some_val(result).commands == limits.commands
+    ensures is_some(result) && size == Size::Unlimited ==> some_val(result).reviews == limits.reviews
+    ensures is_some(result) && size == Size::Unlimited ==> some_val(result).checks == limits.checks
+    ensures is_some(result) && size == Size::Two && limits.time_minutes >= 2 * unit.time_minutes
+        ==> some_val(result).time_minutes == limits.time_minutes
+    ensures is_some(result) && size == Size::Two && limits.time_minutes < 2 * unit.time_minutes
+        ==> some_val(result).time_minutes == 2 * unit.time_minutes
+    ensures is_some(result) && size == Size::Two && limits.delegations >= 2 * unit.delegations ==> some_val(result).delegations == limits.delegations
+    ensures is_some(result) && size == Size::Two && limits.delegations < 2 * unit.delegations ==> some_val(result).delegations == 2 * unit.delegations
+    ensures is_some(result) && size == Size::Two && limits.commands >= 2 * unit.commands ==> some_val(result).commands == limits.commands
+    ensures is_some(result) && size == Size::Two && limits.commands < 2 * unit.commands ==> some_val(result).commands == 2 * unit.commands
+    ensures is_some(result) && size == Size::Two && limits.reviews >= 2 * unit.reviews ==> some_val(result).reviews == limits.reviews
+    ensures is_some(result) && size == Size::Two && limits.reviews < 2 * unit.reviews ==> some_val(result).reviews == 2 * unit.reviews
+    ensures is_some(result) && size == Size::Two && limits.checks >= 2 * unit.checks ==> some_val(result).checks == limits.checks
+    ensures is_some(result) && size == Size::Two && limits.checks < 2 * unit.checks ==> some_val(result).checks == 2 * unit.checks
+    ensures is_some(result) && size == Size::Four && limits.time_minutes >= 4 * unit.time_minutes
+        ==> some_val(result).time_minutes == limits.time_minutes
+    ensures is_some(result) && size == Size::Four && limits.time_minutes < 4 * unit.time_minutes
+        ==> some_val(result).time_minutes == 4 * unit.time_minutes
+    ensures is_some(result) && size == Size::Four && limits.delegations >= 4 * unit.delegations ==> some_val(result).delegations == limits.delegations
+    ensures is_some(result) && size == Size::Four && limits.delegations < 4 * unit.delegations
+        ==> some_val(result).delegations == 4 * unit.delegations
+    ensures is_some(result) && size == Size::Four && limits.commands >= 4 * unit.commands ==> some_val(result).commands == limits.commands
+    ensures is_some(result) && size == Size::Four && limits.commands < 4 * unit.commands ==> some_val(result).commands == 4 * unit.commands
+    ensures is_some(result) && size == Size::Four && limits.reviews >= 4 * unit.reviews ==> some_val(result).reviews == limits.reviews
+    ensures is_some(result) && size == Size::Four && limits.reviews < 4 * unit.reviews ==> some_val(result).reviews == 4 * unit.reviews
+    ensures is_some(result) && size == Size::Four && limits.checks >= 4 * unit.checks ==> some_val(result).checks == limits.checks
+    ensures is_some(result) && size == Size::Four && limits.checks < 4 * unit.checks ==> some_val(result).checks == 4 * unit.checks
+    ensures is_some(result) && size == Size::Eight && limits.time_minutes >= 8 * unit.time_minutes
+        ==> some_val(result).time_minutes == limits.time_minutes
+    ensures is_some(result) && size == Size::Eight && limits.time_minutes < 8 * unit.time_minutes
+        ==> some_val(result).time_minutes == 8 * unit.time_minutes
+    ensures is_some(result) && size == Size::Eight && limits.delegations >= 8 * unit.delegations
+        ==> some_val(result).delegations == limits.delegations
+    ensures is_some(result) && size == Size::Eight && limits.delegations < 8 * unit.delegations
+        ==> some_val(result).delegations == 8 * unit.delegations
+    ensures is_some(result) && size == Size::Eight && limits.commands >= 8 * unit.commands ==> some_val(result).commands == limits.commands
+    ensures is_some(result) && size == Size::Eight && limits.commands < 8 * unit.commands ==> some_val(result).commands == 8 * unit.commands
+    ensures is_some(result) && size == Size::Eight && limits.reviews >= 8 * unit.reviews ==> some_val(result).reviews == limits.reviews
+    ensures is_some(result) && size == Size::Eight && limits.reviews < 8 * unit.reviews ==> some_val(result).reviews == 8 * unit.reviews
+    ensures is_some(result) && size == Size::Eight && limits.checks >= 8 * unit.checks ==> some_val(result).checks == limits.checks
+    ensures is_some(result) && size == Size::Eight && limits.checks < 8 * unit.checks ==> some_val(result).checks == 8 * unit.checks
+{
+    if state == BState::Closed || size == Size::One { return None; }
+    if size == Size::Unlimited {
+        if unlimited { return None; }
+        return Some(limits);
+    }
+    let scaled: Limits = opened_limits(unit, Some(size));
+    let next: Limits = Limits {
+        time_minutes: max_limit(limits.time_minutes,
+        scaled.time_minutes),
+        delegations: max_limit(limits.delegations,
+        scaled.delegations),
+        commands: max_limit(limits.commands,
+        scaled.commands),
+        reviews: max_limit(limits.reviews,
+        scaled.reviews),
+        checks: max_limit(limits.checks,
+        scaled.checks),
+    };
+    if next.time_minutes != limits.time_minutes || next.delegations != limits.delegations || next.commands != limits.commands || next.reviews != limits.reviews || next.checks != limits.checks { return Some(next); }
+    return None;
+}
+
+pub fn extended_limits(limits: Limits, unit: Unit, size: Option<Size>) -> Limits
+    requires -1000000000000 <= unit.time_minutes && unit.time_minutes <= 1000000000000 && -1000000000000 <= unit.delegations
+        && unit.delegations <= 1000000000000 && -1000000000000 <= unit.commands && unit.commands <= 1000000000000
+        && -1000000000000 <= unit.reviews && unit.reviews <= 1000000000000 && -1000000000000 <= unit.checks && unit.checks <= 1000000000000
+    requires -1000000000000 <= limits.time_minutes && limits.time_minutes <= 1000000000000 && -1000000000000 <= limits.delegations
+        && limits.delegations <= 1000000000000 && -1000000000000 <= limits.commands && limits.commands <= 1000000000000
+        && -1000000000000 <= limits.reviews && limits.reviews <= 1000000000000 && -1000000000000 <= limits.checks
+        && limits.checks <= 1000000000000
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.time_minutes == limits.time_minutes + 2 * unit.time_minutes
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.delegations == limits.delegations + 2 * unit.delegations
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.commands == limits.commands + 2 * unit.commands
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.reviews == limits.reviews + 2 * unit.reviews
+    ensures (is_some(size) && some_val(size) == Size::Two) ==> result.checks == limits.checks + 2 * unit.checks
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.time_minutes == limits.time_minutes + 4 * unit.time_minutes
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.delegations == limits.delegations + 4 * unit.delegations
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.commands == limits.commands + 4 * unit.commands
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.reviews == limits.reviews + 4 * unit.reviews
+    ensures (is_some(size) && some_val(size) == Size::Four) ==> result.checks == limits.checks + 4 * unit.checks
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.time_minutes == limits.time_minutes + 8 * unit.time_minutes
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.delegations == limits.delegations + 8 * unit.delegations
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.commands == limits.commands + 8 * unit.commands
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.reviews == limits.reviews + 8 * unit.reviews
+    ensures (is_some(size) && some_val(size) == Size::Eight) ==> result.checks == limits.checks + 8 * unit.checks
+    ensures (!is_some(size) || some_val(size) == Size::One) ==> result.time_minutes == limits.time_minutes + 1 * unit.time_minutes
+    ensures (!is_some(size) || some_val(size) == Size::One) ==> result.delegations == limits.delegations + 1 * unit.delegations
+    ensures (!is_some(size) || some_val(size) == Size::One) ==> result.commands == limits.commands + 1 * unit.commands
+    ensures (!is_some(size) || some_val(size) == Size::One) ==> result.reviews == limits.reviews + 1 * unit.reviews
+    ensures (!is_some(size) || some_val(size) == Size::One) ==> result.checks == limits.checks + 1 * unit.checks
+    ensures is_some(size) && some_val(size) == Size::Unlimited ==> result.time_minutes == limits.time_minutes
+    ensures is_some(size) && some_val(size) == Size::Unlimited ==> result.delegations == limits.delegations
+    ensures is_some(size) && some_val(size) == Size::Unlimited ==> result.commands == limits.commands
+    ensures is_some(size) && some_val(size) == Size::Unlimited ==> result.reviews == limits.reviews
+    ensures is_some(size) && some_val(size) == Size::Unlimited ==> result.checks == limits.checks
+{
+    match size {
+        Some(value) => {
+            if value == Size::Unlimited { return limits; }
+        }
+        None => {}
+    }
+    let scaled: Limits = opened_limits(unit, size);
+    return Limits {
+        time_minutes: limits.time_minutes + scaled.time_minutes,
+        delegations: limits.delegations + scaled.delegations,
+        commands: limits.commands + scaled.commands,
+        reviews: limits.reviews + scaled.reviews,
+        checks: limits.checks + scaled.checks,
+    };
+}
+
+pub fn raise_resettle(unlimited: bool, before: Limits, after: Limits, since: Option<i64>) -> bool
+    ensures result == (!unlimited && is_some(since) && after.time_minutes > before.time_minutes)
+{
+    return !unlimited && (match since { Some(_) => true, None => false }) && after.time_minutes > before.time_minutes;
+}
+
+pub fn decide_step(state: Option<BState>, choice: Choice) -> Decide
+    ensures (result == Decide::NotFound) == ((!is_some(state)))
+    ensures (result == Decide::NotHalted) == (!(!is_some(state)) && (some_val(state) != BState::Halted))
+    ensures (result == Decide::Extended) == (!(!is_some(state)) && !(some_val(state) != BState::Halted) && (choice == Choice::Extend))
+    ensures (result == Decide::Ended) == (!(!is_some(state)) && !(some_val(state) != BState::Halted) && !(choice == Choice::Extend))
+{
+    match state {
+        Some(value) => {
+            if value != BState::Halted { return Decide::NotHalted; }
+        }
+        None => { return Decide::NotFound; }
+    }
+    if choice == Choice::Extend { return Decide::Extended; }
+    return Decide::Ended;
+}
+
+// ECMAScript WhiteSpace and LineTerminator code points, encoded as UTF-8.
+fn space_at(t: str, i: usize) -> usize
+    requires i < len(t)
+    ensures result <= 3 && result <= len(t) - i
+    ensures (result == 1) == (t[i] == 32 || (t[i] >= 9 && t[i] <= 13))
+    ensures (t[i] >= 33 && t[i] <= 126) ==> result == 0
+{
+    let c: u8 = t[i];
+    if c == 32 || (c >= 9 && c <= 13) { return 1; }
+    if len(t) - i >= 2 && c == 194 && t[i + 1] == 160 { return 2; }
+    if len(t) - i >= 3 {
+        let d: u8 = t[i + 1];
+        let e: u8 = t[i + 2];
+        if (c == 225 && d == 154 && e == 128)
+            || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+            || (c == 226 && d == 129 && e == 159)
+            || (c == 227 && d == 128 && e == 128)
+            || (c == 239 && d == 187 && e == 191) { return 3; }
+    }
+    return 0;
+}
+
+// Track the last non-space byte and its UTF-16 length in a single scan.
+// An astral code point gets its second unit on its first continuation byte.
+pub fn text_span(t: str) -> Span
+    ensures result.lo <= result.hi && result.hi <= len(t)
+    ensures result.units <= len(t)
+    ensures (forall j in 0..len(t): t[j] >= 33 && t[j] <= 126) ==> result.lo == 0 && result.hi == len(t) && result.units == len(t)
+{
+    let mut lo: usize = 0;
+    let mut hi: usize = 0;
+    let mut i: usize = 0;
+    let mut units: usize = 0;
+    let mut through_end: usize = 0;
+    while i < len(t)
+        invariant lo <= i && hi <= i && i <= len(t)
+        invariant units <= through_end && through_end <= i
+        invariant hi == 0 ==> lo == i && units == 0 && through_end == 0
+        invariant hi > 0 ==> lo < hi
+        invariant (forall j in 0..len(t): t[j] >= 33 && t[j] <= 126) ==> lo == 0 && hi == i && units == i
+        decreases len(t) - i
+    {
+        let space: usize = space_at(t, i);
+        if space > 0 {
+            if hi == 0 { lo = lo + space; }
+            else { through_end = through_end + 1; }
+            i = i + space;
+        } else {
+            let c: u8 = t[i];
+            if c < 128 || c >= 192 {
+                through_end = through_end + 1;
+            } else if i > 0 && t[i - 1] >= 240 {
+                through_end = through_end + 1;
+            }
+            i = i + 1;
+            hi = i;
+            units = through_end;
+        }
+    }
+    if hi == 0 { return Span { lo: lo, hi: lo, units: 0 }; }
+    return Span { lo: lo, hi: hi, units: units };
+}
+
+pub fn valid_text(t: str) -> bool
+    ensures (forall j in 0..len(t): t[j] >= 33 && t[j] <= 126) ==> (result == (len(t) >= 1 && len(t) <= 300))
+{
+    let span: Span = text_span(t);
+    return span.units >= 1 && span.units <= 300;
+}
+
+fn utf16_at_most_300(t: str) -> bool
+    ensures (forall j in 0..len(t): t[j] < 128) ==> (result == (len(t) <= 300))
+{
+    let mut i: usize = 0;
+    let mut count: usize = 0;
+    while i < len(t)
+        invariant i <= len(t) && count <= 300
+        invariant (forall j in 0..len(t): t[j] < 128) ==> count == i
+        decreases len(t) - i
+    {
+        let c: u8 = t[i];
+        if c < 128 || c >= 192 { count = count + 1; }
+        if c >= 240 { count = count + 1; }
+        if count > 300 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn valid_lines(lines: Vec<String>, min: usize, max: usize) -> bool
+    ensures result ==> (min <= len(lines) && len(lines) <= max && (forall j in 0..len(lines): len(lines[j]) > 0))
+    ensures len(lines) == 0 ==> (result == (min == 0))
+    ensures (min <= len(lines) && len(lines) <= max && (forall j in 0..len(lines): len(lines[j]) >= 1 && len(lines[j]) <= 300
+        && (forall k in 0..len(lines[j]): lines[j][k] >= 33 && lines[j][k] <= 126))) ==> result
+{
+    if len(lines) < min || len(lines) > max { return false; }
+    let mut i: usize = 0;
+    while i < len(lines)
+        invariant i <= len(lines)
+        invariant forall j in 0..i64(i): len(lines[j]) > 0
+        decreases len(lines) - i
+    {
+        if !valid_text(vec_get::<String>(lines, i)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn same(t: str, word: str) -> bool
+    ensures result == string_eq(t, word)
+{
+    return string_eq(t, word);
+}
+
+fn verify_status(t: str) -> bool
+    ensures result == (same(t, "planned") || same(t, "done") || same(t, "skipped"))
+{
+    return same(t, "planned") || same(t, "done") || same(t, "skipped");
+}
+
+fn card_state(t: str) -> bool
+    ensures result == (same(t, "working") || same(t, "done") || same(t, "waiting-user") || same(t, "blocked"))
+{
+    return same(t, "working") || same(t, "done") || same(t, "waiting-user") || same(t, "blocked");
+}
+
+// The host provides found=false for a missing or closed budget.
+pub fn check_card(found: bool, deliverable: Option<String>, done: Vec<String>, targets: Targets, verify: Vec<Verify>, conflicts: Vec<String>, state_text: Option<String>) -> CardErr
+    ensures (result == CardErr::Missing) == !found
+    ensures found && !is_some(deliverable) ==> result == CardErr::Deliverable
+    ensures result == CardErr::Fine ==> (found && is_some(deliverable) && 1 <= len(done) && len(done) <= 5 && len(verify) <= 5 && len(conflicts) <= 5)
+    ensures result == CardErr::Fine && targets.present ==> (targets.confirmed >= 0 && targets.candidate >= 0 && targets.unknown >= 0)
+    ensures found && is_some(deliverable) && len(some_val(deliverable)) >= 1 && len(some_val(deliverable)) <= 300
+        && (forall k in 0..len(some_val(deliverable)): some_val(deliverable)[k] >= 33 && some_val(deliverable)[k] <= 126) && (len(done) == 0 || len(done) > 5) ==> result == CardErr::DoneLines
+    ensures found && is_some(deliverable) && len(some_val(deliverable)) >= 1 && len(some_val(deliverable)) <= 300
+        && (forall k in 0..len(some_val(deliverable)): some_val(deliverable)[k] >= 33 && some_val(deliverable)[k] <= 126)
+        && len(done) >= 1 && len(done) <= 5 && (forall j in 0..len(done): len(done[j]) >= 1 && len(done[j]) <= 300 && (forall k in 0..len(done[j]): done[j][k] >= 33 && done[j][k] <= 126))
+        && targets.present && (targets.confirmed < 0 || targets.candidate < 0 || targets.unknown < 0) ==> result == CardErr::TargetsBad
+    ensures found && is_some(deliverable) && len(some_val(deliverable)) >= 1 && len(some_val(deliverable)) <= 300
+        && (forall k in 0..len(some_val(deliverable)): some_val(deliverable)[k] >= 33 && some_val(deliverable)[k] <= 126)
+        && len(done) >= 1 && len(done) <= 5 && (forall j in 0..len(done): len(done[j]) >= 1 && len(done[j]) <= 300 && (forall k in 0..len(done[j]): done[j][k] >= 33 && done[j][k] <= 126))
+        && !targets.present && len(verify) > 5 ==> result == CardErr::VerifyBad
+    ensures found && is_some(deliverable) && len(some_val(deliverable)) >= 1 && len(some_val(deliverable)) <= 300
+        && (forall k in 0..len(some_val(deliverable)): some_val(deliverable)[k] >= 33 && some_val(deliverable)[k] <= 126)
+        && len(done) >= 1 && len(done) <= 5 && (forall j in 0..len(done): len(done[j]) >= 1 && len(done[j]) <= 300 && (forall k in 0..len(done[j]): done[j][k] >= 33 && done[j][k] <= 126))
+        && !targets.present && len(verify) == 0 && len(conflicts) > 5 ==> result == CardErr::Conflicts
+    ensures found && is_some(deliverable) && len(some_val(deliverable)) >= 1 && len(some_val(deliverable)) <= 300
+        && (forall k in 0..len(some_val(deliverable)): some_val(deliverable)[k] >= 33 && some_val(deliverable)[k] <= 126)
+        && len(done) >= 1 && len(done) <= 5 && (forall j in 0..len(done): len(done[j]) >= 1 && len(done[j]) <= 300 && (forall k in 0..len(done[j]): done[j][k] >= 33 && done[j][k] <= 126))
+        && !targets.present && len(verify) == 0 && len(conflicts) == 0
+        && is_some(state_text) && !(string_eq(some_val(state_text), "working") || string_eq(some_val(state_text), "done") || string_eq(some_val(state_text), "waiting-user") || string_eq(some_val(state_text), "blocked")) ==> result == CardErr::StateBad
+    ensures found && is_some(deliverable) && len(some_val(deliverable)) >= 1 && len(some_val(deliverable)) <= 300
+        && (forall k in 0..len(some_val(deliverable)): some_val(deliverable)[k] >= 33 && some_val(deliverable)[k] <= 126)
+        && len(done) >= 1 && len(done) <= 5 && (forall j in 0..len(done): len(done[j]) >= 1 && len(done[j]) <= 300 && (forall k in 0..len(done[j]): done[j][k] >= 33 && done[j][k] <= 126))
+        && !targets.present && len(verify) == 0 && len(conflicts) == 0
+        && !is_some(state_text) ==> result == CardErr::Fine
+{
+    if !found { return CardErr::Missing; }
+    match deliverable {
+        Some(text) => { if !valid_text(text) { return CardErr::Deliverable; } }
+        None => { return CardErr::Deliverable; }
+    }
+    if !valid_lines(done, 1, 5) { return CardErr::DoneLines; }
+    if targets.present {
+        if targets.confirmed < 0 || targets.candidate < 0 || targets.unknown < 0 { return CardErr::TargetsBad; }
+        match targets.note {
+            Some(note) => { if !utf16_at_most_300(note) { return CardErr::TargetsBad; } }
+            None => {}
+        }
+    }
+    if len(verify) > 5 { return CardErr::VerifyBad; }
+    let mut i: usize = 0;
+    while i < len(verify)
+        invariant i <= len(verify) && len(verify) <= 5 && 1 <= len(done) && len(done) <= 5
+        decreases len(verify) - i
+    {
+        if !valid_text(vec_get::<Verify>(verify, i).label) { return CardErr::VerifyBad; }
+        match vec_get::<Verify>(verify, i).status {
+            Some(status) => { if !verify_status(status) { return CardErr::VerifyBad; } }
+            None => { return CardErr::VerifyBad; }
+        }
+        i = i + 1;
+    }
+    if !valid_lines(conflicts, 0, 5) { return CardErr::Conflicts; }
+    match state_text {
+        Some(state) => { if !card_state(state) { return CardErr::StateBad; } }
+        None => {}
+    }
+    return CardErr::Fine;
+}
