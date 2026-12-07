@@ -1,1 +1,1 @@
-{"stage": "type", "code": "inout_argument", "line": 6}
+{"run": {"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["3"], "alloc_balance": true}}

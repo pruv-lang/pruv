@@ -1,7 +1,25 @@
-// spec: R-6g9-12 reject
-struct P { a: i64, b: i64 }
+// spec: R-6g9-12 accept
+// An inout Vec parameter is a swap place (an owned Vec<T> can be replaced whole, as Rust std::mem::swap allows):
+// after the swap the parameter holds the local's old value and the local holds the parameter's old value.
+pub struct P { a: i64, b: i64 }
 
-fn reset(inout v: Vec<P>) -> () ! alloc {
+fn reset(inout v: Vec<P>) -> i64 ! alloc
+  ensures len(v) == 1 && result == len(old(v))
+{
   let mut t: Vec<P> = vec_new::<P>();
+  t = vec_push::<P>(move t, P { a: 7, b: 8 });
   swap(inout v, inout t);
+  return len(t);
+}
+
+pub fn run(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 100
+{
+  let mut v: Vec<P> = vec_new::<P>();
+  for i in 0..n invariant len(v) == i {
+    v = vec_push::<P>(move v, P { a: i, b: 0 });
+  }
+  let k: i64 = reset(inout v);
+  let first: i64 = if vec_get::<P>(v, 0).a == 7 { 700 } else { 0 };
+  return k * 10 + len(v) + first;
 }

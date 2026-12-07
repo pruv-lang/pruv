@@ -1,3 +1,4 @@
+// spec: R-6e-33 accept
 struct D { n: i64, tag: String }
 struct Boxed { v: Vec<D>, sibling: i64 }
 

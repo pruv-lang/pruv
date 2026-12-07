@@ -3631,14 +3631,15 @@ borrowed value is live.
     allocation balance match the Rust backend.
   - Tests: [scalars, `[u8]` locals, `inout` parameters, struct fields, whole structs, `String`](tests/spec/lgaps5_mem.pruv),
     [a program's own `swap` / `replace` win](tests/spec/lgaps5_user_mem.pruv),
-    [the old value read in place, an old struct passed on](tests/spec/lgaps5_mem_use.pruv);
+    [the old value read in place, an old struct passed on](tests/spec/lgaps5_mem_use.pruv),
+    [an `inout` `Vec` parameter swapped with a local](tests/spec/lgaps5_swap_vec_param.pruv);
     rejects [a place swapped with itself](tests/spec/lgaps5_swap_alias.pruv),
     [the same field twice](tests/spec/lgaps5_swap_overlap.pruv),
     [a `replace` value that reads the place](tests/spec/lgaps5_replace_alias.pruv),
     [an immutable local](tests/spec/lgaps5_swap_immutable.pruv),
     [places of two types](tests/spec/lgaps5_swap_types.pruv),
     [a fixed-length array](tests/spec/lgaps5_replace_fixed.pruv),
-    [an `inout` `Vec` parameter](tests/spec/lgaps5_swap_vec_param.pruv),
+    [a wrong length fact after swapping an `inout` `Vec` parameter](tests/spec/lgaps5_swap_vec_param_fact.pruv),
     [a wrong fact about the `replace` result](tests/spec/lgaps5_replace_fact.pruv),
     [a wrong fact after `swap`](tests/spec/lgaps5_swap_fact.pruv),
     [a refined local out of range after `replace`](tests/spec/lgaps5_replace_refine.pruv) and
@@ -3651,13 +3652,13 @@ borrowed value is live.
     [a refined element out of range](tests/spec/lgaps8_replace_index_refine.pruv),
     [a live view of the array](tests/spec/lgaps8_replace_index_view.pruv) and
     [elements of two arrays](tests/spec/lgaps8_swap_index_arrays.pruv);
-    `Vec` element places [`Vec<i64>`, `Vec<bool>` and an `inout` parameter](tests/spec/lgaps14_vec_mem.pruv), rejects
+    `Vec` element places [`Vec<i64>`, `Vec<bool>` and an `inout` parameter](tests/spec/lgaps14_vec_mem.pruv),
+    [a `Vec<String>` element](tests/spec/lgaps14_vec_replace_elem.pruv), rejects
     [indexes not proven different](tests/spec/lgaps14_vec_swap_alias.pruv),
     [one element twice](tests/spec/lgaps14_vec_swap_same.pruv),
     [index out of range](tests/spec/lgaps14_vec_replace_oob.pruv),
     [a `replace` value that reads the `Vec`](tests/spec/lgaps14_vec_replace_alias.pruv),
-    [elements of two `Vec`s](tests/spec/lgaps14_vec_swap_two.pruv),
-    [a `Vec<String>` element](tests/spec/lgaps14_vec_replace_elem.pruv) and
+    [elements of two `Vec`s](tests/spec/lgaps14_vec_swap_two.pruv) and
     [an immutable `Vec`](tests/spec/lgaps14_vec_replace_immutable.pruv).
 
 - R-6g9-13 **Total view length of a list (4.4k-VS, L-gaps 6).** `vec_views_len::<ref T>(parts, k)` with `T` the

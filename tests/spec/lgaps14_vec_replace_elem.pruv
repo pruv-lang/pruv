@@ -1,7 +1,13 @@
-// spec: R-6g9-12 reject
-// L-gaps 14 (P10-M1): only a Vec<i64> / Vec<bool> element is a replace place; a Vec<String> element is not.
-fn put(s: String) -> String ! alloc {
+// spec: R-6g9-12 accept
+// GAPFIX-5b: a Vec<String> element is a replace place; the old element is returned and the new one is moved in.
+fn put(take s: String) -> String ! alloc {
   let mut v: Vec<String> = vec_new::<String>();
-  v = vec_push::<String>(move v, string_new());
-  return replace(inout v[0], move s);
+  v = vec_push::<String>(move v, string_from("old"));
+  let r: String = replace(inout v[0], move s);
+  return move r;
+}
+
+pub fn run() -> i64 ! alloc {
+  let r: String = put(string_from("new!"));
+  return len(r);
 }
