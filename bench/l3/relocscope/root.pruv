@@ -1,0 +1,458 @@
+// LMAP-TT: the decision half of Lair 813f560de src/backend/project-relocate/scope.ts, front part (validateRelocateTarget
+// verdict order, countWithin, worktreeInside, relocateScope, the pick part of checkRelocateInside), ported from
+// hand/relocscope.rs with the same structure. The host keeps the filesystem calls, the WireError texts, the deps closures
+// and validateProjectFolders. within_path / map_path are bench/l3/relocrows' functions, copied unchanged with the
+// private functions they call (they stay as they were: i64 byte walks of the old shape; not re-ported here).
+
+// ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
+// Path separator of one OS: '/' everywhere, '\' too on Windows.
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// ------------------------------------------------------------------ node:path posix, the parts map.ts uses
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
+fn resolve_abs(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, false, inout lo, inout hi);
+  let out: String = string_from("/");
+  return push_spans(move out, p, lo, hi);
+}
+
+// posix.normalize.
+fn normalize(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 2
+{
+  if len(p) == 0 {
+    return string_from(".");
+  }
+  let abs: bool = p[0] == 47;
+  let trailing: bool = p[len(p) - 1] == 47;
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, !abs, inout lo, inout hi);
+  if len(lo) == 0 {
+    if abs {
+      return string_from("/");
+    }
+    if trailing {
+      return string_from("./");
+    }
+    return string_from(".");
+  }
+  let mut out: String = string_new();
+  if abs {
+    out = string_from("/");
+  }
+  out = push_spans(move out, p, lo, hi);
+  if trailing {
+    out = string_push_str(move out, "/");
+  }
+  return move out;
+}
+
+// posix.join(to, part) for a non-empty part.
+fn join(to: str, part: str) -> String ! alloc
+  requires len(to) <= 1000000 && len(part) <= 2000000
+{
+  if len(to) == 0 {
+    return normalize(part);
+  }
+  let mut joined: String = string_from(to);
+  joined = string_push_str(move joined, "/");
+  joined = string_push_str(move joined, part);
+  return normalize(string_to_str(joined));
+}
+
+// ------------------------------------------------------------------ project-relocate/map.ts createPathMap (posix)
+// Where path moves when the project folder `from` moves to `to`; a path outside `from` stays as it is.
+// A `from` that is not absolute would resolve against process.cwd(); the port keeps the path (KD-1).
+pub fn map_path(from: str, to: str, path: str) -> String ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(path) <= 1000000
+  ensures len(path) == 0 || path[0] != 47 ==> len(result) == len(path)
+{
+  if len(path) == 0 || path[0] != 47 || len(from) == 0 || from[0] != 47 {
+    return string_from(path);
+  }
+  let rf: String = resolve_abs(from);
+  let rp: String = resolve_abs(path);
+  let a: str = string_to_str(rf);
+  let b: str = string_to_str(rp);
+  if len(a) == len(b) && eq_range(a, 0, b, 0, len(a)) {
+    return string_from(to);
+  }
+  // withinKey: b starts with a + '/' (a itself when it is the root).
+  let mut start: i64 = len(a) + 1;
+  if len(a) == 1 {
+    start = 1;
+  }
+  if len(b) < start || (len(a) > 1 && (!eq_range(a, 0, b, 0, len(a)) || b[len(a)] != 47)) {
+    return string_from(path);
+  }
+  // escapes(): a part starting "..\" counts as leaving the folder on posix too (accident kept, KD-2).
+  if len(b) >= start + 3 && b[start] == 46 && b[start + 1] == 46 && b[start + 2] == 92 {
+    return string_from(path);
+  }
+  if !is_char_boundary(b, start) {
+    return string_from(path);
+  }
+  return join(to, subview(b, start, len(b)));
+}
+
+
+// ------------------------------------------------------------------ path-compare.ts withinPath (posix, allowSame)
+// withinKey(rootKey, pathKey, true, posix) (bench/l3/pathcmp within_key, the posix arm).
+fn within_key(r: str, p: str) -> bool
+  ensures (len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> result
+  ensures result && !(len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> len(r) < len(p)
+{
+  if string_eq(r, p) {
+    return true;
+  }
+  let n: i64 = len(r);
+  if n > 0 && r[n - 1] == 47 {
+    return n <= len(p) && eq_range(p, 0, r, 0, n);
+  }
+  return n < len(p) && eq_range(p, 0, r, 0, n) && p[n] == 47;
+}
+
+// withinPath(from, key) on posix. A relative or empty side would resolve against process.cwd(); the port says
+// "not inside" (KD-1, the same rule as map_path's KD-1).
+fn within_path(from: str, key: str) -> bool ! alloc
+  requires len(from) <= 1000000 && len(key) <= 1000000
+  ensures (len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47) ==> !result
+{
+  if len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47 {
+    return false;
+  }
+  let rf: String = resolve_abs(from);
+  let rk: String = resolve_abs(key);
+  return within_key(string_to_str(rf), string_to_str(rk));
+}
+
+// ------------------------------------------------------------------ scope.ts (front part)
+// A path over 1 MB counts as outside (map_path's bound, relocrows README G1); the hand fn does the same.
+fn within(from: str, key: str) -> bool ! alloc
+  requires len(from) <= 1000000
+{
+  return len(key) <= 1000000 && within_path(from, key);
+}
+
+pub enum TargetBad { Linked, Same, OtherProject, Nested }
+pub struct Proj { id: String, path: String }
+
+// validateRelocateTarget after the host's projectFolder / resolve / canonicalPath: samePath is byte equality (posix; the
+// host passes NFC texts on darwin), so the order is Linked, Same, OtherProject, Nested.
+pub fn target_verdict(project_id: str, from: str, given: str, real: str, canonical: str, projects: Vec<Proj>) -> Option<TargetBad> ! alloc
+  requires len(from) <= 1000000 && len(canonical) <= 1000000
+{
+  if !string_eq(real, given) {
+    return Some(TargetBad::Linked);
+  }
+  if string_eq(from, canonical) {
+    return Some(TargetBad::Same);
+  }
+  let mut i: usize = 0;
+  while i < len(projects)
+    invariant i <= len(projects)
+    decreases len(projects) - i
+  {
+    if !string_eq(project_id, vec_get::<Proj>(projects, i).id) && string_eq(vec_get::<Proj>(projects, i).path, canonical) {
+      return Some(TargetBad::OtherProject);
+    }
+    i = i + 1;
+  }
+  if within(from, canonical) || within(canonical, from) {
+    return Some(TargetBad::Nested);
+  }
+  return None;
+}
+
+// countWithin over one list ('' = absent).
+pub fn count_within(from: str, paths: Vec<String>) -> usize ! alloc
+  requires len(from) <= 1000000
+  ensures result <= len(paths)
+{
+  let mut count: usize = 0;
+  let mut i: usize = 0;
+  while i < len(paths)
+    invariant i <= len(paths) && count <= i
+    decreases len(paths) - i
+  {
+    if len(vec_get::<String>(paths, i)) > 0 && within(from, vec_get::<String>(paths, i)) {
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  return count;
+}
+
+pub enum WtKind { Worktree, Copy }
+pub struct Sess { id: String, project_id: String, project_path: String, worktree: Option<usize> }
+pub struct WriteRoot { owner: usize, root: String }
+pub struct Wt {
+  id: String, source_root: String, dir: String, prep_root: Option<String>, managed_dir: Option<String>,
+  removed: bool, kind: WtKind,
+}
+pub struct ScopeOut { session_ids: Vec<usize>, rewritten: usize, delegations: usize, inside: Vec<usize>, git_roots: Vec<usize> }
+
+fn opt_within(from: str, root: Option<String>) -> bool ! alloc
+  requires len(from) <= 1000000
+{
+  match root {
+    Some(r) => { return within(from, r); },
+    None => { return false; },
+  }
+}
+
+// A worktree record with sourceRoot / prepRoot / dir / managedDir inside `from`.
+fn worktree_inside(from: str, record: ref Wt) -> bool ! alloc
+  requires len(from) <= 1000000
+{
+  return within(from, record.source_root) || within(from, record.dir)
+    || opt_within(from, record.prep_root) || opt_within(from, record.managed_dir);
+}
+
+// A session id with its row index: a comparator cannot capture the session list (GAPFIX5-C1), so the ids travel with
+// the index (hand and Pruv alike).
+struct IdKey { id: String, index: usize }
+
+fn by_id(a: IdKey, b: IdKey) -> i64 {
+  return str_cmp(a.id, b.id);
+}
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+// relocateScope without the eleven other counts: affected sessions (indices sorted by id), rewritten, write delegations
+// inside `from`, the worktrees inside `from` and the Git roots (first-seen sourceRoot of live kind-worktree records
+// inside `from`).
+pub fn relocate_scope(project_id: str, from: str, to: str, sessions: Vec<Sess>, roots: Vec<WriteRoot>, worktrees: Vec<Wt>) -> ScopeOut ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000
+{
+  let mut inside: Vec<usize> = vec_new::<usize>();
+  let mut k: usize = 0;
+  while k < len(worktrees)
+    invariant k <= len(worktrees) && len(inside) <= k
+    decreases len(worktrees) - k
+  {
+    if worktree_inside(from, vec_get::<Wt>(worktrees, k)) {
+      inside = vec_push::<usize>(move inside, k);
+    }
+    k = k + 1;
+  }
+  let mut keys: Vec<IdKey> = vec_new::<IdKey>();
+  let mut rewritten: usize = 0;
+  let mut i: usize = 0;
+  while i < len(sessions)
+    invariant i <= len(sessions) && len(keys) <= i && rewritten <= i
+    decreases len(sessions) - i
+  {
+    let mut source_inside: bool = false;
+    match vec_get::<Sess>(sessions, i).worktree {
+      Some(w) => {
+        if w < len(worktrees) {
+          source_inside = within(from, vec_get::<Wt>(worktrees, w).source_root);
+        }
+      },
+      None => {},
+    }
+    let moved: bool = within(from, vec_get::<Sess>(sessions, i).project_path);
+    let affected: bool = string_eq(vec_get::<Sess>(sessions, i).project_id, project_id) || moved
+      || within(to, vec_get::<Sess>(sessions, i).project_path) || source_inside;
+    if affected {
+      keys = vec_push::<IdKey>(move keys, IdKey { id: copy_text(vec_get::<Sess>(sessions, i).id), index: i });
+      if moved {
+        rewritten = rewritten + 1;
+      }
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<IdKey>(inout keys, by_id);
+  let mut session_ids: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout session_ids, i64(len(keys)));
+  let mut j: usize = 0;
+  while j < len(keys)
+    invariant j <= len(keys) && len(session_ids) == j
+    decreases len(keys) - j
+  {
+    session_ids = vec_push::<usize>(move session_ids, vec_get::<IdKey>(keys, j).index);
+    j = j + 1;
+  }
+  let mut delegations: usize = 0;
+  let mut r: usize = 0;
+  while r < len(roots)
+    invariant r <= len(roots) && delegations <= r
+    decreases len(roots) - r
+  {
+    if within(from, vec_get::<WriteRoot>(roots, r).root) {
+      delegations = delegations + 1;
+    }
+    r = r + 1;
+  }
+  let mut git_roots: Vec<usize> = vec_new::<usize>();
+  let mut n: usize = 0;
+  while n < len(inside)
+    invariant n <= len(inside)
+    decreases len(inside) - n
+  {
+    let at: usize = vec_get::<usize>(inside, n);
+    if at < len(worktrees) && !vec_get::<Wt>(worktrees, at).removed && vec_get::<Wt>(worktrees, at).kind == WtKind::Worktree
+      && within(from, vec_get::<Wt>(worktrees, at).source_root) {
+      let mut seen: bool = false;
+      let mut g: usize = 0;
+      while g < len(git_roots)
+        invariant g <= len(git_roots)
+        decreases len(git_roots) - g
+      {
+        let prev: usize = vec_get::<usize>(git_roots, g);
+        if prev < len(worktrees) && string_eq(vec_get::<Wt>(worktrees, prev).source_root, vec_get::<Wt>(worktrees, at).source_root) {
+          seen = true;
+        }
+        g = g + 1;
+      }
+      if !seen && len(git_roots) < 1099511627775 {
+        git_roots = vec_push::<usize>(move git_roots, at);
+      }
+    }
+    n = n + 1;
+  }
+  return ScopeOut { session_ids: move session_ids, rewritten: rewritten, delegations: delegations, inside: move inside, git_roots: move git_roots };
+}
+
+// checkRelocateInside, pick part: the texts inside `from` mapped to the new path, first-seen unique ('' = absent). The
+// host runs canonicalPath on each and throws on the first mismatch.
+pub fn inside_paths(from: str, to: str, paths: Vec<String>) -> Vec<String> ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000
+{
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(paths)
+    invariant i <= len(paths)
+    decreases len(paths) - i
+  {
+    if len(vec_get::<String>(paths, i)) > 0 && len(vec_get::<String>(paths, i)) <= 1000000 && within(from, vec_get::<String>(paths, i)) {
+      let mapped: String = map_path(from, to, vec_get::<String>(paths, i));
+      if !set_contains::<String>(seen, mapped) && len(out) < 1099511627775 && len(seen) < 1099511627775 {
+        let _f: bool = set_insert::<String>(inout seen, copy_text(mapped));
+        out = vec_push::<String>(move out, move mapped);
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// The stored extra folders mapped with the same map, for the host's validateProjectFolders. A path over 1 MB is kept.
+pub fn mapped_folders(from: str, to: str, stored: Vec<String>) -> Vec<String> ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(stored) <= 1000000
+  ensures len(result) == len(stored)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, i64(len(stored)));
+  let mut i: usize = 0;
+  while i < len(stored)
+    invariant i <= len(stored) && len(out) == i
+    decreases len(stored) - i
+  {
+    if len(vec_get::<String>(stored, i)) <= 1000000 {
+      out = vec_push::<String>(move out, map_path(from, to, vec_get::<String>(stored, i)));
+    } else {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(stored, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
