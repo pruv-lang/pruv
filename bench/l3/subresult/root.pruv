@@ -1,0 +1,556 @@
+pub enum TStatus { Running, Completed, Failed, Stopped }
+pub struct TurnRow { id: String, status: TStatus, no_parent_report: bool, completed_at: Option<String> }
+pub struct Rooms { head: usize, tail: usize }
+pub enum Kind { Done, Failed, Stopped, Unknown }
+pub struct CRow { id: String, delivered: bool, dropped: bool }
+pub enum QState { Pending, Waiting, Held, Done }
+pub struct QRow { id: String, state: QState, delivery: Vec<String> }
+pub struct Wt { dir: String, source_root: String, prep_root: Option<String>, project_id: Option<String> }
+pub struct Proj { id: String, path: String }
+pub struct Place { project_id: Option<String>, folder_id: Option<String> }
+pub struct PlaceReq { has_parent: bool, parent_found: bool, project_id: Option<String>, folder_id: Option<String>, worktree_iso: bool }
+pub struct ParentRow { folder_id: Option<String>, folder_known: bool, project_id: Option<String>, project_path: String }
+
+pub fn unreported_earlier(turns: Vec<TurnRow>, reported_turn: Option<String>, reported_at: Option<String>) -> Vec<usize> ! alloc
+  ensures len(result) <= len(turns)
+  ensures forall k in 0..len(result): result[k] + 1 < len(turns)
+  ensures forall k in 1..len(result): result[k - 1] > result[k]
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = len(turns);
+  if i > 0 { i = i - 1; }
+  while i > 0
+    invariant i <= len(turns) && len(out) <= len(turns) - i
+    invariant len(turns) > 0 ==> i < len(turns)
+    invariant forall k in 0..len(out): i <= out[k] && out[k] + 1 < len(turns)
+    invariant forall k in 1..len(out): out[k - 1] > out[k]
+    decreases i
+  {
+    i = i - 1;
+    let mut skipped: bool = false;
+    match reported_turn {
+      Some(id) => { skipped = string_eq(vec_get::<TurnRow>(turns, i).id, id); },
+      None => {},
+    }
+    if vec_get::<TurnRow>(turns, i).status == TStatus::Completed && !vec_get::<TurnRow>(turns, i).no_parent_report && !skipped {
+      let mut newer: bool = true;
+      match reported_at {
+        Some(at) => {
+          if len(at) != 0 {
+            newer = false;
+            match vec_get::<TurnRow>(turns, i).completed_at {
+              Some(completed) => { newer = str_cmp(completed, at) > 0; },
+              None => {},
+            }
+          }
+        },
+        None => {},
+      }
+      if newer { out = vec_push::<usize>(move out, i); }
+    }
+  }
+  return move out;
+}
+
+pub fn result_rooms(head_len: usize, tail_len: usize, limit: usize) -> Rooms
+  requires limit >= 2 && limit <= 1000000
+  ensures tail_len == 0 ==> result.head == limit && result.tail == 0
+  ensures tail_len != 0 ==> result.head + result.tail == limit - 2 && result.head <= head_len
+  ensures tail_len != 0 && tail_len >= (limit - 2) / 2 && head_len >= (limit - 1) / 2 ==> result.head == (limit - 1) / 2
+  ensures tail_len != 0 && head_len <= (limit - 1) / 2 ==> result.head == head_len
+  ensures tail_len != 0 && tail_len < (limit - 2) / 2 && head_len >= limit - 2 - tail_len ==> result.tail == tail_len
+{
+  if tail_len == 0 { return Rooms { head: limit, tail: 0 }; }
+  let room: usize = limit - 2;
+  let mut head: usize = room / 2 + room % 2;
+  if tail_len < room && room - tail_len > head { head = room - tail_len; }
+  if head_len < head { head = head_len; }
+  return Rooms { head: head, tail: room - head };
+}
+
+fn units(part: str) -> usize
+  ensures result <= len(part)
+{
+  let mut n: usize = 0;
+  for c in part.chars()
+    invariant n <= index(c)
+  {
+    n = n + 1;
+    if i64(c) >= 65536 { n = n + 1; }
+  }
+  return n;
+}
+
+pub fn clip(part: str, room: usize, cut: str) -> String ! alloc
+  requires len(part) + len(cut) <= 1000000
+  ensures len(result) <= len(part) + len(cut) + 4
+{
+  let size: usize = units(part);
+  if size <= room { return string_from(part); }
+  let mark: usize = units(cut) + 1;
+  let mut end: usize = 0;
+  if room >= mark { end = room - mark; }
+  else if mark - room < size { end = size - (mark - room); }
+  let mut used: usize = 0;
+  let mut offset: usize = 0;
+  let mut split: bool = false;
+  for c in part.chars()
+    invariant used <= index(c) && offset == index(c)
+  {
+    if used == end { break; }
+    used = used + 1;
+    if i64(c) >= 65536 {
+      if used == end { split = true; break; }
+      used = used + 1;
+      offset = offset + 4;
+    } else if i64(c) >= 2048 { offset = offset + 3; }
+    else if i64(c) >= 128 { offset = offset + 2; }
+    else { offset = offset + 1; }
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(part, i64(offset)) {
+    out = string_from(subview(part, 0, i64(offset)));
+  }
+  if split { out = string_push_str(move out, "�"); }
+  out = string_push_str(move out, "\n");
+  out = string_push_str(move out, cut);
+  return move out;
+}
+
+pub fn changed_paths(kind: Kind, has_worktree: bool, turn_paths: Vec<String>, earlier_paths: Vec<String>) -> Vec<String> ! alloc
+  requires len(turn_paths) + len(earlier_paths) <= 1000000
+  ensures !has_worktree ==> len(result) == 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if !has_worktree { return move out; }
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  if kind == Kind::Done {
+    let mut i: usize = 0;
+    while i < len(turn_paths)
+      invariant i <= len(turn_paths) && len(out) <= i && len(seen) <= i
+      decreases len(turn_paths) - i
+    {
+      let path: ref str = vec_get::<String>(turn_paths, i);
+      let fresh: bool = set_insert::<ref str>(inout seen, path);
+      if fresh { out = vec_push::<String>(move out, string_from(path)); }
+      i = i + 1;
+    }
+  }
+  let mut j: usize = 0;
+  while j < len(earlier_paths)
+    invariant j <= len(earlier_paths) && len(out) <= len(turn_paths) + j && len(seen) <= len(turn_paths) + j
+    decreases len(earlier_paths) - j
+  {
+    let path: ref str = vec_get::<String>(earlier_paths, j);
+    let fresh: bool = set_insert::<ref str>(inout seen, path);
+    if fresh { out = vec_push::<String>(move out, string_from(path)); }
+    j = j + 1;
+  }
+  return move out;
+}
+
+pub fn with_result(take existing: Vec<usize>, added: usize) -> Vec<usize> ! alloc
+  requires len(existing) < 1000000
+  ensures len(result) > 0 && result[len(result) - 1] == added
+{
+  return vec_push::<usize>(move existing, added);
+}
+
+pub fn drop_results(results: Vec<CRow>, removed_delivery: Vec<String>) -> Vec<bool> ! alloc
+  ensures len(result) == len(results)
+{
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(removed_delivery)
+    invariant i <= len(removed_delivery) && len(ids) <= i
+    decreases len(removed_delivery) - i
+  {
+    let fresh: bool = set_insert::<ref str>(inout ids, vec_get::<String>(removed_delivery, i));
+    i = i + 1;
+  }
+  let mut out: Vec<bool> = vec_new::<bool>();
+  let mut j: usize = 0;
+  while j < len(results)
+    invariant j <= len(results) && len(out) == j
+    decreases len(results) - j
+  {
+    let open: bool = !vec_get::<CRow>(results, j).delivered && !vec_get::<CRow>(results, j).dropped
+      && set_contains::<ref str>(ids, vec_get::<CRow>(results, j).id);
+    out = vec_push::<bool>(move out, open);
+    j = j + 1;
+  }
+  return move out;
+}
+
+pub fn hold_for_chain(queue: Vec<QRow>, items: Vec<String>) -> Vec<bool> ! alloc
+  ensures len(result) == len(queue)
+{
+  let mut ids: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(ids) <= i
+    decreases len(items) - i
+  {
+    let fresh: bool = set_insert::<ref str>(inout ids, vec_get::<String>(items, i));
+    i = i + 1;
+  }
+  let mut out: Vec<bool> = vec_new::<bool>();
+  let mut j: usize = 0;
+  while j < len(queue)
+    invariant j <= len(queue) && len(out) == j
+    decreases len(queue) - j
+  {
+    out = vec_push::<bool>(move out, set_contains::<ref str>(ids, vec_get::<QRow>(queue, j).id));
+    j = j + 1;
+  }
+  return move out;
+}
+
+fn within(dir: str, path: str) -> bool {
+  if string_eq(dir, "/") || string_eq(dir, path) { return true; }
+  let n: usize = len(dir);
+  if n >= len(path) || path[n] != 47 { return false; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(dir) && n < len(path)
+    decreases n - i
+  {
+    if dir[i] != path[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn containing(path: str, worktrees: Vec<Wt>) -> Option<usize>
+{
+  let mut found: Option<usize> = None;
+  let mut width: usize = 0;
+  let mut i: usize = 0;
+  while i < len(worktrees)
+    invariant i <= len(worktrees)
+    decreases len(worktrees) - i
+  {
+    if len(vec_get::<Wt>(worktrees, i).dir) > width && within(vec_get::<Wt>(worktrees, i).dir, path) {
+      found = Some(i);
+      width = len(vec_get::<Wt>(worktrees, i).dir);
+    }
+    i = i + 1;
+  }
+  return found;
+}
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+fn join_origin(current: str, take base: String, width: usize) -> String ! alloc {
+  let mut next: String = move base;
+  let mut start: usize = width;
+  if start < len(current) {
+    if start == 1 && !string_eq(next, "/") && len(next) < 1000000 {
+      next = string_push_str(move next, "/");
+    }
+    if string_eq(next, "/") && current[start] == 47 { start = start + 1; }
+  }
+  if start <= len(current) && is_char_boundary(current, i64(start)) && len(next) + len(current) <= 1000000 {
+    next = string_push_str(move next, subview(current, i64(start), len(current)));
+  }
+  return move next;
+}
+
+pub fn origin_path(path: str, worktrees: Vec<Wt>) -> String ! alloc {
+  let mut current: String = string_from(path);
+  let mut hop: usize = 0;
+  while hop < 4
+    invariant hop <= 4
+    decreases 4 - hop
+  {
+    match containing(current, worktrees) {
+      None => { break; },
+      Some(i) => {
+        if i >= len(worktrees) { break; }
+        let next: String = match vec_get::<Wt>(worktrees, i).prep_root {
+          Some(prep) => copy_text(prep),
+          None => copy_text(vec_get::<Wt>(worktrees, i).source_root),
+        };
+        current = join_origin(current, move next, len(vec_get::<Wt>(worktrees, i).dir));
+      },
+    }
+    hop = hop + 1;
+  }
+  return move current;
+}
+
+fn project_index(projects: Vec<Proj>, id: str) -> Option<usize> {
+  if len(id) == 0 { return None; }
+  let mut i: usize = 0;
+  while i < len(projects)
+    invariant i <= len(projects)
+    decreases len(projects) - i
+  {
+    if string_eq(vec_get::<Proj>(projects, i).id, id) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+
+pub fn inherited_place(req: PlaceReq, parent: ParentRow, path: str, worktrees: Vec<Wt>, projects: Vec<Proj>, found_project: Option<usize>) -> Place ! alloc {
+  let mut place: Place = Place { project_id: None, folder_id: None };
+  if req.has_parent {
+    if !req.parent_found { return move place; }
+    let folder_missing: bool = match req.folder_id { Some(id) => false, None => true };
+    if folder_missing && parent.folder_known {
+      match parent.folder_id {
+        Some(id) => { if len(id) > 0 { place.folder_id = Some(copy_text(id)); } },
+        None => {},
+      }
+    }
+    match req.project_id { Some(id) => { return move place; }, None => {}, }
+    let mut inherited: Option<usize> = None;
+    match parent.project_id {
+      Some(id) => { inherited = project_index(projects, id); },
+      None => {},
+    }
+    let parent_origin: String = origin_path(parent.project_path, worktrees);
+    let origin: String = origin_path(path, worktrees);
+    if !string_eq(parent_origin, origin) {
+      match found_project {
+        Some(found) => {
+          if found < len(projects) {
+            let mut deeper: bool = true;
+            match inherited {
+              Some(p) => {
+                if p < len(projects) {
+                  deeper = within(vec_get::<Proj>(projects, p).path, vec_get::<Proj>(projects, found).path)
+                    && !within(vec_get::<Proj>(projects, found).path, vec_get::<Proj>(projects, p).path);
+                }
+              },
+              None => {},
+            }
+            if deeper {
+              place.project_id = Some(copy_text(vec_get::<Proj>(projects, found).id));
+              return move place;
+            }
+          }
+        },
+        None => {},
+      }
+    }
+    match inherited {
+      Some(p) => { if p < len(projects) { place.project_id = Some(copy_text(vec_get::<Proj>(projects, p).id)); } },
+      None => {},
+    }
+    return move place;
+  }
+  match req.project_id { Some(id) => { return move place; }, None => {}, }
+  let record: Option<usize> = containing(path, worktrees);
+  match record { None => { if !req.worktree_iso { return move place; } }, Some(i) => {}, }
+  match record {
+    Some(i) => {
+      if i < len(worktrees) {
+        match vec_get::<Wt>(worktrees, i).project_id {
+          Some(id) => {
+            match project_index(projects, id) { Some(p) => {
+              place.project_id = Some(copy_text(id));
+              return move place;
+            }, None => {}, }
+          },
+          None => {},
+        }
+      }
+    },
+    None => {},
+  }
+  match found_project {
+    Some(i) => { if i < len(projects) { place.project_id = Some(copy_text(vec_get::<Proj>(projects, i).id)); } },
+    None => {},
+  }
+  return move place;
+}
+
+pub enum ParentLink { Absent, Missing, Unavailable, User, Ai }
+
+pub fn parent_link_for(requested: bool, found: bool, temporary: bool, parent_run_as: bool, run_as: bool, by_ai: bool) -> ParentLink
+  ensures !requested ==> result == ParentLink::Absent
+  ensures requested && !found ==> result == ParentLink::Missing
+{
+  if !requested { return ParentLink::Absent; }
+  if !found { return ParentLink::Missing; }
+  if temporary || parent_run_as || run_as { return ParentLink::Unavailable; }
+  if by_ai { return ParentLink::Ai; }
+  return ParentLink::User;
+}
+
+pub struct Sections {
+  user_asked: bool, held: usize, first_held: Option<usize>, body: Kind,
+  shown: usize, more: usize, earlier: bool
+}
+
+pub fn result_sections(user_asked: bool, queue: Vec<QRow>, kind: Kind, changes: usize, earlier: bool) -> Sections
+  ensures result.shown <= 50 && result.shown + result.more == changes
+  ensures result.held <= len(queue)
+{
+  let mut held: usize = 0;
+  let mut first_held: Option<usize> = None;
+  let mut i: usize = 0;
+  while i < len(queue)
+    invariant held <= i && i <= len(queue)
+    decreases len(queue) - i
+  {
+    if vec_get::<QRow>(queue, i).state == QState::Held {
+      if held == 0 { first_held = Some(i); }
+      held = held + 1;
+    }
+    i = i + 1;
+  }
+  let mut shown: usize = 50;
+  if changes < shown { shown = changes; }
+  return Sections { user_asked: user_asked, held: held, first_held: first_held, body: kind,
+    shown: shown, more: changes - shown, earlier: earlier };
+}
+
+pub enum Approval { Ask, Workspace, Full }
+pub struct DeliveryRow { id: String, open: bool, index: usize, chain_count: usize, approval: Approval }
+pub struct SourceRow { has_source: bool, index: usize, ai: bool, chain_count: usize, approval: Approval }
+pub struct Origin { index: Option<usize>, approval: Approval, chain_count: usize }
+pub struct Start { origin: Option<usize>, approval: Approval, hold: bool }
+
+fn narrower(a: Approval, b: Approval) -> Approval {
+  if a == Approval::Ask || b == Approval::Ask { return Approval::Ask; }
+  if a == Approval::Workspace || b == Approval::Workspace { return Approval::Workspace; }
+  return Approval::Full;
+}
+
+pub fn delivery_origin(results: Vec<DeliveryRow>, batch_ids: Vec<String>) -> Origin ! alloc
+  ensures len(batch_ids) == 0 ==> result.approval == Approval::Full && result.chain_count == 0
+{
+  let mut out: Origin = Origin { index: None, approval: Approval::Full, chain_count: 0 };
+  let mut picked: bool = false;
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(batch_ids)
+    invariant i <= len(batch_ids) && len(seen) <= i
+    invariant i == 0 ==> out.approval == Approval::Full && out.chain_count == 0
+    decreases len(batch_ids) - i
+  {
+    let id: ref str = vec_get::<String>(batch_ids, i);
+    if set_insert::<ref str>(inout seen, id) {
+      let mut j: usize = 0;
+      while j < len(results)
+        invariant j <= len(results)
+        decreases len(results) - j
+      {
+        if string_eq(vec_get::<DeliveryRow>(results, j).id, id) {
+          if vec_get::<DeliveryRow>(results, j).open {
+            if !picked || vec_get::<DeliveryRow>(results, j).chain_count > out.chain_count {
+              out.index = Some(vec_get::<DeliveryRow>(results, j).index);
+              out.chain_count = vec_get::<DeliveryRow>(results, j).chain_count;
+              picked = true;
+            }
+            out.approval = narrower(out.approval, vec_get::<DeliveryRow>(results, j).approval);
+          }
+          break;
+        }
+        j = j + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return out;
+}
+
+pub fn delivery_start(
+  given: Option<usize>, first: Option<usize>, unknown: bool, sources: Vec<SourceRow>,
+  base: Approval, restart_matches: bool, session_approval: Approval, recorded: Approval,
+  results: Vec<DeliveryRow>, batch_ids: Vec<String>, already_held: bool, chain_limit: usize, consented: bool
+) -> Start ! alloc
+  ensures (already_held || consented) ==> !result.hold
+{
+  let result_origin: Origin = delivery_origin(results, batch_ids);
+  let mut fallback: Option<usize> = None;
+  let mut picked: bool = false;
+  let mut ai: bool = false;
+  let mut top: usize = 0;
+  let mut approval: Approval = base;
+  if restart_matches { approval = narrower(session_approval, recorded); }
+  let mut i: usize = 0;
+  while i < len(sources)
+    invariant i <= len(sources)
+    decreases len(sources) - i
+  {
+    if vec_get::<SourceRow>(sources, i).has_source && (!picked || (vec_get::<SourceRow>(sources, i).ai && (!ai || vec_get::<SourceRow>(sources, i).chain_count > top))) {
+      picked = true;
+      fallback = Some(vec_get::<SourceRow>(sources, i).index);
+      ai = vec_get::<SourceRow>(sources, i).ai;
+      top = vec_get::<SourceRow>(sources, i).chain_count;
+    }
+    approval = narrower(approval, vec_get::<SourceRow>(sources, i).approval);
+    i = i + 1;
+  }
+  let mut origin: Option<usize> = None;
+  if !unknown {
+    origin = match given {
+      Some(g) => Some(g),
+      None => match first {
+        Some(f) => Some(f),
+        None => match result_origin.index { Some(r) => Some(r), None => fallback },
+      },
+    };
+  }
+  approval = narrower(approval, result_origin.approval);
+  let has_result: bool = match result_origin.index { Some(p) => true, None => false };
+  let hold: bool = has_result && !already_held && result_origin.chain_count > chain_limit
+    && approval != Approval::Full && !consented;
+  return Start { origin: origin, approval: approval, hold: hold };
+}
+
+pub struct DelegationRow { id: String, turn_id: String, direct: bool, has_source: bool }
+pub struct OwnerRow { id: String, has_source: bool }
+pub struct Owners { owners: Vec<usize>, directs: Vec<usize>, unknown: bool }
+
+pub fn delegation_owners(ids: Vec<String>, delegations: Vec<DelegationRow>, turns: Vec<OwnerRow>) -> Owners ! alloc
+  ensures len(result.owners) <= len(turns) && len(result.directs) <= len(delegations)
+{
+  let mut wanted: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(wanted) <= i
+    decreases len(ids) - i
+  {
+    let fresh: bool = set_insert::<ref str>(inout wanted, vec_get::<String>(ids, i));
+    i = i + 1;
+  }
+  let mut turn_ids: HashSet<String> = set_new::<String>();
+  let mut directs: Vec<usize> = vec_new::<usize>();
+  let mut unknown: bool = false;
+  let mut j: usize = 0;
+  while j < len(delegations)
+    invariant j <= len(delegations) && len(turn_ids) <= j && len(directs) <= j
+    decreases len(delegations) - j
+  {
+    if set_contains::<ref str>(wanted, vec_get::<DelegationRow>(delegations, j).id) {
+      if !vec_get::<DelegationRow>(delegations, j).direct {
+        let fresh: bool = set_insert::<String>(inout turn_ids, copy_text(vec_get::<DelegationRow>(delegations, j).turn_id));
+      } else if vec_get::<DelegationRow>(delegations, j).has_source {
+        directs = vec_push::<usize>(move directs, j);
+      } else { unknown = true; }
+    }
+    j = j + 1;
+  }
+  let mut owners: Vec<usize> = vec_new::<usize>();
+  let mut owned: HashSet<String> = set_new::<String>();
+  let mut k: usize = 0;
+  while k < len(turns)
+    invariant k <= len(turns) && len(owners) <= k && len(owned) <= k
+    decreases len(turns) - k
+  {
+    if set_contains::<String>(turn_ids, vec_get::<OwnerRow>(turns, k).id) {
+      owners = vec_push::<usize>(move owners, k);
+      if vec_get::<OwnerRow>(turns, k).has_source {
+        let fresh: bool = set_insert::<String>(inout owned, copy_text(vec_get::<OwnerRow>(turns, k).id));
+      }
+    }
+    k = k + 1;
+  }
+  return Owners { owners: move owners, directs: move directs, unknown: unknown || len(owned) != len(turn_ids) };
+}
