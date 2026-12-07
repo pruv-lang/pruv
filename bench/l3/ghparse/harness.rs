@@ -6,6 +6,11 @@ mod sol;
 
 mod solution {
     use super::{hand, sol, WireCode};
+    // The LLVM entry record carries its own enum copy (sol::pruv_elements::SummaryKind).
+    #[cfg(llvm)]
+    use sol::pruv_elements as summary_abi;
+    #[cfg(not(llvm))]
+    use sol as summary_abi;
 
     macro_rules! map_enum {
         ($value:expr, $from:ident => $to:ident, $ty:ident { $($variant:ident),+ }) => {
@@ -67,7 +72,7 @@ mod solution {
         let values: Vec<_> = buckets.unwrap_or_default().iter().map(|&bucket| bucket.code()).collect();
         let r = sol::summarize_checks(&values, buckets.is_some());
         hand::Summary {
-            kind: map_enum!(r.kind, sol => hand, SummaryKind { Unknown, NoChecks, Fail, Pending, Cancel, Pass, SkipOnly }),
+            kind: map_enum!(r.kind, summary_abi => hand, SummaryKind { Unknown, NoChecks, Fail, Pending, Cancel, Pass, SkipOnly }),
             pass: r.pass, fail: r.fail, pending: r.pending, cancel: r.cancel, skip: r.skip, unknown: r.unknown,
         }
     }
