@@ -1,0 +1,1142 @@
+pub enum ActorKind { OwnerWindow, OwnerDevice, Participant, System, Anonymous }
+
+pub enum Via { Web, Desktop }
+
+pub enum LabelKind { Raw, PersonName, PersonAnon, DeviceId, DeviceAnon, ProjectId, ProjectAnon, Editor, Viewer, Yes, No, Whole, KeyKnown, KeyUnknown }
+
+pub enum ResultKind { Unrecognized, Completed, Failed, Stopped, Unknown }
+
+pub struct ProviderIn {
+  has_oidc: bool,
+  saved_issuer: String,
+  saved_revision: String,
+  saved_label: String,
+  domains: Vec<String>,
+  issuer: String,
+  client_id: String,
+  secret: String,
+  label: String,
+  domains_text: String,
+  form_for_matches: bool,
+}
+
+pub struct DeviceRow {
+  revoked: bool,
+  person: bool,
+  sign_in: bool,
+}
+
+pub struct ActorIn {
+  kind: ActorKind,
+  id: String,
+  via: Via,
+  actor_name: Option<String>,
+  device_name: Option<String>,
+  person_name: Option<String>,
+  project_name: Option<String>,
+}
+
+pub struct AuditIn {
+  person_name: Option<String>,
+  device_name: Option<String>,
+  project_name: Option<String>,
+  person_id: Option<String>,
+  device_id: Option<String>,
+  project_id: Option<String>,
+  from: Option<String>,
+  before: Option<String>,
+  to: Option<String>,
+  after: Option<String>,
+  role: Option<String>,
+  run: Option<String>,
+  changed: Option<String>,
+  reason: Option<String>,
+  result: Option<String>,
+}
+
+pub struct Label {
+  kind: LabelKind,
+  text: String,
+}
+
+pub struct ResultLabel {
+  kind: ResultKind,
+}
+
+pub enum LimitValue {
+  Unset,
+  Value(value: i64),
+  Bad,
+}
+
+pub enum ActorText {
+  Window,
+  Name(name: String),
+  DeviceId(id: String),
+  ParticipantId(id: String),
+  App,
+  UnknownBrowser,
+  UnknownDevice,
+}
+
+pub enum ActionLine {
+  RemoteEnable,
+  RemoteDisable,
+  DeviceRegister(device: Label),
+  DeviceRevoke(device: Label),
+  DeviceRevokeAll,
+  DeviceRename(device: Label),
+  DevicePermission(device: Label),
+  DeviceExpire(device: Label),
+  InviteDevice(person: Label),
+  InviteProject(project: Label),
+  InviteRevoke,
+  InviteUse,
+  RoleChange(person: Label, project: Label, from: Label, to: Label),
+  RoleChangeShort(person: Label, project: Label),
+  RunOn(person: Label, project: Label),
+  RunOff(person: Label, project: Label),
+  RunChanged(person: Label, project: Label),
+  PersonRemoveProject(person: Label, project: Label),
+  PersonRemove(person: Label),
+  IdentityBind(person: Label),
+  IdentityClear(person: Label),
+  PolicyChangeWith(changed: String),
+  PolicyChange,
+  OidcConfigure,
+  OidcUpdate,
+  OidcRemove,
+  SigninOk(person: Label),
+  SigninFailWith(reason: String),
+  SigninFail,
+  RunStart(person: Label, project: Label),
+  RunEndWith(person: Label, project: Label, result: ResultLabel),
+  RunEnd(person: Label, project: Label),
+  ShareCreate,
+  ShareRevoke,
+  ShareExpire,
+  ShareRemove,
+  Fallback(text: String),
+}
+
+// The six-character suffix always starts on a UTF-8 boundary.
+fn tail6_view(id: str) -> ref str from(id) {
+  let bytes: ref [u8] = str_bytes(id);
+  let mut start: usize = len(bytes);
+  let mut chars: usize = 0;
+  while start > 0 && chars < 6
+    invariant start <= len(bytes) && chars <= 6 && len(bytes) == len(id)
+    decreases start
+  {
+    start = start - 1;
+    let byte: u8 = bytes[start];
+    if byte < 128 || byte >= 192 { chars = chars + 1; }
+  }
+  if !is_char_boundary(id, i64(start)) { return id; }
+  return subview(id, start, len(id));
+}
+
+pub fn tail6(id: str) -> String ! alloc {
+  return string_from(tail6_view(id));
+}
+
+fn space(byte: u8) -> bool {
+  return byte == 32 || (byte >= 9 && byte <= 13);
+}
+
+fn trim(value: str) -> ref str from(value) {
+  let bytes: ref [u8] = str_bytes(value);
+  let n: usize = len(bytes);
+  let mut lo: usize = 0;
+  let mut hi: usize = n;
+  while lo < n
+    invariant lo <= n && n == len(bytes)
+    decreases n - lo
+  {
+    let b: u8 = bytes[lo];
+    if !space(b) { break; }
+    lo = lo + 1;
+  }
+  while hi > lo
+    invariant lo <= hi && hi <= n && n == len(bytes)
+    decreases hi - lo
+  {
+    let b: u8 = bytes[hi - 1];
+    if !space(b) { break; }
+    hi = hi - 1;
+  }
+  if !is_char_boundary(value, i64(lo)) || !is_char_boundary(value, i64(hi)) { return value; }
+  return subview(value, lo, hi);
+}
+
+fn decimal(value: str) -> LimitValue {
+  match str_parse_i64(value) {
+    Some(number) => {
+      if number >= -9007199254740991 && number <= 9007199254740991 {
+        return LimitValue::Value(number);
+      }
+    }
+    None => {}
+  }
+  return LimitValue::Bad;
+}
+
+pub fn limit_value(value: str) -> LimitValue {
+  if len(value) == 0 { return LimitValue::Unset; }
+  let clean: ref str = trim(value);
+  if len(clean) == 0 { return LimitValue::Value(0); }
+  let bytes: ref [u8] = str_bytes(clean);
+  let n: usize = len(bytes);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(bytes) && n == len(clean)
+    decreases n - i
+  {
+    let byte: u8 = bytes[i];
+    if byte == 101 || byte == 69 {
+      if !is_char_boundary(clean, i64(i)) || !is_char_boundary(clean, i64(i + 1)) {
+        return LimitValue::Bad;
+      }
+      match str_parse_i64(subview(clean, 0, i)) {
+        Some(base) => {
+          match str_parse_i64(subview(clean, i + 1, n)) {
+            Some(exponent) => {
+              if exponent < 0 || exponent > 15 { return LimitValue::Bad; }
+              let mut left: i64 = exponent;
+              let mut number: i64 = base;
+              while left > 0
+                invariant left >= 0
+                decreases left
+              {
+                if number < -900719925474099 || number > 900719925474099 {
+                  return LimitValue::Bad;
+                }
+                number = number * 10;
+                left = left - 1;
+              }
+              if number < -9007199254740991 || number > 9007199254740991 {
+                return LimitValue::Bad;
+              }
+              return LimitValue::Value(number);
+            }
+            None => {}
+          }
+        }
+        None => {}
+      }
+      return LimitValue::Bad;
+    }
+    i = i + 1;
+  }
+  return decimal(clean);
+}
+
+pub fn limit_text(value: Option<i64>) -> String ! alloc {
+  match value {
+    Some(number) => { return string_push_int(string_new(), number); }
+    None => { return string_new(); }
+  }
+}
+
+fn append(take out: String, value: str) -> String ! alloc {
+  if len(value) > 1099511627776 - len(out) { return move out; }
+  return string_push_str(move out, value);
+}
+
+pub fn provider_key(has_oidc: bool, issuer: str, revision: str) -> String ! alloc
+  ensures !has_oidc ==> string_eq(result, "none")
+{
+  if !has_oidc { return string_from("none"); }
+  let prefix: String = append(string_from(issuer), ":");
+  return append(move prefix, revision);
+}
+
+pub fn provider_dirty(p: ProviderIn) -> bool ! alloc {
+  if !p.form_for_matches { return false; }
+  if !p.has_oidc {
+    return len(trim(p.issuer)) != 0 || len(trim(p.client_id)) != 0 || len(p.secret) != 0
+      || len(trim(p.label)) != 0 || len(trim(p.domains_text)) != 0;
+  }
+  if len(p.secret) != 0 || !string_eq(p.label, p.saved_label) { return true; }
+  let n: usize = len(p.domains);
+  let mut i: usize = 0;
+  let mut joined: String = string_new();
+  while i < n
+    invariant i <= n && n == len(p.domains)
+    decreases n - i
+  {
+    if i != 0 { joined = append(move joined, ", "); }
+    let domain: ref str = vec_get::<String>(p.domains, i);
+    joined = append(move joined, domain);
+    i = i + 1;
+  }
+  return !string_eq(p.domains_text, joined);
+}
+
+pub fn non_sign_in_devices(devices: Vec<DeviceRow>) -> usize
+  ensures result <= len(devices)
+{
+  let n: usize = len(devices);
+  let mut i: usize = 0;
+  let mut count: usize = 0;
+  while i < n
+    invariant count <= i && i <= n && n == len(devices)
+    decreases n - i
+  {
+    let row: ref DeviceRow = vec_get::<DeviceRow>(devices, i);
+    if !row.revoked && row.person && !row.sign_in { count = count + 1; }
+    i = i + 1;
+  }
+  return count;
+}
+
+pub fn actor_text(a: ActorIn) -> ActorText ! alloc {
+  if a.kind == ActorKind::OwnerWindow { return ActorText::Window; }
+  if a.kind == ActorKind::System { return ActorText::App; }
+  if a.kind == ActorKind::OwnerDevice || a.kind == ActorKind::Participant {
+    let actor: Option<ref str> = a.actor_name;
+    match actor {
+      Some(name) => { return ActorText::Name(string_from(name)); }
+      None => {}
+    }
+    if a.kind == ActorKind::OwnerDevice {
+      let device: Option<ref str> = a.device_name;
+      match device {
+        Some(name) => { return ActorText::Name(string_from(name)); }
+        None => { return ActorText::DeviceId(tail6(a.id)); }
+      }
+    }
+    let person: Option<ref str> = a.person_name;
+    match person {
+      Some(name) => { return ActorText::Name(string_from(name)); }
+      None => { return ActorText::ParticipantId(tail6(a.id)); }
+    }
+  }
+  if a.via == Via::Web { return ActorText::UnknownBrowser; }
+  return ActorText::UnknownDevice;
+}
+
+fn label(kind: LabelKind) -> Label ! alloc {
+  return Label { kind: kind, text: string_from("") };
+}
+
+fn text_label(kind: LabelKind, take text: String) -> Label {
+  return Label { kind: kind, text: move text };
+}
+
+fn person_label(row: AuditIn) -> Label ! alloc {
+  let name: Option<ref str> = row.person_name;
+  match name {
+    Some(text) => {
+      let clean: ref str = trim(text);
+      if len(clean) == 0 { return label(LabelKind::PersonAnon); }
+      return text_label(LabelKind::PersonName, string_from(clean));
+    }
+    None => {}
+  }
+  let suffix: String = person_tail_trimmed(row);
+  if len(suffix) == 0 { return label(LabelKind::PersonAnon); }
+  return text_label(LabelKind::PersonName, move suffix);
+}
+
+fn device_label(row: AuditIn) -> Label ! alloc {
+  let name: Option<ref str> = row.device_name;
+  match name {
+    Some(text) => { return text_label(LabelKind::Raw, string_from(text)); }
+    None => {}
+  }
+  if field_len(row, Field::DeviceId) == 0 { return label(LabelKind::DeviceAnon); }
+  return text_label(LabelKind::DeviceId, field_tail(row, Field::DeviceId));
+}
+
+fn project_label(row: AuditIn) -> Label ! alloc {
+  let name: Option<ref str> = row.project_name;
+  match name {
+    Some(text) => { return text_label(LabelKind::Raw, string_from(text)); }
+    None => {}
+  }
+  if field_len(row, Field::ProjectId) == 0 { return label(LabelKind::ProjectAnon); }
+  return text_label(LabelKind::ProjectId, field_tail(row, Field::ProjectId));
+}
+
+fn role_name(raw: str) -> Label ! alloc {
+  if string_eq(raw, "editor") { return label(LabelKind::Editor); }
+  if string_eq(raw, "viewer") { return label(LabelKind::Viewer); }
+  return text_label(LabelKind::Raw, string_from(raw));
+}
+
+fn result_name(raw: str) -> ResultKind {
+  if string_eq(raw, "completed") { return ResultKind::Completed; }
+  if string_eq(raw, "failed") { return ResultKind::Failed; }
+  if string_eq(raw, "stopped") { return ResultKind::Stopped; }
+  if string_eq(raw, "interrupted") || string_eq(raw, "unknown") { return ResultKind::Unknown; }
+  return ResultKind::Unrecognized;
+}
+
+fn person_tail_trimmed(row: AuditIn) -> String ! alloc {
+  let x: Option<ref str> = row.person_id;
+  match x {
+    Some(t) => { return string_from(trim(tail6_view(t))); }
+    None => { return string_new(); }
+  }
+}
+
+pub enum Field { PersonId, DeviceId, ProjectId, From, Before, To, After, Role, Run, Changed, Reason, Result }
+
+fn field_len(row: AuditIn, f: Field) -> usize ! alloc {
+  if f == Field::PersonId {
+    let x: Option<ref str> = row.person_id;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::DeviceId {
+    let x: Option<ref str> = row.device_id;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::ProjectId {
+    let x: Option<ref str> = row.project_id;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::From {
+    let x: Option<ref str> = row.from;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::Before {
+    let x: Option<ref str> = row.before;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::To {
+    let x: Option<ref str> = row.to;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::After {
+    let x: Option<ref str> = row.after;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::Role {
+    let x: Option<ref str> = row.role;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::Run {
+    let x: Option<ref str> = row.run;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::Changed {
+    let x: Option<ref str> = row.changed;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::Reason {
+    let x: Option<ref str> = row.reason;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  if f == Field::Result {
+    let x: Option<ref str> = row.result;
+    match x {
+      Some(t) => { return len(t); }
+      None => {}
+    }
+    return 0;
+  }
+  return 0;
+}
+
+fn field_is(row: AuditIn, f: Field, want: str) -> bool ! alloc {
+  if f == Field::PersonId {
+    let x: Option<ref str> = row.person_id;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::DeviceId {
+    let x: Option<ref str> = row.device_id;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::ProjectId {
+    let x: Option<ref str> = row.project_id;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::From {
+    let x: Option<ref str> = row.from;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::Before {
+    let x: Option<ref str> = row.before;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::To {
+    let x: Option<ref str> = row.to;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::After {
+    let x: Option<ref str> = row.after;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::Role {
+    let x: Option<ref str> = row.role;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::Run {
+    let x: Option<ref str> = row.run;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::Changed {
+    let x: Option<ref str> = row.changed;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::Reason {
+    let x: Option<ref str> = row.reason;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  if f == Field::Result {
+    let x: Option<ref str> = row.result;
+    match x {
+      Some(t) => { return string_eq(t, want); }
+      None => {}
+    }
+    return false;
+  }
+  return false;
+}
+
+fn field_string(row: AuditIn, f: Field) -> String ! alloc {
+  if f == Field::PersonId {
+    let x: Option<ref str> = row.person_id;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::DeviceId {
+    let x: Option<ref str> = row.device_id;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::ProjectId {
+    let x: Option<ref str> = row.project_id;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::From {
+    let x: Option<ref str> = row.from;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Before {
+    let x: Option<ref str> = row.before;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::To {
+    let x: Option<ref str> = row.to;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::After {
+    let x: Option<ref str> = row.after;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Role {
+    let x: Option<ref str> = row.role;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Run {
+    let x: Option<ref str> = row.run;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Changed {
+    let x: Option<ref str> = row.changed;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Reason {
+    let x: Option<ref str> = row.reason;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Result {
+    let x: Option<ref str> = row.result;
+    match x {
+      Some(t) => { return string_from(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  return string_new();
+}
+
+fn field_tail(row: AuditIn, f: Field) -> String ! alloc {
+  if f == Field::PersonId {
+    let x: Option<ref str> = row.person_id;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::DeviceId {
+    let x: Option<ref str> = row.device_id;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::ProjectId {
+    let x: Option<ref str> = row.project_id;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::From {
+    let x: Option<ref str> = row.from;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Before {
+    let x: Option<ref str> = row.before;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::To {
+    let x: Option<ref str> = row.to;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::After {
+    let x: Option<ref str> = row.after;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Role {
+    let x: Option<ref str> = row.role;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Run {
+    let x: Option<ref str> = row.run;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Changed {
+    let x: Option<ref str> = row.changed;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Reason {
+    let x: Option<ref str> = row.reason;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  if f == Field::Result {
+    let x: Option<ref str> = row.result;
+    match x {
+      Some(t) => { return tail6(t); }
+      None => {}
+    }
+    return string_new();
+  }
+  return string_new();
+}
+
+fn field_role(row: AuditIn, f: Field) -> Label ! alloc {
+  if f == Field::PersonId {
+    let x: Option<ref str> = row.person_id;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::DeviceId {
+    let x: Option<ref str> = row.device_id;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::ProjectId {
+    let x: Option<ref str> = row.project_id;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::From {
+    let x: Option<ref str> = row.from;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::Before {
+    let x: Option<ref str> = row.before;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::To {
+    let x: Option<ref str> = row.to;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::After {
+    let x: Option<ref str> = row.after;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::Role {
+    let x: Option<ref str> = row.role;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::Run {
+    let x: Option<ref str> = row.run;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::Changed {
+    let x: Option<ref str> = row.changed;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::Reason {
+    let x: Option<ref str> = row.reason;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  if f == Field::Result {
+    let x: Option<ref str> = row.result;
+    match x {
+      Some(t) => { return role_name(t); }
+      None => {}
+    }
+    return label(LabelKind::Raw);
+  }
+  return label(LabelKind::Raw);
+}
+
+fn field_result(row: AuditIn, f: Field) -> ResultKind ! alloc {
+  if f == Field::PersonId {
+    let x: Option<ref str> = row.person_id;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::DeviceId {
+    let x: Option<ref str> = row.device_id;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::ProjectId {
+    let x: Option<ref str> = row.project_id;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::From {
+    let x: Option<ref str> = row.from;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::Before {
+    let x: Option<ref str> = row.before;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::To {
+    let x: Option<ref str> = row.to;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::After {
+    let x: Option<ref str> = row.after;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::Role {
+    let x: Option<ref str> = row.role;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::Run {
+    let x: Option<ref str> = row.run;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::Changed {
+    let x: Option<ref str> = row.changed;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::Reason {
+    let x: Option<ref str> = row.reason;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  if f == Field::Result {
+    let x: Option<ref str> = row.result;
+    match x {
+      Some(t) => { return result_name(t); }
+      None => {}
+    }
+    return ResultKind::Unrecognized;
+  }
+  return ResultKind::Unrecognized;
+}
+
+pub fn action_line(category: str, action: str, row: AuditIn) -> ActionLine ! alloc {
+  if string_eq(category, "remote") {
+    if string_eq(action, "enable") { return ActionLine::RemoteEnable; }
+    if string_eq(action, "disable") { return ActionLine::RemoteDisable; }
+  }
+  if string_eq(category, "device") {
+    if string_eq(action, "register") { return ActionLine::DeviceRegister(device_label(row)); }
+    if string_eq(action, "revoke") { return ActionLine::DeviceRevoke(device_label(row)); }
+    if string_eq(action, "revoke-all") { return ActionLine::DeviceRevokeAll; }
+    if string_eq(action, "rename") { return ActionLine::DeviceRename(device_label(row)); }
+    if string_eq(action, "permission") { return ActionLine::DevicePermission(device_label(row)); }
+    if string_eq(action, "expire") { return ActionLine::DeviceExpire(device_label(row)); }
+  }
+  if string_eq(category, "invite") {
+    if string_eq(action, "revoke") { return ActionLine::InviteRevoke; }
+    if string_eq(action, "use") { return ActionLine::InviteUse; }
+    if string_eq(action, "create") {
+      if field_len(row, Field::PersonId) != 0 { return ActionLine::InviteDevice(person_label(row)); }
+      return ActionLine::InviteProject(project_label(row));
+    }
+  }
+  if string_eq(category, "person") {
+    if string_eq(action, "remove-project") { return ActionLine::PersonRemoveProject(person_label(row), project_label(row)); }
+    if string_eq(action, "remove") { return ActionLine::PersonRemove(person_label(row)); }
+    if string_eq(action, "identity-bind") { return ActionLine::IdentityBind(person_label(row)); }
+    if string_eq(action, "identity-clear") { return ActionLine::IdentityClear(person_label(row)); }
+    if string_eq(action, "set-role") {
+      let mut from: Field = Field::From;
+      if field_len(row, from) == 0 { from = Field::Before; }
+      let mut to: Field = Field::To;
+      if field_len(row, to) == 0 { to = Field::After; }
+      if field_len(row, to) == 0 { to = Field::Role; }
+      if field_len(row, from) != 0 && field_len(row, to) != 0 {
+        return ActionLine::RoleChange(person_label(row), project_label(row), field_role(row, from), field_role(row, to));
+      }
+      return ActionLine::RoleChangeShort(person_label(row), project_label(row));
+    }
+    if string_eq(action, "set-run") {
+      if field_is(row, Field::Run, "true") { return ActionLine::RunOn(person_label(row), project_label(row)); }
+      if field_is(row, Field::Run, "false") { return ActionLine::RunOff(person_label(row), project_label(row)); }
+      return ActionLine::RunChanged(person_label(row), project_label(row));
+    }
+  }
+  if string_eq(category, "policy") {
+    if string_eq(action, "change") {
+      if field_len(row, Field::Changed) != 0 { return ActionLine::PolicyChangeWith(field_string(row, Field::Changed)); }
+      return ActionLine::PolicyChange;
+    }
+  }
+  if string_eq(category, "oidc") {
+    if string_eq(action, "configure") { return ActionLine::OidcConfigure; }
+    if string_eq(action, "update") { return ActionLine::OidcUpdate; }
+    if string_eq(action, "remove") { return ActionLine::OidcRemove; }
+  }
+  if string_eq(category, "signin") {
+    if string_eq(action, "oidc") { return ActionLine::SigninOk(person_label(row)); }
+    if string_eq(action, "failed") {
+      if field_len(row, Field::Reason) != 0 { return ActionLine::SigninFailWith(field_string(row, Field::Reason)); }
+      return ActionLine::SigninFail;
+    }
+  }
+  if string_eq(category, "run") {
+    if string_eq(action, "start") { return ActionLine::RunStart(person_label(row), project_label(row)); }
+    if string_eq(action, "end") {
+      let kind: ResultKind = field_result(row, Field::Result);
+      if kind != ResultKind::Unrecognized {
+        return ActionLine::RunEndWith(person_label(row), project_label(row), ResultLabel { kind: kind });
+      }
+      return ActionLine::RunEnd(person_label(row), project_label(row));
+    }
+  }
+  if string_eq(category, "share") {
+    if string_eq(action, "create") { return ActionLine::ShareCreate; }
+    if string_eq(action, "revoke") { return ActionLine::ShareRevoke; }
+    if string_eq(action, "expire") { return ActionLine::ShareExpire; }
+    if string_eq(action, "remove") { return ActionLine::ShareRemove; }
+  }
+  let prefix: String = append(string_from(category), " ");
+  return ActionLine::Fallback(append(move prefix, action));
+}
+
+fn known_key(key: str) -> bool {
+  if string_eq(key, "reason") { return true; }
+  if string_eq(key, "role") { return true; }
+  if string_eq(key, "path") { return true; }
+  if string_eq(key, "permission") { return true; }
+  if string_eq(key, "engine") { return true; }
+  if string_eq(key, "via") { return true; }
+  if string_eq(key, "turns") { return true; }
+  if string_eq(key, "run") { return true; }
+  if string_eq(key, "retryAt") { return true; }
+  if string_eq(key, "purpose") { return true; }
+  if string_eq(key, "mode") { return true; }
+  if string_eq(key, "masked") { return true; }
+  if string_eq(key, "kind") { return true; }
+  if string_eq(key, "issuer") { return true; }
+  if string_eq(key, "hasSecret") { return true; }
+  if string_eq(key, "files") { return true; }
+  if string_eq(key, "email") { return true; }
+  if string_eq(key, "domains") { return true; }
+  if string_eq(key, "days") { return true; }
+  if string_eq(key, "count") { return true; }
+  if string_eq(key, "clientId") { return true; }
+  if string_eq(key, "before") { return true; }
+  if string_eq(key, "changed") { return true; }
+  if string_eq(key, "result") { return true; }
+  if string_eq(key, "person") { return true; }
+  if string_eq(key, "project") { return true; }
+  return false;
+}
+
+fn detail_item(is_role: bool, value: str) -> Label ! alloc {
+  if string_eq(value, "true") { return label(LabelKind::Yes); }
+  if string_eq(value, "false") { return label(LabelKind::No); }
+  if is_role { return role_name(value); }
+  return text_label(LabelKind::Raw, string_from(value));
+}
+
+pub fn detail_line(key: str, values: Vec<String>) -> Vec<Label> ! alloc
+  requires len(values) <= 64
+{
+  let known: bool = known_key(key);
+  let n: usize = len(values);
+  if !known {
+    let mut i: usize = 0;
+    let mut raw: String = append(string_from(key), ": ");
+    while i < n
+      invariant i <= n && n == len(values)
+      decreases n - i
+    {
+      let value: ref str = vec_get::<String>(values, i);
+      if string_eq(value, "true") || string_eq(value, "false") { break; }
+      if i != 0 { raw = append(move raw, ", "); }
+      raw = append(move raw, value);
+      i = i + 1;
+    }
+    if i == n {
+      let mut one: Vec<Label> = vec_new::<Label>();
+      one = vec_push::<Label>(move one, text_label(LabelKind::Whole, move raw));
+      return move one;
+    }
+  }
+  let is_role: bool = string_eq(key, "role");
+  let mut i: usize = 0;
+  let mut items: Vec<Label> = vec_new::<Label>();
+  if known { items = vec_push::<Label>(move items, text_label(LabelKind::KeyKnown, string_from(key))); }
+  else { items = vec_push::<Label>(move items, text_label(LabelKind::KeyUnknown, string_from(key))); }
+  while i < n
+    invariant i <= n && n == len(values) && len(items) == i64(i) + 1
+    decreases n - i
+  {
+    let value: ref str = vec_get::<String>(values, i);
+    items = vec_push::<Label>(move items, detail_item(is_role, value));
+    i = i + 1;
+  }
+  return move items;
+}
