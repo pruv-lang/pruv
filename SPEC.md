@@ -7090,7 +7090,11 @@ the LLVM build also carries `<pkg>__`: the `.ll` exports `<pkg>__pruv_abi_<entry
 symbol that its binding calls; the plain one is the C entry with that mode's ABI checks and no inline attribute,
 the `alwaysinline` `__typed` one drops only the checks the binding's Rust types already guarantee (none for a
 scalar-only entry), its checked `__pruv_entry` is `alwaysinline` too, and the Rust bindings of those entries call only `__typed`, so an
-LTO-linked host can inline every such entry), and the G6 bridge between the `.ll` and the Rust module uses
+LTO-linked host can inline every such entry; LG4b: an entry returning `Option<i64>` / `Result<i64, i64>` or another
+tagged pair keeps its raw C entry's `{ i64, i64 }` return (or `sret` on Windows x64), but its `__typed` entry returns
+`void` through a trailing `ptr %out` (tag `0`/`1` at offset 0, value at offset 8), one text on every target, because
+rustc declares a 16-byte pair return as `[2 x i64]` on aarch64 and the type mismatch blocks the inline
+([tagged inline](tests/runtime/lg4b_tagged_inline.pruv))), and the G6 bridge between the `.ll` and the Rust module uses
 `<pkg>__pruv_g6_v1_<helper>` (including `drop__<C>`, `len__<C>`, `string_bytes`, `string_take`, `<f>__str`) and
 `<pkg>__pruv_g6_bridge_v1`, defined `#[no_mangle]` in the Rust module and declared in the `.ll`. A program without a
 package name (no manifest) keeps the unprefixed names (`pruv_abi_*`, `pruv_g6_v1_*`, `pruv_g6_bridge_v1`); it can be the
@@ -7099,6 +7103,9 @@ symbols are never prefixed. The shared runtime (`pruv_alloc`, `pruv_panic_*`, `p
 hooks the runtime calls (`pruv_host_*`) are program-independent and unprefixed: link the runtime object once, and let only
 one of the linked Rust modules define the `pruv_host_*` hooks (and `pruv_panic_cost` / `pruv_g7_v1_run`, which programs
 using `cost` or `par` also define unprefixed). Two programs with different package names then link into one binary.
+LLVMSLOW-C2: the generated Rust module puts its `#[no_mangle]` `pruv_host_*` hooks in a `mod pruv_host` and each behind
+`#[cfg(not(pruv_shared_host = "<pkg>"))]` (`""` without a package name), so a crate that mounts two bindings passes
+`--cfg pruv_shared_host="<pkg>"` for all but one of them and the crate defines the hooks once.
 
 ### Inline policy (generated Rust)
 R-7-3 Each generated Rust fn that the code generator emits with an `#[inline]` hint (such as the `F__pruv_body`

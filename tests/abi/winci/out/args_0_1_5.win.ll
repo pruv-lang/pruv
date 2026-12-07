@@ -181,14 +181,14 @@ entry:
   ret void
 }
 
-define void @pruv_abi_f0__typed(ptr sret({ i64, i64 }) align 8 %sret) alwaysinline {
+define void @pruv_abi_f0__typed(ptr %out) alwaysinline {
 entry:
   %r = call { i1, i64 } @f0__pruv_entry()
   %x0 = extractvalue { i1, i64 } %r, 0
   %x1 = extractvalue { i1, i64 } %r, 1
   %x0z = zext i1 %x0 to i64
-  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
-  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 1
   store i64 %x0z, ptr %sl0, align 8
   store i64 %x1, ptr %sl1, align 8
   ret void
@@ -246,14 +246,14 @@ entry:
   ret void
 }
 
-define void @pruv_abi_f1__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a) alwaysinline {
+define void @pruv_abi_f1__typed(i64 %a.a, ptr %out) alwaysinline {
 entry:
   %r = call { i1, i64 } @f1__pruv_entry(i64 %a.a)
   %x0 = extractvalue { i1, i64 } %r, 0
   %x1 = extractvalue { i1, i64 } %r, 1
   %x0z = zext i1 %x0 to i64
-  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
-  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 1
   store i64 %x0z, ptr %sl0, align 8
   store i64 %x1, ptr %sl1, align 8
   ret void
@@ -371,14 +371,14 @@ entry:
   ret void
 }
 
-define void @pruv_abi_f5__typed(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.a, i64 %a.b, i64 %a.c, i64 %a.d, i64 %a.e) alwaysinline {
+define void @pruv_abi_f5__typed(i64 %a.a, i64 %a.b, i64 %a.c, i64 %a.d, i64 %a.e, ptr %out) alwaysinline {
 entry:
   %r = call { i1, i64 } @f5__pruv_entry(i64 %a.a, i64 %a.b, i64 %a.c, i64 %a.d, i64 %a.e)
   %x0 = extractvalue { i1, i64 } %r, 0
   %x1 = extractvalue { i1, i64 } %r, 1
   %x0z = zext i1 %x0 to i64
-  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
-  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 1
   store i64 %x0z, ptr %sl0, align 8
   store i64 %x1, ptr %sl1, align 8
   ret void

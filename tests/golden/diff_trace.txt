@@ -2694,6 +2694,7 @@ runtime|tests/runtime/lg3_rt_vec_reserve.pruv	1 case: obl=11 1	default=5cbf8e9b1
 runtime|tests/runtime/lg4_rt_agg_frame.pruv	1 case: obl=32 1	default=6d85b0a717f0
 runtime|tests/runtime/lg4_rt_field_index.pruv	1 case: obl=36 1	default=9eb312c36448
 runtime|tests/runtime/lg4_rt_move_array_field.pruv	1 case: obl=16 1	default=ec25bcceede1
+runtime|tests/runtime/lg4b_tagged_inline.pruv	1 case: obl=3 1	default=8c86618f381d
 runtime|tests/runtime/lg5_rt_copy_range_overlap.pruv	1 case: obl=67 1	default=861c1f0ea642
 runtime|tests/runtime/lg5_rt_field_alloc_hint.pruv	1 case: obl=14 1	default=bdbe0f906b04
 runtime|tests/runtime/lg5_rt_generic_resize.pruv	1 case: obl=9 1	default=9ed804d8b21c

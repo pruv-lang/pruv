@@ -147,7 +147,8 @@ Optional runtime json field "ll_contains": [strings] (llvm backend only) must ea
 the WHOLE generated .ll text (not just __pruv_body functions); "ll_absent" [strings] (G5 A3) must each be absent from it.
 G4 A3 spec.json fields (llvm backend only unless stated): "llvm_exports" [symbols] (required for every G4 project, expanded
 with typed variants for the Rust compiler), "bindings_contains" / "bindings_absent" [strings] (the generated Rust bindings), "llvm"
-{fields} (overrides top-level fields of the llvm rows), and an optional main_llvm.rs next to main.rs (the llvm host driver; flat samples: T_llvm.rs next to T.rs).
+{fields} (overrides top-level fields of the llvm rows), "lto_symbols_absent" [exact symbol names] (LG4b: under the
+ThinLTO host link only, `nm` of the binary must not list them, i.e. the entries were inlined), and an optional main_llvm.rs next to main.rs (the llvm host driver; flat samples: T_llvm.rs next to T.rs).
 tests/llvm_pending.txt (one repo-relative sample path per line, # comments): the llvm rows of the listed examples and
 runtime samples expect pruvc exit 1 with a codegen/unsupported_type diagnostic (nothing is linked or run).
 Optional runtime json field "alloc_adopted": N (with "alloc_balance", llvm rows): N runtime buffers move to the Rust
@@ -1633,6 +1634,18 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 for s in spec.get("bindings_absent") or []:
                     if s in bind_text:
                         problems.append("bindings contain forbidden %r" % s)
+            if spec.get("lto_symbols_absent") and "linker-plugin-lto" in link:
+                # LG4b: under the ThinLTO host link (tests/llvm_lto.py) an inlined entry leaves no symbol in the binary;
+                # the object path (PRUV_LTO=off, Windows) keeps the call, so the check runs only here
+                nm = shutil.which("nm") or shutil.which("llvm-nm")
+                nmp = subprocess.run([nm, exe], capture_output=True, text=True) if nm else None
+                if nmp is None or nmp.returncode != 0 or not nmp.stdout.strip():
+                    problems.append("lto_symbols_absent: nm / llvm-nm failed or is missing: %s" % (nmp.stderr[-200:] if nmp else ""))
+                else:
+                    # exact names (Mach-O adds a leading underscore)
+                    names = {l.split()[-1].lstrip("_") for l in nmp.stdout.splitlines() if l.split()}
+                    problems += ["binary keeps symbol %r (not inlined)" % s for s in spec["lto_symbols_absent"]
+                                 if s.lstrip("_") in names]
             bodies = body_functions(ll_text)
             for field, want in (("llvm_fn_contains", True), ("llvm_fn_absent", False)):
                 for fn_name, pats in (spec.get(field) or {}).items():

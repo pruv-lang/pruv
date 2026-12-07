@@ -8,7 +8,9 @@ pub struct Pruv__ArrayBool { pub data: *mut u8, pub len: i64 }
 #[allow(dead_code, non_snake_case, unused)]
 #[repr(C)]
 pub struct Pruv__Tagged { pub tag: i64, pub value: i64 }
-#[allow(dead_code, non_snake_case, unused)]
+#[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
+mod pruv_host {
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
@@ -16,7 +18,8 @@ pub unsafe extern "C" fn pruv_host_alloc(len: i64) -> *mut i64 {
     if p.is_null() { ::std::alloc::handle_alloc_error(layout); }
     p
 }
-#[allow(dead_code, non_snake_case, unused)]
+
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8) };
@@ -24,17 +27,20 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed(len: i64) -> *mut i64 {
     if p.is_null() { ::std::alloc::handle_alloc_error(layout); }
     p
 }
-#[allow(dead_code, non_snake_case, unused)]
+
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub extern "C" fn pruv_host_flush() {
     let _ = ::std::io::Write::flush(&mut ::std::io::stdout());
 }
-#[allow(dead_code, non_snake_case, unused)]
+
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub unsafe extern "C" fn pruv_host_free(data: *mut i64, len: i64) {
     unsafe { ::std::alloc::dealloc(data as *mut u8, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * 8, 8)) };
 }
-#[allow(dead_code, non_snake_case, unused)]
+
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
@@ -42,7 +48,8 @@ pub unsafe extern "C" fn pruv_host_alloc_v2(len: i64, size: i64, align: i64) -> 
     if p.is_null() { ::std::alloc::handle_alloc_error(layout); }
     p
 }
-#[allow(dead_code, non_snake_case, unused)]
+
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
@@ -50,18 +57,21 @@ pub unsafe extern "C" fn pruv_host_alloc_zeroed_v2(len: i64, size: i64, align: i
     if p.is_null() { ::std::alloc::handle_alloc_error(layout); }
     p
 }
-#[allow(dead_code, non_snake_case, unused)]
+
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub unsafe extern "C" fn pruv_host_free_v2(data: *mut u8, len: i64, size: i64, align: i64) {
     unsafe { ::std::alloc::dealloc(data, ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize)) };
 }
-#[allow(dead_code, non_snake_case, unused)]
+
+#[cfg(not(pruv_shared_host = ""))]
 #[no_mangle]
 pub unsafe extern "C" fn pruv_host_realloc_v2(data: *mut u8, len: i64, m: i64, size: i64, align: i64) -> *mut u8 {
     let layout = unsafe { ::std::alloc::Layout::from_size_align_unchecked((len as usize) * (size as usize), align as usize) };
     let p = unsafe { ::std::alloc::realloc(data, layout, (m as usize) * (size as usize)) };
     if p.is_null() { ::std::alloc::handle_alloc_error(layout); }
     p
+}
 }
 #[allow(dead_code, non_snake_case, unused)]
 // P12f: in a module whose name starts with the reserved `pruv_` prefix, so no user type can collide with it.
@@ -175,13 +185,14 @@ pub mod pruv_owned {
 }
 #[allow(dead_code, non_snake_case, unused)]
 extern "C" {
-    fn pruv_abi_count_opt__typed(p0: *const u8, p1: i64) -> Pruv__Tagged;
+    fn pruv_abi_count_opt__typed(p0: *const u8, p1: i64, p2: *mut i64);
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
 pub fn count_opt(a: &[bool]) -> ::std::option::Option<i64> {
     unsafe {
-        let pruv__out = pruv_abi_count_opt__typed(a.as_ptr() as *const u8, a.len() as i64);
-        if pruv__out.tag != 0 { Some(pruv__out.value) } else { None }
+        let mut pruv__out = [0i64; 2];
+        pruv_abi_count_opt__typed(a.as_ptr() as *const u8, a.len() as i64, pruv__out.as_mut_ptr());
+        if pruv__out[0] != 0 { Some(pruv__out[1]) } else { None }
     }
 }

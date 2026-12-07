@@ -1326,24 +1326,30 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         }
         o.push("}".into());
     }
-    for h in [HOST_ALLOC, HOST_ALLOC_ZEROED, HOST_FLUSH, HOST_FREE, HOST_ALLOC_V2, HOST_ALLOC_ZEROED_V2, HOST_FREE_V2, HOST_REALLOC_V2, OWNED_V1] {
+    // LLVMSLOW-C2 (LGLLVM2-C1): runtime.c calls the host helpers by their plain names, so a crate that mounts two
+    // packages' bindings (and links one runtime object) keeps one copy: `--cfg pruv_shared_host="<pkg>"` drops this
+    // package's copy (`""` for a binding without a package name). The lint allow sits on the module because an
+    // item-level allow does not cover the item's own `cfg` under `--check-cfg` (Cargo).
+    let host_cfg = format!("#[cfg(not(pruv_shared_host = {:?}))]\n", prog.pkg_name.as_deref().unwrap_or(""));
+    let helpers: Vec<String> = [HOST_ALLOC, HOST_ALLOC_ZEROED, HOST_FLUSH, HOST_FREE, HOST_ALLOC_V2, HOST_ALLOC_ZEROED_V2, HOST_FREE_V2, HOST_REALLOC_V2]
+        .iter().map(|h| format!("{host_cfg}{h}")).collect();
+    o.push(format!("#[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]\nmod pruv_host {{\n{}\n}}", helpers.join("\n\n")));
+    {
         o.push(ALLOW.to_string());
-        let mut helper = h.to_string();
-        if h == OWNED_V1 {
-            // GAPFIX-5c: the trait exists in every mode, so generic host helpers can name the `push` bound
-            helper = helper.replace("pub mod pruv_owned {", &format!("pub mod pruv_owned {{{RECORD_ELEMENTS}"));
-            if !records.is_empty() || !enums.is_empty() {
-                helper = helper
-                    .replace("pub fn push(&mut self, value: T) {", "pub fn push(&mut self, value: T) where T: PruvElement {\n            value.pruv_check();")
-                    .replace("initialized, valid T values.", "initialized, valid T values, including UTF-8 in all String positions.")
-                    .replace("pub struct PruvOwned<T: Copy>", "#[repr(transparent)]\n    pub struct PruvOwned<T>")
-                    .replace("impl<T: Copy>", "impl<T>")
-                    .replace("from_slice(src: &[T]) -> Self", "from_slice(src: &[T]) -> Self where T: Copy")
-                    .replace("unsafe { pruv_owned_free_v1(self.raw.data", "if self.raw.len > 0 { unsafe { ::std::ptr::drop_in_place(::std::ptr::slice_from_raw_parts_mut(self.raw.data.cast::<T>(), self.len())) } }\n            unsafe { pruv_owned_free_v1(self.raw.data");
-            }
-            if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some() || !p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || crate::llvmgen::native_vec_elem(&p.ty).is_some_and(|e| records.contains(e))))) {
-                helper = helper.replace("        pub fn into_raw", "        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.raw }\n\n        pub fn into_raw");
-            }
+        let mut helper = OWNED_V1.to_string();
+        // GAPFIX-5c: the trait exists in every mode, so generic host helpers can name the `push` bound
+        helper = helper.replace("pub mod pruv_owned {", &format!("pub mod pruv_owned {{{RECORD_ELEMENTS}"));
+        if !records.is_empty() || !enums.is_empty() {
+            helper = helper
+                .replace("pub fn push(&mut self, value: T) {", "pub fn push(&mut self, value: T) where T: PruvElement {\n            value.pruv_check();")
+                .replace("initialized, valid T values.", "initialized, valid T values, including UTF-8 in all String positions.")
+                .replace("pub struct PruvOwned<T: Copy>", "#[repr(transparent)]\n    pub struct PruvOwned<T>")
+                .replace("impl<T: Copy>", "impl<T>")
+                .replace("from_slice(src: &[T]) -> Self", "from_slice(src: &[T]) -> Self where T: Copy")
+                .replace("unsafe { pruv_owned_free_v1(self.raw.data", "if self.raw.len > 0 { unsafe { ::std::ptr::drop_in_place(::std::ptr::slice_from_raw_parts_mut(self.raw.data.cast::<T>(), self.len())) } }\n            unsafe { pruv_owned_free_v1(self.raw.data");
+        }
+        if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some() || !p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || crate::llvmgen::native_vec_elem(&p.ty).is_some_and(|e| records.contains(e))))) {
+            helper = helper.replace("        pub fn into_raw", "        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.raw }\n\n        pub fn into_raw");
         }
         o.push(helper);
     }
@@ -1462,7 +1468,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             ps.push("*mut Pruv__Str"); // G2 B2
         } else if f.ret == "array" {
             ps.push("*mut Pruv__Array");
-        } else if is_agg(&f.ret) {
+        } else if is_agg(&f.ret) || f.ret == "option" || f.ret == "result" {
+            // LG4b: a tagged pair (Option/Result of a scalar) comes back through an out pointer, so the declared type
+            // matches the gen.ll define on every target (rustc lowers a 16-byte pair return to `[2 x i64]` on
+            // aarch64, which blocked the LTO inline)
             ps.push("*mut i64");
         }
         let narrow_ret;
@@ -1471,8 +1480,6 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             &narrow_ret
         } else if f.ret == "i64" || f.ret == "bool" {
             " -> i64"
-        } else if f.ret == "option" || f.ret == "result" {
-            " -> Pruv__Tagged"
         } else {
             ""
         };
@@ -1794,6 +1801,17 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                  pruv__out.len as usize) } else { ::std::vec::Vec::new() }"
                     .to_string(),
             );
+        } else if f.ret == "option" || f.ret == "result" {
+            // LG4b: tag at word 0, value at word 1 (the `__typed` out-pointer form)
+            body.push("let mut pruv__out = [0i64; 2];".to_string());
+            let mut a2 = args.clone();
+            a2.push("pruv__out.as_mut_ptr()".to_string());
+            body.push(format!("{}pruv_abi_{}({});", sp, typed_abi_name(f), a2.join(", ")));
+            body.push(if f.ret == "option" {
+                "if pruv__out[0] != 0 { Some(pruv__out[1]) } else { None }"
+            } else {
+                "if pruv__out[0] != 0 { Ok(pruv__out[1]) } else { Err(pruv__out[1]) }"
+            }.to_string());
         } else if is_agg(&f.ret) {
             body.push(format!("let mut pruv__out = [0i64; {}];", words(&tt, &f.ret)?));
             let mut a2 = args.clone();
@@ -2711,6 +2729,32 @@ mod tests {
         assert!(s.contains("pub fn g(a: i64, b: bool, c: i64) -> i64 {"), "{s}");
         assert!(s.contains("pruv_abi_g__typed(a, b as i64, c)"), "{s}");
         assert!(!s.contains("pruv_abi_g("), "{s}");
+    }
+
+    #[test]
+    fn tagged_pair_typed_out_pointer() {
+        // LG4b: an Option/Result of a scalar comes back through a trailing `*mut i64` (tag, value), no return type
+        for (ret, decode) in [("option", "if pruv__out[0] != 0 { Some(pruv__out[1]) } else { None }"),
+                              ("result", "if pruv__out[0] != 0 { Ok(pruv__out[1]) } else { Err(pruv__out[1]) }")] {
+            let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("a", "i64"), ("b", "i64")], ret)], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
+            let s = gen_bindings(&prog).unwrap();
+            assert!(s.contains("    fn pruv_abi_f__typed(p0: i64, p1: i64, p2: *mut i64);\n"), "{s}");
+            assert!(s.contains("        let mut pruv__out = [0i64; 2];\n        pruv_abi_f__typed(a, b, pruv__out.as_mut_ptr());\n"), "{s}");
+            assert!(s.contains(&format!("        {decode}\n")), "{s}");
+            assert!(!s.contains("-> Pruv__Tagged;"), "{s}");
+        }
+    }
+
+    #[test]
+    fn host_helpers_once_per_crate() {
+        // LLVMSLOW-C2: every pruv_host_* helper sits in one module, each behind the package's pruv_shared_host cfg
+        for (pkg, key) in [(Some("app"), "\"app\""), (None, "\"\"")] {
+            let prog = Program { traits: Default::default(), functions: vec![func("f", vec![("x", "i64")], "i64")], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: pkg.map(Into::into), consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
+            let s = gen_bindings(&prog).unwrap();
+            assert!(s.contains("#[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]\nmod pruv_host {\n"), "{s}");
+            assert_eq!(s.matches("#[no_mangle]\npub ").count(), 8, "{s}");
+            assert_eq!(s.matches(&format!("#[cfg(not(pruv_shared_host = {key}))]\n#[no_mangle]\npub ")).count(), 8, "{s}");
+        }
     }
 
     #[test]
