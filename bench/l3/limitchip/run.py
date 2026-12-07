@@ -267,7 +267,13 @@ def perf_mode(scratch, args):
         for cell in (CELLS if args.cell is None else (args.cell,)):
             samples = {}
             for lane in (("hand", "pruv") if args.lane is None else (args.lane,)):
-                result = run([executable, "perf", cell, lane, args.rounds])
+                command = [executable, "perf", cell, lane, args.rounds]
+                if args.rss:
+                    command = ["/usr/bin/time", "-v", *command]
+                result = run(command)
+                if args.rss:
+                    rss = [l.split()[-1] for l in result.stderr.splitlines() if "Maximum resident" in l]
+                    print(f"rs/{backend} {cell} {lane}: max RSS {rss[0]} KB", flush=True)
                 ns, allocations, checksum = map(int, result.stdout.split())
                 samples[lane] = ns, allocations, checksum
                 print(f"rs/{backend} {cell} {lane}: {ns} ns, {allocations} allocs", flush=True)
@@ -288,11 +294,12 @@ def main():
     parser.add_argument("--backend", choices=("rust", "llvm"))
     parser.add_argument("--cell", choices=CELLS)
     parser.add_argument("--lane", choices=("hand", "pruv"))
+    parser.add_argument("--rss", action="store_true", help="measure the harness with GNU /usr/bin/time -v")
     args = parser.parse_args()
     if args.rounds < 1:
         parser.error("--rounds must be positive")
-    if args.mode != "perf" and any((args.backend, args.cell, args.lane)):
-        parser.error("--backend, --cell and --lane require perf")
+    if args.mode != "perf" and any((args.backend, args.cell, args.lane, args.rss)):
+        parser.error("--backend, --cell, --lane and --rss require perf")
     with tempfile.TemporaryDirectory(prefix=".limitchip-", dir=HERE) as temp:
         scratch = Path(temp)
         os.environ["TMPDIR"] = temp
