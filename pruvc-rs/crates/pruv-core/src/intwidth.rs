@@ -75,6 +75,11 @@ pub fn of(name: &str) -> Option<&'static IntWidth> {
 
 /// True for every scalar integer type other than `i64` (P1 `u8`/`u16`, P3 widths).
 /// These share the P1 rules: no host boundary, no type arguments, typed literals and explicit casts.
+/// GAPFIX-7 R-6p-23: the wide integer widths admitted as `Option<..>` and `Vec<..>` type arguments.
+pub fn is_wide_arg(name: &str) -> bool {
+    matches!(name, "u64" | "usize" | "u32" | "i32")
+}
+
 pub fn is_narrow(name: &str) -> bool {
     matches!(of(name), Some(w) if w.name != "i64")
 }

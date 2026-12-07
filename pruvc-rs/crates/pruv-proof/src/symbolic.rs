@@ -931,6 +931,8 @@ impl Val {
     }
     /// P18a-2 (RUST_PARITY §16.2): an element read from an abstract-element array; an f64 element is an FP value.
     pub fn abs_elem(a: Ast, ty: Ty) -> Val {
+        // GAPFIX-7 R-6p-23: a wide integer element (`Vec<usize>`) is an integer value
+        if matches!(ty, Ty::Narrow(_)) { return Val::Int(a); }
         if ty == Ty::F64 { Val::Fp(a) } else { Val::Dt(a, ty) }
     }
     /// The value tag of accessor result `a` whose field type is `ty` (the same classification as Python, which distinguishes by z3 sort).
@@ -2387,6 +2389,14 @@ impl<'a> FnVerifier<'a> {
             }
         }
         let ln = self.z.and(&[n.ge_i(0), n.le_i(MAX_LEN)]);
+        // GAPFIX-7 R-6p-23: a `Vec<u64|usize|u32|i32>` keeps its elements in the width range (inputs, fields, results)
+        if let Some(Coll::Vec(e)) = ty.coll() {
+            if e.owner.is_none() && e.args.is_empty() && intwidth::is_wide_arg(&e.name) {
+                if let Some(width) = intwidth::of(&e.name) {
+                    return self.z.and(&[ln, self.narrow_elem_domain(a, n, width)]);
+                }
+            }
+        }
         if let Some(width) = Model::buf_elem(ty).narrow_width() {
             self.z.and(&[ln, self.narrow_elem_domain(a, n, width)])
         } else {
@@ -3762,8 +3772,20 @@ impl<'a> FnVerifier<'a> {
                     return self.field_val(&arr.elem_ty(), v, &arr.name);
                 }
                 if arr.elem == Elem::Abs {
-                    if !code && model.has_vec_sums() {
+                    if !code && (model.has_vec_sums() || matches!(arr.elem_ty(), Ty::Narrow(_))) {
                         self.observe_vec_element(st, g, &arr, &i)?;
+                    }
+                    // GAPFIX-7 R-6p-23: every element of a `Vec<u64|usize|u32|i32>` is in its width range (true of
+                    // every value of the type, so assumed in code and contracts; quantified under a forall)
+                    if let Ty::Narrow(width) = arr.elem_ty() {
+                        let w = in_int_range(&self.z, &v, width);
+                        if self.qstack.is_empty() {
+                            self.assume(st, g, w);
+                        } else {
+                            let guarded = self.z.and(g).implies(&w);
+                            st.pc.push(self.z.forall(&self.qstack, &guarded, &[]));
+                        }
+                        return Ok(Val::Int(v));
                     }
                     return Ok(Val::abs_elem(v, arr.elem_ty()));
                 }
@@ -7246,11 +7268,15 @@ impl<'a> FnVerifier<'a> {
 
     fn observe_vec_element(&self, st: &mut State, g: &[Ast], v: &Arr, i: &Ast) -> R<bool> {
         let elem = v.elem_ty();
-        let Some(sum) = self.model.vec_sum(&elem, &v.a, &v.n) else { return Ok(false) };
+        let sum = self.model.vec_sum(&elem, &v.a, &v.n);
+        if sum.is_none() && !matches!(elem, Ty::Narrow(_)) { return Ok(false); }
         let element = v.a.select(i);
-        let size = self.model.size_fn(elem.name())?.apply1(&element);
         let in_bounds = self.z.and(&[i.ge_i(0), i.lt(&v.n)]);
-        let mut facts = vec![sum.ge_i(0), in_bounds.implies(&self.z.and(&[size.ge_i(1), size.le(&sum)]))];
+        let mut facts = Vec::new();
+        if let Some(sum) = sum {
+            let size = self.model.size_fn(elem.name())?.apply1(&element);
+            facts.extend([sum.ge_i(0), in_bounds.implies(&self.z.and(&[size.ge_i(1), size.le(&sum)]))]);
+        }
         if let Some(wf) = self.try_wf(&elem, &element)? {
             facts.push(in_bounds.implies(&wf));
         }
@@ -8198,6 +8224,9 @@ impl<'a> FnVerifier<'a> {
                     let (cond, vals, ftys) = self.arm_test(a.enum_name.as_deref(), &a.ctor, &v, sty.as_ref())?;
                     let mut b = st.fork(Some(cond));
                     for ((name, val), fty) in a.binders.iter().zip(vals.iter()).zip(ftys.iter()) {
+                        // R-6p-23: a narrow binder (`Some(n)` of Option<u64>, vec_at_mut::<u32>) keeps its width when a
+                        // loop havocs it; any other binder shadows an outer narrow name
+                        b.record_binding_type(name, fty.name());
                         if model.is_g9() {
                             // G9 A1: buffer payloads become Arr views; nominal payloads are observed
                             let vv = self.field_val(fty, val.clone(), name)?;

@@ -141,6 +141,10 @@ pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
     if ty == "option" { Some("i64") } else { ty.strip_prefix("option<")?.strip_suffix('>') }
 }
 
+pub(crate) fn wide_option(ty: &str) -> bool {
+    host_option_payload(ty).is_some_and(crate::intwidth::is_wide_arg)
+}
+
 pub(crate) fn host_record<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     record_on_path(tt, ty, &mut HashSet::new()).filter(|s| !scalar_option_record(s))
 }
@@ -168,14 +172,14 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -
     let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty)
         || record_vector_field(tt, &f.ty, path)
         || host_option_payload(&f.ty).is_some_and(|t|
-            matches!(t, "i64" | "bool" | "string") || record_on_path(tt, t, path).is_some())
+            matches!(t, "i64" | "bool" | "string") || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path).is_some())
         || enum_on_path(tt, &f.ty, path).is_some()));
     path.remove(ty);
     valid.then_some(s)
 }
 
 fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>) -> bool {
-    matches!(ty, "vec<i64>" | "vec<bool>" | "vec<string>")
+    crate::gtype::key_is_scalar_vec(ty) || ty == "vec<string>"
         || ty.strip_prefix("vec<").and_then(|t| t.strip_suffix('>'))
             .is_some_and(|t| record_on_path(tt, t, path).is_some())
 }
@@ -237,7 +241,7 @@ pub(crate) fn host_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl>
 
 pub(crate) fn enum_with_expanded_records(tt: &TypeTable, ty: &str) -> bool {
     host_enum(tt, ty).is_some_and(|e| e.variants.iter().flat_map(|v| &v.fields).any(|f|
-        host_record_any(tt, &f.ty).or_else(|| host_vec_struct_any(tt, &f.ty)).is_some_and(expanded_host_record)))
+        wide_option(&f.ty) || host_record_any(tt, &f.ty).or_else(|| host_vec_struct_any(tt, &f.ty)).is_some_and(expanded_host_record)))
 }
 
 pub(crate) fn host_field_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
@@ -254,7 +258,7 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
     let valid = e.variants.iter().flat_map(|v| &v.fields).all(|f| {
         payload = true;
         if f.borrowed { return false; }
-        if matches!(f.ty.as_str(), "string" | "array_u8" | "vec<i64>" | "vec<bool>")
+        if wide_option(&f.ty) || matches!(f.ty.as_str(), "string" | "array_u8")
             || f.ty != "vec<string>" && record_vector_field(tt, &f.ty, path) {
             owned = true;
         } else if let Some(s) = record_on_path(tt, &f.ty, path) {
@@ -531,7 +535,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
         }
         if let Some(elem) = native_vec_elem(t) {
-            if matches!(elem, "u8" | "string") || declared.contains(elem) || g6_scalar(elem) {
+            if matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) {
                 elems.insert(elem.to_string());
             }
         }
@@ -3848,7 +3852,7 @@ impl<'a> FnGen<'a> {
         self.place(&grow);
         let empty = self.op(format!("icmp eq i64 {cap}, 0"))?;
         let double = self.op(format!("mul i64 {cap}, 2"))?;
-        let double = if g6_scalar(elem) || self.m.record_handoffs.contains(elem) {
+        let double = if vec_scalar(elem) || self.m.record_handoffs.contains(elem) {
             let exceeds = self.op(format!("icmp ugt i64 {double}, {}", 1u64 << 40))?;
             self.op(format!("select i1 {exceeds}, i64 {}, i64 {double}", 1u64 << 40))?
         } else { double };
@@ -3875,7 +3879,7 @@ impl<'a> FnGen<'a> {
         } else {
             self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?
         };
-        if self.m.track_handoffs && (g6_scalar(elem) || elem == "u8" || self.m.record_handoffs.contains(elem)) {
+        if self.m.track_handoffs && (vec_scalar(elem) || elem == "u8" || self.m.record_handoffs.contains(elem)) {
             self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
         }
         let grown = self.cur.clone();
@@ -9681,7 +9685,7 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
-        if elem == VIEW_ELEM || e.name == "vec_reserve" || (g6_scalar(elem) && e.name == "vec_clear") {
+        if elem == VIEW_ELEM || e.name == "vec_reserve" || (vec_scalar(elem) && e.name == "vec_clear") {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
@@ -9710,7 +9714,7 @@ impl<'a> FnGen<'a> {
                 let bytes = self.op(format!("mul i64 {cap}, {size}"))?;
                 let dst = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
                 ring.move_into(self, &lt, &dst)?;
-                if self.m.track_handoffs && (g6_scalar(elem) || self.m.record_handoffs.contains(elem)) {
+                if self.m.track_handoffs && (vec_scalar(elem) || self.m.record_handoffs.contains(elem)) {
                     self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
                 }
                 self.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"))?;
@@ -9730,7 +9734,7 @@ impl<'a> FnGen<'a> {
                 self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(v.clone());
                 let x = self.ev(arg(&e.args, 1)?, true)?;
                 self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.remove(pending);
-                let xp = if g6_scalar(elem) {
+                let xp = if vec_scalar(elem) {
                     let ty = if elem == "bool" { "i8" } else { vkind(elem).name() };
                     let val = if elem == "bool" { self.op(format!("zext i1 {} to i8", x.a))? } else { x.a };
                     let slot = self.g6_out(ty);
@@ -9966,7 +9970,7 @@ impl<'a> FnGen<'a> {
                 }
                 let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
                 let p = vec.slot(self, &lt, &i.a)?;
-                if g6_scalar(elem) {
+                if vec_scalar(elem) {
                     let value = self.op(format!("load {lt}, ptr {p}"))?;
                     return if elem == "bool" { Ok(V::new(Kind::I1, self.op(format!("icmp ne i8 {value}, 0"))?)) }
                         else { Ok(V::new(vkind(elem), value)) };
@@ -10091,7 +10095,7 @@ impl<'a> FnGen<'a> {
                 self.m.vec_elems.insert((elem.to_string(), false));
                 // the G6 shim's vec_reserve bound (the byte count below never wraps). LG12-RS (L-gaps 13): checked
                 // exactly when unverified, like the other LG7-B4 operations; verified code proves it
-                if !self.verified || (g6_scalar(elem) && self.m.vec_get_checked) {
+                if !self.verified || (vec_scalar(elem) && self.m.vec_get_checked) {
                     let in_range = self.op(format!("icmp ule i64 {}, {}", n.a, 1u64 << 40))?;
                     self.guard(&in_range, Fail::RequiresFreed("vec_reserve".into(), "0 <= n && n <= 2^40".into()), false)?;
                 }
@@ -10114,7 +10118,7 @@ impl<'a> FnGen<'a> {
                     _ => g9_node_layout(self, &lty(elem))?,
                 };
                 let laid_out = !matches!(elem, "bool" | "i64" | "f64" | "string" | VIEW_ELEM);
-                let want = if g6_scalar(elem) {
+                let want = if vec_scalar(elem) {
                     let exceeds = self.op(format!("icmp ugt i64 {want}, {}", 1u64 << 40))?;
                     self.op(format!("select i1 {exceeds}, i64 {}, i64 {want}", 1u64 << 40))?
                 } else if laid_out {
@@ -10128,7 +10132,7 @@ impl<'a> FnGen<'a> {
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
                 let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
-                if self.m.track_handoffs && (g6_scalar(elem) || self.m.record_handoffs.contains(elem)) {
+                if self.m.track_handoffs && (vec_scalar(elem) || self.m.record_handoffs.contains(elem)) {
                     self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
                 }
                 let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
@@ -10301,6 +10305,8 @@ impl<'a> FnGen<'a> {
                     let slot = V::agg(dst, elem);
                     if self.is_ext(elem) { owner = Some(slot.clone()); }
                     slot
+                } else if crate::intwidth::is_wide_arg(elem) {
+                    V::new(vkind(elem), p)
                 } else {
                     V::agg(p, elem)
                 };
@@ -12890,7 +12896,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place(&free);
         let (size, align) = g9_node_layout(&mut g, &tl)?;
         let bytes = g.op(format!("mul i64 {cap}, {size}"))?;
-        if g.m.track_handoffs && (g6_scalar(elem) || elem == "u8" || g.m.record_handoffs.contains(elem)) {
+        if g.m.track_handoffs && (vec_scalar(elem) || elem == "u8" || g.m.record_handoffs.contains(elem)) {
             g.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr null, i64 0)"))?;
         }
         g.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {bytes}, i64 {align})"))?;
@@ -12986,7 +12992,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let fail = |panic, drop_element| Fail::VecPush { elem: elem.to_string(), deque, drop_element, panic };
         const BUDGET_PANIC: &str = "call void @pruv_panic_vec_push_v1(i64 1)";
         // 4.4o-VP / LG7-B4: a view list's push guard is emitted only when unverified (the verifier proves it)
-        if g6_scalar(elem) || (g.m.foreign_requires && (elem != VIEW_ELEM || !g.m.verified)) {
+        if vec_scalar(elem) || (g.m.foreign_requires && (elem != VIEW_ELEM || !g.m.verified)) {
             let bounded = g.op(format!("icmp ult i64 {len}, {}", 1u64 << 40))?;
             g.guard(&bounded, fail("call void @pruv_panic_vec_push_v1(i64 0)", extended), false)?;
         }
@@ -13040,7 +13046,7 @@ fn g9_walks(t: &str) -> bool {
 /// budget pointer the size helper charges.
 fn g9_weight(g: &mut FnGen, t: &str, p: &str, bud: &str) -> R<Option<String>> {
     if let Some(elem) = native_vec_elem(t) {
-        if g6_scalar(elem) || matches!(elem, "u8" | "string") { return Ok(None); }
+        if vec_scalar(elem) || matches!(elem, "u8" | "string") { return Ok(None); }
         g.m.need_size.insert(elem.to_string());
         let deque = native_deque(t);
         let header = native_vec_header(deque);
@@ -13303,7 +13309,7 @@ fn g9_eq_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
 /// payload type of Option / Result (arrays, str and scalars contribute nothing)
 fn g9_nominals_in(t: &str) -> Vec<String> {
     if let Some(elem) = native_vec_elem(t) {
-        return if g6_scalar(elem) || matches!(elem, "u8" | "string") { Vec::new() } else { vec![elem.to_string()] };
+        return if vec_scalar(elem) || matches!(elem, "u8" | "string") { Vec::new() } else { vec![elem.to_string()] };
     }
     if is_gopt(t) {
         let mut names = g9_nominals_in(g_arg(t));
@@ -13453,13 +13459,13 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_at_mut" if elem != VIEW_ELEM && !g6_scalar(elem) => Some(elem),
         // SD-LANG-32: an owned String vector reserves like a view list (24-byte slots); LG-29: a record or enum
         // vector grows the same way with its node layout
-        "vec_reserve" if g6_scalar(elem) || elem == "string" || !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
+        "vec_reserve" if vec_scalar(elem) || elem == "string" || !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // SD-LANG-37 (R-6e-10b): any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
         "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // GAPFIX-5L (R-6z2-5): a comparator / keyed stable sort of an owned-element Vec
         "vec_sort_by" | "vec_sort_by_key" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
-        "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
+        "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || vec_scalar(elem) => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
@@ -13959,6 +13965,10 @@ exit:
 }
 "#;
 
+fn vec_scalar(t: &str) -> bool {
+    g6_scalar(t) || crate::intwidth::is_wide_arg(t)
+}
+
 fn g6_scalar(t: &str) -> bool {
     matches!(t, "i64" | "bool" | "f64")
 }
@@ -13977,7 +13987,7 @@ fn g6_coll_ok(t: &str, records: &HashSet<&str>) -> bool {
     use crate::gtype::GType;
     match GType::try_from_key(t) {
         Ok(g) => match g.name.as_str() {
-            "vec" => g.args.first().map_or(false, |a| g6_scalar(&a.to_key())),
+            "vec" => g.args.first().map_or(false, |a| vec_scalar(&a.to_key())),
             "hashset" => native_map_value(t).is_some() || g.args.first().is_some_and(|k| k.to_key() == "i64"),
             "hashmap" => native_map_value(t).is_some()
                 || compound_f64_map(&g.args, records)
@@ -14491,7 +14501,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && (!is_coll_fn(f) || host && (!is_collection(&f.ret) || host_map_ret(f).is_some()) && f.params.iter().all(|p| !is_collection(&p.ty) || host_map_param(f, p).is_some()))
         && !host_unsupported_ext(f, tt)
         && (host || !host_owned_result_record(tt, &f.ret))
-        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()))
+        && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
@@ -15384,7 +15394,7 @@ fn gen_llvm_body(
     if m.vec_get_used {
         ir.push_str("declare void @pruv_panic_vec_get_v1(i64) noreturn cold nounwind\n");
     }
-    if !m.vec_elems.is_empty() && (m.foreign_requires || m.vec_elems.iter().any(|(elem, _)| g6_scalar(elem))) {
+    if !m.vec_elems.is_empty() && (m.foreign_requires || m.vec_elems.iter().any(|(elem, _)| vec_scalar(elem))) {
         ir.push_str("declare void @pruv_panic_vec_push_v1(i64) noreturn cold nounwind\n");
     }
     if m.uses_utf8_valid {

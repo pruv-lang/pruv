@@ -1,0 +1,2 @@
+fn bad() -> Option<u32> { return Some(5000000000); }
+pub fn main() -> () ! io { print(0); }

@@ -1477,7 +1477,7 @@ must_reject|tests/must_reject/p1_neg.pruv	1 case: obl=0 1	--infer=d239c45df678
 must_reject|tests/must_reject/p1_par_cast.pruv	1 case: obl=0 1	--infer=4f275608f03f
 must_reject|tests/must_reject/p1_pub_sig.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/p1_sub_underflow.pruv	1 case: obl=1 1	--infer=aa63ddc86c33
-must_reject|tests/must_reject/p1_u32.pruv	1 case: obl=0 1	--infer=670fe87850cd
+must_reject|tests/must_reject/p1_u32.pruv	1 case: obl=0 1	--infer=5b9fbebc03fe
 must_reject|tests/must_reject/p2_bits_arity.pruv	1 case: obl=0 1	--infer=1e43d4ddf6af
 must_reject|tests/must_reject/p2_bits_type.pruv	1 case: obl=0 1	--infer=a9aa5211311f
 must_reject|tests/must_reject/p2_contract_shift.pruv	1 case: obl=1 1	--infer=a850c82fe2d9
@@ -1519,7 +1519,7 @@ must_reject|tests/must_reject/p3_lit_u64.pruv	1 case: obl=0 1	--infer=6429540012
 must_reject|tests/must_reject/p3_mix.pruv	1 case: obl=0 1	--infer=2c2ac0faf9cd
 must_reject|tests/must_reject/p3_mul_i8.pruv	1 case: obl=1 1	--infer=5a7012b43567
 must_reject|tests/must_reject/p3_neg_i32.pruv	1 case: obl=0 1	--infer=56019bc2bb46
-must_reject|tests/must_reject/p3_pub_u64.pruv	1 case: obl=0 1	--infer=16b7d2075de0
+must_reject|tests/must_reject/p3_pub_u64.pruv	1 case: obl=0 1	--infer=e8b6af637467
 must_reject|tests/must_reject/p3_sub_i16.pruv	1 case: obl=1 1	--infer=aa1b90b450d6
 must_reject|tests/must_reject/p3_sub_u64.pruv	1 case: obl=1 1	--infer=e0a143dc8f51
 must_reject|tests/must_reject/p3_vec_idx.pruv	1 case: obl=0 1	--infer=aac096d4cc50
@@ -1866,6 +1866,13 @@ must_reject|tests/must_reject/r6p_21_fixed.pruv	1 case: obl=0 1	--infer=f5509228
 must_reject|tests/must_reject/r6p_21_generic.pruv	1 case: obl=0 1	--infer=a4f0a05c4047
 must_reject|tests/must_reject/r6p_21_inout.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/r6p_21_recursive.pruv	1 case: obl=0 1	--infer=378f341f1c1e
+must_reject|tests/must_reject/r6p_23_false_bound.pruv	1 case: obl=2 1	--infer=26819d217457
+must_reject|tests/must_reject/r6p_23_literal.pruv	1 case: obl=0 1	--infer=1a8c18d6fb3e
+must_reject|tests/must_reject/r6p_23_loop_binder.pruv	1 case: obl=20 1	--infer=59ae45d6d5c7
+must_reject|tests/must_reject/r6p_23_option_top_bit.pruv	1 case: obl=2 1	--infer=7b8b4c00eb89
+must_reject|tests/must_reject/r6p_23_top_bit.pruv	1 case: obl=2 1	--infer=9eeed84bba0b
+must_reject|tests/must_reject/r6p_23_u32_cast.pruv	1 case: obl=1 1	--infer=9de2f10333e3
+must_reject|tests/must_reject/r6p_23_usize_cast.pruv	1 case: obl=2 1	--infer=fd599b9aa55f
 must_reject|tests/must_reject/r6p_5e_contract_arith.pruv	1 case: obl=0 1	--infer=bfb9fddc1bf6
 must_reject|tests/must_reject/r6p_5e_i32_index.pruv	1 case: obl=0 1	--infer=c200f3e341a9
 must_reject|tests/must_reject/r6p_5e_len_i64_mix.pruv	1 case: obl=0 1	--infer=52927998bdaa
@@ -2975,6 +2982,8 @@ runtime|tests/runtime/r6p19_view.pruv	1 case: obl=0 1	--infer=886cfef21a2c
 runtime|tests/runtime/r6p_21_entry_record.pruv	1 case: obl=8 1	--infer=0d312800d879
 runtime|tests/runtime/r6p_21_entry_vec_string.pruv	1 case: obl=18 1	--infer=b6001075fb15
 runtime|tests/runtime/r6p_21_entry_vec_string_host.pruv	1 case: obl=18 1	--infer=8ef2132133bf
+runtime|tests/runtime/r6p_23_boundaries.pruv	1 case: obl=16 1	--infer=e7edc4e7cdeb
+runtime|tests/runtime/r6p_23_mixed.pruv	1 case: obl=333 1	--infer=3a25e6e83136
 runtime|tests/runtime/r6p_5b_usize_pred.pruv	1 case: obl=8 1	--infer=ad754650e938
 runtime|tests/runtime/r6p_5c_euclid.pruv	1 case: obl=8 1	--infer=26818faab632
 runtime|tests/runtime/r6p_5c_euclid_guard.pruv	1 case: obl=1 1	--infer=cdbe9074b983

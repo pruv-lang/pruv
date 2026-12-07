@@ -1,0 +1,2 @@
+// spec: R-6p-23 reject
+fn f(x: Option<u8>) -> i64 { return 0; }
