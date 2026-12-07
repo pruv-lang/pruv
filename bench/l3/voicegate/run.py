@@ -145,6 +145,30 @@ def mutants(g2, work, judged):
     return killed != len(MUTANTS)
 
 
+def smoke_report(exe, backend, args):
+    reps = {}
+    for k in range(args.k):
+        # hand and Pruv alternate, the first lane flips every repetition (one process per lane so RSS is per lane)
+        for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+            for line in command([exe, 'smoke', args.rounds, lane]).splitlines():
+                j = json.loads(line)
+                reps.setdefault((j['lane'], j['n']), []).append(j)
+    rows = {}
+    for key, js in reps.items():
+        by_t = sorted(js, key=lambda j: j.get('median_ns', j.get('max_rss_raw', 0)))
+        rows[key] = dict(by_t[len(by_t) // 2])
+        if 'max_rss_raw' in rows[key]:
+            rows[key]['max_rss_raw'] = max(j['max_rss_raw'] for j in js)
+    print(f'rs/{backend}: smoke median over K={args.k} alternating processes x {args.rounds} rounds (ratio = Pruv / hand; allocs; peak heap bytes; RSS raw)')
+    for n in ('feed M', 'run L'):
+        p, h = rows[('pruv', n)], rows[('hand', n)]
+        print(f"  {n:<7} pruv {p['median_ns']:>12} hand {h['median_ns']:>12} ratio {p['median_ns'] / max(h['median_ns'], 1):6.3f} "
+              f"allocs {p['allocs_per_round']}/{h['allocs_per_round']} heap {p['peak_heap_bytes']}/{h['peak_heap_bytes']}"
+              f"{'' if p['check'] == h['check'] else '  CHECK MISMATCH'}")
+    p, h = rows[('rss_pruv', 'all')], rows[('rss_hand', 'all')]
+    print(f"  rss     pruv {p['max_rss_raw']:>12} hand {h['max_rss_raw']:>12} ratio {p['max_rss_raw'] / max(h['max_rss_raw'], 1):6.3f}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--lair-copy', help=f'folder holding {SOURCE} from {COMMIT}')
@@ -154,6 +178,7 @@ def main():
     parser.add_argument('--seed', type=int, default=1)
     parser.add_argument('--random', type=int, default=4000)
     parser.add_argument('--rounds', type=int, default=3)
+    parser.add_argument('--k', type=int, default=3, help='smoke repetitions (alternating hand/Pruv processes)')
     args = parser.parse_args()
     if args.random < 0 or args.rounds < 1:
         parser.error('random must be non-negative and rounds must be positive')
@@ -184,7 +209,7 @@ def main():
                     continue
                 rust_ok |= backend == 'rust'
                 if args.smoke:
-                    print(f'rs/{backend}\n' + command([exe, 'smoke', args.rounds]), end='')
+                    smoke_report(exe, backend, args)
                 elif args.only != 'mutants':
                     failed |= bool(compare(exe, judged, f'rs/{backend}'))
             except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
