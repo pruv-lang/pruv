@@ -1,0 +1,340 @@
+pub enum WebReach { Tailnet, Outside, OutsidePrivate, Closed }
+pub enum Left { Expired, Days(n: i64), Hours(n: i64), Minutes(n: i64) }
+pub enum FirstLine { Empty, Whole(text: String), Clipped(text: String) }
+
+pub fn share_allowed(temporary: bool, web: bool, input_open: bool, remote: bool, host_admin: bool) -> bool
+  ensures result == (!temporary && ((web && input_open) || (!web && (!remote || (host_admin && input_open)))))
+{
+  if temporary { return false; }
+  if web { return input_open; }
+  return !remote || (host_admin && input_open);
+}
+
+fn suffix(s: str, tail: str) -> bool
+  ensures result == (len(s) >= len(tail) && (forall k in 0..len(tail): s[len(s) - len(tail) + k] == tail[k]))
+{
+  if len(s) < len(tail) { return false; }
+  let start: i64 = len(s) - len(tail);
+  let mut i: i64 = 0;
+  while i < len(tail)
+    invariant 0 <= i && i <= len(tail)
+    invariant forall k in 0..i: s[start + k] == tail[k]
+    decreases len(tail) - i
+  {
+    if s[start + i] != tail[i] { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn delimiter(s: str, start: i64, mark: i64) -> i64
+  requires 0 <= start && start <= len(s) && 0 <= mark && mark < 128
+  ensures start <= result && result <= len(s) && is_char_boundary(s, result)
+  ensures result < len(s) ==> s[result] == mark
+  ensures forall k in start..result: s[k] != mark
+{
+  let mut i: i64 = start;
+  while i < len(s) && s[i] != mark
+    invariant start <= i && i <= len(s)
+    invariant forall k in start..i: s[k] != mark
+    decreases len(s) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn octet(s: str, start: i64, end: i64) -> Option<i64>
+  requires 0 <= start && start <= end && end <= len(s)
+  ensures start == end ==> !is_some(result)
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) <= 255
+{
+  if start == end { return None; }
+  let mut i: i64 = start;
+  let mut value: i64 = 0;
+  while i < end
+    invariant start <= i && i <= end && 0 <= value && value <= 255
+    decreases end - i
+  {
+    let byte: i64 = s[i];
+    if byte < 48 || byte > 57 { return None; }
+    value = value * 10 + (byte - 48);
+    if value > 255 { return None; }
+    i = i + 1;
+  }
+  return Some(value);
+}
+
+pub fn private_host(host: str) -> bool
+  ensures (string_eq(host, "localhost") || string_eq(host, "::1")) ==> result
+  ensures len(host) == 0 ==> !result
+{
+  if string_eq(host, "localhost") || string_eq(host, "::1") || suffix(host, ".localhost") || suffix(host, ".local") {
+    return true;
+  }
+  let first: i64 = delimiter(host, 0, 46);
+  if first == len(host) { return false; }
+  let a: Option<i64> = octet(host, 0, first);
+  match a {
+    Some(x) => {
+      let second: i64 = delimiter(host, first + 1, 46);
+      if second == len(host) { return false; }
+      let b: Option<i64> = octet(host, first + 1, second);
+      match b {
+        Some(y) => {
+          let third: i64 = delimiter(host, second + 1, 46);
+          if third == len(host) { return false; }
+          match octet(host, second + 1, third) { Some(c) => {}, None => { return false; } }
+          match octet(host, third + 1, len(host)) { Some(d) => {}, None => { return false; } }
+          return x == 127 || x == 10 || (x == 172 && y >= 16 && y <= 31)
+            || (x == 192 && y == 168) || (x == 169 && y == 254);
+        },
+        None => { return false; }
+      }
+    },
+    None => { return false; }
+  }
+}
+
+pub fn web_reach(parsed: bool, https: bool, host: str) -> WebReach
+  ensures (result == WebReach::Closed) == !parsed
+  ensures parsed && !https ==> result == WebReach::OutsidePrivate
+  ensures parsed && https && string_eq(host, ".ts.net") ==> result == WebReach::Tailnet
+  ensures parsed && https && string_eq(host, "localhost") ==> result == WebReach::OutsidePrivate
+  ensures parsed && https && len(host) == 0 ==> result == WebReach::Outside
+{
+  if !parsed { return WebReach::Closed; }
+  if https && suffix(host, ".ts.net") { return WebReach::Tailnet; }
+  if https && !private_host(host) { return WebReach::Outside; }
+  return WebReach::OutsidePrivate;
+}
+
+pub fn remaining(left_ms: i64) -> Left
+  ensures left_ms <= 0 ==> result == Left::Expired
+  ensures left_ms >= 172800000 ==> result == Left::Days(1 + (left_ms - 1) / 86400000)
+  ensures left_ms >= 3600000 && left_ms < 172800000 ==> result == Left::Hours(left_ms / 3600000)
+  ensures left_ms > 0 && left_ms < 3600000 ==> result == Left::Minutes(1 + (left_ms - 1) / 60000)
+{
+  if left_ms <= 0 { return Left::Expired; }
+  let hours: i64 = left_ms / 3600000;
+  if hours >= 48 { return Left::Days(1 + (left_ms - 1) / 86400000); }
+  if hours >= 1 { return Left::Hours(hours); }
+  return Left::Minutes(1 + (left_ms - 1) / 60000);
+}
+
+fn lower(s: str, start: i64, end: i64) -> String ! alloc
+  requires len(s) <= 65536
+  requires 0 <= start && start <= end && end <= len(s) && is_char_boundary(s, start) && is_char_boundary(s, end)
+  ensures len(result) == end - start
+  ensures string_eq(s, "a.svg") && start == 2 && end == 5 ==> string_eq(result, "svg")
+{
+  let mut out: String = string_with_capacity(end - start);
+  let mut run: i64 = start;
+  let mut i: i64 = start;
+  while i < end
+    invariant start <= run && run <= i && i <= end && is_char_boundary(s, run) && len(out) == run - start
+    invariant string_eq(s, "a.svg") && start == 2 && end == 5 ==> run == start
+    decreases end - i
+  {
+    if s[i] >= 65 && s[i] <= 90 {
+      out = string_push_str(move out, subview(s, run, i));
+      out = string_push_char(move out, s[i] + 32);
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  return string_push_str(move out, subview(s, run, end));
+}
+
+pub fn host_name(raw: str) -> String ! alloc
+  requires len(raw) <= 65536
+  ensures len(raw) == 0 ==> len(result) == 0
+  ensures len(raw) > 0 && raw[0] != 91 && raw[len(raw) - 1] != 93 ==> len(result) == len(raw)
+{
+  let mut start: i64 = 0;
+  let mut end: i64 = len(raw);
+  if end > 0 && raw[0] == 91 { start = 1; }
+  if end > start && raw[end - 1] == 93 { end = end - 1; }
+  return lower(raw, start, end);
+}
+
+fn space(byte: i64) -> bool
+  ensures result == (byte == 32 || (byte >= 9 && byte <= 13))
+{
+  return byte == 32 || (byte >= 9 && byte <= 13);
+}
+
+fn skip_space(text: str) -> i64
+  ensures 0 <= result && result <= len(text) && is_char_boundary(text, result)
+  ensures result < len(text) ==> !(text[result] == 32 || (text[result] >= 9 && text[result] <= 13))
+  ensures forall k in 0..result: text[k] == 32 || (text[k] >= 9 && text[k] <= 13)
+{
+  let mut i: i64 = 0;
+  while i < len(text) && space(text[i])
+    invariant 0 <= i && i <= len(text) && is_char_boundary(text, i)
+    invariant forall k in 0..i: text[k] == 32 || (text[k] >= 9 && text[k] <= 13)
+    decreases len(text) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn line_end(text: str, start: i64) -> i64
+  requires 0 <= start && start < len(text) && is_char_boundary(text, start)
+  requires !(text[start] == 32 || (text[start] >= 9 && text[start] <= 13))
+  ensures start < result && result <= len(text) && is_char_boundary(text, result)
+{
+  let mut end: i64 = delimiter(text, start, 10);
+  while end > start && space(text[end - 1])
+    invariant start < end && end <= len(text) && is_char_boundary(text, end)
+    decreases end - start
+  {
+    end = end - 1;
+  }
+  return end;
+}
+
+fn clip_end(text: str, start: i64, end: i64, max: i64) -> i64
+  requires 0 <= start && start <= end && end <= len(text) && is_char_boundary(text, start) && is_char_boundary(text, end) && max >= 0
+  ensures start <= result && result <= end && is_char_boundary(text, result)
+  ensures max == 0 ==> result == start
+  ensures max >= 2 * (end - start) ==> result == end
+{
+  let mut units: i64 = 0;
+  let mut i: i64 = start;
+  while i < end
+    invariant start <= i && i <= end && 0 <= units && units <= 2 * (i - start)
+    invariant max == 0 ==> i == start
+    decreases end - i
+  {
+    let byte: i64 = text[i];
+    if byte < 128 || byte >= 192 {
+      let mut width: i64 = 1;
+      if byte >= 240 { width = 2; }
+      units = units + width;
+      if units > max { return i; }
+    }
+    i = i + 1;
+  }
+  return end;
+}
+
+pub fn first_line(text: str, max: u32) -> FirstLine ! alloc
+  requires len(text) <= 65536
+  ensures (forall k in 0..len(text): text[k] == 32 || (text[k] >= 9 && text[k] <= 13)) ==> is_variant(result, FirstLine::Empty)
+  ensures len(text) > 0 && !(text[0] == 32 || (text[0] >= 9 && text[0] <= 13)) ==> !is_variant(result, FirstLine::Empty)
+  ensures is_variant(result, FirstLine::Whole) ==> len(variant_field(result, FirstLine::Whole, text)) > 0
+  ensures is_variant(result, FirstLine::Clipped) ==> len(variant_field(result, FirstLine::Clipped, text)) >= 3
+  ensures max == 0 && !is_variant(result, FirstLine::Empty) ==> is_variant(result, FirstLine::Clipped)
+  ensures max == 0 && is_variant(result, FirstLine::Clipped) ==> string_eq(variant_field(result, FirstLine::Clipped, text), "…")
+  ensures i64(max) >= 2 * len(text) ==> !is_variant(result, FirstLine::Clipped)
+{
+  let start: i64 = skip_space(text);
+  if start == len(text) { return FirstLine::Empty; }
+  let end: i64 = line_end(text, start);
+  let clipped: i64 = clip_end(text, start, end, i64(max));
+  if clipped < end {
+    let mut out: String = string_with_capacity(clipped - start + 3);
+    out = string_push_str(move out, subview(text, start, clipped));
+    out = string_push_str(move out, "…");
+    return FirstLine::Clipped(move out);
+  }
+  return FirstLine::Whole(string_from(subview(text, start, end)));
+}
+
+pub fn ext_of(path: str) -> String ! alloc
+  requires len(path) <= 65536
+  ensures len(result) <= len(path)
+  ensures (forall k in 0..len(path): path[k] != 46) ==> len(result) == 0
+  ensures string_eq(path, "a.svg") ==> string_eq(result, "svg")
+{
+  let mut name: i64 = 0;
+  let mut extension: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(path)
+    invariant 0 <= name && name <= i && 0 <= extension && extension <= i && i <= len(path)
+    invariant is_char_boundary(path, extension)
+    invariant extension > 0 ==> path[extension - 1] == 46
+    invariant string_eq(path, "a.svg") ==> name == 0 && ((i < 2 && extension == 0) || (i >= 2 && extension == 2))
+    decreases len(path) - i
+  {
+    if path[i] == 47 { name = i + 1; extension = 0; }
+    if path[i] == 46 && i > name { extension = i + 1; }
+    i = i + 1;
+  }
+  if extension == 0 { return string_new(); }
+  return lower(path, extension, len(path));
+}
+
+fn image(ext: str) -> bool
+  ensures string_eq(ext, "svg") ==> !result
+{
+  return string_eq(ext, "png")
+    || string_eq(ext, "jpg")
+    || string_eq(ext, "jpeg")
+    || string_eq(ext, "gif")
+    || string_eq(ext, "webp");
+}
+
+fn binary(ext: str) -> bool
+  ensures len(ext) == 0 ==> !result
+  ensures string_eq(ext, "svg") ==> result
+{
+  return string_eq(ext, "pdf")
+    || string_eq(ext, "zip")
+    || string_eq(ext, "gz")
+    || string_eq(ext, "tgz")
+    || string_eq(ext, "tar")
+    || string_eq(ext, "7z")
+    || string_eq(ext, "rar")
+    || string_eq(ext, "exe")
+    || string_eq(ext, "dll")
+    || string_eq(ext, "so")
+    || string_eq(ext, "dylib")
+    || string_eq(ext, "bin")
+    || string_eq(ext, "dmg")
+    || string_eq(ext, "iso")
+    || string_eq(ext, "class")
+    || string_eq(ext, "jar")
+    || string_eq(ext, "o")
+    || string_eq(ext, "a")
+    || string_eq(ext, "wasm")
+    || string_eq(ext, "sqlite")
+    || string_eq(ext, "db")
+    || string_eq(ext, "doc")
+    || string_eq(ext, "docx")
+    || string_eq(ext, "xls")
+    || string_eq(ext, "xlsx")
+    || string_eq(ext, "ppt")
+    || string_eq(ext, "pptx")
+    || string_eq(ext, "hwp")
+    || string_eq(ext, "mp3")
+    || string_eq(ext, "mp4")
+    || string_eq(ext, "mov")
+    || string_eq(ext, "avi")
+    || string_eq(ext, "mkv")
+    || string_eq(ext, "wav")
+    || string_eq(ext, "flac")
+    || string_eq(ext, "ogg")
+    || string_eq(ext, "woff")
+    || string_eq(ext, "woff2")
+    || string_eq(ext, "ttf")
+    || string_eq(ext, "otf")
+    || string_eq(ext, "ico")
+    || string_eq(ext, "bmp")
+    || string_eq(ext, "tif")
+    || string_eq(ext, "tiff")
+    || string_eq(ext, "heic")
+    || string_eq(ext, "psd")
+    || string_eq(ext, "svg");
+}
+
+pub fn refused(path: str) -> bool ! alloc
+  requires len(path) <= 65536
+  ensures (forall k in 0..len(path): path[k] != 46) ==> !result
+  ensures string_eq(path, "a.svg") ==> result
+{
+  let ext: String = ext_of(path);
+  return !image(ext) && binary(ext);
+}
