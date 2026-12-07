@@ -1,0 +1,188 @@
+pub enum DoneOp { Checking, Click, Type, Fill, Press, Hover, Scroll, Drag, Upload, Navigate, Evaluate, Resize, Dialog, Other }
+
+pub fn done_op(op: str) -> DoneOp
+  ensures len(op) == 0 ==> result == DoneOp::Other
+  ensures (result == DoneOp::Checking) ==
+    (string_eq(op, "read") || string_eq(op, "screenshot") || string_eq(op, "console") || string_eq(op, "network"))
+{
+  if string_eq(op, "read") || string_eq(op, "screenshot") || string_eq(op, "console") || string_eq(op, "network") { return DoneOp::Checking; }
+  if string_eq(op, "click") { return DoneOp::Click; }
+  if string_eq(op, "type") { return DoneOp::Type; }
+  if string_eq(op, "fill") { return DoneOp::Fill; }
+  if string_eq(op, "press") { return DoneOp::Press; }
+  if string_eq(op, "hover") { return DoneOp::Hover; }
+  if string_eq(op, "scroll") { return DoneOp::Scroll; }
+  if string_eq(op, "drag") { return DoneOp::Drag; }
+  if string_eq(op, "upload") { return DoneOp::Upload; }
+  if string_eq(op, "navigate") || string_eq(op, "open") { return DoneOp::Navigate; }
+  if string_eq(op, "evaluate") { return DoneOp::Evaluate; }
+  if string_eq(op, "resize") { return DoneOp::Resize; }
+  if string_eq(op, "dialog") { return DoneOp::Dialog; }
+  return DoneOp::Other;
+}
+
+pub fn op_label_for(op: str, matches_session: bool) -> Option<DoneOp>
+  ensures is_some(result) == matches_session
+{
+  if !matches_session { return None; }
+  return Some(done_op(op));
+}
+
+pub enum NowOp { Read, Console, Click, Type, Fill, Press, Hover, Scroll, Drag, Upload, Navigate, Evaluate, Resize, Dialog, Other }
+
+pub fn now_op(op: str) -> NowOp
+  ensures len(op) == 0 ==> result == NowOp::Other
+  ensures (result == NowOp::Read) == (string_eq(op, "read") || string_eq(op, "screenshot"))
+  ensures (result == NowOp::Console) == (string_eq(op, "console") || string_eq(op, "network"))
+{
+  if string_eq(op, "read") || string_eq(op, "screenshot") { return NowOp::Read; }
+  if string_eq(op, "console") || string_eq(op, "network") { return NowOp::Console; }
+  if string_eq(op, "click") { return NowOp::Click; }
+  if string_eq(op, "type") { return NowOp::Type; }
+  if string_eq(op, "fill") { return NowOp::Fill; }
+  if string_eq(op, "press") { return NowOp::Press; }
+  if string_eq(op, "hover") { return NowOp::Hover; }
+  if string_eq(op, "scroll") { return NowOp::Scroll; }
+  if string_eq(op, "drag") { return NowOp::Drag; }
+  if string_eq(op, "upload") { return NowOp::Upload; }
+  if string_eq(op, "navigate") || string_eq(op, "open") { return NowOp::Navigate; }
+  if string_eq(op, "evaluate") { return NowOp::Evaluate; }
+  if string_eq(op, "resize") { return NowOp::Resize; }
+  if string_eq(op, "dialog") { return NowOp::Dialog; }
+  return NowOp::Other;
+}
+
+pub struct OpFacts { matches_session: bool, at: i64, seq: i64, has_step: bool, step: u32 }
+pub struct NowFacts { matches_session: bool, has_step: bool, step: u32 }
+pub struct TabFacts {
+  has_session: bool, handoff: bool, user_turn: bool, takeover: bool,
+  agent_active: bool, has_turn: bool, listed_active: bool, turn_id: String,
+  turn_start: Option<i64>, op: Option<OpFacts>, now: Option<NowFacts>
+}
+pub struct AgentRun { turn_id: String, start: i64, seqs: Vec<i64> }
+pub struct WorkOut { start: i64, steps: u32, run: Option<AgentRun> }
+
+fn off() -> WorkOut
+  ensures !is_some(result.run)
+{
+  return WorkOut { start: 0, steps: 0, run: None };
+}
+
+fn copy_id(id: str) -> String ! alloc {
+  return string_from(id);
+}
+
+fn contains(seqs: Vec<i64>, seq: i64) -> bool {
+  let mut i: i64 = 0;
+  while i < len(seqs)
+    invariant 0 <= i && i <= len(seqs)
+    decreases len(seqs) - i
+  {
+    if vec_get::<i64>(seqs, i) == seq { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn agent_work(take tab: TabFacts, take previous: AgentRun, has_prev: bool, now_ms: i64) -> WorkOut ! alloc
+  requires len(previous.seqs) <= 200
+  ensures (!tab.has_session || tab.handoff || tab.user_turn || tab.takeover) ==> !is_some(result.run)
+  ensures (tab.has_session && !tab.handoff && !tab.user_turn && !tab.takeover && tab.agent_active) ==> is_some(result.run)
+{
+  if !tab.has_session || tab.handoff || tab.user_turn || tab.takeover {
+    return off();
+  }
+  let running: bool = tab.has_turn || tab.listed_active;
+  let mut start: i64 = now_ms;
+  if tab.has_turn {
+    match tab.turn_start {
+      Some(parsed) => { start = parsed; },
+      None => {}
+    }
+  }
+  let mut same: bool = false;
+  let mut run: AgentRun = AgentRun { turn_id: string_new(), start: 0, seqs: vec_new::<i64>() };
+  if has_prev {
+    let same_turn: bool = if tab.has_turn {
+      string_eq(previous.turn_id, tab.turn_id)
+    } else if running {
+      string_eq(previous.turn_id, "listed")
+    } else {
+      len(previous.turn_id) == 0
+    };
+    if running && same_turn {
+      same = true;
+      start = previous.start;
+      run = move previous;
+    }
+  }
+  let mut since_start: bool = false;
+  match tab.op {
+    Some(op) => { since_start = op.matches_session && op.at >= start; },
+    None => {}
+  }
+  let mut has_now: bool = false;
+  match tab.now {
+    Some(now) => { has_now = now.matches_session; },
+    None => {}
+  }
+  if !tab.agent_active && !(running && (since_start || has_now || same)) {
+    return off();
+  }
+  if !same {
+    let turn_id: String = if tab.has_turn {
+      copy_id(tab.turn_id)
+    } else if running {
+      string_from("listed")
+    } else {
+      string_new()
+    };
+    run = AgentRun { turn_id: move turn_id, start: start, seqs: vec_new::<i64>() };
+  }
+  let mut has_op_step: bool = false;
+  let mut op_step: u32 = 0;
+  match tab.op {
+    Some(op) => {
+      if since_start && !contains(run.seqs, op.seq) {
+        run.seqs = vec_push::<i64>(move run.seqs, op.seq);
+      }
+      if op.matches_session && op.has_step && (since_start || same) {
+        has_op_step = true;
+        op_step = op.step;
+      }
+    },
+    None => {}
+  }
+
+  // Retain the u32 bound independently of the incoming record's cap.
+  let size: i64 = len(run.seqs);
+  let mut steps: u32 = 4294967295;
+  if size < 4294967295 {
+    steps = u32(size);
+    if has_now { steps = steps + 1; }
+  }
+  if has_op_step { steps = op_step; }
+  match tab.now {
+    Some(now) => {
+      if now.matches_session && now.has_step { steps = now.step; }
+    },
+    None => {}
+  }
+  return WorkOut { start: start, steps: steps, run: Some(move run) };
+}
+
+pub enum Clock { Seconds(s: i64), Minutes(m: i64, s: i64) }
+
+pub fn clock(now_ms: i64, start: i64) -> Clock
+  requires -4000000000000000 <= now_ms && now_ms <= 4000000000000000
+  requires -4000000000000000 <= start && start <= 4000000000000000
+  ensures now_ms <= start ==> result == Clock::Seconds(0)
+  ensures now_ms > start && (now_ms - start) / 1000 <= 60 ==> result == Clock::Seconds((now_ms - start) / 1000)
+  ensures now_ms > start && (now_ms - start) / 1000 > 60 ==>
+    result == Clock::Minutes((now_ms - start) / 1000 / 60, (now_ms - start) / 1000 % 60)
+{
+  let mut seconds: i64 = 0;
+  if now_ms > start { seconds = (now_ms - start) / 1000; }
+  if seconds > 60 { return Clock::Minutes(seconds / 60, seconds % 60); }
+  return Clock::Seconds(seconds);
+}
