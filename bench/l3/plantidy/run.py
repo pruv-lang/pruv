@@ -17,6 +17,7 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
+ap.add_argument('--k', type=int, default=3, help='perf repetitions (alternating hand/Pruv processes)')
 ap.add_argument('--cells', default='codex:65536,codex:8388608,count:1000:10,count:100000:1000,tidy:100000',
                 help='perf cells: codex:<text bytes> (M 64 KB, L 8 MB), count:<tabs>:<projects> (M, L), tidy:<tabs> (L)')
 ap.add_argument('--lair-copy', help='a folder holding the three src/ files at LAIR_COMMIT (lanes without the Lair repo)')
@@ -305,9 +306,17 @@ def manifest(root):
     return m
 
 
-GLUE_RUST = '''fn sol_i(v: &[i64]) -> Vec<i64> { v.to_vec() }
+GLUE_RUST = '''impl CountView for Vec<sol::ProjectCount> {
+    fn counts(&self) -> Vec<(String, i64)> { self.iter().map(|p| (p.key.clone(), p.count)).collect() }
+    fn stats(&self) -> (u64, u64) { (self.len() as u64, self.iter().map(|p| p.count as u64).sum()) }
+}
+fn sol_i(v: &[i64]) -> Vec<i64> { v.to_vec() }
 fn sol_b(v: &[bool]) -> Vec<bool> { v.to_vec() }'''
-GLUE_LLVM = '''fn sol_i(v: &[i64]) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }
+GLUE_LLVM = '''impl CountView for sol::pruv_owned::PruvOwned<sol::pruv_elements::ProjectCount> {
+    fn counts(&self) -> Vec<(String, i64)> { self.as_slice().iter().map(|p| (String::from_utf8(p.key.as_slice().to_vec()).unwrap(), p.count)).collect() }
+    fn stats(&self) -> (u64, u64) { let s = self.as_slice(); (s.len() as u64, s.iter().map(|p| p.count as u64).sum()) }
+}
+fn sol_i(v: &[i64]) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }
 fn sol_b(v: &[bool]) -> sol::pruv_owned::PruvOwned<bool> { sol::pruv_owned::PruvOwned::from_slice(v) }'''
 OUTIMPL = 'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(self) -> Vec<i64> { self.as_slice().to_vec() } }'
 
@@ -410,7 +419,7 @@ MUTANTS = [
     ('fit_skip', 'if len(item) > 0 {', 'if len(item) >= 0 {'),
     ('fit_code', 'codes = vec_push::<i64>(move codes, vec_get::<i64>(statuses, k));', 'codes = vec_push::<i64>(move codes, -1);'),
     ('more_gt', 'if more > 0 {\n    vec_truncate', 'if more > 1 {\n    vec_truncate'),
-    ('more_value', 'statuses: move codes, more: more };', 'statuses: move codes, more: more - 1 };'),
+    ('more_value', 'statuses: move codes, more: more });', 'statuses: move codes, more: more - 1 });'),
     ('marker_star', '(t[m] == 45 || t[m] == 42)', '(t[m] == 45 || t[m] == 43)'),
     ('marker_dot', 't[m] != 46 {', 't[m] != 44 {'),
     ('marker_digits', 'if m == lo || m >= hi || t[m] != 46', 'if m >= hi || t[m] != 46'),
@@ -421,7 +430,7 @@ MUTANTS = [
     ('tidy_blocked', 'if !(vec_get::<bool>(blocked, k) ||', 'if !(false ||'),
     ('count_find', 'if at < len(counts) {\n      match', 'if at + 1 < len(counts) {\n      match'),
     ('count_inc', 'c.count = c.count + 1;', 'c.count = c.count;'),
-    ('count_key', 'copy_text(vec_get::<ProjectCount>(counts, q).key)', 'copy_text(vec_get::<ProjectCount>(counts, 0).key)'),
+    ('count_key', 'ProjectCount { key: copy_text(vec_get::<String>(closed, k))', 'ProjectCount { key: copy_text(vec_get::<String>(closed, 0))'),
 ]
 
 
@@ -454,20 +463,33 @@ def run_perf():
         exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
-        rows = {}
+        reps = {}
         for cell in args.cells.split(','):
-            p = subprocess.run([str(exe), 'perf', str(args.rounds), cell], capture_output=True, text=True, timeout=1800)
-            if p.returncode:
-                print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-            for line in p.stdout.splitlines():
-                j = json.loads(line)
-                rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns per call over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
+            for k in range(args.k):
+                # hand and Pruv alternate, the first lane flips every repetition (one process per lane so RSS is per lane)
+                for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                    p = subprocess.run([str(exe), 'perf', str(args.rounds), cell, lane], capture_output=True, text=True, timeout=1800)
+                    if p.returncode:
+                        print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
+                    for line in p.stdout.splitlines():
+                        j = json.loads(line)
+                        reps.setdefault((j['lane'], j['n']), []).append(j)
+        rows = {}
+        for key, js in reps.items():
+            by_t = sorted(js, key=lambda j: j.get('median_ns', j.get('max_rss_raw', 0)))
+            rows[key] = dict(by_t[len(by_t) // 2])
+            if 'max_rss_raw' in rows[key]:
+                rows[key]['max_rss_raw'] = max(j['max_rss_raw'] for j in js)
+        print(f'\nrs/{backend} perf (median over K={args.k} alternating repetitions of {args.rounds} rounds; ratio = Pruv / hand; allocs per round; peak heap bytes; RSS raw)')
         for (lane, n), j in rows.items():
-            if lane.endswith('_pruv'):
+            if lane == 'rss_pruv':
+                h = rows[('rss_hand', n)]
+                print(f"  rss    {n:<20} pruv {j['max_rss_raw']:>12} hand {h['max_rss_raw']:>12} ratio {j['max_rss_raw'] / max(h['max_rss_raw'], 1):6.3f}", flush=True)
+            elif lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]
                 print(f"  {lane[:-5]:<6} {n:<20} pruv {j['per_call_ns']:>14} hand {h['per_call_ns']:>14} "
-                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']}"
+                      f"ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} allocs {j['allocs_per_round']}/{h['allocs_per_round']} "
+                      f"heap {j['peak_heap_bytes']}/{h['peak_heap_bytes']}"
                       f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}", flush=True)
 
 

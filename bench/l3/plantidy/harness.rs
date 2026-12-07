@@ -13,16 +13,50 @@ use std::time::Instant;
 
 struct Counting;
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static CUR: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 unsafe impl GlobalAlloc for Counting {
-    unsafe fn alloc(&self, l: Layout) -> *mut u8 { ALLOCS.fetch_add(1, Ordering::Relaxed); System.alloc(l) }
-    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { System.dealloc(p, l) }
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let c = CUR.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(c, Ordering::Relaxed);
+        System.alloc(l)
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) { CUR.fetch_sub(l.size() as u64, Ordering::Relaxed); System.dealloc(p, l) }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        if n >= l.size() {
+            let c = CUR.fetch_add((n - l.size()) as u64, Ordering::Relaxed) + (n - l.size()) as u64;
+            PEAK.fetch_max(c, Ordering::Relaxed);
+        } else {
+            CUR.fetch_sub((l.size() - n) as u64, Ordering::Relaxed);
+        }
+        System.realloc(p, l, n)
+    }
 }
+extern "C" { fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32; }
+/// ru_maxrss as the OS reports it (KiB on Linux, bytes on macOS)
+fn max_rss_raw() -> i64 { let mut u = [0i64; 18]; unsafe { getrusage(0, &mut u); } u[4] }
 #[global_allocator]
 static A: Counting = Counting;
 
 // The int list result on a lane, as a plain Vec.
 trait Ints { fn ints(self) -> Vec<i64>; }
 impl Ints for Vec<i64> { fn ints(self) -> Vec<i64> { self } }
+// A count list on a lane: the (key, count) pairs for the cases, the length and total count for perf (no copies).
+trait CountView { fn counts(&self) -> Vec<(String, i64)>; fn stats(&self) -> (u64, u64); }
+impl CountView for Vec<hand::ProjectCount> {
+    fn counts(&self) -> Vec<(String, i64)> { self.iter().map(|p| (p.key.clone(), p.count)).collect() }
+    fn stats(&self) -> (u64, u64) { (self.len() as u64, self.iter().map(|p| p.count as u64).sum()) }
+}
+// A plan result on a lane, as plain data (`None` = no plan).
+trait PlanView { fn view(self) -> Option<(Vec<String>, Vec<i64>, i64)>; }
+impl PlanView for Option<hand::LastPlan> {
+    fn view(self) -> Option<(Vec<String>, Vec<i64>, i64)> { self.map(|p| (p.items, p.statuses, p.more)) }
+}
+impl PlanView for Option<sol::LastPlan> {
+    fn view(self) -> Option<(Vec<String>, Vec<i64>, i64)> { self.map(|p| (p.items, p.statuses, p.more)) }
+}
 @OUTIMPL@
 
 // hand: the slices are built as Vecs and passed as `&[_]`
@@ -64,11 +98,12 @@ impl<'a> Toks<'a> {
 
 fn show_ints(v: &[i64]) -> String { v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
 
-// a plan as one entry per field -> the judge form (`N<items>,<more>` when there is none, so a stray item shows)
-fn show_plan(some: bool, items: &[String], codes: Option<&[i64]>, more: i64) -> String {
-    if !some { return format!("N{},{}", items.len(), more); }
+// a plan -> the judge form (`N` when there is none)
+fn show_plan(plan: Option<(Vec<String>, Vec<i64>, i64)>, with_codes: bool) -> String {
+    let Some((items, codes, more)) = plan else { return "N0,0".to_string(); };
+    assert_eq!(codes.len(), items.len());
     let parts: Vec<String> = items.iter().enumerate()
-        .map(|(k, t)| match codes { Some(c) => format!("{}:{}", hex(t), c[k]), None => hex(t) }).collect();
+        .map(|(k, t)| if with_codes { format!("{}:{}", hex(t), codes[k]) } else { hex(t) }).collect();
     format!("S{}|{}", more, parts.join(","))
 }
 
@@ -82,19 +117,11 @@ macro_rules! case {
                 let texts = t.texts();
                 let st = t.ints();
                 let sti = $i(&st);
-                let some = $m::fit_some(&texts, &sti);
-                let items = $m::fit_items(&texts, &sti);
-                let codes = $m::fit_statuses(&texts, &sti).ints();
-                let more = $m::fit_more(&texts, &sti);
-                assert_eq!(codes.len(), items.len());
-                show_plan(some, &items, Some(&codes), more)
+                show_plan($m::fit(&texts, &sti).view(), true)
             }
             "X" => {
                 let text = text_of(t.next());
-                let some = $m::codex_plan_some(&text);
-                let items = $m::codex_plan_items(&text);
-                let more = $m::codex_plan_more(&text);
-                show_plan(some, &items, None, more)
+                show_plan($m::codex_plan(&text).view(), false)
             }
             "T" => {
                 let ids = t.texts();
@@ -105,10 +132,7 @@ macro_rules! case {
             }
             "P" => {
                 let keys = t.texts();
-                let ks = $m::count_by_project_keys(&keys);
-                let cs = $m::count_by_project_counts(&keys).ints();
-                assert_eq!(ks.len(), cs.len());
-                ks.iter().zip(cs.iter()).map(|(k, c)| format!("{}:{}", hex(k), c)).collect::<Vec<_>>().join(",")
+                $m::count_by_project(&keys).counts().iter().map(|(k, c)| format!("{}:{}", hex(k), c)).collect::<Vec<_>>().join(",")
             }
             p => panic!("bad case {p}"),
         }
@@ -159,9 +183,9 @@ macro_rules! lanes {
                 v.push((format!("codex_{}", $tag), reps, Box::new(move || {
                     let mut sum = 0u64;
                     for _ in 0..reps {
-                        let items = $m::codex_plan_items(black_box(txt.as_str()));
-                        let more = $m::codex_plan_more(black_box(txt.as_str()));
-                        sum += more as u64 + items.iter().map(|t| t.len() as u64).sum::<u64>();
+                        if let Some((items, _, more)) = $m::codex_plan(black_box(txt.as_str())).view() {
+                            sum += more as u64 + items.iter().map(|t| t.len() as u64).sum::<u64>();
+                        }
                     }
                     sum
                 })));
@@ -173,9 +197,8 @@ macro_rules! lanes {
                 v.push((format!("count_{}", $tag), reps, Box::new(move || {
                     let mut sum = 0u64;
                     for _ in 0..reps {
-                        let ks = $m::count_by_project_keys(black_box(keys));
-                        let cs = $m::count_by_project_counts(black_box(keys)).ints();
-                        sum += ks.len() as u64 + cs.iter().map(|c| *c as u64).sum::<u64>();
+                        let (len, total) = $m::count_by_project(black_box(keys)).stats();
+                        sum += len + total;
                     }
                     sum
                 })));
@@ -202,25 +225,30 @@ macro_rules! lanes {
     }};
 }
 
-fn perf(rounds: usize, cell: &str) {
+// One lane per process (`lane` = hand | pruv) so RSS is per lane; the run.py alternates the two.
+fn perf(rounds: usize, cell: &str, lane: &str) {
     let cell: &'static str = Box::leak(cell.to_string().into_boxed_str());
-    let mut all = lanes!(hand, hand_i, hand_b, cell, "hand");
-    all.extend(lanes!(sol, sol_i, sol_b, cell, "pruv"));
+    let all = if lane == "hand" { lanes!(hand, hand_i, hand_b, cell, "hand") } else { lanes!(sol, sol_i, sol_b, cell, "pruv") };
     for (name, calls, f) in all.iter() {
         black_box(f());
         let mut times = Vec::new();
         let a0 = ALLOCS.load(Ordering::Relaxed);
+        let mut peak = 0u64;
         let mut sum = 0;
         for _ in 0..rounds {
+            let base = CUR.load(Ordering::Relaxed);
+            PEAK.store(base, Ordering::Relaxed);
             let t = Instant::now();
             sum = black_box(f());
             times.push(t.elapsed().as_nanos());
+            peak = peak.max(PEAK.load(Ordering::Relaxed) - base);
         }
         let allocs = (ALLOCS.load(Ordering::Relaxed) - a0) / rounds as u64;
         let m = median(times);
-        println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"per_call_ns\":{:.1},\"calls\":{calls},\"allocs_per_round\":{allocs},\"check\":{sum}}}",
+        println!("{{\"lane\":\"{name}\",\"n\":\"{cell}\",\"median_ns\":{m},\"per_call_ns\":{:.1},\"calls\":{calls},\"allocs_per_round\":{allocs},\"peak_heap_bytes\":{peak},\"check\":{sum}}}",
             m as f64 / *calls as f64);
     }
+    println!("{{\"lane\":\"rss_{lane}\",\"n\":\"{cell}\",\"max_rss_raw\":{}}}", max_rss_raw());
 }
 
 fn main() {
@@ -232,7 +260,7 @@ fn main() {
                 println!("{}\t{}", case!(hand, hand_i, hand_b, line), case!(sol, sol_i, sol_b, line));
             }
         }
-        "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases <file> | perf <rounds> <cell>"),
+        "perf" => perf(args[2].parse().unwrap(), &args[3], &args[4]),
+        _ => panic!("usage: cases <file> | perf <rounds> <cell> <hand|pruv>"),
     }
 }
