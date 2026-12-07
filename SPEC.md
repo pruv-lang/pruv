@@ -3624,8 +3624,9 @@ borrowed value is live.
     `&mut Vec<T>`, so an `inout` array parameter passed to them is resizable). Element places: `v.swap(i, j)` and
     `::std::mem::replace(unsafe { v.get_unchecked_mut(i) }, e)` when verified; with `--no-verify` the indexes are
     checked (`pruv_idx`, `pruv_get` / `pruv_set`; for a `Vec` element `pruv_idx` before `std::mem::replace`). LLVM: a
-    `Vec` element place calls the shim's `vswap__<C>` / `vreplace__<C>` adapters of that `Vec` (emitted only for a
-    program that uses them), after the `len` bounds guards with `--no-verify`; other places are read and written
+    `Vec` element place reads and writes the two slots of the native `Vec` buffer directly (`swap` reads both slots and
+    stores them crossed; `replace` reads the old slot, stores the new value and returns the old one), after the `len`
+    bounds guards with `--no-verify`; other places are read and written
     in their storage form (a local slot, or the field's storage), so nothing is allocated or freed (an old value used in place is dropped with the statement's temporaries); output and
     allocation balance match the Rust backend.
   - Tests: [scalars, `[u8]` locals, `inout` parameters, struct fields, whole structs, `String`](tests/spec/lgaps5_mem.pruv),
