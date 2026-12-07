@@ -1,0 +1,59 @@
+pub enum SuspendBlock { Gone, Visible, Opening, AgentCall, HumanTurn, RemoteLease, Capture, PageBusy, Input }
+
+pub struct TabFacts {
+  closed: bool,
+  suspended: bool,
+  contents_gone: bool,
+  shown: bool,
+  visible: bool,
+  last_shown: bool,
+  starting: bool,
+  reviving: bool,
+  opening: bool,
+  not_web_url: bool,
+  calls: u32,
+  active: u32,
+  running: u32,
+  has_run: bool,
+  has_guard: bool,
+  human: bool,
+  takeover: bool,
+  user_turn: bool,
+  handoff: bool,
+  dialog: bool,
+  dialog_callback: bool,
+  certificate: bool,
+  picking: bool,
+  pick_busy: bool,
+  pick_timer: bool,
+  board_area: bool,
+  remote_lease: bool,
+  parked: bool,
+  parking: bool,
+  capturing: u32,
+  downloads: u32,
+  loading: bool,
+  contents_loading: bool,
+  audible: bool,
+  contents_audible: bool,
+  media: bool,
+  dispatching: u32,
+  focused: bool,
+  has_typed: bool,
+  typed_doc: u32,
+  doc: u32,
+}
+
+pub fn suspend_block(f: TabFacts) -> Option<SuspendBlock> {
+  if f.closed || f.suspended || f.contents_gone { return Some::<SuspendBlock>(SuspendBlock::Gone); }
+  if f.shown || f.visible || f.last_shown { return Some::<SuspendBlock>(SuspendBlock::Visible); }
+  if f.starting || f.reviving || f.opening || f.not_web_url { return Some::<SuspendBlock>(SuspendBlock::Opening); }
+  if f.calls > 0 || f.active > 0 || f.running > 0 || f.has_run || f.has_guard { return Some::<SuspendBlock>(SuspendBlock::AgentCall); }
+  if f.human || f.takeover || f.user_turn || f.handoff || f.dialog || f.dialog_callback || f.certificate
+    || f.picking || f.pick_busy || f.pick_timer || f.board_area { return Some::<SuspendBlock>(SuspendBlock::HumanTurn); }
+  if f.remote_lease { return Some::<SuspendBlock>(SuspendBlock::RemoteLease); }
+  if f.parked || f.parking || f.capturing > 0 { return Some::<SuspendBlock>(SuspendBlock::Capture); }
+  if f.downloads > 0 || f.loading || f.contents_loading || f.audible || f.contents_audible || f.media { return Some::<SuspendBlock>(SuspendBlock::PageBusy); }
+  if f.dispatching > 0 || f.focused || (f.has_typed && f.typed_doc == f.doc) { return Some::<SuspendBlock>(SuspendBlock::Input); }
+  return None::<SuspendBlock>;
+}
