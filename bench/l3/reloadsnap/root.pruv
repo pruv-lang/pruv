@@ -1,0 +1,352 @@
+pub enum PaneKind { Chat, New, Terminal }
+pub struct PaneFacts { id: String, terminal: bool, session_id: Option<String>, showing_new: bool, temporary: bool }
+pub struct PaneKey { id: String, kind: PaneKind, key: String }
+pub enum SaveVerdict { Write, WriteTrimmed, Fail, Drop }
+pub struct RawPane { present: bool, session_id_str: bool, pane_id_str: bool, top_num: bool, follow_bool: bool, turn_limit_num: bool }
+pub enum Act { SetTemporary, SetText, Choice, Draft, Lost, Open, Scroll, Widen, Focus }
+pub struct ActRow { act: Act, pane: usize }
+pub struct LivePane { id: String, terminal_id: Option<String>, session_id: Option<String>, showing_new: bool, has_text: bool, turn_limit: i64 }
+pub struct SavedNew { pane_id: String, temporary: bool, has_text: bool, has_choice: bool }
+pub struct SavedTerm { pane_id: String, id: String }
+pub struct SavedPane { pane_id: String, session_id: String, focused: bool, turn_limit: i64, live_temporary: bool }
+pub enum LooseChoice { Skip, Restore, Carry }
+
+pub fn fresh(at: i64, now: i64) -> bool
+  requires at >= -9007199254740992 && at <= 9007199254740992
+  requires now >= -9007199254740992 && now <= 9007199254740992
+{
+  let age: i64 = now - at;
+  return at > 0 && age >= 0 && age <= 60000;
+}
+
+pub fn without_preserved(preserved: Vec<String>, texts: Vec<String>) -> Vec<String> ! alloc
+  requires len(preserved) <= 1000000000 && len(texts) <= 1000000000
+{
+  let n: usize = len(preserved);
+  let m: usize = len(texts);
+  let mut used: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout used, i64(n));
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n && len(used) == k
+    decreases n - k
+  {
+    used = vec_push::<bool>(move used, false);
+    k = k + 1;
+  }
+  let mut i: usize = 0;
+  while i < m
+    invariant i <= m && len(used) == n && len(out) <= i
+    decreases m - i
+  {
+    let text: ref str = vec_get::<String>(texts, i);
+    let mut matched: bool = false;
+    let mut j: usize = 0;
+    while j < n
+      invariant j <= n && len(used) == n
+      decreases n - j
+    {
+      if !vec_get::<bool>(used, j) && string_eq(vec_get::<String>(preserved, j), text) {
+        let was: bool = replace(inout used[j], true);
+        matched = true;
+        break;
+      }
+      j = j + 1;
+    }
+    if !matched { out = vec_push::<String>(move out, string_from(text)); }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn pane_key(id: str, terminal: bool, session_id: Option<String>, showing_new: bool, temporary: bool) -> PaneKey ! alloc
+{
+  if terminal {
+    return PaneKey { id: string_from(id), kind: PaneKind::Terminal, key: string_new() };
+  }
+  match session_id {
+    Some(session) => {
+      if len(session) != 0 && !showing_new && !temporary {
+        return PaneKey { id: string_from(id), kind: PaneKind::Chat, key: string_from(session) };
+      }
+    }
+    None => {}
+  }
+  return PaneKey { id: string_from(id), kind: PaneKind::New, key: string_new() };
+}
+
+pub fn pane_keys(panes: Vec<PaneFacts>) -> Vec<PaneKey> ! alloc
+  requires len(panes) <= 1000000000
+{
+  let n: usize = len(panes);
+  let mut out: Vec<PaneKey> = vec_new::<PaneKey>();
+  vec_reserve::<PaneKey>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) == i
+    decreases n - i
+  {
+    let p: ref PaneFacts = vec_get::<PaneFacts>(panes, i);
+    out = vec_push::<PaneKey>(move out, pane_key(p.id, p.terminal, p.session_id, p.showing_new, p.temporary));
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn hex_digit(n: i64) -> i64
+  requires n >= 0 && n <= 15
+  ensures result >= 48 && result <= 102
+{
+  if n < 10 { return 48 + n; }
+  return 87 + n;
+}
+
+fn quote(take prefix: String, s: str) -> String ! alloc
+  requires len(prefix) <= 100000000000 && len(s) <= 1000000
+  ensures len(result) <= len(prefix) + 7 * len(s) + 2
+{
+  let plen: usize = len(prefix);
+  let bytes: ref [u8] = str_bytes(s);
+  let n: usize = len(bytes);
+  let mut out: String = string_push_char(move prefix, 34);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && start <= i && len(out) <= plen + 1 + 7 * start
+    decreases n - i
+  {
+    let b: u8 = bytes[i];
+    if b < 32 || b == 34 || b == 92 {
+      // An ASCII byte in UTF-8 starts and ends on a character boundary.
+      if !is_char_boundary(s, i64(start)) || !is_char_boundary(s, i64(i)) { return move out; }
+      out = string_push_str(move out, subview(s, start, i));
+      if b == 34 { out = string_push_str(move out, "\\\""); }
+      else if b == 92 { out = string_push_str(move out, "\\\\"); }
+      else if b == 8 { out = string_push_str(move out, "\\b"); }
+      else if b == 12 { out = string_push_str(move out, "\\f"); }
+      else if b == 10 { out = string_push_str(move out, "\\n"); }
+      else if b == 13 { out = string_push_str(move out, "\\r"); }
+      else if b == 9 { out = string_push_str(move out, "\\t"); }
+      else {
+        out = string_push_str(move out, "\\u00");
+        out = string_push_char(move out, hex_digit(i64(b) / 16));
+        out = string_push_char(move out, hex_digit(i64(b) % 16));
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if !is_char_boundary(s, i64(start)) || !is_char_boundary(s, i64(n)) { return move out; }
+  out = string_push_str(move out, subview(s, start, n));
+  out = string_push_char(move out, 34);
+  return move out;
+}
+
+pub fn layout_signature(keys: Vec<PaneKey>) -> String ! alloc
+  requires len(keys) <= 1000
+{
+  let n: usize = len(keys);
+  let mut out: String = string_from("[");
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= 1 + 15000000 * i
+    decreases n - i
+  {
+    let p: ref PaneKey = vec_get::<PaneKey>(keys, i);
+    // Domain cap: ids and keys over 1 MB end the signature early (never reached by real pane ids).
+    if len(p.id) > 1000000 || len(p.key) > 1000000 { return move out; }
+    if i != 0 { out = string_push_char(move out, 44); }
+    out = string_push_char(move out, 91);
+    out = quote(move out, p.id);
+    match p.kind {
+      PaneKind::Chat => { out = string_push_str(move out, ",\"chat\","); }
+      PaneKind::New => { out = string_push_str(move out, ",\"new\","); }
+      PaneKind::Terminal => { out = string_push_str(move out, ",\"terminal\","); }
+    }
+    out = quote(move out, p.key);
+    out = string_push_char(move out, 93);
+    i = i + 1;
+  }
+  out = string_push_char(move out, 93);
+  return move out;
+}
+
+pub fn save_verdict(len: usize, trimmed_len: usize, must_keep: bool) -> SaveVerdict
+{
+  if len <= 4000000 { return SaveVerdict::Write; }
+  if must_keep { return SaveVerdict::Fail; }
+  if trimmed_len <= 4000000 { return SaveVerdict::WriteTrimmed; }
+  return SaveVerdict::Drop;
+}
+
+pub fn read_ok(version_is_number: bool, version: i64, saved_at_is_number: bool, saved_at: i64, now: i64, panes_is_array: bool, layout_is_string: bool) -> bool
+  requires saved_at >= -9007199254740992 && saved_at <= 9007199254740992
+  requires now >= -9007199254740992 && now <= 9007199254740992
+{
+  let age: i64 = now - saved_at;
+  return version_is_number && version == 3 && saved_at_is_number
+    && age >= 0 && age <= 30000 && panes_is_array && layout_is_string;
+}
+
+pub fn kept_panes(rows: Vec<RawPane>) -> Vec<bool> ! alloc
+  requires len(rows) <= 1000000000
+{
+  let n: usize = len(rows);
+  let mut out: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= i
+    decreases n - i
+  {
+    let r: ref RawPane = vec_get::<RawPane>(rows, i);
+    out = vec_push::<bool>(move out, r.present && r.session_id_str && r.pane_id_str
+      && r.top_num && r.follow_bool && r.turn_limit_num);
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn find_pane(same: bool, live: Vec<LivePane>, id: str) -> usize
+  ensures result <= len(live)
+{
+  let n: usize = len(live);
+  if !same { return n; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
+  {
+    let p: ref LivePane = vec_get::<LivePane>(live, i);
+    if string_eq(p.id, id) { return i; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn option_eq(x: Option<String>, id: str) -> bool
+{
+  match x {
+    Some(value) => { return string_eq(value, id); }
+    None => { return false; }
+  }
+}
+
+fn has_value(x: Option<String>) -> bool
+{
+  match x {
+    Some(value) => { return true; }
+    None => { return false; }
+  }
+}
+
+fn session_matches(x: Option<String>, id: str, temporary: bool) -> bool
+{
+  match x {
+    Some(value) => { return string_eq(value, id) || (temporary && len(value) == 0); }
+    None => { return temporary; }
+  }
+}
+
+pub fn new_plan(same: bool, live: Vec<LivePane>, saved: Vec<SavedNew>) -> Vec<ActRow> ! alloc
+  requires len(saved) <= 1000000000 && len(live) <= 1000000000
+{
+  let n: usize = len(saved);
+  let mut out: Vec<ActRow> = vec_new::<ActRow>();
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= 3 * i
+    decreases n - i
+  {
+    let s: ref SavedNew = vec_get::<SavedNew>(saved, i);
+    let pane: usize = find_pane(same, live, s.pane_id);
+    if pane < len(live) {
+      let p: ref LivePane = vec_get::<LivePane>(live, pane);
+      out = vec_push::<ActRow>(move out, ActRow { act: Act::SetTemporary, pane: pane });
+      if s.has_text && !p.has_text {
+        out = vec_push::<ActRow>(move out, ActRow { act: Act::SetText, pane: pane });
+      }
+      if s.has_choice {
+        out = vec_push::<ActRow>(move out, ActRow { act: Act::Choice, pane: pane });
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn term_plan(same: bool, live: Vec<LivePane>, saved: Vec<SavedTerm>) -> Vec<ActRow> ! alloc
+  requires len(saved) <= 1000000000 && len(live) <= 1000000000
+{
+  let n: usize = len(saved);
+  let mut out: Vec<ActRow> = vec_new::<ActRow>();
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= 2 * i
+    decreases n - i
+  {
+    let s: ref SavedTerm = vec_get::<SavedTerm>(saved, i);
+    let pane: usize = find_pane(same, live, s.pane_id);
+    let mut matched: bool = false;
+    if pane < len(live) {
+      let p: ref LivePane = vec_get::<LivePane>(live, pane);
+      matched = option_eq(p.terminal_id, s.id);
+      if matched && !p.has_text {
+        out = vec_push::<ActRow>(move out, ActRow { act: Act::Draft, pane: pane });
+      }
+    }
+    if !matched {
+      out = vec_push::<ActRow>(move out, ActRow { act: Act::Lost, pane: i });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn restore_plan(same: bool, live: Vec<LivePane>, saved: Vec<SavedPane>) -> Vec<ActRow> ! alloc
+  requires len(saved) <= 1000000000 && len(live) <= 1000000000
+{
+  let n: usize = len(saved);
+  let mut out: Vec<ActRow> = vec_new::<ActRow>();
+  let mut focus: usize = len(live);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= 3 * i
+    decreases n - i
+  {
+    let s: ref SavedPane = vec_get::<SavedPane>(saved, i);
+    let pane: usize = find_pane(same, live, s.pane_id);
+    if pane < len(live) {
+      let p: ref LivePane = vec_get::<LivePane>(live, pane);
+      if !has_value(p.terminal_id) && session_matches(p.session_id, s.session_id, s.live_temporary) {
+        if s.live_temporary {
+          out = vec_push::<ActRow>(move out, ActRow { act: Act::Open, pane: pane });
+        }
+        if s.focused { focus = pane; }
+        if s.turn_limit > p.turn_limit && s.turn_limit <= 100000 {
+          out = vec_push::<ActRow>(move out, ActRow { act: Act::Widen, pane: pane });
+        }
+        out = vec_push::<ActRow>(move out, ActRow { act: Act::Scroll, pane: pane });
+      }
+    }
+    i = i + 1;
+  }
+  if focus < len(live) {
+    out = vec_push::<ActRow>(move out, ActRow { act: Act::Focus, pane: focus });
+  }
+  return move out;
+}
+
+pub fn loose_text(has_saved_text: bool, showing_new: bool, terminal: bool, has_text: bool) -> bool
+{
+  return has_saved_text && showing_new && !terminal && !has_text;
+}
+
+pub fn loose_choice(has_saved: bool, showing_new: bool, terminal: bool, focused_has_own_choice: bool, saved_chosen: bool, saved_mode_execute: bool, app_chosen: bool) -> LooseChoice
+{
+  if !has_saved { return LooseChoice::Skip; }
+  if showing_new && !terminal && !focused_has_own_choice { return LooseChoice::Restore; }
+  if (saved_chosen || !saved_mode_execute) && !app_chosen { return LooseChoice::Carry; }
+  return LooseChoice::Skip;
+}
