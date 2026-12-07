@@ -3941,6 +3941,306 @@ impl<'a> FnGen<'a> {
         self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))
     }
 
+    /// GAPFIX-5L (R-6z2-5): `vec_sort_by` / `vec_sort_by_key` in place, the stable sort of Rust's `sort_by` /
+    /// `sort_by_key` monomorphised for this element layout. Up to 20 elements: insertion sort, no scratch (as Rust's
+    /// driftsort). Longer: insertion sort of 16-element runs, then bottom-up merges that copy only the shorter run into
+    /// one scratch buffer of `len / 2` slots (a 4 KiB stack buffer when it fits, else one heap block freed at the end),
+    /// skipping a merge whose runs are already in order. Elements move bitwise (no clone, no per-element allocation);
+    /// every compare is a direct call of the named callback with borrowed elements (`cmp(a, b) < 0`, or
+    /// `key(a) < key(b)` with both keys computed per compare, as Rust's `sort_by_key`), and ties keep their order.
+    fn vec_sort(&mut self, e: &Call, elem: &str) -> R<V> {
+        let [Expr::InoutArg(place), Expr::Var(callback)] = e.args.as_slice() else {
+            return Err("invalid comparator sort arguments".into());
+        };
+        let funcs = self.funcs;
+        let f = *funcs.get(callback.name.as_str()).ok_or_else(|| format!("llvmgen: unknown sort callback {}", callback.name))?;
+        let lt = if elem == "bool" { "i8".to_string() } else { lty(elem) };
+        let ptr = self.inout_place_ptr(&place.expr)?;
+        let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
+        let vec = NativeVec::unpack(self, &header, false)?;
+        let (data, n) = (vec.data, vec.len);
+        let (size, align) = g9_node_layout(self, &lt)?;
+        let hold = self.g6_out(&lt);
+        // the heap scratch is released through pruv_free_v2, declared in DECLS_U8
+        self.m.g6_v2 = true;
+        let s = SortCb { f, keyed: e.name == "vec_sort_by_key", elem: elem.to_string(), lt, size: size.clone(), hold };
+        let small = self.op(format!("icmp ule i64 {n}, 20"))?;
+        let short = self.label("sortshort");
+        let long = self.label("sortlong");
+        let done = self.label("sortdone");
+        self.condbr(&small, &short, &long)?;
+        self.place(&short);
+        self.sort_insertion(&s, &data, "0", &n)?;
+        self.br(&done)?;
+        self.place(&long);
+        let half = self.op(format!("lshr i64 {n}, 1"))?;
+        let bytes = self.op(format!("mul i64 {half}, {size}"))?;
+        let heap = self.op(format!("icmp ugt i64 {bytes}, 4096"))?;
+        let stack = self.tmp();
+        self.allocas.push(format!("{stack} = alloca [4096 x i8], align 16"));
+        let on_heap = self.label("sortheap");
+        let scratch = self.label("sortscratch");
+        let from = self.cur.clone();
+        self.condbr(&heap, &on_heap, &scratch)?;
+        self.place(&on_heap);
+        let block = self.op(format!("call ptr @pruv_raw_alloc_v3(i64 {half}, i64 {size}, i64 {align})"))?;
+        self.br(&scratch)?;
+        self.place(&scratch);
+        let buf = self.op(format!("phi ptr [ {block}, %{on_heap} ], [ {stack}, %{from} ]"))?;
+        // 16-element runs
+        let runs = self.op(format!("add i64 {n}, 15"))?;
+        let runs = self.op(format!("lshr i64 {runs}, 4"))?;
+        g9_range_each(self, "0", &runs, &mut |g, c| {
+            let lo = g.op(format!("shl i64 {c}, 4"))?;
+            let end = g.op(format!("add i64 {lo}, 16"))?;
+            let cut = g.op(format!("icmp ult i64 {end}, {n}"))?;
+            let hi = g.op(format!("select i1 {cut}, i64 {end}, i64 {n}"))?;
+            g.sort_insertion(&s, &data, &lo, &hi)
+        })?;
+        // merge passes: width 16, 32, ... while width < n
+        let width = self.g6_out("i64");
+        self.ins(format!("store i64 16, ptr {width}"))?;
+        let pass = self.label("sortpass");
+        let merges = self.label("sortmerges");
+        let merged = self.label("sortmerged");
+        self.br(&pass)?;
+        self.place(&pass);
+        let w = self.op(format!("load i64, ptr {width}"))?;
+        let more = self.op(format!("icmp ult i64 {w}, {n}"))?;
+        self.condbr(&more, &merges, &merged)?;
+        self.place(&merges);
+        let two = self.op(format!("shl i64 {w}, 1"))?;
+        // pairs with a nonempty right run: lo = k * 2w for lo + w < n
+        let rest = self.op(format!("sub i64 {n}, {w}"))?;
+        let rest = self.op(format!("add i64 {rest}, {two}"))?;
+        let rest = self.op(format!("sub i64 {rest}, 1"))?;
+        let pairs = self.op(format!("udiv i64 {rest}, {two}"))?;
+        g9_range_each(self, "0", &pairs, &mut |g, k| {
+            let lo = g.op(format!("mul i64 {k}, {two}"))?;
+            let mid = g.op(format!("add i64 {lo}, {w}"))?;
+            let end = g.op(format!("add i64 {lo}, {two}"))?;
+            let cut = g.op(format!("icmp ult i64 {end}, {n}"))?;
+            let hi = g.op(format!("select i1 {cut}, i64 {end}, i64 {n}"))?;
+            g.sort_merge(&s, &data, &buf, &lo, &mid, &hi)
+        })?;
+        self.ins(format!("store i64 {two}, ptr {width}"))?;
+        self.br(&pass)?;
+        self.place(&merged);
+        let release = self.label("sortfree");
+        self.condbr(&heap, &release, &done)?;
+        self.place(&release);
+        self.ins(format!("call void @pruv_free_v2(ptr {buf}, i64 {half}, i64 {size}, i64 {align})"))?;
+        self.br(&done)?;
+        self.place(&done);
+        Ok(V::unit())
+    }
+
+    /// The callback's result for borrowed elements at these slot addresses (the argument passing of a user call:
+    /// an extended element by address, a scalar or plain aggregate by value).
+    fn sort_callback(&mut self, s: &SortCb, slots: &[&str]) -> R<String> {
+        let mut args = Vec::new();
+        for (p, slot) in s.f.params.iter().zip(slots) {
+            if self.is_ext(&p.ty) {
+                args.push(format!("ptr {slot}"));
+                continue;
+            }
+            let raw = self.op(format!("load {}, ptr {slot}", s.lt))?;
+            if s.elem == "bool" {
+                let b = self.op(format!("icmp ne i8 {raw}, 0"))?;
+                args.push(format!("i1 {b}"));
+            } else if g6_scalar(&s.elem) || s.elem == "f64" || crate::intwidth::of(&s.elem).is_some() {
+                args.push(format!("{} {raw}", vkind(&s.elem).name()));
+            } else {
+                args.push(format!("{} {raw}", s.lt));
+            }
+        }
+        if self.cost { self.cost_call(&s.f.name, &args)?; }
+        let callee = if self.m.explicit {
+            format!("@{}__pruv_{}", mangle(&s.f.name), if !self.verified && !s.f.requires.is_empty() { "entry" } else { "body" })
+        } else {
+            format!("@{}__pruv_{}", mangle(&s.f.name), if self.verified { "body" } else { "entry" })
+        };
+        self.op(format!("call i64 {callee}({})", args.join(", ")))
+    }
+
+    /// `elem(a) < elem(b)` under the sort's order (strict, so equal elements keep their order).
+    fn sort_less(&mut self, s: &SortCb, a: &str, b: &str) -> R<String> {
+        if s.keyed {
+            let ka = self.sort_callback(s, &[a])?;
+            let kb = self.sort_callback(s, &[b])?;
+            return self.op(format!("icmp slt i64 {ka}, {kb}"));
+        }
+        let r = self.sort_callback(s, &[a, b])?;
+        self.op(format!("icmp slt i64 {r}, 0"))
+    }
+
+    fn sort_at(&mut self, s: &SortCb, base: &str, i: &str) -> R<String> {
+        self.op(format!("getelementptr inbounds {}, ptr {base}, i64 {i}", s.lt))
+    }
+
+    fn sort_move(&mut self, s: &SortCb, dst: &str, src: &str) -> R<()> {
+        let x = self.op(format!("load {}, ptr {src}", s.lt))?;
+        self.ins(format!("store {} {x}, ptr {dst}", s.lt))
+    }
+
+    fn sort_copy(&mut self, s: &SortCb, dst: &str, src: &str, count: &str) -> R<()> {
+        let bytes = self.op(format!("mul i64 {count}, {}", s.size))?;
+        self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))
+    }
+
+    /// Stable insertion sort of `data[lo..hi]`: each element moves left past the strictly greater ones.
+    fn sort_insertion(&mut self, s: &SortCb, data: &str, lo: &str, hi: &str) -> R<()> {
+        let from = self.op(format!("add i64 {lo}, 1"))?;
+        let j = self.g6_out("i64");
+        g9_range_each(self, &from, hi, &mut |g, i| {
+            let at = g.sort_at(s, data, i)?;
+            let before = g.op(format!("sub i64 {i}, 1"))?;
+            let prev = g.sort_at(s, data, &before)?;
+            let out = g.sort_less(s, &at, &prev)?;
+            let shift = g.label("isshift");
+            let next = g.label("isnext");
+            g.condbr(&out, &shift, &next)?;
+            g.place(&shift);
+            g.sort_move(s, &s.hold, &at)?;
+            g.sort_move(s, &at, &prev)?;
+            g.ins(format!("store i64 {before}, ptr {j}"))?;
+            let head = g.label("ishead");
+            let test = g.label("istest");
+            let step = g.label("isstep");
+            let put = g.label("isput");
+            g.br(&head)?;
+            g.place(&head);
+            let k = g.op(format!("load i64, ptr {j}"))?;
+            let room = g.op(format!("icmp ugt i64 {k}, {lo}"))?;
+            g.condbr(&room, &test, &put)?;
+            g.place(&test);
+            let left = g.op(format!("sub i64 {k}, 1"))?;
+            let lp = g.sort_at(s, data, &left)?;
+            let less = g.sort_less(s, &s.hold, &lp)?;
+            g.condbr(&less, &step, &put)?;
+            g.place(&step);
+            let kp = g.sort_at(s, data, &k)?;
+            g.sort_move(s, &kp, &lp)?;
+            g.ins(format!("store i64 {left}, ptr {j}"))?;
+            g.br(&head)?;
+            g.place(&put);
+            let k = g.op(format!("load i64, ptr {j}"))?;
+            let kp = g.sort_at(s, data, &k)?;
+            g.sort_move(s, &kp, &s.hold)?;
+            g.br(&next)?;
+            g.place(&next);
+            Ok(())
+        })
+    }
+
+    /// Stable merge of the sorted runs `data[lo..mid]` and `data[mid..hi]` through `buf`: the shorter run is copied
+    /// out, then merged from the front (left run in `buf`) or from the back (right run in `buf`); a left element goes
+    /// first on a tie.
+    fn sort_merge(&mut self, s: &SortCb, data: &str, buf: &str, lo: &str, mid: &str, hi: &str) -> R<()> {
+        let pm = self.sort_at(s, data, mid)?;
+        let before = self.op(format!("sub i64 {mid}, 1"))?;
+        let pb = self.sort_at(s, data, &before)?;
+        let need = self.sort_less(s, &pm, &pb)?;
+        let work = self.label("mwork");
+        let skip = self.label("mskip");
+        self.condbr(&need, &work, &skip)?;
+        self.place(&work);
+        let ll = self.op(format!("sub i64 {mid}, {lo}"))?;
+        let rl = self.op(format!("sub i64 {hi}, {mid}"))?;
+        let left_short = self.op(format!("icmp ule i64 {ll}, {rl}"))?;
+        let fwd = self.label("mfwd");
+        let bwd = self.label("mbwd");
+        self.condbr(&left_short, &fwd, &bwd)?;
+        let (ic, jc, kc) = (self.g6_out("i64"), self.g6_out("i64"), self.g6_out("i64"));
+        // front merge: buf[i..ll] (left) with data[j..hi] (right) into data[k..]
+        self.place(&fwd);
+        let plo = self.sort_at(s, data, lo)?;
+        self.sort_copy(s, buf, &plo, &ll)?;
+        self.ins(format!("store i64 0, ptr {ic}"))?;
+        self.ins(format!("store i64 {mid}, ptr {jc}"))?;
+        self.ins(format!("store i64 {lo}, ptr {kc}"))?;
+        let head = self.label("mfhead");
+        let body = self.label("mfbody");
+        let tail = self.label("mftail");
+        self.br(&head)?;
+        self.place(&head);
+        let i = self.op(format!("load i64, ptr {ic}"))?;
+        let j = self.op(format!("load i64, ptr {jc}"))?;
+        let a = self.op(format!("icmp ult i64 {i}, {ll}"))?;
+        let b = self.op(format!("icmp ult i64 {j}, {hi}"))?;
+        let go = self.op(format!("and i1 {a}, {b}"))?;
+        self.condbr(&go, &body, &tail)?;
+        self.place(&body);
+        let pj = self.sort_at(s, data, &j)?;
+        let pi = self.sort_at(s, buf, &i)?;
+        let right = self.sort_less(s, &pj, &pi)?;
+        let k = self.op(format!("load i64, ptr {kc}"))?;
+        let pk = self.sort_at(s, data, &k)?;
+        let src = self.op(format!("select i1 {right}, ptr {pj}, ptr {pi}"))?;
+        self.sort_move(s, &pk, &src)?;
+        let r = self.op(format!("zext i1 {right} to i64"))?;
+        let j2 = self.op(format!("add i64 {j}, {r}"))?;
+        let l = self.op(format!("xor i64 {r}, 1"))?;
+        let i2 = self.op(format!("add i64 {i}, {l}"))?;
+        let k2 = self.op(format!("add i64 {k}, 1"))?;
+        self.ins(format!("store i64 {i2}, ptr {ic}"))?;
+        self.ins(format!("store i64 {j2}, ptr {jc}"))?;
+        self.ins(format!("store i64 {k2}, ptr {kc}"))?;
+        self.br(&head)?;
+        self.place(&tail);
+        let i = self.op(format!("load i64, ptr {ic}"))?;
+        let k = self.op(format!("load i64, ptr {kc}"))?;
+        let left = self.op(format!("sub i64 {ll}, {i}"))?;
+        let pk = self.sort_at(s, data, &k)?;
+        let pi = self.sort_at(s, buf, &i)?;
+        self.sort_copy(s, &pk, &pi, &left)?;
+        self.br(&skip)?;
+        // back merge: data[lo..i] (left) with buf[0..j] (right) into data[..k]
+        self.place(&bwd);
+        self.sort_copy(s, buf, &pm, &rl)?;
+        self.ins(format!("store i64 {mid}, ptr {ic}"))?;
+        self.ins(format!("store i64 {rl}, ptr {jc}"))?;
+        self.ins(format!("store i64 {hi}, ptr {kc}"))?;
+        let head = self.label("mbhead");
+        let body = self.label("mbbody");
+        let tail = self.label("mbtail");
+        self.br(&head)?;
+        self.place(&head);
+        let i = self.op(format!("load i64, ptr {ic}"))?;
+        let j = self.op(format!("load i64, ptr {jc}"))?;
+        let a = self.op(format!("icmp ugt i64 {i}, {lo}"))?;
+        let b = self.op(format!("icmp ugt i64 {j}, 0"))?;
+        let go = self.op(format!("and i1 {a}, {b}"))?;
+        self.condbr(&go, &body, &tail)?;
+        self.place(&body);
+        let i1 = self.op(format!("sub i64 {i}, 1"))?;
+        let j1 = self.op(format!("sub i64 {j}, 1"))?;
+        let pi = self.sort_at(s, data, &i1)?;
+        let pj = self.sort_at(s, buf, &j1)?;
+        // the left element goes last only when the right one is strictly less
+        let left_last = self.sort_less(s, &pj, &pi)?;
+        let k = self.op(format!("load i64, ptr {kc}"))?;
+        let k1 = self.op(format!("sub i64 {k}, 1"))?;
+        let pk = self.sort_at(s, data, &k1)?;
+        let src = self.op(format!("select i1 {left_last}, ptr {pi}, ptr {pj}"))?;
+        self.sort_move(s, &pk, &src)?;
+        let r = self.op(format!("zext i1 {left_last} to i64"))?;
+        let i2 = self.op(format!("sub i64 {i}, {r}"))?;
+        let l = self.op(format!("xor i64 {r}, 1"))?;
+        let j2 = self.op(format!("sub i64 {j}, {l}"))?;
+        self.ins(format!("store i64 {i2}, ptr {ic}"))?;
+        self.ins(format!("store i64 {j2}, ptr {jc}"))?;
+        self.ins(format!("store i64 {k1}, ptr {kc}"))?;
+        self.br(&head)?;
+        self.place(&tail);
+        let j = self.op(format!("load i64, ptr {jc}"))?;
+        let plo = self.sort_at(s, data, lo)?;
+        self.sort_copy(s, &plo, buf, &j)?;
+        self.br(&skip)?;
+        self.place(&skip);
+        Ok(())
+    }
+
     fn mem_call(&mut self, e: &Call, owned: bool) -> R<V> {
         let place = |i: usize| -> R<&Expr> {
             match e.args.get(i) {
@@ -9518,6 +9818,7 @@ impl<'a> FnGen<'a> {
                 self.vec_set_len(elem, &ptr, &vec.data, &len)?;
                 self.vec_slot_result(result, owned)
             }
+            "vec_sort_by" | "vec_sort_by_key" => self.vec_sort(e, elem),
             "vec_reverse" | "vec_truncate" => {
                 let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
                 let ptr = self.inout_place_ptr(&place.expr)?;
@@ -12508,6 +12809,16 @@ fn g9_range_each(
     Ok(())
 }
 
+/// GAPFIX-5L: one comparator / keyed sort site (callback, element layout, slot size, the insertion sort's held slot).
+struct SortCb<'f> {
+    f: &'f Function,
+    keyed: bool,
+    elem: String,
+    lt: String,
+    size: String,
+    hold: String,
+}
+
 struct NativeVec {
     data: String,
     len: String,
@@ -13144,6 +13455,8 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         // SD-LANG-37 (R-6e-10b): any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
         "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
+        // GAPFIX-5L (R-6z2-5): a comparator / keyed stable sort of an owned-element Vec
+        "vec_sort_by" | "vec_sort_by_key" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
@@ -13934,9 +14247,6 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "map_remove" if native_map_call_ty(c).is_none_or(|t| native_map_unit(t) == "str") => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
-                        "vec_sort_by" | "vec_sort_by_key" => {
-                            rust_only.push((c.line, c.col, "comparator sort (P19-2)"));
-                        }
                         "vec_truncate" | "vec_reverse" if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
                             rust_only.push((c.line, c.col, if c.name == "vec_reverse" { "vec_reverse" } else { "vec_truncate" }));
                         }

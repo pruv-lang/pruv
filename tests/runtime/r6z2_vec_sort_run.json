@@ -1,1 +1,1 @@
-{"backends": ["rust"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["true"]}
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["true"]}

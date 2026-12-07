@@ -6805,10 +6805,17 @@ docs/RUST_PARITY_SPEC.md section 17.
   witnesses `p` and `q` within `0..n`, with `new[i] == old[p(i)]` for whole elements.
   For keyed sort and every `0 <= i < j < n`, the key at `i` is at most the key at `j`, and equal keys
   imply `p(i) < p(j)`. Comparator sort supplies only length and permutation facts.
-  LLVM reports `codegen/unsupported_type` ("comparator sort (P19-2) needs the Rust backend").
-  Tests are [runtime](tests/runtime/r6z2_vec_sort_run.pruv), [proof](tests/spec/r6z2_vec_sort_proof.pruv),
-  [strict order](tests/spec/r6z2_vec_sort_strict.pruv), [reversed ties](tests/spec/r6z2_vec_sort_unstable.pruv),
-  [callback precondition](tests/spec/r6z2_vec_sort_requires.pruv), and [LLVM](tests/spec/r6z2_vec_sort_llvm.pruv).
+  LLVM emits a stable merge sort for each element type its native `Vec` supports. It calls the named callback directly, with no
+  indirect call. Ties keep their order, as in Rust, and the keyed form computes both keys on every
+  compare, as Rust `sort_by_key` does. Up to 20 elements use insertion sort and no scratch. Longer
+  vectors insertion-sort runs of 16 elements, then merge them bottom-up. The merge scratch holds `len / 2`
+  elements. It lives in a 4 KiB stack buffer (reserved in the function's frame) when it fits, and otherwise in one
+  heap block that is freed before the sort returns. No other allocation takes place.
+  Tests are [runtime](tests/runtime/r6z2_vec_sort_run.pruv), [merge path](tests/runtime/r6z2_vec_sort_merge_run.pruv),
+  [enum elements](tests/runtime/r6z2_vec_sort_enum_run.pruv),
+  [proof](tests/spec/r6z2_vec_sort_proof.pruv), [strict order](tests/spec/r6z2_vec_sort_strict.pruv),
+  [reversed ties](tests/spec/r6z2_vec_sort_unstable.pruv), [callback precondition](tests/spec/r6z2_vec_sort_requires.pruv),
+  and [LLVM](tests/spec/r6z2_vec_sort_llvm.pruv); the LLVM, merge-path and enum tests run on both back ends.
 
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.

@@ -2990,6 +2990,8 @@ runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	--infer=5f932669b
 runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	--infer=ef27aeb7d4bb
 runtime|tests/runtime/r6t_4e_copy_fixed.pruv	1 case: obl=30 1	--infer=ee7a6d5deb85
 runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=6 1	--infer=1b72ae0e37f5
+runtime|tests/runtime/r6z2_vec_sort_enum_run.pruv	1 case: obl=85 1	--infer=d45e6893fd5c
+runtime|tests/runtime/r6z2_vec_sort_merge_run.pruv	1 case: obl=436 1	--infer=e86406eabf90
 runtime|tests/runtime/r6z2_vec_sort_run.pruv	1 case: obl=16 1	--infer=e8f9b67aa33b
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	--infer=112702481462
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	--infer=ab57851dbdc5

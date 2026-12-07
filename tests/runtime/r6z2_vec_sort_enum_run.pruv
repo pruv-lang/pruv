@@ -1,0 +1,31 @@
+// R-6z2-5 runtime (GAPFIX-5L): a keyed sort of a Vec of enum values (a tag plus a payload) on both back ends,
+// long enough to take the merge path. Equal keys keep their order: the ids rise within each key.
+pub enum Shape { Dot(id: i64), Box(w: i64, id: i64) }
+
+fn skey(s: Shape) -> i64 {
+  match s { Shape::Dot(id) => { return 0; } Shape::Box(w, id) => { return w; } }
+}
+
+fn sid(s: Shape) -> i64 {
+  match s { Shape::Dot(id) => { return id; } Shape::Box(w, id) => { return id; } }
+}
+
+pub fn run(n: i64) -> bool ! alloc
+  requires 0 <= n && n <= 1000
+{
+  let mut b: Vec<Shape> = vec_new::<Shape>();
+  for i in 0..n invariant len(b) == i {
+    let s: Shape = if i % 3 == 0 { Shape::Dot(i) } else { Shape::Box(1 + (i * 7) % 5, i) };
+    b = vec_push::<Shape>(move b, s);
+  }
+  b.sort_by_key(skey);
+  let mut ok: bool = len(b) == n;
+  for i in 1..n invariant true {
+    if i < len(b) {
+      let p: Shape = vec_get::<Shape>(b, i - 1);
+      let x: Shape = vec_get::<Shape>(b, i);
+      if skey(p) > skey(x) || skey(p) == skey(x) && sid(p) >= sid(x) { ok = false; }
+    }
+  }
+  return ok;
+}
