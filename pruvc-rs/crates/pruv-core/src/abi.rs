@@ -863,6 +863,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
     // before this, so the list is bounded by memory the host really passed; inout regions are not compared with each
     // other here (the flat checks do that).
     m.region_check = true;
+    scan.lines.push(OVL_BEGIN.into());
     scan.line("%regions = alloca [5 x i64]".into());
     scan.line("store [5 x i64] zeroinitializer, ptr %regions".into());
     for (ptr, len, eb) in &inouts {
@@ -876,8 +877,18 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
     let hit = scan.op("call i32 @pruv_region_check_v1(ptr %regions)".into());
     let ok = scan.op(format!("icmp eq i32 {hit}, 0"));
     scan.require(&ok, failure);
+    scan.lines.push(OVL_END.into());
     (descriptors, content, scan.lines)
 }
+
+/// RGN: marker lines around every argument-overlap block (R-6p-14, R-6p-15, R-6p-17, R-6p-21 region list, flat pairs).
+/// The raw C entry drops the markers and keeps the blocks; `__typed` drops the blocks. Its only supported caller is
+/// the safe Rust binding, where a taken value is moved, an inout one is `&mut`, `%out` is binding-local and every
+/// `PruvOwned` exclusively owns its allocation, so the only overlap a caller can build is read vs read, which the
+/// body cannot observe (reads are never written or freed). Each block starts inside a basic block and ends with a
+/// label or before one, and defines nothing used after it, so skipping it joins straight-line code.
+const OVL_BEGIN: &str = ";pruv.overlap{";
+const OVL_END: &str = ";pruv.overlap}";
 
 pub(crate) fn integer_extension(target: AbiTarget, ty: &str) -> &'static str {
     match (target, ty) {
@@ -1291,6 +1302,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                             }
                             if field.ty != "bool" {
                                 if let Some((msg_fn, msg)) = &ov_msgs {
+                                    if !overlap_only { scan.push(OVL_BEGIN.into()); }
                                     scan.push(format!("{ptr}.ov = load {{ ptr, i64, i64 }}, ptr {ptr}"));
                                     scan.push(format!("{ptr}.od = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 0"));
                                     scan.push(format!("{ptr}.oc = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 2"));
@@ -1306,6 +1318,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                                         scan.push("unreachable".into());
                                         scan.push(format!("{lb}.ok:"));
                                     }
+                                    if !overlap_only { scan.push(OVL_END.into()); }
                                 }
                             }
                         }
@@ -1315,7 +1328,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                         }
                         scan.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
                         if descriptors_only { nested_descriptors.extend(scan); }
-                        else if overlap_only { nested_overlap.extend(scan); } else { pre.extend(scan); }
+                        else if overlap_only {
+                            nested_overlap.push(OVL_BEGIN.into());
+                            nested_overlap.extend(scan);
+                            nested_overlap.push(OVL_END.into());
+                        } else { pre.extend(scan); }
                     }
                 }
             } else if size == 1 && p.ty != "array_u8" {
@@ -1387,7 +1404,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let msg_fn = m.string(&disp);
             let msg = m.string("overlapping argument storage");
             m.nested_overlap = true;
-            nested_overlap.extend([format!("%nested.streams = alloca i64, i64 {}", count * 5)]);
+            nested_overlap.extend([OVL_BEGIN.into(), format!("%nested.streams = alloca i64, i64 {}", count * 5)]);
             let mut k = 0;
             for (arg, rt, nested, take, comp) in &streams {
                 for j in nested {
@@ -1419,6 +1436,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 format!("call void @pruv_panic_requires(ptr {msg_fn}, ptr {msg})"),
                 "unreachable".into(),
                 "nested.ok:".into(),
+                OVL_END.into(),
             ]);
         }
     }
@@ -1510,6 +1528,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 let msg_fn = m.string(&disp);
                 let msg = m.string(if tuple_inputs || multiple_takes || any_bytes { "overlapping argument storage" } else { "inout argument overlaps another argument" });
                 m.overlap = true;
+                body.push(format!("  {OVL_BEGIN}"));
                 for (k, &(i, j)) in pairs.iter().enumerate() {
                     let (a, b) = (&ptrs[i], &ptrs[j]);
                     body.push(format!(
@@ -1528,6 +1547,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 body.push(format!("  call void @pruv_panic_requires(ptr {}, ptr {})", msg_fn, msg));
                 body.push("  unreachable".to_string());
                 body.push("ovl.ok:".to_string());
+                body.push(format!("  {OVL_END}"));
             }
         }
     }
@@ -1869,6 +1889,15 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             }
         }
     }
+    // RGN: `__typed` takes the body without the overlap blocks (OVL_BEGIN), the raw entry keeps them without the markers
+    let mut depth = 0usize;
+    let typed_body: Vec<String> = body.iter().filter(|x| match x.trim() {
+        OVL_BEGIN => { depth += 1; false }
+        OVL_END => { depth -= 1; false }
+        _ => depth == 0,
+    }).cloned().collect();
+    debug_assert_eq!(depth, 0, "unbalanced overlap markers in {}", f.name);
+    body.retain(|x| !matches!(x.trim(), OVL_BEGIN | OVL_END));
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
     // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
     // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
@@ -1956,7 +1985,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         false
     };
     let mut typed_done: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let tb: Vec<&str> = body
+    let tb: Vec<&str> = typed_body
         .iter()
         .filter(|x| !skip_typed_loop(x, &mut skip))
         .map(|x| typed_ld.iter().find(|(o, _)| o == x).map_or(Some(x.as_str()), |(_, r)| {
@@ -2082,7 +2111,7 @@ mod tests {
     }
 
     #[test]
-    fn typed_record_scan_keeps_root_checks_and_region_walk() {
+    fn typed_record_scan_keeps_root_checks_and_drops_region_walk() {
         let mut prog = crate::parser::parse_source("
             pub struct Row { id: String, n: Option<i64> }
             pub fn count(rows: Vec<Row>) -> i64 { return len(rows); }
@@ -2107,8 +2136,12 @@ mod tests {
         assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
         let region = |body: &str| body.split_once("  %regions = alloca").unwrap().1
             .split_once("call i32 @pruv_region_check_v1(ptr %regions)").unwrap().0.to_owned();
-        assert!(region(typed).contains("@pruv_region_push_v1"));
-        assert_eq!(region(typed), region(raw));
+        // RGN: the raw entry keeps the region list; `__typed` (safe Rust caller) has no overlap block and no marker
+        assert!(region(raw).contains("@pruv_region_push_v1"));
+        for gone in ["%regions", "@pruv_region_push_v1", "@pruv_region_check_v1", "@pruv_overlap", ";pruv.overlap"] {
+            assert!(!typed.contains(gone), "{gone}");
+        }
+        assert!(!raw.contains(";pruv.overlap"));
 
         let read = emit(&prog.functions[1]);
         let typed = read.split_once("define i64 @pruv_abi_read__typed").unwrap().1;
@@ -2181,5 +2214,9 @@ mod tests {
         assert!(t.contains("%ov.0 = call i1 @pruv_overlap(ptr %a.a.a, i64 %a.a.n, i64 8, ptr null, i64 0, i64 1)"));
         assert!(t.contains("  br i1 %ov.0, label %ovl.bad, label %ovl.ok\n"));
         assert!(m.overlap);
+        // RGN: only the raw entry carries the flat pair block; `__typed` joins the code before and after it
+        let (raw, typed) = t.split_once("@pruv_abi_f__typed").unwrap();
+        assert!(raw.contains("%ov.0 = call i1 @pruv_overlap") && !raw.contains(";pruv.overlap"));
+        assert!(!typed.contains("@pruv_overlap") && !typed.contains("ovl.") && !typed.contains(";pruv.overlap"));
     }
 }

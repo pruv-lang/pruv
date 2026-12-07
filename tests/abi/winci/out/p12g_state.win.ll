@@ -445,16 +445,6 @@ null.st.ok:
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
   call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
-  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  br i1 %ov.or.2, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.7, ptr @.str.8)
-  unreachable
-ovl.ok:
   %r = call i64 @update__pruv_body(ptr %a.st)
   ret i64 %r
 }
@@ -546,22 +536,6 @@ len.ok.0:
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
   call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
-  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.4 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.5 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  %ov.or.5 = or i1 %ov.or.4, %ov.5
-  br i1 %ov.or.5, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.9, ptr @.str.8)
-  unreachable
-ovl.ok:
   %r = call i64 @read__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
   ret i64 %r
 }
@@ -653,22 +627,6 @@ len.ok.0:
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
   call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
-  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.4 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.5 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  %ov.or.5 = or i1 %ov.or.4, %ov.5
-  br i1 %ov.or.5, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.11, ptr @.str.8)
-  unreachable
-ovl.ok:
   %r = call i64 @other__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
   ret i64 %r
 }
@@ -826,34 +784,6 @@ len.ok.0:
   %buf.v = load ptr, ptr %a.v
   %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
   %cap.v = load i64, ptr %cap.ptr.v
-  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.v, i64 24, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %buf.v, i64 %cap.v, i64 1)
-  %ov.4 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.5 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.6 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.v, i64 24, i64 1)
-  %ov.7 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 1)
-  %ov.8 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.9 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.v, i64 24, i64 1)
-  %ov.10 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 1)
-  %ov.11 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  %ov.or.5 = or i1 %ov.or.4, %ov.5
-  %ov.or.6 = or i1 %ov.or.5, %ov.6
-  %ov.or.7 = or i1 %ov.or.6, %ov.7
-  %ov.or.8 = or i1 %ov.or.7, %ov.8
-  %ov.or.9 = or i1 %ov.or.8, %ov.9
-  %ov.or.10 = or i1 %ov.or.9, %ov.10
-  %ov.or.11 = or i1 %ov.or.10, %ov.11
-  br i1 %ov.or.11, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.12, ptr @.str.8)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.v = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 1)
@@ -1026,69 +956,9 @@ null.st.ok:
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
-  %d.overlap.v = load ptr, ptr %a.v
-  %np.overlap.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
-  %n.overlap.v = load i64, ptr %np.overlap.v
-  br label %scan.start.overlap.v
-  scan.start.overlap.v:
-  br label %scan.overlap.v
-  scan.overlap.v:
-  %i.overlap.v = phi i64 [ 0, %scan.start.overlap.v ], [ %next.overlap.v, %latch.overlap.v ]
-  %end.overlap.v = icmp eq i64 %i.overlap.v, %n.overlap.v
-  br i1 %end.overlap.v, label %done.overlap.v, label %item.overlap.v
-  item.overlap.v:
-  %field.overlap.v.0 = getelementptr %pruv_t_Item, ptr %d.overlap.v, i64 %i.overlap.v, i32 0
-  %field.overlap.v.0.ov = load { ptr, i64, i64 }, ptr %field.overlap.v.0
-  %field.overlap.v.0.od = extractvalue { ptr, i64, i64 } %field.overlap.v.0.ov, 0
-  %field.overlap.v.0.oc = extractvalue { ptr, i64, i64 } %field.overlap.v.0.ov, 2
-  %ovf.overlap.v.0.0 = call i1 @pruv_overlap(ptr %field.overlap.v.0.od, i64 %field.overlap.v.0.oc, i64 1, ptr %a.st, i64 72, i64 1)
-  br i1 %ovf.overlap.v.0.0, label %ovf.overlap.v.0.0.bad, label %ovf.overlap.v.0.0.ok
-  ovf.overlap.v.0.0.bad:
-  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
-  unreachable
-  ovf.overlap.v.0.0.ok:
-  %ovf.overlap.v.0.1 = call i1 @pruv_overlap(ptr %field.overlap.v.0.od, i64 %field.overlap.v.0.oc, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
-  br i1 %ovf.overlap.v.0.1, label %ovf.overlap.v.0.1.bad, label %ovf.overlap.v.0.1.ok
-  ovf.overlap.v.0.1.bad:
-  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
-  unreachable
-  ovf.overlap.v.0.1.ok:
-  %ovf.overlap.v.0.2 = call i1 @pruv_overlap(ptr %field.overlap.v.0.od, i64 %field.overlap.v.0.oc, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  br i1 %ovf.overlap.v.0.2, label %ovf.overlap.v.0.2.bad, label %ovf.overlap.v.0.2.ok
-  ovf.overlap.v.0.2.bad:
-  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
-  unreachable
-  ovf.overlap.v.0.2.ok:
-  br label %latch.overlap.v
-  latch.overlap.v:
-  %next.overlap.v = add i64 %i.overlap.v, 1
-  br label %scan.overlap.v
-  done.overlap.v:
   %buf.v = load ptr, ptr %a.v
   %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
   %cap.v = load i64, ptr %cap.ptr.v
-  %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.v, i64 24, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %buf.v, i64 %cap.v, i64 24)
-  %ov.4 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
-  %ov.5 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %a.v, i64 24, i64 1)
-  %ov.6 = call i1 @pruv_overlap(ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 24)
-  %ov.7 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %a.v, i64 24, i64 1)
-  %ov.8 = call i1 @pruv_overlap(ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1, ptr %buf.v, i64 %cap.v, i64 24)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  %ov.or.5 = or i1 %ov.or.4, %ov.5
-  %ov.or.6 = or i1 %ov.or.5, %ov.6
-  %ov.or.7 = or i1 %ov.or.6, %ov.7
-  %ov.or.8 = or i1 %ov.or.7, %ov.8
-  br i1 %ov.or.8, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.14, ptr @.str.8)
-  unreachable
-ovl.ok:
   %r = call i64 @records__pruv_body(ptr %a.st, ptr %a.v)
   ret i64 %r
 }

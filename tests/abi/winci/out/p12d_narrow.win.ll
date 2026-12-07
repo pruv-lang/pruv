@@ -735,12 +735,6 @@ len.bad.1:
 len.ok.1:
   br label %len.ok
 len.ok:
-  %ov.0 = call i1 @pruv_overlap(ptr %a.bytes.a, i64 %a.bytes.n, i64 1, ptr %a.sid.a, i64 %a.sid.n, i64 2)
-  br i1 %ov.0, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.8, ptr @.str.10)
-  unreachable
-ovl.ok:
   %r = call i64 @checked_length__pruv_entry(ptr %a.bytes.a, i64 %a.bytes.n, ptr %a.sid.a, i64 %a.sid.n)
   ret i64 %r
 }

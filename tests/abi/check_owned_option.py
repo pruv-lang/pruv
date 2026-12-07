@@ -122,6 +122,60 @@ def check_nested(work, compiler):
         check_process([exe, mode], 101, f"pruv: invalid representation: {reason}\n", "0 0")
 
 
+ALIAS = """pub struct Row { ids: Vec<i64>, name: String }
+pub fn pair(a: Row, b: Row) -> i64 { return len(a.ids) + len(b.ids); }
+pub fn put(inout b: [u8], r: Row) -> i64 { return len(r.ids); }
+pub fn eat(take r: Row, s: Row) -> i64 { return len(r.ids) + len(s.ids); }
+pub fn cp(inout d: [u8], s: [u8]) -> i64 { return len(s); }
+"""
+
+ALIAS_OK = """mod sol;
+use sol::{pruv_elements::Row, pruv_owned::PruvOwned};
+fn row() -> Row { Row { ids: PruvOwned::from_slice(&[1, 2]), name: PruvOwned::from_slice(b"ab") } }
+fn main() {
+    let r = row();
+    assert_eq!(sol::pair(&r, &r), 4);
+    let mut b = [0u8; 2];
+    assert_eq!(sol::put(&mut b, &r), 2);
+    let s = row();
+    assert_eq!(sol::eat(r, &s), 4);
+    let c = [1u8; 2];
+    assert_eq!(sol::cp(&mut b, &c), 2);
+}
+"""
+
+# RGN: each body tries to pass storage another argument writes (inout) or consumes (take); rustc must refuse it
+ALIAS_BAD = {
+    "take_and_read": ("let r = row(); sol::eat(r, &r);", "E0382"),
+    "read_then_take": ("let r = row(); let v = &r; sol::eat(r, v);", "E0505"),
+    "inout_and_read": ("let mut b = [0u8; 2]; sol::cp(&mut b, &b);", "E0502"),
+    "inout_while_row_borrowed": ("let mut r = row(); let v = &r; let s = &mut r; sol::pair(v, s);", "E0502"),
+}
+
+def check_rust_alias(work, compiler):
+    """RGN: the `__typed` entry has no overlap check. A safe Rust caller may alias reads (accepted), and rustc refuses
+    every alias with a taken or inout argument, so the raw C entry is the only one that needs the check."""
+    source, ll, obj, runtime = work / "alias.pruv", work / "alias.ll", work / "alias.o", work / "alias_rt.o"
+    source.write_text(ALIAS)
+    subprocess.run([compiler, source, "--backend", "llvm", "--emit", "ll", "-o", ll,
+                    "--rust-bindings", work / "sol.rs", "--owned-header", work / "alias.h"], check=True)
+    typed = ll.read_text().split("@pruv_abi_pair__typed(", 1)[1].split("\n}\n", 1)[0]
+    assert "pruv_region_" not in typed and "@pruv_overlap" not in typed, typed
+    subprocess.run(["clang", "-O2", "-c", ll, "-o", obj], check=True)
+    subprocess.run(["clang", "-O2", "-DPRUV_RUST_ALLOCATOR", "-DPRUV_COUNT_ALLOCS", "-c",
+                    RUNTIME, "-o", runtime], check=True)
+    main, exe = work / "main.rs", work / "alias"
+    main.write_text(ALIAS_OK)
+    subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
+                    "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
+    check_process([exe], 0, "", "4 4")
+    for name, (body, code) in ALIAS_BAD.items():
+        main.write_text(ALIAS_OK.split("fn main()")[0] + "fn main() { " + body + " }\n")
+        child = subprocess.run([RUSTC, "--edition=2021", "--emit=metadata", main, "-o", work / "bad.rmeta"],
+                               capture_output=True, text=True)
+        assert child.returncode != 0 and f"error[{code}]" in child.stderr, (name, code, child.stderr)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--pruvc", type=Path, default=ROOT / "pruvc-rs/target/release/pruvc")
@@ -129,3 +183,4 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as work:
         check(Path(work), args.pruvc.resolve())
         check_nested(Path(work), args.pruvc.resolve())
+        check_rust_alias(Path(work), args.pruvc.resolve())
