@@ -1947,6 +1947,7 @@ must_reject|must_reject/r6p_21_generic.pruv	2 cases: exit 2	llvm=8554279ce54d	ru
 must_reject|must_reject/r6p_21_illegal_holder.pruv	2 cases: exit 2	llvm=c594fa03d358	rust=c594fa03d358
 must_reject|must_reject/r6p_21_inout.pruv	2 cases: exit 2	llvm=4585895c6f8e	rust=22536a71c91a
 must_reject|must_reject/r6p_21_nested_option_result.pruv	2 cases: exit 2	llvm=cf6f1bfde1a3	rust=cf6f1bfde1a3
+must_reject|must_reject/r6p_21_nested_result_payload.pruv	2 cases: exit 2	llvm=aab68ac8e705	rust=aab68ac8e705
 must_reject|must_reject/r6p_21_recursive.pruv	2 cases: exit 2	llvm=3d7d3e6a6ee8	rust=3d7d3e6a6ee8
 must_reject|must_reject/r6p_23_false_bound.pruv	2 cases: exit 2	llvm=a2cb9948d697	rust=a2cb9948d697
 must_reject|must_reject/r6p_23_literal.pruv	2 cases: exit 2	llvm=a3867b08799d	rust=a3867b08799d

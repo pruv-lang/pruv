@@ -1867,6 +1867,7 @@ must_reject|tests/must_reject/r6p_21_generic.pruv	1 case: obl=0 1	default=74c510
 must_reject|tests/must_reject/r6p_21_illegal_holder.pruv	1 case: obl=0 1	default=e11b6341fc1c
 must_reject|tests/must_reject/r6p_21_inout.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/r6p_21_nested_option_result.pruv	1 case: obl=0 1	default=11a3f54f9450
+must_reject|tests/must_reject/r6p_21_nested_result_payload.pruv	1 case: obl=0 1	default=57480f40fb7f
 must_reject|tests/must_reject/r6p_21_recursive.pruv	1 case: obl=0 1	default=eaae0839a787
 must_reject|tests/must_reject/r6p_23_false_bound.pruv	1 case: obl=2 1	default=973b20a50459
 must_reject|tests/must_reject/r6p_23_literal.pruv	1 case: obl=0 1	default=fa4d4390e224

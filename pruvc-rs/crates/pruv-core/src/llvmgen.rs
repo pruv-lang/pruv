@@ -180,16 +180,19 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
         || !s.tparams.is_empty() || s.fields.is_empty() || !s.invariants.is_empty() || !path.insert(ty.into()) {
         return None;
     }
+    // a direct record field that owns storage puts the record on the native path; its value-only record siblings
+    // then share that layout (no earlier ABI to keep), while a record with only value-only ones keeps its old ABI
+    let direct = |f: &crate::ast::FieldDecl, path: &mut HashSet<String>| entry_fields
+        && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(child))
+            if child.fields.iter().all(|field| !matches!(tt.decl(&field.ty), Some(TypeDecl::Struct(_)))))
+        && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some();
+    let owning_direct = s.fields.iter().any(|f| direct(f, path) && field_owns_storage(tt, &f.ty));
     let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty)
         || record_vector_field(tt, &f.ty, path, forms)
         || host_option_payload(&f.ty).is_some_and(|t|
             matches!(t, "i64" | "bool" | "string") || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path, forms).is_some()
                 || enum_options && enum_on_path(tt, t, path).is_some())
-        || entry_fields && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(child))
-            if child.fields.iter().all(|field| !matches!(tt.decl(&field.ty), Some(TypeDecl::Struct(_)))))
-            && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some()
-            // a value-only nested record keeps the record on its earlier (word / value) ABI
-            && field_owns_storage(tt, &f.ty)
+        || direct(f, path) && (owning_direct || field_owns_storage(tt, &f.ty))
         || enum_on_path(tt, &f.ty, path).is_some()));
     path.remove(ty);
     valid.then_some(s)

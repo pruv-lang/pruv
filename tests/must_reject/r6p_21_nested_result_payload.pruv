@@ -1,0 +1,4 @@
+// GAPFIX-7b confirm audit: a record with an owning direct record field is not a Result payload either.
+pub struct T { s: String }
+pub struct W { t: T }
+pub fn f() -> Result<W, i64> { return Err(0); }

@@ -5248,10 +5248,11 @@ read by the checker, the verifier and both backends.
   parameter through `const S *`, a take parameter through `S *`, a result through a final `S *out`,
   or a `Vec<S>` element. For a top-level owned record, an eligible direct record field is inlined
   at natural alignment and may not itself have a direct record field. Only a direct record field that owns storage
-  makes the record native this way; a record whose direct record fields are value-only keeps its earlier ABI
-  ([test](tests/spec/r6f_16_value_nested_result.pruv)). A record with an owning direct record field is native only as
-  a direct parameter or result, not as an `Option` or `Result` payload
-  ([test](tests/must_reject/r6p_21_nested_option_result.pruv)). Narrow integer fields of a native record parameter have
+  makes the record native this way; a record whose direct record fields are all value-only keeps its earlier ABI
+  ([test](tests/spec/r6f_16_value_nested_result.pruv)), and value-only direct record fields next to an owning one are
+  inlined the same way ([test](tests/spec/r6p_21_nested_mixed_fields.pruv)). A record with an owning direct record
+  field is native only as a direct parameter or result, not as an `Option` or `Result` payload
+  ([Option](tests/must_reject/r6p_21_nested_option_result.pruv), [Result](tests/must_reject/r6p_21_nested_result_payload.pruv)). Narrow integer fields of a native record parameter have
   their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
   R-6e-6 declaration restrictions still apply.
   A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word

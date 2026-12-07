@@ -1,0 +1,6 @@
+// spec: R-6p-21 accept
+// GAPFIX-7b confirm audit: an owning direct record field next to a value-only direct record field; both inline.
+pub struct Target { name: String }
+pub struct Flags { a: bool, b: bool }
+pub struct Change { target: Target, ok: Flags }
+pub fn change_read(c: Change) -> i64 { if c.ok.a { return len(c.target.name); } return 0; }
