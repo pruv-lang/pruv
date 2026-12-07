@@ -5964,9 +5964,9 @@ runtime|tests/runtime/r6p19_p12i_empty.pruv	4 cases: error type/foreign_path 4	V
 runtime|tests/runtime/r6p19_p12i_narrow.pruv	4 cases: error type/foreign_path 4	VT=8d8867835b62	Vt=8d8867835b62	vT=8d8867835b62	vt=8d8867835b62
 runtime|tests/runtime/r6p19_p12i_two_views.pruv	4 cases: error type/foreign_path 4	VT=39d61f78ad49	Vt=39d61f78ad49	vT=39d61f78ad49	vt=39d61f78ad49
 runtime|tests/runtime/r6p19_view.pruv	4 cases: error type/foreign_path 4	VT=e6a48374f10b	Vt=e6a48374f10b	vT=e6a48374f10b	vt=e6a48374f10b
-runtime|tests/runtime/r6p_21_entry_record.pruv	4 cases: ok 4	VT=2e08283e1962	Vt=2e08283e1962	vT=f72487cd94c0	vt=f72487cd94c0
-runtime|tests/runtime/r6p_21_entry_vec_string.pruv	4 cases: ok 4	VT=121a10978161	Vt=121a10978161	vT=591506a1fd1b	vt=591506a1fd1b
-runtime|tests/runtime/r6p_21_entry_vec_string_host.pruv	4 cases: ok 4	VT=121a10978161	Vt=121a10978161	vT=591506a1fd1b	vt=591506a1fd1b
+runtime|tests/runtime/r6p_21_entry_record.pruv	4 cases: ok 4	VT=152ce8bb4b31	Vt=152ce8bb4b31	vT=895196f40366	vt=895196f40366
+runtime|tests/runtime/r6p_21_entry_vec_string.pruv	4 cases: ok 4	VT=233ab58a3c96	Vt=233ab58a3c96	vT=eb81346039f9	vt=eb81346039f9
+runtime|tests/runtime/r6p_21_entry_vec_string_host.pruv	4 cases: ok 4	VT=233ab58a3c96	Vt=233ab58a3c96	vT=eb81346039f9	vt=eb81346039f9
 runtime|tests/runtime/r6p_5b_usize_pred.pruv	4 cases: ok 4	VT=4af766ac1604	Vt=16ab1ce482c2	vT=e74c093750d8	vt=120814a61def
 runtime|tests/runtime/r6p_5c_euclid.pruv	4 cases: ok 4	VT=d47d99b226fc	Vt=9c5d8878be4e	vT=da96d44aff70	vt=528a813e5c54
 runtime|tests/runtime/r6p_5c_euclid_guard.pruv	4 cases: ok 4	VT=078d61c4e1e2	Vt=078d61c4e1e2	vT=6b35c1a9cf5a	vt=6b35c1a9cf5a

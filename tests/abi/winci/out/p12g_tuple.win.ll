@@ -226,6 +226,7 @@ cmp:
 bad:
   ret i1 true
 }
+declare i32 @pruv_nested_overlap_v1(ptr, i64)
 
 
 ; A nested call can stop inside the runtime, bypassing its caller's cleanup.
@@ -1971,30 +1972,6 @@ entry:
   %field.overlap.tuple$002ep$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e0.1
   %field.overlap.tuple$002ep$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 0
   %field.overlap.tuple$002ep$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 2
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.base = load ptr, ptr %a.tuple$002ep$002e3
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.np = getelementptr i64, ptr %a.tuple$002ep$002e3, i64 1
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.n = load i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.np
-  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start:
-  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop:
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i = phi i64 [ 0, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start ], [ %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.next, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok ]
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.end = icmp eq i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.n
-  br i1 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.end, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.done, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.item
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.item:
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field = getelementptr %pruv_t_Row, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.base, i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, i32 1
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.data = load ptr, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cp = getelementptr i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field, i64 2
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cap = load i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cp
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.hit = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.data, i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cap, i64 1)
-  br i1 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.hit, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.bad, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok:
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.next = add i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, 1
-  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.done:
   %ovf.overlap.tuple$002ep$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
   br i1 %ovf.overlap.tuple$002ep$002e0.1.0, label %ovf.overlap.tuple$002ep$002e0.1.0.bad, label %ovf.overlap.tuple$002ep$002e0.1.0.ok
   ovf.overlap.tuple$002ep$002e0.1.0.bad:
@@ -2028,30 +2005,6 @@ entry:
   %field.overlap.tuple$002ep$002e3.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e3.1
   %field.overlap.tuple$002ep$002e3.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 0
   %field.overlap.tuple$002ep$002e3.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 2
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.base = load ptr, ptr %a.tuple$002ep$002e0
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.np = getelementptr i64, ptr %a.tuple$002ep$002e0, i64 1
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.n = load i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.np
-  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start:
-  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop:
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i = phi i64 [ 0, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start ], [ %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.next, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok ]
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.end = icmp eq i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.n
-  br i1 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.end, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.done, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.item
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.item:
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field = getelementptr %pruv_t_Row, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.base, i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, i32 1
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.data = load ptr, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cp = getelementptr i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field, i64 2
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cap = load i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cp
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.hit = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.data, i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cap, i64 1)
-  br i1 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.hit, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.bad, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok:
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.next = add i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, 1
-  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.done:
   %ovf.overlap.tuple$002ep$002e3.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
   br i1 %ovf.overlap.tuple$002ep$002e3.1.0, label %ovf.overlap.tuple$002ep$002e3.1.0.bad, label %ovf.overlap.tuple$002ep$002e3.1.0.ok
   ovf.overlap.tuple$002ep$002e3.1.0.bad:
@@ -2069,6 +2022,46 @@ entry:
   %next.overlap.tuple$002ep$002e3 = add i64 %i.overlap.tuple$002ep$002e3, 1
   br label %scan.overlap.tuple$002ep$002e3
   done.overlap.tuple$002ep$002e3:
+  %nested.streams = alloca i64, i64 10
+  %nested.s0.base = load ptr, ptr %a.tuple$002ep$002e0
+  %nested.s0.np = getelementptr i64, ptr %a.tuple$002ep$002e0, i64 1
+  %nested.s0.n = load i64, ptr %nested.s0.np
+  %nested.s0.f = getelementptr %pruv_t_Row, ptr %nested.s0.base, i64 0, i32 1
+  %nested.s0.sp = getelementptr %pruv_t_Row, ptr null, i64 1
+  %nested.s0.stride = ptrtoint ptr %nested.s0.sp to i64
+  %nested.s0.slot = getelementptr i64, ptr %nested.streams, i64 0
+  store ptr %nested.s0.f, ptr %nested.s0.slot
+  %nested.s0.w1 = getelementptr i64, ptr %nested.s0.slot, i64 1
+  store i64 %nested.s0.n, ptr %nested.s0.w1
+  %nested.s0.w2 = getelementptr i64, ptr %nested.s0.slot, i64 2
+  store i64 %nested.s0.stride, ptr %nested.s0.w2
+  %nested.s0.w3 = getelementptr i64, ptr %nested.s0.slot, i64 3
+  store i64 0, ptr %nested.s0.w3
+  %nested.s0.w4 = getelementptr i64, ptr %nested.s0.slot, i64 4
+  store i64 1, ptr %nested.s0.w4
+  %nested.s1.base = load ptr, ptr %a.tuple$002ep$002e3
+  %nested.s1.np = getelementptr i64, ptr %a.tuple$002ep$002e3, i64 1
+  %nested.s1.n = load i64, ptr %nested.s1.np
+  %nested.s1.f = getelementptr %pruv_t_Row, ptr %nested.s1.base, i64 0, i32 1
+  %nested.s1.sp = getelementptr %pruv_t_Row, ptr null, i64 1
+  %nested.s1.stride = ptrtoint ptr %nested.s1.sp to i64
+  %nested.s1.slot = getelementptr i64, ptr %nested.streams, i64 5
+  store ptr %nested.s1.f, ptr %nested.s1.slot
+  %nested.s1.w1 = getelementptr i64, ptr %nested.s1.slot, i64 1
+  store i64 %nested.s1.n, ptr %nested.s1.w1
+  %nested.s1.w2 = getelementptr i64, ptr %nested.s1.slot, i64 2
+  store i64 %nested.s1.stride, ptr %nested.s1.w2
+  %nested.s1.w3 = getelementptr i64, ptr %nested.s1.slot, i64 3
+  store i64 1, ptr %nested.s1.w3
+  %nested.s1.w4 = getelementptr i64, ptr %nested.s1.slot, i64 4
+  store i64 1, ptr %nested.s1.w4
+  %nested.hit = call i32 @pruv_nested_overlap_v1(ptr %nested.streams, i64 2)
+  %nested.bad = icmp ne i32 %nested.hit, 0
+  br i1 %nested.bad, label %nested.fail, label %nested.ok
+  nested.fail:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  nested.ok:
   %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
   %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
   %ov.2 = call i1 @pruv_overlap(ptr null, i64 0, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
@@ -2205,30 +2198,6 @@ entry:
   %field.overlap.tuple$002ep$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e0.1
   %field.overlap.tuple$002ep$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 0
   %field.overlap.tuple$002ep$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 2
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.base = load ptr, ptr %a.tuple$002ep$002e3
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.np = getelementptr i64, ptr %a.tuple$002ep$002e3, i64 1
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.n = load i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.np
-  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start:
-  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop:
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i = phi i64 [ 0, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.start ], [ %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.next, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok ]
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.end = icmp eq i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.n
-  br i1 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.end, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.done, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.item
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.item:
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field = getelementptr %pruv_t_Row, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.base, i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, i32 1
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.data = load ptr, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cp = getelementptr i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.field, i64 2
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cap = load i64, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cp
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.hit = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.data, i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.cap, i64 1)
-  br i1 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.hit, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.bad, label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.ok:
-  %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.next = add i64 %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.i, 1
-  br label %nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.loop
-  nested.overlap.tuple$002ep$002e0.1.tuple$002ep$002e3.1.done:
   %ovf.overlap.tuple$002ep$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
   br i1 %ovf.overlap.tuple$002ep$002e0.1.0, label %ovf.overlap.tuple$002ep$002e0.1.0.bad, label %ovf.overlap.tuple$002ep$002e0.1.0.ok
   ovf.overlap.tuple$002ep$002e0.1.0.bad:
@@ -2262,30 +2231,6 @@ entry:
   %field.overlap.tuple$002ep$002e3.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e3.1
   %field.overlap.tuple$002ep$002e3.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 0
   %field.overlap.tuple$002ep$002e3.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 2
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.base = load ptr, ptr %a.tuple$002ep$002e0
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.np = getelementptr i64, ptr %a.tuple$002ep$002e0, i64 1
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.n = load i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.np
-  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start:
-  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop:
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i = phi i64 [ 0, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.start ], [ %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.next, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok ]
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.end = icmp eq i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.n
-  br i1 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.end, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.done, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.item
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.item:
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field = getelementptr %pruv_t_Row, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.base, i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, i32 1
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.data = load ptr, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cp = getelementptr i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.field, i64 2
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cap = load i64, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cp
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.hit = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.data, i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.cap, i64 1)
-  br i1 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.hit, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.bad, label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.ok:
-  %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.next = add i64 %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.i, 1
-  br label %nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.loop
-  nested.overlap.tuple$002ep$002e3.1.tuple$002ep$002e0.1.done:
   %ovf.overlap.tuple$002ep$002e3.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
   br i1 %ovf.overlap.tuple$002ep$002e3.1.0, label %ovf.overlap.tuple$002ep$002e3.1.0.bad, label %ovf.overlap.tuple$002ep$002e3.1.0.ok
   ovf.overlap.tuple$002ep$002e3.1.0.bad:
@@ -2303,6 +2248,46 @@ entry:
   %next.overlap.tuple$002ep$002e3 = add i64 %i.overlap.tuple$002ep$002e3, 1
   br label %scan.overlap.tuple$002ep$002e3
   done.overlap.tuple$002ep$002e3:
+  %nested.streams = alloca i64, i64 10
+  %nested.s0.base = load ptr, ptr %a.tuple$002ep$002e0
+  %nested.s0.np = getelementptr i64, ptr %a.tuple$002ep$002e0, i64 1
+  %nested.s0.n = load i64, ptr %nested.s0.np
+  %nested.s0.f = getelementptr %pruv_t_Row, ptr %nested.s0.base, i64 0, i32 1
+  %nested.s0.sp = getelementptr %pruv_t_Row, ptr null, i64 1
+  %nested.s0.stride = ptrtoint ptr %nested.s0.sp to i64
+  %nested.s0.slot = getelementptr i64, ptr %nested.streams, i64 0
+  store ptr %nested.s0.f, ptr %nested.s0.slot
+  %nested.s0.w1 = getelementptr i64, ptr %nested.s0.slot, i64 1
+  store i64 %nested.s0.n, ptr %nested.s0.w1
+  %nested.s0.w2 = getelementptr i64, ptr %nested.s0.slot, i64 2
+  store i64 %nested.s0.stride, ptr %nested.s0.w2
+  %nested.s0.w3 = getelementptr i64, ptr %nested.s0.slot, i64 3
+  store i64 0, ptr %nested.s0.w3
+  %nested.s0.w4 = getelementptr i64, ptr %nested.s0.slot, i64 4
+  store i64 1, ptr %nested.s0.w4
+  %nested.s1.base = load ptr, ptr %a.tuple$002ep$002e3
+  %nested.s1.np = getelementptr i64, ptr %a.tuple$002ep$002e3, i64 1
+  %nested.s1.n = load i64, ptr %nested.s1.np
+  %nested.s1.f = getelementptr %pruv_t_Row, ptr %nested.s1.base, i64 0, i32 1
+  %nested.s1.sp = getelementptr %pruv_t_Row, ptr null, i64 1
+  %nested.s1.stride = ptrtoint ptr %nested.s1.sp to i64
+  %nested.s1.slot = getelementptr i64, ptr %nested.streams, i64 5
+  store ptr %nested.s1.f, ptr %nested.s1.slot
+  %nested.s1.w1 = getelementptr i64, ptr %nested.s1.slot, i64 1
+  store i64 %nested.s1.n, ptr %nested.s1.w1
+  %nested.s1.w2 = getelementptr i64, ptr %nested.s1.slot, i64 2
+  store i64 %nested.s1.stride, ptr %nested.s1.w2
+  %nested.s1.w3 = getelementptr i64, ptr %nested.s1.slot, i64 3
+  store i64 1, ptr %nested.s1.w3
+  %nested.s1.w4 = getelementptr i64, ptr %nested.s1.slot, i64 4
+  store i64 1, ptr %nested.s1.w4
+  %nested.hit = call i32 @pruv_nested_overlap_v1(ptr %nested.streams, i64 2)
+  %nested.bad = icmp ne i32 %nested.hit, 0
+  br i1 %nested.bad, label %nested.fail, label %nested.ok
+  nested.fail:
+  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
+  unreachable
+  nested.ok:
   %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
   %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
   %ov.2 = call i1 @pruv_overlap(ptr null, i64 0, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
