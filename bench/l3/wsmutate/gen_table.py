@@ -31,8 +31,9 @@ def policies(source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--check", action="store_true")
+    parser.add_argument("--lair-copy", type=Path, default=HERE / "_lair")
     args = parser.parse_args()
-    rows = policies((HERE / "_lair" / POLICY).read_text())
+    rows = policies((args.lair_copy / POLICY).read_text())
     for filename in ("root.pruv", "hand/wsmutate.rs"):
         path = HERE / filename
         head, rest = path.read_text().split(BEGIN)
