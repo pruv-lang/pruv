@@ -733,6 +733,7 @@ Tightened after the debate (`0d3535db`):
 - e95 (2026-12-07): merged LMAP-RF taskopsgate, RG linkline, RH policydiff, RI limitchip (in-place compaction, allocs 1.0x), RJ enginerow, RK approvalcard ports, and the RC expirytext next_text_change representation fix; remaining over-1.0x cells and entry gaps (record-Vec swap / sort_by closure, f64 on rs/llvm, `Vec<RoleId>` result fields) recorded as gap rows.
 - e96 (2026-12-07): GAPFIX-3 step A (R-6p-21 entry records with enum / Option / Vec / [u8] fields), GAP-LLVM-3 (constant-length literal string_eq on rs/llvm), LMAP-RO frameorigin, RP suspendblock, RQ loginorigin ports.
 - e97 (2026-12-07): LMAP-RL..RN, RR..RW Lair ports (judges, mutants, smoke perf); GAPFIX-3B: read Vec<String> host view no longer scanned as an owned entry root, one typed_ld per entry record, LLVM `Some(move e)` on a match field fixed; ghevents re-port.
+- e98 (2026-12-07): GAPFIX-3C (sorted overlap sweep for read Vec<String> entry views, stale R-6p reject tests rewritten after step A, goldens and Windows IR, MAXC audit fix); LMAP-RZ, SA, SB, RX, RY Lair ports (judges, mutants, smoke perf).
 
 ## 9. Toward replacing Lair
 
