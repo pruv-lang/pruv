@@ -1,0 +1,79 @@
+pub struct FrameFacts {
+  has_parent: bool, parent: u32,
+  security_http: bool, security_set: bool, about_blank: bool, url_http: bool
+}
+
+pub fn frame_key(target_gen: u32, frame_doc: u32) -> u64 {
+  return u64(target_gen) * 4294967296 + u64(frame_doc);
+}
+
+pub fn origin_index(frames: Vec<FrameFacts>, start: u32) -> Option<i64> {
+  if usize(start) >= len(frames) { return None::<i64>; }
+  let mut at: usize = usize(start);
+  let mut steps: usize = 0;
+  while steps < len(frames)
+    invariant at < len(frames)
+    invariant steps <= len(frames)
+    decreases len(frames) - steps
+  {
+    let f: FrameFacts = vec_get::<FrameFacts>(frames, at);
+    if f.security_http { return Some::<i64>(i64(at)); }
+    if f.security_set { return None::<i64>; }
+    if f.about_blank {
+      if !f.has_parent { return None::<i64>; }
+      if usize(f.parent) >= len(frames) { return None::<i64>; }
+      at = usize(f.parent);
+    } else {
+      if f.url_http { return Some::<i64>(i64(at)); }
+      return None::<i64>;
+    }
+    steps = steps + 1;
+  }
+  return None::<i64>;
+}
+
+pub fn contains(frames: Vec<FrameFacts>, root: u32, target: u32) -> bool {
+  if usize(root) >= len(frames) { return false; }
+  if usize(target) >= len(frames) { return false; }
+  let mut at: usize = usize(target);
+  let mut steps: usize = 0;
+  while steps < len(frames)
+    invariant at < len(frames)
+    invariant steps <= len(frames)
+    decreases len(frames) - steps
+  {
+    if at == usize(root) { return true; }
+    let f: FrameFacts = vec_get::<FrameFacts>(frames, at);
+    if !f.has_parent { return false; }
+    if usize(f.parent) >= len(frames) { return false; }
+    at = usize(f.parent);
+    steps = steps + 1;
+  }
+  return false;
+}
+
+pub struct Quad { x0: f64, y0: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64 }
+pub struct Rect { left: f64, top: f64, width: f64, height: f64 }
+pub enum AxisRect { Empty, Rect(rect: Rect), Tilted }
+
+fn gap(a: f64, b: f64) -> f64 {
+  if a > b { return a - b; }
+  return b - a;
+}
+
+fn finite(q: Quad) -> bool {
+  return f64_is_finite(q.x0) && f64_is_finite(q.y0) && f64_is_finite(q.x1) && f64_is_finite(q.y1)
+    && f64_is_finite(q.x2) && f64_is_finite(q.y2) && f64_is_finite(q.x3) && f64_is_finite(q.y3);
+}
+
+pub fn axis_rect(q: Quad) -> AxisRect {
+  if !finite(q) { return AxisRect::Empty; }
+  let flat: bool = gap(q.y0, q.y1) <= 0.5 && gap(q.y2, q.y3) <= 0.5
+    && gap(q.x0, q.x3) <= 0.5 && gap(q.x1, q.x2) <= 0.5;
+  if !flat { return AxisRect::Tilted; }
+  let width: f64 = q.x1 - q.x0;
+  let height: f64 = q.y3 - q.y0;
+  if width < -0.5 || height < -0.5 { return AxisRect::Tilted; }
+  if width <= 0.0 || height <= 0.0 { return AxisRect::Empty; }
+  return AxisRect::Rect(Rect { left: q.x0, top: q.y0, width: width, height: height });
+}
