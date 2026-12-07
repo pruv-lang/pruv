@@ -1,6 +1,5 @@
 pub enum SourceKind { Tab, Selection, Pick }
-// Option<SourceMark> in a Vec<record> entry field is rejected (R-6p-21 gap, GAPS LMAPRX-G1): the mark is an enum with an Unmarked variant here.
-pub enum SourceMark { Unmarked, Changed, Closed }
+pub enum SourceMark { Changed, Closed }
 
 pub struct SourceRow {
   session: String,
@@ -9,11 +8,9 @@ pub struct SourceRow {
   tab_id: String,
   url: String,
   title: String,
-  mark: SourceMark,
+  mark: Option<SourceMark>,
 }
 
-// A `Vec<String>` param next to a `take Sources` has no C ABI on rs/llvm (GAPS LMAPRX-G2): the live id list travels in a record.
-pub struct LiveIds { ids: Vec<String> }
 pub struct Sources { rows: Vec<SourceRow> }
 pub struct TabChangeOut { rows: Vec<SourceRow>, changed: bool }
 
@@ -71,7 +68,7 @@ pub fn set_source(take s: Sources, session: str, attachment: str, kind: SourceKi
   }
   v.rows = vec_push::<SourceRow>(move v.rows, SourceRow {
     session: copy_of(session), attachment: copy_of(attachment), kind: kind,
-    tab_id: copy_of(tab_id), url: copy_of(url), title: copy_of(title), mark: SourceMark::Unmarked });
+    tab_id: copy_of(tab_id), url: copy_of(url), title: copy_of(title), mark: None });
   return move v;
 }
 
@@ -98,7 +95,7 @@ fn listed(list: Vec<String>, text: str) -> bool {
 }
 
 // Rows of `session` whose attachment is not in `live` are dropped; the others keep their order (compacted in place).
-pub fn prune_sources(take s: Sources, session: str, live: LiveIds) -> Sources ! alloc {
+pub fn prune_sources(take s: Sources, session: str, live: Vec<String>) -> Sources ! alloc {
   let mut v: Sources = move s;
   let n: usize = len(v.rows);
   let mut w: usize = 0;
@@ -108,7 +105,7 @@ pub fn prune_sources(take s: Sources, session: str, live: LiveIds) -> Sources ! 
     decreases n - j
   {
     if !string_eq(vec_get::<SourceRow>(v.rows, j).session, session)
-      || listed(live.ids, vec_get::<SourceRow>(v.rows, j).attachment) {
+      || listed(live, vec_get::<SourceRow>(v.rows, j).attachment) {
       if w < j { v.rows.swap(w, j); }
       w = w + 1;
     }
@@ -119,7 +116,7 @@ pub fn prune_sources(take s: Sources, session: str, live: LiveIds) -> Sources ! 
 }
 
 // Rows of sessions that are not in `live_sessions` are dropped; the others keep their order.
-pub fn prune_closed(take s: Sources, live_sessions: LiveIds) -> Sources ! alloc {
+pub fn prune_closed(take s: Sources, live_sessions: Vec<String>) -> Sources ! alloc {
   let mut v: Sources = move s;
   let n: usize = len(v.rows);
   let mut w: usize = 0;
@@ -128,7 +125,7 @@ pub fn prune_closed(take s: Sources, live_sessions: LiveIds) -> Sources ! alloc 
     invariant j <= n && w <= j && len(v.rows) == n
     decreases n - j
   {
-    if listed(live_sessions.ids, vec_get::<SourceRow>(v.rows, j).session) {
+    if listed(live_sessions, vec_get::<SourceRow>(v.rows, j).session) {
       if w < j { v.rows.swap(w, j); }
       w = w + 1;
     }
@@ -138,7 +135,7 @@ pub fn prune_closed(take s: Sources, live_sessions: LiveIds) -> Sources ! alloc 
   return move v;
 }
 
-// One tab notification: the tab's copies not already Closed become Closed (tab closed), Changed (url or title differ) or Unmarked.
+// One tab notification: the tab's copies not already Closed become Closed (tab closed), Changed (url or title differ) or unmarked (None).
 pub fn tab_change(take s: Sources, tab_id: str, closed: bool, url: str, title: str) -> TabChangeOut {
   let mut rows: Vec<SourceRow> = move s.rows;
   let n: usize = len(rows);
@@ -150,10 +147,10 @@ pub fn tab_change(take s: Sources, tab_id: str, closed: bool, url: str, title: s
   {
     match vec_at_mut::<SourceRow>(inout rows, i64(i)) {
       Some(slot) => {
-        if slot.kind == SourceKind::Tab && string_eq(slot.tab_id, tab_id) && slot.mark != SourceMark::Closed {
-          let mut next: SourceMark = SourceMark::Unmarked;
-          if closed { next = SourceMark::Closed; }
-          else if !string_eq(slot.url, url) || !string_eq(slot.title, title) { next = SourceMark::Changed; }
+        if slot.kind == SourceKind::Tab && string_eq(slot.tab_id, tab_id) && slot.mark != Some(SourceMark::Closed) {
+          let mut next: Option<SourceMark> = None;
+          if closed { next = Some(SourceMark::Closed); }
+          else if !string_eq(slot.url, url) || !string_eq(slot.title, title) { next = Some(SourceMark::Changed); }
           if slot.mark != next {
             slot.mark = next;
             changed = true;
@@ -181,8 +178,8 @@ fn key_of(rows: Vec<SourceRow>, at: usize) -> String ! alloc
   out = pipe(move out);
   out = append(move out, vec_get::<SourceRow>(rows, at).url);
   out = pipe(move out);
-  if vec_get::<SourceRow>(rows, at).mark == SourceMark::Changed { out = append(move out, "changed"); }
-  else if vec_get::<SourceRow>(rows, at).mark == SourceMark::Closed { out = append(move out, "closed"); }
+  if vec_get::<SourceRow>(rows, at).mark == Some(SourceMark::Changed) { out = append(move out, "changed"); }
+  else if vec_get::<SourceRow>(rows, at).mark == Some(SourceMark::Closed) { out = append(move out, "closed"); }
   return move out;
 }
 

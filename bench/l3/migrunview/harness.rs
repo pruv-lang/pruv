@@ -39,6 +39,18 @@ fn port_origin(origin: &Option<String>) -> Option<String> {
 }
 
 #[cfg(pruv_llvm)]
+fn port_opt<T>(value: Option<T>) -> abi::PruvOption<T> {
+    match value {
+        Some(v) => abi::PruvOption::Some(v),
+        None => abi::PruvOption::None,
+    }
+}
+#[cfg(not(pruv_llvm))]
+fn port_opt<T>(value: Option<T>) -> Option<T> {
+    value
+}
+
+#[cfg(pruv_llvm)]
 fn port_output(text: PortVec<u8>) -> String {
     text.into_string().unwrap()
 }
@@ -228,15 +240,9 @@ fn port_items(items: &[hand::RunItem]) -> PortVec<abi::RunItem> {
             seq: item.seq,
             kind: convert!(abi, ItemKind, item.kind, Project, Thread, Mcp, RuleFile, CommonRule, Memory),
             state: convert!(abi, ItemState, item.state, Planned, Done),
-            outcome: match item.outcome {
-                Some(v) => convert!(abi, Outcome, v, Imported, Already, NeedsAction, Failed, Skipped),
-                None => abi::Outcome::Unset,
-            },
+            outcome: port_opt(item.outcome.map(|v| convert!(abi, Outcome, v, Imported, Already, NeedsAction, Failed, Skipped))),
             omitted_before: item.omitted_before,
-            undo: match item.undo {
-                Some(v) => convert!(abi, UndoMark, v, Undone, Skipped),
-                None => abi::UndoMark::Unset,
-            },
+            undo: port_opt(item.undo.map(|v| convert!(abi, UndoMark, v, Undone, Skipped))),
             copy_left: item.copy_left,
         });
     }

@@ -165,26 +165,37 @@ fn place(take order: Vec<i64>, rows: Vec<SuggestRow>, index: i64) -> Vec<i64> ! 
   return move sorted;
 }
 
-// llvm entry gap (LMAPRT-G2): a Vec<record> param next to a Vec<String> param emits a duplicate `%c0.<name>.p` in the
-// ABI wrapper, so the entry takes one Vec<SuggestRow>: rows [0, split) are the work lines, rows [split, len) are the
-// cached folders (stamp none). The kept index is the index into this vector (= rows ++ folders).
-pub fn merge_suggestions(all: Vec<SuggestRow>, split: u32, max: u32) -> Vec<Kept> ! alloc
-  requires len(all) <= 200000 && i64(split) <= len(all)
+// rows are the work lines, folders the cached folders (stamp none); the kept index is the index into rows ++ folders.
+pub fn merge_suggestions(rows: Vec<SuggestRow>, folders: Vec<String>, max: u32) -> Vec<Kept> ! alloc
+  requires len(rows) <= 100000 && len(folders) <= 100000
 {
   let mut keys: Vec<String> = vec_new::<String>();
   let mut order: Vec<i64> = vec_new::<i64>();
   let mut i: i64 = 0;
-  while i < len(all)
-    invariant 0 <= i && i <= len(all) && len(keys) == len(order) && len(order) <= i
+  while i < len(rows)
+    invariant 0 <= i && i <= len(rows) && len(keys) == len(order) && len(order) <= i
     invariant forall j in 0..len(order): 0 <= order[j] && order[j] < 200000
-    decreases len(all) - i
+    decreases len(rows) - i
   {
-    let key: String = norm_key(vec_get::<SuggestRow>(all, i).folder);
+    let key: String = norm_key(vec_get::<SuggestRow>(rows, i).folder);
     if !listed(keys, key) {
       keys = vec_push::<String>(move keys, move key);
-      order = place(move order, all, i);
+      order = place(move order, rows, i);
     }
     i = i + 1;
+  }
+  let mut f: i64 = 0;
+  while f < len(folders)
+    invariant 0 <= f && f <= len(folders) && len(keys) == len(order) && len(order) <= len(rows) + f
+    invariant forall j in 0..len(order): 0 <= order[j] && order[j] < 200000
+    decreases len(folders) - f
+  {
+    let key: String = norm_key(vec_get::<String>(folders, f));
+    if !listed(keys, key) {
+      keys = vec_push::<String>(move keys, move key);
+      order = place(move order, rows, len(rows) + f);
+    }
+    f = f + 1;
   }
   let mut out: Vec<Kept> = vec_new::<Kept>();
   let mut k: i64 = 0;

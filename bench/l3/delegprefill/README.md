@@ -11,7 +11,7 @@ Lair `13c1c163`의 `src/renderer/direct-delegation.ts`에서 직접 위임의 �
 | `engine_ready` | `EngineFacts { state: EngineState, install: Option<Install>, … }` | tiny |
 | `timeout_default` | `WorkerMode → i64` | tiny |
 
-Rust는 문자열 비교에 `&str`을 쓰고 계정과 모델을 슬라이스로 읽는다. 바이트·위치 순회는 `u8/usize` 단위이며 제한 시간 값에 `i64`를 쓴다. Pruv는 R-6p-21의 Option 필드에 선택 열거형을 담기 위해 단일 열거형 필드 레코드를 사용한다. Pruv의 모드 변경 결과는 R-6p-21 적용 과정에서 직접 중첩한 `Target`이 거부되어 대상 필드를 바로 담는다. 바인딩이 Rust의 중첩 `ModeChange`로 복원한다. 시간은 LMAPRO-G1에 따라 `Option<i64>` 필드다. 모델 결과의 문자열 원소에 대한 사후조건은 컴파일러가 거부하므로, Pruv는 필터의 루프 불변식과 결과 길이 조건을 증명하고 judge는 전체 모델 목록을 비교한다. 설치 상태는 `cmdgate`의 `install_busy` 판정을 따르며, 설치 존재는 `Option<Install>`로, action/phase 비교 결과는 bool 필드로 받는다.
+Rust는 문자열 비교에 `&str`을 쓰고 계정과 모델을 슬라이스로 읽는다. 바이트·위치 순회는 `u8/usize` 단위이며 제한 시간 값에 `i64`를 쓴다. Pruv도 hand처럼 `Option<WorkerMode>` 등 선택 열거형 필드와 `ModeChange { target: Target, timeout }`의 직접 중첩 레코드를 쓴다(GAPFIX-7b, R-6p-21). 시간은 LMAPRO-G1에 따라 `Option<i64>` 필드다. 모델 결과의 문자열 원소에 대한 사후조건은 컴파일러가 거부하므로, Pruv는 필터의 루프 불변식과 결과 길이 조건을 증명하고 judge는 전체 모델 목록을 비교한다. 설치 상태는 `cmdgate`의 `install_busy` 판정을 따르며, 설치 존재는 `Option<Install>`로, action/phase 비교 결과는 bool 필드로 받는다.
 
 ## 원문과 벤치 규칙
 
@@ -34,4 +34,4 @@ python3 run.py --only perf
 
 `--lair-copy`는 `src/renderer/direct-delegation.ts`를 포함한 복사본 루트다. `LAIR_REPO`를 지정하면 해당 저장소에서 고정 커밋을 읽는다. 둘 다 생략하면 동봉된 소스를 사용한다. 변이는 정상 기준선을 먼저 검증하고 각 변이의 증명 거부나 결과 차이를 기록한다. 성능은 각 셀을 hand, rs/rust, rs/llvm 별도 프로세스로 실행한다. 측정값은 반복당 중앙 시간, 할당 호출 수, Rust 할당기의 추가 피크 바이트, OS의 최대 RSS 원시값(Linux KiB, macOS 바이트)이다. 결과는 `work/`에 기록한다.
 
-SRCRP-1 (2026-12-07): re-porting to `Option<WorkerMode>` / `Option<Role>` / `Option<ResolvedBy>` fields was tried and is blocked. An `Option<enum>` field in an entry record that also owns text is `type/entry_signature` on both back ends as a parameter (`record_on_path` accepts only i64 / bool / String / record Option payloads); it compiles only as a result record or in a record without owned fields. The single-enum-field wrapper records stay until that compiler gap is fixed (GAPS LMAPSC-G1, reopened).
+SRCRP-1 (2026-12-08, GAPFIX-7b): the port now uses `Option<WorkerMode>` / `Option<Role>` / `Option<ResolvedBy>` fields like the hand rows. R-6p-21 admits an `Option<enum>` field in an entry record that also owns text, so the single-enum-field wrapper records are gone.

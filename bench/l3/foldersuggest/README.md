@@ -6,7 +6,7 @@ Lair `c324aeda`의 `src/renderer/start-suggest.ts`에서 폴더 제안 계산을
 | --- | --- | --- |
 | `baseName` 55 | `base_name` | 경로의 마지막 비어 있지 않은 부분을 반환한다. |
 | `norm` 62–69 | `norm_key` | Windows 드라이브·UNC 경로의 구분자와 ASCII 대소문자를 통일하고 끝 구분자를 처리한다. |
-| `stampOf` 70–73, `setSuggestions` 76–84 | `merge_suggestions` | 작업 줄과 캐시 폴더의 중복을 제거하고 최근순으로 최대 개수만큼 골라, 입력을 연결한 목록의 인덱스를 반환한다. Pruv 엔트리는 `Vec<SuggestRow>` 하나와 `split`(작업 줄 개수)을 받는다. |
+| `stampOf` 70–73, `setSuggestions` 76–84 | `merge_suggestions` | 작업 줄과 캐시 폴더의 중복을 제거하고 최근순으로 최대 개수만큼 골라, 입력을 연결한 목록의 인덱스를 반환한다. Pruv 엔트리도 hand와 같이 `rows`, `folders`, `max`를 받는다. |
 | `entries` 98–107 | `visible_rows` | 원본 후보 경로와 등록 경로를 모두 정규화해 비교하고 보이는 후보의 인덱스를 반환한다. 호스트가 작업 폴더 경로를 등록 경로 목록에 덧붙인다. |
 | `suggestKey` 110–113 | `suggest_key` | 키와 선택·오류 상태로 서명을 만든다. 언어 접두사와 빈 목록 처리는 호스트가 맡는다. |
 
@@ -38,6 +38,6 @@ python3 bench/l3/foldersuggest/run.py perf --backend llvm --cell merge_suggestio
 M 셀인 `norm_key`는 1–260바이트 경로를 사용한다. `merge_suggestions`는 작업 줄과 캐시 폴더를 각각 0–400개 사용하며 중복 키가 약 3분의 1이다. 스탬프에는 `None`과 동점이 섞여 있다. `visible_rows`와 `suggest_key`는 S 셀이며 `base_name`은 짧은 경로를 반복하는 tiny 셀이다.
 
 
-## rs/llvm 우회 (LMAPRT-G2)
+## rs/llvm 엔트리 (LMAPRT-G2 해소)
 
-`Vec<record>` 매개변수 옆에 `Vec<String>` 매개변수를 두면 rs/llvm ABI 래퍼가 `%c0.<이름>.p`를 두 번 정의해 clang이 거부한다(순서·이름 변경도 동일). 그래서 Pruv 엔트리는 `merge_suggestions(all: Vec<SuggestRow>, split: u32, max: u32)`이고, 하네스가 Pruv 레인에만 작업 줄과 캐시 폴더(stamp 없음)를 이어 붙여 넘긴다. Hand 시그니처는 그대로다.
+GAPFIX-7b 재포팅으로 `merge_suggestions(rows: Vec<SuggestRow>, folders: Vec<String>, max: u32)`는 hand 시그니처와 같다. 예전의 `rows ++ folders` 연결과 `split` 인자는 없어졌다.

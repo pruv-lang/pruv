@@ -77,12 +77,12 @@ struct Sol;
 mod lane {
     use super::*;
     pub type S = sol::Sources;
-    pub type Live = sol::LiveIds;
+    pub type Live = Vec<String>;
     pub fn empty() -> S {
         sol::Sources { rows: Vec::new() }
     }
     pub fn live(ids: &[String]) -> Live {
-        sol::LiveIds { ids: ids.to_vec() }
+        ids.to_vec()
     }
     pub fn kind(k: u8) -> sol::SourceKind {
         match k {
@@ -109,7 +109,7 @@ mod lane {
     use sol::pruv_elements as el;
     use sol::pruv_owned::PruvOwned;
     pub type S = el::Sources;
-    pub type Live = el::LiveIds;
+    pub type Live = PruvOwned<PruvOwned<u8>>;
     pub fn empty() -> S {
         el::Sources { rows: PruvOwned::with_capacity(0) }
     }
@@ -118,7 +118,7 @@ mod lane {
         for id in ids {
             list.push(PruvOwned::from_str(id));
         }
-        el::LiveIds { ids: list }
+        list
     }
     pub fn kind(k: u8) -> sol::SourceKind {
         match k {

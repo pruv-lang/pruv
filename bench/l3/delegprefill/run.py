@@ -45,7 +45,7 @@ MUTANTS = (
      "timeout = prefer_timeout(timeout, d.timeout);",
      "timeout = prefer_timeout(d.timeout, timeout);"),
     ("command_mode_kept", "DelegMode::Command => { return None; }",
-     "DelegMode::Command => { return Some(WorkerModeValue { value: WorkerMode::Research }); }"),
+     "DelegMode::Command => { return Some(WorkerMode::Research); }"),
     ("empty_folder_dropped",
      "folder = copy_text(r.folder);",
      "folder = truthy(r.folder);"),

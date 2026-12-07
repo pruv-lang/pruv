@@ -1,7 +1,7 @@
 pub enum ItemKind { Project, Thread, Mcp, RuleFile, CommonRule, Memory }
 pub enum ItemState { Planned, Done }
-pub enum Outcome { Imported, Already, NeedsAction, Failed, Skipped, Unset }
-pub enum UndoMark { Undone, Skipped, Unset }
+pub enum Outcome { Imported, Already, NeedsAction, Failed, Skipped }
+pub enum UndoMark { Undone, Skipped }
 pub enum Card { Imported, Already, Need, Fail, UndoList }
 pub enum RunState { Running, Done, Failed, Cancelled, Undone }
 pub enum RunKind { Work, Mcp, Rules, Memory }
@@ -16,7 +16,7 @@ pub enum HeadingKind { Undone, UndonePartial, Cancelled, Failed, Mcp, Rules, Mem
 pub struct Heading { kind: HeadingKind, a: u32, b: u32 }
 pub struct TargetFacts { kind: ItemKind, folder: String, title: String, display: String, origin: Option<String> }
 // LMAPSC-G1: the record ABI does not accept Option<enum> fields.
-pub struct RunItem { seq: u32, kind: ItemKind, state: ItemState, outcome: Outcome, omitted_before: bool, undo: UndoMark, copy_left: bool }
+pub struct RunItem { seq: u32, kind: ItemKind, state: ItemState, outcome: Option<Outcome>, omitted_before: bool, undo: Option<UndoMark>, copy_left: bool }
 pub struct RunFacts { state: RunState, kind: RunKind, undone: u32, undoable: u32, folders: u32 }
 pub struct Placed { card: Card, index: u32 }
 pub struct ResultPlan {
@@ -87,7 +87,7 @@ pub fn target_of(take facts: TargetFacts) -> Target ! alloc {
 }
 
 pub fn card_of(state: ItemState, outcome: Option<Outcome>) -> Option<Card>
-  ensures (result == None) == (state != ItemState::Done || outcome == None || outcome == Some(Outcome::Unset))
+  ensures (result == None) == (state != ItemState::Done || outcome == None)
 {
   if state != ItemState::Done { return None; }
   match outcome {
@@ -98,7 +98,6 @@ pub fn card_of(state: ItemState, outcome: Option<Outcome>) -> Option<Card>
         Outcome::NeedsAction => { return Some(Card::Need); }
         Outcome::Failed => { return Some(Card::Fail); }
         Outcome::Skipped => { return Some(Card::Fail); }
-        Outcome::Unset => { return None; }
       }
     }
     None => { return None; }
@@ -218,11 +217,11 @@ pub fn result_plan(take items: Vec<RunItem>, run: RunFacts) -> ResultPlan ! allo
 
 fn plan_sorted(items: Vec<RunItem>, run: RunFacts) -> ResultPlan ! alloc
   requires len(items) <= 1048576
-  ensures len(result.cards) == count(k in 0..len(items): items[k].state == ItemState::Done && items[k].outcome != Outcome::Unset)
+  ensures len(result.cards) == count(k in 0..len(items): items[k].state == ItemState::Done && items[k].outcome != None)
   ensures len(result.undo_list) == i64(result.skipped) + count(k in 0..len(items): items[k].copy_left)
   ensures i64(result.omitted) == count(k in 0..len(items): items[k].omitted_before)
-  ensures i64(result.undone) == count(k in 0..len(items): items[k].undo == UndoMark::Undone)
-  ensures i64(result.skipped) == count(k in 0..len(items): items[k].undo == UndoMark::Skipped)
+  ensures i64(result.undone) == count(k in 0..len(items): items[k].undo == Some(UndoMark::Undone))
+  ensures i64(result.skipped) == count(k in 0..len(items): items[k].undo == Some(UndoMark::Skipped))
   ensures result.has_undo == (result.undone > 0 || result.skipped > 0)
   ensures result.show_undo_button == (run.undoable > 0 && run.state != RunState::Running)
 {
@@ -236,22 +235,22 @@ fn plan_sorted(items: Vec<RunItem>, run: RunFacts) -> ResultPlan ! alloc
   let mut i: usize = 0;
   while i < n
     invariant n == len(items) && i <= n && i64(omitted) <= i64(i) && i64(moved) <= i64(i) && i64(undone) <= i64(i) && i64(skipped) <= i64(i)
-    invariant len(cards) == count(k in 0..i64(i): items[k].state == ItemState::Done && items[k].outcome != Outcome::Unset)
+    invariant len(cards) == count(k in 0..i64(i): items[k].state == ItemState::Done && items[k].outcome != None)
     invariant len(undo_list) == i64(skipped)
     invariant i64(omitted) == count(k in 0..i64(i): items[k].omitted_before)
-    invariant i64(undone) == count(k in 0..i64(i): items[k].undo == UndoMark::Undone)
-    invariant i64(skipped) == count(k in 0..i64(i): items[k].undo == UndoMark::Skipped)
+    invariant i64(undone) == count(k in 0..i64(i): items[k].undo == Some(UndoMark::Undone))
+    invariant i64(skipped) == count(k in 0..i64(i): items[k].undo == Some(UndoMark::Skipped))
     decreases n - i
   {
     let item: RunItem = vec_get::<RunItem>(items, i);
-    match card_of(item.state, Some(item.outcome)) {
+    match card_of(item.state, item.outcome) {
       Some(card) => { cards = vec_push::<Placed>(move cards, Placed { card: card, index: u32(i) }); }
       None => {}
     }
     if item.omitted_before { omitted = omitted + 1; }
-    if item.kind == ItemKind::Project && (item.outcome == Outcome::Imported || item.outcome == Outcome::Already) { moved = moved + 1; }
-    if item.undo == UndoMark::Undone { undone = undone + 1; }
-    if item.undo == UndoMark::Skipped {
+    if item.kind == ItemKind::Project && (item.outcome == Some(Outcome::Imported) || item.outcome == Some(Outcome::Already)) { moved = moved + 1; }
+    if item.undo == Some(UndoMark::Undone) { undone = undone + 1; }
+    if item.undo == Some(UndoMark::Skipped) {
       skipped = skipped + 1;
       undo_list = vec_push::<Placed>(move undo_list, Placed { card: Card::UndoList, index: u32(i) });
     }
