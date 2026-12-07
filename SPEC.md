@@ -2642,6 +2642,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Rust moves the vector into the public result. LLVM writes the tag, three vector descriptor words and the
   error word to the result buffer. The host receives `Result<PruvOwned<i64>, i64>` and takes ownership of
   the active vector. Tests: [runtime](tests/spec/r6f_18_vec_result.pruv), [internal result rejected](tests/spec/r6f_18_internal_vec.pruv).
+- R-6f-21 **Record vector fields in entry results (GAPFIX-4, LMAPQL-G7).** A root entry may return one record whose fields are
+  `Vec<i64>`, `Vec<bool>`, `Vec<String>`, `Vec<S>`, `Option<S>`, enums and scalars, where every nested record follows R-6p-21
+  (as hand Rust's `pub fn match_events(..) -> MatchOutput`). Both backends return it by value: rs/rust with ordinary Rust fields,
+  rs/llvm as one native R-6p-21 record written through the final `out` pointer that the binding adopts without a copy
+  (`PruvOwned<..>` fields, R-6p-14). No new check, layout or syntax: R-6p-21 already gives parameters and results this layout.
+  An `Option<Vec<S>>` field stays `type/entry_signature` (R-6e-31a). A growable `inout Vec<T>` entry parameter is not part of this
+  rule (an inout Vec parameter cannot be reassigned as a whole, so `vec_push` cannot grow it). Test: [accept](tests/spec/r6f_21_vec_result_record.pruv).
 - R-6f-20 **Sealed records.** `sealed struct S` (optionally preceded by `pub`) is a non-generic LG16 struct.
   Its fields may be plain scalars, `String`, `Option<String>`, arrays of i64, u8 or bool, or vectors of i64, bool or String.
   Only Pruv constructs values. Both Rust host interfaces expose private fields and derive only Clone and Debug.

@@ -87,27 +87,14 @@ fn show_needs(n: Needs) -> String { format!("{}{}{}", bit(n.opened), bit(n.updat
 // ---------------------------------------------------------------- the Pruv lane's glue (run.py pastes it)
 @SOLGLUE@
 
-// The match entries take Rust-shape records (Repeat, State, PollResult, perms); State goes in by value, so it is rebuilt per entry.
+// One entry per hand function: match_events returns MatchOutput, merge_seen returns MergedSeen. State goes in by value.
 fn sol_match(i: &MatchInput) -> MatchOutput {
     let (rp, po, pm) = (mk_repeat(i), mk_poll(i), pm_l(&i.perms));
-    macro_rules! c {
-        ($f:ident) => { sol::$f(&rp, &i.repo, mk_state(i), &po, i.now, &i.now_iso, i.since, &pm) };
-        ($f:ident, $part:expr) => { sol::$f($part, &rp, &i.repo, mk_state(i), &po, i.now, &i.now_iso, i.since, &pm) };
-    }
-    let add = ev_back(&c!(match_events_list, 0));
-    let pending = ev_back(&c!(match_events_list, 1));
-    let seen = c!(match_events_keys, 0);
-    let need_permission = c!(match_events_keys, 1);
-    let skipped = skl_back(&c!(match_events_skipped));
-    let partial = c!(match_events_partial);
-    let latest = latest_back(c!(match_events_latest));
-    MatchOutput { add, pending, seen, skipped, partial, latest, need_permission }
+    out_back(&sol::match_events(&rp, &i.repo, mk_state(i), &po, i.now, &i.now_iso, i.since, &pm))
 }
 
 fn sol_merge(current: &[SeenEntry], keys: &[String], now: i64, stamp: &str) -> MergedSeen {
-    let c = sn_l(current);
-    let items = sn_back(&sol::merge_seen_items(&c, &keys.to_vec(), now, stamp));
-    MergedSeen { seen: items, overflow: sol::merge_seen_overflow(&c, &keys.to_vec(), now, stamp) }
+    merged_back(&sol::merge_seen(&sn_l(current), &keys.to_vec(), now, stamp))
 }
 
 // ---------------------------------------------------------------- parsing one case line

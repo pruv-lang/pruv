@@ -478,6 +478,11 @@ fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.iter().map(|e| SeenEntry { key: e.key.
 fn skl_back(l: &Vec<sol::SkipLine>) -> Vec<SkipLine> {
     l.iter().map(|s| SkipLine { skip: sk_back(s.skip), count: s.count, event: s.event.as_ref().map(ev_h) }).collect()
 }
+fn out_back(o: &sol::MatchOutput) -> MatchOutput {
+    MatchOutput { add: ev_back(&o.add), pending: ev_back(&o.pending), seen: o.seen.clone(), skipped: skl_back(&o.skipped), partial: o.partial,
+        latest: latest_back(o.latest.clone()), need_permission: o.need_permission.clone() }
+}
+fn merged_back(m: &sol::MergedSeen) -> MergedSeen { MergedSeen { seen: sn_back(&m.seen), overflow: m.overflow } }
 fn sol_needs_of(e: EventKind, d: bool) -> Needs { nd(sol::needs_of(ek(e), d)) }
 fn sol_needs_k(k: usize, d: bool) -> Needs { sol_needs_of(kind_of((k % 3) as i64), d) }
 fn sol_merge_needs(l: &[Needs]) -> Needs { let v: Vec<sol::Needs> = l.iter().map(sn).collect(); nd(sol::merge_needs(&v)) }
@@ -559,7 +564,6 @@ fn mk_poll(i: &MatchInput) -> pe::PollResult {
 }
 fn ev_back(l: &EvL) -> Vec<Event> { l.as_slice().iter().map(ev_h).collect() }
 fn pk_back(k: sol::EventKind) -> EventKind { match k { sol::EventKind::PrOpened => EventKind::PrOpened, sol::EventKind::ChecksFailed => EventKind::ChecksFailed, sol::EventKind::IssueLabeled => EventKind::IssueLabeled } }
-// match_events_latest returns the plain Rust Event (an Option<record> result is not an owned list), not pruv_elements::Event
 fn latest_back(o: Option<sol::Event>) -> Option<Event> {
     o.map(|e| Event { kind: pk_back(e.kind), repo: e.repo, key: e.key, number: e.number, title: e.title, url: e.url, actor: e.actor, at: e.at,
         at_ms: e.at_ms, base_branch: e.base_branch, head_branch: e.head_branch, head_oid: e.head_oid, ready: e.ready, label: e.label })
@@ -569,6 +573,12 @@ fn skl_back(l: &PruvOwned<pe::SkipLine>) -> Vec<SkipLine> {
     l.as_slice().iter().map(|s| SkipLine { skip: sk_back(&s.skip), count: s.count,
         event: match &s.event { pe::PruvOption::Some(e) => Some(ev_h(e)), pe::PruvOption::None => None } }).collect()
 }
+fn out_back(o: &pe::MatchOutput) -> MatchOutput {
+    MatchOutput { add: ev_back(&o.add), pending: ev_back(&o.pending), seen: o.seen.as_slice().iter().map(back).collect(), skipped: skl_back(&o.skipped),
+        partial: o.partial, latest: match &o.latest { pe::PruvOption::Some(e) => Some(ev_h(e)), pe::PruvOption::None => None },
+        need_permission: o.need_permission.as_slice().iter().map(back).collect() }
+}
+fn merged_back(m: &pe::MergedSeen) -> MergedSeen { MergedSeen { seen: sn_back(&m.seen), overflow: m.overflow } }
 fn sol_needs_of(e: EventKind, d: bool) -> Needs { nd(sol::needs_of(match e { EventKind::PrOpened => sol::EventKind::PrOpened, EventKind::ChecksFailed => sol::EventKind::ChecksFailed, EventKind::IssueLabeled => sol::EventKind::IssueLabeled }, d)) }
 fn sol_needs_k(k: usize, d: bool) -> Needs { sol_needs_of(kind_of((k % 3) as i64), d) }
 fn sol_merge_needs(l: &[Needs]) -> Needs {
@@ -680,7 +690,7 @@ MUTANTS = [
     ('armed_gt', 'created_gt = c > armed;', 'created_gt = c >= armed;'),
     ('primed_ready', 'if !primed && created_le {', 'if primed && created_le {'),
     ('branch_filter', 'if len(branch) > 0 && !string_eq(pr.base_ref, branch)', 'if len(branch) > 1 && !string_eq(pr.base_ref, branch)'),
-    ('checks_draft', '  if pr.is_draft { return move a; }\n  if !(string_eq', '  if pr.is_draft && false { return move a; }\n  if !(string_eq'),
+    ('checks_draft', '  if pr.is_draft { return; }\n  if !(string_eq', '  if pr.is_draft && false { return; }\n  if !(string_eq'),
     ('rollup_error', 'string_eq(pr.rollup, "ERROR")', 'string_eq(pr.rollup, "ERRORS")'),
     ('rollup_oid', '|| !string_eq(pr.rollup_oid, pr.head_oid)', '|| string_eq(pr.rollup_oid, pr.head_oid)'),
     ('ready_time', 'now_iso, Some(now), true));', 'now_iso, None, true));'),

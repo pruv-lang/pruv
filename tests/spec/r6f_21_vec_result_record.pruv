@@ -1,0 +1,20 @@
+// spec: R-6f-21 accept
+// GAPFIX-4 / LMAPQL-G7: one entry returns a struct of Vecs of records, a Vec<String>, an Option<record> and scalars, as hand
+// Rust's `match_events -> MatchOutput` does (no per-field entries, no recomputation).
+pub enum Kind { Open, Close }
+pub struct Event { kind: Kind, key: String, at_ms: Option<i64>, n: i64 }
+pub struct SkipLine { count: i64, event: Option<Event> }
+pub struct MatchOutput { events: Vec<Event>, keys: Vec<String>, skipped: Vec<SkipLine>, latest: Option<Event>, partial: bool }
+
+pub fn run(n: i64) -> MatchOutput ! alloc
+{
+  let mut events: Vec<Event> = vec_new::<Event>();
+  let mut keys: Vec<String> = vec_new::<String>();
+  let mut skipped: Vec<SkipLine> = vec_new::<SkipLine>();
+  if n > 0 {
+    events = vec_push::<Event>(move events, Event { kind: Kind::Open, key: string_from("a"), at_ms: Some(n), n: n });
+    keys = vec_push::<String>(move keys, string_from("k"));
+    skipped = vec_push::<SkipLine>(move skipped, SkipLine { count: n, event: None });
+  }
+  return MatchOutput { events: move events, keys: move keys, skipped: move skipped, latest: None, partial: n > 1 };
+}

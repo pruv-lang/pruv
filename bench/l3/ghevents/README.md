@@ -73,9 +73,8 @@ Hand Rust is not reshaped. Records, enum fields, `Option` fields and `Vec` field
 `SkipLine { event: Option<Event>, .. }`. What is still different (`work/lgapplan/GAPS.md`):
 
 - `sort_by` -> insertion sort over an index `Vec<i64>` (no comparator sort; LMAPQL-G7 / GAPFIX-5).
-- `match_events` returns a struct of Vecs: one entry per output piece (`match_events_list` parts 0-3,
-  `match_events_keys` parts 0-1, `match_events_skipped`, `match_events_partial`, `match_events_latest`), each recomputing
-  the match (struct-of-Vecs results, GAPFIX-4).
+- `match_events` returns `MatchOutput` and `merge_seen` returns `MergedSeen`, one entry each as in hand Rust (R-6f-21, GAPFIX-4).
+- the accumulator `Acc` is an `inout` record (an `inout Vec<T>` parameter cannot be grown: `immutable`, no whole reassignment), hand pushes into `&mut Vec`.
 - the entries take `take state: State`: `match state.latest { Some(e) => .. }` on a read param is `type/foreign_borrow`
   (GAPFIX3B-G1).
 - closure verdict -> `Vec<Perm>` table.
