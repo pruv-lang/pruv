@@ -906,33 +906,6 @@ len.ok.0:
   %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
   %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
   call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
-  %d.overlap.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
-  %np.overlap.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 1
-  %n.overlap.$0025field$002ep$002e5$002e0 = load i64, ptr %np.overlap.$0025field$002ep$002e5$002e0
-  br label %scan.start.overlap.$0025field$002ep$002e5$002e0
-  scan.start.overlap.$0025field$002ep$002e5$002e0:
-  br label %scan.overlap.$0025field$002ep$002e5$002e0
-  scan.overlap.$0025field$002ep$002e5$002e0:
-  %i.overlap.$0025field$002ep$002e5$002e0 = phi i64 [ 0, %scan.start.overlap.$0025field$002ep$002e5$002e0 ], [ %next.overlap.$0025field$002ep$002e5$002e0, %latch.overlap.$0025field$002ep$002e5$002e0 ]
-  %end.overlap.$0025field$002ep$002e5$002e0 = icmp eq i64 %i.overlap.$0025field$002ep$002e5$002e0, %n.overlap.$0025field$002ep$002e5$002e0
-  br i1 %end.overlap.$0025field$002ep$002e5$002e0, label %done.overlap.$0025field$002ep$002e5$002e0, label %item.overlap.$0025field$002ep$002e5$002e0
-  item.overlap.$0025field$002ep$002e5$002e0:
-  %field.overlap.$0025field$002ep$002e5$002e0.0 = getelementptr %pruv_t_Item, ptr %d.overlap.$0025field$002ep$002e5$002e0, i64 %i.overlap.$0025field$002ep$002e5$002e0, i32 0
-  %field.overlap.$0025field$002ep$002e5$002e0.1 = getelementptr %pruv_t_Item, ptr %d.overlap.$0025field$002ep$002e5$002e0, i64 %i.overlap.$0025field$002ep$002e5$002e0, i32 1
-  %field.overlap.$0025field$002ep$002e5$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.$0025field$002ep$002e5$002e0.1
-  %field.overlap.$0025field$002ep$002e5$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.$0025field$002ep$002e5$002e0.1.ov, 0
-  %field.overlap.$0025field$002ep$002e5$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.$0025field$002ep$002e5$002e0.1.ov, 2
-  %ovf.overlap.$0025field$002ep$002e5$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.$0025field$002ep$002e5$002e0.1.od, i64 %field.overlap.$0025field$002ep$002e5$002e0.1.oc, i64 1, ptr %a.b.a, i64 %a.b.n, i64 1)
-  br i1 %ovf.overlap.$0025field$002ep$002e5$002e0.1.0, label %ovf.overlap.$0025field$002ep$002e5$002e0.1.0.bad, label %ovf.overlap.$0025field$002ep$002e5$002e0.1.0.ok
-  ovf.overlap.$0025field$002ep$002e5$002e0.1.0.bad:
-  call void @pruv_panic_requires(ptr @.str.5, ptr @.str.6)
-  unreachable
-  ovf.overlap.$0025field$002ep$002e5$002e0.1.0.ok:
-  br label %latch.overlap.$0025field$002ep$002e5$002e0
-  latch.overlap.$0025field$002ep$002e5$002e0:
-  %next.overlap.$0025field$002ep$002e5$002e0 = add i64 %i.overlap.$0025field$002ep$002e5$002e0, 1
-  br label %scan.overlap.$0025field$002ep$002e5$002e0
-  done.overlap.$0025field$002ep$002e5$002e0:
   %buf.$0025field$002ep$002e1$002e0 = load ptr, ptr %a.$0025field$002ep$002e1$002e0
   %cp.$0025field$002ep$002e1$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0, i32 0, i32 2
   %cap.$0025field$002ep$002e1$002e0 = load i64, ptr %cp.$0025field$002ep$002e1$002e0
@@ -951,24 +924,6 @@ len.ok.0:
   %buf.$0025field$002ep$002e6$002e0$002e1 = load ptr, ptr %a.$0025field$002ep$002e6$002e0$002e1
   %cp.$0025field$002ep$002e6$002e0$002e1 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1, i32 0, i32 2
   %cap.$0025field$002ep$002e6$002e0$002e1 = load i64, ptr %cp.$0025field$002ep$002e6$002e0$002e1
-  %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.p, i64 48, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e1$002e0, i64 %cap.$0025field$002ep$002e1$002e0, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e2$002e0, i64 %cap.$0025field$002ep$002e2$002e0, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e3$002e0, i64 %cap.$0025field$002ep$002e3$002e0, i64 8)
-  %ov.4 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e4$002e0, i64 %cap.$0025field$002ep$002e4$002e0, i64 1)
-  %ov.5 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e5$002e0, i64 %cap.$0025field$002ep$002e5$002e0, i64 40)
-  %ov.6 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e6$002e0$002e1, i64 %cap.$0025field$002ep$002e6$002e0$002e1, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  %ov.or.5 = or i1 %ov.or.4, %ov.5
-  %ov.or.6 = or i1 %ov.or.5, %ov.6
-  br i1 %ov.or.6, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.5, ptr @.str.6)
-  unreachable
-ovl.ok:
   %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %a.p)
   ret i64 %r
 }

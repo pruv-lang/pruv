@@ -22,7 +22,8 @@ rejected call (exit 101, which runs atexit) shows that the buffer was left untou
                               len*8 multiply overflow, ptr+bytes add overflow     -> exit 101
   bytes_* / tag_*             [u8] and str byte granularity: adjacent -> exit 0, 1-byte overlap -> exit 101
                               (these also print `bb0=.. bb4=..` of a second, byte-sized shared buffer)
-  flags_*                     [bool]: __typed overlap -> 101; raw wrapper with overlap and an invalid byte (7) -> 101
+  flags_*                     [bool]: raw wrapper overlap (valid bytes) -> 101 (the __typed entry checks no overlap,
+                              R-6p-21 RGN: only safe Rust calls it); raw wrapper with overlap and an invalid byte (7) -> 101
                               with the overlap message (overlap check runs before the bool check)
   tri_*                       three pointers, only the last pair (y, inout z) overlaps -> 101; all disjoint -> exit 0
 stderr of a rejection contains `requires violated` and `inout argument overlaps another argument`.
@@ -96,7 +97,7 @@ pub fn tag(inout a: [u8], s: str) -> i64 {
   return len(s);
 }
 
-// [bool]: raw wrapper pruv_abi_flags checks bytes, pruv_abi_flags__typed does not; overlap runs first in both
+// [bool]: raw wrapper pruv_abi_flags checks bytes and overlap (overlap first), pruv_abi_flags__typed checks neither
 pub fn flags(inout f: [bool], g: [bool]) -> i64
   requires len(f) >= 1 && len(g) >= 1
 {
@@ -187,7 +188,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(c, "tag_adjacent_str")) r = pruv_abi_tag(bb, 4, bb + 4, 2);
     else if (!strcmp(c, "tag_overlap_str")) r = pruv_abi_tag(bb, 8, bb + 4, 2);
     else if (!strcmp(c, "flags_typed_disjoint")) r = pruv_abi_flags__typed(bb, 4, bb + 4, 4);
-    else if (!strcmp(c, "flags_typed_overlap")) r = pruv_abi_flags__typed(bb, 4, bb + 3, 4);
+    else if (!strcmp(c, "flags_raw_overlap")) r = pruv_abi_flags(bb, 4, bb + 3, 4);
     else if (!strcmp(c, "flags_raw_overlap_invalid")) r = pruv_abi_flags(bb, 4, bb + 3, 4);
     else if (!strcmp(c, "tri_disjoint")) r = pruv_abi_tri(buf, 2, buf + 4, 2, buf + 8, 4);
     else if (!strcmp(c, "tri_last_pair_overlap")) r = pruv_abi_tri(buf, 2, buf + 4, 4, buf + 7, 4);
@@ -229,7 +230,7 @@ CASES = [
     ("tag_overlap_str", 101, UNTOUCHED + "\n" + UNTOUCHED_BB, True),
     # [bool]: bb all 0 except bb[4] = 1 (flags_raw_overlap_invalid also has bb[5] = 7)
     ("flags_typed_disjoint", 0, "ret=4\n" + UNTOUCHED + "\nbb0=1 bb4=1", False),  # f[0] = g[0] = bb[4]
-    ("flags_typed_overlap", 101, UNTOUCHED + "\nbb0=0 bb4=1", True),
+    ("flags_raw_overlap", 101, UNTOUCHED + "\nbb0=0 bb4=1", True),
     ("flags_raw_overlap_invalid", 101, UNTOUCHED + "\nbb0=0 bb4=1", True),  # overlap message, not the bool repr panic
     # three pointers
     ("tri_disjoint", 0, "ret=2\nbuf0=100 buf8=100", False),  # z[0] = x[0] = 100

@@ -530,20 +530,6 @@ entry:
   %w.6 = insertvalue %pruv_t_Pruv__tup_5_array_10_array__u16 %w.3, { ptr, i64, i64 } %w.5, 1
   %tuple.p = alloca %pruv_t_Pruv__tup_5_array_10_array__u16
   store %pruv_t_Pruv__tup_5_array_10_array__u16 %w.6, ptr %tuple.p
-  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 2)
-  %ov.2 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8)
-  %ov.3 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 2)
-  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 2)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 8)
@@ -762,53 +748,6 @@ entry:
   %d.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 0
   %n.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 1
   call void @pruv_check_bool(ptr %d.tuple$002ep$002e3, i64 %n.tuple$002ep$002e3)
-  %d.overlap.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
-  %np.overlap.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
-  %n.overlap.tuple$002ep$002e0 = load i64, ptr %np.overlap.tuple$002ep$002e0
-  br label %scan.start.overlap.tuple$002ep$002e0
-  scan.start.overlap.tuple$002ep$002e0:
-  br label %scan.overlap.tuple$002ep$002e0
-  scan.overlap.tuple$002ep$002e0:
-  %i.overlap.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.overlap.tuple$002ep$002e0 ], [ %next.overlap.tuple$002ep$002e0, %latch.overlap.tuple$002ep$002e0 ]
-  %end.overlap.tuple$002ep$002e0 = icmp eq i64 %i.overlap.tuple$002ep$002e0, %n.overlap.tuple$002ep$002e0
-  br i1 %end.overlap.tuple$002ep$002e0, label %done.overlap.tuple$002ep$002e0, label %item.overlap.tuple$002ep$002e0
-  item.overlap.tuple$002ep$002e0:
-  %field.overlap.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 0
-  %field.overlap.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 1
-  %field.overlap.tuple$002ep$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e0.1
-  %field.overlap.tuple$002ep$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 0
-  %field.overlap.tuple$002ep$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 2
-  %ovf.overlap.tuple$002ep$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
-  br i1 %ovf.overlap.tuple$002ep$002e0.1.0, label %ovf.overlap.tuple$002ep$002e0.1.0.bad, label %ovf.overlap.tuple$002ep$002e0.1.0.ok
-  ovf.overlap.tuple$002ep$002e0.1.0.bad:
-  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
-  unreachable
-  ovf.overlap.tuple$002ep$002e0.1.0.ok:
-  %ovf.overlap.tuple$002ep$002e0.1.1 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
-  br i1 %ovf.overlap.tuple$002ep$002e0.1.1, label %ovf.overlap.tuple$002ep$002e0.1.1.bad, label %ovf.overlap.tuple$002ep$002e0.1.1.ok
-  ovf.overlap.tuple$002ep$002e0.1.1.bad:
-  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
-  unreachable
-  ovf.overlap.tuple$002ep$002e0.1.1.ok:
-  br label %latch.overlap.tuple$002ep$002e0
-  latch.overlap.tuple$002ep$002e0:
-  %next.overlap.tuple$002ep$002e0 = add i64 %i.overlap.tuple$002ep$002e0, 1
-  br label %scan.overlap.tuple$002ep$002e0
-  done.overlap.tuple$002ep$002e0:
-  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
-  %ov.3 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
-  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
@@ -1100,14 +1039,6 @@ entry:
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
-  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %out, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  br i1 %ov.or.1, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.7, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1333,20 +1264,6 @@ entry:
   %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
   store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %c.ok = icmp ne i64 %a.ok, 0
-  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
-  %ov.2 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
-  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.10, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1440,16 +1357,6 @@ len.ok.0:
   %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
   %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
   store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
-  %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.p, i64 48, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  br i1 %ov.or.2, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.12, ptr @.str.5)
-  unreachable
-ovl.ok:
   %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %tuple.p)
   ret i64 %r
 }
@@ -1820,24 +1727,6 @@ entry:
   %d.other = extractvalue { ptr, i64, i64 } %v.other, 0
   %n.other = extractvalue { ptr, i64, i64 } %v.other, 1
   call void @pruv_check_utf8(ptr %d.other, i64 %n.other)
-  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.other, i64 24, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %a.other, i64 24, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
-  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
-  %ov.5 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1, ptr %owned.other.data, i64 %owned.other.cap, i64 1)
-  %ov.6 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8, ptr %owned.other.data, i64 %owned.other.cap, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  %ov.or.5 = or i1 %ov.or.4, %ov.5
-  %ov.or.6 = or i1 %ov.or.5, %ov.6
-  br i1 %ov.or.6, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.16, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -2182,126 +2071,6 @@ entry:
   %next.tuple$002ep$002e3 = add i64 %i.tuple$002ep$002e3, 1
   br label %scan.tuple$002ep$002e3
   done.tuple$002ep$002e3:
-  %d.overlap.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
-  %np.overlap.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
-  %n.overlap.tuple$002ep$002e0 = load i64, ptr %np.overlap.tuple$002ep$002e0
-  br label %scan.start.overlap.tuple$002ep$002e0
-  scan.start.overlap.tuple$002ep$002e0:
-  br label %scan.overlap.tuple$002ep$002e0
-  scan.overlap.tuple$002ep$002e0:
-  %i.overlap.tuple$002ep$002e0 = phi i64 [ 0, %scan.start.overlap.tuple$002ep$002e0 ], [ %next.overlap.tuple$002ep$002e0, %latch.overlap.tuple$002ep$002e0 ]
-  %end.overlap.tuple$002ep$002e0 = icmp eq i64 %i.overlap.tuple$002ep$002e0, %n.overlap.tuple$002ep$002e0
-  br i1 %end.overlap.tuple$002ep$002e0, label %done.overlap.tuple$002ep$002e0, label %item.overlap.tuple$002ep$002e0
-  item.overlap.tuple$002ep$002e0:
-  %field.overlap.tuple$002ep$002e0.0 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 0
-  %field.overlap.tuple$002ep$002e0.1 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e0, i64 %i.overlap.tuple$002ep$002e0, i32 1
-  %field.overlap.tuple$002ep$002e0.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e0.1
-  %field.overlap.tuple$002ep$002e0.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 0
-  %field.overlap.tuple$002ep$002e0.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e0.1.ov, 2
-  %ovf.overlap.tuple$002ep$002e0.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
-  br i1 %ovf.overlap.tuple$002ep$002e0.1.0, label %ovf.overlap.tuple$002ep$002e0.1.0.bad, label %ovf.overlap.tuple$002ep$002e0.1.0.ok
-  ovf.overlap.tuple$002ep$002e0.1.0.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  ovf.overlap.tuple$002ep$002e0.1.0.ok:
-  %ovf.overlap.tuple$002ep$002e0.1.1 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e0.1.od, i64 %field.overlap.tuple$002ep$002e0.1.oc, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
-  br i1 %ovf.overlap.tuple$002ep$002e0.1.1, label %ovf.overlap.tuple$002ep$002e0.1.1.bad, label %ovf.overlap.tuple$002ep$002e0.1.1.ok
-  ovf.overlap.tuple$002ep$002e0.1.1.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  ovf.overlap.tuple$002ep$002e0.1.1.ok:
-  br label %latch.overlap.tuple$002ep$002e0
-  latch.overlap.tuple$002ep$002e0:
-  %next.overlap.tuple$002ep$002e0 = add i64 %i.overlap.tuple$002ep$002e0, 1
-  br label %scan.overlap.tuple$002ep$002e0
-  done.overlap.tuple$002ep$002e0:
-  %d.overlap.tuple$002ep$002e3 = load ptr, ptr %a.tuple$002ep$002e3
-  %np.overlap.tuple$002ep$002e3 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3, i32 0, i32 1
-  %n.overlap.tuple$002ep$002e3 = load i64, ptr %np.overlap.tuple$002ep$002e3
-  br label %scan.start.overlap.tuple$002ep$002e3
-  scan.start.overlap.tuple$002ep$002e3:
-  br label %scan.overlap.tuple$002ep$002e3
-  scan.overlap.tuple$002ep$002e3:
-  %i.overlap.tuple$002ep$002e3 = phi i64 [ 0, %scan.start.overlap.tuple$002ep$002e3 ], [ %next.overlap.tuple$002ep$002e3, %latch.overlap.tuple$002ep$002e3 ]
-  %end.overlap.tuple$002ep$002e3 = icmp eq i64 %i.overlap.tuple$002ep$002e3, %n.overlap.tuple$002ep$002e3
-  br i1 %end.overlap.tuple$002ep$002e3, label %done.overlap.tuple$002ep$002e3, label %item.overlap.tuple$002ep$002e3
-  item.overlap.tuple$002ep$002e3:
-  %field.overlap.tuple$002ep$002e3.0 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e3, i64 %i.overlap.tuple$002ep$002e3, i32 0
-  %field.overlap.tuple$002ep$002e3.1 = getelementptr %pruv_t_Row, ptr %d.overlap.tuple$002ep$002e3, i64 %i.overlap.tuple$002ep$002e3, i32 1
-  %field.overlap.tuple$002ep$002e3.1.ov = load { ptr, i64, i64 }, ptr %field.overlap.tuple$002ep$002e3.1
-  %field.overlap.tuple$002ep$002e3.1.od = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 0
-  %field.overlap.tuple$002ep$002e3.1.oc = extractvalue { ptr, i64, i64 } %field.overlap.tuple$002ep$002e3.1.ov, 2
-  %ovf.overlap.tuple$002ep$002e3.1.0 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
-  br i1 %ovf.overlap.tuple$002ep$002e3.1.0, label %ovf.overlap.tuple$002ep$002e3.1.0.bad, label %ovf.overlap.tuple$002ep$002e3.1.0.ok
-  ovf.overlap.tuple$002ep$002e3.1.0.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  ovf.overlap.tuple$002ep$002e3.1.0.ok:
-  %ovf.overlap.tuple$002ep$002e3.1.1 = call i1 @pruv_overlap(ptr %field.overlap.tuple$002ep$002e3.1.od, i64 %field.overlap.tuple$002ep$002e3.1.oc, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
-  br i1 %ovf.overlap.tuple$002ep$002e3.1.1, label %ovf.overlap.tuple$002ep$002e3.1.1.bad, label %ovf.overlap.tuple$002ep$002e3.1.1.ok
-  ovf.overlap.tuple$002ep$002e3.1.1.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  ovf.overlap.tuple$002ep$002e3.1.1.ok:
-  br label %latch.overlap.tuple$002ep$002e3
-  latch.overlap.tuple$002ep$002e3:
-  %next.overlap.tuple$002ep$002e3 = add i64 %i.overlap.tuple$002ep$002e3, 1
-  br label %scan.overlap.tuple$002ep$002e3
-  done.overlap.tuple$002ep$002e3:
-  %nested.streams = alloca i64, i64 10
-  %nested.s0.base = load ptr, ptr %a.tuple$002ep$002e0
-  %nested.s0.np = getelementptr i64, ptr %a.tuple$002ep$002e0, i64 1
-  %nested.s0.n = load i64, ptr %nested.s0.np
-  %nested.s0.f = getelementptr %pruv_t_Row, ptr %nested.s0.base, i64 0, i32 1
-  %nested.s0.sp = getelementptr %pruv_t_Row, ptr null, i64 1
-  %nested.s0.stride = ptrtoint ptr %nested.s0.sp to i64
-  %nested.s0.slot = getelementptr i64, ptr %nested.streams, i64 0
-  store ptr %nested.s0.f, ptr %nested.s0.slot
-  %nested.s0.w1 = getelementptr i64, ptr %nested.s0.slot, i64 1
-  store i64 %nested.s0.n, ptr %nested.s0.w1
-  %nested.s0.w2 = getelementptr i64, ptr %nested.s0.slot, i64 2
-  store i64 %nested.s0.stride, ptr %nested.s0.w2
-  %nested.s0.w3 = getelementptr i64, ptr %nested.s0.slot, i64 3
-  store i64 0, ptr %nested.s0.w3
-  %nested.s0.w4 = getelementptr i64, ptr %nested.s0.slot, i64 4
-  store i64 1, ptr %nested.s0.w4
-  %nested.s1.base = load ptr, ptr %a.tuple$002ep$002e3
-  %nested.s1.np = getelementptr i64, ptr %a.tuple$002ep$002e3, i64 1
-  %nested.s1.n = load i64, ptr %nested.s1.np
-  %nested.s1.f = getelementptr %pruv_t_Row, ptr %nested.s1.base, i64 0, i32 1
-  %nested.s1.sp = getelementptr %pruv_t_Row, ptr null, i64 1
-  %nested.s1.stride = ptrtoint ptr %nested.s1.sp to i64
-  %nested.s1.slot = getelementptr i64, ptr %nested.streams, i64 5
-  store ptr %nested.s1.f, ptr %nested.s1.slot
-  %nested.s1.w1 = getelementptr i64, ptr %nested.s1.slot, i64 1
-  store i64 %nested.s1.n, ptr %nested.s1.w1
-  %nested.s1.w2 = getelementptr i64, ptr %nested.s1.slot, i64 2
-  store i64 %nested.s1.stride, ptr %nested.s1.w2
-  %nested.s1.w3 = getelementptr i64, ptr %nested.s1.slot, i64 3
-  store i64 1, ptr %nested.s1.w3
-  %nested.s1.w4 = getelementptr i64, ptr %nested.s1.slot, i64 4
-  store i64 1, ptr %nested.s1.w4
-  %nested.hit = call i32 @pruv_nested_overlap_v1(ptr %nested.streams, i64 2)
-  %nested.bad = icmp ne i32 %nested.hit, 0
-  br i1 %nested.bad, label %nested.fail, label %nested.ok
-  nested.fail:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-  nested.ok:
-  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
-  %ov.2 = call i1 @pruv_overlap(ptr null, i64 0, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32)
-  %ov.3 = call i1 @pruv_overlap(ptr null, i64 0, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
-  %ov.4 = call i1 @pruv_overlap(ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 32, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 32)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
@@ -2409,20 +2178,6 @@ null.s.ok:
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
-  %ov.0 = call i1 @pruv_overlap(ptr %a.s, i64 24, i64 1, ptr %state.s.0.buf, i64 %state.s.0.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.s, i64 24, i64 1, ptr %a.p, i64 32, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %a.s, i64 24, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.3 = call i1 @pruv_overlap(ptr %state.s.0.buf, i64 %state.s.0.cap, i64 1, ptr %a.p, i64 32, i64 1)
-  %ov.4 = call i1 @pruv_overlap(ptr %state.s.0.buf, i64 %state.s.0.cap, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  %ov.or.3 = or i1 %ov.or.2, %ov.3
-  %ov.or.4 = or i1 %ov.or.3, %ov.4
-  br i1 %ov.or.4, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.19, ptr @.str.5)
-  unreachable
-ovl.ok:
   %r = call i64 @state_alias__pruv_body(ptr %a.s, ptr %tuple.p)
   ret i64 %r
 }
@@ -2536,16 +2291,6 @@ valid.e.ok:
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
-  %ov.0 = call i1 @pruv_overlap(ptr %a.e, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 32, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.2 = call i1 @pruv_overlap(ptr %owned.$0025field$002ee$002e1$002e0.data, i64 %owned.$0025field$002ee$002e1$002e0.cap, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  %ov.or.2 = or i1 %ov.or.1, %ov.2
-  br i1 %ov.or.2, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.21, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -2675,14 +2420,6 @@ enum.bad0:
   call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
   unreachable
 enum.ok0:
-  %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 56, i64 1, ptr %owned.tuple$002ep$002e4.data, i64 %owned.tuple$002ep$002e4.cap, i64 1)
-  %ov.1 = call i1 @pruv_overlap(ptr %out, i64 56, i64 1, ptr %owned.tuple$002ep$002e4.data, i64 %owned.tuple$002ep$002e4.cap, i64 1)
-  %ov.or.1 = or i1 %ov.0, %ov.1
-  br i1 %ov.or.1, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.22, ptr @.str.5)
-  unreachable
-ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e4 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e4, ptr %a.tuple$002ep$002e4, i64 1)
@@ -2769,12 +2506,6 @@ entry:
   %buf.b = load ptr, ptr %a.b
   %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
   %cap.b = load i64, ptr %cap.ptr.b
-  %ov.0 = call i1 @pruv_overlap(ptr %buf.a, i64 %cap.a, i64 1, ptr %buf.b, i64 %cap.b, i64 1)
-  br i1 %ov.0, label %ovl.bad, label %ovl.ok
-ovl.bad:
-  call void @pruv_panic_requires(ptr @.str.23, ptr @.str.5)
-  unreachable
-ovl.ok:
   %v.a = load { ptr, i64, i64 }, ptr %a.a
   %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
   %n.a = extractvalue { ptr, i64, i64 } %v.a, 1

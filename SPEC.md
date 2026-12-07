@@ -5063,8 +5063,8 @@ read by the checker, the verifier and both backends.
   S is a nonempty public non-generic record without effective invariants. R-6p-16 also admits S inline and as a vector element in enum payloads. Supported fields are integer
   scalars, one-byte booleans, String or [u8] descriptors, and the fields specified in R-6p-21. For the flat fields covered here, under all trust modes the raw C entry
   checks all outer descriptors, then each initialized element's bool bytes, nested descriptors
-  and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) keeps the outer descriptor checks and every overlap check
-  and skips this per-element validation, here and in the R-6p-21 record scan. The safe binding checks String positions at `PruvOwned::push`; ill-formed UTF-8 panics before insertion.
+  and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) keeps the outer descriptor checks
+  and skips this per-element validation and (RGN) every overlap check below, here and in the R-6p-21 record scan. The safe binding checks String positions at `PruvOwned::push`; ill-formed UTF-8 panics before insertion.
   With an `inout` array or record in the same signature, each element's String
   and [u8] buffer (data through capacity) must not overlap any inout region either; an overlap is a
   requires stop (`inout argument overlaps another argument`). Failure exits 101 before ownership
@@ -5087,7 +5087,7 @@ read by the checker, the verifier and both backends.
   or malformed UTF-8 stops with exit 101 under every trust mode. The wrapper checks descriptors first, then bool bytes and UTF-8, then overlap.
   Successful checks are followed by take handoff, requires and the body. For overlap it checks the state storage and each owned allocation through capacity against other
   argument regions, including owned buffers nested in record vector elements. Overlap stops with
-  `inout argument overlaps another argument`. Representation and overlap failures leave state
+  `inout argument overlaps another argument` (raw C entry; the typed entry has no overlap check, R-6p-21 RGN). Representation and overlap failures leave state
   untouched and release nothing. A failed requires releases taken inputs once without changing state.
   Updates write directly into the caller's record. Replacement releases the old allocation with its
   capacity. After body execution begins, a stop may leave any valid state. The generated `pruv_element_State_free_fields` helper frees each
@@ -5129,7 +5129,7 @@ read by the checker, the verifier and both backends.
   scalars and `PruvOwned<T>` values. String uses the R-6p-13 UTF-8 conversions.
   In every trust mode the wrapper validates descriptors, then representations (including bool
   words, bool elements and UTF-8), then checks overlapping argument regions (using capacity for
-  owned buffers) when at least one region is taken or inout. Read-only regions may overlap. In an entry with a tuple input an
+  owned buffers) when at least one region is taken or inout (the raw C entry only; the `--rust-bindings` typed entry checks no overlap, R-6p-21 RGN). Read-only regions may overlap. In an entry with a tuple input an
   overlap stops with `overlapping argument storage` (also when one side is an inout state, instead of the R-6p-15 message). Separate taken buffers also undergo the overlap check before handoff. Failure before handoff exits 101 with no frees. After handoff a false
   requires releases each taken component once. Results are serialized after the body returns;
   partial construction follows R-6p-11. The generated C free helper releases each descriptor,
@@ -5241,8 +5241,12 @@ read by the checker, the verifier and both backends.
   field order and initialized vector elements (including their tags and descriptors), then bool bytes before String UTF-8.
   The `--rust-bindings` typed entry checks top-level records, their by-value fields and active payloads, and outer vector descriptors.
   Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and pushing an element with ill-formed UTF-8
-  in a String position panics with the byte offset before insertion. Both entries check the same region list through each active allocation's full capacity in bytes,
-  including spare capacity, against inout regions and other active owned buffers. Representation
+  in a String position panics with the byte offset before insertion. The raw C entry checks a region list through each active allocation's full capacity in bytes,
+  including spare capacity, against inout regions and other active owned buffers. RGN (2026-12-07): the typed entry checks no
+  argument overlap (no region list, no R-6p-14 / R-6p-15 / R-6p-17 overlap calls): its only supported caller is the safe Rust binding,
+  where a taken argument is moved, an inout one is `&mut`, the result slot is binding-local and each `PruvOwned` owns its
+  allocation alone, so rustc refuses every alias with a taken or inout argument and only read arguments can share bytes
+  (accepted: reads are never written or freed) ([alias check](tests/abi/check_owned_option.py)). Representation
   and overlap failures exit 101 before ownership transfer and release nothing. None and inactive
   variants leave their payload bytes unexamined. Cleanup visits active owned fields in declaration
   order and only the initialized prefix of a vector before releasing its outer allocation.
