@@ -1,0 +1,2 @@
+fn g(x: Option<usize>) -> bool ensures result { match x { Some(n) => { return n <= 9223372036854775807; } None => { return true; } } }
+pub fn main() -> () ! io { print(0); }

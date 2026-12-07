@@ -1910,7 +1910,9 @@ impl<'a> Ownership<'a> {
     fn consume(&mut self, e: &Expr, st: &mut St, pos: &str) -> Res<()> {
         match e {
             Expr::Move(m) => self.mv(m, st, true, pos == "field"),
-            Expr::Var(v) if self.map_binders.contains(&v.name) => Err(err(
+            // a scalar binder (`*n` of i64, bool or an R-6p-23 width) is a copy, as check.rs `scalar_mut_binder`
+            Expr::Var(v) if self.map_binders.contains(&v.name)
+                && !v.ty.as_deref().is_some_and(|t| t == "i64" || t == "bool" || crate::intwidth::is_wide_arg(t)) => Err(err(
                 v.line, v.col, "foreign_move", "a mutable collection binder cannot be used as an owned value", "",
             )),
             Expr::Var(v) if is_coll(&v.ty) => {

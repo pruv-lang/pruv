@@ -1,0 +1,2 @@
+// spec: R-6p-23 reject
+struct Record { ids: Option<Vec<u32>> }

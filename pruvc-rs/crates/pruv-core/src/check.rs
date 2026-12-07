@@ -334,6 +334,12 @@ pub(crate) fn u16_key_map(ty: &GType) -> bool {
         && ty.args[0].name == "array_u16" && matches!(ty.args[1].to_key().as_str(), "i64" | "bool")
 }
 
+/// GAPFIX-7 R-6p-23: `Option<w>` / `Vec<w>` for a wide integer width w (u64 usize u32 i32).
+fn wide_int_wrapper(ty: &GType) -> bool {
+    ty.owner.is_none() && matches!(ty.name.as_str(), "option" | "vec") && ty.args.len() == 1 && ty.args[0].owner.is_none()
+        && ty.args[0].args.is_empty() && crate::intwidth::is_wide_arg(&ty.args[0].name)
+}
+
 fn contains_unsupported_small_int_arg(ty: &GType) -> bool {
     if u16_option(ty) {
         return false;
@@ -344,6 +350,8 @@ fn contains_unsupported_small_int_arg(ty: &GType) -> bool {
         return false;
     }
     unsupported_small_int_arg(ty) || ty.args.iter().any(contains_unsupported_small_int_arg)
+        || crate::gtype::tuple_components(&ty.name).is_some_and(|fields| fields.iter()
+            .any(|field| contains_unsupported_small_int_arg(&GType::from_key(field))))
 }
 
 fn small_int_unsupported(line: i64, col: i64, msg: impl Into<String>, fix: &str) -> PruvError {
@@ -360,6 +368,12 @@ struct Entry {
     mutable: bool,
     kind: &'static str, // "param" | "inout" (G5) | "result" | "local" | "bound"
 }
+impl Entry {
+    fn scalar_mut_binder(&self) -> bool {
+        self.kind == "map_inout" && (self.ty == i64t() || self.ty == boolt() || crate::intwidth::is_wide_arg(&self.ty.name))
+    }
+}
+
 type Scope = HashMap<String, Entry>;
 
 fn ghost_error(line: i64, col: i64, code: &str, message: impl Into<String>) -> PruvError {
@@ -2751,7 +2765,7 @@ impl Checker {
             return Err(f64_key(line, col));
         }
         let key_skip = usize::from(u16_key_map(ty)); // R-6e-5a: the key slot is checked by u16_key_map
-        if ty.view_base().is_none() && !u16_option(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
+        if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -2785,7 +2799,7 @@ impl Checker {
                     // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
                     // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
                     self.check_type(line, col, a)?;
-                } else if u16_option(ty) {
+                } else if u16_option(ty) || wide_int_wrapper(ty) {
                 } else if !(ty.name == "result" && *a == unitt()) {
                     self.check_arg(line, col, a, None)?;
                 }
@@ -3936,7 +3950,7 @@ impl Checker {
             let host_vector = |key: &str| {
                 let ty = GType::from_key(key);
                 matches!((ty.name.as_str(), ty.args.as_slice()), ("vec", [elem])
-                    if (*elem == i64t() || *elem == boolt() || is_f64(elem)
+                    if (crate::gtype::key_is_scalar_vec(key) || is_f64(elem)
                         || crate::llvmgen::host_vec_struct(&self.tt, key).is_some()
                         || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem))
                         && self.invariant_owner(&elem.to_key()).is_none())
@@ -5485,7 +5499,7 @@ impl Checker {
             Stmt::Assign(s) => {
                 let v = self.lookup(s.line, s.col, &s.name, scope, &[])?;
                 self.check_borrow(s.line, s.col, &s.name, &[])?; // G9 A0
-                let scalar_binder = v.kind == "map_inout" && (v.ty == i64t() || v.ty == boolt());
+                let scalar_binder = v.scalar_mut_binder();
                 let record_binder = v.kind == "map_inout"
                     && (self.owned_aggregate(&v.ty) || self.recursive_vec_element(&v.ty));
                 let scalar_inout = v.kind == "inout" && (v.ty.int_width().is_some() || v.ty == boolt());
@@ -7089,7 +7103,7 @@ impl Checker {
             return Err(terr(value.line(), value.col(), "foreign_move",
                 "a map iteration binder cannot be used as an owned value", ""));
         }
-        if matches!(value, Expr::Var(v) if scope.get(&v.name).is_some_and(|e| e.kind == "map_inout" && e.ty != i64t() && e.ty != boolt())) {
+        if matches!(value, Expr::Var(v) if scope.get(&v.name).is_some_and(|e| e.kind == "map_inout" && !e.scalar_mut_binder())) {
             return Err(terr(value.line(), value.col(), "foreign_move",
                 "a mutable collection binder cannot be used as an owned value", ""));
         }
@@ -7965,7 +7979,7 @@ impl Checker {
                         "dereference requires a mutable scalar collection binder", "");
                     let Expr::Var(var) = x.operand.as_ref() else { return Err(error()); };
                     let binding = self.lookup(x.line, x.col, &var.name, scope, &[])?;
-                    if binding.kind != "map_inout" || (binding.ty != i64t() && binding.ty != boolt()) {
+                    if !binding.scalar_mut_binder() {
                         return Err(error());
                     }
                     *e = Expr::Var(var.clone());
@@ -9088,7 +9102,7 @@ impl Checker {
         }
         // R-6e-29: Some::<String>, Ok::<String, E> and Ok::<Option<String>, E> carry an owned String
         let string_value = if result { mk_result_with_error(x.clone(), i64t()) } else { mk_option(x.clone()) }.has_owned_value();
-        let u16_value = !result && u16_option(&mk_option(x.clone())); // SD-LANG-2 R-6p-5d
+        let u16_value = !result && (u16_option(&mk_option(x.clone())) || wide_int_wrapper(&mk_option(x.clone()))); // SD-LANG-2 R-6p-5d, R-6p-23
         let ctor_ty = if result { mk_result_with_error(x.clone(), targs.get(1).cloned().unwrap_or_else(i64t)) }
             else { mk_option(x.clone()) };
         if view.is_none() && !(result && x == unitt()) && !string_value && !u16_value
@@ -11151,7 +11165,7 @@ impl Checker {
         }
         if cat.is_some() && n == "vec_at_mut" {
             let elem = &targs.as_ref().unwrap()[0];
-            if !self.owned_aggregate(elem) && !self.recursive_vec_element(elem) {
+            if !crate::intwidth::is_wide_arg(&elem.name) && !self.owned_aggregate(elem) && !self.recursive_vec_element(elem) {
                 return Err(terr(line, col, "foreign_owned_type", "vec_at_mut requires an owned aggregate element", ""));
             }
         }
@@ -11191,7 +11205,7 @@ impl Checker {
             if Self::is_iteration_binder(arg, scope) {
                 self.own(arg, scope)?;
             }
-            if matches!(arg, Expr::Var(v) if scope.get(&v.name).is_some_and(|entry| entry.kind == "map_inout" && entry.ty != i64t() && entry.ty != boolt())) {
+            if matches!(arg, Expr::Var(v) if scope.get(&v.name).is_some_and(|entry| entry.kind == "map_inout" && !entry.scalar_mut_binder())) {
                 return Err(terr(arg.line(), arg.col(), "foreign_move",
                     "an aggregate collection payload needs a constructor, call result or move", ""));
             }

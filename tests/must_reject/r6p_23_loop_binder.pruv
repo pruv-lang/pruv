@@ -1,0 +1,15 @@
+fn f() -> bool ! alloc ensures result {
+    let mut v2: Vec<u64> = vec_new::<u64>();
+    v2 = vec_push::<u64>(move v2, 0);
+    let mut ok: bool = true;
+    match vec_at_mut::<u64>(inout v2, 0) {
+        Some(n) => {
+            let mut k: i64 = 0;
+            while k < 1 invariant k >= 0 && k <= 1 decreases 1 - k { *n = 18446744073709551615; k = k + 1; }
+            ok = *n <= 9223372036854775807;
+        }
+        None => { }
+    }
+    return ok;
+}
+pub fn main() -> () ! alloc, io { if f() { print(1); } else { print(0); } }

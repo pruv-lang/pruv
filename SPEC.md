@@ -4742,7 +4742,7 @@ read by the checker, the verifier and both backends.
   `pruv: arithmetic error: cast out of range` (exit 101). Tests: [accept](tests/spec/r6p_2_accept.pruv),
   [reject](tests/spec/r6p_2_reject.pruv), [contract](tests/spec/r6p_2_reject_contract.pruv).
 - R-6p-3 **Not yet supported.** These are rejected with `small_int_unsupported` and a message naming the later
-  bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload other than `u64` (P11; `u64` is R-6e-33a), stage
+  bundle (R-6p-23 admits `u64 usize u32 i32` directly in `Option` and `Vec`): `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload other than `u64` (P11; `u64` is R-6e-33a), stage
   `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
   `Option`/`Result` (an `Option<u16>` parameter or result is `type/foreign_signature`, `Result<u16, i64>` is
   `type/small_int_unsupported`, `Option<u8>` or `Result<u8, i64>` stay
@@ -4857,7 +4857,7 @@ read by the checker, the verifier and both backends.
   type of a local, parameter, result, struct field and enum payload field, built with `Some::<u16>(x)` /
   `None::<u16>` or, where `Option<u16>` is expected, with untyped `Some(x)` / `None` (the payload is then checked
   against `u16`, so `Some(70000)` is `type/int_range`). It is a value type (`Copy`), matched like `Option<i64>`; the
-  `Some(v)` binder is a `u16`. Other narrow type arguments stay R-6p-3: `Option<u8>` and the other widths are
+  `Some(v)` binder is a `u16`. R-6p-23 extends Option to four more widths. Other narrow type arguments stay R-6p-3: `Option<u8|i8|i16|isize>` is
   `parse/small_int_unsupported`, `Result<u16, E>` `type/small_int_unsupported`, `Option<u16>` as a generic
   declaration argument `type/type_argument`, as a `Vec` element or `HashMap` value `type/foreign_owned_type`;
   `Option<i64>` and `Option<u16>` do not convert (`type/type_mismatch`). Proof story: the verifier models the
@@ -4954,10 +4954,12 @@ read by the checker, the verifier and both backends.
   `pruv_shrink_v2(data, cap, len, 2, 2)` before the handoff; the C caller frees a non-empty result once. Still
   rejected: `take` and `inout` `[u16]`, a `[u16]` struct field and `char` at an LLVM host entry, a narrow integer outside R-6p-14 through R-6p-16 in
   a G9 extended signature or a `raw_entries="c"` program, and the standalone binding generator of an explicit
-  entry (`codegen/small_int_unsupported`); a narrow Option or Result payload (R-6p-3); an owned general `Vec<T>` outside R-6p-12 and R-6p-14 (`codegen/unsupported_type`); fixed arrays
+  entry (`codegen/small_int_unsupported`); a narrow Option or Result payload outside R-6p-23 (R-6p-3); an owned general `Vec<T>` outside R-6p-12 and R-6p-14 (`codegen/unsupported_type`); fixed arrays
   (`type/fixed_array_position`); scalar `inout` (`type/entry_signature`); tuples other than the value tuples of
   R-6p-10. Direct String entries follow R-6p-13. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
+  R-6p-23 adds native optional payloads and vector elements of size and alignment (8,8) for
+  u64/usize or (4,4) for u32/i32.
   Tests: [accept](tests/spec/r6p_9_narrow.pruv), [legacy entry](tests/spec/r6p_9_legacy.pruv),
   [inout reject](tests/spec/r6p_9_inout.pruv), [nested owned Vec accept (R-6p-21)](tests/spec/r6p_9_owned_vec.pruv), [owned Vec accept (R-6p-21)](tests/spec/r6p_8_reject_llvm.pruv), [HashMap element reject](tests/spec/r6p_8_reject_map_element_llvm.pruv),
   [take reject](tests/spec/r6p_6_host_reject_llvm.pruv), [field reject](tests/spec/r6p_6_host_reject_llvm_field.pruv),
@@ -5019,9 +5021,9 @@ read by the checker, the verifier and both backends.
   Tests: [array result](tests/spec/r6p_11_array_result.pruv), [owned tuple](tests/spec/r6p_10_owned_bytes.pruv),
   [C caller](tests/abi/owned_caller.c), [Rust bindings and allocation balances](tests/abi/check_owned_abi.py),
   [WinX64](tests/abi/winci/c_caller_p12f.c).
-- R-6p-12 **Scalar vector entries on LLVM.** Direct `Vec<i64>` and `Vec<bool>` inputs use
+- R-6p-12 **Scalar vector entries on LLVM.** Direct `Vec<i64>`, `Vec<bool>` and the four R-6p-23 vectors use
   `const pruv_owned_v1 *` for read and `pruv_owned_v1 *` for take. A result uses a final
-  `pruv_owned_v1 *out` and a void return. Layout is (8,8) for i64 and (1,1) for bool.
+  `pruv_owned_v1 *out` and a void return. Element size and alignment are (8,8) for i64/u64/usize, (4,4) for u32/i32 and (1,1) for bool.
   Even with trusted callers, every descriptor passes R-6p-11 before any bool element check.
   A byte outside 0..=1 stops with `pruv: invalid representation: <byte> (bool 0..=1)` (101).
   Then all taken inputs transfer together before requires and the body. A recoverable stop frees
@@ -5260,6 +5262,36 @@ read by the checker, the verifier and both backends.
   integer, bool, String and [u8] fields.
   Tests: [Option Vec reject](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py).
 
+- R-6p-23 **Wide integer type arguments.** For each `w` in `u64 usize u32 i32`, the Rust backend emits
+  `Option<w>` and `Vec<w>` with the Pruv spelling. Both backends admit locals, read parameters, results,
+  struct fields, enum payload fields and tuple components (a tuple is a synthetic struct, as `Option<u16>` under
+  R-6p-5d; at an LLVM root host entry an `Option` tuple component stays `codegen/tuple_host_unsupported` per R-6p-10),
+  and vectors can be taken. These forms apply to internal functions
+  and root host entries. Existing restrictions on trusted foreign calls and other type arguments still apply.
+  `Some::<w>(x)`, `None::<w>` and their contextually typed forms construct the option.
+  A Some binder, `some_val`, and an in-bounds vector element carry the range of `w`, including in a
+  contract index, a for loop or iterator loop (R-6q-2, R-6q-4) and a `vec_at_mut` binder; a binder keeps its range
+  when a loop havocs it. A scalar `vec_at_mut`/`map_get_mut` binder read as `*n` is a copy (`return *n` is allowed).
+  The inclusive ranges are 0 through 2^64−1 for u64/usize,
+  0 through 2^32−1 for u32 and −2^31 through 2^31−1 for i32. A `usize` from either source can index a buffer or vector with the usual
+  bounds proof. A push, indexed write or write through a `vec_at_mut` binder requires the element type. Converting an `i64` requires an explicit cast and proof
+  of its target range (`verify/cast_range`). An out-of-range typed literal is `type/int_range`.
+  LLVM represents the option as `{ i1, iN }` internally. The raw entry reads it through a pointer
+  and writes a result through a final out pointer. The C option has a `uint8_t tag` at offset zero,
+  with 0 for None and 1 for Some. Before reading the payload, the raw entry rejects any other tag
+  with `pruv: invalid representation` and exit 101. The naturally aligned `value` field is
+  `uint64_t` for u64/usize (offset 8, total size 16), `uint32_t` for u32 or `int32_t` for i32
+  (offset 4, total size 8). An entry record with such a field uses the R-6p-21 native layout.
+  Rust bindings use `#[repr(C, u8)] PruvOption<w>`. Vectors use the R-6p-12 descriptor, element
+  size and alignment, and `PruvOwned<w>` bindings. Every bit pattern represents a valid element.
+  Raw entries check the descriptor in constant time and transfer or borrow the buffer in place.
+  Typed entries retain the R-6p-12 and R-6p-21 validation and overlap exemptions.
+  Tests: [positions and proof facts](tests/spec/r6p_23_positions.pruv), [unproven cast](tests/must_reject/r6p_23_u32_cast.pruv),
+  [boundaries](tests/runtime/r6p_23_boundaries.pruv), [tuples, iterators and binders](tests/runtime/r6p_23_mixed.pruv),
+  [scalar binder copy](tests/spec/r6p_23_scalar_binder.pruv), [top bit](tests/must_reject/r6p_23_top_bit.pruv),
+  [option top bit](tests/must_reject/r6p_23_option_top_bit.pruv), [loop binder](tests/must_reject/r6p_23_loop_binder.pruv),
+  [C and Rust callers](tests/abi/check_wide_int.py).
+
 ## 6q. For loops (P4)
 ```
 fn sum(a: ref [u16], n: u32) -> u64
@@ -5312,7 +5344,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   builtins that write `P` (`store_be`, `copy_within`, `arr_push` and the like) are `type/recursive_borrow` too. Code:
   Rust emits `for &x in P.iter() { .. }` (with `let x = x as i64;` for `[u8]`/`[u16]` and for a refined array kept in
   a narrow storage layout), with no index or bound check; LLVM
-  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>` or (SD-LANG-33, R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
+  emits the counted loop with unchecked element reads. A loop over `Vec<i64>`, `Vec<bool>`, the R-6p-23 integer vectors or (SD-LANG-33, R-6z1-5) `Vec<f64>` runs on both backends (native LLVM vectors, R-6p-12); other `Vec` loops are Rust only (P4-2 `type/for_iterable` for non-scalar binders), except a `Vec` of a plain struct or enum (R-6q-7), which runs on both.
   Tests: [accept](tests/spec/r6q_2_accept.pruv), [reject](tests/spec/r6q_2_reject.pruv),
   [false contract](tests/spec/r6q_2_reject_contract.pruv), [runtime](tests/runtime/p4_rt_for.pruv),
   [Vec runtime](tests/runtime/p4_rt_for_vec.pruv), [layout and sibling runtime](tests/runtime/p4_rt_for_layout.pruv),
@@ -5338,7 +5370,7 @@ write-back, invariants and the cost bound take the `while` path. `for` is contex
   Code: Rust emits the hand chain without indexing: `for &x in P.iter().rev() {`, `for (i, &x) in
   P.iter().enumerate() { let i = i as i64; ..`, `for (&x, &y) in P.iter().zip(Q.iter()) {` (with the R-6q-2 widening
   casts); LLVM emits the counted loop as for R-6q-2. Both backends run every form over the R-6q-2 element types
-  (`Vec` elements are `i64` or `bool`, since other `Vec` element types are P11). Tests:
+  (`Vec` elements are `i64`, `bool` or the R-6p-23 integer vectors; other `Vec` element types follow R-6q-2). Tests:
   [accept and runtime](tests/spec/r6q_4_iter.pruv), [reject](tests/spec/r6q_4_reject.pruv),
   [false contract](tests/spec/r6q_4_reject_contract.pruv), [chain](tests/must_reject/p15_iter_chain.pruv),
   [binder](tests/must_reject/p15_iter_binder.pruv), [pair binder](tests/must_reject/p15_iter_pair_plain.pruv),

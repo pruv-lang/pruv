@@ -2446,7 +2446,7 @@ impl Parser<'_> {
             // SD-LANG-7 R-6e-31d: `Option<[u16]>` (an owned UTF-16 buffer payload); the checker gates the position
             let key_slot = u16_key_ok && out.is_empty();
             let borrowed_map_value = u16_key_ok && matches!(out.as_slice(), [k] if k.to_key() == "@ref<str>");
-            if (intwidth::is_narrow(&arg.name) && arg.name != "u16" && !borrowed_map_value) || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
+            if (intwidth::is_narrow(&arg.name) && arg.name != "u16" && !intwidth::is_wide_arg(&arg.name) && !borrowed_map_value) || (arg.name == "array_u16" && !u16_buffer_ok && !key_slot)
                 || arg.view_base().is_some_and(|base| base.name == "array_u16")
             {
                 return Err(self.small_int_unsupported(&at, "non-i64 integer and [u16] type arguments require P11"));
@@ -3050,7 +3050,12 @@ impl Parser<'_> {
         let (ret, ret_refine) = self.type_r(true)?;
         if foreign.is_some() {
             for key in std::iter::once(&ret).chain(params.iter().map(|p| &p.ty)) {
-                if self.shape(GType::from_key(key), kw.line, kw.col)?.name == "char" {
+                let ty = self.shape(GType::from_key(key), kw.line, kw.col)?;
+                if matches!(ty.name.as_str(), "option" | "vec" | "result")
+                    && ty.args.iter().any(|arg| crate::intwidth::is_wide_arg(&arg.name)) {
+                    return Err(self.small_int_unsupported(&kw, "non-i64 integer and [u16] type arguments require P11"));
+                }
+                if ty.name == "char" {
                     return Err(self.small_int_unsupported(&kw, "char in foreign signatures requires a validity check"));
                 }
             }

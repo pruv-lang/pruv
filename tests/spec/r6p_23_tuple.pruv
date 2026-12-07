@@ -1,0 +1,2 @@
+// spec: R-6p-23 reject
+fn f(v: Vec<(usize, i64)>) -> i64 { return len(v); }

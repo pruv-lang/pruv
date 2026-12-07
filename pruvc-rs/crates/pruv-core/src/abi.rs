@@ -2,7 +2,7 @@
 //! docs/M2_G1_SPEC.md §5 W(T).
 
 use crate::ast::*;
-use crate::llvmgen::{g_arg, g_error, is_agg, is_gopt, is_new_app, lty, mangle, st, words, Mod, R, OPT};
+use crate::llvmgen::{wide_option, g_arg, g_error, is_agg, is_gopt, is_new_app, lty, mangle, st, words, Mod, R, OPT};
 use crate::typeinfo::{is_array_name, is_user_type, TypeTable};
 use std::collections::HashMap;
 
@@ -716,6 +716,10 @@ impl<'a> RecordScan<'a> {
         if let Some(record) = host_record_any(self.tt, ty) {
             self.fields(&lty(ty), ptr, &record.fields, 0, check, region);
         } else if let Some(elem) = host_option_payload(ty) {
+            if crate::intwidth::is_wide_arg(elem) {
+                if check == RecordCheck::Tags { self.tag(ptr, 2, check, true); }
+                return;
+            }
             let payload_off = field_layout(self.tt, elem).1;
             let tag = self.tag(ptr, 2, check, true);
             self.active(&tag, 1, |scan| {
@@ -821,8 +825,8 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
                 }
                 offset += words(tt, &field.ty).expect("eligible tuple field has a word layout");
             }
-        } else if crate::llvmgen::host_enum(tt, &p.ty).is_some() {
-            scan.aligned_pointer(&ptr, 8);
+        } else if wide_option(&p.ty) || crate::llvmgen::host_enum(tt, &p.ty).is_some() {
+            scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
             roots.push((p.ty.as_str(), ptr));
         } else if let Some(record) = host_record_param(tt, p).or_else(|| host_state(tt, p)) {
             let (size, align) = record_layout(tt, record);
@@ -844,8 +848,8 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
             inouts.push((ptr, "1".into(), crate::intwidth::of(&p.ty).map_or(1, |w| w.bits as usize / 8)));
         }
     }
-    if let Some(record) = crate::llvmgen::host_record_result(tt, &f.ret) {
-        inouts.push(("%out".into(), record_layout(tt, record).0.to_string(), 1));
+    if wide_option(&f.ret) || crate::llvmgen::host_record_result(tt, &f.ret).is_some() {
+        inouts.push(("%out".into(), field_layout(tt, &f.ret).0.to_string(), 1));
     } else if host_descriptor(tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) {
         inouts.push(("%out".into(), "24".into(), 1));
     }
@@ -927,6 +931,18 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut inputs = Vec::new();
     let mut enum_regions = Vec::new();
     let (record_descriptors, record_contents, record_overlap) = scan_entry_records(f, tt, m);
+    // A standalone scalar option only needs a valid pointer and a byte tag.
+    // The record walker already checks these roots when it scans a compound entry.
+    if record_descriptors.is_empty() && f.params.iter().any(|p| wide_option(&p.ty)) {
+        m.uses_repr = true;
+        let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, repr: m.string("record tag or pointer") };
+        for p in f.params.iter().filter(|p| wide_option(&p.ty)) {
+            let ptr = format!("%a.{}", mangle(&p.name));
+            scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
+            scan.tag(&ptr, 2, RecordCheck::Tags, true);
+        }
+        tags.extend(scan.lines);
+    }
     let take_bytes = |p: &Param| p.take && p.ty == "array_u8";
     let multiple_takes = f.params.iter().filter(|p| p.take && (crate::llvmgen::host_descriptor(tt, &p.ty) || is_array_name(&p.ty) || p.ty == "str")).count() > 1;
     let mut tuple_inputs = false;
@@ -1022,10 +1038,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             } else {
                 args.push(format!("{ty} {value}"));
             }
-        } else if crate::llvmgen::host_enum(tt, &p.ty).is_some() {
-            ext.push(format!("ptr %a.{q}"));
-            args.push(format!("ptr %a.{q}"));
-        } else if crate::llvmgen::host_record_param(tt, p).is_some() {
+        } else if wide_option(&p.ty) || crate::llvmgen::host_enum(tt, &p.ty).is_some() || crate::llvmgen::host_record_param(tt, p).is_some() {
             ext.push(format!("ptr %a.{q}"));
             if crate::llvmgen::is_ext_t(tt, &p.ty) {
                 args.push(format!("ptr %a.{q}"));
@@ -1478,7 +1491,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) {
                 let size = match crate::llvmgen::host_enum(tt, &p.ty) {
                     Some(e) => enum_size(tt,e),
-                    None if crate::llvmgen::host_record_param(tt, p).is_some() => field_layout(tt, &p.ty).0,
+                    None if wide_option(&p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() => field_layout(tt, &p.ty).0,
                     None => words(tt, &p.ty)? * 8,
                 };
                 ptrs.push((format!("%a.{}", q), size.to_string(), 1, io));
@@ -1493,8 +1506,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             }
             if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
                 ptrs.push(("%out".into(), enum_size(tt,e).to_string(), 1, false));
-            } else if let Some(record) = crate::llvmgen::host_record_result(tt, rt) {
-                ptrs.push(("%out".into(), record_layout(tt, record).0.to_string(), 1, false));
+            } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() {
+                ptrs.push(("%out".into(), field_layout(tt, rt).0.to_string(), 1, false));
             } else if let Some(size) = crate::llvmgen::host_string_sum(rt) {
                 ptrs.push(("%out".into(), size.to_string(), 1, false));
             } else if is_array_name(rt) || rt == "str" {
@@ -1692,9 +1705,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             "  ret void".into(),
         ]);
         ret = "void";
-    } else if let Some(record) = crate::llvmgen::host_record_result(tt, rt) {
+    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() || crate::llvmgen::host_enum(tt, rt).is_some() {
         ext.push("ptr %out".into());
-        let ty = lty(&record.name);
+        let ty = lty(rt);
         if crate::llvmgen::is_ext_t(tt, rt) {
             body.push(format!("  %result.buf = alloca {ty}"));
             args.insert(0, "ptr %result.buf".into());
@@ -1703,16 +1716,6 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         } else {
             body.push(format!("  %result.value = call {ty} {entry}({argl})"));
         }
-        body.push(format!("  store {ty} %result.value, ptr %out"));
-        body.push("  ret void".into());
-        ret = "void";
-    } else if crate::llvmgen::host_enum(tt, rt).is_some() {
-        ext.push("ptr %out".into());
-        let ty = lty(rt);
-        body.push(format!("  %result.buf = alloca {ty}"));
-        args.insert(0, "ptr %result.buf".into());
-        body.push(format!("  call void {entry}({})", args.join(", ")));
-        body.push(format!("  %result.value = load {ty}, ptr %result.buf"));
         body.push(format!("  store {ty} %result.value, ptr %out"));
         body.push("  ret void".into());
         ret = "void";
@@ -2110,6 +2113,25 @@ mod tests {
             tparams: vec![],
             foreign: None,
             cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+        }
+    }
+
+    #[test]
+    fn wide_integer_vector_checks_only_the_descriptor() {
+        let tt = TypeTable::new(&[]);
+        for (width, bytes) in [("usize", 8), ("u64", 8), ("u32", 4), ("i32", 4)] {
+            let mut f = opt_fn();
+            f.params[0].ty = format!("vec<{width}>");
+            f.ret = format!("option<{width}>");
+            assert_eq!(field_layout(&tt, &f.ret), (2 * bytes, bytes));
+            for target in [AbiTarget::SysV, AbiTarget::WinX64] {
+                let ir = abi_of(&f, &tt, target, &mut Mod::new()).unwrap();
+                let (raw, typed) = ir.split_once("define void @pruv_abi_f__typed").unwrap();
+                let check = format!("@pruv_owned_check_v1(ptr %a.x, i64 {bytes}, i64 {bytes})");
+                assert!(raw.contains(&check));
+                assert!(!typed.contains(&check));
+                assert!(!ir.contains("elemchk.") && !ir.contains("@pruv_check_bool"));
+            }
         }
     }
 

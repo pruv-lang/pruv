@@ -163,8 +163,7 @@ impl GType {
     pub(crate) fn has_buffer_value(&self) -> bool {
         self.owner.is_none() && self.name == "option" && self.args.first().is_some_and(|a| {
             a.owner.is_none() && (matches!(a.to_key().as_str(), "array" | "array_u8" | "array_u16" | "array<f64>"
-                | "vec<f64>" | "vec<string>") // SD-LANG-8 R-6e-31f
-                || key_is_scalar_vec(&a.to_key()))
+                | "vec<f64>" | "vec<string>" | "vec<bool>" | "vec<i64>")) // SD-LANG-8 R-6e-31f
         })
     }
 
@@ -388,7 +387,7 @@ pub(crate) fn key_is_owned_descriptor(key: &str) -> bool {
 }
 
 pub(crate) fn key_is_scalar_vec(key: &str) -> bool {
-    matches!(key, "vec<i64>" | "vec<bool>")
+    matches!(key, "vec<i64>" | "vec<bool>" | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>")
 }
 
 /// P7-1 B: a fixed-length array `[T; N]` argument borrowed as the read-only legacy array `[T]` of the same element,
@@ -913,6 +912,10 @@ pub fn encode(ty: &GType) -> Result<String, String> {
     // P18a-2 (RUST_PARITY §16.1): f64 as a type argument
     if ty.owner.is_none() && ty.name == "f64" && ty.args.is_empty() {
         return Ok("d".to_string());
+    }
+    // GAPFIX-7 R-6p-23: a wide integer type argument (`Vec<usize>`, `Option<u64>`): `w` + the width name
+    if ty.owner.is_none() && ty.args.is_empty() && crate::intwidth::is_wide_arg(&ty.name) {
+        return Ok(format!("w{}", ty.name));
     }
     if ty.owner.is_none() && (ty.name == "option" || ty.name == "result") {
         let prefix = if ty.name == "option" { "o" } else { "r" };
