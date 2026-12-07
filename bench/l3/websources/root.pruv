@@ -1,0 +1,475 @@
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if is_upper(b) {
+    return b + 32;
+  }
+  return b;
+}
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+fn eq_lower(h: str, i: i64, s: str, j: i64, n: i64) -> bool
+  requires 0 <= n && 0 <= i && i + n <= len(h) && 0 <= j && j + n <= len(s)
+  ensures result == (forall q in 0..n: lower_is(h[i + q], s[j + q]))
+{
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: lower_is(h[i + q], s[j + q])
+    decreases n - k
+  {
+    if !lower_is(h[i + k], s[j + k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+fn site_hit(host: str, site: str) -> bool
+  ensures result == ((len(host) == len(site) && (forall q in 0..len(site): lower_is(host[q], site[q])))
+    || (len(host) > len(site) && host[len(host) - len(site) - 1] == 46
+        && (forall q in 0..len(site): lower_is(host[len(host) - len(site) + q], site[q]))))
+{
+  let n: i64 = len(host);
+  let m: i64 = len(site);
+  if n == m && eq_lower(host, 0, site, 0, m) {
+    return true;
+  }
+  return n > m && host[n - m - 1] == 46 && eq_lower(host, n - m, site, 0, m);
+}
+pub fn host_within(host: str, sites: Vec<String>) -> bool
+  requires len(sites) <= 1048576
+  ensures !result || len(sites) > 0
+{
+  let mut i: i64 = 0;
+  while i < len(sites)
+    invariant 0 <= i && i <= len(sites)
+    decreases len(sites) - i
+  {
+    if site_hit(host, vec_get::<String>(sites, i)) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+pub enum SiteCheck { Good(site: String), NotText, Empty, TooLong, NotHost, BadName, Ip }
+pub enum SiteErr { Good, Absent, NotList, Bad, TooMany }
+pub struct SitesOut { error: SiteErr, bad: i64, sites: Vec<String> }
+
+enum SiteVerdict { Valid, Empty, TooLong, NotHost, BadName, Ip }
+struct SiteBounds { verdict: SiteVerdict, lo: i64, hi: i64 }
+
+fn validate_site(input: str) -> SiteBounds
+  requires len(input) <= 65536
+  ensures is_variant(result.verdict, SiteVerdict::Valid) ==> 0 <= result.lo && result.lo < result.hi && result.hi <= len(input) && result.hi - result.lo <= 253
+  ensures is_variant(result.verdict, SiteVerdict::Valid) ==> (forall q in result.lo..result.hi: input[q] < 128)
+  ensures len(input) == 0 ==> is_variant(result.verdict, SiteVerdict::Empty)
+  ensures len(input) == 1 && input[0] >= 97 && input[0] <= 122 ==> is_variant(result.verdict, SiteVerdict::Valid) && result.lo == 0 && result.hi == 1
+{
+    let mut lo: i64 = 0;
+    let mut hi: i64 = len(input);
+    while lo < hi && is_space(input[lo])
+      invariant 0 <= lo && lo <= hi && hi == len(input)
+      invariant len(input) == 1 && input[0] >= 97 && input[0] <= 122 ==> lo == 0
+
+      decreases hi - lo
+    { lo = lo + 1; }
+    while hi > lo && is_space(input[hi - 1])
+      invariant 0 <= lo && lo <= hi && hi <= len(input)
+      invariant len(input) == 1 && input[0] >= 97 && input[0] <= 122 ==> lo == 0 && hi == 1
+
+      decreases hi - lo
+    { hi = hi - 1; }
+    if hi == lo { return SiteBounds { verdict: SiteVerdict::Empty, lo: lo, hi: hi }; }
+    if hi - lo > 253 { return SiteBounds { verdict: SiteVerdict::TooLong, lo: lo, hi: hi }; }
+    for i in lo..hi {
+        let b: i64 = input[i];
+        if is_space(b) || b == 47 || b == 58 || b == 63 || b == 35 || b == 64 || b == 42 { return SiteBounds { verdict: SiteVerdict::NotHost, lo: lo, hi: hi }; }
+    }
+    let mut start: i64 = lo;
+    let mut numeric: bool = true;
+    for i in lo..hi
+      invariant lo <= start && start <= i
+      invariant len(input) == 1 && input[0] >= 97 && input[0] <= 122 ==> start == 0 && (i == 1 ==> !numeric)
+      invariant forall q in lo..i: input[q] < 128
+    {
+        let b: i64 = lower(input[i]);
+        if b == 46 {
+            if i == start || input[i - 1] == 45 { return SiteBounds { verdict: SiteVerdict::BadName, lo: lo, hi: hi }; }
+            start = i + 1;
+        } else {
+            if i - start >= 63 || !(is_digit(b) || (b >= 97 && b <= 122) || (b == 45 && i > start)) {
+                return SiteBounds { verdict: SiteVerdict::BadName, lo: lo, hi: hi };
+            }
+            numeric = numeric && is_digit(b);
+        }
+    }
+    if hi == start || input[hi - 1] == 45 { return SiteBounds { verdict: SiteVerdict::BadName, lo: lo, hi: hi }; }
+    if numeric { return SiteBounds { verdict: SiteVerdict::Ip, lo: lo, hi: hi }; }
+    return SiteBounds { verdict: SiteVerdict::Valid, lo: lo, hi: hi };
+}
+
+fn site_text(input: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(input) && hi - lo <= 253
+  requires forall q in lo..hi: input[q] < 128
+  ensures len(result) == hi - lo
+  ensures forall q in 0..len(result): result[q] == lower(input[lo + q])
+{
+    let mut site: String = string_new();
+    for i in lo..hi invariant len(site) == i - lo
+      invariant forall q in 0..len(site): site[q] == lower(input[lo + q])
+    {
+        site = string_push_char(move site, lower(input[i]));
+    }
+    return move site;
+}
+
+pub fn check_site(input: str) -> SiteCheck ! alloc
+  requires len(input) <= 65536
+  ensures len(input) == 0 ==> is_variant(result, SiteCheck::Empty)
+  ensures is_variant(result, SiteCheck::Good) ==> 1 <= len(variant_field(result, SiteCheck::Good, site)) && len(variant_field(result, SiteCheck::Good, site)) <= 253
+  ensures len(input) == 1 && input[0] >= 97 && input[0] <= 122 ==> is_variant(result, SiteCheck::Good) && string_eq(variant_field(result, SiteCheck::Good, site), input)
+{
+    let bounds: SiteBounds = validate_site(input);
+    match bounds.verdict {
+        SiteVerdict::Valid => { return SiteCheck::Good(site_text(input, bounds.lo, bounds.hi)); }
+        SiteVerdict::Empty => { return SiteCheck::Empty; }
+        SiteVerdict::TooLong => { return SiteCheck::TooLong; }
+        SiteVerdict::NotHost => { return SiteCheck::NotHost; }
+        SiteVerdict::BadName => { return SiteCheck::BadName; }
+        SiteVerdict::Ip => { return SiteCheck::Ip; }
+    }
+}
+
+pub fn parse_sites(items: Vec<String>) -> SitesOut ! alloc
+  requires len(items) <= 65536
+  ensures len(items) == 0 ==> is_variant(result.error, SiteErr::Absent)
+  ensures len(items) == 1 && len(items[0]) == 1 && items[0][0] >= 97 && items[0][0] <= 122 ==> is_variant(result.error, SiteErr::Good) && len(result.sites) == 1 && string_eq(result.sites[0], items[0])
+  ensures is_variant(result.error, SiteErr::Good) == (0 < len(result.sites) && len(result.sites) <= 10)
+  ensures is_variant(result.error, SiteErr::Bad) ==> 0 <= result.bad && result.bad < len(items)
+{
+    let mut sites: Vec<String> = vec_new::<String>();
+    for i in 0..len(items)
+      invariant len(sites) <= i
+      invariant len(items) == 1 && len(items[0]) == 1 && items[0][0] >= 97 && items[0][0] <= 122 && i == 1 ==> len(sites) == 1 && string_eq(sites[0],items[0])
+    {
+        if len(vec_get::<String>(items, i)) > 65536 {
+            return SitesOut { error: SiteErr::Bad, bad: i, sites: vec_new::<String>() };
+        }
+        let input: ref str = vec_get::<String>(items, i);
+        let bounds: SiteBounds = validate_site(input);
+        if bounds.verdict != SiteVerdict::Valid {
+            return SitesOut { error: SiteErr::Bad, bad: i, sites: vec_new::<String>() };
+        }
+        let site: String = site_text(input, bounds.lo, bounds.hi);
+        let mut j: i64 = 0;
+        while j < len(sites) && !string_eq(vec_get::<String>(sites, j), site)
+          invariant 0 <= j && j <= len(sites)
+          decreases len(sites) - j
+        { j = j + 1; }
+        if j == len(sites) { sites = vec_push::<String>(move sites, move site); }
+    }
+    if len(sites) > 10 { return SitesOut { error: SiteErr::TooMany, bad: 0, sites: vec_new::<String>() }; }
+    let error: SiteErr = if len(sites) == 0 { SiteErr::Absent } else { SiteErr::Good };
+    return SitesOut { error: error, bad: 0, sites: move sites };
+}
+
+pub fn is_local_host(host: str) -> bool
+    requires len(host) <= 65536
+    ensures len(host) == 0 ==> !result
+    ensures string_eq(host, "localhost") || string_eq(host, "[::1]") || string_eq(host, "0.0.0.0") ==> result
+{
+    let size: i64 = len(host);
+    if site_hit(host, "localhost") || (site_hit(host, "local") && size > 5) || string_eq(host, "[::1]") || string_eq(host, "0.0.0.0") {
+        return true;
+    }
+    if size > 2 && host[0] == 91 && host[size - 1] == 93 {
+        let mut first: i64 = 0;
+        let mut prefix: bool = true;
+        for i in 1..size - 1 invariant 0 <= first && first < 65536 {
+            let b: i64 = lower(host[i]);
+            if b == 58 || b == 46 {
+                prefix = false;
+            } else {
+                if !(is_digit(b) || (b >= 97 && b <= 102)) { return false; }
+                let digit: i64 = if is_digit(b) { b - 48 } else { b - 97 + 10 };
+                if prefix { first = (first * 16 + digit) % 65536; }
+            }
+        }
+        return first / 512 == 126 || first / 64 == 1018;
+    }
+    let mut group: i64 = 0;
+    let mut digits: i64 = 0;
+    let mut value: i64 = 0;
+    let mut a: i64 = 0;
+    let mut b: i64 = 0;
+    for i in 0..size
+      invariant 0 <= group && group <= 3
+      invariant group <= i
+
+      invariant 0 <= digits && digits <= 3
+      invariant 0 <= value && value <= 999
+      invariant digits == 0 ==> value == 0
+      invariant digits <= 1 ==> value <= 9
+      invariant digits <= 2 ==> value <= 99
+    {
+        let byte: i64 = host[i];
+        if byte == 46 {
+            if digits == 0 || group == 3 { return false; }
+            if group == 0 { a = value; }
+            if group == 1 { b = value; }
+            group = group + 1;
+            digits = 0;
+            value = 0;
+        } else {
+            if !is_digit(byte) || digits == 3 { return false; }
+            digits = digits + 1;
+            value = value * 10 + (byte - 48);
+        }
+    }
+    return group == 3 && digits > 0 && (a == 127 || a == 10 || (a == 172 && b >= 16 && b <= 31)
+        || (a == 192 && b == 168) || (a == 169 && b == 254));
+}
+
+fn tracking(search: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(search)
+{
+    let mut end: i64 = lo;
+    while end < hi && search[end] != 61
+      invariant lo <= end && end <= hi
+      decreases hi - end
+    { end = end + 1; }
+    return (end - lo >= 4 && eq_lower(search, lo, "utm_", 0, 4))
+        || (end - lo == 6 && eq_lower(search, lo, "fbclid", 0, 6))
+        || (end - lo == 5 && eq_lower(search, lo, "gclid", 0, 5));
+}
+
+pub fn web_key_tail(search: str, hash: str) -> String ! alloc
+  requires len(search) <= 65536 && len(hash) <= 65536
+  ensures len(result) <= len(search) + len(hash)
+  ensures len(search) == 0 && len(hash) >= 2 && hash[0] == 35 && (hash[1] == 47 || hash[1] == 33) ==> string_eq(result, hash)
+{
+    let mut out: String = string_new();
+    let mut lo: i64 = 1;
+    if len(search) > 0 && search[0] == 63 {
+        for i in 1..len(search) + 1
+          invariant 1 <= lo && lo <= i
+          invariant len(out) <= lo - 1
+          invariant lo == 1 || lo == len(search) + 1 || search[lo - 1] == 38
+        {
+            if i == len(search) || search[i] == 38 {
+                if i > lo && !tracking(search, lo, i) {
+                    if len(out) == 0 { out = string_push_str(move out, "?"); }
+                    else { out = string_push_str(move out, "&"); }
+                    out = string_push_str(move out, subview(search, lo, i));
+                }
+                lo = i + 1;
+            }
+        }
+    }
+    if len(hash) >= 2 && hash[0] == 35 && (hash[1] == 47 || hash[1] == 33) { out = string_push_str(move out, hash); }
+    return move out;
+}
+
+pub enum Open { Listed, Opened, Failed, Unknown }
+pub enum CiteState { Opened, OpenFailed, OpenUnknown, Listed, SameHost, Trimmed, Unknown }
+pub struct Src { n: i64, key: String, alias_a: Option<String>, alias_b: Option<String>, host: String, open: Open }
+pub struct PriorSrc { turn: i64, n: i64, key: String, alias_a: Option<String>, alias_b: Option<String>, host: String, open: Open }
+pub struct CiteIn { key: String, host: String }
+pub struct Cite { state: CiteState, has_ref: bool, prior: bool, turn: i64, n: i64, out_of_scope: bool }
+
+fn state_of(open: Open) -> CiteState {
+    match open {
+        Open::Opened => { return CiteState::Opened; }
+        Open::Failed => { return CiteState::OpenFailed; }
+        Open::Unknown => { return CiteState::OpenUnknown; }
+        Open::Listed => { return CiteState::Listed; }
+    }
+}
+
+fn source_hit(key: str, own: str, alias_a: Option<String>, alias_b: Option<String>) -> bool {
+    if string_eq(key, own) { return true; }
+    match alias_a {
+        Some(a) => { if string_eq(a, key) { return true; } }
+        None => {}
+    }
+    match alias_b {
+        Some(b) => { if string_eq(b, key) { return true; } }
+        None => {}
+    }
+    return false;
+}
+
+fn cite_one(url: CiteIn, current: Vec<Src>, prior: Vec<PriorSrc>, any_trimmed: bool, out_of_scope: bool) -> Cite
+  ensures result.out_of_scope == out_of_scope
+  ensures len(current) == 0 && len(prior) == 0 ==> !result.has_ref && ((any_trimmed && is_variant(result.state, CiteState::Trimmed)) || (!any_trimmed && is_variant(result.state, CiteState::Unknown)))
+{
+    for pass in 0..2 {
+        let by_host: bool = pass == 1;
+        for i in 0..len(current) {
+            let row: ref Src = vec_get::<Src>(current, i);
+            if (by_host && string_eq(url.host, row.host)) || (!by_host && source_hit(url.key, row.key, row.alias_a, row.alias_b)) {
+                let state: CiteState = if by_host { CiteState::SameHost } else { state_of(row.open) };
+                return Cite { state: state, has_ref: true, prior: false, turn: 0, n: row.n, out_of_scope: out_of_scope };
+            }
+        }
+        for i in 0..len(prior) {
+            let row: ref PriorSrc = vec_get::<PriorSrc>(prior, i);
+            if (by_host && string_eq(url.host, row.host)) || (!by_host && source_hit(url.key, row.key, row.alias_a, row.alias_b)) {
+                let state: CiteState = if by_host { CiteState::SameHost } else { state_of(row.open) };
+                return Cite { state: state, has_ref: true, prior: true, turn: row.turn, n: row.n, out_of_scope: out_of_scope };
+            }
+        }
+    }
+    let state: CiteState = if any_trimmed { CiteState::Trimmed } else { CiteState::Unknown };
+    return Cite { state: state, has_ref: false, prior: false, turn: 0, n: 0, out_of_scope: out_of_scope };
+}
+
+pub fn judge_citations(urls: Vec<CiteIn>, current: Vec<Src>, prior: Vec<PriorSrc>, any_trimmed: bool, sites: Vec<String>) -> Vec<Cite> ! alloc
+  requires len(urls) <= 65536 && len(sites) <= 1048576
+  ensures len(result) == len(urls)
+  ensures len(sites) == 0 ==> (forall q in 0..len(result): !result[q].out_of_scope)
+  ensures len(current) == 0 && len(prior) == 0 ==> (forall q in 0..len(result): !result[q].has_ref && ((any_trimmed && is_variant(result[q].state, CiteState::Trimmed)) || (!any_trimmed && is_variant(result[q].state, CiteState::Unknown))))
+{
+    let mut out: Vec<Cite> = vec_new::<Cite>();
+    for i in 0..len(urls)
+      invariant len(out) == i
+      invariant len(sites) == 0 ==> (forall q in 0..i: !out[q].out_of_scope)
+      invariant len(current) == 0 && len(prior) == 0 ==> (forall q in 0..i: !out[q].has_ref && ((any_trimmed && is_variant(out[q].state, CiteState::Trimmed)) || (!any_trimmed && is_variant(out[q].state, CiteState::Unknown))))
+    {
+        let url: ref CiteIn = vec_get::<CiteIn>(urls, i);
+        let outside: bool = len(sites) > 0 && !host_within(url.host, sites);
+        out = vec_push::<Cite>(move out, cite_one(url, current, prior, any_trimmed, outside));
+    }
+    return move out;
+}
+
+pub struct FitSrc { open: Open, cited: bool, url_len: i64, has_snippet: bool }
+struct Ranked { at: i64, rank: i64 }
+pub struct FitPick { found: bool, at: i64 }
+
+fn fit_rank(source: FitSrc) -> i64
+  ensures 0 <= result && result <= 3
+  ensures (result == 3) == source.cited
+  ensures !source.cited && is_variant(source.open, Open::Listed) ==> result == 0
+  ensures !source.cited && is_variant(source.open, Open::Failed) ==> result == 2
+  ensures !source.cited && (is_variant(source.open, Open::Opened) || is_variant(source.open, Open::Unknown)) ==> result == 1
+{
+    if source.cited { return 3; }
+    match source.open {
+        Open::Listed => { return 0; }
+        Open::Failed => { return 2; }
+        Open::Opened => { return 1; }
+        Open::Unknown => { return 1; }
+    }
+}
+
+fn rank_cmp(a: Ranked, b: Ranked) -> i64 {
+    if a.rank < b.rank { return -1; }
+    if a.rank > b.rank { return 1; }
+    return 0;
+}
+
+pub fn fit_pick(sources: Vec<FitSrc>, max_rank: i64) -> FitPick ! alloc
+  requires len(sources) <= 65536 && 0 <= max_rank && max_rank <= 3
+  ensures len(sources) == 0 ==> !result.found
+  ensures len(sources) > 0 && max_rank == 3 ==> result.found
+  ensures result.found ==> 0 <= result.at && result.at < len(sources)
+{
+    let mut ranked: Vec<Ranked> = vec_new::<Ranked>();
+    vec_reserve::<Ranked>(inout ranked, len(sources));
+
+    let mut i: i64 = len(sources);
+    while i > 0
+      invariant 0 <= i && i <= len(sources)
+      invariant len(ranked) == len(sources) - i
+      invariant forall q in 0..len(ranked): 0 <= ranked[q].at && ranked[q].at < len(sources) && 0 <= ranked[q].rank && ranked[q].rank <= 3
+      decreases i
+    {
+        i = i - 1;
+        ranked = vec_push::<Ranked>(move ranked, Ranked { at: i, rank: fit_rank(vec_get::<FitSrc>(sources, i)) });
+    }
+    vec_sort_by::<Ranked>(inout ranked, rank_cmp);
+    if len(ranked) > 0 && vec_get::<Ranked>(ranked, 0).rank <= max_rank {
+        let at: i64 = vec_get::<Ranked>(ranked, 0).at;
+        return FitPick { found: true, at: at };
+    }
+    return FitPick { found: false, at: 0 };
+}
+
+pub struct FitCounts { searches: i64, sources: i64, cited: i64 }
+
+pub fn fit_counts(searches: i64, sources: Vec<FitSrc>, cited: i64) -> FitCounts
+  requires 0 <= searches && 0 <= cited
+  ensures (searches < 20 && result.searches == searches) || (searches >= 20 && result.searches == 20)
+  ensures len(sources) <= 60 && (forall q in 0..len(sources): sources[q].url_len <= 2048) ==> result.sources == len(sources)
+  ensures (cited < 30 && result.cited == cited) || (cited >= 30 && result.cited == 30)
+{
+    let mut valid: i64 = 0;
+    for i in 0..len(sources)
+      invariant 0 <= valid && valid <= i
+      invariant (forall q in 0..len(sources): sources[q].url_len <= 2048) ==> valid == i
+    {
+        if vec_get::<FitSrc>(sources, i).url_len <= 2048 { valid = valid + 1; }
+    }
+    return FitCounts {
+        searches: if searches < 20 { searches } else { 20 },
+        sources: if valid < 60 { valid } else { 60 },
+        cited: if cited < 30 { cited } else { 30 }
+    };
+}
+
+pub enum FitAction { Keep, DropSnippet, DropSource, DropCite, DropSearch }
+pub struct FitStep { action: FitAction, at: i64 }
+
+pub fn fit_next(sources: Vec<FitSrc>, citations: i64, searches: i64, bytes: i64, allow_snippets: bool) -> FitStep ! alloc
+  requires len(sources) <= 65536
+  ensures len(sources) > 60 ==> is_variant(result.action, FitAction::DropSource)
+  ensures len(sources) <= 60 && bytes <= 32768 ==> is_variant(result.action, FitAction::Keep)
+  ensures len(sources) == 0 && bytes > 32768 && citations > 0 ==> is_variant(result.action, FitAction::DropCite)
+  ensures len(sources) == 0 && bytes > 32768 && citations <= 0 && searches > 0 ==> is_variant(result.action, FitAction::DropSearch)
+  ensures (is_variant(result.action, FitAction::DropSnippet) || is_variant(result.action, FitAction::DropSource)) ==> 0 <= result.at && result.at < len(sources)
+{
+    if len(sources) > 60 {
+        let victim: FitPick = fit_pick(sources, 3);
+        if victim.found { return FitStep { action: FitAction::DropSource, at: victim.at }; }
+    }
+    if bytes <= 32768 { return FitStep { action: FitAction::Keep, at: 0 }; }
+    if allow_snippets {
+        let mut i: i64 = len(sources);
+        while i > 0
+          invariant 0 <= i && i <= len(sources)
+          decreases i
+        {
+            i = i - 1;
+            let row: ref FitSrc = vec_get::<FitSrc>(sources, i);
+            if !row.cited && row.has_snippet { return FitStep { action: FitAction::DropSnippet, at: i }; }
+        }
+    }
+    let victim: FitPick = fit_pick(sources, 2);
+    if victim.found { return FitStep { action: FitAction::DropSource, at: victim.at }; }
+    if citations > 0 { return FitStep { action: FitAction::DropCite, at: 0 }; }
+    let last: FitPick = fit_pick(sources, 3);
+    if last.found { return FitStep { action: FitAction::DropSource, at: last.at }; }
+    if searches > 0 { return FitStep { action: FitAction::DropSearch, at: 0 }; }
+    return FitStep { action: FitAction::Keep, at: 0 };
+}
