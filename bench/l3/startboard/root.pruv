@@ -1,0 +1,428 @@
+pub enum LoginPhase { Nothing, Running, Failed }
+pub enum FocusState { Failed, Login, Account, Cancel }
+pub enum Reason { Nothing, NoDefault, Removed, Login }
+pub enum ViewKind { Folded, Focus, Detected, Connect }
+pub struct AccountFacts {
+    id: String, ready_state: bool, available: bool,
+    login: LoginPhase, auth_busy: bool,
+}
+pub struct EngineFacts {
+    id: String, present: bool, install: bool, wide: bool,
+    available: bool, ready_state: bool, login_removed: bool,
+    on: bool, state: String, chosen: Option<String>, accounts: Vec<AccountFacts>,
+}
+pub enum Candidate { Nothing, Cli, App(id: String) }
+pub struct ViewFacts {
+    auto: bool, link_engine: String, link: Option<String>, opt_link: bool,
+    target_available: bool, none: bool, removed: bool, block: Reason,
+    finished: bool, later: bool, step: u32, saved: bool,
+    default_engine: String, default_account: Option<String>,
+}
+pub struct ViewResult { kind: ViewKind, engine: String, account: Option<String> }
+pub struct IdName { id: String, name: String }
+
+pub fn engine_ready(available: bool, none: bool, removed: bool, block: bool) -> bool
+  ensures result == (available && !none && !removed && !block)
+{ return available && !none && !removed && !block; }
+
+pub fn board_explicit(finished: bool, later: bool, step: u32, saved: bool) -> bool
+  ensures result == ((finished && !later) || step >= 2 || saved)
+{ return (finished && !later) || step >= 2 || saved; }
+
+pub fn folder_ready(workspace: str, trusted: bool, restart: bool, problem: bool) -> bool
+  ensures result == (len(workspace) > 0 && trusted && !restart && !problem)
+{ return len(workspace) > 0 && trusted && !restart && !problem; }
+
+pub fn path_draft(path: str, trusted: bool, root: str) -> bool
+  ensures result == (len(path) > 0 && !(trusted && string_eq(path, root)))
+{ return len(path) > 0 && !(trusted && string_eq(path, root)); }
+
+pub fn folder_done(workspace: str, trusted: bool, restart: bool, problem: bool,
+                   edit: bool, path: str, root: str) -> bool
+  ensures result == (len(workspace) > 0 && trusted && !restart && !problem && !edit
+                     && (len(path) == 0 || (trusted && string_eq(path, root))))
+{ return folder_ready(workspace, trusted, restart, problem) && !edit && !path_draft(path, trusted, root); }
+
+pub fn account_logged_in(ready: bool, available: bool, login: LoginPhase, busy: bool) -> bool
+  ensures result == (ready && available && login == LoginPhase::Nothing && !busy)
+{ return ready && available && login == LoginPhase::Nothing && !busy; }
+
+fn option_matches(value: Option<String>, id: str) -> bool
+  ensures result == (is_some(value) && string_eq(some_val(value), id))
+{
+  match value {
+    Some(s) => { return string_eq(s, id); }
+    None => { return false; }
+  }
+}
+fn copy_option(value: Option<String>) -> Option<String> ! alloc
+  ensures is_some(result) == is_some(value)
+  ensures is_some(value) ==> string_eq(some_val(result), some_val(value))
+{
+  match value {
+    Some(s) => { return Some(own(s)); }
+    None => { return None; }
+  }
+}
+
+pub fn candidate_of(engine: EngineFacts) -> Candidate ! alloc
+  ensures (!engine.present || engine.install || engine.wide) ==> is_variant(result, Candidate::Nothing)
+  ensures engine.present && !engine.install && !engine.wide ==>
+    (is_variant(result, Candidate::Nothing) ==
+      (!(engine.available && engine.ready_state && !engine.login_removed) && !(exists k in 0..len(engine.accounts): engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy)))
+  ensures engine.present && !engine.install && !engine.wide ==>
+    (is_variant(result, Candidate::Cli) ==
+      (engine.available && engine.ready_state && !engine.login_removed && !(exists k in 0..len(engine.accounts): engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy && is_some(engine.chosen) && len(engine.accounts[k].id) > 0 && string_eq(some_val(engine.chosen), engine.accounts[k].id))))
+  ensures is_variant(result, Candidate::App) && (exists k in 0..len(engine.accounts): engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy && is_some(engine.chosen) && len(engine.accounts[k].id) > 0 && string_eq(some_val(engine.chosen), engine.accounts[k].id)) ==>
+    string_eq(variant_field(result, Candidate::App, id), some_val(engine.chosen))
+  ensures is_variant(result, Candidate::App) && !(exists k in 0..len(engine.accounts): engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy && is_some(engine.chosen) && len(engine.accounts[k].id) > 0 && string_eq(some_val(engine.chosen), engine.accounts[k].id)) ==>
+    (exists k in 0..len(engine.accounts): engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy && string_eq(variant_field(result, Candidate::App, id), engine.accounts[k].id) && (forall j in 0..k: !(engine.accounts[j].ready_state && engine.accounts[j].available && engine.accounts[j].login == LoginPhase::Nothing && !engine.accounts[j].auth_busy)))
+{
+  if !engine.present || engine.install || engine.wide { return Candidate::Nothing; }
+  let mut first: Option<String> = None;
+  let mut i: i64 = 0;
+  while i < len(engine.accounts)
+    invariant 0 <= i && i <= len(engine.accounts)
+    invariant is_some(first) ==> (exists k in 0..i: engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy && string_eq(some_val(first), engine.accounts[k].id) && (forall j in 0..k: !(engine.accounts[j].ready_state && engine.accounts[j].available && engine.accounts[j].login == LoginPhase::Nothing && !engine.accounts[j].auth_busy)))
+    invariant is_some(first) == (exists k in 0..i: engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy)
+    invariant !(exists k in 0..i: engine.accounts[k].ready_state && engine.accounts[k].available && engine.accounts[k].login == LoginPhase::Nothing && !engine.accounts[k].auth_busy && is_some(engine.chosen) && len(engine.accounts[k].id) > 0 && string_eq(some_val(engine.chosen), engine.accounts[k].id))
+    decreases len(engine.accounts) - i
+  {
+    let item: ref AccountFacts = vec_get::<AccountFacts>(engine.accounts, i);
+    if account_logged_in(item.ready_state, item.available, item.login, item.auth_busy) {
+      if len(item.id) > 0 && option_matches(engine.chosen, item.id) {
+        return Candidate::App(own(item.id));
+      }
+      if !has(first) { first = Some(own(item.id)); }
+    }
+    i = i + 1;
+  }
+  if engine.available && engine.ready_state && !engine.login_removed { return Candidate::Cli; }
+  match first {
+    Some(id) => { return Candidate::App(own(id)); }
+    None => { return Candidate::Nothing; }
+  }
+}
+
+fn app_engine(id: str) -> bool
+  ensures result == (string_eq(id, "claude") || string_eq(id, "codex") || string_eq(id, "grok"))
+{
+  return string_eq(id, "claude") || string_eq(id, "codex") || string_eq(id, "grok");
+}
+fn engine_index(engines: Vec<EngineFacts>, id: str) -> i64
+  ensures 0 <= result && result <= len(engines)
+  ensures result < len(engines) ==> string_eq(engines[result].id, id)
+  ensures forall k in 0..result: !string_eq(engines[k].id, id)
+{
+  let mut i: i64 = 0;
+  while i < len(engines)
+    invariant 0 <= i && i <= len(engines)
+    invariant forall k in 0..i: !string_eq(engines[k].id, id)
+    decreases len(engines) - i
+  {
+    if string_eq(vec_get::<EngineFacts>(engines, i).id, id) { return i; }
+    i = i + 1;
+  }
+  return i;
+}
+pub fn order_on(engines: Vec<EngineFacts>) -> Vec<String> ! alloc
+  requires len(engines) <= 40
+  ensures len(result) <= 3
+  ensures len(engines) == 0 ==> len(result) == 0
+  ensures len(engines) == 1 && engines[0].on &&
+    (string_eq(engines[0].id, "claude") || string_eq(engines[0].id, "codex") || string_eq(engines[0].id, "grok"))
+    ==> len(result) == 1
+{
+  let ids: [str; 3] = ["claude", "codex", "grok"];
+  let mut result: Vec<String> = vec_new::<String>();
+  let mut j: i64 = 0;
+  while j < 3
+    invariant 0 <= j && j <= 3 && len(result) <= j
+    invariant len(engines) == 1 ==> len(result) <= 1
+    invariant len(engines) == 1 && engines[0].on ==>
+      (len(result) == 1) ==
+        ((j > 0 && string_eq(engines[0].id, "claude"))
+          || (j > 1 && string_eq(engines[0].id, "codex"))
+          || (j > 2 && string_eq(engines[0].id, "grok")))
+    invariant len(engines) == 0 ==> len(result) == 0
+    decreases 3 - j
+  {
+    let i: i64 = engine_index(engines, ids[j]);
+    if i < len(engines) && vec_get::<EngineFacts>(engines, i).on {
+      result = vec_push::<String>(move result, own(ids[j]));
+    }
+    j = j + 1;
+  }
+  return move result;
+}
+pub fn ordered_engines(engines: Vec<EngineFacts>, visible: Vec<String>) -> Vec<String> ! alloc
+  requires len(engines) <= 40 && len(visible) <= 40
+  ensures len(result) <= 3 + len(visible)
+  ensures (exists k in 0..len(visible): !(string_eq(visible[k], "claude") || string_eq(visible[k], "codex") || string_eq(visible[k], "grok"))) ==> len(result) > 0
+{
+  let mut result: Vec<String> = vec_new::<String>();
+  let order: Vec<String> = order_on(engines);
+  let mut j: i64 = 0;
+  while j < len(order)
+    invariant 0 <= j && j <= len(order) && len(result) <= j
+    decreases len(order) - j
+  {
+    let id: ref str = vec_get::<String>(order, j);
+    let i: i64 = engine_index(engines, id);
+    if i < len(engines) && vec_get::<EngineFacts>(engines, i).present {
+      result = vec_push::<String>(move result, own(id));
+    }
+    j = j + 1;
+  }
+  j = 0;
+  while j < len(visible)
+    invariant 0 <= j && j <= len(visible) && len(result) <= 3 + j
+    invariant (exists k in 0..j: !(string_eq(visible[k], "claude") || string_eq(visible[k], "codex") || string_eq(visible[k], "grok"))) ==> len(result) > 0
+    decreases len(visible) - j
+  {
+    let id: ref str = vec_get::<String>(visible, j);
+    if !app_engine(id) { result = vec_push::<String>(move result, own(id)); }
+    j = j + 1;
+  }
+  return move result;
+}
+pub fn is_default_candidate(explicit: bool, ready: bool, default_engine: str, engine: str,
+                            chosen: Option<String>, account: Option<String>) -> bool
+  ensures result == (explicit && ready && string_eq(default_engine, engine)
+      && is_some(chosen) == is_some(account)
+      && (!is_some(chosen) || string_eq(some_val(chosen), some_val(account))))
+{
+  if !explicit || !ready || !string_eq(default_engine, engine) { return false; }
+  match chosen {
+    Some(id) => { return option_matches(account, id); }
+    None => { return !has(account); }
+  }
+}
+pub fn default_model_of(saved: str, fallback: str, first: str) -> String ! alloc
+  ensures len(saved) > 0 ==> string_eq(result, saved)
+  ensures len(saved) == 0 && len(fallback) > 0 ==> string_eq(result, fallback)
+  ensures len(saved) == 0 && len(fallback) == 0 ==> string_eq(result, first)
+{
+  if len(saved) > 0 { return own(saved); }
+  if len(fallback) > 0 { return own(fallback); }
+  return own(first);
+}
+pub fn account_view(f: ViewFacts, engines: Vec<EngineFacts>, visible: Vec<String>) -> ViewResult ! alloc
+  requires len(engines) <= 40 && len(visible) <= 40
+  ensures (f.opt_link || !is_some(f.link)) && !f.auto ==> result.kind == ViewKind::Connect
+  ensures (f.opt_link || !is_some(f.link)) && f.auto && f.target_available && !f.none && !f.removed
+      && f.block == Reason::Nothing ==> result.kind != ViewKind::Connect
+  ensures result.kind == ViewKind::Focus ==> is_some(result.account) && is_some(f.link)
+      && string_eq(some_val(result.account), some_val(f.link))
+  ensures (f.opt_link || !is_some(f.link)) && f.auto && f.target_available && !f.none && !f.removed
+      && f.block == Reason::Nothing ==>
+      ((result.kind == ViewKind::Folded) == ((f.finished && !f.later) || f.step >= 2 || f.saved))
+  ensures (f.opt_link || !is_some(f.link)) && f.auto && f.target_available && !f.none && !f.removed
+      && f.block == Reason::Nothing && result.kind == ViewKind::Detected ==>
+      string_eq(result.engine, f.default_engine) && is_some(result.account) == is_some(f.default_account)
+      && (is_some(result.account) ==> string_eq(some_val(result.account), some_val(f.default_account)))
+{
+  if !f.opt_link && has(f.link) {
+    let e: i64 = engine_index(engines, f.link_engine);
+    if e < len(engines) && vec_get::<EngineFacts>(engines, e).present {
+      let engine: ref EngineFacts = vec_get::<EngineFacts>(engines, e);
+      let mut i: i64 = 0;
+      while i < len(engine.accounts)
+        invariant 0 <= i && i <= len(engine.accounts)
+        decreases len(engine.accounts) - i
+      {
+        let item: ref AccountFacts = vec_get::<AccountFacts>(engine.accounts, i);
+        if option_matches(f.link, item.id) {
+          return ViewResult { kind: ViewKind::Focus, engine: own(""), account: Some(own(item.id)) };
+        }
+        i = i + 1;
+      }
+    }
+  }
+  if f.auto {
+    if engine_ready(f.target_available, f.none, f.removed, f.block != Reason::Nothing) {
+      if board_explicit(f.finished, f.later, f.step, f.saved) {
+        return ViewResult { kind: ViewKind::Folded, engine: own(""), account: None };
+      }
+      return ViewResult { kind: ViewKind::Detected, engine: own(f.default_engine), account: copy_option(f.default_account) };
+    }
+    if f.block == Reason::Nothing {
+      let order: Vec<String> = ordered_engines(engines, visible);
+      let mut i: i64 = 0;
+      while i < len(order)
+        invariant 0 <= i && i <= len(order)
+        decreases len(order) - i
+      {
+        let id: ref str = vec_get::<String>(order, i);
+        let e: i64 = engine_index(engines, id);
+        if e < len(engines) {
+          let c: Candidate = candidate_of(vec_get::<EngineFacts>(engines, e));
+          match c {
+            Candidate::Nothing => {}
+            Candidate::Cli => { return ViewResult { kind: ViewKind::Detected, engine: own(id), account: None }; }
+            Candidate::App(account) => { return ViewResult { kind: ViewKind::Detected, engine: own(id), account: Some(own(account)) }; }
+          }
+        }
+        i = i + 1;
+      }
+    }
+  }
+  return ViewResult { kind: ViewKind::Connect, engine: own(""), account: None };
+}
+pub fn installed_non_app(engines: Vec<EngineFacts>, visible: Vec<String>) -> Vec<String> ! alloc
+  requires len(engines) <= 40 && len(visible) <= 40
+  ensures len(result) <= len(visible)
+  ensures len(engines) == 1 && engines[0].present && !string_eq(engines[0].state, "missing") &&
+    !string_eq(engines[0].state, "unsupported-version") && !string_eq(engines[0].state, "checking") &&
+    !(string_eq(engines[0].id, "claude") || string_eq(engines[0].id, "codex") || string_eq(engines[0].id, "grok")) && (exists k in 0..len(visible): string_eq(visible[k], engines[0].id))
+    ==> len(result) > 0
+{
+  let mut result: Vec<String> = vec_new::<String>();
+  let mut j: i64 = 0;
+  while j < len(visible)
+    invariant 0 <= j && j <= len(visible) && len(result) <= j
+    invariant len(engines) == 1 && engines[0].present && !string_eq(engines[0].state, "missing") &&
+      !string_eq(engines[0].state, "unsupported-version") && !string_eq(engines[0].state, "checking") &&
+      !(string_eq(engines[0].id, "claude") || string_eq(engines[0].id, "codex") || string_eq(engines[0].id, "grok")) && (exists k in 0..j: string_eq(visible[k], engines[0].id))
+      ==> len(result) > 0
+    decreases len(visible) - j
+  {
+    let id: ref str = vec_get::<String>(visible, j);
+    let i: i64 = engine_index(engines, id);
+    if !app_engine(id) && i < len(engines) {
+      let engine: ref EngineFacts = vec_get::<EngineFacts>(engines, i);
+      if engine.present && !string_eq(engine.state, "missing") &&
+        !string_eq(engine.state, "unsupported-version") && !string_eq(engine.state, "checking") {
+        result = vec_push::<String>(move result, own(id));
+      }
+    }
+    j = j + 1;
+  }
+  return move result;
+}
+pub fn focus_state(login: LoginPhase, ready: bool) -> FocusState
+  ensures (result == FocusState::Failed) == (login == LoginPhase::Failed)
+  ensures (result == FocusState::Login) == (login == LoginPhase::Running)
+  ensures (result == FocusState::Account) == (login == LoginPhase::Nothing && ready)
+  ensures (result == FocusState::Cancel) == (login == LoginPhase::Nothing && !ready)
+{
+  if login == LoginPhase::Failed { return FocusState::Failed; }
+  if login == LoginPhase::Running { return FocusState::Login; }
+  if ready { return FocusState::Account; }
+  return FocusState::Cancel;
+}
+pub fn connect_reason(block: Reason) -> Reason
+  ensures result == block
+{ return block; }
+pub fn keep_link(ready: bool, explicit: bool) -> bool
+  ensures result == (ready && explicit)
+{ return ready && explicit; }
+
+fn numbered_name(label: str, index: i64) -> String ! alloc
+  requires len(label) <= 4096 && 2 <= index && index <= 402
+  ensures index == 2 ==> len(result) == len(label) + 2 && result[len(label) + 1] == 50
+  ensures len(label) + 2 <= len(result) && len(result) <= len(label) + 4
+  ensures result[len(label)] == 32 && (forall k in 0..len(label): result[k] == label[k])
+{
+  let mut name: String = string_with_capacity(len(label) + 4);
+  name = string_push_str(move name, label);
+  name = string_push_str(move name, " ");
+  if index >= 100 { name = string_push_char(move name, 48 + index / 100); }
+  if index >= 10 { name = string_push_char(move name, 48 + (index / 10) % 10); }
+  name = string_push_char(move name, 48 + index % 10);
+  return move name;
+}
+fn fold_ascii(b: u8) -> u8 {
+  if 65 <= b && b <= 90 { return u8(i64(b) + 32); }
+  return b;
+}
+fn ascii_eq(a: str, b: str) -> bool {
+  if len(a) != len(b) { return false; }
+  let mut i: i64 = 0;
+  while i < len(a)
+    invariant 0 <= i && i <= len(a) && len(a) == len(b)
+    decreases len(a) - i
+  {
+    if fold_ascii(u8(a[i])) != fold_ascii(u8(b[i])) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+pub fn default_account_name(label: str, names: Vec<String>) -> String ! alloc
+  requires len(label) <= 4096 && len(names) <= 400
+  ensures len(names) == 0 ==> len(result) == len(label) + 2 && result[len(label) + 1] == 50
+  ensures len(label) + 2 <= len(result) && len(result) <= len(label) + 4
+  ensures result[len(label)] == 32 && (forall k in 0..len(label): result[k] == label[k])
+{
+  let mut index: i64 = 2;
+  while index < len(names) + 2
+    invariant 2 <= index && index <= len(names) + 2
+    decreases len(names) + 2 - index
+  {
+    let name: String = numbered_name(label, index);
+    let mut used: bool = false;
+    let mut i: i64 = 0;
+    while i < len(names)
+      invariant 0 <= i && i <= len(names)
+      decreases len(names) - i
+    {
+      if ascii_eq(name, vec_get::<String>(names, i)) {
+        used = true;
+        break;
+      }
+      i = i + 1;
+    }
+    if !used { return move name; }
+    index = index + 1;
+  }
+  // Each occupied suffix requires a distinct existing name.
+  return numbered_name(label, len(names) + 2);
+}
+fn includes(before: Vec<String>, id: str) -> bool
+  ensures result == (exists j in 0..len(before): string_eq(before[j], id))
+{
+  let mut i: i64 = 0;
+  while i < len(before)
+    invariant 0 <= i && i <= len(before)
+    invariant forall j in 0..i: !string_eq(before[j], id)
+    decreases len(before) - i
+  {
+    if string_eq(vec_get::<String>(before, i), id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+pub fn created_id(accounts: Vec<IdName>, before: Vec<String>, name: str) -> Option<String> ! alloc
+  requires len(accounts) <= 400 && len(before) <= 400
+  ensures is_some(result) == (exists k in 0..len(accounts): (forall j in 0..len(before): !string_eq(before[j], accounts[k].id)))
+  ensures (exists k in 0..len(accounts): ((forall j in 0..len(before): !string_eq(before[j], accounts[k].id)) && string_eq(accounts[k].name, name))) ==> (exists k in 0..len(accounts): ((forall j in 0..len(before): !string_eq(before[j], accounts[k].id)) && string_eq(accounts[k].name, name)) && string_eq(some_val(result), accounts[k].id) && (forall m in 0..k: !((forall j in 0..len(before): !string_eq(before[j], accounts[m].id)) && string_eq(accounts[m].name, name))))
+  ensures is_some(result) && !(exists k in 0..len(accounts): ((forall j in 0..len(before): !string_eq(before[j], accounts[k].id)) && string_eq(accounts[k].name, name))) ==> (exists k in 0..len(accounts): (forall j in 0..len(before): !string_eq(before[j], accounts[k].id)) && string_eq(some_val(result), accounts[k].id) && (forall m in 0..k: !(forall j in 0..len(before): !string_eq(before[j], accounts[m].id))))
+{
+  let mut first: Option<String> = None;
+  let mut i: i64 = 0;
+  while i < len(accounts)
+    invariant 0 <= i && i <= len(accounts)
+    invariant is_some(first) == (exists k in 0..i: (forall j in 0..len(before): !string_eq(before[j], accounts[k].id)))
+    invariant !(exists k in 0..i: ((forall j in 0..len(before): !string_eq(before[j], accounts[k].id)) && string_eq(accounts[k].name, name)))
+    invariant is_some(first) ==> (exists k in 0..i: (forall j in 0..len(before): !string_eq(before[j], accounts[k].id)) && string_eq(some_val(first), accounts[k].id) && (forall m in 0..k: !(forall j in 0..len(before): !string_eq(before[j], accounts[m].id))))
+    decreases len(accounts) - i
+  {
+    let item: ref IdName = vec_get::<IdName>(accounts, i);
+    if !includes(before, item.id) {
+      if string_eq(item.name, name) { return Some(own(item.id)); }
+      if !has(first) { first = Some(own(item.id)); }
+    }
+    i = i + 1;
+  }
+  return move first;
+}
+
+fn own(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{ return string_from(s); }
+
+fn has(value: Option<String>) -> bool
+  ensures result == is_some(value)
+{
+  match value { Some(_) => { return true; } None => { return false; } }
+}

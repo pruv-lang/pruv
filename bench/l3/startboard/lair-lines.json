@@ -1,0 +1,131 @@
+{
+  "src/renderer/start-board.ts": {
+    "212:215": [
+      "function engineReady(snapshot: Snapshot): boolean {",
+      "  const target = targetOf(snapshot, snapshot.newChatDefault.engine);",
+      "  return Boolean(target.info.available) && !target.none && !target.removed && !snapshot.firstRun.accountBlock;",
+      "}"
+    ],
+    "221:223": [
+      "export function boardExplicit(snapshot: Snapshot): boolean {",
+      "  return (snapshot.firstRun.finished && !snapshot.firstRun.later) || snapshot.firstRun.step >= 2 || snapshot.newChatDefault.saved;",
+      "}"
+    ],
+    "229:236": [
+      "function folderReady(snapshot: Snapshot): boolean {",
+      "  const { workspace, firstRun } = snapshot;",
+      "  return Boolean(workspace.path) && firstRun.trusted && !workspace.restartRequired && !workspace.problem;",
+      "}",
+      "",
+      "/** 고른 경로가 신뢰한 경로와 다른가(고르기만 한 초안) */",
+      "const pathDraft = (snapshot: Snapshot) => Boolean(ui.path) && !(snapshot.firstRun.trusted && ui.path === snapshot.firstRun.trustedRoot);",
+      "const folderDone = (snapshot: Snapshot) => folderReady(snapshot) && !ui.editFolder && !pathDraft(snapshot);"
+    ],
+    "238:245": [
+      "function accountNow(engine: EngineId, id: string): EngineAccountView | undefined {",
+      "  return app.snapshot?.engines[engine]?.accounts?.find(item => item.id === id);",
+      "}",
+      "",
+      "/** 계정 장면이 따라가는 앱 계정. 선택 한 장에서 시작한 로그인은 그 자리의 행이 진행을 보이므로 따라가지 않는다. */",
+      "function followedLink(): EngineAccountView | undefined {",
+      "  return ui.link && !ui.optLink ? accountNow(ui.link.engine, ui.link.id) : undefined;",
+      "}"
+    ],
+    "254:254": [
+      "const accountLoggedIn = (account: EngineAccountView) => account.state === 'ready' && account.available && !account.login && !account.authBusy;"
+    ],
+    "257:272": [
+      "function candidateOf(snapshot: Snapshot, id: EngineId): Candidate | null {",
+      "  const engine = snapshot.engines[id];",
+      "  if (!engine || engine.install || ENGINE_WIDE.has(engine.state)) return null;",
+      "  const ready = (engine.accounts ?? []).filter(accountLoggedIn);",
+      "  const chosen = snapshot.newChatDefault.accounts[id];",
+      "  const preferred = chosen ? ready.find(item => item.id === chosen) : undefined;",
+      "  if (preferred) return { engine: id, account: preferred };",
+      "  if (engine.available && engine.state === 'ready' && snapshot.engineLogins?.[id]?.removed !== true) return { engine: id, account: null };",
+      "  return ready[0] ? { engine: id, account: ready[0] } : null;",
+      "}",
+      "",
+      "/** 지금 새 대화 기본 대상(엔진 + 계정 또는 엔진 로그인) */",
+      "function defaultCandidate(snapshot: Snapshot): Candidate {",
+      "  const id = snapshot.newChatDefault.engine;",
+      "  return { engine: id, account: targetOf(snapshot, id).account ?? null };",
+      "}"
+    ],
+    "274:286": [
+      "const ORDER: readonly EngineId[] = ['claude', 'codex', 'grok'];",
+      "const APP_LOGIN_ENGINES: ReadonlySet<EngineId> = new Set<EngineId>(ORDER);",
+      "",
+      "/** ORDER 중 켜진 엔진. 꺼진 엔진은 첫 화면 행·감지 후보에 다시 붙이지 않는다. */",
+      "function orderOn(snapshot: Snapshot): EngineId[] {",
+      "  return ORDER.filter(id => isEngineOn(id, snapshot.engineEnabled));",
+      "}",
+      "",
+      "/** 감지 후보를 찾는 순서: claude → codex → grok → 나머지. */",
+      "function orderedEngines(snapshot: Snapshot): EngineId[] {",
+      "  const ids = visibleEngineIds(snapshot.engines, snapshot.newChatDefault.engine, snapshot.engineEnabled);",
+      "  return [...orderOn(snapshot).filter(id => snapshot.engines[id]), ...ids.filter(id => !ORDER.includes(id))];",
+      "}"
+    ],
+    "297:305": [
+      "function isDefaultCandidate(snapshot: Snapshot, c: Candidate): boolean {",
+      "  return boardExplicit(snapshot) && engineReady(snapshot) && snapshot.newChatDefault.engine === c.engine",
+      "    && (snapshot.newChatDefault.accounts[c.engine] ?? null) === (c.account?.id ?? null);",
+      "}",
+      "",
+      "/** 그 엔진 이름과 기본 모델: 확정은 모델을 바꾸지 않는다. */",
+      "function defaultModelOf(snapshot: Snapshot, id: EngineId): string {",
+      "  return snapshot.newChatDefault.models[id] || snapshot.engines[id]?.defaultModel || snapshot.engines[id]?.models?.[0]?.id || '';",
+      "}"
+    ],
+    "313:326": [
+      "function accountView(snapshot: Snapshot): AccountView {",
+      "  const linked = followedLink();",
+      "  if (linked) return { kind: 'focus', account: linked };",
+      "  if (ui.scene === 'auto') {",
+      "    if (engineReady(snapshot)) return boardExplicit(snapshot) ? { kind: 'folded' } : { kind: 'detected', candidate: defaultCandidate(snapshot) };",
+      "    if (!snapshot.firstRun.accountBlock) {",
+      "      for (const id of orderedEngines(snapshot)) {",
+      "        const candidate = candidateOf(snapshot, id);",
+      "        if (candidate) return { kind: 'detected', candidate };",
+      "      }",
+      "    }",
+      "  }",
+      "  return { kind: 'connect' };",
+      "}"
+    ],
+    "447:452": [
+      "function installedNonApp(snapshot: Snapshot): EngineId[] {",
+      "  return visibleEngineIds(snapshot.engines, snapshot.newChatDefault.engine, snapshot.engineEnabled).filter(id => {",
+      "    const state = snapshot.engines[id]?.state;",
+      "    return !APP_LOGIN_ENGINES.has(id) && state !== undefined && state !== 'missing' && state !== 'unsupported-version' && state !== 'checking';",
+      "  });",
+      "}"
+    ],
+    "517:518": [
+      "  const ready = accountLoggedIn(account);",
+      "  const state = account.login ? (account.login.state === 'failed' ? 'failed' : 'login') : ready ? 'account' : 'cancel';"
+    ],
+    "529:530": [
+      "  const block = snapshot.firstRun.accountBlock;",
+      "  if (block) nodes.push(text(startText(block === 'no-default' ? 'start.board.reasonNone' : block === 'engine-login-removed' ? 'start.board.reasonRemoved' : 'start.board.reasonLogin')));"
+    ],
+    "542:542": [
+      "  if (engineReady(snapshot) && boardExplicit(snapshot)) nodes.push(sideLinks(linkButton(startText('start.board.keep'), 'keep-account', () => { ui.scene = 'auto'; ui.linkError = ''; ui.error = ''; save(); scheduleRender(); })));"
+    ],
+    "595:600": [
+      "function defaultAccountName(id: EngineId, accounts: EngineAccountView[]): string {",
+      "  const used = new Set(accounts.map(item => item.name.toLowerCase()));",
+      "  let index = 2;",
+      "  while (used.has(`${ENGINE_LABELS[id]} ${index}`.toLowerCase())) index++;",
+      "  return `${ENGINE_LABELS[id]} ${index}`;",
+      "}"
+    ],
+    "618:621": [
+      "function createdIdOf(result: unknown, engine: EngineId, name: string, before: Set<string>): string | undefined {",
+      "  const list = (result as { engines?: Partial<Record<EngineId, { accounts?: EngineAccountView[] }>> } | null)?.engines?.[engine]?.accounts ?? [];",
+      "  return list.find(item => !before.has(item.id) && item.name === name)?.id ?? list.find(item => !before.has(item.id))?.id;",
+      "}"
+    ]
+  }
+}
