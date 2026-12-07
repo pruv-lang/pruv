@@ -1,0 +1,1335 @@
+fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+fn is_alnum(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// ASCII `\s` / trim set (KD-1: JS adds the Unicode spaces)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// ---------------------------------------------------------------- key type table (KEY_PREFIX)
+// isKeyType on t[lo..hi]: the code of the listed type, or -1.
+fn key_type_in(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result >= -1 && result <= 2
+  ensures (result == 0) == (hi - lo == 11 && t[lo] == 115 && t[lo + 1] == 115 && t[lo + 2] == 104 && t[lo + 3] == 45 && t[lo + 4] == 101 && t[lo + 5] == 100 && t[lo + 6] == 50 && t[lo + 7] == 53 && t[lo + 8] == 53 && t[lo + 9] == 49 && t[lo + 10] == 57)
+  ensures (result == 1) == (hi - lo == 19 && t[lo] == 101 && t[lo + 1] == 99 && t[lo + 2] == 100 && t[lo + 3] == 115 && t[lo + 4] == 97 && t[lo + 5] == 45 && t[lo + 6] == 115 && t[lo + 7] == 104 && t[lo + 8] == 97 && t[lo + 9] == 50 && t[lo + 10] == 45 && t[lo + 11] == 110 && t[lo + 12] == 105 && t[lo + 13] == 115 && t[lo + 14] == 116 && t[lo + 15] == 112 && t[lo + 16] == 50 && t[lo + 17] == 53 && t[lo + 18] == 54)
+  ensures (result == 2) == (hi - lo == 7 && t[lo] == 115 && t[lo + 1] == 115 && t[lo + 2] == 104 && t[lo + 3] == 45 && t[lo + 4] == 114 && t[lo + 5] == 115 && t[lo + 6] == 97)
+{
+  if hi - lo == 11 && eq_range(t, lo, "ssh-ed25519", 0, 11) {
+    return 0;
+  }
+  if hi - lo == 19 && eq_range(t, lo, "ecdsa-sha2-nistp256", 0, 19) {
+    return 1;
+  }
+  if hi - lo == 7 && eq_range(t, lo, "ssh-rsa", 0, 7) {
+    return 2;
+  }
+  return -1;
+}
+
+pub fn key_type_of(value: str) -> i64
+  ensures result >= -1 && result <= 2
+{
+  return key_type_in(value, 0, len(value));
+}
+
+// base64.startsWith(KEY_PREFIX[type]) on t[lo..hi]
+fn has_key_prefix(t: str, lo: i64, hi: i64, code: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || (code == 0 && hi - lo >= 20) || (code == 1 && hi - lo >= 31) || (code == 2 && hi - lo >= 15)
+{
+  if code == 0 {
+    return hi - lo >= 20 && eq_range(t, lo, "AAAAC3NzaC1lZDI1NTE5", 0, 20);
+  }
+  if code == 1 {
+    return hi - lo >= 31 && eq_range(t, lo, "AAAAE2VjZHNhLXNoYTItbmlzdHAyNTY", 0, 31);
+  }
+  return code == 2 && hi - lo >= 15 && eq_range(t, lo, "AAAAB3NzaC1yc2E", 0, 15);
+}
+
+// ---------------------------------------------------------------- isTailscaleAddress
+// /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/ then a == 100 && 64 <= b <= 127
+pub fn is_tailscale_address(host: str) -> bool
+  ensures !result || (len(host) >= 7 && len(host) <= 15 && host[0] == 49 && host[1] == 48 && host[2] == 48 && host[3] == 46)
+{
+  let n: i64 = len(host);
+  let mut i: i64 = 0;
+  let mut part: i64 = 0;
+  let mut a: i64 = 0;
+  let mut b: i64 = 0;
+  // the whole match is 7..15 bytes and a == 100 means it starts `100.`
+  if n < 7 || n > 15 || host[0] != 49 || host[1] != 48 || host[2] != 48 || host[3] != 46 {
+    return false;
+  }
+  while part < 4
+    invariant 0 <= part && part <= 4 && 0 <= i && i <= n
+    decreases 4 - part
+  {
+    let start: i64 = i;
+    let mut v: i64 = 0;
+    while i < n && i - start < 3 && is_digit(host[i])
+      invariant start <= i && i <= n && i - start <= 3 && v >= 0
+      invariant (i - start == 0 && v == 0) || (i - start == 1 && v <= 9) || (i - start == 2 && v <= 99) || (i - start == 3 && v <= 999)
+      decreases n - i
+    {
+      v = v * 10 + (host[i] - 48);
+      i = i + 1;
+    }
+    if i == start {
+      return false;
+    }
+    if part == 0 {
+      a = v;
+    }
+    if part == 1 {
+      b = v;
+    }
+    part = part + 1;
+    if part < 4 {
+      if i >= n || host[i] != 46 {
+        return false;
+      }
+      i = i + 1;
+    }
+  }
+  if i != n {
+    return false;
+  }
+  return a == 100 && b >= 64 && b <= 127;
+}
+
+// ---------------------------------------------------------------- isIpv4
+// split('.') gives 4 parts, each /^\d{1,3}$/ and <= 255
+pub fn is_ipv4(value: str) -> bool
+  ensures !result || (len(value) >= 7 && len(value) <= 15)
+{
+  let n: i64 = len(value);
+  let mut i: i64 = 0;
+  let mut part: i64 = 0;
+  // four parts of 1..3 digits and three dots
+  if n < 7 || n > 15 {
+    return false;
+  }
+  while part < 4
+    invariant 0 <= part && part <= 4 && 0 <= i && i <= n
+    decreases 4 - part
+  {
+    let start: i64 = i;
+    let mut v: i64 = 0;
+    while i < n && value[i] != 46
+      invariant start <= i && i <= n && i - start <= 3 && v >= 0
+      invariant (i - start == 0 && v == 0) || (i - start == 1 && v <= 9) || (i - start == 2 && v <= 99) || (i - start == 3 && v <= 999)
+      decreases n - i
+    {
+      if i - start >= 3 || !is_digit(value[i]) {
+        return false;
+      }
+      v = v * 10 + (value[i] - 48);
+      i = i + 1;
+    }
+    if i == start || v > 255 {
+      return false;
+    }
+    part = part + 1;
+    if part < 4 {
+      if i >= n {
+        return false;
+      }
+      i = i + 1;
+    }
+  }
+  return i == n;
+}
+
+// ---------------------------------------------------------------- isValidSshHost
+// HOST_LABEL /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$/ on h[lo..hi]
+fn host_label(h: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(h)
+  ensures !result || (hi - lo >= 1 && hi - lo <= 63 && is_alnum(h[lo]) && is_alnum(h[hi - 1]))
+  ensures !(hi - lo == 1 && is_alnum(h[lo])) || result
+  ensures !(hi - lo == 1 && !is_alnum(h[lo])) || !result
+{
+  if hi - lo < 1 || hi - lo > 63 {
+    return false;
+  }
+  if !is_alnum(h[lo]) || !is_alnum(h[hi - 1]) {
+    return false;
+  }
+  let mut k: i64 = lo + 1;
+  while k < hi - 1
+    invariant lo + 1 <= k && (k <= hi - 1 || k == lo + 1)
+    decreases hi - k
+  {
+    if !is_alnum(h[k]) && h[k] != 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+pub fn is_valid_ssh_host(value: str) -> bool
+  ensures !result || (len(value) >= 1 && len(value) <= 253)
+  ensures !(len(value) == 1 && ((value[0] >= 65 && value[0] <= 90) || (value[0] >= 97 && value[0] <= 122))) || result
+{
+  let n: i64 = len(value);
+  if n == 0 || n > 253 {
+    return false;
+  }
+  // /^[\d.]+$/
+  let mut k: i64 = 0;
+  while k < n && (is_digit(value[k]) || value[k] == 46)
+    invariant 0 <= k && k <= n
+    invariant k == 0 || (value[0] >= 48 && value[0] <= 57) || value[0] == 46
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  if k == n {
+    return is_ipv4(value);
+  }
+  // value.split('.').every(label => HOST_LABEL.test(label))
+  let mut lo: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= lo && lo <= i && i <= n
+    invariant lo == 0 || value[lo - 1] == 46
+    decreases n - i
+  {
+    if value[i] == 46 {
+      if !host_label(value, lo, i) {
+        return false;
+      }
+      lo = i + 1;
+    }
+    i = i + 1;
+  }
+  return host_label(value, lo, n);
+}
+
+// ---------------------------------------------------------------- isValidSshPort
+pub fn is_valid_ssh_port(value: i64) -> bool
+  ensures result == (value >= 1 && value <= 65535)
+{
+  return value >= 1 && value <= 65535;
+}
+
+// ---------------------------------------------------------------- TEXT ENTRIES (rs/llvm: wait)
+// ---------------------------------------------------------------- parseSshPublicKey
+pub struct SshPublicKey { key_type: i64, base64: String, line: String }
+
+// BASE64 /^[A-Za-z0-9+/]+={0,2}$/ on t[lo..hi]
+fn base64_ok(t: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures !result || (hi > lo && t[hi - 1] < 128)
+  ensures !(hi - lo == 1 && is_alnum(t[lo])) || result
+{
+  let mut i: i64 = lo;
+  while i < hi && (is_alnum(t[i]) || t[i] == 43 || t[i] == 47)
+    invariant lo <= i && i <= hi
+    invariant i == lo || t[i - 1] < 128
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  if i == lo {
+    return false;
+  }
+  let body: i64 = i;
+  while i < hi && i - body < 2 && t[i] == 61
+    invariant body <= i && i <= hi && i - body <= 2 && t[i - 1] < 128
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i == hi;
+}
+
+// JS `.length` of valid UTF-8 t[lo..hi]: one unit per lead byte, two for a 4-byte sequence.
+fn utf16_len(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(t)
+  ensures result >= 0 && result <= 2 * (hi - lo)
+{
+  let mut units: i64 = 0;
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && 0 <= units && units <= 2 * (k - lo)
+    decreases hi - k
+  {
+    if t[k] < 128 || t[k] >= 192 {
+      units = units + 1;
+    }
+    if t[k] >= 240 {
+      units = units + 1;
+    }
+    k = k + 1;
+  }
+  return units;
+}
+
+fn push_key_type(take s: String, code: i64) -> String ! alloc
+  requires len(s) <= 1000000
+  ensures code != 0 || len(result) == len(s) + 11
+  ensures code != 1 || len(result) == len(s) + 19
+  ensures code == 0 || code == 1 || len(result) == len(s) + 7
+  ensures len(result) >= len(s) + 7 && len(result) <= len(s) + 19
+{
+  let mut o: String = move s;
+  if code == 0 {
+    o = string_push_str(move o, "ssh-ed25519");
+  } else if code == 1 {
+    o = string_push_str(move o, "ecdsa-sha2-nistp256");
+  } else {
+    o = string_push_str(move o, "ssh-rsa");
+  }
+  return move o;
+}
+
+// { type, base64, line: `${type} ${base64}` }
+fn key_record(b64: str, code: i64, type_len: i64) -> SshPublicKey ! alloc
+  requires code >= 0 && code <= 2 && len(b64) >= 4 && len(b64) <= 8000 && type_len >= 0 && type_len <= 19
+  ensures result.key_type == code && len(result.base64) == len(b64)
+  ensures len(result.line) >= 8 + len(b64) && len(result.line) <= 20 + len(b64)
+{
+  let mut line: String = string_with_capacity(type_len + 1 + len(b64));
+  line = push_key_type(move line, code);
+  line = string_push_str(move line, " ");
+  line = string_push_str(move line, b64);
+  return SshPublicKey { key_type: code, base64: string_from(b64), line: move line };
+}
+
+fn parse_ssh_public_key(text: str) -> Option<SshPublicKey> ! alloc
+  requires len(text) <= 1048576
+  ensures !is_some(result) || (some_val(result).key_type >= 0 && some_val(result).key_type <= 2)
+  ensures !is_some(result) || (len(some_val(result).base64) >= 4 && len(some_val(result).base64) <= 8000)
+  ensures !is_some(result) || (len(some_val(result).line) >= 12 && len(some_val(result).line) <= 8020)
+  ensures len(text) != 0 || !is_some(result)
+{
+  let mut lo: i64 = 0;
+  let mut hi: i64 = len(text);
+  while lo < hi && is_space(text[lo])
+    invariant 0 <= lo && lo <= hi && hi == len(text)
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_space(text[hi - 1])
+    invariant 0 <= lo && lo <= hi && hi <= len(text)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if hi == lo || utf16_len(text, lo, hi) > 8192 {
+    return None;
+  }
+  let mut k: i64 = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    if text[k] == 13 || text[k] == 10 || text[k] == 0 {
+      return None;
+    }
+    k = k + 1;
+  }
+  // parts[0], parts[1] of trimmed.split(/\s+/)
+  let mut e0: i64 = lo;
+  while e0 < hi && !is_space(text[e0])
+    invariant lo <= e0 && e0 <= hi
+    decreases hi - e0
+  {
+    e0 = e0 + 1;
+  }
+  let mut s1: i64 = e0;
+  while s1 < hi && is_space(text[s1])
+    invariant e0 <= s1 && s1 <= hi
+    invariant s1 == e0 || text[s1 - 1] < 128
+    decreases hi - s1
+  {
+    s1 = s1 + 1;
+  }
+  let mut e1: i64 = s1;
+  while e1 < hi && !is_space(text[e1])
+    invariant s1 <= e1 && e1 <= hi
+    decreases hi - e1
+  {
+    e1 = e1 + 1;
+  }
+  let code: i64 = key_type_in(text, lo, e0);
+  if code < 0 || e1 == s1 || e1 - s1 > 8000 || !base64_ok(text, s1, e1) || (e1 - s1) % 4 != 0 {
+    return None;
+  }
+  if !has_key_prefix(text, s1, e1, code) {
+    return None;
+  }
+  return Some(key_record(subview(text, s1, e1), code, e0 - lo));
+}
+
+// a String field lent as text (R-6d-3b): string_push_str takes only `str` places
+fn push_text(take s: String, x: str) -> String ! alloc
+  requires len(s) + len(x) <= 1073741824
+  ensures len(result) == len(s) + len(x)
+{
+  return string_push_str(move s, x);
+}
+
+// parse driver: `type|base64|line`
+pub fn parse_test(text: str) -> Option<String> ! alloc
+  requires len(text) <= 1048576
+  ensures len(text) != 0 || !is_some(result)
+{
+  match parse_ssh_public_key(text) {
+    Some(key) => {
+      let mut s: String = string_with_capacity(2 * len(key.line) + 1);
+      s = push_key_type(move s, key.key_type);
+      s = string_push_str(move s, "|");
+      s = push_text(move s, key.base64);
+      s = string_push_str(move s, "|");
+      s = push_text(move s, key.line);
+      return Some(move s);
+    }
+    None => { return None; }
+  }
+}
+
+// ---------------------------------------------------------------- buildKnownHostsLine
+pub fn build_known_hosts_line(host: str, port: i64, host_key: str) -> Option<String> ! alloc
+  requires len(host_key) <= 1048576
+  ensures (port >= 1 && port <= 65535) || !is_some(result)
+  ensures (len(host) >= 1 && len(host) <= 253) || !is_some(result)
+  ensures !is_some(result) || port != 22 || len(some_val(result)) >= len(host) + 1 + 7 + 1 + 4
+  ensures !is_some(result) || port == 22 || len(some_val(result)) >= len(host) + 4 + 1 + 7 + 1 + 4
+{
+  match parse_ssh_public_key(host_key) {
+    Some(key) => {
+      if !is_valid_ssh_host(host) || !is_valid_ssh_port(port) {
+        return None;
+      }
+      let mut s: String = string_with_capacity(len(host) + len(key.line) + 9);
+      if port == 22 {
+        s = string_push_str(move s, host);
+      } else {
+        s = string_push_str(move s, "[");
+        s = string_push_str(move s, host);
+        s = string_push_str(move s, "]:");
+        s = string_push_int(move s, port);
+      }
+      s = string_push_str(move s, " ");
+      s = push_text(move s, key.line);
+      return Some(move s);
+    }
+    None => { return None; }
+  }
+}
+
+// ---------------------------------------------------------------- pickPackageManager
+// id.includes(name)
+pub fn ssh_forbidden_remote_port() -> i64
+  ensures result == 47881
+{
+  return 47881;
+}
+
+// externalPort === SSH_FORBIDDEN_REMOTE_PORT || externalPort === tailscalePort (tailscalePort null: has_tailscale false)
+pub fn forbidden_remote_port(port: i64, has_tailscale: bool, tailscale: i64) -> bool
+  ensures port != 47881 || result
+  ensures !result || port == 47881 || (has_tailscale && port == tailscale)
+  ensures !(has_tailscale && port == tailscale) || result
+{
+  return port == ssh_forbidden_remote_port() || (has_tailscale && port == tailscale);
+}
+
+
+fn id_byte(b: i64) -> bool {
+    return is_alnum(b) || b == 46 || b == 95 || b == 45;
+}
+
+pub fn is_valid_ssh_user(text: str) -> bool
+  ensures result ==> len(text) >= 1 && len(text) <= 64 && text[0] != 45
+{
+    let n: i64 = len(text);
+    if n == 0 || n > 64 || text[0] == 45 { return false; }
+    let mut word: bool = false;
+    for i in 0..n {
+        if text[i] == 32 && word { word = false; }
+        else if id_byte(text[i]) { word = true; }
+        else { return false; }
+    }
+    return word;
+}
+
+pub fn is_valid_device_id(text: str) -> bool
+  ensures result ==> len(text) >= 1 && len(text) <= 128
+{
+    let n: i64 = len(text);
+    if n == 0 || n > 128 { return false; }
+    for i in 0..n {
+        if !id_byte(text[i]) { return false; }
+    }
+    return true;
+}
+
+pub fn parse_port(text: str) -> Option<i64>
+  ensures is_some(result) ==> some_val(result) >= 1 && some_val(result) <= 65535
+  ensures (len(text) == 0 || len(text) > 5) ==> !is_some(result)
+{
+    let n: i64 = len(text);
+    if n == 0 || n > 5 { return None; }
+    let mut value: i64 = 0;
+    for i in 0..n
+      invariant 0 <= value && value <= 99999
+      invariant i == 0 ==> value == 0
+      invariant i == 1 ==> value <= 9
+      invariant i == 2 ==> value <= 99
+      invariant i == 3 ==> value <= 999
+      invariant i == 4 ==> value <= 9999
+    {
+        let b: i64 = text[i];
+        if !is_digit(b) { return None; }
+        value = value * 10 + b - 48;
+    }
+    if !is_valid_ssh_port(value) { return None; }
+    return Some(value);
+}
+
+fn valid_route(user: str, host: str, port: i64) -> bool
+  ensures result ==> len(user) <= 64 && len(host) <= 253 && port >= 1 && port <= 65535
+{
+    return is_valid_ssh_user(user) && is_valid_ssh_host(host) && is_valid_ssh_port(port);
+}
+
+fn destination(user: str, host: str) -> String ! alloc
+  requires len(user) + len(host) <= 1048576
+  ensures len(result) == len(user) + len(host) + 1
+{
+    let mut out: String = string_from(user);
+    out = string_push_str(move out, "@");
+    return string_push_str(move out, host);
+}
+
+pub fn format_ssh_route(user: str, host: str, port: i64) -> Option<String> ! alloc
+  ensures (port < 1 || port > 65535) ==> !is_some(result)
+{
+    if !valid_route(user, host, port) { return None; }
+    let mut out: String = destination(user, host);
+    if port != 22 {
+        out = string_push_str(move out, ":");
+        out = string_push_int(move out, port);
+    }
+    return Some(move out);
+}
+
+pub struct RouteOut { found: bool, user: String, host: String, port: i64 }
+pub struct SshRoute { user: String, host: String, port: usize }
+
+fn scan_byte(text: str, start: i64, byte: i64) -> i64
+  requires 0 <= start && start <= len(text)
+  ensures start <= result && result <= len(text)
+{
+    for i in start..len(text) { if text[i] == byte { return i; } }
+    return len(text);
+}
+
+fn absent_route() -> RouteOut ! alloc
+  ensures !result.found && result.port == 22 && len(result.user) == 0 && len(result.host) == 0
+{
+    return RouteOut { found: false, user: string_new(), host: string_new(), port: 22 };
+}
+
+struct RouteParts { at: i64, end: i64, port: i64 }
+
+fn route_parts(text: str) -> Option<RouteParts>
+  ensures is_some(result) ==> 0 < some_val(result).at && some_val(result).at + 1 <= some_val(result).end && some_val(result).end <= len(text)
+  ensures is_some(result) ==> 1 <= some_val(result).port && some_val(result).port <= 65535
+  ensures is_some(result) ==> some_val(result).at <= 64 && some_val(result).end - some_val(result).at - 1 <= 253
+  ensures is_some(result) ==> is_char_boundary(text, some_val(result).at) && is_char_boundary(text, some_val(result).at + 1) && is_char_boundary(text, some_val(result).end)
+{
+    let n: i64 = len(text);
+    let at: i64 = scan_byte(text, 0, 64);
+    if at == 0 || at == n || !is_char_boundary(text, at) || !is_char_boundary(text, at + 1) { return None; }
+    let user: ref str = subview(text, 0, at);
+    let mut end: i64 = n;
+    for i in at + 1..n
+      invariant at + 1 <= end && end <= n
+    {
+        if text[i] == 58 { end = i; }
+    }
+    let mut port: i64 = 22;
+    if end < n {
+        if !is_char_boundary(text, end + 1) { return None; }
+        match parse_port(subview(text, end + 1, n)) {
+            Some(p) => { port = p; }
+            None => { return None; }
+        }
+    }
+    if !is_char_boundary(text, end) { return None; }
+    let host: ref str = subview(text, at + 1, end);
+    if !valid_route(user, host, port) { return None; }
+    return Some(RouteParts { at: at, end: end, port: port });
+}
+
+pub fn parse_ssh_route(text: str) -> RouteOut ! alloc
+  ensures result.found ==> result.port >= 1 && result.port <= 65535 && len(result.user) <= 64 && len(result.host) <= 253
+  ensures !result.found ==> result.port == 22 && len(result.user) == 0 && len(result.host) == 0
+{
+    match route_parts(text) {
+        Some(route) => {
+            return RouteOut { found: true, user: string_from(subview(text, 0, route.at)),
+                host: string_from(subview(text, route.at + 1, route.end)), port: route.port };
+        }
+        None => { return absent_route(); }
+    }
+}
+
+pub fn parse_ssh_link(routes: Vec<String>) -> Vec<SshRoute> ! alloc
+  ensures len(result) <= 8
+{
+    let mut out: Vec<SshRoute> = vec_new::<SshRoute>();
+    for i in 0..len(routes)
+      invariant len(out) <= 8
+    {
+        if len(out) == 8 { break; }
+        let text: ref str = vec_get::<String>(routes, i);
+        match route_parts(text) {
+            Some(route) => {
+                let user: ref str = subview(text, 0, route.at);
+                let host: ref str = subview(text, route.at + 1, route.end);
+                let port: usize = usize(route.port);
+                let mut duplicate: bool = false;
+                for j in 0..len(out) {
+                    if vec_get::<SshRoute>(out, j).port == port
+                        && string_eq(vec_get::<SshRoute>(out, j).user, user)
+                        && string_eq(vec_get::<SshRoute>(out, j).host, host) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if !duplicate {
+                    out = vec_push::<SshRoute>(move out, SshRoute {
+                        user: string_from(user), host: string_from(host), port: port });
+                }
+            }
+            None => {}
+        }
+    }
+    return move out;
+}
+
+pub fn link_host_key(key: str) -> Option<String> ! alloc
+  requires len(key) <= 1048576
+{
+    match parse_ssh_public_key(key) {
+        Some(row) => { return Some(push_text(string_new(), row.line)); }
+        None => { return None; }
+    }
+}
+
+fn link_route_slot(index: usize) -> bool
+  ensures result == (index < 8)
+{ return index < 8; }
+
+pub struct LinkRoute { user: String, host: String, port: i64 }
+pub enum PairKind { Route, Key, External, Tailscale }
+pub struct LinkPair { kind: PairKind, value: String }
+
+pub fn build_ssh_link_pairs(routes: Vec<LinkRoute>, key: str, external: Option<i64>, tailscale: Option<i64>) -> Vec<LinkPair> ! alloc
+  requires len(key) <= 1048576
+  ensures len(result) <= 11
+{
+    let mut out: Vec<LinkPair> = vec_new::<LinkPair>();
+    for i in 0..len(routes)
+      invariant len(out) <= i && len(out) <= 8
+    {
+        if !link_route_slot(usize(i)) { break; }
+        match format_ssh_route(vec_get::<LinkRoute>(routes, i).user,
+            vec_get::<LinkRoute>(routes, i).host, vec_get::<LinkRoute>(routes, i).port) {
+            Some(text) => { out = vec_push::<LinkPair>(move out, LinkPair { kind: PairKind::Route, value: move text }); }
+            None => {}
+        }
+    }
+    match link_host_key(key) {
+        Some(text) => { out = vec_push::<LinkPair>(move out, LinkPair { kind: PairKind::Key, value: move text }); }
+        None => {}
+    }
+    match external {
+        Some(port) => {
+            if is_valid_ssh_port(port) {
+                out = vec_push::<LinkPair>(move out, LinkPair {
+                    kind: PairKind::External, value: string_push_int(string_new(), port) });
+            }
+        }
+        None => {}
+    }
+    match tailscale {
+        Some(port) => {
+            if is_valid_ssh_port(port) {
+                out = vec_push::<LinkPair>(move out, LinkPair {
+                    kind: PairKind::Tailscale, value: string_push_int(string_new(), port) });
+            }
+        }
+        None => {}
+    }
+    return move out;
+}
+
+pub enum ArgsVerdict { Good, Invalid, Forbidden }
+pub struct Ports { port: i64, local_port: i64, remote_port: i64, tailscale_port: Option<i64>, batch: bool, password: bool }
+
+fn valid_path(path: str) -> bool
+  ensures result ==> len(path) <= 4096
+{
+    let n: i64 = len(path);
+    if n == 0 || n > 4096 { return false; }
+    if utf16_len(path, 0, n) > 1024 { return false; }
+    for i in 0..n {
+        let b: i64 = path[i];
+        if b == 34 || b == 37 || b == 0 || b == 13 || b == 10 { return false; }
+    }
+    return true;
+}
+
+pub fn quote_option_path(path: str) -> Option<String> ! alloc
+  ensures is_some(result) ==> len(some_val(result)) <= len(path) + 2 && len(some_val(result)) <= 4098
+{
+    if !valid_path(path) { return None; }
+    let n: i64 = len(path);
+    let windows: bool = (n >= 3 && is_alnum(path[0]) && !is_digit(path[0]) && path[1] == 58
+        && (path[2] == 47 || path[2] == 92)) || (n >= 2 && path[0] == 92 && path[1] == 92);
+    let mut out: String = string_from("\"");
+    let mut start: i64 = 0;
+    if windows {
+        for i in 0..n
+          invariant 0 <= start && start <= i && len(out) <= start + 1
+        {
+            if path[i] == 92 {
+                out = append_range(move out, path, start, i);
+                out = string_push_str(move out, "/");
+                start = i + 1;
+            }
+        }
+    }
+    out = append_range(move out, path, start, n);
+    return Some(string_push_str(move out, "\""));
+}
+
+fn connection_valid(user: str, host: str, identity: str, known: str, port: i64) -> bool
+  ensures result ==> len(user) <= 64 && len(host) <= 253 && port >= 1 && port <= 65535
+{
+    return valid_route(user, host, port) && valid_path(identity) && valid_path(known);
+}
+
+fn yes_no(take text: String, enabled: bool) -> String ! alloc
+  requires len(text) <= 1048576
+{
+    if enabled { return string_push_str(move text, "yes"); }
+    return string_push_str(move text, "no");
+}
+
+fn path_option(prefix: str, path: str) -> String ! alloc
+  requires len(prefix) <= 1048576
+{
+    let out: String = string_from(prefix);
+    match quote_option_path(path) {
+        Some(quoted) => { return push_text(move out, quoted); }
+        None => { return move out; }
+    }
+}
+
+fn push_option(take args: Vec<String>, take option: String) -> Vec<String> ! alloc
+  requires len(args) <= 1024
+  ensures len(result) == len(args) + 2
+{
+    let out: Vec<String> = vec_push::<String>(move args, string_from("-o"));
+    return vec_push::<String>(move out, move option);
+}
+
+fn connect_options(take args: Vec<String>, identity: str, known: str, batch: bool, password: bool) -> Vec<String> ! alloc
+  requires len(args) <= 998
+  ensures len(result) == len(args) + 26
+{
+    let mut out: Vec<String> = vec_push::<String>(move args, string_from("-F"));
+    out = vec_push::<String>(move out, string_from("none"));
+    out = push_option(move out, yes_no(string_from("BatchMode="), batch));
+    out = push_option(move out, string_from("ExitOnForwardFailure=yes"));
+    out = push_option(move out, string_from("ServerAliveInterval=15"));
+    out = push_option(move out, string_from("ServerAliveCountMax=3"));
+    out = push_option(move out, string_from("IdentitiesOnly=yes"));
+    out = push_option(move out, path_option("IdentityFile=", identity));
+    out = push_option(move out, path_option("UserKnownHostsFile=", known));
+    out = push_option(move out, string_from("StrictHostKeyChecking=yes"));
+    out = push_option(move out, yes_no(string_from("PasswordAuthentication="), password));
+    out = push_option(move out, string_from("KbdInteractiveAuthentication=no"));
+    out = push_option(move out, string_from("NumberOfPasswordPrompts=1"));
+    out = push_option(move out, string_from("ConnectTimeout=10"));
+    return move out;
+}
+
+pub fn tunnel_verdict(user: str, host: str, identity: str, known: str, ports: Ports) -> ArgsVerdict {
+    if !is_valid_ssh_port(ports.local_port) || !is_valid_ssh_port(ports.remote_port) { return ArgsVerdict::Invalid; }
+    let mut forbidden: bool = forbidden_remote_port(ports.remote_port, false, 0);
+    match ports.tailscale_port {
+        Some(tp) => { forbidden = forbidden_remote_port(ports.remote_port, true, tp); }
+        None => {}
+    }
+    if forbidden { return ArgsVerdict::Forbidden; }
+    if connection_valid(user, host, identity, known, ports.port) { return ArgsVerdict::Good; }
+    return ArgsVerdict::Invalid;
+}
+
+pub fn build_tunnel_args(user: str, host: str, identity: str, known: str, ports: Ports) -> Vec<String> ! alloc {
+    let mut out: Vec<String> = vec_new::<String>();
+    match tunnel_verdict(user, host, identity, known, ports) {
+        ArgsVerdict::Good => {
+            if len(user) > 64 || len(host) > 253 { return move out; }
+            out = vec_push::<String>(move out, string_from("-N"));
+            out = connect_options(move out, identity, known, ports.batch, ports.password);
+            let mut forward: String = string_from("127.0.0.1:");
+            forward = string_push_int(move forward, ports.local_port);
+            forward = string_push_str(move forward, ":127.0.0.1:");
+            forward = string_push_int(move forward, ports.remote_port);
+            out = vec_push::<String>(move out, string_from("-L"));
+            out = vec_push::<String>(move out, move forward);
+            out = vec_push::<String>(move out, string_from("-p"));
+            out = vec_push::<String>(move out, string_push_int(string_new(), ports.port));
+            out = vec_push::<String>(move out, destination(user, host));
+        }
+        ArgsVerdict::Invalid => {}
+        ArgsVerdict::Forbidden => {}
+    }
+    return move out;
+}
+
+pub fn build_command_args(user: str, host: str, identity: str, known: str, port: i64, batch: bool, password: bool, command: str) -> Vec<String> ! alloc
+  ensures (len(command) == 0 || port < 1 || port > 65535) ==> len(result) == 0
+{
+    let mut out: Vec<String> = vec_new::<String>();
+    if len(command) == 0 || !connection_valid(user, host, identity, known, port) { return move out; }
+    out = vec_push::<String>(move out, string_from("-T"));
+    out = connect_options(move out, identity, known, batch, password);
+    out = vec_push::<String>(move out, string_from("-p"));
+    out = vec_push::<String>(move out, string_push_int(string_new(), port));
+    out = vec_push::<String>(move out, destination(user, host));
+    return vec_push::<String>(move out, string_from(command));
+}
+
+pub fn exit_command_for(win32: bool) -> String ! alloc
+  ensures win32 ==> string_eq(result, "cmd /c exit 0")
+  ensures !win32 ==> string_eq(result, "exit 0")
+{
+    if win32 { return string_from("cmd /c exit 0"); }
+    return string_from("exit 0");
+}
+fn space_at(t: str, k: i64, hi: i64) -> i64
+  requires 0 <= k && k < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= hi
+  ensures (t[k] >= 33 && t[k] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[k] == 32 || (t[k] >= 9 && t[k] <= 13))
+  ensures result == 2 ==> t[k] == 194
+  ensures result == 3 ==> (t[k] == 225 || t[k] == 226 || t[k] == 227 || t[k] == 239)
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 < hi {
+    let d: i64 = t[k + 1];
+    let e: i64 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && lo <= hi - result
+  ensures (t[hi - 1] >= 33 && t[hi - 1] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[hi - 1] == 32 || (t[hi - 1] >= 9 && t[hi - 1] <= 13))
+  ensures result == 2 ==> t[hi - 2] == 194
+  ensures result == 3 ==> (t[hi - 3] == 225 || t[hi - 3] == 226 || t[hi - 3] == 227 || t[hi - 3] == 239)
+{
+  let c: i64 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 {
+    return 2;
+  }
+  if hi - lo >= 3 {
+    let a: i64 = t[hi - 3];
+    let d: i64 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+
+fn trim_lo(text: str) -> i64
+  ensures 0 <= result && result <= len(text)
+{
+    let mut i: i64 = 0;
+    while i < len(text)
+      invariant 0 <= i && i <= len(text)
+      decreases len(text) - i
+    {
+        let width: i64 = space_at(text, i, len(text));
+        if width == 0 { break; }
+        i = i + width;
+    }
+    return i;
+}
+
+fn trim_hi(text: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(text)
+  ensures lo <= result && result <= len(text)
+{
+    let mut i: i64 = len(text);
+    while i > lo
+      invariant lo <= i && i <= len(text)
+      decreases i - lo
+    {
+        let width: i64 = space_before(text, lo, i);
+        if width == 0 { break; }
+        i = i - width;
+    }
+    return i;
+}
+
+fn append_range(take out: String, text: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+  requires len(out) + hi - lo <= 1073741824
+  ensures len(result) <= len(out) + hi - lo
+{
+    if !is_char_boundary(text, lo) || !is_char_boundary(text, hi) { return move out; }
+    return string_push_str(move out, subview(text, lo, hi));
+}
+
+pub fn sanitize_device_name(name: str) -> String ! alloc
+  ensures len(result) >= 1 && len(result) <= 256
+{
+    let n: i64 = len(name);
+    let mut out: String = string_new();
+    let mut count: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n && count < 64
+      invariant 0 <= i && i <= n
+      invariant 0 <= count && count <= 64 && len(out) <= 4 * count
+      decreases n - i
+    {
+        let space: i64 = space_at(name, i, n);
+        let b: i64 = name[i];
+        if space > 0 {
+            out = string_push_str(move out, "_");
+            count = count + 1;
+            i = i + space;
+        } else if b < 32 || b == 127 {
+            i = i + 1;
+        } else {
+            let mut width: i64 = 1;
+            if b >= 240 { width = 4; }
+            else if b >= 224 { width = 3; }
+            else if b >= 192 { width = 2; }
+            if i + width > n { break; }
+            out = append_range(move out, name, i, i + width);
+            count = count + 1;
+            i = i + width;
+        }
+    }
+    if len(out) == 0 { return string_from("device"); }
+    return move out;
+}
+
+pub fn build_authorized_key_line(public_key: str, device_id: str, device_name: str, permit_port: i64, win32: bool) -> Option<String> ! alloc
+  requires len(public_key) <= 1048576
+  ensures (permit_port == 47881 || permit_port < 1 || permit_port > 65535) ==> !is_some(result)
+{
+    if !is_valid_device_id(device_id) || !is_valid_ssh_port(permit_port) || forbidden_remote_port(permit_port, false, 0) { return None; }
+    match parse_ssh_public_key(public_key) {
+        Some(key) => {
+            let mut out: String = string_from("restrict,port-forwarding,permitopen=\"127.0.0.1:");
+            out = string_push_int(move out, permit_port);
+            out = string_push_str(move out, "\",command=\"");
+            let command: String = exit_command_for(win32); out = push_text(move out, command);
+            out = string_push_str(move out, "\" ");
+            out = push_text(move out, key.line);
+            out = string_push_str(move out, " lair-device:");
+            out = string_push_str(move out, device_id);
+            out = string_push_str(move out, " ");
+            let name: String = sanitize_device_name(device_name); out = push_text(move out, name);
+            return Some(move out);
+        }
+        None => { return None; }
+    }
+}
+
+pub fn split_outside_quotes(line: str) -> Vec<String> ! alloc
+  requires len(line) <= 1048576
+  ensures len(result) <= len(line)
+{
+    let n: i64 = len(line);
+    let mut tokens: Vec<String> = vec_new::<String>();
+    let mut quoted: bool = false;
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= start && start <= i && i <= n
+      invariant len(tokens) <= start
+      decreases n - i
+    {
+        let b: i64 = line[i];
+        if b == 92 && i + 1 < n && line[i + 1] == 34 { i = i + 2; continue; }
+        if b == 34 { quoted = !quoted; }
+        if !quoted && (b == 32 || b == 9) {
+            if i > start {
+                tokens = vec_push::<String>(move tokens, append_range(string_new(), line, start, i));
+            }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    if start < n {
+        tokens = vec_push::<String>(move tokens, append_range(string_new(), line, start, n));
+    }
+    return move tokens;
+}
+
+pub enum KeyType { Ed25519, Ecdsa, Rsa }
+pub struct KeyEntry { id: String, name: String, key_type: KeyType, fingerprint_input: String }
+
+fn b64_token(text: str) -> bool { return base64_ok(text, 0, len(text)); }
+
+fn marker_id(marker: str) -> Option<String> ! alloc {
+    if len(marker) <= 12 || !eq_range(marker, 0, "lair-device:", 0, 12) || !is_char_boundary(marker, 12) { return None; }
+    let id: ref str = subview(marker, 12, len(marker));
+    if !is_valid_device_id(id) { return None; }
+    return Some(string_from(id));
+}
+
+fn parse_authorized_line(line: str) -> Option<KeyEntry> ! alloc
+  requires len(line) <= 1048576
+{
+    let lo: i64 = trim_lo(line);
+    let hi: i64 = trim_hi(line, lo);
+    if lo == hi || line[lo] == 35 || !is_char_boundary(line, lo) || !is_char_boundary(line, hi) { return None; }
+    let tokens: Vec<String> = split_outside_quotes(subview(line, lo, hi));
+    if len(tokens) < 2 { return None; }
+    for i in 0..len(tokens) - 1 {
+        let code: i64 = key_type_of(vec_get::<String>(tokens, i));
+        if code < 0 || !b64_token(vec_get::<String>(tokens, i + 1)) { continue; }
+        if i + 2 >= len(tokens) { return None; }
+        match marker_id(vec_get::<String>(tokens, i + 2)) {
+            Some(id) => {
+                let mut name: String = string_new();
+                for j in i + 3..len(tokens) {
+                    if j > i + 3 && len(name) < 1048576 { name = string_push_str(move name, " "); }
+                    let token: ref str = vec_get::<String>(tokens, j);
+                    if len(name) + len(token) <= 1048576 {
+                        name = push_text(move name, token);
+                    }
+                }
+                let mut kind: KeyType = KeyType::Rsa;
+                if code == 0 { kind = KeyType::Ed25519; }
+                else if code == 1 { kind = KeyType::Ecdsa; }
+                let fingerprint: ref str = vec_get::<String>(tokens, i + 1);
+                return Some(KeyEntry { id: move id, name: move name, key_type: kind,
+                    fingerprint_input: string_from(fingerprint) });
+            }
+            None => { return None; }
+        }
+    }
+    return None;
+}
+
+fn authorized_range(text: str, lo: i64, hi: i64) -> Option<KeyEntry> ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(text) && hi - lo <= 1048576
+{
+    if !is_char_boundary(text, lo) || !is_char_boundary(text, hi) { return None; }
+    return parse_authorized_line(subview(text, lo, hi));
+}
+
+pub fn parse_authorized_key_lines(text: str) -> Vec<KeyEntry> ! alloc
+  requires len(text) <= 1048576
+  ensures len(result) <= len(text)
+{
+    let mut out: Vec<KeyEntry> = vec_new::<KeyEntry>();
+    let mut start: i64 = 0;
+    for i in 0..len(text) + 1
+      invariant 0 <= start && start <= i
+      invariant len(out) <= start && len(out) <= len(text)
+      invariant start <= len(text) + 1
+    {
+        if i == len(text) || text[i] == 10 {
+            if start < i {
+                match authorized_range(text, start, i) {
+                    Some(row) => {
+                        if len(row.id) <= 128 && len(row.name) <= 1048576 && len(row.fingerprint_input) <= 1048576 {
+                            out = vec_push::<KeyEntry>(move out, KeyEntry {
+                                id: push_text(string_new(), row.id), name: push_text(string_new(), row.name),
+                                key_type: row.key_type, fingerprint_input: push_text(string_new(), row.fingerprint_input) });
+                        }
+                    }
+                    None => {}
+                }
+            }
+            start = i + 1;
+        }
+    }
+    return move out;
+}
+
+fn should_remove(text: str, lo: i64, hi: i64, device_id: str) -> bool ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(text) && hi - lo <= 1048576
+{
+    match authorized_range(text, lo, hi) {
+        Some(row) => { return string_eq(row.id, device_id); }
+        None => { return false; }
+    }
+}
+
+pub fn removed_text(text: str, device_id: str) -> String ! alloc
+  requires len(text) <= 1048576
+  ensures len(result) <= len(text)
+{
+    if !is_valid_device_id(device_id) { return string_from(text); }
+    let mut out: String = string_new();
+    let mut start: i64 = 0;
+    let mut first: bool = true;
+    for i in 0..len(text) + 1
+      invariant 0 <= start && start <= i
+      invariant len(out) <= start
+      invariant !first ==> len(out) + 1 <= start
+      invariant len(out) <= len(text)
+    {
+        if i == len(text) || text[i] == 10 {
+            if !should_remove(text, start, i, device_id) {
+                if !first { out = string_push_str(move out, "\n"); }
+                out = append_range(move out, text, start, i);
+                first = false;
+            }
+            start = i + 1;
+        }
+    }
+    return move out;
+}
+
+pub fn removed_count(text: str, device_id: str) -> usize ! alloc
+  requires len(text) <= 1048576
+  ensures result <= usize(len(text))
+{
+    if !is_valid_device_id(device_id) { return 0; }
+    let mut count: usize = 0;
+    let mut start: i64 = 0;
+    for i in 0..len(text) + 1
+      invariant 0 <= start && start <= i
+      invariant count <= usize(start) && count <= usize(len(text))
+    {
+        if i == len(text) || text[i] == 10 {
+            if start < i && should_remove(text, start, i, device_id) { count = count + 1; }
+            start = i + 1;
+        }
+    }
+    return count;
+}
+
+pub enum OsState { On, Off, Unknown }
+pub enum Failure { Auth, HostKey, Refused, Timeout, Forward, Negotiate, Other }
+pub enum Fw { Good, Blocked, Unknown }
+pub struct Units { ssh_socket: bool, ssh_service: bool, sshd_service: bool }
+pub struct Kinds { public: bool, private: bool, domain: bool }
+pub struct Conn { internet: bool, category: String }
+pub struct FwProfile { name: String, enabled_false: bool }
+
+fn line_eq(text: str, lo: i64, hi: i64, word: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+{
+    return hi - lo == len(word) && eq_range(text, lo, word, 0, len(word));
+}
+
+pub fn parse_systemctl_is_active(output: str) -> OsState {
+    let mut off: bool = false;
+    let mut start: i64 = 0;
+    for i in 0..len(output) + 1
+      invariant 0 <= start && start <= i
+    {
+        if i == len(output) || output[i] == 10 {
+            if is_char_boundary(output, start) && is_char_boundary(output, i) {
+                let line: ref str = subview(output, start, i);
+                let lo: i64 = trim_lo(line);
+                let hi: i64 = trim_hi(line, lo);
+                if line_eq(line, lo, hi, "active") { return OsState::On; }
+                if line_eq(line, lo, hi, "inactive") || line_eq(line, lo, hi, "failed")
+                    || line_eq(line, lo, hi, "activating") || line_eq(line, lo, hi, "deactivating") { off = true; }
+            }
+            start = i + 1;
+        }
+    }
+    if off { return OsState::Off; }
+    return OsState::Unknown;
+}
+
+fn word_end(text: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(text)
+  ensures lo <= result && result <= len(text)
+{
+    for i in lo..len(text) { if space_at(text, i, len(text)) > 0 { return i; } }
+    return len(text);
+}
+
+pub fn parse_systemd_units(output: str) -> Units {
+    let mut units: Units = Units { ssh_socket: false, ssh_service: false, sshd_service: false };
+    let mut start: i64 = 0;
+    for i in 0..len(output) + 1
+      invariant 0 <= start && start <= i
+    {
+        if i == len(output) || output[i] == 10 {
+            if is_char_boundary(output, start) && is_char_boundary(output, i) {
+                let line: ref str = subview(output, start, i);
+                let lo: i64 = trim_lo(line);
+                let hi: i64 = word_end(line, lo);
+                if line_eq(line, lo, hi, "ssh.socket") { units.ssh_socket = true; }
+                if line_eq(line, lo, hi, "ssh.service") { units.ssh_service = true; }
+                if line_eq(line, lo, hi, "sshd.service") { units.sshd_service = true; }
+            }
+            start = i + 1;
+        }
+    }
+    return units;
+}
+
+pub fn parse_launchctl(code: Option<i64>) -> OsState {
+    match code {
+        Some(value) => {
+            if value == 0 { return OsState::On; }
+            if value == 113 { return OsState::Off; }
+        }
+        None => {}
+    }
+    return OsState::Unknown;
+}
+
+fn fold(b: i64) -> i64 {
+    if b >= 65 && b <= 90 { return b + 32; }
+    return b;
+}
+
+fn equals_ci(text: str, lo: i64, hi: i64, needle: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(text)
+{
+    let n: i64 = len(needle);
+    if hi - lo != n { return false; }
+    for j in 0..n { if fold(text[lo + j]) != fold(needle[j]) { return false; } }
+    return true;
+}
+
+fn contains_ci(text: str, needle: str) -> bool {
+    let n: i64 = len(needle);
+    if n > len(text) { return false; }
+    for i in 0..len(text) - n + 1 {
+        if equals_ci(text, i, i + n, needle) { return true; }
+    }
+    return false;
+}
+
+pub fn classify_ssh_failure(stderr: str) -> Failure {
+    if contains_ci(stderr, "Host key verification failed") || contains_ci(stderr, "REMOTE HOST IDENTIFICATION HAS CHANGED") { return Failure::HostKey; }
+    if contains_ci(stderr, "forwarding failed") || contains_ci(stderr, "Address already in use") ||
+        contains_ci(stderr, "open failed") || contains_ci(stderr, "cannot listen to port") ||
+        contains_ci(stderr, "Could not request local forwarding") { return Failure::Forward; }
+    if contains_ci(stderr, "Permission denied") || contains_ci(stderr, "Too many authentication failures") { return Failure::Auth; }
+    if contains_ci(stderr, "Connection refused") { return Failure::Refused; }
+    if contains_ci(stderr, "Unable to negotiate") || contains_ci(stderr, "no matching key exchange") ||
+        contains_ci(stderr, "no matching host key type") || contains_ci(stderr, "no matching cipher") ||
+        contains_ci(stderr, "no matching MAC") || contains_ci(stderr, "kex_exchange_identification") ||
+        contains_ci(stderr, "Connection closed by") || contains_ci(stderr, "Connection reset by") { return Failure::Negotiate; }
+    if contains_ci(stderr, "timed out") || contains_ci(stderr, "timeout") { return Failure::Timeout; }
+    return Failure::Other;
+}
+
+fn whole_ci(text: str, needle: str) -> bool { return equals_ci(text, 0, len(text), needle); }
+
+pub fn firewall_kinds(conns: Vec<Conn>) -> Kinds {
+    let mut result: Kinds = Kinds { public: false, private: false, domain: false };
+    let mut internet: bool = false;
+    for i in 0..len(conns) {
+        if vec_get::<Conn>(conns, i).internet { internet = true; break; }
+    }
+    for j in 0..len(conns) {
+        if !internet || vec_get::<Conn>(conns, j).internet {
+            if whole_ci(vec_get::<Conn>(conns, j).category, "public") { result.public = true; }
+            if whole_ci(vec_get::<Conn>(conns, j).category, "private") { result.private = true; }
+            if whole_ci(vec_get::<Conn>(conns, j).category, "domainauthenticated") { result.domain = true; }
+        }
+    }
+    return result;
+}
+
+fn blocks(kind: str, rule_on: bool, rule_profile: str, profiles: Vec<FwProfile>) -> bool {
+    for i in 0..len(profiles) {
+        if whole_ci(vec_get::<FwProfile>(profiles, i).name, kind) {
+            if vec_get::<FwProfile>(profiles, i).enabled_false { return false; }
+            break;
+        }
+    }
+    if !rule_on { return true; }
+    let n: i64 = len(rule_profile);
+    let mut lo: i64 = 0;
+    let mut i: i64 = 0;
+    while i <= n
+      invariant 0 <= lo && lo <= i && i <= n + 1
+      decreases n + 1 - i
+    {
+        let mut width: i64 = 0;
+        if i < n {
+            if rule_profile[i] == 44 { width = 1; }
+            else { width = space_at(rule_profile, i, n); }
+        }
+        if i == n || width > 0 {
+            if equals_ci(rule_profile, lo, i, "any") || equals_ci(rule_profile, lo, i, kind) { return false; }
+            if i == n { break; }
+            lo = i + width;
+            i = lo;
+        } else { i = i + 1; }
+    }
+    return true;
+}
+
+pub fn firewall_blocked(kinds: Kinds, rule_on: bool, rule_profile: str, profiles: Vec<FwProfile>) -> Kinds {
+    return Kinds { public: kinds.public && blocks("public", rule_on, rule_profile, profiles),
+        private: kinds.private && blocks("private", rule_on, rule_profile, profiles),
+        domain: kinds.domain && blocks("domain", rule_on, rule_profile, profiles) };
+}
+
+pub fn firewall_verdict(kinds: Kinds, blocked: Kinds, rule_error: bool, firewall_unread: bool) -> Fw {
+    if !(kinds.public || kinds.private || kinds.domain) { return Fw::Unknown; }
+    if !(blocked.public || blocked.private || blocked.domain) { return Fw::Good; }
+    if rule_error || firewall_unread { return Fw::Unknown; }
+    return Fw::Blocked;
+}
