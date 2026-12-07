@@ -1642,10 +1642,11 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 if nmp is None or nmp.returncode != 0 or not nmp.stdout.strip():
                     problems.append("lto_symbols_absent: nm / llvm-nm failed or is missing: %s" % (nmp.stderr[-200:] if nmp else ""))
                 else:
-                    # exact names (Mach-O adds a leading underscore)
-                    names = {l.split()[-1].lstrip("_") for l in nmp.stdout.splitlines() if l.split()}
+                    # exact names; Mach-O adds exactly one leading underscore
+                    names = {l.split()[-1] for l in nmp.stdout.splitlines() if l.split()}
+                    pre = "_" if sys.platform == "darwin" else ""
                     problems += ["binary keeps symbol %r (not inlined)" % s for s in spec["lto_symbols_absent"]
-                                 if s.lstrip("_") in names]
+                                 if pre + s in names]
             bodies = body_functions(ll_text)
             for field, want in (("llvm_fn_contains", True), ("llvm_fn_absent", False)):
                 for fn_name, pats in (spec.get(field) or {}).items():

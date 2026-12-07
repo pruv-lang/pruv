@@ -95,7 +95,7 @@ def binding_tagged(rs_text):
     the pair through a trailing out pointer, and the binding decodes that two-word buffer straight into Some/None or
     Ok/Err (an aggregate return also uses an out pointer but builds its value from the words)."""
     out = {m.group(1): False for m in re.finditer(r"fn\s+(pruv_abi_\w+)__typed\s*\(", rs_text)}
-    decl = {m.group(1) for m in re.finditer(r"fn\s+(pruv_abi_\w+)__typed\s*\([^)]*\*mut i64\)\s*;", rs_text)}
+    decl = {m.group(1) for m in re.finditer(r"fn\s+(pruv_abi_\w+)__typed\s*\((?:[^)]*,\s*)?\w+:\s*\*mut i64\)\s*;", rs_text)}
     for m in re.finditer(r"(pruv_abi_\w+)__typed\([^;]*pruv__out\.as_mut_ptr\(\)\);\s*\n\s*"
                          r"if pruv__out\[0\] != 0 \{ (?:Some\(pruv__out\[1\]\) \} else \{ None"
                          r"|Ok\(pruv__out\[1\]\) \} else \{ Err\(pruv__out\[1\]\)) \}", rs_text):
