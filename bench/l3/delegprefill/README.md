@@ -33,3 +33,5 @@ python3 run.py --only perf
 ```
 
 `--lair-copy`는 `src/renderer/direct-delegation.ts`를 포함한 복사본 루트다. `LAIR_REPO`를 지정하면 해당 저장소에서 고정 커밋을 읽는다. 둘 다 생략하면 동봉된 소스를 사용한다. 변이는 정상 기준선을 먼저 검증하고 각 변이의 증명 거부나 결과 차이를 기록한다. 성능은 각 셀을 hand, rs/rust, rs/llvm 별도 프로세스로 실행한다. 측정값은 반복당 중앙 시간, 할당 호출 수, Rust 할당기의 추가 피크 바이트, OS의 최대 RSS 원시값(Linux KiB, macOS 바이트)이다. 결과는 `work/`에 기록한다.
+
+SRCRP-1 (2026-12-07): re-porting to `Option<WorkerMode>` / `Option<Role>` / `Option<ResolvedBy>` fields was tried and is blocked. An `Option<enum>` field in an entry record that also owns text is `type/entry_signature` on both back ends as a parameter (`record_on_path` accepts only i64 / bool / String / record Option payloads); it compiles only as a result record or in a record without owned fields. The single-enum-field wrapper records stay until that compiler gap is fixed (GAPS LMAPSC-G1, reopened).
