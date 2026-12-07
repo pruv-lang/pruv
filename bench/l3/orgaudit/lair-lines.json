@@ -1,0 +1,103 @@
+{
+  "src/renderer/org-settings.ts": {
+    "156:156": [
+      "const tail6 = (id: string | undefined): string => id ? id.slice(-6) : '';"
+    ],
+    "160:160": [
+      "const LIMIT_NONE = '';"
+    ],
+    "162:163": [
+      "const limitValue = (value: string): number | null => value === LIMIT_NONE ? null : Number(value);",
+      "const limitText = (value: number | null): string => value === null ? LIMIT_NONE : String(value);"
+    ],
+    "170:171": [
+      "const form = { issuer: '', clientId: '', secret: '', label: '', domains: '' };",
+      "let formFor = '';"
+    ],
+    "182:188": [
+      "const providerKey = (value: RemoteStatus): string => value.oidc ? `${value.oidc.issuer}:${value.oidc.revision}` : 'none';",
+      "const providerDirty = (): boolean => {",
+      "  if (!status || formFor !== providerKey(status)) return false;",
+      "  const config = status.oidc;",
+      "  if (!config) return Boolean(form.issuer.trim() || form.clientId.trim() || form.secret || form.label.trim() || form.domains.trim());",
+      "  return form.secret !== '' || form.label !== config.label || form.domains !== config.domains.join(', ');",
+      "};"
+    ],
+    "191:193": [
+      "function nonSignInParticipantDevices(value: RemoteStatus): number {",
+      "  return value.devices.filter(device => !device.revokedAt && device.personId && !device.signIn).length;",
+      "}"
+    ],
+    "369:370": [
+      "const roleName = (raw: string): string => raw === 'editor' ? t('engines.org.role.editor') : raw === 'viewer' ? t('engines.org.role.viewer') : raw;",
+      "const resultName = (raw: string): string => raw === 'completed' ? t('engines.org.result.completed') : raw === 'failed' ? t('engines.org.result.failed') : raw === 'stopped' ? t('engines.org.result.stopped') : raw === 'interrupted' || raw === 'unknown' ? t('engines.org.result.unknown') : '';"
+    ],
+    "373:385": [
+      "function actorText(event: AuditRow): string {",
+      "  const actor = event.actor;",
+      "  if (actor.kind === 'owner-window') return t('engines.org.actor.window');",
+      "  if (actor.kind === 'owner-device') return event.names.actor ?? event.names.device ?? t('engines.org.actor.device', { id: tail6(actor.deviceId) });",
+      "  if (actor.kind === 'participant') return event.names.actor ?? event.names.person ?? t('engines.org.actor.participant', { id: tail6(actor.personId) });",
+      "  if (actor.kind === 'system') return t('engines.org.actor.app');",
+      "  return actor.via === 'web' ? t('engines.org.actor.unknownBrowser') : t('engines.org.actor.unknownDevice');",
+      "}",
+      "",
+      "function detailText(event: AuditRow, key: string): string {",
+      "  const value = event.detail?.[key];",
+      "  return Array.isArray(value) ? value.join(', ') : value === undefined || value === null ? '' : String(value);",
+      "}"
+    ],
+    "388:427": [
+      "function actionText(event: AuditRow): string {",
+      "  const person = `${event.names.person ?? tail6(event.target?.personId) ?? ''}`.trim();",
+      "  const personText = person ? t('engines.org.name.person', { name: person }) : t('engines.org.name.personAnon');",
+      "  const device = event.names.device ?? (event.target?.deviceId ? t('engines.org.name.deviceId', { id: tail6(event.target.deviceId) }) : t('engines.org.name.device'));",
+      "  const project = event.names.project ?? (event.target?.projectId ? t('engines.org.name.projectId', { id: tail6(event.target.projectId) }) : t('engines.org.name.project'));",
+      "  const role = (key: string): string => { const raw = detailText(event, key); return roleName(raw); };",
+      "  const from = role('from') || role('before'), to = role('to') || role('after') || role('role');",
+      "  switch (`${event.category}.${event.action}`) {",
+      "    case 'remote.enable': return t('engines.org.act.remoteEnable');",
+      "    case 'remote.disable': return t('engines.org.act.remoteDisable');",
+      "    case 'device.register': return t('engines.org.act.deviceRegister', { device });",
+      "    case 'device.revoke': return t('engines.org.act.deviceRevoke', { device });",
+      "    case 'device.revoke-all': return t('engines.org.act.deviceRevokeAll');",
+      "    case 'device.rename': return t('engines.org.act.deviceRename', { device });",
+      "    case 'device.permission': return t('engines.org.act.devicePermission', { device });",
+      "    case 'device.expire': return t('engines.org.act.deviceExpire', { device });",
+      "    case 'invite.create': return event.target?.personId ? t('engines.org.act.inviteDevice', { person: personText }) : t('engines.org.act.inviteProject', { project });",
+      "    case 'invite.revoke': return t('engines.org.act.inviteRevoke');",
+      "    case 'invite.use': return t('engines.org.act.inviteUse');",
+      "    case 'person.set-role': return from && to ? t('engines.org.act.roleChange', { person: personText, project, from, to }) : t('engines.org.act.roleChangeShort', { person: personText, project });",
+      "    case 'person.set-run': return t(detailText(event, 'run') === 'true' ? 'engines.org.act.runOn' : detailText(event, 'run') === 'false' ? 'engines.org.act.runOff' : 'engines.org.act.runChanged', { person: personText, project });",
+      "    case 'person.remove-project': return t('engines.org.act.personRemoveProject', { person: personText, project });",
+      "    case 'person.remove': return t('engines.org.act.personRemove', { person: personText });",
+      "    case 'person.identity-bind': return t('engines.org.act.identityBind', { person: personText });",
+      "    case 'person.identity-clear': return t('engines.org.act.identityClear', { person: personText });",
+      "    case 'policy.change': return detailText(event, 'changed') ? t('engines.org.act.policyChangeWith', { changed: detailText(event, 'changed') }) : t('engines.org.act.policyChange');",
+      "    case 'oidc.configure': return t('engines.org.act.oidcConfigure');",
+      "    case 'oidc.update': return t('engines.org.act.oidcUpdate');",
+      "    case 'oidc.remove': return t('engines.org.act.oidcRemove');",
+      "    case 'signin.oidc': return t('engines.org.act.signinOk', { person: personText });",
+      "    case 'signin.failed': return detailText(event, 'reason') ? t('engines.org.act.signinFailWith', { reason: detailText(event, 'reason') }) : t('engines.org.act.signinFail');",
+      "    case 'run.start': return t('engines.org.act.runStart', { person: personText, project });",
+      "    case 'run.end': return resultName(detailText(event, 'result')) ? t('engines.org.act.runEndWith', { person: personText, project, result: resultName(detailText(event, 'result')) }) : t('engines.org.act.runEnd', { person: personText, project });",
+      "    case 'share.create': return t('engines.org.act.shareCreate');",
+      "    case 'share.revoke': return t('engines.org.act.shareRevoke');",
+      "    case 'share.expire': return t('engines.org.act.shareExpire');",
+      "    case 'share.remove': return t('engines.org.act.shareRemove');",
+      "    default: return `${event.category} ${event.action}`;",
+      "  }",
+      "}"
+    ],
+    "429:429": [
+      "const AUDIT_DETAIL_KEYS = new Set(['reason', 'role', 'path', 'permission', 'engine', 'via', 'turns', 'run', 'retryAt', 'purpose', 'mode', 'masked', 'kind', 'issuer', 'hasSecret', 'files', 'email', 'domains', 'days', 'count', 'clientId', 'before', 'changed', 'result', 'person', 'project']);"
+    ],
+    "432:436": [
+      "function auditDetailLine(key: string, value: unknown): string {",
+      "  const name = AUDIT_DETAIL_KEYS.has(key) ? t(`engines.org.audit.key.${key}` as Parameters<typeof t>[0]) : key;",
+      "  const one = (item: unknown): string => item === true ? t('engines.org.audit.yes') : item === false ? t('engines.org.audit.no') : key === 'role' ? roleName(String(item)) : String(item);",
+      "  return `${name}: ${Array.isArray(value) ? value.map(one).join(', ') : one(value)}`;",
+      "}"
+    ]
+  }
+}
