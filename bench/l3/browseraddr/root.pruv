@@ -1,0 +1,291 @@
+// LMAP-TB: Lair src/desktop/browser/address.ts (6fc47362c) isLocalUrl host half, normalizeAddress decision half,
+// openAddress verdict, the refuse text cut. The same fns in the same order as hand/browseraddr.rs. `new URL(..)` stays
+// on the host (LMAPBE-G1): the host passes the lowercased hostname / protocol.
+pub enum AddrPlan { Refuse, LocalPort, AsIs, NoScheme }
+pub enum Finish { Refuse, Keep, Host(h: String) }
+pub enum Open { Normalize, Guest, Outside, Inside(p: String) }
+
+// Byte length of a JS white space / line terminator char starting at k within t[k..hi), 0 if none.
+fn space_at(t: [u8], k: usize, hi: usize) -> usize
+  requires k < hi && hi <= len(t)
+  ensures result <= 3 && k + result <= hi
+{
+  let c: u8 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 { return 2; }
+  if k + 2 < hi {
+    let d: u8 = t[k + 1];
+    let e: u8 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: [u8], lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: u8 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: u8 = t[hi - 3];
+    let d: u8 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// input.trim() start: after the leading JS white space.
+fn trim_start(t: [u8]) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  let mut lo: usize = 0;
+  while lo < n
+    invariant lo <= n
+    decreases n - lo
+  {
+    let s: usize = space_at(t, lo, n);
+    if s == 0 { break; }
+    lo = lo + s;
+  }
+  return lo;
+}
+
+// input.trim() end (not before lo).
+fn trim_end(t: [u8], lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let s: usize = space_before(t, lo, hi);
+    if s == 0 { break; }
+    hi = hi - s;
+  }
+  return hi;
+}
+
+fn is_digit(b: u8) -> bool { return b >= 48 && b <= 57; }
+
+fn is_alpha(b: u8) -> bool { return (b >= 65 && b <= 90) || (b >= 97 && b <= 122); }
+
+// /^\d{1,5}$/ on t[lo..hi) (ASCII digits only: no u flag).
+fn is_port_text(t: [u8], lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(t)
+{
+  if hi == lo || hi - lo > 5 { return false; }
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    if !(t[k] >= 48 && t[k] <= 57) { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// /^[a-z][a-z0-9+.-]*:/i on t[lo..hi).
+fn has_scheme(t: [u8], lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(t)
+{
+  if hi == lo || !((t[lo] >= 65 && t[lo] <= 90) || (t[lo] >= 97 && t[lo] <= 122)) { return false; }
+  let mut k: usize = lo + 1;
+  while k < hi
+    invariant lo < k && k <= hi
+    decreases hi - k
+  {
+    let b: u8 = t[k];
+    if b == 58 { return true; }
+    if !(is_alpha(b) || is_digit(b) || b == 43 || b == 46 || b == 45) { return false; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// /^[^/\s:]+:\d+(?:[/?#]|$)/ on t[lo..hi): a host and a port, no scheme.
+fn is_host_port(t: [u8], lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(t)
+{
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi
+    decreases hi - k
+  {
+    let b: u8 = t[k];
+    if b == 47 || b == 58 || space_at(t, k, hi) != 0 { break; }
+    k = k + 1;
+  }
+  if k == lo || k >= hi || t[k] != 58 { return false; }
+  k = k + 1;
+  let digits: usize = k;
+  while k < hi && (t[k] >= 48 && t[k] <= 57)
+    invariant digits <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  if k == digits { return false; }
+  return k == hi || t[k] == 47 || t[k] == 63 || t[k] == 35;
+}
+
+// More than limit UTF-16 units in t[lo..hi), counted from the UTF-8 bytes (lead byte >= 240 is two units).
+fn units_over(t: [u8], lo: usize, hi: usize, limit: usize) -> bool
+  requires lo <= hi && hi <= len(t) && limit <= 4096
+{
+  let mut units: usize = 0;
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && units <= limit
+    decreases hi - k
+  {
+    let b: u8 = t[k];
+    if b < 128 || b >= 192 { units = units + 1; }
+    if b >= 240 { units = units + 1; }
+    if units > limit { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// normalizeAddress before the URL parse: what the trimmed input asks for.
+pub fn address_plan(input: str) -> AddrPlan
+{
+  let t: ref [u8] = str_bytes(input);
+  let lo: usize = trim_start(t);
+  let hi: usize = trim_end(t, lo);
+  if lo == hi || units_over(t, lo, hi, 2048) { return AddrPlan::Refuse; }
+  if is_port_text(t, lo, hi) { return AddrPlan::LocalPort; }
+  if has_scheme(t, lo, hi) && !is_host_port(t, lo, hi) { return AddrPlan::AsIs; }
+  return AddrPlan::NoScheme;
+}
+
+// http://localhost:<n> for a LocalPort plan.
+pub fn port_address(input: str) -> String ! alloc
+  requires len(input) <= 1000000000000
+{
+  let t: ref [u8] = str_bytes(input);
+  let lo: usize = trim_start(t);
+  let hi: usize = trim_end(t, lo);
+  let mut out: String = string_with_capacity(i64(hi - lo) + 17);
+  out = string_push_str(move out, "http://localhost:");
+  // ASCII digits cannot split a UTF-8 sequence; the guard only discharges the verifier's boundary obligation.
+  if !is_char_boundary(input, i64(lo)) || !is_char_boundary(input, i64(hi)) { return move out; }
+  out = string_push_str(move out, subview(input, lo, hi));
+  return move out;
+}
+
+fn starts_at(b: [u8], from: usize, to: usize, lit: str) -> bool
+  requires from <= to && to <= len(b)
+{
+  let p: ref [u8] = str_bytes(lit);
+  return to - from >= len(p) && eq_range(b, i64(from), p, 0, i64(len(p)));
+}
+
+// isLocalUrl after the host parse: host is the lowercased hostname.
+pub fn is_local_host(host: str) -> bool
+{
+  let t: ref [u8] = str_bytes(host);
+  let mut lo: usize = 0;
+  let mut hi: usize = len(t);
+  if hi >= 2 && t[0] == 91 && t[hi - 1] == 93 {
+    lo = 1;
+    hi = hi - 1;
+  }
+  if hi > lo && t[hi - 1] == 46 { hi = hi - 1; }
+  let n: usize = hi - lo;
+  if n == 9 && starts_at(t, lo, hi, "localhost") { return true; }
+  if n == 3 && starts_at(t, lo, hi, "::1") { return true; }
+  if n >= 10 && eq_range(t, i64(hi - 10), ".localhost", 0, 10) { return true; }
+  if n < 4 || !starts_at(t, lo, hi, "127.") { return false; }
+  let mut k: usize = lo + 4;
+  let mut part: usize = 0;
+  while part < 3
+    invariant lo + 4 <= k && k <= hi && part <= 3
+    decreases 3 - part
+  {
+    let start: usize = k;
+    while k < hi && (t[k] >= 48 && t[k] <= 57)
+      invariant start <= k && k <= hi
+      decreases hi - k
+    {
+      k = k + 1;
+    }
+    if k == start || k - start > 3 { return false; }
+    part = part + 1;
+    if part < 3 {
+      if k >= hi || t[k] != 46 { return false; }
+      k = k + 1;
+    }
+  }
+  return k == hi;
+}
+
+// normalizeAddress after the URL parse: protocol is url.protocol, hostname is url.hostname.
+pub fn finish_address(protocol: str, hostname: str) -> Finish ! alloc
+{
+  if !string_eq(protocol, "http:") && !string_eq(protocol, "https:") { return Finish::Refuse; }
+  if string_eq(hostname, "0.0.0.0") { return Finish::Host(string_from("127.0.0.1")); }
+  if string_eq(hostname, "[::]") { return Finish::Host(string_from("[::1]")); }
+  return Finish::Keep;
+}
+
+// openAddress verdict: inside / out_inside are the host's fileInside answers in order.
+pub fn open_address(is_file: bool, guest: bool, inside: Option<String>, out_inside: Option<String>) -> Open ! alloc
+{
+  if !is_file { return Open::Normalize; }
+  if guest { return Open::Guest; }
+  match inside {
+    Some(path) => { return Open::Inside(string_from(path)); }
+    None => {}
+  }
+  match out_inside {
+    Some(path) => { return Open::Inside(string_from(path)); }
+    None => { return Open::Outside; }
+  }
+}
+
+// input.trim().slice(0, 200): the first 200 UTF-16 units of the trimmed text (a cut surrogate pair is dropped, KD-1).
+pub fn refuse_text(input: str) -> String ! alloc
+{
+  let t: ref [u8] = str_bytes(input);
+  let lo: usize = trim_start(t);
+  let hi: usize = trim_end(t, lo);
+  let mut units: usize = 0;
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && units <= 200
+    decreases hi - k
+  {
+    let b: u8 = t[k];
+    if b < 128 || b >= 192 {
+      let mut width: usize = 1;
+      if b >= 240 { width = 2; }
+      if units + width > 200 { break; }
+      units = units + width;
+    }
+    k = k + 1;
+  }
+  if !is_char_boundary(input, i64(lo)) || !is_char_boundary(input, i64(k)) { return string_new(); }
+  return string_from(subview(input, lo, k));
+}
