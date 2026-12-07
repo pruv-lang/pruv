@@ -738,6 +738,7 @@ Tightened after the debate (`0d3535db`):
 - e100 (2026-12-07): LMAP-SE, SF, SG, SH, SI Lair ports (migrunview, migrules, migmemlist, gitsethost, startboard); SRCRP-1 (editdrafts move_drafts on the hand shape, 23.6x -> 0.97x rs/rust); GAPFIX-5 compiler part (stable vec_sort_by / vec_sort_by_key on the Rust back end, R-6z2-5; ghevents re-port held until LLVM lowers the sort); R-6f-21 reject test.
 - e101 (2026-12-07): LMAP-SJ, SK, SL, SM Lair ports (themepkg, sharereach, mentionnote, planbits); planbits status_parts reserves its Vec (with_capacity, same allocs as hand).
 - e102 (2026-12-07): LMAP-SN, SO, SP, SQ, SR, SS Lair ports (cfwizard, orgaudit, wizardsteps, tsssh, tsservrow, sendpick).
+- e103 (2026-12-07): GAPFIX-5b in-place Vec<T> element ops, GAPFIX-5L stable vec_sort_by / vec_sort_by_key on the LLVM back end (R-6z2-5), ghevents sort port, srcmarks/delegfold/startwork/limitchip hand-shape re-ports.
 
 ## 9. Toward replacing Lair
 
