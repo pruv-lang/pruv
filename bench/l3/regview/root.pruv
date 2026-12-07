@@ -1,0 +1,424 @@
+mod isotime;
+
+pub const JS_TIME_MAX: i64 = 8640000000000000;
+
+// registry.ts SPENT_MS, INVITE_KEEP_MS (shared.ts:308), Math.max(...AUDIT_RETENTION_DAYS) (shared.ts:352), AUDIT_OUTBOX_LIMIT (SPENT_MAX = 1000 is a literal in v1_spent: a private fn result is not unfolded in its proof)
+fn spent_ms() -> i64 { return 24 * 3600000; }
+fn invite_keep_ms() -> i64 { return 30 * 24 * 3600000; }
+fn device_keep_ms() -> i64 { return 365 * 24 * 3600000; }
+fn outbox_limit() -> usize { return 2000; }
+
+pub enum InviteState { Used, Revoked, Expired, Open }
+pub struct Invite { used_at: Option<String>, revoked_at: Option<String>, expires_at: String }
+pub struct IState { state: InviteState }
+pub struct Dev { revoked_at: Option<String> }
+pub struct Person { removed_at: Option<String> }
+pub struct Pruned { changed: bool, devices: Vec<usize>, invites: Vec<usize>, people: Vec<usize> }
+pub enum Ver { V2, V3, V4 }
+pub struct RegFlags { version: i64, policy_active: bool, people: usize, invites: usize, any_identity: bool, any_sign_in: bool }
+pub enum ActorKind { Participant, OwnerDevice }
+
+// Date.parse of the ISO_TIME texts: ms_from_iso covers lengths 10 / 20 / 24 / 25 / 29, the `.d` / `.dd` forms (22 / 23)
+// are padded to three digits and parsed as the 24 byte form
+fn parse_ms(text: str) -> Option<i64> ! alloc
+  ensures is_some(result) ==> crate::isotime::ISO_MIN_MS - 172800000 <= some_val(result) && some_val(result) <= crate::isotime::ISO_MAX_MS + 172800000
+{
+  if (len(text) == 22 || len(text) == 23) && is_char_boundary(text, 20) && is_char_boundary(text, len(text) - 1) {
+    let mut wide: String = string_from(subview(text, 0, 20));
+    wide = string_push_str(move wide, subview(text, 20, len(text) - 1));
+    if len(text) == 22 { wide = string_push_str(move wide, "00"); }
+    else { wide = string_push_str(move wide, "0"); }
+    wide = string_push_str(move wide, subview(text, len(text) - 1, len(text)));
+    return crate::isotime::ms_from_iso(wide);
+  }
+  return crate::isotime::ms_from_iso(text);
+}
+
+pub fn outbox_full(count: usize) -> bool { return count >= outbox_limit(); }
+
+pub fn device_actor(person_id: Option<String>) -> ActorKind {
+  match person_id {
+    Some(id) => { if len(id) > 0 { return ActorKind::Participant; } },
+    None => {},
+  }
+  return ActorKind::OwnerDevice;
+}
+
+pub fn code_from_bytes(bytes: [u8], length: usize) -> String ! alloc
+  requires length <= 1000000
+  ensures len(result) <= length
+{
+  let alphabet: str = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  let mut out: String = string_new();
+  let mut i: usize = 0;
+  while i < len(bytes) && len(out) < length
+    invariant i <= len(bytes) && len(out) <= i && len(out) <= length
+    decreases len(bytes) - i
+  {
+    let k: usize = usize(bytes[i] % 32);
+    out = string_push_char(move out, alphabet[k]);
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn has_four_fields(policy_active: bool, any_identity: bool, any_sign_in: bool) -> bool {
+  return policy_active || any_identity || any_sign_in;
+}
+
+pub fn disk_version(flags: RegFlags) -> Ver {
+  let four: bool = flags.version == 4 || has_four_fields(flags.policy_active, flags.any_identity, flags.any_sign_in);
+  let three: bool = four || flags.version == 3 || flags.people > 0 || flags.invites > 0;
+  if !three { return Ver::V2; }
+  if four { return Ver::V4; }
+  return Ver::V3;
+}
+
+fn nonempty(text: Option<String>) -> bool {
+  match text {
+    Some(t) => { return len(t) > 0; },
+    None => { return false; },
+  }
+}
+
+fn expired(text: str, now: i64) -> bool ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  match parse_ms(text) {
+    Some(at) => { return at <= now; },
+    None => { return false; },
+  }
+}
+
+fn invite_state_of(invite: Invite, now: i64) -> InviteState ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  if nonempty(invite.used_at) { return InviteState::Used; }
+  if nonempty(invite.revoked_at) { return InviteState::Revoked; }
+  if expired(invite.expires_at, now) { return InviteState::Expired; }
+  return InviteState::Open;
+}
+
+pub fn invite_state(invite: Invite, now: i64) -> InviteState ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  return invite_state_of(invite, now);
+}
+
+pub fn invite_states(invites: Vec<Invite>, now: i64) -> Vec<IState> ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+  ensures len(result) == len(invites)
+{
+  let mut out: Vec<IState> = vec_new::<IState>();
+  vec_reserve::<IState>(inout out, i64(len(invites)));
+  let mut i: usize = 0;
+  while i < len(invites)
+    invariant i <= len(invites) && len(out) == i
+    decreases len(invites) - i
+  {
+    out = vec_push::<IState>(move out, IState { state: invite_state_of(vec_get::<Invite>(invites, i), now) });
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `now - Date.parse(text) > keep`; an unparsable text is NaN and never older
+fn older(text: str, now: i64, keep: i64) -> bool ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  match parse_ms(text) {
+    Some(at) => { return now - at > keep; },
+    None => { return false; },
+  }
+}
+
+fn text_older(text: Option<String>, now: i64, keep: i64) -> bool ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  match text {
+    Some(t) => { return len(t) > 0 && older(t, now, keep); },
+    None => { return false; },
+  }
+}
+
+// the end of an invite is usedAt ?? revokedAt ?? (expiresAt once it has passed); it is dropped when that end is older than the keep time
+fn invite_gone(invite: Invite, now: i64) -> bool ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  match invite.used_at {
+    Some(used) => { return len(used) > 0 && older(used, now, invite_keep_ms()); },
+    None => {},
+  }
+  match invite.revoked_at {
+    Some(revoked) => { return len(revoked) > 0 && older(revoked, now, invite_keep_ms()); },
+    None => {},
+  }
+  if expired(invite.expires_at, now) { return older(invite.expires_at, now, invite_keep_ms()); }
+  return false;
+}
+
+pub fn prune(devices: Vec<Dev>, invites: Vec<Invite>, people: Vec<Person>, now: i64) -> Pruned ! alloc
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+  ensures len(result.devices) <= len(devices) && len(result.invites) <= len(invites) && len(result.people) <= len(people)
+  ensures result.changed == (len(result.devices) < len(devices) || len(result.invites) < len(invites) || len(result.people) < len(people))
+{
+  let mut kept_devices: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(devices)
+    invariant i <= len(devices) && len(kept_devices) <= i
+    decreases len(devices) - i
+  {
+    if !text_older(vec_get::<Dev>(devices, i).revoked_at, now, device_keep_ms()) {
+      kept_devices = vec_push::<usize>(move kept_devices, i);
+    }
+    i = i + 1;
+  }
+  let mut kept_invites: Vec<usize> = vec_new::<usize>();
+  let mut j: usize = 0;
+  while j < len(invites)
+    invariant j <= len(invites) && len(kept_invites) <= j
+    decreases len(invites) - j
+  {
+    if !invite_gone(vec_get::<Invite>(invites, j), now) {
+      kept_invites = vec_push::<usize>(move kept_invites, j);
+    }
+    j = j + 1;
+  }
+  let mut kept_people: Vec<usize> = vec_new::<usize>();
+  let mut k: usize = 0;
+  while k < len(people)
+    invariant k <= len(people) && len(kept_people) <= k
+    decreases len(people) - k
+  {
+    if !text_older(vec_get::<Person>(people, k).removed_at, now, invite_keep_ms()) {
+      kept_people = vec_push::<usize>(move kept_people, k);
+    }
+    k = k + 1;
+  }
+  let changed: bool = len(kept_devices) < len(devices) || len(kept_invites) < len(invites) || len(kept_people) < len(people);
+  return Pruned { changed: changed, devices: move kept_devices, invites: move kept_invites, people: move kept_people };
+}
+
+pub enum Role { Editor, Viewer }
+pub struct Access { role: Role, run: bool }
+pub struct PersonIn { id: String, access: Vec<Access>, has_identity: bool, subject: String }
+pub struct DevSeen { person_id: Option<String>, revoked: bool, last_seen: Option<String> }
+pub struct PersonOut { devices: Vec<usize>, last_seen: Option<usize>, runs: Vec<bool>, subject_tail: Option<String> }
+
+// UTF-16 length of a UTF-8 text, as `String.prototype.length` counts it
+fn units(text: str) -> usize
+  ensures result <= len(text)
+{
+  let mut n: usize = 0;
+  for c in text.chars()
+    invariant n <= index(c)
+  {
+    n = n + 1;
+    if i64(c) >= 65536 { n = n + 1; }
+  }
+  return n;
+}
+
+// `text.slice(-keep)` over UTF-16 units; a cut inside a surrogate pair leaves a lone low surrogate, which UTF-8 shows as U+FFFD (KD-TP1)
+fn tail_units(text: str, keep: usize) -> String ! alloc
+  requires len(text) <= 1000000
+  ensures len(result) <= len(text) + 3
+{
+  let size: usize = units(text);
+  if size <= keep { return string_from(text); }
+  let skip: usize = size - keep;
+  let mut used: usize = 0;
+  let mut offset: usize = 0;
+  let mut split: bool = false;
+  for c in text.chars()
+    invariant offset == index(c) && used <= index(c)
+  {
+    if used >= skip { break; }
+    used = used + 1;
+    if i64(c) >= 65536 {
+      offset = offset + 4;
+      used = used + 1;
+      if used > skip { split = true; }
+    } else if i64(c) >= 2048 { offset = offset + 3; }
+    else if i64(c) >= 128 { offset = offset + 2; }
+    else { offset = offset + 1; }
+  }
+  let mut out: String = string_new();
+  if split { out = string_push_str(move out, "�"); }
+  if offset <= len(text) && is_char_boundary(text, i64(offset)) {
+    out = string_push_str(move out, subview(text, i64(offset), len(text)));
+  }
+  return move out;
+}
+
+pub fn person_view(person: PersonIn, devices: Vec<DevSeen>) -> PersonOut ! alloc
+  requires len(person.subject) <= 1000000
+  ensures len(result.runs) == len(person.access)
+  ensures len(result.devices) <= len(devices)
+{
+  let mut mine: Vec<usize> = vec_new::<usize>();
+  let mut newest: Option<usize> = None;
+  let mut i: usize = 0;
+  while i < len(devices)
+    invariant i <= len(devices) && len(mine) <= i && (is_some(newest) ==> some_val(newest) < i)
+    decreases len(devices) - i
+  {
+    let mut owned: bool = false;
+    match vec_get::<DevSeen>(devices, i).person_id {
+      Some(owner) => { owned = string_eq(owner, person.id); },
+      None => {},
+    }
+    if owned && !vec_get::<DevSeen>(devices, i).revoked {
+      mine = vec_push::<usize>(move mine, i);
+      match vec_get::<DevSeen>(devices, i).last_seen {
+        Some(seen) => {
+          if len(seen) > 0 {
+            match newest {
+              Some(at) => {
+                match vec_get::<DevSeen>(devices, at).last_seen {
+                  Some(best) => { if str_cmp(seen, best) > 0 { newest = Some(i); } },
+                  None => {},
+                }
+              },
+              None => { newest = Some(i); },
+            }
+          }
+        },
+        None => {},
+      }
+    }
+    i = i + 1;
+  }
+  let mut runs: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout runs, i64(len(person.access)));
+  let mut j: usize = 0;
+  while j < len(person.access)
+    invariant j <= len(person.access) && len(runs) == j
+    decreases len(person.access) - j
+  {
+    runs = vec_push::<bool>(move runs, vec_get::<Access>(person.access, j).run && vec_get::<Access>(person.access, j).role == Role::Editor);
+    j = j + 1;
+  }
+  let mut tail: Option<String> = None;
+  if person.has_identity { tail = Some(tail_units(person.subject, 8)); }
+  return PersonOut { devices: move mine, last_seen: newest, runs: move runs, subject_tail: move tail };
+}
+
+pub enum Tunnel { Tailscale, Cloudflare }
+pub struct PickIn { admission: bool, web_credential: bool, web_origin: Option<String>, web_origin_id: Option<i64>, person_id: Option<String>, sign_in: bool, seen_tunnel: Option<Tunnel>, device_tunnel: Option<Tunnel> }
+pub struct Pick { admission: bool, web_credential: bool, web_origin: bool, web_origin_id: bool, person_id: bool, sign_in: bool, tunnel: Option<Tunnel> }
+
+// deviceView: which optional fields are carried (a JS truthiness test each) and `seen?.lastTunnel ?? device.tunnel`
+pub fn device_pick(d: PickIn) -> Pick {
+  let mut origin_id: bool = false;
+  match d.web_origin_id {
+    Some(n) => { origin_id = n != 0; },
+    None => {},
+  }
+  let mut tunnel: Option<Tunnel> = d.device_tunnel;
+  match d.seen_tunnel {
+    Some(t) => { tunnel = Some(t); },
+    None => {},
+  }
+  return Pick { admission: d.admission, web_credential: d.web_credential, web_origin: nonempty(d.web_origin), web_origin_id: origin_id,
+    person_id: nonempty(d.person_id), sign_in: d.sign_in, tunnel: tunnel };
+}
+
+// the UUID regex of registry.ts:246, `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i`
+// (the same body as bench/l3/regcheck uuid_ok)
+fn hex_digit(c: u8) -> bool {
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+}
+
+fn uuid_ok(text: str) -> bool {
+  if len(text) != 36 { return false; }
+  let mut i: usize = 0;
+  while i < 36
+    invariant i <= 36 && len(text) == 36
+    decreases 36 - i
+  {
+    let c: u8 = text[i];
+    if i == 8 || i == 13 || i == 18 || i == 23 {
+      if c != 45 { return false; }
+    } else if !hex_digit(c) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub struct Spent { id: String, until: String }
+pub struct V1Out { kept: Vec<usize>, moved: Vec<usize>, until: String }
+
+// migrateV1 spent part: unexpired kept ids (until > now) minus those a moved reissue id repeats, then the valid reissue ids, last 1000
+pub fn v1_spent(kept: Vec<Spent>, reissue_ids: Vec<String>, now: i64) -> V1Out ! alloc
+  requires 0 <= now && now <= crate::isotime::ISO_MAX_MS - 86400000
+  ensures len(result.kept) + len(result.moved) <= 1000
+  ensures len(result.until) == 24
+{
+  let mut moved: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(reissue_ids)
+    invariant i <= len(reissue_ids) && len(moved) <= i
+    invariant forall k in 0..len(moved): moved[k] < i
+    decreases len(reissue_ids) - i
+  {
+    if uuid_ok(vec_get::<String>(reissue_ids, i)) { moved = vec_push::<usize>(move moved, i); }
+    i = i + 1;
+  }
+  let mut live: Vec<usize> = vec_new::<usize>();
+  let mut j: usize = 0;
+  while j < len(kept)
+    invariant j <= len(kept) && len(live) <= j && len(moved) <= len(reissue_ids)
+    invariant forall k in 0..len(moved): moved[k] < len(reissue_ids)
+    decreases len(kept) - j
+  {
+    let mut unexpired: bool = false;
+    match parse_ms(vec_get::<Spent>(kept, j).until) {
+      Some(at) => { unexpired = at > now; },
+      None => {},
+    }
+    let mut repeated: bool = false;
+    let mut m: usize = 0;
+    while unexpired && m < len(moved)
+      invariant m <= len(moved) && len(moved) <= len(reissue_ids)
+      invariant forall k in 0..len(moved): moved[k] < len(reissue_ids)
+      decreases len(moved) - m
+    {
+      if string_eq(vec_get::<String>(reissue_ids, vec_get::<usize>(moved, m)), vec_get::<Spent>(kept, j).id) { repeated = true; }
+      m = m + 1;
+    }
+    if unexpired && !repeated { live = vec_push::<usize>(move live, j); }
+    j = j + 1;
+  }
+  let live_count: usize = len(live);
+  let moved_count: usize = len(moved);
+  let total: usize = live_count + moved_count;
+  let cap: usize = 1000;
+  let mut skip: usize = 0;
+  if total > cap { skip = total - cap; }
+  let mut first_kept: usize = skip;
+  if first_kept > live_count { first_kept = live_count; }
+  let mut first_moved: usize = 0;
+  if skip > live_count { first_moved = skip - live_count; }
+  let mut out_kept: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout out_kept, i64(live_count - first_kept));
+  let mut a: usize = first_kept;
+  while a < live_count
+    invariant first_kept <= a && a <= live_count && len(out_kept) == a - first_kept
+    decreases live_count - a
+  {
+    out_kept = vec_push::<usize>(move out_kept, vec_get::<usize>(live, a));
+    a = a + 1;
+  }
+  let mut out_moved: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout out_moved, i64(moved_count - first_moved));
+  let mut b: usize = first_moved;
+  while b < moved_count
+    invariant first_moved <= b && b <= moved_count && len(out_moved) == b - first_moved
+    decreases moved_count - b
+  {
+    out_moved = vec_push::<usize>(move out_moved, vec_get::<usize>(moved, b));
+    b = b + 1;
+  }
+  return V1Out { kept: move out_kept, moved: move out_moved, until: crate::isotime::iso_from_ms(now + spent_ms()) };
+}
