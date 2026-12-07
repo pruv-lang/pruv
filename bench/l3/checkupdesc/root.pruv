@@ -1,0 +1,280 @@
+pub enum Problem { Fine, Unreadable, Sensitive }
+pub enum FileProblem { Fine, Broken, TooLarge }
+pub enum Verdict { Used, Only, Shadowed, Unknown, Unread }
+pub enum Scope { Project, User }
+pub enum DescKind { Broken, TooLarge, Default, Shadowed, Unknown, Unread, User, InFolder, Above, Project }
+pub enum Engine { Claude, Codex, Grok, Opencode, Qwen }
+pub enum Source {
+  ClaudeUser, ClaudeProject, CodexUser, CursorUser, CursorProject, WindsurfUser, DevinUser, DevinProject,
+  GeminiUser, GeminiProject, CopilotUser, CopilotProject, VscodeUser, VscodeProject, ClineUser, RooUser,
+  RooProject, ClaudeDesktop, OpencodeUser, OpencodeProject, QwenUser, QwenProject, KiroUser, KiroProject,
+  AgyUser, AgyProject
+}
+pub enum OtherDesc { Quiet, ProblemUnreadable, ProblemSensitive, Own, Other }
+pub enum OtherTag { Unknown, Imported, Info }
+pub enum ExtKind { Skill, Command, Agent, Hook }
+pub enum ExtForm { Plain, Count, CountMore }
+pub enum ExtVerdict { Used, Only, Off, Unknown, Unread }
+
+pub struct FileDesc { kind: DescKind, extra: bool, link: bool }
+pub struct OtherRow { all: bool, more: i64, desc: OtherDesc, imported_part: bool, remote: bool, button: bool, tag: OtherTag, kind_count: bool }
+pub struct ExtText { name: ExtKind, form: ExtForm, n: i64 }
+
+/// Length of a borrowed element (a `Vec<String>` element is usable only as a direct fn argument, LMAPFA-G1).
+fn text_len(s: str) -> i64
+  ensures result == len(s)
+{
+  return len(s);
+}
+
+/// Text built past this many bytes stops growing (the host's words are a few bytes; hand Rust has the same guard).
+fn cap() -> i64
+  ensures result == 1073741824
+{
+  return 1073741824;
+}
+
+/// joinText: the non-empty parts separated by one space.
+pub fn join_text(parts: Vec<String>) -> String ! alloc
+  requires len(parts) <= 4096
+{
+  let n: usize = usize(len(parts));
+  let mut size: i64 = 0;
+  let mut first: bool = true;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && 0 <= size && size <= 1073741824
+    decreases n - i
+  {
+    let l: i64 = text_len(vec_get::<String>(parts, i64(i)));
+    let sep: i64 = if first { 0 } else { 1 };
+    if l > 0 && size + sep + l <= cap() { size = size + sep + l; first = false; }
+    i = i + 1;
+  }
+  let mut out: String = string_with_capacity(size);
+  first = true;
+  i = 0;
+  while i < n
+    invariant i <= n && 0 <= len(out) && len(out) <= 1073741824
+    decreases n - i
+  {
+    let e: ref str = vec_get::<String>(parts, i64(i));
+    if len(e) > 0 && len(out) + (if first { 0 } else { 1 }) + len(e) <= cap() {
+      if !first { out = string_push_char(move out, 32); }
+      out = string_push_str(move out, e);
+      first = false;
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+/// fileDesc: which description, whether the extra-accounts sentence and the link sentence follow.
+/// `states` codes: 0 reads, 1 default, 2 shadowed, 3 unknown, 4 unread; `extra[i]` marks an extra-account engine.
+pub fn file_desc(problem: FileProblem, verdict: Verdict, scope: Scope, in_folder: bool, above: bool, link: bool,
+                 states: [i64], extra: [bool]) -> FileDesc
+  requires len(states) == len(extra) && len(states) <= 64
+{
+  let mut defaulted: bool = false;
+  let mut extra_reads: bool = false;
+  let mut i: usize = 0;
+  while i < len(states)
+    invariant i <= len(states)
+    decreases len(states) - i
+  {
+    if states[i] == 1 { defaulted = true; }
+    if (states[i] == 0 || states[i] == 1) && extra[i] { extra_reads = true; }
+    i = i + 1;
+  }
+  let linked: bool = link && problem != FileProblem::Broken;
+  if problem == FileProblem::Broken { return FileDesc { kind: DescKind::Broken, extra: false, link: false }; }
+  if problem == FileProblem::TooLarge { return FileDesc { kind: DescKind::TooLarge, extra: false, link: linked }; }
+  if defaulted { return FileDesc { kind: DescKind::Default, extra: false, link: linked }; }
+  if verdict == Verdict::Shadowed { return FileDesc { kind: DescKind::Shadowed, extra: false, link: linked }; }
+  if verdict == Verdict::Unknown { return FileDesc { kind: DescKind::Unknown, extra: false, link: linked }; }
+  if verdict == Verdict::Unread { return FileDesc { kind: DescKind::Unread, extra: false, link: linked }; }
+  if scope == Scope::User { return FileDesc { kind: DescKind::User, extra: extra_reads, link: linked }; }
+  if in_folder { return FileDesc { kind: DescKind::InFolder, extra: false, link: linked }; }
+  if above { return FileDesc { kind: DescKind::Above, extra: false, link: linked }; }
+  return FileDesc { kind: DescKind::Project, extra: false, link: linked };
+}
+
+/// engineFirst: the import candidates the pressed engine row reads first (Grok has none).
+pub fn engine_first(engine: Engine, kind: Source) -> bool {
+  if engine == Engine::Claude { return kind == Source::ClaudeUser || kind == Source::ClaudeProject; }
+  if engine == Engine::Codex { return kind == Source::CodexUser; }
+  return false;
+}
+
+/// fileFirst: same source kind and same path as the pressed other-tool file.
+pub fn file_first(want: Source, want_path: str, kind: Source, path: str) -> bool {
+  return kind == want && string_eq(path, want_path);
+}
+
+/// mcpOtherRow: all / more counts, description parts, tag and button of one other-tool MCP file.
+pub fn other_row(problem: Problem, source: Source, count: i64, imported: i64, names_len: i64, locked: bool) -> OtherRow
+  requires 0 <= count && count <= 4294967295 && 0 <= imported && imported <= 4294967295
+    && 0 <= names_len && names_len <= 4294967295
+{
+  let failed: bool = problem != Problem::Fine;
+  let all: bool = !failed && count > 0 && imported >= count;
+  let mut more: i64 = 0;
+  if !failed && count > names_len { more = count - names_len; }
+  let own: bool = source == Source::OpencodeUser || source == Source::OpencodeProject;
+  let mut desc: OtherDesc = OtherDesc::Quiet;
+  if problem == Problem::Unreadable { desc = OtherDesc::ProblemUnreadable; }
+  else if problem == Problem::Sensitive { desc = OtherDesc::ProblemSensitive; }
+  else if !all && own { desc = OtherDesc::Own; }
+  else if !all { desc = OtherDesc::Other; }
+  let mut tag: OtherTag = OtherTag::Info;
+  if failed { tag = OtherTag::Unknown; }
+  else if all { tag = OtherTag::Imported; }
+  return OtherRow {
+    all: all, more: more, desc: desc,
+    imported_part: !failed && imported > 0,
+    remote: !failed && locked && !all,
+    button: !locked && !failed && !all,
+    tag: tag, kind_count: !failed
+  };
+}
+
+/// extKindText: the kind name alone, or with the count (and "more" when the count hit its cap).
+pub fn ext_kind(kind: ExtKind, problem: Problem, count_more: bool, count: i64) -> ExtText
+  requires 0 <= count && count <= 4294967295
+{
+  if problem != Problem::Fine { return ExtText { name: kind, form: ExtForm::Plain, n: 0 }; }
+  if count_more { return ExtText { name: kind, form: ExtForm::CountMore, n: count }; }
+  return ExtText { name: kind, form: ExtForm::Count, n: count };
+}
+
+/// extNames, count part: how many names the "and n more" text counts (0 = none; hooks never add it).
+pub fn ext_more(kind: ExtKind, count: i64, names_len: i64) -> i64
+  requires 0 <= count && count <= 4294967295 && 0 <= names_len && names_len <= 4294967295
+{
+  if kind != ExtKind::Hook && count > names_len { return count - names_len; }
+  return 0;
+}
+
+/// extNames: the names joined by ", ", then the host's "more" text after one space (empty when there are no names).
+pub fn ext_names(names: Vec<String>, more_text: str) -> String ! alloc
+  requires len(names) <= 4096 && len(more_text) <= 4096
+{
+  let n: usize = usize(len(names));
+  if n == 0 { return string_new(); }
+  let mut size: i64 = 0;
+  let mut any: bool = false;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && 0 <= size && size <= 1073741824
+    decreases n - i
+  {
+    let l: i64 = text_len(vec_get::<String>(names, i64(i)));
+    let sep: i64 = if any { 2 } else { 0 };
+    if size + sep + l <= cap() { size = size + sep + l; any = true; }
+    i = i + 1;
+  }
+  let mut out: String = string_with_capacity(size + len(more_text) + 1);
+  any = false;
+  i = 0;
+  while i < n
+    invariant i <= n && 0 <= len(out) && len(out) <= 1073741824
+    decreases n - i
+  {
+    let e: ref str = vec_get::<String>(names, i64(i));
+    if len(out) + (if any { 2 } else { 0 }) + len(e) <= cap() {
+      if any { out = string_push_str(move out, ", "); }
+      out = string_push_str(move out, e);
+      any = true;
+    }
+    i = i + 1;
+  }
+  if len(more_text) > 0 {
+    if len(out) > 0 { out = string_push_char(move out, 32); }
+    out = string_push_str(move out, more_text);
+  }
+  return move out;
+}
+
+/// extDesc rows: a part code, the number k of engines it names, then k engine indices.
+/// Codes: 1 unreadable, 2 sensitive, 3 hook no move, 4 hook runs (the readers), 5 hook off, 6 skill default account,
+/// 10 + k why part k (the engines with that reason), 20 extra accounts, 21 skill register.
+/// `states` codes: 0 reads, 1 off, 2 unknown, 3 unread; `why` codes: 0 none, 1 trust, 2 app-home, 3 legacy,
+/// 4 settings, 5 parent, 6 app-off.
+fn push_flag(take out: Vec<i64>, code: i64) -> Vec<i64> ! alloc
+  requires len(out) <= 1000
+  ensures len(result) == len(out) + 2
+{
+  let mut w: Vec<i64> = move out;
+  w = vec_push::<i64>(move w, code);
+  w = vec_push::<i64>(move w, 0);
+  return move w;
+}
+
+/// One row naming every engine whose code equals `want` in `codes`; nothing when there is none.
+fn push_named(take out: Vec<i64>, code: i64, codes: [i64], want: i64) -> Vec<i64> ! alloc
+  requires len(out) <= 1000 && len(codes) <= 16
+  ensures len(result) <= len(out) + 18
+{
+  let mut count: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(codes)
+    invariant i <= len(codes) && 0 <= count && count <= i64(i)
+    decreases len(codes) - i
+  {
+    if codes[i] == want { count = count + 1; }
+    i = i + 1;
+  }
+  let mut w: Vec<i64> = move out;
+  if count == 0 { return move w; }
+  w = vec_push::<i64>(move w, code);
+  w = vec_push::<i64>(move w, count);
+  let start: usize = usize(len(w));
+  i = 0;
+  while i < len(codes)
+    invariant i <= len(codes) && start <= len(w) && len(w) <= start + i && start <= 1002
+    decreases len(codes) - i
+  {
+    if codes[i] == want { w = vec_push::<i64>(move w, i64(i)); }
+    i = i + 1;
+  }
+  return move w;
+}
+
+pub fn ext_desc(kind: ExtKind, scope: Scope, problem: Problem, verdict: ExtVerdict, states: [i64], why: [i64],
+                extra: bool, register: bool) -> Vec<i64> ! alloc
+  requires len(states) == len(why) && len(states) <= 16
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, 24);
+  if problem == Problem::Unreadable { out = push_flag(move out, 1); }
+  if problem == Problem::Sensitive { out = push_flag(move out, 2); }
+  if kind == ExtKind::Hook {
+    out = push_flag(move out, 3);
+    out = push_named(move out, 4, states, 0);
+    if verdict == ExtVerdict::Off { out = push_flag(move out, 5); }
+  } else if kind == ExtKind::Skill {
+    if scope == Scope::User {
+      let mut readers: bool = false;
+      let mut i: usize = 0;
+      while i < len(states)
+        invariant i <= len(states)
+        decreases len(states) - i
+      {
+        if states[i] == 0 { readers = true; }
+        i = i + 1;
+      }
+      if readers { out = push_flag(move out, 6); }
+    }
+  }
+  let mut w: i64 = 1;
+  while w <= 6
+    invariant 1 <= w && w <= 7 && len(out) <= 30 + 18 * (w - 1)
+    decreases 7 - w
+  {
+    out = push_named(move out, 10 + w - 1, why, w);
+    w = w + 1;
+  }
+  if extra { out = push_flag(move out, 20); }
+  if register { out = push_flag(move out, 21); }
+  return move out;
+}
