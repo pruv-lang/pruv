@@ -1,0 +1,347 @@
+// LMAP-TR: Lair 6abd85a4d src/backend/delegation-write.ts apply / undo planning (decision half). Same structure as hand/delapply.rs.
+pub enum Act { Write, Delete }
+pub enum FKind { Added, Modified, Deleted, Unknown }
+pub enum SnapKind { File, Exec, Link }
+pub struct SnapRef { kind: SnapKind, sha: String }
+pub enum CurKind { NoFile, File, Exec, Link, Other }
+pub struct FileIn { kind: FKind, safe: bool, snap_err: bool, cur: CurKind, cur_sha: String, base: Option<SnapRef>, cand: Option<SnapRef> }
+pub enum JState { Apply, Same, Conflict }
+pub enum Reason { Same, Unsafe, SnapshotUnreadable, CurrentOther, ChangedSince }
+pub struct Judged { at: usize, action: Act, state: JState, reason: Option<Reason> }
+
+// `matches` (511-517)
+fn matches_snap(cur: CurKind, cur_sha: str, kind: SnapKind, sha: str, windows: bool) -> bool {
+  if kind == SnapKind::Link { return cur == CurKind::Link && string_eq(cur_sha, sha); }
+  if cur != CurKind::File && cur != CurKind::Exec { return false; }
+  let mode: bool = windows || (cur == CurKind::Exec) == (kind == SnapKind::Exec);
+  return mode && string_eq(cur_sha, sha);
+}
+
+// `matches` over an optional snapshot file: None = the path is absent there.
+fn matches_opt(cur: CurKind, cur_sha: str, wanted: Option<SnapRef>, windows: bool) -> bool {
+  match wanted {
+    None => { return cur == CurKind::NoFile; },
+    Some(w) => { return matches_snap(cur, cur_sha, w.kind, w.sha, windows); },
+  }
+}
+
+// `judgeAttempt` (550-576) decision part
+pub fn judge_items(files: Vec<FileIn>, windows: bool) -> Vec<Judged> ! alloc
+  ensures len(result) <= len(files)
+  ensures forall k in 0..len(result): result[k].at < len(files)
+{
+  let mut out: Vec<Judged> = vec_new::<Judged>();
+  let mut at: usize = 0;
+  while at < len(files)
+    invariant at <= len(files) && len(out) <= at
+    invariant forall k in 0..len(out): out[k].at < len(files)
+    decreases len(files) - at
+  {
+    let f: ref FileIn = vec_get::<FileIn>(files, at);
+    if f.kind != FKind::Unknown {
+      let action: Act = if f.kind == FKind::Deleted { Act::Delete } else { Act::Write };
+      let mut state: JState = JState::Conflict;
+      let mut reason: Option<Reason> = Some(Reason::ChangedSince);
+      if !f.safe { reason = Some(Reason::Unsafe); }
+      else if f.snap_err { reason = Some(Reason::SnapshotUnreadable); }
+      else if matches_opt(f.cur, f.cur_sha, f.cand, windows) { state = JState::Same; reason = Some(Reason::Same); }
+      else if matches_opt(f.cur, f.cur_sha, f.base, windows) { state = JState::Apply; reason = None; }
+      else if f.cur == CurKind::Other { reason = Some(Reason::CurrentOther); }
+      out = vec_push::<Judged>(move out, Judged { at: at, action: action, state: state, reason: reason });
+    }
+    at = at + 1;
+  }
+  return move out;
+}
+
+pub struct Item { action: Act, state: JState, merged: bool }
+pub struct Preview { write: usize, remove: usize, same: usize, conflicts: usize }
+
+// `previewOf` (578-582) counts
+pub fn preview_counts(items: Vec<Item>) -> Preview
+  ensures result.write + result.remove + result.same + result.conflicts == len(items)
+{
+  let mut p: Preview = Preview { write: 0, remove: 0, same: 0, conflicts: 0 };
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && p.write + p.remove + p.same + p.conflicts == i
+    decreases len(items) - i
+  {
+    let it: ref Item = vec_get::<Item>(items, i);
+    if it.state == JState::Apply {
+      if it.action == Act::Write { p.write = p.write + 1; } else { p.remove = p.remove + 1; }
+    } else if it.state == JState::Same {
+      p.same = p.same + 1;
+    } else {
+      p.conflicts = p.conflicts + 1;
+    }
+    i = i + 1;
+  }
+  return p;
+}
+
+pub enum PlanAct { MergedWrite, Apply, SkipSame, SkipConflict }
+pub struct PlanRow { act: PlanAct }
+
+// `applyPlan` (734-753): `merged` is "the host's merge map holds this path" (only read for a conflicting write)
+pub fn apply_plan(items: Vec<Item>) -> Vec<PlanRow> ! alloc
+  requires len(items) < 1099511627775
+  ensures len(result) == len(items)
+{
+  let mut rows: Vec<PlanRow> = vec_new::<PlanRow>();
+  if len(items) < 1000000 { vec_reserve::<PlanRow>(inout rows, i64(len(items))); }
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(rows) == i
+    decreases len(items) - i
+  {
+    let it: ref Item = vec_get::<Item>(items, i);
+    let mut act: PlanAct = PlanAct::SkipConflict;
+    if it.state == JState::Conflict && it.action == Act::Write && it.merged { act = PlanAct::MergedWrite; }
+    else if it.state == JState::Apply { act = PlanAct::Apply; }
+    else if it.state == JState::Same { act = PlanAct::SkipSame; }
+    rows = vec_push::<PlanRow>(move rows, PlanRow { act: act });
+    i = i + 1;
+  }
+  return move rows;
+}
+
+pub enum OpResult { Pending, Written, Deleted, Skipped, Failed }
+pub enum WKind { File, Exec }
+pub struct OpFile { path: String, result: OpResult, merged: bool, written_sha: Option<String>, written_kind: Option<WKind> }
+pub struct Op { has_before: bool, has_after: bool, files: Vec<OpFile> }
+pub enum UndoAct { FailMergedUnknown, SkipResultMissing, Restore }
+pub struct Bound { last_op: usize, file: usize, before_op: Option<usize>, act: UndoAct }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+fn op_has_sha(f: ref OpFile) -> bool {
+  match f.written_sha {
+    None => { return false; },
+    Some(v) => { return true; },
+  }
+}
+
+// the undo step pick of one path from its last op's file (`undoPlan` 777-799)
+fn undo_act(f: ref OpFile, op_has_after: bool) -> UndoAct {
+  let merged: bool = f.result == OpResult::Written && f.merged;
+  let has_after: bool = f.result != OpResult::Deleted && !merged && op_has_after;
+  if merged && !op_has_sha(f) { return UndoAct::FailMergedUnknown; }
+  if f.result == OpResult::Written && !merged && !has_after { return UndoAct::SkipResultMissing; }
+  return UndoAct::Restore;
+}
+
+// `pathBounds` (761-771) + the step pick of `undoPlan` up to the vault read
+pub fn undo_bounds(ops: Vec<Op>) -> Vec<Bound> ! alloc
+  ensures forall k in 0..len(result): result[k].last_op < len(ops)
+{
+  let mut slot_of: HashMap<String, i64> = map_new::<String, i64>();
+  let mut first_op: Vec<usize> = vec_new::<usize>();
+  let mut last_op: Vec<usize> = vec_new::<usize>();
+  let mut file_at: Vec<usize> = vec_new::<usize>();
+  let mut has_before: Vec<bool> = vec_new::<bool>();
+  let mut acts: Vec<UndoAct> = vec_new::<UndoAct>();
+  let mut oi: usize = 0;
+  while oi < len(ops)
+    invariant oi <= len(ops) && len(first_op) <= 1099511627775
+    invariant len(last_op) == len(first_op) && len(file_at) == len(first_op) && len(has_before) == len(first_op) && len(acts) == len(first_op)
+    invariant forall k in 0..len(first_op): first_op[k] < len(ops) && last_op[k] < len(ops)
+    decreases len(ops) - oi
+  {
+    let op: ref Op = vec_get::<Op>(ops, oi);
+    let mut fi: usize = 0;
+    while fi < len(op.files)
+      invariant fi <= len(op.files) && oi < len(ops) && len(first_op) <= 1099511627775
+      invariant len(last_op) == len(first_op) && len(file_at) == len(first_op) && len(has_before) == len(first_op) && len(acts) == len(first_op)
+      invariant forall k in 0..len(first_op): first_op[k] < len(ops) && last_op[k] < len(ops)
+      decreases len(op.files) - fi
+    {
+      let f: ref OpFile = vec_get::<OpFile>(op.files, fi);
+      if f.result == OpResult::Written || f.result == OpResult::Deleted {
+        let act: UndoAct = undo_act(f, op.has_after);
+        match map_get::<String, i64>(slot_of, f.path) {
+          Some(found) => {
+            if found >= 0 && usize(found) < len(first_op) {
+              last_op[usize(found)] = oi;
+              file_at[usize(found)] = fi;
+              acts[usize(found)] = act;
+            }
+          },
+          None => {
+            if len(first_op) < 1099511627775 && len(slot_of) < 1099511627775 {
+              slot_of = map_insert::<String, i64>(move slot_of, copy_text(f.path), i64(len(first_op)));
+              first_op = vec_push::<usize>(move first_op, oi);
+              last_op = vec_push::<usize>(move last_op, oi);
+              file_at = vec_push::<usize>(move file_at, fi);
+              has_before = vec_push::<bool>(move has_before, op.has_before);
+              acts = vec_push::<UndoAct>(move acts, act);
+            }
+          },
+        }
+      }
+      fi = fi + 1;
+    }
+    oi = oi + 1;
+  }
+  let mut out: Vec<Bound> = vec_new::<Bound>();
+  if len(first_op) < 1000000 { vec_reserve::<Bound>(inout out, i64(len(first_op))); }
+  let mut k: usize = 0;
+  while k < len(first_op)
+    invariant k <= len(first_op) && len(out) == k && len(first_op) <= 1099511627775
+    invariant len(last_op) == len(first_op) && len(file_at) == len(first_op) && len(has_before) == len(first_op) && len(acts) == len(first_op)
+    invariant forall q in 0..len(first_op): first_op[q] < len(ops) && last_op[q] < len(ops)
+    invariant forall q in 0..len(out): out[q].last_op < len(ops)
+    decreases len(first_op) - k
+  {
+    let fo: usize = vec_get::<usize>(first_op, k);
+    let mut before_op: Option<usize> = None;
+    if vec_get::<bool>(has_before, k) { before_op = Some(fo); }
+    out = vec_push::<Bound>(move out, Bound { last_op: vec_get::<usize>(last_op, k), file: vec_get::<usize>(file_at, k),
+      before_op: before_op, act: vec_get::<UndoAct>(acts, k) });
+    k = k + 1;
+  }
+  return move out;
+}
+
+pub enum Ans { Existed, Absent, Failed }
+pub struct UndoIn { act: UndoAct, before: Ans, written: bool, merged: bool }
+pub enum From { NoFrom, Id, Sha }
+pub enum URsn { MergedUnknown, ResultMissing, BeforeReadFailed }
+pub struct UndoOut { result: OpResult, action: Act, reason: Option<URsn>, from: From, restore: bool }
+
+// the rest of `undoPlan`: `before` is the answer of `vault.readFile(beforeId, path)`
+pub fn undo_rows(rows: Vec<UndoIn>) -> Vec<UndoOut> ! alloc
+  requires len(rows) < 1099511627775
+  ensures len(result) == len(rows)
+{
+  let mut out: Vec<UndoOut> = vec_new::<UndoOut>();
+  if len(rows) < 1000000 { vec_reserve::<UndoOut>(inout out, i64(len(rows))); }
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(out) == i
+    decreases len(rows) - i
+  {
+    let r: ref UndoIn = vec_get::<UndoIn>(rows, i);
+    let mut row: UndoOut = UndoOut { result: OpResult::Pending, action: Act::Write, reason: None, from: From::NoFrom, restore: false };
+    if r.act == UndoAct::FailMergedUnknown {
+      row = UndoOut { result: OpResult::Failed, action: Act::Write, reason: Some(URsn::MergedUnknown), from: From::NoFrom, restore: false };
+    } else if r.act == UndoAct::SkipResultMissing {
+      row = UndoOut { result: OpResult::Skipped, action: Act::Write, reason: Some(URsn::ResultMissing), from: From::NoFrom, restore: false };
+    } else if r.before == Ans::Failed {
+      row = UndoOut { result: OpResult::Failed, action: Act::Write, reason: Some(URsn::BeforeReadFailed), from: From::NoFrom, restore: false };
+    } else {
+      let existed: bool = r.before == Ans::Existed;
+      let mut from: From = From::Id;
+      if !r.written { from = From::NoFrom; } else if r.merged { from = From::Sha; }
+      let mut action: Act = Act::Delete;
+      if existed { action = Act::Write; }
+      row = UndoOut { result: OpResult::Pending, action: action, reason: None, from: from, restore: existed };
+    }
+    out = vec_push::<UndoOut>(move out, move row);
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub enum OpKind { Apply, Undo }
+pub enum RecReason { NotWritten, UnsafePath, Confirmed, Differs, BeforeMissing, ResultMissing, ApplyMissing, InspectFailed }
+pub struct PendFile {
+  safe: bool, action: Act, merged: bool,
+  has_before: bool, has_after: bool, bound_present: bool,
+  w_sha: Option<String>, w_kind: Option<WKind>,
+  read_err: bool, cur: CurKind, cur_sha: String,
+  intended: Option<SnapRef>, original: Option<SnapRef>, before: Option<SnapRef>,
+}
+pub struct RecRow { result: OpResult, reason: RecReason }
+
+fn pend_has_sha(f: ref PendFile) -> bool {
+  match f.w_sha {
+    None => { return false; },
+    Some(v) => { return true; },
+  }
+}
+
+// `hasSha` (520-524): a regular file whose sha256 equals the written digest (and, off Windows, whose kind equals the written kind)
+fn has_sha(f: ref PendFile, windows: bool) -> bool {
+  match f.w_sha {
+    None => { return false; },
+    Some(hex) => {
+      if f.cur != CurKind::File && f.cur != CurKind::Exec { return false; }
+      match f.w_kind {
+        Some(k) => {
+          if !windows && (f.cur == CurKind::Exec) != (k == WKind::Exec) { return false; }
+        },
+        None => {},
+      }
+      return string_eq(f.cur_sha, hex);
+    },
+  }
+}
+
+// `reconcileInterrupted` (809-859): the verdict of one pending file
+fn reconcile_one(kind: OpKind, was_writing: bool, f: ref PendFile, windows: bool) -> RecRow {
+  if !was_writing { return RecRow { result: OpResult::Skipped, reason: RecReason::NotWritten }; }
+  if !f.safe { return RecRow { result: OpResult::Failed, reason: RecReason::UnsafePath }; }
+  if kind == OpKind::Apply && f.merged {
+    if !f.has_before { return RecRow { result: OpResult::Failed, reason: RecReason::BeforeMissing }; }
+    if has_sha(f, windows) { return RecRow { result: OpResult::Written, reason: RecReason::Confirmed }; }
+    if f.read_err { return RecRow { result: OpResult::Failed, reason: RecReason::InspectFailed }; }
+    if matches_opt(f.cur, f.cur_sha, f.before, windows) { return RecRow { result: OpResult::Skipped, reason: RecReason::NotWritten }; }
+    return RecRow { result: OpResult::Failed, reason: RecReason::Differs };
+  }
+  if kind == OpKind::Apply {
+    if f.action == Act::Write && !f.has_after { return RecRow { result: OpResult::Failed, reason: RecReason::ResultMissing }; }
+    if !f.has_before { return RecRow { result: OpResult::Failed, reason: RecReason::BeforeMissing }; }
+  } else if !f.bound_present {
+    return RecRow { result: OpResult::Failed, reason: RecReason::ApplyMissing };
+  }
+  if f.read_err { return RecRow { result: OpResult::Failed, reason: RecReason::InspectFailed }; }
+  if matches_opt(f.cur, f.cur_sha, f.intended, windows) {
+    if f.action == Act::Delete { return RecRow { result: OpResult::Deleted, reason: RecReason::Confirmed }; }
+    return RecRow { result: OpResult::Written, reason: RecReason::Confirmed };
+  }
+  let mut original: bool = false;
+  if kind == OpKind::Undo && f.merged && pend_has_sha(f) { original = has_sha(f, windows); }
+  else { original = matches_opt(f.cur, f.cur_sha, f.original, windows); }
+  if original { return RecRow { result: OpResult::Skipped, reason: RecReason::NotWritten }; }
+  return RecRow { result: OpResult::Failed, reason: RecReason::Differs };
+}
+
+pub fn reconcile(kind: OpKind, was_writing: bool, files: Vec<PendFile>, windows: bool) -> Vec<RecRow> ! alloc
+  requires len(files) < 1099511627775
+  ensures len(result) == len(files)
+{
+  let mut out: Vec<RecRow> = vec_new::<RecRow>();
+  if len(files) < 1000000 { vec_reserve::<RecRow>(inout out, i64(len(files))); }
+  let mut i: usize = 0;
+  while i < len(files)
+    invariant i <= len(files) && len(out) == i
+    decreases len(files) - i
+  {
+    let row: RecRow = reconcile_one(kind, was_writing, vec_get::<PendFile>(files, i), windows);
+    out = vec_push::<RecRow>(move out, move row);
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub struct FileCh { added: i64, removed: i64, has_added: bool, has_removed: bool }
+pub struct Totals { added: i64, removed: i64 }
+
+// `lineTotals` (479-484); the JS double sum is an i64 wrapping sum here (KD-1)
+pub fn line_totals(files: Vec<FileCh>) -> Totals {
+  let mut t: Totals = Totals { added: 0, removed: 0 };
+  let mut i: usize = 0;
+  while i < len(files)
+    invariant i <= len(files)
+    decreases len(files) - i
+  {
+    let f: ref FileCh = vec_get::<FileCh>(files, i);
+    if f.has_added { t.added = wrapping_add(t.added, f.added); }
+    if f.has_removed { t.removed = wrapping_add(t.removed, f.removed); }
+    i = i + 1;
+  }
+  return t;
+}
