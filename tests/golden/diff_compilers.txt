@@ -1080,6 +1080,9 @@ must_reject|must_reject/g9p_unit_phase_equal.pruv	2 cases: exit 2	llvm=069729492
 must_reject|must_reject/gapfix2_entry_inout.pruv	2 cases: exit 2	llvm=263fd6e98689	rust=263fd6e98689
 must_reject|must_reject/gapfix2_entry_local.pruv	2 cases: exit 2	llvm=d4afdddb8559	rust=d4afdddb8559
 must_reject|must_reject/gapfix2_entry_temp.pruv	2 cases: exit 2	llvm=13e0c7d57e59	rust=13e0c7d57e59
+must_reject|must_reject/gapfix5b2_insert_invariant.pruv	2 cases: exit 2	llvm=1e775eb32cb4	rust=1e775eb32cb4
+must_reject|must_reject/gapfix5b2_pop_view.pruv	2 cases: exit 2	llvm=3dab0b89f616	rust=3dab0b89f616
+must_reject|must_reject/gapfix5b2_reassign_view.pruv	2 cases: exit 2	llvm=3dab0b89f616	rust=3dab0b89f616
 must_reject|must_reject/gapfix5b_insert_borrow.pruv	2 cases: exit 2	llvm=3dab0b89f616	rust=3dab0b89f616
 must_reject|must_reject/gapfix5b_insert_length.pruv	2 cases: exit 2	llvm=4e5c3ebb793e	rust=4e5c3ebb793e
 must_reject|must_reject/gapfix5b_loop_length.pruv	2 cases: exit 2	llvm=208c69edcd60	rust=208c69edcd60
@@ -3246,6 +3249,11 @@ runtime|runtime/gapfix2_entry_view_bad [--no-verify]	2 cases: exit 2	llvm=d2a02e
 runtime|runtime/gapfix2_entry_view_bad [default]	2 cases: exit 2	llvm=0cff06bd8c8d	rust=8f051c2e65bd
 runtime|runtime/gapfix2_entry_views [--no-verify]	2 cases: exit 2	llvm=85b942220781	rust=16571f91e501
 runtime|runtime/gapfix2_entry_views [default]	2 cases: exit 2	llvm=2c30182df0f8	rust=ea2f52a19d3a
+runtime|runtime/gapfix5b2_insert_temps [--no-verify]	2 cases: exit 2	llvm=bb6f91d3c45a	rust=9f0a97879ebc
+runtime|runtime/gapfix5b2_insert_temps [default]	2 cases: exit 2	llvm=6f9abd577dbd	rust=0630338fa519
+runtime|runtime/gapfix5b2_pop_enum [--no-verify]	2 cases: exit 2	llvm=e3616a225d98	rust=83cf13c69e9c
+runtime|runtime/gapfix5b2_pop_enum [default]	2 cases: exit 2	llvm=6f61bf2bb006	rust=11b7f0e66b20
+runtime|runtime/gapfix5b2_swap_same [--no-verify]	2 cases: exit 2	llvm=1fdc08612578	rust=e98ea77df25f
 runtime|runtime/gapfix5b_insert_stop [--no-verify]	2 cases: exit 2	llvm=61ec0eaa9183	rust=3af6a35ac987
 runtime|runtime/gapfix5b_owned_vec [--foreign-checks all]	2 cases: exit 2	llvm=f80fe2cecb1c	rust=5ec068f0c11a
 runtime|runtime/gapfix5b_owned_vec [--no-verify]	2 cases: exit 2	llvm=720589542790	rust=e4aaaf54c0a4

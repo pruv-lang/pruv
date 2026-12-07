@@ -6587,7 +6587,9 @@ impl<'a> FnGen<'a> {
                 self.native_vec_match(x)
             }
             Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(owned_sum) => self.owned_match(x),
-            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(|t| self.is_ext(t) || self.record_option(t)) => {
+            // GAPFIX5B-A1 (b): any `Option<P>` over an extended P (also an enum P, e.g. the result of `v.pop()`), not
+            // only a record P, holds its fresh scrutinee for the arms; end_temps before the arms freed the payload
+            Stmt::Match(x) if expr_ty(&x.scrutinee).as_deref().is_some_and(|t| self.is_ext(t) || self.ext_option(t)) => {
                 // G9 A3: the scrutinee is borrowed, never consumed; every temporary it created (a fresh scrutinee, a
                 // fresh base of a field path, a fresh argument) is moved into owner slots of a scope that spans all
                 // arms, so it lives until the selected arm exits (also through an early return) and is dropped once.
@@ -6603,7 +6605,7 @@ impl<'a> FnGen<'a> {
                     }
                     self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?.arrays.push(sl);
                 }
-                if sv.ty.as_deref().is_some_and(|ty| self.record_option(ty)) {
+                if sv.ty.as_deref().is_some_and(|ty| self.ext_option(ty)) {
                     self.gmatch(x, &sv, scrutinee_owner)?;
                 } else {
                     self.user_match(x, &sv)?;
@@ -9471,9 +9473,12 @@ impl<'a> FnGen<'a> {
                 let i = self.ev(arg(&e.args, 1)?, false)?;
                 let i = self.index_word(i)?.a;
                 let insert = e.name == "vec_insert";
-                let pending = self.temps.last().map_or(0, Vec::len);
+                let mut pending = self.temps.last().map_or(0, Vec::len);
                 let x = if insert {
                     let x = self.ev(arg(&e.args, 2)?, true)?;
+                    // GAPFIX5B-A1 (a): the value's own temporaries stay with the statement; only the owned value
+                    // itself is pending until it is stored (as in vec_replace and `v[i] = e`)
+                    pending = self.temps.last().map_or(0, Vec::len);
                     if self.vec_slot_owner(&x) {
                         self.temps.last_mut().unwrap().push(x.clone());
                     }

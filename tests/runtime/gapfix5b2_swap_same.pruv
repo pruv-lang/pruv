@@ -1,0 +1,6 @@
+// GAPFIX5B-A1 recommended: `v.swap(i, i)` is refused at run time under --no-verify on both back ends (requires i != j).
+pub fn run() -> () ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("kept"));
+  v.swap(0, 0);
+}

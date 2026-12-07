@@ -1000,6 +1000,9 @@ must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	--infer=
 must_reject|tests/must_reject/gapfix2_entry_inout.pruv	1 case: obl=0 1	--infer=bd3b4250c680
 must_reject|tests/must_reject/gapfix2_entry_local.pruv	1 case: obl=0 1	--infer=ca24d97b066e
 must_reject|tests/must_reject/gapfix2_entry_temp.pruv	1 case: obl=0 1	--infer=50e33c52d434
+must_reject|tests/must_reject/gapfix5b2_insert_invariant.pruv	1 case: obl=4 1	--infer=9e12c6ea3f6b
+must_reject|tests/must_reject/gapfix5b2_pop_view.pruv	1 case: obl=0 1	--infer=48e3011da2fc
+must_reject|tests/must_reject/gapfix5b2_reassign_view.pruv	1 case: obl=0 1	--infer=48e3011da2fc
 must_reject|tests/must_reject/gapfix5b_insert_borrow.pruv	1 case: obl=0 1	--infer=48e3011da2fc
 must_reject|tests/must_reject/gapfix5b_insert_length.pruv	1 case: obl=2 1	--infer=742842c5753f
 must_reject|tests/must_reject/gapfix5b_loop_length.pruv	1 case: obl=20 1	--infer=2ae44eccdda9
@@ -2598,6 +2601,9 @@ runtime|tests/runtime/g9_r28_ctor_scalar_select.pruv	1 case: obl=5 1	--infer=0ae
 runtime|tests/runtime/g9_r29_ret_move_position.pruv	1 case: obl=35 1	--infer=ea27c0a2c687
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	--infer=9fa87e953500
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	--infer=4e4a4b18ceb2
+runtime|tests/runtime/gapfix5b2_insert_temps.pruv	1 case: obl=43 1	--infer=026d9b36f24b
+runtime|tests/runtime/gapfix5b2_pop_enum.pruv	1 case: obl=44 1	--infer=28f42eae92c6
+runtime|tests/runtime/gapfix5b2_swap_same.pruv	1 case: obl=5 1	--infer=7bd0f590512c
 runtime|tests/runtime/gapfix5b_insert_stop.pruv	1 case: obl=4 1	--infer=752293459959
 runtime|tests/runtime/gapfix5b_owned_vec.pruv	1 case: obl=84 1	--infer=25810a1cd0e5
 runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: obl=3 1	--infer=1a3f654516da
