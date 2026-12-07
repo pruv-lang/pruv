@@ -1,0 +1,406 @@
+pub enum Role { Editor, Viewer }
+pub enum InviteState { Open, Used, Expired, Revoked }
+pub enum Remain { Expired, Days(n: i64), Hours(n: i64), Minutes(n: i64) }
+pub enum Devices { Plain(n: i64), Limited(n: i64, limit: i64) }
+pub enum ReachKind { Off, NoWebOrigin, Failed, Partial, Reachable }
+pub enum DrawKind { Checking, Created, CreatedBlocked, Blocked, FormWarn, Form }
+
+pub struct Access { project_id: String, role: Role }
+pub struct Person { id: String, name: String, removed: bool, here: bool, access: Vec<Access>, device_ids: Vec<String> }
+pub struct Invite { id: String, person_id: String, has_role: bool, role: Role, name: String, project_id: Option<String>, state: InviteState }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{
+  return string_from(s);
+}
+
+pub fn remaining(left_ms: i64) -> Remain
+  ensures left_ms <= 0 ==> result == Remain::Expired
+  ensures left_ms >= 172800000 ==> result == Remain::Days(1 + (left_ms - 1) / 86400000)
+  ensures left_ms >= 3600000 && left_ms < 172800000 ==> result == Remain::Hours(left_ms / 3600000)
+  ensures left_ms > 0 && left_ms < 3600000 ==> result == Remain::Minutes(1 + (left_ms - 1) / 60000)
+{
+  if left_ms <= 0 { return Remain::Expired; }
+  let hours: i64 = left_ms / 3600000;
+  if hours >= 48 { return Remain::Days(1 + (left_ms - 1) / 86400000); }
+  if hours >= 1 { return Remain::Hours(hours); }
+  return Remain::Minutes(1 + (left_ms - 1) / 60000);
+}
+
+pub fn identity_text(email: Option<String>, tail: str) -> String ! alloc
+  ensures is_some(email) ==> string_eq(result, some_val(email))
+  requires len(tail) <= 1048576
+  ensures !is_some(email) ==> len(result) == 3 + len(tail)
+{
+  match email {
+    Some(text) => { return string_from(text); },
+    None => {
+      let mut out: String = string_from("…");
+      out = string_push_str(move out, tail);
+      return move out;
+    }
+  }
+}
+
+fn has_editor(access: Vec<Access>) -> bool
+  ensures len(access) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(access)
+    invariant 0 <= i && i <= len(access)
+    decreases len(access) - i
+  {
+    if vec_get::<Access>(access, i).role == Role::Editor { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn device_count(has_limits: bool, access: Vec<Access>, count: i64, editor_max: i64, viewer_max: i64) -> Devices
+  ensures !has_limits ==> result == Devices::Plain(count)
+  ensures has_limits && editor_max == viewer_max && viewer_max != 0 ==> result == Devices::Limited(count, viewer_max)
+{
+  if !has_limits { return Devices::Plain(count); }
+  let mut limit: i64 = viewer_max;
+  if has_editor(access) { limit = editor_max; }
+  if limit == 0 { return Devices::Plain(count); }
+  return Devices::Limited(count, limit);
+}
+
+fn person_has_project(people: Vec<Person>, at: i64, project: str) -> bool
+  requires 0 <= at && at < len(people)
+  ensures len(people[at].access) == 0 ==> !result
+  ensures len(people[at].access) > 0 && string_eq(people[at].access[0].project_id, project) ==> result
+{
+  let mut i: i64 = 0;
+  while i < len(vec_get::<Person>(people, at).access)
+    invariant 0 <= i
+    invariant i > 0 ==> !string_eq(people[at].access[0].project_id, project)
+    decreases len(people[at].access) - i
+  {
+    if string_eq(vec_get::<Access>(vec_get::<Person>(people, at).access, i).project_id, project) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn visible_people(people: Vec<Person>) -> Vec<String> ! alloc
+  requires len(people) <= 1099511627776
+  ensures len(result) <= len(people)
+  ensures len(people) > 0 && (!people[0].removed) ==> len(result) > 0
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, len(people));
+  let mut i: i64 = 0;
+  while i < len(people)
+    invariant 0 <= i && i <= len(people) && len(ids) <= i
+    invariant i > 0 && (!people[0].removed) ==> len(ids) > 0
+    decreases len(people) - i
+  {
+    if !vec_get::<Person>(people, i).removed {
+      let id: String = copy_text(vec_get::<Person>(people, i).id);
+      ids = vec_push::<String>(move ids, move id);
+    }
+    i = i + 1;
+  }
+  return move ids;
+}
+
+pub fn here_people(people: Vec<Person>, project: str) -> Vec<String> ! alloc
+  requires len(people) <= 1099511627776
+  ensures len(result) <= len(people)
+  ensures len(people) > 0 && (!people[0].removed && len(people[0].access) > 0 && string_eq(people[0].access[0].project_id, project)) ==> len(result) > 0
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, len(people));
+  let mut i: i64 = 0;
+  while i < len(people)
+    invariant 0 <= i && i <= len(people) && len(ids) <= i
+    invariant i > 0 && (!people[0].removed && len(people[0].access) > 0 && string_eq(people[0].access[0].project_id, project)) ==> len(ids) > 0
+    decreases len(people) - i
+  {
+    if !vec_get::<Person>(people, i).removed && person_has_project(people, i, project) {
+      let id: String = copy_text(vec_get::<Person>(people, i).id);
+      ids = vec_push::<String>(move ids, move id);
+    }
+    i = i + 1;
+  }
+  return move ids;
+}
+
+pub fn project_invites(invites: Vec<Invite>, project: str) -> Vec<String> ! alloc
+  requires len(invites) <= 1099511627776
+  ensures len(result) <= len(invites)
+  ensures len(invites) > 0 && (is_some(invites[0].project_id) && string_eq(some_val(invites[0].project_id), project)) ==> len(result) > 0
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, len(invites));
+  let mut i: i64 = 0;
+  while i < len(invites)
+    invariant 0 <= i && i <= len(invites) && len(ids) <= i
+    invariant i > 0 && (is_some(invites[0].project_id) && string_eq(some_val(invites[0].project_id), project)) ==> len(ids) > 0
+    decreases len(invites) - i
+  {
+    match vec_get::<Invite>(invites, i).project_id {
+      Some(project_id) => {
+        if string_eq(project_id, project) {
+          let id: String = copy_text(vec_get::<Invite>(invites, i).id);
+          ids = vec_push::<String>(move ids, move id);
+        }
+      },
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move ids;
+}
+
+pub fn reach(on: bool, blocked: bool, web_origins: Vec<String>, reachable: Vec<String>, failures: Vec<String>) -> ReachKind
+  ensures (result == ReachKind::Off) == (!on || blocked)
+  ensures on && !blocked && len(web_origins) > 0 && len(reachable) > 0 && len(failures) == 0 ==> result == ReachKind::Reachable
+{
+  if !on || blocked { return ReachKind::Off; }
+  if len(web_origins) == 0 { return ReachKind::NoWebOrigin; }
+  if len(reachable) == 0 {
+    if len(failures) > 0 { return ReachKind::Failed; }
+    return ReachKind::NoWebOrigin;
+  }
+  if len(failures) > 0 { return ReachKind::Partial; }
+  return ReachKind::Reachable;
+}
+
+pub fn listen_failures(on: bool, ts_wanted: bool, ts_enabled: bool, ts_text: Option<String>,
+    cf_wanted: bool, cf_enabled: bool, cf_text: Option<String>) -> Vec<String> ! alloc
+  ensures len(result) <= 2
+  ensures !on ==> len(result) == 0
+  ensures on && ((ts_wanted && ts_enabled && is_some(ts_text)) || (cf_wanted && cf_enabled && is_some(cf_text))) ==> len(result) > 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if on {
+    if ts_wanted && ts_enabled {
+      match ts_text {
+        Some(text) => { out = vec_push::<String>(move out, string_from(text)); },
+        None => {}
+      }
+    }
+    if cf_wanted && cf_enabled {
+      match cf_text {
+        Some(text) => { out = vec_push::<String>(move out, string_from(text)); },
+        None => {}
+      }
+    }
+  }
+  return move out;
+}
+
+pub fn enable_notice(failures: Vec<String>, title: str) -> Vec<String> ! alloc
+  requires len(failures) <= 1048576
+  ensures len(failures) == 0 ==> len(result) == 0
+  ensures len(failures) > 0 ==> len(result) == len(failures) + 1
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if len(failures) == 0 { return move out; }
+  vec_reserve::<String>(inout out, len(failures) + 1);
+  out = vec_push::<String>(move out, string_from(title));
+  let mut i: i64 = 0;
+  while i < len(failures)
+    invariant 0 <= i && i <= len(failures) && len(out) == i + 1
+    decreases len(failures) - i
+  {
+    out = vec_push::<String>(move out, copy_text(vec_get::<String>(failures, i)));
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn problem_text(blocked: bool, blocked_text: str, problem: Option<String>) -> Option<String> ! alloc
+  ensures is_some(result) == (blocked || is_some(problem))
+  ensures blocked ==> string_eq(some_val(result), blocked_text)
+  ensures !blocked && is_some(problem) ==> string_eq(some_val(result), some_val(problem))
+{
+  if blocked { return Some(string_from(blocked_text)); }
+  match problem {
+    Some(text) => { return Some(string_from(text)); },
+    None => { return None; }
+  }
+}
+
+pub fn candidates(people: Vec<Person>, project: str) -> Vec<String> ! alloc
+  requires len(people) <= 1099511627776
+  ensures len(result) <= len(people)
+  ensures len(people) > 0 && (!people[0].removed && len(people[0].access) == 0) ==> len(result) > 0
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, len(people));
+  let mut i: i64 = 0;
+  while i < len(people)
+    invariant 0 <= i && i <= len(people) && len(ids) <= i
+    invariant i > 0 && (!people[0].removed && len(people[0].access) == 0) ==> len(ids) > 0
+    decreases len(people) - i
+  {
+    if !vec_get::<Person>(people, i).removed && !person_has_project(people, i, project) {
+      let id: String = copy_text(vec_get::<Person>(people, i).id);
+      ids = vec_push::<String>(move ids, move id);
+    }
+    i = i + 1;
+  }
+  return move ids;
+}
+
+pub fn who_reset(who: str, candidate_ids: Vec<String>, new_person: str) -> String ! alloc
+  ensures len(result) == len(who) || len(result) == len(new_person)
+  ensures len(candidate_ids) == 0 ==> string_eq(result, new_person)
+{
+  if string_eq(who, new_person) { return string_from(who); }
+  let mut i: i64 = 0;
+  while i < len(candidate_ids)
+    invariant 0 <= i && i <= len(candidate_ids)
+    decreases len(candidate_ids) - i
+  {
+    if string_eq(vec_get::<String>(candidate_ids, i), who) { return string_from(who); }
+    i = i + 1;
+  }
+  return string_from(new_person);
+}
+
+fn space_at(t: str, k: i64, hi: i64) -> i64
+  requires 0 <= k && k < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= hi
+  ensures (t[k] >= 33 && t[k] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[k] == 32 || (t[k] >= 9 && t[k] <= 13))
+  ensures result == 2 ==> t[k] == 194
+  ensures result == 3 ==> (t[k] == 225 || t[k] == 226 || t[k] == 227 || t[k] == 239)
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 < hi {
+    let d: i64 = t[k + 1];
+    let e: i64 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+pub fn create_disabled(busy: bool, who_is_new: bool, name: str) -> bool
+  ensures busy ==> result
+  ensures !busy && !who_is_new ==> !result
+  ensures who_is_new && len(name) == 0 ==> result
+{
+  if busy { return true; }
+  if !who_is_new { return false; }
+  let mut i: i64 = 0;
+  while i < len(name)
+    invariant 0 <= i && i <= len(name)
+    decreases len(name) - i
+  {
+    let width: i64 = space_at(name, i, len(name));
+    if width == 0 { return false; }
+    i = i + width;
+  }
+  return true;
+}
+
+fn nonempty_name(name: str) -> Option<String> ! alloc
+  ensures is_some(result) == !string_eq(name, "")
+{
+  if len(name) == 0 { return None; }
+  return Some(string_from(name));
+}
+
+pub fn device_names(device_ids: Vec<String>, known_ids: Vec<String>, known_names: Vec<String>) -> Vec<String> ! alloc
+  requires len(device_ids) <= 1099511627776
+  requires len(known_ids) == len(known_names)
+  ensures len(result) <= len(device_ids)
+  ensures len(known_ids) == 0 ==> len(result) == 0
+  ensures len(device_ids) > 0 && len(known_ids) > 0
+    && string_eq(device_ids[0], known_ids[0])
+    && !string_eq(known_names[0], "") ==> len(result) > 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(device_ids));
+  let mut i: i64 = 0;
+  while i < len(device_ids)
+    invariant 0 <= i && i <= len(device_ids) && len(out) <= i
+    invariant len(known_ids) == 0 ==> len(out) == 0
+    invariant i > 0 && len(known_ids) > 0
+      && string_eq(device_ids[0], known_ids[0])
+      && !string_eq(known_names[0], "") ==> len(out) > 0
+    decreases len(device_ids) - i
+  {
+    let mut j: i64 = 0;
+    while j < len(known_ids)
+      invariant 0 <= j && j <= len(known_ids)
+      invariant j > 0 ==> !string_eq(device_ids[i], known_ids[0])
+      decreases len(known_ids) - j
+    {
+      if string_eq(vec_get::<String>(device_ids, i), vec_get::<String>(known_ids, j)) { break; }
+      j = j + 1;
+    }
+    if j < len(known_ids) {
+      match nonempty_name(vec_get::<String>(known_names, j)) {
+        Some(name) => { out = vec_push::<String>(move out, move name); },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn open_device_invites(invites: Vec<Invite>, person_id: str) -> Vec<String> ! alloc
+  requires len(invites) <= 1099511627776
+  ensures len(result) <= len(invites)
+  ensures len(invites) > 0 && (string_eq(invites[0].person_id, person_id) && !is_some(invites[0].project_id) && invites[0].state == InviteState::Open) ==> len(result) > 0
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, len(invites));
+  let mut i: i64 = 0;
+  while i < len(invites)
+    invariant 0 <= i && i <= len(invites) && len(ids) <= i
+    invariant i > 0 && (string_eq(invites[0].person_id, person_id) && !is_some(invites[0].project_id) && invites[0].state == InviteState::Open) ==> len(ids) > 0
+    decreases len(invites) - i
+  {
+    if string_eq(vec_get::<Invite>(invites, i).person_id, person_id) && vec_get::<Invite>(invites, i).state == InviteState::Open {
+      match vec_get::<Invite>(invites, i).project_id {
+        Some(_) => {},
+        None => {
+          let id: String = copy_text(vec_get::<Invite>(invites, i).id);
+          ids = vec_push::<String>(move ids, move id);
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return move ids;
+}
+
+pub fn device_draw(has_status: bool, created: bool, blocked: bool, warn: bool) -> DrawKind
+  ensures !has_status ==> result == DrawKind::Checking
+  ensures has_status && created && blocked ==> result == DrawKind::CreatedBlocked
+  ensures has_status && created && !blocked ==> result == DrawKind::Created
+  ensures has_status && !created && blocked ==> result == DrawKind::Blocked
+  ensures has_status && !created && !blocked && warn ==> result == DrawKind::FormWarn
+  ensures has_status && !created && !blocked && !warn ==> result == DrawKind::Form
+{
+  if !has_status { return DrawKind::Checking; }
+  if created {
+    if blocked { return DrawKind::CreatedBlocked; }
+    return DrawKind::Created;
+  }
+  if blocked { return DrawKind::Blocked; }
+  if warn { return DrawKind::FormWarn; }
+  return DrawKind::Form;
+}
