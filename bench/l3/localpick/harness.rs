@@ -113,7 +113,14 @@ type SolVec<T> = Vec<T>;
 #[cfg(pruv_llvm)]
 type SolVec<T> = sol::pruv_owned::PruvOwned<T>;
 
-fn sol_vec<T>(items: impl ExactSizeIterator<Item = T>) -> SolVec<T> {
+#[cfg(pruv_llvm)]
+use sol::pruv_owned::PruvElement as SolElement;
+#[cfg(not(pruv_llvm))]
+trait SolElement {}
+#[cfg(not(pruv_llvm))]
+impl<T> SolElement for T {}
+
+fn sol_vec<T: SolElement>(items: impl ExactSizeIterator<Item = T>) -> SolVec<T> {
     let mut out = SolVec::with_capacity(items.len());
     for item in items {
         out.push(item);

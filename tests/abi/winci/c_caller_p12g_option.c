@@ -4,6 +4,7 @@
 #include <string.h>
 
 int64_t pruv_abi_read(const pruv_element_Event *);
+int64_t pruv_abi_read_rows(const pruv_owned_v1 *);
 int64_t pruv_abi_discard(pruv_element_Event *);
 int64_t pruv_abi_overlap(uint8_t *, int64_t, const pruv_element_Event *);
 void pruv_abi_keep(pruv_element_Event *, pruv_element_Event *);
@@ -22,6 +23,13 @@ int main(int argc, char **argv) {
     e.f_latest.payload.f_ids = (pruv_owned_v1){pruv_owned_alloc_v1(2, 8, 8), 0, 2};
     e.f_flag = (pruv_option_bool){1, 1};
     if (argc > 1) {
+        if (!strcmp(argv[1], "row_utf8") || !strcmp(argv[1], "row_descriptor")) {
+            pruv_owned_v1 rows = {&e, 1, 1};
+            if (!strcmp(argv[1], "row_utf8")) *(uint8_t *)e.f_note.payload.data = 0xff;
+            else e.f_note.payload.len = 2;
+            pruv_abi_read_rows(&rows);
+            return 1;
+        }
         if (!strcmp(argv[1], "enum")) {
             e.f_kind.tag = 256;
             e.f_note.payload.len = -1; /* A tag failure precedes even an earlier descriptor load. */

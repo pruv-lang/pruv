@@ -14,7 +14,7 @@ mod sol {
 use generated::pruv_owned::PruvOwned;
 
 #[cfg(pruv_llvm)]
-fn sol_input<T>(items: impl Iterator<Item = T>) -> PruvOwned<T> {
+fn sol_input<T: generated::pruv_owned::PruvElement>(items: impl Iterator<Item = T>) -> PruvOwned<T> {
     let mut out = PruvOwned::with_capacity(items.size_hint().0);
     for item in items { out.push(item); }
     out

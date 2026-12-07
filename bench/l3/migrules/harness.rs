@@ -17,7 +17,14 @@ type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
 #[cfg(not(pruv_llvm))]
 type PortVec<T> = Vec<T>;
 
-fn port_vec<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+#[cfg(pruv_llvm)]
+use sol::pruv_owned::PruvElement as SolElement;
+#[cfg(not(pruv_llvm))]
+trait SolElement {}
+#[cfg(not(pruv_llvm))]
+impl<T> SolElement for T {}
+
+fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut out = PortVec::with_capacity(values.len());
     for value in values {
         out.push(value);

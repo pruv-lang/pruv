@@ -1020,11 +1020,9 @@ null.st.ok:
   br i1 %end.v, label %done.v, label %item.v
   item.v:
   %field.v.0 = getelementptr %pruv_t_Item, ptr %d.v, i64 %i.v, i32 0
-  call void @pruv_owned_check_v1(ptr %field.v.0, i64 1, i64 1)
   %field.v.0.v = load { ptr, i64, i64 }, ptr %field.v.0
   %field.v.0.d = extractvalue { ptr, i64, i64 } %field.v.0.v, 0
   %field.v.0.n = extractvalue { ptr, i64, i64 } %field.v.0.v, 1
-  call void @pruv_check_utf8(ptr %field.v.0.d, i64 %field.v.0.n)
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
