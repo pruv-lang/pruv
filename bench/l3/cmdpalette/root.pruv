@@ -1,0 +1,678 @@
+pub enum Section { Now, Frequent, Recent, Start, Browse, Back, Command, Set, Legacy, Session }
+pub enum Group { Go, Chat, Pane, View, Project, Settings, Help }
+pub enum PState { Top, InGroup, Legacy }
+pub enum Sel { Nothing, At(i: i64) }
+
+pub struct RawRecent { is_str: bool, s: String }
+pub struct RawCount { id: String, is_int: bool, n: i64 }
+pub struct Count { id: String, n: i64 }
+pub struct Sess { id: String, updated_ms: i64, score: Option<i64> }
+pub struct SetRow { id: String, current: bool, number: usize, score: Option<i64> }
+pub struct Cmd { id: String, group: Group, visible: bool, label_score: Option<i64>, kw_score: Option<i64> }
+pub struct Scored { id: String, score: Option<i64> }
+pub struct GroupCount { group: Group, browse: usize, legacy: usize }
+pub struct BrowseRow { group: Group, n: usize }
+pub struct TopRow { section: Section, id: String }
+pub struct TopIn { visible: Vec<String>, recent: Vec<String>, counts: Vec<Count>, attention: bool, groups: Vec<GroupCount> }
+pub struct RenderIn {
+  state: PState, group: Group, query: bool, top: Vec<TopRow>, cmds: Vec<Cmd>,
+  sets: Vec<String>, legacy: Vec<String>, sessions: Vec<String>
+}
+
+struct ScoreKey { id: String, score: i64 }
+struct SessKey { id: String, score: i64, updated_ms: i64 }
+struct SetKey { id: String, score: i64, number: usize }
+struct Freq { id: String, n: i64, recent_at: usize }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{
+  return string_from(s);
+}
+
+fn contains(ids: Vec<String>, id: str) -> bool
+  ensures len(ids) > 0 && string_eq(ids[0], id) ==> result
+{
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids)
+    invariant i > 0 ==> !string_eq(ids[0], id)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn read_recent(raw: Vec<RawRecent>, known: Vec<String>) -> Vec<String> ! alloc
+  ensures len(result) <= 50 && len(result) <= len(raw)
+  ensures len(raw) > 0 && raw[0].is_str && len(known) > 0 && string_eq(raw[0].s, known[0])
+    ==> len(result) > 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(raw) && len(out) < 50
+    invariant i <= len(raw) && len(out) <= i && len(out) <= 50
+    invariant i > 0 && raw[0].is_str && len(known) > 0 && string_eq(raw[0].s, known[0])
+      ==> len(out) > 0
+    decreases len(raw) - i
+  {
+    if vec_get::<RawRecent>(raw, i).is_str && contains(known, vec_get::<RawRecent>(raw, i).s) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<RawRecent>(raw, i).s));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn read_counts(raw: Vec<RawCount>, known: Vec<String>) -> Vec<Count> ! alloc
+  ensures len(result) <= len(raw)
+  ensures len(raw) > 0 && raw[0].is_int && raw[0].n > 0 && len(known) > 0 && string_eq(raw[0].id, known[0])
+    ==> len(result) > 0
+{
+  let mut out: Vec<Count> = vec_new::<Count>();
+  let mut i: usize = 0;
+  while i < len(raw)
+    invariant i <= len(raw) && len(out) <= i
+    invariant i > 0 && raw[0].is_int && raw[0].n > 0 && len(known) > 0 && string_eq(raw[0].id, known[0])
+      ==> len(out) > 0
+    decreases len(raw) - i
+  {
+    if vec_get::<RawCount>(raw, i).is_int && vec_get::<RawCount>(raw, i).n > 0 && contains(known, vec_get::<RawCount>(raw, i).id) {
+      out = vec_push::<Count>(move out, Count { id: copy_text(vec_get::<RawCount>(raw, i).id), n: vec_get::<RawCount>(raw, i).n });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn remember_recent(recent: Vec<String>, id: str) -> Vec<String> ! alloc
+  ensures 1 <= len(result) && len(result) <= 50
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  out = vec_push::<String>(move out, string_from(id));
+  let mut i: usize = 0;
+  while i < len(recent) && len(out) < 50
+    invariant i <= len(recent) && 1 <= len(out) && len(out) <= 50
+    decreases len(recent) - i
+  {
+    if !string_eq(vec_get::<String>(recent, i), id) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(recent, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn count_of(counts: Vec<Count>, id: str) -> Option<i64>
+  ensures len(counts) == 0 ==> !is_some(result)
+{
+  let mut i: usize = 0;
+  while i < len(counts)
+    invariant i <= len(counts)
+    decreases len(counts) - i
+  {
+    let row: ref Count = vec_get::<Count>(counts, i);
+    if string_eq(row.id, id) { return Some(row.n); }
+    i = i + 1;
+  }
+  return None;
+}
+
+pub fn bump_count(counts: Vec<Count>, id: str) -> Vec<Count> ! alloc
+  requires len(counts) <= 256
+  ensures len(counts) <= len(result) && len(result) <= len(counts) + 1
+  ensures len(counts) == 0 ==> len(result) == 1
+{
+  let old_count: Option<i64> = count_of(counts, id);
+  let mut next: i64 = 1;
+  match old_count {
+    Some(n) => {
+      next = n;
+      if n < 9223372036854775807 { next = n + 1; }
+    },
+    None => {}
+  }
+  let mut out: Vec<Count> = vec_new::<Count>();
+  let mut i: usize = 0;
+  while i < len(counts)
+    invariant i <= len(counts) && len(out) == i
+    decreases len(counts) - i
+  {
+    let row: ref Count = vec_get::<Count>(counts, i);
+    let mut n: i64 = row.n;
+    if string_eq(row.id, id) { n = next; }
+    out = vec_push::<Count>(move out, Count { id: copy_text(row.id), n: n });
+    i = i + 1;
+  }
+  match old_count {
+    Some(_) => {},
+    None => { out = vec_push::<Count>(move out, Count { id: string_from(id), n: next }); }
+  }
+  return move out;
+}
+
+fn by_session(a: SessKey, b: SessKey) -> i64 {
+  if b.score > a.score { return 1; }
+  if b.score < a.score { return -1; }
+  if b.updated_ms > a.updated_ms { return 1; }
+  if b.updated_ms < a.updated_ms { return -1; }
+  return 0;
+}
+
+pub fn session_picks(rows: Vec<Sess>, has_current: bool, current: str) -> Vec<String> ! alloc
+  ensures len(result) <= 8 && len(result) <= len(rows)
+  ensures len(rows) > 0 && (!has_current || !string_eq(rows[0].id, current))
+    && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(result) > 0
+{
+  let mut kept: Vec<SessKey> = vec_new::<SessKey>();
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(kept) <= i
+    invariant i > 0 && (!has_current || !string_eq(rows[0].id, current))
+      && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(kept) > 0
+    decreases len(rows) - i
+  {
+    if !has_current || !string_eq(vec_get::<Sess>(rows, i).id, current) {
+      match vec_get::<Sess>(rows, i).score {
+        Some(score) => {
+          if score >= 0 {
+            kept = vec_push::<SessKey>(move kept, SessKey { id: copy_text(vec_get::<Sess>(rows, i).id), score: score, updated_ms: vec_get::<Sess>(rows, i).updated_ms });
+          }
+        },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<SessKey>(inout kept, by_session);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: usize = 0;
+  while k < len(kept) && k < 8
+    invariant k <= len(kept) && len(kept) <= len(rows) && k <= 8 && len(out) == k
+    invariant len(rows) > 0 && (!has_current || !string_eq(rows[0].id, current))
+      && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(kept) > 0
+    decreases len(kept) - k
+  {
+    out = vec_push::<String>(move out, copy_text(vec_get::<SessKey>(kept, k).id));
+    k = k + 1;
+  }
+  return move out;
+}
+
+fn by_set(a: SetKey, b: SetKey) -> i64 {
+  if b.score > a.score { return 1; }
+  if b.score < a.score { return -1; }
+  if a.number > b.number { return 1; }
+  if a.number < b.number { return -1; }
+  return 0;
+}
+
+pub fn set_picks(rows: Vec<SetRow>) -> Vec<String> ! alloc
+  ensures len(result) <= len(rows)
+  ensures len(rows) > 0 && !rows[0].current && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(result) > 0
+{
+  let mut kept: Vec<SetKey> = vec_new::<SetKey>();
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(kept) <= i
+    invariant i > 0 && !rows[0].current && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(kept) > 0
+    decreases len(rows) - i
+  {
+    if !vec_get::<SetRow>(rows, i).current {
+      match vec_get::<SetRow>(rows, i).score {
+        Some(score) => {
+          if score >= 0 {
+            kept = vec_push::<SetKey>(move kept, SetKey { id: copy_text(vec_get::<SetRow>(rows, i).id), score: score, number: vec_get::<SetRow>(rows, i).number });
+          }
+        },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<SetKey>(inout kept, by_set);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: usize = 0;
+  while k < len(kept)
+    invariant k <= len(kept) && len(kept) <= len(rows) && len(out) == k
+    invariant len(rows) > 0 && !rows[0].current && is_some(rows[0].score) && some_val(rows[0].score) >= 0 ==> len(kept) > 0
+    decreases len(kept) - k
+  {
+    out = vec_push::<String>(move out, copy_text(vec_get::<SetKey>(kept, k).id));
+    k = k + 1;
+  }
+  return move out;
+}
+
+fn best_score(label: Option<i64>, keyword: Option<i64>) -> Option<i64>
+  ensures is_some(result) == ((is_some(label) && some_val(label) >= 0) || (is_some(keyword) && some_val(keyword) >= 0))
+{
+  match label {
+    Some(score) => {
+      if score >= 0 {
+        match keyword {
+          Some(other) => { if other > score { return Some(other); } },
+          None => {}
+        }
+        return Some(score);
+      }
+    },
+    None => {}
+  }
+  match keyword {
+    Some(other) => { if other >= 0 { return Some(other); } },
+    None => {}
+  }
+  return None;
+}
+
+fn by_score(a: ScoreKey, b: ScoreKey) -> i64 {
+  if b.score > a.score { return 1; }
+  if b.score < a.score { return -1; }
+  return 0;
+}
+
+pub fn matching(cmds: Vec<Cmd>) -> Vec<String> ! alloc
+  ensures len(result) <= len(cmds)
+  ensures len(cmds) > 0 && ((is_some(cmds[0].label_score) && some_val(cmds[0].label_score) >= 0)
+    || (is_some(cmds[0].kw_score) && some_val(cmds[0].kw_score) >= 0)) ==> len(result) > 0
+{
+  let mut keys: Vec<ScoreKey> = vec_new::<ScoreKey>();
+  let mut i: usize = 0;
+  while i < len(cmds)
+    invariant i <= len(cmds) && len(keys) <= i
+    invariant i > 0 && ((is_some(cmds[0].label_score) && some_val(cmds[0].label_score) >= 0)
+      || (is_some(cmds[0].kw_score) && some_val(cmds[0].kw_score) >= 0)) ==> len(keys) > 0
+    decreases len(cmds) - i
+  {
+    match best_score(vec_get::<Cmd>(cmds, i).label_score, vec_get::<Cmd>(cmds, i).kw_score) {
+      Some(score) => { keys = vec_push::<ScoreKey>(move keys, ScoreKey { id: copy_text(vec_get::<Cmd>(cmds, i).id), score: score }); },
+      None => {}
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<ScoreKey>(inout keys, by_score);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: usize = 0;
+  while k < len(keys)
+    invariant k <= len(keys) && len(keys) <= len(cmds) && len(out) == k
+    invariant len(cmds) > 0 && ((is_some(cmds[0].label_score) && some_val(cmds[0].label_score) >= 0)
+      || (is_some(cmds[0].kw_score) && some_val(cmds[0].kw_score) >= 0)) ==> len(keys) > 0
+    decreases len(keys) - k
+  {
+    out = vec_push::<String>(move out, copy_text(vec_get::<ScoreKey>(keys, k).id));
+    k = k + 1;
+  }
+  return move out;
+}
+
+fn matched(score: Option<i64>) -> bool
+  ensures result == (is_some(score) && some_val(score) >= 0)
+{
+  match score {
+    Some(value) => { return value >= 0; },
+    None => { return false; }
+  }
+}
+
+pub fn legacy_filter(rows: Vec<Scored>, query: bool) -> Vec<String> ! alloc
+  ensures len(result) <= len(rows) && (!query ==> len(result) == len(rows))
+  ensures len(rows) > 0 && (!query || (is_some(rows[0].score) && some_val(rows[0].score) >= 0))
+    ==> len(result) > 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(out) <= i && (!query ==> len(out) == i)
+    invariant i > 0 && (!query || (is_some(rows[0].score) && some_val(rows[0].score) >= 0)) ==> len(out) > 0
+    decreases len(rows) - i
+  {
+    if !query || matched(vec_get::<Scored>(rows, i).score) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<Scored>(rows, i).id));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn now_id(i: usize) -> String ! alloc
+  ensures i == 0 ==> string_eq(result, "stop-reply")
+{
+  if i == 0 { return string_from("stop-reply"); }
+  return string_from("next-attention");
+}
+
+fn start_id(i: usize) -> String ! alloc {
+  if i == 0 { return string_from("new-chat"); }
+  if i == 1 { return string_from("quick-open"); }
+  if i == 2 { return string_from("attention"); }
+  return string_from("settings");
+}
+
+fn group_id(group: Group) -> String ! alloc {
+  match group {
+    Group::Go => { return string_from("go"); },
+    Group::Chat => { return string_from("chat"); },
+    Group::Pane => { return string_from("pane"); },
+    Group::View => { return string_from("view"); },
+    Group::Project => { return string_from("project"); },
+    Group::Settings => { return string_from("settings"); },
+    Group::Help => { return string_from("help"); }
+  }
+}
+
+fn recent_position(recent: Vec<String>, id: str) -> usize {
+  let mut i: usize = 0;
+  while i < len(recent)
+    invariant i <= len(recent)
+    decreases len(recent) - i
+  {
+    if string_eq(vec_get::<String>(recent, i), id) { return i; }
+    i = i + 1;
+  }
+  return 50;
+}
+
+fn by_count(a: Freq, b: Freq) -> i64 {
+  if b.n > a.n { return 1; }
+  if b.n < a.n { return -1; }
+  if a.recent_at > b.recent_at { return 1; }
+  if a.recent_at < b.recent_at { return -1; }
+  return 0;
+}
+
+fn chosen(rows: Vec<TopRow>, before: usize, id: str) -> bool
+  requires before <= len(rows)
+  ensures before == 0 ==> !result
+{
+  let mut i: usize = 0;
+  while i < before
+    invariant i <= before
+    decreases before - i
+  {
+    if string_eq(vec_get::<TopRow>(rows, i).id, id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn top_entries(input: TopIn) -> Vec<TopRow> ! alloc
+  requires len(input.groups) <= 7
+  requires len(input.recent) <= 50
+  ensures len(result) <= 7 + len(input.groups)
+  ensures len(input.visible) > 0 && string_eq(input.visible[0], "stop-reply") ==> len(result) > 0
+{
+  let mut out: Vec<TopRow> = vec_new::<TopRow>();
+  let mut now_len: usize = 1;
+  if input.attention { now_len = 2; }
+  let mut i: usize = 0;
+  while i < now_len
+    invariant i <= now_len && len(out) <= i
+    invariant i > 0 && len(input.visible) > 0 && string_eq(input.visible[0], "stop-reply") ==> len(out) > 0
+    decreases now_len - i
+  {
+    let id: String = now_id(i);
+    if contains(input.visible, id) {
+      out = vec_push::<TopRow>(move out, TopRow { section: Section::Now, id: move id });
+    }
+    i = i + 1;
+  }
+
+  let mut keys: Vec<Freq> = vec_new::<Freq>();
+  i = 0;
+  while i < len(input.visible)
+    invariant i <= len(input.visible) && len(keys) <= i
+    decreases len(input.visible) - i
+  {
+    let id: ref str = vec_get::<String>(input.visible, i);
+    match count_of(input.counts, id) {
+      Some(n) => {
+        if n >= 2 {
+          keys = vec_push::<Freq>(move keys, Freq { id: copy_text(id), n: n, recent_at: recent_position(input.recent, id) });
+        }
+      },
+      None => {}
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<Freq>(inout keys, by_count);
+
+  let after_now: usize = len(out);
+  let mut frequent: usize = 0;
+  i = 0;
+  while i < len(keys) && frequent < 3
+    invariant i <= len(keys) && frequent <= 3 && len(out) == after_now + frequent
+    decreases len(keys) - i
+  {
+    let key: ref Freq = vec_get::<Freq>(keys, i);
+    if !chosen(out, after_now, key.id) {
+      out = vec_push::<TopRow>(move out, TopRow { section: Section::Frequent, id: copy_text(key.id) });
+      frequent = frequent + 1;
+    }
+    i = i + 1;
+  }
+
+  let after_frequent: usize = len(out);
+  let mut recent: usize = 0;
+  i = 0;
+  while i < len(input.recent) && recent < 5 - frequent
+    invariant i <= len(input.recent) && recent + frequent <= 5 && len(out) == after_frequent + recent
+    decreases len(input.recent) - i
+  {
+    let id: ref str = vec_get::<String>(input.recent, i);
+    if contains(input.visible, id) && !chosen(out, after_frequent, id) {
+      out = vec_push::<TopRow>(move out, TopRow { section: Section::Recent, id: copy_text(id) });
+      recent = recent + 1;
+    }
+    i = i + 1;
+  }
+
+  if frequent == 0 && recent == 0 {
+    let before_start: usize = len(out);
+    i = 0;
+    while i < 4
+      invariant i <= 4 && before_start <= len(out) && len(out) <= before_start + i
+      decreases 4 - i
+    {
+      let id: String = start_id(i);
+      if contains(input.visible, id) && !chosen(out, before_start, id) {
+        out = vec_push::<TopRow>(move out, TopRow { section: Section::Start, id: move id });
+      }
+      i = i + 1;
+    }
+  }
+
+  let groups: Vec<BrowseRow> = browse_counts(input.groups);
+  let before_browse: usize = len(out);
+  i = 0;
+  while i < len(groups)
+    invariant i <= len(groups) && len(out) == before_browse + i
+    decreases len(groups) - i
+  {
+    let group: Group = vec_get::<BrowseRow>(groups, i).group;
+    out = vec_push::<TopRow>(move out, TopRow { section: Section::Browse, id: group_id(group) });
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn browse_total(row: GroupCount) -> usize
+  ensures result >= row.browse
+  ensures row.group != Group::Go ==> result == row.browse
+  ensures row.legacy == 0 ==> result == row.browse
+  ensures row.group == Group::Go && row.legacy > 0 ==> result > 0
+{
+  if row.group == Group::Go {
+    let max: usize = 18446744073709551615;
+    if row.legacy <= max - row.browse { return row.browse + row.legacy; }
+    return max;
+  }
+  return row.browse;
+}
+
+pub fn browse_counts(groups: Vec<GroupCount>) -> Vec<BrowseRow> ! alloc
+  ensures len(result) <= len(groups)
+  ensures len(groups) > 0 && (groups[0].browse > 0 || (groups[0].group == Group::Go && groups[0].legacy > 0))
+    ==> len(result) > 0
+{
+  let mut out: Vec<BrowseRow> = vec_new::<BrowseRow>();
+  let mut i: usize = 0;
+  while i < len(groups)
+    invariant i <= len(groups) && len(out) <= i
+    invariant i > 0 && (groups[0].browse > 0 || (groups[0].group == Group::Go && groups[0].legacy > 0))
+      ==> len(out) > 0
+    decreases len(groups) - i
+  {
+    let row: ref GroupCount = vec_get::<GroupCount>(groups, i);
+    let n: usize = browse_total(row);
+    if n > 0 {
+      out = vec_push::<BrowseRow>(move out, BrowseRow { group: row.group, n: n });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn hidden_in_browse(id: str) -> bool {
+  return string_eq(id, "workspace-1") || string_eq(id, "workspace-2") || string_eq(id, "workspace-3")
+    || string_eq(id, "workspace-4") || string_eq(id, "workspace-5") || string_eq(id, "workspace-6")
+    || string_eq(id, "workspace-7") || string_eq(id, "workspace-8") || string_eq(id, "workspace-9")
+    || string_eq(id, "workspace-next") || string_eq(id, "workspace-previous")
+    || string_eq(id, "next-tab") || string_eq(id, "previous-tab")
+    || string_eq(id, "close-tab") || string_eq(id, "close-window")
+    || string_eq(id, "find-next") || string_eq(id, "find-previous")
+    || string_eq(id, "pane-set-1") || string_eq(id, "pane-set-2") || string_eq(id, "pane-set-3")
+    || string_eq(id, "pane-set-4") || string_eq(id, "pane-set-5") || string_eq(id, "pane-set-6")
+    || string_eq(id, "pane-set-7") || string_eq(id, "pane-set-8") || string_eq(id, "pane-set-9");
+}
+
+fn visible_commands(input: RenderIn) -> Vec<Cmd> ! alloc
+  ensures len(result) <= len(input.cmds)
+{
+  let mut out: Vec<Cmd> = vec_new::<Cmd>();
+  let mut i: usize = 0;
+  while i < len(input.cmds)
+    invariant i <= len(input.cmds) && len(out) <= i
+    decreases len(input.cmds) - i
+  {
+    let cmd: ref Cmd = vec_get::<Cmd>(input.cmds, i);
+    if cmd.visible && (input.state == PState::Top ||
+        (cmd.group == input.group && (input.query || !hidden_in_browse(cmd.id)))) {
+      out = vec_push::<Cmd>(move out, Cmd { id: copy_text(cmd.id), group: cmd.group, visible: cmd.visible,
+        label_score: cmd.label_score, kw_score: cmd.kw_score });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn append_rows(take rows: Vec<TopRow>, ids: Vec<String>, section: Section) -> Vec<TopRow> ! alloc
+  requires len(rows) <= 10000 && len(ids) <= 2000
+  ensures len(result) == len(rows) + len(ids)
+{
+  let base: usize = len(rows);
+  let mut out: Vec<TopRow> = move rows;
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(out) == base + i
+    decreases len(ids) - i
+  {
+    out = vec_push::<TopRow>(move out, TopRow { section: section, id: copy_text(vec_get::<String>(ids, i)) });
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn render_entries(input: RenderIn) -> Vec<TopRow> ! alloc
+  requires len(input.cmds) <= 2000 && len(input.sets) <= 2000 && len(input.legacy) <= 2000 && len(input.sessions) <= 2000
+  ensures input.state == PState::Top && !input.query ==> len(result) == len(input.top)
+  ensures input.state == PState::Legacy ==> len(result) == len(input.legacy) + 1
+  ensures input.state == PState::InGroup ==> len(result) >= 1
+  ensures input.state == PState::Top && input.query
+    ==> len(result) >= len(input.sets) + len(input.legacy) + len(input.sessions)
+{
+  let mut out: Vec<TopRow> = vec_new::<TopRow>();
+  if input.state == PState::Top && !input.query {
+    let mut i: usize = 0;
+    while i < len(input.top)
+      invariant i <= len(input.top) && len(out) == i
+      decreases len(input.top) - i
+    {
+      let row: ref TopRow = vec_get::<TopRow>(input.top, i);
+      out = vec_push::<TopRow>(move out, TopRow { section: row.section, id: copy_text(row.id) });
+      i = i + 1;
+    }
+    return move out;
+  }
+
+  if input.state != PState::Top {
+    out = vec_push::<TopRow>(move out, TopRow { section: Section::Back, id: string_new() });
+  }
+  if input.state == PState::Legacy {
+    return append_rows(move out, input.legacy, Section::Legacy);
+  }
+
+  let cmds: Vec<Cmd> = visible_commands(input);
+  let ids: Vec<String> = matching(cmds);
+  out = append_rows(move out, ids, Section::Command);
+  if input.state == PState::InGroup {
+    if input.group == Group::Go { out = append_rows(move out, input.legacy, Section::Legacy); }
+  } else {
+    out = append_rows(move out, input.sets, Section::Set);
+    out = append_rows(move out, input.legacy, Section::Legacy);
+    out = append_rows(move out, input.sessions, Section::Session);
+  }
+  return move out;
+}
+
+pub fn first_select(back: Vec<bool>, query: bool, state: PState) -> Sel
+  requires len(back) <= 10000
+  ensures len(back) > 0 && (!back[0] || (!query && state == PState::Top)) ==> result == Sel::At(0)
+  ensures (result == Sel::Nothing) == (len(back) == 0 || (query && (forall j in 0..i64(len(back)): back[j])))
+{
+  let mut i: usize = 0;
+  while i < len(back)
+    invariant i <= len(back)
+    invariant forall j in 0..i64(i): back[j]
+    decreases len(back) - i
+  {
+    if !vec_get::<bool>(back, i) {
+      if query || state != PState::Top { return Sel::At(i64(i)); }
+      return Sel::At(0);
+    }
+    i = i + 1;
+  }
+  if !query && len(back) > 0 { return Sel::At(0); }
+  return Sel::Nothing;
+}
+
+pub fn key_move(active: Option<i64>, length: usize, down: bool) -> Sel
+  requires length <= 10000
+  requires is_some(active) ==> 0 <= some_val(active) && some_val(active) < i64(length)
+  ensures (result == Sel::Nothing) == (length == 0)
+  ensures length > 0 && !is_some(active) ==> result == Sel::At(0)
+  ensures length > 0 && is_some(active) && down && some_val(active) + 1 < i64(length)
+    ==> result == Sel::At(some_val(active) + 1)
+  ensures length > 0 && is_some(active) && down && some_val(active) + 1 == i64(length)
+    ==> result == Sel::At(i64(length) - 1)
+  ensures length > 0 && is_some(active) && !down && some_val(active) > 0
+    ==> result == Sel::At(some_val(active) - 1)
+  ensures length > 0 && is_some(active) && !down && some_val(active) == 0
+    ==> result == Sel::At(0)
+{
+  if length == 0 { return Sel::Nothing; }
+  match active {
+    Some(i) => {
+      let at: usize = usize(i);
+      if down {
+        if at + 1 < length { return Sel::At(i64(at + 1)); }
+        return Sel::At(i64(length - 1));
+      }
+      if at > 0 { return Sel::At(i64(at - 1)); }
+    },
+    None => {}
+  }
+  return Sel::At(0);
+}
