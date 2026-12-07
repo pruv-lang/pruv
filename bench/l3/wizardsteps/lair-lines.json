@@ -1,0 +1,117 @@
+{
+  "src/renderer/remote-wizard.ts": {
+    "83:86": [
+      "export function autoPairNeeded(value: RemoteStatus, usableAddresses: number): boolean {",
+      "  if (value.state !== 'on' || value.blocked || value.controlLocked || usableAddresses < 1) return false;",
+      "  return !value.pairing || Boolean(value.pairing.ended);",
+      "}"
+    ],
+    "119:121": [
+      "const sshOn = (): boolean => sshStatus?.state === 'on' || (sshStatus?.state === 'unknown' && sshStatus.listening);",
+      "/** 켜져 있고 방화벽이 막지 않는다(옛 백엔드라 firewall 칸이 없으면 막지 않는 것으로 본다). */",
+      "const sshReady = (): boolean => sshOn() && sshStatus?.firewall !== 'blocked';"
+    ],
+    "124:127": [
+      "function blockedNetworks(): string {",
+      "  const kinds = sshStatus?.blockedProfiles?.length ? sshStatus.blockedProfiles : ['public'];",
+      "  return kinds.map(kind => kind === 'private' ? t('remote.wizard.net.private') : kind === 'domain' ? t('remote.wizard.net.domain') : t('remote.wizard.net.public')).join(', ');",
+      "}"
+    ],
+    "130:132": [
+      "function sshFirewallPassed(): boolean {",
+      "  return sshStatus?.firewall === 'blocked' ? block('server', t('remote.wizard.block.sshFirewall', { networks: blockedNetworks() })) : true;",
+      "}"
+    ],
+    "162:163": [
+      "const sshRouteSaved = (value: RemoteStatus): boolean => value.settings.cloudflare.enabled && value.settings.cloudflare.via === 'ssh';",
+      "const linkReady = (value: RemoteStatus): boolean => Boolean(value.pairing && !value.pairing.ended);"
+    ],
+    "188:200": [
+      "function tailscaleReason(phase: ReturnType<typeof tsServePhase>): string {",
+      "  switch (phase) {",
+      "    case 'missing': return t('remote.wizard.ts.missing');",
+      "    case 'stopped': return t('remote.wizard.ts.stopped');",
+      "    case 'needs-login': return t('remote.wizard.ts.needsLogin');",
+      "    case 'conflict': return t('remote.wizard.ts.conflict');",
+      "    case 'needs-machine-auth': return t('remote.wizard.ts.needsMachineAuth');",
+      "    case 'needs-approval': return t('remote.wizard.ts.needsApproval');",
+      "    case 'denied': return t('remote.wizard.ts.denied');",
+      "    case 'ready': return t('remote.wizard.ts.notOpened');",
+      "    default: return t('remote.wizard.ts.error');",
+      "  }",
+      "}"
+    ],
+    "331:334": [
+      "function wizardAddress(route: Path): string | null {",
+      "  const address = route === 'tailscale' ? tsServeAddress() : route === 'cloudflare' ? cloudflareAddress() : null;",
+      "  return address ? channelOrigin(address) : null;",
+      "}"
+    ],
+    "341:357": [
+      "function wizardLink(link: string, route: Path, known: string | null): string {",
+      "  if (route === 'ssh' || !link.includes('?')) return link;",
+      "  const at = link.indexOf('?');",
+      "  const pairs = link.slice(at + 1).split('&').filter(pair => !SSH_LINK_KEYS.includes(pair.split('=')[0] ?? ''));",
+      "  const isAddress = (pair: string): boolean => pair.startsWith('u=');",
+      "  const valueOf = (pair: string): string | null => { try { return decodeURIComponent(pair.slice(2)); } catch { return null; } };",
+      "  const tunnelOf = (pair: string): string | null => { const value = valueOf(pair); return value === null ? null : tunnelOfAddress(value); };",
+      "  const all = pairs.filter(isAddress);",
+      "  const lead = known === null ? undefined : all.find(pair => valueOf(pair) === known);",
+      "  const addresses = all.filter(pair => pair !== lead);",
+      "  const ordered = [",
+      "    ...(lead === undefined ? [] : [lead]),",
+      "    ...addresses.filter(pair => tunnelOf(pair) === route),",
+      "    ...addresses.filter(pair => tunnelOf(pair) !== route),",
+      "  ];",
+      "  return `${link.slice(0, at + 1)}${[...ordered, ...pairs.filter(pair => !isAddress(pair))].join('&')}`;",
+      "}"
+    ],
+    "363:370": [
+      "function linkUsable(value: RemoteStatus): boolean {",
+      "  if (!value.pairing || value.pairing.ended) return false;",
+      "  if (path === 'ssh') return true;",
+      "  const known = wizardAddress(path);",
+      "  const at = value.pairing.link.indexOf('?');",
+      "  const addresses = at < 0 ? [] : new URLSearchParams(value.pairing.link.slice(at + 1)).getAll('u');",
+      "  return known === null ? addresses.length > 0 : addresses.includes(known);",
+      "}"
+    ],
+    "383:392": [
+      "  let current = -1;",
+      "  const steps = done.map(([id, label, finished], index): Step => {",
+      "    if (finished) return { id, label, state: 'done', note: '' };",
+      "    if (current < 0) current = index; // 막힌 단계도 첫 미완료 단계로 센다",
+      "    if (blocked?.step === id) return { id, label, state: 'blocked', note: blocked.reason };",
+      "    return { id, label, state: 'todo', note: '' };",
+      "  });",
+      "  if (running && current >= 0) {",
+      "    const step = steps[current]!;",
+      "    step.state = 'now';"
+    ]
+  },
+  "src/remote/ssh-route.ts": {
+    "36:37": [
+      "export const SSH_LINK_KEY = { route: 's', hostKey: 'k', externalPort: 'sp', tailscalePort: 'tp' } as const;",
+      "export const SSH_LINK_KEYS: readonly string[] = Object.values(SSH_LINK_KEY);"
+    ]
+  },
+  "src/remote/shared.ts": {
+    "1146:1160": [
+      "export function channelOrigin(text: string): string | null {",
+      "  const match = /^https:\\/\\/([^/?#@\\s]+)\\/?$/i.exec(text.trim());",
+      "  if (!match) return null;",
+      "  const hostPort = /^([^:]+)(?::(\\d{1,5}))?$/.exec(match[1].toLowerCase());",
+      "  if (!hostPort) return null;",
+      "  const host = hostPort[1];",
+      "  if (host.length > 253 || !host.includes('.')) return null;",
+      "  const labels = host.split('.');",
+      "  if (!labels.every(label => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(label)) || /^\\d+$/.test(labels[labels.length - 1])) return null;",
+      "  if (hostPort[2] === undefined) return `https://${host}`;",
+      "  const port = Number(hostPort[2]);",
+      "  if (!Number.isInteger(port) || port < 1 || port > 65535) return null;",
+      "  return port === 443 ? `https://${host}` : `https://${host}:${port}`;",
+      "}",
+      ""
+    ]
+  }
+}
