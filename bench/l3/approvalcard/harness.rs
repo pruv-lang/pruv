@@ -46,12 +46,15 @@ macro_rules! remember {
 
 macro_rules! formatted_size {
     ($m:ident, $size:expr) => {{
-        let $m::Size { value, unit } = $size;
-        match unit {
-            $m::Unit::B => format!("{value}B"),
-            $m::Unit::KB => format!("{value}KB"),
-            $m::Unit::MB => format!("{}.{}MB", value / 10, value % 10),
-            $m::Unit::GB => format!("{}.{}GB", value / 10, value % 10),
+        // Unit by variant index: the rs/llvm result is the entry record sol::pruv_elements::Size with its own Unit copy.
+        let size = $size;
+        let value = size.value;
+        match size.unit as usize {
+            0 => format!("{value}B"),
+            1 => format!("{value}KB"),
+            2 => format!("{}.{}MB", value / 10, value % 10),
+            3 => format!("{}.{}GB", value / 10, value % 10),
+            unit => panic!("invalid unit {unit}"),
         }
     }};
 }
