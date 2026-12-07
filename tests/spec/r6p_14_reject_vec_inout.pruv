@@ -1,0 +1,4 @@
+// spec: R-6p-14 reject
+// a record vector crosses the host boundary by read or take, never as an inout parameter
+pub struct Item { n: i64, title: String }
+pub fn f(inout v: Vec<Item>) -> i64 { return 0; }

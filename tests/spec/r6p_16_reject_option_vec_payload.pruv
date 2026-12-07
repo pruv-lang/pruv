@@ -1,0 +1,4 @@
+// spec: R-6p-16 reject
+// an enum payload holds owned String, Vec or record values; an Option<Vec<i64>> payload is still excluded
+pub enum Reply { Empty, Ids(ids: Option<Vec<i64>>) }
+pub fn pick(n: i64) -> Reply { return Reply::Empty; }

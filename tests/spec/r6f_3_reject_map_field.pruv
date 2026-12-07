@@ -1,0 +1,4 @@
+// spec: R-6f-3 reject
+// a HashMap field of an entry result stays outside the admitted collection fields
+pub struct Reply { m: HashMap<i64, i64>, n: i64 }
+pub fn mk() -> Reply ! alloc { return Reply { m: map_new::<i64, i64>(), n: 0 }; }
