@@ -1,0 +1,12 @@
+// spec: R-6z2-5 reject
+struct Row { d: i64, id: i64, invariant d > 0 }
+fn key(e: Row) -> i64 ensures result == 1 / e.d { return 1 / e.d; }
+fn sort(inout v: Vec<Row>) -> () {
+  v.sort_by_key(key);
+}
+pub fn run() -> i64 ! alloc {
+  let mut v: Vec<Row> = vec_new::<Row>();
+  v = vec_push::<Row>(move v, Row { d: 0, id: 1 });
+  sort(inout v);
+  return len(v);
+}

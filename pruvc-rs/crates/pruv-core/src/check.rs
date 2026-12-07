@@ -9241,6 +9241,10 @@ impl Checker {
             return Err(PruvError::new("effect", line, col, "missing_effect",
                 "a comparator sort callback must have an empty effect set", ""));
         }
+        if self.invariant_owner(&elem.to_key()).is_some() {
+            return Err(terr(line, col, "callback_contract",
+                "a comparator sort callback cannot take an element type with a struct invariant: the sort does not prove it per element", ""));
+        }
         if self.sort_callbacks_with_contract.contains(&name) {
             return Err(terr(line, col, "callback_contract",
                 "a comparator sort callback must accept every element without a precondition", ""));

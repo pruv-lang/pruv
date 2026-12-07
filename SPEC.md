@@ -6763,8 +6763,8 @@ docs/RUST_PARITY_SPEC.md section 17.
   outside the host entry boundary. It has read parameters and an `i64` result. The comparator takes
   two `T` parameters and returns a negative, zero or positive value for less, equal or greater.
   The key function takes one `T`. Both have empty effects (`effect/missing_effect`) and allow every
-  argument of their parameter types (`type/callback_contract` for a refinement or a `requires` other
-  than literal `true`). An invalid callback signature gives `type/closure_kind`, and a recursive
+  argument of their parameter types (`type/callback_contract` for a refinement, a `requires` other
+  than literal `true`, or an element type with a struct invariant, which the sort does not prove per element). An invalid callback signature gives `type/closure_kind`, and a recursive
   cycle through a callback gives `type/recursive_decreases`.
   Rust uses the stable `sort_by` and `sort_by_key` methods with borrowed elements and no clones.
   The comparator must define a total order. Rust may panic if it violates that duty, which the
