@@ -1,0 +1,790 @@
+// LMAP-SP: query order, typed remote-wizard decisions, and step states.
+pub enum PairState { On, Off, Other }
+pub struct PairFacts { state: PairState, blocked: bool, control_locked: bool, pairing: bool, ended: bool }
+
+pub fn auto_pair_needed(f: PairFacts, usable: i64) -> bool
+  ensures result == (f.state == PairState::On && !f.blocked && !f.control_locked && usable >= 1 && (!f.pairing || f.ended))
+{
+  if f.state != PairState::On || f.blocked || f.control_locked || usable < 1 { return false; }
+  return !f.pairing || f.ended;
+}
+
+pub enum SshState { On, Off, Missing, Unknown }
+pub enum Firewall { Passed, Blocked, Unknown }
+pub struct SshStatus { state: SshState, listening: bool, firewall: Option<Firewall> }
+
+pub fn ssh_on(status: Option<SshStatus>) -> bool
+  ensures result == (is_some(status) && (some_val(status).state == SshState::On ||
+    (some_val(status).state == SshState::Unknown && some_val(status).listening)))
+{
+  match status {
+    Some(s) => { return s.state == SshState::On || (s.state == SshState::Unknown && s.listening); }
+    None => { return false; }
+  }
+}
+
+pub fn ssh_firewall_passed(status: Option<SshStatus>) -> bool
+  ensures result == (!is_some(status) || some_val(status).firewall != Some(Firewall::Blocked))
+{
+  match status {
+    Some(s) => { return s.firewall != Some(Firewall::Blocked); }
+    None => { return true; }
+  }
+}
+
+pub fn ssh_ready(status: Option<SshStatus>) -> bool
+  ensures result == (is_some(status) && some_val(status).firewall != Some(Firewall::Blocked) &&
+    (some_val(status).state == SshState::On || (some_val(status).state == SshState::Unknown && some_val(status).listening)))
+{
+  return ssh_on(status) && ssh_firewall_passed(status);
+}
+
+pub enum NetKind { Private, Domain, Public }
+pub struct NetRow { kind: NetKind }
+
+fn net_kind(profile: str) -> NetKind {
+  if string_eq(profile, "private") { return NetKind::Private; }
+  if string_eq(profile, "domain") { return NetKind::Domain; }
+  return NetKind::Public;
+}
+
+pub fn blocked_networks(profiles: Vec<String>) -> Vec<NetRow> ! alloc
+  requires len(profiles) <= 64
+  ensures len(profiles) > 0 ==> len(result) == len(profiles)
+  ensures len(profiles) == 0 ==> len(result) == 1 && result[0].kind == NetKind::Public
+{
+  let mut rows: Vec<NetRow> = vec_new::<NetRow>();
+  if len(profiles) == 0 {
+    rows = vec_push::<NetRow>(move rows, NetRow { kind: NetKind::Public });
+    return move rows;
+  }
+  let mut i: usize = 0;
+  while i < len(profiles)
+    invariant i <= len(profiles) && len(rows) == i
+    decreases len(profiles) - i
+  {
+    rows = vec_push::<NetRow>(move rows, NetRow { kind: net_kind(vec_get::<String>(profiles, i)) });
+    i = i + 1;
+  }
+  return move rows;
+}
+
+pub enum Path { Tailscale, Ssh, Cloudflare }
+
+pub fn ssh_route_saved(enabled: bool, via: Path) -> bool
+  ensures result == (enabled && via == Path::Ssh)
+{
+  return enabled && via == Path::Ssh;
+}
+
+pub fn link_ready(pairing: bool, ended: bool) -> bool
+  ensures result == (pairing && !ended)
+{
+  return pairing && !ended;
+}
+
+pub enum TsPhase { Missing, Stopped, NeedsLogin, Conflict, NeedsMachineAuth, NeedsApproval, Denied, Ready, On, Error }
+pub enum TsReason { Missing, Stopped, NeedsLogin, Conflict, NeedsMachineAuth, NeedsApproval, Denied, NotOpened, Error }
+
+pub fn tailscale_reason(phase: Option<TsPhase>) -> TsReason
+  ensures (phase == Some(TsPhase::Missing)) == (result == TsReason::Missing)
+  ensures (phase == Some(TsPhase::Stopped)) == (result == TsReason::Stopped)
+  ensures (phase == Some(TsPhase::NeedsLogin)) == (result == TsReason::NeedsLogin)
+  ensures (phase == Some(TsPhase::Conflict)) == (result == TsReason::Conflict)
+  ensures (phase == Some(TsPhase::NeedsMachineAuth)) == (result == TsReason::NeedsMachineAuth)
+  ensures (phase == Some(TsPhase::NeedsApproval)) == (result == TsReason::NeedsApproval)
+  ensures (phase == Some(TsPhase::Denied)) == (result == TsReason::Denied)
+  ensures (phase == Some(TsPhase::Ready)) == (result == TsReason::NotOpened)
+{
+  match phase {
+    Some(TsPhase::Missing) => { return TsReason::Missing; }
+    Some(TsPhase::Stopped) => { return TsReason::Stopped; }
+    Some(TsPhase::NeedsLogin) => { return TsReason::NeedsLogin; }
+    Some(TsPhase::Conflict) => { return TsReason::Conflict; }
+    Some(TsPhase::NeedsMachineAuth) => { return TsReason::NeedsMachineAuth; }
+    Some(TsPhase::NeedsApproval) => { return TsReason::NeedsApproval; }
+    Some(TsPhase::Denied) => { return TsReason::Denied; }
+    Some(TsPhase::Ready) => { return TsReason::NotOpened; }
+    _ => { return TsReason::Error; }
+  }
+}
+
+enum Encoding { Raw, Strict, Form }
+
+struct Hex { value: u8 }
+
+fn hex_digit(b: u8) -> Option<Hex>
+  ensures is_some(result) == ((b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102))
+  ensures !is_some(result) || some_val(result).value <= 15
+  ensures !(b >= 48 && b <= 57) || some_val(result).value == b - 48
+  ensures !(b >= 65 && b <= 70) || some_val(result).value == b - 65 + 10
+  ensures !(b >= 97 && b <= 102) || some_val(result).value == b - 97 + 10
+{
+  if b >= 48 && b <= 57 { return Some(Hex { value: b - 48 }); }
+  if b >= 65 && b <= 70 { return Some(Hex { value: b - 65 + 10 }); }
+  if b >= 97 && b <= 102 { return Some(Hex { value: b - 97 + 10 }); }
+  return None;
+}
+
+struct Octet { byte: u8, end: usize }
+
+fn octet(text: str, at: usize, hi: usize, encoding: Encoding) -> Option<Octet>
+  requires at < hi && hi <= len(text)
+  ensures !is_some(result) || (at < some_val(result).end && some_val(result).end <= hi)
+  ensures encoding != Encoding::Raw || (is_some(result) && some_val(result).end == at + 1 && i64(some_val(result).byte) == text[at])
+{
+  let byte: u8 = text[at];
+  if encoding != Encoding::Raw && byte == 37 {
+    if hi - at >= 3 {
+      if let Some(high) = hex_digit(text[at + 1]) {
+        if let Some(low) = hex_digit(text[at + 2]) {
+          return Some(Octet { byte: high.value * 16 + low.value, end: at + 3 });
+        }
+      }
+    }
+    if encoding == Encoding::Strict { return None; }
+  }
+  if encoding == Encoding::Form && byte == 43 {
+    return Some(Octet { byte: 32, end: at + 1 });
+  }
+  return Some(Octet { byte: byte, end: at + 1 });
+}
+
+struct Scalar { value: u32, end: usize }
+
+fn bad_scalar(encoding: Encoding, end: usize) -> Option<Scalar>
+  ensures is_some(result) == (encoding != Encoding::Strict)
+  ensures !is_some(result) || (some_val(result).end == end && some_val(result).value == 65533)
+{
+  if encoding == Encoding::Strict { return None; }
+  return Some(Scalar { value: 65533, end: end });
+}
+
+// Form decoding replaces the longest prefix of a potentially valid scalar.
+fn scalar(text: str, at: usize, hi: usize, encoding: Encoding) -> Option<Scalar>
+  requires at < hi && hi <= len(text)
+  ensures !is_some(result) || (at < some_val(result).end && some_val(result).end <= hi)
+{
+  let Some(first) = octet(text, at, hi, encoding) else { return None; };
+  let b: u8 = first.byte;
+  let mut end: usize = first.end;
+  if b < 128 { return Some(Scalar { value: u32(b), end: end }); }
+  let mut value: u32 = 0;
+  let mut remaining: usize = 0;
+  if b >= 194 && b <= 223 {
+    value = u32(b - 192);
+    remaining = 1;
+  } else if b >= 224 && b <= 239 {
+    value = u32(b - 224);
+    remaining = 2;
+  } else if b >= 240 && b <= 244 {
+    value = u32(b - 240);
+    remaining = 3;
+  } else {
+    return bad_scalar(encoding, end);
+  }
+  let mut i: usize = 0;
+  while i < remaining
+    invariant at < end && end <= hi
+    invariant i <= remaining && remaining <= 3
+    invariant (i == 0 ==> value <= 31) && (i == 1 ==> value <= 2047)
+    invariant (i == 2 ==> value <= 131071) && (i == 3 ==> value <= 8388607)
+    decreases remaining - i
+  {
+    if end == hi { return bad_scalar(encoding, end); }
+    let Some(next) = octet(text, end, hi, encoding) else { return None; };
+    let c: u8 = next.byte;
+    if c < 128 || c > 191 || (i == 0 &&
+        ((b == 224 && c < 160) || (b == 237 && c > 159) ||
+         (b == 240 && c < 144) || (b == 244 && c > 143))) {
+      return bad_scalar(encoding, end);
+    }
+    value = value * 64 + u32(c - 128);
+    end = next.end;
+    i = i + 1;
+  }
+  return Some(Scalar { value: value, end: end });
+}
+
+fn decoded_equals(text: str, lo: usize, hi: usize, encoding: Encoding, known: str) -> bool
+  requires lo <= hi && hi <= len(text)
+  ensures (lo == hi || len(known) == 0) ==> result == (lo == hi && len(known) == 0)
+{
+  let mut i: usize = lo;
+  let mut j: usize = 0;
+  while i < hi && j < len(known)
+    invariant lo <= i && i <= hi && j <= len(known)
+    invariant (lo == hi || len(known) == 0) ==> i == lo && j == 0
+    decreases hi - i
+  {
+    let Some(left) = scalar(text, i, hi, encoding) else { return false; };
+    let Some(right) = scalar(known, j, len(known), Encoding::Raw) else { return false; };
+    if left.value != right.value { return false; }
+    i = left.end;
+    j = right.end;
+  }
+  return i == hi && j == len(known);
+}
+
+// Returns the delimiter position, or the end of the scanned span.
+fn scan_to(text: str, lo: usize, hi: usize, byte: u8) -> usize
+  requires lo <= hi && hi <= len(text)
+  ensures lo <= result && result <= hi
+  ensures result == hi || text[result] == i64(byte)
+  ensures forall k in i64(lo)..i64(result): text[k] != i64(byte)
+{
+  let mut i: usize = lo;
+  while i < hi && text[i] != byte
+    invariant lo <= i && i <= hi
+    invariant forall k in i64(lo)..i64(i): text[k] != i64(byte)
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn is_address(text: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(text)
+  ensures result == (hi - lo >= 2 && text[lo] == 117 && text[lo + 1] == 61)
+{
+  return hi - lo >= 2 && text[lo] == 117 && text[lo + 1] == 61;
+}
+
+// SSH_LINK_KEYS from Lair src/remote/ssh-route.ts:36–37.
+fn is_ssh_key(text: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= len(text)
+  requires is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+{
+  let end: usize = scan_to(text, lo, hi, 61);
+  let key: ref str = subview(text, lo, end);
+  return string_eq(key, "s") || string_eq(key, "k") || string_eq(key, "sp") || string_eq(key, "tp");
+}
+
+pub enum Tunnel { Tailscale, Cloudflare, Neither }
+pub struct TunnelRow { kind: Tunnel }
+
+fn on_route(kind: Tunnel, route: Path) -> bool
+  ensures result == ((kind == Tunnel::Tailscale && route == Path::Tailscale) ||
+    (kind == Tunnel::Cloudflare && route == Path::Cloudflare))
+{
+  return (kind == Tunnel::Tailscale && route == Path::Tailscale) ||
+    (kind == Tunnel::Cloudflare && route == Path::Cloudflare);
+}
+
+enum Bucket { SameRoute, OtherRoute, Parameters }
+struct Span { lo: usize, hi: usize }
+
+fn lead_of(link: str, query: usize, known: str) -> Option<Span>
+  requires query <= len(link) && is_char_boundary(link, i64(query))
+  ensures !is_some(result) || (query <= some_val(result).lo && some_val(result).lo < some_val(result).hi &&
+    some_val(result).hi <= len(link) &&
+    is_char_boundary(link, i64(some_val(result).lo)) && is_char_boundary(link, i64(some_val(result).hi)))
+{
+  let mut lo: usize = query;
+  while lo <= len(link)
+    invariant query <= lo && lo <= len(link) + 1
+    invariant lo > len(link) || is_char_boundary(link, i64(lo))
+    decreases len(link) + 1 - i64(lo)
+  {
+    let hi: usize = scan_to(link, lo, len(link), 38);
+    if is_address(link, lo, hi) && decoded_equals(link, lo + 2, hi, Encoding::Strict, known) {
+      return Some(Span { lo: lo, hi: hi });
+    }
+    lo = hi + 1;
+  }
+  return None;
+}
+
+fn repeats_lead(link: str, lo: usize, hi: usize, lead: Option<Span>) -> bool
+  requires !is_some(lead) || (some_val(lead).lo < some_val(lead).hi &&
+    some_val(lead).hi <= len(link) &&
+    is_char_boundary(link, i64(some_val(lead).lo)) && is_char_boundary(link, i64(some_val(lead).hi)))
+  requires lo <= hi && hi <= len(link)
+  requires is_char_boundary(link, i64(lo)) && is_char_boundary(link, i64(hi))
+{
+  match lead {
+    Some(span) => {
+      let left: ref str = subview(link, lo, hi);
+      let right: ref str = subview(link, span.lo, span.hi);
+      return string_eq(left, right);
+    }
+    None => { return false; }
+  }
+}
+
+fn append_bucket(take out: String, link: str, query: usize, route: Path, lead: Option<Span>,
+    tunnels: Vec<TunnelRow>, bucket: Bucket) -> String ! alloc
+  requires query <= len(link) && is_char_boundary(link, i64(query))
+  requires !is_some(lead) || (some_val(lead).lo < some_val(lead).hi &&
+    some_val(lead).hi <= len(link) &&
+    is_char_boundary(link, i64(some_val(lead).lo)) && is_char_boundary(link, i64(some_val(lead).hi)))
+  requires len(link) <= 4096 && len(out) <= 16384
+  ensures len(out) <= len(result) && len(result) <= len(out) + len(link) + 1 - i64(query)
+  ensures forall k in 0..len(out): result[k] == out[k]
+{
+  let mut builder: String = move out;
+  let mut lo: usize = query;
+  let mut address: usize = 0;
+  let mut separate: bool = len(builder) > query;
+  while lo <= len(link)
+    invariant query <= lo && lo <= len(link) + 1
+    invariant lo > len(link) || is_char_boundary(link, i64(lo))
+    invariant address <= lo - query
+    invariant len(out) <= len(builder) && len(builder) <= len(out) + i64(lo) - i64(query)
+    invariant forall k in 0..len(out): builder[k] == out[k]
+    decreases len(link) + 1 - i64(lo)
+  {
+    let hi: usize = scan_to(link, lo, len(link), 38);
+    let mut keep: bool = false;
+    if is_address(link, lo, hi) {
+      if bucket != Bucket::Parameters && !repeats_lead(link, lo, hi, lead) {
+        let same: bool = address < len(tunnels) && on_route(vec_get::<TunnelRow>(tunnels, address).kind, route);
+        keep = same == (bucket == Bucket::SameRoute);
+      }
+      address = address + 1;
+    } else if bucket == Bucket::Parameters && !is_ssh_key(link, lo, hi) {
+      keep = true;
+    }
+    if keep {
+      if separate { builder = string_push_char(move builder, '&'); }
+      builder = string_push_str(move builder, subview(link, lo, hi));
+      separate = true;
+    }
+    lo = hi + 1;
+  }
+  return move builder;
+}
+
+pub fn wizard_link(link: str, route: Path, known: Option<String>, tunnels: Vec<TunnelRow>) -> String ! alloc
+  requires len(link) <= 4096 && len(tunnels) <= 64
+  ensures (route == Path::Ssh || (forall i in 0..len(link): link[i] != 63)) ==>
+    (len(result) == len(link) && (forall i in 0..len(link): result[i] == link[i]))
+  ensures len(link) > 0 ==> len(result) > 0 && result[0] == link[0]
+{
+  let at: usize = scan_to(link, 0, len(link), 63);
+  if route == Path::Ssh || at == len(link) { return string_from(link); }
+  let query: usize = at + 1;
+  let mut out: String = string_with_capacity(len(link));
+  out = string_push_str(move out, subview(link, 0, query));
+  let mut lead: Option<Span> = None;
+  match known {
+    Some(address) => { lead = lead_of(link, query, address); }
+    None => {}
+  }
+  if let Some(span) = lead {
+    out = string_push_str(move out, subview(link, span.lo, span.hi));
+  }
+  out = append_bucket(move out, link, query, route, lead, tunnels, Bucket::SameRoute);
+  out = append_bucket(move out, link, query, route, lead, tunnels, Bucket::OtherRoute);
+  return append_bucket(move out, link, query, route, lead, tunnels, Bucket::Parameters);
+}
+
+fn has_address(link: str, query: usize, known: Option<String>) -> bool
+  requires query <= len(link)
+  ensures query == len(link) ==> !result
+{
+  let mut lo: usize = query;
+  // URLSearchParams removes one leading '?' from its input.
+  if lo < len(link) && link[lo] == 63 { lo = lo + 1; }
+  while lo < len(link)
+    invariant query <= lo && lo <= len(link) + 1
+    decreases len(link) + 1 - i64(lo)
+  {
+    let hi: usize = scan_to(link, lo, len(link), 38);
+    let eq: usize = scan_to(link, lo, hi, 61);
+    if decoded_equals(link, lo, eq, Encoding::Form, "u") {
+      match known {
+        None => { return true; }
+        Some(address) => {
+          let mut value: usize = hi;
+          if eq < hi { value = eq + 1; }
+          if decoded_equals(link, value, hi, Encoding::Form, address) { return true; }
+        }
+      }
+    }
+    lo = hi + 1;
+  }
+  return false;
+}
+
+pub fn link_usable(pairing: bool, ended: bool, route: Path, known: Option<String>, link: str) -> bool
+  requires len(link) <= 4096
+  ensures (!pairing || ended) ==> !result
+  ensures (route == Path::Ssh) ==> result == (pairing && !ended)
+  ensures (route != Path::Ssh && (forall i in 0..len(link): link[i] != 63)) ==> !result
+{
+  if !link_ready(pairing, ended) { return false; }
+  if route == Path::Ssh { return true; }
+  let at: usize = scan_to(link, 0, len(link), 63);
+  if at == len(link) { return false; }
+  return has_address(link, at + 1, known);
+}
+
+pub enum StepId { Server, Door, Link, TsOn, TsOpen, CfBin, CfLogin, CfCreate, CfToken, CfDoor, CfRun, CfCheck }
+pub enum StepState { Done, Now, Blocked, Todo }
+pub struct StepRow { id: StepId, done: bool }
+pub struct StepOut { id: StepId, state: StepState }
+
+fn step_state(row: StepRow, blocked: Option<StepId>, now: bool) -> StepState
+  ensures row.done ==> result == StepState::Done
+  ensures (!row.done && now) ==> result == StepState::Now
+  ensures (!row.done && !now && blocked == Some(row.id)) ==> result == StepState::Blocked
+  ensures (!row.done && !now && blocked != Some(row.id)) ==> result == StepState::Todo
+{
+  if row.done { return StepState::Done; }
+  if now { return StepState::Now; }
+  if blocked == Some(row.id) { return StepState::Blocked; }
+  return StepState::Todo;
+}
+
+struct Index { value: usize }
+
+pub fn steps_of(rows: Vec<StepRow>, blocked: Option<StepId>, running: bool) -> Vec<StepOut> ! alloc
+  requires len(rows) <= 12
+  ensures len(result) == len(rows)
+  ensures forall k in 0..len(rows): result[k].id == rows[k].id && (result[k].state == StepState::Done) == rows[k].done
+{
+  let mut out: Vec<StepOut> = vec_new::<StepOut>();
+  let mut current: Option<Index> = None;
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(out) == i
+    invariant forall k in 0..i64(i): out[k].id == rows[k].id && (out[k].state == StepState::Done) == rows[k].done
+    decreases len(rows) - i
+  {
+    let row: StepRow = vec_get::<StepRow>(rows, i);
+    let mut now: bool = false;
+    match current {
+      Some(first) => { now = running && first.value == i; }
+      None => {
+        if !row.done {
+          current = Some(Index { value: i });
+          now = running;
+        }
+      }
+    }
+    let state: StepState = step_state(row, blocked, now);
+    out = vec_push::<StepOut>(move out, StepOut { id: row.id, state: state });
+    i = i + 1;
+  }
+  return move out;
+}
+
+// channel_origin and its private helpers, verbatim from bench/l3/origins.
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+fn is_digit(b: i64) -> bool
+  ensures result == (b >= 48 && b <= 57)
+{
+  return b >= 48 && b <= 57;
+}
+
+// [a-z0-9] after ASCII lowering
+fn is_alnum(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// ASCII toLowerCase of one byte (KD-1)
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if is_upper(b) {
+    return b + 32;
+  }
+  return b;
+}
+
+// lower(a) == b, for contracts
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+
+// one byte of [^/?#@\s] (ASCII \s, KD-1)
+fn is_auth(b: i64) -> bool
+  ensures result == (b != 47 && b != 63 && b != 35 && b != 64 && !(b == 32 || (b >= 9 && b <= 13)))
+{
+  return b != 47 && b != 63 && b != 35 && b != 64 && !is_space(b);
+}
+
+// ---------------------------------------------------------------- shared helpers
+// text.trim(): first kept byte
+fn trim_lo(t: str) -> i64
+  ensures 0 <= result && result <= len(t)
+  ensures forall q in 0..result: is_space(t[q])
+  ensures result == len(t) || !is_space(t[result])
+{
+  let n: i64 = len(t);
+  let mut lo: i64 = 0;
+  while lo < n && is_space(t[lo])
+    invariant 0 <= lo && lo <= n
+    invariant forall q in 0..lo: is_space(t[q])
+    decreases n - lo
+  {
+    lo = lo + 1;
+  }
+  return lo;
+}
+
+// text.trim(): end of the kept bytes (>= lo)
+fn trim_hi(t: str, lo: i64) -> i64
+  requires 0 <= lo && lo <= len(t)
+  ensures lo <= result && result <= len(t)
+  ensures forall q in result..len(t): is_space(t[q])
+  ensures result == lo || !is_space(t[result - 1])
+{
+  let mut hi: i64 = len(t);
+  while hi > lo && is_space(t[hi - 1])
+    invariant lo <= hi && hi <= len(t)
+    invariant forall q in hi..len(t): is_space(t[q])
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+// t[i..i + len(lit)] equals lit after ASCII lowering (`/i` on a lower-case literal)
+fn eq_ci(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[i + q], lit[q])))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: lower_is(t[i + q], lit[q])
+    decreases m - k
+  {
+    if lower(t[i + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `\d{1,5}` on t[a..b] read as a number, or -1
+fn port_digits(t: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result >= -1 && result <= 99999
+  ensures (result == -1) == !(b - a >= 1 && b - a <= 5 && (forall q in a..b: is_digit(t[q])))
+{
+  if b - a < 1 || b - a > 5 {
+    return -1;
+  }
+  let mut v: i64 = 0;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= k && k <= b
+    invariant forall q in a..k: is_digit(t[q])
+    invariant (k - a == 0 && v == 0) || (k - a == 1 && v >= 0 && v <= 9) || (k - a == 2 && v >= 0 && v <= 99) || (k - a == 3 && v >= 0 && v <= 999) || (k - a == 4 && v >= 0 && v <= 9999) || (k - a == 5 && v >= 0 && v <= 99999)
+    decreases b - k
+  {
+    if !is_digit(t[k]) {
+      return -1;
+    }
+    v = v * 10 + (t[k] - 48);
+    k = k + 1;
+  }
+  return v;
+}
+
+// s + t[lo..hi] with A-Z lowered (ASCII toLowerCase, KD-1)
+fn push_lower(take s: String, t: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(t) && len(s) + (hi - lo) <= 1073741824
+  requires lo == 0 || t[lo - 1] < 128
+  requires hi == len(t) || t[hi] < 128
+  ensures len(result) == len(s) + (hi - lo)
+  ensures forall q in 0..len(s): result[q] == s[q]
+{
+  let mut out: String = move s;
+  let mut j: i64 = lo;
+  while j < hi
+    invariant lo <= j && j <= hi
+    invariant j == lo || t[j - 1] < 128 || j == hi || t[j] < 128
+    invariant len(out) == len(s) + (j - lo)
+    invariant forall q in 0..len(s): out[q] == s[q]
+    decreases hi - j
+  {
+    if is_upper(t[j]) {
+      out = string_push_char(move out, lower(t[j]));
+      j = j + 1;
+    } else {
+      let r: i64 = j;
+      while j < hi && !is_upper(t[j])
+        invariant r <= j && j <= hi && (r == lo || t[r - 1] < 128 || t[r] < 128)
+        decreases hi - j
+      {
+        j = j + 1;
+      }
+      out = string_push_str(move out, subview(t, r, j));
+    }
+  }
+  return move out;
+}
+
+// `${scheme}${host.toLowerCase()}` plus `:${port}` unless port == dflt (-1: no port)
+fn origin_text(scheme: str, t: str, a: i64, b: i64, port: i64, dflt: i64) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(t) && len(scheme) <= 16 && b - a <= 1048576
+  requires a == 0 || t[a - 1] < 128
+  requires b == len(t) || t[b] < 128
+  requires port >= -1 && port <= 99999
+  ensures len(result) >= len(scheme) + (b - a)
+  ensures forall q in 0..len(scheme): result[q] == scheme[q]
+  ensures (port != -1 && port != dflt) || len(result) == len(scheme) + (b - a)
+  ensures len(result) <= len(scheme) + (b - a) + 6
+{
+  let mut s: String = string_with_capacity(len(scheme) + (b - a) + 6);
+  s = string_push_str(move s, scheme);
+  s = push_lower(move s, t, a, b);
+  if port != -1 && port != dflt {
+    s = string_push_char(move s, 58);
+    s = string_push_int(move s, port);
+  }
+  return move s;
+}
+
+// ---------------------------------------------------------------- channelOrigin
+// one label of host.split('.'): /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/ after lowering
+fn label_ok(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result == (b - a >= 1 && b - a <= 63 && is_alnum(t[a]) && is_alnum(t[b - 1])
+    && (forall q in a + 1..b - 1: is_alnum(t[q]) || t[q] == 45))
+{
+  if b - a < 1 || b - a > 63 || !is_alnum(t[a]) || !is_alnum(t[b - 1]) {
+    return false;
+  }
+  let mut k: i64 = a + 1;
+  while k < b - 1
+    invariant a + 1 <= k && k <= b - 1 + 1 && (k <= b - 1 || b - a == 1)
+    invariant forall q in a + 1..k: is_alnum(t[q]) || t[q] == 45
+    decreases b - k
+  {
+    if !is_alnum(t[k]) && t[k] != 45 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// host.length <= 253, host.includes('.'), every label ok, last label not /^\d+$/. Only facts on the first and last
+// byte are pinned (no per-label facts, LG-14 / LMAPV note).
+fn host_ok(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures !result || (b - a >= 3 && b - a <= 253 && is_alnum(t[a]) && is_alnum(t[b - 1]))
+  ensures !result || (forall q in a..b: t[q] < 128)
+{
+  if b - a > 253 {
+    return false;
+  }
+  let mut dots: i64 = 0;
+  let mut start: i64 = a;
+  let mut k: i64 = a;
+  while k < b
+    invariant a <= start && start <= k && k <= b
+    invariant dots >= 0 && dots <= k - a && (dots == 0 || start >= a + 2)
+    invariant start == a || t[start - 1] == 46
+    invariant start == a || is_alnum(t[a])
+    invariant forall q in a..start: t[q] < 128
+    decreases b - k
+  {
+    if t[k] == 46 {
+      if !label_ok(t, start, k) {
+        return false;
+      }
+      dots = dots + 1;
+      start = k + 1;
+    }
+    k = k + 1;
+  }
+  if dots == 0 || !label_ok(t, start, b) {
+    return false;
+  }
+  let mut j: i64 = start;
+  while j < b
+    invariant start <= j && j <= b
+    decreases b - j
+  {
+    if !is_digit(t[j]) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+pub fn channel_origin(text: str) -> Option<String> ! alloc
+  requires len(text) <= 1048576
+  ensures !is_some(result) || (len(some_val(result)) >= 11 && len(some_val(result)) <= 8 + 253 + 6)
+  ensures !is_some(result) || (some_val(result)[0] == 104 && some_val(result)[1] == 116 && some_val(result)[2] == 116
+    && some_val(result)[3] == 112 && some_val(result)[4] == 115 && some_val(result)[5] == 58
+    && some_val(result)[6] == 47 && some_val(result)[7] == 47)
+  ensures !(len(text) >= 5 && text[0] == 104 && text[4] == 58) || !is_some(result)
+{
+  let lo: i64 = trim_lo(text);
+  let hi: i64 = trim_hi(text, lo);
+  // /^https:\/\/([^/?#@\s]+)\/?$/i
+  if !eq_ci(text, lo, "https://") {
+    return None;
+  }
+  let p: i64 = lo + 8;
+  let mut e: i64 = hi;
+  if e > p && text[e - 1] == 47 {
+    e = e - 1;
+  }
+  if e == p {
+    return None;
+  }
+  let mut c: i64 = -1;
+  let mut k: i64 = p;
+  while k < e
+    invariant p <= k && k <= e
+    invariant c == -1 || (p <= c && c < k && text[c] == 58)
+    decreases e - k
+  {
+    if !is_auth(text[k]) {
+      return None;
+    }
+    if c == -1 && text[k] == 58 {
+      c = k;
+    }
+    k = k + 1;
+  }
+  // /^([^:]+)(?::(\d{1,5}))?$/
+  let mut port: i64 = -1;
+  let mut h: i64 = e;
+  if c != -1 {
+    port = port_digits(text, c + 1, e);
+    if port == -1 {
+      return None;
+    }
+    h = c;
+  }
+  if h == p || !host_ok(text, p, h) {
+    return None;
+  }
+  if port != -1 && (port < 1 || port > 65535) {
+    return None;
+  }
+  return Some(origin_text("https://", text, p, h, port, 443));
+}
+

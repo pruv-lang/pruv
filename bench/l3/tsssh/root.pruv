@@ -1,0 +1,376 @@
+pub enum TsPhase { Missing, Stopped, NeedsLogin, NeedsMachineAuth, NeedsApproval, Conflict, Denied, Ready, On, Error }
+pub enum Kind { Approval, Login, MachineAuth, App, Missing }
+pub enum Goal { Approval, Running }
+pub enum Owner { Serve, Wizard, Connect, Again }
+pub enum Reopen { ApprovalReopen, ApprovalOpen, LoginReopen, LoginOpen, OpenAdmin, Download, Nothing }
+pub struct ServeState { phase: TsPhase, https_allowed: Option<bool> }
+pub struct WaitKey { job: i64, owner: Owner, kind: Kind, expired: bool, opened: bool }
+pub enum SshErr { Register, Auth, Hostkey, Refused, Timeout, Forward, Negotiate, NoPort, ForbiddenPort, Invalid, Unavailable, Cancelled, KeyInstall, MissingSsh, Busy, Other }
+pub enum SshLine { Ready, Starting, Retrying, Closed, Failed(reason: SshErr) }
+pub enum LinkState { Ready, Starting, Retrying, Closed, Failed, Other }
+pub enum Phase { Idle, Password, Hostkey }
+
+pub fn is_ts_human(phase: Option<TsPhase>) -> bool
+    ensures result == (phase == Some(TsPhase::Missing) || phase == Some(TsPhase::Stopped) || phase == Some(TsPhase::NeedsLogin) || phase == Some(TsPhase::NeedsMachineAuth))
+{
+    return phase == Some(TsPhase::Missing) || phase == Some(TsPhase::Stopped) ||
+        phase == Some(TsPhase::NeedsLogin) || phase == Some(TsPhase::NeedsMachineAuth);
+}
+
+fn fold_ascii(byte: u8) -> u8
+    ensures byte >= 65 && byte <= 90 ==> i64(result) == i64(byte) + 32
+    ensures byte < 65 || byte > 90 ==> result == byte
+{
+    if byte >= 65 && byte <= 90 { return byte + 32; }
+    return byte;
+}
+
+fn ascii_at(text: str, start: usize, lower: str) -> bool
+    requires start <= len(text) && len(lower) <= len(text) - start
+    ensures result == (forall i in 0..len(lower): ((text[start + usize(i)] < 65 || text[start + usize(i)] > 90) && text[start + usize(i)] == lower[i]) || (text[start + usize(i)] >= 65 && text[start + usize(i)] <= 90 && text[start + usize(i)] + 32 == lower[i]))
+{
+    let mut i: usize = 0;
+    while i < len(lower)
+      invariant i <= len(lower)
+      invariant forall j in 0..i64(i): ((text[start + usize(j)] < 65 || text[start + usize(j)] > 90) && text[start + usize(j)] == lower[j]) || (text[start + usize(j)] >= 65 && text[start + usize(j)] <= 90 && text[start + usize(j)] + 32 == lower[j])
+      decreases len(lower) - i
+    {
+        if fold_ascii(u8(text[start + i])) != u8(lower[i]) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn is_ts_net(host: str) -> bool
+    ensures result == (len(host) >= 7 &&
+        host[len(host) - 7] == 46 &&
+        (host[len(host) - 6] == 116 || host[len(host) - 6] == 84) &&
+        (host[len(host) - 5] == 115 || host[len(host) - 5] == 83) &&
+        host[len(host) - 4] == 46 &&
+        (host[len(host) - 3] == 110 || host[len(host) - 3] == 78) &&
+        (host[len(host) - 2] == 101 || host[len(host) - 2] == 69) &&
+        (host[len(host) - 1] == 116 || host[len(host) - 1] == 84))
+{
+    let n: usize = len(host);
+    return n >= 7 && ascii_at(host, n - 7, ".ts.net");
+}
+
+fn owner_text(owner: Owner) -> str
+    ensures 7 <= len(result) && len(result) <= 9
+    ensures owner == Owner::Serve ==> string_eq(result, ":serve:")
+    ensures owner == Owner::Wizard ==> string_eq(result, ":wizard:")
+    ensures owner == Owner::Connect ==> string_eq(result, ":connect:")
+    ensures owner == Owner::Again ==> string_eq(result, ":again:")
+{
+    match owner {
+        Owner::Serve => { return ":serve:"; }
+        Owner::Wizard => { return ":wizard:"; }
+        Owner::Connect => { return ":connect:"; }
+        Owner::Again => { return ":again:"; }
+    }
+}
+
+fn kind_text(kind: Kind) -> str
+    ensures 4 <= len(result) && len(result) <= 13
+    ensures kind == Kind::Approval ==> string_eq(result, "approval:")
+    ensures kind == Kind::Login ==> string_eq(result, "login:")
+    ensures kind == Kind::MachineAuth ==> string_eq(result, "machine-auth:")
+    ensures kind == Kind::App ==> string_eq(result, "app:")
+    ensures kind == Kind::Missing ==> string_eq(result, "missing:")
+{
+    match kind {
+        Kind::Approval => { return "approval:"; }
+        Kind::Login => { return "login:"; }
+        Kind::MachineAuth => { return "machine-auth:"; }
+        Kind::App => { return "app:"; }
+        Kind::Missing => { return "missing:"; }
+    }
+}
+
+pub fn kind_of_phase(phase: TsPhase) -> Option<Kind>
+    ensures phase == TsPhase::NeedsLogin ==> result == Some(Kind::Login)
+    ensures phase == TsPhase::NeedsMachineAuth ==> result == Some(Kind::MachineAuth)
+    ensures phase == TsPhase::Missing ==> result == Some(Kind::Missing)
+    ensures phase != TsPhase::NeedsLogin && phase != TsPhase::NeedsMachineAuth && phase != TsPhase::Missing ==> !is_some(result)
+{
+    match phase {
+        TsPhase::NeedsLogin => { return Some(Kind::Login); }
+        TsPhase::NeedsMachineAuth => { return Some(Kind::MachineAuth); }
+        TsPhase::Missing => { return Some(Kind::Missing); }
+        _ => { return None; }
+    }
+}
+
+pub fn settled_by(goal: Goal, state: ServeState) -> bool
+    ensures goal == Goal::Approval ==> result == (state.https_allowed == Some(true) || state.phase == TsPhase::On)
+    ensures goal == Goal::Running ==> result == (state.phase == TsPhase::Ready || state.phase == TsPhase::On || state.phase == TsPhase::Conflict || state.phase == TsPhase::NeedsApproval || state.phase == TsPhase::Denied)
+{
+    if goal == Goal::Approval {
+        return state.https_allowed == Some(true) || state.phase == TsPhase::On;
+    }
+    return state.phase == TsPhase::Ready || state.phase == TsPhase::On ||
+        state.phase == TsPhase::Conflict || state.phase == TsPhase::NeedsApproval ||
+        state.phase == TsPhase::Denied;
+}
+
+pub fn reopen_of(kind: Kind, opened: bool) -> Reopen
+    ensures kind == Kind::Approval && opened ==> result == Reopen::ApprovalReopen
+    ensures kind == Kind::Approval && !opened ==> result == Reopen::ApprovalOpen
+    ensures kind == Kind::Login && opened ==> result == Reopen::LoginReopen
+    ensures kind == Kind::Login && !opened ==> result == Reopen::LoginOpen
+    ensures kind == Kind::MachineAuth ==> result == Reopen::OpenAdmin
+    ensures kind == Kind::Missing ==> result == Reopen::Download
+    ensures kind == Kind::App ==> result == Reopen::Nothing
+{
+    match kind {
+        Kind::Approval => {
+            if opened { return Reopen::ApprovalReopen; }
+            return Reopen::ApprovalOpen;
+        }
+        Kind::Login => {
+            if opened { return Reopen::LoginReopen; }
+            return Reopen::LoginOpen;
+        }
+        Kind::MachineAuth => { return Reopen::OpenAdmin; }
+        Kind::Missing => { return Reopen::Download; }
+        Kind::App => { return Reopen::Nothing; }
+    }
+}
+
+fn error_code(value: str) -> SshErr
+    ensures (result == SshErr::Register) == (len(value) >= 9 && (value[0] == 114 && value[1] == 101 && value[2] == 103 && value[3] == 105 && value[4] == 115 && value[5] == 116 && value[6] == 101 && value[7] == 114 && value[8] == 58))
+    ensures (result == SshErr::Auth) == string_eq(value, "auth")
+    ensures (result == SshErr::Hostkey) == string_eq(value, "hostkey")
+    ensures (result == SshErr::Refused) == string_eq(value, "refused")
+    ensures (result == SshErr::Timeout) == string_eq(value, "timeout")
+    ensures (result == SshErr::Forward) == string_eq(value, "forward")
+    ensures (result == SshErr::Negotiate) == string_eq(value, "negotiate")
+    ensures (result == SshErr::NoPort) == string_eq(value, "no-port")
+    ensures (result == SshErr::ForbiddenPort) == string_eq(value, "forbidden-remote-port")
+    ensures (result == SshErr::Invalid) == string_eq(value, "invalid")
+    ensures (result == SshErr::Unavailable) == string_eq(value, "unavailable")
+    ensures (result == SshErr::Cancelled) == string_eq(value, "cancelled")
+    ensures (result == SshErr::KeyInstall) == string_eq(value, "key-install-failed")
+    ensures (result == SshErr::MissingSsh) == string_eq(value, "missing-ssh")
+    ensures (result == SshErr::Busy) == string_eq(value, "busy")
+{
+    if len(value) >= 9 && eq_range(value, 0, "register:", 0, 9) { return SshErr::Register; }
+    if string_eq(value, "auth") { return SshErr::Auth; }
+    if string_eq(value, "hostkey") { return SshErr::Hostkey; }
+    if string_eq(value, "refused") { return SshErr::Refused; }
+    if string_eq(value, "timeout") { return SshErr::Timeout; }
+    if string_eq(value, "forward") { return SshErr::Forward; }
+    if string_eq(value, "negotiate") { return SshErr::Negotiate; }
+    if string_eq(value, "no-port") { return SshErr::NoPort; }
+    if string_eq(value, "forbidden-remote-port") { return SshErr::ForbiddenPort; }
+    if string_eq(value, "invalid") { return SshErr::Invalid; }
+    if string_eq(value, "unavailable") { return SshErr::Unavailable; }
+    if string_eq(value, "cancelled") { return SshErr::Cancelled; }
+    if string_eq(value, "key-install-failed") { return SshErr::KeyInstall; }
+    if string_eq(value, "missing-ssh") { return SshErr::MissingSsh; }
+    if string_eq(value, "busy") { return SshErr::Busy; }
+    return SshErr::Other;
+}
+
+fn unreachable_code(value: str) -> bool
+    ensures result == (string_eq(value, "refused") || string_eq(value, "timeout") || string_eq(value, "exited") || string_eq(value, "hostkey-scan"))
+{
+    return string_eq(value, "refused") || string_eq(value, "timeout") ||
+        string_eq(value, "exited") || string_eq(value, "hostkey-scan");
+}
+
+// Width of an ECMAScript trim character starting at pos, in UTF-8 bytes.
+fn space_width(text: str, pos: usize) -> usize
+    requires pos < len(text)
+    ensures result <= 3 && result <= len(text) - pos
+    ensures text[pos] > 32 && text[pos] < 128 ==> result == 0
+    ensures result == 2 ==> text[pos + 1] >= 128
+    ensures result == 3 ==> text[pos + 2] >= 128
+{
+    let n: usize = len(text) - pos;
+    let a: u8 = u8(text[pos]);
+    if a == 32 || (a >= 9 && a <= 13) { return 1; }
+    if n >= 2 && a == 194 && text[pos + 1] == 160 { return 2; }
+    if n >= 3 {
+        let b: u8 = u8(text[pos + 1]);
+        let c: u8 = u8(text[pos + 2]);
+        if (a == 225 && b == 154 && c == 128) ||
+            (a == 226 && b == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175)) ||
+            (a == 226 && b == 129 && c == 159) || (a == 227 && b == 128 && c == 128) ||
+            (a == 239 && b == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn skip_spaces(text: str) -> usize
+    ensures result <= len(text)
+    ensures len(text) > 0 && text[0] > 32 && text[0] < 128 ==> result == 0
+{
+    let mut i: usize = 0;
+    while i < len(text)
+      invariant i <= len(text)
+      invariant len(text) > 0 && text[0] > 32 && text[0] < 128 ==> i == 0
+      decreases len(text) - i
+    {
+        let width: usize = space_width(text, i);
+        if width == 0 { return i; }
+        i = i + width;
+    }
+    return i;
+}
+
+fn trim_end(text: str, start: usize) -> usize
+    requires start <= len(text)
+    ensures start <= result && result <= len(text)
+    ensures len(text) > 0 && text[len(text) - 1] > 32 && text[len(text) - 1] < 128 ==> result == len(text)
+{
+    let mut end: usize = len(text);
+    while end > start
+      invariant start <= end && end <= len(text)
+      invariant len(text) > 0 && text[len(text) - 1] > 32 && text[len(text) - 1] < 128 ==> end == len(text)
+      decreases end - start
+    {
+        if end - start >= 3 && space_width(text, end - 3) == 3 { end = end - 3; }
+        else if end - start >= 2 && space_width(text, end - 2) == 2 { end = end - 2; }
+        else if space_width(text, end - 1) == 1 { end = end - 1; }
+        else { return end; }
+    }
+    return end;
+}
+
+fn query_has_s(text: str, lo: usize, hi: usize) -> bool
+    requires lo <= hi && hi <= len(text)
+    ensures lo == hi ==> !result
+    ensures lo + 1 == hi && text[lo] == 115 ==> result
+{
+    let mut i: usize = lo;
+    while i < hi
+      invariant lo <= i && i <= hi
+      invariant lo + 1 == hi && text[lo] == 115 ==> i == lo
+      decreases hi - i
+    {
+        let start: usize = i;
+        while i < hi && text[i] != 61 && text[i] != 38
+          invariant start <= i && i <= hi
+          decreases hi - i
+        { i = i + 1; }
+        // Form decoding can yield the one-byte key "s" from only these two spellings.
+        if (i - start == 1 && text[start] == 115) ||
+            (i - start == 3 && (text[start] == 37 && text[start + 1] == 55 && text[start + 2] == 51)) { return true; }
+        while i < hi && text[i] != 38
+          invariant start <= i && i <= hi
+          decreases hi - i
+        { i = i + 1; }
+        if i < hi { i = i + 1; }
+    }
+    return false;
+}
+
+pub fn ssh_link_ok(value: str) -> bool
+    ensures len(value) < 13 ==> !result
+    ensures string_eq(value, "lair://pair?s") ==> result
+{
+    let lo: usize = skip_spaces(value);
+    let hi: usize = trim_end(value, lo);
+    if hi - lo < 12 || !ascii_at(value, lo, "lair://pair?") { return false; }
+    let mut query: usize = lo + 12;
+    // URLSearchParams removes one leading '?' from its string input.
+    if query < hi && value[query] == 63 { query = query + 1; }
+    return query_has_s(value, query, hi);
+}
+
+pub fn ssh_wanted(link: str, manual_open: bool, supported: bool, host: str, user: str) -> bool
+    ensures len(link) > 0 ==> result
+    ensures manual_open && supported && ((len(host) > 0 && host[0] > 32 && host[0] < 128) ||
+        (len(user) > 0 && user[0] > 32 && user[0] < 128)) ==> result
+    ensures len(link) == 0 && (!manual_open || !supported || (len(host) == 0 && len(user) == 0)) ==> !result
+{
+    return len(link) > 0 || (manual_open && supported &&
+        (skip_spaces(host) < len(host) || skip_spaces(user) < len(user)));
+}
+
+pub fn ssh_dirty(link: str, password: str, host: str, user: str, code: str, phase: Phase) -> bool
+    ensures result == (len(link) > 0 || len(password) > 0 || len(host) > 0 || len(user) > 0 || len(code) > 0 || phase != Phase::Idle)
+{
+    return len(link) > 0 || len(password) > 0 || len(host) > 0 ||
+        len(user) > 0 || len(code) > 0 || phase != Phase::Idle;
+}
+
+pub fn ssh_line(state: LinkState, code: Option<String>) -> Option<SshLine>
+    ensures is_some(result) == (state != LinkState::Other)
+    ensures state == LinkState::Ready ==> some_val(result) == SshLine::Ready
+    ensures state == LinkState::Starting ==> some_val(result) == SshLine::Starting
+    ensures state == LinkState::Retrying ==> some_val(result) == SshLine::Retrying
+    ensures state == LinkState::Closed ==> some_val(result) == SshLine::Closed
+    ensures state == LinkState::Failed ==> is_variant(some_val(result), SshLine::Failed)
+{
+    match state {
+        LinkState::Ready => { return Some(SshLine::Ready); }
+        LinkState::Starting => { return Some(SshLine::Starting); }
+        LinkState::Retrying => { return Some(SshLine::Retrying); }
+        LinkState::Closed => { return Some(SshLine::Closed); }
+        LinkState::Failed => { return Some(SshLine::Failed(ssh_err(code))); }
+        LinkState::Other => { return None; }
+    }
+}
+
+pub fn wait_key(wait: Option<WaitKey>) -> String ! alloc
+    ensures !is_some(wait) ==> len(result) == 0
+    ensures is_some(wait) ==> 15 <= len(result) && len(result) <= 45
+    ensures is_some(wait) ==> (result[len(result) - 3] == 120) == some_val(wait).expired
+    ensures is_some(wait) ==> (result[len(result) - 3] == 119) == !some_val(wait).expired
+    ensures is_some(wait) ==> result[len(result) - 2] == 58
+    ensures is_some(wait) ==> (result[len(result) - 1] == 111) == some_val(wait).opened
+    ensures is_some(wait) ==> (result[len(result) - 1] == 99) == !some_val(wait).opened
+{
+    match wait {
+        None => { return string_new(); }
+        Some(w) => {
+            let mut out: String = string_new();
+            out = string_push_int(move out, w.job);
+            let owner: str = owner_text(w.owner);
+            out = string_push_str(move out, owner);
+            let kind: str = kind_text(w.kind);
+            out = string_push_str(move out, kind);
+            if w.expired { out = string_push_str(move out, "x:"); }
+            else { out = string_push_str(move out, "w:"); }
+            if w.opened { out = string_push_str(move out, "o"); }
+            else { out = string_push_str(move out, "c"); }
+            return move out;
+        }
+    }
+}
+
+pub fn ssh_err(code: Option<String>) -> SshErr
+    ensures !is_some(code) ==> result == SshErr::Other
+    ensures is_some(code) && len(some_val(code)) == 0 ==> result == SshErr::Other
+    ensures is_some(code) && len(some_val(code)) >= 9 && (some_val(code)[0] == 114 && some_val(code)[1] == 101 && some_val(code)[2] == 103 && some_val(code)[3] == 105 && some_val(code)[4] == 115 && some_val(code)[5] == 116 && some_val(code)[6] == 101 && some_val(code)[7] == 114 && some_val(code)[8] == 58) ==> result == SshErr::Register
+    ensures is_some(code) && string_eq(some_val(code), "auth") ==> result == SshErr::Auth
+    ensures is_some(code) && string_eq(some_val(code), "hostkey") ==> result == SshErr::Hostkey
+    ensures is_some(code) && string_eq(some_val(code), "refused") ==> result == SshErr::Refused
+    ensures is_some(code) && string_eq(some_val(code), "timeout") ==> result == SshErr::Timeout
+    ensures is_some(code) && string_eq(some_val(code), "forward") ==> result == SshErr::Forward
+    ensures is_some(code) && string_eq(some_val(code), "negotiate") ==> result == SshErr::Negotiate
+    ensures is_some(code) && string_eq(some_val(code), "no-port") ==> result == SshErr::NoPort
+    ensures is_some(code) && string_eq(some_val(code), "forbidden-remote-port") ==> result == SshErr::ForbiddenPort
+    ensures is_some(code) && string_eq(some_val(code), "invalid") ==> result == SshErr::Invalid
+    ensures is_some(code) && string_eq(some_val(code), "unavailable") ==> result == SshErr::Unavailable
+    ensures is_some(code) && string_eq(some_val(code), "cancelled") ==> result == SshErr::Cancelled
+    ensures is_some(code) && string_eq(some_val(code), "key-install-failed") ==> result == SshErr::KeyInstall
+    ensures is_some(code) && string_eq(some_val(code), "missing-ssh") ==> result == SshErr::MissingSsh
+    ensures is_some(code) && string_eq(some_val(code), "busy") ==> result == SshErr::Busy
+{
+    match code {
+        Some(value) => { return error_code(value); }
+        None => { return SshErr::Other; }
+    }
+}
+
+pub fn unreachable(code: Option<String>) -> bool
+    ensures result == (is_some(code) && (string_eq(some_val(code), "refused") || string_eq(some_val(code), "timeout") || string_eq(some_val(code), "exited") || string_eq(some_val(code), "hostkey-scan")))
+{
+    match code {
+        Some(value) => { return unreachable_code(value); }
+        None => { return false; }
+    }
+}
