@@ -1,0 +1,132 @@
+pub enum Code {
+  MissingBinary, UnsupportedPlatform, DownloadFailed, DigestMismatch, BinaryBroken, LoginRunning,
+  LoginTimeout, LoginCancelled, LoginFailed, LoginNeeded, CertInvalid, NoZone, ZoneUnknown, NameInvalid,
+  NameTaken, DnsConflict, Permission, Network, ApiFailed, CreateFailed, RouteFailed, TokenInvalid,
+  TokenStorageUnavailable, TokenLocked, EdgeDown, DoorOff, PublicUnreachable, PublicProtected, DeleteBusy,
+  DeleteFailed, DnsCleanupFailed, TargetChanged, Busy, GuestMode, Failed
+}
+pub enum TunnelCode {
+  MissingBinary, UnsupportedPlatform, DownloadFailed, DigestMismatch, BinaryBroken, LoginRunning,
+  LoginTimeout, LoginCancelled, LoginFailed, LoginNeeded, CertInvalid, NoZone, ZoneUnknown, NameInvalid,
+  NameTaken, DnsConflict, Permission, Network, ApiFailed, CreateFailed, RouteFailed, TokenInvalid,
+  TokenStorageUnavailable, TokenLocked, EdgeDown, DoorOff, PublicUnreachable, PublicProtected, DeleteBusy,
+  DeleteFailed, DnsCleanupFailed, TargetChanged, Busy, GuestMode, Failed, Spawn, NotReady, Exited, Auth,
+  Hostkey, Refused, Timeout, Forward, Negotiate, Other
+}
+pub enum RunState { Stopped, Starting, Ready, Retrying, Failed }
+pub enum PublicCheck { Unknown, Checking, Good, Protected, Unreachable }
+pub enum TunnelStateName { Starting, Ready, Retrying, Failed, Closed }
+pub enum Mode { Named, Token }
+pub enum Stage { Fresh, Created, Routed }
+pub enum Via { Cloudflare, Proxy, Ssh }
+pub enum WantKind { Run, Stop }
+
+pub struct Info { state: RunState, connections: i64, code: Option<Code>, public_check: PublicCheck }
+pub struct Event { state: TunnelStateName, code: Option<TunnelCode> }
+pub struct Effects { stop_poll: bool, start_poll: bool, reset_tries: bool, read_count: bool, check_public: bool, block: bool }
+pub struct WantFacts {
+  desired_running: bool, has_tunnel: bool, mode: Option<Mode>, stage: Stage, cleanup_failed: bool,
+  has_snapshot: bool, door_on: bool, enabled: bool, via: Option<Via>, port: i64
+}
+pub struct Want { kind: WantKind, port: i64, mode: Option<Mode>, code: Option<Code> }
+
+/// toRunCode: the manager's code as the screen code.
+pub fn to_run_code(code: Option<TunnelCode>) -> Option<Code> {
+  return match code {
+    None => None,
+    Some(TunnelCode::MissingBinary) => Some(Code::MissingBinary),
+    Some(TunnelCode::UnsupportedPlatform) => Some(Code::UnsupportedPlatform),
+    Some(TunnelCode::DownloadFailed) => Some(Code::DownloadFailed),
+    Some(TunnelCode::DigestMismatch) => Some(Code::DigestMismatch),
+    Some(TunnelCode::BinaryBroken) => Some(Code::BinaryBroken),
+    Some(TunnelCode::LoginRunning) => Some(Code::LoginRunning),
+    Some(TunnelCode::LoginTimeout) => Some(Code::LoginTimeout),
+    Some(TunnelCode::LoginCancelled) => Some(Code::LoginCancelled),
+    Some(TunnelCode::LoginFailed) => Some(Code::LoginFailed),
+    Some(TunnelCode::LoginNeeded) => Some(Code::LoginNeeded),
+    Some(TunnelCode::CertInvalid) => Some(Code::CertInvalid),
+    Some(TunnelCode::NoZone) => Some(Code::NoZone),
+    Some(TunnelCode::ZoneUnknown) => Some(Code::ZoneUnknown),
+    Some(TunnelCode::NameInvalid) => Some(Code::NameInvalid),
+    Some(TunnelCode::NameTaken) => Some(Code::NameTaken),
+    Some(TunnelCode::DnsConflict) => Some(Code::DnsConflict),
+    Some(TunnelCode::Permission) => Some(Code::Permission),
+    Some(TunnelCode::Network) => Some(Code::Network),
+    Some(TunnelCode::ApiFailed) => Some(Code::ApiFailed),
+    Some(TunnelCode::CreateFailed) => Some(Code::CreateFailed),
+    Some(TunnelCode::RouteFailed) => Some(Code::RouteFailed),
+    Some(TunnelCode::TokenInvalid) => Some(Code::TokenInvalid),
+    Some(TunnelCode::TokenStorageUnavailable) => Some(Code::TokenStorageUnavailable),
+    Some(TunnelCode::TokenLocked) => Some(Code::TokenLocked),
+    Some(TunnelCode::EdgeDown) => Some(Code::EdgeDown),
+    Some(TunnelCode::DoorOff) => Some(Code::DoorOff),
+    Some(TunnelCode::PublicUnreachable) => Some(Code::PublicUnreachable),
+    Some(TunnelCode::PublicProtected) => Some(Code::PublicProtected),
+    Some(TunnelCode::DeleteBusy) => Some(Code::DeleteBusy),
+    Some(TunnelCode::DeleteFailed) => Some(Code::DeleteFailed),
+    Some(TunnelCode::DnsCleanupFailed) => Some(Code::DnsCleanupFailed),
+    Some(TunnelCode::TargetChanged) => Some(Code::TargetChanged),
+    Some(TunnelCode::Busy) => Some(Code::Busy),
+    Some(TunnelCode::GuestMode) => Some(Code::GuestMode),
+    Some(TunnelCode::Failed) => Some(Code::Failed),
+    Some(TunnelCode::Spawn) => Some(Code::BinaryBroken),
+    Some(TunnelCode::NotReady) => Some(Code::EdgeDown),
+    Some(TunnelCode::Exited) => Some(Code::Failed),
+    Some(TunnelCode::Auth) => Some(Code::Failed),
+    Some(TunnelCode::Hostkey) => Some(Code::Failed),
+    Some(TunnelCode::Refused) => Some(Code::Failed),
+    Some(TunnelCode::Timeout) => Some(Code::Failed),
+    Some(TunnelCode::Forward) => Some(Code::Failed),
+    Some(TunnelCode::Negotiate) => Some(Code::Failed),
+    Some(TunnelCode::Other) => Some(Code::Failed),
+  };
+}
+
+/// setInfo's same-check: nothing changed, so the screen is not told.
+pub fn same_info(a: Info, b: Info) -> bool {
+  return a.state == b.state && a.connections == b.connections && a.code == b.code && a.public_check == b.public_check;
+}
+
+/// wanted: run (with the outside port and mode) or stop (with the reason, if any).
+pub fn wanted(f: WantFacts) -> Want {
+  if !f.desired_running || !f.has_tunnel { return Want { kind: WantKind::Stop, port: 0, mode: None, code: None }; }
+  let named: bool = f.mode == Some(Mode::Named) && f.stage == Stage::Routed && !f.cleanup_failed;
+  let runnable: bool = named || f.mode == Some(Mode::Token);
+  if !runnable { return Want { kind: WantKind::Stop, port: 0, mode: None, code: None }; }
+  if !f.has_snapshot || !f.door_on || !f.enabled || (f.via != None && f.via != Some(Via::Cloudflare)) {
+    return Want { kind: WantKind::Stop, port: 0, mode: None, code: Some(Code::DoorOff) };
+  }
+  return Want { kind: WantKind::Run, port: f.port, mode: f.mode, code: None };
+}
+
+/// onTunnelState, the next info: state and code come from the event; ready keeps the count and the public check,
+/// closed keeps a failed state as it is.
+pub fn next_info(cur: Info, ev: Event) -> Info {
+  if ev.state == TunnelStateName::Starting {
+    return Info { state: RunState::Starting, connections: 0, code: None, public_check: PublicCheck::Unknown };
+  }
+  if ev.state == TunnelStateName::Ready {
+    return Info { state: RunState::Ready, connections: cur.connections, code: None, public_check: cur.public_check };
+  }
+  if ev.state == TunnelStateName::Retrying {
+    return Info { state: RunState::Retrying, connections: 0, code: to_run_code(ev.code), public_check: PublicCheck::Unknown };
+  }
+  if ev.state == TunnelStateName::Failed {
+    let code: Option<Code> = match to_run_code(ev.code) { Some(c) => Some(c), None => Some(Code::Failed) };
+    return Info { state: RunState::Failed, connections: 0, code: code, public_check: PublicCheck::Unknown };
+  }
+  if cur.state == RunState::Failed { return cur; }
+  return Info { state: RunState::Stopped, connections: 0, code: cur.code, public_check: PublicCheck::Unknown };
+}
+
+/// onTunnelState, the side effects the host runs: which timer and probe calls follow the event.
+pub fn event_effects(state: TunnelStateName) -> Effects {
+  return Effects {
+    stop_poll: state != TunnelStateName::Ready,
+    start_poll: state == TunnelStateName::Ready,
+    reset_tries: state == TunnelStateName::Ready,
+    read_count: state == TunnelStateName::Ready,
+    check_public: state == TunnelStateName::Ready,
+    block: state == TunnelStateName::Failed
+  };
+}

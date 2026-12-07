@@ -1,0 +1,67 @@
+{
+  "src/desktop/remote-routes/cloudflare-run.ts": {
+    "138:144": [
+      "function toRunCode(code: TunnelCode | null): RemoteCloudflareCode | null {",
+      "  if (code === null) return null;",
+      "  if (code === 'not-ready') return 'edge-down';",
+      "  if (code === 'spawn') return 'binary-broken';",
+      "  if (code === 'exited' || code === 'auth' || code === 'hostkey' || code === 'refused' || code === 'timeout' || code === 'forward' || code === 'negotiate' || code === 'other') return 'failed';",
+      "  return code;",
+      "}"
+    ],
+    "191:195": [
+      "  function setInfo(next: CloudflareRunInfo): void {",
+      "    if (next.state === info.state && next.connections === info.connections && next.code === info.code && next.publicCheck === info.publicCheck) return;",
+      "    info = next;",
+      "    deps.changed();",
+      "  }"
+    ],
+    "202:211": [
+      "  function wanted(): { run: true; port: number; mode: 'named' | 'token'; tunnelId: string } | { run: false; code: RemoteCloudflareCode | null } {",
+      "    const state = account.state();",
+      "    if (!state.desiredRunning || !state.tunnelId) return { run: false, code: null };",
+      "    const runnable = (state.mode === 'named' && state.stage === 'routed' && state.pending !== 'dns-cleanup-failed') || state.mode === 'token';",
+      "    if (!runnable || state.mode === null) return { run: false, code: null };",
+      "    const snapshot = host.now();",
+      "    if (!snapshot || !snapshot.doorOn || !snapshot.enabled || (snapshot.via !== undefined && snapshot.via !== 'cloudflare')) return { run: false, code: 'door-off' };",
+      "    return { run: true, port: snapshot.port, mode: state.mode, tunnelId: state.tunnelId };",
+      "  }",
+      ""
+    ],
+    "300:332": [
+      "  function onTunnelState(id: string, state: TunnelState): void {",
+      "    if (id !== TUNNEL_ID || disposed) return;",
+      "    switch (state.state) {",
+      "      case 'starting':",
+      "        stopPoll();",
+      "        setInfo({ state: 'starting', connections: 0, code: null, publicCheck: 'unknown' });",
+      "        break;",
+      "      case 'ready':",
+      "        setInfo({ ...info, state: 'ready', code: null });",
+      "        if (!pollTimer) { pollTimer = setInterval(() => { void pollOnce(); }, POLL_MS); pollTimer.unref(); }",
+      "        unreachableTries = 0;",
+      "        void readyConnections(metricsPort, REQUEST_MS, lifetime.signal).then(count => {",
+      "          if (disposed || !pollTimer || count === null) return;",
+      "          setInfo({ ...info, connections: count });",
+      "        });",
+      "        void runPublicCheck();",
+      "        break;",
+      "      case 'retrying':",
+      "        stopPoll();",
+      "        setInfo({ state: 'retrying', connections: 0, code: toRunCode(state.code), publicCheck: 'unknown' });",
+      "        break;",
+      "      case 'failed':",
+      "        stopPoll();",
+      "        blocked = key;",
+      "        setInfo({ state: 'failed', connections: 0, code: toRunCode(state.code) ?? 'failed', publicCheck: 'unknown' });",
+      "        break;",
+      "      case 'closed':",
+      "        stopPoll();",
+      "        if (info.state !== 'failed') setInfo({ ...info, state: 'stopped', connections: 0, publicCheck: 'unknown' });",
+      "        break;",
+      "    }",
+      "    log(`cloudflare tunnel ${state.state}${state.code ? ` ${state.code}` : ''}`);",
+      "  }"
+    ]
+  }
+}
