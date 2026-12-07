@@ -1,0 +1,81 @@
+{
+  "commit": "c324aeda",
+  "file": "src/renderer/theme-targets.ts",
+  "ranges": {
+    "key": {
+      "first": 44,
+      "lines": [
+        "const keyOf = (kind: ThemeTargetKind, id: string): string => `${kind}:${id}`;"
+      ]
+    },
+    "has": {
+      "first": 47,
+      "lines": [
+        "export function hasTargetBackground(kind: ThemeTargetKind, id: string | undefined | null): boolean {",
+        "  return Boolean(id && entries.get(keyOf(kind, id))?.image);",
+        "}"
+      ]
+    },
+    "receive": {
+      "first": 58,
+      "lines": [
+        "export function receiveTargets(targets: ThemeTargetsFile | null | undefined): void {",
+        "  if (!targets || !Array.isArray(targets.items) || typeof targets.revision !== 'number') return;",
+        "  // 같은 판을 다시 받으면 Map 만 다시 만든다(드문 일이고, 같은 값의 요소는 write 가 건드리지 않는다).",
+        "  if (targets.revision < entriesRevision) return;",
+        "  entriesRevision = targets.revision;",
+        "  const host = targetHost();",
+        "  const next = new Map<string, ThemeBackground>();",
+        "  if (host) for (const item of targets.items) if (item.host === host && item.bg?.image) next.set(keyOf(item.kind, item.id), item.bg);",
+        "  entries = next;",
+        "  syncTargetBackgrounds();",
+        "  if (prunePending) {",
+        "    prunePending = false;",
+        "    pruneGoneTargets();",
+        "  }",
+        "}"
+      ]
+    },
+    "ids": {
+      "first": 149,
+      "lines": [
+        "function idsOf(kind: ThemeTargetKind): Set<string> {",
+        "  const prefix = `${kind}:`;",
+        "  const ids = new Set<string>();",
+        "  for (const key of entries.keys()) if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));",
+        "  return ids;",
+        "}"
+      ]
+    },
+    "prune": {
+      "first": 173,
+      "lines": [
+        "export function pruneGoneTargets(): void {",
+        "  if (isWebClient()) return;",
+        "  const host = targetHost();",
+        "  if (!host || !targetWritable()) return;",
+        "  if (entriesRevision < 0) {",
+        "    prunePending = true;",
+        "    return;",
+        "  }",
+        "  const sessionIds = idsOf('session');",
+        "  if (sessionIds.size) {",
+        "    void window.lair.request({ kind: 'snapshot' }).then(value => {",
+        "      if (value?.sessionsComplete !== true || value.snapshotDiff || !Array.isArray(value.sessions) || host !== targetHost()) return;",
+        "      const live = new Set(value.sessions.map(item => item.id));",
+        "      for (const id of sessionIds) if (!live.has(id)) forgetTarget('session', id);",
+        "    }, () => { /* 받지 못하면 지우지 않는다. 다음 기동 때 다시 맞춰 본다. */ });",
+        "  }",
+        "  const setIds = idsOf('set');",
+        "  if (!setIds.size) return;",
+        "  void paneSetsSynced().then(synced => {",
+        "    const confirmed = synced ? hostConfirmedSetIds() : null;",
+        "    if (!confirmed?.length || host !== targetHost()) return;",
+        "    const live = new Set([...confirmed, ...listSets().map(set => set.id)]);",
+        "    for (const id of setIds) if (!live.has(id)) forgetTarget('set', id);",
+        "  });",
+        "}"
+      ]
+    }
+  }
+}

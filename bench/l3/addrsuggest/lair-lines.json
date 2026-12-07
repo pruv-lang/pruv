@@ -1,0 +1,59 @@
+{
+  "src/renderer/browser-suggest.ts": {
+    "79:80": [
+      "const SUGGEST_GROUP_MAX = 5;",
+      "const SUGGEST_TOTAL_MAX = 12;"
+    ],
+    "154:158": [
+      "export function candidateGroups(keep: (url: string) => boolean = () => true): [string, string[]][] {",
+      "  const seen = new Set<string>();",
+      "  const groups: [string, string[]][] = [[t('browser.panel.candDetected'), candidates.detected], [t('browser.panel.candPorts'), candidates.ports], [t('browser.panel.candRecent'), candidates.recent]];",
+      "  return groups.map(([label, urls]): [string, string[]] => [label, urls.filter(url => { if (seen.has(url) || !keep(url)) return false; seen.add(url); return true; })]).filter(([, urls]) => urls.length > 0);",
+      "}"
+    ],
+    "171:174": [
+      "const typedText = (): string => {",
+      "  const ui = panelUi();",
+      "  return ui && dep().isEditing() ? ui.address.value.trim().toLowerCase() : '';",
+      "};"
+    ],
+    "252:287": [
+      "function suggestGroups(typed: string): SuggestGroup[] {",
+      "  const ui = panelUi();",
+      "  if (!ui) return [];",
+      "  const groups: SuggestGroup[] = [];",
+      "  const seen = new Set<string>();",
+      "  let total = 0;",
+      "  const add = (title: string, source: SuggestItem[]): void => {",
+      "    const items: SuggestItem[] = [];",
+      "    for (const item of source) {",
+      "      if (items.length >= SUGGEST_GROUP_MAX || total >= SUGGEST_TOTAL_MAX) break;",
+      "      if (seen.has(item.url)) continue;",
+      "      seen.add(item.url);",
+      "      items.push(item);",
+      "      total += 1;",
+      "    }",
+      "    if (items.length) groups.push({ title, items });",
+      "  };",
+      "  const match = (...texts: string[]): boolean => texts.some(text => text.toLowerCase().includes(typed));",
+      "  if (typed) {",
+      "    const shown = currentTab();",
+      "    add(t('browser.suggest.tab'), (dep().tabsOf(ui.key) ?? [])",
+      "      .filter(tab => tab.id !== shown?.id && tab.url && tab.url !== 'about:blank' && match(tab.title ?? '', tab.url))",
+      "      .map((tab): SuggestItem => ({ key: `tab:${tab.id}`, kind: 'tab', url: tab.url, label: tabName(tab), tab })));",
+      "  }",
+      "  if (ui.bookmarks.available()) {",
+      "    const marks = typed ? ui.bookmarks.list().filter(mark => match(mark.title, mark.url)) : ui.bookmarks.recent(SUGGEST_GROUP_MAX);",
+      "    add(t('browser.suggest.bookmark'), marks.map((mark): SuggestItem => ({ key: `bookmark:${mark.url}`, kind: 'bookmark', url: mark.url, label: mark.title || mark.url })));",
+      "  }",
+      "  if (typed && suggestHistory && suggestHistory.gen === candGen && suggestHistory.key === ui.key && suggestHistory.text === typed) {",
+      "    add(t('browser.suggest.history'), suggestHistory.items.map((hit): SuggestItem => ({ key: `history:${hit.url}`, kind: 'history', url: hit.url, label: hit.title || hit.url })));",
+      "  }",
+      "  for (const [label, urls] of candidateGroups(url => !typed || (url.toLowerCase().includes(typed) && url.toLowerCase() !== typed))) {",
+      "    add(label, urls.map((url): SuggestItem => ({ key: `local:${url}`, kind: 'local', url, label: url })));",
+      "  }",
+      "  return groups;",
+      "}"
+    ]
+  }
+}

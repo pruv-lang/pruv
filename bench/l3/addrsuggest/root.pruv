@@ -1,0 +1,174 @@
+pub enum CandKind { Detected, Ports, Recent }
+pub struct CandList { kind: CandKind, urls: Vec<String> }
+pub struct GroupOut { kind: CandKind, urls: Vec<String> }
+pub struct TabFacts { shown: bool, title: String, url: String }
+pub struct Mark { title: String, url: String }
+pub enum SuggestKind { Tab, Bookmark, History, Local }
+pub struct SuggestOut { kind: SuggestKind, source: u32 }
+
+fn lower(byte: u8) -> u8
+  ensures (65 <= byte && byte <= 90) ==> i64(result) == i64(byte) + 32
+  ensures (byte < 65 || byte > 90) ==> result == byte
+{
+  if 65 <= byte && byte <= 90 { return byte + 32; }
+  return byte;
+}
+
+pub fn contains_ci(text: str, typed: str) -> bool
+  ensures len(typed) == 0 ==> result
+  ensures len(typed) > len(text) ==> !result
+{
+  let bytes: ref [u8] = str_bytes(text);
+  let needle: ref [u8] = str_bytes(typed);
+  if len(needle) == 0 { return true; }
+  if len(needle) > len(bytes) { return false; }
+  let mut start: usize = 0;
+  while start <= usize(len(bytes) - len(needle))
+    invariant 0 < len(needle) && len(needle) <= len(bytes)
+    invariant i64(start) <= len(bytes) - len(needle) + 1
+    decreases len(bytes) - len(needle) + 1 - i64(start)
+  {
+    let mut i: usize = 0;
+    while i < usize(len(needle)) && lower(u8(bytes[start + i])) == u8(needle[i])
+      invariant i64(i) <= len(needle) && i64(start) <= len(bytes) - len(needle)
+      decreases len(needle) - i64(i)
+    {
+      i = i + 1;
+    }
+    if i == usize(len(needle)) { return true; }
+    start = start + 1;
+  }
+  return false;
+}
+
+fn keep_local(url: str, typed: str) -> bool {
+  return len(typed) == 0 || (len(url) != len(typed) && contains_ci(url, typed));
+}
+
+pub fn candidate_groups(groups: Vec<CandList>, typed: str) -> Vec<GroupOut> ! alloc
+  requires len(groups) <= 3
+  ensures len(result) <= len(groups)
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<GroupOut> = vec_new::<GroupOut>();
+  let mut g: i64 = 0;
+  while g < len(groups)
+    invariant 0 <= g && g <= len(groups) && len(out) <= g
+    decreases len(groups) - g
+  {
+    let mut urls: Vec<String> = vec_new::<String>();
+    let group: ref CandList = vec_get::<CandList>(groups, g);
+    let count: i64 = len(group.urls);
+    let mut i: i64 = 0;
+    while i < count
+      invariant 0 <= i && i <= count
+      invariant len(urls) <= i
+      decreases count - i
+    {
+      let url: ref str = vec_get::<String>(group.urls, i);
+      if len(seen) < 1099511627776 && keep_local(url, typed) {
+        let added: bool = set_insert::<ref str>(inout seen, url);
+        if added { urls = vec_push::<String>(move urls, string_from(url)); }
+      }
+      i = i + 1;
+    }
+    if len(urls) > 0 {
+      out = vec_push::<GroupOut>(move out, GroupOut { kind: group.kind, urls: move urls });
+    }
+    g = g + 1;
+  }
+  return move out;
+}
+
+pub fn suggest_groups(typed: str, tabs: Vec<TabFacts>, marks: Vec<Mark>, history: Vec<Mark>, local: Vec<CandList>) -> Vec<SuggestOut> ! alloc
+  requires len(tabs) <= 200 && len(marks) <= 2000 && len(history) <= 500 && len(local) <= 3
+  ensures len(result) <= 12
+  ensures len(tabs) == 0 && len(marks) == 0 && len(history) == 0 && len(local) == 0 ==> len(result) == 0
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<SuggestOut> = vec_new::<SuggestOut>();
+  let mut t: i64 = 0;
+  while len(typed) > 0 && t < len(tabs) && len(out) < 5
+    invariant 0 <= t && t <= len(tabs) && len(out) <= 5 && len(out) <= t && len(seen) == len(out)
+    decreases len(tabs) - t
+  {
+    let tab: ref TabFacts = vec_get::<TabFacts>(tabs, t);
+    if !tab.shown && len(tab.url) > 0 && !string_eq(tab.url, "about:blank")
+      && (contains_ci(tab.title, typed) || contains_ci(tab.url, typed))
+    {
+      let added: bool = set_insert::<ref str>(inout seen, tab.url);
+      if added { out = vec_push::<SuggestOut>(move out, SuggestOut { kind: SuggestKind::Tab, source: u32(t) }); }
+    }
+    t = t + 1;
+  }
+
+  let mark_start: i64 = len(out);
+  let mut m: i64 = 0;
+  while m < len(marks) && len(out) - mark_start < 5 && (len(typed) > 0 || m < 5)
+    invariant 0 <= m && m <= len(marks) && mark_start <= len(out) && len(out) <= mark_start + 5
+    invariant len(out) <= mark_start + m && len(seen) == len(out)
+    decreases len(marks) - m
+  {
+    let mark: ref Mark = vec_get::<Mark>(marks, m);
+    if (contains_ci(mark.title, typed) || contains_ci(mark.url, typed))
+    {
+      let added: bool = set_insert::<ref str>(inout seen, mark.url);
+      if added { out = vec_push::<SuggestOut>(move out, SuggestOut { kind: SuggestKind::Bookmark, source: u32(m) }); }
+    }
+    m = m + 1;
+  }
+
+  let history_start: i64 = len(out);
+  let mut h: i64 = 0;
+  while len(typed) > 0 && h < len(history) && len(out) - history_start < 5 && len(out) < 12
+    invariant 0 <= h && h <= len(history) && history_start <= len(out) && len(out) <= history_start + 5
+    invariant len(out) <= 12 && len(out) <= history_start + h && len(seen) == len(out)
+    decreases len(history) - h
+  {
+    let hit: ref Mark = vec_get::<Mark>(history, h);
+    let added: bool = set_insert::<ref str>(inout seen, hit.url);
+    if added {
+      out = vec_push::<SuggestOut>(move out, SuggestOut { kind: SuggestKind::History, source: u32(h) });
+    }
+    h = h + 1;
+  }
+
+  let mut local_seen: HashSet<ref str> = set_new::<ref str>();
+  let mut offset: i64 = 0;
+  let mut g: i64 = 0;
+  while g < len(local) && len(out) < 12
+    invariant 0 <= g && g <= len(local) && 0 <= offset && offset <= g * 1099511627776
+    invariant len(out) <= 12 && len(seen) == len(out)
+    invariant len(local_seen) <= offset
+    invariant len(out) <= history_start + h || g > 0
+    decreases len(local) - g
+  {
+    let start: i64 = len(out);
+    let group: ref CandList = vec_get::<CandList>(local, g);
+    let count: i64 = len(group.urls);
+    let mut i: i64 = 0;
+    while i < count
+      invariant 0 <= i && i <= count
+      invariant len(local_seen) <= offset + i
+      invariant start <= len(out) && len(out) <= start + 5 && len(out) <= 12 && len(seen) == len(out)
+      decreases count - i
+    {
+      if len(out) >= 12 || offset + i > 4294967295 { return move out; }
+      let url: ref str = vec_get::<String>(group.urls, i);
+      // Claim eligible URLs even after filling this local group's five slots.
+      if keep_local(url, typed) {
+        let first_local: bool = set_insert::<ref str>(inout local_seen, url);
+        if first_local && len(out) - start < 5 {
+          let added: bool = set_insert::<ref str>(inout seen, url);
+          if added {
+            out = vec_push::<SuggestOut>(move out, SuggestOut { kind: SuggestKind::Local, source: u32(offset + i) });
+          }
+        }
+      }
+      i = i + 1;
+    }
+    offset = offset + count;
+    g = g + 1;
+  }
+  return move out;
+}
