@@ -106,12 +106,8 @@ pub fn running_rows(take rows: Vec<RunRow>) -> Vec<RunRow> ! alloc
     invariant i <= n && w <= i && n <= 64 && len(v) == n
     decreases n - i
   {
-    let row: RunRow = vec_get::<RunRow>(v, i);
-    if row.active {
-      match vec_at_mut::<RunRow>(inout v, i64(w)) {
-        Some(slot) => { slot.id = row.id; slot.at_ms = row.at_ms; slot.active = row.active; }
-        None => {}
-      }
+    if vec_get::<RunRow>(v, i).active {
+      if w < i { swap(inout v[w], inout v[i]); }
       w = w + 1;
     }
     i = i + 1;
@@ -128,16 +124,7 @@ pub fn running_rows(take rows: Vec<RunRow>) -> Vec<RunRow> ! alloc
       invariant j <= k && k < w && len(v) == w
       decreases j
     {
-      let prev: RunRow = vec_get::<RunRow>(v, j - 1);
-      let curr: RunRow = vec_get::<RunRow>(v, j);
-      match vec_at_mut::<RunRow>(inout v, i64(j - 1)) {
-        Some(slot) => { slot.id = curr.id; slot.at_ms = curr.at_ms; slot.active = curr.active; }
-        None => {}
-      }
-      match vec_at_mut::<RunRow>(inout v, i64(j)) {
-        Some(slot) => { slot.id = prev.id; slot.at_ms = prev.at_ms; slot.active = prev.active; }
-        None => {}
-      }
+      swap(inout v[j - 1], inout v[j]);
       j = j - 1;
     }
     k = k + 1;

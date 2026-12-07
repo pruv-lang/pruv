@@ -127,7 +127,7 @@ fn rank_at(items: Vec<DelegFacts>, i: usize) -> i64
 }
 
 // Indexes of the newest 3 result-area items by completion time (ties keep the earlier item), newest first.
-// Insertion into a 3-long list (no Vec<u32>, GAPS LMAPRY-G2; no Vec insert, LMAPRQ-G1: push, shift up, set).
+// Insertion into a 3-long list (no Vec<u32>, GAPS LMAPRY-G2; `vec_insert` + `vec_truncate` like hand `insert` + `truncate`).
 pub fn auto_read(items: Vec<DelegFacts>) -> Vec<i64> ! alloc
   requires len(items) <= 1048576
 {
@@ -149,27 +149,10 @@ pub fn auto_read(items: Vec<DelegFacts>) -> Vec<i64> ! alloc
         index = index - 1;
       }
       if index < 3 {
-        ids = vec_push::<i64>(move ids, 0);
-        ats = vec_push::<i64>(move ats, 0);
-        let mut j: usize = usize(len(ids) - 1);
-        while j > index
-          invariant j < len(ids) && index <= j && len(ids) == len(ats) && len(ids) <= 4
-          decreases j
-        {
-          let moved_id: i64 = vec_get::<i64>(ids, j - 1);
-          let moved_at: i64 = vec_get::<i64>(ats, j - 1);
-          let to: i64 = i64(j);
-          let old_id: i64 = replace(inout ids[to], moved_id);
-          let old_at: i64 = replace(inout ats[to], moved_at);
-          j = j - 1;
-        }
-        let first: i64 = i64(index);
-        let first_id: i64 = replace(inout ids[first], i64(i));
-        let first_at: i64 = replace(inout ats[first], rank);
-        if len(ids) > 3 {
-          vec_truncate::<i64>(inout ids, 3);
-          vec_truncate::<i64>(inout ats, 3);
-        }
+        vec_insert::<i64>(inout ids, i64(index), i64(i));
+        vec_insert::<i64>(inout ats, i64(index), rank);
+        vec_truncate::<i64>(inout ids, 3);
+        vec_truncate::<i64>(inout ats, 3);
       }
     }
     i = i + 1;
