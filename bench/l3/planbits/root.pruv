@@ -191,6 +191,7 @@ pub fn form_ready(form: Form) -> bool {
 
 pub fn status_parts(pending: i64, missing_blobs: i64, running: bool) -> Vec<StatusPart> ! alloc {
   let mut out: Vec<StatusPart> = vec_new::<StatusPart>();
+  vec_reserve::<StatusPart>(inout out, 5);
   out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::LastPush, n: None::<i64> });
   out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::LastPull, n: None::<i64> });
   if pending != 0 { out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::Pending, n: Some(pending) }); }
