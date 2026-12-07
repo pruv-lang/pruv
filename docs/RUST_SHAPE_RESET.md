@@ -746,3 +746,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e104 (2026-12-07): LMAP-ST peopleinv and LMAP-SU ccsettings ports; harness fixes for ghparse, tables, limitchip, approvalcard, wsmutate, versionfold rs/llvm entry record types; delegprefill perf lanes timed on own-typed inputs; local prebuilt pinned Z3 with a version lock (8ead6a5f).
 - e105 (2026-12-07): GAPFIX-5c (typed entry validates once; String UTF-8 checked at PruvOwned::push), RGN (typed entry drops argument-overlap checks; raw C entry unchanged), LMAP-SX mentionrank port, LMAP-SY migrunview / themepkg sorts moved into Pruv; e104 gate folded in.
 - e106 (2026-12-07): LG4b (tagged-pair __typed entries return through an out pointer, host hooks once per crate), LMAP-SV/SW cmdpalette and tabstrip ports, LMAP-SZ/TA appsettings and filemenu ports.
+- e107 (2026-12-08): GAPFIX-7 stage A, LMAP-TB/TC, LMAP-TD/TE ports, opencode SQLite template build serialized.
