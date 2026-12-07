@@ -26,7 +26,14 @@ use std::io::{self, BufRead};
 use std::time::{Duration, Instant};
 
 #[cfg(pruv_llvm)]
-fn vector<T>(length: usize, values: impl Iterator<Item = T>) -> Native<T> {
+use api::pruv_owned::PruvElement as SolElement;
+#[cfg(not(pruv_llvm))]
+trait SolElement {}
+#[cfg(not(pruv_llvm))]
+impl<T> SolElement for T {}
+
+#[cfg(pruv_llvm)]
+fn vector<T: SolElement>(length: usize, values: impl Iterator<Item = T>) -> Native<T> {
     let mut out = Native::with_capacity(length.max(1));
     for value in values { out.push(value); }
     out
@@ -64,7 +71,7 @@ impl<'a> Tokens<'a> {
         String::from_utf8(data.chunks_exact(2).map(|pair|
             u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap()).collect()).unwrap()
     }
-    fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
+    fn list<T: SolElement>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
         let count = self.number();
         vector(count, (0..count).map(|_| item(self)))
     }

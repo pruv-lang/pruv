@@ -58,6 +58,30 @@ pub unsafe extern "C" fn pruv_host_realloc_v2(data: *mut u8, len: i64, m: i64, s
     p
 }"##;
 
+const RECORD_ELEMENTS: &str = r##"
+    pub trait PruvElement { fn pruv_check(&self) {} }
+
+    macro_rules! scalar_elements {
+        ($($ty:ty),+) => { $(impl PruvElement for $ty {})+ };
+    }
+    scalar_elements!(i64, bool, u8, f64, u16, u32, u64, i8, i16, i32, usize, isize);
+    // The `take Vec<String>` fallback writes { data, len, cap } triples through `push`. No host vector parameter
+    // has this element type, so no typed entry reads these values as checked elements.
+    impl PruvElement for [i64; 3] {}
+
+    pub fn pruv_check_str(bytes: &PruvOwned<u8>) {
+        if let Err(error) = ::std::str::from_utf8(bytes.as_slice()) {
+            panic!("pruv: invalid representation: {} (str UTF-8, byte offset)", error.valid_up_to());
+        }
+    }
+
+    // Host vector elements admit String but not [u8], so an element with this layout is a String.
+    // A [u8] record field has the same layout and accepts arbitrary bytes.
+    impl PruvElement for PruvOwned<u8> {
+        fn pruv_check(&self) { pruv_check_str(self); }
+    }
+"##;
+
 const OWNED_V1: &str = r##"// P12f: in a module whose name starts with the reserved `pruv_` prefix, so no user type can collide with it.
 pub mod pruv_owned {
     #[repr(C)]
@@ -1013,6 +1037,20 @@ fn abi_rust_field(tt: &TypeTable, ty: &str) -> String {
     ty.into()
 }
 
+// The expression borrows the field. Vec fields already validated their elements at insertion.
+fn element_field_check(tt: &TypeTable, ty: &str, field: &str) -> Option<String> {
+    if ty == "string" {
+        Some(format!("super::pruv_owned::pruv_check_str({field});"))
+    } else if let Some(payload) = crate::llvmgen::host_option_payload(ty) {
+        element_field_check(tt, payload, "value").map(|check|
+            format!("if let PruvOption::Some(value) = {field} {{ {check} }}"))
+    } else if crate::llvmgen::host_record_any(tt, ty).is_some() || crate::llvmgen::host_field_enum(tt, ty).is_some() {
+        Some(format!("super::pruv_owned::PruvElement::pruv_check({field});"))
+    } else {
+        None
+    }
+}
+
 pub fn owned_header(prog: &Program) -> String {
     let tt = crate::llvmgen::new_tt(prog);
     let mut out = String::from("#pragma once\n#include <stddef.h>\n#include \"pruv_owned.h\"\n");
@@ -1242,6 +1280,14 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 }
                 o.push("}".into());
             }
+            o.push(format!("impl super::pruv_owned::PruvElement for {name} {{"));
+            o.push("    fn pruv_check(&self) {".into());
+            for field in &s.fields {
+                if let Some(check) = element_field_check(&tt, &field.ty, &format!("&self.{}", field.name)) {
+                    o.push(format!("        {check}"));
+                }
+            }
+            o.push("    }\n}".into());
             o.push(format!("impl {name} {{ pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }}"));
             if crate::llvmgen::expanded_host_record(s) {
                 let (size, align) = crate::abi::record_layout(&tt, s);
@@ -1258,6 +1304,24 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             }
             o.push("}".into());
             let size = crate::abi::enum_size(&tt, e);
+            o.push(format!("impl super::pruv_owned::PruvElement for {name} {{"));
+            o.push("    fn pruv_check(&self) { match self {".into());
+            for v in &e.variants {
+                let mut args = Vec::new();
+                let mut checks = Vec::new();
+                for (i, field) in v.fields.iter().enumerate() {
+                    let arg = format!("f{i}");
+                    if let Some(check) = element_field_check(&tt, &field.ty, &arg) {
+                        args.push(arg);
+                        checks.push(check);
+                    } else {
+                        args.push("_".into());
+                    }
+                }
+                let payload = if args.is_empty() { String::new() } else { format!("({})", args.join(", ")) };
+                o.push(format!("        Self::{}{payload} => {{ {} }}", v.name, checks.join(" ")));
+            }
+            o.push("    } }\n}".into());
             o.push(format!("const _: () = assert!(core::mem::size_of::<{name}>() == {size} && core::mem::align_of::<{name}>() == 8);"));
         }
         o.push("}".into());
@@ -1266,8 +1330,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         o.push(ALLOW.to_string());
         let mut helper = h.to_string();
         if h == OWNED_V1 {
+            // GAPFIX-5c: the trait exists in every mode, so generic host helpers can name the `push` bound
+            helper = helper.replace("pub mod pruv_owned {", &format!("pub mod pruv_owned {{{RECORD_ELEMENTS}"));
             if !records.is_empty() || !enums.is_empty() {
-                helper = helper.replace("pub struct PruvOwned<T: Copy>", "#[repr(transparent)]\n    pub struct PruvOwned<T>")
+                helper = helper
+                    .replace("pub fn push(&mut self, value: T) {", "pub fn push(&mut self, value: T) where T: PruvElement {\n            value.pruv_check();")
+                    .replace("initialized, valid T values.", "initialized, valid T values, including UTF-8 in all String positions.")
+                    .replace("pub struct PruvOwned<T: Copy>", "#[repr(transparent)]\n    pub struct PruvOwned<T>")
                     .replace("impl<T: Copy>", "impl<T>")
                     .replace("from_slice(src: &[T]) -> Self", "from_slice(src: &[T]) -> Self where T: Copy")
                     .replace("unsafe { pruv_owned_free_v1(self.raw.data", "if self.raw.len > 0 { unsafe { ::std::ptr::drop_in_place(::std::ptr::slice_from_raw_parts_mut(self.raw.data.cast::<T>(), self.len())) } }\n            unsafe { pruv_owned_free_v1(self.raw.data");
@@ -2487,6 +2556,55 @@ mod tests {
     fn inout(mut f: Function, idx: usize) -> Function {
         f.params[idx].mode_pos = Some((1, 1));
         f
+    }
+
+    #[test]
+    fn owned_elements_check_only_string_positions() {
+        let mut prog = crate::parser::parse_source("
+            pub enum Kind { Empty, Text(s: String) }
+            pub struct Inner { data: [u8], title: String }
+            pub struct Row { note: Option<String>, inner: Option<Inner>, names: Vec<String>, kind: Kind }
+            pub fn count(rows: Vec<Row>) -> i64 { return len(rows); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        prog.explicit = Some(Explicit {
+            fns: vec![FnMark { is_pub: true, host_entry: true, disp: "count".into() }],
+            type_pub: vec![true; prog.types.len()],
+            ..Explicit::default()
+        });
+        let bindings = gen_bindings(&prog).unwrap();
+        for name in ["Kind", "Inner", "Row"] {
+            assert!(bindings.contains(&format!("impl super::pruv_owned::PruvElement for {name}")));
+        }
+        for check in [
+            "pruv_check_str(&self.title)", "PruvOption::Some(value) = &self.note { super::pruv_owned::pruv_check_str(value)",
+            "PruvOption::Some(value) = &self.inner { super::pruv_owned::PruvElement::pruv_check(value)",
+            "Self::Text(f0) => { super::pruv_owned::pruv_check_str(f0)", "PruvElement::pruv_check(&self.kind)",
+            "impl PruvElement for PruvOwned<u8>", "fn pruv_check(&self) { pruv_check_str(self); }",
+        ] { assert!(bindings.contains(check), "{check}"); }
+        assert!(!bindings.contains("(&self.data)"));
+        assert!(!bindings.contains("(&self.names)"));
+    }
+
+    #[test]
+    fn owned_elements_cover_strings_take_descriptor_triples() {
+        // Records turn on the `T: PruvElement` bound of `push`; the `take Vec<String>` fallback pushes [i64; 3].
+        let mut prog = crate::parser::parse_source("
+            pub struct Row { text: String }
+            pub fn count(rows: Vec<Row>) -> i64 { return len(rows); }
+            pub fn consume(take words: Vec<String>) -> i64 ! alloc { return len(words); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        prog.explicit = Some(Explicit {
+            fns: vec![FnMark { is_pub: true, host_entry: true, disp: "count".into() },
+                      FnMark { is_pub: true, host_entry: true, disp: "consume".into() }],
+            type_pub: vec![true; prog.types.len()],
+            ..Explicit::default()
+        });
+        let bindings = gen_bindings(&prog).unwrap();
+        assert!(bindings.contains("PruvOwned::<[i64; 3]>::with_capacity"));
+        assert!(bindings.contains("where T: PruvElement"));
+        assert!(bindings.contains("impl PruvElement for [i64; 3] {}"));
     }
 
     #[test]

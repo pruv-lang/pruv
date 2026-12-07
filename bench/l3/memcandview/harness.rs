@@ -43,7 +43,7 @@ fn native_text(value: String) -> PruvOwned<u8> { PruvOwned::from_str(&value) }
 fn native_text(value: String) -> String { value }
 
 #[cfg(pruv_llvm)]
-fn native_vec<T>(values: impl Iterator<Item = T>) -> PruvOwned<T> {
+fn native_vec<T: api::pruv_owned::PruvElement>(values: impl Iterator<Item = T>) -> PruvOwned<T> {
     let values: Vec<T> = values.collect();
     let mut out = PruvOwned::with_capacity(values.len().max(1));
     for value in values { out.push(value); }
