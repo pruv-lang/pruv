@@ -1,0 +1,309 @@
+pub enum ScanState { Running, Paused, Done, Cancelled, Gone }
+pub enum Phase { Idle, Starting, Live, Error }
+pub enum StatusKind { Starting, Running, Paused, Done, Cancelled, Gone, Empty, Error }
+pub enum Follow { Stop, FullPage, Running, Paused, Idle }
+pub enum Other { Normal, Temporary, Missing, Automated, Unknown }
+
+pub fn follow(state: ScanState, more: bool) -> Follow {
+  if state == ScanState::Gone { return Follow::Stop; }
+  if more { return Follow::FullPage; }
+  if state == ScanState::Running { return Follow::Running; }
+  if state == ScanState::Paused { return Follow::Paused; }
+  return Follow::Idle;
+}
+
+pub fn status_kind(phase: Phase, has_state: bool, state: ScanState, pending_more: bool, rows: i64) -> StatusKind
+  requires 0 <= rows
+  ensures phase == Phase::Error ==> result == StatusKind::Error
+  ensures phase != Phase::Error && (phase == Phase::Starting || !has_state) ==> result == StatusKind::Starting
+{
+  if phase == Phase::Error { return StatusKind::Error; }
+  if phase == Phase::Starting || !has_state { return StatusKind::Starting; }
+  if state == ScanState::Done && !pending_more && rows == 0 { return StatusKind::Empty; }
+  if state == ScanState::Running { return StatusKind::Running; }
+  if state == ScanState::Paused { return StatusKind::Paused; }
+  if state == ScanState::Done { return StatusKind::Done; }
+  if state == ScanState::Cancelled { return StatusKind::Cancelled; }
+  return StatusKind::Gone;
+}
+
+pub fn selectable(other: Other, lair_count: i64, total: i64, engines: i64, uninstalled: i64) -> bool
+  requires 0 <= lair_count && 0 <= total && 0 <= engines && 0 <= uninstalled
+{
+  if lair_count > 0 && lair_count >= total { return false; }
+  if other != Other::Normal && other != Other::Automated { return false; }
+  if engines > 0 && uninstalled == engines { return false; }
+  return true;
+}
+
+pub fn total_of(counts: [i64]) -> i64
+  requires len(counts) <= 1024
+  ensures 0 <= result
+{
+  let mut sum: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(counts)
+    invariant i <= len(counts) && 0 <= sum && sum <= i64(i) * 1099511627776
+    decreases len(counts) - i
+  {
+    let c: i64 = counts[i];
+    if c > 0 {
+      if c > 1099511627776 { sum = sum + 1099511627776; } else { sum = sum + c; }
+    }
+    i = i + 1;
+  }
+  return sum;
+}
+
+/// Row a sorts strictly before row b: newest first (a missing stamp is oldest), then id ascending by bytes.
+fn row_before(ids: Vec<String>, ts: [i64], has_ts: [bool], a: usize, b: usize) -> bool
+  requires len(ids) == len(ts) && len(ids) == len(has_ts) && a < len(ids) && b < len(ids)
+{
+  if has_ts[a] != has_ts[b] { return has_ts[a]; }
+  if has_ts[a] && ts[a] != ts[b] { return ts[a] > ts[b]; }
+  return str_cmp(vec_get::<String>(ids, i64(a)), vec_get::<String>(ids, i64(b))) < 0;
+}
+
+/// Number of main rows (not `other`) carrying repo key `key`.
+fn key_count(repo_keys: Vec<String>, has_repo: [bool], other: [bool], key: str) -> usize
+  requires len(repo_keys) == len(has_repo) && len(repo_keys) == len(other)
+  ensures result <= len(repo_keys)
+{
+  let mut count: usize = 0;
+  let mut i: usize = 0;
+  while i < len(repo_keys)
+    invariant i <= len(repo_keys) && count <= i
+    decreases len(repo_keys) - i
+  {
+    if !other[i] && has_repo[i] && string_eq(vec_get::<String>(repo_keys, i64(i)), key) { count = count + 1; }
+    i = i + 1;
+  }
+  return count;
+}
+
+/// Children of repo group `key` in row order; empty when fewer than two main rows share the key.
+pub fn group_children(ids: Vec<String>, repo_keys: Vec<String>, has_repo: [bool], other: [bool], ts: [i64],
+                      has_ts: [bool], key: str) -> Vec<i64> ! alloc
+  requires len(ids) == len(repo_keys) && len(ids) == len(has_repo) && len(ids) == len(other)
+    && len(ids) == len(ts) && len(ids) == len(has_ts) && len(ids) <= 65536
+  ensures len(result) <= len(ids)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(ids)
+{
+  let n: usize = usize(len(ids));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if key_count(repo_keys, has_repo, other, key) < 2 { return move out; }
+  vec_reserve::<i64>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= i
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i64(n)
+    decreases n - i
+  {
+    if !other[i] && has_repo[i] && string_eq(vec_get::<String>(repo_keys, i64(i)), key) {
+      out = vec_push::<i64>(move out, i64(i));
+      let mut at: usize = usize(len(out)) - 1;
+      while at > 0
+        invariant at < len(out) && len(out) <= i + 1
+        invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i64(n)
+        decreases at
+      {
+        let previous: i64 = vec_get::<i64>(out, i64(at) - 1);
+        if !row_before(ids, ts, has_ts, i, usize(previous)) { break; }
+        let old_at: i64 = replace(inout out[at], previous);
+        let old_previous: i64 = replace(inout out[at - 1], i64(i));
+        at = at - 1;
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+/// The `other` rows in display order.
+pub fn others_order(ids: Vec<String>, other: [bool], ts: [i64], has_ts: [bool]) -> Vec<i64> ! alloc
+  requires len(ids) == len(other) && len(ids) == len(ts) && len(ids) == len(has_ts) && len(ids) <= 65536
+  ensures len(result) <= len(ids)
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(ids)
+{
+  let n: usize = usize(len(ids));
+  let mut out: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) <= i
+    invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i64(n)
+    decreases n - i
+  {
+    if other[i] {
+      out = vec_push::<i64>(move out, i64(i));
+      let mut at: usize = usize(len(out)) - 1;
+      while at > 0
+        invariant at < len(out) && len(out) <= i + 1
+        invariant forall j in 0..len(out): 0 <= out[j] && out[j] < i64(n)
+        decreases at
+      {
+        let previous: i64 = vec_get::<i64>(out, i64(at) - 1);
+        if !row_before(ids, ts, has_ts, i, usize(previous)) { break; }
+        let old_at: i64 = replace(inout out[at], previous);
+        let old_previous: i64 = replace(inout out[at - 1], i64(i));
+        at = at - 1;
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+/// str_cmp("g:" + key, id) without building the group id.
+fn group_cmp(key: str, id: str) -> i64 {
+  if len(id) == 0 { return 1; }
+  if id[0] != 103 { if 103 < id[0] { return -1; } return 1; }
+  if len(id) == 1 { return 1; }
+  if id[1] != 58 { if 58 < id[1] { return -1; } return 1; }
+  return str_cmp(key, subview(id, 2, len(id)));
+}
+
+/// Item a sorts strictly before item b: newest head first, then item id (row id, or "g:" + repo key) by bytes.
+fn item_before(ids: Vec<String>, repo_keys: Vec<String>, ts: [i64], has_ts: [bool], rows: Vec<i64>,
+               is_group: Vec<bool>, a: usize, b: usize) -> bool
+  requires len(ids) == len(repo_keys) && len(ids) == len(ts) && len(ids) == len(has_ts) && len(rows) == len(is_group)
+    && a < len(rows) && b < len(rows) && len(rows) <= 131072
+    && (forall k in 0..len(rows): 0 <= rows[k] && rows[k] < len(ids))
+{
+  let ra: usize = usize(vec_get::<i64>(rows, i64(a)));
+  let rb: usize = usize(vec_get::<i64>(rows, i64(b)));
+  if has_ts[ra] != has_ts[rb] { return has_ts[ra]; }
+  if has_ts[ra] && ts[ra] != ts[rb] { return ts[ra] > ts[rb]; }
+  let ga: bool = vec_get::<bool>(is_group, i64(a));
+  let gb: bool = vec_get::<bool>(is_group, i64(b));
+  if ga {
+    if gb { return str_cmp(vec_get::<String>(repo_keys, i64(ra)), vec_get::<String>(repo_keys, i64(rb))) < 0; }
+    return group_cmp(vec_get::<String>(repo_keys, i64(ra)), vec_get::<String>(ids, i64(rb))) < 0;
+  }
+  if gb { return group_cmp(vec_get::<String>(repo_keys, i64(rb)), vec_get::<String>(ids, i64(ra))) > 0; }
+  return str_cmp(vec_get::<String>(ids, i64(ra)), vec_get::<String>(ids, i64(rb))) < 0;
+}
+
+/// Top-level list order as head row indices: a lone main row is its own head; a repo shared by two or more main rows
+/// is one group item headed by its newest child (see group_children). `other` rows are left to others_order.
+pub fn top_order(ids: Vec<String>, repo_keys: Vec<String>, has_repo: [bool], other: [bool], ts: [i64],
+                 has_ts: [bool]) -> Vec<i64> ! alloc
+  requires len(ids) == len(repo_keys) && len(ids) == len(has_repo) && len(ids) == len(other)
+    && len(ids) == len(ts) && len(ids) == len(has_ts) && len(ids) <= 65536
+  ensures forall k in 0..len(result): 0 <= result[k] && result[k] < len(ids)
+{
+  let n: usize = usize(len(ids));
+  let mut index: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut count: Vec<i64> = vec_new::<i64>();
+  let mut head: Vec<i64> = vec_new::<i64>();
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(count) == len(head) && len(count) <= i64(i)
+    invariant forall j in 0..len(head): 0 <= head[j] && head[j] < i64(n)
+    invariant forall j in 0..len(count): 1 <= count[j] && count[j] <= i64(i)
+    invariant len(index) <= len(count)
+    invariant forall q in 0..i64(n): is_some(map_lookup::<ref str, i64>(index, repo_keys[q])) ==>
+      0 <= some_val(map_lookup::<ref str, i64>(index, repo_keys[q]))
+        && some_val(map_lookup::<ref str, i64>(index, repo_keys[q])) < len(count)
+    decreases n - i
+  {
+    if !other[i] && has_repo[i] {
+      match map_get::<ref str, i64>(index, vec_get::<String>(repo_keys, i64(i))) {
+        Some(found) => {
+          let at: i64 = vec_get::<i64>(head, found);
+          if row_before(ids, ts, has_ts, i, usize(at)) {
+            let old_head: i64 = replace(inout head[found], i64(i));
+          }
+          let bumped: i64 = vec_get::<i64>(count, found) + 1;
+          let old_count: i64 = replace(inout count[found], bumped);
+        },
+        None => {
+          let slot: i64 = len(count);
+          index = map_insert::<ref str, i64>(move index, vec_get::<String>(repo_keys, i64(i)), slot);
+          count = vec_push::<i64>(move count, 1);
+          head = vec_push::<i64>(move head, i64(i));
+        }
+      }
+    }
+    i = i + 1;
+  }
+  let mut rows: Vec<i64> = vec_new::<i64>();
+  let mut is_group: Vec<bool> = vec_new::<bool>();
+  i = 0;
+  while i < n
+    invariant i <= n && len(rows) <= i64(i) && len(rows) == len(is_group)
+    invariant forall j in 0..len(rows): 0 <= rows[j] && rows[j] < i64(n)
+    decreases n - i
+  {
+    if !other[i] {
+      let mut grouped: bool = false;
+      if has_repo[i] {
+        match map_get::<ref str, i64>(index, vec_get::<String>(repo_keys, i64(i))) {
+          Some(found) => { grouped = vec_get::<i64>(count, found) >= 2; },
+          None => { grouped = false; }
+        }
+      }
+      if !grouped {
+        rows = vec_push::<i64>(move rows, i64(i));
+        is_group = vec_push::<bool>(move is_group, false);
+      }
+    }
+    i = i + 1;
+  }
+  let slots: i64 = len(count);
+  let mut s: i64 = 0;
+  while s < slots
+    invariant 0 <= s && s <= slots && slots == len(count) && len(count) == len(head)
+    invariant len(rows) == len(is_group) && len(rows) <= i64(n) + s
+    invariant forall j in 0..len(rows): 0 <= rows[j] && rows[j] < i64(n)
+    invariant forall j in 0..len(head): 0 <= head[j] && head[j] < i64(n)
+    decreases slots - s
+  {
+    if vec_get::<i64>(count, s) >= 2 {
+      let first: i64 = vec_get::<i64>(head, s);
+      rows = vec_push::<i64>(move rows, first);
+      is_group = vec_push::<bool>(move is_group, true);
+    }
+    s = s + 1;
+  }
+  let m: usize = usize(len(rows));
+  let mut order: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout order, i64(m));
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == usize(len(rows)) && len(order) == i64(k)
+    invariant len(rows) == len(is_group) && len(rows) <= 131072
+    invariant forall j in 0..len(rows): 0 <= rows[j] && rows[j] < i64(n)
+    invariant forall j in 0..len(order): 0 <= order[j] && order[j] < i64(m)
+    decreases m - k
+  {
+    order = vec_push::<i64>(move order, i64(k));
+    let mut at: usize = usize(len(order)) - 1;
+    while at > 0
+      invariant at < usize(len(order)) && len(order) <= i64(k) + 1
+      invariant forall j in 0..len(order): 0 <= order[j] && order[j] < i64(m)
+      decreases at
+    {
+      let previous: i64 = vec_get::<i64>(order, i64(at) - 1);
+      if !item_before(ids, repo_keys, ts, has_ts, rows, is_group, k, usize(previous)) { break; }
+      let old_at: i64 = replace(inout order[at], previous);
+      let old_previous: i64 = replace(inout order[at - 1], i64(k));
+      at = at - 1;
+    }
+    k = k + 1;
+  }
+  let mut heads: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout heads, i64(m));
+  k = 0;
+  while k < m
+    invariant k <= m && m == usize(len(rows)) && len(heads) == i64(k) && len(order) == i64(m)
+    invariant forall j in 0..len(rows): 0 <= rows[j] && rows[j] < i64(n)
+    invariant forall j in 0..len(order): 0 <= order[j] && order[j] < i64(m)
+    invariant forall j in 0..len(heads): 0 <= heads[j] && heads[j] < i64(n)
+    decreases m - k
+  {
+    heads = vec_push::<i64>(move heads, vec_get::<i64>(rows, vec_get::<i64>(order, i64(k))));
+    k = k + 1;
+  }
+  return move heads;
+}

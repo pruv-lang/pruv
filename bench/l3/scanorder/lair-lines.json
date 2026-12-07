@@ -1,0 +1,86 @@
+{
+  "src/renderer/migrate-view.ts": {
+    "38:38": [
+      "const RUNNING_INTERVAL_MS = 500;"
+    ],
+    "40:40": [
+      "const FULL_PAGE_DELAY_MS = 50;"
+    ],
+    "42:42": [
+      "const PAUSED_INTERVAL_MS = 5000;"
+    ],
+    "44:44": [
+      "const IDLE_EXPIRY_GUARD_MS = 60_000;"
+    ],
+    "164:170": [
+      "function follow(state: WorkScanState, more: boolean): void {",
+      "  if (state === 'gone') return;",
+      "  if (more) { schedule(FULL_PAGE_DELAY_MS); return; }",
+      "  if (state === 'running') schedule(RUNNING_INTERVAL_MS);",
+      "  else if (state === 'paused') schedule(PAUSED_INTERVAL_MS);",
+      "  else schedule(IDLE_EXPIRY_GUARD_MS); // done·cancelled: 줄은 다 받았지만 훑기가 만료되지 않게 가끔 읽는다.",
+      "}"
+    ],
+    "342:347": [
+      "const tsOf = (row: WorkScanRow): number => stamps.get(row.id) ?? Number.NEGATIVE_INFINITY;",
+      "function byRecent(a: { ts: number; id: string }, b: { ts: number; id: string }): number {",
+      "  if (a.ts !== b.ts) return a.ts > b.ts ? -1 : 1;",
+      "  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;",
+      "}",
+      "const rowOrder = (a: WorkScanRow, b: WorkScanRow): number => byRecent({ ts: tsOf(a), id: a.id }, { ts: tsOf(b), id: b.id });"
+    ],
+    "350:380": [
+      "function rebuildOrder(): void {",
+      "  orderDirty = false;",
+      "  const byRepo = new Map<string, WorkScanRow[]>();",
+      "  const main: WorkScanRow[] = [];",
+      "  others = [];",
+      "  for (const row of rowsById.values()) {",
+      "    if (row.other) { others.push(row); continue; }",
+      "    main.push(row);",
+      "    if (row.repo) { const list = byRepo.get(row.repo.key); if (list) list.push(row); else byRepo.set(row.repo.key, [row]); }",
+      "  }",
+      "  const next: Item[] = [];",
+      "  const sorted: Array<{ ts: number; id: string; item: Item }> = [];",
+      "  for (const row of main) {",
+      "    if (row.repo && (byRepo.get(row.repo.key)?.length ?? 0) >= 2) continue;",
+      "    sorted.push({ ts: tsOf(row), id: row.id, item: { ts: tsOf(row), row } });",
+      "  }",
+      "  groups.clear();",
+      "  for (const [key, children] of byRepo) {",
+      "    if (children.length < 2) continue;",
+      "    children.sort(rowOrder);",
+      "    const first = children[0]!;",
+      "    const group: Group = { key, name: first.repo!.name, root: first.repo!.root, children, latestAt: first.lastAt };",
+      "    groups.set(key, group);",
+      "    sorted.push({ ts: tsOf(first), id: `g:${key}`, item: { ts: tsOf(first), group } });",
+      "  }",
+      "  sorted.sort(byRecent);",
+      "  for (const entry of sorted) next.push(entry.item);",
+      "  items = next;",
+      "  others.sort(rowOrder);",
+      "  for (const key of [...groupCache.keys()]) if (!groups.has(key)) groupCache.delete(key);",
+      "}"
+    ],
+    "391:391": [
+      "const totalOf = (row: WorkScanRow): number => row.engines.reduce((sum, e) => sum + e.count, 0);"
+    ],
+    "396:402": [
+      "function selectable(row: WorkScanRow): boolean {",
+      "  const total = totalOf(row);",
+      "  if (row.lairCount > 0 && row.lairCount >= total) return false;",
+      "  if (row.other && row.other !== 'automated') return false;",
+      "  if (row.engines.length > 0 && row.engines.every(e => installed.get(e.engine) === false)) return false;",
+      "  return true;",
+      "}"
+    ],
+    "549:554": [
+      "function statusKind(): StatusKind {",
+      "  if (phase === 'error') return 'error';",
+      "  if (phase === 'starting' || scanState === null) return 'starting';",
+      "  if (scanState === 'done' && !pendingMore && rowsById.size === 0) return 'empty';",
+      "  return scanState;",
+      "}"
+    ]
+  }
+}
