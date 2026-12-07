@@ -856,18 +856,25 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod) -> (Vec<String>
         for (ty, ptr) in &roots { scan.walk(ty, ptr, phase, &mut |_, _, _| {}); }
     }
     let content = std::mem::take(&mut scan.lines);
-    // Replay the active descriptor traversal for each allocation. This avoids
-    // materializing an untrusted-length list of regions before validation.
-    for (i, (ty, ptr)) in roots.iter().enumerate() {
-        scan.walk(ty, ptr, RecordCheck::Regions, &mut |scan, slot, owned| {
-            for region in &inouts { scan.overlap(&owned, region, None, &failure); }
-            for (j, (other, base)) in roots.iter().enumerate().skip(i) {
-                scan.walk(other, base, RecordCheck::Regions, &mut |scan, other_slot, region| {
-                    scan.overlap(&owned, &region, (i == j).then_some((slot, other_slot)), &failure);
-                });
-            }
+    // GAPFIX-3C: walk the validated descriptor tree once, push every owned region and every inout region into a runtime
+    // list, then sort and sweep it in one call (O(N log N)). The old replay compared every region with a second walk
+    // of every root: O(R^2) calls of @pruv_overlap per entry call. Validation (tags, descriptors, elements) runs
+    // before this, so the list is bounded by memory the host really passed; inout regions are not compared with each
+    // other here (the flat checks do that).
+    m.region_check = true;
+    scan.line("%regions = alloca [5 x i64]".into());
+    scan.line("store [5 x i64] zeroinitializer, ptr %regions".into());
+    for (ptr, len, eb) in &inouts {
+        scan.line(format!("call void @pruv_region_push_v1(ptr %regions, ptr {ptr}, i64 {len}, i64 {eb}, i64 1)"));
+    }
+    for (ty, ptr) in roots.iter() {
+        scan.walk(ty, ptr, RecordCheck::Regions, &mut |scan, _, (data, cap, size)| {
+            scan.line(format!("call void @pruv_region_push_v1(ptr %regions, ptr {data}, i64 {cap}, i64 {size}, i64 0)"));
         });
     }
+    let hit = scan.op("call i32 @pruv_region_check_v1(ptr %regions)".into());
+    let ok = scan.op(format!("icmp eq i32 {hit}, 0"));
+    scan.require(&ok, failure);
     (descriptors, content, scan.lines)
 }
 
@@ -1286,38 +1293,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                                     scan.push(format!("{ptr}.ov = load {{ ptr, i64, i64 }}, ptr {ptr}"));
                                     scan.push(format!("{ptr}.od = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 0"));
                                     scan.push(format!("{ptr}.oc = extractvalue {{ ptr, i64, i64 }} {ptr}.ov, 2"));
-                                    // Compare nested buffers of different owned components. The outer
-                                    // record blocks and all inout regions are covered by the flat checks.
-                                    if tuple_inputs {
-                                        for (other, _) in &inputs {
-                                            if other.name == p.name || !(p.take || other.take) { continue; }
-                                            let Some(record) = crate::llvmgen::host_vec_struct(tt,&other.ty) else { continue };
-                                            let other_arg = mangle(&other.name);
-                                            for (j,_) in record.fields.iter().enumerate().filter(|(_,f)| matches!(f.ty.as_str(),"string" | "array_u8")) {
-                                                let lb = format!("nested.{q}.{i}.{other_arg}.{j}");
-                                                let rt = lty(&record.name);
-                                                scan.extend([
-                                                    format!("%{lb}.base = load ptr, ptr %a.{other_arg}"),
-                                                    format!("%{lb}.np = getelementptr i64, ptr %a.{other_arg}, i64 1"),
-                                                    format!("%{lb}.n = load i64, ptr %{lb}.np"),
-                                                    format!("br label %{lb}.start"), format!("{lb}.start:"),
-                                                    format!("br label %{lb}.loop"), format!("{lb}.loop:"),
-                                                    format!("%{lb}.i = phi i64 [ 0, %{lb}.start ], [ %{lb}.next, %{lb}.ok ]"),
-                                                    format!("%{lb}.end = icmp eq i64 %{lb}.i, %{lb}.n"),
-                                                    format!("br i1 %{lb}.end, label %{lb}.done, label %{lb}.item"), format!("{lb}.item:"),
-                                                    format!("%{lb}.field = getelementptr {rt}, ptr %{lb}.base, i64 %{lb}.i, i32 {j}"),
-                                                    format!("%{lb}.data = load ptr, ptr %{lb}.field"),
-                                                    format!("%{lb}.cp = getelementptr i64, ptr %{lb}.field, i64 2"),
-                                                    format!("%{lb}.cap = load i64, ptr %{lb}.cp"),
-                                                    format!("%{lb}.hit = call i1 @pruv_overlap(ptr {ptr}.od, i64 {ptr}.oc, i64 1, ptr %{lb}.data, i64 %{lb}.cap, i64 1)"),
-                                                    format!("br i1 %{lb}.hit, label %{lb}.bad, label %{lb}.ok"), format!("{lb}.bad:"),
-                                                    format!("call void @pruv_panic_requires(ptr {msg_fn}, ptr {msg})"), "unreachable".into(),
-                                                    format!("{lb}.ok:"), format!("%{lb}.next = add i64 %{lb}.i, 1"),
-                                                    format!("br label %{lb}.loop"), format!("{lb}.done:"),
-                                                ]);
-                                            }
-                                        }
-                                    }
+                                    // Nested buffers of different owned components are compared once for the whole
+                                    // entry (@pruv_nested_overlap_v1 below, GAPFIX-3C); the outer record blocks and all
+                                    // inout regions are covered by the flat checks.
                                     for (k, (a, l, eb)) in inouts.iter().enumerate() {
                                         let lb = format!("ovf.{q}.{i}.{k}");
                                         scan.push(format!("%{lb} = call i1 @pruv_overlap(ptr {ptr}.od, i64 {ptr}.oc, i64 1, ptr {a}, i64 {l}, i64 {eb})"));
@@ -1384,6 +1362,63 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             pre.push(format!("%c.{}.g1 = insertvalue {} undef, i1 %c.{}.t, 0", q, OPT, q));
             pre.push(format!("%c.{}.g = insertvalue {} %c.{}.g1, i64 %a.{}.v, 1", q, OPT, q, q));
             args.push(format!("{} %c.{}.g", OPT, q));
+        }
+    }
+    // GAPFIX-3C: one O(N log N) check of the nested String / [u8] buffers of every owned Vec<record> input of a tuple
+    // entry (replaces a loop over every other element per element and field pair). A pair of components is compared
+    // when at least one is taken; two read views may alias.
+    if tuple_inputs && record_descriptors.is_empty() {
+        let mut streams = Vec::new();
+        let mut comps = 0;
+        let mut any_take = false;
+        for (other, _) in &inputs {
+            let Some(record) = crate::llvmgen::host_vec_struct(tt, &other.ty) else { continue };
+            let nested: Vec<usize> = record.fields.iter().enumerate()
+                .filter(|(_, f)| matches!(f.ty.as_str(), "string" | "array_u8")).map(|(j, _)| j).collect();
+            if nested.is_empty() { continue; }
+            any_take |= other.take;
+            streams.push((mangle(&other.name), lty(&record.name), nested, other.take, comps));
+            comps += 1;
+        }
+        if comps > 1 && any_take {
+            let count: usize = streams.iter().map(|s| s.2.len()).sum();
+            let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
+            let msg_fn = m.string(&disp);
+            let msg = m.string("overlapping argument storage");
+            m.nested_overlap = true;
+            nested_overlap.extend([format!("%nested.streams = alloca i64, i64 {}", count * 5)]);
+            let mut k = 0;
+            for (arg, rt, nested, take, comp) in &streams {
+                for j in nested {
+                    let lb = format!("nested.s{k}");
+                    nested_overlap.extend([
+                        format!("%{lb}.base = load ptr, ptr %a.{arg}"),
+                        format!("%{lb}.np = getelementptr i64, ptr %a.{arg}, i64 1"),
+                        format!("%{lb}.n = load i64, ptr %{lb}.np"),
+                        format!("%{lb}.f = getelementptr {rt}, ptr %{lb}.base, i64 0, i32 {j}"),
+                        format!("%{lb}.sp = getelementptr {rt}, ptr null, i64 1"),
+                        format!("%{lb}.stride = ptrtoint ptr %{lb}.sp to i64"),
+                        format!("%{lb}.slot = getelementptr i64, ptr %nested.streams, i64 {}", k * 5),
+                        format!("store ptr %{lb}.f, ptr %{lb}.slot"),
+                    ]);
+                    for (w, v) in [(1, format!("%{lb}.n")), (2, format!("%{lb}.stride")), (3, comp.to_string()), (4, (*take as i32).to_string())] {
+                        nested_overlap.extend([
+                            format!("%{lb}.w{w} = getelementptr i64, ptr %{lb}.slot, i64 {w}"),
+                            format!("store i64 {v}, ptr %{lb}.w{w}"),
+                        ]);
+                    }
+                    k += 1;
+                }
+            }
+            nested_overlap.extend([
+                format!("%nested.hit = call i32 @pruv_nested_overlap_v1(ptr %nested.streams, i64 {count})"),
+                "%nested.bad = icmp ne i32 %nested.hit, 0".into(),
+                "br i1 %nested.bad, label %nested.fail, label %nested.ok".into(),
+                "nested.fail:".into(),
+                format!("call void @pruv_panic_requires(ptr {msg_fn}, ptr {msg})"),
+                "unreachable".into(),
+                "nested.ok:".into(),
+            ]);
         }
     }
     let rt = f.ret.as_str();

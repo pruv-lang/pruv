@@ -25,6 +25,9 @@ def check(work, compiler):
         check_process([exe], 0, "", "3 3")
         for mode, balance in [("read_alias", "2 2"), ("row_free", "3 3"), ("mixed", "1 1")]:
             check_process([exe, mode], 0, "", balance)
+        for mode in ("inner_fwd", "inner_rev"):
+            check_process([exe, mode], 101, "pruv: requires violated: crate::two_rows: overlapping argument storage\n", "3 0")
+        check_process([exe, "large"], 0, "", "40002 40002")
         for mode, entry, balance in [("separate", "separate", "1 0"), ("cross", "cross", "2 0"), ("inner", "two_rows", "3 0"),
                                      ("state", "state_alias", "1 0"), ("enum", "enum_alias", "1 0")]:
             check_process([exe, mode], 101, f"pruv: requires violated: crate::{entry}: overlapping argument storage\n", balance)
