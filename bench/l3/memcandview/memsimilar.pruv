@@ -1,0 +1,117 @@
+// LMAP-CF: memory similarity from Lair cabeafa5 src/backend/memory-similarity.ts, ported from hand/memsimilar.rs with
+// the same shape.
+//   bigrams (10)            -> bigrams(flat) -> HashSet<i64> (the per-item set)
+//   findSimilarMemory (22)  -> find_similar_memory(candidate, texts) -> i64 (index or -1)
+// The flat text (normalizeMemoryText, NFC, toLowerCase, keep only \p{L}\p{N}) is made by the host (README). A pair of
+// code points is one key `a * 2097152 + b`. Sets cannot be iterated (R-6e-27, LMAPCF-G2), so the candidate's grams are
+// a Vec of distinct keys in first-seen order, deduped by a local set (the same in hand). The 0.4 float test is exact in
+// integers: `shared * 5 >= size * 2`; every score has the denominator `size`, so `score > bestScore` is
+// `shared > best_shared` (from 0).
+
+pub fn min_shared() -> i64
+  ensures result == 4
+{
+  return 4;
+}
+
+pub fn min_containment_num() -> i64
+  ensures result == 2
+{
+  return 2;
+}
+
+pub fn min_containment_den() -> i64
+  ensures result == 5
+{
+  return 5;
+}
+
+// The set of code-point bigrams of a flat text.
+fn bigrams(flat: str) -> HashSet<i64> ! alloc
+  ensures len(result) <= len(flat)
+  ensures len(flat) <= 1 ==> len(result) == 0
+{
+  let mut grams: HashSet<i64> = set_new::<i64>();
+  let mut prev: i64 = -1;
+  for c in flat.chars()
+    invariant -1 <= prev && prev <= 1114111
+    invariant prev < 0 ==> index(c) == 0 && len(grams) == 0
+    invariant prev >= 0 ==> len(grams) + 1 <= index(c)
+  {
+    let x: i64 = i64(c);
+    if prev >= 0 {
+      let _f: bool = set_insert::<i64>(inout grams, prev * 2097152 + x);
+    }
+    prev = x;
+  }
+  return move grams;
+}
+
+// The distinct code-point bigrams of a flat text, in first-seen order.
+fn distinct_bigrams(flat: str) -> Vec<i64> ! alloc
+  ensures len(result) == 0 || len(result) + 1 <= len(flat)
+{
+  let mut seen: HashSet<i64> = set_new::<i64>();
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut prev: i64 = -1;
+  for c in flat.chars()
+    invariant -1 <= prev && prev <= 1114111
+    invariant prev < 0 ==> index(c) == 0 && len(out) == 0 && len(seen) == 0
+    invariant prev >= 0 ==> len(out) + 1 <= index(c) && len(seen) + 1 <= index(c)
+  {
+    let x: i64 = i64(c);
+    if prev >= 0 {
+      let g: i64 = prev * 2097152 + x;
+      if set_insert::<i64>(inout seen, g) {
+        out = vec_push::<i64>(move out, g);
+      }
+    }
+    prev = x;
+  }
+  return move out;
+}
+
+// Index of the item whose bigrams hold the largest share of the candidate's (at least min_shared() shared and
+// 2/5 of them), the first one on ties; -1 if none.
+pub fn find_similar_memory(candidate: str, texts: Vec<String>) -> i64 ! alloc
+  ensures -1 <= result && result < len(texts)
+  ensures len(candidate) <= 4 ==> result == -1
+  ensures len(texts) == 0 ==> result == -1
+{
+  let need: i64 = min_shared();
+  let num: i64 = min_containment_num();
+  let den: i64 = min_containment_den();
+  let wanted: Vec<i64> = distinct_bigrams(candidate);
+  let size: i64 = len(wanted);
+  if size < need {
+    return -1;
+  }
+  let mut best: i64 = -1;
+  let mut best_shared: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(texts)
+    invariant 0 <= i && i <= len(texts)
+    invariant -1 <= best && best < i
+    invariant 0 <= best_shared && best_shared <= size
+    decreases len(texts) - i
+  {
+    let have: HashSet<i64> = bigrams(vec_get::<String>(texts, i));
+    let mut shared: i64 = 0;
+    let mut k: i64 = 0;
+    while k < size
+      invariant 0 <= k && k <= size && 0 <= shared && shared <= k
+      decreases size - k
+    {
+      if set_contains::<i64>(have, vec_get::<i64>(wanted, k)) {
+        shared = shared + 1;
+      }
+      k = k + 1;
+    }
+    if shared >= need && shared * den >= size * num && shared > best_shared {
+      best = i;
+      best_shared = shared;
+    }
+    i = i + 1;
+  }
+  return best;
+}

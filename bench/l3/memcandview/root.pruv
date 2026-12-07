@@ -1,0 +1,305 @@
+mod memtext;
+mod memsimilar;
+
+pub enum Scope { Global, Project, Session }
+pub enum Blocked { UnsavedResult, Temporary, SessionOff }
+pub enum CandidateState { Saved, Dismissed, Duplicate, Pending }
+pub enum SkipReason { Sensitive, Scope, Limit }
+pub enum DecisionKind { Undecided, Rules, Auto, Manual, Dismissed }
+pub enum Edited { AtSave, Later }
+
+pub struct BlockedValue { reason: Blocked }
+pub struct SkipValue { reason: SkipReason }
+pub struct EditedValue { kind: Edited }
+
+pub struct MatchPosition { index: u32 }
+
+pub struct MemRow {
+  scope: Scope, project_id: Option<String>, session_id: Option<String>, text: String, end_ms: Option<i64>,
+}
+pub struct BlockFacts { result_unsaved: bool, persistence_error: bool, temporary: bool, memory_off: bool }
+pub struct SkipFacts {
+  sensitive: bool, scope: Scope, project_exists: bool, chars: u32, used: u32, item_limit: u32, scope_limit: u32,
+}
+pub struct ViewFacts {
+  blocked: Option<BlockedValue>, decision: DecisionKind, rule: bool, candidate_text: String,
+  saved_text: Option<String>, current_text: Option<String>, revision_equal: bool,
+  current_end: Option<i64>, candidate_end: Option<i64>, now: i64, same_count: u32,
+  same_end: Option<i64>, similar_end: Option<i64>, auto_save: bool,
+  skipped: Option<SkipValue>, next_expiry: Option<i64>,
+}
+pub struct CandidateView {
+  state: CandidateState, blocked: Option<BlockedValue>, shown_text: Option<String>, edited: Option<EditedValue>,
+  undoable: Option<bool>, removed: Option<bool>, expired: Option<bool>, changes_at: Option<i64>,
+  auto_skipped: Option<SkipValue>,
+}
+
+pub fn candidate_owner(scope: Scope, session_id: str, project_id: Option<String>) -> Option<String> ! alloc
+  ensures is_some(result) == (scope == Scope::Session || (scope == Scope::Project && is_some(project_id)))
+{
+  if scope == Scope::Session { return Some(string_from(session_id)); }
+  if scope == Scope::Project {
+    match project_id { Some(id) => { return Some(string_from(id)); } None => {} }
+  }
+  return None;
+}
+
+fn append_owner(take key: String, id: str) -> String ! alloc
+  requires len(key) <= 8 && len(id) <= 256
+  ensures len(result) == len(key) + len(id)
+{
+  return string_push_str(move key, id);
+}
+
+fn scope_key(scope: Scope) -> String ! alloc
+  ensures scope == Scope::Global ==> len(result) == 7
+  ensures scope != Scope::Global ==> len(result) == 8
+{
+  if scope == Scope::Project { return string_from("project:"); }
+  if scope == Scope::Session { return string_from("session:"); }
+  return string_from("global:");
+}
+
+pub fn usage_key(scope: Scope, session_id: str, project_id: Option<String>) -> String ! alloc
+  requires len(session_id) <= 256
+  requires !is_some(project_id) || len(some_val(project_id)) <= 256
+{
+  let mut key: String = scope_key(scope);
+  let owner: Option<String> = candidate_owner(scope, session_id, project_id);
+  match owner {
+    Some(id) => {
+      if len(id) <= 256 && len(key) <= 8 { key = append_owner(move key, id); }
+    }
+    None => {}
+  }
+  return move key;
+}
+
+fn same_text(a: Option<String>, b: Option<String>) -> bool {
+  match a {
+    Some(x) => { match b { Some(y) => { return string_eq(x, y); } None => { return false; } } }
+    None => { match b { Some(y) => { return false; } None => { return true; } } }
+  }
+}
+
+pub fn same_in(rows: Vec<MemRow>, scope: Scope, owner: Option<String>, text: str) -> Vec<MatchPosition> ! alloc
+  requires len(rows) <= 400
+  requires len(text) <= 1600
+  ensures len(result) <= len(rows)
+{
+  let wanted: Option<String> = crate::memtext::normalize_memory_text(text);
+  let mut out: Vec<MatchPosition> = vec_new::<MatchPosition>();
+  let mut i: usize = 0;
+  while i < usize(len(rows))
+    invariant i <= len(rows) && len(rows) <= 400 && len(out) <= i
+    decreases len(rows) - i64(i)
+  {
+    let row: ref MemRow = vec_get::<MemRow>(rows, i64(i));
+    if row.scope == scope {
+      let mut same_owner: bool = true;
+      if scope == Scope::Project { same_owner = same_text(row.project_id, owner); }
+      if scope == Scope::Session { same_owner = same_text(row.session_id, owner); }
+      if same_owner && len(row.text) <= 549755813888 && same_text(crate::memtext::normalize_memory_text(row.text), wanted) {
+        out = vec_push::<MatchPosition>(move out, MatchPosition { index: u32(i) });
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub struct TimeValue { ms: i64 }
+pub struct EndTime { at: Option<TimeValue> }
+
+pub fn last_end(ends: Vec<EndTime>) -> Option<i64>
+  requires len(ends) <= 400
+  ensures len(ends) == 0 ==> !is_some(result)
+{
+  let mut last: Option<i64> = None;
+  let mut i: usize = 0;
+  while i < usize(len(ends))
+    invariant i <= len(ends) && (is_some(last) == (i > 0))
+    decreases len(ends) - i64(i)
+  {
+    let row: ref EndTime = vec_get::<EndTime>(ends, i64(i));
+    match row.at {
+      None => { return None; }
+      Some(at) => {
+        match last {
+          Some(previous) => { if at.ms > previous { last = Some(at.ms); } }
+          None => { last = Some(at.ms); }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return last;
+}
+
+pub fn earlier(a: Option<i64>, b: Option<i64>) -> Option<i64>
+  ensures is_some(result) == (is_some(a) || is_some(b))
+  ensures !is_some(a) ==> result == b
+  ensures !is_some(b) ==> result == a
+  ensures is_some(a) && is_some(b) && some_val(b) < some_val(a) ==> result == b
+  ensures is_some(a) && is_some(b) && some_val(b) >= some_val(a) ==> result == a
+{
+  match a {
+    None => { return b; }
+    Some(x) => {
+      match b {
+        None => { return a; }
+        Some(y) => { if y < x { return b; } return a; }
+      }
+    }
+  }
+}
+
+pub fn similar_clip(s: str) -> String ! alloc
+  requires len(s) <= 1600
+  ensures len(result) <= 483
+  ensures len(s) == 0 ==> len(result) == 0
+{
+  let mut capacity: i64 = len(s);
+  if capacity > 483 { capacity = 483; }
+  let mut out: String = string_with_capacity(capacity);
+  let mut count: usize = 0;
+  for c in s.chars()
+    invariant count <= 120 && len(out) <= 4 * i64(count)
+    invariant len(s) == 0 ==> len(out) == 0
+  {
+    if count == 120 {
+      out = string_push_char(move out, 8230);
+      return move out;
+    }
+    out = string_push_char(move out, i64(c));
+    count = count + 1;
+  }
+  return move out;
+}
+
+pub fn candidate_blocked(f: BlockFacts) -> Option<Blocked>
+  ensures (f.result_unsaved || f.persistence_error) ==> result == Some(Blocked::UnsavedResult)
+  ensures !f.result_unsaved && !f.persistence_error && f.temporary ==> result == Some(Blocked::Temporary)
+  ensures !f.result_unsaved && !f.persistence_error && !f.temporary && f.memory_off ==> result == Some(Blocked::SessionOff)
+  ensures !f.result_unsaved && !f.persistence_error && !f.temporary && !f.memory_off ==> !is_some(result)
+{
+  if f.result_unsaved || f.persistence_error { return Some(Blocked::UnsavedResult); }
+  if f.temporary { return Some(Blocked::Temporary); }
+  if f.memory_off { return Some(Blocked::SessionOff); }
+  return None;
+}
+
+fn expired(end: Option<i64>, now: i64) -> bool
+  ensures result == (is_some(end) && some_val(end) <= now)
+{
+  match end { Some(at) => { return at <= now; } None => { return false; } }
+}
+
+pub fn candidate_state(f: ViewFacts) -> CandidateView ! alloc
+  requires len(f.candidate_text) <= 1600
+  requires !is_some(f.current_text) || len(some_val(f.current_text)) <= 1600
+  requires !is_some(f.saved_text) || len(some_val(f.saved_text)) <= 1600
+  ensures result.blocked == f.blocked
+  ensures (f.decision == DecisionKind::Rules || f.decision == DecisionKind::Auto || f.decision == DecisionKind::Manual) ==> result.state == CandidateState::Saved
+  ensures f.decision == DecisionKind::Dismissed ==> result.state == CandidateState::Dismissed
+  ensures f.decision == DecisionKind::Undecided && is_some(f.candidate_end) && some_val(f.candidate_end) <= f.now
+      ==> result.state == CandidateState::Pending && result.expired == Some(true)
+  ensures f.decision == DecisionKind::Undecided && (!is_some(f.candidate_end) || some_val(f.candidate_end) > f.now)
+      ==> (result.state == CandidateState::Duplicate) == (!f.rule && f.same_count > 0)
+{
+  let mut view: CandidateView = CandidateView {
+    state: CandidateState::Pending, blocked: f.blocked, shown_text: None, edited: None,
+    undoable: None, removed: None, expired: None, changes_at: None, auto_skipped: None,
+  };
+  if f.decision == DecisionKind::Rules {
+    view.state = CandidateState::Saved;
+    view.undoable = Some(false);
+    match f.saved_text {
+      Some(text) => {
+        if !same_text(crate::memtext::normalize_memory_text(text), crate::memtext::normalize_memory_text(f.candidate_text)) {
+          view.shown_text = Some(string_from(text));
+          view.edited = Some(EditedValue { kind: Edited::AtSave });
+        }
+      }
+      None => {}
+    }
+    return move view;
+  }
+  if f.decision == DecisionKind::Auto || f.decision == DecisionKind::Manual {
+    view.state = CandidateState::Saved;
+    view.undoable = Some(false);
+    match f.current_text {
+    Some(text) => {
+      view.undoable = Some(f.decision == DecisionKind::Auto && f.revision_equal);
+      let current: Option<String> = crate::memtext::normalize_memory_text(text);
+      if !same_text(current, crate::memtext::normalize_memory_text(f.candidate_text)) {
+        view.shown_text = Some(string_from(text));
+        view.edited = Some(EditedValue { kind: Edited::AtSave });
+        match f.saved_text {
+          Some(saved) => {
+            if !same_text(crate::memtext::normalize_memory_text(saved), current) {
+              view.edited = Some(EditedValue { kind: Edited::Later });
+            }
+          }
+          None => {}
+        }
+      }
+      if expired(f.current_end, f.now) {
+        view.expired = Some(true);
+      } else {
+        view.changes_at = f.current_end;
+      }
+    }
+    None => { view.removed = Some(true); }
+    }
+    return move view;
+  }
+  if f.decision == DecisionKind::Dismissed {
+    view.state = CandidateState::Dismissed;
+    return move view;
+  }
+  if expired(f.candidate_end, f.now) {
+    view.expired = Some(true);
+    return move view;
+  }
+  if !f.rule && f.same_count > 0 {
+    view.state = CandidateState::Duplicate;
+    view.changes_at = earlier(f.same_end, f.candidate_end);
+    return move view;
+  }
+  view.changes_at = f.candidate_end;
+  if !f.rule {
+    view.changes_at = earlier(view.changes_at, f.similar_end);
+  }
+  if f.auto_save {
+    match f.blocked {
+      Some(reason) => {}
+      None => {
+        view.auto_skipped = f.skipped;
+        match f.skipped {
+          Some(skipped) => {
+            if skipped.reason == SkipReason::Limit {
+              view.changes_at = earlier(view.changes_at, f.next_expiry);
+            }
+          }
+          None => {}
+        }
+      }
+    }
+  }
+  return move view;
+}
+
+pub fn auto_skip(f: SkipFacts) -> Option<SkipReason>
+  ensures f.sensitive ==> result == Some(SkipReason::Sensitive)
+  ensures !f.sensitive && f.scope == Scope::Project && !f.project_exists ==> result == Some(SkipReason::Scope)
+  ensures !f.sensitive && (f.scope != Scope::Project || f.project_exists) ==>
+    (result == Some(SkipReason::Limit)) == (f.chars > f.item_limit || u64(f.used) + u64(f.chars) > u64(f.scope_limit))
+{
+  if f.sensitive { return Some(SkipReason::Sensitive); }
+  if f.scope == Scope::Project && !f.project_exists { return Some(SkipReason::Scope); }
+  if f.chars > f.item_limit || u64(f.used) + u64(f.chars) > u64(f.scope_limit) {
+    return Some(SkipReason::Limit);
+  }
+  return None;
+}
