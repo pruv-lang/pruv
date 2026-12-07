@@ -1,0 +1,673 @@
+// LMAP-TM: Lair 0e7fe6e4b src/backend/attention.ts decision half (rows, order, text sources, quiet auto results,
+// notice keys, arg clip). The host keeps every text; firstLine answers arrive as emptiness flags, Date.parse as Option<i64>.
+pub enum AKind { Result, Plan, Failed, Unknown, Held, Approval, Question, Delegation, Checks, Budget, BrowserWait, Schedule, Sync }
+pub enum Origin { Other, Delivery, Schedule }
+pub enum Stamp { Absent, At(ms: i64), Bad }
+pub enum TStatus { Completed, Unknown, Interrupted, Failed }
+pub enum EndedKind { Result, Unknown, Failed }
+pub enum AprKind { Command, FileChange, BrowserOrigin, BrowserHandoff, BrowserAction, AppAction, McpTool, Elicitation, Question }
+pub enum CStat { Completed, Failed, Other }
+pub enum Restart { Off, Manual, Auto }
+pub enum TitleKey { Result, Plan, Failed, Unknown, Held, Approval, Question, Delegation, Checks, Budget }
+pub enum DetailKey { Finished, Failed, Held, Approval, Question, Elicitation, McpApproval }
+pub enum RowKind {
+  Checks, TerminalAsk, TerminalDone, Elicitation, Question, Approval, EndedResult, EndedUnknown, EndedFailed,
+  DelegationApproval, DelegationApply, RestartFailed, Plan, Budget, Held, BrowserWait,
+}
+pub enum ReqSrc { NoReq, Prompt, AttachmentName, Delivery, AttachmentsOnly, Task, DefaultTask, Deliverable, Terminal }
+pub enum DetailSrc {
+  Checks, TerminalAsking, TerminalDone, Elicitation, Question, QuestionFallback, BrowserOrigin, BrowserHandoff,
+  BrowserActionName, BrowserActionOrigin, BrowserActionEmpty, AppActionTitle, AppActionFallback, Command, FileChangeFallback,
+  RunCommandFallback, EndedLine, NoReplyFallback, UnknownFallback, FailedFallback, DelegationApproval, ApplyWaiting,
+  RestartFailed, PlanLine, PlanFallback, BudgetHalted, HeldReason, HeldDefault, BrowserWaitHandoff, BrowserWaitTakeover,
+}
+pub enum I18nSrc {
+  NoKey, ChecksFailed, ElicitationRow, ElicitationRowEmpty, QuestionFallback, BrowserAction, CommandI18n, BrowserOrigin,
+  BrowserHandoff, AppAction, FileChange, RunCommand, NoReply, ErrorKeyClipped, ProgressUnknown, ProgressFailed,
+  DelegationApprovalCommand, ApplyWaiting, RestartFailed, RestartFailedUnknown, PlanWaiting, BudgetHalted, HeldReason,
+  HeldDefault, BrowserWait, BrowserWaitTakeover,
+}
+
+pub struct QItem { kind: AKind, session: String, turn_found: bool, origin: Origin, schedule_id: String }
+pub struct SchedSess { id: String, schedule_id: String, created_at: Option<i64> }
+pub struct NoticeKeys { title: TitleKey, detail: DetailKey }
+pub struct Approv {
+  kind: AprKind, whole: bool, line: bool, i18n: bool, name: bool, origin: bool,
+  title: bool, has_app: bool, plan: bool, human: bool, message: bool, question: bool,
+}
+pub struct Ended { status: TStatus, app_exit: bool, at: Option<i64>, line: bool, prompt: bool, attachment: bool, delivery: bool, error_i18n: bool }
+pub struct Term { asking: bool, done: Stamp }
+pub struct Del { pending: bool, task: bool, apply: usize, done: i64, done_ok: bool }
+pub struct Comp {
+  summary: bool, status: CStat, restart: Restart, after: String, has_after: bool, created: Option<i64>, completed: Option<i64>, completed_bad: bool,
+  error_line: bool, error_i18n: bool,
+}
+pub struct Plan { pending: bool, line: bool }
+pub struct HeldRow { held: bool, budget_id: String, has_budget: bool, line: bool, delivery: bool, reason: bool }
+pub struct Wait { handoff: bool }
+pub struct Row { kind: RowKind, index: usize, request: ReqSrc, detail: DetailSrc, i18n: I18nSrc, count: usize, whole: bool }
+pub struct HeldPick { first: Option<usize>, count: usize }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+// ---------------------------------------------------------------- quietAutoResults (20-51)
+// 0: not an auto result; 1: a delivery-only result (always dropped); 2: a schedule round (kept only when newest).
+fn entry_of(item: QItem) -> i64 {
+  if item.kind != AKind::Result || !item.turn_found { return 0; }
+  if item.origin == Origin::Delivery { return 1; }
+  if item.origin == Origin::Schedule {
+    if len(item.schedule_id) > 0 { return 2; }
+  }
+  return 0;
+}
+
+pub fn quiet_auto_results(items: Vec<QItem>, sessions: Vec<SchedSess>) -> Vec<usize> ! alloc
+  ensures forall k in 0..len(result): result[k] < len(items)
+{
+  let mut any: bool = false;
+  let mut has_schedule: bool = false;
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items)
+    decreases len(items) - i
+  {
+    let e: i64 = entry_of(vec_get::<QItem>(items, i));
+    if e == 1 { any = true; }
+    if e == 2 { any = true; has_schedule = true; }
+    i = i + 1;
+  }
+  let mut kept: Vec<usize> = vec_new::<usize>();
+  if len(items) < 1000000 { vec_reserve::<usize>(inout kept, i64(len(items))); }
+  if !any {
+    let mut a: usize = 0;
+    while a < len(items)
+      invariant a <= len(items) && len(kept) == a
+      invariant forall k in 0..len(kept): kept[k] < len(items)
+      decreases len(items) - a
+    {
+      kept = vec_push::<usize>(move kept, a);
+      a = a + 1;
+    }
+    return move kept;
+  }
+  // the newest session per schedule id (a NaN time never wins and never loses its slot)
+  let mut slot_of: HashMap<String, i64> = map_new::<String, i64>();
+  let mut best_idx: Vec<usize> = vec_new::<usize>();
+  let mut best_ok: Vec<bool> = vec_new::<bool>();
+  let mut best_at: Vec<i64> = vec_new::<i64>();
+  if has_schedule {
+    let mut s: usize = 0;
+    while s < len(sessions)
+      invariant s <= len(sessions) && len(best_idx) <= s && len(best_ok) == len(best_idx) && len(best_at) == len(best_idx)
+      invariant forall k in 0..len(best_idx): best_idx[k] < len(sessions)
+      decreases len(sessions) - s
+    {
+      let sess: ref SchedSess = vec_get::<SchedSess>(sessions, s);
+      let mut at_ok: bool = false;
+      let mut at: i64 = 0;
+      match sess.created_at {
+        Some(v) => { at_ok = true; at = v; },
+        None => {},
+      }
+      if len(sess.schedule_id) > 0 {
+        match map_get::<String, i64>(slot_of, sess.schedule_id) {
+          Some(found) => {
+            if found >= 0 && usize(found) < len(best_idx) && len(best_ok) == len(best_idx) && len(best_at) == len(best_idx) {
+              if at_ok && vec_get::<bool>(best_ok, usize(found)) && at > vec_get::<i64>(best_at, usize(found)) {
+                best_idx[usize(found)] = s;
+                best_at[usize(found)] = at;
+              }
+            }
+          },
+          None => {
+            if len(best_idx) < 1099511627775 && len(slot_of) < 1099511627775 && len(best_ok) == len(best_idx) && len(best_at) == len(best_idx) {
+              slot_of = map_insert::<String, i64>(move slot_of, copy_text(sess.schedule_id), i64(len(best_idx)));
+              best_idx = vec_push::<usize>(move best_idx, s);
+              best_ok = vec_push::<bool>(move best_ok, at_ok);
+              best_at = vec_push::<i64>(move best_at, at);
+            }
+          },
+        }
+      }
+      s = s + 1;
+    }
+  }
+  let mut j: usize = 0;
+  while j < len(items)
+    invariant j <= len(items) && len(kept) <= j
+    invariant forall k in 0..len(kept): kept[k] < len(items)
+    decreases len(items) - j
+  {
+    let e: i64 = entry_of(vec_get::<QItem>(items, j));
+    let mut keep: bool = e == 0;
+    if e == 2 {
+      match map_get::<String, i64>(slot_of, vec_get::<QItem>(items, j).schedule_id) {
+        Some(found) => {
+          if found >= 0 && usize(found) < len(best_idx) && vec_get::<usize>(best_idx, usize(found)) < len(sessions) {
+            keep = string_eq(vec_get::<SchedSess>(sessions, vec_get::<usize>(best_idx, usize(found))).id, vec_get::<QItem>(items, j).session);
+          }
+        },
+        None => {},
+      }
+    }
+    if keep && len(kept) < 1099511627775 { kept = vec_push::<usize>(move kept, j); }
+    j = j + 1;
+  }
+  return move kept;
+}
+
+// ---------------------------------------------------------------- clippedKey (71-75)
+// UTF-16 units of one UTF-8 lead / ASCII byte: a 4-byte lead counts 2, a continuation byte 0, any other 1.
+fn unit_size(c: u8) -> usize
+  ensures result <= 2
+{
+  if c >= 240 { return 2; }
+  if c >= 128 && c < 192 { return 0; }
+  return 1;
+}
+
+// 200 UTF-16 units of the value, a split surrogate pair dropped; None when the value is not longer.
+pub fn clip_arg(value: str) -> Option<String> ! alloc
+{
+  let mut units: usize = 0;
+  let mut k: usize = 0;
+  while k < len(value)
+    invariant k <= len(value) && units <= 200
+    decreases len(value) - k
+  {
+    let w: usize = unit_size(value[k]);
+    if w > 0 && units + w > 200 {
+      // a lead byte starts a character in valid UTF-8; the verifier has no fact for that (LMAPHA-G1), so the check stays
+      if is_char_boundary(value, i64(k)) { return Some(string_from(subview(value, 0, i64(k)))); }
+      return None;
+    }
+    units = units + w;
+    k = k + 1;
+  }
+  return None;
+}
+
+// ---------------------------------------------------------------- delegationRequest / endedDetailI18n (78-88)
+pub fn delegation_request(has_task: bool) -> ReqSrc {
+  if has_task { return ReqSrc::Task; }
+  return ReqSrc::DefaultTask;
+}
+
+pub struct EndedText { detail: DetailSrc, i18n: I18nSrc }
+
+pub fn ended_detail(kind: EndedKind, line: bool, error_i18n: bool) -> EndedText {
+  if kind == EndedKind::Result {
+    if line { return EndedText { detail: DetailSrc::EndedLine, i18n: I18nSrc::NoKey }; }
+    return EndedText { detail: DetailSrc::NoReplyFallback, i18n: I18nSrc::NoReply };
+  }
+  if line {
+    if error_i18n { return EndedText { detail: DetailSrc::EndedLine, i18n: I18nSrc::ErrorKeyClipped }; }
+    return EndedText { detail: DetailSrc::EndedLine, i18n: I18nSrc::NoKey };
+  }
+  if kind == EndedKind::Unknown { return EndedText { detail: DetailSrc::UnknownFallback, i18n: I18nSrc::ProgressUnknown }; }
+  return EndedText { detail: DetailSrc::FailedFallback, i18n: I18nSrc::ProgressFailed };
+}
+
+// ---------------------------------------------------------------- NOTICE_TITLE_KEYS / NOTICE_DETAIL_KEYS / noticeTextI18n (91-118)
+fn title_of(kind: AKind, plan_pending: bool) -> Option<TitleKey> {
+  if plan_pending { return Some(TitleKey::Plan); }
+  match kind {
+    AKind::Result => { return Some(TitleKey::Result); },
+    AKind::Plan => { return Some(TitleKey::Plan); },
+    AKind::Failed => { return Some(TitleKey::Failed); },
+    AKind::Unknown => { return Some(TitleKey::Unknown); },
+    AKind::Held => { return Some(TitleKey::Held); },
+    AKind::Approval => { return Some(TitleKey::Approval); },
+    AKind::Question => { return Some(TitleKey::Question); },
+    AKind::Delegation => { return Some(TitleKey::Delegation); },
+    AKind::Checks => { return Some(TitleKey::Checks); },
+    AKind::Budget => { return Some(TitleKey::Budget); },
+    AKind::BrowserWait => { return None; },
+    AKind::Schedule => { return None; },
+    AKind::Sync => { return None; },
+  }
+}
+
+fn detail_of(key: str) -> Option<DetailKey> {
+  if string_eq(key, "wireWork.attention.finishedNotice") { return Some(DetailKey::Finished); }
+  if string_eq(key, "wireWork.attention.failedNotice") { return Some(DetailKey::Failed); }
+  if string_eq(key, "wireWork.attention.heldNotice") { return Some(DetailKey::Held); }
+  if string_eq(key, "wireWork.attention.approvalNotice") { return Some(DetailKey::Approval); }
+  if string_eq(key, "wireWork.attention.questionNotice") { return Some(DetailKey::Question); }
+  if string_eq(key, "wireWork.attention.elicitationNotice") { return Some(DetailKey::Elicitation); }
+  if string_eq(key, "wireWork.attention.mcpApproval") { return Some(DetailKey::McpApproval); }
+  return None;
+}
+
+pub fn notice_keys(kind: AKind, plan_pending: bool, body_key: Option<String>) -> Option<NoticeKeys> {
+  match title_of(kind, plan_pending) {
+    Some(title) => {
+      match body_key {
+        Some(key) => {
+          match detail_of(key) {
+            Some(detail) => { return Some(NoticeKeys { title: title, detail: detail }); },
+            None => { return None; },
+          }
+        },
+        None => { return None; },
+      }
+    },
+    None => { return None; },
+  }
+}
+
+// ---------------------------------------------------------------- attentionOf (124-284), decision half
+// Lair's `!session.seenAt || Date.parse(at) > Date.parse(session.seenAt)`; a NaN on either side is false.
+pub fn after_seen(at: Option<i64>, seen: Stamp) -> bool {
+  match seen {
+    Stamp::Absent => { return true; },
+    Stamp::At(s) => {
+      match at {
+        Some(a) => { return a > s; },
+        None => { return false; },
+      }
+    },
+    Stamp::Bad => { return false; },
+  }
+}
+
+fn done_of(done: i64, ok: bool) -> Option<i64> {
+  if ok { return Some(done); }
+  return None;
+}
+
+// Lair's apply rows skip with `seenAt && Date.parse(doneAt) <= Date.parse(seenAt)`: a NaN on either side does not skip.
+fn apply_seen(at: Option<i64>, seen: Stamp) -> bool {
+  match seen {
+    Stamp::At(s) => {
+      match at {
+        Some(a) => { return a <= s; },
+        None => { return false; },
+      }
+    },
+    Stamp::Absent => { return false; },
+    Stamp::Bad => { return false; },
+  }
+}
+
+pub fn ended_kind(status: TStatus, app_exit: bool, at: Option<i64>, seen: Stamp) -> Option<EndedKind> {
+  if status == TStatus::Interrupted && !app_exit { return None; }
+  if !after_seen(at, seen) { return None; }
+  if status == TStatus::Completed { return Some(EndedKind::Result); }
+  if status == TStatus::Unknown { return Some(EndedKind::Unknown); }
+  return Some(EndedKind::Failed);
+}
+
+fn stamp_ms(s: Stamp) -> Option<i64> {
+  match s {
+    Stamp::At(v) => { return Some(v); },
+    Stamp::Absent => { return None; },
+    Stamp::Bad => { return None; },
+  }
+}
+
+fn is_absent(s: Stamp) -> bool {
+  match s {
+    Stamp::Absent => { return true; },
+    Stamp::At(v) => { return false; },
+    Stamp::Bad => { return false; },
+  }
+}
+
+// within `max` UTF-16 units (a 4-byte char counts 2); stops as soon as the limit is passed
+fn within(text: str, max: usize) -> bool
+  requires max <= 2000
+{
+  let mut n: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text)
+    invariant k <= len(text) && n <= max
+    decreases len(text) - k
+  {
+    n = n + unit_size(text[k]);
+    if n > max { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// the 2000 / 1000 UTF-16 unit check of a whole approval card (168)
+pub fn approval_whole(command: str, reason: str) -> bool {
+  return within(command, 2000) && within(reason, 1000);
+}
+
+pub struct ApprText { detail: DetailSrc, i18n: I18nSrc }
+
+pub fn approval_detail(a: Approv) -> ApprText {
+  let mut detail: DetailSrc = DetailSrc::RunCommandFallback;
+  if a.kind == AprKind::BrowserOrigin { detail = DetailSrc::BrowserOrigin; }
+  else if a.kind == AprKind::BrowserHandoff { detail = DetailSrc::BrowserHandoff; }
+  else if a.kind == AprKind::BrowserAction {
+    if a.name { detail = DetailSrc::BrowserActionName; }
+    else if a.origin { detail = DetailSrc::BrowserActionOrigin; }
+    else { detail = DetailSrc::BrowserActionEmpty; }
+  }
+  else if a.kind == AprKind::AppAction {
+    if a.title { detail = DetailSrc::AppActionTitle; } else { detail = DetailSrc::AppActionFallback; }
+  }
+  else if a.line { detail = DetailSrc::Command; }
+  else if a.kind == AprKind::FileChange { detail = DetailSrc::FileChangeFallback; }
+  let mut i18n: I18nSrc = I18nSrc::NoKey;
+  if a.kind == AprKind::BrowserAction { i18n = I18nSrc::BrowserAction; }
+  else if a.kind == AprKind::Command && a.i18n { i18n = I18nSrc::CommandI18n; }
+  else if a.kind == AprKind::BrowserOrigin { i18n = I18nSrc::BrowserOrigin; }
+  else if a.kind == AprKind::BrowserHandoff { i18n = I18nSrc::BrowserHandoff; }
+  else if a.kind == AprKind::AppAction && a.has_app && !a.plan && a.human { i18n = I18nSrc::AppAction; }
+  else if !a.line && a.kind != AprKind::AppAction {
+    if a.kind == AprKind::FileChange { i18n = I18nSrc::FileChange; } else { i18n = I18nSrc::RunCommand; }
+  }
+  return ApprText { detail: detail, i18n: i18n };
+}
+
+// `completedAt ?? createdAt`: an unreadable completedAt string is NaN, it does not fall back to createdAt.
+fn end_of(completed: Option<i64>, completed_bad: bool, created: Option<i64>) -> Option<i64> {
+  if completed_bad { return None; }
+  match completed {
+    Some(v) => { return Some(v); },
+    None => { return created; },
+  }
+}
+
+fn is_after(has_after: bool, after: str, last: str) -> bool {
+  return has_after && string_eq(after, last);
+}
+
+fn newer(a: Option<i64>, b: Option<i64>) -> bool {
+  match a {
+    Some(x) => {
+      match b {
+        Some(y) => { return x > y; },
+        None => { return false; },
+      }
+    },
+    None => { return false; },
+  }
+}
+
+pub fn failed_restart(comps: Vec<Comp>, last: Option<String>) -> Option<usize> {
+  match last {
+    Some(id) => {
+      let mut i: usize = len(comps);
+      while i > 0
+        invariant i <= len(comps)
+        decreases i
+      {
+        i = i - 1;
+        let item: ref Comp = vec_get::<Comp>(comps, i);
+        if item.summary && item.status == CStat::Failed && item.restart == Restart::Auto && is_after(item.has_after, item.after, id) {
+          let at: Option<i64> = end_of(item.completed, item.completed_bad, item.created);
+          let mut superseded: bool = false;
+          let mut j: usize = 0;
+          while j < len(comps) && !superseded
+            invariant j <= len(comps)
+            decreases len(comps) - j
+          {
+            let other: ref Comp = vec_get::<Comp>(comps, j);
+            if other.status == CStat::Completed && other.restart != Restart::Off && is_after(other.has_after, other.after, id) && newer(other.created, at) {
+              superseded = true;
+            }
+            j = j + 1;
+          }
+          if !superseded { return Some(i); }
+        }
+      }
+      return None;
+    },
+    None => { return None; },
+  }
+}
+
+pub fn held_pick(queue: Vec<HeldRow>, halted_budget: Option<String>) -> HeldPick {
+  let mut first: Option<usize> = None;
+  let mut count: usize = 0;
+  let mut i: usize = 0;
+  while i < len(queue)
+    invariant i <= len(queue) && count <= i
+    decreases len(queue) - i
+  {
+    let item: ref HeldRow = vec_get::<HeldRow>(queue, i);
+    let mut skip: bool = !item.held;
+    if !skip {
+      match halted_budget {
+        Some(id) => {
+          if item.has_budget && string_eq(item.budget_id, id) { skip = true; }
+        },
+        None => {},
+      }
+    }
+    if !skip {
+      match first {
+        Some(f) => {},
+        None => { first = Some(i); },
+      }
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  return HeldPick { first: first, count: count };
+}
+
+fn push_row(take rows: Vec<Row>, kind: RowKind, index: usize, request: ReqSrc, detail: DetailSrc, i18n: I18nSrc, count: usize, whole: bool) -> Vec<Row> ! alloc
+  requires len(rows) < 1099511627775
+  ensures len(result) == len(rows) + 1
+{ return vec_push::<Row>(move rows, Row { kind: kind, index: index, request: request, detail: detail, i18n: i18n, count: count, whole: whole }); }
+
+fn stage_checks(take rows_in: Vec<Row>, checks: usize) -> Vec<Row> ! alloc
+  requires checks <= 1000000 && len(rows_in) < 1000000
+  ensures len(result) == len(rows_in) + checks
+{
+  let mut rows: Vec<Row> = move rows_in;
+  let base: usize = len(rows);
+  let mut i: usize = 0;
+  while i < checks
+    invariant i <= checks && len(rows) == base + i && base < 1000000
+    decreases checks - i
+  {
+    rows = push_row(move rows, RowKind::Checks, i, ReqSrc::NoReq, DetailSrc::Checks, I18nSrc::ChecksFailed, 0, false);
+    i = i + 1;
+  }
+  return move rows;
+}
+
+fn stage_term(take rows_in: Vec<Row>, asking: bool, done: Stamp, seen: Stamp) -> Vec<Row> ! alloc
+  requires len(rows_in) < 1099511627775
+{
+  let mut rows: Vec<Row> = move rows_in;
+  if asking && len(rows) < 1099511627775 { rows = push_row(move rows, RowKind::TerminalAsk, 0, ReqSrc::Terminal, DetailSrc::TerminalAsking, I18nSrc::NoKey, 0, false); }
+  if !is_absent(done) && after_seen(stamp_ms(done), seen) && len(rows) < 1099511627775 {
+    rows = push_row(move rows, RowKind::TerminalDone, 0, ReqSrc::Terminal, DetailSrc::TerminalDone, I18nSrc::NoKey, 0, false);
+  }
+  return move rows;
+}
+
+fn stage_approval(take rows: Vec<Row>, a: Approv) -> Vec<Row> ! alloc
+  requires len(rows) < 1099511627775
+{
+  if a.kind == AprKind::Elicitation {
+    if a.message { return push_row(move rows, RowKind::Elicitation, 0, ReqSrc::Prompt, DetailSrc::Elicitation, I18nSrc::ElicitationRow, 0, false); }
+    return push_row(move rows, RowKind::Elicitation, 0, ReqSrc::Prompt, DetailSrc::Elicitation, I18nSrc::ElicitationRowEmpty, 0, false);
+  }
+  if a.kind == AprKind::Question {
+    if a.question { return push_row(move rows, RowKind::Question, 0, ReqSrc::Prompt, DetailSrc::Question, I18nSrc::NoKey, 0, false); }
+    return push_row(move rows, RowKind::Question, 0, ReqSrc::Prompt, DetailSrc::QuestionFallback, I18nSrc::QuestionFallback, 0, false);
+  }
+  let text: ApprText = approval_detail(a);
+  return push_row(move rows, RowKind::Approval, 0, ReqSrc::Prompt, text.detail, text.i18n, 0, a.whole);
+}
+
+fn stage_ended(take rows: Vec<Row>, e: Ended, seen: Stamp) -> Vec<Row> ! alloc
+  requires len(rows) < 1099511627775
+{
+  match ended_kind(e.status, e.app_exit, e.at, seen) {
+    Some(kind) => {
+      let text: EndedText = ended_detail(kind, e.line, e.error_i18n);
+      let mut request: ReqSrc = ReqSrc::NoReq;
+      if e.prompt { request = ReqSrc::Prompt; }
+      else if e.attachment { request = ReqSrc::AttachmentName; }
+      else if e.delivery { request = ReqSrc::Delivery; }
+      let mut rk: RowKind = RowKind::EndedFailed;
+      if kind == EndedKind::Result { rk = RowKind::EndedResult; }
+      else if kind == EndedKind::Unknown { rk = RowKind::EndedUnknown; }
+      return push_row(move rows, rk, 0, request, text.detail, text.i18n, 0, false);
+    },
+    None => { return move rows; },
+  }
+}
+
+fn stage_dels(take rows_in: Vec<Row>, dels: Vec<Del>, seen: Stamp) -> Vec<Row> ! alloc
+{
+  let mut rows: Vec<Row> = move rows_in;
+  let mut d: usize = 0;
+  while d < len(dels)
+    invariant d <= len(dels)
+    decreases len(dels) - d
+  {
+    let del: ref Del = vec_get::<Del>(dels, d);
+    if del.pending && len(rows) < 1099511627775 {
+      rows = push_row(move rows, RowKind::DelegationApproval, d, delegation_request(del.task), DetailSrc::DelegationApproval, I18nSrc::DelegationApprovalCommand, 0, false);
+    }
+    d = d + 1;
+  }
+  let mut p: usize = 0;
+  while p < len(dels)
+    invariant p <= len(dels)
+    decreases len(dels) - p
+  {
+    let del: ref Del = vec_get::<Del>(dels, p);
+    if del.apply > 0 && !apply_seen(done_of(del.done, del.done_ok), seen) && len(rows) < 1099511627775 {
+      rows = push_row(move rows, RowKind::DelegationApply, p, delegation_request(del.task), DetailSrc::ApplyWaiting, I18nSrc::ApplyWaiting, del.apply, false);
+    }
+    p = p + 1;
+  }
+  return move rows;
+}
+
+fn stage_restart(take rows: Vec<Row>, comps: Vec<Comp>, last_id: Option<String>, seen: Stamp) -> Vec<Row> ! alloc
+{
+  match failed_restart(comps, last_id) {
+    Some(at) => {
+      if at < len(comps) && len(rows) < 1099511627775 {
+        let c: ref Comp = vec_get::<Comp>(comps, at);
+        if after_seen(end_of(c.completed, c.completed_bad, c.created), seen) {
+          let mut i18n: I18nSrc = I18nSrc::RestartFailedUnknown;
+          if c.error_i18n { i18n = I18nSrc::ErrorKeyClipped; }
+          else if c.error_line { i18n = I18nSrc::RestartFailed; }
+          return push_row(move rows, RowKind::RestartFailed, at, ReqSrc::Prompt, DetailSrc::RestartFailed, i18n, 0, false);
+        }
+      }
+      return move rows;
+    },
+    None => { return move rows; },
+  }
+}
+
+fn stage_plans(take rows_in: Vec<Row>, plans: Vec<Plan>) -> Vec<Row> ! alloc
+{
+  let mut rows: Vec<Row> = move rows_in;
+  let mut n: usize = 0;
+  while n < len(plans)
+    invariant n <= len(plans)
+    decreases len(plans) - n
+  {
+    let plan: ref Plan = vec_get::<Plan>(plans, n);
+    if plan.pending && len(rows) < 1099511627775 {
+      if plan.line { rows = push_row(move rows, RowKind::Plan, n, ReqSrc::Prompt, DetailSrc::PlanLine, I18nSrc::NoKey, 0, false); }
+      else { rows = push_row(move rows, RowKind::Plan, n, ReqSrc::Prompt, DetailSrc::PlanFallback, I18nSrc::PlanWaiting, 0, false); }
+    }
+    n = n + 1;
+  }
+  return move rows;
+}
+
+fn stage_budget(take rows: Vec<Row>, deliverable: bool, last_prompt: bool) -> Vec<Row> ! alloc
+  requires len(rows) < 1099511627775
+{
+  if deliverable { return push_row(move rows, RowKind::Budget, 0, ReqSrc::Deliverable, DetailSrc::BudgetHalted, I18nSrc::BudgetHalted, 0, false); }
+  if last_prompt { return push_row(move rows, RowKind::Budget, 0, ReqSrc::Prompt, DetailSrc::BudgetHalted, I18nSrc::BudgetHalted, 0, false); }
+  return push_row(move rows, RowKind::Budget, 0, ReqSrc::NoReq, DetailSrc::BudgetHalted, I18nSrc::BudgetHalted, 0, false);
+}
+
+fn stage_held(take rows: Vec<Row>, queue: Vec<HeldRow>, halted: Option<String>) -> Vec<Row> ! alloc
+{
+  let pick: HeldPick = held_pick(queue, halted);
+  match pick.first {
+    Some(at) => {
+      if at < len(queue) && len(rows) < 1099511627775 {
+        let h: ref HeldRow = vec_get::<HeldRow>(queue, at);
+        let mut request: ReqSrc = ReqSrc::AttachmentsOnly;
+        if h.line { request = ReqSrc::Prompt; } else if h.delivery { request = ReqSrc::Delivery; }
+        if h.reason { return push_row(move rows, RowKind::Held, at, request, DetailSrc::HeldReason, I18nSrc::HeldReason, pick.count, false); }
+        return push_row(move rows, RowKind::Held, at, request, DetailSrc::HeldDefault, I18nSrc::HeldDefault, pick.count, false);
+      }
+      return move rows;
+    },
+    None => { return move rows; },
+  }
+}
+
+fn stage_waits(take rows_in: Vec<Row>, waits: Vec<Wait>) -> Vec<Row> ! alloc
+{
+  let mut rows: Vec<Row> = move rows_in;
+  let mut w: usize = 0;
+  while w < len(waits)
+    invariant w <= len(waits)
+    decreases len(waits) - w
+  {
+    if len(rows) < 1099511627775 {
+      if vec_get::<Wait>(waits, w).handoff {
+        rows = push_row(move rows, RowKind::BrowserWait, w, ReqSrc::Prompt, DetailSrc::BrowserWaitHandoff, I18nSrc::BrowserWait, 0, false);
+      } else {
+        rows = push_row(move rows, RowKind::BrowserWait, w, ReqSrc::Prompt, DetailSrc::BrowserWaitTakeover, I18nSrc::BrowserWaitTakeover, 0, false);
+      }
+    }
+    w = w + 1;
+  }
+  return move rows;
+}
+
+pub fn attention_rows(
+  term: Option<Term>, checks: usize, seen: Stamp, last_id: Option<String>, last_prompt: bool, last_running: bool,
+  approval: Option<Approv>, ended: Option<Ended>, dels: Vec<Del>, comps: Vec<Comp>, plans: Vec<Plan>, budget: Option<String>, budget_deliverable: bool,
+  queue: Vec<HeldRow>, waits: Vec<Wait>
+) -> Vec<Row> ! alloc
+  requires checks <= 1000000
+{
+  let mut rows: Vec<Row> = vec_new::<Row>();
+  rows = stage_checks(move rows, checks);
+  match term {
+    Some(t) => { return stage_term(move rows, t.asking, t.done, seen); },
+    None => {},
+  }
+  let has_last: bool = match last_id { Some(x) => true, None => false };
+  if has_last && len(rows) < 1099511627775 {
+    match approval {
+      Some(a) => { rows = stage_approval(move rows, a); },
+      None => {},
+    }
+  }
+  match ended {
+    Some(e) => { if len(rows) < 1099511627775 { rows = stage_ended(move rows, e, seen); } },
+    None => {},
+  }
+  rows = stage_dels(move rows, dels, seen);
+  rows = stage_restart(move rows, comps, last_id, seen);
+  rows = stage_plans(move rows, plans);
+  let mut halted: Option<String> = None;
+  match budget {
+    Some(b) => {
+      if len(rows) < 1099511627775 { rows = stage_budget(move rows, budget_deliverable, last_prompt); }
+      halted = Some(copy_text(b));
+    },
+    None => {},
+  }
+  rows = stage_held(move rows, queue, halted);
+  if has_last && !last_running { rows = stage_waits(move rows, waits); }
+  return move rows;
+}

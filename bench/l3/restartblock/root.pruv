@@ -1,0 +1,577 @@
+pub enum DStatus { Running, Completed, Failed, Timeout, Stopped, Interrupted, Unknown }
+pub enum DMode { Research, Generate, Check, Write, Command }
+pub enum Proc { Alive, Gone, Unchecked }
+pub enum QState { Pending, Waiting, Held }
+pub struct WriteRec { outcome: bool, any_unknown: bool }
+pub struct Deleg {
+  id: String, direct: bool, status: DStatus, mode: DMode, write: Option<WriteRec>,
+  process: Option<Proc>, released: bool, delivered_turn: Option<String>, canceled: bool,
+  corrected: bool, correction_delivered: bool, restart_notice: bool, app_exit: bool, has_result: bool,
+}
+pub struct Queued { state: QState, stuck: bool, delivery: Vec<String> }
+pub struct SteerRow { delivered: bool, live: bool, delivery: Vec<String> }
+pub struct Blockers { running: Vec<usize>, waiting: Vec<usize>, notices: Vec<usize>, parked: Vec<usize> }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+fn status_code(status: DStatus) -> i64 {
+  match status {
+    DStatus::Running => { return 0; },
+    DStatus::Completed => { return 1; },
+    DStatus::Failed => { return 2; },
+    DStatus::Timeout => { return 3; },
+    DStatus::Stopped => { return 4; },
+    DStatus::Interrupted => { return 5; },
+    DStatus::Unknown => { return 6; },
+  }
+}
+
+// ---------------------------------------------------------------- copied from bench/l3/dqpreds (LMAP-CY)
+fn d_running() -> i64 { return 0; }
+fn d_interrupted() -> i64 { return 5; }
+
+pub fn delivery_pending(canceled: bool, delivered: bool, corrected: bool, correction_delivered: bool) -> bool
+  ensures result == (!canceled && (!delivered || (corrected && !correction_delivered)))
+{
+  if canceled {
+    return false;
+  }
+  return !delivered || (corrected && !correction_delivered);
+}
+
+pub fn delegation_undelivered(status: i64, restart_notice: bool, canceled: bool, delivered: bool, corrected: bool,
+                              correction_delivered: bool, in_flight: bool) -> bool
+{
+  return status != d_running() && (status != d_interrupted() || restart_notice)
+    && delivery_pending(canceled, delivered, corrected, correction_delivered) && !in_flight;
+}
+
+// ---------------------------------------------------------------- restart-blockers.ts
+fn delivered_of(d: Deleg) -> bool {
+  match d.delivered_turn {
+    Some(t) => { return len(t) > 0; },
+    None => { return false; },
+  }
+}
+
+pub fn write_settled(d: Deleg) -> bool {
+  if d.mode != DMode::Write { return false; }
+  match d.write {
+    Some(w) => { return w.outcome || w.any_unknown; },
+    None => { return false; },
+  }
+}
+
+fn auto_queued(q: Queued) -> bool {
+  return q.state == QState::Pending || (q.state == QState::Waiting && !q.stuck);
+}
+
+fn undelivered(d: Deleg, in_flight: bool) -> bool {
+  return delegation_undelivered(status_code(d.status), d.restart_notice, d.canceled, delivered_of(d), d.corrected,
+                                d.correction_delivered, in_flight);
+}
+
+pub fn restart_blockers(delegs: Vec<Deleg>, queue: Vec<Queued>, steers: Vec<SteerRow>) -> Blockers ! alloc
+  ensures len(result.running) <= len(delegs) && len(result.notices) <= len(delegs) && len(result.parked) <= len(delegs)
+{
+  let mut running: Vec<usize> = vec_new::<usize>();
+  let mut raw: Vec<usize> = vec_new::<usize>();
+  let mut notices: Vec<usize> = vec_new::<usize>();
+  let mut parked: Vec<usize> = vec_new::<usize>();
+  let mut auto: HashSet<ref str> = set_new::<ref str>();
+  let mut listed: HashSet<ref str> = set_new::<ref str>();
+  let mut q: usize = 0;
+  while q < len(queue)
+    invariant q <= len(queue)
+    decreases len(queue) - q
+  {
+    let item: ref Queued = vec_get::<Queued>(queue, q);
+    let mut k: usize = 0;
+    while k < len(item.delivery)
+      invariant k <= len(item.delivery)
+      decreases len(item.delivery) - k
+    {
+      if len(listed) < 1099511627775 { let fresh: bool = set_insert::<ref str>(inout listed, vec_get::<String>(item.delivery, k)); }
+      if auto_queued(item) {
+        if len(auto) < 1099511627775 { let added: bool = set_insert::<ref str>(inout auto, vec_get::<String>(item.delivery, k)); }
+      }
+      k = k + 1;
+    }
+    q = q + 1;
+  }
+  let mut in_flight: HashSet<ref str> = set_new::<ref str>();
+  let mut unconfirmed: HashSet<ref str> = set_new::<ref str>();
+  let mut s: usize = 0;
+  while s < len(steers)
+    invariant s <= len(steers)
+    decreases len(steers) - s
+  {
+    let row: ref SteerRow = vec_get::<SteerRow>(steers, s);
+    if !row.delivered {
+      let mut k: usize = 0;
+      while k < len(row.delivery)
+        invariant k <= len(row.delivery)
+        decreases len(row.delivery) - k
+      {
+        if len(unconfirmed) < 1099511627775 { let fresh: bool = set_insert::<ref str>(inout unconfirmed, vec_get::<String>(row.delivery, k)); }
+        if row.live {
+          if len(in_flight) < 1099511627775 { let added: bool = set_insert::<ref str>(inout in_flight, vec_get::<String>(row.delivery, k)); }
+        }
+        k = k + 1;
+      }
+    }
+    s = s + 1;
+  }
+  let mut first: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: usize = 0;
+  while i < len(delegs)
+    invariant i <= len(delegs) && len(first) <= i && len(running) <= i && len(raw) <= i && len(notices) <= i && len(parked) <= i
+    invariant forall k in 0..len(notices): notices[k] < len(delegs)
+    invariant forall k in 0..len(parked): parked[k] < len(delegs)
+    invariant forall k in 0..len(raw): raw[k] < len(delegs)
+    decreases len(delegs) - i
+  {
+    match map_get::<String, i64>(first, vec_get::<Deleg>(delegs, i).id) {
+      Some(seen) => {},
+      None => { first = map_insert::<String, i64>(move first, copy_text(vec_get::<Deleg>(delegs, i).id), i64(i)); },
+    }
+    let flying: bool = set_contains::<ref str>(in_flight, vec_get::<Deleg>(delegs, i).id);
+    if vec_get::<Deleg>(delegs, i).direct {
+    } else if vec_get::<Deleg>(delegs, i).status == DStatus::Running {
+      running = vec_push::<usize>(move running, i);
+    } else if vec_get::<Deleg>(delegs, i).status == DStatus::Unknown && vec_get::<Deleg>(delegs, i).mode != DMode::Write {
+      let mut gone: bool = false;
+      match vec_get::<Deleg>(delegs, i).process {
+        Some(p) => { gone = p == Proc::Gone; },
+        None => {},
+      }
+      if !gone && !vec_get::<Deleg>(delegs, i).released { running = vec_push::<usize>(move running, i); }
+      else if !delivered_of(vec_get::<Deleg>(delegs, i)) { notices = vec_push::<usize>(move notices, i); }
+    } else if vec_get::<Deleg>(delegs, i).mode == DMode::Write {
+      if !write_settled(vec_get::<Deleg>(delegs, i)) && !delivered_of(vec_get::<Deleg>(delegs, i)) {
+        if vec_get::<Deleg>(delegs, i).status == DStatus::Interrupted || undelivered(vec_get::<Deleg>(delegs, i), flying)
+          || flying || set_contains::<ref str>(unconfirmed, vec_get::<Deleg>(delegs, i).id) {
+          raw = vec_push::<usize>(move raw, i);
+        }
+      }
+    } else if delivery_pending(vec_get::<Deleg>(delegs, i).canceled, delivered_of(vec_get::<Deleg>(delegs, i)),
+                               vec_get::<Deleg>(delegs, i).corrected, vec_get::<Deleg>(delegs, i).correction_delivered) {
+      let on_auto: bool = set_contains::<ref str>(auto, vec_get::<Deleg>(delegs, i).id) || flying;
+      if vec_get::<Deleg>(delegs, i).status == DStatus::Interrupted {
+        if vec_get::<Deleg>(delegs, i).restart_notice && vec_get::<Deleg>(delegs, i).app_exit && !vec_get::<Deleg>(delegs, i).has_result {
+          notices = vec_push::<usize>(move notices, i);
+        } else if on_auto { raw = vec_push::<usize>(move raw, i); }
+        else if set_contains::<ref str>(listed, vec_get::<Deleg>(delegs, i).id) || set_contains::<ref str>(unconfirmed, vec_get::<Deleg>(delegs, i).id) {
+          parked = vec_push::<usize>(move parked, i);
+        } else { notices = vec_push::<usize>(move notices, i); }
+      } else if on_auto { raw = vec_push::<usize>(move raw, i); }
+      else if undelivered(vec_get::<Deleg>(delegs, i), flying) { parked = vec_push::<usize>(move parked, i); }
+    }
+    i = i + 1;
+  }
+  // `first` maps an id to its first delegation position; the settled marks and the waiting slots are indexed by it,
+  // so the ids are copied once (into `first`) and nowhere else.
+  let mut settled_at: Vec<bool> = vec_new::<bool>();
+  let mut slot_of: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<bool>(inout settled_at, i64(len(delegs)));
+  vec_reserve::<i64>(inout slot_of, i64(len(delegs)));
+  let mut z: usize = 0;
+  while z < len(delegs)
+    invariant z <= len(delegs) && len(settled_at) == z && len(slot_of) == z
+    decreases len(delegs) - z
+  {
+    settled_at = vec_push::<bool>(move settled_at, false);
+    slot_of = vec_push::<i64>(move slot_of, -1);
+    z = z + 1;
+  }
+  let mut a: usize = 0;
+  while a < len(notices)
+    invariant a <= len(notices) && len(settled_at) == len(delegs)
+    invariant forall k in 0..len(notices): notices[k] < len(delegs)
+    decreases len(notices) - a
+  {
+    match map_get::<String, i64>(first, vec_get::<Deleg>(delegs, vec_get::<usize>(notices, a)).id) {
+      Some(found) => { if found >= 0 && usize(found) < len(settled_at) { settled_at[usize(found)] = true; } },
+      None => {},
+    }
+    a = a + 1;
+  }
+  let mut b: usize = 0;
+  while b < len(parked)
+    invariant b <= len(parked) && len(settled_at) == len(delegs)
+    invariant forall k in 0..len(parked): parked[k] < len(delegs)
+    decreases len(parked) - b
+  {
+    match map_get::<String, i64>(first, vec_get::<Deleg>(delegs, vec_get::<usize>(parked, b)).id) {
+      Some(found) => { if found >= 0 && usize(found) < len(settled_at) { settled_at[usize(found)] = true; } },
+      None => {},
+    }
+    b = b + 1;
+  }
+  let mut j: usize = 0;
+  while j < len(queue)
+    invariant j <= len(queue) && len(settled_at) == len(delegs)
+    decreases len(queue) - j
+  {
+    let item: ref Queued = vec_get::<Queued>(queue, j);
+    let mut k: usize = 0;
+    while k < len(item.delivery)
+      invariant k <= len(item.delivery) && len(settled_at) == len(delegs)
+      decreases len(item.delivery) - k
+    {
+      match map_get::<String, i64>(first, vec_get::<String>(item.delivery, k)) {
+        Some(found) => {
+          let at: usize = if found >= 0 { usize(found) } else { 0 };
+          if found >= 0 && at < len(delegs) && !vec_get::<Deleg>(delegs, at).direct
+            && !vec_get::<bool>(settled_at, at)
+            && !write_settled(vec_get::<Deleg>(delegs, at))
+            && undelivered(vec_get::<Deleg>(delegs, at), set_contains::<ref str>(in_flight, vec_get::<String>(item.delivery, k))) {
+            if (vec_get::<Deleg>(delegs, at).mode == DMode::Write || auto_queued(item)) && len(raw) < 1099511627775 {
+              raw = vec_push::<usize>(move raw, at);
+            }
+          }
+        },
+        None => {},
+      }
+      k = k + 1;
+    }
+    j = j + 1;
+  }
+  // Lair's `waiting` Map: a re-set id keeps its first slot and takes the later delegation
+  let mut waiting: Vec<usize> = vec_new::<usize>();
+  let mut r: usize = 0;
+  while r < len(raw)
+    invariant r <= len(raw) && len(waiting) <= r && len(slot_of) == len(delegs)
+    decreases len(raw) - r
+  {
+    let at: usize = vec_get::<usize>(raw, r);
+    if at < len(delegs) {
+      match map_get::<String, i64>(first, vec_get::<Deleg>(delegs, at).id) {
+        Some(found) => {
+          if found >= 0 && usize(found) < len(slot_of) {
+            let slot: i64 = vec_get::<i64>(slot_of, usize(found));
+            if slot >= 0 && usize(slot) < len(waiting) { waiting[usize(slot)] = at; }
+            else if len(waiting) < 1099511627775 {
+              slot_of[usize(found)] = i64(len(waiting));
+              waiting = vec_push::<usize>(move waiting, at);
+            }
+          }
+        },
+        None => {},
+      }
+    }
+    r = r + 1;
+  }
+  return Blockers { running: move running, waiting: move waiting, notices: move notices, parked: move parked };
+}
+
+// ---------------------------------------------------------------- restartNoticeLines / askWithFreshNotices / settleRestartNotices
+pub enum NoticeKind { Unknown, Interrupted, Parked }
+pub struct NoticeLine { kind: NoticeKind, at: usize, partial: bool }
+pub struct NoticeRow { unknown: bool, partial: bool }
+
+pub fn notice_lines(notices: Vec<NoticeRow>, parked: usize) -> Vec<NoticeLine> ! alloc
+{
+  let mut out: Vec<NoticeLine> = vec_new::<NoticeLine>();
+  if parked < 1000000 && len(notices) < 1000000 { vec_reserve::<NoticeLine>(inout out, i64(len(notices) + parked)); }
+  let mut i: usize = 0;
+  while i < len(notices)
+    invariant i <= len(notices) && len(out) <= i
+    decreases len(notices) - i
+  {
+    let n: ref NoticeRow = vec_get::<NoticeRow>(notices, i);
+    let kind: NoticeKind = if n.unknown { NoticeKind::Unknown } else { NoticeKind::Interrupted };
+    out = vec_push::<NoticeLine>(move out, NoticeLine { kind: kind, at: i, partial: n.partial });
+    i = i + 1;
+  }
+  let mut p: usize = 0;
+  while p < parked
+    invariant p <= parked && len(out) <= len(notices) + p
+    decreases parked - p
+  {
+    if len(out) < 1099511627775 {
+      out = vec_push::<NoticeLine>(move out, NoticeLine { kind: NoticeKind::Parked, at: p, partial: false });
+    }
+    p = p + 1;
+  }
+  return move out;
+}
+
+// LMAPHS-G1: no substring find; byte loop, the same in hand.
+fn has_text(hay: str, needle: str) -> bool {
+  if len(needle) > len(hay) { return false; }
+  let mut i: usize = 0;
+  while i + len(needle) <= len(hay)
+    invariant i + len(needle) <= len(hay) + 1
+    decreases len(hay) - i
+  {
+    let mut j: usize = 0;
+    while j < len(needle) && hay[i + j] == needle[j]
+      invariant j <= len(needle) && i + len(needle) <= len(hay)
+      decreases len(needle) - j
+    {
+      j = j + 1;
+    }
+    if j == len(needle) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub struct Fresh { notices: Vec<usize>, parked: Vec<usize> }
+
+pub fn fresh_notices(notice_ids: Vec<String>, parked_ids: Vec<String>, known: Vec<String>, next: str) -> Fresh ! alloc
+  ensures len(result.notices) <= len(notice_ids) && len(result.parked) <= len(parked_ids)
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(known)
+    invariant k <= len(known) && len(seen) <= k
+    decreases len(known) - k
+  {
+    let fresh: bool = set_insert::<ref str>(inout seen, vec_get::<String>(known, k));
+    k = k + 1;
+  }
+  let mut notices: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(notice_ids)
+    invariant i <= len(notice_ids) && len(notices) <= i
+    decreases len(notice_ids) - i
+  {
+    if !set_contains::<ref str>(seen, vec_get::<String>(notice_ids, i)) {
+      notices = vec_push::<usize>(move notices, i);
+    }
+    i = i + 1;
+  }
+  let mut parked: Vec<usize> = vec_new::<usize>();
+  let mut p: usize = 0;
+  while p < len(parked_ids)
+    invariant p <= len(parked_ids) && len(parked) <= p
+    decreases len(parked_ids) - p
+  {
+    if !has_text(next, vec_get::<String>(parked_ids, p)) {
+      parked = vec_push::<usize>(move parked, p);
+    }
+    p = p + 1;
+  }
+  return Fresh { notices: move notices, parked: move parked };
+}
+
+pub fn settle_ids(noticed: Vec<String>, current: Vec<String>) -> Vec<usize> ! alloc
+  ensures len(result) <= len(noticed)
+{
+  let mut now: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(current)
+    invariant k <= len(current) && len(now) <= k
+    decreases len(current) - k
+  {
+    let fresh: bool = set_insert::<ref str>(inout now, vec_get::<String>(current, k));
+    k = k + 1;
+  }
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(noticed)
+    invariant i <= len(noticed) && len(out) <= i
+    decreases len(noticed) - i
+  {
+    if set_contains::<ref str>(now, vec_get::<String>(noticed, i)) {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub enum QAct { Keep, Rest, Strip, Drop }
+pub struct QIn { delivery: Vec<String>, has_text: bool, attachments: usize }
+pub struct QOut { act: QAct, rest: Vec<String> }
+
+pub fn settle_queue(queue: Vec<QIn>, ids: Vec<String>) -> Vec<QOut> ! alloc
+  ensures len(result) == len(queue)
+{
+  let mut gone: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(ids)
+    invariant k <= len(ids) && len(gone) <= k
+    decreases len(ids) - k
+  {
+    let fresh: bool = set_insert::<ref str>(inout gone, vec_get::<String>(ids, k));
+    k = k + 1;
+  }
+  let mut out: Vec<QOut> = vec_new::<QOut>();
+  let mut q: usize = 0;
+  while q < len(queue)
+    invariant q <= len(queue) && len(out) == q
+    decreases len(queue) - q
+  {
+    let item: ref QIn = vec_get::<QIn>(queue, q);
+    let mut rest: Vec<String> = vec_new::<String>();
+    let mut hit: bool = false;
+    let mut d: usize = 0;
+    while d < len(item.delivery)
+      invariant d <= len(item.delivery) && len(rest) <= d
+      decreases len(item.delivery) - d
+    {
+      if set_contains::<ref str>(gone, vec_get::<String>(item.delivery, d)) {
+        hit = true;
+      } else {
+        rest = vec_push::<String>(move rest, copy_text(vec_get::<String>(item.delivery, d)));
+      }
+      d = d + 1;
+    }
+    if !hit {
+      out = vec_push::<QOut>(move out, QOut { act: QAct::Keep, rest: vec_new::<String>() });
+    } else if len(rest) > 0 {
+      out = vec_push::<QOut>(move out, QOut { act: QAct::Rest, rest: move rest });
+    } else if item.has_text || item.attachments > 0 {
+      out = vec_push::<QOut>(move out, QOut { act: QAct::Strip, rest: move rest });
+    } else {
+      out = vec_push::<QOut>(move out, QOut { act: QAct::Drop, rest: move rest });
+    }
+    q = q + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- run-stop.ts
+pub enum OrphanPlan { Skip, Command, Worker }
+pub struct OrphanAfter { end_run: bool, notice: bool }
+
+pub fn orphan_plan(found: bool, status: DStatus, mode: DMode) -> OrphanPlan {
+  if !found || status != DStatus::Running || mode == DMode::Write { return OrphanPlan::Skip; }
+  if mode == DMode::Command { return OrphanPlan::Command; }
+  return OrphanPlan::Worker;
+}
+
+pub fn orphan_after(status: DStatus, open_run: bool) -> OrphanAfter {
+  let ended: bool = status == DStatus::Unknown || status == DStatus::Interrupted;
+  return OrphanAfter { end_run: open_run && ended, notice: ended };
+}
+
+pub enum Here { Absent, Same, Other }
+pub enum Stop { Abort, TryRecover, CancelApproval, Gone }
+
+pub fn stop_verdict(run: Here, approval: Here) -> Stop {
+  if run == Here::Same { return Stop::Abort; }
+  if run == Here::Absent && approval == Here::Absent { return Stop::TryRecover; }
+  if approval == Here::Same { return Stop::CancelApproval; }
+  return Stop::Gone;
+}
+
+pub fn cancel_preparing(has_mark: bool, cancelled: bool) -> bool {
+  return has_mark && !cancelled;
+}
+
+pub fn pending_indices(pending: Vec<bool>) -> Vec<usize> ! alloc
+  ensures len(result) <= len(pending)
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(pending)
+    invariant i <= len(pending) && len(out) <= i
+    decreases len(pending) - i
+  {
+    if vec_get::<bool>(pending, i) { out = vec_push::<usize>(move out, i); }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn draft_text_max() -> usize
+  ensures result == 50000
+{ return 50000; }
+fn attachments_per_request() -> usize
+  ensures result == 16
+{ return 16; }
+
+// UTF-16 units of UTF-8 text: a lead byte of 4 bytes counts 2, a continuation byte 0, any other 1.
+// Counting stops once past the draft limit (the callers only compare against it), so no sum can overflow.
+fn unit_size(c: u8) -> usize
+  ensures result <= 2
+{
+  if c >= 240 { return 2; }
+  if c >= 128 && c < 192 { return 0; }
+  return 1;
+}
+
+fn units(text: str) -> usize
+  ensures result <= 50002
+{
+  let mut n: usize = 0;
+  let mut k: usize = 0;
+  while k < len(text) && n <= draft_text_max()
+    invariant k <= len(text) && n <= 50002
+    decreases len(text) - k
+  {
+    n = n + unit_size(text[k]);
+    k = k + 1;
+  }
+  return n;
+}
+
+fn push_text(take b: String, t: str) -> String ! alloc
+  requires len(b) + len(t) < 1099511627775
+  ensures len(result) == len(b) + len(t)
+{ return string_push_str(move b, t); }
+
+pub fn merge_into_draft(prompts: Vec<String>, attachments: usize, pending: usize, draft: str) -> Option<String> ! alloc
+  requires attachments <= 1000000 && pending <= 1000000
+{
+  let mut body: String = string_new();
+  let mut length: usize = 0;
+  let mut i: usize = 0;
+  while i < len(prompts) && length <= draft_text_max()
+    invariant i <= len(prompts) && length <= 100004
+    decreases len(prompts) - i
+  {
+    if len(vec_get::<String>(prompts, i)) > 0 {
+      if length > 0 && len(body) + 2 < 1099511627775 { body = push_text(move body, "\n\n"); length = length + 2; }
+      if len(body) + len(vec_get::<String>(prompts, i)) < 1099511627775 {
+        body = push_text(move body, vec_get::<String>(prompts, i));
+        length = length + units(vec_get::<String>(prompts, i));
+      }
+    }
+    i = i + 1;
+  }
+  let both: bool = len(body) > 0 && len(draft) > 0;
+  if both { length = length + 2; }
+  length = length + units(draft);
+  if length > draft_text_max() || pending + attachments > attachments_per_request() { return None; }
+  if both && len(body) + len(draft) + 2 < 1099511627775 {
+    body = push_text(move body, "\n\n");
+    body = push_text(move body, draft);
+    return Some(body);
+  }
+  if len(body) == 0 { return Some(string_from(draft)); }
+  return Some(body);
+}
+
+pub fn withdraw_fits(prompt: str, draft: str, pending: usize, attachments: usize) -> bool
+  requires attachments <= 1000000 && pending <= 1000000
+{
+  let merged: usize = if len(draft) == 0 { units(prompt) } else { units(prompt) + 2 + units(draft) };
+  return merged <= draft_text_max() && pending + attachments <= attachments_per_request();
+}
+
+pub struct Reloc { delivered_turn: Option<String> }
+
+pub fn relocations_to_clear(relocs: Vec<Reloc>, turn_id: str) -> Vec<usize> ! alloc
+  ensures len(result) <= len(relocs)
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(relocs)
+    invariant i <= len(relocs) && len(out) <= i
+    decreases len(relocs) - i
+  {
+    match vec_get::<Reloc>(relocs, i).delivered_turn {
+      Some(t) => { if string_eq(t, turn_id) { out = vec_push::<usize>(move out, i); } },
+      None => {},
+    }
+    i = i + 1;
+  }
+  return move out;
+}
