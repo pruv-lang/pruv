@@ -1000,6 +1000,15 @@ must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	--infer=
 must_reject|tests/must_reject/gapfix2_entry_inout.pruv	1 case: obl=0 1	--infer=bd3b4250c680
 must_reject|tests/must_reject/gapfix2_entry_local.pruv	1 case: obl=0 1	--infer=ca24d97b066e
 must_reject|tests/must_reject/gapfix2_entry_temp.pruv	1 case: obl=0 1	--infer=50e33c52d434
+must_reject|tests/must_reject/gapfix5b_insert_borrow.pruv	1 case: obl=0 1	--infer=48e3011da2fc
+must_reject|tests/must_reject/gapfix5b_insert_length.pruv	1 case: obl=2 1	--infer=742842c5753f
+must_reject|tests/must_reject/gapfix5b_loop_length.pruv	1 case: obl=20 1	--infer=2ae44eccdda9
+must_reject|tests/must_reject/gapfix5b_push_statement.pruv	1 case: obl=0 1	--infer=f83c885426d6
+must_reject|tests/must_reject/gapfix5b_remove_borrow.pruv	1 case: obl=0 1	--infer=48e3011da2fc
+must_reject|tests/must_reject/gapfix5b_remove_element.pruv	1 case: obl=4 1	--infer=679470f94ec6
+must_reject|tests/must_reject/gapfix5b_remove_oob.pruv	1 case: obl=1 1	--infer=03f1a51b93ec
+must_reject|tests/must_reject/gapfix5b_swap_alias.pruv	1 case: obl=3 1	--infer=a0b7ffe5ceab
+must_reject|tests/must_reject/gapfix5b_wrapper_length.pruv	1 case: obl=4 1	--infer=db39af4dd05a
 must_reject|tests/must_reject/l2_str_map_get_mut_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_record_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 must_reject|tests/must_reject/l2_str_map_remove_llvm.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
@@ -1939,6 +1948,7 @@ must_reject|tests/must_reject/r6z2_vec_sort_closure.pruv	1 case: obl=0 1	--infer
 must_reject|tests/must_reject/r6z2_vec_sort_cmp_claim.pruv	1 case: obl=2 1	--infer=718c50835387
 must_reject|tests/must_reject/r6z2_vec_sort_effect.pruv	1 case: obl=0 1	--infer=a2b641a23cbe
 must_reject|tests/must_reject/r6z2_vec_sort_inout.pruv	1 case: obl=0 1	--infer=f71d00c32d43
+must_reject|tests/must_reject/r6z2_vec_sort_invariant.pruv	1 case: obl=0 1	--infer=84840bacb6b0
 must_reject|tests/must_reject/r6z2_vec_sort_requires.pruv	1 case: obl=0 1	--infer=ce877facfe0a
 must_reject|tests/must_reject/r6z2_vec_sort_strict.pruv	1 case: obl=3 1	--infer=cb71bb58ae48
 must_reject|tests/must_reject/r6z2_vec_sort_string_key.pruv	1 case: obl=0 1	--infer=f71d00c32d43
@@ -2588,6 +2598,9 @@ runtime|tests/runtime/g9_r28_ctor_scalar_select.pruv	1 case: obl=5 1	--infer=0ae
 runtime|tests/runtime/g9_r29_ret_move_position.pruv	1 case: obl=35 1	--infer=ea27c0a2c687
 runtime|tests/runtime/gapfix2_entry_view_bad.pruv	1 case: obl=3 1	--infer=9fa87e953500
 runtime|tests/runtime/gapfix2_entry_views.pruv	1 case: obl=11 1	--infer=4e4a4b18ceb2
+runtime|tests/runtime/gapfix5b_insert_stop.pruv	1 case: obl=4 1	--infer=752293459959
+runtime|tests/runtime/gapfix5b_owned_vec.pruv	1 case: obl=84 1	--infer=25810a1cd0e5
+runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: obl=3 1	--infer=1a3f654516da
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	--infer=bacd811ad599
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	--infer=ec17497485d8
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	--infer=848b4d59ccb6

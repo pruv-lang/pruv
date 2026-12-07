@@ -698,7 +698,12 @@ fn call_writes(stmts: &[Stmt], out: &mut BTreeSet<String>, select: &impl Fn(&ast
                     call_writes(&a.body, out, select);
                 }
             }
-            Stmt::Assert(_) | Stmt::FieldAssign(_) | Stmt::IndexAssign(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::FieldAssign(x) => inout_ops(&x.value, out, select),
+            Stmt::IndexAssign(x) => {
+                inout_ops(&x.index, out, select);
+                inout_ops(&x.value, out, select);
+            }
+            Stmt::Assert(_) | Stmt::Break(_) | Stmt::Continue(_) => {}
         }
     }
 }
@@ -5009,30 +5014,29 @@ impl<'a> FnVerifier<'a> {
                 // and free of v). Reading each place proves its index range; a swap proves the two indexes differ.
                 if let Expr::InoutArg(p) = &x.args[0] {
                     if let Expr::Index(pi) = p.expr.as_ref() {
-                        let Expr::Var(root) = pi.array.as_ref() else { return Err("element place root".into()) };
-                        let old = arg(0)?.try_ast()?.clone();
                         let i = self.ev_ast(&pi.index, st, g, code, env)?;
-                        let arr = st.env.try_get(&root.name).ok_or_else(|| format!("'{}'", root.name))?.try_arr()?.clone();
+                        let arr = self.ev(&pi.array, st, g, code, env)?.try_arr()?.clone();
+                        let old = arr.a.select(&i);
                         if n == "replace" {
-                            let new = arg(1)?.try_ast()?.clone();
+                            let new = self.field_put(&arr.elem_ty(), arg(1)?, &mut st.pc)?;
                             if code && arr.elem.narrow_width().is_some() {
-                                self.prove_elem_range(st, g, pos(e), arr.elem, &new, &format!("for replace(inout {}[...], ...)", root.name));
+                                self.prove_elem_range(st, g, pos(e), arr.elem, &new, "for replace of an element");
                             }
-                            self.store(st, &root.name, Val::Arr(arr.like(arr.a.store(&i, &new), arr.n.clone(), &root.name)), g)?;
+                            let updated = Val::Arr(arr.like(arr.a.store(&i, &new), arr.n.clone(), &arr.name));
+                            self.store_collection_place(&pi.array, st, updated, g)?;
                             self.post_refine(e, &[0], st, g)?;
-                            return Ok(if arr.elem == Elem::Bool { Val::Bool(old) } else { Val::Int(old) });
+                            return self.field_val(&arr.elem_ty(), old, n);
                         }
                         let Expr::InoutArg(q) = &x.args[1] else { return Err("swap: second argument is not inout".into()) };
                         let Expr::Index(qi) = q.expr.as_ref() else { return Err("swap: element and whole place".into()) };
-                        let other = arg(1)?.try_ast()?.clone();
                         let j = self.ev_ast(&qi.index, st, g, code, env)?;
                         if code {
-                            let ob = i.eq(&j).not();
-                            self.prove_core(st, g, &ob, pos(e), "inout_alias",
-                                &format!("the two elements of swap(inout {0}[...], inout {0}[...]) differ", root.name), None);
+                            self.prove_core(st, g, &i.eq(&j).not(), pos(e), "inout_alias",
+                                "the two indices of swap must differ", None);
                         }
-                        let a = arr.a.store(&i, &other).store(&j, &old);
-                        self.store(st, &root.name, Val::Arr(arr.like(a, arr.n.clone(), &root.name)), g)?;
+                        let a = arr.a.store(&i, &arr.a.select(&j)).store(&j, &old);
+                        let updated = Val::Arr(arr.like(a, arr.n.clone(), &arr.name));
+                        self.store_collection_place(&pi.array, st, updated, g)?;
                         return Ok(Val::Unit);
                     }
                 }
@@ -6540,6 +6544,44 @@ impl<'a> FnVerifier<'a> {
                 }
                 self.store_collection_place(&place.expr, st, Val::Arr(empty), g)?;
                 Ok(Val::Unit)
+            }
+            "vec_remove" | "vec_insert" | "vec_pop_owned" => {
+                let v = argv(0)?.try_arr()?.clone();
+                let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };
+                if n == "vec_pop_owned" {
+                    let has = v.n.gt_i(0);
+                    let last = v.n.sub(&z.int(1));
+                    let opt = self.model.opt(rty.as_ref())?;
+                    let result = z.ite(&has, &opt.some.apply1(&v.a.select(&last)), &opt.none);
+                    let out = v.like(v.a.clone(), z.ite(&has, &last, &v.n), n);
+                    self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
+                    return Ok(Val::Dt(result, rty.unwrap_or(Ty::Opt)));
+                }
+                let i = argv(1)?.try_ast()?;
+                let insert = n == "vec_insert";
+                if code {
+                    let ob = if insert {
+                        z.and(&[i.ge_i(0), i.le(&v.n), v.n.lt_i(MAX_LEN)])
+                    } else {
+                        z.and(&[i.ge_i(0), i.lt(&v.n)])
+                    };
+                    self.prove_core(st, g, &ob, pos(e), "call_requires", &what, None);
+                }
+                let k = z.fresh_int_const("vec_edit_index");
+                let prior = v.a.select(&k);
+                let (len, value, result) = if insert {
+                    let x = self.field_put(&v.elem_ty(), argv(2)?, &mut st.pc)?;
+                    let shifted = v.a.select(&k.sub(&z.int(1)));
+                    (v.n.add_i(1), z.ite(&k.lt(i), &prior, &z.ite(&k.eq(i), &x, &shifted)), Val::Unit)
+                } else {
+                    let shifted = v.a.select(&k.add_i(1));
+                    (v.n.sub(&z.int(1)), z.ite(&k.lt(i), &prior, &shifted),
+                        self.field_val(&v.elem_ty(), v.a.select(i), n)?)
+                };
+                let a = z.lambda(std::slice::from_ref(&k), &value);
+                let out = v.like(a, len, n);
+                self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
+                Ok(result)
             }
             "vec_drain" => {
                 // SD-LANG-13 (qwen gap 32): removes `[a, b)`; requires `0 <= a <= b <= len(v)`; the prefix stays,
@@ -8068,7 +8110,8 @@ impl<'a> FnVerifier<'a> {
                 let arr = cur.try_arr()?.clone();
                 let place = format!("{}.{}", s.name, s.fields.join("."));
                 let i = self.ev0_ast(&s.index, &mut st, &[], true)?;
-                let v = self.ev0_ast(&s.value, &mut st, &[], true)?;
+                let value = self.ev0(&s.value, &mut st, &[], true)?;
+                let v = self.field_put(&arr.elem_ty(), &value, &mut st.pc)?;
                 let ob = self.z.and(&[i.ge_i(0), i.lt(&arr.n)]);
                 self.prove_core(&st, &[], &ob, spos, "index_oob", &format!("index in bounds for {}[...] =", place), None);
                 if arr.elem.narrow_width().is_some() {
@@ -8091,7 +8134,8 @@ impl<'a> FnVerifier<'a> {
                 let mut st = st.fork(None);
                 let arr = st.env.try_get(&s.name).ok_or_else(|| format!("'{}'", s.name))?.try_arr()?.clone();
                 let i = self.ev0_ast(&s.index, &mut st, &[], true)?;
-                let v = self.ev0_ast(&s.value, &mut st, &[], true)?;
+                let value = self.ev0(&s.value, &mut st, &[], true)?;
+                let v = self.field_put(&arr.elem_ty(), &value, &mut st.pc)?;
                 let ob = self.z.and(&[i.ge_i(0), i.lt(&arr.n)]);
                 self.prove_core(
                     &st,
@@ -8483,6 +8527,8 @@ impl<'a> FnVerifier<'a> {
             call_writes(body, &mut whole, &|call, i| {
                 pruv_core::check::vec_resize_builtin(&call.name) && call.name != "vec_reverse"
                     && !pruv_core::foreign::is_vec_sort(&call.name) && !self.funcs.contains_key(&call.name)
+                    || (matches!(call.name.as_str(), "swap" | "replace") && !self.funcs.contains_key(&call.name)
+                        && matches!(&call.args[i], Expr::InoutArg(a) if !matches!(&*a.expr, Expr::Index(_))))
                     || matches!(call.name.as_str(), "arr_push" | "arr_append" | "arr_truncate") || self.resize_params.contains(&(call.name.clone(), i))
             });
             let mut loses_length = BTreeSet::new();

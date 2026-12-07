@@ -3835,6 +3835,112 @@ impl<'a> FnGen<'a> {
         Ok(view)
     }
 
+    fn vec_grow(&mut self, vec: &NativeVec, ptr: &str, elem: &str, lt: &str, failure: Fail, deque: bool) -> R<NativeVec> {
+        let header = native_vec_header(deque);
+        let (data, len, cap) = (&vec.data, &vec.len, &vec.cap);
+        let ready = self.cur.clone();
+        let grow = self.label("vgrow");
+        let push = self.label("vpush");
+        let full = self.op(format!("icmp eq i64 {len}, {cap}"))?;
+        self.condbr(&full, &grow, &push)?;
+        self.place(&grow);
+        let empty = self.op(format!("icmp eq i64 {cap}, 0"))?;
+        let double = self.op(format!("mul i64 {cap}, 2"))?;
+        let double = if g6_scalar(elem) || self.m.record_handoffs.contains(elem) {
+            let exceeds = self.op(format!("icmp ugt i64 {double}, {}", 1u64 << 40))?;
+            self.op(format!("select i1 {exceeds}, i64 {}, i64 {double}", 1u64 << 40))?
+        } else { double };
+        let ncap = self.op(format!("select i1 {empty}, i64 4, i64 {double}"))?;
+        let (size, align) = g9_node_layout(self, lt)?;
+        let prod = self.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {ncap}, i64 {size})"))?;
+        let bytes = self.op(format!("extractvalue {{ i64, i1 }} {prod}, 0"))?;
+        let overflow = self.op(format!("extractvalue {{ i64, i1 }} {prod}, 1"))?;
+        self.guard(&overflow, failure, true)?;
+        let old = self.op(format!("mul i64 {cap}, {size}"))?;
+        let dst = if deque {
+            let dst = self.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
+            vec.move_into(self, lt, &dst)?;
+            let free = self.label("vfreeold");
+            let done = self.label("vready");
+            self.condbr(&empty, &done, &free)?;
+            self.place(&free);
+            self.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {old}, i64 {align})"))?;
+            self.br(&done)?;
+            self.place(&done);
+            let hp = g9_gep(self, header, ptr, 3)?;
+            self.ins(format!("store i64 0, ptr {hp}"))?;
+            dst
+        } else {
+            self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?
+        };
+        if self.m.track_handoffs && (g6_scalar(elem) || elem == "u8" || self.m.record_handoffs.contains(elem)) {
+            self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
+        }
+        let grown = self.cur.clone();
+        self.ins(format!("store ptr {dst}, ptr {ptr}"))?;
+        let cp = g9_gep(self, header, ptr, 2)?;
+        self.ins(format!("store i64 {ncap}, ptr {cp}"))?;
+        self.br(&push)?;
+        self.place(&push);
+        let data = self.op(format!("phi ptr [ {data}, %{ready} ], [ {dst}, %{grown} ]"))?;
+        let (head, cap) = if let Some(head) = &vec.head {
+            let head = self.op(format!("phi i64 [ {head}, %{ready} ], [ 0, %{grown} ]"))?;
+            let cap = self.op(format!("phi i64 [ {cap}, %{ready} ], [ {ncap}, %{grown} ]"))?;
+            (Some(head), cap)
+        } else { (None, cap.clone()) };
+        Ok(NativeVec { data, cap, len: len.clone(), head })
+    }
+
+    fn vec_slot_owner(&self, value: &V) -> bool {
+        matches!(value.k, Kind::Coll | Kind::Arr)
+            || value.k == Kind::Agg && value.ty.as_deref().is_some_and(|ty| self.owned_field(ty) || self.ext_option(ty))
+    }
+
+    fn vec_slot_result(&mut self, value: V, owned: bool) -> R<V> {
+        let owned = owned || !self.vec_slot_owner(&value);
+        self.fresh(value, owned)
+    }
+
+    fn vec_slot_guard(&mut self, vec: &NativeVec, index: &str) -> R<()> {
+        if !self.verified {
+            let ok = self.op(format!("icmp ult i64 {index}, {}", vec.len))?;
+            self.guard(&ok, Fail::Oob(index.into(), vec.len.clone()), false)?;
+        }
+        Ok(())
+    }
+
+    fn vec_slot_load(&mut self, elem: &str, lt: &str, ptr: &str) -> R<V> {
+        let raw = self.op(format!("load {lt}, ptr {ptr}"))?;
+        if elem == "bool" {
+            Ok(V::new(Kind::I1, self.op(format!("icmp ne i8 {raw}, 0"))?))
+        } else {
+            self.unpack(&raw, elem, false)
+        }
+    }
+
+    fn vec_slot_value(&mut self, elem: &str, value: &V) -> R<String> {
+        if elem == "bool" {
+            self.op(format!("zext i1 {} to i8", value.a))
+        } else {
+            self.pack(value, elem, false)
+        }
+    }
+
+    fn vec_set_len(&mut self, elem: &str, ptr: &str, data: &str, len: &str) -> R<()> {
+        let lp = g9_gep(self, ARR, ptr, 1)?;
+        self.ins(format!("store i64 {len}, ptr {lp}"))?;
+        if self.m.record_handoffs.contains(elem) {
+            self.ins(format!("call void @pruv_record_length(ptr {data}, i64 {len})"))?;
+        }
+        Ok(())
+    }
+
+    fn vec_shift(&mut self, lt: &str, dst: &str, src: &str, slots: &str) -> R<()> {
+        let (size, _) = g9_node_layout(self, lt)?;
+        let bytes = self.op(format!("mul i64 {slots}, {size}"))?;
+        self.ins(format!("call void @llvm.memmove.p0.p0.i64(ptr {dst}, ptr {src}, i64 {bytes}, i1 false)"))
+    }
+
     fn mem_call(&mut self, e: &Call, owned: bool) -> R<V> {
         let place = |i: usize| -> R<&Expr> {
             match e.args.get(i) {
@@ -3847,6 +3953,43 @@ impl<'a> FnGen<'a> {
             // L-gaps 8 (P10-M1): element places of one array (the checker keeps the indexes pure and free of the
             // array). Indexes first, then the replace value, then the bounds guards (the Rust order of
             // `pruv_idx` / `pruv_get_*` / `pruv_set_*`), then the raw element moves.
+            if let Some(elem) = expr_ty(&px.array).as_deref().and_then(native_vec_elem).map(str::to_owned) {
+                let lt = if elem == "bool" { "i8".into() } else { lty(&elem) };
+                let i = self.ev(&px.index, false)?;
+                let i = self.index_word(i)?.a;
+                let a = self.mem_read(&px.array)?;
+                let vec = NativeVec::unpack(self, &a.a, false)?;
+                if e.name == "swap" {
+                    let Expr::Index(qx) = place(1)? else { return Err("expected a second element place".into()) };
+                    let j = self.ev(&qx.index, false)?;
+                    let j = self.index_word(j)?.a;
+                    self.vec_slot_guard(&vec, &i)?;
+                    self.vec_slot_guard(&vec, &j)?;
+                    if !self.verified {
+                        let distinct = self.op(format!("icmp ne i64 {i}, {j}"))?;
+                        self.guard(&distinct, Fail::RequiresFreed("swap".into(), "i != j".into()), false)?;
+                    }
+                    let gi = vec.slot(self, &lt, &i)?;
+                    let gj = vec.slot(self, &lt, &j)?;
+                    let xi = self.op(format!("load {lt}, ptr {gi}"))?;
+                    let xj = self.op(format!("load {lt}, ptr {gj}"))?;
+                    self.ins(format!("store {lt} {xj}, ptr {gi}"))?;
+                    self.ins(format!("store {lt} {xi}, ptr {gj}"))?;
+                    return Ok(V::unit());
+                }
+                let new = self.ev(arg(&e.args, 1)?, true)?;
+                let pending = self.temps.last().map_or(0, Vec::len);
+                if self.vec_slot_owner(&new) {
+                    self.temps.last_mut().unwrap().push(new.clone());
+                }
+                self.vec_slot_guard(&vec, &i)?;
+                let slot = vec.slot(self, &lt, &i)?;
+                let old = self.vec_slot_load(&elem, &lt, &slot)?;
+                let raw = self.vec_slot_value(&elem, &new)?;
+                self.ins(format!("store {lt} {raw}, ptr {slot}"))?;
+                self.temps.last_mut().unwrap().truncate(pending);
+                return self.vec_slot_result(old, owned);
+            }
             let a = self.ev(&px.array, false)?;
             let i = self.ev(&px.index, false)?;
             let a = self.scalar_vec_view(a)?;
@@ -6023,6 +6166,46 @@ impl<'a> FnGen<'a> {
                         "replacing a fixed-length array place needs a resizable inout parameter"));
                 }
                 let sl = binding.val().clone();
+                let inout_push = match (&x.value, sl.ty.as_deref().and_then(native_vec_elem)) {
+                    (Expr::Call(call), Some(elem)) if call.name == "vec_push" && !self.funcs.contains_key(&call.name)
+                        && self.f.params.iter().any(|p| p.name == x.name && p.mode_pos.is_some())
+                        && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == x.name && m.fields.is_empty()) =>
+                            Some((call, elem)),
+                    _ => None,
+                };
+                if let Some((call, elem)) = inout_push {
+                    let new = self.ev(arg(&call.args, 1)?, true)?;
+                    let pending = self.temps.last().map_or(0, Vec::len);
+                    if self.vec_slot_owner(&new) {
+                        self.temps.last_mut().unwrap().push(new.clone());
+                    }
+                    let header = self.load(&sl)?;
+                    let vec = NativeVec::unpack(self, &header.a, false)?;
+                    if self.m.vec_get_checked {
+                        let fits = self.op(format!("icmp ult i64 {}, {}", vec.len, 1u64 << 40))?;
+                        self.guard(&fits, Fail::RequiresFreed("vec_push".into(), "len(v) < 2^40".into()), false)?;
+                    }
+                    self.string_charge("vec_push", &vec.len)?;
+                    let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                    let raw = self.vec_slot_value(elem, &new)?;
+                    let grown = self.vec_grow(&vec, &sl.a, elem, &lt,
+                        Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()), false)?;
+                    let slot = grown.slot(self, &lt, &grown.len)?;
+                    self.ins(format!("store {lt} {raw}, ptr {slot}"))?;
+                    let len = self.op(format!("add i64 {}, 1", grown.len))?;
+                    self.vec_set_len(elem, &sl.a, &grown.data, &len)?;
+                    self.temps.last_mut().unwrap().truncate(pending);
+                    if self.m.foreign_budget.is_some() {
+                        let lp = g9_gep(self, ARR, &sl.a, 1)?;
+                        let actual = self.op(format!("load i64, ptr {lp}"))?;
+                        let ok = self.op(format!("icmp eq i64 {actual}, {len}"))?;
+                        self.guard(&ok, Fail::ForeignString(
+                            "pruv: foreign ensures violated: vec_push: len(result) == len(v) + 1\n".into()), false)?;
+                        let visits = self.op(format!("add i64 {}, {len}", grown.len))?;
+                        self.string_charge("vec_push", &visits)?;
+                    }
+                    return self.end_temps();
+                }
                 if sl.k == Kind::Arr && sl.c.is_none() {
                     // R-6g9-1: rebinding a view slot: nothing to free
                     let v = self.ev(&x.value, false)?;
@@ -6114,6 +6297,34 @@ impl<'a> FnGen<'a> {
             Stmt::IndexAssign(x) => {
                 self.begin_temps();
                 let bind = self.lookup(&x.name)?;
+                if let Bind::Slot(sl) = &bind {
+                    let (ptr, ty) = if x.fields.is_empty() {
+                        (sl.a.clone(), sl.ty.clone().unwrap_or_default())
+                    } else {
+                        self.field_ptr_ty(sl, &x.fields)?
+                    };
+                    if let Some(elem) = native_vec_elem(&ty) {
+                        let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                        let i = self.ev(&x.index, false)?;
+                        let i = self.index_word(i)?.a;
+                        let new = self.ev(&x.value, true)?;
+                        let pending = self.temps.last().map_or(0, Vec::len);
+                        if self.vec_slot_owner(&new) {
+                            self.temps.last_mut().unwrap().push(new.clone());
+                        }
+                        let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
+                        let vec = NativeVec::unpack(self, &header, false)?;
+                        self.vec_slot_guard(&vec, &i)?;
+                        let slot = vec.slot(self, &lt, &i)?;
+                        let raw = self.vec_slot_value(elem, &new)?;
+                        if self.is_ext(elem) {
+                            self.drop_agg_slot(elem, &slot)?;
+                        }
+                        self.ins(format!("store {lt} {raw}, ptr {slot}"))?;
+                        self.temps.last_mut().unwrap().truncate(pending);
+                        return self.end_temps();
+                    }
+                }
                 // LG37: a last-use take in either operand, the names counted across both
                 self.moving = self.nested_moves_all(&[&x.index, &x.value], Some(&x.name), false);
                 let i = self.ev(&x.index, false); // index first, then the value (all modes)
@@ -9228,6 +9439,79 @@ impl<'a> FnGen<'a> {
                 self.ins(format!("call void @pruv_{tag}push__{elem}(ptr {vp}, ptr {xp})"))?;
                 let value = self.op(format!("load {header}, ptr {vp}"))?;
                 self.fresh(V::agg_p(value, ty, vp), owned)
+            }
+            "vec_remove" | "vec_insert" | "vec_pop_owned" => {
+                let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
+                let ptr = self.inout_place_ptr(&place.expr)?;
+                let lt = if elem == "bool" { "i8".into() } else { lty(elem) };
+                if e.name == "vec_pop_owned" {
+                    let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
+                    let vec = NativeVec::unpack(self, &header, false)?;
+                    let some = self.label("vpop_some");
+                    let done = self.label("vpop_done");
+                    let empty = self.cur.clone();
+                    let has = self.op(format!("icmp ne i64 {}, 0", vec.len))?;
+                    self.condbr(&has, &some, &done)?;
+                    self.place(&some);
+                    let last = self.op(format!("sub i64 {}, 1", vec.len))?;
+                    let slot = vec.slot(self, &lt, &last)?;
+                    let val = self.vec_slot_load(elem, &lt, &slot)?;
+                    self.vec_set_len(elem, &ptr, &vec.data, &last)?;
+                    let ty = need_ty(&e.ty)?;
+                    let tagged = self.insert_sum_tag(ty, false, "zeroinitializer", "true")?;
+                    let result = self.put(&tagged, ty, 1, &val, elem, false)?;
+                    let present = self.cur.clone();
+                    self.br(&done)?;
+                    self.place(&done);
+                    let result = self.op(format!("phi {} [ zeroinitializer, %{empty} ], [ {result}, %{present} ]", lty(ty)))?;
+                    let result = self.unpack(&result, ty, false)?;
+                    return self.vec_slot_result(result, owned);
+                }
+
+                let i = self.ev(arg(&e.args, 1)?, false)?;
+                let i = self.index_word(i)?.a;
+                let insert = e.name == "vec_insert";
+                let pending = self.temps.last().map_or(0, Vec::len);
+                let x = if insert {
+                    let x = self.ev(arg(&e.args, 2)?, true)?;
+                    if self.vec_slot_owner(&x) {
+                        self.temps.last_mut().unwrap().push(x.clone());
+                    }
+                    Some(self.vec_slot_value(elem, &x)?)
+                } else { None };
+                let header = self.op(format!("load {ARR}, ptr {ptr}"))?;
+                let vec = NativeVec::unpack(self, &header, false)?;
+                if self.m.vec_get_checked {
+                    let cmp = if insert { "ule" } else { "ult" };
+                    let mut ok = self.op(format!("icmp {cmp} i64 {i}, {}", vec.len))?;
+                    let requirement = if insert {
+                        let room = self.op(format!("icmp ult i64 {}, {}", vec.len, 1u64 << 40))?;
+                        ok = self.op(format!("and i1 {ok}, {room}"))?;
+                        "0 <= i && i <= len(v) && len(v) < MAX_LEN"
+                    } else { "0 <= i && i < len(v)" };
+                    self.guard(&ok, Fail::RequiresFreed(e.name.clone(), requirement.into()), false)?;
+                }
+                let next = self.op(format!("add i64 {i}, 1"))?;
+                if let Some(x) = x {
+                    let grown = self.vec_grow(&vec, &ptr, elem, &lt, Fail::Panic1("pruv_panic_arith", "allocation size overflow".into()), false)?;
+                    let at = grown.slot(self, &lt, &i)?;
+                    let after = grown.slot(self, &lt, &next)?;
+                    let tail = self.op(format!("sub i64 {}, {i}", grown.len))?;
+                    self.vec_shift(&lt, &after, &at, &tail)?;
+                    self.ins(format!("store {lt} {x}, ptr {at}"))?;
+                    let len = self.op(format!("add i64 {}, 1", grown.len))?;
+                    self.vec_set_len(elem, &ptr, &grown.data, &len)?;
+                    self.temps.last_mut().unwrap().truncate(pending);
+                    return Ok(V::unit());
+                }
+                let at = vec.slot(self, &lt, &i)?;
+                let result = self.vec_slot_load(elem, &lt, &at)?;
+                let after = vec.slot(self, &lt, &next)?;
+                let len = self.op(format!("sub i64 {}, 1", vec.len))?;
+                let tail = self.op(format!("sub i64 {len}, {i}"))?;
+                self.vec_shift(&lt, &at, &after, &tail)?;
+                self.vec_set_len(elem, &ptr, &vec.data, &len)?;
+                self.vec_slot_result(result, owned)
             }
             "vec_reverse" | "vec_truncate" => {
                 let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
@@ -12380,7 +12664,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         g.place("start");
         let value = g.op(format!("load {header}, ptr %v"))?;
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
-        let (data, len, cap) = (&vec.data, &vec.len, &vec.cap);
+        let len = &vec.len;
         let fail = |panic, drop_element| Fail::VecPush { elem: elem.to_string(), deque, drop_element, panic };
         const BUDGET_PANIC: &str = "call void @pruv_panic_vec_push_v1(i64 1)";
         // 4.4o-VP / LG7-B4: a view list's push guard is emitted only when unverified (the verifier proves it)
@@ -12396,59 +12680,10 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         } else {
             None
         };
-        let ready = g.cur.clone();
-        let grow = g.label("vgrow");
-        let push = g.label("vpush");
-        let full = g.op(format!("icmp eq i64 {len}, {cap}"))?;
-        g.condbr(&full, &grow, &push)?;
-        g.place(&grow);
-        let empty = g.op(format!("icmp eq i64 {cap}, 0"))?;
-        let double = g.op(format!("mul i64 {cap}, 2"))?;
-        let double = if g6_scalar(elem) || g.m.record_handoffs.contains(elem) {
-            let exceeds = g.op(format!("icmp ugt i64 {double}, {}", 1u64 << 40))?;
-            g.op(format!("select i1 {exceeds}, i64 {}, i64 {double}", 1u64 << 40))?
-        } else { double };
-        let ncap = g.op(format!("select i1 {empty}, i64 4, i64 {double}"))?;
-        let (size, align) = g9_node_layout(&mut g, &tl)?;
-        let prod = g.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {ncap}, i64 {size})"))?;
-        let bytes = g.op(format!("extractvalue {{ i64, i1 }} {prod}, 0"))?;
-        let overflow = g.op(format!("extractvalue {{ i64, i1 }} {prod}, 1"))?;
-        g.guard(&overflow, fail("call void @pruv_panic_arith(ptr @pruv_alloc_failed_msg)", extended), true)?;
-        let old = g.op(format!("mul i64 {cap}, {size}"))?;
-        let dst = if deque {
-            let dst = g.op(format!("call ptr @pruv_node_realloc_v1(ptr null, i64 0, i64 {bytes}, i64 {align})"))?;
-            vec.move_into(&mut g, &tl, &dst)?;
-            let free = g.label("vfreeold");
-            let done = g.label("vready");
-            g.condbr(&empty, &done, &free)?;
-            g.place(&free);
-            g.ins(format!("call void @pruv_node_free_v1(ptr {data}, i64 {old}, i64 {align})"))?;
-            g.br(&done)?;
-            g.place(&done);
-            let hp = g9_gep(&mut g, header, "%v", 3)?;
-            g.ins(format!("store i64 0, ptr {hp}"))?;
-            dst
-        } else {
-            g.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?
-        };
-        if g.m.track_handoffs && (g6_scalar(elem) || elem == "u8" || g.m.record_handoffs.contains(elem)) {
-            g.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {dst}, i64 {bytes})"))?;
-        }
-        let grown = g.cur.clone();
-        g.ins(format!("store ptr {dst}, ptr %v"))?;
-        let cp = g9_gep(&mut g, header, "%v", 2)?;
-        g.ins(format!("store i64 {ncap}, ptr {cp}"))?;
-        g.br(&push)?;
-        g.place(&push);
-        let dp = g.op(format!("phi ptr [ {data}, %{ready} ], [ {dst}, %{grown} ]"))?;
-        let slot = if let Some(head) = &vec.head {
-            let head = g.op(format!("phi i64 [ {head}, %{ready} ], [ 0, %{grown} ]"))?;
-            let cap = g.op(format!("phi i64 [ {cap}, %{ready} ], [ {ncap}, %{grown} ]"))?;
-            let updated = NativeVec { data: dp.clone(), len: len.clone(), cap, head: Some(head) };
-            updated.slot(&mut g, &tl, len)?
-        } else {
-            g.op(format!("getelementptr inbounds {tl}, ptr {dp}, i64 {len}"))?
-        };
+        let grown = g.vec_grow(&vec, "%v", elem, &tl,
+            fail("call void @pruv_panic_arith(ptr @pruv_alloc_failed_msg)", extended), deque)?;
+        let dp = &grown.data;
+        let slot = grown.slot(&mut g, &tl, len)?;
         let value = g.op(format!("load {tl}, ptr %x"))?;
         g.ins(format!("store {tl} {value}, ptr {slot}"))?;
         let next = g.op(format!("add i64 {len}, 1"))?;
@@ -12903,7 +13138,7 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         "vec_reserve" if g6_scalar(elem) || elem == "string" || !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         // SD-LANG-37 (R-6e-10b): any owned element (scalar, String, record, nested owned value); a view list stays
         // rejected by the checker
-        "vec_truncate" | "vec_reverse" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
+        "vec_truncate" | "vec_reverse" | "vec_remove" | "vec_insert" | "vec_pop_owned" if !native_deque(ty) && elem != VIEW_ELEM => Some(elem),
         "vec_clear" if native_deque(ty) || elem == "string" || elem == VIEW_ELEM || g6_scalar(elem) => Some(elem),
         "vec_pop_front" | "vec_from_deque" if native_deque(ty) => Some(elem),
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
@@ -13709,6 +13944,15 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         // SD-LANG-17 (gap 32b): native vectors and deques drain on LLVM; other element kinds stay
                         // rust_only
                         "vec_drain" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_drain")),
+                        "vec_remove" | "vec_insert" | "vec_pop_owned"
+                            if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
+                            let name = match c.name.as_str() {
+                                "vec_remove" => "vec_remove",
+                                "vec_insert" => "vec_insert",
+                                _ => "vec_pop",
+                            };
+                            rust_only.push((c.line, c.col, name));
+                        }
                         "map_get_mut" if native_map_call_ty(c).is_some_and(|t| native_map_unit(t) == "str") => {
                             rust_only.push((c.line, c.col, "map_get_mut"))
                         }

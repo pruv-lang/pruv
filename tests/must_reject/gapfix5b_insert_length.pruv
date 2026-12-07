@@ -1,0 +1,4 @@
+fn f(inout v: Vec<i64>) -> () ! alloc requires len(v) == 2 {
+  v.insert(1, 123);
+  assert len(v) == 2;
+}

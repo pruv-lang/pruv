@@ -1,0 +1,3 @@
+fn f(inout v: Vec<i64>) -> () ! alloc {
+  vec_push::<i64>(inout v, 1);
+}

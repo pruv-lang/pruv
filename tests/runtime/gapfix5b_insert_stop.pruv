@@ -1,0 +1,5 @@
+pub fn run() -> () ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("kept"));
+  vec_insert::<String>(inout v, 2, string_from("pending"));
+}

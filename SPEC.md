@@ -1694,7 +1694,7 @@ fn tree_count(t: Tree) -> i64
   [runtime](tests/runtime/r6e_29c_some_val_contract.pruv).
 - R-6e-30 **Enum equality in code (SD-LANG-3, 2026-12-01).** `==` / `!=` in code compare two values of a
   non-generic, non-recursive, non-borrowing user enum whose payload fields are `i64`, `u64`, `bool` or such enums (`i64`
-  and, since SD-LANG-39F, `u64` (R-6e-33) are the only integers an enum payload field can declare; `u8` / `u32` / ... fields are
+  and, since SD-LANG-39F, `u64` (R-6e-33a) are the only integers an enum payload field can declare; `u8` / `u32` / ... fields are
   `type/small_int_unsupported` at the declaration)
   (unit-variant enums such as `enum Reject { InvalidPacket, InputTooLarge }` first), like hand Rust
   `#[derive(PartialEq)]`: equal tags, then the active variant's fields. Other types keep `type/eq_type`: recursive or
@@ -2098,7 +2098,27 @@ fn tree_count(t: Tree) -> i64
   Tests cover [length and element order](tests/spec/r6e_32b_from_deque.pruv),
   [wrapped deque on both backends](tests/runtime/r6e_32b_from_deque.pruv),
   [missing move](tests/spec/r6e_32b_from_deque_bare.pruv) and [vector argument](tests/spec/r6e_32b_from_deque_vec.pruv).
-- R-6e-33 **`u64` enum payload (SD-LANG-39F, M12-09, 2026-12-04).** A payload field of a user enum may have the type
+- R-6e-33 **Removing, inserting and popping owned vector elements.** For an owned `Vec<T>` place `P`
+  (R-6e-10), `vec_remove::<T>(inout P, i) -> T` moves out element `i` and shifts the suffix down.
+  It requires `0 <= i < len(P)`. `vec_insert::<T>(inout P, i, x) -> () ! alloc` consumes `x` and
+  shifts the suffix up. It requires `0 <= i <= len(P)` and `len(P) < 2^40`. Both use
+  `verify/call_requires`. Removal decreases the length by one and insertion increases it by one.
+  Elements before `i` retain their values. The removed result is the prior value at `i`; the inserted
+  element becomes the value at `i`. `vec_pop::<T>(inout P) -> Option<T>` has no precondition. It
+  moves out the last element as `Some` and decreases the length by one, preserving the prefix.
+  An empty vector stays empty and returns `None`. View-list pop follows R-6g9-11.
+  Live views of the destination cause `type/borrow_conflict`, and an argument that reads the destination
+  causes `type/inout_alias`. A field destination preserves sibling fields. The elements retain their
+  type invariants. Checked execution evaluates the arguments and checks the bounds before mutation.
+  Rust emits `.remove`, `.insert` and `.pop`; LLVM moves slots and grows the buffer before shifting
+  the suffix for insertion. The methods `v.remove(i)`, `v.insert(i, x)` and `v.pop()` use the same
+  operations. `v.swap(i, j)` is the element-place form of R-6g9-12. User functions shadow builtin names.
+  Tests cover [element and length facts](tests/spec/gapfix5b_facts.pruv),
+  [both backends](tests/runtime/gapfix5b_owned_vec.pruv),
+  [checked removal](tests/runtime/gapfix5b_remove_stop.pruv), [checked insertion](tests/runtime/gapfix5b_insert_stop.pruv),
+  [live views](tests/must_reject/gapfix5b_remove_borrow.pruv), and length changes across
+  [calls](tests/must_reject/gapfix5b_wrapper_length.pruv) and [loops](tests/must_reject/gapfix5b_loop_length.pruv).
+- R-6e-33a **`u64` enum payload (SD-LANG-39F, M12-09, 2026-12-04).** A payload field of a user enum may have the type
   `u64` (`enum Num { Float(bits: u64), Int(n: i64) }`), like hand Rust `Float(u64)`. Only a direct `u64` joins `i64`:
   `u8`, `u16`, `u32`, `i8`, `i16`, `i32`, `usize` and `isize` payload fields stay `type/small_int_unsupported` ("non-i64
   integer enum payloads other than u64 require P11"). The payload follows R-6p-5: an `i64` value is not a `u64` payload
@@ -3573,7 +3593,7 @@ borrowed value is live.
   value of `replace` have the place's type `T`, which is a scalar or an owned value (`[u8]`, `[T]`, `String`, a struct;
   not a view or a borrowing struct, `type/borrow_signature`; not a fixed-length array `[T; N]`, `type/inout_argument`).
   An `inout` parameter or a map binder is a place only when an assignment could replace it whole (a scalar, a
-  resizable array or a struct); an `inout` `Vec` / `HashMap` parameter or a map binder is `type/immutable`. A non-place argument, a missing `inout` or an immutable
+  resizable array, owned `Vec<T>` or a struct); an `inout` `HashMap` parameter or a map binder is `type/immutable`. A non-place argument, a missing `inout` or an immutable
   local is `type/inout_argument`; overlapping places (`swap(inout x, inout x)`, `swap(inout s.f, inout s.f)`) or a
   `replace` value that mentions the place is `type/inout_alias` (a field and its own struct never have one type, so
   `swap(inout s.f, inout s)` is `type/inout_argument`); both are code-only (`type/effect_in_contract`) and
@@ -3585,12 +3605,14 @@ borrowed value is live.
   a literal or arithmetic on them that does not mention `v`). Both elements of a `swap` are of the same array
   (two arrays: `type/inout_argument`). An index or the `replace` value that mentions `v` is `type/inout_alias`;
   any other operand of the same statement that mentions `v` is `type/inout_context`; a live view of `v` is
-  `type/borrow_conflict`. An element of a `let mut` `Vec<i64>` / `Vec<bool>` local or `inout` parameter is a place
-  the same way (L-gaps 14; hand Rust `v.swap(i, j)` / `std::mem::replace(&mut v[i], x)`) with the same index,
-  alias and same-`Vec` rules. An element of any other `Vec<T>` or of a `VecDeque<S>` is
-  `type/inout_argument`. Change an owned-aggregate element through a `vec_at_mut` arm, or move the
-  front element of a `VecDeque<S>` out with `vec_pop_front`.
-  R-6g9-23 also admits `P = e;` for `Vec<i64>` and `Vec<bool>` elements, including vectors stored in struct fields.
+  `type/borrow_conflict`. Elements of an owned `Vec<T>` follow the same index and alias rules,
+  including `String` and records with owned fields, within the element types supported by the backend.
+  A vector receiver can be a mutable local, an `inout` parameter or a mutable struct field path.
+  View-list and `VecDeque` elements are outside this rule. Rust emits `v.swap(i, j)` or
+  `std::mem::replace(&mut v[i], e)`. A vector element `replace` used as a statement drops its
+  result once. Element assignment uses R-6g9-23.
+  See [owned vector places](tests/runtime/gapfix5b_owned_vec.pruv),
+  [field places](tests/spec/gapfix5b_facts.pruv), and [unproven distinct indices](tests/must_reject/gapfix5b_swap_alias.pruv).
   - *Proof.* Here `old` is the value just before the call. After `swap`, `P == old(Q)` and `Q == old(P)` (lengths and bytes of owned values included); after
     `replace`, the result is `old(P)` and `P == e`. There is no obligation of its own; a refined local passed as a place must satisfy its range after the call
     (`verify/refinement_assign`, as for any `inout` argument). An element place stores into the array: each index
@@ -3851,13 +3873,21 @@ borrowed value is live.
   the [entry length](tests/spec/r6g9_23_old_len.pruv),
   a [false postcondition](tests/spec/r6g9_23_old_wrong.pruv), the [executable context](tests/spec/r6g9_23_old_context.pruv),
   and the [read parameter](tests/spec/r6g9_23_old_argument.pruv).
-  Assignment places for `Vec<i64>` and `Vec<bool>` have the grammar `P ::= v[i] | s.f[i]`, where `f`
+  Assignment places for owned `Vec<T>` have the grammar `P ::= v[i] | s.f[i]`, where `f`
   may be a struct field path and the root is a `let mut` local or an `inout` parameter.
   An index or value that mentions the root gives `type/inout_alias`, a live view gives
   `type/borrow_conflict`, and a read parameter or immutable local gives `type/immutable`.
   A field of an indexed element is rejected as an `inout` argument (`type/inout_argument`).
   The verifier checks `0 <= i < len(vector)` (`verify/index_oob`), stores the element at
   `i`, preserves length, and rebuilds the containing struct for a field write.
+  The value is consumed and the old element is dropped once.
+  Whole assignment `v = e` to an `inout v: Vec<T>` replaces the caller's vector and drops the old vector.
+  Rust emits `*v = e`. The builtin assignment `v = vec_push::<T>(move v, x)` writes back to the same
+  vector in place (Rust `v.push(x)`), with the ordinary push length requirement. Other moves of an
+  `inout` vector are rejected. The statement `vec_push::<T>(inout v, x)` gives
+  `type/inout_argument` with a hint to use the assignment.
+  See [owned assignments and pushes](tests/runtime/gapfix5b_owned_vec.pruv) and
+  [the rejected push statement](tests/must_reject/gapfix5b_push_statement.pruv).
   Tests cover [writes](tests/spec/r6g9_23_place_write.pruv), [live views](tests/spec/r6g9_23_place_live.pruv),
   [index aliases](tests/spec/r6g9_23_place_alias.pruv), [field aliases](tests/spec/r6g9_23_place_field_alias.pruv),
   [read parameters](tests/spec/r6g9_23_place_read.pruv), [immutable locals](tests/spec/r6g9_23_place_local.pruv), [a non-owned element path](tests/spec/r6g9_23_place_nonowned.pruv),
@@ -4709,7 +4739,7 @@ read by the checker, the verifier and both backends.
   `pruv: arithmetic error: cast out of range` (exit 101). Tests: [accept](tests/spec/r6p_2_accept.pruv),
   [reject](tests/spec/r6p_2_reject.pruv), [contract](tests/spec/r6p_2_reject_contract.pruv).
 - R-6p-3 **Not yet supported.** These are rejected with `small_int_unsupported` and a message naming the later
-  bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload other than `u64` (P11; `u64` is R-6e-33), stage
+  bundle: `u8`/`u16` as a type argument (`Option<u8>`, `Vec<u16>`, generics; P11; `Option<u16>` is R-6p-5d) or an enum payload other than `u64` (P11; `u64` is R-6e-33a), stage
   `parse` or `type`; in the signature of a trusted rust (foreign) function, a narrow integer or `[u16]` inside
   `Option`/`Result` (an `Option<u16>` parameter or result is `type/foreign_signature`, `Result<u16, i64>` is
   `type/small_int_unsupported`, `Option<u8>` or `Result<u8, i64>` stay
@@ -4848,7 +4878,7 @@ read by the checker, the verifier and both backends.
   `pruv: requires undefined: ...` (exit 101) instead of wrapping, and an element read checks its own index.
   With `--trust-callers` the contract checks may be dropped but the length representation check stays. A struct whose
   fields have such types crosses as the Rust struct with the same field types; a narrow enum payload keeps the P11
-  rule, except a `u64` payload on Rust (R-6e-33; LLVM still `codegen/small_int_unsupported`). A `take` or `inout` `[u16]`/`[u8]` parameter follows the `[i64]` rules (`Vec<T>`, `&mut [T]` for `T` = `u8` or `u16`). An owned `[u16]` result (a `take` parameter returned with `move`, or `copy()`) is `Vec<u16>`. A scalar
+  rule, except a `u64` payload on Rust (R-6e-33a; LLVM still `codegen/small_int_unsupported`). A `take` or `inout` `[u16]`/`[u8]` parameter follows the `[i64]` rules (`Vec<T>`, `&mut [T]` for `T` = `u8` or `u16`). An owned `[u16]` result (a `take` parameter returned with `move`, or `copy()`) is `Vec<u16>`. A scalar
   `inout` of any integer width at a host entry stays `type/entry_signature` (R-6g-4). A fixed-length array `[T; N]` at
   a host entry stays `type/fixed_array_position`. Still rejected with
   `small_int_unsupported`: a narrow Option or Result payload in a trusted signature (P11) and, on the LLVM backend including its Rust bindings, the integer, `char` and `[u16]` positions R-6p-9

@@ -1270,11 +1270,10 @@ fn direct_elem(t: &str) -> Option<GType> {
 }
 
 fn direct_store_elem(t: &str) -> Option<GType> {
-    match t {
-        "vec<i64>" => Some(GType::i64()),
-        "vec<bool>" => Some(GType::bool()),
-        _ => direct_elem(t),
+    if let Some(elem) = t.strip_prefix("vec<").and_then(|t| t.strip_suffix('>')) {
+        return Some(GType::from_key(elem));
     }
+    direct_elem(t)
 }
 
 /// The array element type name of the expression ("i64" if it is not an array).
@@ -5406,7 +5405,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             Stmt::IndexAssign(x) if !x.fields.is_empty() => {
                 // LG4: `p.a.b[i] = e` on the place `p.a.b` (auto-deref through `&mut S` and Box edges)
                 let i = self.idx_i64(&x.index)?;
-                let v = self.e(&x.value)?;
+                let v = self.own_e(&x.value)?;
                 let place = format!("{}.{}", x.name, x.fields.join("."));
                 let fty = self.field_path_ty(&x.name, &x.fields);
                 if let Some(elem) = fty.as_deref().and_then(direct_store_elem) {
@@ -5443,7 +5442,7 @@ pruv_hi <= (pruv_b.len() as i128) && \
             Stmt::IndexAssign(x) if self.vars.get(&x.name).and_then(|t| direct_store_elem(t)).is_some() => {
                 // P7-1: index and value first, then the store (the value may read the array)
                 let elem = rty_g(&direct_store_elem(&self.vars[&x.name]).unwrap(), false);
-                let v = |s: &mut Self| s.e(&x.value);
+                let v = |s: &mut Self| s.own_e(&x.value);
                 if self.verified {
                     let i = self.idx_usize(&x.index)?;
                     let v = v(self)?;
@@ -5897,24 +5896,25 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 return Ok(format!("{arr}.swap({i}, {j})"));
             }
             let (i, j) = (self.idx_i64(&p.index)?, self.idx_i64(&q.index)?);
+            let distinct = if expr_ty(&p.array).as_deref().is_some_and(|ty| ty.starts_with("vec<")) {
+                r#" if pruv_a == pruv_b { panic!("pruv: foreign requires violated: swap: i != j"); }"#
+            } else { "" };
             return Ok(format!(
-                "{{ let pruv_i: i64 = {i}; let pruv_j: i64 = {j}; let pruv_n = {arr}.len(); {arr}.swap(pruv_idx(pruv_i, pruv_n), pruv_idx(pruv_j, pruv_n)); }}"
+                "{{ let pruv_i: i64 = {i}; let pruv_j: i64 = {j}; let pruv_n = {arr}.len(); let pruv_a = pruv_idx(pruv_i, pruv_n); let pruv_b = pruv_idx(pruv_j, pruv_n);{distinct} {arr}.swap(pruv_a, pruv_b); }}"
             ));
         }
-        let x = self.e(arg(a, 1)?)?;
+        let x = self.own_e(arg(a, 1)?)?;
         let narrow = matches!(elem, "u8" | "u16");
         if self.verified {
             let i = self.idx_usize(&p.index)?;
-            let r = format!("::std::mem::replace(unsafe {{ {arr}.get_unchecked_mut({i}) }}, {})",
-                if narrow { format!("({x}) as {elem}") } else { x });
+            let x = if narrow { format!("({x}) as {elem}") } else { x };
+            let r = format!("{{ let pruv_i = {i}; let pruv_x = {x}; ::std::mem::replace(unsafe {{ {arr}.get_unchecked_mut(pruv_i) }}, pruv_x) }}");
             return Ok(if narrow { format!("({r} as i64)") } else { r });
         }
         let i = self.idx_i64(&p.index)?;
-        if let Some(t) = expr_ty(&p.array).as_deref().filter(|k| crate::gtype::key_is_scalar_vec(k)) {
-            // L-gaps 14 (P10-M1): a `Vec<i64>` / `Vec<bool>` element, checked like `pruv_idx` before the move
-            let xt = if t == "vec<bool>" { "bool" } else { "i64" };
+        if expr_ty(&p.array).as_deref().is_some_and(|ty| ty.starts_with("vec<")) {
             return Ok(format!(
-                "{{ let pruv_i: i64 = {i}; let pruv_x: {xt} = {x}; let pruv_k = pruv_idx(pruv_i, {arr}.len()); ::std::mem::replace(&mut {arr}[pruv_k], pruv_x) }}"
+                "{{ let pruv_i: i64 = {i}; let pruv_x = {x}; let pruv_k = pruv_idx(pruv_i, {arr}.len()); ::std::mem::replace(&mut {arr}[pruv_k], pruv_x) }}"
             ));
         }
         let (xt, get, set) = match elem {
@@ -6352,6 +6352,30 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 return Ok(format!("{}.clear()", self.e(&place.expr)?));
             }
         }
+        if matches!(x.name.as_str(), "vec_remove" | "vec_insert" | "vec_pop_owned") {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let Expr::InoutArg(place) = &x.args[0] else { return Err("expected a vector place".into()) };
+            let p = self.e(&place.expr)?;
+            if x.name == "vec_pop_owned" {
+                return Ok(format!("({p}).pop()"));
+            }
+            let i = self.idx_i64(&x.args[1])?;
+            let insert = x.name == "vec_insert";
+            let mut prep = format!("let pruv_i: i64 = {i};");
+            if insert {
+                let value = self.own_e(&x.args[2])?;
+                prep.push_str(&format!(" let pruv_x = {value};"));
+            }
+            if !self.unchecked_collections() {
+                let (test, requirement) = if insert {
+                    (format!("pruv_i > pruv_n || pruv_n >= {}", (1i64 << 40)),
+                        "0 <= i && i <= len(v) && len(v) < MAX_LEN")
+                } else { ("pruv_i >= pruv_n".into(), "0 <= i && i < len(v)") };
+                prep.push_str(&format!(r#" let pruv_n = ({p}).len() as i64; if pruv_i < 0 || {test} {{ pruv_g6_req("{}", "{requirement}"); }}"#, x.name));
+            }
+            let call = if insert { "insert(pruv_i as usize, pruv_x)" } else { "remove(pruv_i as usize)" };
+            return Ok(format!("{{ {prep} ({p}).{call} }}"));
+        }
         if x.name == "vec_drain" {
             // SD-LANG-13 (qwen gap 32): hand `v.drain(a..b);`, `..b` for a literal 0 start
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
@@ -6556,26 +6580,59 @@ pruv_hi <= (pruv_b.len() as i128) && \
     /// `len(s) + len(t) <= 2^40`) instead of moving the string through `{ let mut pruv_s = P; ..; pruv_s }`.
     /// PERF-RS-1: the push / prepend with an `i64` scalar is in place too (verified code proved the scalar-value
     /// requires): a literal is a char literal (`P.push('[')`), other values `from_u32_unchecked(c as u32)`.
-    /// R-6e-4 / VEC-PUSH-1: `P = vec_push::<T>(move P, x)` on one place (a field path, or since VEC-PUSH-1 a
-    /// mutable local) emits `P.push(x);` (`push_back` on a deque) instead of moving the vector header
-    /// through the by-value catalog helper and back. Only under the R-6d-2 condition: verified code proved the
-    /// helper's `len(v) < 2^40` requires at the call (symbolic.rs `call_requires`), so the inline push drops that
-    /// check by proof; other code keeps the helper, which checks as its foreign-checks mode says (mode `all` also
-    /// the postconditions).
+    /// VEC-PUSH-1: emit `P.push(x);` for a builtin self-assigned push. An inout Vec uses its caller's
+    /// storage in every mode. In checked modes it retains the catalog checks and budget charges.
     fn vec_push_in_place(&mut self, ind: usize, name: &str, fields: &[String], call: &Call) -> R<bool> {
+        let inout = fields.is_empty() && self.inouts.contains(name);
         if call.name != "vec_push" || call.args.len() != 2 || self.fmap.contains_key(&call.name)
             || !matches!(call.args.first(), Some(Expr::Move(m)) if m.name == name && m.fields == fields)
-            || !self.unchecked_collections()
-            || (fields.is_empty() && (self.refs.contains(name) || self.view_lists.contains(name)))
+            || (!inout && !self.unchecked_collections())
+            || (fields.is_empty() && ((!inout && self.refs.contains(name)) || self.view_lists.contains(name)))
         {
             return Ok(false);
         }
-        let (_, src) = crate::foreign_shim::inst_types(call);
+        let (low, src) = crate::foreign_shim::inst_types(call);
         self.fg_mut()?.record_inline_catalog(&call.name, &src);
-        let value = self.e(&call.args[1])?;
+        let value = self.own_e(&call.args[1])?;
         let method = if call.ty.as_deref().is_some_and(|t| t.starts_with("vecdeque<")) { "push_back" } else { "push" };
         let place = if fields.is_empty() { name.to_string() } else { format!("{}.{}", name, fields.join(".")) };
-        self.emit(ind, &format!("{place}.{method}({value});"));
+        if self.unchecked_collections() {
+            self.emit(ind, &format!("{place}.{method}({value});"));
+        } else {
+            let all = self.fg.as_ref().is_some_and(|fg| fg.ens);
+            let requires = self.fg.as_ref().is_some_and(|fg| fg.req);
+            let compare = all && low.first().is_some_and(|t|
+                !self.is_ext(Some(&t.to_key())) && !self.holds_f64_payload(t, &mut Vec::new()));
+            let compare_last = compare && low.first().is_some_and(|t| t.to_key() != "string");
+            let mut code = format!("{{ let pruv_x = {value}; let pruv_n = {place}.len();");
+            if requires {
+                code.push_str(r#" if (pruv_n as u64) >= (1u64 << 40) { pruv_g6_req("vec_push", "len(v) < 2^40"); }"#);
+            }
+            if all {
+                code.push_str(&format!(r#" let _pruv_ctx = pruv_ctx("vec_push"); let mut pruv_budget: i64 = {};
+                    pruv_g6_charge(&mut pruv_budget, pruv_n);"#, self.budget));
+            }
+            if compare {
+                code.push_str(&format!(" let pruv_snap = {place}.clone();"));
+            }
+            code.push_str(&format!(" {place}.{method}(pruv_x);"));
+            if all {
+                code.push_str(&format!(r#" if {place}.len() != pruv_n + 1 {{ pruv_g6_ens("vec_push", "len(result) == len(v) + 1"); }}
+                    pruv_g6_charge(&mut pruv_budget, pruv_n);"#));
+                if compare {
+                    code.push_str(&format!(r#" if {place}[..pruv_n] != pruv_snap[..] {{
+                        pruv_g6_ens("vec_push", "result[..len(v)] == v"); }}"#));
+                }
+                code.push_str(" pruv_g6_charge(&mut pruv_budget, 1);");
+                if compare_last {
+                    code.push_str(&format!(r#" if {place}[pruv_n] != pruv_x {{ pruv_g6_ens("vec_push", "result[len(v)] == x"); }}"#));
+                } else {
+                    code.push_str(&format!(r#" if {place}.get(pruv_n).is_none() {{ pruv_g6_ens("vec_push", "result contains the pushed value"); }}"#));
+                }
+            }
+            code.push_str(" }");
+            self.emit(ind, &code);
+        }
         Ok(true)
     }
 

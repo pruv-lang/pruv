@@ -429,6 +429,8 @@ struct Checker {
     /// Location of the field move allowed in the current field assignment.
     field_move: Option<(i64, i64)>,
     array_replace: Option<String>,
+    /// The source move of a builtin vector push assigned back to its inout parameter.
+    inout_vec_move: Option<(i64, i64)>,
     /// G-DB16-1: array binders of the enclosing match arms that may be moved (consuming match on an owned local)
     match_movable: HashSet<String>,
     /// G-DB16-1: every binder of an enclosing match arm (a view, never an owner)
@@ -1214,7 +1216,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
     matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
-        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
+        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice")
 }
 
 pub(crate) fn place_root(e: &Expr) -> Option<&str> {
@@ -1275,7 +1277,7 @@ pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String]))
 }
 
 pub fn vec_resize_builtin(name: &str) -> bool {
-    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_extend_from_slice")
+    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_extend_from_slice")
 }
 
 pub fn array_grow_builtin(name: &str) -> bool {
@@ -1720,14 +1722,14 @@ fn elem_type(at: &GType) -> GType {
 }
 
 impl Checker {
-    fn scalar_vec_store_type(s: &IndexAssign, ty: &GType) -> Res<Option<GType>> {
+    fn vec_store_type(s: &IndexAssign, ty: &GType) -> Res<Option<GType>> {
         if ty.name != "vec" || ty.owner.is_some() {
             return Ok(None);
         }
         let [elem] = ty.args.as_slice() else { return Ok(None) };
-        if *elem != i64t() && *elem != boolt() {
+        if elem.view_base().is_some() {
             return Err(terr(s.line, s.col, "inout_argument",
-                "vector element assignment requires Vec<i64> or Vec<bool>", ""));
+                "vector element assignment requires owned elements", ""));
         }
         for operand in [&s.index, &s.value] {
             if mentions(operand, &s.name) {
@@ -1844,6 +1846,7 @@ impl Checker {
             takes,
             field_move: None,
             array_replace: None,
+            inout_vec_move: None,
             match_movable: HashSet::new(),
             arm_binders: HashSet::new(),
             record_binders: HashSet::new(),
@@ -5179,7 +5182,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some() || array_grow_builtin(&call.name)
-                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
+                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
                 let marked: Vec<&crate::ast::InoutArg> = call
                     .args
                     .iter()
@@ -5190,12 +5193,12 @@ impl Checker {
                         // L-gaps 8 (P10-M1): an element place `v[i]` of swap/replace writes v; the element places of
                         // this call are its only allowed mentions of v (their indexes cannot read v, see mem_index_call)
                         if let Expr::Index(ix) = &*arg.expr {
-                            let Expr::Var(root) = &*ix.array else { continue };
+                            let Some(root) = place_root(&ix.array) else { continue };
                             let own = marked.iter().filter(|m| matches!(&*m.expr,
-                                Expr::Index(j) if matches!(&*j.array, Expr::Var(w) if w.name == root.name))).count();
-                            if mentions.iter().filter(|(other, _)| *other == root.name).count() > own {
+                                Expr::Index(j) if place_root(&j.array) == Some(root))).count();
+                            if mentions.iter().filter(|(other, _)| *other == root).count() > own {
                                 return Err(terr(arg.line, arg.col, "inout_context",
-                                    format!("{} is passed inout and also mentioned elsewhere in this statement", root.name),
+                                    format!("{} is passed inout and also mentioned elsewhere in this statement", root),
                                     "use a separate statement for the inout call"));
                             }
                             continue;
@@ -5491,10 +5494,21 @@ impl Checker {
                         "dereference requires a mutable scalar or record collection binder", ""));
                 }
                 let array_inout = v.kind == "inout" && v.ty.is_array();
+                let vec_inout = v.kind == "inout" && v.ty.name == "vec" && !self.borrowed_type_argument(&v.ty);
+                if let Expr::Call(call) = &s.value {
+                    if vec_inout && call.name == "vec_push" && !self.funcs.contains_key(&call.name)
+                        && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == s.name && m.fields.is_empty())
+                    {
+                        if call.args.iter().skip(1).any(|arg| mentions(arg, &s.name)) {
+                            return Err(terr(s.line, s.col, "inout_alias", "the pushed element may not read the inout vector", ""));
+                        }
+                        self.inout_vec_move = Some((call.args[0].line(), call.args[0].col()));
+                    }
+                }
                 // IW: a struct inout parameter is the caller's storage, so `x = e` replaces it whole (Rust `*x = e`)
                 let struct_inout = v.kind == "inout" && !s.deref && self.is_struct(&v.ty);
                 let for_step = self.for_steps.iter().any(|(l, c, n)| (*l, *c) == (s.line, s.col) && *n == s.name);
-                if !(v.mutable || scalar_binder || record_binder || scalar_inout || array_inout || struct_inout || for_step) {
+                if !(v.mutable || scalar_binder || record_binder || scalar_inout || array_inout || vec_inout || struct_inout || for_step) {
                     if self.for_steps.iter().any(|(_, _, n)| *n == s.name) {
                         return Err(terr(s.line, s.col, "immutable",
                             format!("the for loop variable {} cannot be assigned in the loop body", s.name),
@@ -5525,6 +5539,7 @@ impl Checker {
                 self.array_replace = array_inout.then(|| s.name.clone());
                 let checked = self.expect(&mut s.value, &v.ty, scope, false, None);
                 self.array_replace = None;
+                self.inout_vec_move = None;
                 checked?;
                 if record_binder && !matches!(&s.value, Expr::StructLit(_) | Expr::EnumCtor(_) | Expr::Call(_))
                     && !matches!(&s.value, Expr::Move(m) if m.fields.is_empty()
@@ -5579,7 +5594,7 @@ impl Checker {
                         "build a new str with substr() or copy() instead",
                     ));
                 }
-                let vec_elem = Self::scalar_vec_store_type(s, &cur)?;
+                let vec_elem = Self::vec_store_type(s, &cur)?;
                 if vec_elem.is_none() && !(cur.args.is_empty() && crate::typeinfo::is_array_name(&cur.name) || cur.is_fixed()) {
                     return Err(terr(s.line, s.col, "not_array", format!("{} is not an array", place), ""));
                 }
@@ -5587,9 +5602,10 @@ impl Checker {
                     return Err(terr(s.line, s.col, "immutable", format!("{} is not mutable", s.name), Self::immutable_fix(v.kind)));
                 }
                 self.expect_index(&mut s.index, scope, false)?;
+                let owned_vec = vec_elem.is_some();
                 let want_val = vec_elem.unwrap_or_else(|| elem_type(&cur));
                 self.expect(&mut s.value, &want_val, scope, false, None)?;
-                if Self::is_iteration_binder(&s.value, scope) {
+                if owned_vec || Self::is_iteration_binder(&s.value, scope) {
                     self.own(&s.value, scope)?;
                 }
                 self.check_inout_context(&[&s.index, &s.value], InoutContext::PlaceAssignment(&s.name, &s.fields))?;
@@ -5606,7 +5622,10 @@ impl Checker {
                         "build a new str with substr() or copy() instead",
                     ));
                 }
-                let vec_elem = Self::scalar_vec_store_type(s, &v.ty)?;
+                let vec_elem = Self::vec_store_type(s, &v.ty)?;
+                if vec_elem.is_some() {
+                    self.check_borrow(s.line, s.col, &s.name, &[])?;
+                }
                 if vec_elem.is_none() && !v.ty.is_array() && !v.ty.is_fixed() {
                     return Err(terr(s.line, s.col, "not_array", format!("{} is not an array", s.name), ""));
                 }
@@ -5622,10 +5641,11 @@ impl Checker {
                 }
                 self.expect_index(&mut s.index, scope, false)?;
                                 // G2 A5: stored value is bool for a bool array; G3: exactly T for a [T]
+                let owned_vec = vec_elem.is_some();
                 let want_val = vec_elem.unwrap_or_else(|| elem_type(&v.ty));
                 Self::narrow_elem_read(&mut s.value, &want_val, scope);
                 self.expect(&mut s.value, &want_val, scope, false, None)?;
-                if Self::is_iteration_binder(&s.value, scope) {
+                if owned_vec || Self::is_iteration_binder(&s.value, scope) {
                     self.own(&s.value, scope)?;
                 }
                 self.check_inout_context(&[&s.index, &s.value], InoutContext::PlaceAssignment(&s.name, &[]))?;
@@ -5900,7 +5920,12 @@ impl Checker {
                         "consume it with net_close(move s) or net_listener_close(move l), or return / transfer ownership",
                     ));
                 }
-                if t != unitt() {
+                let vec_element_replace = matches!(&s.expr, Expr::Call(call)
+                    if call.name == "replace" && !self.funcs.contains_key(&call.name)
+                        && matches!(call.args.first(), Some(Expr::InoutArg(arg))
+                            if matches!(&*arg.expr, Expr::Index(ix)
+                                if expr_ty(&ix.array).as_deref().is_some_and(|ty| ty.starts_with("vec<")))));
+                if t != unitt() && !vec_element_replace {
                     return Err(terr(
                         s.line,
                         s.col,
@@ -8185,6 +8210,11 @@ impl Checker {
                         format!("binder {} views the scrutinee's payload and cannot be moved", x.name),
                         "match on an owned local that no arm and no enclosing arm names, or copy the fields you need"));
                 }
+                if entry.kind == "inout" && entry.ty.name == "vec"
+                    && self.inout_vec_move != Some((x.line, x.col)) {
+                    return Err(terr(x.line, x.col, "foreign_move", "cannot move an inout vector",
+                        "use v = vec_push(move v, x) to append in place"));
+                }
                 if (entry.ty.is_array() || entry.ty == strt()) && !matches!(entry.kind, "local" | "take")
                     && self.array_replace.as_deref() != Some(x.name.as_str())
                     && !self.match_movable.contains(&x.name) // G-DB16-1: array binder of a consuming match
@@ -9260,7 +9290,7 @@ impl Checker {
     fn inout_args(&mut self, e: &mut Call, f: &FuncInfo, m: &Mapping, scope: &Scope, c: bool) -> Res<()> {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
-        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice");
+        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_remove" | "vec_insert" | "vec_pop_owned" | "vec_reserve" | "vec_extend_from_slice");
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
@@ -9284,7 +9314,7 @@ impl Checker {
                     self.borrowed_insert_key(&mut e.args[i], scope, c)?;
                 } else if n == "set_insert" && want.to_key() == "string" && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_)) {
                     self.expect(&mut e.args[i], &want, scope, c, None)?;
-                } else if collection_place && want.to_key() == "string" {
+                } else if collection_place && n != "vec_insert" && want.to_key() == "string" {
                     self.check_text_key(&mut e.args[i], scope, c, None)?;
                 } else if user_call && !c && want == strt() && self.funcs.contains_key(&n)
                     && (place_root(&e.args[i]).is_some() || !f.foreign && vec_elem_field(&e.args[i]))
@@ -9485,15 +9515,14 @@ impl Checker {
             return Err(terr(line, col, "inout_argument", format!("{n} does not take a fixed-length array place"),
                 "swap or replace the elements, or use a resizable array"));
         }
-        // the places an assignment may replace whole: an inout parameter (or a map binder) only when it is a scalar,
-        // a resizable array or a struct (an inout String / Vec / HashMap parameter is a handle, not storage)
+        // Whole-place mem operations follow the assignment rules for inout parameters.
         let swap = n == "swap";
         for i in 0..(if swap { 2 } else { 1 }) {
             if let Expr::InoutArg(a) = &e.args[i] {
                 if let Expr::Var(v) = &*a.expr {
                     let entry = self.lookup(v.line, v.col, &v.name, scope, &[])?;
                     let whole = entry.ty.int_width().is_some() || entry.ty == boolt() || entry.ty.is_array()
-                        || self.is_struct(&entry.ty);
+                        || self.is_struct(&entry.ty) || entry.ty.name == "vec";
                     if entry.kind == "map_inout" || (entry.kind == "inout" && !whole) {
                         return Err(terr(v.line, v.col, "immutable",
                             format!("inout parameter {} cannot be replaced as a whole by {n}", v.name),
@@ -9537,7 +9566,7 @@ impl Checker {
     }
 
     /// L-gaps 8 (P10-M1, R-6g9-12): `swap(inout v[i], inout v[j])` and `replace(inout v[i], x)` on an element of a
-    /// resizable scalar array `v` (a `let mut` local or an inout parameter). Rust `v.swap(i, j)` /
+    /// resizable scalar array or owned Vec place. Rust `v.swap(i, j)` /
     /// `std::mem::replace(&mut v[i], x)`. Both indexes carry the index range obligation in the verifier; the two
     /// places of a swap must be on the same array and the verifier must prove `i != j` (`inout_alias`). The indexes
     /// and the replace value may not mention `v`, and an index is a name, a literal or arithmetic of them (no call),
@@ -9553,53 +9582,40 @@ impl Checker {
         }
         let n = e.name.clone();
         let swap = n == "swap";
-        let mut array: Option<String> = None;
+        let mut array = None;
         let mut elem = i64t();
         for k in 0..(if swap { 2 } else { 1 }) {
             let (aline, acol) = (e.args[k].line(), e.args[k].col());
-            let place = match &e.args[k] {
-                Expr::InoutArg(a) => match &*a.expr {
-                    Expr::Index(ix) => match &*ix.array {
-                        Expr::Var(v) => Some(v.clone()),
-                        _ => None,
-                    },
-                    _ => None,
-                },
-                _ => None,
+            let Expr::InoutArg(a) = &mut e.args[k] else {
+                return Err(terr(aline, acol, "inout_argument", "an element place needs the inout marker", ""));
             };
-            let Some(v) = place else {
-                return Err(terr(aline, acol, "inout_argument",
-                    format!("{n} of an element takes elements `inout v[i]` of an array named by a local or an inout parameter"),
-                    if swap { "swap two elements of the same array, or move the element into a local first" } else { "" }));
+            let Expr::Index(ix) = &mut *a.expr else {
+                return Err(terr(aline, acol, "inout_argument", "swap requires two elements of the same collection", ""));
             };
-            let entry = self.lookup(v.line, v.col, &v.name, scope, &[])?;
+            let (root, path) = field_place(&ix.array);
+            let Expr::Var(v) = root else {
+                return Err(terr(aline, acol, "inout_argument", "the element receiver must be a mutable place", ""));
+            };
+            let v = v.clone();
+            let entry = self.lookup(v.line, v.col, &v.name, scope, &path)?;
             if !matches!(entry.kind, "local" | "inout") {
                 return Err(terr(aline, acol, "inout_argument",
-                    format!("{} is not a local array or an inout parameter", v.name), ""));
+                    format!("{} is not a local or an inout parameter", v.name), ""));
             }
             if entry.kind == "local" && !entry.mutable {
-                return Err(terr(aline, acol, "immutable", format!("array {} is read-only", v.name),
-                    "declare it with `let mut`"));
+                return Err(terr(aline, acol, "immutable", format!("{} is read-only", v.name), "declare it with `let mut`"));
             }
-            // L-gaps 14 (P10-M1): also an element of a `Vec<i64>` / `Vec<bool>` (Rust `v.swap(i, j)` /
-            // `mem::replace(&mut v[i], x)`)
-            let vec_elem = (entry.ty.name == "vec" && entry.ty.owner.is_none() && entry.ty.args.len() == 1
-                && (entry.ty.args[0] == i64t() || entry.ty.args[0] == boolt()))
-                .then(|| entry.ty.args[0].clone());
-            if vec_elem.is_none() && (!entry.ty.is_array() || !entry.ty.args.is_empty()) {
-                return Err(terr(aline, acol, "inout_argument",
-                    format!("{n} of an element takes a resizable array of integers or bool, or a Vec<i64> / Vec<bool>, not {}", tn(&entry.ty)),
-                    "swap or replace the whole value, or use an element assignment"));
+            let ty = self.expr(&mut ix.array, scope, false)?;
+            let vec_elem = (ty.name == "vec" && ty.owner.is_none() && ty.args.len() == 1
+                && !self.borrowed_type_argument(&ty)).then(|| ty.args[0].clone());
+            if vec_elem.is_none() && (!path.is_empty() || !ty.is_array() || !ty.args.is_empty()) {
+                return Err(terr(aline, acol, "inout_argument", "element places require an owned Vec or a scalar array", ""));
             }
-            if let Some(prev) = &array {
-                if *prev != v.name {
-                    return Err(terr(aline, acol, "inout_argument",
-                        "swap of elements takes two elements of the same array", "move one element through a local"));
-                }
+            let receiver = (v.name.clone(), path);
+            if array.as_ref().is_some_and(|prev| prev != &receiver) {
+                return Err(terr(aline, acol, "inout_argument", "swap requires two elements of the same collection", ""));
             }
-            self.check_borrow(aline, acol, &v.name, &[])?;
-            let Expr::InoutArg(a) = &mut e.args[k] else { unreachable!() };
-            let Expr::Index(ix) = &mut *a.expr else { unreachable!() };
+            self.check_borrow(aline, acol, &v.name, &receiver.1)?;
             if mentions(&ix.index, &v.name) {
                 return Err(terr(ix.index.line(), ix.index.col(), "inout_alias",
                     format!("the index of an element of {} may not read {}", v.name, v.name),
@@ -9613,7 +9629,6 @@ impl Checker {
             elem = match vec_elem {
                 // a Vec element is otherwise a contract-only read (`v[i]`); here it is the place itself
                 Some(t) => {
-                    self.expr(&mut ix.array, scope, false)?;
                     self.expect_index(&mut ix.index, scope, false)?;
                     ix.ty = Some(t.to_key());
                     t
@@ -9621,9 +9636,9 @@ impl Checker {
                 None => self.expr(&mut a.expr, scope, false)?,
             };
             a.ty = Some(elem.to_key());
-            array = Some(v.name.clone());
+            array = Some(receiver);
         }
-        let name = array.unwrap();
+        let (name, _) = array.unwrap();
         if !swap {
             let value = &mut e.args[1];
             if matches!(value, Expr::InoutArg(_)) {
@@ -9636,6 +9651,7 @@ impl Checker {
                     "compute the value in a local first"));
             }
             self.expect(value, &elem, scope, false, None)?;
+            self.own(value, scope)?;
         }
         let ret = if swap { unitt() } else { elem };
         e.ty = Some(ret.to_key());
@@ -10885,7 +10901,18 @@ impl Checker {
             });
         }
         // G6: fixed standard catalog (G6_SPEC 10.3)
+        if n == "vec_pop_owned" && e.inst.is_none() {
+            return Err(terr(line, col, "unknown_fn", "unknown function vec_pop_owned", "use vec_pop"));
+        }
+        let n = if n == "vec_pop" && !self.funcs.contains_key(&n) {
+            e.name = "vec_pop_owned".to_string();
+            e.name.clone()
+        } else { n.clone() };
         let cat: Option<CatFn> = if self.funcs.contains_key(&n) { None } else { catalog_fn(&n) };
+        if cat.is_some() && n == "vec_push" && matches!(e.args.first(), Some(Expr::InoutArg(_))) {
+            return Err(terr(line, col, "inout_argument", "vec_push takes an owned vector",
+                "write v = vec_push(move v, x) to append in place"));
+        }
         let call_site = Some(e as *const Call as usize);
         if cat.is_some() && matches!(n.as_str(), "map_take" | "vec_pop_front") && self.read_context != call_site {
             return Err(terr(line, col, "foreign_contract", format!("{n} is only allowed as a direct match scrutinee"), ""));
@@ -11176,6 +11203,7 @@ impl Checker {
             }
         }
         if cat.is_some() {
+            if n == "vec_insert" { self.own(&e.args[2], scope)?; }
             self.used_effects.extend(f.effects.iter().cloned());
             let mut ret = substitute(&f.ret, &m);
             if deque && ret.name == "vec" {
