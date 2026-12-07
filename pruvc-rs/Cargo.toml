@@ -8,3 +8,11 @@ members = ["crates/pruv-core", "crates/pruv-proof", "crates/pruvc"]
 [profile.release]
 lto = "thin"
 strip = true
+
+# Edit-loop profile for local fix iterations (release semantics, no LTO, incremental).
+# Final checks, bench numbers and recorded ratios still use --release.
+[profile.fast-release]
+inherits = "release"
+lto = false
+incremental = true
+codegen-units = 16
