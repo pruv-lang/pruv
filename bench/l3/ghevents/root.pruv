@@ -1,7 +1,7 @@
 // LMAP-QL: pure parts of Lair src/backend/github-events.ts (Lair commit 5f14b25b), ported from hand/ghevents.rs.
 // README.md has the structure table. Enums, Option fields and Vec fields are real record fields (R-6p-21), the same
 // shapes as the hand Rust (match_events -> MatchOutput, merge_seen -> MergedSeen, one entry each since GAPFIX-4). What still differs has a row
-// in work/lgapplan/GAPS.md: an inout Vec parameter cannot grow (the accumulator is an inout `Acc` record), sort_by -> insertion sort, Vec of refs -> index Vecs and copies.
+// in work/lgapplan/GAPS.md: an inout Vec parameter cannot grow (the accumulator is an inout `Acc` record), sort_by -> vec_sort_by (R-6z2-5), Vec of refs -> index Vecs and copies.
 // Text is UTF-8; `===` is byte equality; lower() folds ASCII only (KD-1).
 
 pub const EVENT_OLD_MS: i64 = 604800000;
@@ -353,57 +353,24 @@ fn by_time(a: Event, b: Event) -> i64
   return 0;
 }
 
-// `list.sort(by_time)` (or reversed arguments for `desc`), stable; the sorted copy (LMAPKG-G1: no sort_by).
-fn sorted_events(list: Vec<Event>, desc: bool) -> Vec<Event> ! alloc
-  requires len(list) < VEC_ROOM
-  ensures len(result) == len(list)
+// `desc` order: `by_time` with the arguments reversed (hand: `candidates.sort_by(|a, b| by_time(b, a))`).
+fn by_time_desc(a: Event, b: Event) -> i64
+  ensures -1 <= result && result <= 1
 {
-  let n: i64 = len(list);
-  let mut order: Vec<i64> = vec_new::<i64>();
-  let mut i: i64 = 0;
-  while i < n
-    invariant 0 <= i && i <= n && len(order) == i
-    invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
-    decreases n - i
-  {
-    order = vec_push::<i64>(move order, i);
-    i = i + 1;
-  }
-  i = 1;
-  while i < n
-    invariant 1 <= i && i <= n + 1 && len(order) == n
-    invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
-    decreases n - i
-  {
-    let mut j: i64 = i;
-    while j > 0
-      invariant 0 <= j && j <= i && len(order) == n
-      invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
-      decreases j
-    {
-      let x: i64 = vec_get::<i64>(order, j - 1);
-      let y: i64 = vec_get::<i64>(order, j);
-      let mut c: i64 = 0;
-      if desc { c = by_time(vec_get::<Event>(list, y), vec_get::<Event>(list, x)); }
-      else { c = by_time(vec_get::<Event>(list, x), vec_get::<Event>(list, y)); }
-      if c <= 0 { break; }
-      let _at: i64 = replace(inout order[j], x);
-      let _previous: i64 = replace(inout order[j - 1], y);
-      j = j - 1;
-    }
-    i = i + 1;
-  }
-  let mut out: Vec<Event> = vec_new::<Event>();
-  i = 0;
-  while i < n
-    invariant 0 <= i && i <= n && len(out) == i && len(order) == n
-    invariant forall q in 0..len(order): 0 <= order[q] && order[q] < n
-    decreases n - i
-  {
-    out = vec_push::<Event>(move out, copy_event(vec_get::<Event>(list, vec_get::<i64>(order, i))));
-    i = i + 1;
-  }
-  return move out;
+  return by_time(b, a);
+}
+
+// `list.sort_by(by_time)`, stable, in place (R-6z2-5).
+fn sort_events(inout list: Vec<Event>) -> ()
+  ensures len(list) == len(old(list))
+{
+  vec_sort_by::<Event>(inout list, by_time);
+}
+
+fn sort_events_desc(inout list: Vec<Event>) -> ()
+  ensures len(list) == len(old(list))
+{
+  vec_sort_by::<Event>(inout list, by_time_desc);
 }
 
 // the PR rows by number (the later row of a repeated number wins): ids 0..n_opened are `opened`, then `updated`
@@ -753,8 +720,10 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
     k = k + 1;
   }
 
-  let add_sorted: Vec<Event> = sorted_events(add, false);
-  let all: Vec<Event> = sorted_events(concat_events(state.pending, add_sorted), false);
+  let mut add_sorted: Vec<Event> = move add;
+  sort_events(inout add_sorted);
+  let mut all: Vec<Event> = concat_events(state.pending, add_sorted);
+  sort_events(inout all);
   let n_all: i64 = len(all);
   let mut drop: i64 = 0;
   if n_all > PENDING_MAX { drop = n_all - PENDING_MAX; }
@@ -780,7 +749,8 @@ pub fn match_events(repeat: Repeat, repo: str, take state: State, poll: PollResu
   }
 
   // the latest event of this poll that matches (G10), keeping the stored one when the key is the same
-  let candidates: Vec<Event> = sorted_events(concat_events(old, add_sorted), true);
+  let mut candidates: Vec<Event> = concat_events(old, add_sorted);
+  sort_events_desc(inout candidates);
   if len(candidates) > 0 && !open && len(vec_get::<Event>(candidates, 0).actor) > 0
      && len(vec_get::<Event>(candidates, 0).actor) <= MAX_TEXT
      && verdict_of(perms, vec_get::<Event>(candidates, 0).actor) == None {
