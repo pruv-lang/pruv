@@ -87,36 +87,20 @@ fn show_needs(n: Needs) -> String { format!("{}{}{}", bit(n.opened), bit(n.updat
 // ---------------------------------------------------------------- the Pruv lane's glue (run.py pastes it)
 @SOLGLUE@
 
-// The match inputs, converted once per call.
-struct SolIn { pending: EvL, latest: EvL, opened: PrL, updated: PrL, plabels: LbL, window_full: I64L, perms: PmL }
-impl SolIn {
-    fn new(i: &MatchInput) -> SolIn {
-        SolIn { pending: ev_l(&i.state.pending), latest: ev_l(i.state.latest.as_slice()), opened: pr_l(&i.poll.opened),
-            updated: pr_l(&i.poll.updated), plabels: lb_l(&i.poll.labels), window_full: i64_l(&i.poll.label_window_full_ms),
-            perms: pm_l(&i.perms) }
-    }
-}
-macro_rules! mcall {
-    ($f:ident, part $part:expr; $s:expr, $i:expr) => { mcall!(@go $f, ($part,); $s, $i) };
-    ($f:ident; $s:expr, $i:expr) => { mcall!(@go $f, (); $s, $i) };
-    (@go $f:ident, ($($part:expr,)*); $s:expr, $i:expr) => {
-        sol::$f($($part,)* kind_code($i.repeat.event), $i.repeat.drafts, $i.repeat.anyone, &$i.repeat.branch, &$i.repeat.authors,
-            &$i.repeat.labels, &$i.repo, &$i.state.seen_keys, &$s.pending, &$s.latest, $i.state.partial, $i.state.armed,
-            $i.state.primed, &$s.opened, &$s.updated, &$s.plabels, $i.poll.issue_count, has($i.poll.issue_last_updated_ms),
-            val($i.poll.issue_last_updated_ms), &$s.window_full, $i.now, &$i.now_iso, has($i.since), val($i.since), &$s.perms)
-    };
-}
-
+// The match entries take Rust-shape records (Repeat, State, PollResult, perms); State goes in by value, so it is rebuilt per entry.
 fn sol_match(i: &MatchInput) -> MatchOutput {
-    let s = SolIn::new(i);
-    let add = ev_back(&mcall!(match_events_list, part 0; s, i));
-    let pending = ev_back(&mcall!(match_events_list, part 1; s, i));
-    let latest = ev_back(&mcall!(match_events_list, part 2; s, i)).into_iter().next();
-    let skipped_events = ev_back(&mcall!(match_events_list, part 3; s, i));
-    let seen = mcall!(match_events_keys, part 0; s, i);
-    let need_permission = mcall!(match_events_keys, part 1; s, i);
-    let skipped = skl_back(&mcall!(match_events_skipped; s, i), &skipped_events);
-    let partial = mcall!(match_events_partial; s, i);
+    let (rp, po, pm) = (mk_repeat(i), mk_poll(i), pm_l(&i.perms));
+    macro_rules! c {
+        ($f:ident) => { sol::$f(&rp, &i.repo, mk_state(i), &po, i.now, &i.now_iso, i.since, &pm) };
+        ($f:ident, $part:expr) => { sol::$f($part, &rp, &i.repo, mk_state(i), &po, i.now, &i.now_iso, i.since, &pm) };
+    }
+    let add = ev_back(&c!(match_events_list, 0));
+    let pending = ev_back(&c!(match_events_list, 1));
+    let seen = c!(match_events_keys, 0);
+    let need_permission = c!(match_events_keys, 1);
+    let skipped = skl_back(&c!(match_events_skipped));
+    let partial = c!(match_events_partial);
+    let latest = latest_back(c!(match_events_latest));
     MatchOutput { add, pending, seen, skipped, partial, latest, need_permission }
 }
 
@@ -199,7 +183,7 @@ fn run_case(line: &str) -> (String, String) {
     match t.next() {
         "N" => {
             let (e, d) = (kind_of(t.int()), t.flag());
-            (show_needs(hand::needs_of(e, d)), show_needs(nd(sol::needs_of(kind_code(e), d))))
+            (show_needs(hand::needs_of(e, d)), show_needs(sol_needs_of(e, d)))
         }
         "M" => {
             let n = t.int();
@@ -311,7 +295,7 @@ fn cells(lane_sol: bool, n: usize) -> Vec<Cell> {
     if lane_sol {
         v.push(Cell { name: "poll_query", run: Box::new(move || (0..n).map(|k| sol_poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()) });
         v.push(Cell { name: "repo_parts", run: Box::new(move || (0..n).map(|k| sol_repo_parts(black_box(&repos[k])).map(|p| p.name.len() as u64 + 1).unwrap_or(0)).sum()) });
-        v.push(Cell { name: "needs_merge", run: Box::new(move || (0..n).map(|k| { let a = sol::needs_of((k % 3) as i64, k % 2 == 0); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + sol_merge_needs(black_box(list)).opened as u64) });
+        v.push(Cell { name: "needs_merge", run: Box::new(move || (0..n).map(|k| { let a = sol_needs_k(k, k % 2 == 0).clone(); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + sol_merge_needs(black_box(list)).opened as u64) });
         v.push(Cell { name: "draft_key", run: Box::new(move || (0..n).map(|k| sol_draft_key(black_box(&repos[k]), k as i64).len() as u64).sum()) });
     } else {
         v.push(Cell { name: "poll_query", run: Box::new(move || (0..n).map(|k| hand::poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()) });

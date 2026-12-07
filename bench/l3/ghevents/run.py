@@ -23,6 +23,7 @@ ap.add_argument('--only', choices=['cases', 'mutants', 'perf'])
 ap.add_argument('--seed', type=int, default=1)
 ap.add_argument('--random', type=int, default=3000)
 ap.add_argument('--rounds', type=int, default=9)
+ap.add_argument('--k', type=int, default=3, help='alternating hand/Pruv repetitions per size')
 ap.add_argument('--sizes', default='2000,20000', help='perf n for the M and L cells')
 ap.add_argument('--mutant', action='append', help='run only these mutants')
 ap.add_argument('--lair-copy', help='a folder holding src/backend/github-events.ts at LAIR_COMMIT (lanes without the Lair repo)')
@@ -432,33 +433,53 @@ fn nd(n: sol::Needs) -> Needs { Needs { opened: n.opened, updated: n.updated, la
 '''
 GLUE_RUST = '''type EvL = Vec<sol::Event>; type PrL = Vec<sol::PolledPr>; type LbL = Vec<sol::PolledLabel>; type PmL = Vec<sol::Perm>;
 type SnL = Vec<sol::SeenEntry>; type I64L = Vec<i64>;
-fn ev_l(v: &[Event]) -> EvL {
-    v.iter().map(|e| sol::Event { kind: kind_code(e.kind), repo: e.repo.clone(), key: e.key.clone(), number: e.number, title: e.title.clone(),
-        url: e.url.clone(), actor: e.actor.clone(), at: e.at.clone(), has_at_ms: has(e.at_ms), at_ms: val(e.at_ms), base_branch: e.base_branch.clone(),
-        head_branch: e.head_branch.clone(), head_oid: e.head_oid.clone(), ready: e.ready, label: e.label.clone() }).collect()
+fn ek(k: EventKind) -> sol::EventKind { match k { EventKind::PrOpened => sol::EventKind::PrOpened, EventKind::ChecksFailed => sol::EventKind::ChecksFailed, EventKind::IssueLabeled => sol::EventKind::IssueLabeled } }
+fn ek_back(k: sol::EventKind) -> EventKind { match k { sol::EventKind::PrOpened => EventKind::PrOpened, sol::EventKind::ChecksFailed => EventKind::ChecksFailed, sol::EventKind::IssueLabeled => EventKind::IssueLabeled } }
+fn vd(v: Verdict) -> sol::Verdict { match v { Verdict::Allow => sol::Verdict::Allow, Verdict::Deny => sol::Verdict::Deny, Verdict::Retry => sol::Verdict::Retry } }
+fn sk_back(s: sol::Skip) -> Skip { match s { sol::Skip::TooOld => Skip::TooOld, sol::Skip::NoPermission => Skip::NoPermission, sol::Skip::TooMany => Skip::TooMany, sol::Skip::Partial => Skip::Partial } }
+fn strs(v: &[String]) -> Vec<String> { v.to_vec() }
+fn ev_s(e: &Event) -> sol::Event {
+    sol::Event { kind: ek(e.kind), repo: e.repo.clone(), key: e.key.clone(), number: e.number, title: e.title.clone(),
+        url: e.url.clone(), actor: e.actor.clone(), at: e.at.clone(), at_ms: e.at_ms, base_branch: e.base_branch.clone(),
+        head_branch: e.head_branch.clone(), head_oid: e.head_oid.clone(), ready: e.ready, label: e.label.clone() }
 }
+fn ev_h(e: &sol::Event) -> Event {
+    Event { kind: ek_back(e.kind), repo: e.repo.clone(), key: e.key.clone(), number: e.number, title: e.title.clone(), url: e.url.clone(),
+        actor: e.actor.clone(), at: e.at.clone(), at_ms: e.at_ms, base_branch: e.base_branch.clone(), head_branch: e.head_branch.clone(),
+        head_oid: e.head_oid.clone(), ready: e.ready, label: e.label.clone() }
+}
+fn ev_l(v: &[Event]) -> EvL { v.iter().map(ev_s).collect() }
 fn pr_l(v: &[PolledPr]) -> PrL {
     v.iter().map(|p| sol::PolledPr { number: p.number, title: p.title.clone(), url: p.url.clone(), is_draft: p.is_draft, created_at: p.created_at.clone(),
-        has_created: has(p.created_ms), created_ms: val(p.created_ms), has_updated: has(p.updated_ms), updated_ms: val(p.updated_ms),
-        author: p.author.clone(), base_ref: p.base_ref.clone(), head_ref: p.head_ref.clone(), head_oid: p.head_oid.clone(), rollup: p.rollup.clone(),
-        rollup_oid: p.rollup_oid.clone() }).collect()
+        created_ms: p.created_ms, updated_ms: p.updated_ms, author: p.author.clone(), base_ref: p.base_ref.clone(), head_ref: p.head_ref.clone(),
+        head_oid: p.head_oid.clone(), rollup: p.rollup.clone(), rollup_oid: p.rollup_oid.clone() }).collect()
 }
 fn lb_l(v: &[PolledLabel]) -> LbL {
-    v.iter().map(|l| sol::PolledLabel { id: l.id.clone(), created_at: l.created_at.clone(), has_created: has(l.created_ms), created_ms: val(l.created_ms),
+    v.iter().map(|l| sol::PolledLabel { id: l.id.clone(), created_at: l.created_at.clone(), created_ms: l.created_ms,
         label: l.label.clone(), actor: l.actor.clone(), number: l.number, title: l.title.clone(), url: l.url.clone() }).collect()
 }
-fn pm_l(v: &[Perm]) -> PmL { v.iter().map(|p| sol::Perm { login: p.login.clone(), verdict: verdict_code(p.verdict) }).collect() }
-fn sn_l(v: &[SeenEntry]) -> SnL { v.iter().map(|e| sol::SeenEntry { key: e.key.clone(), at: e.at.clone(), has_at_ms: has(e.at_ms), at_ms: val(e.at_ms) }).collect() }
-fn i64_l(v: &[i64]) -> I64L { v.to_vec() }
-fn ev_back(l: &EvL) -> Vec<Event> {
-    l.iter().map(|e| Event { kind: kind_of(e.kind), repo: e.repo.clone(), key: e.key.clone(), number: e.number, title: e.title.clone(), url: e.url.clone(),
-        actor: e.actor.clone(), at: e.at.clone(), at_ms: opt(e.has_at_ms, e.at_ms), base_branch: e.base_branch.clone(), head_branch: e.head_branch.clone(),
-        head_oid: e.head_oid.clone(), ready: e.ready, label: e.label.clone() }).collect()
+fn pm_l(v: &[Perm]) -> PmL { v.iter().map(|p| sol::Perm { login: p.login.clone(), verdict: vd(p.verdict) }).collect() }
+fn sn_l(v: &[SeenEntry]) -> SnL { v.iter().map(|e| sol::SeenEntry { key: e.key.clone(), at: e.at.clone(), at_ms: e.at_ms }).collect() }
+fn mk_repeat(i: &MatchInput) -> sol::Repeat {
+    sol::Repeat { event: ek(i.repeat.event), drafts: i.repeat.drafts, anyone: i.repeat.anyone, branch: i.repeat.branch.clone(),
+        authors: strs(&i.repeat.authors), labels: strs(&i.repeat.labels) }
 }
-fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.iter().map(|e| SeenEntry { key: e.key.clone(), at: e.at.clone(), at_ms: opt(e.has_at_ms, e.at_ms) }).collect() }
-fn skl_back(l: &Vec<sol::SkipLine>, ev: &[Event]) -> Vec<SkipLine> {
-    l.iter().map(|s| SkipLine { skip: skip_of(s.skip), count: s.count, event: if s.event >= 0 { Some(ev[s.event as usize].clone()) } else { None } }).collect()
+fn mk_state(i: &MatchInput) -> sol::State {
+    sol::State { seen_keys: strs(&i.state.seen_keys), pending: ev_l(&i.state.pending), latest: i.state.latest.as_ref().map(ev_s),
+        partial: i.state.partial, armed: i.state.armed, primed: i.state.primed }
 }
+fn mk_poll(i: &MatchInput) -> sol::PollResult {
+    sol::PollResult { opened: pr_l(&i.poll.opened), updated: pr_l(&i.poll.updated), labels: lb_l(&i.poll.labels), issue_count: i.poll.issue_count,
+        issue_last_updated_ms: i.poll.issue_last_updated_ms, label_window_full_ms: i.poll.label_window_full_ms.clone() }
+}
+fn ev_back(l: &EvL) -> Vec<Event> { l.iter().map(ev_h).collect() }
+fn latest_back(o: Option<sol::Event>) -> Option<Event> { o.as_ref().map(ev_h) }
+fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.iter().map(|e| SeenEntry { key: e.key.clone(), at: e.at.clone(), at_ms: e.at_ms }).collect() }
+fn skl_back(l: &Vec<sol::SkipLine>) -> Vec<SkipLine> {
+    l.iter().map(|s| SkipLine { skip: sk_back(s.skip), count: s.count, event: s.event.as_ref().map(ev_h) }).collect()
+}
+fn sol_needs_of(e: EventKind, d: bool) -> Needs { nd(sol::needs_of(ek(e), d)) }
+fn sol_needs_k(k: usize, d: bool) -> Needs { sol_needs_of(kind_of((k % 3) as i64), d) }
 fn sol_merge_needs(l: &[Needs]) -> Needs { let v: Vec<sol::Needs> = l.iter().map(sn).collect(); nd(sol::merge_needs(&v)) }
 fn sol_poll_query(n: Needs) -> String { sol::poll_query(sn(&n)) }
 fn sol_repo_parts(r: &str) -> Option<RepoParts> { let p = sol::repo_parts(r); if p.ok { Some(RepoParts { host: p.host, owner: p.owner, name: p.name }) } else { None } }
@@ -469,53 +490,87 @@ type EvL = PruvOwned<pe::Event>; type PrL = PruvOwned<pe::PolledPr>; type LbL = 
 type SnL = PruvOwned<pe::SeenEntry>; type I64L = PruvOwned<i64>;
 fn owned(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
 fn back(o: &PruvOwned<u8>) -> String { String::from_utf8(o.as_slice().to_vec()).unwrap() }
+fn ek(k: EventKind) -> pe::EventKind { match k { EventKind::PrOpened => pe::EventKind::PrOpened, EventKind::ChecksFailed => pe::EventKind::ChecksFailed, EventKind::IssueLabeled => pe::EventKind::IssueLabeled } }
+fn ek_back(k: &pe::EventKind) -> EventKind { match k { pe::EventKind::PrOpened => EventKind::PrOpened, pe::EventKind::ChecksFailed => EventKind::ChecksFailed, pe::EventKind::IssueLabeled => EventKind::IssueLabeled } }
+fn vd(v: Verdict) -> pe::Verdict { match v { Verdict::Allow => pe::Verdict::Allow, Verdict::Deny => pe::Verdict::Deny, Verdict::Retry => pe::Verdict::Retry } }
+fn sk_back(s: &pe::Skip) -> Skip { match s { pe::Skip::TooOld => Skip::TooOld, pe::Skip::NoPermission => Skip::NoPermission, pe::Skip::TooMany => Skip::TooMany, pe::Skip::Partial => Skip::Partial } }
+fn om(o: Option<i64>) -> pe::PruvOption<i64> { match o { Some(v) => pe::PruvOption::Some(v), None => pe::PruvOption::None } }
+fn om_back(o: &pe::PruvOption<i64>) -> Option<i64> { match o { pe::PruvOption::Some(v) => Some(*v), pe::PruvOption::None => None } }
+fn strs(v: &[String]) -> PruvOwned<PruvOwned<u8>> {
+    let mut l = PruvOwned::with_capacity(v.len());
+    for s in v { l.push(owned(s)); }
+    l
+}
+fn ev_s(e: &Event) -> pe::Event {
+    pe::Event { kind: ek(e.kind), repo: owned(&e.repo), key: owned(&e.key), number: e.number, title: owned(&e.title), url: owned(&e.url),
+        actor: owned(&e.actor), at: owned(&e.at), at_ms: om(e.at_ms), base_branch: owned(&e.base_branch),
+        head_branch: owned(&e.head_branch), head_oid: owned(&e.head_oid), ready: e.ready, label: owned(&e.label) }
+}
+fn ev_h(e: &pe::Event) -> Event {
+    Event { kind: ek_back(&e.kind), repo: back(&e.repo), key: back(&e.key), number: e.number, title: back(&e.title),
+        url: back(&e.url), actor: back(&e.actor), at: back(&e.at), at_ms: om_back(&e.at_ms), base_branch: back(&e.base_branch),
+        head_branch: back(&e.head_branch), head_oid: back(&e.head_oid), ready: e.ready, label: back(&e.label) }
+}
 fn ev_l(v: &[Event]) -> EvL {
     let mut l = PruvOwned::with_capacity(v.len());
-    for e in v {
-        l.push(pe::Event { kind: kind_code(e.kind), repo: owned(&e.repo), key: owned(&e.key), number: e.number, title: owned(&e.title), url: owned(&e.url),
-            actor: owned(&e.actor), at: owned(&e.at), has_at_ms: has(e.at_ms), at_ms: val(e.at_ms), base_branch: owned(&e.base_branch),
-            head_branch: owned(&e.head_branch), head_oid: owned(&e.head_oid), ready: e.ready, label: owned(&e.label) });
-    }
+    for e in v { l.push(ev_s(e)); }
     l
 }
 fn pr_l(v: &[PolledPr]) -> PrL {
     let mut l = PruvOwned::with_capacity(v.len());
     for p in v {
         l.push(pe::PolledPr { number: p.number, title: owned(&p.title), url: owned(&p.url), is_draft: p.is_draft, created_at: owned(&p.created_at),
-            has_created: has(p.created_ms), created_ms: val(p.created_ms), has_updated: has(p.updated_ms), updated_ms: val(p.updated_ms),
-            author: owned(&p.author), base_ref: owned(&p.base_ref), head_ref: owned(&p.head_ref), head_oid: owned(&p.head_oid), rollup: owned(&p.rollup),
-            rollup_oid: owned(&p.rollup_oid) });
+            created_ms: om(p.created_ms), updated_ms: om(p.updated_ms), author: owned(&p.author), base_ref: owned(&p.base_ref),
+            head_ref: owned(&p.head_ref), head_oid: owned(&p.head_oid), rollup: owned(&p.rollup), rollup_oid: owned(&p.rollup_oid) });
     }
     l
 }
 fn lb_l(v: &[PolledLabel]) -> LbL {
     let mut l = PruvOwned::with_capacity(v.len());
     for x in v {
-        l.push(pe::PolledLabel { id: owned(&x.id), created_at: owned(&x.created_at), has_created: has(x.created_ms), created_ms: val(x.created_ms),
+        l.push(pe::PolledLabel { id: owned(&x.id), created_at: owned(&x.created_at), created_ms: om(x.created_ms),
             label: owned(&x.label), actor: owned(&x.actor), number: x.number, title: owned(&x.title), url: owned(&x.url) });
     }
     l
 }
 fn pm_l(v: &[Perm]) -> PmL {
     let mut l = PruvOwned::with_capacity(v.len());
-    for p in v { l.push(pe::Perm { login: owned(&p.login), verdict: verdict_code(p.verdict) }); }
+    for p in v { l.push(pe::Perm { login: owned(&p.login), verdict: vd(p.verdict) }); }
     l
 }
 fn sn_l(v: &[SeenEntry]) -> SnL {
     let mut l = PruvOwned::with_capacity(v.len());
-    for e in v { l.push(pe::SeenEntry { key: owned(&e.key), at: owned(&e.at), has_at_ms: has(e.at_ms), at_ms: val(e.at_ms) }); }
+    for e in v { l.push(pe::SeenEntry { key: owned(&e.key), at: owned(&e.at), at_ms: om(e.at_ms) }); }
     l
 }
 fn i64_l(v: &[i64]) -> I64L { PruvOwned::from_slice(v) }
-fn ev_back(l: &EvL) -> Vec<Event> {
-    l.as_slice().iter().map(|e| Event { kind: kind_of(e.kind), repo: back(&e.repo), key: back(&e.key), number: e.number, title: back(&e.title),
-        url: back(&e.url), actor: back(&e.actor), at: back(&e.at), at_ms: opt(e.has_at_ms, e.at_ms), base_branch: back(&e.base_branch),
-        head_branch: back(&e.head_branch), head_oid: back(&e.head_oid), ready: e.ready, label: back(&e.label) }).collect()
+fn mk_repeat(i: &MatchInput) -> pe::Repeat {
+    pe::Repeat { event: ek(i.repeat.event), drafts: i.repeat.drafts, anyone: i.repeat.anyone, branch: owned(&i.repeat.branch),
+        authors: strs(&i.repeat.authors), labels: strs(&i.repeat.labels) }
 }
-fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.as_slice().iter().map(|e| SeenEntry { key: back(&e.key), at: back(&e.at), at_ms: opt(e.has_at_ms, e.at_ms) }).collect() }
-fn skl_back(l: &PruvOwned<sol::SkipLine>, ev: &[Event]) -> Vec<SkipLine> {
-    l.as_slice().iter().map(|s| SkipLine { skip: skip_of(s.skip), count: s.count, event: if s.event >= 0 { Some(ev[s.event as usize].clone()) } else { None } }).collect()
+fn mk_state(i: &MatchInput) -> pe::State {
+    pe::State { seen_keys: strs(&i.state.seen_keys), pending: ev_l(&i.state.pending),
+        latest: match &i.state.latest { Some(e) => pe::PruvOption::Some(ev_s(e)), None => pe::PruvOption::None },
+        partial: i.state.partial, armed: i.state.armed, primed: i.state.primed }
 }
+fn mk_poll(i: &MatchInput) -> pe::PollResult {
+    pe::PollResult { opened: pr_l(&i.poll.opened), updated: pr_l(&i.poll.updated), labels: lb_l(&i.poll.labels), issue_count: i.poll.issue_count,
+        issue_last_updated_ms: om(i.poll.issue_last_updated_ms), label_window_full_ms: i64_l(&i.poll.label_window_full_ms) }
+}
+fn ev_back(l: &EvL) -> Vec<Event> { l.as_slice().iter().map(ev_h).collect() }
+fn pk_back(k: sol::EventKind) -> EventKind { match k { sol::EventKind::PrOpened => EventKind::PrOpened, sol::EventKind::ChecksFailed => EventKind::ChecksFailed, sol::EventKind::IssueLabeled => EventKind::IssueLabeled } }
+// match_events_latest returns the plain Rust Event (an Option<record> result is not an owned list), not pruv_elements::Event
+fn latest_back(o: Option<sol::Event>) -> Option<Event> {
+    o.map(|e| Event { kind: pk_back(e.kind), repo: e.repo, key: e.key, number: e.number, title: e.title, url: e.url, actor: e.actor, at: e.at,
+        at_ms: e.at_ms, base_branch: e.base_branch, head_branch: e.head_branch, head_oid: e.head_oid, ready: e.ready, label: e.label })
+}
+fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.as_slice().iter().map(|e| SeenEntry { key: back(&e.key), at: back(&e.at), at_ms: om_back(&e.at_ms) }).collect() }
+fn skl_back(l: &PruvOwned<pe::SkipLine>) -> Vec<SkipLine> {
+    l.as_slice().iter().map(|s| SkipLine { skip: sk_back(&s.skip), count: s.count,
+        event: match &s.event { pe::PruvOption::Some(e) => Some(ev_h(e)), pe::PruvOption::None => None } }).collect()
+}
+fn sol_needs_of(e: EventKind, d: bool) -> Needs { nd(sol::needs_of(match e { EventKind::PrOpened => sol::EventKind::PrOpened, EventKind::ChecksFailed => sol::EventKind::ChecksFailed, EventKind::IssueLabeled => sol::EventKind::IssueLabeled }, d)) }
+fn sol_needs_k(k: usize, d: bool) -> Needs { sol_needs_of(kind_of((k % 3) as i64), d) }
 fn sol_merge_needs(l: &[Needs]) -> Needs {
     let mut v = PruvOwned::with_capacity(l.len());
     for n in l { v.push(sn(n)); }
@@ -613,22 +668,22 @@ MUTANTS = [
     ('seen_max', 'pub const SEEN_MAX: i64 = 2000;', 'pub const SEEN_MAX: i64 = 1999;'),
     ('window_created', 'pub const PR_WINDOW_CREATED: i64 = 30;', 'pub const PR_WINDOW_CREATED: i64 = 31;'),
     ('needs_drafts', 'return Needs { opened: true, updated: !drafts, labels: false };', 'return Needs { opened: true, updated: drafts, labels: false };'),
-    ('needs_checks', 'if event == CHECKS_FAILED { return Needs { opened: false, updated: true, labels: false }; }',
-     'if event == CHECKS_FAILED { return Needs { opened: true, updated: true, labels: false }; }'),
+    ('needs_checks', 'if event == EventKind::ChecksFailed { return Needs { opened: false, updated: true, labels: false }; }',
+     'if event == EventKind::ChecksFailed { return Needs { opened: true, updated: true, labels: false }; }'),
     ('merge_labels', 'if vec_get::<Needs>(list, i).labels { labels = true; }', 'if vec_get::<Needs>(list, i).updated { labels = true; }'),
     ('writes_maintain', 'string_eq(permission, "maintain")', 'string_eq(permission, "maintainer")'),
     ('part_dot', '|| c == 46 || c == 45', '|| c == 45'),
     ('part_underscore', '|| (underscore && c == 95)', '|| (c == 95)'),
-    ('by_time_dir', 'if a.at_ms < b.at_ms { return -1; }', 'if a.at_ms > b.at_ms { return -1; }'),
+    ('by_time_dir', 'if x < y { return -1; }', 'if x > y { return -1; }'),
     ('by_time_number', 'if a.number < b.number { return -1; }', 'if a.number > b.number { return -1; }'),
-    ('armed_le', 'pr.created_ms <= armed {', 'pr.created_ms < armed {'),
-    ('armed_gt', 'if pr.has_created && pr.created_ms > armed {', 'if pr.has_created && pr.created_ms >= armed {'),
-    ('primed_ready', 'if !primed && pr.has_created && pr.created_ms <= armed', 'if primed && pr.has_created && pr.created_ms <= armed'),
+    ('armed_le', 'created_le = c <= armed;', 'created_le = c < armed;'),
+    ('armed_gt', 'created_gt = c > armed;', 'created_gt = c >= armed;'),
+    ('primed_ready', 'if !primed && created_le {', 'if primed && created_le {'),
     ('branch_filter', 'if len(branch) > 0 && !string_eq(pr.base_ref, branch)', 'if len(branch) > 1 && !string_eq(pr.base_ref, branch)'),
     ('checks_draft', '  if pr.is_draft { return move a; }\n  if !(string_eq', '  if pr.is_draft && false { return move a; }\n  if !(string_eq'),
     ('rollup_error', 'string_eq(pr.rollup, "ERROR")', 'string_eq(pr.rollup, "ERRORS")'),
     ('rollup_oid', '|| !string_eq(pr.rollup_oid, pr.head_oid)', '|| string_eq(pr.rollup_oid, pr.head_oid)'),
-    ('ready_time', 'now_iso, true, now, true));', 'now_iso, false, 0, true));'),
+    ('ready_time', 'now_iso, Some(now), true));', 'now_iso, None, true));'),
     ('checks_key', 'key_of("checks:", repo, pr.number, 2, pr.head_oid)', 'key_of("checks:", repo, pr.number, 1, pr.head_oid)'),
 ]
 
@@ -665,15 +720,24 @@ def run_perf():
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
+        reps = {}
         for n in args.sizes.split(','):
-            for lane in ('hand', 'pruv'):
-                p = subprocess.run([str(exe), 'perf', str(args.rounds), n, lane], capture_output=True, text=True, timeout=3000)
-                if p.returncode:
-                    print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
-                for line in p.stdout.splitlines():
-                    j = json.loads(line)
-                    rows[(j['cell'], j['n'], j['lane'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round; peak heap bytes of the Rust allocator; RSS raw)')
+            for k in range(args.k):
+                # hand and Pruv alternate, the first lane flips every repetition (one process per lane so RSS is per lane)
+                for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                    p = subprocess.run([str(exe), 'perf', str(args.rounds), n, lane], capture_output=True, text=True, timeout=3000)
+                    if p.returncode:
+                        print(f'rs/{backend}: perf failed {p.stderr[-500:]}'); break
+                    for line in p.stdout.splitlines():
+                        j = json.loads(line)
+                        reps.setdefault((j['cell'], j['n'], j['lane']), []).append(j)
+        for key, js in reps.items():
+            # the repetition with the median time; the memory columns are deterministic (RSS: the largest repetition)
+            by_t = sorted(js, key=lambda j: j.get('median_ns', j.get('max_rss_raw', 0)))
+            rows[key] = dict(by_t[len(by_t) // 2])
+            if 'max_rss_raw' in rows[key]:
+                rows[key]['max_rss_raw'] = max(j['max_rss_raw'] for j in js)
+        print(f'\nrs/{backend} perf (median over K={args.k} alternating repetitions of {args.rounds} rounds, ns; ratio = Pruv / hand; allocs per round; peak heap bytes of the Rust allocator; RSS raw)')
         for (cell, n, lane), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane != 'pruv':
                 continue
