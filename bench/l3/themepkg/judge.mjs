@@ -198,6 +198,13 @@ const overlap = zip([{path:"signatures/out", body:embedded}, {path:"signatures/i
 await read(overlap.bytes, "overlap");
 const reordered = zip([{path:paths[0]}, {path:paths[1]}]);
 await read(Buffer.concat([...reordered.locals, ...reordered.centrals.reverse(), reordered.end]), "reordered");
+const shuffled = zip([
+    {path:paths[0], body:Buffer.from("theme")},
+    {path:"theme/images/"},
+    {path:paths[1], body:Buffer.from("image")},
+]);
+await read(Buffer.concat([...shuffled.locals, shuffled.centrals[1], shuffled.centrals[2],
+    shuffled.centrals[0], shuffled.end]), "shuffled-central-with-directory");
 const kd = zip([{path:"K/"}, {path:"K/"}]);
 kd.bytes.writeUInt32LE(0, kd.offsets[1]);
 assert.equal("K/".toLowerCase(), "k/");

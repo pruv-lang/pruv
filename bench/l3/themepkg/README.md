@@ -22,7 +22,7 @@ A run with no `--only` executes all three modes. Cases default to seed 90 and 3,
 |---|---|---|
 | Path role | `package_role`, borrowed text, printable-ASCII and component walks, `Option<Role>` | Same role enum, borrowed byte spans, explicit ASCII and extension tests |
 | CRC-32 | `crc32`, constant 256-slot table, `u32` chaining | `crc32`, 256-slot table, masked word operations with a `u32` boundary |
-| ZIP read | `read_zip`, checked little-endian reads, UTF-8 and extras, local name set, sorted ranges, owned entries | `zip_failure` and `zip_entries` share a checked central-directory walk. `zip_ranges` includes skipped directories for the host sort |
+| ZIP read | `read_zip`, checked little-endian reads, UTF-8 and extras, local name set, `zip_ranges` sorted by start, owned entries | `zip_failure`, `zip_entries`, and `zip_ranges` share a checked central-directory walk. `zip_ranges` returns ranges sorted by start, including skipped directories |
 | ZIP build | `build_zip`, validate first, allocate each local header and one tail | `build_failure`, `build_tail`, and one `local_header` call per source row |
 | Manifest | `check_files` on typed rows and `version_verdict` on two version numbers | Same row fields, hash set, byte validation, and ordered version checks |
 | License notice | `notice_path`, kind enum and borrowed ID | Same kind enum, concatenation into an owned string |
@@ -35,5 +35,5 @@ ZIP bodies are opaque. These lanes read or emit the headers and validate ranges,
 
 **LMAPRB-P2.** The lanes fold ASCII only. For the `K/` then `K/` directory pair with a corrupt second local header, Lair's Unicode fold finds a duplicate and returns `BadPath`. The ASCII spec judge expects `BadZip` because the distinct second name reaches local-header validation. The runner still checks both lanes against the expected spec output for this row.
 
-The ZIP read lane includes the GAPFIX-5 host overlap sort. LLVM build and manifest lanes are off-gate because their `Vec<record>` boundary validation is part of each call (GAPFIX-5c and GAPFIX-3C).
+The ZIP read lane sorts ranges in `zip_ranges` before the adjacent-range overlap sweep (GAPFIX-5L). Fixtures include a central directory whose records point to local headers out of order, including a skipped directory. Hand Rust walks bytes with `u8` values and `usize` positions. LLVM build and manifest lanes are off-gate because their `Vec<record>` boundary validation is part of each call (GAPFIX-5c and GAPFIX-3C).
 

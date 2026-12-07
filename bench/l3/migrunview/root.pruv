@@ -16,7 +16,7 @@ pub enum HeadingKind { Undone, UndonePartial, Cancelled, Failed, Mcp, Rules, Mem
 pub struct Heading { kind: HeadingKind, a: u32, b: u32 }
 pub struct TargetFacts { kind: ItemKind, folder: String, title: String, display: String, origin: Option<String> }
 // LMAPSC-G1: the record ABI does not accept Option<enum> fields.
-pub struct RunItem { kind: ItemKind, state: ItemState, outcome: Outcome, omitted_before: bool, undo: UndoMark, copy_left: bool }
+pub struct RunItem { seq: u32, kind: ItemKind, state: ItemState, outcome: Outcome, omitted_before: bool, undo: UndoMark, copy_left: bool }
 pub struct RunFacts { state: RunState, kind: RunKind, undone: u32, undoable: u32, folders: u32 }
 pub struct Placed { card: Card, index: u32 }
 pub struct ResultPlan {
@@ -206,7 +206,17 @@ fn result_heading(run: RunFacts, moved: u32) -> Heading {
   return Heading { kind: HeadingKind::Done, a: run.folders, b: 0 };
 }
 
-pub fn result_plan(items: Vec<RunItem>, run: RunFacts) -> ResultPlan ! alloc
+fn seq_key(item: RunItem) -> i64 { return i64(item.seq); }
+
+pub fn result_plan(take items: Vec<RunItem>, run: RunFacts) -> ResultPlan ! alloc
+  requires len(items) <= 1048576
+{
+  let mut sorted: Vec<RunItem> = move items;
+  vec_sort_by_key::<RunItem>(inout sorted, seq_key);
+  return plan_sorted(sorted, run);
+}
+
+fn plan_sorted(items: Vec<RunItem>, run: RunFacts) -> ResultPlan ! alloc
   requires len(items) <= 1048576
   ensures len(result.cards) == count(k in 0..len(items): items[k].state == ItemState::Done && items[k].outcome != Outcome::Unset)
   ensures len(result.undo_list) == i64(result.skipped) + count(k in 0..len(items): items[k].copy_left)

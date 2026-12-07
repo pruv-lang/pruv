@@ -93,12 +93,21 @@ def summary(state="done", kind="work", folders=0, undone=0, undoable=0):
     return dict(state=state, kind=kind, folders=folders, counts=dict(undone=undone, undoable=undoable))
 
 
+def in_map_order(rows, seqs=None):
+    if seqs is None:
+        seqs = range(1, 3 * len(rows) + 1, 3)
+    return [dict(row, seq=seq) for row, seq in zip(rows, seqs)]
+
+
 def random_items(rng, size):
-    return [
+    rows = [
         item(rng.choice(KINDS), rng.choice(STATES), rng.choice(OUTCOMES),
              rng.random() < 0.3, rng.choice(UNDO_MARKS), rng.random() < 0.2)
         for _ in range(size)
     ]
+    rows = in_map_order(rows)
+    rng.shuffle(rows)
+    return rows
 
 
 def random_path(rng, size):
@@ -131,11 +140,11 @@ def boundaries():
     yield from reason_tables()
     yield ["done_folders", []]
     for kind, state, outcome in product(KINDS, STATES, OUTCOMES):
-        yield ["done_folders", [item(kind, state, outcome)]]
+        yield ["done_folders", in_map_order([item(kind, state, outcome)])]
 
     # Index 0 is copy-only, 1 belongs to both lists, and 2 is skip-only.
     # A planned project still contributes to moved; a done thread never does.
-    mixed = [
+    mixed = in_map_order([
         item("thread", outcome="imported", undo="undone", copy=True),
         item("project", "planned", "imported", True, "skipped", True),
         item("memory", outcome="needs_action", undo="skipped"),
@@ -143,12 +152,18 @@ def boundaries():
         item("project", outcome="failed", omitted=True),
         item("common-rule", outcome="skipped"),
         item("project", outcome=None),
-    ]
+    ])
     yield ["done_folders", mixed]
     for state, kind, undone, undoable, folders in product(RUN_STATES, RUN_KINDS, (0, 3), (0, 7), (0, 1, 2, 3)):
         yield ["result_plan", summary(state, kind, folders, undone, undoable), mixed]
-    for rows in ([], mixed, [mixed[0]], [item("thread", copy=True)]):
+    for rows in ([], mixed, [mixed[0]], in_map_order([item("thread", copy=True)])):
         yield ["result_plan", dict(state="done", kind="work", folders=1), rows]
+    # Distinct cards and undo flags expose both card and undo ordering.
+    yield ["result_plan", summary(), in_map_order([
+        item("thread", outcome="imported", undo="skipped"),
+        item("project", outcome="failed", copy=True),
+        item("memory", outcome="needs_action", undo="skipped", copy=True),
+    ], [4294967295, 0, 2147483648])]
     yield ["result_plan", summary(folders=4294967295, undone=4294967295, undoable=4294967295), []]
 
 
@@ -215,6 +230,8 @@ def mutants(source):
             yield f"{function}_{code}", replace(source, f'if string_eq(code, "{code}") {{ return {ty}::{variant}; }}',
                                                 f'if string_eq(code, "{code}") {{ return {ty}::Unknown; }}')
     swaps = [
+        ("seq_sort_missing", "  vec_sort_by_key::<RunItem>(inout sorted, seq_key);\n", ""),
+        ("seq_sort_descending", "return i64(item.seq);", "return -i64(item.seq);"),
         ("base_slash_missing", "byte == 47 || byte == 92", "byte == 92"),
         ("base_backslash_missing", "byte == 47 || byte == 92", "byte == 47"),
         ("target_origin_ignored", "return Target::Text(move origin);", "return Target::MemoryFallback;"),
@@ -360,7 +377,8 @@ def perf(args, scratch):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("cases", "mutants", "perf"))
+    parser.add_argument("--only", choices=("cases", "mutants", "perf"))
+    parser.add_argument("mode", nargs="?", choices=("cases", "mutants", "perf"))
     parser.add_argument("--lair-copy", type=Path, default=REPO / ".sub/se")
     parser.add_argument("--rounds", type=int, default=7)
     parser.add_argument("--rss", action="store_true")
@@ -368,6 +386,9 @@ def main():
     parser.add_argument("--cell", choices=CELLS)
     parser.add_argument("--lane", choices=("hand", "pruv"))
     args = parser.parse_args()
+    if (args.mode is None) == (args.only is None):
+        parser.error("Choose one mode as a positional argument or with --only.")
+    args.mode = args.only or args.mode
     if args.rounds < 1:
         parser.error("--rounds must be positive")
     if args.mode != "perf" and any((args.rss, args.backend, args.cell, args.lane)):

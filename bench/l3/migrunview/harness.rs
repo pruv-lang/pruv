@@ -18,21 +18,6 @@ type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
 type PortVec<T> = Vec<T>;
 
 #[cfg(pruv_llvm)]
-use sol::pruv_owned::PruvElement as SolElement;
-#[cfg(not(pruv_llvm))]
-trait SolElement {}
-#[cfg(not(pruv_llvm))]
-impl<T> SolElement for T {}
-
-fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
-    let mut out = PortVec::with_capacity(values.len());
-    for value in values {
-        out.push(value);
-    }
-    out
-}
-
-#[cfg(pruv_llvm)]
 fn port_input(text: &str) -> PortVec<u8> {
     PortVec::from_str(text)
 }
@@ -177,6 +162,7 @@ enum Case {
 
 fn items(fields: &mut Fields<'_>) -> Vec<hand::RunItem> {
     (0..number(fields)).map(|_| hand::RunItem {
+        seq: number(fields),
         kind: item_kind(next(fields)),
         state: item_state(next(fields)),
         outcome: outcome(next(fields)),
@@ -236,20 +222,25 @@ fn port_card(state: hand::ItemState, value: Option<hand::Outcome>) -> Option<sol
 }
 
 fn port_items(items: &[hand::RunItem]) -> PortVec<abi::RunItem> {
-    port_vec(items.iter().map(|item| abi::RunItem {
-        kind: convert!(abi, ItemKind, item.kind, Project, Thread, Mcp, RuleFile, CommonRule, Memory),
-        state: convert!(abi, ItemState, item.state, Planned, Done),
-        outcome: match item.outcome {
-            Some(v) => convert!(abi, Outcome, v, Imported, Already, NeedsAction, Failed, Skipped),
-            None => abi::Outcome::Unset,
-        },
-        omitted_before: item.omitted_before,
-        undo: match item.undo {
-            Some(v) => convert!(abi, UndoMark, v, Undone, Skipped),
-            None => abi::UndoMark::Unset,
-        },
-        copy_left: item.copy_left,
-    }))
+    let mut out = PortVec::with_capacity(items.len());
+    for item in items {
+        out.push(abi::RunItem {
+            seq: item.seq,
+            kind: convert!(abi, ItemKind, item.kind, Project, Thread, Mcp, RuleFile, CommonRule, Memory),
+            state: convert!(abi, ItemState, item.state, Planned, Done),
+            outcome: match item.outcome {
+                Some(v) => convert!(abi, Outcome, v, Imported, Already, NeedsAction, Failed, Skipped),
+                None => abi::Outcome::Unset,
+            },
+            omitted_before: item.omitted_before,
+            undo: match item.undo {
+                Some(v) => convert!(abi, UndoMark, v, Undone, Skipped),
+                None => abi::UndoMark::Unset,
+            },
+            copy_left: item.copy_left,
+        });
+    }
+    out
 }
 
 fn port_run(run: hand::RunFacts) -> abi::RunFacts {
@@ -262,7 +253,7 @@ fn port_run(run: hand::RunFacts) -> abi::RunFacts {
     }
 }
 
-fn port_plan(items: &PortVec<abi::RunItem>, run: hand::RunFacts) -> abi::ResultPlan {
+fn port_plan(items: PortVec<abi::RunItem>, run: hand::RunFacts) -> abi::ResultPlan {
     let run = port_run(run);
     #[cfg(pruv_llvm)]
     return sol::result_plan(items, &run);
@@ -481,7 +472,7 @@ fn port_case(case: &Case) -> String {
         }
         Case::Folders(items) => sol::done_folders(&port_items(items)).to_string(),
         Case::Plan(run, items) => {
-            let out = port_plan(&port_items(items), *run);
+            let out = port_plan(port_items(items), *run);
             plan_packet!(abi, out, port_heading)
         }
     }
@@ -507,12 +498,9 @@ fn perf(cell: &str, lane: &str, rounds: usize, cases: &[Case]) {
     let port = lane == "pruv";
     match cell {
         "result_plan" if port => {
-            let rows: Vec<_> = cases.iter().map(|case| {
+            measure(cases, rounds, 25, |case| {
                 let Case::Plan(run, items) = case else { panic!("expected plan") };
-                (*run, port_items(items))
-            }).collect();
-            measure(&rows, rounds, 25, |(run, items)| {
-                let out = black_box(port_plan(items, *run));
+                let out = black_box(port_plan(port_items(items), *run));
                 out.cards.len() + out.undo_list.len() + out.omitted as usize
             });
         }

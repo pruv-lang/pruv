@@ -358,12 +358,16 @@ pub fn zip_entries(data: [u8]) -> Vec<ZipEntry> ! alloc
     return move out.entries;
 }
 
-// GAPFIX-5: LLVM has no comparator-sort lowering. The harness sorts the ranges.
+fn start_key(range: ZipRange) -> i64 { return i64(range.start); }
+
+// Return the local-header ranges in start order for the overlap sweep.
 pub fn zip_ranges(data: [u8]) -> Vec<ZipRange> ! alloc {
     let mut out: ZipOutput = ZipOutput { entries: vec_new::<ZipEntry>(), ranges: vec_new::<ZipRange>() };
     let failure: Option<Failure> = walk_zip(data, false, true, inout out);
     if failure != None::<Failure> { return vec_new::<ZipRange>(); }
-    return move out.ranges;
+    let mut ranges: Vec<ZipRange> = move out.ranges;
+    vec_sort_by_key::<ZipRange>(inout ranges, start_key);
+    return move ranges;
 }
 
 pub fn build_failure(items: Vec<ZipSource>) -> Option<Failure> ! alloc

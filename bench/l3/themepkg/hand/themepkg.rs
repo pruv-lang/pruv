@@ -115,6 +115,16 @@ fn valid_extra(data: &[u8]) -> bool {
     at == data.len()
 }
 
+struct ZipRange {
+    start: usize,
+    end: usize,
+}
+
+fn zip_ranges(mut ranges: Vec<ZipRange>) -> Vec<ZipRange> {
+    ranges.sort_by_key(|range| range.start);
+    ranges
+}
+
 pub fn read_zip(data: &[u8]) -> Result<Vec<ZipEntry>, Failure> {
     use Failure::*;
     let size = data.len();
@@ -171,7 +181,7 @@ pub fn read_zip(data: &[u8]) -> Result<Vec<ZipEntry>, Failure> {
         if name != &data[name_at..name_at + name_len] || !valid_extra(&data[name_at + name_len..offset]) {
             return Err(BadZip);
         }
-        ranges.push((from, offset + packed as usize));
+        ranges.push(ZipRange { start: from, end: offset + packed as usize });
         if bytes as usize > UNPACKED - unpacked { return Err(TooLarge); }
         unpacked += bytes as usize;
         if bytes == 0 && components(path, true) { continue; }
@@ -184,8 +194,8 @@ pub fn read_zip(data: &[u8]) -> Result<Vec<ZipEntry>, Failure> {
             method: if method == 0 { Method::Stored } else { Method::Deflate },
             offset: offset as u32, compressed: packed, bytes, crc });
     }
-    ranges.sort_by_key(|range| range.0);
-    if at != end || ranges.windows(2).any(|pair| pair[1].0 < pair[0].1) { return Err(BadZip); }
+    let ranges = zip_ranges(ranges);
+    if at != end || ranges.windows(2).any(|pair| pair[1].start < pair[0].end) { return Err(BadZip); }
     Ok(entries)
 }
 
