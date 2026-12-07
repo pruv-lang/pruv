@@ -61,6 +61,53 @@ fn main() {
         h.update(env::var(v).unwrap_or_default().as_bytes());
         h.update([0u8]);
     }
+    lock_z3_version(&mut h);
     let id: String = h.finalize().iter().map(|b| format!("{b:02x}")).collect();
     println!("cargo:rustc-env=PRUV_BUILD_ID={id}");
+}
+
+/// M3_C4_SPEC §2 version lock: the linked Z3 must be 5.3.3.0, either the vendored z3-src 503.3.0 build
+/// (public builds and CI) or the same source prebuilt once by tools/build_local_z3.sh and selected on a
+/// developer machine by a `[target.<triple>.z3]` build-script override in ~/.cargo/config.toml.
+/// z3-sys (`links = "z3"`) passes its version as DEP_Z3_VERSION_*; the override also passes `prebuilt`,
+/// whose header, stamp and archive hash are checked here so a different or replaced library fails the build.
+fn lock_z3_version(h: &mut Sha256) {
+    for v in ["DEP_Z3_VERSION_MAJOR", "DEP_Z3_VERSION_MINOR", "DEP_Z3_VERSION_PATCH", "DEP_Z3_PREBUILT"] {
+        println!("cargo:rerun-if-env-changed={v}");
+    }
+    let got: Vec<String> = ["DEP_Z3_VERSION_MAJOR", "DEP_Z3_VERSION_MINOR", "DEP_Z3_VERSION_PATCH"]
+        .iter()
+        .map(|v| env::var(v).unwrap_or_default())
+        .collect();
+    assert!(got == ["5", "3", "3"], "pruv-proof requires Z3 5.3.3.0 (M3_C4_SPEC §2), z3-sys reports '{}'", got.join("."));
+    let Ok(dir) = env::var("DEP_Z3_PREBUILT") else { return };
+    let dir = PathBuf::from(dir);
+    let header = dir.join("include/z3_version.h");
+    let stamp_path = dir.join("PRUV_Z3_STAMP");
+    let lib = ["lib", "lib64"].iter().map(|d| dir.join(d).join("libz3.a")).find(|p| p.exists());
+    let lib = lib.unwrap_or_else(|| panic!("prebuilt Z3 at {} has no lib/libz3.a", dir.display()));
+    for p in [&header, &stamp_path, &lib] {
+        println!("cargo:rerun-if-changed={}", p.display());
+    }
+    let header_text = fs::read_to_string(&header).unwrap_or_else(|e| panic!("read {}: {e}", header.display()));
+    assert!(
+        header_text.lines().any(|l| l.starts_with("#define Z3_FULL_VERSION") && l.contains("\"5.3.3.0\"")),
+        "prebuilt Z3 header {} is not 5.3.3.0 (M3_C4_SPEC §2)",
+        header.display()
+    );
+    let stamp = fs::read_to_string(&stamp_path).unwrap_or_else(|e| panic!("read {}: {e}", stamp_path.display()));
+    let field = |k: &str| stamp.lines().find_map(|l| l.strip_prefix(k)).unwrap_or_default().to_string();
+    assert!(
+        field("z3_src=") == "503.3.0" && field("z3=") == "5.3.3.0",
+        "prebuilt Z3 stamp {} is not z3-src 503.3.0 / Z3 5.3.3.0; rebuild with tools/build_local_z3.sh",
+        stamp_path.display()
+    );
+    let sha: String = Sha256::digest(fs::read(&lib).expect("read libz3.a")).iter().map(|b| format!("{b:02x}")).collect();
+    assert!(
+        field("libz3_sha256=") == sha,
+        "prebuilt {} does not match its stamp; rebuild with tools/build_local_z3.sh",
+        lib.display()
+    );
+    h.update(b"z3-prebuilt\0");
+    h.update(stamp.as_bytes());
 }

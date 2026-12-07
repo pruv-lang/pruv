@@ -63,6 +63,7 @@ The diff and snapshot of the reference code `c4b352a` plus the 0A minimal alignm
 The manifest hash is produced after 0A fixes the inputs, flags, and expected values, and is not estimated in this document. The 0B deliverable is the workspace Cargo.toml, Cargo.lock, toolchain file, and dependency source hashes
 in which the ranges above are replaced with exact versions. CI builds only with `cargo build --release --locked`.
 Check with `cargo tree -e features` that specifying `z3-src` directly is consistent with the transitive dependency constraints, and fail if there are two copies of z3.
+Z3 build source (user decision, 2026-12-07): public builds and CI use `vendored`; a developer machine may link the same z3-src 503.3.0 source built once with the same release options (`tools/build_local_z3.sh`, selected by a machine-local `[target.<triple>.z3]` override in `~/.cargo/config.toml`, never in the repo); `pruv-proof/build.rs` locks the version and fails the build unless the linked Z3 is 5.3.3.0 and the prebuilt archive matches its stamp.
 `gh-release` is not used because of the report in [z3#11266](https://github.com/Z3Prover/z3/issues/11266) that libz3.a is missing after 5.3.0.
 Version pinning is a measure that removes version difference as a variable. Even with the same version, verdicts can differ because of build options, platform, query shape, and time.
 
