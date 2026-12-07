@@ -1,0 +1,240 @@
+pub enum StepStatus { Pending, Running, Done, Failed, Skipped, NotRun }
+pub enum PlanState { Running, Finished }
+pub struct Step { action: String, status: StepStatus, target: Option<String> }
+pub struct SessionRow { id: String, title: String }
+pub enum PlanCounts { Progress(done: i64, total: i64), Counts(done: i64, failed: i64, left: i64) }
+pub enum FormMode { Create, Join }
+pub struct Form { mode: FormMode, passphrase: String, again: String, device_name: String, ack: bool, records: bool, attachments: bool, settings: bool }
+pub struct PasswordForm { current: String, next: String, again: String }
+pub struct Drafts { form: Option<Form>, path_input: Option<String>, password: Option<PasswordForm>, name_draft: Option<String>, saved_name: String, unlock: String, rejoin: String }
+pub enum PartKind { LastPush, LastPull, Pending, MissingBlobs, Running }
+pub struct StatusPart { kind: PartKind, n: Option<i64> }
+
+pub fn plan_counts(steps: Vec<Step>, state: PlanState) -> PlanCounts
+  requires len(steps) <= 64
+{
+  let mut done: i64 = 0;
+  let mut failed: i64 = 0;
+  let mut left: i64 = 0;
+  for i in 0..len(steps)
+    invariant 0 <= done && 0 <= failed && 0 <= left && done + failed + left <= i
+  {
+    match vec_get::<Step>(steps, i).status {
+      StepStatus::Done => { done = done + 1; }
+      StepStatus::Failed => { failed = failed + 1; }
+      StepStatus::Skipped => { left = left + 1; }
+      StepStatus::NotRun => { left = left + 1; }
+      _ => {}
+    }
+  }
+  match state {
+    PlanState::Running => { return PlanCounts::Progress(done, len(steps)); }
+    PlanState::Finished => { return PlanCounts::Counts(done, failed, left); }
+  }
+}
+
+fn contains(text: str, needle: str) -> bool {
+  for i in 0..len(text) {
+    if len(needle) > len(text) - i { break; }
+    if eq_range(text, i, needle, 0, len(needle)) { return true; }
+  }
+  return false;
+}
+
+fn unique_session(sessions: Vec<SessionRow>, title: str) -> Option<i64>
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(sessions)
+{
+  let mut match_at: Option<i64> = None;
+  for j in 0..len(sessions)
+    invariant is_some(match_at) ==> 0 <= some_val(match_at) && some_val(match_at) < j
+  {
+    if string_eq(vec_get::<SessionRow>(sessions, j).title, title) {
+      match match_at { Some(_) => { return None::<i64>; } None => {} }
+      match_at = Some(j);
+    }
+  }
+  return match_at;
+}
+
+fn session_action(action: str) -> bool {
+  return contains(action, "session") || contains(action, "send") || contains(action, "chat");
+}
+
+pub fn plan_target(steps: Vec<Step>, sessions: Vec<SessionRow>) -> Option<String> ! alloc
+  requires len(steps) <= 64 && len(sessions) <= 64
+{
+  let mut found: Option<i64> = None;
+  let mut checked: i64 = 0;
+  for i in 0..len(steps)
+    invariant 0 <= checked && checked <= 3
+    invariant is_some(found) ==> 0 <= some_val(found) && some_val(found) < len(sessions)
+  {
+    match vec_get::<Step>(steps, i).target {
+      Some(title) => {
+        if len(title) == 0 || !session_action(vec_get::<Step>(steps, i).action) { continue; }
+        if checked == 3 { break; }
+        checked = checked + 1;
+        match unique_session(sessions, title) {
+          Some(j) => {
+            match found {
+              Some(previous) => {
+                if len(vec_get::<SessionRow>(sessions, previous).id) != 0 &&
+                  !string_eq(vec_get::<SessionRow>(sessions, previous).id, vec_get::<SessionRow>(sessions, j).id) {
+                  return None::<String>;
+                }
+              }
+              None => {}
+            }
+            found = Some(j);
+          }
+          None => { return None::<String>; }
+        }
+      }
+      None => {}
+    }
+  }
+  match found {
+    Some(j) => {
+      if len(vec_get::<SessionRow>(sessions, j).id) != 0 {
+        return Some(own(vec_get::<SessionRow>(sessions, j).id));
+      }
+    }
+    None => {}
+  }
+  return None::<String>;
+}
+
+pub fn action_label(action: str, title: str, label: Option<String>) -> String ! alloc {
+  if len(action) == 0 { return string_from(title); }
+  match label {
+    Some(name) => { return own(name); }
+    None => { return string_from(action); }
+  }
+}
+
+// ECMAScript WhiteSpace and LineTerminator in UTF-8.
+fn space_width(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= len(s) - i
+{
+  let a: i64 = s[i];
+  if (9 <= a && a <= 13) || a == 32 { return 1; }
+  if a == 194 && len(s) - i >= 2 && s[i+1] == 160 { return 2; }
+  if len(s) - i >= 3 {
+    let b: i64 = s[i+1];
+    let c: i64 = s[i+2];
+    if (a == 225 && b == 154 && c == 128) ||
+       (a == 226 && b == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175)) ||
+       (a == 226 && b == 129 && c == 159) ||
+       (a == 227 && b == 128 && c == 128) ||
+       (a == 239 && b == 187 && c == 191) { return 3; }
+  }
+  return 0;
+}
+
+fn trim_start(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    let width: i64 = space_width(s, i);
+    if width == 0 { break; }
+    i = i + width;
+  }
+  return i;
+}
+
+fn nonblank(s: str) -> bool {
+  return trim_start(s) < len(s);
+}
+
+fn trim_eq(s: str, saved: str) -> bool {
+  let start: i64 = trim_start(s);
+  let mut end: i64 = start;
+  let mut i: i64 = start;
+  while i < len(s)
+    invariant start <= end && end <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    let width: i64 = space_width(s, i);
+    if width == 0 {
+      i = i + 1;
+      end = i;
+    } else {
+      i = i + width;
+    }
+  }
+  return end - start == len(saved) && eq_range(s, start, saved, 0, len(saved));
+}
+
+fn enough_units(s: str) -> bool {
+  let mut units: i64 = 0;
+  for u in s.encode_utf16()
+    invariant 0 <= units && units < 8
+  {
+    units = units + 1;
+    if units == 8 { return true; }
+  }
+  return false;
+}
+
+pub fn form_ready(form: Form) -> bool {
+  if !enough_units(form.passphrase) || !nonblank(form.device_name) { return false; }
+  match form.mode {
+    FormMode::Create => { return string_eq(form.passphrase, form.again) && form.ack; }
+    FormMode::Join => { return true; }
+  }
+}
+
+pub fn status_parts(pending: i64, missing_blobs: i64, running: bool) -> Vec<StatusPart> ! alloc {
+  let mut out: Vec<StatusPart> = vec_new::<StatusPart>();
+  out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::LastPush, n: None::<i64> });
+  out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::LastPull, n: None::<i64> });
+  if pending != 0 { out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::Pending, n: Some(pending) }); }
+  if missing_blobs != 0 { out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::MissingBlobs, n: Some(missing_blobs) }); }
+  if running { out = vec_push::<StatusPart>(move out, StatusPart { kind: PartKind::Running, n: None::<i64> }); }
+  return move out;
+}
+
+fn form_touched(value: Option<Form>) -> bool {
+  match value {
+    Some(form) => {
+      return len(form.passphrase) != 0 || len(form.again) != 0 || nonblank(form.device_name) ||
+        form.ack || !form.records || !form.attachments || !form.settings;
+    }
+    None => { return false; }
+  }
+}
+
+fn path_touched(value: Option<String>) -> bool {
+  match value {
+    Some(path) => { return nonblank(path); }
+    None => { return false; }
+  }
+}
+
+fn password_touched(value: Option<PasswordForm>) -> bool {
+  match value {
+    Some(password) => {
+      return len(password.current) != 0 || len(password.next) != 0 || len(password.again) != 0;
+    }
+    None => { return false; }
+  }
+}
+
+fn name_changed(value: Option<String>, saved: str) -> bool {
+  match value {
+    Some(name) => { return !trim_eq(name, saved); }
+    None => { return false; }
+  }
+}
+
+pub fn draft_dirty(d: Drafts) -> bool {
+  return form_touched(d.form) || path_touched(d.path_input) || password_touched(d.password) ||
+    name_changed(d.name_draft, d.saved_name) || len(d.unlock) != 0 || len(d.rejoin) != 0;
+}
+
+fn own(s: str) -> String ! alloc { return string_from(s); }
