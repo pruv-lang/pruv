@@ -1,0 +1,416 @@
+fn copy_text(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{
+  return string_from(s);
+}
+
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+fn same_at(name: str, at: i64, lit: str) -> bool
+  requires 0 <= at && at + len(lit) <= len(name)
+  ensures result == (forall t in 0..len(lit): (name[at + t] == lit[t] && !(name[at + t] >= 65 && name[at + t] <= 90)) || (name[at + t] >= 65 && name[at + t] <= 90 && name[at + t] + 32 == lit[t]))
+{
+  let mut k: i64 = 0;
+  while k < len(lit)
+    invariant 0 <= k && k <= len(lit)
+    invariant forall t in 0..k: (name[at + t] == lit[t] && !(name[at + t] >= 65 && name[at + t] <= 90)) || (name[at + t] >= 65 && name[at + t] <= 90 && name[at + t] + 32 == lit[t])
+    decreases len(lit) - k
+  {
+    if lower(name[at + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn ends_with(name: str, lit: str) -> bool
+  ensures !result || len(name) >= len(lit)
+{
+  return len(name) >= len(lit) && same_at(name, len(name) - len(lit), lit);
+}
+
+pub fn completion_blocked_name(path: str) -> bool
+  ensures len(path) != 0 || result
+  ensures len(path) == 0 || (path[len(path) - 1] != 47 && path[len(path) - 1] != 92) || result
+{
+  let n: i64 = len(path);
+  let mut from: i64 = n;
+  while from > 0 && path[from - 1] != 47 && path[from - 1] != 92
+    invariant 0 <= from && from <= n
+    invariant forall t in from..n: path[t] != 47 && path[t] != 92
+    decreases from
+  {
+    from = from - 1;
+  }
+  let name: ref str = subview(path, from, n);
+  if len(name) == 0 {
+    return true;
+  }
+  if len(name) >= 4 && same_at(name, 0, ".env") {
+    return true;
+  }
+  if (len(name) == 9 && same_at(name, 0, ".dev.vars")) || (len(name) == 11 && same_at(name, 0, "secrets.yml")) {
+    return true;
+  }
+  return ends_with(name, ".pem") || ends_with(name, ".key") || ends_with(name, ".cert") || ends_with(name, ".crt");
+}
+
+// JS trim byte table from acctname (LMAPRB-P2).
+fn space_at(t: str, k: i64, hi: i64) -> i64
+  requires 0 <= k && k < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= hi
+  ensures (t[k] >= 33 && t[k] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[k] == 32 || (t[k] >= 9 && t[k] <= 13))
+  ensures result == 2 ==> t[k] == 194
+  ensures result == 3 ==> (t[k] == 225 || t[k] == 226 || t[k] == 227 || t[k] == 239)
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 < hi {
+    let d: i64 = t[k + 1];
+    let e: i64 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && lo <= hi - result
+  ensures (t[hi - 1] >= 33 && t[hi - 1] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[hi - 1] == 32 || (t[hi - 1] >= 9 && t[hi - 1] <= 13))
+  ensures result == 2 ==> t[hi - 2] == 194
+  ensures result == 3 ==> (t[hi - 3] == 225 || t[hi - 3] == 226 || t[hi - 3] == 227 || t[hi - 3] == 239)
+{
+  let c: i64 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 {
+    return 2;
+  }
+  if hi - lo >= 3 {
+    let a: i64 = t[hi - 3];
+    let d: i64 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+pub enum Engine { Codex, Grok, Claude }
+pub enum Format { Suffix, Qwen, Codellama, Deepseek, Starcoder }
+pub enum MarkKind { Hidden, Blocked, NotReady, Failure, Fine }
+pub struct Account {
+  id: String, engine: Engine, local: bool, custom: bool, messages: bool, models: Vec<String>
+}
+pub struct Mark {
+  kind: MarkKind, problem: Option<String>, host: Option<String>, model: Option<String>
+}
+pub struct FormOut { provider: String, base_url: String, model: String, format: Format }
+pub struct DirtyIn {
+  edited: bool, has: bool, s_account: bool, s_id: String, s_address: Option<String>,
+  s_model: String, s_format: Format, f_provider: String, f_address: String,
+  f_model: String, f_format: Format, address_id: String
+}
+pub struct ModelsIn { listed: Vec<String>, current: Option<String> }
+pub enum Cur { NeedModel, NeedAddress, Address(text: String), Account(text: String) }
+
+fn trimmed(text: str) -> ref str from(text)
+  ensures len(result) <= len(text)
+{
+  let n: i64 = len(text);
+  let mut lo: i64 = 0;
+  while lo < n
+    invariant 0 <= lo && lo <= n && is_char_boundary(text, lo)
+    decreases n - lo
+  {
+    let width: i64 = space_at(text, lo, n);
+    if width == 0 { break; }
+    lo = lo + width;
+  }
+  let mut hi: i64 = n;
+  while lo < hi
+    invariant lo <= hi && hi <= n && is_char_boundary(text, hi)
+    decreases hi - lo
+  {
+    let width: i64 = space_before(text, lo, hi);
+    if width == 0 { break; }
+    hi = hi - width;
+  }
+  return subview(text, lo, hi);
+}
+
+pub fn address() -> String ! alloc
+  ensures string_eq(result, "address")
+{
+  return string_from("address");
+}
+
+pub fn completion_shown(local: bool, remote: bool, supports: bool, has_view: bool) -> bool
+  ensures result == (local || (remote && supports && has_view))
+{
+  return local || (remote && supports && has_view);
+}
+
+pub fn completion_open(local: bool, shown: bool, input_open: bool) -> bool
+  ensures result == (local || (shown && input_open))
+{
+  return local || (shown && input_open);
+}
+
+pub fn completion_active(open: bool, ready: bool, enabled: bool, path: str) -> bool
+  ensures result ==> open && ready && enabled && len(path) > 0
+{
+  return open && ready && enabled && !completion_blocked_name(path);
+}
+
+pub fn completion_mark(open: bool, enabled: bool, path: str, ready: bool,
+                       failure: Option<String>, problem: Option<String>, host: str, model: str) -> Mark ! alloc
+  ensures (result.kind == MarkKind::Hidden) == (!open || !enabled)
+  ensures open && enabled && len(path) == 0 ==> result.kind == MarkKind::Blocked
+  ensures (result.kind == MarkKind::Fine) == (is_some(result.host) && is_some(result.model))
+  ensures result.kind == MarkKind::Failure ==> is_some(result.problem)
+  ensures result.kind == MarkKind::NotReady ==> is_some(result.problem) == is_some(problem)
+{
+  if !open || !enabled {
+    return Mark { kind: MarkKind::Hidden, problem: None, host: None, model: None };
+  }
+  if completion_blocked_name(path) {
+    return Mark { kind: MarkKind::Blocked, problem: None, host: None, model: None };
+  }
+  if !ready {
+    match problem {
+      Some(text) => {
+        return Mark { kind: MarkKind::NotReady, problem: Some(string_from(text)), host: None, model: None };
+      },
+      None => { return Mark { kind: MarkKind::NotReady, problem: None, host: None, model: None }; }
+    }
+  }
+  match failure {
+    Some(text) => {
+      return Mark { kind: MarkKind::Failure, problem: Some(string_from(text)), host: None, model: None };
+    },
+    None => {}
+  }
+  return Mark { kind: MarkKind::Fine, problem: None, host: Some(string_from(host)), model: Some(string_from(model)) };
+}
+
+fn eligible(account: Account) -> bool
+  ensures account.local ==> result
+{
+  return account.local || (account.custom && account.engine != Engine::Claude
+                         && !(account.engine == Engine::Grok && account.messages));
+}
+
+pub fn usable_accounts(accounts: Vec<Account>) -> Vec<String> ! alloc
+  requires len(accounts) <= 64
+  ensures len(result) <= 3 * len(accounts)
+  ensures len(accounts) > 0 && accounts[0].local && accounts[0].engine == Engine::Codex ==> len(result) > 0
+{
+  let n: i64 = len(accounts);
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, n);
+  let mut pass: i64 = 0;
+  while pass < 3
+    invariant 0 <= pass && pass <= 3 && len(out) <= pass * n
+    invariant pass > 0 && n > 0 && accounts[0].local && accounts[0].engine == Engine::Codex ==> len(out) > 0
+    decreases 3 - pass
+  {
+    let mut engine: Engine = Engine::Codex;
+    if pass == 1 { engine = Engine::Grok; }
+    if pass == 2 { engine = Engine::Claude; }
+    let mut i: i64 = 0;
+    while i < n
+      invariant 0 <= i && i <= n && len(out) <= pass * n + i
+      invariant (pass > 0 || i > 0) && n > 0 && accounts[0].local && accounts[0].engine == Engine::Codex ==> len(out) > 0
+      decreases n - i
+    {
+      let account: ref Account = vec_get::<Account>(accounts, i);
+      if account.engine == engine && eligible(account) {
+        out = vec_push::<String>(move out, copy_text(vec_get::<Account>(accounts, i).id));
+      }
+      i = i + 1;
+    }
+    pass = pass + 1;
+  }
+  return move out;
+}
+
+pub fn form_of_setting(is_account: bool, account_id: str, base_url: str, model: str, format: Format) -> FormOut ! alloc
+  ensures result.format == format && string_eq(result.model, model)
+  ensures is_account ==> string_eq(result.provider, account_id) && len(result.base_url) == 0
+  ensures !is_account ==> string_eq(result.provider, "address") && string_eq(result.base_url, base_url)
+{
+  if is_account {
+    return FormOut { provider: string_from(account_id), base_url: string_new(), model: string_from(model), format: format };
+  }
+  return FormOut { provider: address(), base_url: string_from(base_url), model: string_from(model), format: format };
+}
+
+fn differs(d: DirtyIn, provider: str, base_url: str, model: str, format: Format) -> bool
+  ensures !string_eq(d.f_provider, provider) || d.f_format != format ==> result
+{
+  if !string_eq(d.f_provider, provider) || d.f_format != format { return true; }
+  let actual: ref str = trimmed(d.f_model);
+  let saved: ref str = trimmed(model);
+  if !string_eq(actual, saved) { return true; }
+  if !string_eq(d.f_provider, d.address_id) { return false; }
+  let actual_url: ref str = trimmed(d.f_address);
+  let saved_url: ref str = trimmed(base_url);
+  return !string_eq(actual_url, saved_url);
+}
+
+pub fn draft_dirty(d: DirtyIn) -> bool
+  ensures result ==> d.edited
+  ensures d.edited && !d.has && (!string_eq(d.f_provider, d.address_id) || d.f_format != Format::Suffix) ==> result
+{
+  if !d.edited { return false; }
+  if !d.has { return differs(d, d.address_id, "", "", Format::Suffix); }
+  if d.s_account { return differs(d, d.s_id, "", d.s_model, d.s_format); }
+  match d.s_address {
+    Some(url) => { return differs(d, d.address_id, url, d.s_model, d.s_format); },
+    None => { return differs(d, d.address_id, "", d.s_model, d.s_format); }
+  }
+}
+
+pub fn current_setting(provider: str, model: str, address: str, address_id: str) -> Cur ! alloc
+  ensures len(model) == 0 ==> is_variant(result, Cur::NeedModel)
+  ensures is_variant(result, Cur::Address) ==> string_eq(provider, address_id) && len(variant_field(result, Cur::Address, text)) > 0
+  ensures is_variant(result, Cur::Account) ==> !string_eq(provider, address_id) && string_eq(variant_field(result, Cur::Account, text), provider)
+  ensures is_variant(result, Cur::NeedAddress) ==> string_eq(provider, address_id)
+{
+  let clean_model: ref str = trimmed(model);
+  if len(clean_model) == 0 { return Cur::NeedModel; }
+  if string_eq(provider, address_id) {
+    let url: ref str = trimmed(address);
+    if len(url) == 0 { return Cur::NeedAddress; }
+    return Cur::Address(string_from(url));
+  }
+  return Cur::Account(string_from(provider));
+}
+
+fn contains(ids: Vec<String>, value: str) -> bool
+  ensures len(ids) == 0 ==> !result
+{
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), value) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn provider_list(ids: Vec<String>, provider: str) -> Vec<String> ! alloc
+  requires len(ids) <= 64
+  ensures len(ids) + 1 <= len(result) && len(result) <= len(ids) + 2
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(ids) + 2);
+  if !string_eq(provider, "address") && !contains(ids, provider) {
+    out = vec_push::<String>(move out, string_from(provider));
+  }
+  let mut i: i64 = 0;
+  while i < len(ids)
+    invariant 0 <= i && i <= len(ids) && i <= len(out) && len(out) <= i + 1
+    decreases len(ids) - i
+  {
+    out = vec_push::<String>(move out, copy_text(vec_get::<String>(ids, i)));
+    i = i + 1;
+  }
+  out = vec_push::<String>(move out, address());
+  return move out;
+}
+
+pub fn model_list(m: ModelsIn) -> Vec<String> ! alloc
+  requires len(m.listed) <= 256
+  ensures len(m.listed) <= len(result) && len(result) <= len(m.listed) + 1
+  ensures len(m.listed) == 0 && is_some(m.current) && len(some_val(m.current)) > 0 ==> len(result) == 1
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(m.listed) + 1);
+  match m.current {
+    Some(text) => {
+      if len(text) > 0 && !contains(m.listed, text) {
+        out = vec_push::<String>(move out, string_from(text));
+      }
+    },
+    None => {}
+  }
+  let mut i: i64 = 0;
+  while i < len(m.listed)
+    invariant 0 <= i && i <= len(m.listed) && i <= len(out) && len(out) <= i + 1
+    invariant len(m.listed) == 0 && is_some(m.current) && len(some_val(m.current)) > 0 ==> len(out) == 1
+    decreases len(m.listed) - i
+  {
+    out = vec_push::<String>(move out, copy_text(vec_get::<String>(m.listed, i)));
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn disabled(has_snapshot: bool, backend_unavailable: bool, busy: bool, input_open: bool) -> bool
+  ensures result == (!has_snapshot || backend_unavailable || busy || !input_open)
+{
+  return !has_snapshot || backend_unavailable || busy || !input_open;
+}
+
+pub fn load_disabled(disabled: bool, base_url: str) -> bool
+  ensures disabled || len(base_url) == 0 ==> result
+{
+  if disabled { return true; }
+  let url: ref str = trimmed(base_url);
+  return len(url) == 0;
+}
+
+pub fn status_pick(status_text: str, enabled: bool, ready: bool, problem: Option<String>) -> Option<String> ! alloc
+  ensures len(status_text) > 0 ==> is_some(result) && string_eq(some_val(result), status_text)
+  ensures len(status_text) == 0 ==> (is_some(result) == (enabled && !ready && is_some(problem) && len(some_val(problem)) > 0))
+{
+  if len(status_text) > 0 { return Some(string_from(status_text)); }
+  if enabled && !ready {
+    match problem {
+      Some(text) => { if len(text) > 0 { return Some(string_from(text)); } },
+      None => {}
+    }
+  }
+  return None;
+}
+
+pub fn discard_form(has_setting: bool, is_account: bool, account_id: str, base_url: str, model: str, format: Format) -> FormOut ! alloc
+  ensures !has_setting ==> string_eq(result.provider, "address") && len(result.base_url) == 0 && len(result.model) == 0 && result.format == Format::Suffix
+  ensures has_setting ==> string_eq(result.model, model) && result.format == format
+{
+  if has_setting { return form_of_setting(is_account, account_id, base_url, model, format); }
+  return form_of_setting(false, "", "", "", Format::Suffix);
+}
