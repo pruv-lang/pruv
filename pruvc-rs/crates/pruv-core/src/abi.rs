@@ -829,6 +829,9 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
     let failure = format!("call void @pruv_panic_requires(ptr {name}, ptr {msg})");
     let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, repr };
     let mut roots = Vec::new();
+    // PERFDEBT-2: roots the safe binding passes as a typed Rust value (`&pe::R`, `&mut pe::R`, `&pe::E`,
+    // `&pe::PruvOption<T>`); their non-UTF-8 checks sit between TYPED_BEGIN / TYPED_END and `__typed` drops them
+    let mut typed_roots = Vec::new();
     let mut inouts = Vec::new();
     for p in &f.params {
         let first = roots.len();
@@ -840,19 +843,26 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
                 if crate::llvmgen::tuple_descriptor(tt, &field.ty) {
                     let slot = scan.op(format!("getelementptr i64, ptr {ptr}, i64 {offset}"));
                     roots.push((field.ty.as_str(), slot));
+                    typed_roots.push(false);
                 }
                 offset += words(tt, &field.ty).expect("eligible tuple field has a word layout");
             }
         } else if wide_option(&p.ty) || crate::llvmgen::host_enum(tt, &p.ty).is_some() {
+            if !mixed { scan.lines.push(TYPED_BEGIN.into()); }
             scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
+            if !mixed { scan.lines.push(TYPED_END.into()); }
             roots.push((p.ty.as_str(), ptr));
+            typed_roots.push(true);
         } else if let Some(record) = host_record_param(tt, p).or_else(|| host_state(tt, p)) {
             let (size, align) = record_layout(tt, record);
+            if !mixed { scan.lines.push(TYPED_BEGIN.into()); }
             scan.aligned_pointer(&ptr, align);
+            if !mixed { scan.lines.push(TYPED_END.into()); }
             if mixed || p.mode_pos.is_some() {
                 inouts.push((ptr.clone(), size.to_string(), 1));
             }
             roots.push((p.ty.as_str(), ptr));
+            typed_roots.push(true);
         } else if host_descriptor(tt, &p.ty) || p.ty == "vec<string>" || p.take && p.ty == "array_u8" {
             // a read Vec<String> the binding passes as the host's `&[String]` view (typed_ld below) has Rust String
             // elements, not owned descriptors: its own scan checks it, and walking it here read each element as
@@ -863,6 +873,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
                 inouts.push((ptr.clone(), "24".into(), 1));
             }
             roots.push((p.ty.as_str(), ptr));
+            typed_roots.push(false);
         } else if p.mode_pos.is_some() && is_array_name(&p.ty) {
             let size = match p.ty.as_str() { "array" => 8, "array_u16" => 2, _ => 1 };
             if mixed {
@@ -892,16 +903,22 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
     } else if host_descriptor(tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) {
         inouts.push(("%out".into(), "24".into(), 1));
     }
-    if !mixed {
-        for phase in [RecordCheck::Tags, RecordCheck::Descriptors, RecordCheck::Elements] {
-            for (ty, ptr) in &roots { scan.walk(ty, ptr, phase, &mut |_, _, _| {}); }
+    // Each phase walk of one root defines nothing used outside it, so a TYPED block joins straight-line code
+    // (abi_of_target adds a branch where a dropped block leaves two labels in a row).
+    let typed_walk = |scan: &mut RecordScan, phase: RecordCheck| {
+        for ((ty, ptr), typed) in roots.iter().zip(&typed_roots) {
+            let skip = *typed && phase != RecordCheck::Utf8;
+            if skip { scan.lines.push(TYPED_BEGIN.into()); }
+            scan.walk(ty, ptr, phase, &mut |_, _, _| {});
+            if skip { scan.lines.push(TYPED_END.into()); }
         }
+    };
+    if !mixed {
+        for phase in [RecordCheck::Tags, RecordCheck::Descriptors, RecordCheck::Elements] { typed_walk(&mut scan, phase); }
     }
     let descriptors = std::mem::take(&mut scan.lines);
     if !mixed {
-        for phase in [RecordCheck::Bool, RecordCheck::Utf8] {
-            for (ty, ptr) in &roots { scan.walk(ty, ptr, phase, &mut |_, _, _| {}); }
-        }
+        for phase in [RecordCheck::Bool, RecordCheck::Utf8] { typed_walk(&mut scan, phase); }
     }
     let content = std::mem::take(&mut scan.lines);
     // GAPFIX-3C: walk the validated descriptor tree once, push every owned region and every inout region into a runtime
@@ -938,6 +955,16 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
 /// label or before one, and defines nothing used after it, so skipping it joins straight-line code.
 const OVL_BEGIN: &str = ";pruv.overlap{";
 const OVL_END: &str = ";pruv.overlap}";
+
+/// PERFDEBT-2 (LLVMSLOW-C1): marker lines around the representation checks of an entry root that the safe binding
+/// passes as a typed Rust value (a host record or state `&pe::R` / `&mut pe::R`, a host enum `&pe::E`, a wide
+/// option `&pe::PruvOption<T>`; SPEC R-6p-14 typed-entry note). The raw C entry keeps the blocks, `__typed` drops
+/// them: a Rust reference is non-null and aligned, Rust enum / PruvOption / bool values have valid tags and bytes,
+/// and every nested `PruvOwned` descriptor comes from the private-field PruvOwned API (pruv_owned_alloc_v1 bounds
+/// cap <= 2^40 and the byte size, push keeps len <= cap, data is null exactly when cap is 0). UTF-8 of a root
+/// record's own String fields stays: a `PruvOwned<u8>` field is also the [u8] layout and `from_slice` takes any bytes.
+const TYPED_BEGIN: &str = ";pruv.typed{";
+const TYPED_END: &str = ";pruv.typed}";
 
 pub(crate) fn integer_extension(target: AbiTarget, ty: &str) -> &'static str {
     match (target, ty) {
@@ -1945,13 +1972,23 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     // RGN: `__typed` takes the body without the overlap blocks (OVL_BEGIN), the raw entry keeps them without the markers
     let mut depth = 0usize;
-    let typed_body: Vec<String> = body.iter().filter(|x| match x.trim() {
-        OVL_BEGIN => { depth += 1; false }
-        OVL_END => { depth -= 1; false }
-        _ => depth == 0,
-    }).cloned().collect();
+    let mut typed_body: Vec<String> = Vec::with_capacity(body.len());
+    for x in &body {
+        match x.trim() {
+            OVL_BEGIN | TYPED_BEGIN => depth += 1,
+            OVL_END | TYPED_END => depth -= 1,
+            _ if depth == 0 => {
+                // PERFDEBT-2: a dropped block that ended in a label can leave two labels in a row
+                if let Some(next) = ir_label(x).filter(|_| typed_body.last().is_some_and(|l| ir_label(l).is_some())) {
+                    typed_body.push(format!("  br label %{next}"));
+                }
+                typed_body.push(x.clone());
+            }
+            _ => {}
+        }
+    }
     debug_assert_eq!(depth, 0, "unbalanced overlap markers in {}", f.name);
-    body.retain(|x| !matches!(x.trim(), OVL_BEGIN | OVL_END));
+    body.retain(|x| !matches!(x.trim(), OVL_BEGIN | OVL_END | TYPED_BEGIN | TYPED_END));
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
     // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
     // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
@@ -2101,6 +2138,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     Ok(out)
 }
 
+/// A basic-block label line (`name:` at column 0) and its name.
+fn ir_label(line: &str) -> Option<&str> {
+    line.trim_start().strip_suffix(':').filter(|l| !l.is_empty() && !l.contains(' ') && !l.starts_with(';'))
+}
+
 /// LG-LLVM-DEBT-2: a read top-level `Vec<bool>` / `Vec<i64>` the binding passes as `&PruvOwned<T>`; it goes through
 /// `__typed` (also bindings::typed_abi_name), which drops the checks the PruvOwned API already guarantees.
 pub(crate) fn typed_owned_scalar(p: &Param) -> bool {
@@ -2240,9 +2282,40 @@ mod tests {
         assert!(!raw.contains(";pruv.overlap"));
 
         let read = emit(&prog.functions[1]);
-        let typed = read.split_once("define i64 @pruv_abi_read__typed").unwrap().1;
+        let (raw, typed) = read.split_once("define i64 @pruv_abi_read__typed").unwrap();
+        // PERFDEBT-2: a `&pe::Row` root keeps only the UTF-8 of its own String fields in `__typed`
         assert!(typed.contains("@pruv_check_utf8"));
-        assert!(typed.contains("@pruv_owned_check_v1(ptr %record."));
+        for call in ["@pruv_owned_check_v1(ptr %record.", "@pruv_panic_repr", ";pruv.typed"] {
+            assert!(!typed.contains(call), "{call}");
+        }
+        assert!(raw.contains("@pruv_owned_check_v1(ptr %record.") && raw.contains("@pruv_panic_repr"));
+        assert!(!raw.contains(";pruv.typed"));
+    }
+
+    #[test]
+    fn typed_record_roots_drop_value_checks() {
+        // PERFDEBT-2: enum, Option, bool and nested descriptor checks of typed roots go; labels stay well formed
+        let mut prog = crate::parser::parse_source("
+            pub enum Kind { A, B }
+            pub struct Inner { s: String, b: bool }
+            pub struct Row { k: Kind, ok: bool, o: Option<i64>, t: Option<String>, rows: Vec<Inner> }
+            pub fn read(row: Row) -> i64 { return 0; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = crate::llvmgen::new_tt(&prog);
+        let mut m = Mod::new();
+        m.explicit = true;
+        let ir = abi_of(&prog.functions[0], &tt, AbiTarget::SysV, &mut m).unwrap();
+        let (raw, typed) = ir.split_once("define i64 @pruv_abi_read__typed").unwrap();
+        for call in ["@pruv_owned_check_v1", "@pruv_check_bool", "@pruv_panic_repr", "elemchk."] {
+            assert!(raw.contains(call), "{call}");
+            assert!(!typed.contains(call), "{call}");
+        }
+        assert!(typed.contains("@pruv_check_utf8"));
+        let lines: Vec<&str> = typed.lines().collect();
+        for pair in lines.windows(2) {
+            assert!(!(ir_label(pair[0]).is_some() && ir_label(pair[1]).is_some()), "{pair:?}");
+        }
     }
 
     #[test]

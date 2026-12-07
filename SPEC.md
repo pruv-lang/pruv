@@ -5077,6 +5077,13 @@ read by the checker, the verifier and both backends.
   checks all outer descriptors, then each initialized element's bool bytes, nested descriptors
   and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) keeps the outer descriptor checks
   and skips this per-element validation and (RGN) every overlap check below, here and in the R-6p-21 record scan. The safe binding checks String positions at `PruvOwned::push`; ill-formed UTF-8 panics before insertion.
+  PERFDEBT-2 (LLVMSLOW-C1, 2026-12-08): in the R-6p-21 record scan (record, state, wide Option and enum roots outside
+  the mixed form of R-6f-9) the typed entry also skips the root pointer's null and alignment check, the root's enum and
+  Option tag checks, its descriptor checks and its bool bytes: the binding passes a Rust reference (non-null, aligned) to a
+  `pruv_elements` record, Rust enum or `PruvOption` value, whose tags and bools Rust typing keeps valid, and whose `PruvOwned` fields hold the descriptor facts above. It keeps the UTF-8 check of the root's
+  own String fields, since a `PruvOwned<u8>` field also stands for `[u8]` and `PruvOwned::from_slice` takes any bytes. The
+  raw C entry keeps every check (pruv-core `abi` tests `typed_record_roots_drop_value_checks`,
+  `typed_record_scan_keeps_root_checks_and_drops_region_walk`).
   With an `inout` array or record in the same signature, each element's String
   and [u8] buffer (data through capacity) must not overlap any inout region either; an overlap is a
   requires stop (`inout argument overlaps another argument`). Failure exits 101 before ownership
