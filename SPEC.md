@@ -6888,14 +6888,19 @@ docs/RUST_PARITY_SPEC.md section 17.
   LLVM emits a stable merge sort for each element type its native `Vec` supports. It calls the named callback directly, with no
   indirect call. Ties keep their order, as in Rust, and the keyed form computes both keys on every
   compare, as Rust `sort_by_key` does. Up to 20 elements use insertion sort and no scratch. Longer
-  vectors insertion-sort runs of 16 elements, then merge them bottom-up. The merge scratch holds `len / 2`
-  elements. It lives in a 4 KiB stack buffer (reserved in the function's frame) when it fits, and otherwise in one
-  heap block that is freed before the sort returns. No other allocation takes place.
+  vectors insertion-sort runs of 16 elements, then merge them bottom-up, each pass from one buffer into the other
+  (PERFDEBT-2, 2026-12-08: the scratch holds `len` elements, as Rust's sort does below 8 MB). A pair whose right run
+  already follows its left run is copied; a pair of equal-length runs merges from both ends at once and, when the two ends
+  do not meet exactly (a comparator that is not a consistent order), is merged again front to back, so the result is still
+  a permutation of the input. The sorted data ends in the vector's own buffer. The scratch lives in a 4 KiB stack buffer
+  (reserved in the function's frame) when it fits, and otherwise in one heap block that is freed before the sort returns.
+  No other allocation takes place.
   Tests are [runtime](tests/runtime/r6z2_vec_sort_run.pruv), [merge path](tests/runtime/r6z2_vec_sort_merge_run.pruv),
   [enum elements](tests/runtime/r6z2_vec_sort_enum_run.pruv),
   [proof](tests/spec/r6z2_vec_sort_proof.pruv), [strict order](tests/spec/r6z2_vec_sort_strict.pruv),
   [reversed ties](tests/spec/r6z2_vec_sort_unstable.pruv), [callback precondition](tests/spec/r6z2_vec_sort_requires.pruv),
-  and [LLVM](tests/spec/r6z2_vec_sort_llvm.pruv); the LLVM, merge-path and enum tests run on both back ends.
+  [LLVM](tests/spec/r6z2_vec_sort_llvm.pruv) and [inconsistent comparator, LLVM only](tests/runtime/r6z2_vec_sort_cyclic_run.pruv);
+  the LLVM, merge-path and enum tests run on both back ends.
 
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.

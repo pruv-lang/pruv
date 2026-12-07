@@ -3005,6 +3005,7 @@ runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	default=0599b5eea
 runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	default=ae2229845569
 runtime|tests/runtime/r6t_4e_copy_fixed.pruv	1 case: obl=30 1	default=4d990cde08c7
 runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=6 1	default=7b4b828bae2a
+runtime|tests/runtime/r6z2_vec_sort_cyclic_run.pruv	1 case: obl=96 1	default=ae11388fb513
 runtime|tests/runtime/r6z2_vec_sort_enum_run.pruv	1 case: obl=48 1	default=a3b1fccffd11
 runtime|tests/runtime/r6z2_vec_sort_merge_run.pruv	1 case: obl=253 1	default=567d1775bb41
 runtime|tests/runtime/r6z2_vec_sort_run.pruv	1 case: obl=16 1	default=c72e3abb3e39

@@ -1,0 +1,55 @@
+// R-6z2-5 runtime (PERFDEBT-2, LLVM only): a callback that is not a consistent order (GAPFIX5-T1) still leaves a
+// permutation on the LLVM merge path. Equal-length run pairs merge from both ends; when the two ends do not meet the
+// forward merge redoes the pair. Rust's `sort_by` may panic on such a callback, so this runs on LLVM only.
+struct Item { k: i64, id: i64 }
+
+fn chaos(a: Item, b: Item) -> i64 {
+  if a.k < 0 || b.k < 0 { return 0; }
+  if (a.k % 3 + b.k % 3) % 3 == 0 { return -1; }
+  if (a.k % 5 + 2 * (b.k % 5)) % 5 == 1 { return 1; }
+  if a.k < b.k { return -1; }
+  return 0;
+}
+
+fn always_less(a: Item, b: Item) -> i64 { return -1; }
+
+fn items(n: i64) -> Vec<Item> ! alloc
+  requires 0 <= n && n <= 5000
+  ensures len(result) == n
+{
+  let mut v: Vec<Item> = vec_new::<Item>();
+  for i in 0..n invariant len(v) == i {
+    v = vec_push::<Item>(move v, Item { k: (i * 7919) % 101, id: i });
+  }
+  return move v;
+}
+
+// every id in 0..n appears exactly once, with its own k
+fn ids_ok(v: Vec<Item>, n: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000
+{
+  if len(v) != n { return false; }
+  let mut seen: Vec<bool> = vec_new::<bool>();
+  for i in 0..n invariant len(seen) == i {
+    seen = vec_push::<bool>(move seen, false);
+  }
+  let mut ok: bool = true;
+  for i in 0..len(v) invariant len(seen) == n {
+    let it: Item = vec_get::<Item>(v, i);
+    let x: i64 = it.id;
+    if x < 0 || x >= n { ok = false; } else {
+      if it.k != (x * 7919) % 101 { ok = false; }
+      if vec_get::<bool>(seen, x) { ok = false; }
+      seen[x] = true;
+    }
+  }
+  return ok;
+}
+
+pub fn cyclic(n: i64, which: i64) -> bool ! alloc
+  requires 0 <= n && n <= 5000
+{
+  let mut v: Vec<Item> = items(n);
+  if which == 0 { vec_sort_by::<Item>(inout v, chaos); } else { vec_sort_by::<Item>(inout v, always_less); }
+  return ids_ok(v, n);
+}
