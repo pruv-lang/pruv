@@ -193,15 +193,17 @@ impl Output {
     }
 }
 
-fn perf(cases: &[Case], rounds: usize, evaluate: fn(&Case) -> Output) {
+// Each lane times only its own calls on inputs already in its own types (built before the timed region), and keeps
+// the lane's own result (no conversion back to the hand types inside the timed loop).
+fn perf<T>(inputs: &[T], rounds: usize, call: fn(&T)) {
     let mut times = Vec::with_capacity(rounds);
     let base = CUR.load(Relaxed);
     PEAK.store(base, Relaxed);
     ALLOCS.store(0, Relaxed);
     for _ in 0..rounds {
         let start = Instant::now();
-        for case in cases {
-            black_box(evaluate(black_box(case)));
+        for input in inputs {
+            call(black_box(input));
         }
         times.push(start.elapsed().as_nanos());
     }
@@ -209,6 +211,17 @@ fn perf(cases: &[Case], rounds: usize, evaluate: fn(&Case) -> Output) {
     println!("{{\"median_ns\":{},\"allocs_per_round\":{},\"peak_heap_bytes\":{},\"max_rss_raw\":{}}}",
         times[rounds / 2], ALLOCS.load(Relaxed) as f64 / rounds as f64,
         PEAK.load(Relaxed) - base, max_rss_raw());
+}
+
+#[cfg(not(hand_only))]
+fn perf_pruv(cases: &[Case], rounds: usize) {
+    let inputs: Vec<pruv::Input> = cases.iter().map(pruv::input).collect();
+    perf(&inputs, rounds, pruv::call);
+}
+
+#[cfg(hand_only)]
+fn perf_pruv(cases: &[Case], rounds: usize) {
+    perf(cases, rounds, |case| { black_box(case.hand()); })
 }
 
 fn main() {
@@ -223,7 +236,10 @@ fn main() {
         "cases" => for case in &cases {
             println!("{}\t{}", case.hand().line(), evaluate(case).line());
         },
-        "perf" => perf(&cases, args[3].parse().unwrap(), if args[4] == "hand" { Case::hand } else { evaluate }),
+        "perf" => {
+            let rounds = args[3].parse().unwrap();
+            if args[4] == "hand" { perf(&cases, rounds, |case| { black_box(case.hand()); }) } else { perf_pruv(&cases, rounds) }
+        }
         mode => panic!("invalid harness mode: {mode}"),
     }
 }
