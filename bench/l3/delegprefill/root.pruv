@@ -1,0 +1,439 @@
+pub enum WorkerMode { Research, Generate, Write, Check }
+pub enum DelegMode { Research, Generate, Write, Check, Command }
+pub enum Role { Research, Design, Implement, Verify, Review, Chores, Debate, Docs, Translate }
+pub enum ResolvedBy { Target, Role, ModeRole, Auto, Setting }
+pub enum OpenBlock { Participant, InputClosed, NoChat, Temporary }
+pub enum EngineState { Checking, Ready, Missing, UnsupportedVersion, LoginRequired, UsageLimit, Unknown }
+
+pub struct WorkerModeValue { value: WorkerMode }
+pub struct RoleValue { value: Role }
+pub struct ResolvedByValue { value: ResolvedBy }
+pub struct Target {
+    engine: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    account: Option<String>,
+    speed: Option<String>
+}
+
+pub struct Requested {
+    mode: Option<WorkerModeValue>,
+    role: Option<RoleValue>,
+    target: Option<Target>,
+    folder: Option<String>,
+    timeout: Option<i64>
+}
+
+pub struct Direct {
+    task: String,
+    mode: Option<WorkerModeValue>,
+    role: Option<RoleValue>,
+    target: Option<Target>,
+    folder: Option<String>,
+    timeout: Option<i64>
+}
+
+pub struct StoredDelegation {
+    task: String,
+    mode: DelegMode,
+    directory: String,
+    engine: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    speed: Option<String>,
+    account_id: Option<String>,
+    timeout_minutes: Option<i64>,
+    resolved_by: Option<ResolvedByValue>,
+    requested: Option<Requested>,
+    direct: Option<Direct>
+}
+
+pub struct Prefill {
+    task: Option<String>,
+    mode: Option<WorkerModeValue>,
+    role: Option<RoleValue>,
+    target: Option<Target>,
+    folder: Option<String>,
+    timeout: Option<i64>,
+    from_run: bool
+}
+
+pub struct BlockFacts {
+    participant: bool,
+    input_open: bool,
+    has_chat: bool,
+    temporary: bool
+}
+
+pub struct Install {
+    action_update: bool,
+    waiting: bool
+}
+
+pub struct EngineFacts {
+    worker: bool,
+    state: EngineState,
+    install: Option<Install>
+}
+
+pub struct AccountModels {
+    id: String,
+    models: Vec<String>
+}
+
+pub struct ModeChange {
+    engine: Option<String>,
+    model: Option<String>,
+    effort: Option<String>,
+    account: Option<String>,
+    speed: Option<String>,
+    timeout: Option<i64>
+}
+
+pub fn timeout_default(mode: WorkerMode) -> i64
+  ensures (mode == WorkerMode::Write || mode == WorkerMode::Check) ==> result == 30
+  ensures (mode != WorkerMode::Write && mode != WorkerMode::Check) ==> result == 15
+{
+  if mode == WorkerMode::Write { return 30; }
+  if mode == WorkerMode::Check { return 30; }
+  return 15;
+}
+
+fn own(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{
+  return string_from(s);
+}
+
+fn nonempty(s: str) -> Option<String> ! alloc
+  ensures is_some(result) == (len(s) > 0)
+  ensures is_some(result) ==> string_eq(some_val(result), s)
+{
+  if len(s) == 0 { return None; }
+  return Some(own(s));
+}
+
+fn truthy(s: Option<String>) -> Option<String> ! alloc
+  ensures is_some(result) == (is_some(s) && len(some_val(s)) > 0)
+  ensures is_some(result) ==> string_eq(some_val(result), some_val(s))
+{
+  match s {
+    Some(v) => { return nonempty(v); },
+    None => { return None; }
+  }
+}
+
+pub pred fn same_target(a: Target, b: Target) -> bool {
+  return (is_some(a.engine) == is_some(b.engine) && (is_some(b.engine) ==> string_eq(some_val(a.engine), some_val(b.engine)))) && (is_some(a.model) == is_some(b.model) && (is_some(b.model) ==> string_eq(some_val(a.model), some_val(b.model)))) &&
+         (is_some(a.effort) == is_some(b.effort) && (is_some(b.effort) ==> string_eq(some_val(a.effort), some_val(b.effort)))) && (is_some(a.account) == is_some(b.account) && (is_some(b.account) ==> string_eq(some_val(a.account), some_val(b.account)))) && (is_some(a.speed) == is_some(b.speed) && (is_some(b.speed) ==> string_eq(some_val(a.speed), some_val(b.speed))));
+}
+
+fn copy_text(s: Option<String>) -> Option<String> ! alloc
+  ensures (is_some(result) == is_some(s) && (is_some(s) ==> string_eq(some_val(result), some_val(s))))
+{
+  match s {
+    Some(v) => { return Some(own(v)); },
+    None => { return None; }
+  }
+}
+
+fn copy_target(t: Target) -> Target ! alloc
+  ensures same_target(result, t)
+{
+  return Target { engine: copy_text(t.engine), model: copy_text(t.model), effort: copy_text(t.effort), account: copy_text(t.account), speed: copy_text(t.speed) };
+}
+
+fn copy_maybe_target(t: Option<Target>) -> Option<Target> ! alloc
+  ensures is_some(result) == is_some(t)
+  ensures is_some(t) ==> same_target(some_val(result), some_val(t))
+{
+  match t {
+    Some(v) => { return Some(copy_target(v)); },
+    None => { return None; }
+  }
+}
+
+fn run_mode(mode: DelegMode) -> Option<WorkerModeValue>
+  ensures is_some(result) == (mode != DelegMode::Command)
+  ensures mode == DelegMode::Research ==> some_val(result).value == WorkerMode::Research
+  ensures mode == DelegMode::Generate ==> some_val(result).value == WorkerMode::Generate
+  ensures mode == DelegMode::Write ==> some_val(result).value == WorkerMode::Write
+  ensures mode == DelegMode::Check ==> some_val(result).value == WorkerMode::Check
+{
+  match mode {
+    DelegMode::Research => { return Some(WorkerModeValue { value: WorkerMode::Research }); },
+    DelegMode::Generate => { return Some(WorkerModeValue { value: WorkerMode::Generate }); },
+    DelegMode::Write => { return Some(WorkerModeValue { value: WorkerMode::Write }); },
+    DelegMode::Check => { return Some(WorkerModeValue { value: WorkerMode::Check }); },
+    DelegMode::Command => { return None; }
+  }
+}
+
+fn run_target(item: StoredDelegation) -> Option<Target> ! alloc
+  ensures is_some(result) == (is_some(item.resolved_by) && some_val(item.resolved_by).value == ResolvedBy::Target && is_some(item.engine) && len(some_val(item.engine)) > 0)
+  ensures is_some(result) ==> (is_some(some_val(result).engine) == (is_some(item.engine) && len(some_val(item.engine)) > 0))
+  ensures is_some(result) && is_some(some_val(result).engine) ==> string_eq(some_val(some_val(result).engine), some_val(item.engine))
+  ensures is_some(result) ==> (is_some(some_val(result).model) == (is_some(item.model) && len(some_val(item.model)) > 0))
+  ensures is_some(result) && is_some(some_val(result).model) ==> string_eq(some_val(some_val(result).model), some_val(item.model))
+  ensures is_some(result) ==> (is_some(some_val(result).effort) == (is_some(item.effort) && len(some_val(item.effort)) > 0))
+  ensures is_some(result) && is_some(some_val(result).effort) ==> string_eq(some_val(some_val(result).effort), some_val(item.effort))
+  ensures is_some(result) ==> (is_some(some_val(result).speed) == (is_some(item.speed) && len(some_val(item.speed)) > 0))
+  ensures is_some(result) && is_some(some_val(result).speed) ==> string_eq(some_val(some_val(result).speed), some_val(item.speed))
+  ensures is_some(result) ==> (is_some(some_val(result).account) == is_some(item.account_id) && (is_some(item.account_id) ==> string_eq(some_val(some_val(result).account), some_val(item.account_id))))
+{
+  match item.resolved_by {
+    Some(by) => {
+      if by.value == ResolvedBy::Target {
+        match item.engine {
+          Some(e) => {
+            if len(e) > 0 {
+              return Some(Target { engine: Some(own(e)), model: truthy(item.model), effort: truthy(item.effort),
+                                   account: copy_text(item.account_id), speed: truthy(item.speed) });
+            }
+          },
+          None => {}
+        }
+      }
+    },
+    None => {}
+  }
+  return None;
+}
+
+fn prefer_mode(first: Option<WorkerModeValue>, second: Option<WorkerModeValue>) -> Option<WorkerModeValue>
+  ensures is_some(result) == (is_some(first) || is_some(second))
+  ensures is_some(first) ==> some_val(result).value == some_val(first).value
+  ensures !is_some(first) ==> (is_some(second) ==> some_val(result).value == some_val(second).value)
+{
+  match first {
+    Some(value) => { return Some(value); },
+    None => { return second; }
+  }
+}
+
+fn prefer_role(first: Option<RoleValue>, second: Option<RoleValue>) -> Option<RoleValue>
+  ensures is_some(result) == (is_some(first) || is_some(second))
+  ensures is_some(first) ==> some_val(result).value == some_val(first).value
+  ensures !is_some(first) ==> (is_some(second) ==> some_val(result).value == some_val(second).value)
+{
+  match first {
+    Some(value) => { return Some(value); },
+    None => { return second; }
+  }
+}
+
+fn prefer_target(take first: Option<Target>, second: Option<Target>) -> Option<Target> ! alloc
+  ensures is_some(result) == (is_some(first) || is_some(second))
+  ensures is_some(first) ==> same_target(some_val(result), some_val(first))
+  ensures !is_some(first) ==> (is_some(second) ==> same_target(some_val(result), some_val(second)))
+{
+  match first {
+    Some(value) => { return Some(move value); },
+    None => { return copy_maybe_target(second); }
+  }
+}
+
+fn prefer_folder(take first: Option<String>, second: Option<String>) -> Option<String> ! alloc
+  ensures is_some(result) == (is_some(first) || is_some(second))
+  ensures is_some(first) ==> string_eq(some_val(result), some_val(first))
+  ensures !is_some(first) ==> (is_some(second) ==> string_eq(some_val(result), some_val(second)))
+{
+  match first {
+    Some(value) => { return Some(move value); },
+    None => { return copy_text(second); }
+  }
+}
+
+fn prefer_timeout(first: Option<i64>, second: Option<i64>) -> Option<i64>
+  ensures is_some(result) == (is_some(first) || is_some(second))
+  ensures is_some(first) ==> result == first
+  ensures !is_some(first) ==> (result == second)
+{
+  match first {
+    Some(value) => { return Some(value); },
+    None => { return second; }
+  }
+}
+
+pub fn prefill_of(item: StoredDelegation) -> Prefill ! alloc
+  ensures result.from_run == (!is_some(item.requested) && !is_some(item.direct))
+  ensures is_some(result.task)
+  ensures is_some(item.direct) ==> string_eq(some_val(result.task), some_val(item.direct).task)
+  ensures !is_some(item.direct) ==> string_eq(some_val(result.task), item.task)
+  ensures result.from_run ==> (is_some(result.mode) == (item.mode != DelegMode::Command) && !is_some(result.role))
+  ensures result.from_run ==> is_some(result.target) == (is_some(item.resolved_by) && some_val(item.resolved_by).value == ResolvedBy::Target && is_some(item.engine) && len(some_val(item.engine)) > 0)
+  ensures result.from_run ==> (is_some(result.folder) == (len(item.directory) > 0) && result.timeout == item.timeout_minutes)
+  ensures !result.from_run ==> (is_some(result.mode) == ((is_some(item.requested) && is_some(some_val(item.requested).mode)) || (is_some(item.direct) && is_some(some_val(item.direct).mode))))
+  ensures !result.from_run ==> (is_some(result.role) == ((is_some(item.requested) && is_some(some_val(item.requested).role)) || (is_some(item.direct) && is_some(some_val(item.direct).role))))
+  ensures !result.from_run ==> (is_some(result.target) == ((is_some(item.requested) && is_some(some_val(item.requested).target)) || (is_some(item.direct) && is_some(some_val(item.direct).target))))
+  ensures !result.from_run ==> (is_some(result.folder) == ((is_some(item.requested) && is_some(some_val(item.requested).folder)) || (is_some(item.direct) && is_some(some_val(item.direct).folder))))
+  ensures !result.from_run ==> (is_some(result.timeout) == ((is_some(item.requested) && is_some(some_val(item.requested).timeout)) || (is_some(item.direct) && is_some(some_val(item.direct).timeout))))
+  ensures (is_some(item.requested) && is_some(some_val(item.requested).timeout)) ==> result.timeout == some_val(item.requested).timeout
+  ensures !(is_some(item.requested) && is_some(some_val(item.requested).timeout)) && (is_some(item.direct) && is_some(some_val(item.direct).timeout)) ==> result.timeout == some_val(item.direct).timeout
+  ensures (is_some(item.requested) && is_some(some_val(item.requested).folder)) ==> string_eq(some_val(result.folder), some_val(some_val(item.requested).folder))
+  ensures !(is_some(item.requested) && is_some(some_val(item.requested).folder)) && (is_some(item.direct) && is_some(some_val(item.direct).folder)) ==> string_eq(some_val(result.folder), some_val(some_val(item.direct).folder))
+  ensures result.from_run && is_some(result.folder) ==> string_eq(some_val(result.folder), item.directory)
+  ensures result.from_run && item.mode == DelegMode::Research ==> some_val(result.mode).value == WorkerMode::Research
+  ensures result.from_run && item.mode == DelegMode::Generate ==> some_val(result.mode).value == WorkerMode::Generate
+  ensures result.from_run && item.mode == DelegMode::Write ==> some_val(result.mode).value == WorkerMode::Write
+  ensures result.from_run && item.mode == DelegMode::Check ==> some_val(result.mode).value == WorkerMode::Check
+  ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).engine) == (is_some(item.engine) && len(some_val(item.engine)) > 0))
+  ensures result.from_run && is_some(result.target) && is_some(some_val(result.target).engine) ==> string_eq(some_val(some_val(result.target).engine), some_val(item.engine))
+  ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).model) == (is_some(item.model) && len(some_val(item.model)) > 0))
+  ensures result.from_run && is_some(result.target) && is_some(some_val(result.target).model) ==> string_eq(some_val(some_val(result.target).model), some_val(item.model))
+  ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).effort) == (is_some(item.effort) && len(some_val(item.effort)) > 0))
+  ensures result.from_run && is_some(result.target) && is_some(some_val(result.target).effort) ==> string_eq(some_val(some_val(result.target).effort), some_val(item.effort))
+  ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).speed) == (is_some(item.speed) && len(some_val(item.speed)) > 0))
+  ensures result.from_run && is_some(result.target) && is_some(some_val(result.target).speed) ==> string_eq(some_val(some_val(result.target).speed), some_val(item.speed))
+  ensures result.from_run && is_some(result.target) ==> (is_some(some_val(result.target).account) == is_some(item.account_id) && (is_some(item.account_id) ==> string_eq(some_val(some_val(result.target).account), some_val(item.account_id))))
+  ensures (is_some(item.requested) && is_some(some_val(item.requested).mode)) ==> some_val(result.mode).value == some_val(some_val(item.requested).mode).value
+  ensures !(is_some(item.requested) && is_some(some_val(item.requested).mode)) && (is_some(item.direct) && is_some(some_val(item.direct).mode)) ==> some_val(result.mode).value == some_val(some_val(item.direct).mode).value
+  ensures (is_some(item.requested) && is_some(some_val(item.requested).role)) ==> some_val(result.role).value == some_val(some_val(item.requested).role).value
+  ensures !(is_some(item.requested) && is_some(some_val(item.requested).role)) && (is_some(item.direct) && is_some(some_val(item.direct).role)) ==> some_val(result.role).value == some_val(some_val(item.direct).role).value
+  ensures (is_some(item.requested) && is_some(some_val(item.requested).target)) ==>
+    same_target(some_val(result.target), some_val(some_val(item.requested).target))
+  ensures !(is_some(item.requested) && is_some(some_val(item.requested).target)) && (is_some(item.direct) && is_some(some_val(item.direct).target)) ==>
+    same_target(some_val(result.target), some_val(some_val(item.direct).target))
+{
+  let requested: Option<Requested> = item.requested;
+  let direct: Option<Direct> = item.direct;
+  let mut task: String = own(item.task);
+  let mut from_run: bool = true;
+  let mut mode: Option<WorkerModeValue> = None;
+  let mut role: Option<RoleValue> = None;
+  let mut target: Option<Target> = None;
+  let mut folder: Option<String> = None;
+  let mut timeout: Option<i64> = None;
+  match requested {
+    Some(r) => {
+      from_run = false;
+      mode = r.mode;
+      role = r.role;
+      target = copy_maybe_target(r.target);
+      folder = copy_text(r.folder);
+      timeout = r.timeout;
+    },
+    None => {}
+  }
+  match direct {
+    Some(d) => {
+      from_run = false;
+      task = own(d.task);
+      mode = prefer_mode(mode, d.mode);
+      role = prefer_role(role, d.role);
+      target = prefer_target(move target, d.target);
+      folder = prefer_folder(move folder, d.folder);
+      timeout = prefer_timeout(timeout, d.timeout);
+    },
+    None => {}
+  }
+  if from_run {
+    return Prefill { task: Some(move task), mode: run_mode(item.mode), role: None,
+                     target: run_target(item), folder: nonempty(item.directory),
+                     timeout: item.timeout_minutes, from_run: true };
+  }
+  return Prefill { task: Some(move task), mode: mode, role: role, target: move target,
+                   folder: move folder, timeout: timeout, from_run: false };
+}
+
+pub fn open_block(f: BlockFacts) -> Option<OpenBlock>
+  ensures f.participant ==> result == Some(OpenBlock::Participant)
+  ensures !f.participant && !f.input_open ==> result == Some(OpenBlock::InputClosed)
+  ensures !f.participant && f.input_open && !f.has_chat ==> result == Some(OpenBlock::NoChat)
+  ensures !f.participant && f.input_open && f.has_chat && f.temporary ==> result == Some(OpenBlock::Temporary)
+  ensures !f.participant && f.input_open && f.has_chat && !f.temporary ==> !is_some(result)
+{
+  if f.participant { return Some(OpenBlock::Participant); }
+  if !f.input_open { return Some(OpenBlock::InputClosed); }
+  if !f.has_chat { return Some(OpenBlock::NoChat); }
+  if f.temporary { return Some(OpenBlock::Temporary); }
+  return None;
+}
+
+fn install_busy(install: Option<Install>) -> bool
+  ensures result == (is_some(install) && !(some_val(install).action_update && some_val(install).waiting))
+{
+  match install {
+    Some(i) => { return !(i.action_update && i.waiting); },
+    None => { return false; }
+  }
+}
+
+pub fn engine_ready(f: EngineFacts) -> bool
+  ensures result == (f.worker && f.state != EngineState::Missing && f.state != EngineState::UnsupportedVersion &&
+                    (!is_some(f.install) || (some_val(f.install).action_update && some_val(f.install).waiting)))
+{
+  return f.worker && f.state != EngineState::Missing && f.state != EngineState::UnsupportedVersion && !install_busy(f.install);
+}
+
+fn filter_models(models: Vec<String>) -> Vec<String> ! alloc
+  requires len(models) <= 1099511627776
+  ensures len(result) <= len(models)
+  ensures (len(models) > 0 && !string_eq(models[0], "default")) ==> len(result) > 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(models)
+    invariant i <= len(models) && len(out) <= i
+    invariant (i > 0 && !string_eq(models[0], "default")) ==> len(out) > 0
+    invariant forall j in 0..len(out): !string_eq(out[j], "default")
+    decreases len(models) - i
+  {
+    let id: ref str = vec_get::<String>(models, i);
+    if !string_eq(id, "default") {
+      out = vec_push::<String>(move out, own(id));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn models_of(account: Option<String>, accounts: Vec<AccountModels>, engine_models: Vec<String>) -> Vec<String> ! alloc
+  requires len(accounts) <= 8 && len(engine_models) <= 64
+  ensures len(result) <= 1099511627776
+  ensures (!is_some(account) || string_eq(some_val(account), "default") || len(accounts) == 0) &&
+          len(engine_models) > 0 && !string_eq(engine_models[0], "default") ==> len(result) > 0
+{
+  match account {
+    Some(id) => {
+      if !string_eq(id, "default") {
+        let mut i: usize = 0;
+        while i < len(accounts)
+          invariant i <= len(accounts)
+          decreases len(accounts) - i
+        {
+          let row: ref AccountModels = vec_get::<AccountModels>(accounts, i);
+          if string_eq(row.id, id) {
+            if len(row.models) > 0 {
+              return filter_models(row.models);
+            }
+            return filter_models(engine_models);
+          }
+          i = i + 1;
+        }
+      }
+    },
+    None => {}
+  }
+  return filter_models(engine_models);
+}
+
+pub fn mode_changed(t: Target, supported: bool, touched: bool, mode: WorkerMode) -> ModeChange ! alloc
+  ensures is_some(result.timeout) == !touched
+  ensures !touched && (mode == WorkerMode::Write || mode == WorkerMode::Check) ==> result.timeout == Some(30)
+  ensures !touched && (mode != WorkerMode::Write && mode != WorkerMode::Check) ==> result.timeout == Some(15)
+  ensures is_some(t.engine) && !supported ==> !is_some(result.engine) && !is_some(result.model) && !is_some(result.effort) && !is_some(result.account) && !is_some(result.speed)
+  ensures (!is_some(t.engine) || supported) ==> (is_some(result.engine) == is_some(t.engine) && (is_some(t.engine) ==> string_eq(some_val(result.engine), some_val(t.engine)))) && (is_some(result.model) == is_some(t.model) && (is_some(t.model) ==> string_eq(some_val(result.model), some_val(t.model)))) && (is_some(result.effort) == is_some(t.effort) && (is_some(t.effort) ==> string_eq(some_val(result.effort), some_val(t.effort)))) && (is_some(result.account) == is_some(t.account) && (is_some(t.account) ==> string_eq(some_val(result.account), some_val(t.account)))) && (is_some(result.speed) == is_some(t.speed) && (is_some(t.speed) ==> string_eq(some_val(result.speed), some_val(t.speed))))
+{
+  let mut timeout: Option<i64> = None;
+  if !touched { timeout = Some(timeout_default(mode)); }
+  match t.engine {
+    Some(engine) => {
+      if !supported {
+        return ModeChange { engine: None, model: None, effort: None, account: None, speed: None, timeout: timeout };
+      }
+    },
+    None => {}
+  }
+  return ModeChange { engine: copy_text(t.engine), model: copy_text(t.model), effort: copy_text(t.effort), account: copy_text(t.account), speed: copy_text(t.speed), timeout: timeout };
+}

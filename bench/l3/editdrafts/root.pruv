@@ -1,0 +1,292 @@
+// Lair 13c1c163, src/renderer/edit-drafts.ts:29–68.
+pub struct Draft { key: String, name: String, text: String, version: String }
+pub struct LiveEd { abs: String, name: String, dirty: bool }
+
+pub fn separator(byte: u8) -> bool
+  ensures result == (byte == 47 || byte == 92)
+{
+  return byte == 47 || byte == 92;
+}
+
+// i64 twins of separator and fold: a byte read from a str inside a contract is an i64.
+pub fn sep_i(byte: i64) -> bool
+  ensures result == (byte == 47 || byte == 92)
+{
+  return byte == 47 || byte == 92;
+}
+
+pub fn fold_i(byte: i64, linux: bool) -> i64
+  ensures sep_i(byte) ==> result == 47
+  ensures !sep_i(byte) && !linux && 65 <= byte && byte <= 90 ==> result == byte + 32
+  ensures !sep_i(byte) && (linux || byte < 65 || 90 < byte) ==> result == byte
+{
+  if sep_i(byte) { return 47; }
+  if !linux && byte >= 65 && byte <= 90 { return byte + 32; }
+  return byte;
+}
+
+pub fn trim_end(path: str) -> usize
+  ensures result <= len(path) && is_char_boundary(path, i64(result))
+  ensures result == 0 || !sep_i(path[result - 1])
+  ensures forall j in i64(result)..i64(len(path)): sep_i(path[j])
+{
+  let mut end: usize = len(path);
+  while end > 0 && separator(path[end - 1])
+    invariant end <= len(path) && is_char_boundary(path, i64(end))
+    invariant forall j in i64(end)..i64(len(path)): sep_i(path[j])
+    decreases end
+  {
+    end = end - 1;
+  }
+  return end;
+}
+
+pub fn fold(byte: u8, linux: bool) -> u8
+  ensures (byte == 47 || byte == 92) ==> result == 47
+  ensures !(byte == 47 || byte == 92) && !linux && 65 <= byte && byte <= 90 ==> result == byte + 32
+  ensures !(byte == 47 || byte == 92) && (linux || byte < 65 || 90 < byte) ==> result == byte
+{
+  if separator(byte) { return 47; }
+  if !linux && byte >= 65 && byte <= 90 { return byte + 32; }
+  return byte;
+}
+
+pub fn within_at(candidate: str, target: str, one: usize, two: usize, dir: bool, linux: bool) -> bool
+  requires one <= len(candidate) && two <= len(target)
+  requires is_char_boundary(candidate, i64(one))
+  ensures result == ((one == two || (dir && two < one && sep_i(candidate[two]))) &&
+    (forall i in 0..i64(two): fold_i(candidate[i], linux) == fold_i(target[i], linux)))
+  ensures result ==> two <= len(candidate) && is_char_boundary(candidate, i64(two))
+{
+  if one != two && (!dir || two >= one || !separator(candidate[two])) { return false; }
+  let mut i: usize = 0;
+  while i < two
+    invariant i <= two && two <= one
+    invariant forall j in 0..i64(i): fold_i(candidate[j], linux) == fold_i(target[j], linux)
+    decreases two - i
+  {
+    if fold(candidate[i], linux) != fold(target[i], linux) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn path_within(candidate: str, target: str, dir: bool, linux: bool) -> bool
+{
+  return within_at(candidate, target, trim_end(candidate), trim_end(target), dir, linux);
+}
+
+fn name_start(path: str) -> usize
+  ensures result <= len(path) && is_char_boundary(path, i64(result))
+  ensures result == 0 || sep_i(path[result - 1])
+  ensures forall j in i64(result)..i64(len(path)): !sep_i(path[j])
+{
+  let mut i: usize = 0;
+  let mut start: usize = 0;
+  while i < len(path)
+    invariant start <= i && i <= len(path) && is_char_boundary(path, i64(start))
+    invariant start == 0 || sep_i(path[start - 1])
+    invariant forall j in i64(start)..i64(i): !sep_i(path[j])
+    decreases len(path) - i
+  {
+    if separator(path[i]) {
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return start;
+}
+
+fn own(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{
+  return string_from(s);
+}
+
+fn copy_draft(row: Draft) -> Draft ! alloc
+{
+  return Draft { key: own(row.key), name: own(row.name),
+    text: own(row.text), version: own(row.version) };
+}
+
+// One delete/set. A destination equal to old_key is appended after deletion.
+fn update(live: Vec<Draft>, old_key: str, replacement: Draft) -> Vec<Draft> ! alloc
+  requires len(live) <= 800
+  ensures 1 <= len(result) && len(result) <= len(live) + 1
+{
+  let mut out: Vec<Draft> = vec_new::<Draft>();
+  let mut deleted: bool = false;
+  let mut replaced: bool = false;
+  let mut i: usize = 0;
+  while i < len(live)
+    invariant i <= len(live) && len(out) <= i
+    invariant replaced ==> len(out) > 0
+    invariant i == 0 ==> !deleted && !replaced
+    decreases len(live) - i
+  {
+    let row: ref Draft = vec_get::<Draft>(live, i);
+    if !deleted && string_eq(row.key, old_key) {
+      deleted = true;
+    } else {
+      if !replaced && string_eq(row.key, replacement.key) {
+        out = vec_push::<Draft>(move out, copy_draft(replacement));
+        replaced = true;
+      } else {
+        out = vec_push::<Draft>(move out, copy_draft(row));
+      }
+    }
+    i = i + 1;
+  }
+  if !replaced {
+    out = vec_push::<Draft>(move out, copy_draft(replacement));
+  }
+  return move out;
+}
+
+fn moved_key(to: str, end: usize, key: str, base: usize) -> String ! alloc
+  requires is_char_boundary(to, i64(end)) && is_char_boundary(key, i64(base))
+  requires end <= len(to) && base <= len(key) && len(key) - base + end <= 1099511627776
+{
+  let target: ref str = subview(to, 0, end);
+  let tail: ref str = subview(key, base, len(key));
+  return string_push_str(own(target), tail);
+}
+
+fn name_of(path: str, start: usize) -> String ! alloc
+  requires start <= len(path) && is_char_boundary(path, i64(start))
+{
+  return own(subview(path, start, len(path)));
+}
+
+pub fn move_drafts(take drafts: Vec<Draft>, from: str, to: str, dir: bool, linux: bool) -> Vec<Draft> ! alloc
+  requires len(drafts) <= 400 && len(from) <= 260 && len(to) <= 260
+  ensures len(result) <= 2 * len(drafts)
+  ensures len(drafts) > 0 ==> len(result) > 0
+{
+  let base: usize = trim_end(from);
+  let end: usize = trim_end(to);
+  let mut live: Vec<Draft> = vec_new::<Draft>();
+  let mut i: usize = 0;
+  while i < len(drafts)
+    invariant i <= len(drafts) && len(live) == i
+    decreases len(drafts) - i
+  {
+    live = vec_push::<Draft>(move live, copy_draft(vec_get::<Draft>(drafts, i)));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(drafts)
+    invariant i <= len(drafts) && len(live) <= len(drafts) + i
+    invariant len(drafts) > 0 ==> len(live) > 0
+    decreases len(drafts) - i
+  {
+    let row: ref Draft = vec_get::<Draft>(drafts, i);
+    if within_at(row.key, from, trim_end(row.key), base, dir, linux) {
+      // A String cannot represent a concatenation beyond the Pruv length limit.
+      if len(row.key) - base + end <= 1099511627776 {
+        let next: String = moved_key(to, end, row.key, base);
+        let start: usize = name_start(next);
+        let name: String = name_of(next, start);
+        let replacement: Draft = Draft { key: move next, name: move name,
+          text: own(row.text), version: own(row.version) };
+        live = update(live, row.key, replacement);
+      }
+    }
+    i = i + 1;
+  }
+  return move live;
+}
+
+pub fn has_key(keys: Vec<String>, abs: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(keys)
+    invariant i <= len(keys)
+    decreases len(keys) - i
+  {
+    if string_eq(vec_get::<String>(keys, i), abs) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn has_draft(drafts: Vec<Draft>, abs: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(drafts)
+    invariant i <= len(drafts)
+    decreases len(drafts) - i
+  {
+    if string_eq(vec_get::<Draft>(drafts, i).key, abs) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn unsaved_paths(drafts: Vec<String>, lives: Vec<LiveEd>) -> Vec<String> ! alloc
+  requires len(drafts) <= 400 && len(lives) <= 400
+  ensures len(drafts) <= len(result) && len(result) <= len(drafts) + len(lives)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(drafts)
+    invariant i <= len(drafts) && len(out) == i
+    decreases len(drafts) - i
+  {
+    out = vec_push::<String>(move out, own(vec_get::<String>(drafts, i)));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(lives)
+    invariant i <= len(lives) && len(drafts) <= len(out) && len(out) <= len(drafts) + i
+    decreases len(lives) - i
+  {
+    let row: ref LiveEd = vec_get::<LiveEd>(lives, i);
+    if row.dirty && !has_key(drafts, row.abs) {
+      out = vec_push::<String>(move out, own(row.abs));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn unsaved_files(drafts: Vec<Draft>, lives: Vec<LiveEd>) -> Vec<String> ! alloc
+  requires len(drafts) <= 400 && len(lives) <= 400
+  ensures len(drafts) <= len(result) && len(result) <= len(drafts) + len(lives)
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(drafts)
+    invariant i <= len(drafts) && len(out) == i
+    decreases len(drafts) - i
+  {
+    out = vec_push::<String>(move out, own(vec_get::<Draft>(drafts, i).name));
+    i = i + 1;
+  }
+  i = 0;
+  while i < len(lives)
+    invariant i <= len(lives) && len(drafts) <= len(out) && len(out) <= len(drafts) + i
+    decreases len(lives) - i
+  {
+    let row: ref LiveEd = vec_get::<LiveEd>(lives, i);
+    if row.dirty && !has_draft(drafts, row.abs) {
+      out = vec_push::<String>(move out, own(row.name));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn live_editor_on(lives: Vec<String>, abs: str, linux: bool) -> bool
+  requires len(lives) <= 400
+{
+  let mut i: usize = 0;
+  while i < len(lives)
+    invariant i <= len(lives)
+    decreases len(lives) - i
+  {
+    if path_within(vec_get::<String>(lives, i), abs, false, linux) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
