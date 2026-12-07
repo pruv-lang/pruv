@@ -32,6 +32,35 @@ macro_rules! owned {
     }};
 }
 
+// The rs/llvm entry records (sol::pruv_elements::*) carry their own enum copies without Debug, and base_status reads
+// its record by reference there: print enum fields by variant index and build the lane's own record.
+const EMPTY: [&str; 5] = ["Present", "Checking", "Failed", "Unknown", "Extra"];
+const LEVEL: [&str; 3] = ["Normal", "Warn", "Danger"];
+const CTX_NEXT: [&str; 5] = ["Cap", "Off", "Over", "OverNoCompact", "Normal"];
+
+macro_rules! run_facts {
+    (hand, $status:expr, $summarizing:expr, $compacting:expr, $asking:expr) => {
+        hand::base_status(hand::RunFacts { status: $status, summarizing: $summarizing, compacting: $compacting, asking: $asking })
+    };
+    (sol, $status:expr, $summarizing:expr, $compacting:expr, $asking:expr) => {{
+        #[cfg(pruv_llvm)]
+        {
+            use sol::pruv_elements as pe;
+            let status = match $status {
+                sol::SessionStatus::Stopping => pe::SessionStatus::Stopping,
+                sol::SessionStatus::Running => pe::SessionStatus::Running,
+                sol::SessionStatus::WaitingApproval => pe::SessionStatus::WaitingApproval,
+                sol::SessionStatus::Other => pe::SessionStatus::Other,
+            };
+            sol::base_status(&pe::RunFacts { status, summarizing: $summarizing, compacting: $compacting, asking: $asking })
+        }
+        #[cfg(not(pruv_llvm))]
+        {
+            sol::base_status(sol::RunFacts { status: $status, summarizing: $summarizing, compacting: $compacting, asking: $asking })
+        }
+    }};
+}
+
 macro_rules! cases {
     ($m:ident, $line:expr) => {{
         let mut fields = $line.split_whitespace();
@@ -53,7 +82,7 @@ macro_rules! cases {
                     }
                 } else {
                     let chip = $m::chip_view(wins, take(&mut fields), take(&mut fields), take(&mut fields));
-                    format!("{:?}:{:?}", chip.empty, chip.worst)
+                    format!("{}:{}", EMPTY[chip.empty as usize], LEVEL[chip.worst as usize])
                 }
             }
             "acct" => format!("{:?}", $m::acct_code($m::AcctFacts {
@@ -82,15 +111,13 @@ macro_rules! cases {
                     "idle" => $m::SessionStatus::Other,
                     value => panic!("unknown session status {value}"),
                 };
-                format!("{:?}", $m::base_status($m::RunFacts {
-                    status, summarizing: take(&mut fields), compacting: take(&mut fields),
-                    asking: take(&mut fields),
-                }))
+                let (summarizing, compacting, asking) = (take(&mut fields), take(&mut fields), take(&mut fields));
+                format!("{:?}", run_facts!($m, status, summarizing, compacting, asking))
             }
             "context" => {
                 let view = $m::context_view(take(&mut fields), take(&mut fields),
                     take(&mut fields), take(&mut fields));
-                format!("{}:{}:{:?}", view.warn, view.danger, view.next)
+                format!("{}:{}:{}", view.warn, view.danger, CTX_NEXT[view.next as usize])
             }
             value => panic!("unknown case {value}"),
         };
