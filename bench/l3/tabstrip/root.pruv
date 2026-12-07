@@ -1,0 +1,302 @@
+pub enum TakeState { Starting, Held }
+pub enum Name { Title(t: String), Host(h: String), NewTab }
+pub enum Engine { Claude, Codex, Grok, Other }
+pub enum Tip { Agent, Shared, Plain }
+pub enum EKind { TabAt, Head, Sep }
+
+pub struct Tab {
+  id: String, title: String, url: String, host: String,
+  handoff: Option<String>, takeover: Option<String>, owner: Option<String>, shared: Option<String>,
+  has_take: bool, take_state: TakeState, last_used: i64,
+  pinned: bool, suspended: bool, keep: bool, muted: bool, audible: bool,
+  agent_active: bool, loading: bool, permission: bool, dialog: bool, favicon: String
+}
+pub struct Who { has_owner: bool, owner_engine: Engine, has_sharer: bool, sharer_engine: Engine }
+pub struct LookDeps { host: bool, offer: bool, close_block: bool, can_move: bool, can_mute: bool }
+pub struct Look {
+  active: bool, agent_active: bool, pinned: bool, suspended: bool, grouped: bool, host: bool,
+  draggable: bool, ec: Engine, live: bool, tip: Tip, favicon: bool, loading: bool,
+  engine: Engine, has_engine: bool, shared: bool, handoff: bool, has_take: bool,
+  take_state: TakeState, take_badge: bool, perm: bool, offer: bool, keep: bool,
+  dialog: bool, sound: bool, muted: bool, close_block: bool
+}
+pub struct ERow { kind: EKind, id: String, grouped: bool, n: i64, perm: bool }
+
+fn copy_text(text: str) -> String ! alloc
+  ensures string_eq(result, text)
+{
+  return string_from(text);
+}
+
+fn nonempty(id: Option<String>) -> bool
+  ensures result == (is_some(id) && len(some_val(id)) > 0)
+{
+  match id { Some(text) => { return len(text) > 0; }, None => { return false; } }
+}
+
+fn id_is(id: Option<String>, value: str) -> bool
+  ensures result == (is_some(id) && string_eq(some_val(id), value))
+{
+  match id { Some(text) => { return string_eq(text, value); }, None => { return false; } }
+}
+
+pub fn tab_name(tab: Tab) -> Name ! alloc
+  ensures len(tab.title) > 0 && !string_eq(tab.title, "about:blank") ==> is_variant(result, Name::Title)
+  ensures (len(tab.title) == 0 || string_eq(tab.title, "about:blank")) && (len(tab.url) == 0 || string_eq(tab.url, "about:blank")) ==> is_variant(result, Name::NewTab)
+{
+  if len(tab.title) > 0 && !string_eq(tab.title, "about:blank") {
+    return Name::Title(copy_text(tab.title));
+  }
+  if len(tab.url) > 0 && !string_eq(tab.url, "about:blank") {
+    return Name::Host(copy_text(tab.host));
+  }
+  return Name::NewTab;
+}
+
+fn append_owner(take ids: Vec<String>, id: Option<String>) -> Vec<String> ! alloc
+  requires len(ids) < 4
+  ensures (is_some(id) && len(some_val(id)) > 0) ==> len(result) == len(ids) + 1
+  ensures !(is_some(id) && len(some_val(id)) > 0) ==> len(result) == len(ids)
+{
+  match id {
+    Some(text) => {
+      if len(text) > 0 { return vec_push::<String>(move ids, string_from(text)); }
+    },
+    None => {}
+  }
+  return move ids;
+}
+
+pub fn owners_of(tab: Tab) -> Vec<String> ! alloc
+  ensures len(result) <= 4
+  ensures (len(result) == 0) == (!(is_some(tab.handoff) && len(some_val(tab.handoff)) > 0) && !(is_some(tab.takeover) && len(some_val(tab.takeover)) > 0) && !(is_some(tab.owner) && len(some_val(tab.owner)) > 0) && !(is_some(tab.shared) && len(some_val(tab.shared)) > 0))
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  ids = append_owner(move ids, tab.handoff);
+  ids = append_owner(move ids, tab.takeover);
+  ids = append_owner(move ids, tab.owner);
+  ids = append_owner(move ids, tab.shared);
+  return move ids;
+}
+
+pub pred fn user_candidate(tab: Tab) -> bool {
+  return ((!is_some(tab.handoff) || len(some_val(tab.handoff)) <= 0) && (!is_some(tab.takeover) || len(some_val(tab.takeover)) <= 0) && (!is_some(tab.owner) || len(some_val(tab.owner)) <= 0) && (!is_some(tab.shared) || len(some_val(tab.shared)) <= 0));
+}
+
+fn is_user(tab: Tab) -> bool
+  ensures result == user_candidate(tab)
+{
+  return !nonempty(tab.handoff) && !nonempty(tab.takeover) && !nonempty(tab.owner) && !nonempty(tab.shared);
+}
+
+pub fn last_user_tab(tabs: Vec<Tab>) -> Option<String> ! alloc
+  ensures !is_some(result) ==> (forall k in 0..len(tabs): !user_candidate(tabs[k]))
+  ensures is_some(result) ==> (exists k in 0..len(tabs): user_candidate(tabs[k]) && string_eq(some_val(result), tabs[k].id) && (forall j in 0..len(tabs): user_candidate(tabs[j]) ==> tabs[j].last_used <= tabs[k].last_used && (tabs[j].last_used == tabs[k].last_used ==> k <= j)))
+  ensures len(tabs) == 1 && user_candidate(tabs[0]) ==> is_some(result) && string_eq(some_val(result), tabs[0].id)
+{
+  let mut best_used: Option<i64> = None;
+  let mut best: usize = 0;
+  let mut i: usize = 0;
+  while i < len(tabs)
+    invariant i <= len(tabs)
+    invariant !is_some(best_used) ==> (forall k in 0..i64(i): !user_candidate(tabs[k]))
+    invariant is_some(best_used) ==> best < i && user_candidate(tabs[best]) && tabs[best].last_used == some_val(best_used)
+    invariant is_some(best_used) ==> (forall k in 0..i64(i): user_candidate(tabs[k]) ==> tabs[k].last_used <= some_val(best_used) && (tabs[k].last_used == some_val(best_used) ==> best <= k))
+    invariant i == 1 && user_candidate(tabs[0]) ==> is_some(best_used) && best == 0
+    decreases len(tabs) - i
+  {
+    let tab: ref Tab = vec_get::<Tab>(tabs, i);
+    let mut later: bool = true;
+    match best_used { Some(used) => { later = tab.last_used > used; }, None => {} }
+    if is_user(tab) && later {
+      best = i;
+      best_used = Some(tab.last_used);
+    }
+    i = i + 1;
+  }
+  match best_used {
+    Some(_) => { return Some(copy_text(vec_get::<Tab>(tabs, best).id)); },
+    None => { return None; }
+  }
+}
+
+fn data_icon(text: str) -> bool {
+  return len(text) >= 5 && text[0] == 100 && text[1] == 97 && text[2] == 116 && text[3] == 97 && text[4] == 58;
+}
+
+pub fn look_of(tab: Tab, who: Who, active: Option<String>, deps: LookDeps, grouped: bool) -> Look
+  ensures result.active == (is_some(active) && string_eq(some_val(active), tab.id))
+  ensures result.live == (tab.agent_active && (result.has_engine || result.shared))
+  ensures result.sound == (deps.can_mute && (tab.audible || tab.muted))
+{
+  let owner: bool = nonempty(tab.owner) && who.has_owner;
+  let sharer: bool = !owner && nonempty(tab.shared) && who.has_sharer;
+  let mut handoff: bool = false;
+  match tab.handoff { Some(_) => { handoff = true; }, None => {} }
+  let mut tip: Tip = Tip::Plain;
+  let mut engine: Engine = Engine::Other;
+  let mut ec: Engine = Engine::Other;
+  if sharer {
+    tip = Tip::Shared;
+    if tab.agent_active { ec = who.sharer_engine; }
+  }
+  if owner {
+    tip = Tip::Agent;
+    engine = who.owner_engine;
+    if tab.agent_active { ec = engine; }
+  }
+  return Look {
+    active: id_is(active, tab.id), agent_active: tab.agent_active, pinned: tab.pinned,
+    suspended: tab.suspended, grouped: grouped, host: deps.host,
+    draggable: deps.can_move && !nonempty(tab.owner), ec: ec, live: tab.agent_active && (owner || sharer),
+    tip: tip, favicon: data_icon(tab.favicon), loading: tab.loading, engine: engine, has_engine: owner,
+    shared: sharer, handoff: handoff, has_take: tab.has_take, take_state: tab.take_state,
+    take_badge: !handoff && tab.has_take, perm: tab.permission, offer: deps.offer, keep: tab.keep,
+    dialog: tab.dialog, sound: deps.can_mute && (tab.audible || tab.muted), muted: tab.muted, close_block: deps.close_block
+  };
+}
+
+fn contains(ids: Vec<String>, id: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn first_owner(tabs: Vec<Tab>, end: usize, owner: str) -> bool
+  requires end <= len(tabs)
+{
+  let mut i: usize = 0;
+  while i < end
+    invariant i <= end
+    decreases end - i
+  {
+    if id_is(vec_get::<Tab>(tabs, i).owner, owner) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn tab_row(tab: Tab, grouped: bool) -> ERow ! alloc
+  ensures result.kind == EKind::TabAt && result.n == 0 && !result.perm && result.grouped == grouped
+{
+  return ERow { kind: EKind::TabAt, id: copy_text(tab.id), grouped: grouped, n: 0, perm: false };
+}
+
+fn group_head(tabs: Vec<Tab>, first: usize, owner: str) -> ERow ! alloc
+  requires first < len(tabs) && len(tabs) <= 500
+  ensures first + 1 == len(tabs) ==> result.n == 1 && result.perm == tabs[first].permission
+  ensures result.perm == (tabs[first].permission || (exists k in i64(first + 1)..len(tabs): is_some(tabs[k].owner) && string_eq(some_val(tabs[k].owner), owner) && tabs[k].permission))
+  ensures result.kind == EKind::Head && 1 <= result.n && result.n <= len(tabs) - i64(first)
+{
+  let mut n: i64 = 1;
+  let mut perm: bool = vec_get::<Tab>(tabs, first).permission;
+  let mut j: usize = first + 1;
+  while j < len(tabs)
+    invariant first < j && j <= len(tabs) && 1 <= n && n <= i64(j) - i64(first)
+    invariant perm == (tabs[first].permission || (exists k in i64(first + 1)..i64(j): is_some(tabs[k].owner) && string_eq(some_val(tabs[k].owner), owner) && tabs[k].permission))
+    invariant first + 1 == len(tabs) ==> n == 1 && perm == tabs[first].permission
+    decreases len(tabs) - j
+  {
+    let member: ref Tab = vec_get::<Tab>(tabs, j);
+    if id_is(member.owner, owner) {
+      n = n + 1;
+      perm = perm || member.permission;
+    }
+    j = j + 1;
+  }
+  return ERow { kind: EKind::Head, id: string_from(owner), grouped: false, n: n, perm: perm };
+}
+
+fn add_part(take out: Vec<ERow>, tabs: Vec<Tab>, active: Option<String>, collapsed: Vec<String>) -> Vec<ERow> ! alloc
+  requires len(tabs) <= 500 && len(out) <= 250501
+  ensures len(result) >= len(out) && len(result) <= len(out) + 501 * len(tabs)
+  ensures forall k in 0..len(out): result[k].kind == out[k].kind && result[k].n == out[k].n
+  ensures forall k in len(out)..len(result): result[k].kind != EKind::Sep && (result[k].kind == EKind::Head ==> result[k].n >= 1)
+  ensures len(tabs) == 0 ==> len(result) == len(out)
+  ensures len(tabs) > 0 ==> len(result) > len(out)
+{
+  let before: i64 = len(out);
+  let mut rows: Vec<ERow> = move out;
+  let mut i: usize = 0;
+  while i < len(tabs)
+    invariant i <= len(tabs) && len(rows) >= before && len(rows) <= before + 501 * i64(i)
+    invariant forall k in 0..before: rows[k].kind == out[k].kind && rows[k].n == out[k].n
+    invariant forall k in before..len(rows): rows[k].kind != EKind::Sep && (rows[k].kind == EKind::Head ==> rows[k].n >= 1)
+    invariant i == 0 ==> len(rows) == before
+    invariant i > 0 ==> len(rows) > before
+    decreases len(tabs) - i
+  {
+    let tab: ref Tab = vec_get::<Tab>(tabs, i);
+    if !nonempty(tab.owner) {
+      rows = vec_push::<ERow>(move rows, tab_row(tab, false));
+    } else {
+      match tab.owner {
+        Some(owner) => {
+          if i == 0 || first_owner(tabs, i, owner) {
+            rows = vec_push::<ERow>(move rows, group_head(tabs, i, owner));
+            let folded: bool = contains(collapsed, owner);
+            let mut j: usize = i;
+            while j < len(tabs)
+              invariant i <= j && j <= len(tabs) && len(rows) > before
+              invariant len(rows) <= before + 501 * i64(i) + 1 + i64(j - i)
+              invariant forall k in 0..before: rows[k].kind == out[k].kind && rows[k].n == out[k].n
+              invariant forall k in before..len(rows): rows[k].kind != EKind::Sep && (rows[k].kind == EKind::Head ==> rows[k].n >= 1)
+              decreases len(tabs) - j
+            {
+              let member: ref Tab = vec_get::<Tab>(tabs, j);
+              if id_is(member.owner, owner) && (!folded || id_is(active, member.id)) {
+                rows = vec_push::<ERow>(move rows, tab_row(member, true));
+              }
+              j = j + 1;
+            }
+          }
+        },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  return move rows;
+}
+
+pub fn strip_rows(own: Vec<Tab>, remote: Vec<Tab>, active: Option<String>, collapsed: Vec<String>) -> Vec<ERow> ! alloc
+  requires len(own) <= 500 && len(remote) <= 500
+  ensures (len(result) == 0) == (len(own) == 0 && len(remote) == 0)
+  ensures len(own) > 0 && len(remote) > 0 ==> len(result) >= 3
+  ensures forall k in 0..len(result): result[k].kind == EKind::Head ==> result[k].n >= 1
+  ensures len(own) > 0 && len(remote) > 0 ==> (exists k in 0..len(result): result[k].kind == EKind::Sep && (forall j in 0..len(result): result[j].kind == EKind::Sep ==> j == k))
+  ensures forall k in 0..len(result): result[k].kind == EKind::Sep ==> 0 < k && k + 1 < len(result) && len(own) > 0 && len(remote) > 0
+{
+  let mut out: Vec<ERow> = vec_new::<ERow>();
+  out = add_part(move out, own, active, collapsed);
+  if len(own) > 0 && len(remote) > 0 {
+    out = vec_push::<ERow>(move out, ERow { kind: EKind::Sep, id: string_new(), grouped: false, n: 0, perm: false });
+  }
+  return add_part(move out, remote, active, collapsed);
+}
+
+pub fn visible_tabs(rows: Vec<ERow>) -> Vec<String> ! alloc
+  ensures len(result) == count(k in 0..len(rows): rows[k].kind == EKind::TabAt)
+  ensures len(result) <= len(rows)
+  ensures len(rows) > 0 && rows[0].kind == EKind::TabAt ==> len(result) > 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(out) <= i
+    invariant len(out) == count(k in 0..i64(i): rows[k].kind == EKind::TabAt)
+    invariant i > 0 && rows[0].kind == EKind::TabAt ==> len(out) > 0
+    decreases len(rows) - i
+  {
+    let row: ref ERow = vec_get::<ERow>(rows, i);
+    if row.kind == EKind::TabAt { out = vec_push::<String>(move out, copy_text(row.id)); }
+    i = i + 1;
+  }
+  return move out;
+}
