@@ -1,0 +1,590 @@
+pub enum Trigger { Time, CatchUp }
+pub enum SkipReason { TooOld, AppOff, NotChecked }
+pub struct Skip { reason: SkipReason, count: usize, at: i64 }
+pub struct RunPick { run: bool, at: i64, trigger: Trigger, skipped: Vec<Skip> }
+pub struct OnceAt { y: i64, mo: i64, d: i64, h: i64, mi: i64 }
+pub enum RepeatKind { Hourly, Daily, Weekdays, Weekly, Once, Github, Every, Other }
+pub enum RepeatCheck { Good, Shape, TimeShape, Minute, Weekday, OnceAt, OncePast, Seconds, Github }
+pub enum LocalCheck { Good, CommandLength, CommandOneLine, Timeout }
+pub enum Raw { Absent, Bad, Object }
+pub enum PrecheckCheck { Absent, Invalid, RepeatOnly, CommandLength, CommandOneLine, Good }
+pub enum GhEvent { Missing, PrOpened, ChecksFailed, IssueLabeled }
+pub enum Field { Missing, NotArray, List }
+pub enum Flag { Missing, False, True, Other }
+pub enum GithubCheck {
+  Good, EventRequired, BaseBranchPrOnly, BaseBranchLength, LabelsCount, LabelLength, LabelsIssueOnly,
+  ActorsCount, ActorLogin, DraftPrOpenedOnly, AnyoneInvalid
+}
+pub enum StopCheck { Empty, Good, Shape, Runs, Until, When }
+pub enum DoneReason { Open, Once, Count, Until, Condition }
+pub struct Run { id: i64, live: bool }
+
+// runsReached: copied unchanged from bench/l3/policy (LMAP-K, Lair 657ef63e line 417).
+pub fn runs_reached(max_runs: Option<i64>, started_runs: Option<i64>) -> bool
+  ensures is_some(max_runs) || !result
+  ensures !is_some(max_runs) || !is_some(started_runs) || result == (some_val(started_runs) >= some_val(max_runs))
+  ensures !is_some(max_runs) || is_some(started_runs) || result == (0 >= some_val(max_runs))
+{
+  match max_runs {
+    Some(limit) => {
+      let mut started: i64 = 0;
+      match started_runs {
+        Some(v) => { started = v; }
+        None => {}
+      }
+      return started >= limit;
+    }
+    None => { return false; }
+  }
+}
+
+// ---- pickRun 131-156 over a host-given, ascending due list.
+pub fn pick_run(due: Vec<i64>, next_at: i64, now: i64, prev_tick: Option<i64>, boot_at: i64, last_tick: Option<i64>) -> RunPick ! alloc
+  requires len(due) <= 100000
+  requires next_at >= -4503599627370496 && next_at <= 4503599627370496
+  requires now >= -4503599627370496 && now <= 4503599627370496
+  requires boot_at >= -4503599627370496 && boot_at <= 4503599627370496
+  requires !is_some(prev_tick) || (some_val(prev_tick) >= -4503599627370496 && some_val(prev_tick) <= 4503599627370496)
+  requires !is_some(last_tick) || (some_val(last_tick) >= -4503599627370496 && some_val(last_tick) <= 4503599627370496)
+{
+  let mut skipped: Vec<Skip> = vec_new::<Skip>();
+  if next_at > now {
+    return RunPick { run: false, at: 0, trigger: Trigger::Time, skipped: move skipped };
+  }
+  if next_at < now - 604800000 {
+    skipped = vec_push::<Skip>(move skipped, Skip { reason: SkipReason::TooOld, count: 0, at: next_at });
+  }
+  let n: usize = usize(len(due));
+  if n == 0 {
+    return RunPick { run: false, at: 0, trigger: Trigger::Time, skipped: move skipped };
+  }
+  let chosen: i64 = vec_get::<i64>(due, n - 1);
+  let mut has_prev: bool = false;
+  let mut prev: i64 = 0;
+  let mut has_last: bool = false;
+  let mut last: i64 = 0;
+  match last_tick {
+    Some(l) => { has_last = true; last = l; },
+    None => {}
+  }
+  match prev_tick {
+    Some(p) => { has_prev = true; prev = p; },
+    None => { has_prev = has_last; prev = last; }
+  }
+  let mut on_time: bool = false;
+  if has_prev { on_time = chosen > prev && prev >= now - 180000; } else { on_time = chosen >= now - 180000; }
+  let mut app_n: usize = 0;
+  let mut app_at: i64 = 0;
+  let mut not_n: usize = 0;
+  let mut not_at: i64 = 0;
+  let mut app_first: bool = false;
+  let mut i: usize = 0;
+  while i + 1 < n
+    invariant i < n && app_n <= i && not_n <= i
+    decreases n - i
+  {
+    let at: i64 = vec_get::<i64>(due, i);
+    if at < boot_at && has_last && at > last {
+      if app_n == 0 && not_n == 0 { app_first = true; }
+      app_n = app_n + 1;
+      app_at = at;
+    } else {
+      not_n = not_n + 1;
+      not_at = at;
+    }
+    i = i + 1;
+  }
+  if app_first {
+    if app_n > 0 { skipped = vec_push::<Skip>(move skipped, Skip { reason: SkipReason::AppOff, count: app_n, at: app_at }); }
+    if not_n > 0 { skipped = vec_push::<Skip>(move skipped, Skip { reason: SkipReason::NotChecked, count: not_n, at: not_at }); }
+  } else {
+    if not_n > 0 { skipped = vec_push::<Skip>(move skipped, Skip { reason: SkipReason::NotChecked, count: not_n, at: not_at }); }
+    if app_n > 0 { skipped = vec_push::<Skip>(move skipped, Skip { reason: SkipReason::AppOff, count: app_n, at: app_at }); }
+  }
+  let mut trigger: Trigger = Trigger::CatchUp;
+  if on_time { trigger = Trigger::Time; }
+  return RunPick { run: true, at: chosen, trigger: trigger, skipped: move skipped };
+}
+
+// ---- onceMs 67-79 calendar half (ONCE :37). The host turns the parts into local ms.
+// The digit at `i` as 0..9 (callers have checked it is a digit).
+fn digit(text: str, i: usize) -> i64
+  requires i < usize(len(text))
+  ensures result >= 0 && result <= 9
+{
+  let b: ref [u8] = str_bytes(text);
+  let c: u8 = b[i];
+  if 48 <= c && c <= 57 { return i64(c) - 48; }
+  return 0;
+}
+
+fn is_digit(text: str, i: usize) -> bool
+  requires i < usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let c: u8 = b[i];
+  return 48 <= c && c <= 57;
+}
+
+fn byte_is(text: str, i: usize, want: u8) -> bool
+  requires i < usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let c: u8 = b[i];
+  return c == want;
+}
+
+pub fn once_parts(at: str) -> Option<OnceAt>
+{
+  if len(at) != 16 { return None; }
+  if !byte_is(at, 4, 45) || !byte_is(at, 7, 45) || !byte_is(at, 10, 84) || !byte_is(at, 13, 58) { return None; }
+  if !is_digit(at, 0) || !is_digit(at, 1) || !is_digit(at, 2) || !is_digit(at, 3) { return None; }
+  if !is_digit(at, 5) || !is_digit(at, 6) || !is_digit(at, 8) || !is_digit(at, 9) { return None; }
+  if !is_digit(at, 11) || !is_digit(at, 12) || !is_digit(at, 14) || !is_digit(at, 15) { return None; }
+  let year: i64 = digit(at, 0) * 1000 + digit(at, 1) * 100 + digit(at, 2) * 10 + digit(at, 3);
+  let month: i64 = digit(at, 5) * 10 + digit(at, 6);
+  let day: i64 = digit(at, 8) * 10 + digit(at, 9);
+  let hour: i64 = digit(at, 11) * 10 + digit(at, 12);
+  let minute: i64 = digit(at, 14) * 10 + digit(at, 15);
+  if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || digit(at, 14) > 5 { return None; }
+  // new Date(y, ...) maps years 0..99 to 1900+y, so getFullYear() differs and the date is refused.
+  if year < 100 { return None; }
+  let leap: bool = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+  let mut last: i64 = 31;
+  if month == 2 {
+    if leap { last = 29; } else { last = 28; }
+  } else if month == 4 || month == 6 || month == 9 || month == 11 {
+    last = 30;
+  }
+  if day > last { return None; }
+  return Some(OnceAt { y: year, mo: month, d: day, h: hour, mi: minute });
+}
+
+// ---- checkRepeat 317-345 (TIME :36); the host passes `onceMs(at)` and per-field Options.
+fn time_ok(time: Option<String>) -> bool {
+  match time {
+    Some(t) => {
+      if len(t) != 5 { return false; }
+      if !is_digit(t, 1) || !is_digit(t, 3) || !is_digit(t, 4) || !byte_is(t, 2, 58) { return false; }
+      let b: ref [u8] = str_bytes(t);
+      let h0: u8 = b[0];
+      let h1: u8 = b[1];
+      let m0: u8 = b[3];
+      let hour: bool = ((h0 == 48 || h0 == 49)) || (h0 == 50 && h1 <= 51);
+      return hour && m0 <= 53;
+    },
+    None => { return false; }
+  }
+}
+
+pub fn check_repeat(kind: RepeatKind, object: bool, minute: Option<i64>, time: Option<String>, day: Option<i64>,
+                    once_ms: Option<i64>, seconds: Option<i64>, now: i64) -> RepeatCheck
+{
+  if !object { return RepeatCheck::Shape; }
+  match kind {
+    RepeatKind::Hourly => {
+      match minute {
+        Some(m) => { if 0 <= m && m <= 59 { return RepeatCheck::Good; } },
+        None => {}
+      }
+      return RepeatCheck::Minute;
+    },
+    RepeatKind::Daily => { if time_ok(time) { return RepeatCheck::Good; } return RepeatCheck::TimeShape; },
+    RepeatKind::Weekdays => { if time_ok(time) { return RepeatCheck::Good; } return RepeatCheck::TimeShape; },
+    RepeatKind::Weekly => {
+      match day {
+        Some(d) => {
+          if 0 <= d && d <= 6 {
+            if time_ok(time) { return RepeatCheck::Good; }
+            return RepeatCheck::TimeShape;
+          }
+        },
+        None => {}
+      }
+      return RepeatCheck::Weekday;
+    },
+    RepeatKind::Once => {
+      match once_ms {
+        Some(ms) => { if ms <= now { return RepeatCheck::OncePast; } return RepeatCheck::Good; },
+        None => { return RepeatCheck::OnceAt; }
+      }
+    },
+    RepeatKind::Github => { return RepeatCheck::Github; },
+    RepeatKind::Every => {
+      match seconds {
+        Some(s) => { if 1 <= s && s <= 86400 { return RepeatCheck::Good; } },
+        None => {}
+      }
+      return RepeatCheck::Seconds;
+    },
+    RepeatKind::Other => { return RepeatCheck::Shape; }
+  }
+}
+
+// ---- JS String.prototype.trim set, UTF-16 unit count and control checks (UTF-8 byte sequences).
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+
+// UTF-16 length of text[lo..hi] from UTF-8 bytes (4-byte sequences are two units), stopping once past `cap`.
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// CONTROL (:348) with `tab_ok == false`, COMMAND_CONTROL (shared/schedules.ts:11) with `tab_ok == true`:
+// [\u0000-\u001f] (minus tab if tab_ok), \u007f, \u0080-\u009f = C2 80..C2 9F, \u2028 \u2029 = E2 80 A8 / A9.
+fn has_control(text: str, lo: usize, hi: usize, tab_ok: bool) -> bool
+  requires lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = hi;
+  let mut i: usize = lo;
+  while i < n
+    invariant i <= n && n <= usize(len(b))
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 32 {
+      if !(tab_ok && c == 9) { return true; }
+    } else if c == 127 {
+      return true;
+    } else if c == 194 && i + 1 < n {
+      let d: u8 = b[i + 1];
+      if 128 <= d && d <= 159 { return true; }
+    } else if c == 226 && i + 2 < n {
+      let d: u8 = b[i + 1];
+      let e: u8 = b[i + 2];
+      if d == 128 && (e == 168 || e == 169) { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn trim_range_empty(text: str, wide: bool) -> bool {
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, wide);
+  return start == n;
+}
+
+fn trim_over(text: str, wide: bool, cap: usize) -> bool
+  requires cap <= 1000000
+{
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, wide);
+  let end: usize = trim_end(text, start, n, wide);
+  return units_over(text, start, end, cap);
+}
+
+fn trim_control(text: str, wide: bool, tab_ok: bool) -> bool {
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, wide);
+  let end: usize = trim_end(text, start, n, wide);
+  return has_control(text, start, end, tab_ok);
+}
+
+// ---- checkLocalInput 495-522, command and timeout half.
+// 0 ok, 1 length, 2 one line.
+fn command_state(command: str) -> usize {
+  if trim_range_empty(command, false) || trim_over(command, false, 2000) { return 1; }
+  if trim_control(command, false, true) { return 2; }
+  return 0;
+}
+
+pub fn check_local_command(command: str, timeout: Option<i64>, timeout_bad: bool) -> LocalCheck {
+  let state: usize = command_state(command);
+  if state == 1 { return LocalCheck::CommandLength; }
+  if state == 2 { return LocalCheck::CommandOneLine; }
+  if timeout_bad { return LocalCheck::Timeout; }
+  match timeout {
+    Some(s) => { if s < 1 || s > 3600 { return LocalCheck::Timeout; } },
+    None => {}
+  }
+  return LocalCheck::Good;
+}
+
+// ---- checkPrecheck 615-628.
+pub fn check_precheck(raw: Raw, repeat_github: bool, command: str) -> PrecheckCheck {
+  match raw {
+    Raw::Absent => { return PrecheckCheck::Absent; },
+    Raw::Bad => { return PrecheckCheck::Invalid; },
+    Raw::Object => {}
+  }
+  if repeat_github { return PrecheckCheck::RepeatOnly; }
+  let state: usize = command_state(command);
+  if state == 1 { return PrecheckCheck::CommandLength; }
+  if state == 2 { return PrecheckCheck::CommandOneLine; }
+  return PrecheckCheck::Good;
+}
+
+// ---- checkGithubRepeat 351-389 (GITHUB_LOGIN :347, CONTROL :348).
+fn login_ok(name: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= usize(len(name))
+{
+  let b: ref [u8] = str_bytes(name);
+  let n: usize = hi - lo;
+  let mut core: usize = n;
+  if n > 5 && b[hi - 5] == 91 && b[hi - 4] == 98 && b[hi - 3] == 111 && b[hi - 2] == 116 && b[hi - 1] == 93 { core = n - 5; }
+  if core < 1 || core > 39 { return false; }
+  let mut i: usize = 0;
+  while i < core
+    invariant i <= core && core <= n && lo + n == hi && hi <= usize(len(b))
+    decreases core - i
+  {
+    let c: u8 = b[lo + i];
+    if !((48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) || c == 45) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn trimmed_login_ok(name: str) -> bool {
+  let n: usize = usize(len(name));
+  let start: usize = trim_start(name, 0, n, false);
+  let end: usize = trim_end(name, start, n, false);
+  return login_ok(name, start, end);
+}
+
+// LMAPFA-G1: a Vec<String> element is usable only as a direct fn arg.
+fn label_bad(item: str) -> bool {
+  return trim_range_empty(item, false) || trim_over(item, false, 50) || trim_control(item, false, false);
+}
+
+pub fn check_github_repeat(event: GhEvent, branch: Option<String>, branch_bad: bool, labels_kind: Field,
+                           labels: Vec<String>, authors_kind: Field, authors: Vec<String>, drafts: Flag,
+                           anyone: Flag) -> GithubCheck
+  requires len(labels) <= 100000 && len(authors) <= 100000
+{
+  if event == GhEvent::Missing { return GithubCheck::EventRequired; }
+  let mut branch_set: bool = branch_bad;
+  match branch {
+    Some(text) => {
+      branch_set = true;
+      if !branch_bad {
+        if event != GhEvent::IssueLabeled {
+          if trim_range_empty(text, false) || units_over(text, 0, usize(len(text)), 100) || has_control(text, 0, usize(len(text)), false) {
+            return GithubCheck::BaseBranchLength;
+          }
+        }
+      }
+    },
+    None => {}
+  }
+  if branch_set {
+    if event == GhEvent::IssueLabeled { return GithubCheck::BaseBranchPrOnly; }
+    if branch_bad { return GithubCheck::BaseBranchLength; }
+  }
+  if event == GhEvent::IssueLabeled {
+    let n: usize = usize(len(labels));
+    if labels_kind != Field::List || n < 1 || n > 10 { return GithubCheck::LabelsCount; }
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && n == usize(len(labels))
+      decreases n - i
+    {
+      if label_bad(vec_get::<String>(labels, i)) { return GithubCheck::LabelLength; }
+      i = i + 1;
+    }
+  } else if labels_kind == Field::NotArray || (labels_kind == Field::List && len(labels) != 0) {
+    return GithubCheck::LabelsIssueOnly;
+  }
+  if authors_kind != Field::Missing {
+    let n: usize = usize(len(authors));
+    if authors_kind != Field::List || n > 20 { return GithubCheck::ActorsCount; }
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n && n == usize(len(authors))
+      decreases n - i
+    {
+      if !trimmed_login_ok(vec_get::<String>(authors, i)) { return GithubCheck::ActorLogin; }
+      i = i + 1;
+    }
+  }
+  if drafts != Flag::Missing && drafts != Flag::False && (drafts != Flag::True || event != GhEvent::PrOpened) {
+    return GithubCheck::DraftPrOpenedOnly;
+  }
+  if anyone != Flag::Missing && anyone != Flag::False && anyone != Flag::True { return GithubCheck::AnyoneInvalid; }
+  return GithubCheck::Good;
+}
+
+// ---- checkScheduleStop 548-569 (SCHEDULE_STOP_RUNS_MAX :32, SCHEDULE_STOP_WHEN_MAX :33). The host reads the fields:
+// `max_runs` is Some only for an integer number (`max_bad` for any other present value), `until_ms` is the host's
+// Date.parse / onceMs result (None when unparseable) and `has_until` says the field is present, `when` is the
+// NFC-normalized string (Some("") for a present non-string).
+pub fn check_stop(raw: Raw, max_runs: Option<i64>, max_bad: bool, has_until: bool, until_ms: Option<i64>,
+                  when: Option<String>) -> StopCheck
+{
+  match raw {
+    Raw::Absent => { return StopCheck::Empty; },
+    Raw::Bad => { return StopCheck::Shape; },
+    Raw::Object => {}
+  }
+  let mut any: bool = false;
+  if max_bad { return StopCheck::Runs; }
+  match max_runs {
+    Some(r) => {
+      if r < 1 || r > 999 { return StopCheck::Runs; }
+      any = true;
+    },
+    None => {}
+  }
+  if has_until {
+    match until_ms {
+      Some(u) => { any = true; },
+      None => { return StopCheck::Until; }
+    }
+  }
+  match when {
+    Some(text) => {
+      // [\u0000-\u0008\u000b-\u001f\u007f-\u009f\u2028\u2029] become spaces, then trim: a replaced control is one unit
+      // before and after, so the length is the unit count of the range left after trimming both kinds (wide).
+      if trim_range_empty(text, true) || trim_over(text, true, 500) { return StopCheck::When; }
+      any = true;
+    },
+    None => {}
+  }
+  if any { return StopCheck::Good; }
+  return StopCheck::Empty;
+}
+
+// ---- sameChatUsable 540-546: the host passes the session flags.
+pub fn same_chat_usable(has_session: bool, temporary: bool, terminal: bool, run_as: bool, settings_assistant: bool,
+                        foreign: bool) -> bool {
+  return has_session && !temporary && !terminal && !run_as && !settings_assistant && !foreign;
+}
+
+// ---- scheduleDoneReason 571-575 (`done` is `item.done === true`, `repeat_once` is `item.repeat.kind === 'once'`).
+pub fn done_reason(done: bool, reason: DoneReason, repeat_once: bool) -> DoneReason {
+  if reason != DoneReason::Open { return reason; }
+  if done && repeat_once { return DoneReason::Once; }
+  return DoneReason::Open;
+}
+
+// ---- untilPassed 577-583: `until_ms` is Date.parse(stop.until) when the string is non-empty and finite, else None.
+pub fn until_passed(until_ms: Option<i64>, now: i64) -> bool {
+  match until_ms {
+    Some(at) => { return now >= at; },
+    None => { return false; }
+  }
+}
+
+// ---- trimRuns 705-709: keep the first 30; a live run past that replaces the 30th.
+pub fn trim_runs(runs: Vec<Run>) -> Vec<Run> ! alloc
+  requires len(runs) <= 100000
+{
+  let n: usize = usize(len(runs));
+  let mut live: usize = n;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && live <= n && n == usize(len(runs))
+    decreases n - i
+  {
+    if vec_get::<Run>(runs, i).live && live == n { live = i; }
+    i = i + 1;
+  }
+  let mut keep: usize = n;
+  if keep > 30 { keep = 30; }
+  let mut out: Vec<Run> = vec_new::<Run>();
+  vec_reserve::<Run>(inout out, i64(keep));
+  let mut j: usize = 0;
+  let mut stop: usize = keep;
+  if live >= 30 && live < n { stop = 29; }
+  while j < stop
+    invariant j <= stop && stop <= keep && keep <= n && n == usize(len(runs)) && len(out) == i64(j)
+    decreases stop - j
+  {
+    out = vec_push::<Run>(move out, Run { id: vec_get::<Run>(runs, j).id, live: vec_get::<Run>(runs, j).live });
+    j = j + 1;
+  }
+  if live >= 30 && live < n {
+    out = vec_push::<Run>(move out, Run { id: vec_get::<Run>(runs, live).id, live: vec_get::<Run>(runs, live).live });
+  }
+  return move out;
+}
