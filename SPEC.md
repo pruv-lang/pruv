@@ -2647,8 +2647,9 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (as hand Rust's `pub fn match_events(..) -> MatchOutput`). Both backends return it by value: rs/rust with ordinary Rust fields,
   rs/llvm as one native R-6p-21 record written through the final `out` pointer that the binding adopts without a copy
   (`PruvOwned<..>` fields, R-6p-14). No new check, layout or syntax: R-6p-21 already gives parameters and results this layout.
-  An `Option<Vec<S>>` field stays `type/entry_signature` (R-6e-31a). A growable `inout Vec<T>` entry parameter is not part of this
-  rule (an inout Vec parameter cannot be reassigned as a whole, so `vec_push` cannot grow it). Test: [accept](tests/spec/r6f_21_vec_result_record.pruv).
+  An `Option<Vec<S>>` field stays rejected (`type/foreign_owned_type`: a collection is not a type argument). A growable `inout Vec<T>`
+  entry parameter is not part of this rule and stays `type/entry_signature` (an inout Vec parameter cannot be reassigned as a whole,
+  so `vec_push` cannot grow it). Tests: [accept](tests/spec/r6f_21_vec_result_record.pruv), [reject](tests/spec/r6f_21_inout_vec_param.pruv).
 - R-6f-20 **Sealed records.** `sealed struct S` (optionally preceded by `pub`) is a non-generic LG16 struct.
   Its fields may be plain scalars, `String`, `Option<String>`, arrays of i64, u8 or bool, or vectors of i64, bool or String.
   Only Pruv constructs values. Both Rust host interfaces expose private fields and derive only Clone and Debug.
