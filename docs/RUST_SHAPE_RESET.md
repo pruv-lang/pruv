@@ -731,6 +731,7 @@ Tightened after the debate (`0d3535db`):
 - e93 (2026-12-07): LMAP-QM..QY ports (QM/QN/QO reshaped, QP customskills, QQ pagegates, QR reapstart, QT claudeframe, QU commentgate, QV delrowkeep, QW phoneview, QX treelines, QY agentdl). Commentgate, delrowkeep, treelines and agentdl keep HAND-only parts behind entry ABI gaps (borrowed records and results, wide-int type args, enum/record collections); GAPFIX-6/7 close them, then re-port. Mac smoke cells over 1.0x are owed to PC remeasure.
 - e94 (2026-12-07): merged LMAP-QS handoffbuild, LMAP-QZ docstate, LMAP-RA themeratio, LMAP-RB voicepick (keep_piece/language on `chars()`), LMAP-RC expirytext, LMAP-RD guidesteps, LMAP-RE wsmutate ports with judges and mutants; over-1.0x smoke cells and entry gaps recorded as gap rows (GAP-LLVM-3 literal memcmp, missing `char_indices`, `usize` payload enums, string-literal `match`).
 - e95 (2026-12-07): merged LMAP-RF taskopsgate, RG linkline, RH policydiff, RI limitchip (in-place compaction, allocs 1.0x), RJ enginerow, RK approvalcard ports, and the RC expirytext next_text_change representation fix; remaining over-1.0x cells and entry gaps (record-Vec swap / sort_by closure, f64 on rs/llvm, `Vec<RoleId>` result fields) recorded as gap rows.
+- e96 (2026-12-07): GAPFIX-3 step A (R-6p-21 entry records with enum / Option / Vec / [u8] fields), GAP-LLVM-3 (constant-length literal string_eq on rs/llvm), LMAP-RO frameorigin, RP suspendblock, RQ loginorigin ports.
 
 ## 9. Toward replacing Lair
 

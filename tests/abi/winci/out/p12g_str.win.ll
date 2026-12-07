@@ -340,16 +340,14 @@ start:
   %t3 = extractvalue { ptr, i64, i64 } %t1, 1
   %t4 = extractvalue { ptr, i64, i64 } %t1, 2
   %t5 = icmp eq i64 %t3, 9
-  %t6 = icmp ne i64 %t3, 0
-  %t7 = and i1 %t5, %t6
-  br i1 %t7, label %strcmp.1, label %strdone.2
+  br i1 %t5, label %strcmp.1, label %strdone.2
 strcmp.1:
-  %t8 = call i32 @memcmp(ptr %t2, ptr @.str.4, i64 %t3)
-  %t9 = icmp eq i32 %t8, 0
+  %t6 = call i32 @memcmp(ptr %t2, ptr @.str.4, i64 9)
+  %t7 = icmp eq i32 %t6, 0
   br label %strdone.2
 strdone.2:
-  %t10 = phi i1 [%t5, %start], [%t9, %strcmp.1]
-  ret i1 %t10
+  %t8 = phi i1 [%t5, %start], [%t7, %strcmp.1]
+  ret i1 %t8
 }
 
 define i64 @pruv_abi_matches_text(ptr %a.s) {
