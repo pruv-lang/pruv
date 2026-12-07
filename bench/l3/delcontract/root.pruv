@@ -1,0 +1,555 @@
+// LMAP-TO: Lair src/backend/delegation/contract.ts (0e7fe6e4b) contract decisions. Hand Rust (hand/delcontract.rs) has the same
+// types, fns and loops. Texts are UTF-8 `str`; JS lengths are UTF-16 units counted from the bytes. The host formats every text.
+pub enum ContractErr { BadInput, BadDone, BadReturns }
+pub struct DoneArg { given: bool, is_list: bool, all_strings: bool, items: Vec<String> }
+pub struct RetArg { given: bool, is_string: bool, text: String }
+pub struct ContractOut { error: Option<ContractErr>, done: Vec<String>, from_input: bool, returns: Option<String> }
+pub enum ShellKind { NoShell, HasShell }
+pub enum MethodLine { NoShell, ShellLine, FinishShell, Parallel }
+pub struct MLine { line: MethodLine }
+pub enum FinishLine { All, NoShell, ShellLine, Shell, Parallel, Partial, Scope }
+pub struct FLine { line: FinishLine }
+pub enum TaskMode { Research, Generate, Check, Write }
+pub enum Part { Carry, Baseline, Task, WriteConditions, DoneList, ReturnsText, Goal, Scope, DoneNone, ReturnsDefault, Finish, ReportHow }
+pub struct PartRow { part: Part }
+pub struct CarryText {
+  carry_head: String, outcome_line: String, summary_label: String, missing_label: String, evidence_label: String,
+  no_format: String, body_label: String, not_full: String, priority: String,
+}
+pub struct Miss { item: String, reason: String }
+pub struct Report { structured: bool, summary: String, missing: Vec<Miss>, evidence: Vec<String> }
+pub enum Outcome { Done, Partial, Blocked, Empty, Unstructured }
+pub struct MissIn { ok: bool, item: String, reason: Option<String> }
+pub struct LastReport { ok: bool, issues: bool, missing: Vec<MissIn> }
+pub struct ReportLine { unstructured: bool, issues: bool, missing: Vec<String> }
+pub enum Rule { AllDone, NotDone }
+pub struct OutSlot { set: bool, outcome: Outcome }
+pub struct RemItem { id: String, command: bool, count: Option<i64> }
+pub struct RemLine { prefix: String, left: i64 }
+
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// A borrowed view of a text field.
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+// Append a text (also a String field read through vec_get, which `string_push_str` cannot take).
+fn app(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 100000000000 && len(s) <= 100000000000
+  ensures len(result) == len(out) + len(s)
+{
+  return string_push_str(move out, s);
+}
+
+// text.slice(0, n): the first n UTF-16 units. A cut inside a surrogate pair gives U+FFFD (KD-TO1).
+fn slice_units(text: str, n: usize) -> String ! alloc
+  requires len(text) <= 1000000
+  ensures len(result) <= len(text) + 3
+{
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text) && used < n
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == n { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  return move out;
+}
+
+fn refusal(error: ContractErr) -> ContractOut ! alloc
+{
+  return ContractOut { error: Some(error), done: vec_new::<String>(), from_input: false, returns: None };
+}
+
+fn push_trimmed(take list: Vec<String>, s: str) -> Vec<String> ! alloc
+  requires len(list) <= 100000 && len(s) <= 100000000
+  ensures len(result) <= len(list) + 1
+{
+  let mut out: Vec<String> = move list;
+  let t: ref str = trimmed(s);
+  if len(t) > 0 { out = vec_push::<String>(move out, own(t)); }
+  return move out;
+}
+
+// parseContractInput: command refuses done / returns; done is a string list (trimmed, empties dropped, at most 5 items of 200
+// units); returns is a string of at most 300 units after trim.
+pub fn parse_contract_input(command: bool, done: DoneArg, returns: RetArg) -> ContractOut ! alloc
+  requires len(done.items) <= 100000
+{
+  if command && (done.given || returns.given) { return refusal(ContractErr::BadInput); }
+  let mut list: Vec<String> = vec_new::<String>();
+  if done.given {
+    if !done.is_list || !done.all_strings { return refusal(ContractErr::BadDone); }
+    let mut i: usize = 0;
+    while i < len(done.items)
+      invariant i <= len(done.items) && len(list) <= i
+      decreases len(done.items) - i
+    {
+      if len(vec_get::<String>(done.items, i)) > 1000000 { return refusal(ContractErr::BadDone); }
+      list = push_trimmed(move list, vec_get::<String>(done.items, i));
+      i = i + 1;
+    }
+    if len(list) > 5 { return refusal(ContractErr::BadDone); }
+    let mut j: usize = 0;
+    while j < len(list)
+      invariant j <= len(list)
+      decreases len(list) - j
+    {
+      if units(vec_get::<String>(list, j)) > 200 { return refusal(ContractErr::BadDone); }
+      j = j + 1;
+    }
+  }
+  let mut kept: Option<String> = None;
+  if returns.given {
+    if !returns.is_string { return refusal(ContractErr::BadReturns); }
+    let t: ref str = trimmed(returns.text);
+    if units(t) > 300 { return refusal(ContractErr::BadReturns); }
+    if len(t) > 0 { kept = Some(own(t)); }
+  }
+  let any: bool = len(list) > 0;
+  return ContractOut { error: None, done: move list, from_input: any, returns: move kept };
+}
+
+// methodLines: no shell -> finishNoShell; else the shell line (when the host has one) and finishShell; files -> finishParallel.
+pub fn method_lines(shell: ShellKind, shell_line: bool, files: bool) -> Vec<MLine> ! alloc
+{
+  let mut lines: Vec<MLine> = vec_new::<MLine>();
+  match shell {
+    ShellKind::NoShell => { lines = vec_push::<MLine>(move lines, MLine { line: MethodLine::NoShell }); },
+    ShellKind::HasShell => {
+      if shell_line { lines = vec_push::<MLine>(move lines, MLine { line: MethodLine::ShellLine }); }
+      lines = vec_push::<MLine>(move lines, MLine { line: MethodLine::FinishShell });
+    },
+  }
+  if files { lines = vec_push::<MLine>(move lines, MLine { line: MethodLine::Parallel }); }
+  return move lines;
+}
+
+// The finish list of workerTask: finishAll, the method lines (not for generate or without capabilities), finishPartial, finishScope.
+pub fn finish_lines(generate: bool, has_caps: bool, shell: ShellKind, shell_line: bool, files: bool) -> Vec<FLine> ! alloc
+{
+  let mut lines: Vec<FLine> = vec_new::<FLine>();
+  lines = vec_push::<FLine>(move lines, FLine { line: FinishLine::All });
+  if !generate && has_caps {
+    match shell {
+      ShellKind::NoShell => { lines = vec_push::<FLine>(move lines, FLine { line: FinishLine::NoShell }); },
+      ShellKind::HasShell => {
+        if shell_line { lines = vec_push::<FLine>(move lines, FLine { line: FinishLine::ShellLine }); }
+        lines = vec_push::<FLine>(move lines, FLine { line: FinishLine::Shell });
+      },
+    }
+    if files { lines = vec_push::<FLine>(move lines, FLine { line: FinishLine::Parallel }); }
+  }
+  lines = vec_push::<FLine>(move lines, FLine { line: FinishLine::Partial });
+  lines = vec_push::<FLine>(move lines, FLine { line: FinishLine::Scope });
+  return move lines;
+}
+
+// workerTask part order. Write: reference parts + task (+ write conditions, done, returns when either exists).
+// Others: reference parts, goal, scope (not generate, folder given), done, returns, finish, report how.
+pub fn task_parts(mode: TaskMode, done_any: bool, has_returns: bool, has_folder: bool, has_carry: bool, has_baseline: bool) -> Vec<PartRow> ! alloc
+{
+  let mut parts: Vec<PartRow> = vec_new::<PartRow>();
+  if has_carry { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::Carry }); }
+  if has_baseline { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::Baseline }); }
+  if mode == TaskMode::Write {
+    parts = vec_push::<PartRow>(move parts, PartRow { part: Part::Task });
+    if done_any || has_returns {
+      parts = vec_push::<PartRow>(move parts, PartRow { part: Part::WriteConditions });
+      if done_any { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::DoneList }); }
+      if has_returns { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::ReturnsText }); }
+    }
+    return move parts;
+  }
+  parts = vec_push::<PartRow>(move parts, PartRow { part: Part::Goal });
+  if mode != TaskMode::Generate && has_folder { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::Scope }); }
+  if done_any { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::DoneList }); }
+  else { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::DoneNone }); }
+  if has_returns { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::ReturnsText }); }
+  else { parts = vec_push::<PartRow>(move parts, PartRow { part: Part::ReturnsDefault }); }
+  parts = vec_push::<PartRow>(move parts, PartRow { part: Part::Finish });
+  parts = vec_push::<PartRow>(move parts, PartRow { part: Part::ReportHow });
+  return move parts;
+}
+
+// The missing list lines: label, then "n) item — reason" per entry (entries over 100000 bytes are out of range and skipped).
+fn miss_block(take out: String, label: str, r: Report) -> String ! alloc
+  requires len(out) <= 1000000 && len(label) <= 100000 && len(r.missing) <= 10000
+  ensures len(result) <= len(r.missing) * 300000 + len(out) + 200000
+{
+  let mut o: String = app(move out, "\n");
+  o = app(move o, label);
+  o = app(move o, ":");
+  let mut i: usize = 0;
+  while i < len(r.missing)
+    invariant i <= len(r.missing) && len(o) <= i * 300000 + len(out) + 100002
+    decreases len(r.missing) - i
+  {
+    if len(vec_get::<Miss>(r.missing, i).item) <= 100000 && len(vec_get::<Miss>(r.missing, i).reason) <= 100000 {
+      o = app(move o, "\n");
+      o = string_push_int(move o, i64(i + 1));
+      o = app(move o, ") ");
+      o = app(move o, vec_get::<Miss>(r.missing, i).item);
+      if len(vec_get::<Miss>(r.missing, i).reason) > 0 {
+        o = app(move o, " — ");
+        o = app(move o, vec_get::<Miss>(r.missing, i).reason);
+      }
+    }
+    i = i + 1;
+  }
+  return move o;
+}
+
+// The evidence lines: label, then "- entry" for the first ev entries (entries over 100000 bytes are skipped).
+fn ev_block(take out: String, label: str, r: Report, ev: usize) -> String ! alloc
+  requires len(out) <= 4000000000 && len(label) <= 100000 && len(r.evidence) <= 10000 && ev <= len(r.evidence)
+  ensures len(result) <= ev * 100010 + len(out) + 200000
+{
+  let mut o: String = app(move out, "\n");
+  o = app(move o, label);
+  o = app(move o, ":");
+  let mut k: usize = 0;
+  while k < ev
+    invariant k <= ev && len(o) <= k * 100010 + len(out) + 100002
+    decreases ev - k
+  {
+    if len(vec_get::<String>(r.evidence, k)) <= 100000 {
+      o = app(move o, "\n- ");
+      o = app(move o, vec_get::<String>(r.evidence, k));
+    }
+    k = k + 1;
+  }
+  return move o;
+}
+
+// One render of the carry text with the current body / evidence / summary sizes.
+fn render(t: CarryText, r: Report, body: str, body_units: usize, bl: usize, ev: usize, sl: usize) -> String ! alloc
+  requires len(body) <= 1000000 && len(r.summary) <= 100000 && len(r.missing) <= 10000 && len(r.evidence) <= 10000 && ev <= len(r.evidence)
+  requires len(t.carry_head) <= 100000 && len(t.outcome_line) <= 100000 && len(t.summary_label) <= 100000 && len(t.missing_label) <= 100000
+  requires len(t.evidence_label) <= 100000 && len(t.no_format) <= 100000 && len(t.body_label) <= 100000 && len(t.not_full) <= 100000
+  requires len(t.priority) <= 100000
+{
+  let mut out: String = own(view(t.carry_head));
+  if r.structured {
+    out = app(move out, "\n");
+    out = app(move out, view(t.outcome_line));
+    if sl > 0 {
+      out = app(move out, "\n");
+      out = app(move out, view(t.summary_label));
+      out = app(move out, ": ");
+      let part: String = slice_units(view(r.summary), sl);
+      out = app(move out, view(part));
+    }
+    if len(r.missing) > 0 { out = miss_block(move out, view(t.missing_label), r); }
+    if ev > 0 { out = ev_block(move out, view(t.evidence_label), r, ev); }
+  } else {
+    out = app(move out, "\n");
+    out = app(move out, view(t.no_format));
+  }
+  if bl > 0 {
+    out = app(move out, "\n");
+    out = app(move out, view(t.body_label));
+    out = app(move out, ":\n");
+    let part: String = slice_units(body, bl);
+    out = app(move out, view(part));
+    if bl < body_units {
+      out = app(move out, "\n");
+      out = app(move out, view(t.not_full));
+    }
+  }
+  out = app(move out, "\n");
+  out = app(move out, view(t.priority));
+  return move out;
+}
+
+// carryReport: shrink body, then evidence, then summary until the text is at most 6000 UTF-16 units; the missing list stays whole.
+pub fn carry_report(text: CarryText, report: Report, body: str) -> String ! alloc
+  requires len(body) <= 1000000 && len(report.summary) <= 100000 && len(report.missing) <= 10000 && len(report.evidence) <= 10000
+  requires len(text.carry_head) <= 100000 && len(text.outcome_line) <= 100000 && len(text.summary_label) <= 100000 && len(text.missing_label) <= 100000
+  requires len(text.evidence_label) <= 100000 && len(text.no_format) <= 100000 && len(text.body_label) <= 100000 && len(text.not_full) <= 100000
+  requires len(text.priority) <= 100000
+{
+  let body_units: usize = units(body);
+  let mut bl: usize = body_units;
+  if bl > 4000 { bl = 4000; }
+  let mut ev: usize = 0;
+  let mut sl: usize = 0;
+  if report.structured { ev = len(report.evidence); sl = units(view(report.summary)); }
+  let mut out: String = render(text, report, body, body_units, bl, ev, sl);
+  let mut n: usize = units(view(out));
+  while n > 6000 && bl > 0
+    invariant bl <= 4000
+    decreases bl
+  {
+    let over: usize = n - 6000;
+    if over >= bl { bl = 0; } else { bl = bl - over; }
+    out = render(text, report, body, body_units, bl, ev, sl);
+    n = units(view(out));
+  }
+  while n > 6000 && ev > 0
+    invariant ev <= len(report.evidence)
+    decreases ev
+  {
+    ev = ev - 1;
+    out = render(text, report, body, body_units, bl, ev, sl);
+    n = units(view(out));
+  }
+  while n > 6000 && sl > 0
+    invariant sl <= 200000
+    decreases sl
+  {
+    let over: usize = n - 6000;
+    if over >= sl { sl = 0; } else { sl = sl - over; }
+    out = render(text, report, body, body_units, bl, ev, sl);
+    n = units(view(out));
+  }
+  return move out;
+}
+
+// reportLines: unstructured -> the unstructured line; only done / partial / blocked with a last run report give a line.
+pub fn report_lines(outcome: Option<Outcome>, runs: usize, last: LastReport) -> Option<ReportLine> ! alloc
+  requires len(last.missing) <= 100000
+{
+  match outcome {
+    None => { return None; },
+    Some(o) => {
+      if o == Outcome::Unstructured {
+        return Some(ReportLine { unstructured: true, issues: false, missing: vec_new::<String>() });
+      }
+      if o == Outcome::Empty { return None; }
+      if runs == 0 || !last.ok { return None; }
+      let mut missing: Vec<String> = vec_new::<String>();
+      let mut i: usize = 0;
+      while i < len(last.missing)
+        invariant i <= len(last.missing) && len(missing) <= i
+        decreases len(last.missing) - i
+      {
+        if vec_get::<MissIn>(last.missing, i).ok && len(vec_get::<MissIn>(last.missing, i).item) <= 100000 {
+          let mut line: String = string_new();
+          line = string_push_int(move line, i64(len(missing) + 1));
+          line = app(move line, ") ");
+          line = app(move line, vec_get::<MissIn>(last.missing, i).item);
+          match vec_get::<MissIn>(last.missing, i).reason {
+            Some(reason) => {
+              if len(reason) > 0 && len(reason) <= 100000 {
+                line = app(move line, " — ");
+                line = app(move line, view(reason));
+              }
+            },
+            None => {},
+          }
+          missing = vec_push::<String>(move missing, move line);
+        }
+        i = i + 1;
+      }
+      return Some(ReportLine { unstructured: false, issues: last.issues, missing: move missing });
+    },
+  }
+}
+
+// receivingRule: none for an empty list; every slot a done outcome -> allDone, else notDone.
+pub fn receiving_rule(outcomes: Vec<OutSlot>) -> Option<Rule>
+  requires len(outcomes) <= 1000000
+{
+  if len(outcomes) == 0 { return None; }
+  let mut all: bool = true;
+  let mut i: usize = 0;
+  while i < len(outcomes)
+    invariant i <= len(outcomes)
+    decreases len(outcomes) - i
+  {
+    if !vec_get::<OutSlot>(outcomes, i).set || vec_get::<OutSlot>(outcomes, i).outcome != Outcome::Done { all = false; }
+    i = i + 1;
+  }
+  if all { return Some(Rule::AllDone); }
+  return Some(Rule::NotDone);
+}
+
+// followupChainLine gate: a follow-up delegation shows its count (default 1).
+pub fn followup_chain(has_of: bool, count: Option<i64>) -> Option<i64>
+{
+  if !has_of { return None; }
+  match count {
+    Some(c) => { return Some(c); },
+    None => { return Some(1); },
+  }
+}
+
+// remainingFollowups (bench/l3/followline, same rule): command mode 0, else max(0, 2 - count).
+pub fn remaining_followups(command: bool, count: Option<i64>) -> i64
+{
+  if command { return 0; }
+  let mut used: i64 = 0;
+  match count {
+    Some(c) => { used = c; },
+    None => {},
+  }
+  if used >= 2 { return 0; }
+  if used <= -9223372036854775805 { return 9223372036854775807; }
+  return 2 - used;
+}
+
+// remainingLines: the first 8 UTF-16 units of the id and the remaining count.
+pub fn remaining_lines(items: Vec<RemItem>) -> Vec<RemLine> ! alloc
+  requires len(items) <= 100000
+{
+  let mut out: Vec<RemLine> = vec_new::<RemLine>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i
+    decreases len(items) - i
+  {
+    if len(vec_get::<RemItem>(items, i).id) <= 1000000 {
+      out = vec_push::<RemLine>(move out, RemLine {
+        prefix: slice_units(vec_get::<RemItem>(items, i).id, 8),
+        left: remaining_followups(vec_get::<RemItem>(items, i).command, vec_get::<RemItem>(items, i).count),
+      });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// stillRunningLines minutes: unreadable start -> 0, else floor((now - started) / 60000), at least 0.
+pub fn still_running_minutes(created: Option<i64>, now: i64) -> i64
+  requires now >= -4500000000000000 && now <= 4500000000000000
+  requires is_some(created) ==> some_val(created) >= -4500000000000000 && some_val(created) <= 4500000000000000
+{
+  match created {
+    None => { return 0; },
+    Some(started) => {
+      if now <= started { return 0; }
+      return (now - started) / 60000;
+    },
+  }
+}
