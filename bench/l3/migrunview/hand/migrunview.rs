@@ -44,6 +44,7 @@ pub struct TargetFacts {
 
 #[derive(Clone, Copy)]
 pub struct RunItem {
+    pub seq: u32,
     pub kind: ItemKind,
     pub state: ItemState,
     pub outcome: Option<Outcome>,
@@ -278,6 +279,8 @@ fn result_heading(run: RunFacts, moved: u32) -> Heading {
 }
 
 pub fn result_plan(items: &[RunItem], run: RunFacts) -> ResultPlan {
+    let mut items = items.to_vec();
+    items.sort_by_key(|item| item.seq);
     let mut cards = Vec::new();
     let mut undo_list = Vec::new();
     let mut omitted = 0;

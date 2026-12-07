@@ -9,7 +9,7 @@ const read = path => JSON.parse(readFileSync(path, 'utf8'));
 const hex = value => 's' + Buffer.from(value ?? '', 'utf8').toString('hex');
 const bit = value => Number(Boolean(value));
 const packItems = items => [items.length, ...items.flatMap(item => [
-  item.kind, item.state, item.outcome ?? '-', bit(item.omittedBefore),
+  item.seq, item.kind, item.state, item.outcome ?? '-', bit(item.omittedBefore),
   item.undo ?? '-', bit(item.copyLeft),
 ])];
 
@@ -100,7 +100,6 @@ function loadOracle(pinPath, copy) {
     MIGRATE_ROW_SELECTOR: '',
   });
 
-  const indexed = list => list.map((item, index) => ({ ...item, seq: 3 * index + 1, index }));
   return function expected([name, value, items]) {
     current = value;
     keyArgs.clear();
@@ -121,16 +120,19 @@ function loadOracle(pinPath, copy) {
       }
       case 'need_reason': return api.needText(value);
       case 'fail_reason': return api.failText(value);
-      case 'done_folders': return String(api.planner(indexed(value), {}).doneFolders());
+      case 'done_folders': return String(api.planner(value, {}).doneFolders());
       case 'result_plan': {
         const { cardGroups, cardOmitted, undoneItems, skippedItems, result } =
-          api.planner(indexed(items), value).plan();
+          api.planner(items, value).plan();
+        // Translate oracle row identities into the positions returned by ResultPlan.
+        const rank = new Map([...items].sort((a, b) => a.seq - b.seq)
+          .map((item, index) => [item.seq, index]));
         const cards = Object.entries(cardGroups)
           .filter(([id]) => id !== 'undo')
-          .flatMap(([id, rows]) => rows.map(({ index }) => ({ id, index })))
+          .flatMap(([id, rows]) => rows.map(({ seq }) => ({ id, index: rank.get(seq) })))
           .sort((a, b) => a.index - b.index)
           .map(({ id, index }) => id + ':' + index).join(',');
-        const undoList = cardGroups.undo.map(({ index }) => 'undo:' + index).join(',');
+        const undoList = cardGroups.undo.map(({ seq }) => 'undo:' + rank.get(seq)).join(',');
         const head = result.children[0];
         const key = head.children[0].text;
         const args = keyArgs.get(key);
