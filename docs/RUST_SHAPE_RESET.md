@@ -752,3 +752,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e110 (2026-12-08): PERFDEBT-2 typed-entry root checks (LLVMSLOW-C1) and LLVM sort ping-pong merge.
 - e111 (2026-12-08): LMAP-TL/TM restartblock and attnrows ports.
 - e112 (2026-12-08): LMAP-TN/TO phonetext and delcontract ports.
+- e113 (2026-12-08): LMAP-TP/TQ regview and regcheck, LMAP-TR/TS delapply and delstate ports; REMEAS-16 bench harness fixes.
