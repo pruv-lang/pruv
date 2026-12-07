@@ -70,6 +70,32 @@ int main(int argc, char **argv) {
         pruv_abi_two_rows(vecs);
         return 1;
     }
+    // GAPFIX-3C: nested labels of the two taken row vectors overlap at different starts (both component orders)
+    if (!strcmp(mode, "inner_fwd") || !strcmp(mode, "inner_rev")) {
+        pruv_owned_v1 vecs[2], blk = {pruv_owned_alloc_v1(8,1,1), 8, 8};
+        memset(blk.data, 'a', 8);
+        int rev = !strcmp(mode, "inner_rev");
+        for (int i = 0; i < 2; ++i) {
+            vecs[i] = (pruv_owned_v1){pruv_owned_alloc_v1(1,sizeof(pruv_element_Row),8), 1, 1};
+            int low = (i == 0) != rev;
+            *(pruv_element_Row *)vecs[i].data = (pruv_element_Row){1, {(char *)blk.data + (low ? 0 : 2), 4, 4}};
+        }
+        pruv_abi_two_rows(vecs);
+        return 1;
+    }
+    // GAPFIX-3C: many rows with disjoint labels interleaved between the two vectors are accepted
+    if (!strcmp(mode, "large")) {
+        enum { N = 20000 };
+        pruv_owned_v1 vecs[2];
+        for (int i = 0; i < 2; ++i) vecs[i] = (pruv_owned_v1){pruv_owned_alloc_v1(N,sizeof(pruv_element_Row),8), N, N};
+        for (int k = 0; k < N; ++k) for (int i = 0; i < 2; ++i) {
+            pruv_owned_v1 label = {pruv_owned_alloc_v1(1,1,1), 1, 1};
+            *(char *)label.data = 'a';
+            ((pruv_element_Row *)vecs[i].data)[k] = (pruv_element_Row){1, label};
+        }
+        assert(pruv_abi_two_rows(vecs) == N);
+        return 0;
+    }
     if (!strncmp(mode, "row_", 4)) {
         Rows rows = {{pruv_owned_alloc_v1(1,sizeof(pruv_element_Row),8), 1, 1},
                      {pruv_owned_alloc_v1(2,1,1), 1, 2}}, result;

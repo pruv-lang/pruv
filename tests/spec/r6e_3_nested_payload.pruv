@@ -1,4 +1,4 @@
-// spec: R-6e-3 reject
+// spec: R-6e-3 accept
 struct Record { hits: i64, log: Vec<i64> }
 struct Shelf { items: Vec<Record> }
 

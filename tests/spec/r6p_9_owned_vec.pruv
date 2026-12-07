@@ -1,4 +1,4 @@
-// spec: R-6p-9 R-6e-22 R-6f-1 R-6p-14 reject
+// spec: R-6p-9 R-6e-22 R-6f-1 R-6p-14 accept
 pub struct Child { n: i64 }
 pub struct Item { children: Vec<Child> }
 pub fn keep(take a: Vec<Item>) -> Vec<Item> { return move a; }

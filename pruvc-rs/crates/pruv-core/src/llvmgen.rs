@@ -2153,6 +2153,10 @@ pub struct Mod {
     /// some host wrapper of an inout entry calls @pruv_overlap (module gets DECLS_OVERLAP)
     pub overlap: bool,
     pub record_checks: bool,
+    /// GAPFIX-3C: a tuple entry calls @pruv_nested_overlap_v1 (module declares it)
+    pub nested_overlap: bool,
+    /// GAPFIX-3C: a record entry calls @pruv_region_push_v1 / @pruv_region_check_v1
+    pub region_check: bool,
     /// P3-S1: the stack plan (set by gen_llvm; empty = every array on the heap)
     pub stack: crate::emit_common::BufferStackPlan,
     /// P3-S1: some stack array calls @pruv_fill_v2
@@ -2240,6 +2244,8 @@ impl Mod {
             shrink: false,
             overlap: false,
             record_checks: false,
+            nested_overlap: false,
+            region_check: false,
             stack: crate::emit_common::BufferStackPlan::default(),
             fill: false,
             alloc_narrow: false,
@@ -14753,7 +14759,7 @@ fn gen_llvm_body(
     let alloc_narrow = narrowed || m.alloc_narrow;
     let memmove = chunks.iter().any(|chunk| chunk.contains("call void @llvm.memmove.p0.p0.i64("));
     let mut ir = format!(
-        "{}{}\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{}",
+        "{}{}\n{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}{}\n{}",
         if target == AbiTarget::WinX64 { WIN_X64_HEADER } else { "" },
         m.render_strings(),
         type_defs(&tt) + &if m.u16_map { U16_MAP_TYPES.to_string() } else { String::new() }
@@ -14790,6 +14796,8 @@ fn gen_llvm_body(
         m.bswap.iter().map(|w| format!("declare i{w} @llvm.bswap.i{w}(i{w})\n", w = w)).collect::<String>(),
         if m.shrink { "declare ptr @pruv_shrink_v2(ptr, i64, i64, i64, i64) nounwind\n" } else { "" },
         if m.overlap { DECLS_OVERLAP } else { "" },
+        if m.nested_overlap { "declare i32 @pruv_nested_overlap_v1(ptr, i64)\n" } else { "" },
+        if m.region_check { "declare void @pruv_region_push_v1(ptr, ptr, i64, i64, i64)\ndeclare i32 @pruv_region_check_v1(ptr)\n" } else { "" },
         if m.fill { "declare void @pruv_fill_v2(ptr nocapture, i64, i64, i64) nounwind\n" } else { "" },
         if m.tail_i64 { DECLS_TAIL } else { "" },
         if m.tail_u8 { DECLS_TAIL_U8 } else { "" },

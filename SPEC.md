@@ -1060,6 +1060,9 @@ fn tree_count(t: Tree) -> i64
   `source: [u8]` and `tape: [i64]` is a `Vec` element; on LLVM the element drop of R-6e-22 frees both buffers).
   `[bool]` and `str` fields still do not make an owned aggregate (`type/foreign_owned_type`): L-gaps 13 widened
   the field set only by the integer buffers a parsed document needs, and admitting the other two is a separate row.
+  R-6p-21 (GAPFIX-3) admits an owned aggregate that holds a `Vec` of another owned aggregate (`Vec<Shelf>` where `Shelf`
+  has `Vec<Record>` and `Record` has `Vec<i64>`) as a vector element and entry parameter on both backends; it no longer is `type/foreign_owned_type`
+  ([accept](tests/spec/r6e_3_nested_payload.pruv), [`[bool]` field reject](tests/spec/r6e_3_reject_bool_buffer_field.pruv)).
   A `vec_get::<S>(v, i).f` read of a collection or buffer field borrows it (Rust `&v[i].f`), and
   `vec_get::<S>(v, i)` or a field path of it is also a read-only call argument (borrowed in place, Rust `&v[i]` or
   `&(*v.get_unchecked(i)).f`; the R-6e-20 argument rule). In an unverified build, a range check that fails in a
@@ -1916,7 +1919,7 @@ fn tree_count(t: Tree) -> i64
   or `let else` whose scrutinee is a borrowed place of type `Option<String>` or `Option<[T]>` (an R-6e-29 / R-6e-31
   buffer payload) views the payload and moves nothing. A borrowed place is a read parameter, a field path of a read
   parameter record or of a map view binding, or a field path of a single `vec_get` element (a nested
-  `vec_get(vec_get(..).f, j).g` path keeps the R-6e-29 / R-6e-31e rule). The Some binder has the
+  `vec_get(vec_get(..).f, j).g` path keeps the R-6e-29 / R-6e-31e rule and is `type/foreign_borrow`, since an element that holds a `Vec` of records is an owned aggregate after R-6p-21). The Some binder has the
   view type (`str` for `String`, `[T]` for `[T]`), is read-only and cannot be moved or returned as an owned value (an
   owned use of it is usually `type/type_mismatch`, a move or owned return of an array binder `type/array_alias`, a
   write `type/immutable`); the
@@ -2281,7 +2284,7 @@ fn tree_count(t: Tree) -> i64
   admits as a vector element (a plain value, or an owned aggregate with `[u8]`, `[u16]` or `[i64]` buffers or `Vec<i64>` / `Vec<bool>`
   handles); each element is dropped with its owned fields when the vector
   is dropped or replaced, and a field assignment through `vec_at_mut` drops the old field value. Output and the
-  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element remains restricted. Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
+  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element is restricted to R-6p-14 and R-6p-21 records; `Vec<Vec<i64>>` stays `type/foreign_owned_type` ([reject](tests/spec/r6e_22_reject_nested_vec_result.pruv), [accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
   [accept handle field, plain enum and copy struct](tests/spec/r6e_22_vl_plain.pruv),
   [accept String element field](tests/spec/r6e_22_vl_string.pruv),
   [accept read-only parameter and result in legacy mode, both backends](tests/spec/lg3_vec_struct.pruv).
@@ -2404,7 +2407,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
 - R-6f-1 **Vector entry results.** In explicit mode a root `pub` non-generic function may return `Vec<i64>` or
   `Vec<bool>`. The generated Rust module exposes it like any other host entry (`pub fn`, or `pub(crate) fn` under
   manifest `raw_entries`, section 7 Raw entries) returning `::std::vec::Vec<i64>` or `::std::vec::Vec<bool>`.
-  LLVM and `--rust-bindings` expose scalar vector results through R-6p-12 and record vector results through R-6p-14. Other vector results that pass the earlier parse and type checks are rejected at LLVM host entries with `codegen/unsupported_type` naming the entry. Outside R-6p-8, other collection and
+  LLVM and `--rust-bindings` expose scalar vector results through R-6p-12 and record vector results through R-6p-14. Vector results of eligible R-6p-21 records are native on LLVM; other vector results that pass the earlier parse and type checks are rejected at LLVM host entries with `codegen/unsupported_type` naming the entry, and `Vec<Vec<i64>>` is `type/foreign_owned_type` ([reject](tests/spec/r6e_22_reject_nested_vec_result.pruv)). Outside R-6p-8, other collection and
   extended-type results remain `type/entry_signature`. Legacy mode is unchanged.
 - R-6f-2 **Typed resident state entries.** In explicit mode the first parameter of a root `pub` entry may be
   `inout st: S` for a non-generic struct `S`, including a state struct (R-6e-3). The Rust backend emits it,
@@ -2415,12 +2418,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
 - R-6f-3 **Struct entry results.** In explicit mode a root `pub` non-generic function may return a
   non-generic struct `R` that has at least one collection field, whose fields are plain values (no
   `[T]` or `str` buffer anywhere),
-  `Vec<i64>`, `Vec<bool>`, `Vec<String>` or `Vec<E>` for an owned aggregate `E` (R-6e-3) without R-6e-6 nested
-  collection fields or `[u8]` buffer fields. The Rust entry returns `R` by value (`pub fn e(..) -> R`, fields `pub`), so the host
+  `Vec<i64>`, `Vec<bool>`, `Vec<String>` or `Vec<E>` for an owned aggregate `E` (R-6e-3). Since R-6p-21 `E` may hold `Vec<String>`,
+  `Vec<S>` or `[u8]` fields (a nested `Vec<Effect>` with `Vec<String>`, a `Vec<Reply>` with `Vec<String>`, a `Vec<Sess>` with a `[u8]` field are accepted on both backends:
+  [nested element](tests/spec/r6f_3_nested_element.pruv), [nested String field](tests/spec/r6f_3_nested_vec_string_field.pruv), [buffer element](tests/spec/r6f_3_buffer_element.pruv), [enum payload](tests/spec/r6f_3_enum_llvm.pruv)). The Rust entry returns `R` by value (`pub fn e(..) -> R`, fields `pub`), so the host
   owns the moved-out result without a copy. A `Vec<String>` field is exposed as
   `::std::vec::Vec<::std::string::String>`. Its length and the length of each string must be at most
   2^40, as in R-6d-1. The entry trusts those length bounds for the returned field.
-  A `HashMap` field and other nested collections outside R-6p-21 remain `type/entry_signature`. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
+  A `HashMap` field (`type/foreign_owned_type`, [reject](tests/spec/r6f_3_reject_map_field.pruv)) and other nested collections outside R-6p-21 remain rejected. LLVM supports scalar and string vector fields through the R-6f-16 word ABI.
   LLVM also accepts vectors of plain scalar-field records. R-6p-21 adds native record results and nested record vector fields. Legacy mode is unchanged.
   The entry may also return a non-generic enum `E` whose payload fields are plain values, `Vec<i64>`,
   `Vec<bool>` or such a struct `R` without a `Vec<String>` field, with at least one of the owned kinds
@@ -4881,7 +4885,7 @@ read by the checker, the verifier and both backends.
   contracts on borrowed inputs. Trusting callers skips contracts and retains length checks. Ownership moves
   once to the body on success and unwinds on failure. Descriptor handoff costs O(1) with zero copied bytes.
   Nested validation costs O(n) in the elements visited. Vector `inout`, invariant-bearing state or vector
-  elements, scalar `inout`, and non-first state remain `type/entry_signature`; the state is a public
+  elements, scalar `inout`, and non-first state remain `type/entry_signature`; R-6p-21 admits record vector elements that hold `Vec` fields ([accept](tests/spec/r6p_8_reject_llvm.pruv)) while a `HashMap` field stays `codegen/unsupported_type` on LLVM ([reject](tests/spec/r6p_8_reject_map_element_llvm.pruv)); the state is a public
   non-generic struct. `inout String` and `inout str` are `type/inout_type`, `take str` is `type/foreign_move`,
   nested vectors (`Vec<Vec<i64>>`) are `type/foreign_owned_type`, and non-i64 integer vector elements
   (`Vec<u16>`) are `small_int_unsupported` (stage `type` since R-6p-5d; `Vec<u8>` stays stage `parse`). R-6p-12 admits direct scalar vectors on LLVM and R-6p-13 admits direct String. R-6p-14 admits eligible record vectors and R-6p-15 admits first inout flat state. Owned enum and tuple entries follow R-6p-16 and R-6p-17. Other newly admitted signatures have no LLVM, LLVM Rust bindings
@@ -4914,7 +4918,7 @@ read by the checker, the verifier and both backends.
   R-6p-10. Direct String entries follow R-6p-13. Cost: scalars, slice borrows and the result handoff O(1), no input element copied; struct conversion linear
   in its words; at most one O(output) copy when the shrink reallocates.
   Tests: [accept](tests/spec/r6p_9_narrow.pruv), [legacy entry](tests/spec/r6p_9_legacy.pruv),
-  [inout reject](tests/spec/r6p_9_inout.pruv), [nested owned Vec reject](tests/spec/r6p_9_owned_vec.pruv), [owned Vec codegen reject](tests/spec/r6p_8_reject_llvm.pruv),
+  [inout reject](tests/spec/r6p_9_inout.pruv), [nested owned Vec accept (R-6p-21)](tests/spec/r6p_9_owned_vec.pruv), [owned Vec accept (R-6p-21)](tests/spec/r6p_8_reject_llvm.pruv), [HashMap element reject](tests/spec/r6p_8_reject_map_element_llvm.pruv),
   [take reject](tests/spec/r6p_6_host_reject_llvm.pruv), [field reject](tests/spec/r6p_6_host_reject_llvm_field.pruv),
   [G9 extended reject](tests/spec/r6p_9_reject_ext.pruv), [char reject](tests/must_reject/g2a_scalar_i32.pruv),
   [trusted rust fn reject](tests/spec/r6p_6_host_reject_foreign.pruv), [raw entries reject](tests/must_reject/r6p_9_raw_u8.pruv),
@@ -5205,7 +5209,7 @@ read by the checker, the verifier and both backends.
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
   fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only
   integer, bool, String and [u8] fields.
-  Tests: [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py).
+  Tests: [Option Vec reject](tests/spec/r6p_21_entry_option_vec.pruv), [entry records](tests/spec/r6p_21_entry_record.pruv), [C and Rust ownership](tests/abi/check_owned_option.py).
 
 ## 6q. For loops (P4)
 ```

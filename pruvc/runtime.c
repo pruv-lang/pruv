@@ -262,6 +262,150 @@ void pruv_owned_check_v1(const pruv_owned_v1 *d, int64_t size, int64_t align) {
         pruv_panic_repr((int64_t)(intptr_t)d->data, "data of owned buffer");
 }
 
+/* GAPFIX-3C: nested String / [u8] buffers of the owned Vec<record> inputs of one tuple entry. A stream is one
+ * String / [u8] field of one record vector: field0 is the address of that field in element 0, element i is at
+ * field0 + i * stride, its data / cap words are at +0 / +16 (the { data, len, cap } layout). Returns 1 when a
+ * buffer of one component overlaps a buffer of a different component of which at least one is taken, or when such a
+ * pair involves an invalid buffer (negative capacity, or an address range that wraps) - the exact set of inputs
+ * the old per-pair @pruv_overlap loops rejected. A component's bounding range rules most inputs out in one linear
+ * pass; only intersecting ranges sort the (start, end) pairs and sweep them once (O(N log N)). */
+typedef struct { const unsigned char *field0; int64_t n, stride, comp, take; } pruv_nested_stream_v1;
+typedef struct { uint64_t start, end; int64_t comp; } pruv_nested_iv;
+
+static int pruv_nested_cmp(const void *a, const void *b) {
+    uint64_t x = ((const pruv_nested_iv *)a)->start, y = ((const pruv_nested_iv *)b)->start;
+    return x < y ? -1 : x > y;
+}
+
+int pruv_nested_overlap_v1(const pruv_nested_stream_v1 *s, int64_t k) {
+    int64_t nc = 0, total = 0;
+    for (int64_t t = 0; t < k; t++) {
+        if (s[t].comp < 0) return 1;
+        if (s[t].comp >= nc) nc = s[t].comp + 1;
+    }
+    /* per-component state; components are the owned Vec<record> inputs of one entry (a handful) */
+    uint64_t lo_stack[64] = {0}, hi_stack[64] = {0}, maxend_stack[64] = {0};
+    int has_stack[64] = {0}, bad_stack[64] = {0}, take_stack[64] = {0};
+    uint64_t *lo = lo_stack, *hi = hi_stack, *maxend = maxend_stack;
+    int *has = has_stack, *bad = bad_stack, *take = take_stack;
+    void *heap = 0;
+    if (nc > 64) {
+        size_t n = (size_t)nc;
+        heap = calloc(n, 3 * sizeof(uint64_t) + 3 * sizeof(int));
+        if (!heap) pruv_panic_arith("allocation failed");
+        lo = (uint64_t *)heap; hi = lo + n; maxend = hi + n;
+        has = (int *)(maxend + n); bad = has + n; take = bad + n;
+    }
+    int result = 0;
+    for (int64_t t = 0; t < k; t++) {
+        int64_t c = s[t].comp;
+        take[c] = take[c] || s[t].take != 0;
+        if (s[t].n <= 0) continue;
+        has[c] = 1;
+        total += s[t].n;
+        for (int64_t i = 0; i < s[t].n; i++) {
+            const unsigned char *e = s[t].field0 + i * s[t].stride;
+            uintptr_t d; int64_t cap;
+            memcpy(&d, e, sizeof d);
+            memcpy(&cap, e + 16, sizeof cap);
+            if (cap < 0 || (uint64_t)cap > UINTPTR_MAX - (uint64_t)d) { bad[c] = 1; continue; }
+            if (cap == 0) continue;
+            uint64_t a = (uint64_t)d, b = a + (uint64_t)cap;
+            if (!lo[c] && !hi[c]) { lo[c] = a; hi[c] = b; continue; }
+            if (a < lo[c]) lo[c] = a;
+            if (b > hi[c]) hi[c] = b;
+        }
+    }
+    int need = 0;
+    for (int64_t c = 0; c < nc; c++) for (int64_t d = c + 1; d < nc; d++) {
+        if (!(take[c] || take[d]) || !has[c] || !has[d]) continue;
+        if (bad[c] || bad[d]) { result = 1; goto out; }
+        if (hi[c] && hi[d] && lo[c] < hi[d] && lo[d] < hi[c]) need = 1;
+    }
+    if (!need) goto out;
+    pruv_nested_iv *iv = (pruv_nested_iv *)malloc((size_t)total * sizeof *iv);
+    if (!iv) pruv_panic_arith("allocation failed");
+    int64_t m = 0;
+    for (int64_t t = 0; t < k; t++) for (int64_t i = 0; i < s[t].n; i++) {
+        const unsigned char *e = s[t].field0 + i * s[t].stride;
+        uintptr_t d; int64_t cap;
+        memcpy(&d, e, sizeof d);
+        memcpy(&cap, e + 16, sizeof cap);
+        if (cap <= 0) continue;
+        iv[m].start = (uint64_t)d; iv[m].end = (uint64_t)d + (uint64_t)cap; iv[m].comp = s[t].comp; m++;
+    }
+    qsort(iv, (size_t)m, sizeof *iv, pruv_nested_cmp);
+    int hit = 0;
+    for (int64_t i = 0; i < m && !hit; i++) {
+        int64_t c = iv[i].comp;
+        for (int64_t d = 0; d < nc; d++)
+            if (d != c && (take[c] || take[d]) && maxend[d] > iv[i].start) { hit = 1; break; }
+        if (iv[i].end > maxend[c]) maxend[c] = iv[i].end;
+    }
+    free(iv);
+    result = hit;
+out:
+    free(heap);
+    return result;
+}
+
+/* GAPFIX-3C: allocation overlap check of a record entry (R-6p-21). The entry walks its validated descriptor tree once
+ * and pushes every owned region (kind 0) and every inout region (kind 1) here; pruv_region_check_v1 sorts the
+ * regions by start once and sweeps them (O(N log N)), then frees the list. It rejects exactly what the old
+ * all-pairs @pruv_overlap replay rejected: two owned regions that overlap, an owned region that overlaps an inout
+ * region, or a region with a negative / wrapping extent that has a partner (inout regions are not compared with
+ * each other here; the flat inout checks cover them). A region of zero bytes never overlaps. ctx is
+ * { v, n, cap, bad_owned, bad_inout } (five zeroed words). */
+typedef struct { uint64_t start, end; int64_t kind; } pruv_region_iv;
+typedef struct { pruv_region_iv *v; int64_t n, cap, bad_owned, bad_inout; } pruv_region_ctx;
+
+void pruv_region_push_v1(pruv_region_ctx *c, const void *p, int64_t cap, int64_t size, int64_t kind) {
+    uint64_t bytes, start = (uint64_t)(uintptr_t)p;
+    if (cap < 0 || size < 0 || __builtin_mul_overflow((uint64_t)cap, (uint64_t)size, &bytes)
+            || bytes > UINTPTR_MAX - start) { if (kind) c->bad_inout++; else c->bad_owned++; return; }
+    if (c->n == c->cap) {
+        int64_t cap2 = c->cap ? c->cap * 2 : 64;
+        pruv_region_iv *v = (pruv_region_iv *)realloc(c->v, (size_t)cap2 * sizeof *v);
+        if (!v) pruv_panic_arith("allocation failed");
+        c->v = v; c->cap = cap2;
+    }
+    c->v[c->n].start = start; c->v[c->n].end = start + bytes; c->v[c->n].kind = kind;
+    c->n++;
+}
+
+static int pruv_region_cmp(const void *a, const void *b) {
+    uint64_t x = ((const pruv_region_iv *)a)->start, y = ((const pruv_region_iv *)b)->start;
+    return x < y ? -1 : x > y;
+}
+
+int pruv_region_check_v1(pruv_region_ctx *c) {
+    int64_t n = c->n, owned = 0;
+    pruv_region_iv *v = c->v;
+    for (int64_t i = 0; i < n; i++) owned += v[i].kind == 0;
+    int64_t total_owned = owned + c->bad_owned, total_inout = n - owned + c->bad_inout;
+    /* an invalid region rejects when it has a partner: another region (owned side) or an owned region (inout side) */
+    int hit = (c->bad_owned && total_owned + total_inout >= 2) || (c->bad_inout && total_owned >= 1);
+    if (!hit && n > 1) {
+        int sorted = 1;
+        for (int64_t i = 1; i < n; i++) if (v[i].start < v[i - 1].start) { sorted = 0; break; }
+        if (!sorted) qsort(v, (size_t)n, sizeof *v, pruv_region_cmp);
+        uint64_t maxown = 0, maxio = 0;
+        for (int64_t i = 0; i < n && !hit; i++) {
+            if (v[i].end == v[i].start) continue;
+            if (v[i].kind == 0) {
+                if (maxown > v[i].start || maxio > v[i].start) hit = 1;
+                if (v[i].end > maxown) maxown = v[i].end;
+            } else {
+                if (maxown > v[i].start) hit = 1;
+                if (v[i].end > maxio) maxio = v[i].end;
+            }
+        }
+    }
+    free(v);
+    c->v = 0; c->n = c->cap = c->bad_owned = c->bad_inout = 0;
+    return hit;
+}
+
 static int64_t *pruv_raw_alloc(int64_t len, int zeroed) {
     /* len > 0 here */
     if ((uint64_t)len > (uint64_t)INT64_MAX / 8u) pruv_panic_arith("allocation failed");
