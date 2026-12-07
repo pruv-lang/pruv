@@ -6304,6 +6304,34 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 return Ok(format!(r#"(*{list}.get({index}).unwrap_or_else(|| pruv_g6_req("vec_get", "0 <= i && i < len(v)")))"#));
             }
         }
+        if crate::foreign::is_vec_sort(&x.name) {
+            self.fg_mut()?.record_inline_catalog(&x.name, &src);
+            let [Expr::InoutArg(place), Expr::Var(callback)] = x.args.as_slice() else {
+                return Err("invalid comparator sort arguments".into());
+            };
+            let f = self.fmap[&callback.name];
+            let name = if self.explicit {
+                self.callee(&callback.name)
+            } else if self.verified && self.body_named.contains(&callback.name) {
+                format!("{}__pruv_body", callback.name)
+            } else {
+                callback.name.clone()
+            };
+            let p = self.e(&place.expr)?;
+            let operand = |i: usize, binding: &str| {
+                let p = &f.params[i];
+                if p.by_ref || self.rt_width(&p.ty, true, self.storage.layout_of(p)).starts_with('&') {
+                    binding.to_string()
+                } else {
+                    format!("*{binding}")
+                }
+            };
+            if x.name == "vec_sort_by_key" {
+                return Ok(format!("({p}).sort_by_key(|e| self::{name}({}))", operand(0, "e")));
+            }
+            return Ok(format!("({p}).sort_by(|a, b| self::{name}({}, {}).cmp(&0))",
+                operand(0, "a"), operand(1, "b")));
+        }
         if matches!(x.name.as_str(), "vec_truncate" | "vec_reverse") {
             self.fg_mut()?.record_inline_catalog(&x.name, &src);
             if let Expr::InoutArg(place) = &x.args[0] {

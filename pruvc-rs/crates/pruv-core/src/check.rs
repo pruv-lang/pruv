@@ -422,6 +422,8 @@ struct Checker {
     callback_functions: HashSet<String>,
     /// P13: closure value stub -> the function it runs
     closure_targets: HashMap<String, String>,
+    sort_callbacks_with_contract: HashSet<String>,
+    sort_host_entries: HashSet<String>,
     /// G6: function name -> `take` flags of its parameters (for the ownership checker)
     takes: Takes,
     /// Location of the field move allowed in the current field assignment.
@@ -634,7 +636,9 @@ pub fn check_explicit(
     let mut c = Checker::new(prog, externs, &src_names)?;
     prog.uses_inout = Some(c.uses_inout); // G5 A0: lets the staging guard skip its walk for inout-free programs
     c.explicit = true;
-    c.host_entry = g4.fn_meta.iter().map(|m| m.host_entry).collect();
+    c.host_entry = hosts.clone();
+    c.sort_host_entries.extend(prog.functions.iter().zip(&hosts)
+        .filter(|(_, host)| **host).map(|(f, _)| f.name.clone()));
     c.run(prog)?;
     crate::borrowed::check(prog, &c.place_functions)?;
     if let Some(e) = c.deferred_view_alias { return Err(e); }
@@ -1210,7 +1214,7 @@ fn set_ty(e: &mut Expr, t: &GType) {
 /// G5: does the full syntax of e (every operand, reachable or not) mention the binding `name`?
 fn collection_catalog(name: &str) -> bool {
     matches!(name, "set_new" | "set_contains" | "map_contains" | "vec_new" | "vec_push" | "vec_get" | "map_new" | "map_insert"
-        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
+        | "map_get" | "map_get_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_from_deque" | "vec_at_mut" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")
 }
 
 pub(crate) fn place_root(e: &Expr) -> Option<&str> {
@@ -1271,7 +1275,7 @@ pub fn walk_assignments(stmts: &[Stmt], visit: &mut impl FnMut(&str, &[String]))
 }
 
 pub fn vec_resize_builtin(name: &str) -> bool {
-    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_extend_from_slice")
+    matches!(name, "vec_push" | "vec_pop" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_extend_from_slice")
 }
 
 pub fn array_grow_builtin(name: &str) -> bool {
@@ -1358,7 +1362,7 @@ fn resizing_params(prog: &Program, length_only: bool) -> HashSet<(String, usize)
                 None => { resizes.insert(source); }
                 Some((call, i)) => {
                     let vector_mutation = vec_resize_builtin(&call.name)
-                        && !(length_only && call.name == "vec_reverse")
+                        && !(length_only && (call.name == "vec_reverse" || crate::foreign::is_vec_sort(&call.name)))
                         && !(crate::foreign::shadowable_catalog(&call.name) && prog.functions.iter().any(|f| f.name == call.name));
                     if vector_mutation || (array_grow_builtin(&call.name) && (call.name != "arr_reserve" || !length_only))
                         || mem_builtin(prog, &call.name) {
@@ -1830,6 +1834,13 @@ impl Checker {
             externs: externs.to_vec(),
             callback_functions: prog.closures.parameters.keys().map(|(name,_)|name.clone()).collect(),
             closure_targets: prog.closures.values.iter().map(|(v, a)| (v.clone(), a.target.clone())).collect(),
+            sort_callbacks_with_contract: prog.functions.iter().filter(|f|
+                f.requires.iter().any(|e| !matches!(e, Expr::BoolLit(b) if b.value))
+                    || f.params.iter().any(|p| p.refine.is_some())
+            ).map(|f| f.name.clone()).collect(),
+            sort_host_entries: prog.functions.iter().enumerate().filter(|(i, _)|
+                prog.explicit.as_ref().and_then(|e| e.fns.get(*i)).is_some_and(|m| m.host_entry)
+            ).map(|(_, f)| f.name.clone()).collect(),
             takes,
             field_move: None,
             array_replace: None,
@@ -4104,6 +4115,10 @@ impl Checker {
                 if let crate::foreign_shim::Node::Expr(Expr::Call(c)) = node {
                     if let Some(t) = self.closure_targets.get(&unq(&c.name)) {
                         found.push((c.line, c.col, t.clone()));
+                    } else if crate::foreign::is_vec_sort(&c.name) {
+                        if let Some(Expr::Var(callback)) = c.args.get(1) {
+                            found.push((c.line, c.col, unq(&callback.name)));
+                        }
                     }
                 }
             });
@@ -5164,7 +5179,7 @@ impl Checker {
         for (call, conditional) in calls {
             let f = self.funcs.get(&call.name);
             if f.is_some() || array_grow_builtin(&call.name)
-                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
+                || matches!(call.name.as_str(), "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice" | "ev_read_into" | "ev_proc_read_into" | "swap" | "replace") {
                 let marked: Vec<&crate::ast::InoutArg> = call
                     .args
                     .iter()
@@ -9202,6 +9217,38 @@ impl Checker {
         Ok(())
     }
 
+    fn check_sort_callback(&self, arg: &mut Expr, elem: &GType, keyed: bool, scope: &Scope) -> Res<()> {
+        let (line, col) = (arg.line(), arg.col());
+        let count = if keyed { 1 } else { 2 };
+        let signature = || terr(line, col, "closure_kind",
+            format!("expected a non-generic function name with {count} read {} parameter(s) and an i64 result", tn(elem)), "");
+        let Expr::Var(callback) = arg else { return Err(signature()); };
+        if scope.get(&callback.name).is_some() {
+            return Err(signature());
+        }
+        let name = match self.cur_name.rsplit_once("::") {
+            Some((module, _)) => format!("{module}::{}", callback.name),
+            None => callback.name.clone(),
+        };
+        let f = self.funcs.get(&name).ok_or_else(signature)?;
+        if f.foreign || f.pred || f.lemma || !f.tparams.is_empty() || self.sort_host_entries.contains(&name)
+            || f.params.len() != count || f.params.iter().any(|ty| ty != elem) || f.ret != i64t()
+            || f.inout.iter().any(|mode| *mode) || self.takes[&name].iter().any(|take| *take)
+        {
+            return Err(signature());
+        }
+        if !f.effects.is_empty() {
+            return Err(PruvError::new("effect", line, col, "missing_effect",
+                "a comparator sort callback must have an empty effect set", ""));
+        }
+        if self.sort_callbacks_with_contract.contains(&name) {
+            return Err(terr(line, col, "callback_contract",
+                "a comparator sort callback must accept every element without a precondition", ""));
+        }
+        callback.name = name;
+        Ok(())
+    }
+
     // ---- G5 A0: inout call arguments and old(..) ----
     /// Arguments of a resolved call to a user function whose signature has an inout parameter (or that carries a marker):
     /// per argument marker/place validity and the instantiated type, then exclusive use of every marked binding across the
@@ -9209,12 +9256,17 @@ impl Checker {
     fn inout_args(&mut self, e: &mut Call, f: &FuncInfo, m: &Mapping, scope: &Scope, c: bool) -> Res<()> {
         let n = e.name.clone();
         let user_call = self.funcs.contains_key(&n) || f.src_name == "pruv::mem";
-        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice");
+        let collection_place = !user_call && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "set_insert" | "set_remove" | "map_remove" | "map_take" | "vec_pop_front" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice");
         let mut marked = Vec::new();
         for i in 0..e.args.len().min(f.params.len()) {
             let want = substitute(&f.params[i], m);
             let pname = f.pnames[i].clone();
             if !f.inout[i] {
+                if i == 1 && crate::foreign::is_vec_sort(&n) {
+                    let vector = substitute(&f.params[0], m);
+                    self.check_sort_callback(&mut e.args[i], &vector.args[0], n == "vec_sort_by_key", scope)?;
+                    continue;
+                }
                 if let Expr::InoutArg(a) = &e.args[i] {
                     return Err(terr(
                         a.line,
@@ -10845,7 +10897,7 @@ impl Checker {
                     "write the width as a literal, for example string_push_int_pad(move s, x, 2)"));
             }
         }
-        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
+        if cat.is_some() && matches!(n.as_str(), "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice") && !c && self.statement_call != call_site {
             return Err(terr(line, col, "inout_context", format!("{n} must be a whole expression statement"), ""));
         }
         let f: Rc<FuncInfo> = if let Some(cf) = &cat {
@@ -10874,7 +10926,7 @@ impl Checker {
                 col: 0,
                 params: cf.params.iter().map(|p| p.ty.clone()).collect(),
                 pnames: cf.params.iter().map(|p| p.name.to_string()).collect(),
-                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")).collect(),
+                inout: cf.params.iter().enumerate().map(|(i, p)| p.inout || i == 0 && matches!(n.as_str(), "map_get_mut" | "vec_at_mut" | "map_remove" | "map_take" | "vec_clear" | "vec_reverse" | "vec_truncate" | "vec_sort_by" | "vec_sort_by_key" | "vec_drain" | "vec_reserve" | "vec_extend_from_slice")).collect(),
                 ret: cf.ret.clone(),
                 effects: cf.effects.clone(),
                 tparams: cf.tparams.clone(),

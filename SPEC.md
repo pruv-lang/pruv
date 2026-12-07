@@ -6754,8 +6754,29 @@ docs/RUST_PARITY_SPEC.md section 17.
   On the LLVM backend a program that uses `sorted`, `arr_binary_search` or `arr_sort` is
   `codegen/unsupported_type` ("search and sort (P19) needs the Rust backend"), also for `sorted` in a struct
   invariant: [LLVM](tests/spec/r6z2_llvm.pruv), [invariant](tests/spec/r6z2_llvm_inv.pruv).
-  Must-reject copies of the reject tests are in tests/must_reject/r6z2_*. `partition_point`, `sort_by_key` and
-  `sort_by` with a closure, `dedup`, `Vec<T>` and an `Ord` generic form are P19-2.
+  Must-reject copies of the reject tests are in tests/must_reject/r6z2_*. `partition_point`, `dedup`,
+  comparator sorts on slices, closure literals for comparator sorts and an `Ord` generic form remain P19-2.
+
+- R-6z2-5 **Comparator sorts.** `vec_sort_by::<T>(inout v, cmp)` and `vec_sort_by_key::<T>(inout v, key)`
+  are whole statements with method forms `v.sort_by(cmp)` and `v.sort_by_key(key)`. The destination
+  is a mutable `Vec<T>` place under R-6e-10b. The callback is the name of a non-generic Pruv function
+  outside the host entry boundary. It has read parameters and an `i64` result. The comparator takes
+  two `T` parameters and returns a negative, zero or positive value for less, equal or greater.
+  The key function takes one `T`. Both have empty effects (`effect/missing_effect`) and allow every
+  argument of their parameter types (`type/callback_contract` for a refinement or a `requires` other
+  than literal `true`). An invalid callback signature gives `type/closure_kind`, and a recursive
+  cycle through a callback gives `type/recursive_decreases`.
+  Rust uses the stable `sort_by` and `sort_by_key` methods with borrowed elements and no clones.
+  The comparator must define a total order. Rust may panic if it violates that duty, which the
+  verifier does not establish. The comparator's arithmetic must also pass the usual overflow checks.
+  Both sorts preserve length `n`. For every index in `0..n`, the verifier records inverse permutation
+  witnesses `p` and `q` within `0..n`, with `new[i] == old[p(i)]` for whole elements.
+  For keyed sort and every `0 <= i < j < n`, the key at `i` is at most the key at `j`, and equal keys
+  imply `p(i) < p(j)`. Comparator sort supplies only length and permutation facts.
+  LLVM reports `codegen/unsupported_type` ("comparator sort (P19-2) needs the Rust backend").
+  Tests are [runtime](tests/runtime/r6z2_vec_sort_run.pruv), [proof](tests/spec/r6z2_vec_sort_proof.pruv),
+  [strict order](tests/spec/r6z2_vec_sort_strict.pruv), [reversed ties](tests/spec/r6z2_vec_sort_unstable.pruv),
+  [callback precondition](tests/spec/r6z2_vec_sort_requires.pruv), and [LLVM](tests/spec/r6z2_vec_sort_llvm.pruv).
 
 ## 7. What the compiler proves (all must succeed)
 1. Every `a[i]` (read or write): `0 <= i < len(a)`.
@@ -7319,7 +7340,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/place_binding` | type | a place binding `let d = inout P;` whose place is not allowed or overlaps another live place binding (R-6g9-5) |
 | `type/async_unconsumed` | type | a temporary `Loop` is never consumed |
 | `type/bad_trigger` | type | a quantifier trigger on an aggregate, not an array read, or not mentioning the binder (R-6-3) |
-| `type/callback_contract` | type | a function passed as a trusted fn callback has a `requires` other than `true` (R-6y-8) |
+| `type/callback_contract` | type | a trusted fn or comparator sort callback has a parameter refinement or a `requires` other than `true` (R-6y-8, R-6z2-5) |
 | `type/closure_capture` | type | a closure capture is not allowed: a trusted fn callback with captures, or a capture without a declared type (R-6y-2, R-6y-8) |
 | `type/closure_kind` | type | a closure of a kind the parameter does not accept, or a callback whose signature differs (R-6y-2, R-6y-8) |
 | `type/closure_once` | type | an `FnOnce` parameter called more than once on a path (R-6y-6) |

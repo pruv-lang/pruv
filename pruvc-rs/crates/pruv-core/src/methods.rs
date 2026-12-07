@@ -390,7 +390,7 @@ impl Resolver<'_> {
                         return Ok(());
                     }
                     let owner = GType::from_key(&ty);
-                    if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse")
+                    if matches!(owner.name.as_str(), "vec" | "Vec") && matches!(m.as_str(), "truncate" | "reverse" | "sort_by" | "sort_by_key")
                         && owner.args.len() == 1 && owner.args[0].view_base().is_none()
                     {
                         if c.targs.is_some() {

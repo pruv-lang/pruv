@@ -1,0 +1,1 @@
+{"stage": "codegen", "code": "unsupported_type", "backend": "llvm", "out_contains": ["comparator sort (P19-2) needs the Rust backend"]}

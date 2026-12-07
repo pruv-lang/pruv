@@ -13694,6 +13694,9 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "map_remove" if native_map_call_ty(c).is_none_or(|t| native_map_unit(t) == "str") => rust_only.push((c.line, c.col, "map_remove")),
                         "map_take" => rust_only.push((c.line, c.col, "map_take")),
                         "vec_at_mut" => rust_only.push((c.line, c.col, "vec_at_mut")),
+                        "vec_sort_by" | "vec_sort_by_key" => {
+                            rust_only.push((c.line, c.col, "comparator sort (P19-2)"));
+                        }
                         "vec_truncate" | "vec_reverse" if !funcs.contains_key(c.name.as_str()) && native_vec_call_elem(c).is_none() => {
                             rust_only.push((c.line, c.col, if c.name == "vec_reverse" { "vec_reverse" } else { "vec_truncate" }));
                         }

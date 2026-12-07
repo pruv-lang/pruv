@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 134] = [
+pub const CATALOG_NAMES: [&str; 136] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -56,6 +56,8 @@ pub const CATALOG_NAMES: [&str; 134] = [
     "map_take",
     "vec_clear",
     "vec_reverse",
+    "vec_sort_by",
+    "vec_sort_by_key",
     "vec_truncate",
     "vec_reserve",
     "vec_extend_from_slice",
@@ -232,6 +234,10 @@ pub fn shadowable_catalog(name: &str) -> bool {
     matches!(name, "vec_reverse" | "vec_truncate")
 }
 
+pub fn is_vec_sort(name: &str) -> bool {
+    matches!(name, "vec_sort_by" | "vec_sort_by_key")
+}
+
 pub fn is_catalog(name: &str) -> bool {
     CATALOG_NAMES.contains(&name)
 }
@@ -342,6 +348,11 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         "map_remove" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("m", map_of(k(), v()), false), p("k", k(), false)],
             ret: GType::bool(), effects: vec![], tparams: tp_kv(),
+        },
+        "vec_sort_by" | "vec_sort_by_key" => CatFn { requires: vec![], ensures: vec![],
+            // The callback slot is a function name checked by the inout argument checker.
+            params: vec![CatParam { inout: true, ..p("v", vec_of(t()), false) }, p("callback", GType::unit(), false)],
+            ret: GType::unit(), effects: vec![], tparams: tp_t(),
         },
         "vec_truncate" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("v", vec_of(t()), false), p("n", GType::i64(), false)],
@@ -2863,7 +2874,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 134);
+        assert_eq!(CATALOG_NAMES.len(), 136);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

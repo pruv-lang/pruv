@@ -2014,6 +2014,15 @@ must_reject|must_reject/r6z2_sort_noinout.pruv	2 cases: exit 2	llvm=ddbb97db8e2c
 must_reject|must_reject/r6z2_sort_wrong.pruv	2 cases: exit 2	llvm=9b5532fdfcfc	rust=9b5532fdfcfc
 must_reject|must_reject/r6z2_sorted_code.pruv	2 cases: exit 2	llvm=4993ed5d6066	rust=4993ed5d6066
 must_reject|must_reject/r6z2_sorted_f64.pruv	2 cases: exit 2	llvm=95e112111b31	rust=95e112111b31
+must_reject|must_reject/r6z2_vec_sort_borrowed.pruv	2 cases: exit 2	llvm=585bcbb6e377	rust=585bcbb6e377
+must_reject|must_reject/r6z2_vec_sort_closure.pruv	2 cases: exit 2	llvm=c317f33cef1e	rust=c317f33cef1e
+must_reject|must_reject/r6z2_vec_sort_cmp_claim.pruv	2 cases: exit 2	llvm=af3bbc39acbc	rust=af3bbc39acbc
+must_reject|must_reject/r6z2_vec_sort_effect.pruv	2 cases: exit 2	llvm=0328a3b0740a	rust=0328a3b0740a
+must_reject|must_reject/r6z2_vec_sort_inout.pruv	2 cases: exit 2	llvm=ae4b6ab9823a	rust=ae4b6ab9823a
+must_reject|must_reject/r6z2_vec_sort_requires.pruv	2 cases: exit 2	llvm=34b7f2b59156	rust=34b7f2b59156
+must_reject|must_reject/r6z2_vec_sort_strict.pruv	2 cases: exit 2	llvm=a4754a34306f	rust=a4754a34306f
+must_reject|must_reject/r6z2_vec_sort_string_key.pruv	2 cases: exit 2	llvm=ae4b6ab9823a	rust=ae4b6ab9823a
+must_reject|must_reject/r6z2_vec_sort_unstable.pruv	2 cases: exit 2	llvm=b82c63cc4187	rust=b82c63cc4187
 must_reject|must_reject/refine_alloc_len.pruv	2 cases: exit 2	llvm=91183d4f0e90	rust=91183d4f0e90
 must_reject|must_reject/refine_base_bool.pruv	2 cases: exit 2	llvm=345aab8fdc3a	rust=345aab8fdc3a
 must_reject|must_reject/refine_bounds_i64.pruv	2 cases: exit 2	llvm=f53a5fc811dd	rust=f53a5fc811dd
@@ -3956,6 +3965,8 @@ runtime|runtime/r6t_4e_copy_fixed [--no-verify]	2 cases: exit 2	llvm=fa8602d2f71
 runtime|runtime/r6t_4e_copy_fixed [default]	2 cases: exit 2	llvm=140167f9a966	rust=230478478df0
 runtime|runtime/r6z1_from_bits [--no-verify]	2 cases: exit 2	llvm=40b89c56ef4d	rust=4729262cf031
 runtime|runtime/r6z1_from_bits [default]	2 cases: exit 2	llvm=9eeeaba53cf0	rust=16ef378a7db5
+runtime|runtime/r6z2_vec_sort_run [--no-verify]	2 cases: exit 2	llvm=086ff24621a3	rust=8d2b200048ab
+runtime|runtime/r6z2_vec_sort_run [default]	2 cases: exit 2	llvm=086ff24621a3	rust=0b33807c0d46
 runtime|runtime/refine_array_edges [--no-verify]	2 cases: exit 2	llvm=08d1cd515a80	rust=4455053220da
 runtime|runtime/refine_array_edges [--trust-callers]	2 cases: exit 2	llvm=a5e74f017d0d	rust=745f11a112f0
 runtime|runtime/refine_array_edges [default]	2 cases: exit 2	llvm=08d1cd515a80	rust=3f8679839493

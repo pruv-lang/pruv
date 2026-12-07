@@ -1241,6 +1241,8 @@ pub struct FnVerifier<'a> {
     pub qstack: Vec<Ast>,
     /// P13o: opaque function name -> its uninterpreted symbol `opq!F`.
     pub(crate) opq_fns: HashMap<String, FuncDecl>,
+    sort_keys: HashSet<String>,
+    sort_key_fns: HashMap<String, FuncDecl>,
     /// L-gaps 24 (R-6o-5): the opaque functions whose revealed body (an equation pushed by `opq_occ`) reads an
     /// aggregate; a goal applying one of them while it is revealed starts at the lemma stage, as an aggregate goal
     pub(crate) opq_agg: HashSet<String>,
@@ -1824,6 +1826,8 @@ impl<'a> FnVerifier<'a> {
             seen: HashSet::new(),
             qstack: Vec::new(),
             opq_fns: HashMap::new(),
+            sort_keys: HashSet::new(),
+            sort_key_fns: HashMap::new(),
             opq_agg: HashSet::new(),
             view_sums: HashMap::new(),
             view_term_sums: HashMap::new(),
@@ -1952,6 +1956,16 @@ impl<'a> FnVerifier<'a> {
         let mut v = FnVerifier::new(z, prelude, model, trace, &f.name);
         for g in &prog.functions {
             v.funcs.insert(g.name.clone(), g);
+            use pruv_core::foreign_shim::{walk_stmts, Node};
+            walk_stmts(&g.body, &mut |node| {
+                if let Node::Expr(Expr::Call(c)) = node {
+                    if c.name == "vec_sort_by_key" {
+                        if let Some(Expr::Var(key)) = c.args.get(1) {
+                            v.sort_keys.insert(key.name.clone());
+                        }
+                    }
+                }
+            });
         }
         v.resize_params = pruv_core::check::length_changing_params(prog);
         v.struct_len_changes = struct_len_changes(prog, &v.resize_params);
@@ -4136,7 +4150,9 @@ impl<'a> FnVerifier<'a> {
             };
         }
         let mut args: Vec<Val> = Vec::new();
-        for a in &x.args {
+        // The callback name is metadata, so only the vector is evaluated.
+        let operands = if pruv_core::foreign::is_vec_sort(n) { &x.args[..1] } else { &x.args };
+        for a in operands {
             args.push(self.ev(a, st, g, code, env)?);
         }
         let arg = |i: usize| -> R<&Val> { args.get(i).ok_or_else(|| "tuple index out of range".to_string()) };
@@ -5338,7 +5354,11 @@ impl<'a> FnVerifier<'a> {
         } else {
             Ty::from_gtype(&gtype::substitute(&ret.to_gtype(), &self.theta))
         };
-        let res = self.try_fresh(&format!("ret_{}", n), &rty)?;
+        let res = if self.sort_keys.contains(n) {
+            Val::Int(self.sort_key_app(n, cenv.get(&f.params[0].name))?)
+        } else {
+            self.try_fresh(&format!("ret_{}", n), &rty)?
+        };
         self.assume_str_utf8(st, g, &rty, &res);
         if let Val::Arr(ra) = &res {
             let w = self.z.and(&[ra.n.ge_i(0), ra.n.le_i(MAX_LEN)]);
@@ -6274,6 +6294,15 @@ impl<'a> FnVerifier<'a> {
 
     /// verify.py `catalog_call` (G6_SPEC 11.3): the standard catalog; every requires is a `call_requires` obligation
     /// (only in code), then an exact term or a fresh symbol with catalog facts is the result.
+    fn sort_key_app(&mut self, name: &str, value: &Val) -> R<Ast> {
+        let parts = opq_parts(std::slice::from_ref(value))?;
+        let decl = self.sort_key_fns.entry(name.to_string()).or_insert_with(|| {
+            let sorts: Vec<_> = parts.iter().map(Ast::sort).collect();
+            self.z.func_decl(&format!("sort_key!{name}"), &sorts, &self.z.int_sort())
+        });
+        Ok(decl.apply(&parts))
+    }
+
     fn catalog_call(&mut self, e: &Expr, x: &ast::Call, args: &[Val], st: &mut State, g: &[Ast], code: bool) -> R<Val> {
         let n = x.name.as_str();
         let rty = self.t(x.ty.as_deref());
@@ -6416,6 +6445,74 @@ impl<'a> FnVerifier<'a> {
                 // SD-LANG-17 (R-6e-32b, gap 57): the deque's array is already indexed from the front.
                 let v = argv(0)?.try_arr()?;
                 Ok(Val::Arr(v.like(v.a.clone(), v.n.clone(), n)))
+            }
+            "vec_sort_by" | "vec_sort_by_key" => {
+                let v = argv(0)?.try_arr()?;
+                let Expr::InoutArg(place) = &x.args[0] else { return Err("missing inout place".into()); };
+                let ty = self.t(place.ty.as_deref()).ok_or("missing collection place type")?;
+                let fresh = self.try_fresh(n, &ty)?;
+                let after = &fresh.try_arr()?.a;
+                let int = z.int_sort();
+                let p = z.func_decl(&format!("vec_sort!p{}", self.k), &[int.clone()], &int);
+                let q = z.func_decl(&format!("vec_sort!q{}", self.k), &[int.clone()], &int);
+                self.k += 1;
+                let i = z.fresh_int_const("vec_sort_i");
+                let j = z.fresh_int_const("vec_sort_j");
+                let in_bounds = |index: &Ast| z.and(&[index.ge_i(0), index.lt(&v.n)]);
+                let indices = std::slice::from_ref(&i);
+                let pi = p.apply1(&i);
+                let qi = q.apply1(&i);
+                let before_i = v.a.select(&i);
+                let after_i = after.select(&i);
+                let forward = z.and(&[
+                    in_bounds(&pi), q.apply1(&pi).eq(&i), after_i.raw_eq(&v.a.select(&pi)),
+                ]);
+                let backward = z.and(&[
+                    in_bounds(&qi), p.apply1(&qi).eq(&i), before_i.raw_eq(&after.select(&qi)),
+                ]);
+                self.assume(st, g, z.forall_multi(indices, &in_bounds(&i).implies(&forward),
+                    std::slice::from_ref(&after_i)));
+                self.assume(st, g, if has_ite(&v.a) {
+                    z.forall(indices, &in_bounds(&i).implies(&backward), &[])
+                } else {
+                    z.forall_multi(indices, &in_bounds(&i).implies(&backward), &[before_i])
+                });
+                if n == "vec_sort_by_key" {
+                    let Expr::Var(key) = &x.args[1] else { return Err("missing sort key name".into()); };
+                    let f = self.funcs[&key.name];
+                    let elem = Ty::from_name(&f.params[0].ty);
+                    let value = self.field_val(&elem, after_i, &v.name)?;
+                    let ki = self.sort_key_app(&key.name, &value)?;
+                    let other = self.field_val(&elem, after.select(&j), &v.name)?;
+                    let kj = self.sort_key_app(&key.name, &other)?;
+                    let ordered = z.and(&[ki.le(&kj), ki.eq(&kj).implies(&pi.lt(&p.apply1(&j)))]);
+                    let bounds = z.and(&[in_bounds(&i), in_bounds(&j), i.lt(&j)]);
+                    self.assume(st, g, z.forall_multi(&[i.clone(), j], &bounds.implies(&ordered),
+                        &[ki.clone(), kj]));
+
+                    let mut env = Env::default();
+                    env.set(&f.params[0].name, value);
+                    let mut scratch = st.fork(None);
+                    self.qstack.push(i.clone());
+                    let semantics = (|| -> R<Ast> {
+                        let mut facts = vec![in_range(&z, &ki)];
+                        if let Some(template) = &f.x_auto {
+                            facts.push(ki.eq(&self.ev_ast(template, &mut scratch, &[], false, &env)?));
+                        }
+                        env.set("result", Val::Int(ki.clone()));
+                        for ensures in &f.ensures {
+                            facts.push(self.ev_ast(ensures, &mut scratch, &[], false, &env)?);
+                        }
+                        Ok(z.and(&facts))
+                    })();
+                    self.qstack.pop();
+                    self.assume(st, g, z.forall_multi(indices, &in_bounds(&i).implies(&semantics?),
+                        std::slice::from_ref(&ki)));
+                }
+                let out = v.like(after.clone(), v.n.clone(), &v.name);
+                self.store_collection_place(&place.expr, st, Val::Arr(out), g)?;
+                self.post_refine(e, &[0], st, g)?;
+                Ok(Val::Unit)
             }
             "vec_truncate" | "vec_reverse" => {
                 let v = argv(0)?.try_arr()?;
@@ -8384,7 +8481,8 @@ impl<'a> FnVerifier<'a> {
             let mut whole = BTreeSet::new();
             whole_assigned(body, &mut whole);
             call_writes(body, &mut whole, &|call, i| {
-                pruv_core::check::vec_resize_builtin(&call.name) && call.name != "vec_reverse" && !self.funcs.contains_key(&call.name)
+                pruv_core::check::vec_resize_builtin(&call.name) && call.name != "vec_reverse"
+                    && !pruv_core::foreign::is_vec_sort(&call.name) && !self.funcs.contains_key(&call.name)
                     || matches!(call.name.as_str(), "arr_push" | "arr_append" | "arr_truncate") || self.resize_params.contains(&(call.name.clone(), i))
             });
             let mut loses_length = BTreeSet::new();

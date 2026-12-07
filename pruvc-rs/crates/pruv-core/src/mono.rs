@@ -594,7 +594,14 @@ impl<'a> Mono<'a> {
                 Expr::Binary(Binary { line: x.line, col: x.col, op: x.op.clone(), left, right, ty: self.ty_opt(&x.ty)? })
             }
             Expr::Call(x) => {
-                let args = self.cp_es(&x.args)?;
+                let mut args = self.cp_es(&x.args)?;
+                if crate::foreign::is_vec_sort(&x.name) {
+                    if let Some(Expr::Var(callback)) = args.get_mut(1) {
+                        if let Some(stem) = self.rfns.get(&callback.name) {
+                            callback.name = stem.clone();
+                        }
+                    }
+                }
                 let ty = self.ty_opt(&x.ty)?;
                 // Casts keep their spelling and their checked operand and result types.
                 if crate::intwidth::of(&x.name).is_some() {

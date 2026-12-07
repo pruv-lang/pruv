@@ -1,0 +1,5 @@
+// spec: R-6z2-5 reject
+fn key(x: i64) -> i64 requires x >= 0 { return x; }
+fn sort(inout v: Vec<i64>) -> () {
+  v.sort_by_key(key);
+}

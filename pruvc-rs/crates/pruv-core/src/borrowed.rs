@@ -1784,7 +1784,7 @@ fn view_lists(f: &Function, user_join: bool) -> Res<Vec<String>> {
             _ => false,
         };
         match e {
-            Expr::Call(c) if matches!(c.name.as_str(), "vec_push" | "vec_clear" | "vec_truncate" | "vec_reverse" | "vec_reserve" | "vec_pop")
+            Expr::Call(c) if matches!(c.name.as_str(), "vec_push" | "vec_clear" | "vec_truncate" | "vec_reverse" | "vec_sort_by" | "vec_sort_by_key" | "vec_reserve" | "vec_pop")
                 && c.args.first().is_some_and(|a| list(a, true)) => c.args[1..].iter().try_for_each(|a| uses(a, set, uj)),
             Expr::Call(c) if (matches!(c.name.as_str(), "vec_get" | "len" | "vec_views_len") || c.name == "vec_join" && !uj)
                 && c.args.first().is_some_and(|a| list(a, false)) => c.args[1..].iter().try_for_each(|a| uses(a, set, uj)),

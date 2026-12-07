@@ -1,0 +1,16 @@
+// spec: R-6z2-5 reject
+struct Row { rank: i64, id: i64 }
+fn key(e: Row) -> i64 ensures result == e.rank { return e.rank; }
+
+fn prove(inout v: Vec<Row>) -> ()
+  requires len(v) == 3
+  requires v[0].rank == 1 && v[0].id == 65
+  requires v[1].rank == 0 && v[1].id == 88
+  requires v[2].rank == 1 && v[2].id == 66
+{
+  vec_sort_by_key::<Row>(inout v, key);
+  assert len(v) == 3;
+  assert v[0].rank <= v[1].rank && v[1].rank <= v[2].rank;
+  assert v[0].id == 88;
+  assert v[1].id == 66 && v[2].id == 65;
+}

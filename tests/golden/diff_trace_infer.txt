@@ -1934,6 +1934,15 @@ must_reject|tests/must_reject/r6z2_sort_noinout.pruv	1 case: obl=0 1	--infer=e12
 must_reject|tests/must_reject/r6z2_sort_wrong.pruv	1 case: obl=2 1	--infer=392040b96b5f
 must_reject|tests/must_reject/r6z2_sorted_code.pruv	1 case: obl=0 1	--infer=415bc0940907
 must_reject|tests/must_reject/r6z2_sorted_f64.pruv	1 case: obl=0 1	--infer=7aefdb08da30
+must_reject|tests/must_reject/r6z2_vec_sort_borrowed.pruv	1 case: obl=0 1	--infer=aebdce05a354
+must_reject|tests/must_reject/r6z2_vec_sort_closure.pruv	1 case: obl=0 1	--infer=f615379f06f2
+must_reject|tests/must_reject/r6z2_vec_sort_cmp_claim.pruv	1 case: obl=2 1	--infer=718c50835387
+must_reject|tests/must_reject/r6z2_vec_sort_effect.pruv	1 case: obl=0 1	--infer=a2b641a23cbe
+must_reject|tests/must_reject/r6z2_vec_sort_inout.pruv	1 case: obl=0 1	--infer=f71d00c32d43
+must_reject|tests/must_reject/r6z2_vec_sort_requires.pruv	1 case: obl=0 1	--infer=ce877facfe0a
+must_reject|tests/must_reject/r6z2_vec_sort_strict.pruv	1 case: obl=3 1	--infer=cb71bb58ae48
+must_reject|tests/must_reject/r6z2_vec_sort_string_key.pruv	1 case: obl=0 1	--infer=f71d00c32d43
+must_reject|tests/must_reject/r6z2_vec_sort_unstable.pruv	1 case: obl=11 1	--infer=43da49937ff3
 must_reject|tests/must_reject/refine_alloc_len.pruv	1 case: obl=4 1	--infer=cb1feac1781b
 must_reject|tests/must_reject/refine_base_bool.pruv	1 case: obl=0 1	--infer=df4b068e07a3
 must_reject|tests/must_reject/refine_bounds_i64.pruv	1 case: obl=0 1	--infer=7c3e5998f1e1
@@ -2962,6 +2971,7 @@ runtime|tests/runtime/r6t_4d_fixed_inout.pruv	1 case: obl=17 1	--infer=5f932669b
 runtime|tests/runtime/r6t_4d_fixed_inout_param.pruv	1 case: obl=4 1	--infer=ef27aeb7d4bb
 runtime|tests/runtime/r6t_4e_copy_fixed.pruv	1 case: obl=30 1	--infer=ee7a6d5deb85
 runtime|tests/runtime/r6z1_from_bits.pruv	1 case: obl=6 1	--infer=1b72ae0e37f5
+runtime|tests/runtime/r6z2_vec_sort_run.pruv	1 case: obl=16 1	--infer=e8f9b67aa33b
 runtime|tests/runtime/refine_array_edges.pruv	1 case: obl=1 1	--infer=112702481462
 runtime|tests/runtime/refine_edges.pruv	1 case: obl=1 1	--infer=ab57851dbdc5
 runtime|tests/runtime/refine_elem_high.pruv	1 case: obl=1 1	--infer=112702481462
