@@ -80,16 +80,14 @@ fn fit_text(t: &str) -> String {
 }
 
 pub struct LastPlan {
-    items: Vec<String>,
-    statuses: Vec<i64>,
-    more: i64,
+    pub items: Vec<String>,
+    pub statuses: Vec<i64>,
+    pub more: i64,
 }
 
 // entries[k] is { text: texts[k], status } with status code statuses[k] (0 pending, 1 in_progress, 2 completed,
-// -1 none); the codes only pass through, so `statusOf` stays on the host. `undefined` is the plan with no items (a
-// defined plan always has one); Pruv refuses `Option<LastPlan>` while LastPlan holds a `Vec<String>` (README
-// LMAPAW-G1), so the hand uses the same form.
-fn fit(texts: &[String], statuses: &[i64]) -> LastPlan {
+// -1 none); the codes only pass through, so `statusOf` stays on the host. `None` is `undefined` (no item survived).
+pub fn fit(texts: &[String], statuses: &[i64]) -> Option<LastPlan> {
     let mut items: Vec<String> = Vec::new();
     let mut codes: Vec<i64> = Vec::new();
     let mut k: i64 = 0;
@@ -102,37 +100,15 @@ fn fit(texts: &[String], statuses: &[i64]) -> LastPlan {
         k += 1;
     }
     if items.is_empty() {
-        return LastPlan { items, statuses: codes, more: 0 };
+        return None;
     }
     let more = items.len() as i64 - last_plan_items();
     if more > 0 {
         items.truncate(last_plan_items() as usize);
         codes.truncate(last_plan_items() as usize);
-        return LastPlan { items, statuses: codes, more };
+        return Some(LastPlan { items, statuses: codes, more });
     }
-    LastPlan { items, statuses: codes, more: 0 }
-}
-
-// fit(...) as one entry per field (LMAPAH-G1 / LG-11): whether there is a plan, its items, their status codes, `more`
-// (0 when the field is absent).
-pub fn fit_some(texts: &[String], statuses: &[i64]) -> bool {
-    let plan = fit(texts, statuses);
-    !plan.items.is_empty()
-}
-
-pub fn fit_items(texts: &[String], statuses: &[i64]) -> Vec<String> {
-    let plan = fit(texts, statuses);
-    plan.items
-}
-
-pub fn fit_statuses(texts: &[String], statuses: &[i64]) -> Vec<i64> {
-    let plan = fit(texts, statuses);
-    plan.statuses
-}
-
-pub fn fit_more(texts: &[String], statuses: &[i64]) -> i64 {
-    let plan = fit(texts, statuses);
-    plan.more
+    Some(LastPlan { items, statuses: codes, more: 0 })
 }
 
 // ---------------------------------------------------------------- codexPlan (plan.ts)
@@ -162,7 +138,7 @@ fn strip_marker(t: &str, lo: i64, hi: i64) -> i64 {
 }
 
 // text.split(/\r?\n/).map(line => ({ text: line.trim().replace(marker, '').trim() })), then fit
-fn codex_plan(text: &str) -> LastPlan {
+pub fn codex_plan(text: &str) -> Option<LastPlan> {
     let b = text.as_bytes();
     let n = text.len() as i64;
     let mut entries: Vec<String> = Vec::new();
@@ -187,21 +163,6 @@ fn codex_plan(text: &str) -> LastPlan {
         start = end + 1;
     }
     fit(&entries, &statuses)
-}
-
-pub fn codex_plan_some(text: &str) -> bool {
-    let plan = codex_plan(text);
-    !plan.items.is_empty()
-}
-
-pub fn codex_plan_items(text: &str) -> Vec<String> {
-    let plan = codex_plan(text);
-    plan.items
-}
-
-pub fn codex_plan_more(text: &str) -> i64 {
-    let plan = codex_plan(text);
-    plan.more
 }
 
 // ---------------------------------------------------------------- tab-tidy.ts
@@ -229,12 +190,12 @@ fn copy_text(s: &str) -> String {
 }
 
 pub struct ProjectCount {
-    key: String,
-    count: i64,
+    pub key: String,
+    pub count: i64,
 }
 
 // `new Map<string, number>()` in insertion order: a Vec and a linear find
-fn count_by_project(closed: &[String]) -> Vec<ProjectCount> {
+pub fn count_by_project(closed: &[String]) -> Vec<ProjectCount> {
     let mut counts: Vec<ProjectCount> = Vec::new();
     let mut k: i64 = 0;
     while k < closed.len() as i64 {
@@ -251,27 +212,4 @@ fn count_by_project(closed: &[String]) -> Vec<ProjectCount> {
         k += 1;
     }
     counts
-}
-
-// [...counts].map(([projectKey, count]) => ({ projectKey, count })) as one entry per field
-pub fn count_by_project_keys(closed: &[String]) -> Vec<String> {
-    let counts = count_by_project(closed);
-    let mut keys: Vec<String> = Vec::with_capacity(counts.len());
-    let mut q: usize = 0;
-    while q < counts.len() {
-        keys.push(copy_text(&counts[q].key));
-        q += 1;
-    }
-    keys
-}
-
-pub fn count_by_project_counts(closed: &[String]) -> Vec<i64> {
-    let counts = count_by_project(closed);
-    let mut out: Vec<i64> = Vec::with_capacity(counts.len());
-    let mut q: usize = 0;
-    while q < counts.len() {
-        out.push(counts[q].count);
-        q += 1;
-    }
-    out
 }

@@ -5,8 +5,42 @@ mod hand;
 // `sol::Gate` on both (SPEC R-6p-15 bindings), so run.py fills @SOLGATE@ and both lanes copy the two fields.
 type SolGate = @SOLGATE@;
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
+
+static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static CUR: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
+struct Counting;
+unsafe impl GlobalAlloc for Counting {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        let c = CUR.fetch_add(l.size() as u64, Ordering::Relaxed) + l.size() as u64;
+        PEAK.fetch_max(c, Ordering::Relaxed);
+        unsafe { System.alloc(l) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        CUR.fetch_sub(l.size() as u64, Ordering::Relaxed);
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+        ALLOCS.fetch_add(1, Ordering::Relaxed);
+        if n >= l.size() {
+            let c = CUR.fetch_add((n - l.size()) as u64, Ordering::Relaxed) + (n - l.size()) as u64;
+            PEAK.fetch_max(c, Ordering::Relaxed);
+        } else {
+            CUR.fetch_sub((l.size() - n) as u64, Ordering::Relaxed);
+        }
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: Counting = Counting;
+extern "C" { fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32; }
+/// ru_maxrss as the OS reports it (KiB on Linux, bytes on macOS)
+fn max_rss_raw() -> i64 { let mut u = [0i64; 18]; unsafe { getrusage(0, &mut u); } u[4] }
 
 trait FromParts {
     fn from_parts(at: usize, count: i64) -> Self;
@@ -54,7 +88,8 @@ fn cases(path: &str) {
 }
 
 // smoke: `feed M` calls the entry once per frame on a long-lived gate; `run L` is one call over the whole signal.
-fn smoke(rounds: usize) {
+// One lane per process (`lane` = hand | pruv) so RSS is per lane; run.py alternates the two.
+fn smoke(rounds: usize, lane: &str) {
     let n = 1_000_000;
     let mut seed: u64 = 0x9e37_79b9_7f4a_7c15;
     let frames: Vec<bool> = (0..n)
@@ -68,43 +103,44 @@ fn smoke(rounds: usize) {
 
     macro_rules! lane {
         ($implementation:ident, $gate:ty) => {{
-            let new = $implementation::new_gate();
-            let mut g = <$gate>::from_parts(new.at, new.count);
-            let mut spoken = $implementation::new_ring();
-            let start = Instant::now();
-            let mut hits: i64 = 0;
-            for &v in black_box(&frames).iter() {
-                hits += black_box($implementation::feed(&mut g, &mut spoken[..], black_box(v))) as i64;
+            for round in 0..rounds {
+                let new = $implementation::new_gate();
+                let mut g = <$gate>::from_parts(new.at, new.count);
+                let mut spoken = $implementation::new_ring();
+                let a0 = ALLOCS.load(Ordering::Relaxed);
+                let base = CUR.load(Ordering::Relaxed);
+                PEAK.store(base, Ordering::Relaxed);
+                let start = Instant::now();
+                let mut hits: i64 = 0;
+                for &v in black_box(&frames).iter() {
+                    hits += black_box($implementation::feed(&mut g, &mut spoken[..], black_box(v))) as i64;
+                }
+                let feed_ns = start.elapsed().as_nanos();
+                let feed_allocs = ALLOCS.load(Ordering::Relaxed) - a0;
+                let feed_peak = PEAK.load(Ordering::Relaxed) - base;
+                let a1 = ALLOCS.load(Ordering::Relaxed);
+                PEAK.store(CUR.load(Ordering::Relaxed), Ordering::Relaxed);
+                let base = CUR.load(Ordering::Relaxed);
+                let start = Instant::now();
+                let out = black_box($implementation::run(black_box(&frames)));
+                let run_ns = start.elapsed().as_nanos();
+                let run_allocs = ALLOCS.load(Ordering::Relaxed) - a1;
+                let run_peak = PEAK.load(Ordering::Relaxed) - base;
+                let sum = out.as_slice().iter().fold(0_i64, |s, &v| s.wrapping_mul(31).wrapping_add(v));
+                println!("{{\"lane\":\"{lane}\",\"n\":\"feed M\",\"round\":{round},\"median_ns\":{feed_ns},\"allocs_per_round\":{feed_allocs},\"peak_heap_bytes\":{feed_peak},\"check\":{hits}}}");
+                println!("{{\"lane\":\"{lane}\",\"n\":\"run L\",\"round\":{round},\"median_ns\":{run_ns},\"allocs_per_round\":{run_allocs},\"peak_heap_bytes\":{run_peak},\"check\":{sum}}}");
             }
-            let feed_ns = start.elapsed().as_nanos();
-            let start = Instant::now();
-            let out = black_box($implementation::run(black_box(&frames)));
-            let run_ns = start.elapsed().as_nanos();
-            let sum = out.as_slice().iter().fold(0_i64, |s, &v| s.wrapping_mul(31).wrapping_add(v));
-            ([feed_ns, run_ns], [hits, sum])
         }};
     }
-
-    for round in 0..rounds {
-        let ((hand_ns, hand_sum), (pruv_ns, pruv_sum)) = if round % 2 == 0 {
-            (lane!(hand, hand::Gate), lane!(sol, SolGate))
-        } else {
-            let pruv = lane!(sol, SolGate);
-            (lane!(hand, hand::Gate), pruv)
-        };
-        assert_eq!(hand_sum, pruv_sum);
-        for (i, name) in ["feed M", "run L"].iter().enumerate() {
-            println!("round {} {name} hand={} ns Pruv={} ns ratio={:.3} checksum={}",
-                round + 1, hand_ns[i], pruv_ns[i], pruv_ns[i] as f64 / hand_ns[i] as f64, hand_sum[i]);
-        }
-    }
+    if lane == "hand" { lane!(hand, hand::Gate) } else { lane!(sol, SolGate) }
+    println!("{{\"lane\":\"rss_{lane}\",\"n\":\"all\",\"max_rss_raw\":{}}}", max_rss_raw());
 }
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     match args[1].as_str() {
         "cases" => cases(&args[2]),
-        "smoke" => smoke(args[2].parse().unwrap()),
+        "smoke" => smoke(args[2].parse().unwrap(), &args[3]),
         mode => panic!("Unknown mode {mode}"),
     }
 }

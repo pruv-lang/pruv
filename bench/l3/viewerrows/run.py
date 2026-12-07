@@ -122,7 +122,7 @@ def module_at(path):
 
 
 def checked(cmd, **kwargs):
-    p = subprocess.run([str(x) for x in cmd], text=True, capture_output=True, timeout=180, **kwargs)
+    p = subprocess.run([str(x) for x in cmd], text=True, capture_output=True, timeout=1800, **kwargs)
     if p.returncode:
         raise RuntimeError(f'{cmd[0]} exit {p.returncode}\n{(p.stderr or p.stdout)[-3000:]}')
     return p.stdout
@@ -265,6 +265,35 @@ def run_mutants(g, work, data):
     return killed == len(MUTANTS)
 
 
+def perf_report(runner, backend, cells, args):
+    reps = {}
+    for cell in cells:
+        for k in range(args.k):
+            # hand and Pruv alternate, the first lane flips every repetition (one process per lane so RSS is per lane)
+            for lane in (('hand', 'pruv') if k % 2 == 0 else ('pruv', 'hand')):
+                out = checked([runner, 'perf', args.rounds, cell, lane])
+                for line in out.splitlines():
+                    j = json.loads(line)
+                    reps.setdefault((j['lane'], j['n']), []).append(j)
+    rows = {}
+    for key, js in reps.items():
+        by_t = sorted(js, key=lambda j: j.get('median_ns', j.get('max_rss_raw', 0)))
+        rows[key] = dict(by_t[len(by_t) // 2])
+        if 'max_rss_raw' in rows[key]:
+            rows[key]['max_rss_raw'] = max(j['max_rss_raw'] for j in js)
+    print(f'rs/{backend}: perf median over K={args.k} alternating repetitions of {args.rounds} rounds (ratio = Pruv / hand; allocs per round; peak heap bytes; RSS raw)')
+    for (lane, n), j in rows.items():
+        if lane != 'pruv' and lane != 'rss_pruv':
+            continue
+        h = rows[('rss_hand' if lane == 'rss_pruv' else 'hand', n)]
+        if lane == 'rss_pruv':
+            print(f"  rss {n:<12} pruv {j['max_rss_raw']:>12} hand {h['max_rss_raw']:>12} ratio {j['max_rss_raw'] / max(h['max_rss_raw'], 1):6.3f}")
+        else:
+            print(f"  {n:<12} pruv {j['median_ns']:>12} hand {h['median_ns']:>12} ratio {j['median_ns'] / max(h['median_ns'], 1):6.3f} "
+                  f"allocs {j['allocs_per_round']}/{h['allocs_per_round']} heap {j['peak_heap_bytes']}/{h['peak_heap_bytes']}"
+                  f"{'' if j['check'] == h['check'] else '  CHECK MISMATCH'}")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--only', choices=('cases', 'mutants', 'perf'))
@@ -272,6 +301,7 @@ def main():
     ap.add_argument('--seed', type=int, default=1)
     ap.add_argument('--random', type=int, default=1000, help='number of random info and row cases each')
     ap.add_argument('--rounds', type=int, default=5)
+    ap.add_argument('--k', type=int, default=3, help='perf repetitions (alternating hand/Pruv processes)')
     ap.add_argument('--cells', default=','.join(CELLS), help='comma-separated M,L,editor_row')
     args = ap.parse_args()
     cells = args.cells.split(',')
@@ -306,9 +336,7 @@ def main():
                     if backend == 'rust':
                         rust_baseline = not diffs
                 if args.only in (None, 'perf'):
-                    for cell in cells:
-                        metrics = checked([runner, 'perf', args.rounds, cell])
-                        print(f'rs/{backend}: perf {cell} exit 0\n{metrics}', end='')
+                    perf_report(runner, backend, cells, args)
             except RuntimeError as exc:
                 print(f'rs/{backend}: {exc}', file=sys.stderr)
                 success = False

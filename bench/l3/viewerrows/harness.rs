@@ -12,23 +12,37 @@ use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 
 static ALLOCS: AtomicU64 = AtomicU64::new(0);
+static CUR: AtomicU64 = AtomicU64::new(0);
+static PEAK: AtomicU64 = AtomicU64::new(0);
 struct Counting;
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        let c = CUR.fetch_add(layout.size() as u64, Relaxed) + layout.size() as u64;
+        PEAK.fetch_max(c, Relaxed);
         unsafe { System.alloc(layout) }
     }
 
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         ALLOCS.fetch_add(1, Relaxed);
+        if size >= layout.size() {
+            let c = CUR.fetch_add((size - layout.size()) as u64, Relaxed) + (size - layout.size()) as u64;
+            PEAK.fetch_max(c, Relaxed);
+        } else {
+            CUR.fetch_sub((layout.size() - size) as u64, Relaxed);
+        }
         unsafe { System.realloc(ptr, layout, size) }
     }
 
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
+        CUR.fetch_sub(layout.size() as u64, Relaxed);
         unsafe { System.dealloc(ptr, layout) }
     }
 }
+extern "C" { fn getrusage(who: i32, usage: *mut [i64; 18]) -> i32; }
+/// ru_maxrss as the OS reports it (KiB on Linux, bytes on macOS)
+fn max_rss_raw() -> i64 { let mut u = [0i64; 18]; unsafe { getrusage(0, &mut u); } u[4] }
 
 #[global_allocator]
 static ALLOCATOR: Counting = Counting;
@@ -207,50 +221,49 @@ macro_rules! editor_work {
     }};
 }
 
-fn measure(name: &str, rounds: usize, calls: usize, hand: impl Fn() -> i64, pruv: impl Fn() -> i64) {
-    assert_eq!(black_box(hand()), black_box(pruv()));
-    let lanes: [&dyn Fn() -> i64; 2] = [&hand, &pruv];
-    let mut times = [Vec::with_capacity(rounds), Vec::with_capacity(rounds)];
-    let mut allocs = [0, 0];
-    for round in 0..rounds {
-        for offset in 0..2 {
-            let lane = (round + offset) % 2;
-            let before = ALLOCS.load(Relaxed);
-            let start = Instant::now();
-            black_box(lanes[lane]());
-            let ns = start.elapsed().as_nanos();
-            allocs[lane] += ALLOCS.load(Relaxed) - before;
-            times[lane].push(ns);
-        }
+fn measure(name: &str, rounds: usize, calls: usize, lane: &str, f: impl Fn() -> i64) {
+    black_box(f());
+    let mut times = Vec::with_capacity(rounds);
+    let a0 = ALLOCS.load(Relaxed);
+    let mut peak = 0u64;
+    let mut sum = 0;
+    for _ in 0..rounds {
+        let base = CUR.load(Relaxed);
+        PEAK.store(base, Relaxed);
+        let start = Instant::now();
+        sum = black_box(f());
+        times.push(start.elapsed().as_nanos());
+        peak = peak.max(PEAK.load(Relaxed) - base);
     }
-    for lane in 0..2 {
-        times[lane].sort_unstable();
-        let tag = ["hand", "pruv"][lane];
-        let median = times[lane][rounds / 2];
-        let per_call = median as f64 / calls as f64;
-        let allocs = allocs[lane] as f64 / rounds as f64;
-        println!("{name} {tag} median_ns={median} calls={calls} ns_per_call={per_call:.2} allocs_per_round={allocs:.2}");
-    }
+    let allocs = (ALLOCS.load(Relaxed) - a0) / rounds as u64;
+    times.sort_unstable();
+    let median = times[rounds / 2];
+    println!("{{\"lane\":\"{lane}\",\"n\":\"{name}\",\"median_ns\":{median},\"calls\":{calls},\"ns_per_call\":{:.2},\"allocs_per_round\":{allocs},\"peak_heap_bytes\":{peak},\"check\":{sum}}}",
+        median as f64 / calls as f64);
 }
 
-fn perf(rounds: usize, cell: &str) {
+// One lane per process (`lane` = hand | pruv) so RSS is per lane; run.py alternates the two.
+fn perf(rounds: usize, cell: &str, lane: &str) {
     match cell {
         "M" | "L" => {
             let (n, calls): (i32, usize) = if cell == "M" { (20, 10_000) } else { (10_000, 100) };
             let h: Vec<_> = (0..n).map(|k| row_facts!(hand, i64::from(k) * 37)).collect();
             let p = tab_buffer!(sol, (0..n).map(|k| row_facts!(sol, i64::from(k) * 37)));
-            measure(&format!("rows_{cell}"), rounds, calls,
-                || rows_work!(hand, &h, calls), || rows_work!(sol, &p, calls));
+            let name = format!("rows_{cell}");
+            if lane == "hand" { measure(&name, rounds, calls, lane, || rows_work!(hand, &h, calls)); }
+            else { measure(&name, rounds, calls, lane, || rows_work!(sol, &p, calls)); }
         }
         "editor_row" => {
             let calls = 100_000;
             let modes = [0, 2, 1, 0];
             let h: Vec<_> = (0..256).map(|k| editor_facts!(hand, k * 251, &modes)).collect();
             let p: Vec<_> = (0..256).map(|k| editor_facts!(sol, k * 251, &modes)).collect();
-            measure(cell, rounds, calls, || editor_work!(hand, h, calls), || editor_work!(sol, p, calls));
+            if lane == "hand" { measure(cell, rounds, calls, lane, || editor_work!(hand, h, calls)); }
+            else { measure(cell, rounds, calls, lane, || editor_work!(sol, p, calls)); }
         }
         _ => panic!("unknown performance cell"),
     }
+    println!("{{\"lane\":\"rss_{lane}\",\"n\":\"{cell}\",\"max_rss_raw\":{}}}", max_rss_raw());
 }
 
 fn main() {
@@ -265,7 +278,7 @@ fn main() {
                 println!("{}\t{}", case!(hand, op, &args), case!(sol, op, &args));
             }
         }
-        "perf" => perf(args[2].parse().unwrap(), &args[3]),
-        _ => panic!("usage: cases FILE | perf ROUNDS CELL"),
+        "perf" => perf(args[2].parse().unwrap(), &args[3], &args[4]),
+        _ => panic!("usage: cases FILE | perf ROUNDS CELL hand|pruv"),
     }
 }

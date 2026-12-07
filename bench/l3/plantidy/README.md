@@ -11,16 +11,15 @@ in the same structure (`root.pruv`), contracts pin the boundaries. Node runs the
 |---|---|---|
 | `src/shared/engine-import.ts` `LAST_PLAN_LIMITS` (+ `LastPlanItem`, `LastPlan` types) | 7-14 | `last_plan_items`, `last_plan_text` (const fns, LMAPAL-G2) |
 | `src/backend/engine-import/plan.ts` `PlanStatus` | 6 | status as an i64 code: 0 pending, 1 in_progress, 2 completed, -1 none (`statusOf` stays on the host) |
-| same file, `fit` (private) | 16-27 | `is_space`, `is_digit`, `trim_start`, `trim_end`, `utf16_cut`, `fit_text`, `struct LastPlan`, `fit` + entries `fit_some` / `fit_items` / `fit_statuses` / `fit_more` (LG-11 / LMAPAH-G1) |
-| same file, `codexPlan` | 160-164 | `strip_marker`, `codex_plan` + entries `codex_plan_some` / `codex_plan_items` / `codex_plan_more` |
+| same file, `fit` (private) | 16-27 | `is_space`, `is_digit`, `trim_start`, `trim_end`, `utf16_cut`, `fit_text`, `struct LastPlan`, `pub fn fit(texts, statuses) -> Option<LastPlan>` (the hand shape; R-6p-21 `Option<S>` with `Vec<String>` fields) |
+| same file, `codexPlan` | 160-164 | `strip_marker`, `pub fn codex_plan(text) -> Option<LastPlan>` |
 | `src/desktop/browser/tab-tidy.ts` `LAST_TAB_LIMIT` (private) | 10-11 | `last_tab_limit` (const fn) |
 | same file, `TidyInput`, `TidyPlan`, `planTidy` | 13-27 | `plan_tidy(ids: Vec<String>, blocked: Vec<bool>, has_last: bool, last: str) -> Vec<i64>` (columns per field, LMAPAM-P1; `lastTabId` as `(has_last, last)`, LMAPAS-G1; result = tab indices, the host maps them back to its records and their `projectKey` / `humanGen`) |
-| same file, `countByProject` | 29-34 | `copy_text`, `struct ProjectCount`, `count_by_project` (Vec + linear find in insertion order, like the Map) + entries `count_by_project_keys` / `count_by_project_counts` |
+| same file, `countByProject` | 29-34 | `copy_text`, `struct ProjectCount`, `pub fn count_by_project(closed) -> Vec<ProjectCount>` (Vec + linear find in insertion order, like the Map; a struct-of-Vecs-free record Vec result) |
 
 Not ported: `plain`, `statusOf`, `ClaudePlanTracker`, `opencodePlan`, `qwenPlan` (plan.ts), `createLastTabs` and
 `createTurnTidy` (tab-tidy.ts). `at` only passes through `fit` (`at ? { at } : {}`), so the host keeps it and it is
-not a param (the judge checks it passes through unchanged). `LastPlan | undefined` is one entry per field: `*_some`
-false means undefined (`items` empty, `more` 0); `more` is 0 when the field is absent. The judge runs 51 lines in 5
+not a param (the judge checks it passes through unchanged). `LastPlan | undefined` is `Option<LastPlan>` (None = undefined). The judge runs 51 lines in 5
 pieces, each asserted once against the file at b90b6c53, plus one appended line exporting `fit` and `LAST_TAB_LIMIT`.
 
 ## Run
@@ -51,38 +50,24 @@ trim removes the space the marker needs); a CR-only line end (`a\rb`) does not s
 marker strip changes nothing (the marker's `\s+` is greedy and the end is already trimmed), so a mutant that drops it
 is equivalent and is not in the list. No bug rows.
 
-## Results (2026-12-04)
+## Results (2026-12-07, GAPFIX-3B2, re-port on the R-6p-21 record ABI)
 
-- Source: 51 lines in 5 pieces match b90b6c53 once each.
-- Cases (PC Linux lane): 3235 (L 1, F 956, X 1040, T 659, P 579; boundary pins + 3000 random, seed 1).
-  rs/rust: **0 unexplained differences**; rs/llvm: **0 unexplained differences**. TS != spec cells judged by the KD
-  rows: KD-1 701 (F) + 500 (X), KD-2 154 (F) + 208 (X). The judge also asserts `at` passes through, `more` is absent or
-  positive, Codex items have no status, and `planTidy` copies `id` / `projectKey` of the picked tab.
-  (The same on the Mac with 300 random: 529 cases, 0 / 0.)
-- Mutants (rs/rust): 25 of 25 killed, none survived: 11 detected by cases (`text_200`, `fit_skip`, `fit_code`,
-  `more_value`, `marker_star`, `marker_dot`, `marker_digits`, `split_lf`, `count_find`, `count_inc`, `count_key`),
-  14 rejected by the verifier (9 `ensures`, 4 `invariant_preserved`, 1 `invariant_entry`). Two first-draft mutants were
-  replaced: `marker_digits` survived until the cases got `. a` / `.\ta` (a dot with no digit before it), and
-  `split_last` (`start < n`) is equivalent (the dropped last segment is always empty, and empty items are skipped), so
-  it became `split_next`.
-- Structure: 24 fns in root.pruv, 24 in hand, same names in the same order. Diff 0.
+- Entries are the hand shape now: `fit`, `codex_plan` return `Option<LastPlan>`, `count_by_project` returns `Vec<ProjectCount>`;
+  the seven wrapper entries are gone. Structure: 15 fns in root.pruv, 15 in hand, same names in the same order.
+  (The `LastPlan` result with three `Vec` fields works on both back ends for free: a struct-of-Vecs result is not a gap here.)
+- Cases (Mac, default 3000 random, seed 1): 3235 on rs/rust and on rs/llvm, **0 unexplained differences** (KD-1 / KD-2 counts unchanged).
+- Mutants (rs/rust, 300 random): all 25 detected or rejected (`more_value` and `count_key` anchors moved to the new bodies).
+  The `ensures` on `fit` / `codex_plan` were dropped (Option contents cannot be stated; LG-14); invariants and `requires` stay.
+- Perf (PC Linux lane, K=3 alternating processes, 9 rounds, median; ratio = Pruv / hand; allocs and peak heap equal unless noted; RSS 1.000 everywhere):
 
-### Perf: carried
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| codex M 64 KB / L 8 MB | 0.881 / 0.920 | 0.980 / 0.982 |
+| count M 1,000x10 / L 100,000x1,000 | 0.967 / 1.012 | 1.103 / 1.144 |
+| tidy L 100,000 | 0.959 | 1.449 (allocs 17/16, peak heap 1,648,568 / 1,048,576) |
 
-The PC lanes run no perf and the Mac was loaded (load average 26-32) while this ran; the same rs/rust codex L cell
-read 1.42 and then 0.75-0.89 across three runs, so no ratio here is a measurement. Rerun on a quiet machine:
-`run.py --only perf --rounds 9`. Noisy Mac numbers (9 rounds, ratio = Pruv / hand):
-
-| lane | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
-|---|---|---|---|---|
-| codex (`codex_plan_items` + `codex_plan_more`) | 1.157 | 1.424 (reruns 0.75-0.89) | 1.111 | 1.399 (reruns 0.81-0.88) |
-| count (`count_by_project_keys` + `_counts`) | 1.000 | 0.775 | 1.000 | 1.540 |
-| tidy (`plan_tidy`) | - | 1.004 | - | 1.482 |
-
-Allocations per round are equal on rs/rust in every cell. On rs/llvm the entries that take a `Vec<String>` allocate
-more per call (count +3 per two-entry call, tidy +2): LMAPAU-P1 (rs/llvm rewraps `Vec<String>` params per call), cited,
-not worked around. The rs/rust generated code for the hot fns reads bytes unchecked like the hand and has the same
-loops, so no rs/rust cause is known.
+  Over 1.0x: rs/rust count L 1.012 (one K=3 run, not noise-checked), rs/llvm count M/L 1.10/1.14 and tidy L 1.449 (tidy takes
+  `Vec<String>` and `Vec<bool>` params: LMAPAU-P1 family, not re-investigated here).
 
 ## Contracts
 
@@ -92,20 +77,17 @@ loops, so no rs/rust cause is known.
   ASCII text the cut is exactly `min(hi - lo, limit)` bytes.
 - `fit_text`: never longer than its input, at most 200 bytes for ASCII, non-empty when the first byte is printable
   ASCII.
-- `fit` (and the entries): at most 30 items, one status per item, `0 <= more <= n`, `more > 0` only with 30 items,
+- `fit`: at most 30 items, one status per item, `0 <= more <= n`, `more > 0` only with 30 items,
   `n <= 30` gives `more == 0`.
 - `strip_marker`: no change, or the new start is at least 2 bytes on and follows a white space byte; a first byte above
-  `9` that is not `-` / `*` is never a marker. `codex_plan` (and the entries): at most 30 items, `more >= 0`.
+  `9` that is not `-` / `*` is never a marker. `codex_plan`: at most 30 items, `more >= 0`.
 - `plan_tidy`: indices strictly increasing, in range, never a blocked tab; with no last tab and nothing blocked, every
   index.
-- `count_by_project` (and the entries): at most n keys, at least one when n > 0, every count in `1..n`.
+- `count_by_project`: at most n keys, at least one when n > 0, every count in `1..n`.
 
 ## Gaps
 
-- LMAPAW-G1 (new): `Option<LastPlan>` is refused while `LastPlan` holds a `Vec<String>` field
-  (`foreign_owned_type`: `crate::LastPlan cannot be a type argument`); an Option of a struct with a `String` or a
-  `Vec<i64>` field is accepted. Port: the plan with no items stands for `undefined` (a defined plan always has one, so
-  nothing is lost); the hand uses the same form.
+- LMAPAW-G1: the `Option<LastPlan>` compile gap is closed by R-6p-21; the row stays open for perf (rs/llvm count 1.10-1.14, tidy 1.449 with extra peak heap).
 - LG-14: `Vec<String>` elements cannot be read in contracts, so "a non-blank text gives a plan" cannot be pinned on
   `fit` / `codex_plan`; the pin sits on `fit_text` instead.
 - R-6e-9: a `Vec<String>` element is a view only as a direct `str` argument of a user fn (not inside `subview` /

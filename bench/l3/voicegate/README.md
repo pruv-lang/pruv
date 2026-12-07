@@ -76,3 +76,15 @@ median (min-max) of the per-run ratios. These numbers replace the earlier smoke 
 | rs/rust | run L | 0.885 (0.858-0.896) | at or under hand |
 | rs/llvm | feed M | 0.623 (0.623-0.687) | at or under hand |
 | rs/llvm | run L | 0.853 (0.846-0.862) | at or under hand |
+
+## Re-measure on the R-6p-21 ABI (GAPFIX-3B2, 2026-12-07, PC Linux, K=3 alternating processes x 3 rounds)
+
+Not re-ported: a `[u8]` field in an entry record has no C ABI on rs/llvm (`codegen/unsupported_type`) and a `[u8]` field in a result
+record is rejected on rs/rust (`type/entry_signature`), so `Gate` stays split from its `[u8]` ring (LMAPGM-G1 stays open).
+`run.py --smoke --k 3` now runs one process per lane and reports time, allocs, peak heap and RSS. Ratio = Pruv / hand:
+
+| cell | rs/rust | rs/llvm |
+|---|---|---|
+| feed M | 0.979 | 0.965 |
+| run L | 0.919 | 0.972 |
+| allocs, peak heap, RSS | equal (19 allocs and 4,194,321 B at L; RSS 1.001 / 1.000) | equal |
