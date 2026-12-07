@@ -19,6 +19,12 @@ type Text = String;
 #[cfg(not(pruv_llvm))]
 type PruvOption<T> = Option<T>;
 
+#[cfg(pruv_llvm)]
+use api::pruv_owned::PruvElement as SolElement;
+#[cfg(not(pruv_llvm))]
+trait SolElement {}
+#[cfg(not(pruv_llvm))]
+impl<T> SolElement for T {}
 use std::{fmt::Write, hint::black_box, io::{self, BufRead}, time::Instant};
 
 #[cfg(pruv_llvm)]
@@ -71,7 +77,7 @@ impl<'a> Tokens<'a> {
         let count = self.number();
         (0..count).map(|_| item(self)).collect()
     }
-    fn native<T>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
+    fn native<T: SolElement>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
         let count = self.number();
         let mut result = Native::with_capacity((count as usize).max(1));
         for _ in 0..count { result.push(item(self)); }

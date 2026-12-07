@@ -3,6 +3,12 @@ mod hand;
 #[path = "@SOL@"]
 mod sol;
 
+#[cfg(pruv_llvm)]
+use sol::pruv_owned::PruvElement as SolElement;
+#[cfg(not(pruv_llvm))]
+trait SolElement {}
+#[cfg(not(pruv_llvm))]
+impl<T> SolElement for T {}
 use std::hint::black_box;
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
@@ -23,7 +29,7 @@ type PortOpt<T> = abi::PruvOption<T>;
 #[cfg(not(pruv_llvm))]
 type PortOpt<T> = Option<T>;
 
-fn port_vec<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut out = PortVec::with_capacity(values.len());
     for value in values { out.push(value); }
     out

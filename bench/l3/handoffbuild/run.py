@@ -539,7 +539,7 @@ use sol::pruv_owned::PruvOwned;
 type S = PruvOwned<u8>;
 fn s(x: &str) -> S { PruvOwned::<u8>::from_str(x) }
 type L<T> = PruvOwned<T>;
-fn lst<T>(v: Vec<T>) -> L<T> { let mut l = PruvOwned::with_capacity(v.len()); for x in v { l.push(x); } l }
+fn lst<T: sol::pruv_owned::PruvElement>(v: Vec<T>) -> L<T> { let mut l = PruvOwned::with_capacity(v.len()); for x in v { l.push(x); } l }
 impl Back for PruvOwned<u8> { fn back(self) -> String { self.into_string().unwrap() } }'''
 
 
