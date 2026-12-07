@@ -1,7 +1,7 @@
 """LMAP-Y runner: generated cases (boundaries + random) judged by Node on the Lair source at 657ef63e, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of form.pruv and pieces.pruv; a small perf cell (M/L) against hand.
-pieces.pruv returns a bare Vec<String> (LG-27): rs/llvm rejects it with codegen/unsupported_type, its cells print
-`wait`, and any other rs/llvm error for it is a failure.
+pieces.pruv returns a bare Vec<String> (LG-27, now supported on rs/llvm); a root in EXPECTED_WAIT that the back end
+rejects with that code prints `wait`, any other rejection is a failure.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -28,8 +28,9 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOTS = {'cmp': 'C', 'pieces': 'P'}
 SOURCES = ['form.pruv', 'cmp.pruv', 'cmp.json', 'pieces.pruv', 'pieces.json']
-# The one back end gap this bundle expects (LG-27): a bare Vec<String> entry result on rs/llvm.
-EXPECTED_WAIT = {('llvm', 'pieces'): 'unsupported_type'}
+# Back end gaps this bundle expects as `wait` cells: none since rs/llvm returns a bare Vec<String> (LG-27 closed;
+# LLVMSLOW-C2 lets both LLVM roots link into one runner).
+EXPECTED_WAIT = {}
 
 
 # ---------------------------------------------------------------- cases
@@ -178,6 +179,13 @@ def build(backend, tag=None, edit=None):
             if err:
                 errs[root] = err
                 continue
+            if extra:
+                # LLVMSLOW-C2: one runtime object and one copy of the pruv_host_* helpers per runner crate; the
+                # first LLVM root brings both, a later one links only its own gen object
+                rt = f'link-arg={pdir / f"pathcmp_{root}_rt.o"}'
+                objs = [x for o in zip(objs[::2], objs[1::2]) if o[1] not in extra and o[1] != rt for x in o]
+                pkg = json.loads((src_dir / f'{root}.json').read_text())['name']
+                extra += ['--cfg', f'pruv_shared_host="{pkg}"']
             extra += objs
         sols[root] = built['rs']
     stub = out / 'stub.rs'
