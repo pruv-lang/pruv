@@ -1,0 +1,145 @@
+{
+  "src/renderer/migrate-checkup.ts": {
+    "102:102": [
+      "const joinText = (...parts: string[]): string => parts.filter(Boolean).join(' ');"
+    ],
+    "112:129": [
+      "function fileDesc(file: CheckupRuleFile, extraAccounts: EngineImportEngine[]): string {",
+      "  const states = (state: CheckupEngineFileState) => file.engines.filter(item => item.state === state);",
+      "  let desc: string;",
+      "  const defaulted = states('default')[0];",
+      "  if (file.problem === 'broken') desc = t('migrate.check.desc.broken');",
+      "  else if (file.problem === 'too-large') desc = t('migrate.check.desc.tooLarge');",
+      "  else if (defaulted) desc = t('migrate.check.desc.default');",
+      "  else if (file.verdict === 'shadowed') desc = t('migrate.check.desc.shadowed');",
+      "  else if (file.verdict === 'unknown') desc = t('migrate.check.desc.unknown');",
+      "  else if (file.verdict === 'unread') desc = t('migrate.check.desc.unread');",
+      "  else if (file.scope === 'user') {",
+      "    const extra = file.engines.some(item => (item.state === 'reads' || item.state === 'default') && extraAccounts.includes(item.engine));",
+      "    desc = joinText(t('migrate.check.desc.user'), extra ? t('migrate.check.desc.extraAccounts') : '');",
+      "  } else if (file.inFolder) desc = t('migrate.check.desc.inFolder');",
+      "  else if (file.above) desc = t('migrate.check.desc.above');",
+      "  else desc = t('migrate.check.desc.project');",
+      "  return file.link && file.problem !== 'broken' ? joinText(desc, t('migrate.check.desc.link')) : desc;",
+      "}"
+    ],
+    "303:303": [
+      "const anchorKey = (att: string, key: string): string => `${att}:${key}`;"
+    ],
+    "306:313": [
+      "function engineFirst(engine: EngineImportEngine): (candidate: McpImportCandidate) => boolean {",
+      "  return candidate => {",
+      "    const kind = candidate.source.kind;",
+      "    if (engine === 'claude') return kind === 'claude-user' || kind === 'claude-project';",
+      "    if (engine === 'codex') return kind === 'codex-user';",
+      "    return false;",
+      "  };",
+      "}"
+    ],
+    "316:318": [
+      "function fileFirst(sourceKind: McpSourceKind, path: string): (candidate: McpImportCandidate) => boolean {",
+      "  return candidate => candidate.source.kind === sourceKind && candidate.source.path === path;",
+      "}"
+    ],
+    "320:356": [
+      "function mcpOtherRow(entry: Entry, line: CheckupMcpOther): HTMLElement {",
+      "  const problem = line.problem;",
+      "  const all = !problem && line.count > 0 && line.imported >= line.count;",
+      "  const more = line.count > line.names.length ? t('migrate.check.ext.namesMore', { n: String(line.count - line.names.length) }) : '';",
+      "  const lockedNow = locked();",
+      "  const parts: string[] = [];",
+      "  if (problem) parts.push(t(EXT_PROBLEM[problem]));",
+      "  else {",
+      "    // 다 가져온 파일에는 가져오라는 말을 하지 않는다",
+      "    // OpenCode 파일은 Lair 의 OpenCode 대화가 그대로 읽는다(다른 도구 파일과 안내가 다르다)",
+      "    const own = line.sourceKind === 'opencode-user' || line.sourceKind === 'opencode-project';",
+      "    if (!all) parts.push(t(own ? 'migrate.check.mcpOther.descOwn' : 'migrate.check.mcpOther.desc', { tool: MCP_SOURCE_TOOLS[line.sourceKind] }));",
+      "    if (line.imported > 0) parts.push(t('migrate.check.mcpOther.imported', { n: String(line.imported) }));",
+      "    if (lockedNow && !all) parts.push(t('migrate.check.mcp.remote'));",
+      "  }",
+      "  const btn = !lockedNow && !problem && !all ? button(t('migrate.check.mcp.import')) : null;",
+      "  const el = attEl({",
+      "    kind: problem ? t('migrate.check.kind.mcp') : t('migrate.check.mcpOther.kind', { n: String(line.count) }),",
+      "    what: line.display,",
+      "    names: problem ? '' : joinText(line.names.join(', '), more),",
+      "    desc: joinText(...parts),",
+      "    chips: [],",
+      "    tag: problem ? tag(t('migrate.check.tag.unknown')) : all ? tag(t('migrate.check.tag.imported'), 'is-ok') : tag(t('migrate.check.tag.info')),",
+      "    button: btn,",
+      "  });",
+      "  el.dataset.mgAtt = 'mcp-other';",
+      "  el.dataset.mgRowId = entry.rowId;",
+      "  el.dataset.mgKey = line.key;",
+      "  el.dataset.mgPath = line.path;",
+      "  el.dataset.mgSource = line.sourceKind;",
+      "  entry.rowEls.set(anchorKey('mcp-other', line.key), el);",
+      "  if (btn) {",
+      "    el.dataset.mgImport = '1';",
+      "    btn.addEventListener('click', () => toggleImport(entry, el, fileFirst(line.sourceKind, line.path)));",
+      "  }",
+      "  return el;",
+      "}"
+    ],
+    "366:376": [
+      "const EXT_NAME = {",
+      "  skill: 'migrate.check.ext.name.skill',",
+      "  command: 'migrate.check.ext.name.command',",
+      "  agent: 'migrate.check.ext.name.agent',",
+      "  hook: 'migrate.check.ext.name.hook',",
+      "} as const satisfies Record<CheckupExtKind, string>;",
+      "",
+      "const EXT_PROBLEM = {",
+      "  unreadable: 'migrate.check.ext.problem.unreadable',",
+      "  sensitive: 'migrate.check.ext.problem.sensitive',",
+      "} as const satisfies Record<NonNullable<CheckupExtLine['problem']>, string>;"
+    ],
+    "378:385": [
+      "const EXT_WHY = [",
+      "  ['trust', 'migrate.check.ext.why.trust'],",
+      "  ['app-home', 'migrate.check.ext.why.appHome'],",
+      "  ['legacy', 'migrate.check.ext.why.legacy'],",
+      "  ['settings', 'migrate.check.ext.why.settings'],",
+      "  ['parent', 'migrate.check.ext.why.parent'],",
+      "  ['app-off', 'migrate.check.ext.why.appOff'],",
+      "] as const satisfies ReadonlyArray<readonly [CheckupExtWhy, string]>;"
+    ],
+    "387:387": [
+      "const engineNames = (engines: EngineImportEngine[]): string => engines.map(engine => ENGINE_LABELS[engine]).join(', ');"
+    ],
+    "389:393": [
+      "function extKindText(line: CheckupExtLine): string {",
+      "  const name = t(EXT_NAME[line.kind]);",
+      "  if (line.problem) return name;",
+      "  return t(line.countMore ? 'migrate.check.ext.kind.countMore' : 'migrate.check.ext.kind.count', { name, n: String(line.count) });",
+      "}"
+    ],
+    "396:400": [
+      "function extNames(line: CheckupExtLine): string {",
+      "  if (!line.names.length) return '';",
+      "  const more = line.kind !== 'hook' && line.count > line.names.length ? t('migrate.check.ext.namesMore', { n: String(line.count - line.names.length) }) : '';",
+      "  return joinText(line.names.join(', '), more);",
+      "}"
+    ],
+    "402:420": [
+      "function extDesc(line: CheckupExtLine, extra: boolean, register: boolean): string {",
+      "  const readers = line.engines.filter(item => item.state === 'reads').map(item => item.engine);",
+      "  const parts: string[] = [];",
+      "  if (line.problem) parts.push(t(EXT_PROBLEM[line.problem]));",
+      "  if (line.kind === 'hook') {",
+      "    parts.push(t('migrate.check.ext.hook.noMove'));",
+      "    if (readers.length) parts.push(t('migrate.check.ext.hook.runs', { engines: engineNames(readers) }));",
+      "    if (line.verdict === 'off') parts.push(t('migrate.check.ext.hook.off'));",
+      "  } else if (line.kind === 'skill') {",
+      "    if (line.scope === 'user' && readers.length) parts.push(t('migrate.check.ext.skill.defaultAccount'));",
+      "  }",
+      "  for (const [why, key] of EXT_WHY) {",
+      "    const named = line.engines.filter(item => item.why === why).map(item => item.engine);",
+      "    if (named.length) parts.push(t(key, { engines: engineNames(named) }));",
+      "  }",
+      "  if (extra) parts.push(t('migrate.check.ext.extraAccounts'));",
+      "  if (register) parts.push(t('migrate.check.ext.skill.register'));",
+      "  return joinText(...parts);",
+      "}"
+    ]
+  }
+}
