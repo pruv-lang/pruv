@@ -278,14 +278,27 @@ static int pruv_nested_cmp(const void *a, const void *b) {
 }
 
 int pruv_nested_overlap_v1(const pruv_nested_stream_v1 *s, int64_t k) {
-    enum { MAXC = 16 };
-    uint64_t lo[MAXC] = {0}, hi[MAXC] = {0};
-    int has[MAXC] = {0}, bad[MAXC] = {0}, take[MAXC] = {0};
     int64_t nc = 0, total = 0;
     for (int64_t t = 0; t < k; t++) {
+        if (s[t].comp < 0) return 1;
+        if (s[t].comp >= nc) nc = s[t].comp + 1;
+    }
+    /* per-component state; components are the owned Vec<record> inputs of one entry (a handful) */
+    uint64_t lo_stack[64] = {0}, hi_stack[64] = {0}, maxend_stack[64] = {0};
+    int has_stack[64] = {0}, bad_stack[64] = {0}, take_stack[64] = {0};
+    uint64_t *lo = lo_stack, *hi = hi_stack, *maxend = maxend_stack;
+    int *has = has_stack, *bad = bad_stack, *take = take_stack;
+    void *heap = 0;
+    if (nc > 64) {
+        size_t n = (size_t)nc;
+        heap = calloc(n, 3 * sizeof(uint64_t) + 3 * sizeof(int));
+        if (!heap) pruv_panic_arith("allocation failed");
+        lo = (uint64_t *)heap; hi = lo + n; maxend = hi + n;
+        has = (int *)(maxend + n); bad = has + n; take = bad + n;
+    }
+    int result = 0;
+    for (int64_t t = 0; t < k; t++) {
         int64_t c = s[t].comp;
-        if (c < 0 || c >= MAXC) return 1;
-        if (c >= nc) nc = c + 1;
         take[c] = take[c] || s[t].take != 0;
         if (s[t].n <= 0) continue;
         has[c] = 1;
@@ -306,10 +319,10 @@ int pruv_nested_overlap_v1(const pruv_nested_stream_v1 *s, int64_t k) {
     int need = 0;
     for (int64_t c = 0; c < nc; c++) for (int64_t d = c + 1; d < nc; d++) {
         if (!(take[c] || take[d]) || !has[c] || !has[d]) continue;
-        if (bad[c] || bad[d]) return 1;
+        if (bad[c] || bad[d]) { result = 1; goto out; }
         if (hi[c] && hi[d] && lo[c] < hi[d] && lo[d] < hi[c]) need = 1;
     }
-    if (!need) return 0;
+    if (!need) goto out;
     pruv_nested_iv *iv = (pruv_nested_iv *)malloc((size_t)total * sizeof *iv);
     if (!iv) pruv_panic_arith("allocation failed");
     int64_t m = 0;
@@ -322,7 +335,6 @@ int pruv_nested_overlap_v1(const pruv_nested_stream_v1 *s, int64_t k) {
         iv[m].start = (uint64_t)d; iv[m].end = (uint64_t)d + (uint64_t)cap; iv[m].comp = s[t].comp; m++;
     }
     qsort(iv, (size_t)m, sizeof *iv, pruv_nested_cmp);
-    uint64_t maxend[MAXC] = {0};
     int hit = 0;
     for (int64_t i = 0; i < m && !hit; i++) {
         int64_t c = iv[i].comp;
@@ -331,7 +343,10 @@ int pruv_nested_overlap_v1(const pruv_nested_stream_v1 *s, int64_t k) {
         if (iv[i].end > maxend[c]) maxend[c] = iv[i].end;
     }
     free(iv);
-    return hit;
+    result = hit;
+out:
+    free(heap);
+    return result;
 }
 
 /* GAPFIX-3C: allocation overlap check of a record entry (R-6p-21). The entry walks its validated descriptor tree once

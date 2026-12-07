@@ -77,6 +77,26 @@ fn main() {
             "-C", f"link-arg={work / 'runtime.o'}")
         # LG-LLVM-2: keep_text(..).0.into_string() adopts one runtime buffer, freed by Rust (not counted)
         check_process([exe], 0, "", "9 8")
+    # GAPFIX-3C audit: more than 16 components (all empty, then two overlapping) in the nested-buffer helper
+    unit = work / "nested_unit.c"
+    unit.write_text("""#include <stdint.h>
+#include <stdlib.h>
+typedef struct { const unsigned char *field0; int64_t n, stride, comp, take; } S;
+int pruv_nested_overlap_v1(const S *, int64_t);
+int main(void) {
+    enum { K = 20 };
+    S s[K]; uint64_t blk[3 * 3] = {0};
+    for (int i = 0; i < K; i++) s[i] = (S){(const unsigned char *)blk, 0, 24, i, i == 0};
+    if (pruv_nested_overlap_v1(s, K)) return 1;
+    unsigned char buf[8];
+    uint64_t a[3] = {(uint64_t)(uintptr_t)buf, 4, 4}, b[3] = {(uint64_t)(uintptr_t)buf + 2, 4, 4};
+    s[18] = (S){(const unsigned char *)a, 1, 24, 18, 1};
+    s[19] = (S){(const unsigned char *)b, 1, 24, 19, 0};
+    return pruv_nested_overlap_v1(s, K) ? 0 : 2;
+}
+""")
+    run("clang", "-O2", "-I", RUNTIME.parent, unit, RUNTIME, "-o", work / "nested_unit")
+    run(work / "nested_unit")
     run(compiler, HERE / "owned_tuple_grow.pruv", "--backend", "llvm", "--emit", "ll",
         "-o", ll, "--no-verify", "--owned-header", work / "grow.h")
     enum_ll = work / "enum.ll"
