@@ -1,0 +1,597 @@
+// LMAP-TF: role policy target choice (Lair src/backend/role-policy-resolve.ts @ 6fc47362c), same functions in the same order as hand/roletarget.rs.
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub struct RootKey { ok: bool, key: String }
+pub struct FitPick { found: bool, at: usize }
+pub enum InfoState { Ready, LoginRequired, Missing, UnsupportedVersion, Other }
+pub enum Ready {
+  NoWorker, AccountMissing, AccountBlocked, LoginBlocked, Installing, UsageLimit, UsageAccount,
+  LoginRequired, LoginAccount, Missing, Unsupported, ModelMissingAccount, ModelMissingDefault,
+  SpeedMissing, Good
+}
+pub struct ReadyIn {
+  has_worker: bool, has_account_id: bool, account_found: bool, account_engine_same: bool,
+  account_blocked: bool, login_blocked: bool, installing: bool, limited: bool,
+  state: InfoState, models_known: bool, model_listed: bool, has_speed: bool,
+  speed_listed: bool
+}
+pub struct Ready2 { verdict: Ready, keep_effort: bool }
+pub struct Slot {
+  usable: bool, skip: bool, engine: Engine, model: String, effort: Option<String>,
+  speed: Option<String>, account: String, running: i64
+}
+pub struct Pick { found: bool, best: usize, fallback: bool, lead: usize }
+pub struct Idx { at: usize }
+pub enum Mode { Research, Generate, Write, Check }
+pub enum Role { Research, Implement, Verify, Chores }
+pub enum TKey { Engine, Model, Effort, Account, Speed, Unknown }
+pub enum TVal { Undefined, NotText, Text }
+pub struct TEntry { key: TKey, val: TVal, text: String }
+pub enum TVerdict { Accepted, UnknownKey, ValueText, UnknownEngine, EngineOff, Empty }
+pub struct TargetParse {
+  verdict: TVerdict, at: usize, has_engine: bool, engine: Engine,
+  model: Option<String>, effort: Option<String>, account: Option<String>, speed: Option<String>
+}
+pub enum Folder { Absent, Unreadable, Mismatch, Good(f: String) }
+pub struct Matcher { engine: Engine, model: Option<String>, effort: Option<String>, account: Option<String> }
+
+fn own(text: str) -> String ! alloc { return string_from(text); }
+
+// Lair role-policy-resolve.ts:137 (DEFAULT_ACCOUNT, also cited by bench/l3/aitgtin)
+fn is_default_account(text: str) -> bool { return string_eq(text, "default"); }
+
+fn engines(i: usize) -> Engine
+  requires i < 10
+{
+  if i == 0 { return Engine::Codex; }
+  if i == 1 { return Engine::Claude; }
+  if i == 2 { return Engine::Agy; }
+  if i == 3 { return Engine::Grok; }
+  if i == 4 { return Engine::Opencode; }
+  if i == 5 { return Engine::Kiro; }
+  if i == 6 { return Engine::Qwen; }
+  if i == 7 { return Engine::Gemini; }
+  if i == 8 { return Engine::Copilot; }
+  return Engine::Cursor;
+}
+
+fn engine_index(engine: Engine) -> usize
+  ensures result < 10
+{
+  let mut i: usize = 0;
+  while i < 10
+    invariant i <= 10
+    decreases 10 - i
+  {
+    if engines(i) == engine { return i; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// pathcmp form.pruv within_key (path-compare.ts:98), allowSame = true.
+fn within_key(root: str, path: str, win: bool) -> bool {
+  if string_eq(root, path) { return true; }
+  let r: ref [u8] = str_bytes(root);
+  let p: ref [u8] = str_bytes(path);
+  let rn: usize = usize(len(r));
+  let pn: usize = usize(len(p));
+  let mut sep: u8 = 47;
+  if win { sep = 92; }
+  let mut k: usize = 0;
+  let mut ends: bool = false;
+  if rn > 0 {
+    let last: usize = rn - 1;
+    let tail: u8 = r[last];
+    ends = tail == sep;
+  }
+  if ends {
+    if pn < rn { return false; }
+    while k < rn
+      invariant k <= rn && rn <= pn
+      decreases rn - k
+    {
+      if r[k] != p[k] { return false; }
+      k = k + 1;
+    }
+    return true;
+  }
+  if pn <= rn { return false; }
+  while k < rn
+    invariant k <= rn && rn < pn
+    decreases rn - k
+  {
+    if r[k] != p[k] { return false; }
+    k = k + 1;
+  }
+  let next: u8 = p[rn];
+  return next == sep;
+}
+
+fn within(a_ok: bool, a_key: str, b_ok: bool, b_key: str, win: bool) -> bool {
+  return a_ok && b_ok && within_key(a_key, b_key, win);
+}
+
+pub fn containing_project(path_ok: bool, path_key: str, roots: Vec<RootKey>, win: bool) -> FitPick
+  requires len(roots) <= 100000
+{
+  let mut best: FitPick = FitPick { found: false, at: 0 };
+  if !path_ok { return best; }
+  let mut i: usize = 0;
+  while i < usize(len(roots))
+    invariant i <= usize(len(roots)) && (!best.found || best.at < i)
+    decreases usize(len(roots)) - i
+  {
+    let root: ref RootKey = vec_get::<RootKey>(roots, i);
+    if within(root.ok, root.key, true, path_key, win) {
+      if !best.found {
+        best = FitPick { found: true, at: i };
+      } else {
+        let cur: ref RootKey = vec_get::<RootKey>(roots, best.at);
+        if within(cur.ok, cur.key, root.ok, root.key, win) && !within(root.ok, root.key, cur.ok, cur.key, win) {
+          best = FitPick { found: true, at: i };
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return best;
+}
+
+pub fn target_account_id(account: Option<String>, representative: Option<String>, main_same: bool,
+                         main_account: Option<String>) -> Option<String> ! alloc
+{
+  match account {
+    Some(a) => {
+      if is_default_account(a) { return None; }
+      return Some(own(a));
+    },
+    None => {}
+  }
+  match representative {
+    Some(r) => {
+      if is_default_account(r) { return None; }
+      if len(r) != 0 { return Some(own(r)); }
+    },
+    None => {}
+  }
+  if main_same {
+    match main_account {
+      Some(m) => { return Some(own(m)); },
+      None => { return None; }
+    }
+  }
+  return None;
+}
+
+fn refuse(verdict: Ready) -> Ready2 { return Ready2 { verdict: verdict, keep_effort: false }; }
+
+pub fn target_readiness(input: ReadyIn, effort_listed: bool, has_effort: bool) -> Ready2 {
+  if !input.has_worker { return refuse(Ready::NoWorker); }
+  if input.has_account_id {
+    if !input.account_found || !input.account_engine_same { return refuse(Ready::AccountMissing); }
+    if input.account_blocked { return refuse(Ready::AccountBlocked); }
+  } else if input.login_blocked {
+    return refuse(Ready::LoginBlocked);
+  }
+  if input.installing { return refuse(Ready::Installing); }
+  if input.limited {
+    if input.has_account_id { return refuse(Ready::UsageAccount); }
+    return refuse(Ready::UsageLimit);
+  }
+  match input.state {
+    InfoState::LoginRequired => {
+      if input.has_account_id { return refuse(Ready::LoginAccount); }
+      return refuse(Ready::LoginRequired);
+    },
+    InfoState::Missing => { return refuse(Ready::Missing); },
+    InfoState::UnsupportedVersion => { return refuse(Ready::Unsupported); },
+    _ => {}
+  }
+  if input.models_known && !input.model_listed {
+    if input.has_account_id { return refuse(Ready::ModelMissingAccount); }
+    return refuse(Ready::ModelMissingDefault);
+  }
+  if input.has_speed && !input.speed_listed { return refuse(Ready::SpeedMissing); }
+  return Ready2 { verdict: Ready::Good, keep_effort: has_effort && effort_listed };
+}
+
+fn pinned(model: str) -> bool {
+  if string_eq(model, "default") { return false; }
+  let b: ref [u8] = str_bytes(model);
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= usize(len(b))
+    decreases usize(len(b)) - i
+  {
+    if 48 <= b[i] && b[i] <= 57 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn opt_text(a: Option<String>) -> String ! alloc {
+  match a {
+    Some(x) => { return own(x); },
+    None => { return own(""); }
+  }
+}
+
+fn same_option(a: Option<String>, b: Option<String>) -> bool {
+  match a {
+    Some(x) => {
+      match b {
+        Some(y) => { return string_eq(x, y); },
+        None => { return len(x) == 0; }
+      }
+    },
+    None => {
+      match b {
+        Some(y) => { return len(y) == 0; },
+        None => { return true; }
+      }
+    }
+  }
+}
+
+fn same_target(a: ref Slot, b: ref Slot) -> bool {
+  return a.engine == b.engine && string_eq(a.model, b.model) && same_option(a.effort, b.effort)
+    && same_option(a.speed, b.speed);
+}
+
+fn assigned_has(assigned: Vec<String>, account: str) -> bool {
+  let mut j: usize = 0;
+  while j < usize(len(assigned))
+    invariant j <= usize(len(assigned))
+    decreases usize(len(assigned)) - j
+  {
+    if string_eq(vec_get::<String>(assigned, j), account) { return true; }
+    j = j + 1;
+  }
+  return false;
+}
+
+fn pick_from(slots: Vec<Slot>, assigned: Vec<String>) -> Pick
+  ensures result.found ==> result.best < usize(len(slots))
+{
+  let n: usize = usize(len(slots));
+  let mut found_first: bool = false;
+  let mut first: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && (!found_first || first < n)
+    decreases n - i
+  {
+    let slot: ref Slot = vec_get::<Slot>(slots, i);
+    if slot.usable && !slot.skip && !found_first {
+      found_first = true;
+      first = i;
+    }
+    i = i + 1;
+  }
+  let mut found: bool = false;
+  let mut best: usize = 0;
+  let mut best_running: i64 = 0;
+  let mut best_taken: i64 = 1;
+  if found_first {
+    let mut k: usize = 0;
+    while k < n
+      invariant k <= n && first < n && (!found || best < n)
+      decreases n - k
+    {
+      let slot: ref Slot = vec_get::<Slot>(slots, k);
+      if slot.usable && !slot.skip
+        && (k == first || (pinned(slot.model) && same_target(slot, vec_get::<Slot>(slots, first)))) {
+        let mut taken: i64 = 0;
+        if assigned_has(assigned, slot.account) { taken = 1; }
+        if taken <= best_taken {
+          if taken < best_taken || !found || slot.running < best_running {
+            found = true;
+            best = k;
+            best_running = slot.running;
+            best_taken = taken;
+          }
+        }
+      }
+      k = k + 1;
+    }
+  }
+  let mut has_lead: bool = false;
+  let mut lead: usize = 0;
+  let mut m: usize = 0;
+  while m < n
+    invariant m <= n && (!has_lead || lead < n)
+    decreases n - m
+  {
+    if !vec_get::<Slot>(slots, m).skip && !has_lead {
+      has_lead = true;
+      lead = m;
+    }
+    m = m + 1;
+  }
+  if found {
+    let mut fallback: bool = false;
+    if has_lead && lead != best && !vec_get::<Slot>(slots, lead).usable { fallback = true; }
+    if fallback { return Pick { found: true, best: best, fallback: true, lead: lead }; }
+    return Pick { found: true, best: best, fallback: false, lead: 0 };
+  }
+  return Pick { found: false, best: 0, fallback: false, lead: 0 };
+}
+
+pub fn select_role_target(slots: Vec<Slot>, assigned: Vec<String>) -> Pick
+  requires len(slots) <= 4096 && len(assigned) <= 4096
+{
+  return pick_from(slots, assigned);
+}
+
+pub fn spread_role_targets(slots: Vec<Slot>, first: usize, count: usize) -> Vec<Idx> ! alloc
+  requires len(slots) <= 4096 && first < usize(len(slots)) && count <= 4096
+{
+  let mut picked: Vec<Idx> = vec_new::<Idx>();
+  vec_reserve::<Idx>(inout picked, i64(count));
+  picked = vec_push::<Idx>(move picked, Idx { at: first });
+  let mut assigned: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout assigned, i64(count));
+  assigned = vec_push::<String>(move assigned, own(vec_get::<Slot>(slots, first).account));
+  let mut step: usize = 1;
+  while step < count
+    invariant 1 <= step && (step <= count || step == 1) && len(picked) == i64(step) && len(assigned) == i64(step)
+    invariant first < usize(len(slots))
+    decreases count - step
+  {
+    let next: Pick = pick_from(slots, assigned);
+    let mut at: usize = first;
+    if next.found && same_target(vec_get::<Slot>(slots, next.best), vec_get::<Slot>(slots, first)) { at = next.best; }
+    picked = vec_push::<Idx>(move picked, Idx { at: at });
+    assigned = vec_push::<String>(move assigned, own(vec_get::<Slot>(slots, at).account));
+    step = step + 1;
+  }
+  return move picked;
+}
+
+pub fn mode_default_role(mode: Mode) -> Role {
+  return match mode {
+    Mode::Write => Role::Implement,
+    Mode::Check => Role::Verify,
+    Mode::Generate => Role::Chores,
+    Mode::Research => Role::Research
+  };
+}
+
+// appsettings space_width / space_before / trim_start / trim_end (JS String.prototype.trim set), copied unchanged.
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+// The trimmed text as a copy (hand borrows it as a &str).
+fn trimmed(text: str) -> String ! alloc {
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n);
+  let end: usize = trim_end(text, start, n);
+  return string_from(substr(text, i64(start), i64(end)));
+}
+
+// UTF-16 length from UTF-8 bytes (4-byte sequences are two units), stopping once past `cap`.
+fn units_over(text: str, cap: usize) -> bool
+  requires cap <= 1000000
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < usize(len(b))
+    invariant i <= usize(len(b)) && units <= cap
+    decreases usize(len(b)) - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn engine_known(text: str) -> bool {
+  return string_eq(text, "codex") || string_eq(text, "claude") || string_eq(text, "agy") || string_eq(text, "grok")
+    || string_eq(text, "opencode") || string_eq(text, "kiro") || string_eq(text, "qwen")
+    || string_eq(text, "gemini") || string_eq(text, "copilot") || string_eq(text, "cursor");
+}
+
+fn engine_of(text: str) -> Engine {
+  if string_eq(text, "claude") { return Engine::Claude; }
+  if string_eq(text, "agy") { return Engine::Agy; }
+  if string_eq(text, "grok") { return Engine::Grok; }
+  if string_eq(text, "opencode") { return Engine::Opencode; }
+  if string_eq(text, "kiro") { return Engine::Kiro; }
+  if string_eq(text, "qwen") { return Engine::Qwen; }
+  if string_eq(text, "gemini") { return Engine::Gemini; }
+  if string_eq(text, "copilot") { return Engine::Copilot; }
+  if string_eq(text, "cursor") { return Engine::Cursor; }
+  return Engine::Codex;
+}
+
+fn opt_set(a: Option<String>) -> bool {
+  match a {
+    Some(_) => { return true; },
+    None => { return false; }
+  }
+}
+
+fn parse_fail(verdict: TVerdict, at: usize) -> TargetParse {
+  return TargetParse {
+    verdict: verdict, at: at, has_engine: false, engine: Engine::Codex,
+    model: None, effort: None, account: None, speed: None
+  };
+}
+
+pub fn parse_delegate_target(entries: Vec<TEntry>, enabled: Vec<bool>) -> TargetParse ! alloc
+  requires len(entries) <= 64 && (len(enabled) == 0 || len(enabled) == 10)
+{
+  let mut out: TargetParse = parse_fail(TVerdict::Accepted, 0);
+  let mut i: usize = 0;
+  while i < usize(len(entries))
+    invariant i <= usize(len(entries))
+    decreases usize(len(entries)) - i
+  {
+    let entry: ref TEntry = vec_get::<TEntry>(entries, i);
+    if entry.key == TKey::Unknown { return parse_fail(TVerdict::UnknownKey, i); }
+    if entry.val == TVal::NotText { return parse_fail(TVerdict::ValueText, i); }
+    if entry.val == TVal::Text {
+      if units_over(entry.text, 200) { return parse_fail(TVerdict::ValueText, i); }
+      let text: String = trimmed(entry.text);
+      if len(text) != 0 {
+        if entry.key == TKey::Engine {
+          if !engine_known(text) { return parse_fail(TVerdict::UnknownEngine, i); }
+          let engine: Engine = engine_of(text);
+          if len(enabled) != 0 && !vec_get::<bool>(enabled, engine_index(engine)) {
+            return parse_fail(TVerdict::EngineOff, i);
+          }
+          out.has_engine = true;
+          out.engine = engine;
+        } else if entry.key == TKey::Model { out.model = Some(text); }
+        else if entry.key == TKey::Effort { out.effort = Some(text); }
+        else if entry.key == TKey::Account { out.account = Some(text); }
+        else if entry.key == TKey::Speed { out.speed = Some(text); }
+      }
+    }
+    i = i + 1;
+  }
+  if !out.has_engine && !opt_set(out.model) && !opt_set(out.effort) && !opt_set(out.account) && !opt_set(out.speed) {
+    out.verdict = TVerdict::Empty;
+  }
+  return out;
+}
+
+fn trimmed_opt(a: Option<String>) -> String ! alloc {
+  match a {
+    Some(x) => { return trimmed(x); },
+    None => { return own(""); }
+  }
+}
+
+pub fn parse_delegate_folder(folder: Option<String>, folder_bad: bool, directory: Option<String>,
+                             directory_bad: bool) -> Folder ! alloc
+{
+  if folder_bad || directory_bad { return Folder::Unreadable; }
+  let a: String = trimmed_opt(folder);
+  let b: String = trimmed_opt(directory);
+  if len(a) != 0 && len(b) != 0 && !string_eq(a, b) { return Folder::Mismatch; }
+  if len(a) != 0 { return Folder::Good(move a); }
+  if len(b) != 0 { return Folder::Good(move b); }
+  return Folder::Absent;
+}
+
+fn opt_matches(want: Option<String>, got: str) -> bool {
+  match want {
+    Some(v) => { return string_eq(v, got); },
+    None => { return true; }
+  }
+}
+
+fn matches_target(m: ref Matcher, engine: Engine, model: str, effort: Option<String>, account: Option<String>) -> bool ! alloc {
+  if m.engine != engine { return false; }
+  match m.model {
+    Some(v) => { if !string_eq(v, model) { return false; } },
+    None => {}
+  }
+  match m.effort {
+    Some(v) => {
+      match effort {
+        Some(e) => { if !string_eq(v, e) { return false; } },
+        None => { return false; }
+      }
+    },
+    None => {}
+  }
+  match m.account {
+    Some(v) => {
+      match account {
+        Some(a) => { if !string_eq(v, a) { return false; } },
+        None => { if !is_default_account(v) { return false; } }
+      }
+    },
+    None => {}
+  }
+  return true;
+}
+
+pub fn target_matches(matcher: Matcher, engine: Engine, model: str, effort: Option<String>, account: Option<String>) -> bool ! alloc {
+  return matches_target(matcher, engine, model, effort, account);
+}
+
+pub fn target_allowed(all: bool, matchers: Vec<Matcher>, engine: Engine, model: str, effort: Option<String>,
+                      account: Option<String>) -> bool ! alloc
+  requires len(matchers) <= 100000
+{
+  if all { return true; }
+  let mut i: usize = 0;
+  while i < usize(len(matchers))
+    invariant i <= usize(len(matchers))
+    decreases usize(len(matchers)) - i
+  {
+    if matches_target(vec_get::<Matcher>(matchers, i), engine, model, effort, account) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
