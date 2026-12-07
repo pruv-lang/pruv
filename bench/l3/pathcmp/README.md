@@ -18,7 +18,9 @@ Platform codes at the entries: 0 win32, 1 darwin, anything else other (the TS ta
 value but `win32` / `darwin` compares as given, so the judge maps "other" to `linux`).
 
 Three Pruv files, two roots: `form.pruv` is the shared child (`mod form;`); `cmp.pruv` holds the entries rs/llvm can
-build, `pieces.pruv` the bare `Vec<String>` result that waits there (LG-27), so one gap does not block the other.
+build, `pieces.pruv` the bare `Vec<String>` result that waited there (LG-27, since closed), so one gap did not block the other.
+Both bindings go into one runner crate: the second root is built with `--cfg pruv_shared_host="<pkg>"` and without its own
+runtime object, so the crate defines the `pruv_host_*` hooks once (LLVMSLOW-C2).
 
 `rootOf` is written by hand: posix root `/` or empty; win32 `LONG_UNC_ROOT` first, then Node's `win32.parse(path).root`
 (`\\server\share\`, `\\server\share` at the end, a lone `\` / `\\server`, `X:`, `X:\`). No Node root form reached by the
@@ -55,8 +57,8 @@ error is a failure. Outputs go to `work/` (ignored).
 ## Results (2026-12-04, PC Linux lane)
 
 - rs/rust: 41249 cases, 0 unexplained differences; KD-1 353, KD-2 135 judged by spec.
-- rs/llvm: `cmp.pruv` runs; `pieces.pruv` waits with `unsupported_type: pieces.pruv:193: host entry crate::path_pieces
-  has owned collections in its signature, which have no C ABI` (LG-27); 41249 cases (11389 waiting), 0 unexplained.
+- rs/llvm: both roots run (LG4b, 2026-12-07): 41249 cases, 0 waiting, 0 unexplained. (Before LLVMSLOW-C2 `pieces.pruv`
+  waited (LG-27), then failed to link with a duplicate `pruv_host_alloc`.)
 - Mutants 9/9 killed: 3 rejected by the prover (UNC length, device prefix → none, posix `\` not a separator are pinned
   by contracts), 6 detected by cases (drive upper-case, same-root separator, darwin separator, UNC share separator,
   `below` drain end, `X:/` drive root).
@@ -72,7 +74,7 @@ error is a failure. Outputs go to `work/` (ignored).
 | rs/rust | pieces | 1,000,000 | 771,261,062 | 755,112,782 | 1.021 | 19317395 / 19317395 |
 | rs/llvm | compare | 10,000 | 2,250,485 | 1,546,272 | 1.455 | 34614 / 20000 |
 | rs/llvm | compare | 1,000,000 | 233,581,142 | 161,775,202 | 1.444 | 3482302 / 2000000 |
-| rs/llvm | pieces | — | wait (LG-27) | | | |
+| rs/llvm | pieces | — | not re-measured since LLVMSLOW-C2 (cases run) | | | |
 
 rs/llvm `compare` allocates more than hand although no `String` leaves the entry; the extra allocations are in the
 generated boundary, not in the port (rs/rust is equal). Carried as an observation for the LLVM bundle.

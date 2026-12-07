@@ -8,7 +8,8 @@ For each source (tests/abi/gen/*.pruv):
   (a) the first two lines of the Windows .ll = target datalayout / target triple
   (b) opt -passes=verify
   (c) pruv_abi_* definitions: Option/Result return = void + first arg `ptr sret({ i64, i64 }) align 8`, everything else = no sret
-      (cross-checked via a regex on the source return type and `-> Pruv__Tagged` in the bindings .rs)
+      (cross-checked via a regex on the source return type and the bindings .rs: LG4b, a tagged `__typed` declaration
+      ends in a `*mut i64` out pointer and returns nothing)
   (d) --emit obj --target Windows = COFF x86-64, with pruv_abi_* as defined symbols
   (e) host-target .ll: no triple line, no sret, Option/Result keep returning a `{ i64, i64 }` value
   (f) Option/Result-returning wrapper signature = the C reference signature (declare and define) that clang builds from ref.c
@@ -57,7 +58,7 @@ def source_fns(src):
 def is_tagged(ret_ty):
     """Only the legacy Option<i64> / Result<i64> are returned as the tagged pair ({ i64, i64 } / sret on Windows).
     G3 A4: Option<X> / Result<X> with X != i64 are word aggregates (void + trailing output pointer, no sret)."""
-    return ret_ty.replace(" ", "") in ("Option<i64>", "Result<i64>")
+    return ret_ty.replace(" ", "") in ("Option<i64>", "Result<i64>", "Result<i64,i64>")
 
 
 def is_array(ret_ty):
@@ -90,13 +91,24 @@ def binding_typed(rs_text):
 
 
 def binding_tagged(rs_text):
-    """From the extern declarations in the bindings .rs, {pruv_abi_name: whether the return is Pruv__Tagged}."""
-    out = {}
-    for m in re.finditer(r"fn\s+(pruv_abi_\w+)\s*\(([^)]*)\)\s*(->\s*[\w:<>\s*]+)?;", rs_text):
-        # Match typed binding declarations to the raw ABI names.
-        name = m.group(1)[:-len("__typed")] if m.group(1).endswith("__typed") else m.group(1)
-        out[name] = bool(m.group(3) and "Pruv__Tagged" in m.group(3))
+    """{pruv_abi_name: whether the bindings .rs treats it as a tagged-pair return}. LG4b: a tagged `__typed` entry writes
+    the pair through a trailing out pointer, and the binding decodes that two-word buffer straight into Some/None or
+    Ok/Err (an aggregate return also uses an out pointer but builds its value from the words)."""
+    out = {m.group(1): False for m in re.finditer(r"fn\s+(pruv_abi_\w+)__typed\s*\(", rs_text)}
+    decl = {m.group(1) for m in re.finditer(r"fn\s+(pruv_abi_\w+)__typed\s*\((?:[^)]*,\s*)?\w+:\s*\*mut i64\)\s*;", rs_text)}
+    for m in re.finditer(r"(pruv_abi_\w+)__typed\([^;]*pruv__out\.as_mut_ptr\(\)\);\s*\n\s*"
+                         r"if pruv__out\[0\] != 0 \{ (?:Some\(pruv__out\[1\]\) \} else \{ None"
+                         r"|Ok\(pruv__out\[1\]\) \} else \{ Err\(pruv__out\[1\]\)) \}", rs_text):
+        out[m.group(1)] = m.group(1) in decl
     return out
+
+
+def typed_sig(raw):
+    """The `__typed` signature of a raw entry: LG4b, a tagged pair (sret on Windows) returns void through a trailing out ptr."""
+    ret, params = raw
+    if ret == "void" and params and params[0] == "ptr sret align8":
+        return ("void", list(params[1:]) + ["ptr"])
+    return raw
 
 
 def check_one(src, a, tools, ref_sigs, ref_err, work):
@@ -167,7 +179,7 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                 base = name[:-len("__typed")]
                 if base not in defs:
                     fail("sret", "no original definition for __typed: " + name)
-                elif defs[base][0] != defs[name][0]:
+                elif defs[name][0] != typed_sig(defs[base][0]):
                     fail("sret", "%s signature differs from the original: %s / %s" % (name, defs[name][0], defs[base][0]))
         if rs.exists():
             bound = set(binding_typed(rs.read_text()))
@@ -180,7 +192,7 @@ def check_one(src, a, tools, ref_sigs, ref_err, work):
                 if name not in bt:
                     fail("sret", "no declaration in the bindings: " + name)
                 elif bt[name] != is_tagged(t):
-                    fail("sret", "bindings' Pruv__Tagged determination differs from the source: " + name)
+                    fail("sret", "bindings' tagged-pair determination differs from the source: " + name)
         else:
             fail("sret", "no bindings .rs")
         # (f)

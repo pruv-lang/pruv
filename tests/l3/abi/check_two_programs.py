@@ -14,7 +14,8 @@ compiler's; (2) text facts: every program-specific non-internal global symbol of
 the package prefix (pruv_abi_*, pruv_g6_v1_*, pruv_g6_bridge_v1), no define of the .ll is a non-internal unprefixed
 global; (3) ONE Rust staticlib containing both generated Rust modules (two `mod`s of one crate) -- the allocator hooks
 `pruv_host_*` are program-independent unprefixed symbols the runtime calls, so only the first module keeps them (the
-second is stripped of them; SPEC.md, LLVM symbol prefix) -- plus both .ll objects plus ONE runtime object; (4) one C
+crate is built with `--cfg pruv_shared_host="twob"`, which drops the second module's copy; LLVMSLOW-C2, SPEC.md, LLVM
+symbol prefix) -- plus both .ll objects plus ONE runtime object; (4) one C
 binary (c_two.c) calls twoa__pruv_h_calc and twob__pruv_h_calc and checks that each returns its own program's result.
 """
 from pathlib import Path
@@ -44,7 +45,7 @@ def source(mult, const):
 
 
 # `#[allow(..)]` + `#[no_mangle] pub unsafe extern "C" fn pruv_host_*(..) { 4-space-indented body }`
-HOST_HOOK = re.compile(r'(?:#\[allow\(dead_code, non_snake_case, unused\)\]\n)?#\[no_mangle\]\n'
+HOST_HOOK = re.compile(r'#\[cfg\(not\(pruv_shared_host = "(\w*)"\)\)\]\n#\[no_mangle\]\n'
                        r'pub (?:unsafe )?extern "C" fn pruv_host_[^\n]*\n(?:    [^\n]*\n)*\}\n')
 
 
@@ -118,23 +119,23 @@ def run_case(work, rs, py, check, run, tools):
     d = work / "link"
     d.mkdir()
     a_rs = built["twoa"][0]
-    b_text = built["twob"][0].read_text()
-    b_stripped, n_hooks = HOST_HOOK.subn("", b_text)
-    check("twob: the shared pruv_host_* hooks were found", n_hooks > 0 and "fn pruv_host_" not in b_stripped,
-          "%d removed" % n_hooks)
+    b_rs = built["twob"][0]
+    b_text = b_rs.read_text()
+    # LLVMSLOW-C2: each hook sits behind `#[cfg(not(pruv_shared_host = "<pkg>"))]`, so the crate drops twob's copy
+    b_hooks = [m.group(0) for m in HOST_HOOK.finditer(b_text)]
+    check("twob: every pruv_host_* hook is behind the twob cfg",
+          b_hooks and all(m.group(1) == "twob" for m in HOST_HOOK.finditer(b_text))
+          and len(b_hooks) == b_text.count("fn pruv_host_"), "%d found" % len(b_hooks))
     # the hooks are program-independent (they pair with the one shared runtime): dropping twob's copy is sound only if
-    # both modules emit byte-identical hook text
-    a_hooks = HOST_HOOK.findall(a_rs.read_text())
-    b_hooks = HOST_HOOK.findall(b_text)
-    check("the pruv_host_* hooks of twoa and twob are byte-identical", a_hooks == b_hooks and len(a_hooks) == n_hooks,
+    # both modules emit the same hook text (up to the package name in the cfg)
+    a_hooks = [m.group(0).replace('"twoa"', '"twob"') for m in HOST_HOOK.finditer(a_rs.read_text())]
+    check("the pruv_host_* hooks of twoa and twob are identical", a_hooks == b_hooks,
           "%d vs %d" % (len(a_hooks), len(b_hooks)))
-    b_rs = d / "B_without_hooks.rs"
-    b_rs.write_text(b_stripped)
     crate = d / "two.rs"
     crate.write_text('#[path = "%s"]\npub mod pa;\n#[path = "%s"]\npub mod pb;\n' % (a_rs.resolve().as_posix(), b_rs.resolve().as_posix()))
     lib = d / "libpruv_two.a"
     rc, txt = run([tools["rustc"], "--edition", "2021", "-O", "--crate-type", "staticlib", "--crate-name", "pruv_two",
-                   "-A", "warnings", "--print", "native-static-libs", str(crate), "-o", str(lib)])
+                   "-A", "warnings", "--cfg", 'pruv_shared_host="twob"', "--print", "native-static-libs", str(crate), "-o", str(lib)])
     syslibs = []
     for line in txt.splitlines():
         if "native-static-libs:" in line:

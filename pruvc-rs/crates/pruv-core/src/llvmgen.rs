@@ -195,7 +195,8 @@ pub(crate) fn expanded_host_record(s: &StructDecl) -> bool {
 
 /// LG-LLVM-DEBT-2/-5: every entry abi.rs generates (not `f64` ones) has an alwaysinline `__typed` twin, so its checked `__pruv_entry` is
 /// inlined too: an LTO-linked binding call runs the entry's requires and the body in the caller's frame instead of a
-/// tail call that spills the arguments again.
+/// tail call that spills the arguments again. LG4b: a tagged-pair (`Option` / `Result` of a scalar) `__typed` twin
+/// returns through a trailing `ptr %out`, so its type is the one rustc declares on every target (aarch64 included).
 fn typed_entry_inline(entry: &mut String) {
     let Some(head) = entry.lines().next().filter(|l| l.starts_with("define internal ") && l.contains("__pruv_entry(") && l.ends_with(" {") && !l.contains("alwaysinline")) else {
         return;
@@ -1764,7 +1765,8 @@ pub(crate) fn host_vec_string(f: &Function, p: &Param) -> bool {
 /// GAPFIX-1b: the pre-LGC2-P1 rule. The raw `pruv_abi_<f>` C symbol has no cross-argument check of string element
 /// buffers, so it exists only for signatures that pass this rule (a `take` vector as the sole Vec<String> beside plain
 /// bool / integer parameters; a read one beside read parameters only). `host_vec_string` is wider and needs the
-/// `__typed` entry, whose only caller is the safe Rust binding.
+/// `__typed` entry, whose only caller is the safe Rust binding (a tagged-pair result comes back through its
+/// `ptr %out`, LG4b).
 pub(crate) fn host_vec_string_c(f: &Function, p: &Param) -> bool {
     p.ty == "vec<string>" && p.mode_pos.is_none() && f.params.iter().all(|o| o.name == p.name
         || o.mode_pos.is_none() && (o.ty == "bool" || crate::intwidth::of(&o.ty).is_some_and(|w| !w.is_char()))

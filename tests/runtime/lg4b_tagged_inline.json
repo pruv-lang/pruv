@@ -1,0 +1,23 @@
+{
+ "flags_matrix": [
+  []
+ ],
+ "exit": 0,
+ "stdout_lines": [
+  "-502500 1000",
+  "None Some(4) Ok(5) Err(5)"
+ ],
+ "llvm": {
+  "ll_contains": [
+   "define void @pruv_abi_half__typed(i64 %a.x, ptr %out) alwaysinline {",
+   "define void @pruv_abi_sign__typed(i64 %a.x, ptr %out) alwaysinline {"
+  ],
+  "bindings_contains": [
+   "fn pruv_abi_half__typed(p0: i64, p1: *mut i64);"
+  ],
+  "lto_symbols_absent": [
+   "pruv_abi_half__typed",
+   "pruv_abi_sign__typed"
+  ]
+ }
+}

@@ -1,0 +1,19 @@
+// LG4b: an Option<i64> / Result<i64> result leaves the `__typed` entry through an out pointer, so an LTO-linked
+// Rust host inlines the call on every target (rustc declares a 16-byte pair return as [2 x i64] on aarch64)
+fn half(x: i64) -> Option<i64>
+  requires x >= 0 && x < 1000000000
+{
+  if x % 2 == 0 {
+    return Some(x / 2);
+  }
+  return None;
+}
+
+fn sign(x: i64) -> Result<i64>
+  requires x > -1000000000 && x < 1000000000
+{
+  if x >= 0 {
+    return Ok(x);
+  }
+  return Err(0 - x);
+}

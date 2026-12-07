@@ -284,7 +284,7 @@ len.ok.0:
   ret void
 }
 
-define void @pruv_abi_count_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, ptr %a.a.a, i64 %a.a.n) alwaysinline {
+define void @pruv_abi_count_opt__typed(ptr %a.a.a, i64 %a.a.n, ptr %out) alwaysinline {
 entry:
   %ln.p0 = icmp ugt i64 %a.a.n, 1099511627776
   br i1 %ln.p0, label %len.bad.0, label %len.ok.0
@@ -296,8 +296,8 @@ len.ok.0:
   %x0 = extractvalue { i1, i64 } %r, 0
   %x1 = extractvalue { i1, i64 } %r, 1
   %x0z = zext i1 %x0 to i64
-  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
-  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 1
   store i64 %x0z, ptr %sl0, align 8
   store i64 %x1, ptr %sl1, align 8
   ret void

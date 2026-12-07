@@ -2016,6 +2016,29 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         .collect();
     // LG-LLVM-DEBT-5: every binding call goes through `__typed`, so a scalar-only entry is inlined by an
     // LTO-linked host too.
+    // LG4b: a tagged pair (Option/Result of a scalar) leaves `__typed` through a trailing `ptr %out` (tag at offset 0,
+    // value at 8) on every target. A `{ i64, i64 }` return is `[2 x i64]` in rustc's aarch64 declaration (and sret on
+    // Windows), and a call whose type differs from the define is never inlined; the raw C entry keeps its form.
+    let (ret, ext, tb): (&str, Vec<String>, Vec<String>) = if rt == "option" || rt == "result" {
+        let mut te: Vec<String> = ext.iter().filter(|x| !x.starts_with("ptr sret(")).cloned().collect();
+        te.push("ptr %out".into());
+        let lines = tb.iter().map(|x| match x.trim() {
+            // the same lines as the Windows raw entry's sret stores, so `__typed` is one text on every target
+            "%t0 = insertvalue { i64, i64 } undef, i64 %x0z, 0" => concat!(
+                "  %sl0 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 0\n",
+                "  %sl1 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 1").to_string(),
+            "%t1 = insertvalue { i64, i64 } %t0, i64 %x1, 1" => concat!(
+                "  store i64 %x0z, ptr %sl0, align 8\n",
+                "  store i64 %x1, ptr %sl1, align 8").to_string(),
+            _ => match x.strip_suffix("ret { i64, i64 } %t1") {
+                Some(head) => format!("{head}ret void"),
+                None => x.replace("%sret", "%out"),
+            },
+        }).collect();
+        ("void", te, lines)
+    } else {
+        (ret, ext.clone(), tb.iter().map(|x| x.to_string()).collect())
+    };
     let typed = format!("define {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n"));
     // GAPFIX-1b: a relaxed Vec<String> signature (take next to other takes / arrays, read next to `inout` arrays) has no
     // raw C symbol: the raw entry checks no overlap of string element buffers, the typed one is called from safe Rust
@@ -2168,21 +2191,44 @@ mod tests {
         }
     }
 
+    /// LG4b: the tagged-pair `__typed` twin, the same text on every target (out pointer, two stores, `ret void`)
+    fn typed_pair(ty: &str) -> String {
+        format!(concat!(
+            "define void @pruv_abi_f__typed(i64 %a.x, ptr %out) alwaysinline {{\nentry:\n",
+            "  %r = call {ty} @f__pruv_entry(i64 %a.x)\n  %x0 = extractvalue {ty} %r, 0\n  %x1 = extractvalue {ty} %r, 1\n",
+            "  %x0z = zext i1 %x0 to i64\n",
+            "  %sl0 = getelementptr inbounds {{ i64, i64 }}, ptr %out, i32 0, i32 0\n",
+            "  %sl1 = getelementptr inbounds {{ i64, i64 }}, ptr %out, i32 0, i32 1\n",
+            "  store i64 %x0z, ptr %sl0, align 8\n  store i64 %x1, ptr %sl1, align 8\n",
+            "  ret void\n}}\n"), ty = ty)
+    }
+
     #[test]
     fn abi_option_sysv() {
         let tt = TypeTable::new(&[]);
-        assert_scalar_wrappers(
-            &abi_of(&opt_fn(), &tt, AbiTarget::SysV, &mut Mod::new()).unwrap(),
-            "define { i64, i64 } @pruv_abi_f(i64 %a.x) {\nentry:\n  %r = call { i1, i64 } @f__pruv_entry(i64 %a.x)\n  %x0 = extractvalue { i1, i64 } %r, 0\n  %x1 = extractvalue { i1, i64 } %r, 1\n  %x0z = zext i1 %x0 to i64\n  %t0 = insertvalue { i64, i64 } undef, i64 %x0z, 0\n  %t1 = insertvalue { i64, i64 } %t0, i64 %x1, 1\n  ret { i64, i64 } %t1\n}\n"
-        );
+        for ret in ["option", "result"] {
+            let ty = lty(ret);
+            let mut f = opt_fn();
+            f.ret = ret.into();
+            let t = abi_of(&f, &tt, AbiTarget::SysV, &mut Mod::new()).unwrap();
+            let raw = format!("define {{ i64, i64 }} @pruv_abi_f(i64 %a.x) {{\nentry:\n  %r = call {ty} @f__pruv_entry(i64 %a.x)\n  %x0 = extractvalue {ty} %r, 0\n  %x1 = extractvalue {ty} %r, 1\n  %x0z = zext i1 %x0 to i64\n  %t0 = insertvalue {{ i64, i64 }} undef, i64 %x0z, 0\n  %t1 = insertvalue {{ i64, i64 }} %t0, i64 %x1, 1\n  ret {{ i64, i64 }} %t1\n}}\n");
+            assert_eq!(t, format!("{raw}\n{}", typed_pair(&ty)));
+        }
     }
 
     #[test]
     fn abi_option_win_sret() {
         let tt = TypeTable::new(&[]);
-        let t = abi_of(&opt_fn(), &tt, AbiTarget::WinX64, &mut Mod::new()).unwrap();
-        assert!(t.starts_with("define void @pruv_abi_f(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.x) {\nentry:\n"));
-        assert!(t.contains("  store i64 %x0z, ptr %sl0, align 8\n  store i64 %x1, ptr %sl1, align 8\n  ret void\n}\n"));
+        for ret in ["option", "result"] {
+            let ty = lty(ret);
+            let mut f = opt_fn();
+            f.ret = ret.into();
+            let t = abi_of(&f, &tt, AbiTarget::WinX64, &mut Mod::new()).unwrap();
+            let (raw, typed) = t.split_once("\ndefine void @pruv_abi_f__typed").unwrap();
+            assert!(raw.starts_with("define void @pruv_abi_f(ptr sret({ i64, i64 }) align 8 %sret, i64 %a.x) {\nentry:\n"));
+            assert!(raw.contains("  store i64 %x0z, ptr %sl0, align 8\n  store i64 %x1, ptr %sl1, align 8\n  ret void\n}\n"));
+            assert_eq!(format!("define void @pruv_abi_f__typed{typed}"), typed_pair(&ty));
+        }
     }
 
     /// `inout a: [i64]` host entry returning `ret` (explicit mode)

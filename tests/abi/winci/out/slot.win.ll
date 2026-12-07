@@ -278,7 +278,7 @@ entry:
   ret void
 }
 
-define void @pruv_abi_slot_opt__typed(ptr sret({ i64, i64 }) align 8 %sret, ptr %a.s) alwaysinline {
+define void @pruv_abi_slot_opt__typed(ptr %a.s, ptr %out) alwaysinline {
 entry:
   %w.1 = getelementptr inbounds i64, ptr %a.s, i64 0
   %w.2 = load i64, ptr %w.1
@@ -295,8 +295,8 @@ entry:
   %x0 = extractvalue { i1, i64 } %r, 0
   %x1 = extractvalue { i1, i64 } %r, 1
   %x0z = zext i1 %x0 to i64
-  %sl0 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 0
-  %sl1 = getelementptr inbounds { i64, i64 }, ptr %sret, i32 0, i32 1
+  %sl0 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 0
+  %sl1 = getelementptr inbounds { i64, i64 }, ptr %out, i32 0, i32 1
   store i64 %x0z, ptr %sl0, align 8
   store i64 %x1, ptr %sl1, align 8
   ret void
