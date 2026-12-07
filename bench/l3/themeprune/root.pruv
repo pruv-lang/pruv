@@ -1,0 +1,159 @@
+pub enum TargetKind { Set, Session }
+pub struct TargetItem { host: String, kind: TargetKind, id: String, has_image: bool }
+pub enum Received { Stale, Keep(indices: Vec<i64>) }
+
+pub fn target_key(kind: TargetKind, id: str) -> String ! alloc
+  requires len(id) <= 549755813880
+{
+  let out: String = if kind == TargetKind::Set { string_from("set:") } else { string_from("session:") };
+  return string_push_str(move out, id);
+}
+
+pub fn has_background(id: Option<String>, has_image: bool) -> bool {
+  match id {
+    None => { return false; }
+    Some(value) => { return len(value) > 0 && has_image; }
+  }
+}
+
+fn eligible(item: TargetItem, host: str) -> bool {
+  return item.has_image && string_eq(item.host, host);
+}
+
+pub fn receive(revision: i64, kept: i64, items: Vec<TargetItem>, host: str) -> Received ! alloc
+  requires len(items) <= 2000
+{
+  if revision < kept { return Received::Stale; }
+  let mut out: Vec<i64> = vec_new::<i64>();
+  if len(host) == 0 { return Received::Keep(move out); }
+  let mut last: HashMap<String, i64> = map_new::<String, i64>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(last) <= i
+    decreases len(items) - i64(i)
+  {
+    let item: ref TargetItem = vec_get::<TargetItem>(items, i);
+    if eligible(item, host) && len(item.id) <= 549755813880 {
+      last = map_insert::<String, i64>(move last, target_key(item.kind, item.id), i64(i));
+    }
+    i = i + 1;
+  }
+  // Traverse in first-seen order and emit the last matching item for each key.
+  let mut seen: HashSet<String> = set_new::<String>();
+  i = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i && len(seen) <= i
+    decreases len(items) - i64(i)
+  {
+    let item: ref TargetItem = vec_get::<TargetItem>(items, i);
+    if eligible(item, host) && len(item.id) <= 549755813880 {
+      let key: String = target_key(item.kind, item.id);
+      match map_get::<String, i64>(last, key) {
+        None => {}
+        Some(index) => {
+          if set_insert::<String>(inout seen, move key) {
+            out = vec_push::<i64>(move out, index);
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return Received::Keep(move out);
+}
+
+fn prefix_len(key: str, p: str) -> i64 {
+  let k: ref [u8] = str_bytes(key);
+  let b: ref [u8] = str_bytes(p);
+  if len(k) < len(b) { return 0; }
+  let mut i: usize = 0;
+  while i < len(b)
+    invariant i <= len(b) && len(b) <= len(k)
+    decreases len(b) - i64(i)
+  {
+    if k[i] != b[i] { return 0; }
+    i = i + 1;
+  }
+  return len(b);
+}
+
+pub fn ids_of(keys: Vec<String>, kind: TargetKind) -> Vec<String> ! alloc
+  requires len(keys) <= 2000
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(keys)
+    invariant i <= len(keys) && len(out) <= i && len(seen) <= i
+    decreases len(keys) - i64(i)
+  {
+    let key: ref str = vec_get::<String>(keys, i);
+    let cut: i64 = if kind == TargetKind::Set { prefix_len(key, "set:") } else { prefix_len(key, "session:") };
+    if 0 < cut && cut <= len(key) && is_char_boundary(key, cut) {
+      let id: ref str = subview(key, cut, len(key));
+      if set_insert::<ref str>(inout seen, id) {
+        out = vec_push::<String>(move out, string_from(id));
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn own(id: str) -> String ! alloc { return string_from(id); }
+
+fn insert_ids(take present: HashSet<String>, ids: Vec<String>, start: i64) -> HashSet<String>
+  ! alloc
+  requires len(present) == start && start <= 2000 && len(ids) <= 2000
+  ensures len(result) <= start + len(ids)
+{
+  let mut live: HashSet<String> = move present;
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(live) <= start + i64(i)
+    decreases len(ids) - i64(i)
+  {
+    let fresh: bool = set_insert::<String>(inout live, own(vec_get::<String>(ids, i)));
+    i = i + 1;
+  }
+  return move live;
+}
+
+fn difference(candidates: Vec<String>, take present: HashSet<String>) -> Vec<String> ! alloc
+  requires len(candidates) <= 2000 && len(present) <= 4000
+{
+  let mut live: HashSet<String> = move present;
+  let start: i64 = len(live);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(candidates)
+    invariant i <= len(candidates) && len(out) <= i && len(live) <= start + i64(i)
+    decreases len(candidates) - i64(i)
+  {
+    let id: ref str = vec_get::<String>(candidates, i);
+    if set_insert::<String>(inout live, string_from(id)) {
+      out = vec_push::<String>(move out, string_from(id));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn gone(candidates: Vec<String>, live: Vec<String>) -> Vec<String> ! alloc
+  requires len(candidates) <= 2000 && len(live) <= 2000
+{
+  let mut present: HashSet<String> = set_new::<String>();
+  present = insert_ids(move present, live, 0);
+  return difference(candidates, move present);
+}
+
+pub fn gone_sets(candidates: Vec<String>, confirmed: Vec<String>, listed: Vec<String>) -> Vec<String> ! alloc
+  requires len(candidates) <= 2000 && len(confirmed) <= 2000 && len(listed) <= 2000
+{
+  if len(confirmed) == 0 { return vec_new::<String>(); }
+  let mut present: HashSet<String> = set_new::<String>();
+  present = insert_ids(move present, confirmed, 0);
+  let start: i64 = len(present);
+  present = insert_ids(move present, listed, start);
+  return difference(candidates, move present);
+}
