@@ -1,0 +1,271 @@
+pub enum Action { Miss, Reload, ReloadHard, Address, Back, Forward, NewTab, CloseTab, NextTab, PreviousTab, Devtools }
+enum Platform { Any, Mac, Other }
+enum Modifier { Primary, PrimaryAlt, Ctrl, Plain, Alt }
+
+enum KeyText { R, F5, L, Left, ArrowLeft, Right, ArrowRight, T, W, Tab, BracketRight, BracketLeft, KeyI, I, F12 }
+
+struct KeyRow {
+    action: Action,
+    text: KeyText,
+    modifier: Modifier,
+    shift: bool,
+    platform: Platform,
+}
+
+fn key_row(index: usize) -> KeyRow
+    requires index < 19
+    ensures index == 0 ==> result.modifier == Modifier::Primary
+    ensures index == 1 ==> result.action == Action::Reload && result.text == KeyText::F5 && result.modifier == Modifier::Plain && !result.shift && result.platform == Platform::Any
+{
+    if index == 0 { return KeyRow { action: Action::Reload, text: KeyText::R, modifier: Modifier::Primary, shift: false, platform: Platform::Any }; }
+    if index == 1 { return KeyRow { action: Action::Reload, text: KeyText::F5, modifier: Modifier::Plain, shift: false, platform: Platform::Any }; }
+    if index == 2 { return KeyRow { action: Action::ReloadHard, text: KeyText::R, modifier: Modifier::Primary, shift: true, platform: Platform::Any }; }
+    if index == 3 { return KeyRow { action: Action::ReloadHard, text: KeyText::F5, modifier: Modifier::Plain, shift: true, platform: Platform::Any }; }
+    if index == 4 { return KeyRow { action: Action::ReloadHard, text: KeyText::F5, modifier: Modifier::Primary, shift: false, platform: Platform::Other }; }
+    if index == 5 { return KeyRow { action: Action::Address, text: KeyText::L, modifier: Modifier::Primary, shift: false, platform: Platform::Any }; }
+    if index == 6 { return KeyRow { action: Action::Back, text: KeyText::Left, modifier: Modifier::Primary, shift: false, platform: Platform::Mac }; }
+    if index == 7 { return KeyRow { action: Action::Back, text: KeyText::ArrowLeft, modifier: Modifier::Alt, shift: false, platform: Platform::Other }; }
+    if index == 8 { return KeyRow { action: Action::Forward, text: KeyText::Right, modifier: Modifier::Primary, shift: false, platform: Platform::Mac }; }
+    if index == 9 { return KeyRow { action: Action::Forward, text: KeyText::ArrowRight, modifier: Modifier::Alt, shift: false, platform: Platform::Other }; }
+    if index == 10 { return KeyRow { action: Action::NewTab, text: KeyText::T, modifier: Modifier::Primary, shift: false, platform: Platform::Any }; }
+    if index == 11 { return KeyRow { action: Action::CloseTab, text: KeyText::W, modifier: Modifier::Primary, shift: false, platform: Platform::Any }; }
+    if index == 12 { return KeyRow { action: Action::NextTab, text: KeyText::Tab, modifier: Modifier::Ctrl, shift: false, platform: Platform::Any }; }
+    if index == 13 { return KeyRow { action: Action::NextTab, text: KeyText::BracketRight, modifier: Modifier::Primary, shift: true, platform: Platform::Any }; }
+    if index == 14 { return KeyRow { action: Action::PreviousTab, text: KeyText::Tab, modifier: Modifier::Ctrl, shift: true, platform: Platform::Any }; }
+    if index == 15 { return KeyRow { action: Action::PreviousTab, text: KeyText::BracketLeft, modifier: Modifier::Primary, shift: true, platform: Platform::Any }; }
+    if index == 16 { return KeyRow { action: Action::Devtools, text: KeyText::KeyI, modifier: Modifier::PrimaryAlt, shift: false, platform: Platform::Mac }; }
+    if index == 17 { return KeyRow { action: Action::Devtools, text: KeyText::I, modifier: Modifier::Primary, shift: true, platform: Platform::Other }; }
+    return KeyRow { action: Action::Devtools, text: KeyText::F12, modifier: Modifier::Plain, shift: false, platform: Platform::Any };
+}
+
+fn fold_eq(key: str, literal: str) -> bool
+    ensures result == (len(key) == len(literal) && (forall k in 0..len(key): ((65 <= key[k] && key[k] <= 90 && key[k] + 32 == literal[k]) || ((key[k] < 65 || key[k] > 90) && key[k] == literal[k]))))
+{
+    let bytes: ref [u8] = str_bytes(key);
+    let expected: ref [u8] = str_bytes(literal);
+    if len(bytes) != len(expected) { return false; }
+    let mut index: usize = 0;
+    while index < usize(len(expected))
+        invariant index <= len(expected) && len(bytes) == len(expected)
+        invariant forall k in 0..i64(index): ((65 <= key[k] && key[k] <= 90 && key[k] + 32 == literal[k]) || ((key[k] < 65 || key[k] > 90) && key[k] == literal[k]))
+        decreases len(expected) - i64(index)
+    {
+        let mut byte: u8 = u8(bytes[index]);
+        if 65 <= byte && byte <= 90 { byte = byte + 32; }
+        if byte != u8(expected[index]) { return false; }
+        index = index + 1;
+    }
+    return true;
+}
+
+fn row_matches(text: KeyText, key: str, code: str) -> bool
+    ensures len(key) == 0 && len(code) == 0 ==> !result
+    ensures text == KeyText::F5 && len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 ==> result
+{
+    return match text {
+        KeyText::R => fold_eq(key, "r"),
+        KeyText::F5 => fold_eq(key, "f5"),
+        KeyText::L => fold_eq(key, "l"),
+        KeyText::Left => fold_eq(key, "["),
+        KeyText::ArrowLeft => fold_eq(key, "arrowleft"),
+        KeyText::Right => fold_eq(key, "]"),
+        KeyText::ArrowRight => fold_eq(key, "arrowright"),
+        KeyText::T => fold_eq(key, "t"),
+        KeyText::W => fold_eq(key, "w"),
+        KeyText::Tab => fold_eq(key, "tab"),
+        KeyText::BracketRight => string_eq(code, "BracketRight"),
+        KeyText::BracketLeft => string_eq(code, "BracketLeft"),
+        KeyText::KeyI => string_eq(code, "KeyI"),
+        KeyText::I => fold_eq(key, "i"),
+        KeyText::F12 => fold_eq(key, "f12"),
+    };
+}
+
+pub fn table_action(key: str, code: str, mac: bool, meta: bool, ctrl: bool, alt: bool, shift: bool) -> Action
+    ensures len(key) == 0 && len(code) == 0 ==> result == Action::Miss
+    ensures len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 && !shift && !meta && !ctrl && !alt ==> result == Action::Reload
+{
+    let command: bool = (mac && meta && !ctrl) || (!mac && ctrl && !meta);
+    let platform: Platform = if mac { Platform::Mac } else { Platform::Other };
+    let mut index: usize = 0;
+    while index < 19
+        invariant index <= 19
+        invariant (len(key) == 2 && (key[0] == 70 || key[0] == 102) && key[1] == 53 && !shift && !meta && !ctrl && !alt) ==> index <= 1
+        decreases 19 - index
+    {
+        let row: KeyRow = key_row(index);
+        let modifier: bool = match row.modifier {
+            Modifier::Primary => command && !alt,
+            Modifier::PrimaryAlt => command && alt,
+            Modifier::Ctrl => ctrl && !meta && !alt,
+            Modifier::Plain => !ctrl && !meta && !alt,
+            Modifier::Alt => alt && !ctrl && !meta,
+        };
+        if (row.platform == Platform::Any || row.platform == platform) && row.shift == shift && modifier {
+            let matched: bool = row_matches(row.text, key, code);
+            if matched { return row.action; }
+        }
+        index = index + 1;
+    }
+    return Action::Miss;
+}
+
+pub fn remote_owner(owner: str) -> String ! alloc
+    requires len(owner) <= 1099511627769
+    ensures len(result) == 7 + len(owner)
+    ensures result[0] == 114 && result[1] == 101 && result[2] == 109 && result[3] == 111 && result[4] == 116 && result[5] == 101 && result[6] == 58
+    ensures forall i in 0..len(owner): result[7 + i] == owner[i]
+{
+    let mut result: String = string_with_capacity(7 + len(owner));
+    result = string_push_str(move result, "remote:");
+    result = string_push_str(move result, owner);
+    return move result;
+}
+
+pub fn menu_hidden(item: str) -> bool
+    ensures result == (string_eq(item, "image-copy") || string_eq(item, "inspect"))
+{
+    return string_eq(item, "image-copy") || string_eq(item, "inspect");
+}
+
+pub fn find_clip(units: i64) -> i64
+    requires units >= 0
+    ensures units <= 1000 ==> result == units
+    ensures units > 1000 ==> result == 1000
+{
+    if units <= 1000 { return units; }
+    return 1000;
+}
+
+pub struct PushedOwner { id: i64, count: i64 }
+
+pub fn push_owner(order: Vec<PushedOwner>, owner: i64) -> Vec<PushedOwner> ! alloc
+    requires len(order) <= 32
+    ensures 1 <= len(result) && len(result) <= 32
+    ensures len(order) == 32 ==> len(result) == 32
+    ensures len(order) < 32 ==> len(result) == len(order) || len(result) == len(order) + 1
+    ensures len(order) == 0 ==> len(result) == 1
+{
+    let mut index: usize = 0;
+    let mut slot: usize = usize(len(order));
+    let mut count: i64 = 1;
+    while index < usize(len(order))
+        invariant index <= len(order) && slot <= len(order)
+        decreases len(order) - i64(index)
+    {
+        let entry: PushedOwner = vec_get::<PushedOwner>(order, i64(index));
+        if entry.id == owner {
+            slot = index;
+            count = entry.count;
+            if count < 9007199254740992 { count = count + 1; }
+            break;
+        }
+        index = index + 1;
+    }
+    let cap: i64 = if len(order) == 32 || slot < usize(len(order)) { len(order) } else { len(order) + 1 };
+    let mut result: Vec<PushedOwner> = vec_new::<PushedOwner>();
+    vec_reserve::<PushedOwner>(inout result, cap);
+    index = if len(order) == 32 && slot == usize(len(order)) { 1 } else { 0 };
+    while index < usize(len(order))
+        invariant index <= len(order)
+        invariant len(result) == i64(index) || len(result) + 1 == i64(index)
+        invariant (slot >= index && !(len(order) == 32 && slot == usize(len(order)))) ==> len(result) == i64(index)
+        invariant (len(order) == 32 && slot == usize(len(order))) ==> len(result) + 1 <= i64(index)
+        invariant (slot < index) ==> len(result) + 1 <= i64(index)
+        decreases len(order) - i64(index)
+    {
+        if index != slot {
+            result = vec_push::<PushedOwner>(move result, vec_get::<PushedOwner>(order, i64(index)));
+        }
+        index = index + 1;
+    }
+    result = vec_push::<PushedOwner>(move result, PushedOwner { id: owner, count: count });
+    return move result;
+}
+
+pub fn uuid_ok(text: str) -> bool
+    ensures result == (len(text) == 36 && (forall j in 0..36: ((j == 8 || j == 13 || j == 18 || j == 23) && text[j] == 45) || ((j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= text[j] && text[j] <= 57) || (65 <= text[j] && text[j] <= 70) || (97 <= text[j] && text[j] <= 102)))))
+{
+    let bytes: ref [u8] = str_bytes(text);
+    if len(bytes) != 36 { return false; }
+    let mut i: usize = 0;
+    while i < 36
+        invariant i <= 36
+        invariant forall j in 0..i64(i): ((j == 8 || j == 13 || j == 18 || j == 23) && text[j] == 45) || ((j != 8 && j != 13 && j != 18 && j != 23) && ((48 <= text[j] && text[j] <= 57) || (65 <= text[j] && text[j] <= 70) || (97 <= text[j] && text[j] <= 102)))
+        decreases 36 - i
+    {
+        let b: u8 = u8(bytes[i]);
+        if i == 8 || i == 13 || i == 18 || i == 23 {
+            if b != 45 { return false; }
+        } else {
+            if !((48 <= b && b <= 57) || (65 <= b && b <= 70) || (97 <= b && b <= 102)) { return false; }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn large_file(size: i64) -> bool
+    ensures result == (size >= 104857600)
+{
+    return size >= 104857600;
+}
+
+pub fn image_dims_ok(width: i64, height: i64, safe_integer: bool) -> bool
+    requires -9007199254740991 <= width && width <= 9007199254740991
+    requires -9007199254740991 <= height && height <= 9007199254740991
+    ensures result == (safe_integer && 1 <= width && width <= 16384 && 1 <= height && height <= 16384 && width * height <= 16777216)
+{
+    if !safe_integer || width < 1 || height < 1 || width > 16384 || height > 16384 { return false; }
+    return width * height <= 16777216;
+}
+
+pub struct Dimensions { width: i64, height: i64 }
+pub enum PngError { Empty, OverLimit, Format, Dimensions }
+
+fn header_word(bytes: [u8], at: usize) -> u32
+    requires at <= 20 && len(bytes) >= 24
+    ensures i64(result) == bytes[at] * 16777216 + bytes[at + 1] * 65536 + bytes[at + 2] * 256 + bytes[at + 3]
+{
+    return u32(bytes[at]) * 16777216 + u32(bytes[at + 1]) * 65536 + u32(bytes[at + 2]) * 256 + u32(bytes[at + 3]);
+}
+
+pub fn png_dims(bytes: [u8], size: i64) -> Result<Dimensions, PngError>
+    requires size >= 0
+    ensures (size == 0) == (!is_ok(result) && err_val(result) == PngError::Empty)
+    ensures (size > 20971520) == (!is_ok(result) && err_val(result) == PngError::OverLimit)
+    ensures size > 0 && size <= 20971520 ==> ((!is_ok(result) && err_val(result) == PngError::Format) == !(len(bytes) >= 33 && (bytes[0] * 16777216 + bytes[1] * 65536 + bytes[2] * 256 + bytes[3]) == 2303741511 && (bytes[4] * 16777216 + bytes[5] * 65536 + bytes[6] * 256 + bytes[7]) == 218765834 && (bytes[8] * 16777216 + bytes[9] * 65536 + bytes[10] * 256 + bytes[11]) == 13 && (bytes[12] * 16777216 + bytes[13] * 65536 + bytes[14] * 256 + bytes[15]) == 1229472850))
+    ensures size > 0 && size <= 20971520 && (len(bytes) >= 33 && (bytes[0] * 16777216 + bytes[1] * 65536 + bytes[2] * 256 + bytes[3]) == 2303741511 && (bytes[4] * 16777216 + bytes[5] * 65536 + bytes[6] * 256 + bytes[7]) == 218765834 && (bytes[8] * 16777216 + bytes[9] * 65536 + bytes[10] * 256 + bytes[11]) == 13 && (bytes[12] * 16777216 + bytes[13] * 65536 + bytes[14] * 256 + bytes[15]) == 1229472850) ==> (is_ok(result) == (1 <= (bytes[16] * 16777216 + bytes[17] * 65536 + bytes[18] * 256 + bytes[19]) && (bytes[16] * 16777216 + bytes[17] * 65536 + bytes[18] * 256 + bytes[19]) <= 16384 && 1 <= (bytes[20] * 16777216 + bytes[21] * 65536 + bytes[22] * 256 + bytes[23]) && (bytes[20] * 16777216 + bytes[21] * 65536 + bytes[22] * 256 + bytes[23]) <= 16384 && (bytes[16] * 16777216 + bytes[17] * 65536 + bytes[18] * 256 + bytes[19]) * (bytes[20] * 16777216 + bytes[21] * 65536 + bytes[22] * 256 + bytes[23]) <= 16777216))
+    ensures is_ok(result) ==> ok_val(result).width == (bytes[16] * 16777216 + bytes[17] * 65536 + bytes[18] * 256 + bytes[19]) && ok_val(result).height == (bytes[20] * 16777216 + bytes[21] * 65536 + bytes[22] * 256 + bytes[23])
+    ensures is_ok(result) ==> 1 <= ok_val(result).width && ok_val(result).width <= 16384 && 1 <= ok_val(result).height && ok_val(result).height <= 16384
+{
+    if size == 0 { return Err(PngError::Empty); }
+    if size > 20971520 { return Err(PngError::OverLimit); }
+    if len(bytes) < 33 || header_word(bytes, 0) != 2303741511 || header_word(bytes, 4) != 218765834
+        || header_word(bytes, 8) != 13 || header_word(bytes, 12) != 1229472850 {
+        return Err(PngError::Format);
+    }
+    let width: i64 = i64(header_word(bytes, 16));
+    let height: i64 = i64(header_word(bytes, 20));
+    if !image_dims_ok(width, height, true) { return Err(PngError::Dimensions); }
+    return Ok(Dimensions { width: width, height: height });
+}
+
+pub enum OutputVerdict { Accepted, Unreadable, Dimensions, Mismatch, Size }
+
+pub fn png_output(expected: Dimensions, width: i64, height: i64, safe_integer: bool, readable: bool, encoded_size: i64) -> OutputVerdict
+    requires -9007199254740991 <= width && width <= 9007199254740991
+    requires -9007199254740991 <= height && height <= 9007199254740991
+    requires encoded_size >= 0
+    ensures (!readable) == (result == OutputVerdict::Unreadable)
+    ensures readable ==> ((result == OutputVerdict::Dimensions) == !(safe_integer && 1 <= width && width <= 16384 && 1 <= height && height <= 16384 && width * height <= 16777216))
+    ensures readable && (safe_integer && 1 <= width && width <= 16384 && 1 <= height && height <= 16384 && width * height <= 16777216) ==> ((result == OutputVerdict::Mismatch) == (width != expected.width || height != expected.height))
+    ensures readable && (safe_integer && 1 <= width && width <= 16384 && 1 <= height && height <= 16384 && width * height <= 16777216) && width == expected.width && height == expected.height ==>
+        ((encoded_size > 0 && encoded_size <= 20971520) == (result == OutputVerdict::Accepted))
+{
+    if !readable { return OutputVerdict::Unreadable; }
+    if !image_dims_ok(width, height, safe_integer) { return OutputVerdict::Dimensions; }
+    if width != expected.width || height != expected.height { return OutputVerdict::Mismatch; }
+    if encoded_size == 0 || encoded_size > 20971520 { return OutputVerdict::Size; }
+    return OutputVerdict::Accepted;
+}

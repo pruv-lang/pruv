@@ -1,0 +1,31 @@
+{
+  "src/desktop/browser/tab-revive.ts": {
+    "126:150": [
+      "  /** 정지 금지 목록. 하나라도 걸리면 그 이유를, 정지해도 되면 null. 고르기·예산은 tab-suspend.ts 가 한다. */",
+      "  function suspendBlock(tab: T): string | null {",
+      "    if (tab.closed || tab.suspended) return 'gone';",
+      "    // 파괴된 뷰의 webContents 는 undefined 로 읽힌다(Electron 44 실측).",
+      "    const contents = tab.view.webContents as WebContents | undefined;",
+      "    if (!contents || contents.isDestroyed()) return 'gone';",
+      "    // 보이거나 배치·선택 중",
+      "    if (tab.shown || isVisible(tab) || lastShow().tabId === tab.info.id) return 'visible';",
+      "    // 생성·복원 중, 열려는 주소가 있거나(복원 가능성을 모름) 웹 주소가 아님",
+      "    if (tab.starting || tab.reviving || tab.opening || !isWebUrl(contents.getURL())) return 'opening';",
+      "    // 에이전트 호출이 실행 중이거나 줄에 있음, 같은 실행이 계속 쓰는 탭",
+      "    if (tab.calls > 0 || tab.active > 0 || tab.running.size > 0 || tab.run || tab.guard) return 'agent-call';",
+      "    // 사람 차례·승인 대기·확인창·인증서 확인·요소·영역 고르기",
+      "    if (tab.human || tab.info.takeover || tab.userTurn || tab.info.handoff || tab.info.dialog || tab.dialogCallback || tab.info.certificate",
+      "      || tab.picking || tab.pickBusy || tab.pickTimer || boardAreas.has(tab)) return 'human-turn';",
+      "    // 원격 보기 임대",
+      "    if (tab.remoteLease) return 'remote-lease';",
+      "    // 진행 중 캡처·보드 캡처·주차",
+      "    if (tab.parked || parking.has(tab) || tab.capturing > 0) return 'capture';",
+      "    // 내려받기·로딩·소리·미디어 재생",
+      "    if (tab.dls.size > 0 || tab.info.loading || contents.isLoading() || tab.info.audible || contents.isCurrentlyAudible() || tab.media) return 'page-busy';",
+      "    // 입력 중(앱이 보내는 입력·페이지에 초점)",
+      "    if (tab.dispatching > 0 || contents.isFocused() || tab.typedDoc === tab.doc) return 'input';",
+      "    return null;",
+      "  }"
+    ]
+  }
+}

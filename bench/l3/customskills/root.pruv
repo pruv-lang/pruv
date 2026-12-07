@@ -1,0 +1,363 @@
+pub fn folder_name_ok(s: str) -> bool
+    ensures result == (len(s) > 0 && len(s) <= 128 && (forall q in 0..len(s): ((s[q] >= 48 && s[q] <= 57) || (s[q] >= 65 && s[q] <= 90) || (s[q] >= 97 && s[q] <= 122) || (q > 0 && (s[q] == 46 || s[q] == 95 || s[q] == 45)))))
+{
+    if len(s) == 0 || len(s) > 128 { return false; }
+    let mut i: usize = 0;
+    while i < len(s)
+        invariant i <= len(s)
+        invariant forall q in 0..i64(i): ((s[q] >= 48 && s[q] <= 57) || (s[q] >= 65 && s[q] <= 90) || (s[q] >= 97 && s[q] <= 122) || (q > 0 && (s[q] == 46 || s[q] == 95 || s[q] == 45)))
+        decreases len(s) - i
+    {
+        let c: u8 = byte(s, i);
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+            || (i > 0 && (c == 46 || c == 95 || c == 45))) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn hex_text(s: str, size: usize, dash: bool) -> bool
+    ensures result == (len(s) == size && (forall q in 0..len(s): ((s[q] >= 48 && s[q] <= 57) || (s[q] >= 65 && s[q] <= 70) || (s[q] >= 97 && s[q] <= 102) || (dash && s[q] == 45))))
+{
+    if len(s) != size { return false; }
+    let mut i: usize = 0;
+    while i < len(s)
+        invariant i <= len(s)
+        invariant forall q in 0..i64(i): ((s[q] >= 48 && s[q] <= 57) || (s[q] >= 65 && s[q] <= 70) || (s[q] >= 97 && s[q] <= 102) || (dash && s[q] == 45))
+        decreases len(s) - i
+    {
+        let c: u8 = byte(s, i);
+        if !((c >= 48 && c <= 57) || (c >= 65 && c <= 70) || (c >= 97 && c <= 102) || (dash && c == 45)) {
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn utf16_len(s: str) -> usize
+    requires len(s) <= 1048576
+    ensures result <= 2 * len(s)
+{
+    let mut units: usize = 0;
+    let mut i: usize = 0;
+    while i < len(s)
+        invariant i <= len(s) && units <= 2 * i
+        decreases len(s) - i
+    {
+        let c: u8 = byte(s, i);
+        if c < 128 || c >= 192 {
+            if c >= 240 { units = units + 2; } else { units = units + 1; }
+        }
+        i = i + 1;
+    }
+    return units;
+}
+
+pub struct CopyVerdict { valid: bool, keep_dev: bool, keep_ino: bool, }
+
+pub fn copy_ok(path_units: usize, hash: str, dev: bool, ino: bool) -> CopyVerdict
+    ensures result.valid == (path_units > 0 && path_units <= 4096 && len(hash) == 64
+        && (forall q in 0..len(hash): ((hash[q] >= 48 && hash[q] <= 57) || (hash[q] >= 65 && hash[q] <= 70) || (hash[q] >= 97 && hash[q] <= 102))))
+    ensures result.keep_dev == (result.valid && dev)
+    ensures result.keep_ino == (result.valid && ino)
+{
+    let valid: bool = path_units > 0 && path_units <= 4096 && hex_text(hash, 64, false);
+    return CopyVerdict { valid: valid, keep_dev: valid && dev, keep_ino: valid && ino };
+}
+
+pub enum Engines { Neither, Claude, Codex, Both }
+
+pub fn engines_of(claude: bool, codex: bool) -> Engines
+    ensures (claude && codex) ==> result == Engines::Both
+    ensures (claude && !codex) ==> result == Engines::Claude
+    ensures (!claude && codex) ==> result == Engines::Codex
+    ensures (!claude && !codex) ==> result == Engines::Neither
+{
+    if claude && codex { return Engines::Both; }
+    if claude { return Engines::Claude; }
+    if codex { return Engines::Codex; }
+    return Engines::Neither;
+}
+
+pub struct RecordFacts {
+    global: bool, project: usize, display: usize, enabled: bool, date: bool, claude: bool, codex: bool,
+}
+pub enum Verdict { Keep, Id, Project, Folder, Display, Enabled, Date, Copy }
+
+pub fn record_ok(id: str, folder: str, f: RecordFacts) -> Verdict
+    ensures (result == Verdict::Keep) == (len(id) == 36 && (forall q in 0..len(id): ((id[q] >= 48 && id[q] <= 57) || (id[q] >= 65 && id[q] <= 70) || (id[q] >= 97 && id[q] <= 102) || id[q] == 45))
+        && len(folder) > 0 && len(folder) <= 128 && (forall q in 0..len(folder): ((folder[q] >= 48 && folder[q] <= 57) || (folder[q] >= 65 && folder[q] <= 90) || (folder[q] >= 97 && folder[q] <= 122) || (q > 0 && (folder[q] == 46 || folder[q] == 95 || folder[q] == 45))))
+        && (f.global || (f.project > 0 && f.project <= 64))
+        && f.display > 0 && f.display <= 200 && f.enabled && f.date && (f.claude || f.codex))
+{
+    if !hex_text(id, 36, true) { return Verdict::Id; }
+    if !f.global && (f.project == 0 || f.project > 64) { return Verdict::Project; }
+    if !folder_name_ok(folder) { return Verdict::Folder; }
+    if f.display == 0 || f.display > 200 { return Verdict::Display; }
+    if !f.enabled { return Verdict::Enabled; }
+    if !f.date { return Verdict::Date; }
+    if !f.claude && !f.codex { return Verdict::Copy; }
+    return Verdict::Keep;
+}
+
+pub fn enabled_of(explicitly_disabled: bool) -> bool
+    ensures result == !explicitly_disabled
+{
+    return !explicitly_disabled;
+}
+
+pub struct OptionalFields { key: bool, path: bool, }
+
+pub fn optional_fields(key: usize, path: usize) -> OptionalFields
+    ensures result.key == (key > 0 && key <= 200)
+    ensures result.path == (path > 0 && path <= 4096)
+{
+    return OptionalFields { key: key > 0 && key <= 200, path: path > 0 && path <= 4096 };
+}
+
+pub fn account_eligible(global: bool, claude: bool, index: usize, valid_id: bool) -> bool
+    ensures result == (global && claude && index < 64 && valid_id)
+{
+    return global && claude && index < 64 && valid_id;
+}
+
+pub fn metadata_limit_code(count: usize) -> bool
+    ensures result == (count > 2048)
+{
+    return count > 2048;
+}
+
+pub fn within_project(within: bool, same: bool) -> bool
+    ensures result == (within || same)
+{
+    return within || same;
+}
+
+pub struct SummaryRow { global: bool, project_matches: bool, }
+
+pub fn summarize_keep(rows: Vec<SummaryRow>, include_global: bool) -> Vec<i64> ! alloc
+    requires len(rows) <= 10000
+    ensures len(result) <= len(rows)
+    ensures forall q in 0..len(result): 0 <= result[q] && result[q] < len(rows)
+        && ((rows[result[q]].global && include_global) || (!rows[result[q]].global && rows[result[q]].project_matches))
+    ensures forall q in 1..len(result): result[q - 1] < result[q]
+    ensures forall q in 0..len(rows): ((rows[q].global && include_global) || (!rows[q].global && rows[q].project_matches)) ==> (exists p in 0..len(result): result[p] == q)
+{
+    let mut kept: Vec<i64> = vec_new::<i64>();
+    let mut i: i64 = 0;
+    while i < len(rows)
+        invariant 0 <= i && i <= len(rows) && len(kept) <= i
+        invariant forall q in 0..len(kept): 0 <= kept[q] && kept[q] < i
+            && ((rows[kept[q]].global && include_global) || (!rows[kept[q]].global && rows[kept[q]].project_matches))
+        invariant forall q in 1..len(kept): kept[q - 1] < kept[q]
+        invariant forall q in 0..i: ((rows[q].global && include_global) || (!rows[q].global && rows[q].project_matches)) ==> (exists p in 0..len(kept): kept[p] == q)
+        decreases len(rows) - i
+    {
+        let row: SummaryRow = vec_get::<SummaryRow>(rows, i);
+        if (row.global && include_global) || (!row.global && row.project_matches) {
+            kept = vec_push::<i64>(move kept, i);
+        }
+        i = i + 1;
+    }
+    return move kept;
+}
+
+pub fn project_dir(claude: bool, root: str) -> String ! alloc
+    requires len(root) > 0 && len(root) <= 4096
+    ensures len(result) >= len(root) + 14 && len(result) <= len(root) + 15
+{
+    let mut out: String = string_with_capacity(len(root) + 15);
+    out = string_push_str(move out, root);
+    if len(root) != 1 || byte(root, 0) != 47 {
+        out = string_push_char(move out, 47);
+    }
+    if claude {
+        out = string_push_str(move out, ".claude/skills");
+    } else {
+        out = string_push_str(move out, ".agents/skills");
+    }
+    return move out;
+}
+
+pub fn dest_for_engine(claude: bool, root: str, folder: str) -> String ! alloc
+    requires len(root) > 0 && len(root) <= 4096 && len(folder) <= 128
+    ensures len(result) >= len(root) + 15 + len(folder) && len(result) <= len(root) + 16 + len(folder)
+{
+    let mut out: String = project_dir(claude, root);
+    out = string_push_char(move out, 47);
+    out = string_push_str(move out, folder);
+    return move out;
+}
+
+fn byte(s: str, i: usize) -> u8
+    requires i < len(s)
+    ensures i64(result) == s[i]
+{
+    return u8(s[i]);
+}
+
+fn space(s: str, i: usize, end: usize) -> usize
+    requires i < end && end <= len(s)
+    ensures result <= end - i
+{
+    let c: u8 = byte(s, i);
+    if c == 32 || (c >= 9 && c <= 13) { return 1; }
+    if end - i >= 2 && c == 194 && byte(s, i + 1) == 160 { return 2; }
+    if end - i >= 3 {
+        let b: u8 = byte(s, i + 1);
+        let d: u8 = byte(s, i + 2);
+        if (c == 225 && b == 154 && d == 128)
+            || (c == 226 && b == 128 && ((d >= 128 && d <= 138) || d == 168 || d == 169 || d == 175))
+            || (c == 226 && b == 129 && d == 159)
+            || (c == 227 && b == 128 && d == 128)
+            || (c == 239 && b == 187 && d == 191)
+        {
+            return 3;
+        }
+    }
+    return 0;
+}
+
+struct Span { lo: usize, hi: usize, }
+
+fn trim(s: str, lo: usize, hi: usize) -> Span
+    requires lo <= hi && hi <= len(s)
+    ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
+{
+    let mut i: usize = lo;
+    let mut first: usize = hi;
+    let mut last: usize = hi;
+    while i < hi
+        invariant lo <= i && i <= hi
+        invariant lo <= first && first <= last && last <= hi
+        invariant first != hi ==> last <= i
+        decreases hi - i
+    {
+        let w: usize = space(s, i, hi);
+        if w == 0 {
+            if first == hi { first = i; }
+            i = i + 1;
+            last = i;
+        } else {
+            i = i + w;
+        }
+    }
+    return Span { lo: first, hi: last };
+}
+
+fn starts_dash(s: str, i: usize, end: usize) -> bool
+    requires i <= end && end <= len(s)
+    ensures result ==> end - i >= 3
+{
+    return end - i >= 3 && byte(s, i) == 45 && byte(s, i + 1) == 45 && byte(s, i + 2) == 45;
+}
+
+fn name_span(s: str, lo: usize, hi: usize) -> Span
+    requires lo <= hi && hi <= len(s)
+    ensures lo <= result.lo && result.lo <= result.hi && result.hi <= hi
+{
+    if hi - lo < 5 || byte(s, lo) != 110 || byte(s, lo + 1) != 97
+        || byte(s, lo + 2) != 109 || byte(s, lo + 3) != 101 || byte(s, lo + 4) != 58
+    {
+        return Span { lo: hi, hi: hi };
+    }
+    let value: Span = trim(s, lo + 5, hi);
+    let mut i: usize = value.lo;
+    let mut comment: usize = value.hi;
+    let mut whitespace: bool = false;
+    while i < value.hi
+        invariant value.lo <= i && i <= value.hi
+        invariant value.lo <= comment && comment <= value.hi
+        decreases value.hi - i
+    {
+        let c: u8 = byte(s, i);
+        if c == 13 || (value.hi - i >= 3 && c == 226 && byte(s, i + 1) == 128
+            && (byte(s, i + 2) == 168 || byte(s, i + 2) == 169))
+        {
+            return Span { lo: hi, hi: hi };
+        }
+        if whitespace && c == 35 && comment == value.hi { comment = i; }
+        let w: usize = space(s, i, value.hi);
+        whitespace = w > 0;
+        if whitespace { i = i + w; } else { i = i + 1; }
+    }
+    let raw: Span = trim(s, value.lo, comment);
+    if raw.hi - raw.lo >= 2 {
+        let quote: u8 = byte(s, raw.lo);
+        if (quote == 34 || quote == 39) && byte(s, raw.hi - 1) == quote {
+            return trim(s, raw.lo + 1, raw.hi - 1);
+        }
+    }
+    return raw;
+}
+
+fn cap(s: str, lo: usize, hi: usize) -> String ! alloc
+    requires lo <= hi && hi <= len(s)
+    ensures len(result) <= hi - lo && len(result) <= 800
+{
+    let mut units: usize = 0;
+    let mut i: usize = lo;
+    while i < hi
+        invariant lo <= i && i <= hi && units <= 200 && i - lo <= 4 * units
+        decreases hi - i
+    {
+        let c: u8 = byte(s, i);
+        let mut width: usize = 4;
+        if c < 128 { width = 1; } else if c < 224 { width = 2; } else if c < 240 { width = 3; }
+        let mut count: usize = 1;
+        if c >= 240 { count = 2; }
+        if units + count > 200 || hi - i < width { break; }
+        units = units + count;
+        i = i + width;
+    }
+    if is_char_boundary(s, i64(lo)) && is_char_boundary(s, i64(i)) {
+        return string_from(subview(s, i64(lo), i64(i)));
+    }
+    return string_from("");
+}
+
+pub struct Frontmatter {
+    display: String,
+    key: String,
+}
+
+pub fn frontmatter(md: str, fallback: str) -> Frontmatter ! alloc
+    requires len(md) <= 1048576 && len(fallback) <= 4096
+    ensures len(result.display) <= 800
+    ensures len(md) < 3 ==> len(result.key) == len(fallback)
+{
+    let end: usize = usize(len(md));
+    let mut lo: usize = 0;
+    if end >= 3 && byte(md, 0) == 239 && byte(md, 1) == 187 && byte(md, 2) == 191 { lo = 3; }
+    if !starts_dash(md, lo, end) {
+        return Frontmatter { display: cap(fallback, 0, usize(len(fallback))), key: string_from(fallback) };
+    }
+    lo = lo + 3;
+    let mut line: usize = 0;
+    let mut selected: Span = Span { lo: 0, hi: 0 };
+    while lo <= end && line < 80
+        invariant lo <= end + 1 && line <= 80
+        invariant selected.lo <= selected.hi && selected.hi <= end
+        decreases 80 - line
+    {
+        if line > 0 && starts_dash(md, lo, end) { break; }
+        let mut hi: usize = lo;
+        while hi < end && byte(md, hi) != 10
+            invariant lo <= hi && hi <= end
+            decreases end - hi
+        {
+            hi = hi + 1;
+        }
+        let mut content_end: usize = hi;
+        if hi < end && hi > lo && byte(md, hi - 1) == 13 { content_end = content_end - 1; }
+        let name: Span = name_span(md, lo, content_end);
+        if name.lo < name.hi { selected = name; }
+        line = line + 1;
+        lo = hi + 1;
+    }
+    if selected.lo < selected.hi {
+        return Frontmatter { display: cap(md, selected.lo, selected.hi), key: cap(md, selected.lo, selected.hi) };
+    }
+    return Frontmatter { display: cap(fallback, 0, usize(len(fallback))), key: cap(fallback, 0, usize(len(fallback))) };
+}

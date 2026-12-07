@@ -1,0 +1,366 @@
+pub struct Rgba { r: f64, g: f64, b: f64, a: f64 }
+pub struct Surface { lo: Rgba, hi: Rgba }
+pub struct GrayRange { min: f64, max: f64 }
+pub struct ImageLayer { opacity: f64, range: Option<GrayRange>, partial: bool }
+
+pub fn round2(value: f64) -> f64
+  ensures result == f64_round(value * 100.0) / 100.0 || f64_is_nan(result) && f64_is_nan(value)
+{
+    return f64_round(value * 100.0) / 100.0;
+}
+
+// @PARSE_BEGIN
+fn is_space(byte: u8) -> bool
+  ensures result == (byte == 32 || byte >= 9 && byte <= 13)
+{
+    return byte == 32 || byte >= 9 && byte <= 13;
+}
+
+fn skip_space(bytes: [u8], start: usize) -> usize
+  requires start <= usize(len(bytes))
+  ensures start <= result && result <= usize(len(bytes))
+  ensures forall k in i64(start)..i64(result): (bytes[k] == 32 || bytes[k] >= 9 && bytes[k] <= 13)
+  ensures result == usize(len(bytes)) || !(bytes[result] == 32 || bytes[result] >= 9 && bytes[result] <= 13)
+{
+    let mut pos: usize = start;
+    while pos < usize(len(bytes))
+      invariant start <= pos && pos <= usize(len(bytes))
+      invariant forall k in i64(start)..i64(pos): (bytes[k] == 32 || bytes[k] >= 9 && bytes[k] <= 13)
+      decreases usize(len(bytes)) - pos
+    {
+        if !is_space(u8(bytes[pos])) { break; }
+        pos = pos + 1;
+    }
+    return pos;
+}
+
+fn number_end(bytes: [u8], start: usize, dots: bool) -> usize
+  requires start <= usize(len(bytes))
+  ensures start <= result && result <= usize(len(bytes))
+  ensures forall k in i64(start)..i64(result): (bytes[k] >= 48 && bytes[k] <= 57) || (dots && bytes[k] == 46)
+  ensures result == usize(len(bytes)) || !((bytes[result] >= 48 && bytes[result] <= 57) || (dots && bytes[result] == 46))
+{
+    let mut pos: usize = start;
+    while pos < usize(len(bytes))
+      invariant start <= pos && pos <= usize(len(bytes))
+      invariant forall k in i64(start)..i64(pos): (bytes[k] >= 48 && bytes[k] <= 57) || (dots && bytes[k] == 46)
+      decreases usize(len(bytes)) - pos
+    {
+        let byte: u8 = u8(bytes[pos]);
+        if !(byte >= 48 && byte <= 57 || dots && byte == 46) { break; }
+        pos = pos + 1;
+    }
+    return pos;
+}
+
+fn decimal(bytes: [u8], start: usize, end: usize) -> f64
+  requires start <= end && end <= usize(len(bytes))
+  requires forall k in i64(start)..i64(end): (bytes[k] >= 48 && bytes[k] <= 57) || bytes[k] == 46
+  ensures end - start == 1 && bytes[start] == 48 ==> result == 0.0
+  ensures end - start == 1 && bytes[start] == 49 ==> result == 1.0
+{
+    let mut pos: usize = start;
+    let mut mantissa: i64 = 0;
+    let mut scale: f64 = 1.0;
+    let mut dot: bool = false;
+    let mut digit: bool = false;
+    while pos < end
+      invariant start <= pos && pos <= end
+      invariant 0 <= mantissa && mantissa <= 999999999999999
+      invariant end - start == 1 && bytes[start] >= 48 && bytes[start] <= 49 ==> scale == 1.0 && !dot && (
+        (pos == start && !digit && mantissa == 0)
+        || (pos == end && digit && mantissa == bytes[start] - 48))
+      decreases end - pos
+    {
+        let byte: u8 = u8(bytes[pos]);
+        if byte == 46 {
+            if dot { return 0.0 / 0.0; }
+            dot = true;
+        } else {
+            if mantissa >= 100000000000000 { return 0.0 / 0.0; }
+            mantissa = mantissa * 10 + i64(byte - 48);
+            digit = true;
+            if dot {
+                if scale == 1e22 { return 0.0 / 0.0; }
+                scale = scale * 10.0;
+            }
+        }
+        pos = pos + 1;
+    }
+    return if digit { f64(mantissa) / scale } else { 0.0 / 0.0 };
+}
+
+fn has_byte(bytes: [u8], pos: usize, byte: u8) -> bool
+  ensures result == (pos < usize(len(bytes)) && bytes[pos] == i64(byte))
+{
+    return pos < usize(len(bytes)) && bytes[pos] == i64(byte);
+}
+
+// The shortest grammar forms pin acceptance and all four output channels.
+pred fn bare_channels(bytes: [u8], start: i64, srgb: bool) -> bool {
+    return start >= 0 && start <= len(bytes) && len(bytes) - start == 6
+        && bytes[start] >= 48 && bytes[start] <= 49
+        && bytes[start + 2] >= 48 && bytes[start + 2] <= 49
+        && bytes[start + 4] >= 48 && bytes[start + 4] <= 49
+        && ((srgb && bytes[start + 1] == 32 && bytes[start + 3] == 32)
+            || (!srgb && bytes[start + 1] == 44 && bytes[start + 3] == 44))
+        && bytes[start + 5] == 41;
+}
+
+fn parse_channels(bytes: [u8], start: usize, srgb: bool) -> Option<Rgba>
+  requires start <= usize(len(bytes))
+  ensures is_some(result) ==> start < usize(len(bytes))
+  ensures bare_channels(bytes, i64(start), srgb) ==> is_some(result) && some_val(result).a == 1.0
+  ensures bare_channels(bytes, i64(start), srgb) && is_some(result) && srgb ==> some_val(result).r == f64(bytes[start] - 48) * 255.0
+  ensures bare_channels(bytes, i64(start), srgb) && is_some(result) && !srgb ==> some_val(result).r == f64(bytes[start] - 48)
+  ensures bare_channels(bytes, i64(start), srgb) && is_some(result) && srgb ==> some_val(result).g == f64(bytes[start + 2] - 48) * 255.0
+  ensures bare_channels(bytes, i64(start), srgb) && is_some(result) && !srgb ==> some_val(result).g == f64(bytes[start + 2] - 48)
+  ensures bare_channels(bytes, i64(start), srgb) && is_some(result) && srgb ==> some_val(result).b == f64(bytes[start + 4] - 48) * 255.0
+  ensures bare_channels(bytes, i64(start), srgb) && is_some(result) && !srgb ==> some_val(result).b == f64(bytes[start + 4] - 48)
+{
+    let mut pos: usize = start;
+    let mut channels: [f64; 3] = [0.0; 3];
+    let mut index: usize = 0;
+    while index < 3
+      invariant start <= pos && pos <= usize(len(bytes))
+      invariant index <= 3
+      invariant index > 0 ==> start < pos
+      invariant bare_channels(bytes, i64(start), srgb) ==> ((index < 3 && pos == start + 2 * index) || (index == 3 && pos == start + 5))
+      invariant bare_channels(bytes, i64(start), srgb) && index >= 1 ==> channels[0] == f64(bytes[start] - 48)
+      invariant bare_channels(bytes, i64(start), srgb) && index >= 2 ==> channels[1] == f64(bytes[start + 2] - 48)
+      invariant bare_channels(bytes, i64(start), srgb) && index == 3 ==> channels[2] == f64(bytes[start + 4] - 48)
+      decreases 3 - index
+    {
+        let end: usize = number_end(bytes, pos, srgb);
+        if end == pos { return None::<Rgba>; }
+        channels[index] = decimal(bytes, pos, end);
+        pos = skip_space(bytes, end);
+        if index < 2 {
+            if srgb {
+                if pos == end { return None::<Rgba>; }
+            } else {
+                if !has_byte(bytes, pos, 44) { return None::<Rgba>; }
+                pos = skip_space(bytes, pos + 1);
+            }
+        }
+        index = index + 1;
+    }
+    let mut alpha: f64 = 1.0;
+    let separator: u8 = if srgb { 47 } else { 44 };
+    if has_byte(bytes, pos, separator) {
+        pos = skip_space(bytes, pos + 1);
+        let end: usize = number_end(bytes, pos, true);
+        if end == pos { return None::<Rgba>; }
+        alpha = decimal(bytes, pos, end);
+        pos = skip_space(bytes, end);
+    }
+    if !has_byte(bytes, pos, 41) { return None::<Rgba>; }
+    pos = pos + 1;
+    if srgb { pos = skip_space(bytes, pos); }
+    if pos != usize(len(bytes)) { return None::<Rgba>; }
+    if srgb {
+        return Some::<Rgba>(Rgba {
+            r: channels[0] * 255.0, g: channels[1] * 255.0, b: channels[2] * 255.0, a: alpha
+        });
+    }
+    return Some::<Rgba>(Rgba { r: channels[0], g: channels[1], b: channels[2], a: alpha });
+}
+
+fn starts_at(bytes: [u8], start: usize, prefix: str) -> bool
+  requires start <= usize(len(bytes))
+  ensures result == (usize(len(prefix)) <= usize(len(bytes)) - start
+    && (forall k in 0..len(prefix): bytes[i64(start) + k] == prefix[k]))
+{
+    if usize(len(prefix)) > usize(len(bytes)) - start { return false; }
+    let pattern: ref [u8] = str_bytes(prefix);
+    let mut i: usize = 0;
+    while i < usize(len(prefix))
+      invariant i <= usize(len(prefix))
+      invariant forall k in 0..i64(i): bytes[i64(start) + k] == prefix[k]
+      decreases usize(len(prefix)) - i
+    {
+        if bytes[start + i] != pattern[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub pred fn bare_css(text: str) -> bool {
+    return len(text) == 17 && text[0] == 99 && text[1] == 111 && text[2] == 108 && text[3] == 111 && text[4] == 114 && text[5] == 40 && text[6] == 115 && text[7] == 114 && text[8] == 103 && text[9] == 98 && text[10] == 32 && text[11] >= 48 && text[11] <= 49 && text[13] >= 48 && text[13] <= 49 && text[15] >= 48 && text[15] <= 49 && text[12] == 32 && text[14] == 32 && text[16] == 41;
+}
+
+pub fn parse_css_color_text(text: str) -> Option<Rgba>
+  requires len(text) <= 1048576
+  ensures len(text) <= 10 ==> !is_some(result)
+  ensures bare_css(text) ==> is_some(result) && some_val(result).a == 1.0
+  ensures bare_css(text) && is_some(result) ==> some_val(result).r == f64(text[11] - 48) * 255.0
+  ensures bare_css(text) && is_some(result) ==> some_val(result).g == f64(text[13] - 48) * 255.0
+  ensures bare_css(text) && is_some(result) ==> some_val(result).b == f64(text[15] - 48) * 255.0
+{
+    let bytes: ref [u8] = str_bytes(text);
+    let start: usize = skip_space(bytes, 0);
+    if !starts_at(bytes, start, "color(srgb") { return None::<Rgba>; }
+    let prefix: usize = start + 10;
+    let first: usize = skip_space(bytes, prefix);
+    if first == prefix { return None::<Rgba>; }
+    assert bare_css(text) ==> first == 11 && bare_channels(bytes, i64(first), true);
+    return parse_channels(bytes, first, true);
+}
+
+pub pred fn bare_canvas(text: str) -> bool {
+    return len(text) == 10 && text[0] == 114 && text[1] == 103 && text[2] == 98 && text[3] == 40 && text[4] >= 48 && text[4] <= 49 && text[6] >= 48 && text[6] <= 49 && text[8] >= 48 && text[8] <= 49 && text[5] == 44 && text[7] == 44 && text[9] == 41;
+}
+
+pub fn parse_canvas_rgb(text: str) -> Option<Rgba>
+  requires len(text) <= 1048576
+  ensures len(text) <= 4 ==> !is_some(result)
+  ensures bare_canvas(text) ==> is_some(result) && some_val(result).a == 1.0
+  ensures bare_canvas(text) && is_some(result) ==> some_val(result).r == f64(text[4] - 48)
+  ensures bare_canvas(text) && is_some(result) ==> some_val(result).g == f64(text[6] - 48)
+  ensures bare_canvas(text) && is_some(result) ==> some_val(result).b == f64(text[8] - 48)
+{
+    let bytes: ref [u8] = str_bytes(text);
+    if starts_at(bytes, 0, "rgb(") {
+        return parse_channels(bytes, skip_space(bytes, 4), false);
+    }
+    if starts_at(bytes, 0, "rgba(") {
+        return parse_channels(bytes, skip_space(bytes, 5), false);
+    }
+    return None::<Rgba>;
+}
+// @PARSE_END
+
+fn composite_over(top: Rgba, base: Rgba) -> Rgba
+  ensures result.a == 1.0
+  ensures top.a == 1.0 && base.r == 0.0 && top.r == 0.0 ==> result.r == 0.0
+  ensures top.a == 1.0 && base.r == 0.0 && top.r == 255.0 ==> result.r == 255.0
+{
+    let a: f64 = top.a;
+    return Rgba {
+        r: top.r * a + base.r * (1.0 - a),
+        g: top.g * a + base.g * (1.0 - a),
+        b: top.b * a + base.b * (1.0 - a),
+        a: 1.0
+    };
+}
+
+fn gray(value: f64, opacity: f64) -> Rgba
+  ensures f64_is_finite(value) ==> result.r == value
+  ensures f64_is_finite(opacity) ==> result.a == opacity
+{
+    return Rgba { r: value, g: value, b: value, a: opacity };
+}
+
+fn lower(a: f64, b: f64) -> f64 {
+    if f64_is_nan(a) || f64_is_nan(b) { return 0.0 / 0.0; }
+    if a == 0.0 && b == 0.0 {
+        return f64_from_bits(f64_to_bits(a) | f64_to_bits(b));
+    }
+    return f64_min(a, b);
+}
+
+fn upper(a: f64, b: f64) -> f64 {
+    if f64_is_nan(a) || f64_is_nan(b) { return 0.0 / 0.0; }
+    if a == 0.0 && b == 0.0 {
+        return f64_from_bits(f64_to_bits(a) & f64_to_bits(b));
+    }
+    return f64_max(a, b);
+}
+
+fn over_image_core(under: Surface, image: ImageLayer) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures image.opacity == 1.0 && !image.partial && !is_some(image.range)
+    && under.lo.r == 0.0 && under.hi.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    let range: GrayRange = match image.range {
+        Some(bounds) => bounds,
+        None => GrayRange { min: 0.0, max: 255.0 }
+    };
+    let lo: Rgba = composite_over(gray(range.min, image.opacity), under.lo);
+    let hi: Rgba = composite_over(gray(range.max, image.opacity), under.hi);
+    if !image.partial { return Surface { lo: lo, hi: hi }; }
+    return Surface {
+        lo: Rgba { r: lower(lo.r, under.lo.r), g: lower(lo.g, under.lo.g), b: lower(lo.b, under.lo.b), a: 1.0 },
+        hi: Rgba { r: upper(hi.r, under.hi.r), g: upper(hi.g, under.hi.g), b: upper(hi.b, under.hi.b), a: 1.0 }
+    };
+}
+
+fn single_image_surface_core(area: Rgba, image: ImageLayer) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures image.opacity == 1.0 && !image.partial && !is_some(image.range)
+    && area.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    let opaque: Rgba = Rgba { r: area.r, g: area.g, b: area.b, a: 1.0 };
+    return over_image_core(Surface { lo: opaque, hi: opaque }, image);
+}
+
+fn target_surface_core(chat_area: Rgba, image: ImageLayer) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures image.opacity == 1.0 && !image.partial && !is_some(image.range)
+    && chat_area.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    return single_image_surface_core(chat_area, image);
+}
+
+// @OPTIONAL_IMAGE_BEGIN
+pub fn over_image(under: Surface, image: ImageLayer) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures image.opacity == 1.0 && !image.partial && !is_some(image.range)
+    && under.lo.r == 0.0 && under.hi.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    return over_image_core(under, image);
+}
+
+pub fn single_image_surface(area: Rgba, image: ImageLayer) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures image.opacity == 1.0 && !image.partial && !is_some(image.range)
+    && area.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    return single_image_surface_core(area, image);
+}
+
+pub fn target_surface(chat_area: Rgba, image: ImageLayer) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures image.opacity == 1.0 && !image.partial && !is_some(image.range)
+    && chat_area.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    return target_surface_core(chat_area, image);
+}
+// @OPTIONAL_IMAGE_END
+
+pub struct ImageParts { opacity: f64, min: f64, max: f64, has_range: bool, partial: bool }
+
+fn to_image(parts: ImageParts) -> ImageLayer
+  ensures f64_is_finite(parts.opacity) ==> result.opacity == parts.opacity
+  ensures result.partial == parts.partial
+  ensures is_some(result.range) == parts.has_range
+{
+    let range: Option<GrayRange> = if parts.has_range {
+        Some::<GrayRange>(GrayRange { min: parts.min, max: parts.max })
+    } else { None::<GrayRange> };
+    return ImageLayer { opacity: parts.opacity, range: range, partial: parts.partial };
+}
+
+pub fn over_image_parts(under: Surface, parts: ImageParts) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures parts.opacity == 1.0 && !parts.partial && !parts.has_range
+    && under.lo.r == 0.0 && under.hi.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    return over_image_core(under, to_image(parts));
+}
+
+pub fn single_image_surface_parts(area: Rgba, parts: ImageParts) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures parts.opacity == 1.0 && !parts.partial && !parts.has_range
+    && area.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    return single_image_surface_core(area, to_image(parts));
+}
+
+pub fn target_surface_parts(chat_area: Rgba, parts: ImageParts) -> Surface
+  ensures result.lo.a == 1.0 && result.hi.a == 1.0
+  ensures parts.opacity == 1.0 && !parts.partial && !parts.has_range
+    && chat_area.r == 0.0 ==> result.lo.r == 0.0 && result.hi.r == 255.0
+{
+    return target_surface_core(chat_area, to_image(parts));
+}

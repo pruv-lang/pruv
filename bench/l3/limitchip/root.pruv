@@ -1,0 +1,171 @@
+pub enum Level { Normal, Warn, Danger }
+pub enum EmptyKind { Present, Checking, Failed, Unknown, Extra }
+pub struct Win { used_pct: u32, passed: bool, has_scope: bool, pct_order: u64 }
+pub struct ChipSummary { empty: EmptyKind, worst: Level }
+
+pub enum AcctCode { Login, NeedLogin, Checking, Failed, NoValue, Window(level: Level), EmptyWindows }
+pub struct AcctFacts {
+  logging_in: bool, needs_login: bool, top_found: bool, top_pct: u32,
+  checking: bool, error: bool, has_windows: bool,
+}
+pub struct TopWindow { found: bool, index: u32 }
+
+pub struct RunRow { id: u64, at_ms: u64, active: bool }
+pub enum SessionStatus { Stopping, Running, WaitingApproval, Other }
+pub enum RunStatus { Stopping, Summarizing, Compacting, Replying, Asking, Approval, Inactive }
+pub struct RunFacts { status: SessionStatus, summarizing: bool, compacting: bool, asking: bool }
+pub enum CtxNext { Cap, Off, Over, OverNoCompact, Normal }
+pub struct CtxView { warn: bool, danger: bool, next: CtxNext }
+
+pub fn limit_level(used_pct: u32) -> Level {
+  if used_pct >= 100 { return Level::Danger; }
+  if used_pct >= 80 { return Level::Warn; }
+  return Level::Normal;
+}
+
+fn level_rank(level: Level) -> u32 {
+  if level == Level::Danger { return 2; }
+  if level == Level::Warn { return 1; }
+  return 0;
+}
+
+fn empty_kind(seen: bool, base: bool, checking: bool, error: bool) -> EmptyKind {
+  if seen { return EmptyKind::Present; }
+  if !base { return EmptyKind::Extra; }
+  if checking { return EmptyKind::Checking; }
+  if error { return EmptyKind::Failed; }
+  return EmptyKind::Unknown;
+}
+
+pub fn chip_view(take wins: Vec<Win>, base: bool, checking: bool, error: bool) -> ChipSummary {
+  let mut seen: bool = false;
+  let mut worst: Level = Level::Normal;
+  let n: usize = len(wins);
+  let mut i: usize = 0;
+  while base && i < n
+    invariant i <= n && len(wins) == n
+    decreases n - i
+  {
+    let win: Win = vec_get::<Win>(wins, i);
+    if !win.has_scope {
+      seen = true;
+      if !win.passed {
+        let level: Level = limit_level(win.used_pct);
+        if level_rank(level) > level_rank(worst) { worst = level; }
+      }
+    }
+    i = i + 1;
+  }
+  return ChipSummary { empty: empty_kind(seen, base, checking, error), worst: worst };
+}
+
+pub fn acct_code(f: AcctFacts) -> AcctCode {
+  if f.logging_in { return AcctCode::Login; }
+  if f.needs_login { return AcctCode::NeedLogin; }
+  if f.top_found { return AcctCode::Window(limit_level(f.top_pct)); }
+  if f.checking { return AcctCode::Checking; }
+  if f.error { return AcctCode::Failed; }
+  if f.has_windows { return AcctCode::EmptyWindows; }
+  return AcctCode::NoValue;
+}
+
+pub fn top_window(take wins: Vec<Win>) -> TopWindow
+  requires len(wins) <= 64
+{
+  let mut found: bool = false;
+  let mut index: u32 = 0;
+  let mut scoped: bool = false;
+  let mut pct: u64 = 0;
+  let n: usize = len(wins);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= 64 && len(wins) == n
+    decreases n - i
+  {
+    let win: Win = vec_get::<Win>(wins, i);
+    if !win.passed && (!found || (scoped && !win.has_scope) || (scoped == win.has_scope && win.pct_order > pct)) {
+      found = true;
+      index = u32(i);
+      scoped = win.has_scope;
+      pct = win.pct_order;
+    }
+    i = i + 1;
+  }
+  return TopWindow { found: found, index: index };
+}
+
+pub fn running_rows(take rows: Vec<RunRow>) -> Vec<RunRow> ! alloc
+  requires len(rows) <= 64
+{
+  let mut v: Vec<RunRow> = move rows;
+  let n: usize = len(v);
+  // retain: compact the active rows to the front of the same Vec (no new buffer).
+  let mut w: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && w <= i && n <= 64 && len(v) == n
+    decreases n - i
+  {
+    let row: RunRow = vec_get::<RunRow>(v, i);
+    if row.active {
+      match vec_at_mut::<RunRow>(inout v, i64(w)) {
+        Some(slot) => { slot.id = row.id; slot.at_ms = row.at_ms; slot.active = row.active; }
+        None => {}
+      }
+      w = w + 1;
+    }
+    i = i + 1;
+  }
+  vec_truncate::<RunRow>(inout v, i64(w));
+  // Stable insertion sort, newest first; ties keep input order.
+  let mut k: usize = 1;
+  while k < w
+    invariant k <= w + 1 && w <= 64 && len(v) == w
+    decreases w + 1 - k
+  {
+    let mut j: usize = k;
+    while j > 0 && vec_get::<RunRow>(v, j - 1).at_ms < vec_get::<RunRow>(v, j).at_ms
+      invariant j <= k && k < w && len(v) == w
+      decreases j
+    {
+      let prev: RunRow = vec_get::<RunRow>(v, j - 1);
+      let curr: RunRow = vec_get::<RunRow>(v, j);
+      match vec_at_mut::<RunRow>(inout v, i64(j - 1)) {
+        Some(slot) => { slot.id = curr.id; slot.at_ms = curr.at_ms; slot.active = curr.active; }
+        None => {}
+      }
+      match vec_at_mut::<RunRow>(inout v, i64(j)) {
+        Some(slot) => { slot.id = prev.id; slot.at_ms = prev.at_ms; slot.active = prev.active; }
+        None => {}
+      }
+      j = j - 1;
+    }
+    k = k + 1;
+  }
+  return move v;
+}
+
+pub fn base_status(f: RunFacts) -> RunStatus {
+  if f.status == SessionStatus::Stopping { return RunStatus::Stopping; }
+  if f.summarizing { return RunStatus::Summarizing; }
+  if f.compacting { return RunStatus::Compacting; }
+  if f.status == SessionStatus::Running { return RunStatus::Replying; }
+  if f.status == SessionStatus::WaitingApproval {
+    if f.asking { return RunStatus::Asking; }
+    return RunStatus::Approval;
+  }
+  return RunStatus::Inactive;
+}
+
+pub fn context_view(tokens: u64, limit_known: bool, limit: u64, can_compact: bool) -> CtxView {
+  let warn: bool = limit_known && tokens >= limit;
+  let danger: bool = tokens >= 250000;
+  let mut next: CtxNext = CtxNext::Normal;
+  if danger { next = CtxNext::Cap; }
+  else if !limit_known { next = CtxNext::Off; }
+  else if warn {
+    if can_compact { next = CtxNext::Over; }
+    else { next = CtxNext::OverNoCompact; }
+  }
+  return CtxView { warn: warn, danger: danger, next: next };
+}

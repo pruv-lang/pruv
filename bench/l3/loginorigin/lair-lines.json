@@ -1,0 +1,59 @@
+{
+  "src/desktop/browser/login-capture.ts": {
+    "18:18": [
+      "const RATE_LIMIT = 5;"
+    ],
+    "207:243": [
+      "  /** 출처 문자열이 불투명·빈 값·'null' 이 아닌 실제 origin 인가 */",
+      "  const concrete = (origin: string): boolean => {",
+      "    if (!origin || origin === 'null') return false;",
+      "    try { return new URL(origin).origin === origin; } catch { return false; }",
+      "  };",
+      "  /**",
+      "   * 알림을 보낸 틀 자신의 출처. 틀 securityOrigin 이 실제 origin 이면 그 값, 아니면 ''(저장 후보 안 함, 불투명·확인 불가 포함).",
+      "   * 최상위·부모 틀과 같아야 한다는 조건은 없다(다른 출처 자식 틀의 로그인도 그 틀 출처로 저장한다). 문맥이 알려 주는 origin 이나 주소로 대신하지 않는다.",
+      "   */",
+      "  function ownOrigin(state: TabState, frameId: string): string {",
+      "    const origin = state.frames.get(frameId)?.origin ?? '';",
+      "    return concrete(origin) ? origin : '';",
+      "  }",
+      "  /** 문맥이 있는 틀들의 실제·저장 가능 출처(중복 없음, 정렬). 최상위 틀의 출처도 문맥이 있을 때 들어온다. */",
+      "  function originsIn(state: TabState): string[] {",
+      "    const found = new Set<string>();",
+      "    for (const { frameId } of state.contexts.values()) {",
+      "      const origin = ownOrigin(state, frameId);",
+      "      if (isStorableOrigin(origin)) found.add(origin);",
+      "    }",
+      "    return [...found].sort();",
+      "  }",
+      "  /** 출처 집합이 지난번 알린 것과 달라졌을 때만 상태를 알린다(문맥 생성·파괴·틀 이동·제거 때 부른다) */",
+      "  function syncOrigins(tabId: string, state: TabState): void {",
+      "    const origins = originsIn(state);",
+      "    const key = origins.join('\\n');",
+      "    if (key === state.originsKey) return;",
+      "    state.originsKey = key;",
+      "    state.origins = origins;",
+      "    deps.changed(tabId);",
+      "  }",
+      "  const allowedRate = (state: TabState): boolean => {",
+      "    const now = Date.now();",
+      "    if (now - state.rate.at >= 1000) state.rate = { at: now, count: 0 };",
+      "    state.rate.count++;",
+      "    return state.rate.count <= RATE_LIMIT;",
+      "  };"
+    ]
+  },
+  "src/desktop/browser/vault.ts": {
+    "98:106": [
+      "/** 저장·채우기 대상 출처: http 와 https(포트까지 정확한 origin). 불투명·빈 출처·다른 스킴은 아니다(G6). */",
+      "export function isStorableOrigin(origin: string): boolean {",
+      "  try {",
+      "    const parsed = new URL(origin);",
+      "    if (parsed.origin !== origin || origin === 'null') return false;",
+      "    return parsed.protocol === 'https:' || parsed.protocol === 'http:';",
+      "  } catch { return false; }",
+      "}",
+      ""
+    ]
+  }
+}

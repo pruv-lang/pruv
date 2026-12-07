@@ -1,0 +1,139 @@
+pub enum LeftBucket { Ended, Minutes, Hours, Today, Tomorrow, Date }
+pub enum ExpiryKey { Keep, Unset, Clear, Hour, Today, Tomorrow, Week, Custom }
+pub enum Resolved { Keep, Clear, Invalid, At(ms: i64) }
+
+const TIME_BOUND: i64 = 4000000000000000;
+const NEG_BOUND: i64 = -4000000000000000;
+
+pub fn margin_ms() -> i64 ensures result == 500 { return 500; }
+pub fn minute() -> i64 ensures result == 60000 { return 60000; }
+pub fn resync_ms() -> i64 ensures result == 30000 { return 30000; }
+
+pub fn is_expired(expired: bool) -> bool
+  ensures result == expired
+{ return expired; }
+
+// Nullish expiry and strict JS boolean normalization are host facts.
+pub fn is_timed(expired: bool, has_expiry: bool) -> bool
+  ensures result == (!expired && has_expiry)
+{ return !is_expired(expired) && has_expiry; }
+
+fn remaining_ms_rounded_up(at: i64, now: i64) -> i64
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+  ensures 60000 <= result && result <= 2 * TIME_BOUND + 60000
+{
+  if at <= now { return minute(); }
+  return ((at - now - 1) / minute() + 1) * minute();
+}
+
+fn minutes_left(at: i64, now: i64) -> usize
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+  ensures 1 <= result
+{
+  if at <= now { return 1; }
+  return usize((at - now - 1) / minute() + 1);
+}
+
+pub fn left_bucket(expired: bool, at: i64, now: i64, day_diff: i64) -> LeftBucket
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+{
+  if expired { return LeftBucket::Ended; }
+  let minutes: usize = minutes_left(at, now);
+  if minutes < 60 { return LeftBucket::Minutes; }
+  if minutes < 180 { return LeftBucket::Hours; }
+  if day_diff == 0 { return LeftBucket::Today; }
+  if day_diff == 1 { return LeftBucket::Tomorrow; }
+  return LeftBucket::Date;
+}
+
+// Used by the host only for Minutes and Hours.
+pub fn left_count(at: i64, now: i64) -> usize
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+{
+  let minutes: usize = minutes_left(at, now);
+  if minutes < 60 { return minutes; }
+  return minutes / 60;
+}
+
+pub fn next_text_change(at: i64, now: i64, next_midnight: i64) -> i64
+  requires NEG_BOUND <= at && at <= TIME_BOUND
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+{
+  let remaining: i64 = remaining_ms_rounded_up(at, now);
+  if remaining < 3600000 { return at - (remaining - minute()); }
+  if remaining < 10800000 { return at - (remaining / 3600000 * 3600000 - minute()); }
+  let hour_boundary: i64 = at - 179 * minute();
+  if next_midnight < hour_boundary { return next_midnight; }
+  return hour_boundary;
+}
+
+pub fn due(at: i64, since: i64) -> i64
+  requires NEG_BOUND <= since && since <= TIME_BOUND
+  ensures at > since ==> result == at
+  ensures at <= since ==> result == since + 30000
+{
+  if at > since { return at; }
+  return since + resync_ms();
+}
+
+pub fn is_due(at: i64, since: i64, woke: i64) -> bool
+  requires NEG_BOUND <= since && since <= TIME_BOUND
+  requires NEG_BOUND <= woke && woke <= TIME_BOUND
+  ensures result == (at <= woke && (at > since || woke - since >= 30000))
+{ return at <= woke && (at > since || woke - since >= resync_ms()); }
+
+fn future(at: i64, now: i64) -> Resolved {
+  if at > now { return Resolved::At(at); }
+  return Resolved::Invalid;
+}
+
+pub fn resolve_expiry(key: ExpiryKey, picked_at: Option<i64>, now: i64,
+                      today: i64, tomorrow: i64, custom_at: i64, custom_ok: bool) -> Resolved
+  requires NEG_BOUND <= now && now <= TIME_BOUND
+  requires is_some(picked_at) ==> (NEG_BOUND <= some_val(picked_at) && some_val(picked_at) <= TIME_BOUND)
+{
+  let mut base: i64 = now;
+  match picked_at {
+    None => {},
+    Some(picked) => { base = picked; }
+  }
+  if key == ExpiryKey::Keep { return Resolved::Keep; }
+  if key == ExpiryKey::Unset { return Resolved::Invalid; }
+  if key == ExpiryKey::Clear { return Resolved::Clear; }
+  if key == ExpiryKey::Hour { return future(base + 3600000, now); }
+  if key == ExpiryKey::Today { return future(today, now); }
+  if key == ExpiryKey::Tomorrow { return future(tomorrow, now); }
+  if key == ExpiryKey::Week { return future(base + 7 * 86400000, now); }
+  if custom_ok { return future(custom_at, now); }
+  return Resolved::Invalid;
+}
+
+pub struct Fields { year: usize, month: u8, day: u8, hour: u8, minute: u8 }
+
+fn digit(byte: u8) -> bool
+  ensures result == (48 <= byte && byte <= 57)
+{ return 48 <= byte && byte <= 57; }
+
+fn pair(a: u8, b: u8) -> u8
+  requires 48 <= a && a <= 57 && 48 <= b && b <= 57
+  ensures result <= 99
+{ return (a - 48) * 10 + (b - 48); }
+
+pub fn parse_custom(date: str, time: str) -> Option<Fields> {
+  if len(date) != 10 || len(time) != 5 { return None; }
+  if date[4] != 45 || date[7] != 45 || time[2] != 58 { return None; }
+  if !digit(u8(date[0])) || !digit(u8(date[1])) || !digit(u8(date[2])) || !digit(u8(date[3]))
+    || !digit(u8(date[5])) || !digit(u8(date[6])) || !digit(u8(date[8])) || !digit(u8(date[9])) {
+    return None;
+  }
+  if !digit(u8(time[0])) || !digit(u8(time[1])) || !digit(u8(time[3])) || !digit(u8(time[4])) { return None; }
+  return Some(Fields {
+    year: usize(pair(u8(date[0]), u8(date[1]))) * 100 + usize(pair(u8(date[2]), u8(date[3]))),
+    month: pair(u8(date[5]), u8(date[6])), day: pair(u8(date[8]), u8(date[9])),
+    hour: pair(u8(time[0]), u8(time[1])), minute: pair(u8(time[3]), u8(time[4]))
+  });
+}

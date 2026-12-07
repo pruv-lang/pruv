@@ -1,0 +1,80 @@
+pub enum ApprovalStatus { Pending, Accepted, Declined, Expired }
+pub enum StatusKind { Pending, Accepted, Declined, Expired, Agent }
+pub enum Scope { Once, Project, ProjectAll }
+pub enum ScopeLabel { Once, Project, Other }
+pub enum RememberFlag { Absent, True, False, Other }
+pub enum FillSummary {
+  CodeKinds, CodeDefault, KindsSectionCount, LoginDefaultSectionCount, KindsCount, LoginDefaultCount
+}
+pub enum Unit { B, KB, MB, GB }
+pub struct Size { value: u64, unit: Unit }
+
+pub fn handoff_status(status: ApprovalStatus, next_agent: bool) -> StatusKind {
+  if status == ApprovalStatus::Accepted && next_agent { return StatusKind::Agent; }
+  match status {
+    ApprovalStatus::Pending => { return StatusKind::Pending; }
+    ApprovalStatus::Accepted => { return StatusKind::Accepted; }
+    ApprovalStatus::Declined => { return StatusKind::Declined; }
+    ApprovalStatus::Expired => { return StatusKind::Expired; }
+  }
+}
+
+pub fn action_scope_label(scope: Scope) -> ScopeLabel {
+  match scope {
+    Scope::Once => { return ScopeLabel::Once; }
+    Scope::Project => { return ScopeLabel::Project; }
+    Scope::ProjectAll => { return ScopeLabel::Other; }
+  }
+}
+
+pub fn remember_of(remember: RememberFlag) -> bool {
+  return remember == RememberFlag::True;
+}
+
+pub fn fill_summary(part_code: bool, kinds_empty: bool, has_section: bool) -> FillSummary {
+  if part_code {
+    if kinds_empty { return FillSummary::CodeDefault; }
+    return FillSummary::CodeKinds;
+  }
+  if has_section {
+    if kinds_empty { return FillSummary::LoginDefaultSectionCount; }
+    return FillSummary::KindsSectionCount;
+  }
+  if kinds_empty { return FillSummary::LoginDefaultCount; }
+  return FillSummary::KindsCount;
+}
+
+pub fn approval_file_size(bytes: u64) -> Size
+  requires bytes < 9007199254740992
+{
+  if bytes < 1024 {
+    return Size { value: bytes, unit: Unit::B };
+  }
+  if bytes < 1048576 {
+    return Size { value: (bytes + 512) / 1024, unit: Unit::KB };
+  }
+  if bytes < 1073741824 {
+    return Size { value: (bytes * 10 + 524288) / 1048576, unit: Unit::MB };
+  }
+  return Size { value: (bytes * 10 + 536870912) / 1073741824, unit: Unit::GB };
+}
+
+pub struct Rect { x: f64, y: f64, width: f64, height: f64 }
+
+fn unit(value: f64) -> f64 {
+  if !f64_is_finite(value) || value <= 0.0 { return 0.0; }
+  if value > 1.0 { return 1.0; }
+  return value;
+}
+
+fn cap(value: f64, limit: f64) -> f64 {
+  if value > limit { return limit; }
+  return value;
+}
+
+pub fn clamp_rect(r: Rect) -> Rect {
+  let x: f64 = unit(r.x);
+  let y: f64 = unit(r.y);
+  return Rect { x: x, y: y, width: cap(unit(r.width), 1.0 - x),
+                height: cap(unit(r.height), 1.0 - y) };
+}

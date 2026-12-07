@@ -1,0 +1,44 @@
+{
+  "src/desktop/browser/frames.ts": {
+    "14:14": [
+      "const AXIS_EPS = 0.5;"
+    ],
+    "17:17": [
+      "const HTTP_ORIGIN = /^https?:\\/\\/[^/]+$/i;"
+    ],
+    "57:57": [
+      "export const frameKey = (ref: FrameRef): string => `${ref.targetGen}:${ref.frameDoc}`;"
+    ],
+    "65:76": [
+      "export function frameOrigin(fact: FrameFact, byId: ReadonlyMap<string, FrameFact>): string | null {",
+      "  if (HTTP_ORIGIN.test(fact.securityOrigin)) return fact.securityOrigin.toLowerCase();",
+      "  if (fact.securityOrigin !== '') return null;",
+      "  if (/^about:(blank|srcdoc)/i.test(fact.url)) {",
+      "    const parent = fact.parentId === null ? undefined : byId.get(fact.parentId);",
+      "    return parent ? frameOrigin(parent, byId) : null;",
+      "  }",
+      "  try {",
+      "    const url = new URL(fact.url);",
+      "    return url.protocol === 'http:' || url.protocol === 'https:' ? url.origin : null;",
+      "  } catch { return null; }",
+      "}"
+    ],
+    "79:89": [
+      "function axisRect(quad: unknown): { left: number; top: number; width: number; height: number } | 'tilted' | null {",
+      "  if (!Array.isArray(quad) || quad.length < 8 || !quad.every(value => typeof value === 'number' && Number.isFinite(value))) return null;",
+      "  const q = quad as number[];",
+      "  const flat = Math.abs(q[1]! - q[3]!) <= AXIS_EPS && Math.abs(q[5]! - q[7]!) <= AXIS_EPS && Math.abs(q[0]! - q[6]!) <= AXIS_EPS && Math.abs(q[2]! - q[4]!) <= AXIS_EPS;",
+      "  if (!flat) return 'tilted';",
+      "  const width = q[2]! - q[0]!;",
+      "  const height = q[7]! - q[1]!;",
+      "  if (width < -AXIS_EPS || height < -AXIS_EPS) return 'tilted';",
+      "  if (width <= 0 || height <= 0) return null;",
+      "  return { left: q[0]!, top: q[1]!, width, height };",
+      "}"
+    ],
+    "91:92": [
+      "const contains = (node: FrameParams, frameId: string): boolean =>",
+      "  node.frame?.id === frameId || ((node.childFrames ?? []) as FrameParams[]).some(child => contains(child, frameId));"
+    ]
+  }
+}

@@ -1,0 +1,1340 @@
+// LMAP-QS: pure text parts of Lair src/backend/handoff.ts (Lair commit 5f14b25b), ported from hand/handoffbuild.rs.
+// README.md has the structure table and the KD list. Where the hand Rust uses a type an rs/llvm host entry cannot
+// carry, this file uses the nearest form and the row is in work/lgapplan/GAPS.md (LMAPQS-G1..G3): the hand
+// `Turn { attachments: Vec<Attachment>, steers: Vec<Steer>, .. }` tree is flattened into one row Vec per kind with
+// `[lo, hi)` index ranges; enum fields arrive as i64 codes and are turned back into enums here (`*_of`); the texts that
+// feed the borrowed dedupe sets (prompt, reply, steer text, attachment path) live in one `texts: Vec<String>` pool,
+// because a record field cannot be a borrowed set key (LMAPQL-G3). Bad ranges or indices read as empty (run-time
+// checks, not per-element `forall` requires). Text is UTF-8 and every length is bytes (KD-1).
+
+pub const HANDOFF_LIMIT: i64 = 80000;
+pub const RETAIN_LINE_CHARS: i64 = 500;
+pub const TOOL_COUNT: i64 = 20;
+pub const TOOL_RESULT_CHARS: i64 = 300;
+pub const FILE_COUNT: i64 = 20;
+pub const NOTE_RESERVE: i64 = 160;
+pub const SUMMARY_LIMIT: i64 = 16000;
+pub const SUMMARY_MIN_RECENT: i64 = 10000;
+pub const CLIP_HEAD: i64 = 2000;
+pub const ASKED_CHARS: i64 = 300;
+pub const ASKED_COUNT: i64 = 10;
+pub const RESTART_LAST_LIMIT: i64 = 4000;
+pub const RESTART_DOCS: i64 = 120;
+// a String or Vec never grows past 2^40 (string_push_* / vec_push / set_insert preconditions); every push checks it
+pub const ROOM: i64 = 1099511627776;
+
+// ---------------------------------------------------------------- enums (codes from the host rows, LMAPQL-G1)
+pub enum Status { Completed, Interrupted, Failed, Unknown, Other }
+pub enum SteerStatus { Sending, Accepted, Delivered, Unknown, Other }
+pub enum ToolStatus { Done, Declined, Failed }
+pub enum ApprovalKind { Question, Command, BrowserOrigin, BrowserHandoff, McpTool, Elicitation, Other }
+pub enum ApprovalStatus { Pending, Accepted, Declined, Expired, Other }
+pub enum ChangeKind { Added, Deleted, Renamed, Modified }
+
+fn status_of(c: i64) -> Status
+{
+  if c == 0 { return Status::Completed; }
+  if c == 1 { return Status::Interrupted; }
+  if c == 2 { return Status::Failed; }
+  if c == 3 { return Status::Unknown; }
+  return Status::Other;
+}
+
+fn steer_status_of(c: i64) -> SteerStatus
+{
+  if c == 0 { return SteerStatus::Sending; }
+  if c == 1 { return SteerStatus::Accepted; }
+  if c == 2 { return SteerStatus::Delivered; }
+  if c == 3 { return SteerStatus::Unknown; }
+  return SteerStatus::Other;
+}
+
+fn tool_status_of(c: i64) -> ToolStatus
+{
+  if c == 1 { return ToolStatus::Declined; }
+  if c == 2 { return ToolStatus::Failed; }
+  return ToolStatus::Done;
+}
+
+fn approval_kind_of(c: i64) -> ApprovalKind
+{
+  if c == 0 { return ApprovalKind::Question; }
+  if c == 1 { return ApprovalKind::Command; }
+  if c == 2 { return ApprovalKind::BrowserOrigin; }
+  if c == 3 { return ApprovalKind::BrowserHandoff; }
+  if c == 4 { return ApprovalKind::McpTool; }
+  if c == 5 { return ApprovalKind::Elicitation; }
+  return ApprovalKind::Other;
+}
+
+fn approval_status_of(c: i64) -> ApprovalStatus
+{
+  if c == 0 { return ApprovalStatus::Pending; }
+  if c == 1 { return ApprovalStatus::Accepted; }
+  if c == 2 { return ApprovalStatus::Declined; }
+  if c == 3 { return ApprovalStatus::Expired; }
+  return ApprovalStatus::Other;
+}
+
+fn change_kind_of(c: i64) -> ChangeKind
+{
+  if c == 0 { return ChangeKind::Added; }
+  if c == 1 { return ChangeKind::Deleted; }
+  if c == 2 { return ChangeKind::Renamed; }
+  return ChangeKind::Modified;
+}
+
+fn approval_pending(s: ApprovalStatus) -> bool { match s { ApprovalStatus::Pending => { return true; } _ => { return false; } } }
+fn is_question(k: ApprovalKind) -> bool { match k { ApprovalKind::Question => { return true; } _ => { return false; } } }
+fn is_browser_handoff(k: ApprovalKind) -> bool { match k { ApprovalKind::BrowserHandoff => { return true; } _ => { return false; } } }
+fn steer_sending(s: SteerStatus) -> bool { match s { SteerStatus::Sending => { return true; } _ => { return false; } } }
+fn steer_unknown(s: SteerStatus) -> bool { match s { SteerStatus::Unknown => { return true; } _ => { return false; } } }
+fn steer_received(s: SteerStatus) -> bool { match s { SteerStatus::Accepted => { return true; } SteerStatus::Delivered => { return true; } _ => { return false; } } }
+fn tool_done(s: ToolStatus) -> bool { match s { ToolStatus::Done => { return true; } _ => { return false; } } }
+fn completed(s: Status) -> bool { match s { Status::Completed => { return true; } _ => { return false; } } }
+
+// ---------------------------------------------------------------- rows (hand `Turn` tree, flattened; LMAPQS-G1)
+// prompt / reply: index into `texts`; *_lo / *_hi: [lo, hi) into the kind's row Vec; has_x + x for Option fields.
+pub struct TurnRow {
+  prompt: i64, reply: i64, clip_notice: String, has_delivery: bool, delivery: i64,
+  att_lo: i64, att_hi: i64, ref_lo: i64, ref_hi: i64, steer_lo: i64, steer_hi: i64,
+  app_exit: bool, dispatch_pending: bool, status: i64, has_error: bool, error: String,
+  has_engine: bool, engine: String, appr_lo: i64, appr_hi: i64, tool_lo: i64, tool_hi: i64,
+  change_lo: i64, change_hi: i64, changes_dropped: i64,
+  has_report: bool, ver_lo: i64, ver_hi: i64, unv_lo: i64, unv_hi: i64, rem_lo: i64, rem_hi: i64
+}
+// path: index into `texts`
+pub struct AttRow { name: String, path: i64, copy: bool, gone: bool }
+pub struct RefRow { title: String, missing: bool }
+// text: index into `texts`
+pub struct SteerRow { status: i64, cancelled: bool, delivery: bool, text: i64, clip_notice: String }
+pub struct ApprovalRow { kind: i64, name: String, status: i64, auto: bool, target: String, q_lo: i64, q_hi: i64 }
+pub struct QuestionRow { question: String, has_answer: bool, answer: String }
+pub struct ToolRow { kind: String, title: String, status: i64, has_detail: bool, detail: String }
+pub struct ChangeRow { path: String, kind: i64, added: i64, removed: i64 }
+pub struct DocRow { name: String, path: String, result: bool, copy: bool, gone: bool }
+
+// The language's fixed text (engine-text.ts `handoff`), template functions split around their holes (hand `Labels`).
+pub struct Labels {
+  open: String, close: String,
+  intro: String, delta_intro: String, retained_head: String,
+  status_app_exit: String, status_not_sent: String, status_failed: String, reason_sep: String,
+  status_close: String, status_interrupted: String, status_unknown: String,
+  tool_declined: String, tool_failed: String, more_pre: String, more_post: String,
+  attached_pre: String, refs_pre: String, paren_close: String,
+  delivered_pre: String, delivered_post: String,
+  user_line: String, no_text_attach_only: String,
+  steer_pre: String, steer_unknown: String, steer_sep: String,
+  assistant_pre: String, assistant_sep: String, no_reply: String,
+  tool_summary_head: String, changed_files_head: String, report_head: String,
+  clip_pre: String, clip_post: String,
+  file_copy: String, file_reference: String, file_result: String, file_gone: String,
+  attached_line: String, doc_line: String,
+  change_added: String, change_deleted: String, change_renamed: String, change_modified: String,
+  verified: String, unverified: String, remaining: String,
+  asked_head: String, approved_head: String, ask_closed_no_answer: String, ask_not_answered: String,
+  browser_handoff: String, approval_allowed_auto: String, approval_allowed: String,
+  approval_declined: String, approval_closed: String,
+  summary_head_pre: String, summary_head_close: String, made_by_summary: String, made_by_compact: String,
+  gap_pre: String, gap_post: String,
+  omitted_pre: String, omitted_post: String,
+  all_pre: String, all_mid: String, all_by: String, all_dot: String,
+  part_pre: String, part_mid: String, part_end: String
+}
+
+// ---------------------------------------------------------------- small helpers
+fn clamp(x: i64, a: i64, b: i64) -> i64
+  requires a <= b
+  ensures a <= result && result <= b
+{
+  if x < a { return a; }
+  if x > b { return b; }
+  return x;
+}
+
+fn min_i(a: i64, b: i64) -> i64
+  ensures result <= a && result <= b && (result == a || result == b)
+{
+  if a < b { return a; }
+  return b;
+}
+
+fn text_at(texts: Vec<String>, i: i64) -> ref str from(texts)
+  requires len(texts) > 0
+{
+  if 0 <= i && i < len(texts) { return vec_get::<String>(texts, i); }
+  return subview(vec_get::<String>(texts, 0), 0, 0);
+}
+
+fn push(take out: String, s: str) -> String ! alloc
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= ROOM { o = string_push_str(move o, s); }
+  return move o;
+}
+
+fn push_part(take out: String, s: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+{
+  let mut o: String = move out;
+  if is_char_boundary(s, lo) && is_char_boundary(s, hi) && len(o) + (hi - lo) <= ROOM {
+    o = string_push_str(move o, subview(s, lo, hi));
+  }
+  return move o;
+}
+
+fn push_byte(take out: String, c: i64) -> String ! alloc
+  requires 0 <= c && c < 128
+{
+  let mut o: String = move out;
+  if len(o) + 4 <= ROOM { o = string_push_char(move o, c); }
+  return move o;
+}
+
+fn push_num(take out: String, n: i64) -> String ! alloc
+{
+  let mut o: String = move out;
+  if len(o) + 20 <= ROOM { o = string_push_int(move o, n); }
+  return move o;
+}
+
+// hand `if !first { out.push('\n') }` before each line of a joined list
+fn line_sep(take out: String, first: bool) -> String ! alloc
+{
+  if first { return move out; }
+  return push_byte(move out, 10);
+}
+
+fn is_space(c: i64) -> bool
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// the largest char boundary in [lo, at] (lo is a boundary: a text start or after an ASCII byte)
+fn floor_at(s: str, lo: i64, at: i64) -> i64
+  requires 0 <= lo && lo <= at && at <= len(s)
+  ensures lo <= result && result <= at
+{
+  let mut k: i64 = at;
+  while k > lo && !is_char_boundary(s, k)
+    invariant lo <= k && k <= at
+    decreases k - lo
+  {
+    k = k - 1;
+  }
+  return k;
+}
+
+// the smallest char boundary in [at, hi]
+fn ceil_at(s: str, at: i64, hi: i64) -> i64
+  requires 0 <= at && at <= hi && hi <= len(s)
+  ensures at <= result && result <= hi
+{
+  let mut k: i64 = at;
+  while k < hi && !is_char_boundary(s, k)
+    invariant at <= k && k <= hi
+    decreases hi - k
+  {
+    k = k + 1;
+  }
+  return k;
+}
+
+fn trim_lo(s: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+{
+  let mut i: i64 = lo;
+  while i < hi && is_space(s[i])
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn trim_hi(s: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+{
+  let mut j: i64 = hi;
+  while j > lo && is_space(s[j - 1])
+    invariant lo <= j && j <= hi
+    decreases j - lo
+  {
+    j = j - 1;
+  }
+  return j;
+}
+
+// `text.trim()` pushed (ASCII whitespace, KD-2)
+fn push_trim(take out: String, s: str, lo: i64, hi: i64) -> String ! alloc
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+{
+  let a: i64 = trim_lo(s, lo, hi);
+  let b: i64 = trim_hi(s, a, hi);
+  return push_part(move out, s, a, b);
+}
+
+// byte length of `text.replace(/\s+/g, ' ').trim()`
+fn collapsed_len(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+{
+  let mut n: i64 = 0;
+  let mut words: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= n && n <= i && 0 <= words && words <= i
+    decreases len(s) - i
+  {
+    if is_space(s[i]) {
+      i = i + 1;
+    } else {
+      let mut j: i64 = i + 1;
+      while j < len(s) && !is_space(s[j])
+        invariant i < j && j <= len(s)
+        decreases len(s) - j
+      {
+        j = j + 1;
+      }
+      n = n + (j - i);
+      words = words + 1;
+      i = j;
+    }
+  }
+  if words == 0 { return 0; }
+  return n + words - 1;
+}
+
+// the first `budget` bytes of `text.replace(/\s+/g, ' ').trim()`, floored to a char boundary (KD-1)
+fn push_collapsed(take out: String, s: str, budget: i64) -> String ! alloc
+  requires budget >= 0
+{
+  let mut o: String = move out;
+  let mut left: i64 = budget;
+  let mut first: bool = true;
+  let mut i: i64 = 0;
+  while i < len(s) && left > 0
+    invariant 0 <= i && i <= len(s) && left >= 0
+    decreases len(s) - i
+  {
+    if is_space(s[i]) {
+      i = i + 1;
+    } else {
+      let mut j: i64 = i + 1;
+      while j < len(s) && !is_space(s[j])
+        invariant i < j && j <= len(s)
+        decreases len(s) - j
+      {
+        j = j + 1;
+      }
+      if !first {
+        o = push_byte(move o, 32);
+        left = left - 1;
+      }
+      first = false;
+      if left > 0 {
+        let mut end: i64 = j;
+        if j - i > left { end = floor_at(s, i, i + left); }
+        o = push_part(move o, s, i, end);
+        left = left - (end - i);
+      }
+      i = j;
+    }
+  }
+  return move o;
+}
+
+// oneLine: collapsed, `slice(0, 299) + '…'` when over 300
+fn push_one_line(take out: String, s: str) -> String ! alloc
+{
+  let mut o: String = move out;
+  if collapsed_len(s) > ASKED_CHARS {
+    o = push_collapsed(move o, s, ASKED_CHARS - 1);
+    return push(move o, "…");
+  }
+  return push_collapsed(move o, s, ASKED_CHARS);
+}
+
+fn digit_count(n: i64) -> i64
+  requires n >= 0
+  ensures 1 <= result && result <= 20
+{
+  let mut d: i64 = 1;
+  let mut x: i64 = n;
+  while x >= 10 && d < 20
+    invariant x >= 0 && 1 <= d && d <= 20
+    decreases x
+  {
+    x = x / 10;
+    d = d + 1;
+  }
+  return d;
+}
+
+// `n.toLocaleString('en-US')`
+fn push_grouped(take out: String, n: i64) -> String ! alloc
+  requires n >= 0
+{
+  let mut ds: String = string_new();
+  ds = push_num(move ds, n);
+  let mut o: String = move out;
+  let m: i64 = len(ds);
+  let mut i: i64 = 0;
+  while i < m
+    invariant 0 <= i && i <= m && m == len(ds)
+    decreases m - i
+  {
+    if i > 0 && (m - i) % 3 == 0 { o = push_byte(move o, 44); }
+    o = push_part(move o, ds, i, i + 1);
+    i = i + 1;
+  }
+  return move o;
+}
+
+fn grouped_len(n: i64) -> i64
+  requires n >= 0
+  ensures 1 <= result && result <= 30
+{
+  let d: i64 = digit_count(n);
+  return d + (d - 1) / 3;
+}
+
+// ASCII-case-insensitive `needle` (lower-case ASCII) at `at`
+fn ci_at(s: str, at: i64, needle: str) -> bool
+  requires 0 <= at && at <= len(s)
+{
+  if len(s) - at < len(needle) { return false; }
+  let mut k: i64 = 0;
+  while k < len(needle)
+    invariant 0 <= k && k <= len(needle) && at + len(needle) <= len(s)
+    decreases len(needle) - k
+  {
+    let mut c: i64 = s[at + k];
+    if c >= 65 && c <= 90 { c = c + 32; }
+    if c != needle[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn has_at(s: str, at: i64, hi: i64, needle: str) -> bool
+  requires 0 <= at && at <= hi && hi <= len(s)
+{
+  if hi - at < len(needle) { return false; }
+  let mut k: i64 = 0;
+  while k < len(needle)
+    invariant 0 <= k && k <= len(needle) && at + len(needle) <= hi
+    decreases len(needle) - k
+  {
+    if s[at + k] != needle[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// start of the text after `/^\s*<lair-context>[\s\S]*?<\/lair-context>\s*/i` (0 when it does not match)
+fn strip_lo(s: str) -> i64
+  ensures 0 <= result && result <= len(s)
+{
+  let i: i64 = trim_lo(s, 0, len(s));
+  if len(s) - i < 14 || !ci_at(s, i, "<lair-context>") { return 0; }
+  let mut j: i64 = i + 14;
+  while j < len(s) && !ci_at(s, j, "</lair-context>")
+    invariant i + 14 <= j && j <= len(s)
+    decreases len(s) - j
+  {
+    j = j + 1;
+  }
+  if j >= len(s) || len(s) - j < 15 { return 0; }
+  return trim_lo(s, j + 15, len(s));
+}
+
+// `needle` anywhere in s[lo..hi]: memchr walk on its first byte (find_byte), then a compare
+fn has_in(s: str, lo: i64, hi: i64, needle: str) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s) && len(needle) > 0
+{
+  let lead: i64 = needle[0];
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    let j: i64 = find_byte(s, lead, i, hi);
+    if j >= hi { return false; }
+    if has_at(s, j, hi, needle) { return true; }
+    i = j + 1;
+  }
+  return false;
+}
+
+// RETAIN: `DECISION:|로 (?:정함|확정)|명시.{0,10}(?:금지|제약)|(?:하지 마|금지)` over s[lo..hi]. `로` and `명시` share the
+// lead byte EB and are checked in one walk.
+fn retain(s: str, lo: i64, hi: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+{
+  if has_in(s, lo, hi, "DECISION:") || has_in(s, lo, hi, "하지 마") || has_in(s, lo, hi, "금지") { return true; }
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    let j: i64 = find_byte(s, 235, i, hi);
+    if j >= hi { return false; }
+    if has_at(s, j, hi, "로 정함") || has_at(s, j, hi, "로 확정") { return true; }
+    if hi - j >= 6 && has_at(s, j, hi, "명시") && near_constraint(s, j + 6, hi) { return true; }
+    i = j + 1;
+  }
+  return false;
+}
+
+// `.{0,10}제약` after `명시`: at most 10 UTF-16 units of non-terminator characters (`금지` is matched alone above)
+fn near_constraint(s: str, at: i64, hi: i64) -> bool
+  requires 0 <= at && at <= hi && hi <= len(s)
+{
+  let mut k: i64 = at;
+  let mut units: i64 = 0;
+  while k < hi
+    invariant at <= k && k <= hi && 0 <= units && units <= 10
+    decreases hi - k
+  {
+    if has_at(s, k, hi, "제약") { return true; }
+    if units == 10 { return false; }
+    let b: i64 = s[k];
+    if b == 10 || b == 13 { return false; }
+    // U+2028 / U+2029 = E2 80 A8 / E2 80 A9
+    if b == 226 && hi - k >= 3 && s[k + 1] == 128 && (s[k + 2] == 168 || s[k + 2] == 169) { return false; }
+    let mut w: i64 = 1;
+    if b >= 192 { w = 2; }
+    if b >= 224 { w = 3; }
+    if b >= 240 { w = 4; }
+    if w == 4 { units = units + 2; } else { units = units + 1; }
+    if units > 10 || hi - k < w { return false; }
+    k = k + w;
+  }
+  return false;
+}
+
+fn sent(r: TurnRow) -> bool
+{
+  return !r.app_exit && !r.dispatch_pending;
+}
+
+// firstLine: trimmed text up to the first `\n`, `slice(0, 199) + '…'` when over 200
+fn push_first_line(take out: String, s: str) -> String ! alloc
+{
+  let a: i64 = trim_lo(s, 0, len(s));
+  let b: i64 = trim_hi(s, a, len(s));
+  let mut e: i64 = a;
+  while e < b && s[e] != 10
+    invariant a <= e && e <= b
+    decreases b - e
+  {
+    e = e + 1;
+  }
+  let mut o: String = move out;
+  if e - a > 200 {
+    o = push_part(move o, s, a, floor_at(s, a, a + 199));
+    return push(move o, "…");
+  }
+  return push_part(move o, s, a, e);
+}
+
+fn first_line_empty(s: str) -> bool
+{
+  let a: i64 = trim_lo(s, 0, len(s));
+  let b: i64 = trim_hi(s, a, len(s));
+  return a == b || s[a] == 10;
+}
+
+fn push_with_reason(take out: String, pre: str, r: TurnRow, l: Labels) -> String ! alloc
+{
+  let mut o: String = push(move out, pre);
+  if r.has_error && !first_line_empty(r.error) {
+    o = push(move o, l.reason_sep);
+    o = push_first_line(move o, r.error);
+  }
+  return push(move o, l.status_close);
+}
+
+fn tool_kind_ok(k: str) -> bool
+{
+  return string_eq(k, "command") || string_eq(k, "file-change") || string_eq(k, "tool") || string_eq(k, "web-search")
+    || string_eq(k, "image") || string_eq(k, "agent");
+}
+
+// askedLines; `first` is whether the block has no line yet; returns the block
+fn push_asked(take out: String, first: bool, r: TurnRow, approvals: Vec<ApprovalRow>, questions: Vec<QuestionRow>, l: Labels) -> String ! alloc
+{
+  let mut o: String = move out;
+  let mut fst: bool = first;
+  let lo: i64 = clamp(r.appr_lo, 0, len(approvals));
+  let hi: i64 = clamp(r.appr_hi, lo, len(approvals));
+  // questions (at most ASKED_COUNT)
+  let mut shown: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi && shown < ASKED_COUNT
+    invariant lo <= i && i <= hi && 0 <= shown && shown <= ASKED_COUNT
+    decreases hi - i
+  {
+    let a: ref ApprovalRow = vec_get::<ApprovalRow>(approvals, i);
+    let st: ApprovalStatus = approval_status_of(a.status);
+    let kind: ApprovalKind = approval_kind_of(a.kind);
+    let pending: bool = approval_pending(st);
+    if !pending && is_question(kind) {
+      let qlo: i64 = clamp(a.q_lo, 0, len(questions));
+      let qhi: i64 = clamp(a.q_hi, qlo, len(questions));
+      let mut q: i64 = qlo;
+      while q < qhi && shown < ASKED_COUNT
+        invariant qlo <= q && q <= qhi && 0 <= shown && shown <= ASKED_COUNT
+        decreases qhi - q
+      {
+        let qr: ref QuestionRow = vec_get::<QuestionRow>(questions, q);
+        if shown == 0 {
+          o = line_sep(move o, fst);
+          fst = false;
+          o = push(move o, l.asked_head);
+        } else {
+          o = push(move o, " / ");
+        }
+        o = push_one_line(move o, qr.question);
+        o = push(move o, " → ");
+        match st {
+          ApprovalStatus::Accepted => {
+            if qr.has_answer { o = push_one_line(move o, qr.answer); } else { o = push(move o, l.ask_not_answered); }
+          }
+          ApprovalStatus::Expired => { o = push(move o, l.ask_closed_no_answer); }
+          _ => { o = push(move o, l.ask_not_answered); }
+        }
+        shown = shown + 1;
+        q = q + 1;
+      }
+    }
+    i = i + 1;
+  }
+  // approvals (the rest of ASKED_COUNT)
+  let mut left: i64 = ASKED_COUNT - shown;
+  let mut started: bool = false;
+  i = lo;
+  while i < hi && left > 0
+    invariant lo <= i && i <= hi && 0 <= left && left <= ASKED_COUNT
+    decreases hi - i
+  {
+    let a: ref ApprovalRow = vec_get::<ApprovalRow>(approvals, i);
+    let st: ApprovalStatus = approval_status_of(a.status);
+    let kind: ApprovalKind = approval_kind_of(a.kind);
+    if !approval_pending(st) && !is_question(kind) {
+      if !started {
+        o = line_sep(move o, fst);
+        fst = false;
+        o = push(move o, l.approved_head);
+        started = true;
+      } else {
+        o = push(move o, " / ");
+      }
+      let bh: bool = is_browser_handoff(kind);
+      if bh {
+        o = push(move o, l.browser_handoff);
+        o = push_one_line(move o, a.target);
+      } else {
+        if collapsed_len(a.target) == 0 { o = push(move o, a.name); } else { o = push_one_line(move o, a.target); }
+      }
+      if bh && len(l.browser_handoff) == 0 && collapsed_len(a.target) == 0 { o = push(move o, a.name); }
+      o = push(move o, " → ");
+      match st {
+        ApprovalStatus::Accepted => {
+          if a.auto { o = push(move o, l.approval_allowed_auto); } else { o = push(move o, l.approval_allowed); }
+        }
+        ApprovalStatus::Declined => { o = push(move o, l.approval_declined); }
+        _ => { o = push(move o, l.approval_closed); }
+      }
+      left = left - 1;
+    }
+    i = i + 1;
+  }
+  return move o;
+}
+
+// toolSummary is '' (no line) with no shown tool, or with one whose title collapses to '', state '' and no detail
+fn tools_text_empty(lo: i64, hi: i64, tools: Vec<ToolRow>) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(tools)
+{
+  let mut one: i64 = -1;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && one < i
+    decreases hi - i
+  {
+    if tool_kind_ok(vec_get::<ToolRow>(tools, i).kind) {
+      if one >= 0 { return false; }
+      one = i;
+    }
+    i = i + 1;
+  }
+  if one < 0 { return true; }
+  let t: ref ToolRow = vec_get::<ToolRow>(tools, one);
+  return collapsed_len(t.title) == 0 && tool_done(tool_status_of(t.status)) && !(t.has_detail && len(t.detail) > 0);
+}
+
+fn push_tools(take out: String, first: bool, r: TurnRow, tools: Vec<ToolRow>, l: Labels) -> String ! alloc
+{
+  let mut o: String = move out;
+  let lo: i64 = clamp(r.tool_lo, 0, len(tools));
+  let hi: i64 = clamp(r.tool_hi, lo, len(tools));
+  if tools_text_empty(lo, hi, tools) { return move o; }
+  let mut shown: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi && shown < TOOL_COUNT
+    invariant lo <= i && i <= hi && 0 <= shown && shown <= TOOL_COUNT
+    decreases hi - i
+  {
+    let t: ref ToolRow = vec_get::<ToolRow>(tools, i);
+    if tool_kind_ok(t.kind) {
+      if shown == 0 {
+        o = line_sep(move o, first);
+        o = push(move o, l.tool_summary_head);
+      } else {
+        o = push(move o, " / ");
+      }
+      o = push_collapsed(move o, t.title, ROOM);
+      match tool_status_of(t.status) {
+        ToolStatus::Declined => { o = push(move o, l.tool_declined); }
+        ToolStatus::Failed => { o = push(move o, l.tool_failed); }
+        ToolStatus::Done => {}
+      }
+      if t.has_detail && len(t.detail) > 0 {
+        o = push(move o, ": ");
+        o = push_collapsed(move o, t.detail, TOOL_RESULT_CHARS);
+      }
+      shown = shown + 1;
+    }
+    i = i + 1;
+  }
+  return move o;
+}
+
+fn push_changes(take out: String, first: bool, r: TurnRow, changes: Vec<ChangeRow>, l: Labels) -> String ! alloc
+{
+  let mut o: String = move out;
+  let lo: i64 = clamp(r.change_lo, 0, len(changes));
+  let hi: i64 = clamp(r.change_hi, lo, len(changes));
+  if lo == hi { return move o; }
+  o = line_sep(move o, first);
+  o = push(move o, l.changed_files_head);
+  let end: i64 = min_i(hi, lo + FILE_COUNT);
+  let mut i: i64 = lo;
+  while i < end
+    invariant lo <= i && i <= end && end <= hi
+    decreases end - i
+  {
+    let c: ref ChangeRow = vec_get::<ChangeRow>(changes, i);
+    if i > lo { o = push(move o, " / "); }
+    o = push(move o, c.path);
+    o = push(move o, " (");
+    match change_kind_of(c.kind) {
+      ChangeKind::Added => { o = push(move o, l.change_added); }
+      ChangeKind::Deleted => { o = push(move o, l.change_deleted); }
+      ChangeKind::Renamed => { o = push(move o, l.change_renamed); }
+      ChangeKind::Modified => { o = push(move o, l.change_modified); }
+    }
+    o = push(move o, " +");
+    o = push_num(move o, c.added);
+    o = push(move o, " -");
+    o = push_num(move o, c.removed);
+    o = push(move o, ")");
+    i = i + 1;
+  }
+  let more: i64 = (hi - end) + clamp(r.changes_dropped, 0, ROOM);
+  if more > 0 {
+    o = push(move o, l.more_pre);
+    o = push_num(move o, more);
+    o = push(move o, l.more_post);
+  }
+  return move o;
+}
+
+fn push_items(take out: String, head: str, items: Vec<String>, a: i64, b: i64, first: bool) -> String ! alloc
+{
+  let mut o: String = move out;
+  let lo: i64 = clamp(a, 0, len(items));
+  let hi: i64 = clamp(b, lo, len(items));
+  if lo == hi { return move o; }
+  if !first { o = push(move o, " / "); }
+  o = push(move o, head);
+  o = push(move o, ": ");
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    if i > lo { o = push(move o, "; "); }
+    o = push(move o, vec_get::<String>(items, i));
+    i = i + 1;
+  }
+  return move o;
+}
+
+fn range_len(a: i64, b: i64, n: i64) -> i64
+  requires 0 <= n
+  ensures 0 <= result
+{
+  let lo: i64 = clamp(a, 0, n);
+  let hi: i64 = clamp(b, lo, n);
+  return hi - lo;
+}
+
+fn push_report(take out: String, first: bool, r: TurnRow, items: Vec<String>, l: Labels) -> String ! alloc
+{
+  let mut o: String = move out;
+  if !r.has_report { return move o; }
+  let nv: i64 = range_len(r.ver_lo, r.ver_hi, len(items));
+  let nu: i64 = range_len(r.unv_lo, r.unv_hi, len(items));
+  let nr: i64 = range_len(r.rem_lo, r.rem_hi, len(items));
+  if nv == 0 && nu == 0 && nr == 0 { return move o; }
+  o = line_sep(move o, first);
+  o = push(move o, l.report_head);
+  o = push_items(move o, l.verified, items, r.ver_lo, r.ver_hi, true);
+  o = push_items(move o, l.unverified, items, r.unv_lo, r.unv_hi, nv == 0);
+  o = push_items(move o, l.remaining, items, r.rem_lo, r.rem_hi, nv == 0 && nu == 0);
+  return move o;
+}
+
+// ---------------------------------------------------------------- turnBlock
+fn turn_block_of(take out: String, t: i64, turns: Vec<TurnRow>, texts: Vec<String>, atts: Vec<AttRow>, refs: Vec<RefRow>,
+    steers: Vec<SteerRow>, approvals: Vec<ApprovalRow>, questions: Vec<QuestionRow>, tools: Vec<ToolRow>,
+    changes: Vec<ChangeRow>, items: Vec<String>, l: Labels, unknown: str) -> String ! alloc
+  requires 0 <= t && t < len(turns) && len(texts) > 0
+{
+  let r: ref TurnRow = vec_get::<TurnRow>(turns, t);
+  let mut o: String = move out;
+  let mut first: bool = true;
+  let alo: i64 = clamp(r.att_lo, 0, len(atts));
+  let ahi: i64 = clamp(r.att_hi, alo, len(atts));
+  let prompt: ref str = text_at(texts, r.prompt);
+  let ps: i64 = strip_lo(prompt);
+  let pa: i64 = trim_lo(prompt, ps, len(prompt));
+  let pb: i64 = trim_hi(prompt, pa, len(prompt));
+  if r.has_delivery {
+    o = push(move o, l.delivered_pre);
+    o = push_num(move o, r.delivery);
+    o = push(move o, l.delivered_post);
+    first = false;
+  }
+  if pa < pb || alo < ahi || !r.has_delivery {
+    o = line_sep(move o, first);
+    first = false;
+    o = push(move o, l.user_line);
+    if pa < pb { o = push_part(move o, prompt, pa, pb); } else { o = push(move o, l.no_text_attach_only); }
+    if alo < ahi {
+      o = push(move o, l.attached_pre);
+      let mut i: i64 = alo;
+      while i < ahi
+        invariant alo <= i && i <= ahi
+        decreases ahi - i
+      {
+        if i > alo { o = push(move o, ", "); }
+        let a: ref AttRow = vec_get::<AttRow>(atts, i);
+        o = push(move o, a.name);
+        i = i + 1;
+      }
+      o = push(move o, l.paren_close);
+    }
+    let rlo: i64 = clamp(r.ref_lo, 0, len(refs));
+    let rhi: i64 = clamp(r.ref_hi, rlo, len(refs));
+    let mut any: bool = false;
+    let mut i: i64 = rlo;
+    while i < rhi
+      invariant rlo <= i && i <= rhi
+      decreases rhi - i
+    {
+      let c: ref RefRow = vec_get::<RefRow>(refs, i);
+      if !c.missing {
+        if any { o = push(move o, ", "); } else { o = push(move o, l.refs_pre); }
+        any = true;
+        o = push(move o, c.title);
+      }
+      i = i + 1;
+    }
+    if any { o = push(move o, l.paren_close); }
+  }
+  if len(r.clip_notice) > 0 {
+    o = line_sep(move o, first);
+    first = false;
+    o = push(move o, r.clip_notice);
+  }
+  let slo: i64 = clamp(r.steer_lo, 0, len(steers));
+  let shi: i64 = clamp(r.steer_hi, slo, len(steers));
+  let mut i: i64 = slo;
+  while i < shi
+    invariant slo <= i && i <= shi
+    decreases shi - i
+  {
+    let s: ref SteerRow = vec_get::<SteerRow>(steers, i);
+    let st: SteerStatus = steer_status_of(s.status);
+    if !steer_sending(st) {
+      o = line_sep(move o, first);
+      first = false;
+      o = push(move o, l.steer_pre);
+      if steer_unknown(st) || s.cancelled { o = push(move o, l.steer_unknown); }
+      o = push(move o, l.steer_sep);
+      let text: ref str = text_at(texts, s.text);
+      o = push_trim(move o, text, 0, len(text));
+      if len(s.clip_notice) > 0 {
+        o = push_byte(move o, 10);
+        o = push(move o, s.clip_notice);
+      }
+    }
+    i = i + 1;
+  }
+  let status: Status = status_of(r.status);
+  if sent(r) {
+    let reply: ref str = text_at(texts, r.reply);
+    let rs: i64 = strip_lo(reply);
+    let ra: i64 = trim_lo(reply, rs, len(reply));
+    let rb: i64 = trim_hi(reply, ra, len(reply));
+    if ra < rb || completed(status) {
+      o = line_sep(move o, first);
+      first = false;
+      o = push(move o, l.assistant_pre);
+      if r.has_engine { o = push(move o, r.engine); } else { o = push(move o, unknown); }
+      o = push(move o, l.assistant_sep);
+      if ra < rb { o = push_part(move o, reply, ra, rb); } else { o = push(move o, l.no_reply); }
+    }
+  }
+  if r.app_exit {
+    o = line_sep(move o, first);
+    first = false;
+    o = push(move o, l.status_app_exit);
+  } else if r.dispatch_pending {
+    o = line_sep(move o, first);
+    first = false;
+    o = push_with_reason(move o, l.status_not_sent, r, l);
+  } else {
+    match status {
+      Status::Interrupted => {
+        o = line_sep(move o, first);
+        first = false;
+        o = push(move o, l.status_interrupted);
+      }
+      Status::Failed => {
+        o = line_sep(move o, first);
+        first = false;
+        o = push_with_reason(move o, l.status_failed, r, l);
+      }
+      Status::Unknown => {
+        o = line_sep(move o, first);
+        first = false;
+        o = push(move o, l.status_unknown);
+      }
+      _ => {}
+    }
+  }
+  let before: i64 = len(o);
+  o = push_asked(move o, first, r, approvals, questions, l);
+  if len(o) > before { first = false; }
+  let before2: i64 = len(o);
+  o = push_tools(move o, first, r, tools, l);
+  if len(o) > before2 { first = false; }
+  let before3: i64 = len(o);
+  o = push_changes(move o, first, r, changes, l);
+  if len(o) > before3 { first = false; }
+  o = push_report(move o, first, r, items, l);
+  return move o;
+}
+
+// ---------------------------------------------------------------- clip
+fn push_clip(take out: String, block: str, limit: i64, l: Labels) -> String ! alloc
+  requires 0 <= limit
+{
+  let mut o: String = move out;
+  let head: i64 = min_i(CLIP_HEAD, limit / 3);
+  let note: i64 = len(l.clip_pre) + grouped_len(len(block)) + len(l.clip_post);
+  if head + note >= limit {
+    return push_part(move o, block, 0, floor_at(block, 0, min_i(limit, len(block))));
+  }
+  let tail: i64 = limit - head - note;
+  o = push_part(move o, block, 0, floor_at(block, 0, min_i(head, len(block))));
+  o = push(move o, l.clip_pre);
+  o = push_grouped(move o, clamp(len(block) - head - tail, 0, ROOM));
+  o = push(move o, l.clip_post);
+  let from: i64 = len(block) - min_i(tail, len(block));
+  return push_part(move o, block, ceil_at(block, from, len(block)), len(block));
+}
+
+// ---------------------------------------------------------------- retainedLines
+fn push_file_line(take out: String, pre: str, name: str, path: str, kind: str, gone: bool, l: Labels) -> String ! alloc
+{
+  let mut o: String = push(move out, pre);
+  o = push(move o, name);
+  o = push(move o, ": ");
+  o = push(move o, path);
+  o = push(move o, " (");
+  o = push(move o, kind);
+  if gone { o = push(move o, l.file_gone); }
+  return push(move o, l.paren_close);
+}
+
+// the retained zone text: head line, decisions then files, blank line; empty when there is nothing to keep
+fn retained_text_of(turns: Vec<TurnRow>, texts: Vec<String>, atts: Vec<AttRow>, steers: Vec<SteerRow>, l: Labels) -> String ! alloc
+  requires len(texts) > 0
+{
+  let mut body: String = string_new();
+  let mut first: bool = true;
+  // a kept line that already ends in `…` is the same final string as a cut line with that prefix: both go in `cut`
+  let mut short: HashSet<ref str> = set_new::<ref str>();
+  let mut cut: HashSet<ref str> = set_new::<ref str>();
+  let mut t: i64 = 0;
+  while t < len(turns)
+    invariant 0 <= t && t <= len(turns)
+    decreases len(turns) - t
+  {
+    let r: ref TurnRow = vec_get::<TurnRow>(turns, t);
+    let slo: i64 = clamp(r.steer_lo, 0, len(steers));
+    let shi: i64 = clamp(r.steer_hi, slo, len(steers));
+    // texts of the turn: prompt (k == slo - 1), steers that are not sending, reply (k == shi)
+    let mut k: i64 = slo - 1;
+    while k <= shi
+      invariant slo - 1 <= k && k <= shi + 1
+      decreases shi + 1 - k
+    {
+      let mut idx: i64 = r.prompt;
+      let mut use_it: bool = true;
+      if k == shi { idx = r.reply; }
+      if k >= slo && k < shi {
+        let s: ref SteerRow = vec_get::<SteerRow>(steers, k);
+        idx = s.text;
+        use_it = !steer_sending(steer_status_of(s.status));
+      }
+      if use_it {
+        let text: ref str = text_at(texts, idx);
+        let mut a: i64 = strip_lo(text);
+        while a <= len(text)
+          invariant 0 <= a && a <= len(text) + 1
+          decreases len(text) + 1 - a
+        {
+          let e: i64 = find_byte(text, 10, a, len(text));
+          let x: i64 = trim_lo(text, a, e);
+          let y: i64 = trim_hi(text, x, e);
+          if x < y && retain(text, x, y) && is_char_boundary(text, x) && is_char_boundary(text, y)
+             && len(short) < ROOM && len(cut) < ROOM {
+            if y - x > RETAIN_LINE_CHARS {
+              let c: i64 = floor_at(text, x, x + RETAIN_LINE_CHARS - 1);
+              let mut fresh: bool = false;
+              if is_char_boundary(text, c) { fresh = set_insert::<ref str>(inout cut, subview(text, x, c)); }
+              if fresh {
+                body = line_sep(move body, first);
+                first = false;
+                body = push_part(move body, text, x, c);
+                body = push(move body, "…");
+              }
+            } else {
+              let dots: bool = y - x >= 3 && has_at(text, y - 3, y, "…");
+              let mut fresh: bool = false;
+              if dots && is_char_boundary(text, y - 3) {
+                fresh = set_insert::<ref str>(inout cut, subview(text, x, y - 3));
+              } else {
+                fresh = set_insert::<ref str>(inout short, subview(text, x, y));
+              }
+              if fresh {
+                body = line_sep(move body, first);
+                first = false;
+                body = push_part(move body, text, x, y);
+              }
+            }
+          }
+          a = e + 1;
+        }
+      }
+      k = k + 1;
+    }
+    t = t + 1;
+  }
+  let mut paths: HashSet<ref str> = set_new::<ref str>();
+  t = 0;
+  while t < len(turns)
+    invariant 0 <= t && t <= len(turns)
+    decreases len(turns) - t
+  {
+    let r: ref TurnRow = vec_get::<TurnRow>(turns, t);
+    let alo: i64 = clamp(r.att_lo, 0, len(atts));
+    let ahi: i64 = clamp(r.att_hi, alo, len(atts));
+    let mut i: i64 = alo;
+    while i < ahi
+      invariant alo <= i && i <= ahi
+      decreases ahi - i
+    {
+      let f: ref AttRow = vec_get::<AttRow>(atts, i);
+      let path: ref str = text_at(texts, f.path);
+      let mut fresh: bool = false;
+      if len(paths) < ROOM { fresh = set_insert::<ref str>(inout paths, path); }
+      if fresh {
+        body = line_sep(move body, first);
+        first = false;
+        if f.copy {
+          body = push_file_line(move body, l.attached_line, f.name, path, l.file_copy, f.gone, l);
+        } else {
+          body = push_file_line(move body, l.attached_line, f.name, path, l.file_reference, f.gone, l);
+        }
+      }
+      i = i + 1;
+    }
+    t = t + 1;
+  }
+  if first { return string_new(); }
+  let mut out: String = string_new();
+  out = push(move out, l.retained_head);
+  out = push_byte(move out, 10);
+  out = push(move out, body);
+  out = push_byte(move out, 10);
+  return push_byte(move out, 10);
+}
+
+// ---------------------------------------------------------------- restart documents, turnUserText
+fn doc_lines_len(docs: Vec<DocRow>, l: Labels) -> i64 ! alloc
+  ensures 0 <= result && result <= ROOM
+{
+  let n: i64 = min_i(len(docs), RESTART_DOCS);
+  let mut total: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n <= len(docs) && 0 <= total && total <= ROOM
+    decreases n - i
+  {
+    let d: ref DocRow = vec_get::<DocRow>(docs, i);
+    let mut kind: i64 = len(l.file_reference);
+    if d.copy { kind = len(l.file_copy); }
+    if d.result { kind = len(l.file_result); }
+    let mut gone: i64 = 0;
+    if d.gone { gone = len(l.file_gone); }
+    total = total + len(l.doc_line) + len(d.name) + 2 + len(d.path) + 2 + kind + gone + len(l.paren_close);
+    if i > 0 { total = total + 1; }
+    if total > ROOM { total = ROOM; }
+    i = i + 1;
+  }
+  return total;
+}
+
+// ---------------------------------------------------------------- pickRecent, buildHandoff
+// `picked` holds the kept blocks newest first (Lair pushes them that way and reverses); turns[start..] are kept
+pub struct Pick { start: i64, picked: Vec<String> }
+
+// pickRecent: newest turns first up to `limit`, each block built only when reached (into one reused scratch, kept as
+// an exact-size copy); the first one is clipped when it alone is over
+fn pick_recent(limit: i64, turns: Vec<TurnRow>, texts: Vec<String>, atts: Vec<AttRow>, refs: Vec<RefRow>,
+    steers: Vec<SteerRow>, approvals: Vec<ApprovalRow>, questions: Vec<QuestionRow>, tools: Vec<ToolRow>,
+    changes: Vec<ChangeRow>, items: Vec<String>, l: Labels, unknown: str) -> Pick ! alloc
+  requires 0 <= limit && len(texts) > 0
+  ensures 0 <= result.start && result.start <= len(turns)
+{
+  let mut picked: Vec<String> = vec_new::<String>();
+  let mut scratch: String = string_new();
+  let mut used: i64 = 0;
+  let mut i: i64 = len(turns);
+  while i > 0
+    invariant 0 <= i && i <= len(turns) && 0 <= used && used <= ROOM
+    decreases i
+  {
+    scratch = string_truncate(move scratch, 0);
+    scratch = turn_block_of(move scratch, i - 1, turns, texts, atts, refs, steers, approvals, questions, tools, changes, items, l, unknown);
+    let n: i64 = len(scratch);
+    if len(picked) > 0 && used + n + 2 > limit { return Pick { start: i, picked: move picked }; }
+    let mut kept: String = string_new();
+    if n > limit {
+      kept = push_clip(string_with_capacity(limit), scratch, limit, l);
+    } else {
+      kept = push(string_with_capacity(n), scratch);
+    }
+    if used + len(kept) + 2 > ROOM || len(picked) >= ROOM { return Pick { start: i, picked: move picked }; }
+    used = used + len(kept) + 2;
+    picked = vec_push::<String>(move picked, move kept);
+    i = i - 1;
+  }
+  return Pick { start: 0, picked: move picked };
+}
+
+fn build(turns: Vec<TurnRow>, texts: Vec<String>, atts: Vec<AttRow>, refs: Vec<RefRow>, steers: Vec<SteerRow>,
+    approvals: Vec<ApprovalRow>, questions: Vec<QuestionRow>, tools: Vec<ToolRow>, changes: Vec<ChangeRow>,
+    items: Vec<String>, l: Labels, delta: bool, has_source: bool, source_engine: str, source_after: i64,
+    source_text: str, source_summary: bool, source_skipped: i64, unknown: str) -> Option<String> ! alloc
+  requires len(texts) > 0
+{
+  let mut prefix_len: i64 = len(l.open) + 1 + len(l.intro);
+  if delta { prefix_len = prefix_len + 1 + len(l.delta_intro); }
+  let body_limit: i64 = HANDOFF_LIMIT - prefix_len - len(l.close) - 2;
+  let retained: String = retained_text_of(turns, texts, atts, steers, l);
+  if len(retained) + NOTE_RESERVE >= body_limit { return None; }
+  let room: i64 = body_limit - len(retained) - NOTE_RESERVE;
+  let mut pick: Pick = pick_recent(room, turns, texts, atts, refs, steers, approvals, questions, tools, changes, items, l, unknown);
+  let mut limit: i64 = room;
+  let mut summary: String = string_new();
+  let mut has_summary: bool = false;
+  let mut covers: i64 = 0;
+  let ba: i64 = trim_lo(source_text, 0, len(source_text));
+  let bb: i64 = trim_hi(source_text, ba, len(source_text));
+  if pick.start > 0 && has_source && source_after >= 0 && ba < bb {
+    let mut block: String = push(string_new(), l.summary_head_pre);
+    block = push(move block, source_engine);
+    block = push_byte(move block, 32);
+    if source_summary { block = push(move block, l.made_by_summary); } else { block = push(move block, l.made_by_compact); }
+    block = push(move block, l.summary_head_close);
+    block = push_byte(move block, 10);
+    if bb - ba > SUMMARY_LIMIT && is_char_boundary(source_text, ba) && is_char_boundary(source_text, bb) {
+      block = push_clip(move block, subview(source_text, ba, bb), SUMMARY_LIMIT, l);
+    } else {
+      block = push_part(move block, source_text, ba, bb);
+    }
+    block = push_byte(move block, 10);
+    block = push_byte(move block, 10);
+    if room - len(block) >= SUMMARY_MIN_RECENT {
+      limit = room - len(block);
+      pick = pick_recent(limit, turns, texts, atts, refs, steers, approvals, questions, tools, changes, items, l, unknown);
+      covers = min_i(pick.start, clamp(source_after, 0, ROOM) + 1);
+      summary = move block;
+      has_summary = true;
+    }
+  }
+  let omitted: i64 = pick.start;
+  let mut text: String = string_with_capacity(prefix_len + len(retained) + len(summary) + limit + 512);
+  text = push(move text, l.open);
+  text = push_byte(move text, 10);
+  text = push(move text, l.intro);
+  if delta {
+    text = push_byte(move text, 10);
+    text = push(move text, l.delta_intro);
+  }
+  text = push_byte(move text, 10);
+  text = push(move text, retained);
+  if omitted > 0 {
+    if has_summary {
+      if covers >= omitted {
+        text = push(move text, l.all_pre);
+        text = push_num(move text, omitted);
+        text = push(move text, l.all_mid);
+        if source_summary { text = push(move text, l.made_by_summary); } else { text = push(move text, l.made_by_compact); }
+        text = push(move text, l.all_by);
+        text = push(move text, source_engine);
+        text = push(move text, l.all_dot);
+      } else {
+        text = push(move text, l.part_pre);
+        text = push_num(move text, omitted);
+        text = push(move text, l.part_mid);
+        text = push_num(move text, covers);
+        text = push(move text, l.part_end);
+      }
+      if source_skipped > 0 {
+        text = push(move text, l.gap_pre);
+        text = push_num(move text, source_skipped);
+        text = push(move text, l.gap_post);
+      }
+      text = push(move text, l.paren_close);
+    } else {
+      text = push(move text, l.omitted_pre);
+      text = push_num(move text, omitted);
+      text = push(move text, l.omitted_post);
+    }
+    text = push_byte(move text, 10);
+    text = push_byte(move text, 10);
+  }
+  text = push(move text, summary);
+  let mut k: i64 = len(pick.picked);
+  while k > 0
+    invariant 0 <= k && k <= len(pick.picked)
+    decreases k
+  {
+    if k < len(pick.picked) {
+      text = push_byte(move text, 10);
+      text = push_byte(move text, 10);
+    }
+    text = push(move text, vec_get::<String>(pick.picked, k - 1));
+    k = k - 1;
+  }
+  text = push_byte(move text, 10);
+  text = push(move text, l.close);
+  return Some(move text);
+}
+
+// ---------------------------------------------------------------- entries
+// Labels arrive as a one-element Vec: an rs/llvm entry cannot take a struct with String fields by value (LMAPQS-G2).
+// buildHandoff text; None = HandoffTooLargeError. `texts` holds at least one entry (index 0 may be "").
+pub fn build_handoff(turns: Vec<TurnRow>, texts: Vec<String>, atts: Vec<AttRow>, refs: Vec<RefRow>, steers: Vec<SteerRow>,
+    approvals: Vec<ApprovalRow>, questions: Vec<QuestionRow>, tools: Vec<ToolRow>, changes: Vec<ChangeRow>,
+    items: Vec<String>, labels: Vec<Labels>, delta: bool, has_source: bool, source_engine: str, source_after: i64,
+    source_text: str, source_summary: bool, source_skipped: i64, unknown: str) -> Option<String> ! alloc
+  requires len(texts) > 0 && len(labels) > 0
+{
+  let l: ref Labels = vec_get::<Labels>(labels, 0);
+  return build(turns, texts, atts, refs, steers, approvals, questions, tools, changes, items, l, delta, has_source,
+    source_engine, source_after, source_text, source_summary, source_skipped, unknown);
+}
+
+// turnBlock of turns[0]
+pub fn turn_block(turns: Vec<TurnRow>, texts: Vec<String>, atts: Vec<AttRow>, refs: Vec<RefRow>, steers: Vec<SteerRow>,
+    approvals: Vec<ApprovalRow>, questions: Vec<QuestionRow>, tools: Vec<ToolRow>, changes: Vec<ChangeRow>,
+    items: Vec<String>, labels: Vec<Labels>, unknown: str) -> String ! alloc
+  requires len(turns) > 0 && len(texts) > 0 && len(labels) > 0
+{
+  let l: ref Labels = vec_get::<Labels>(labels, 0);
+  return turn_block_of(string_new(), 0, turns, texts, atts, refs, steers, approvals, questions, tools, changes, items, l, unknown);
+}
+
+pub fn clip(block: str, limit: i64, labels: Vec<Labels>) -> String ! alloc
+  requires 0 <= limit && len(labels) > 0
+{
+  let l: ref Labels = vec_get::<Labels>(labels, 0);
+  return push_clip(string_with_capacity(clamp(min_i(limit, len(block)), 0, ROOM)), block, limit, l);
+}
+
+// retainedLines as the retained zone text of buildHandoff
+pub fn retained_lines(turns: Vec<TurnRow>, texts: Vec<String>, atts: Vec<AttRow>, steers: Vec<SteerRow>, labels: Vec<Labels>) -> String ! alloc
+  requires len(texts) > 0 && len(labels) > 0
+{
+  let l: ref Labels = vec_get::<Labels>(labels, 0);
+  return retained_text_of(turns, texts, atts, steers, l);
+}
+
+pub fn restart_documents_fit(docs: Vec<DocRow>, new_work: bool, labels: Vec<Labels>) -> bool ! alloc
+  requires len(labels) > 0
+{
+  let l: ref Labels = vec_get::<Labels>(labels, 0);
+  if len(docs) == 0 { return true; }
+  let prefix: i64 = len(l.open) + 1 + len(l.intro);
+  let lines: i64 = doc_lines_len(docs, l);
+  let mut block: i64 = lines + 400;
+  if !new_work { block = SUMMARY_LIMIT + lines + 400 + 2 * RESTART_LAST_LIMIT + 600; }
+  return block + NOTE_RESERVE < HANDOFF_LIMIT - prefix - len(l.close) - 2;
+}
+
+// turnUserText of turns[0]: the prompt and the steers the engine reported as received, blank-line joined
+pub fn turn_user_text(turns: Vec<TurnRow>, texts: Vec<String>, steers: Vec<SteerRow>) -> String ! alloc
+  requires len(turns) > 0 && len(texts) > 0
+{
+  let r: ref TurnRow = vec_get::<TurnRow>(turns, 0);
+  let mut o: String = string_new();
+  let p: ref str = text_at(texts, r.prompt);
+  o = push_trim(move o, p, 0, len(p));
+  let slo: i64 = clamp(r.steer_lo, 0, len(steers));
+  let shi: i64 = clamp(r.steer_hi, slo, len(steers));
+  let mut i: i64 = slo;
+  while i < shi
+    invariant slo <= i && i <= shi
+    decreases shi - i
+  {
+    let s: ref SteerRow = vec_get::<SteerRow>(steers, i);
+    let st: SteerStatus = steer_status_of(s.status);
+    if !s.delivery && !s.cancelled && steer_received(st) {
+      let text: ref str = text_at(texts, s.text);
+      let a: i64 = trim_lo(text, 0, len(text));
+      let b: i64 = trim_hi(text, a, len(text));
+      if a < b {
+        if len(o) > 0 {
+          o = push_byte(move o, 10);
+          o = push_byte(move o, 10);
+        }
+        o = push_part(move o, text, a, b);
+      }
+    }
+    i = i + 1;
+  }
+  return move o;
+}
