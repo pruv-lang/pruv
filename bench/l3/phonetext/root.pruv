@@ -1,0 +1,885 @@
+// LMAP-TN: Lair src/remote/phone-shapes.ts (0e7fe6e4b) text decisions. Hand Rust (hand/phonetext.rs) has the same types,
+// fns and loops. Texts are UTF-8 `str`; UTF-16 lengths are counted from the bytes (lead bytes plus 4-byte leads).
+pub enum StepStatus { Pending, Running, Done, Failed, Skipped, NotRun, Other(raw: String) }
+pub struct StepLine {
+  number: usize, title: String, target: Option<String>, status: StepStatus, irreversible: bool,
+  problem: Option<String>, result: Option<String>,
+}
+pub struct PreviewOut { lines: Vec<String>, used: usize }
+pub enum RowStatus { Idle, Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown, Asking, Other(raw: String) }
+pub enum WaitKind { Folder, Prep, Admin, EngineUpdate, Children }
+pub enum MemScope { Global, Project, Session }
+pub enum ResultKind { Failed, List, ListLog, Changed, ReadRevisions, ListCandidates, Other }
+pub struct MemRef { source: Option<String>, owner: Option<String> }
+pub enum AKind { Approval, Question, Failed, Unknown, Held, Result, Delegation, Plan, Checks, Schedule, Sync, Budget, BrowserWait }
+pub enum SyncKind { Conflict, Failing }
+pub struct KindRow { kind: AKind }
+pub struct PItem { kind: AKind, schedule_id: Option<String>, sync: Option<SyncKind>, session_id: Option<String>, app_action: bool }
+pub enum Branch { Schedule(schedule_id: String), SyncConflict(session_id: String), SyncFailing }
+pub struct Problem { at: usize, branch: Branch, scrub: bool }
+
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// text.length > max ? `${text.slice(0, max - 1)}…` : text. A cut inside a surrogate pair gives U+FFFD (KD-TN1).
+fn cut(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  if units(text) <= max { return string_from(text); }
+  let end: usize = max - 1;
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    if used == end { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == end { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+fn has_bold(t: str) -> bool
+{
+  let mut i: usize = 0;
+  while i + 1 < len(t)
+    invariant i < len(t) || i == 0
+    decreases len(t) - i
+  {
+    if t[i] == 42 && t[i + 1] == 42 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Copy of t without every non-overlapping `**` (left to right).
+fn unbold(t: str) -> String ! alloc
+  requires len(t) <= 1000000
+  ensures len(result) <= len(t)
+{
+  let mut out: String = string_new();
+  let mut run: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && run <= i && len(out) <= run
+    decreases len(t) - i
+  {
+    if i + 1 < len(t) && t[i] == 42 && t[i + 1] == 42 {
+      if is_char_boundary(t, i64(run)) && is_char_boundary(t, i64(i)) {
+        out = string_push_str(move out, subview(t, i64(run), i64(i)));
+      }
+      i = i + 2;
+      run = i;
+    } else { i = i + 1; }
+  }
+  if is_char_boundary(t, i64(run)) { out = string_push_str(move out, subview(t, i64(run), len(t))); }
+  return move out;
+}
+
+// Byte count of the markdown prefix `#{1,6}\s+`, `[-*>]\s+` or `\d+\.\s+` of a trimmed line, 0 if none.
+fn md_prefix(t: str) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  if n == 0 { return 0; }
+  let c: i64 = i64(t[0]);
+  let mut k: usize = 0;
+  if c == 35 {
+    while k < n && k < 7 && t[k] == 35
+      invariant k <= n && k <= 7
+      decreases n - k
+    { k = k + 1; }
+    if k > 6 { return 0; }
+  } else if c == 45 || c == 42 || c == 62 {
+    k = 1;
+  } else if c >= 48 && c <= 57 {
+    while k < n && t[k] >= 48 && t[k] <= 57
+      invariant k <= n
+      decreases n - k
+    { k = k + 1; }
+    if k >= n || t[k] != 46 { return 0; }
+    k = k + 1;
+  } else { return 0; }
+  if k >= n { return 0; }
+  if space_at(t, k) == 0 { return 0; }
+  while k < n
+    invariant k <= n
+    decreases n - k
+  {
+    let w: usize = space_at(t, k);
+    if w == 0 { break; }
+    k = k + w;
+  }
+  return k;
+}
+
+fn stripped(line: str) -> ref str from(line)
+  ensures len(result) <= len(line)
+{
+  let k: usize = md_prefix(line);
+  if is_char_boundary(line, i64(k)) { return subview(line, i64(k), len(line)); }
+  return line;
+}
+
+// firstLine: the first non-blank line without its markdown mark and `**`, cut to max units.
+pub fn first_line(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  let n: usize = len(text);
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1
+    decreases n + 1 - start
+  {
+    let mut end: usize = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    { end = end + 1; }
+    if is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end)) {
+      let line: ref str = trimmed(subview(text, i64(start), i64(end)));
+      if len(line) > 0 {
+        let body: ref str = stripped(line);
+        if has_bold(body) {
+          let plain: String = unbold(body);
+          return cut(trimmed(plain), max);
+        }
+        return cut(trimmed(body), max);
+      }
+    }
+    start = end + 1;
+  }
+  return string_new();
+}
+
+// A borrowed view of a text field.
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+fn pick(ko: bool, a: str, b: str) -> ref str from(a, b)
+  ensures ko ==> len(result) == len(a)
+  ensures !ko ==> len(result) == len(b)
+{
+  if ko { return a; }
+  return b;
+}
+
+// Plan step line: number, title, target, status, marks, problem and result joined by ' · ', cut at 300 units.
+pub fn plan_step_line(step: StepLine, ko: bool) -> String ! alloc
+  requires step.number <= 1000000
+  requires len(step.title) <= 100000
+  requires is_some(step.target) ==> len(some_val(step.target)) <= 100000
+  requires is_some(step.problem) ==> len(some_val(step.problem)) <= 100000
+  requires is_some(step.result) ==> len(some_val(step.result)) <= 100000
+{
+  let mut out: String = string_new();
+  out = string_push_int(move out, i64(step.number));
+  out = string_push_str(move out, ". ");
+  out = string_push_str(move out, view(step.title));
+  assert len(out) <= 100030;
+  match step.target {
+    Some(target) => {
+      if len(target) > 0 {
+        out = string_push_str(move out, " · ");
+        out = string_push_str(move out, view(target));
+      }
+    },
+    None => {},
+  }
+  assert len(out) <= 200060;
+  out = string_push_str(move out, " · ");
+  match step.status {
+    StepStatus::Pending => { out = string_push_str(move out, pick(ko, "대기", "waiting")); },
+    StepStatus::Running => { out = string_push_str(move out, pick(ko, "실행 중", "running")); },
+    StepStatus::Done => { out = string_push_str(move out, pick(ko, "완료", "done")); },
+    StepStatus::Failed => { out = string_push_str(move out, pick(ko, "실패", "failed")); },
+    StepStatus::Skipped => { out = string_push_str(move out, pick(ko, "건너뜀", "skipped")); },
+    StepStatus::NotRun => { out = string_push_str(move out, pick(ko, "실행 안 함", "not run")); },
+    StepStatus::Other(raw) => { if len(raw) <= 100000 { out = string_push_str(move out, view(raw)); } },
+  }
+  assert len(out) <= 300100;
+  if step.irreversible {
+    out = string_push_str(move out, " · ");
+    out = string_push_str(move out, pick(ko, "되돌릴 수 없음", "cannot be undone"));
+  }
+  assert len(out) <= 300200;
+  match step.problem {
+    Some(problem) => {
+      if len(problem) > 0 {
+        out = string_push_str(move out, " · ");
+        out = string_push_str(move out, pick(ko, "문제", "problem"));
+        out = string_push_str(move out, ": ");
+        let line: String = first_line(problem, 160);
+        out = string_push_str(move out, view(line));
+      }
+    },
+    None => {},
+  }
+  assert len(out) <= 400300;
+  match step.result {
+    Some(result) => {
+      if len(result) > 0 {
+        out = string_push_str(move out, " · ");
+        let line: String = first_line(result, 160);
+        out = string_push_str(move out, view(line));
+      }
+    },
+    None => {},
+  }
+  assert len(out) <= 500400;
+  return cut(out, 300);
+}
+
+// ASCII lower case of a byte (no other fold: JS `i` without `u` never maps a non-ASCII char to ASCII).
+fn lower(c: i64) -> i64
+  ensures c >= 65 && c <= 90 ==> result == c + 32
+  ensures !(c >= 65 && c <= 90) ==> result == c
+{
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+// Does the word occur at byte i of t (fold: ASCII case-insensitive, the word is given in lower case)?
+fn word_at(t: str, i: usize, w: str, fold: bool) -> bool
+  requires i <= len(t)
+{
+  if len(w) > len(t) - i { return false; }
+  let mut k: usize = 0;
+  while k < len(w)
+    invariant k <= len(w) && len(w) <= len(t) - i
+    decreases len(w) - k
+  {
+    let mut c: i64 = i64(t[i + k]);
+    if fold { c = lower(c); }
+    if c != i64(w[k]) { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// PLAN_PREVIEW_KEEP: /커밋|commit|방식|method|message|기준|base|원본|source|경로|path|→|버립니다|지웁니다|discard|delete/i
+fn keep_word(raw: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(raw)
+    invariant i <= len(raw)
+    decreases len(raw) - i
+  {
+    if word_at(raw, i, "커밋", false) || word_at(raw, i, "commit", true) || word_at(raw, i, "방식", false)
+      || word_at(raw, i, "method", true) || word_at(raw, i, "message", true) || word_at(raw, i, "기준", false)
+      || word_at(raw, i, "base", true) || word_at(raw, i, "원본", false) || word_at(raw, i, "source", true)
+      || word_at(raw, i, "경로", false) || word_at(raw, i, "path", true) || word_at(raw, i, "→", false)
+      || word_at(raw, i, "버립니다", false) || word_at(raw, i, "지웁니다", false) || word_at(raw, i, "discard", true)
+      || word_at(raw, i, "delete", true)
+    { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// PLAN_KEEP_STEP /^request\.(worktree-merge|add-project)$/ and the keep words: the app-made previews only.
+pub fn keeps_line(action: str, raw: str) -> bool
+{
+  return (string_eq(action, "request.worktree-merge") || string_eq(action, "request.add-project")) && keep_word(raw);
+}
+
+// Units of a preview line `   ` + firstLine(raw, keep ? 120 : 200), plus the newline.
+fn preview_size(raw: str, keep: bool) -> usize ! alloc
+  requires len(raw) <= 1000000
+  ensures result <= 1000000
+{
+  let mut max: usize = 200;
+  if keep { max = 120; }
+  let line: String = first_line(raw, max);
+  let u: usize = units(line);
+  if u > 999000 { return 999000; }
+  return u + 4;
+}
+
+pub fn plan_preview_keep_size(action: str, preview: Vec<String>) -> usize ! alloc
+  requires len(preview) <= 100000
+{
+  let mut sum: usize = 0;
+  let mut i: usize = 0;
+  while i < len(preview)
+    invariant i <= len(preview) && sum <= i * 1000000
+    decreases len(preview) - i
+  {
+    if len(vec_get::<String>(preview, i)) <= 1000000 && keeps_line(action, vec_get::<String>(preview, i)) {
+      sum = sum + preview_size(vec_get::<String>(preview, i), true);
+    }
+    i = i + 1;
+  }
+  return sum;
+}
+
+// planPreviewLines: keep lines always; other lines while the room (min(600, budget)) lasts; a note when any was dropped.
+pub fn plan_preview_lines(action: str, preview: Vec<String>, budget: i64, ko: bool) -> PreviewOut ! alloc
+  requires len(preview) <= 100000
+{
+  let mut lines: Vec<String> = vec_new::<String>();
+  let mut used: usize = 0;
+  let mut trimmed: bool = false;
+  let mut room: usize = 0;
+  if budget > 0 { room = 600; if budget < 600 { room = usize(budget); } }
+  let mut i: usize = 0;
+  while i < len(preview)
+    invariant i <= len(preview) && used <= room && room <= 600 && len(lines) <= i
+    decreases len(preview) - i
+  {
+    if len(vec_get::<String>(preview, i)) <= 1000000 {
+      let keep: bool = keeps_line(action, vec_get::<String>(preview, i));
+      let mut max: usize = 200;
+      if keep { max = 120; }
+      let body: String = first_line(vec_get::<String>(preview, i), max);
+      let mut line: String = string_new();
+      line = string_push_str(move line, "   ");
+      line = string_push_str(move line, view(body));
+      let size: usize = units(line) + 1;
+      if keep {
+        lines = vec_push::<String>(move lines, move line);
+      } else if size <= room - used {
+        lines = vec_push::<String>(move lines, move line);
+        used = used + size;
+      } else {
+        trimmed = true;
+      }
+    }
+    i = i + 1;
+  }
+  if trimmed {
+    let mut note: String = string_new();
+    note = string_push_str(move note, pick(ko, "   … (미리보기 줄임)", "   … (preview shortened)"));
+    lines = vec_push::<String>(move lines, move note);
+  }
+  return PreviewOut { lines: move lines, used: used };
+}
+
+// phoneCommandText: join lines with \n while 1420 units last, then an ending line with the rest count.
+pub fn phone_command_text(lines: Vec<String>, ko: bool) -> String ! alloc
+  requires len(lines) <= 100000
+{
+  let mut out: String = string_new();
+  let mut size: usize = 0;
+  let mut i: usize = 0;
+  while i < len(lines)
+    invariant i <= len(lines) && size <= 1420 && i <= size && len(out) <= 5001 * i
+    decreases len(lines) - i
+  {
+    let n: usize = len(vec_get::<String>(lines, i));
+    let mut u: usize = 2000;
+    if n <= 5000 { u = units(vec_get::<String>(lines, i)); }
+    if n > 5000 || u > 1419 || size + u + 1 > 1420 {
+      let rest: usize = len(lines) - i;
+      if i > 0 { out = string_push_str(move out, "\n"); }
+      if ko {
+        out = string_push_str(move out, "… ");
+        out = string_push_int(move out, i64(rest));
+        out = string_push_str(move out, "줄 더 있습니다. PC 의 Lair 앱에서 확인하세요.");
+      } else {
+        out = string_push_str(move out, "… ");
+        out = string_push_int(move out, i64(rest));
+        if rest == 1 { out = string_push_str(move out, " more line. Check them in the Lair app on the PC."); }
+        else { out = string_push_str(move out, " more lines. Check them in the Lair app on the PC."); }
+      }
+      return move out;
+    }
+    if i > 0 { out = string_push_str(move out, "\n"); }
+    out = string_push_str(move out, view(vec_get::<String>(lines, i)));
+    size = size + u + 1;
+    i = i + 1;
+  }
+  return move out;
+}
+
+// statusText: the closed status words, `waiting-approval` with a pending question is Asking, anything else stays raw.
+pub fn status_word(status: str, asking: bool) -> RowStatus ! alloc
+  requires len(status) <= 100000
+{
+  if string_eq(status, "waiting-approval") && asking { return RowStatus::Asking; }
+  if string_eq(status, "idle") { return RowStatus::Idle; }
+  if string_eq(status, "running") { return RowStatus::Running; }
+  if string_eq(status, "waiting-approval") { return RowStatus::WaitingApproval; }
+  if string_eq(status, "stopping") { return RowStatus::Stopping; }
+  if string_eq(status, "completed") { return RowStatus::Completed; }
+  if string_eq(status, "failed") { return RowStatus::Failed; }
+  if string_eq(status, "interrupted") { return RowStatus::Interrupted; }
+  if string_eq(status, "unknown") { return RowStatus::Unknown; }
+  let mut raw: String = string_new();
+  raw = string_push_str(move raw, status);
+  return RowStatus::Other(move raw);
+}
+
+// waitKindOf: prep, children, engine update, admin, then the folder wait.
+pub fn wait_kind(prep: bool, children: bool, engine_update: bool, admin: bool) -> WaitKind
+{
+  if prep { return WaitKind::Prep; }
+  if children { return WaitKind::Children; }
+  if engine_update { return WaitKind::EngineUpdate; }
+  if admin { return WaitKind::Admin; }
+  return WaitKind::Folder;
+}
+
+fn in_hidden(hidden: Vec<String>, id: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(hidden)
+    invariant i <= len(hidden)
+    decreases len(hidden) - i
+  {
+    if string_eq(vec_get::<String>(hidden, i), id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ownedByHidden: a session-scoped memory whose owner session is hidden on the phone.
+pub fn owned_by_hidden(scope: MemScope, session_id: Option<String>, hidden: Vec<String>) -> bool
+{
+  match scope {
+    MemScope::Session => {
+      match session_id {
+        Some(id) => { return in_hidden(hidden, view(id)); },
+        None => { return false; },
+      }
+    },
+    MemScope::Global => { return false; },
+    MemScope::Project => { return false; },
+  }
+}
+
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+// memoryOwnerOf: the owner session id unless it is hidden (hidden ids are never sent).
+pub fn memory_owner(session_id: Option<String>, hidden: Vec<String>) -> Option<String> ! alloc
+{
+  match session_id {
+    Some(id) => {
+      if in_hidden(hidden, view(id)) { return None; }
+      return Some(own(view(id)));
+    },
+    None => { return None; },
+  }
+}
+
+// memorySessionIds: the session ids a common-memory result points at (source then owner per row; the two
+// id-only kinds carry just the owner; other results carry none).
+pub fn memory_session_ids(kind: ResultKind, rows: Vec<MemRef>) -> Vec<String> ! alloc
+  requires len(rows) <= 100000
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut full: bool = false;
+  let mut owner_only: bool = false;
+  match kind {
+    ResultKind::Failed => { full = true; },
+    ResultKind::List => { full = true; },
+    ResultKind::ListLog => { full = true; },
+    ResultKind::Changed => { full = true; },
+    ResultKind::ReadRevisions => { owner_only = true; },
+    ResultKind::ListCandidates => { owner_only = true; },
+    ResultKind::Other => {},
+  }
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(out) <= 2 * i
+    decreases len(rows) - i
+  {
+    if full {
+      match vec_get::<MemRef>(rows, i).source {
+        Some(id) => { out = vec_push::<String>(move out, own(view(id))); },
+        None => {},
+      }
+    }
+    if full || owner_only {
+      match vec_get::<MemRef>(rows, i).owner {
+        Some(id) => { out = vec_push::<String>(move out, own(view(id))); },
+        None => {},
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// phoneAttention: positions of the items the phone sees (no schedule, no sync, browser waits only when asked).
+pub fn phone_attention(kinds: Vec<KindRow>, browser: bool) -> Vec<usize> ! alloc
+  requires len(kinds) <= 1000000
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(kinds)
+    invariant i <= len(kinds) && len(out) <= i
+    decreases len(kinds) - i
+  {
+    let mut keep: bool = true;
+    match vec_get::<KindRow>(kinds, i).kind {
+      AKind::Schedule => { keep = false; },
+      AKind::Sync => { keep = false; },
+      AKind::BrowserWait => { keep = browser; },
+      AKind::Approval => {},
+      AKind::Question => {},
+      AKind::Failed => {},
+      AKind::Unknown => {},
+      AKind::Held => {},
+      AKind::Result => {},
+      AKind::Delegation => {},
+      AKind::Plan => {},
+      AKind::Checks => {},
+      AKind::Budget => {},
+    }
+    if keep { out = vec_push::<usize>(move out, i); }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// attentionProblemsOf: schedule failures and sync problems the phone shows as problems (input order kept).
+pub fn attention_problems(items: Vec<PItem>) -> Vec<Problem> ! alloc
+  requires len(items) <= 1000000
+{
+  let mut out: Vec<Problem> = vec_new::<Problem>();
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i
+    decreases len(items) - i
+  {
+    match vec_get::<PItem>(items, i).kind {
+      AKind::Schedule => {
+        match vec_get::<PItem>(items, i).schedule_id {
+          Some(id) => {
+            if len(id) > 0 {
+              out = vec_push::<Problem>(move out, Problem { at: i, branch: Branch::Schedule(own(view(id))), scrub: false });
+            }
+          },
+          None => {},
+        }
+      },
+      AKind::Sync => {
+        match vec_get::<PItem>(items, i).sync {
+          Some(sk) => {
+            match sk {
+              SyncKind::Conflict => {
+                match vec_get::<PItem>(items, i).session_id {
+                  Some(sid) => {
+                    if len(sid) > 0 {
+                      out = vec_push::<Problem>(move out, Problem { at: i, branch: Branch::SyncConflict(own(view(sid))), scrub: true });
+                    }
+                  },
+                  None => {},
+                }
+              },
+              SyncKind::Failing => {
+                out = vec_push::<Problem>(move out, Problem { at: i, branch: Branch::SyncFailing, scrub: true });
+              },
+            }
+          },
+          None => {},
+        }
+      },
+      AKind::Approval => {},
+      AKind::Question => {},
+      AKind::Failed => {},
+      AKind::Unknown => {},
+      AKind::Held => {},
+      AKind::Result => {},
+      AKind::Delegation => {},
+      AKind::Plan => {},
+      AKind::Checks => {},
+      AKind::Budget => {},
+      AKind::BrowserWait => {},
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// attentionDiffers: any waiting app-action approval makes the structured and plain texts differ.
+pub fn attention_differs(items: Vec<PItem>) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items)
+    decreases len(items) - i
+  {
+    if vec_get::<PItem>(items, i).app_action { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// PATH_START lookbehind: start of text or one of white space, " ' ( : = [ , right before p.
+fn behind_ok(t: str, p: usize) -> bool
+  requires p <= len(t)
+{
+  if p == 0 { return true; }
+  let c: i64 = i64(t[p - 1]);
+  if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { return true; }
+  return space_before(t, 0, p) > 0;
+}
+
+fn is_alpha(c: i64) -> bool
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// [A-Za-z][A-Za-z0-9+.-]*:// starting at p.
+fn scheme_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  if !is_alpha(i64(t[p])) { return false; }
+  let mut j: usize = p + 1;
+  while j < len(t) && (is_alpha(i64(t[j])) || (i64(t[j]) >= 48 && i64(t[j]) <= 57) || t[j] == 43 || t[j] == 46 || t[j] == 45)
+    invariant p < j && j <= len(t)
+    decreases len(t) - j
+  {
+    j = j + 1;
+  }
+  return j + 2 < len(t) && t[j] == 58 && t[j + 1] == 47 && t[j + 2] == 47;
+}
+
+// One of: scheme://, X:/ or X:\, two backslashes, ~/, or / followed by a non-space.
+fn path_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  let c: i64 = i64(t[p]);
+  if is_alpha(c) {
+    if scheme_at(t, p) { return true; }
+    return p + 2 < len(t) && t[p + 1] == 58 && (t[p + 2] == 47 || t[p + 2] == 92);
+  }
+  if c == 92 { return p + 1 < len(t) && t[p + 1] == 92; }
+  if c == 126 { return p + 1 < len(t) && t[p + 1] == 47; }
+  if c == 47 { return p + 1 < len(t) && space_at(t, p + 1) == 0; }
+  return false;
+}
+
+fn find_start(t: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut p: usize = 0;
+  while p < len(t)
+    invariant p <= len(t)
+    decreases len(t) - p
+  {
+    if behind_ok(t, p) && path_at(t, p) && is_char_boundary(t, i64(p)) { return Some(p); }
+    p = p + 1;
+  }
+  return None;
+}
+
+// Index of the closing char for a path that starts at p inside ( ) with nesting, or inside matching quotes.
+fn close_end(t: str, p: usize, q: i64) -> Option<usize>
+  requires p <= len(t)
+  ensures is_some(result) ==> p <= some_val(result) && some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut depth: usize = 0;
+  let mut i: usize = p;
+  while i < len(t)
+    invariant p <= i && i <= len(t) && depth <= i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if q == 41 {
+      if c == 40 { depth = depth + 1; }
+      else if c == 41 {
+        if depth == 0 && is_char_boundary(t, i64(i)) { return Some(i); }
+        depth = depth - 1;
+      }
+    } else if c == q && is_char_boundary(t, i64(i)) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+
+// head = text before p with trailing white space and " ' ( : = [ , removed.
+fn head_end(t: str, p: usize) -> usize
+  requires p <= len(t)
+  ensures result <= p
+{
+  let mut e: usize = p;
+  while e > 0
+    invariant e <= p
+    decreases e
+  {
+    let sb: usize = space_before(t, 0, e);
+    if sb > 0 { e = e - sb; }
+    else {
+      let c: i64 = i64(t[e - 1]);
+      if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { e = e - 1; }
+      else { return e; }
+    }
+  }
+  return e;
+}
+
+// scrub: cut paths and addresses out of free text (at most 20 passes).
+pub fn scrub(text: str) -> String ! alloc
+  requires len(text) <= 1000000
+{
+  let mut out: String = own(text);
+  let mut pass: usize = 0;
+  while pass < 20
+    invariant pass <= 20 && len(out) <= len(text) + 100 * pass
+    decreases 20 - pass
+  {
+    let r: ref str = view(out);
+    match find_start(r) {
+      None => { return move out; },
+      Some(p) => {
+        let mut q: i64 = 0;
+        if p > 0 {
+          let b: i64 = i64(r[p - 1]);
+          if b == 40 { q = 41; } else if b == 34 || b == 39 { q = b; }
+        }
+        let found: Option<usize> = if q == 0 { None } else { close_end(r, p, q) };
+        match found {
+          Some(end) => {
+            let mut next: String = own(subview(r, 0, p));
+            next = string_push_str(move next, "경로는 그 컴퓨터에서 확인");
+            next = string_push_str(move next, subview(r, end, len(r)));
+            out = move next;
+          },
+          None => {
+            let mut h: usize = head_end(r, p);
+            if !is_char_boundary(r, i64(h)) { h = p; }
+            let mut next: String = own(subview(r, 0, h));
+            if h > 0 { next = string_push_str(move next, " "); }
+            next = string_push_str(move next, "(경로·주소는 그 컴퓨터에서 확인해 줘)");
+            return move next;
+          },
+        }
+      },
+    }
+    pass = pass + 1;
+  }
+  return move out;
+}
