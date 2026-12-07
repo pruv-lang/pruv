@@ -1,0 +1,334 @@
+pub struct Context { at: i64, filter: String, quoted: bool }
+pub enum AuthState { SignedOut, SigningIn, SignedIn, NeedsLogin }
+pub enum Marker { Plain, Conflict(tail: String), Missing }
+pub struct DocState {
+  id: Option<String>, body: String, saved_body: String,
+  running: bool, conflict: bool, missing: bool, gone: bool
+}
+pub struct TabIn { key: String, title: String, doc: Option<DocState> }
+pub struct TabRow { key: String, title: String, active: bool, unsaved: bool, saving: bool }
+pub struct ClosePick { picked: Vec<String>, gone: u32 }
+
+fn space(b: i64) -> bool { return b == 32 || (9 <= b && b <= 13); }
+
+fn can_open(text: str, at: i64) -> bool {
+  return at == 0 || (0 < at && at <= len(text) &&
+    (text[at-1] == 32 || text[at-1] == 10 || text[at-1] == 9 || text[at-1] == 40 ||
+     text[at-1] == 91 || text[at-1] == 123 || text[at-1] == 34 || text[at-1] == 39));
+}
+
+fn dot(text: str, i: i64, end: i64) -> bool
+  requires 0 <= i && i < end && end <= len(text) && len(text) <= 1048576
+{
+  return text[i] != 10 && text[i] != 13 &&
+    !(end-i >= 3 && text[i] == 226 && text[i+1] == 128 && (text[i+2] == 168 || text[i+2] == 169));
+}
+
+fn quoted_at(text: str, caret: i64) -> Option<i64>
+  requires 0 <= caret && caret <= len(text) && len(text) <= 1048576
+  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result)+2 <= caret &&
+    text[some_val(result)] == 64 && text[some_val(result)+1] == 34
+{
+  let mut found: Option<i64> = None;
+  // Whether the suffix starting one or two bytes ahead accepts the quoted grammar.
+  let mut next: bool = true;
+  let mut after_next: bool = false;
+  for i in (0..caret).rev()
+    invariant is_some(found) ==> 0 <= some_val(found) && some_val(found)+2 <= caret &&
+      text[some_val(found)] == 64 && text[some_val(found)+1] == 34
+  {
+    let b: i64 = text[i];
+    if b == 34 && next && i > 0 && text[i-1] == 64 { found = Some(i-1); }
+    let valid: bool = if b == 92 {
+      i+1 < caret && dot(text, i+1, caret) && after_next
+    } else {
+      b != 34 && b != 10 && next
+    };
+    after_next = next;
+    next = valid;
+  }
+  return found;
+}
+
+fn unescape_filter(s: str) -> String ! alloc
+  requires len(s) <= 1048576
+  ensures len(result) <= len(s)
+{
+  let mut out: String = string_with_capacity(len(s));
+  let mut start: i64 = 0;
+  for i in 0..len(s)
+    invariant 0 <= start && start <= i
+    invariant is_char_boundary(s, start)
+    invariant len(out) <= start
+  {
+    if s[i] == 92 && i+1 < len(s) && s[i+1] == 34 {
+      out = string_push_str(move out, subview(s, start, i));
+      start = i+1;
+    }
+  }
+  return string_push_str(move out, subview(s, start, len(s)));
+}
+
+pub fn context_at(text: str, caret: i64) -> Option<Context> ! alloc
+  requires 0 <= caret && caret <= len(text) && len(text) <= 1048576
+  requires is_char_boundary(text, caret)
+  ensures is_some(result) ==> 0 <= some_val(result).at && some_val(result).at < caret
+  ensures is_some(result) ==> text[some_val(result).at] == 64
+  ensures is_some(result) ==> len(some_val(result).filter) <= caret-some_val(result).at-1
+  ensures is_some(result) && !some_val(result).quoted ==> len(some_val(result).filter) == caret-some_val(result).at-1
+  ensures caret == 1 && text[0] == 64 ==> is_some(result)
+{
+  match quoted_at(text, caret) {
+    Some(at) => {
+      if can_open(text, at) {
+        return Some(Context { at: at, filter: unescape_filter(subview(text, at+2, caret)), quoted: true });
+      }
+    }
+    None => {}
+  }
+  for at in (0..caret).rev()
+    invariant caret == 1 && text[0] == 64 ==> at == caret
+  {
+    let b: i64 = text[at];
+    if space(b) { break; }
+    if b == 64 {
+      if can_open(text, at) {
+        return Some(Context { at: at, filter: string_from(subview(text, at+1, caret)), quoted: false });
+      }
+      return None::<Context>;
+    }
+  }
+  return None::<Context>;
+}
+
+pub fn mention_text(path: str, dir: bool) -> String ! alloc
+  requires len(path) <= 1048576
+  ensures len(result) >= len(path)+1
+  ensures len(result) <= 2*len(path)+4
+  ensures result[0] == 64
+{
+  let mut quoted: bool = false;
+  for i in 0..len(path) {
+    if space(path[i]) || path[i] == 34 { quoted = true; break; }
+  }
+  let mut out: String = string_with_capacity(len(path)+4);
+  out = string_push_char(move out, '@');
+  if quoted { out = string_push_char(move out, '"'); }
+  for c in path.chars()
+    invariant index(c)+1 <= len(out) && len(out) <= 2*index(c)+2
+    invariant out[0] == 64
+  {
+    if c == '"' { out = string_push_char(move out, '\\'); }
+    out = string_push_char(move out, c);
+  }
+  if dir { out = string_push_char(move out, '/'); }
+  if quoted { out = string_push_char(move out, '"'); }
+  return move out;
+}
+
+pub fn mcp_mention_text(name: str, id: str) -> String ! alloc
+  requires len(name) <= 1048576 && len(id) <= 1048576
+  ensures len(id)+9 <= len(result) && len(result) <= 2*len(name)+len(id)+9
+{
+  let mut out: String = string_with_capacity(len(name)+len(id)+9);
+  out = string_push_str(move out, "@[");
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(name)
+    invariant 0 <= start && start <= i && i <= len(name)
+    invariant is_char_boundary(name, start)
+    invariant 2 <= len(out) && len(out) <= 2+i+start
+    decreases len(name)-i
+  {
+    let b: i64 = name[i];
+    if space(b) {
+      let run: i64 = i;
+      i = i+1;
+      let mut newline: bool = b == 13 || b == 10;
+      while i < len(name) && space(name[i])
+        invariant run < i && i <= len(name)
+        invariant name[i-1] < 128
+        decreases len(name)-i
+      {
+        newline = newline || name[i] == 13 || name[i] == 10;
+        i = i+1;
+      }
+      if newline {
+        out = string_push_str(move out, subview(name, start, run));
+        out = string_push_char(move out, ' ');
+        start = i;
+      }
+    } else {
+      if b == 92 || b == 91 || b == 93 {
+        out = string_push_str(move out, subview(name, start, i));
+        out = string_push_char(move out, '\\');
+        start = i;
+      }
+      i = i+1;
+    }
+  }
+  out = string_push_str(move out, subview(name, start, len(name)));
+  out = string_push_str(move out, "](mcp:");
+  out = string_push_str(move out, id);
+  return string_push_char(move out, ')');
+}
+
+pub fn mcp_login(auth: Option<AuthState>) -> bool {
+  match auth {
+    Some(state) => {
+      match state {
+        AuthState::SignedIn => { return false; }
+        AuthState::SigningIn => { return false; }
+        _ => { return true; }
+      }
+    }
+    None => { return false; }
+  }
+}
+
+pub fn title_of(body: str) -> String ! alloc
+  requires len(body) <= 1048576
+  ensures len(result) <= 160 && len(result) <= len(body)
+  ensures len(body) == 0 ==> len(result) == 0
+  ensures len(body) == 1 && body[0] == 120 ==> len(result) == 1
+{
+  let mut first: i64 = 0;
+  while first < len(body) && space(body[first])
+    invariant 0 <= first && first <= len(body)
+    invariant is_char_boundary(body, first)
+    invariant len(body) == 1 && !space(body[0]) ==> first == 0
+    decreases len(body)-first
+  { first = first+1; }
+  if first == len(body) { return string_new(); }
+  let mut end: i64 = first;
+  while end < len(body) && body[end] != 10
+    invariant first <= end && end <= len(body)
+    decreases len(body)-end
+  { end = end+1; }
+  while end > first && space(body[end-1])
+    invariant first <= end && end <= len(body)
+    invariant is_char_boundary(body, end)
+    invariant len(body) == 1 && !space(body[0]) ==> end == 1
+    decreases end-first
+  { end = end-1; }
+  let line: ref str = subview(body, first, end);
+  let mut out: String = string_new();
+  let mut count: i64 = 0;
+  for c in line.chars()
+    invariant 0 <= count && count <= 40
+    invariant len(out) <= 4*count && len(out) == index(c)
+    invariant count <= index(c)
+  {
+    if count == 40 { break; }
+    out = string_push_char(move out, c);
+    count = count+1;
+  }
+  return move out;
+}
+
+fn prefix_tail(text: str, prefix: str) -> Option<i64>
+  requires len(text) <= 1048576 && 0 < len(prefix) && len(prefix) <= 1048576
+  requires prefix[len(prefix)-1] < 128
+  ensures is_some(result) ==> 0 < some_val(result) && some_val(result) <= len(text)
+  ensures is_some(result) ==> is_char_boundary(text, some_val(result))
+{
+  if len(prefix) > len(text) { return None::<i64>; }
+  for i in 0..len(text)-len(prefix)+1 {
+    let mut n: i64 = 0;
+    while n < len(prefix) && text[i+n] == prefix[n]
+      invariant 0 <= n && n <= len(prefix)
+      invariant n > 0 ==> text[i+n-1] == prefix[n-1]
+      decreases len(prefix)-n
+    { n = n+1; }
+    if n == len(prefix) { return Some(i+n); }
+  }
+  return None::<i64>;
+}
+
+pub fn marker_of(reason: str) -> Marker ! alloc
+  requires len(reason) <= 1048576
+{
+  match prefix_tail(reason, "LAIR_NOTE_MISSING:") {
+    Some(_) => { return Marker::Missing; }
+    None => {}
+  }
+  match prefix_tail(reason, "LAIR_NOTE_CONFLICT:") {
+    Some(tail) => { return Marker::Conflict(string_from(subview(reason, tail, len(reason)))); }
+    None => { return Marker::Plain; }
+  }
+}
+
+pub fn dirty(doc: DocState) -> bool {
+  return !string_eq(doc.body, doc.saved_body) || doc.running || doc.missing;
+}
+
+fn held(doc: DocState) -> bool { return doc.conflict || doc.missing; }
+
+pub fn unsaved(doc: DocState) -> bool {
+  let draft: bool = match doc.id { Some(_) => false, None => true };
+  return !doc.gone && (held(doc) || !string_eq(doc.body, doc.saved_body) || (draft && len(doc.body) != 0));
+}
+
+fn tab_flags(doc: Option<DocState>) -> (bool, bool) {
+  match doc {
+    Some(d) => { return (unsaved(d), d.running); }
+    None => { return (false, false); }
+  }
+}
+
+fn own(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{ return string_from(s); }
+
+pub fn tab_rows(tabs: Vec<TabIn>, active: str) -> Vec<TabRow> ! alloc
+  requires len(tabs) <= 64
+  ensures len(result) == len(tabs)
+  ensures forall j in 0..len(tabs): string_eq(result[j].key, tabs[j].key) &&
+    result[j].active == string_eq(tabs[j].key, active)
+{
+  let mut out: Vec<TabRow> = vec_new::<TabRow>();
+  for i in 0..len(tabs)
+    invariant len(out) == i
+    invariant forall j in 0..i: string_eq(out[j].key, tabs[j].key) &&
+      out[j].active == string_eq(tabs[j].key, active)
+  {
+    let flags: (bool, bool) = tab_flags(vec_get::<TabIn>(tabs, i).doc);
+    out = vec_push::<TabRow>(move out, TabRow {
+      key: own(vec_get::<TabIn>(tabs, i).key),
+      title: own(vec_get::<TabIn>(tabs, i).title),
+      active: string_eq(vec_get::<TabIn>(tabs, i).key, active),
+      unsaved: flags.0, saving: flags.1
+    });
+  }
+  return move out;
+}
+
+fn contains(keys: Vec<String>, key: str) -> bool
+  requires len(keys) <= 64
+{
+  for i in 0..len(keys) {
+    if string_eq(vec_get::<String>(keys, i), key) { return true; }
+  }
+  return false;
+}
+
+pub fn close_pick(keys: Vec<String>, open_tabs: Vec<String>, built: bool) -> ClosePick ! alloc
+  requires len(keys) <= 64 && len(open_tabs) <= 64
+  ensures len(result.picked)+i64(result.gone) == len(keys)
+  ensures !built ==> len(result.picked) == 0
+{
+  let mut picked: Vec<String> = vec_new::<String>();
+  let mut gone: u32 = 0;
+  for i in 0..len(keys)
+    invariant len(picked)+i64(gone) == i
+    invariant !built ==> len(picked) == 0
+  {
+    let key: ref str = vec_get::<String>(keys, i);
+    if built && contains(open_tabs, key) && !contains(picked, key) {
+      picked = vec_push::<String>(move picked, string_from(key));
+    } else {
+      gone = gone+1;
+    }
+  }
+  return ClosePick { picked: move picked, gone: gone };
+}
