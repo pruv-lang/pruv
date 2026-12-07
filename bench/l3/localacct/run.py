@@ -110,7 +110,7 @@ def mutants(source):
         ("candidate_no_space_check", "if t[len(t) - 1 - dl] != 32 { return false; }", "if false { return false; }"),
         ("candidate_lowercase_range", "    if b >= 65 && b <= 90 { f = b + 32; }\n    if t[i] != f", "    if b >= 65 && b <= 78 { f = b + 32; }\n    if t[i] != f"),
         ("name_bound", "return u32(len(taken) + 1);", "return u32(len(taken));"),
-        ("urls_no_dedup", "if !listed(out, u) {", "if true {"),
+        ("urls_no_dedup", "if !listed(out, vec_get::<AccountUrl>(rows, i).base_url) {", "if true {"),
         ("urls_nonlocal", "if r.local && len(r.base_url) > 0 {", "if len(r.base_url) > 0 {"),
         ("batch_inclusive_limit", "len(out) < i64(max)", "len(out) <= i64(max)"),
         ("batch_ignore_asked", "if !listed(asked, vec_get::<String>(urls, i)) {", "if true {"),

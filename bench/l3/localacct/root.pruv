@@ -422,9 +422,9 @@ pub fn account_urls(rows: Vec<AccountUrl>) -> Vec<String> ! alloc
   {
     let r: ref AccountUrl = vec_get::<AccountUrl>(rows, i);
     if r.local && len(r.base_url) > 0 {
-      let u: str = string_to_str(r.base_url);
-      if !listed(out, u) {
-        out = vec_push::<String>(move out, string_from(u));
+      // the url text is lent straight from the Vec element (R-6d-3b): no copy for the lookup, one copy for the push
+      if !listed(out, vec_get::<AccountUrl>(rows, i).base_url) {
+        out = vec_push::<String>(move out, copy_of(vec_get::<AccountUrl>(rows, i).base_url));
       }
     }
     i = i + 1;
