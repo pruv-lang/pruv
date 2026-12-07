@@ -6827,6 +6827,36 @@ impl<'a> FnGen<'a> {
         self.op(format!("phi i64 [ {by_byte}, %{diff} ], [ {by_len}, %{tail} ]"))
     }
 
+    /// Byte equality of two texts: equal lengths, then (when non-empty) one memcmp. When one length is a literal
+    /// constant K (a string literal operand) the length test and the memcmp both use K, so LLVM sees a
+    /// constant-size compare and expands it inline as rustc does for `a == "lit"`. K == 0 needs no memcmp.
+    /// Same result: on the memcmp path the lengths are equal, so K and the runtime length are the same value.
+    fn text_eq(&mut self, a: &str, al: &str, b: &str, bl: &str, cmp_tag: &str, done_tag: &str) -> R<String> {
+        let konst = |s: &str| s.parse::<u64>().ok();
+        let k = konst(bl).or_else(|| konst(al));
+        let (ptr_a, ptr_b, len) = match (konst(bl), konst(al)) {
+            (Some(_), _) => (a, b, bl),
+            (None, Some(_)) => (b, a, al),
+            _ => (a, b, al),
+        };
+        let equal = self.op(format!("icmp eq i64 {al}, {bl}"))?;
+        if k == Some(0) { return Ok(equal); }
+        let compare = if k.is_some() { equal.clone() } else {
+            let nonempty = self.op(format!("icmp ne i64 {al}, 0"))?;
+            self.op(format!("and i1 {equal}, {nonempty}"))?
+        };
+        let start = self.cur.clone();
+        let cmp = self.label(cmp_tag);
+        let done = self.label(done_tag);
+        self.condbr(&compare, &cmp, &done)?;
+        self.place(&cmp);
+        let same = self.eqr_mem(ptr_a, ptr_b, len, 1)?;
+        let cmp_end = self.cur.clone();
+        self.br(&done)?;
+        self.place(&done);
+        self.op(format!("phi i1 [{equal}, %{start}], [{same}, %{cmp_end}]"))
+    }
+
     /// P17a: one memcmp of n * sz bytes; returns the i1 result
     fn eqr_mem(&mut self, pa: &str, pb: &str, cnt: &str, sz: usize) -> R<String> {
         self.m.memcmp = true;
@@ -8761,18 +8791,8 @@ impl<'a> FnGen<'a> {
             let (a, al) = self.string_bytes(x)?;
             let rhs = self.ev(arg(&e.args, 1)?, false)?;
             let (b, bl) = self.string_bytes(rhs)?;
-            let equal = self.op(format!("icmp eq i64 {al}, {bl}"))?;
-            let nonempty = self.op(format!("icmp ne i64 {al}, 0"))?;
-            let compare = self.op(format!("and i1 {equal}, {nonempty}"))?;
-            let start = self.cur.clone();
-            let cmp = self.label("strcmp");
-            let done = self.label("strdone");
-            self.condbr(&compare, &cmp, &done)?;
-            self.place(&cmp);
-            let same = self.eqr_mem(&a, &b, &al, 1)?;
-            self.br(&done)?;
-            self.place(&done);
-            return Ok(V::new(Kind::I1, self.op(format!("phi i1 [{equal}, %{start}], [{same}, %{cmp}]"))?));
+            let r = self.text_eq(&a, &al, &b, &bl, "strcmp", "strdone")?;
+            return Ok(V::new(Kind::I1, r));
         }
         self.m.g6_v2 = true;
         if n == "str_into_string" {
@@ -10898,19 +10918,8 @@ impl<'a> FnGen<'a> {
                     // LGCF-L2 (R-6-2c): byte equality of two texts, as the body's string_eq
                     let (pa, la) = self.ctext(arg(a, 0)?)?;
                     let (pb, lb) = self.ctext(arg(a, 1)?)?;
-                    let equal = self.op(format!("icmp eq i64 {la}, {lb}"))?;
-                    let nonempty = self.op(format!("icmp ne i64 {la}, 0"))?;
-                    let compare = self.op(format!("and i1 {equal}, {nonempty}"))?;
-                    let start = self.cur.clone();
-                    let cmp = self.label("cstrcmp");
-                    let done = self.label("cstrdone");
-                    self.condbr(&compare, &cmp, &done)?;
-                    self.place(&cmp);
-                    let same = self.eqr_mem(&pa, &pb, &la, 1)?;
-                    let cmp_end = self.cur.clone();
-                    self.br(&done)?;
-                    self.place(&done);
-                    return Ok(V::new(Kind::I1, self.op(format!("phi i1 [{equal}, %{start}], [{same}, %{cmp_end}]"))?));
+                    let r = self.text_eq(&pa, &la, &pb, &lb, "cstrcmp", "cstrdone")?;
+                    return Ok(V::new(Kind::I1, r));
                 }
                 if let Some(v) = self.float_call(x, true)? { return Ok(v); }
                 if crate::intwidth::of(n).is_some() {
