@@ -735,6 +735,7 @@ Tightened after the debate (`0d3535db`):
 - e97 (2026-12-07): LMAP-RL..RN, RR..RW Lair ports (judges, mutants, smoke perf); GAPFIX-3B: read Vec<String> host view no longer scanned as an owned entry root, one typed_ld per entry record, LLVM `Some(move e)` on a match field fixed; ghevents re-port.
 - e98 (2026-12-07): GAPFIX-3C (sorted overlap sweep for read Vec<String> entry views, stale R-6p reject tests rewritten after step A, goldens and Windows IR, MAXC audit fix); LMAP-RZ, SA, SB, RX, RY Lair ports (judges, mutants, smoke perf).
 - e99 (2026-12-07): LMAP-SC, SD Lair ports (delegprefill, editdrafts); GAPFIX-3B2 (plantidy re-port to the hand shape on the R-6p-21 record ABI, K-alternating perf with peak heap and RSS for viewerrows and voicegate); GAPFIX-4 (R-6f-21 record vector fields in entry results, ghevents on one match_events and one merge_seen entry).
+- e100 (2026-12-07): LMAP-SE, SF, SG, SH, SI Lair ports (migrunview, migrules, migmemlist, gitsethost, startboard); SRCRP-1 (editdrafts move_drafts on the hand shape, 23.6x -> 0.97x rs/rust); GAPFIX-5 compiler part (stable vec_sort_by / vec_sort_by_key on the Rust back end, R-6z2-5; ghevents re-port held until LLVM lowers the sort); R-6f-21 reject test.
 
 ## 9. Toward replacing Lair
 

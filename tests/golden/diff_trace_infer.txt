@@ -1939,6 +1939,7 @@ must_reject|tests/must_reject/r6z2_vec_sort_closure.pruv	1 case: obl=0 1	--infer
 must_reject|tests/must_reject/r6z2_vec_sort_cmp_claim.pruv	1 case: obl=2 1	--infer=718c50835387
 must_reject|tests/must_reject/r6z2_vec_sort_effect.pruv	1 case: obl=0 1	--infer=a2b641a23cbe
 must_reject|tests/must_reject/r6z2_vec_sort_inout.pruv	1 case: obl=0 1	--infer=f71d00c32d43
+must_reject|tests/must_reject/r6z2_vec_sort_invariant.pruv	1 case: obl=0 1	--infer=84840bacb6b0
 must_reject|tests/must_reject/r6z2_vec_sort_requires.pruv	1 case: obl=0 1	--infer=ce877facfe0a
 must_reject|tests/must_reject/r6z2_vec_sort_strict.pruv	1 case: obl=3 1	--infer=cb71bb58ae48
 must_reject|tests/must_reject/r6z2_vec_sort_string_key.pruv	1 case: obl=0 1	--infer=f71d00c32d43

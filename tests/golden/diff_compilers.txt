@@ -2019,6 +2019,7 @@ must_reject|must_reject/r6z2_vec_sort_closure.pruv	2 cases: exit 2	llvm=c317f33c
 must_reject|must_reject/r6z2_vec_sort_cmp_claim.pruv	2 cases: exit 2	llvm=af3bbc39acbc	rust=af3bbc39acbc
 must_reject|must_reject/r6z2_vec_sort_effect.pruv	2 cases: exit 2	llvm=0328a3b0740a	rust=0328a3b0740a
 must_reject|must_reject/r6z2_vec_sort_inout.pruv	2 cases: exit 2	llvm=ae4b6ab9823a	rust=ae4b6ab9823a
+must_reject|must_reject/r6z2_vec_sort_invariant.pruv	2 cases: exit 2	llvm=fcfb573bc4a2	rust=fcfb573bc4a2
 must_reject|must_reject/r6z2_vec_sort_requires.pruv	2 cases: exit 2	llvm=34b7f2b59156	rust=34b7f2b59156
 must_reject|must_reject/r6z2_vec_sort_strict.pruv	2 cases: exit 2	llvm=a4754a34306f	rust=a4754a34306f
 must_reject|must_reject/r6z2_vec_sort_string_key.pruv	2 cases: exit 2	llvm=ae4b6ab9823a	rust=ae4b6ab9823a
