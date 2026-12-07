@@ -1,0 +1,848 @@
+mod isotime;
+
+pub const JS_TIME_MAX: i64 = 8640000000000000;
+
+// Date.parse of the ISO_TIME texts: ms_from_iso covers lengths 10 / 20 / 24 / 25 / 29, the `.d` / `.dd` forms (22 / 23)
+// are padded to three digits and parsed as the 24 byte form
+fn parse_ms(text: str) -> Option<i64> ! alloc
+  ensures is_some(result) ==> crate::isotime::ISO_MIN_MS - 172800000 <= some_val(result) && some_val(result) <= crate::isotime::ISO_MAX_MS + 172800000
+{
+  if (len(text) == 22 || len(text) == 23) && is_char_boundary(text, 20) && is_char_boundary(text, len(text) - 1) {
+    let mut wide: String = string_from(subview(text, 0, 20));
+    wide = string_push_str(move wide, subview(text, 20, len(text) - 1));
+    if len(text) == 22 { wide = string_push_str(move wide, "00"); }
+    else { wide = string_push_str(move wide, "0"); }
+    wide = string_push_str(move wide, subview(text, len(text) - 1, len(text)));
+    return crate::isotime::ms_from_iso(wide);
+  }
+  return crate::isotime::ms_from_iso(text);
+}
+
+pub enum JVal { Absent, Null, Text(t: String), Num(n: i64), NumOther, BoolT, BoolF, Obj, TextList, Other }
+
+pub enum Bad {WcObj, WcMode, WcExpires, PersonIdBad, PersonPerm, SignInObj, SignInIssuer, SignInSubject, SignInEmpty, SignInUnknownKey, IdentityObj, IdentityIssuer, IdentitySubject, IdentityEmpty, IdentityUnknownKey, IdentityEmail, IdentityBoundAt, DevObj, DevIdText, DevIdUuid, DevNameText, DevNameEmpty, DevKind, DevKeyText, DevKeyHex, DevPermission, DevTunnel, DevVia, DevIdentity, DevSignInTie, DevOs, DevAppVersion, DevRegisteredAt, DevRevokedAt, PersonObj, PersonUnknownKey, PersonIdInvalid, PersonNameText, PersonEmpty, PersonGeneration, PersonAccessList, PersonAccessRow, PersonProjectText, PersonGrantedAt, PersonDupProject, PersonCreatedAt, PersonRemovedAt, AuditObj, AuditKeys, AuditId, AuditKind, AuditActor, AuditTarget, AuditDetail, AuditAt, InviteObj, InviteUnknownKey, InviteIdInvalid, InviteHashText, InviteNameText, InviteProjectText, InviteRole, InviteProjectRole, InvitePersonInvalid, InviteNameEmpty, InviteNoPerson, InviteCreatedAt, InviteExpiresAt, InviteUsedAt, InviteUsedByInvalid, InviteRevokedAt, ReissueObj, ReissueRequest, ReissueHash, ReissueDevice, ReissueKind, ReissueExpires, SpentBad, SpentUntil, RegVersion, RegReissueMissing, DevicesMissing, DevDup, OutboxBad, OutboxDup, RegV2Fields, RegV3Lists, RegPolicy, RegV3Four, RegDupPerson, RegDupInvite, RegOrphan, RegDupIdentity,}
+
+pub enum OutboxState { Absent, NotList, List }
+
+// ---- scalar checks (registry.ts:246-260) ----
+
+pub fn iso_time_ok(text: str) -> bool ! alloc {
+  let n: usize = len(text);
+  if n != 20 && n != 22 && n != 23 && n != 24 { return false; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(text)
+    decreases n - i
+  {
+    let c: u8 = text[i];
+    let mut ok: bool = false;
+    if i == 4 || i == 7 { ok = c == 45; }
+    else if i == 10 { ok = c == 84; }
+    else if i == 13 || i == 16 { ok = c == 58; }
+    else if i == 19 && n > 20 { ok = c == 46; }
+    else if i == n - 1 { ok = c == 90; }
+    else { ok = c >= 48 && c <= 57; }
+    if !ok { return false; }
+    i = i + 1;
+  }
+  match parse_ms(text) {
+    Some(_) => { return true; },
+    None => { return false; },
+  }
+}
+
+fn hex_digit(c: u8) -> bool {
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102) || (c >= 65 && c <= 70);
+}
+
+pub fn uuid_ok(text: str) -> bool {
+  if len(text) != 36 { return false; }
+  let mut i: usize = 0;
+  while i < 36
+    invariant i <= 36 && len(text) == 36
+    decreases 36 - i
+  {
+    let c: u8 = text[i];
+    if i == 8 || i == 13 || i == 18 || i == 23 { if c != 45 { return false; } }
+    else if !hex_digit(c) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn hex64_ok(text: str) -> bool {
+  if len(text) != 64 { return false; }
+  let mut i: usize = 0;
+  while i < 64
+    invariant i <= 64 && len(text) == 64
+    decreases 64 - i
+  {
+    let c: u8 = text[i];
+    if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// UTF-16 length of a UTF-8 text, as `String.prototype.length` counts it
+fn units(text: str) -> usize
+  ensures result <= len(text)
+{
+  let mut n: usize = 0;
+  for c in text.chars()
+    invariant n <= index(c)
+  {
+    n = n + 1;
+    if i64(c) >= 65536 { n = n + 1; }
+  }
+  return n;
+}
+
+pub fn text_ok(text: str, max: usize) -> bool { return units(text) <= max; }
+
+// the white space `String.prototype.trim` strips
+fn js_space(c: i64) -> bool {
+  return (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 5760 || (c >= 8192 && c <= 8202) || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+fn has_content(text: str) -> bool {
+  for c in text.chars() {
+    if !js_space(i64(c)) { return true; }
+  }
+  return false;
+}
+
+// ---- JVal helpers ----
+
+fn is_text(v: JVal, max: usize) -> bool {
+  match v { JVal::Text(t) => { return units(t) <= max; }, _ => { return false; }, }
+}
+fn is_str(v: JVal, s: str) -> bool {
+  match v { JVal::Text(t) => { return string_eq(t, s); }, _ => { return false; }, }
+}
+fn is_uuid(v: JVal) -> bool {
+  match v { JVal::Text(t) => { return uuid_ok(t); }, _ => { return false; }, }
+}
+fn is_hex64(v: JVal) -> bool {
+  match v { JVal::Text(t) => { return hex64_ok(t); }, _ => { return false; }, }
+}
+fn is_time(v: JVal) -> bool ! alloc {
+  match v { JVal::Text(t) => { return iso_time_ok(t); }, _ => { return false; }, }
+}
+fn is_null(v: JVal) -> bool {
+  match v { JVal::Null => { return true; }, _ => { return false; }, }
+}
+fn is_obj(v: JVal) -> bool {
+  match v { JVal::Obj => { return true; }, _ => { return false; }, }
+}
+fn is_true(v: JVal) -> bool {
+  match v { JVal::BoolT => { return true; }, _ => { return false; }, }
+}
+fn is_num(v: JVal, want: i64) -> bool {
+  match v { JVal::Num(n) => { return n == want; }, _ => { return false; }, }
+}
+fn is_null_time(v: JVal) -> bool ! alloc { return is_null(v) || is_time(v); }
+fn is_null_id(v: JVal) -> bool { return is_null(v) || is_uuid(v); }
+fn is_role(v: JVal) -> bool { return is_str(v, "editor") || is_str(v, "viewer"); }
+fn is_empty_text(v: JVal) -> bool {
+  match v { JVal::Text(t) => { return len(t) == 0; }, _ => { return false; }, }
+}
+fn is_blank(v: JVal) -> bool {
+  match v { JVal::Text(t) => { return !has_content(t); }, _ => { return false; }, }
+}
+fn present(v: JVal) -> bool {
+  match v { JVal::Absent => { return false; }, _ => { return true; }, }
+}
+fn is_text_or_null(v: JVal) -> bool {
+  match v { JVal::Null => { return true; }, JVal::Text(t) => { return true; }, _ => { return false; }, }
+}
+
+// ---- device (registry.ts:262-326) ----
+
+pub struct DevIn {
+  is_obj: bool, id: JVal, name: JVal, kind: JVal, os: JVal, app_version: JVal, key_hash: JVal,
+  permission: JVal, registered_at: JVal, identity: JVal, tunnel: JVal, via: JVal, admission: JVal,
+  revoked_at: JVal, web_origin: JVal, web_origin_id: JVal, person_id: JVal,
+  web_cred: JVal, wc_version: JVal, wc_mode: JVal, wc_expires: JVal,
+  sign_in: JVal, si_keys_ok: bool, si_issuer: JVal, si_subject: JVal
+}
+pub struct DevOut { err: Option<Bad>, admission: bool, web_origin: bool, web_origin_id: bool }
+
+fn web_credential_err(d: DevIn) -> Option<Bad> ! alloc {
+  if !is_obj(d.web_cred) || !is_num(d.wc_version, 1) { return Some(Bad::WcObj); }
+  if !is_str(d.wc_mode, "remembered") && !is_str(d.wc_mode, "public") { return Some(Bad::WcMode); }
+  if !is_time(d.wc_expires) { return Some(Bad::WcExpires); }
+  return None;
+}
+
+fn sign_in_err(d: DevIn) -> Option<Bad> {
+  if is_obj(d.sign_in) && !d.si_keys_ok { return Some(Bad::SignInUnknownKey); }
+  if !is_obj(d.sign_in) { return Some(Bad::SignInObj); }
+  if !is_text(d.si_issuer, 2048) { return Some(Bad::SignInIssuer); }
+  if !is_text(d.si_subject, 255) { return Some(Bad::SignInSubject); }
+  if is_empty_text(d.si_issuer) || is_empty_text(d.si_subject) { return Some(Bad::SignInEmpty); }
+  return None;
+}
+
+fn device_err(d: DevIn) -> Option<Bad> ! alloc {
+  if !d.is_obj { return Some(Bad::DevObj); }
+  if !is_text(d.id, 64) { return Some(Bad::DevIdText); }
+  if !is_uuid(d.id) { return Some(Bad::DevIdUuid); }
+  if !is_text(d.name, 80) { return Some(Bad::DevNameText); }
+  if is_empty_text(d.name) { return Some(Bad::DevNameEmpty); }
+  if !is_str(d.kind, "phone") && !is_str(d.kind, "desktop") { return Some(Bad::DevKind); }
+  if !is_text(d.key_hash, 64) { return Some(Bad::DevKeyText); }
+  if !is_hex64(d.key_hash) { return Some(Bad::DevKeyHex); }
+  if !is_str(d.permission, "full") && !is_str(d.permission, "view-only") { return Some(Bad::DevPermission); }
+  if !is_null(d.tunnel) && !is_str(d.tunnel, "tailscale") && !is_str(d.tunnel, "cloudflare") { return Some(Bad::DevTunnel); }
+  if !is_str(d.via, "code") && !is_str(d.via, "password") && !is_str(d.via, "recovery") && !is_str(d.via, "oidc") { return Some(Bad::DevVia); }
+  if !is_text_or_null(d.identity) { return Some(Bad::DevIdentity); }
+  if present(d.web_cred) {
+    match web_credential_err(d) { Some(err) => { return Some(err); }, None => {}, }
+  }
+  if present(d.sign_in) {
+    match sign_in_err(d) { Some(err) => { return Some(err); }, None => {}, }
+  }
+  if is_str(d.via, "oidc") != present(d.sign_in) || (present(d.sign_in) && !present(d.person_id)) { return Some(Bad::DevSignInTie); }
+  if !is_text(d.os, 200) { return Some(Bad::DevOs); }
+  if !is_text(d.app_version, 80) { return Some(Bad::DevAppVersion); }
+  if !is_time(d.registered_at) { return Some(Bad::DevRegisteredAt); }
+  if !is_null_time(d.revoked_at) { return Some(Bad::DevRevokedAt); }
+  if present(d.person_id) {
+    if !is_uuid(d.person_id) { return Some(Bad::PersonIdBad); }
+    if !is_str(d.permission, "view-only") { return Some(Bad::PersonPerm); }
+  }
+  return None;
+}
+
+fn web_origin_id_ok(v: JVal) -> bool {
+  match v { JVal::Num(n) => { return n > 0; }, _ => { return false; }, }
+}
+
+pub fn check_device(d: DevIn) -> DevOut ! alloc {
+  return DevOut { err: device_err(d), admission: is_str(d.admission, "tailscale"), web_origin: is_text(d.web_origin, 300), web_origin_id: web_origin_id_ok(d.web_origin_id) };
+}
+
+// ---- person (registry.ts:328-356) ----
+
+// nested record lists are flat Vecs with an `owner` row index (a record cannot hold Vec<record>); rows of one owner are contiguous
+pub struct AccessIn { owner: usize, is_obj: bool, keys_ok: bool, project_id: JVal, role: JVal, run: JVal, granted_at: JVal }
+pub struct PersonIn {
+  is_obj: bool, keys_ok: bool, id: JVal, name: JVal, generation: JVal, access_list: bool,
+  created_at: JVal, removed_at: JVal,
+  identity: JVal, id_keys_ok: bool, id_issuer: JVal, id_subject: JVal, id_email: JVal, id_bound_at: JVal
+}
+
+fn email_ok(v: JVal) -> bool {
+  match v {
+    JVal::Null => { return true; },
+    JVal::Text(t) => { return len(t) > 0 && units(t) <= 254; },
+    _ => { return false; },
+  }
+}
+
+fn identity_err(p: PersonIn) -> Option<Bad> ! alloc {
+  if is_obj(p.identity) && !p.id_keys_ok { return Some(Bad::IdentityUnknownKey); }
+  if !is_obj(p.identity) { return Some(Bad::IdentityObj); }
+  if !is_text(p.id_issuer, 2048) { return Some(Bad::IdentityIssuer); }
+  if !is_text(p.id_subject, 255) { return Some(Bad::IdentitySubject); }
+  if is_empty_text(p.id_issuer) || is_empty_text(p.id_subject) { return Some(Bad::IdentityEmpty); }
+  if !email_ok(p.id_email) { return Some(Bad::IdentityEmail); }
+  if !is_time(p.id_bound_at) { return Some(Bad::IdentityBoundAt); }
+  return None;
+}
+
+fn generation_ok(v: JVal) -> bool {
+  match v { JVal::Num(n) => { return n >= 0; }, _ => { return false; }, }
+}
+
+fn access_err(a: AccessIn) -> Option<Bad> ! alloc {
+  if !a.is_obj || !a.keys_ok { return Some(Bad::PersonAccessRow); }
+  if !is_text(a.project_id, 200) { return Some(Bad::PersonProjectText); }
+  if is_empty_text(a.project_id) || !is_role(a.role) { return Some(Bad::PersonAccessRow); }
+  if !is_time(a.granted_at) { return Some(Bad::PersonGrantedAt); }
+  return None;
+}
+
+fn same_text(a: JVal, b: JVal) -> bool {
+  match a {
+    JVal::Text(x) => {
+      match b { JVal::Text(y) => { return string_eq(x, y); }, _ => { return false; }, }
+    },
+    _ => { return false; },
+  }
+}
+
+fn access_end(access: Vec<AccessIn>, owner: usize, start: usize) -> usize
+  requires start <= len(access)
+  ensures start <= result && result <= len(access)
+{
+  let mut end: usize = start;
+  while end < len(access) && vec_get::<AccessIn>(access, end).owner == owner
+    invariant start <= end && end <= len(access)
+    decreases len(access) - end
+  {
+    end = end + 1;
+  }
+  return end;
+}
+
+fn person_err(p: PersonIn, access: Vec<AccessIn>, owner: usize, start: usize) -> Option<Bad> ! alloc
+  requires start <= len(access)
+{
+  if !p.is_obj { return Some(Bad::PersonObj); }
+  if !p.keys_ok { return Some(Bad::PersonUnknownKey); }
+  if !is_null_id(p.id) { return Some(Bad::PersonIdInvalid); }
+  if !is_text(p.name, 40) { return Some(Bad::PersonNameText); }
+  if is_null(p.id) || is_blank(p.name) { return Some(Bad::PersonEmpty); }
+  if !generation_ok(p.generation) { return Some(Bad::PersonGeneration); }
+  if !p.access_list { return Some(Bad::PersonAccessList); }
+  let end: usize = access_end(access, owner, start);
+  let mut i: usize = start;
+  while i < end
+    invariant start <= i && i <= end && end <= len(access)
+    decreases end - i
+  {
+    match access_err(vec_get::<AccessIn>(access, i)) { Some(err) => { return Some(err); }, None => {}, }
+    i = i + 1;
+  }
+  let mut a: usize = start;
+  while a < end
+    invariant start <= a && a <= end && end <= len(access)
+    decreases end - a
+  {
+    let mut b: usize = a + 1;
+    while b < end
+      invariant a < b + 1 && b <= end && end <= len(access)
+      decreases end - b
+    {
+      if same_text(vec_get::<AccessIn>(access, a).project_id, vec_get::<AccessIn>(access, b).project_id) { return Some(Bad::PersonDupProject); }
+      b = b + 1;
+    }
+    a = a + 1;
+  }
+  if !is_time(p.created_at) { return Some(Bad::PersonCreatedAt); }
+  if !is_null_time(p.removed_at) { return Some(Bad::PersonRemovedAt); }
+  if present(p.identity) {
+    match identity_err(p) { Some(err) => { return Some(err); }, None => {}, }
+  }
+  return None;
+}
+
+pub fn check_person(p: PersonIn, access: Vec<AccessIn>) -> Option<Bad> ! alloc { return person_err(p, access, 0, 0); }
+
+pub fn access_runs(access: Vec<AccessIn>) -> Vec<bool> ! alloc
+  ensures len(result) == len(access)
+{
+  let mut out: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout out, i64(len(access)));
+  let mut i: usize = 0;
+  while i < len(access)
+    invariant i <= len(access) && len(out) == i
+    decreases len(access) - i
+  {
+    out = vec_push::<bool>(move out, is_true(vec_get::<AccessIn>(access, i).run) && is_str(vec_get::<AccessIn>(access, i).role, "editor"));
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---- invite (registry.ts:393-408) ----
+
+pub struct InviteIn {
+  is_obj: bool, keys_ok: bool, id: JVal, code_hash: JVal, name: JVal, project_id: JVal, role: JVal,
+  person_id: JVal, created_at: JVal, expires_at: JVal, used_at: JVal, used_by: JVal, revoked_at: JVal
+}
+
+fn invite_err(i: InviteIn) -> Option<Bad> ! alloc {
+  if !i.is_obj { return Some(Bad::InviteObj); }
+  if !i.keys_ok { return Some(Bad::InviteUnknownKey); }
+  if !is_null_id(i.id) { return Some(Bad::InviteIdInvalid); }
+  if !is_text(i.code_hash, 64) { return Some(Bad::InviteHashText); }
+  if is_null(i.id) || !is_hex64(i.code_hash) { return Some(Bad::InviteObj); }
+  if !is_text(i.name, 40) { return Some(Bad::InviteNameText); }
+  if !is_null(i.project_id) && !is_text(i.project_id, 200) { return Some(Bad::InviteProjectText); }
+  if !is_null(i.role) && !is_role(i.role) { return Some(Bad::InviteRole); }
+  if is_null(i.project_id) != is_null(i.role) { return Some(Bad::InviteProjectRole); }
+  if !is_null_id(i.person_id) { return Some(Bad::InvitePersonInvalid); }
+  if is_null(i.person_id) && is_blank(i.name) { return Some(Bad::InviteNameEmpty); }
+  if is_null(i.project_id) && is_null(i.person_id) { return Some(Bad::InviteNoPerson); }
+  if !is_time(i.created_at) { return Some(Bad::InviteCreatedAt); }
+  if !is_time(i.expires_at) { return Some(Bad::InviteExpiresAt); }
+  if !is_null_time(i.used_at) { return Some(Bad::InviteUsedAt); }
+  if !is_null_id(i.used_by) { return Some(Bad::InviteUsedByInvalid); }
+  if !is_null_time(i.revoked_at) { return Some(Bad::InviteRevokedAt); }
+  return None;
+}
+
+pub fn check_invite(i: InviteIn) -> Option<Bad> ! alloc { return invite_err(i); }
+
+// ---- reissue and spent rows (registry.ts:410-427) ----
+
+pub struct ReissueIn { is_obj: bool, request_id: JVal, content_hash: JVal, device_id: JVal, kind: JVal, expires_at: JVal }
+
+fn reissue_err(r: ReissueIn) -> Option<Bad> ! alloc {
+  if !r.is_obj { return Some(Bad::ReissueObj); }
+  if !is_uuid(r.request_id) { return Some(Bad::ReissueRequest); }
+  if !is_hex64(r.content_hash) { return Some(Bad::ReissueHash); }
+  if !is_uuid(r.device_id) { return Some(Bad::ReissueDevice); }
+  if !is_str(r.kind, "code") { return Some(Bad::ReissueKind); }
+  if !is_time(r.expires_at) { return Some(Bad::ReissueExpires); }
+  return None;
+}
+
+pub fn check_reissue(r: ReissueIn) -> Option<Bad> ! alloc { return reissue_err(r); }
+
+pub struct SpentIn { is_obj: bool, request_id: JVal, until: JVal }
+
+fn spent_err(s: SpentIn) -> Option<Bad> ! alloc {
+  if !s.is_obj || !is_uuid(s.request_id) { return Some(Bad::SpentBad); }
+  if !is_time(s.until) { return Some(Bad::SpentUntil); }
+  return None;
+}
+
+pub fn check_spent(s: SpentIn) -> Option<Bad> ! alloc { return spent_err(s); }
+
+// ---- audit event (registry.ts:359-384) ----
+
+pub fn action_ok(category: str, action: str) -> bool {
+  if string_eq(category, "remote") { return string_eq(action, "enable") || string_eq(action, "disable") || string_eq(action, "view-outside-file"); }
+  if string_eq(category, "device") { return string_eq(action, "register") || string_eq(action, "revoke") || string_eq(action, "revoke-all") || string_eq(action, "rename") || string_eq(action, "permission") || string_eq(action, "expire"); }
+  if string_eq(category, "invite") { return string_eq(action, "create") || string_eq(action, "revoke") || string_eq(action, "use"); }
+  if string_eq(category, "person") { return string_eq(action, "set-role") || string_eq(action, "set-run") || string_eq(action, "remove-project") || string_eq(action, "remove") || string_eq(action, "identity-bind") || string_eq(action, "identity-clear"); }
+  if string_eq(category, "policy") { return string_eq(action, "change"); }
+  if string_eq(category, "oidc") { return string_eq(action, "configure") || string_eq(action, "update") || string_eq(action, "remove"); }
+  if string_eq(category, "signin") { return string_eq(action, "oidc") || string_eq(action, "failed"); }
+  if string_eq(category, "run") { return string_eq(action, "start") || string_eq(action, "end"); }
+  if string_eq(category, "share") { return string_eq(action, "create") || string_eq(action, "revoke") || string_eq(action, "expire") || string_eq(action, "remove"); }
+  return false;
+}
+
+// `/^[A-Za-z0-9._:-]{1,120}$/` (src/backend/input-limits.ts:6)
+pub fn id_text_ok(text: str) -> bool {
+  let n: usize = len(text);
+  if n == 0 || n > 120 { return false; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(text)
+    decreases n - i
+  {
+    let c: u8 = text[i];
+    let ok: bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 58 || c == 45;
+    if !ok { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn id_val(v: JVal) -> bool {
+  match v { JVal::Text(t) => { return id_text_ok(t); }, _ => { return false; }, }
+}
+
+fn kind_ok(category: JVal, action: JVal) -> bool {
+  match category {
+    JVal::Text(c) => {
+      match action { JVal::Text(a) => { return action_ok(c, a); }, _ => { return false; }, }
+    },
+    _ => { return false; },
+  }
+}
+
+fn detail_value_ok(v: JVal) -> bool {
+  match v { JVal::Absent => { return false; }, JVal::Obj => { return false; }, JVal::Other => { return false; }, _ => { return true; }, }
+}
+
+pub struct TargetIn { owner: usize, known_key: bool, value: JVal }
+pub struct DetailIn { owner: usize, value: JVal }
+pub struct AuditIn {
+  is_obj: bool, v: JVal, source: JVal, keys_ok: bool, id: JVal, category: JVal, action: JVal,
+  actor: JVal, actor_keys: usize, actor_kind: JVal, actor_device: JVal, actor_person: JVal, actor_via: JVal,
+  target: JVal, detail: JVal, at: JVal
+}
+
+fn actor_ok(e: AuditIn) -> bool {
+  if is_str(e.actor_kind, "owner-window") || is_str(e.actor_kind, "system") { return e.actor_keys == 1; }
+  if is_str(e.actor_kind, "owner-device") { return id_val(e.actor_device); }
+  if is_str(e.actor_kind, "participant") { return id_val(e.actor_person) && (!present(e.actor_device) || id_val(e.actor_device)); }
+  if is_str(e.actor_kind, "anonymous") { return is_str(e.actor_via, "web") || is_str(e.actor_via, "desktop"); }
+  return false;
+}
+
+fn target_end(items: Vec<TargetIn>, owner: usize, start: usize) -> usize
+  requires start <= len(items)
+  ensures start <= result && result <= len(items)
+{
+  let mut end: usize = start;
+  while end < len(items) && vec_get::<TargetIn>(items, end).owner == owner
+    invariant start <= end && end <= len(items)
+    decreases len(items) - end
+  {
+    end = end + 1;
+  }
+  return end;
+}
+
+fn detail_end(items: Vec<DetailIn>, owner: usize, start: usize) -> usize
+  requires start <= len(items)
+  ensures start <= result && result <= len(items)
+{
+  let mut end: usize = start;
+  while end < len(items) && vec_get::<DetailIn>(items, end).owner == owner
+    invariant start <= end && end <= len(items)
+    decreases len(items) - end
+  {
+    end = end + 1;
+  }
+  return end;
+}
+
+fn target_bad(items: Vec<TargetIn>, start: usize, end: usize) -> bool
+  requires start <= end && end <= len(items)
+{
+  let mut i: usize = start;
+  while i < end
+    invariant start <= i && i <= end && end <= len(items)
+    decreases end - i
+  {
+    if !vec_get::<TargetIn>(items, i).known_key || !id_val(vec_get::<TargetIn>(items, i).value) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn detail_bad(items: Vec<DetailIn>, start: usize, end: usize) -> bool
+  requires start <= end && end <= len(items)
+{
+  let mut i: usize = start;
+  while i < end
+    invariant start <= i && i <= end && end <= len(items)
+    decreases end - i
+  {
+    if !detail_value_ok(vec_get::<DetailIn>(items, i).value) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn audit_err(e: AuditIn, targets: Vec<TargetIn>, details: Vec<DetailIn>, owner: usize, t_start: usize, d_start: usize) -> Option<Bad> ! alloc
+  requires t_start <= len(targets) && d_start <= len(details)
+{
+  if !e.is_obj || !is_num(e.v, 1) || !is_str(e.source, "door") { return Some(Bad::AuditObj); }
+  if !e.keys_ok { return Some(Bad::AuditKeys); }
+  if !id_val(e.id) { return Some(Bad::AuditId); }
+  if !kind_ok(e.category, e.action) { return Some(Bad::AuditKind); }
+  if !is_obj(e.actor) { return Some(Bad::AuditActor); }
+  if !actor_ok(e) { return Some(Bad::AuditActor); }
+  if present(e.target) {
+    if !is_obj(e.target) { return Some(Bad::AuditTarget); }
+    if target_bad(targets, t_start, target_end(targets, owner, t_start)) { return Some(Bad::AuditTarget); }
+  }
+  if present(e.detail) {
+    if !is_obj(e.detail) { return Some(Bad::AuditDetail); }
+    if detail_bad(details, d_start, detail_end(details, owner, d_start)) { return Some(Bad::AuditDetail); }
+  }
+  if !is_time(e.at) { return Some(Bad::AuditAt); }
+  return None;
+}
+
+pub fn check_audit_event(e: AuditIn, targets: Vec<TargetIn>, details: Vec<DetailIn>) -> Option<Bad> ! alloc { return audit_err(e, targets, details, 0, 0, 0); }
+
+// ---- whole registry (registry.ts:437-459) ----
+
+pub struct RegIn {
+  is_obj: bool, version: JVal, reissue_list: bool, devices_list: bool, outbox: OutboxState, spent_list: bool,
+  has_people: bool, has_invites: bool, people_list: bool, invites_list: bool, policy: JVal
+}
+
+fn version_of(v: JVal) -> i64 {
+  match v {
+    JVal::Num(n) => { if n == 2 || n == 3 || n == 4 { return n; } return 0; },
+    _ => { return 0; },
+  }
+}
+
+// duplicate ids: a `HashSet<ref str>` can only borrow a direct `vec_get::<String>` element (R-6g-22), not a String payload of an enum field,
+// so the ids are copied into a Vec<String> first (GAPS LMAPTQ-G1)
+fn text_ids(ids: Vec<String>) -> bool ! alloc
+  requires len(ids) < 1099511627776
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(ids)
+    invariant k <= len(ids) && len(seen) <= k
+    decreases len(ids) - k
+  {
+    let key: ref str = vec_get::<String>(ids, k);
+    if !set_insert::<ref str>(inout seen, key) { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn copy_text(t: str) -> String ! alloc { return string_from(t); }
+
+fn push_id(take ids: Vec<String>, v: JVal) -> Vec<String> ! alloc
+  requires len(ids) < 1000000000
+  ensures len(result) <= len(ids) + 1
+{
+  match v {
+    JVal::Text(t) => { return vec_push::<String>(move ids, copy_text(t)); },
+    _ => { return move ids; },
+  }
+}
+
+fn dup_devices(devices: Vec<DevIn>) -> bool ! alloc 
+  requires len(devices) < 1000000000
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, i64(len(devices)));
+  let mut i: usize = 0;
+  while i < len(devices)
+    invariant i <= len(devices) && len(ids) <= i
+    decreases len(devices) - i
+  {
+    ids = push_id(move ids, vec_get::<DevIn>(devices, i).id);
+    i = i + 1;
+  }
+  return text_ids(ids);
+}
+
+fn dup_outbox(outbox: Vec<AuditIn>) -> bool ! alloc 
+  requires len(outbox) < 1000000000
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, i64(len(outbox)));
+  let mut i: usize = 0;
+  while i < len(outbox)
+    invariant i <= len(outbox) && len(ids) <= i
+    decreases len(outbox) - i
+  {
+    ids = push_id(move ids, vec_get::<AuditIn>(outbox, i).id);
+    i = i + 1;
+  }
+  return text_ids(ids);
+}
+
+fn dup_people(people: Vec<PersonIn>) -> bool ! alloc 
+  requires len(people) < 1000000000
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, i64(len(people)));
+  let mut i: usize = 0;
+  while i < len(people)
+    invariant i <= len(people) && len(ids) <= i
+    decreases len(people) - i
+  {
+    ids = push_id(move ids, vec_get::<PersonIn>(people, i).id);
+    i = i + 1;
+  }
+  return text_ids(ids);
+}
+
+fn dup_invites(invites: Vec<InviteIn>) -> bool ! alloc 
+  requires len(invites) < 1000000000
+{
+  let mut ids: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout ids, i64(len(invites)));
+  let mut i: usize = 0;
+  while i < len(invites)
+    invariant i <= len(invites) && len(ids) <= i
+    decreases len(invites) - i
+  {
+    ids = push_id(move ids, vec_get::<InviteIn>(invites, i).id);
+    i = i + 1;
+  }
+  return text_ids(ids);
+}
+
+fn live_person(p: PersonIn) -> bool { return is_null(p.removed_at) && present(p.identity); }
+
+fn push_text(take key: String, t: str) -> String ! alloc
+  requires len(key) <= 100000 && len(t) <= 100000
+  ensures len(result) <= len(key) + len(t)
+{
+  return string_push_str(move key, t);
+}
+
+// issuer (2048 units) and subject (255 units) are bounded by person_err before this runs; a longer text is cut here, outside the judged range
+fn push_bounded(take key: String, v: JVal) -> String ! alloc
+  requires len(key) <= 100000
+  ensures len(result) <= len(key) + 6144
+{
+  match v {
+    JVal::Text(t) => { if len(t) <= 6144 { return push_text(move key, t); } return move key; },
+    _ => { return move key; },
+  }
+}
+
+fn identity_key(p: PersonIn) -> String ! alloc
+  ensures len(result) <= 12289
+{
+  let mut key: String = string_new();
+  key = push_bounded(move key, p.id_issuer);
+  key = string_push_char(move key, '\n');
+  key = push_bounded(move key, p.id_subject);
+  return move key;
+}
+
+fn dup_identity(people: Vec<PersonIn>) -> bool ! alloc 
+  requires len(people) < 1000000000
+{
+  let mut keys: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(people)
+    invariant i <= len(people) && len(keys) <= i
+    decreases len(people) - i
+  {
+    if live_person(vec_get::<PersonIn>(people, i)) { keys = vec_push::<String>(move keys, identity_key(vec_get::<PersonIn>(people, i))); }
+    i = i + 1;
+  }
+  return text_ids(keys);
+}
+
+fn any_device_person(devices: Vec<DevIn>) -> bool {
+  let mut i: usize = 0;
+  while i < len(devices)
+    invariant i <= len(devices)
+    decreases len(devices) - i
+  {
+    if present(vec_get::<DevIn>(devices, i).person_id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn any_device_sign_in(devices: Vec<DevIn>) -> bool {
+  let mut i: usize = 0;
+  while i < len(devices)
+    invariant i <= len(devices)
+    decreases len(devices) - i
+  {
+    if present(vec_get::<DevIn>(devices, i).sign_in) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn any_person_identity(people: Vec<PersonIn>) -> bool {
+  let mut i: usize = 0;
+  while i < len(people)
+    invariant i <= len(people)
+    decreases len(people) - i
+  {
+    if present(vec_get::<PersonIn>(people, i).identity) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn person_known(people: Vec<PersonIn>, id: JVal) -> bool {
+  let mut i: usize = 0;
+  while i < len(people)
+    invariant i <= len(people)
+    decreases len(people) - i
+  {
+    if same_text(vec_get::<PersonIn>(people, i).id, id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn orphan_device(devices: Vec<DevIn>, people: Vec<PersonIn>) -> bool {
+  let mut i: usize = 0;
+  while i < len(devices)
+    invariant i <= len(devices)
+    decreases len(devices) - i
+  {
+    let d: ref DevIn = vec_get::<DevIn>(devices, i);
+    if present(d.person_id) && is_null(d.revoked_at) && !person_known(people, d.person_id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn check_registry(reg: RegIn, devices: Vec<DevIn>, outbox: Vec<AuditIn>, reissue: Vec<ReissueIn>, spent_rows: Vec<SpentIn>,
+                      people: Vec<PersonIn>, invites: Vec<InviteIn>, access: Vec<AccessIn>, targets: Vec<TargetIn>, details: Vec<DetailIn>) -> Option<Bad> ! alloc
+  requires len(access) <= 1000000000 && len(targets) <= 1000000000 && len(details) <= 1000000000
+  requires len(devices) < 1000000000 && len(outbox) < 1000000000 && len(people) < 1000000000 && len(invites) < 1000000000
+{
+  let version: i64 = version_of(reg.version);
+  if !reg.is_obj || version == 0 { return Some(Bad::RegVersion); }
+  if !reg.reissue_list { return Some(Bad::RegReissueMissing); }
+  if !reg.devices_list { return Some(Bad::DevicesMissing); }
+  let mut i: usize = 0;
+  while i < len(devices)
+    invariant i <= len(devices)
+    decreases len(devices) - i
+  {
+    match device_err(vec_get::<DevIn>(devices, i)) { Some(err) => { return Some(err); }, None => {}, }
+    i = i + 1;
+  }
+  if dup_devices(devices) { return Some(Bad::DevDup); }
+  match reg.outbox {
+    OutboxState::NotList => { return Some(Bad::OutboxBad); },
+    OutboxState::List => {
+      let mut t: usize = 0;
+      let mut d: usize = 0;
+      let mut o: usize = 0;
+      while o < len(outbox)
+        invariant o <= len(outbox) && t <= len(targets) && d <= len(details)
+        decreases len(outbox) - o
+      {
+        match audit_err(vec_get::<AuditIn>(outbox, o), targets, details, o, t, d) { Some(err) => { return Some(err); }, None => {}, }
+        t = target_end(targets, o, t);
+        d = detail_end(details, o, d);
+        o = o + 1;
+      }
+      if dup_outbox(outbox) { return Some(Bad::OutboxDup); }
+    },
+    OutboxState::Absent => {},
+  }
+  let mut r: usize = 0;
+  while r < len(reissue)
+    invariant r <= len(reissue)
+    decreases len(reissue) - r
+  {
+    match reissue_err(vec_get::<ReissueIn>(reissue, r)) { Some(err) => { return Some(err); }, None => {}, }
+    r = r + 1;
+  }
+  if !reg.spent_list { return Some(Bad::SpentBad); }
+  let mut s: usize = 0;
+  while s < len(spent_rows)
+    invariant s <= len(spent_rows)
+    decreases len(spent_rows) - s
+  {
+    match spent_err(vec_get::<SpentIn>(spent_rows, s)) { Some(err) => { return Some(err); }, None => {}, }
+    s = s + 1;
+  }
+  if version == 2 {
+    if reg.has_people || reg.has_invites || present(reg.policy) || any_device_person(devices) { return Some(Bad::RegV2Fields); }
+    return None;
+  }
+  if !reg.people_list || !reg.invites_list { return Some(Bad::RegV3Lists); }
+  if present(reg.policy) && !is_true(reg.policy) { return Some(Bad::RegPolicy); }
+  let mut a: usize = 0;
+  let mut p: usize = 0;
+  while p < len(people)
+    invariant p <= len(people) && a <= len(access)
+    decreases len(people) - p
+  {
+    match person_err(vec_get::<PersonIn>(people, p), access, p, a) { Some(err) => { return Some(err); }, None => {}, }
+    a = access_end(access, p, a);
+    p = p + 1;
+  }
+  let mut v: usize = 0;
+  while v < len(invites)
+    invariant v <= len(invites)
+    decreases len(invites) - v
+  {
+    match invite_err(vec_get::<InviteIn>(invites, v)) { Some(err) => { return Some(err); }, None => {}, }
+    v = v + 1;
+  }
+  if version == 3 && (present(reg.policy) || any_person_identity(people) || any_device_sign_in(devices)) { return Some(Bad::RegV3Four); }
+  if dup_people(people) { return Some(Bad::RegDupPerson); }
+  if dup_invites(invites) { return Some(Bad::RegDupInvite); }
+  if orphan_device(devices, people) { return Some(Bad::RegOrphan); }
+  if dup_identity(people) { return Some(Bad::RegDupIdentity); }
+  return None;
+}
