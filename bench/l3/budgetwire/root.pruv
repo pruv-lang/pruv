@@ -1,0 +1,309 @@
+pub enum Size { One, Two, Four, Eight, Unlimited }
+pub struct SizeSlot { set: bool, size: Size }
+
+fn size_rank(size: Size) -> usize
+    ensures (result == 0) == (size == Size::One)
+    ensures (result == 1) == (size == Size::Two)
+    ensures (result == 2) == (size == Size::Four)
+    ensures (result == 3) == (size == Size::Eight)
+    ensures (result == 4) == (size == Size::Unlimited)
+{
+    return match size { Size::One => 0, Size::Two => 1, Size::Four => 2, Size::Eight => 3, Size::Unlimited => 4 };
+}
+
+fn max_size(best: Option<Size>, size: Size) -> Size
+    ensures (result == Size::Unlimited || result == Size::Eight) == ((is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight)) || size == Size::Unlimited || size == Size::Eight)
+    ensures (result == Size::Unlimited || result == Size::Eight || result == Size::Four) == ((is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight || some_val(best) == Size::Four)) || size == Size::Unlimited || size == Size::Eight || size == Size::Four)
+    ensures (result == Size::Unlimited || result == Size::Eight || result == Size::Four || result == Size::Two) == ((is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight || some_val(best) == Size::Four || some_val(best) == Size::Two)) || size == Size::Unlimited || size == Size::Eight || size == Size::Four || size == Size::Two)
+    ensures (result == Size::Unlimited || result == Size::Eight || result == Size::Four || result == Size::Two || result == Size::One) == ((is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight || some_val(best) == Size::Four || some_val(best) == Size::Two || some_val(best) == Size::One)) || size == Size::Unlimited || size == Size::Eight || size == Size::Four || size == Size::Two || size == Size::One)
+    ensures result == size || (is_some(best) && result == some_val(best))
+    ensures !is_some(best) ==> result == size
+{
+    match best {
+        Some(value) => { if size_rank(value) >= size_rank(size) { return value; } }
+        None => {}
+    }
+    return size;
+}
+
+fn scan_sizes(sizes: Vec<SizeSlot>, initial: Option<Size>) -> Option<Size>
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight)) || (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight)))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight || some_val(initial) == Size::Four)) || (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four)))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four || some_val(result) == Size::Two)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight || some_val(initial) == Size::Four || some_val(initial) == Size::Two)) || (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four || sizes[k].size == Size::Two)))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four || some_val(result) == Size::Two || some_val(result) == Size::One)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight || some_val(initial) == Size::Four || some_val(initial) == Size::Two || some_val(initial) == Size::One)) || (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four || sizes[k].size == Size::Two || sizes[k].size == Size::One)))
+    ensures is_some(result) == (is_some(initial) || (exists n in 0..len(sizes): sizes[n].set))
+{
+    let mut best: Option<Size> = initial;
+    let mut i: usize = 0;
+    while i < len(sizes)
+        invariant i <= len(sizes)
+        invariant (is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight)) || (exists k in 0..i64(i): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight)))
+        invariant (is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight || some_val(best) == Size::Four)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight || some_val(initial) == Size::Four)) || (exists k in 0..i64(i): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four)))
+        invariant (is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight || some_val(best) == Size::Four || some_val(best) == Size::Two)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight || some_val(initial) == Size::Four || some_val(initial) == Size::Two)) || (exists k in 0..i64(i): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four || sizes[k].size == Size::Two)))
+        invariant (is_some(best) && (some_val(best) == Size::Unlimited || some_val(best) == Size::Eight || some_val(best) == Size::Four || some_val(best) == Size::Two || some_val(best) == Size::One)) == ((is_some(initial) && (some_val(initial) == Size::Unlimited || some_val(initial) == Size::Eight || some_val(initial) == Size::Four || some_val(initial) == Size::Two || some_val(initial) == Size::One)) || (exists k in 0..i64(i): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four || sizes[k].size == Size::Two || sizes[k].size == Size::One)))
+        invariant is_some(best) == (is_some(initial) || (exists n in 0..i64(i): sizes[n].set))
+        decreases len(sizes) - i
+    {
+        let slot: SizeSlot = vec_get::<SizeSlot>(sizes, i);
+        if slot.set { best = Some(max_size(best, slot.size)); }
+        i = i + 1;
+    }
+    return best;
+}
+
+pub fn largest_size(sizes: Vec<SizeSlot>) -> Option<Size>
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight)) == (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four)) == (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four || some_val(result) == Size::Two)) == (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four || sizes[k].size == Size::Two))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four || some_val(result) == Size::Two || some_val(result) == Size::One)) == (exists k in 0..len(sizes): sizes[k].set && (sizes[k].size == Size::Unlimited || sizes[k].size == Size::Eight || sizes[k].size == Size::Four || sizes[k].size == Size::Two || sizes[k].size == Size::One))
+    ensures is_some(result) == (exists n in 0..len(sizes): sizes[n].set)
+{
+    return scan_sizes(sizes, None);
+}
+
+pub fn start_size(ai_sent: bool, given: Option<Size>, queued: Vec<SizeSlot>) -> Option<Size>
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight)) == (!ai_sent && ((is_some(given) && (some_val(given) == Size::Unlimited || some_val(given) == Size::Eight)) || (exists k in 0..len(queued): queued[k].set && (queued[k].size == Size::Unlimited || queued[k].size == Size::Eight))))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four)) == (!ai_sent && ((is_some(given) && (some_val(given) == Size::Unlimited || some_val(given) == Size::Eight || some_val(given) == Size::Four)) || (exists k in 0..len(queued): queued[k].set && (queued[k].size == Size::Unlimited || queued[k].size == Size::Eight || queued[k].size == Size::Four))))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four || some_val(result) == Size::Two)) == (!ai_sent && ((is_some(given) && (some_val(given) == Size::Unlimited || some_val(given) == Size::Eight || some_val(given) == Size::Four || some_val(given) == Size::Two)) || (exists k in 0..len(queued): queued[k].set && (queued[k].size == Size::Unlimited || queued[k].size == Size::Eight || queued[k].size == Size::Four || queued[k].size == Size::Two))))
+    ensures (is_some(result) && (some_val(result) == Size::Unlimited || some_val(result) == Size::Eight || some_val(result) == Size::Four || some_val(result) == Size::Two || some_val(result) == Size::One)) == (!ai_sent && ((is_some(given) && (some_val(given) == Size::Unlimited || some_val(given) == Size::Eight || some_val(given) == Size::Four || some_val(given) == Size::Two || some_val(given) == Size::One)) || (exists k in 0..len(queued): queued[k].set && (queued[k].size == Size::Unlimited || queued[k].size == Size::Eight || queued[k].size == Size::Four || queued[k].size == Size::Two || queued[k].size == Size::One))))
+    ensures is_some(result) == (!ai_sent && (is_some(given) || (exists n in 0..len(queued): queued[n].set)))
+{
+    if ai_sent { return None; }
+    return scan_sizes(queued, given);
+}
+
+pub enum QState { Pending, Waiting, Held, Done }
+pub struct QItem { session: String, state: QState, budget_id: Option<String> }
+pub struct Prep { session: String, budget_id: Option<String> }
+
+fn matches_id(candidate: Option<String>, id: str) -> bool
+    ensures result == (is_some(candidate) && string_eq(some_val(candidate), id))
+{
+    return match candidate { Some(value) => string_eq(value, id), None => false };
+}
+
+pub fn is_quiet(me: str, busy: bool, recovery: bool, own: Vec<QItem>, budget_id: Option<String>, others: Vec<QItem>, preps: Vec<Prep>) -> bool
+    ensures result == (!busy && !recovery && !(exists n in 0..len(own): own[n].state == QState::Pending || own[n].state == QState::Waiting)
+        && (!is_some(budget_id) || len(some_val(budget_id)) == 0
+            || (!(exists n in 0..len(preps): !string_eq(preps[n].session, me) && is_some(preps[n].budget_id) && string_eq(some_val(preps[n].budget_id), some_val(budget_id))) && !(exists n in 0..len(others): (others[n].state == QState::Pending || others[n].state == QState::Waiting) && !string_eq(others[n].session, me) && is_some(others[n].budget_id) && string_eq(some_val(others[n].budget_id), some_val(budget_id))))))
+{
+    if busy || recovery { return false; }
+    let mut i: usize = 0;
+    while i < len(own)
+        invariant i <= len(own)
+        invariant !(exists n in 0..i64(i): own[n].state == QState::Pending || own[n].state == QState::Waiting)
+        decreases len(own) - i
+    {
+        if vec_get::<QItem>(own, i).state == QState::Pending || vec_get::<QItem>(own, i).state == QState::Waiting { return false; }
+        i = i + 1;
+    }
+    match budget_id { Some(id) => { return quiet_for_id(me, id, others, preps); } None => { return true; } }
+}
+
+fn quiet_for_id(me: str, id: str, others: Vec<QItem>, preps: Vec<Prep>) -> bool
+    ensures result == (len(id) == 0 || (!(exists n in 0..len(preps): !string_eq(preps[n].session, me) && is_some(preps[n].budget_id) && string_eq(some_val(preps[n].budget_id), id)) && !(exists n in 0..len(others): (others[n].state == QState::Pending || others[n].state == QState::Waiting) && !string_eq(others[n].session, me) && is_some(others[n].budget_id) && string_eq(some_val(others[n].budget_id), id))))
+{
+    if len(id) == 0 { return true; }
+    let mut j: usize = 0;
+    while j < len(preps)
+        invariant j <= len(preps)
+        invariant !(exists n in 0..i64(j): !string_eq(preps[n].session, me) && is_some(preps[n].budget_id) && string_eq(some_val(preps[n].budget_id), id))
+        decreases len(preps) - j
+    {
+        if !string_eq(vec_get::<Prep>(preps, j).session, me) && matches_id(vec_get::<Prep>(preps, j).budget_id, id) { return false; }
+        j = j + 1;
+    }
+    let mut k: usize = 0;
+    while k < len(others)
+        invariant k <= len(others)
+        invariant !(exists n in 0..i64(k): (others[n].state == QState::Pending || others[n].state == QState::Waiting) && !string_eq(others[n].session, me) && is_some(others[n].budget_id) && string_eq(some_val(others[n].budget_id), id))
+        decreases len(others) - k
+    {
+        if !string_eq(vec_get::<QItem>(others, k).session, me) && (vec_get::<QItem>(others, k).state == QState::Pending || vec_get::<QItem>(others, k).state == QState::Waiting) && matches_id(vec_get::<QItem>(others, k).budget_id, id) { return false; }
+        k = k + 1;
+    }
+    return true;
+}
+
+pub enum BState { Open, Halted, Closed }
+pub enum Ended { NotEnded, Quiet, UserEnd, UserMessage }
+
+pub fn session_halted(has_budget: bool, halted: bool) -> bool
+    ensures result == (has_budget && halted)
+{
+    return has_budget && halted;
+}
+
+pub fn turn_halted(has_ref: bool, halted: bool) -> bool
+    ensures result == (has_ref && halted)
+{
+    return has_ref && halted;
+}
+
+pub enum Hold { Deliver, HaltHeld, EndedHeld }
+
+pub fn delivery_hold(has_ref: bool, state: Option<BState>, ended: Ended, same_session: bool, followed: bool) -> Hold
+    ensures (result == Hold::HaltHeld) == (has_ref && is_some(state) && some_val(state) == BState::Halted)
+    ensures (result == Hold::EndedHeld) == (!(has_ref && is_some(state) && some_val(state) == BState::Halted) && has_ref && ((!is_some(state) && (same_session || !followed)) || (is_some(state) && ended == Ended::UserEnd)))
+    ensures (result == Hold::Deliver) == (!(has_ref && is_some(state) && some_val(state) == BState::Halted) && !(has_ref && ((!is_some(state) && (same_session || !followed)) || (is_some(state) && ended == Ended::UserEnd))))
+{
+    if !has_ref { return Hold::Deliver; }
+    match state {
+        Some(value) => {
+            if value == BState::Halted { return Hold::HaltHeld; }
+            if ended == Ended::UserEnd { return Hold::EndedHeld; }
+        }
+        None => {
+            if !same_session && followed { return Hold::Deliver; }
+            return Hold::EndedHeld;
+        }
+    }
+    return Hold::Deliver;
+}
+
+pub enum RefPick { Explicit, Followed, AttachRelease, AttachUser, ReplaceForUser }
+pub struct StartSpec {
+    explicit: bool, live: Option<BState>, same_session: bool, followed: bool,
+    recovery: bool, continuation: bool, has_queue: bool, all_delivery: bool,
+}
+
+pub fn pick_ref(spec: StartSpec) -> RefPick
+    ensures (result == RefPick::Explicit) == (spec.explicit && is_some(spec.live) && some_val(spec.live) != BState::Closed)
+    ensures (result == RefPick::Followed) == (!(spec.explicit && is_some(spec.live) && some_val(spec.live) != BState::Closed) && spec.explicit && !is_some(spec.live) && !spec.same_session && spec.followed)
+    ensures (result == RefPick::AttachUser) == (!(spec.explicit && is_some(spec.live) && some_val(spec.live) != BState::Closed) && !(spec.explicit && !is_some(spec.live) && !spec.same_session && spec.followed) && !spec.explicit && (spec.recovery || spec.continuation))
+    ensures (result == RefPick::AttachRelease) == (!(spec.explicit && is_some(spec.live) && some_val(spec.live) != BState::Closed) && !(spec.explicit && !is_some(spec.live) && !spec.same_session && spec.followed) && !(!spec.explicit && (spec.recovery || spec.continuation)) && (spec.explicit || (spec.has_queue && spec.all_delivery)))
+    ensures (result == RefPick::ReplaceForUser) == (!(spec.explicit && is_some(spec.live) && some_val(spec.live) != BState::Closed) && !(spec.explicit && !is_some(spec.live) && !spec.same_session && spec.followed) && !(!spec.explicit && (spec.recovery || spec.continuation)) && !(spec.explicit || (spec.has_queue && spec.all_delivery)))
+{
+    if spec.explicit {
+        match spec.live {
+            Some(value) => { if value != BState::Closed { return RefPick::Explicit; } }
+            None => { if !spec.same_session && spec.followed { return RefPick::Followed; } }
+        }
+        return RefPick::AttachRelease;
+    }
+    if spec.recovery || spec.continuation { return RefPick::AttachUser; }
+    if spec.has_queue && spec.all_delivery { return RefPick::AttachRelease; }
+    return RefPick::ReplaceForUser;
+}
+
+pub fn sender_ref(ai: bool, has_turn_ref: bool) -> bool
+    ensures result == (ai && has_turn_ref)
+{
+    return ai && has_turn_ref;
+}
+
+pub fn segment_ended(over: bool) -> bool
+    ensures result == over
+{
+    return over;
+}
+
+pub enum SchedStart { Go, Replaced, EndedBlock, HaltedBlock }
+
+pub fn schedule_start(found: bool, ended: Ended, state: BState, reopened: bool, charged: bool) -> SchedStart
+    ensures (result == SchedStart::Replaced) == (!found || (ended != Ended::UserEnd && state == BState::Closed && !reopened))
+    ensures (result == SchedStart::EndedBlock) == (found && ended == Ended::UserEnd)
+    ensures (result == SchedStart::HaltedBlock) == (found && ended != Ended::UserEnd && (state == BState::Halted || ((state != BState::Closed || reopened) && !charged)))
+    ensures (result == SchedStart::Go) == (found && ended != Ended::UserEnd && state != BState::Halted && (state != BState::Closed || reopened) && charged)
+{
+    if !found { return SchedStart::Replaced; }
+    if ended == Ended::UserEnd { return SchedStart::EndedBlock; }
+    if state == BState::Halted { return SchedStart::HaltedBlock; }
+    if state == BState::Closed && !reopened { return SchedStart::Replaced; }
+    if !charged { return SchedStart::HaltedBlock; }
+    return SchedStart::Go;
+}
+
+pub fn schedule_fresh_busy(state_after_close: Option<BState>) -> bool
+    ensures result == (is_some(state_after_close) && some_val(state_after_close) == BState::Open)
+{
+    return match state_after_close { Some(value) => value == BState::Open, None => false };
+}
+
+pub enum Fresh { Replace, HaltedBlock }
+
+pub fn schedule_fresh(state_after_close: Option<BState>) -> Fresh
+    ensures (result == Fresh::HaltedBlock) == (is_some(state_after_close) && some_val(state_after_close) == BState::Open)
+    ensures (result == Fresh::Replace) == (!(is_some(state_after_close) && some_val(state_after_close) == BState::Open))
+{
+    if schedule_fresh_busy(state_after_close) { return Fresh::HaltedBlock; }
+    return Fresh::Replace;
+}
+
+pub fn maybe_close(me: str, last_owner: Option<String>) -> bool
+    ensures result == (is_some(last_owner) && !string_eq(some_val(last_owner), me))
+{
+    return match last_owner { Some(owner) => !string_eq(owner, me), None => false };
+}
+
+pub enum Gate { Allow, NeedCard }
+
+pub fn card_gate(human: bool, has_ref: bool, found: bool, halted: bool, has_card: bool) -> Gate
+    ensures (result == Gate::Allow) == (human || !has_ref || !found || halted || has_card)
+    ensures (result == Gate::NeedCard) == (!(human || !has_ref || !found || halted || has_card))
+{
+    if human || !has_ref || !found || halted || has_card { return Gate::Allow; }
+    return Gate::NeedCard;
+}
+
+pub enum ChargeStep { SegmentRefuse, Budget, NoBudget }
+
+pub fn charge_step(human: bool, delegations: i64, segment_over: bool, has_ref: bool) -> ChargeStep
+    ensures (result == ChargeStep::SegmentRefuse) == (!human && delegations != 0 && segment_over)
+    ensures (result == ChargeStep::Budget) == (!(!human && delegations != 0 && segment_over) && has_ref)
+    ensures (result == ChargeStep::NoBudget) == (!(!human && delegations != 0 && segment_over) && !(has_ref))
+{
+    if !human && delegations != 0 && segment_over { return ChargeStep::SegmentRefuse; }
+    if has_ref { return ChargeStep::Budget; }
+    return ChargeStep::NoBudget;
+}
+
+pub fn count_segment(human: bool, delegations: i64, refused: bool) -> bool
+    ensures result == (!human && delegations != 0 && !refused)
+{
+    return !human && delegations != 0 && !refused;
+}
+
+pub enum ChargeBudget { AttachDirect, TurnRef, NoBudget }
+
+pub fn charge_budget(human: bool, has_turn_ref: bool) -> ChargeBudget
+    ensures (result == ChargeBudget::AttachDirect) == (human)
+    ensures (result == ChargeBudget::TurnRef) == (!(human) && has_turn_ref)
+    ensures (result == ChargeBudget::NoBudget) == (!(human) && !(has_turn_ref))
+{
+    if human { return ChargeBudget::AttachDirect; }
+    if has_turn_ref { return ChargeBudget::TurnRef; }
+    return ChargeBudget::NoBudget;
+}
+
+pub enum ChargeRef { Charged, Refusal, MissingBudget }
+
+pub fn charge_ref(charged: bool, found_after_charge: bool) -> ChargeRef
+    ensures (result == ChargeRef::Charged) == (charged)
+    ensures (result == ChargeRef::Refusal) == (!(charged) && found_after_charge)
+    ensures (result == ChargeRef::MissingBudget) == (!(charged) && !(found_after_charge))
+{
+    if charged { return ChargeRef::Charged; }
+    if found_after_charge { return ChargeRef::Refusal; }
+    return ChargeRef::MissingBudget;
+}
+
+pub fn ref_of_delegation(found_session: bool, found_item: bool, has_resolved: bool) -> bool
+    ensures result == (found_session && found_item && has_resolved)
+{
+    return found_session && found_item && has_resolved;
+}
+
+pub enum Carry { Keep, Move, MoveAndRelease }
+
+pub fn carry_item(owner: str, old_id: str, item: QItem) -> Carry
+    ensures (result == Carry::Move) == (!string_eq(item.session, owner) && is_some(item.budget_id) && string_eq(some_val(item.budget_id), old_id) && item.state == QState::Pending)
+    ensures (result == Carry::MoveAndRelease) == (!(!string_eq(item.session, owner) && is_some(item.budget_id) && string_eq(some_val(item.budget_id), old_id) && item.state == QState::Pending) && !string_eq(item.session, owner) && is_some(item.budget_id) && string_eq(some_val(item.budget_id), old_id) && item.state == QState::Held)
+    ensures (result == Carry::Keep) == (!(!string_eq(item.session, owner) && is_some(item.budget_id) && string_eq(some_val(item.budget_id), old_id) && item.state == QState::Pending) && !(!string_eq(item.session, owner) && is_some(item.budget_id) && string_eq(some_val(item.budget_id), old_id) && item.state == QState::Held))
+{
+    if !string_eq(item.session, owner) && matches_id(item.budget_id, old_id) {
+        if item.state == QState::Held { return Carry::MoveAndRelease; }
+        if item.state == QState::Pending { return Carry::Move; }
+    }
+    return Carry::Keep;
+}
