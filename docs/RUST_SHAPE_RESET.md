@@ -734,6 +734,7 @@ Tightened after the debate (`0d3535db`):
 - e96 (2026-12-07): GAPFIX-3 step A (R-6p-21 entry records with enum / Option / Vec / [u8] fields), GAP-LLVM-3 (constant-length literal string_eq on rs/llvm), LMAP-RO frameorigin, RP suspendblock, RQ loginorigin ports.
 - e97 (2026-12-07): LMAP-RL..RN, RR..RW Lair ports (judges, mutants, smoke perf); GAPFIX-3B: read Vec<String> host view no longer scanned as an owned entry root, one typed_ld per entry record, LLVM `Some(move e)` on a match field fixed; ghevents re-port.
 - e98 (2026-12-07): GAPFIX-3C (sorted overlap sweep for read Vec<String> entry views, stale R-6p reject tests rewritten after step A, goldens and Windows IR, MAXC audit fix); LMAP-RZ, SA, SB, RX, RY Lair ports (judges, mutants, smoke perf).
+- e99 (2026-12-07): LMAP-SC, SD Lair ports (delegprefill, editdrafts); GAPFIX-3B2 (plantidy re-port to the hand shape on the R-6p-21 record ABI, K-alternating perf with peak heap and RSS for viewerrows and voicegate); GAPFIX-4 (R-6f-21 record vector fields in entry results, ghevents on one match_events and one merge_seen entry).
 
 ## 9. Toward replacing Lair
 
