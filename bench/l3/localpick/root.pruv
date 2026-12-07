@@ -1,0 +1,190 @@
+// LMAP-RS: Lair c324aeda src/renderer/model-picker-local.ts, the pure parts: localRows, isLocalAccount, statusOf,
+// serverName, selectedRow, idResolver, modelNames. Hand Rust (hand/localpick.rs) has the same structure.
+// The host keeps URL parsing (loopback / port / product facts), i18n text, the scan IPC, HTML and the promise plumbing.
+
+// ENGINE_IDS order at c324aeda (src/shared/contracts.ts:463)
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+
+fn engine_at(k: i64) -> Engine
+  requires 0 <= k && k <= 9
+{
+  if k == 0 { return Engine::Codex; }
+  if k == 1 { return Engine::Claude; }
+  if k == 2 { return Engine::Agy; }
+  if k == 3 { return Engine::Grok; }
+  if k == 4 { return Engine::Opencode; }
+  if k == 5 { return Engine::Kiro; }
+  if k == 6 { return Engine::Qwen; }
+  if k == 7 { return Engine::Gemini; }
+  if k == 8 { return Engine::Copilot; }
+  return Engine::Cursor;
+}
+
+// ---------------------------------------------------------------- localRows 28 / isLocalAccount 39
+// One account of the flattened snapshot: its engine, `provider.kind === 'local'` and a non-empty base url.
+pub struct AccountFacts { engine: Engine, local: bool, has_base_url: bool }
+// A kept row: its engine and the index of the account in the host's list (the host maps it back).
+pub struct RowRef { engine: Engine, index: u32 }
+
+pub fn local_rows(accounts: Vec<AccountFacts>) -> Vec<RowRef> ! alloc
+  requires len(accounts) <= 100000
+{
+  let mut out: Vec<RowRef> = vec_new::<RowRef>();
+  let mut k: i64 = 0;
+  while k < 10
+    invariant 0 <= k && k <= 10 && len(out) <= k * len(accounts)
+    decreases 10 - k
+  {
+    let engine: Engine = engine_at(k);
+    let mut i: usize = 0;
+    while i < usize(len(accounts))
+      invariant i <= len(accounts) && len(out) <= k * len(accounts) + i64(i)
+      decreases len(accounts) - i64(i)
+    {
+      let a: ref AccountFacts = vec_get::<AccountFacts>(accounts, i);
+      if a.engine == engine && a.local && a.has_base_url {
+        out = vec_push::<RowRef>(move out, RowRef { engine: engine, index: u32(i) });
+      }
+      i = i + 1;
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+pub fn is_local_account(has_id: bool, found: bool, local: bool, has_base_url: bool) -> bool {
+  if !has_id { return false; }
+  return found && local && has_base_url;
+}
+
+// ---------------------------------------------------------------- statusOf 112
+pub enum RowStatus { Checking, Failed, On, Off }
+// no scan state for the engine, url asked, url pending, url failed, url in err, url in on
+pub struct ScanFacts { has_state: bool, asked: bool, pending: bool, failed: bool, err: bool, on: bool }
+
+pub fn row_status(f: ScanFacts) -> RowStatus {
+  if !f.has_state || !f.asked || f.pending { return RowStatus::Checking; }
+  if f.failed || f.err { return RowStatus::Failed; }
+  if f.on { return RowStatus::On; }
+  return RowStatus::Off;
+}
+
+// ---------------------------------------------------------------- serverName 120
+pub enum Product { Ollama, LmStudio, LlamaCpp, Vllm, Jan, Sglang, KoboldCpp, TgWebui, Lemonade }
+pub enum ServerName { Known(product: Product), Unknown, Host }
+// parsed: `new URL` succeeded; loopback: thisComputer(url); product: productOf(baseUrl), None when unknown
+pub struct HostFacts { parsed: bool, loopback: bool, product: Option<Product> }
+
+pub fn server_name(f: HostFacts) -> ServerName {
+  if !f.parsed { return ServerName::Unknown; }
+  if !f.loopback { return ServerName::Host; }
+  match f.product {
+    None => { return ServerName::Unknown; },
+    Some(p) => { return ServerName::Known(p); }
+  }
+}
+
+// ---------------------------------------------------------------- selectedRow 128
+pub struct RowFacts { engine: Engine, account: String, status: RowStatus }
+// an enum payload can only be i64 / u64 on rs/rust and only i64 on rs/llvm (u32 payloads: P11): GAPS row LMAPRS-G2
+pub enum SelectedRow { NoRow, At(index: i64) }
+
+fn text_eq(a: str, b: str) -> bool { return string_eq(a, b); }
+
+// the account text is lent straight from the Vec element (R-6d-3b): no copy
+fn same_key(rows: Vec<RowFacts>, i: usize, engine: Engine, account: str) -> bool
+  requires i < len(rows)
+{
+  return vec_get::<RowFacts>(rows, i).engine == engine && text_eq(vec_get::<RowFacts>(rows, i).account, account);
+}
+
+// `picked` (engine + id of the row the user picked) and `own` (the chat's engine + account) are split into an engine and an
+// `Option<String>` account: an `Option<record>` entry param is refused (GAPS row, R-6p-21).
+pub fn selected_row(rows: Vec<RowFacts>, picked_engine: Engine, picked: Option<String>, own_engine: Engine, own: Option<String>) -> SelectedRow
+  requires len(rows) <= 100000
+{
+  match picked {
+    None => {},
+    Some(id) => {
+      let mut i: usize = 0;
+      while i < usize(len(rows))
+        invariant i <= len(rows)
+        decreases len(rows) - i64(i)
+      {
+        if same_key(rows, i, picked_engine, id) { return SelectedRow::At(i64(i)); }
+        i = i + 1;
+      }
+    }
+  }
+  match own {
+    None => {},
+    Some(id) => {
+      let mut i: usize = 0;
+      while i < usize(len(rows))
+        invariant i <= len(rows)
+        decreases len(rows) - i64(i)
+      {
+        if same_key(rows, i, own_engine, id) { return SelectedRow::At(i64(i)); }
+        i = i + 1;
+      }
+    }
+  }
+  let mut j: usize = 0;
+  while j < usize(len(rows))
+    invariant j <= len(rows)
+    decreases len(rows) - i64(j)
+  {
+    if vec_get::<RowFacts>(rows, j).status == RowStatus::On { return SelectedRow::At(i64(j)); }
+    j = j + 1;
+  }
+  if len(rows) > 0 { return SelectedRow::At(i64(0)); }
+  return SelectedRow::NoRow;
+}
+
+fn copy_of(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+// ---------------------------------------------------------------- idResolver 140
+pub struct Item { label: String, id: String }
+
+// first item with that label wins; else the name when it is one of the ids; else none
+pub fn resolve_id(items: Vec<Item>, name: str) -> Option<String> ! alloc
+  requires len(items) <= 100000 && len(name) <= 1073741824
+{
+  let mut i: usize = 0;
+  while i < usize(len(items))
+    invariant i <= len(items)
+    decreases len(items) - i64(i)
+  {
+    if text_eq(vec_get::<Item>(items, i).label, name) { return Some(copy_of(vec_get::<Item>(items, i).id)); }
+    i = i + 1;
+  }
+  let mut j: usize = 0;
+  while j < usize(len(items))
+    invariant j <= len(items)
+    decreases len(items) - i64(j)
+  {
+    if text_eq(vec_get::<Item>(items, j).id, name) { return Some(copy_of(name)); }
+    j = j + 1;
+  }
+  return None;
+}
+
+// ---------------------------------------------------------------- modelNames 148
+pub fn model_names(status: RowStatus, on: Vec<String>) -> Vec<String> ! alloc
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if status != RowStatus::On { return move out; }
+  let mut i: i64 = 0;
+  while i < len(on)
+    invariant 0 <= i && i <= len(on) && len(out) <= i
+    decreases len(on) - i
+  {
+    out = vec_push::<String>(move out, copy_of(vec_get::<String>(on, i)));
+    i = i + 1;
+  }
+  return move out;
+}

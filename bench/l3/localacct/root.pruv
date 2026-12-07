@@ -1,0 +1,462 @@
+// LMAP-RR: Lair c324aeda src/renderer/accounts-local.ts, the pure parts: productOf (table lookup via the copied
+// `product_of` of bench/l3/localmodelin), serverNames, parseNames, toggleModelText, localChoice, localDefaultName,
+// localAccountUrls, the startRows batch cut and rowStatus. Hand Rust (hand/localacct.rs) has the same structure.
+// Text is UTF-8; `trim()` / `toLowerCase()` are ASCII here (KD rows). The host keeps URL parsing, i18n text, HTML,
+// the scan IPC and the forms / rowScans maps.
+
+pub const TEXT_LIMIT: i64 = 1073741824;
+
+pub fn scan_max_urls() -> i64
+  ensures result == 16
+{ return 16; }
+
+fn eq_fold(s: str, lit: str) -> bool
+  ensures result ==> len(s) == len(lit)
+{
+    if len(s) != len(lit) { return false; }
+    let mut i: i64 = 0;
+    while i < len(s)
+      invariant 0 <= i && i <= len(s) && len(s) == len(lit)
+      decreases len(s) - i
+    {
+        let b: i64 = s[i];
+        let mut f: i64 = b;
+        if b >= 65 && b <= 90 { f = b + 32; }
+        if f != lit[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn port_number(p: str) -> i64
+  ensures -1 <= result && result <= 99999
+  ensures len(p) == 0 || len(p) > 5 ==> result == -1
+  ensures result >= 0 ==> len(p) <= 5
+  ensures result >= 1000 ==> len(p) >= 4
+{
+    if len(p) == 0 || len(p) > 5 { return -1; }
+    if len(p) > 1 && p[0] == 48 { return -1; }
+    let mut v: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(p)
+      invariant 0 <= i && i <= len(p) && len(p) <= 5 && 0 <= v && v < 100000
+      invariant i == 0 ==> v == 0
+      invariant i <= 1 ==> v < 10
+      invariant i <= 2 ==> v < 100
+      invariant i <= 3 ==> v < 1000
+      invariant i <= 4 ==> v < 10000
+      decreases len(p) - i
+    {
+        let c: i64 = p[i];
+        if c < 48 || c > 57 { return -1; }
+        v = v * 10 + (c - 48);
+        i = i + 1;
+    }
+    return v;
+}
+
+pub fn product_of(host: str, path: str, port: str) -> i64
+  ensures 0 <= result && result <= 9
+  ensures len(path) != 1 ==> result == 0
+  ensures result >= 1 ==> path[0] == 47 && len(port) >= 4 && len(port) <= 5
+  ensures len(port) == 0 || len(port) > 5 ==> result == 0
+{
+    let loopback: bool = eq_fold(host, "localhost") || eq_fold(host, "127.0.0.1") || eq_fold(host, "[::1]") || eq_fold(host, "::1");
+    if !loopback { return 0; }
+    if !(len(path) == 1 && path[0] == 47) { return 0; }
+    let v: i64 = port_number(port);
+    if v == 11434 { return 1; }
+    if v == 1234 { return 2; }
+    if v == 9931 { return 3; }
+    if v == 8000 { return 4; }
+    if v == 1337 { return 5; }
+    if v == 30000 { return 6; }
+    if v == 5001 { return 7; }
+    if v == 5000 { return 8; }
+    if v == 13305 { return 9; }
+    return 0;
+}
+
+// ---------------------------------------------------------------- productOf wrapper (productOf 34)
+pub enum LocalProduct { Ollama, LmStudio, LlamaCpp, Vllm, Jan, Sglang, KoboldCpp, TgWebui, Lemonade }
+
+// `host` is `url.hostname` and `port` is `url.port` of the parsed URL (path "/" like the Lair table lookup); the code of the
+// copied `product_of` (LMAP-MX, i64 code 0 = none) is turned into the enum at this one spot.
+pub fn product_kind(host: str, port: str) -> Option<LocalProduct> {
+  let code: i64 = product_of(host, "/", port);
+  if code == 1 { return Some::<LocalProduct>(LocalProduct::Ollama); }
+  if code == 2 { return Some::<LocalProduct>(LocalProduct::LmStudio); }
+  if code == 3 { return Some::<LocalProduct>(LocalProduct::LlamaCpp); }
+  if code == 4 { return Some::<LocalProduct>(LocalProduct::Vllm); }
+  if code == 5 { return Some::<LocalProduct>(LocalProduct::Jan); }
+  if code == 6 { return Some::<LocalProduct>(LocalProduct::Sglang); }
+  if code == 7 { return Some::<LocalProduct>(LocalProduct::KoboldCpp); }
+  if code == 8 { return Some::<LocalProduct>(LocalProduct::TgWebui); }
+  if code == 9 { return Some::<LocalProduct>(LocalProduct::Lemonade); }
+  return None::<LocalProduct>;
+}
+
+// ---------------------------------------------------------------- serverNames 40
+// Unknown is `product === undefined` (an Option<enum> field in a Vec record is refused on rs/llvm: GAPS row)
+pub enum ProductKey { Unknown, Ollama, LmStudio, LlamaCpp, Vllm, Jan, Sglang, KoboldCpp, TgWebui, Lemonade }
+pub struct Server { product: ProductKey }
+// n = 0 and numbered = false: the name stays as is; numbered: the name gets " n"
+pub struct NameSuffix { numbered: bool, n: u32 }
+
+pub fn name_suffixes(servers: Vec<Server>) -> Vec<NameSuffix> ! alloc
+  requires len(servers) <= 4096
+{
+  let mut out: Vec<NameSuffix> = vec_new::<NameSuffix>();
+  let mut i: usize = 0;
+  while i < usize(len(servers))
+    invariant i <= len(servers) && len(out) == i64(i)
+    decreases len(servers) - i64(i)
+  {
+    let me: ref Server = vec_get::<Server>(servers, i);
+    let mut total: i64 = 0;
+    let mut before: i64 = 0;
+    let mut j: usize = 0;
+    while j < usize(len(servers))
+      invariant j <= len(servers) && 0 <= before && before <= total && total <= i64(j)
+      decreases len(servers) - i64(j)
+    {
+      let other: ref Server = vec_get::<Server>(servers, j);
+      if other.product == me.product {
+        total = total + 1;
+        if j < i { before = before + 1; }
+      }
+      j = j + 1;
+    }
+    out = vec_push::<NameSuffix>(move out, NameSuffix { numbered: total >= 2, n: if total >= 2 { u32(before + 1) } else { 0 } });
+    i = i + 1;
+  }
+  return move out;
+}
+fn seek_byte(s: str, b: i64, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(s)
+  ensures from <= result && result <= to
+  ensures result < to ==> s[result] == b
+  ensures forall j in from..result: s[j] != b
+{
+    let mut i: i64 = from;
+    while i < to && s[i] != b
+      invariant from <= i && i <= to
+      invariant forall j in from..i: s[j] != b
+      decreases to - i
+    {
+        i = i + 1;
+    }
+    return i;
+}
+
+// ---------------------------------------------------------------- shared small fns
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn trim_from(s: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+{
+  let mut i: i64 = lo;
+  while i < hi && is_space(s[i])
+    invariant lo <= i && i <= hi
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn trim_to(s: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures lo <= result && result <= hi
+{
+  let mut i: i64 = hi;
+  while i > lo && is_space(s[i - 1])
+    invariant lo <= i && i <= hi
+    decreases i - lo
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+fn listed(names: Vec<String>, name: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if string_eq(vec_get::<String>(names, i), name) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- parseNames 51 / toggleModelText 58
+fn parse_list(text: str) -> Vec<String> ! alloc
+  requires len(text) < TEXT_LIMIT
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let n: i64 = len(text);
+  let mut start: i64 = 0;
+  while start <= n
+    invariant 0 <= start && start <= n + 1 && len(out) <= start
+    decreases n + 1 - start
+  {
+    let k: i64 = seek_byte(text, 10, start, n);
+    let lo: i64 = trim_from(text, start, k);
+    let hi: i64 = trim_to(text, lo, k);
+    if hi > lo && is_char_boundary(text, lo) && is_char_boundary(text, hi) {
+      if !listed(out, subview(text, lo, hi)) {
+        out = vec_push::<String>(move out, string_from(subview(text, lo, hi)));
+      }
+    }
+    start = k + 1;
+  }
+  return move out;
+}
+
+pub fn parse_names(text: str) -> Vec<String> ! alloc
+  requires len(text) < TEXT_LIMIT
+{
+  return parse_list(text);
+}
+
+// room guard: a result that would reach TEXT_LIMIT is cut (never reached below 1 GiB; mirrored in hand)
+fn push_name(take out: String, name: str) -> String ! alloc
+  requires len(out) < TEXT_LIMIT
+  ensures len(result) < TEXT_LIMIT
+{
+  if len(name) < TEXT_LIMIT && len(out) + len(name) < TEXT_LIMIT { return string_push_str(move out, name); }
+  return move out;
+}
+
+pub fn toggle_model_text(text: str, name: str, on: bool) -> String ! alloc
+  requires len(text) < TEXT_LIMIT && len(name) < TEXT_LIMIT
+{
+  let names: Vec<String> = parse_list(text);
+  let mut out: String = string_with_capacity(len(text) + len(name) + 1);
+  let mut kept: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && 0 <= kept && kept <= i && len(out) < TEXT_LIMIT
+    decreases len(names) - i
+  {
+    if !string_eq(vec_get::<String>(names, i), name) {
+      if kept > 0 { out = push_name(move out, "\n"); }
+      out = push_name(move out, vec_get::<String>(names, i));
+      kept = kept + 1;
+    }
+    i = i + 1;
+  }
+  if on {
+    if kept > 0 { out = push_name(move out, "\n"); }
+    out = push_name(move out, name);
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- localChoice 163
+pub enum ChoiceError { PickServer, LoadFirst, PickModel }
+// the form facts the host reads from `forms.get(engine)`: form exists and phase ready and pick set (`ready`), the server
+// `formServer(form)` found, the pick is the manual one, `form.manual.typed === typedUrl.trim()`
+pub struct FormFacts { ready: bool, has_server: bool, manual: bool, typed_same: bool }
+
+fn any_picked(models: Vec<String>, picked: Vec<String>) -> bool {
+  let mut i: i64 = 0;
+  while i < len(models)
+    invariant 0 <= i && i <= len(models)
+    decreases len(models) - i
+  {
+    if listed(picked, vec_get::<String>(models, i)) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// None = the choice is valid (the host then reads `picked_models`)
+pub fn local_choice(f: FormFacts, models: Vec<String>, picked: Vec<String>) -> Option<ChoiceError> {
+  if !f.ready { return Some::<ChoiceError>(ChoiceError::PickServer); }
+  if !f.has_server {
+    if f.manual { return Some::<ChoiceError>(ChoiceError::LoadFirst); }
+    return Some::<ChoiceError>(ChoiceError::PickServer);
+  }
+  if f.manual && !f.typed_same { return Some::<ChoiceError>(ChoiceError::LoadFirst); }
+  if !any_picked(models, picked) { return Some::<ChoiceError>(ChoiceError::PickModel); }
+  return None::<ChoiceError>;
+}
+
+fn copy_of(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+// `server.models.filter(name => form.picked.has(name))`: the models in server order
+pub fn picked_models(models: Vec<String>, picked: Vec<String>) -> Vec<String> ! alloc
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(models)
+    invariant 0 <= i && i <= len(models) && len(out) <= i
+    decreases len(models) - i
+  {
+    if listed(picked, vec_get::<String>(models, i)) {
+      out = vec_push::<String>(move out, copy_of(vec_get::<String>(models, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn num_len(n: i64) -> i64
+  requires 0 <= n && n <= 1000000000
+  ensures 0 <= result && result <= 10
+  ensures n > 0 ==> result >= 1
+{
+    let mut d: i64 = 0;
+    let mut m: i64 = n;
+    while m > 0
+      invariant 0 <= m && m <= n && 0 <= d && d <= 10
+      invariant d > 0 || m == n
+      invariant d >= 1 ==> m <= 100000000
+      invariant d >= 2 ==> m <= 10000000
+      invariant d >= 3 ==> m <= 1000000
+      invariant d >= 4 ==> m <= 100000
+      invariant d >= 5 ==> m <= 10000
+      invariant d >= 6 ==> m <= 1000
+      invariant d >= 7 ==> m <= 100
+      invariant d >= 8 ==> m <= 10
+      invariant d >= 9 ==> m <= 1
+      invariant d >= 10 ==> m <= 0
+      decreases m
+    {
+        d = d + 1;
+        m = m / 10;
+    }
+    return d;
+}
+
+// ---------------------------------------------------------------- localDefaultName 175
+// `t` is a taken name (the host passes them lowercased); the candidate is `base` (n = 1) or `base n`, base lowercased ASCII-only.
+fn cand_is(t: str, base: str, n: i64) -> bool
+  requires 1 <= n && n <= 1000000000
+{
+  let mut tail: i64 = 0;
+  if n >= 2 { tail = 1 + num_len(n); }
+  if len(t) != len(base) + tail { return false; }
+  let mut i: i64 = 0;
+  while i < len(base)
+    invariant 0 <= i && i <= len(base) && len(t) == len(base) + tail
+    decreases len(base) - i
+  {
+    let b: i64 = base[i];
+    let mut f: i64 = b;
+    if b >= 65 && b <= 90 { f = b + 32; }
+    if t[i] != f { return false; }
+    i = i + 1;
+  }
+  if n >= 2 {
+    let dl: i64 = tail - 1;
+    let mut c: i64 = 0;
+    let mut m: i64 = n;
+    while c < dl
+      invariant 0 <= c && c <= dl && 1 <= dl && 0 <= m && len(t) == len(base) + 1 + dl
+      decreases dl - c
+    {
+      if t[len(t) - 1 - c] != 48 + m % 10 { return false; }
+      m = m / 10;
+      c = c + 1;
+    }
+    if t[len(t) - 1 - dl] != 32 { return false; }
+  }
+  return true;
+}
+
+fn taken_has(taken: Vec<String>, base: str, n: i64) -> bool
+  requires 1 <= n && n <= 1000000000
+{
+  let mut i: i64 = 0;
+  while i < len(taken)
+    invariant 0 <= i && i <= len(taken)
+    decreases len(taken) - i
+  {
+    if cand_is(vec_get::<String>(taken, i), base, n) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// The first n >= 1 whose name is free. TS loops without end when every name is taken; the answer is always within
+// len(taken) + 1, so the loop is bounded there (pigeonhole).
+pub fn default_name_index(base: str, taken: Vec<String>) -> u32
+  requires len(taken) <= 100000
+{
+  let mut n: i64 = 1;
+  while n <= len(taken)
+    invariant 1 <= n && n <= len(taken) + 1
+    decreases len(taken) + 1 - n
+  {
+    if !taken_has(taken, base, n) { return u32(n); }
+    n = n + 1;
+  }
+  return u32(len(taken) + 1);
+}
+
+// ---------------------------------------------------------------- localAccountUrls 232
+pub struct AccountUrl { local: bool, base_url: String }
+
+pub fn account_urls(rows: Vec<AccountUrl>) -> Vec<String> ! alloc
+  requires len(rows) <= 100000
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < usize(len(rows))
+    invariant i <= len(rows) && len(out) <= i64(i)
+    decreases len(rows) - i64(i)
+  {
+    let r: ref AccountUrl = vec_get::<AccountUrl>(rows, i);
+    if r.local && len(r.base_url) > 0 {
+      // the url text is lent straight from the Vec element (R-6d-3b): no copy for the lookup, one copy for the push
+      if !listed(out, vec_get::<AccountUrl>(rows, i).base_url) {
+        out = vec_push::<String>(move out, copy_of(vec_get::<AccountUrl>(rows, i).base_url));
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- startRows 238: `urls.filter(url => !asked.has(url)).slice(0, max)`
+pub fn scan_batch(urls: Vec<String>, asked: Vec<String>, max: u32) -> Vec<String> ! alloc
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(urls) && len(out) < i64(max)
+    invariant 0 <= i && i <= len(urls) && len(out) <= i
+    decreases len(urls) - i
+  {
+    if !listed(asked, vec_get::<String>(urls, i)) {
+      out = vec_push::<String>(move out, copy_of(vec_get::<String>(urls, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- rowStatus 285
+pub enum RowStatus { Checking, On, Off, Unknown }
+// no scan state yet, url pending, url asked, url failed, url in err, url in on
+pub struct RowFacts { has_state: bool, pending: bool, asked: bool, failed: bool, err: bool, on: bool }
+
+pub fn row_status(f: RowFacts) -> RowStatus {
+  if !f.has_state || f.pending || !f.asked { return RowStatus::Checking; }
+  if f.failed || f.err { return RowStatus::Unknown; }
+  if f.on { return RowStatus::On; }
+  return RowStatus::Off;
+}

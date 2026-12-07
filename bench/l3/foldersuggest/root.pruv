@@ -1,0 +1,251 @@
+// LMAP-RT: Lair c324aeda src/renderer/start-suggest.ts, the pure parts: baseName, norm, setSuggestions (dedup by norm key,
+// newest first, cut to max), entries (drop registered paths), suggestKey. Hand Rust (hand/foldersuggest.rs) has the same
+// structure except the sort (GAPS row: no sort_by) and the merge entry shape (LMAPRT-G2: one joined Vec on rs/llvm). Text is UTF-8; lowercase is ASCII here (KD, LMAPRB-P2).
+// The host keeps localStorage, Date.parse (stamps arrive as Option<i64> ms), app.snapshot, IPC, menus, DOM, uiLanguage().
+
+pub const TEXT_LIMIT: i64 = 1073741824;
+
+fn is_sep(b: i64) -> bool { return b == 47 || b == 92; }
+
+fn is_letter(b: i64) -> bool { return (b >= 97 && b <= 122) || (b >= 65 && b <= 90); }
+
+// /^([a-z]:|\\\\|\/\/)/i : a drive letter and a colon, two backslashes or two slashes
+fn is_windows(path: str) -> bool {
+  if len(path) < 2 { return false; }
+  let a: i64 = path[0];
+  let b: i64 = path[1];
+  return (is_letter(a) && b == 58) || (a == 92 && b == 92) || (a == 47 && b == 47);
+}
+
+fn copy_of(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+// ---------------------------------------------------------------- baseName 55
+// the last non-empty part split on / or \ ; the whole path when there is none
+pub fn base_name(path: str) -> String ! alloc
+{
+  let mut end: i64 = len(path);
+  while end > 0 && is_sep(path[end - 1])
+    invariant 0 <= end && end <= len(path)
+    decreases end
+  {
+    end = end - 1;
+  }
+  if end == 0 { return copy_of(path); }
+  let mut start: i64 = end;
+  while start > 0 && !is_sep(path[start - 1])
+    invariant 0 <= start && start <= end && end <= len(path)
+    decreases start
+  {
+    start = start - 1;
+  }
+  if is_char_boundary(path, start) && is_char_boundary(path, end) { return copy_of(subview(path, start, end)); }
+  return copy_of(path);
+}
+
+// ---------------------------------------------------------------- norm 62
+// room guard: a result that would reach TEXT_LIMIT is cut (never reached below 1 GiB; mirrored in hand)
+fn push_text(take out: String, s: str) -> String ! alloc
+  requires len(out) < TEXT_LIMIT
+  ensures len(result) < TEXT_LIMIT
+{
+  if len(s) < TEXT_LIMIT && len(out) + len(s) < TEXT_LIMIT { return string_push_str(move out, s); }
+  return move out;
+}
+
+fn push_ascii(take out: String, c: i64) -> String ! alloc
+  requires len(out) < TEXT_LIMIT && 0 <= c && c < 128
+  ensures len(result) < TEXT_LIMIT
+{
+  if len(out) + 4 < TEXT_LIMIT { return string_push_char(move out, c); }
+  return move out;
+}
+
+// drive / UNC paths: backslash to slash, trailing slashes off (the whole text when that empties it), ASCII lowercase;
+// other paths: trailing slashes off only (the whole text when that empties it)
+pub fn norm_key(path: str) -> String ! alloc
+{
+  let win: bool = is_windows(path);
+  let mut end: i64 = len(path);
+  while end > 0 && (path[end - 1] == 47 || (win && path[end - 1] == 92))
+    invariant 0 <= end && end <= len(path)
+    decreases end
+  {
+    end = end - 1;
+  }
+  if end == 0 { end = len(path); }
+  if !win {
+    if is_char_boundary(path, end) { return copy_of(subview(path, 0, end)); }
+    return copy_of(path);
+  }
+  let mut out: String = string_with_capacity(end);
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < end
+    invariant 0 <= run && run <= i && i <= end && end <= len(path) && len(out) < TEXT_LIMIT
+    decreases end - i
+  {
+    let b: i64 = path[i];
+    if b == 92 || (b >= 65 && b <= 90) {
+      if i > run && is_char_boundary(path, run) && is_char_boundary(path, i) {
+        out = push_text(move out, subview(path, run, i));
+      }
+      if b == 92 { out = push_ascii(move out, 47); } else { out = push_ascii(move out, b + 32); }
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  if end > run && is_char_boundary(path, run) && is_char_boundary(path, end) {
+    out = push_text(move out, subview(path, run, end));
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- setSuggestions 76
+// stamp: Date.parse ms; none (no date / bad date) is -Infinity and sorts last
+pub struct SuggestRow { folder: String, stamp: Option<i64> }
+// the kept item's index into rows ++ folders (`Vec<u32>` results are refused: a one-field record)
+pub struct Kept { index: u32 }
+
+fn listed(names: Vec<String>, name: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if string_eq(vec_get::<String>(names, i), name) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn stamp_at(rows: Vec<SuggestRow>, at: i64) -> Option<i64> {
+  if at >= 0 && at < len(rows) { return vec_get::<SuggestRow>(rows, at).stamp; }
+  return None;
+}
+
+// a is strictly newer than b (none is -Infinity; two nones tie)
+fn newer(a: Option<i64>, b: Option<i64>) -> bool {
+  match a {
+    None => { return false; },
+    Some(x) => {
+      match b {
+        None => { return true; },
+        Some(y) => { return x > y; }
+      }
+    }
+  }
+}
+
+// stable insertion of `index` into `order` (newest first; an equal stamp stays behind the earlier item)
+fn place(take order: Vec<i64>, rows: Vec<SuggestRow>, index: i64) -> Vec<i64> ! alloc
+  requires 0 <= index && index < 200000 && len(order) < 200000
+  requires forall j in 0..len(order): 0 <= order[j] && order[j] < 200000
+  ensures len(result) == len(order) + 1
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] < 200000
+{
+  let limit: i64 = len(order);
+  let mut at: i64 = limit;
+  let mut sorted: Vec<i64> = vec_push::<i64>(move order, index);
+  while at > 0
+    invariant 0 <= at && at <= limit && len(sorted) == limit + 1
+    invariant forall j in 0..len(sorted): 0 <= sorted[j] && sorted[j] < 200000
+    decreases at
+  {
+    let previous: i64 = vec_get::<i64>(sorted, at - 1);
+    if !newer(stamp_at(rows, index), stamp_at(rows, previous)) { return move sorted; }
+    let prior_at: i64 = replace(inout sorted[at], previous);
+    let prior_previous: i64 = replace(inout sorted[at - 1], index);
+    at = at - 1;
+  }
+  return move sorted;
+}
+
+// llvm entry gap (LMAPRT-G2): a Vec<record> param next to a Vec<String> param emits a duplicate `%c0.<name>.p` in the
+// ABI wrapper, so the entry takes one Vec<SuggestRow>: rows [0, split) are the work lines, rows [split, len) are the
+// cached folders (stamp none). The kept index is the index into this vector (= rows ++ folders).
+pub fn merge_suggestions(all: Vec<SuggestRow>, split: u32, max: u32) -> Vec<Kept> ! alloc
+  requires len(all) <= 200000 && i64(split) <= len(all)
+{
+  let mut keys: Vec<String> = vec_new::<String>();
+  let mut order: Vec<i64> = vec_new::<i64>();
+  let mut i: i64 = 0;
+  while i < len(all)
+    invariant 0 <= i && i <= len(all) && len(keys) == len(order) && len(order) <= i
+    invariant forall j in 0..len(order): 0 <= order[j] && order[j] < 200000
+    decreases len(all) - i
+  {
+    let key: String = norm_key(vec_get::<SuggestRow>(all, i).folder);
+    if !listed(keys, key) {
+      keys = vec_push::<String>(move keys, move key);
+      order = place(move order, all, i);
+    }
+    i = i + 1;
+  }
+  let mut out: Vec<Kept> = vec_new::<Kept>();
+  let mut k: i64 = 0;
+  while k < len(order) && k < i64(max)
+    invariant 0 <= k && k <= len(order) && len(out) == k
+    invariant forall j in 0..len(order): 0 <= order[j] && order[j] < 200000
+    decreases len(order) - k
+  {
+    out = vec_push::<Kept>(move out, Kept { index: u32(vec_get::<i64>(order, k)) });
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- entries 98
+// the folders whose norm key is not the norm key of a registered project path or the workspace path
+pub fn visible_rows(folders: Vec<String>, registered: Vec<String>) -> Vec<Kept> ! alloc
+  requires len(folders) <= 100000 && len(registered) <= 100000
+{
+  let mut skip: Vec<String> = vec_new::<String>();
+  let mut r: i64 = 0;
+  while r < len(registered)
+    invariant 0 <= r && r <= len(registered) && len(skip) <= r
+    decreases len(registered) - r
+  {
+    skip = vec_push::<String>(move skip, norm_key(vec_get::<String>(registered, r)));
+    r = r + 1;
+  }
+  let mut out: Vec<Kept> = vec_new::<Kept>();
+  let mut i: i64 = 0;
+  while i < len(folders)
+    invariant 0 <= i && i <= len(folders) && len(out) <= i
+    decreases len(folders) - i
+  {
+    let key: String = norm_key(vec_get::<String>(folders, i));
+    if !listed(skip, key) {
+      out = vec_push::<Kept>(move out, Kept { index: u32(i) });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- suggestKey 110
+pub struct KeyRow { key: String, on: bool, error: bool }
+
+// `key:on:error` pieces joined with commas (the language prefix and the empty-list case stay with the host)
+pub fn suggest_key(rows: Vec<KeyRow>) -> String ! alloc
+  requires len(rows) <= 100000
+{
+  let mut out: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(rows)
+    invariant 0 <= i && i <= len(rows) && len(out) < TEXT_LIMIT
+    decreases len(rows) - i
+  {
+    if i > 0 { out = push_text(move out, ","); }
+    out = push_text(move out, vec_get::<KeyRow>(rows, i).key);
+    if vec_get::<KeyRow>(rows, i).on { out = push_text(move out, ":1:"); } else { out = push_text(move out, ":0:"); }
+    if vec_get::<KeyRow>(rows, i).error { out = push_text(move out, "x"); }
+    i = i + 1;
+  }
+  return move out;
+}
