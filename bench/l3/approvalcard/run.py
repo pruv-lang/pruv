@@ -251,7 +251,14 @@ def ratio(hand, pruv):
 
 
 def smoke_sample(executable, cell, lane, rounds):
-    return tuple(map(int, run([executable, "perf", cell, lane, rounds]).stdout.split()))
+    command = [executable, "perf", cell, lane, rounds]
+    if RSS:
+        command = ["/usr/bin/time", "-v", *command]
+    result = run(command)
+    if RSS:
+        rss = [l.split()[-1] for l in result.stderr.splitlines() if "Maximum resident" in l]
+        print(f"{cell} {lane}: max RSS {rss[0]} KB", flush=True)
+    return tuple(map(int, result.stdout.split()))
 
 
 def perf_mode(scratch, rounds, selected_backend, selected_cell, selected_lane):
@@ -279,6 +286,9 @@ def perf_mode(scratch, rounds, selected_backend, selected_cell, selected_lane):
                   f"memory={ratio(h_alloc, p_alloc)} ({h_alloc}/{p_alloc} allocs hand/Pruv)", flush=True)
 
 
+RSS = False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("cases", "mutants", "perf"))
@@ -287,8 +297,11 @@ def main():
     parser.add_argument("--backend", choices=("rust", "llvm"))
     parser.add_argument("--cell", choices=CELLS)
     parser.add_argument("--lane", choices=("hand", "pruv"))
+    parser.add_argument("--rss", action="store_true", help="measure the harness with GNU /usr/bin/time -v")
     args = parser.parse_args()
-    if args.mode != "perf" and any((args.backend, args.cell, args.lane)):
+    global RSS
+    RSS = args.rss
+    if args.mode != "perf" and any((args.backend, args.cell, args.lane, args.rss)):
         parser.error("--backend, --cell and --lane select perf runs")
     if args.lane and not (args.backend and args.cell):
         parser.error("--lane requires --backend and --cell")
