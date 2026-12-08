@@ -8,7 +8,8 @@ Lair commit `5144fa1c7`. The file's lines 8 to the end: `parseExecStart`, `seria
 
 `parse_exec_start`, `serialize_environment`, `service_path_value`, `render_unit`, `read_unit_text`, `read_linger`, `restarts`,
 `trimmed_or_unknown`, `linger_command`, `setup_steps`, `install_plan`, `install_steps`, `confirm_poll`, `uninstall_plan`, `service_sub`.
-Results are `Parsed{ok, words}` (not `Option<Vec<String>>`, LG-11), `UnitFile{present, data_dir, ok, words}` (`present`, not `exists`),
+`parse_exec_start` returns `Option<Vec<String>>` as hand Rust does (GAPFIX-11 / R-6f-23; it was `Parsed{ok, words}`).
+Results are `UnitFile{present, data_dir, ok, words}` (an `Option<Vec<String>>` record field is still GAPFIX7-C) (`present`, not `exists`),
 and enums (`Step`, `StepState`, `StepWhy`, `InstallStop`, `Linger`, `Sub`). Unit-less success is `Done`, not `Ok`.
 
 `serialize_exec_start`, `has_control` and `push_escaped` are copied unchanged from `bench/l3/textout` (see its README); they are not

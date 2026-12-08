@@ -1,6 +1,6 @@
 # Frame origin
 
-Lair 커밋 `5f14b25b`의 `src/desktop/browser/frames.ts`에서 틀(frame)의 출처 결정과 상자 기하를 추출한 벤치마크다. 직접 작성한 Rust와 Pruv 코어는 같은 구조를 쓴다: `Vec<FrameFacts>` 안의 부모 위치(`Option` 또는 `has_parent`), `usize` 위치, `Option` 결과, enum 결과.
+Lair 커밋 `5f14b25b`의 `src/desktop/browser/frames.ts`에서 틀(frame)의 출처 결정과 상자 기하를 추출한 벤치마크다. 직접 작성한 Rust와 Pruv 코어는 같은 구조를 쓴다: `Vec<FrameFacts>` 안의 부모 위치(`Option<u32>`), `usize` 위치, `Option` 결과, enum 결과.
 
 | 진입점 | 반환값 |
 |---|---|

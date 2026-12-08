@@ -93,7 +93,7 @@ fn language_match(lang: str, wanted: Language) -> bool {
     }
 }
 
-fn present(value: Option<i64>) -> bool
+fn present(value: Option<usize>) -> bool
   ensures result == is_some(value)
 {
     match value {
@@ -102,41 +102,41 @@ fn present(value: Option<i64>) -> bool
     }
 }
 
-pub fn pick_voice(voices: Vec<Voice>, setting: str, sentence: str) -> Option<i64>
+pub fn pick_voice(voices: Vec<Voice>, setting: str, sentence: str) -> Option<usize>
   requires len(voices) <= 1048576 && len(setting) <= 1048576 && len(sentence) <= 1048576
   ensures is_some(result) == (len(voices) > 0)
-  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(voices)
+  ensures is_some(result) ==> some_val(result) < len(voices)
 {
     let wanted: Language = language(sentence);
-    let mut first: Option<i64> = None;
-    let mut default_voice: Option<i64> = None;
-    let mut ordinary: Option<i64> = None;
-    let mut lang_first: Option<i64> = None;
-    let mut lang_default: Option<i64> = None;
-    let mut lang_ordinary: Option<i64> = None;
+    let mut first: Option<usize> = None;
+    let mut default_voice: Option<usize> = None;
+    let mut ordinary: Option<usize> = None;
+    let mut lang_first: Option<usize> = None;
+    let mut lang_default: Option<usize> = None;
+    let mut lang_ordinary: Option<usize> = None;
     let mut index: usize = 0;
     let end: usize = usize(len(voices));
     while index < end
       invariant index <= end && end == usize(len(voices))
       invariant is_some(first) == (index > 0)
-      invariant is_some(first) ==> 0 <= some_val(first) && some_val(first) < i64(index)
-      invariant is_some(ordinary) ==> 0 <= some_val(ordinary) && some_val(ordinary) < i64(index)
-      invariant is_some(default_voice) ==> 0 <= some_val(default_voice) && some_val(default_voice) < i64(index)
-      invariant is_some(lang_first) ==> 0 <= some_val(lang_first) && some_val(lang_first) < i64(index)
-      invariant is_some(lang_default) ==> 0 <= some_val(lang_default) && some_val(lang_default) < i64(index)
-      invariant is_some(lang_ordinary) ==> 0 <= some_val(lang_ordinary) && some_val(lang_ordinary) < i64(index)
+      invariant is_some(first) ==> some_val(first) < index
+      invariant is_some(ordinary) ==> some_val(ordinary) < index
+      invariant is_some(default_voice) ==> some_val(default_voice) < index
+      invariant is_some(lang_first) ==> some_val(lang_first) < index
+      invariant is_some(lang_default) ==> some_val(lang_default) < index
+      invariant is_some(lang_ordinary) ==> some_val(lang_ordinary) < index
       decreases end - index
     {
         let voice: ref Voice = vec_get::<Voice>(voices, index);
-        if !string_eq(setting, "auto") && string_eq(voice.uri, setting) { return Some(i64(index)); }
+        if !string_eq(setting, "auto") && string_eq(voice.uri, setting) { return Some(index); }
         let ordinary_name: bool = !novelty(voice.name);
-        if !present(first) { first = Some(i64(index)); }
-        if voice.default && !present(default_voice) { default_voice = Some(i64(index)); }
-        if ordinary_name && !present(ordinary) { ordinary = Some(i64(index)); }
+        if !present(first) { first = Some(index); }
+        if voice.default && !present(default_voice) { default_voice = Some(index); }
+        if ordinary_name && !present(ordinary) { ordinary = Some(index); }
         if language_match(voice.lang, wanted) {
-            if !present(lang_first) { lang_first = Some(i64(index)); }
-            if voice.default && !present(lang_default) { lang_default = Some(i64(index)); }
-            if ordinary_name && !present(lang_ordinary) { lang_ordinary = Some(i64(index)); }
+            if !present(lang_first) { lang_first = Some(index); }
+            if voice.default && !present(lang_default) { lang_default = Some(index); }
+            if ordinary_name && !present(lang_ordinary) { lang_ordinary = Some(index); }
         }
         index = index + 1;
     }

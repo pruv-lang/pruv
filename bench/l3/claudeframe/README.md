@@ -2,7 +2,7 @@
 
 Ported from Lair `5f14b25b`, `src/backend/claude-connection.ts`: line framing (lines 281-305), message classification (306-329), control requests (330-343), MCP reply decision (349-369) and the connection reuse decision (146-148). The JSON object/text test on lines 29-32 stays in the host.
 
-- `hand/claudeframe.rs` and `root.pruv` return the next LF position and the control-branch decisions as enums. Hand Rust walks bytes as u8 / usize, never i64 (LMAPHE-S1).
+- `hand/claudeframe.rs` and `root.pruv` return the next LF position as `Option<usize>` and the control-branch decisions as enums. Hand Rust walks bytes as u8 / usize, never i64 (LMAPHE-S1).
 - `harness.rs` keeps the tail of chunks that arrived in order and slices complete lines. It also checks the 8 MiB limit, read stop while closing, and the one-time last-line handling.
 - `judge.mjs` pins the listed source line ranges by SHA-256 and runs them as is. It compares the classification observed on a fake sink, pending table and writer with the Rust result.
 - `run.py` runs fixed-seed cases, mutants and a time / max-RSS smoke. LLVM linking uses `llvm_lto.bench_link_args`.

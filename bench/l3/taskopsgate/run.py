@@ -118,6 +118,7 @@ def build(root, backend, out):
                     encoding="utf-8")
     exe = out / "runner"
     cfg = ["--cfg", "pruv_guard"] if not (out / "root.pruv").exists() else []
+    cfg += ["--cfg", "pruv_llvm"] if llvm else []
     result = run([rustc, "--edition=2021", "-O", main, "-o", exe, *cfg, *link], check=False)
     if result.returncode:
         return None, result.stdout + result.stderr

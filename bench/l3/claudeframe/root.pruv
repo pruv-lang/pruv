@@ -1,10 +1,8 @@
-pub enum Newline { Absent, Found(index: u64) }
-
-fn next_newline(buf: str, from: usize) -> Newline
-    requires from <= usize(len(buf))
-    ensures result == Newline::Absent ==> (forall k in i64(from)..len(buf): buf[k] != 10)
-    ensures is_variant(result, Newline::Found) ==> (i64(from) <= i64(variant_field(result, Newline::Found, index)) && i64(variant_field(result, Newline::Found, index)) < len(buf) && buf[i64(variant_field(result, Newline::Found, index))] == 10)
-    ensures is_variant(result, Newline::Found) ==> (forall k in i64(from)..i64(variant_field(result, Newline::Found, index)): buf[k] != 10)
+pub fn next_newline(buf: str, from: usize) -> Option<usize>
+    requires from <= len(buf)
+    ensures !is_some(result) ==> (forall k in i64(from)..len(buf): buf[k] != 10)
+    ensures is_some(result) ==> (from <= some_val(result) && some_val(result) < len(buf) && buf[some_val(result)] == 10)
+    ensures is_some(result) ==> (forall k in i64(from)..i64(some_val(result)): buf[k] != 10)
 {
     let n: usize = usize(len(buf));
     let mut i: usize = from;
@@ -13,23 +11,10 @@ fn next_newline(buf: str, from: usize) -> Newline
         invariant forall k in i64(from)..i64(i): buf[k] != 10
         decreases n - i
     {
-        if buf[i] == 10 { return Newline::Found(u64(i)); }
+        if buf[i] == 10 { return Some(i); }
         i = i + 1;
     }
-    return Newline::Absent;
-}
-
-// Host ABI adapter. The scan itself uses usize and a tagged result.
-pub fn bench_newline(buf: str, from: i64) -> Option<i64>
-    requires 0 <= from && from <= len(buf)
-    ensures !is_some(result) ==> (forall k in from..len(buf): buf[k] != 10)
-    ensures is_some(result) ==> (from <= some_val(result) && some_val(result) < len(buf) && buf[some_val(result)] == 10)
-    ensures is_some(result) ==> (forall k in from..some_val(result): buf[k] != 10)
-{
-    match next_newline(buf, usize(from)) {
-        Newline::Absent => { return None; }
-        Newline::Found(index) => { return Some(i64(index)); }
-    }
+    return None;
 }
 
 pub enum Line { Request, Resolve, Reject, Init, InitAndForward, Forward, Ignore }
@@ -71,8 +56,7 @@ pub fn classify_line(kind: str, subtype: str, pending: bool, sink: bool) -> Line
 
 pub enum Request { Ignore, Forward, Deny, Mcp, Unsupported }
 
-pub fn control_request(id_units: i64, request: bool, subtype: str, sdk: bool, app_server: bool, sink: bool) -> Request
-    requires 0 <= id_units
+pub fn control_request(id_units: usize, request: bool, subtype: str, sdk: bool, app_server: bool, sink: bool) -> Request
     ensures (result == Request::Ignore) == (id_units == 0 || id_units > 200 || !request)
     ensures (result == Request::Forward) ==
         (id_units > 0 && id_units <= 200 && request && string_eq(subtype, "can_use_tool") && sink)

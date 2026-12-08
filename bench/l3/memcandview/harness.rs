@@ -8,8 +8,8 @@ mod api;
 
 #[cfg(pruv_llvm)]
 use api::pruv_elements::{
-    Blocked, BlockedValue, CandidateView, DecisionKind, EndTime, MemRow,
-    PruvOption as FieldOption, SkipFacts, SkipReason, SkipValue, TimeValue, ViewFacts,
+    Blocked, CandidateView, DecisionKind, EndTime, MemRow,
+    PruvOption as FieldOption, SkipFacts, SkipReason, TimeValue, ViewFacts,
 };
 #[cfg(pruv_llvm)]
 use api::{pruv_owned::PruvOwned, Scope};
@@ -99,10 +99,6 @@ fn view_out(view: CandidateView) -> String {
     let (blocked, edited, skipped) = (
         optional(view.blocked), optional(view.edited), optional(view.auto_skipped),
     );
-    #[cfg(not(hand_lane))]
-    let (blocked, edited, skipped) = (
-        blocked.map(|v| v.reason), edited.map(|v| v.kind), skipped.map(|v| v.reason),
-    );
     [
         display(view.state as u8),
         option_out(blocked, |v| display(v as u8)),
@@ -129,14 +125,10 @@ fn text_result(value: PruvOwned<u8>) -> String { text_out(&value) }
 fn text_result(value: String) -> String { text_out(&value) }
 
 #[cfg(pruv_llvm)]
-fn positions_out(values: PruvOwned<api::MatchPosition>) -> String {
-    values.as_slice().iter().map(|v| display(v.index)).collect::<Vec<_>>().join(",")
+fn positions_out(values: PruvOwned<u32>) -> String {
+    values.as_slice().iter().map(display).collect::<Vec<_>>().join(",")
 }
-#[cfg(all(not(pruv_llvm), not(hand_lane)))]
-fn positions_out(values: Vec<MatchPosition>) -> String {
-    values.iter().map(|v| display(v.index)).collect::<Vec<_>>().join(",")
-}
-#[cfg(hand_lane)]
+#[cfg(not(pruv_llvm))]
 fn positions_out(values: Vec<u32>) -> String {
     values.iter().map(display).collect::<Vec<_>>().join(",")
 }
@@ -226,8 +218,6 @@ fn prepare(line: &str) -> Call {
         }
         "candidate_state" => {
             let blocked = blocked(read());
-            #[cfg(not(hand_lane))]
-            let blocked = blocked.map(|reason| BlockedValue { reason });
             let blocked = field(blocked);
             let decision = decision(read());
             let rule = flag(read());
@@ -243,8 +233,6 @@ fn prepare(line: &str) -> Call {
             let similar_end = field(time(read()));
             let auto_save = flag(read());
             let skipped = skipped(read());
-            #[cfg(not(hand_lane))]
-            let skipped = skipped.map(|reason| SkipValue { reason });
             let skipped = field(skipped);
             let next_expiry = field(time(read()));
             let facts = ViewFacts {

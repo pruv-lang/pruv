@@ -16,7 +16,7 @@ Host side (not ported): the cache text itself (kept by the host under the key; t
 
 Redesign: `Map` insertion-order LRU -> `Vec` oldest first with a compaction cut; the `SHELL_WRAP` regex -> a hand byte matcher (UTF-8 whitespace table), checked against the regex itself in Node; `text.length` UTF-16 -> units counted from UTF-8; `best.splice` -> bounded insertion in a 3-long Vec; `Record<string, number>` counts -> Vec by kind index; DOM flush -> `RunRow` records.
 
-Shape differences from hand Rust (GAPS `LMAPRY-G1`, `LMAPRY-G2`, `LMAPRY-G3`): see the rows. In short, `ref [u8]` is not a parameter (helpers take `str`), counts and auto-read use `Vec<i64>` (hand `Vec<u32>` / `Vec<usize>`), no vec insert / repeat, `find_key` returns `Option<i64>`.
+Shape differences from hand Rust (GAPS `LMAPRY-G1`, `LMAPRY-G3`; `LMAPRY-G2` re-ported to `Vec<u32>` / `Vec<usize>` in REPORT-1): see the rows. In short, `ref [u8]` is not a parameter (helpers take `str`), no vec insert / repeat, `find_key` returns `Option<i64>`.
 
 ## Run
 

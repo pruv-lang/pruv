@@ -62,14 +62,32 @@ fn hand_frames(packets: &[Packet]) -> Vec<hand::FrameFacts> {
 
 // Entry param: `&Vec<FrameFacts>` on rs/rust, `&PruvOwned<FrameFacts>` on rs/llvm (run.py passes --cfg pruv_llvm).
 #[cfg(not(pruv_llvm))]
-type SolFrames = Vec<sol::FrameFacts>;
+use sol::FrameFacts as SolFacts;
 #[cfg(pruv_llvm)]
-type SolFrames = sol::pruv_owned::PruvOwned<sol::FrameFacts>;
+use sol::pruv_elements::FrameFacts as SolFacts;
+#[cfg(not(pruv_llvm))]
+type SolFrames = Vec<SolFacts>;
+#[cfg(pruv_llvm)]
+type SolFrames = sol::pruv_owned::PruvOwned<SolFacts>;
+
+// rs/llvm returns the narrow Option as PruvOption.
+#[cfg(not(pruv_llvm))]
+fn port_index(index: Option<usize>) -> Option<usize> { index }
+#[cfg(pruv_llvm)]
+fn port_index(index: sol::pruv_elements::PruvOption<usize>) -> Option<usize> {
+    match index { sol::pruv_elements::PruvOption::Some(v) => Some(v), sol::pruv_elements::PruvOption::None => None }
+}
+
+#[cfg(not(pruv_llvm))]
+fn sol_parent(parent: Option<u32>) -> Option<u32> { parent }
+#[cfg(pruv_llvm)]
+fn sol_parent(parent: Option<u32>) -> sol::pruv_elements::PruvOption<u32> {
+    match parent { Some(v) => sol::pruv_elements::PruvOption::Some(v), None => sol::pruv_elements::PruvOption::None }
+}
 
 fn sol_frames(packets: &[Packet]) -> SolFrames {
-    let facts = packets.iter().map(|p| sol::FrameFacts {
-        has_parent: p.parent >= 0,
-        parent: p.parent.max(0) as u32,
+    let facts = packets.iter().map(|p| SolFacts {
+        parent: sol_parent(parent_of(p.parent)),
         security_http: p.security_http,
         security_set: p.security_set,
         about_blank: p.about_blank,
@@ -145,7 +163,7 @@ fn check_line(line: &str) -> (String, String) {
             let packets = read_frames(&mut fields, n);
             let start = start as u32;
             let h = hand::origin_index(&hand_frames(&packets), start);
-            let p = sol::origin_index(&sol_frames(&packets), start).map(|i| i as usize);
+            let p = port_index(sol::origin_index(&sol_frames(&packets), start));
             (text_at(&packets, h), text_at(&packets, p))
         }
         op @ ("C" | "Y") => {
@@ -279,7 +297,7 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
                     let frames = &sols[i % 17];
                     let leaf = (frames.len() - 1) as u32;
                     if is_origin {
-                        sol::origin_index(black_box(frames), leaf).map_or(0, |v| v as u64 + 1)
+                        port_index(sol::origin_index(black_box(frames), leaf)).map_or(0, |v| v as u64 + 1)
                     } else {
                         u64::from(sol::contains(black_box(frames), 0, leaf))
                     }

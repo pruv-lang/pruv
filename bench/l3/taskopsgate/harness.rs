@@ -62,8 +62,22 @@ fn optional<T: std::str::FromStr>(token: &str) -> Option<T> {
     })
 }
 
+// Narrow optional arguments (`Option<usize>`): by value on hand and rs/rust, `&PruvOption<usize>` on rs/llvm.
+macro_rules! hand_len { ($value:expr) => { $value } }
+#[cfg(not(pruv_llvm))]
+macro_rules! port_len { ($value:expr) => { $value } }
+#[cfg(pruv_llvm)]
+macro_rules! port_len { ($value:expr) => { &pruv_len($value) } }
+#[cfg(pruv_llvm)]
+fn pruv_len(value: Option<usize>) -> port::pruv_elements::PruvOption<usize> {
+    match value {
+        Some(n) => port::pruv_elements::PruvOption::Some(n),
+        None => port::pruv_elements::PruvOption::None,
+    }
+}
+
 macro_rules! operation {
-    ($lane:ident, $op:expr, $fields:expr) => {{
+    ($lane:ident, $len:ident, $op:expr, $fields:expr) => {{
         use $lane::{
             TextList, Headers, read_op_valid, click_op_valid, wait_op_valid, evaluate_op_valid,
             fetch_op_valid, fill_op_valid, press_op_valid, goto_op_valid, handoff_show_op_valid,
@@ -77,11 +91,13 @@ macro_rules! operation {
                 TextList { count: scalar(next()), max_len: scalar(next()), all_nonempty: scalar(next()) },
                 optional(next()), optional(next()),
             ),
-            Op::Click => click_op_valid(scalar(next()), optional(next()), optional(next()), optional(next()), optional(next())),
-            Op::Wait => wait_op_valid(scalar(next()), optional(next()), optional(next()), optional(next()), optional(next())),
+            Op::Click => click_op_valid(scalar(next()), $len!(optional(next())), optional(next()), optional(next()), optional(next())),
+            Op::Wait => wait_op_valid(
+                scalar(next()), $len!(optional(next())), $len!(optional(next())), $len!(optional(next())), optional(next()),
+            ),
             Op::Evaluate => evaluate_op_valid(scalar(next())),
             Op::Fetch => fetch_op_valid(
-                scalar(next()), scalar(next()), scalar(next()), optional(next()),
+                scalar(next()), scalar(next()), scalar(next()), $len!(optional(next())),
                 Headers {
                     count: scalar(next()), max_name: scalar(next()), max_value: scalar(next()),
                     all_names_nonempty: scalar(next()),
@@ -100,7 +116,7 @@ macro_rules! operation {
 }
 
 macro_rules! outcome {
-    ($lane:ident, $sent:expr, $error:expr, $matched:expr) => {{
+    ($lane:ident, $len:ident, $sent:expr, $error:expr, $matched:expr) => {{
         use $lane::{ErrKind, SentFlag, outcome_of};
         let sent = match $sent {
             "true" => SentFlag::True,
@@ -114,7 +130,7 @@ macro_rules! outcome {
             "other" => ErrKind::Other,
             _ => panic!("error kind"),
         };
-        outcome_of(sent, error, optional($matched))
+        outcome_of(sent, error, $len!(optional($matched)))
     }};
 }
 
@@ -150,8 +166,8 @@ fn cases() {
                 let sent = fields.next().unwrap();
                 let error = fields.next().unwrap();
                 let matched = fields.next().unwrap();
-                let hand = verdict!(hand, outcome!(hand, sent, error, matched));
-                let port = verdict!(port, outcome!(port, sent, error, matched));
+                let hand = verdict!(hand, outcome!(hand, hand_len, sent, error, matched));
+                let port = verdict!(port, outcome!(port, port_len, sent, error, matched));
                 writeln!(out, "{hand}|{port}").unwrap();
             }
             "fit" => {
@@ -185,8 +201,8 @@ fn cases() {
                     _ => panic!("unknown operation {name}"),
                 };
                 let mut hand_fields = fields.clone();
-                let hand = operation!(hand, op, hand_fields);
-                let port = operation!(port, op, fields);
+                let hand = operation!(hand, hand_len, op, hand_fields);
+                let port = operation!(port, port_len, op, fields);
                 assert!(hand_fields.next().is_none());
                 writeln!(out, "{hand}|{port}").unwrap();
             }
@@ -215,17 +231,17 @@ fn perf(lane: &str, cell: &str) {
         }};
     }
     macro_rules! outcomes {
-        ($module:ident) => {
-            measure(|| for n in 0..1_000_000 {
-                black_box($module::outcome_of(black_box($module::SentFlag::False), black_box($module::ErrKind::Ambiguous), black_box(Some(n))));
+        ($module:ident, $len:ident) => {
+            measure(|| for n in 0..1_000_000usize {
+                black_box($module::outcome_of(black_box($module::SentFlag::False), black_box($module::ErrKind::Ambiguous), $len!(black_box(Some(n)))));
             })
         };
     }
     match (lane, cell) {
         ("hand", "read_op_valid") => read!(hand),
         ("pruv", "read_op_valid") => read!(port),
-        ("hand", "outcome_of") => outcomes!(hand),
-        ("pruv", "outcome_of") => outcomes!(port),
+        ("hand", "outcome_of") => outcomes!(hand, hand_len),
+        ("pruv", "outcome_of") => outcomes!(port, port_len),
         ("hand", "guard_script") => measure(|| for _ in 0..1_000 {
             black_box(hand::guard_script(black_box(1_800_000_000_000.5)));
         }),

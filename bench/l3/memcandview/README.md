@@ -19,7 +19,7 @@ Lair `13c1c163`의 `src/backend/requests/common-memory.ts`에서 후보의 소�
 - 룰 후보인지, 현재 행이 있는지, 저장한 판과 현재 판이 같은지 등은 `ViewFacts`로 전달해. 현재 행의 존재는 `current_text`의 Option 태그로 표현해. 카드의 턴 ID, 기억 ID, 판 번호, 저장 방식, 소유 대화 ID와 비슷한 기억의 메타데이터는 호스트가 합쳐.
 - TS의 코드 포인트 배열은 UTF-8 `chars()` 순회와 문자열 빌더로 바꿨어. 손 Rust의 바이트 순회는 `u8`와 `usize`를 쓰며 `i64`로 넓히지 않아.
 - `SkipFacts.project_exists`는 프로젝트 ID가 비어 있지 않고 조회에 성공했다는 호스트 사실이야. `chars`는 `text.chars().count()`으로 세며 한도는 호스트가 넘겨.
-- 손 Rust의 검색 결과 `Vec<u32>`, 종료 시각 입력 `&[Option<i64>]`, 선택적 enum은 Pruv 호스트 경계에서 레코드 래퍼로 표현해. 판정 하네스가 양쪽 표현을 맞춰.
+- `same_in` returns `Vec<u32>` and the optional blocked / edited / skip reasons are `Option<enum>` fields, as in hand Rust (REPORT-1 re-port, LMAPRZ-G1/G3 closed by GAPFIX-7A/7b). The end-time input `&[Option<i64>]` is still a `Vec<EndTime>` record wrapper at the Pruv boundary; the harness converts it.
 - 비동기 요청 실행, 캐시 변경과 이벤트는 호스트에 둬. 진입 계약은 판정 범위의 길이까지만 검사해.
 
 [LMAP-R memtext](../memtext/README.md)의 `normalize_memory_text`와 [LMAP-CF memsimilar](../memsimilar/README.md)의 `find_similar_memory`는 private 함수까지 원본 그대로 복사했어. 정규화는 같은 글과 편집 여부 판정에서 호출해. 유사도 검색은 호스트가 준비한 글을 받는 기존 헬퍼야. `candidate_state`에는 검색 결과에서 얻은 만료 시각을 넘겨. memtext KD-1의 ASCII 공백 정책을 적용한 결과는 Node가 별도로 판정해.

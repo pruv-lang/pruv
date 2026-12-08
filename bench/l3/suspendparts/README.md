@@ -13,7 +13,7 @@ the same structure (`root.pruv`), contracts pin the boundaries. Node runs the La
 | `SuspendInput`, `SuspendPlan` | 23-31 | the tab list as three columns `last_used` / `agent` / `blocked` (id = index); `struct SuspendPlan` (internal) |
 | `planSuspend` (filter + sort, `later`, the loop, the slow recheck) | 33-51 | `sorts_after`, `stable_order` (bottom-up merge sort, stable like `Array.prototype.sort`), `later`, `plan_suspend` + entries `plan_suspend_suspend` / `plan_suspend_recheck_at` |
 | `src/remote/reply-parts.ts` `REPLY_PART_MIN` / `REPLY_PART_SIZE` | 5-6 | two const fns |
-| `replyParts` | 8-17 | `utf16_len`, `hex_digit`, `push_unit`, `push_json_text` (JSON.stringify of a string), `astral_at`, `reply_parts` (internal) + entries `reply_parts_some` / `reply_parts_list` (LG-11) |
+| `replyParts` | 8-17 | `utf16_len`, `hex_digit`, `push_unit`, `push_json_text` (JSON.stringify of a string), `astral_at`, entry `reply_parts` (`Option<Vec<String>>`, GAPFIX-11 / R-6f-23) |
 
 Not ported: `createSuspender` (timers and Electron views, line 64 on). The judge runs 59 lines in 2 pieces, each
 asserted once against the file at 6b68cbdf, plus one appended line exporting the four tab-suspend constants.
@@ -76,16 +76,15 @@ gone with R-6f-13 / R-6f-14; the earlier table also timed every hand lane before
   all n are suspended; `recheckAt` is null or > now; a blocked idle-due tab forces a recheck.
   Inputs bounded to ±2^50 (TIME_LIMIT) and n < 2^30.
 - `utf16_len`: 0..2*len, == len for ASCII. `push_json_text`: len grows by len(t)..6*len(t).
-- `reply_parts_some`: for ASCII text, true exactly when len > 65536. `reply_parts_list`: empty or >= 3 parts; for
-  ASCII, empty exactly when len <= 65536.
+- `reply_parts`: None or >= 3 parts; for ASCII text, Some exactly when len > 65536.
 
 ## Gaps
 
 - LMAPAS-G1 closed (R-6f-15, 2026-12-04): `suspend_config` takes the three env values as read `Option<String>`
   entry params (Rust `&Option<String>`, as `std::env::var(..).ok()` gives them); the earlier port used
   `(set: bool, raw: str)` pairs. rs/llvm admits the same entry since LGOPTSTR-L1 (2026-12-05).
-- LG-11: an entry result `Option<Vec<String>>` is refused (same message, "in the result"). Port: internal
-  `reply_parts` + entries `reply_parts_some` (bool) and `reply_parts_list` (empty for null).
+- LG-11 closed by GAPFIX-11 (R-6f-23): `reply_parts` is the entry and returns `Option<Vec<String>>` on both back
+  ends, as in hand Rust. The earlier port split it into `reply_parts_some` / `reply_parts_list` (REPORT-1 re-port).
 - LMAPI-N2: rs/rust plan perf above.
 
 ## Perf (PC Linux, REMEAS-2, K=5)

@@ -138,7 +138,7 @@ def build(out, backend, root=HERE / "root.pruv"):
             return None, (result.stdout + result.stderr).decode()
         if llvm:
             clang = os.environ.get("CLANG", "clang")
-            extra = llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c", rustc=rustc_path())
+            extra = ["--cfg", "pruv_llvm", *llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c", rustc=rustc_path())]
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text()
                     .replace("@SOL@", str(binding)).replace("@HAND@", str(HERE / "hand/claudeframe.rs")))

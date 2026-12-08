@@ -88,7 +88,7 @@ macro_rules! native_lane {
     ($lane:ident, $m:ident, $opt:ident, $vec:ident) => {
         struct $lane;
         impl Lane for $lane {
-            fn parse(v: &str) -> (bool, Vec<String>) { let r = $m::parse_exec_start(v); (r.ok, r.words) }
+            fn parse(v: &str) -> (bool, Vec<String>) { match $m::parse_exec_start(v) { Some(w) => (true, w), None => (false, Vec::new()) } }
             fn env(n: &str, v: &str) -> Option<String> { $m::serialize_environment(n, v) }
             fn path(p: &str) -> String { $m::service_path_value(p) }
             fn render(words: &[String], dir: &str, path: &str) -> Option<String> { $m::render_unit($vec!(words), dir, path) }
@@ -111,7 +111,7 @@ macro_rules! native_lane {
             fn confirm(running: bool, pid: Option<i64>, main: Option<i64>) -> bool { $m::confirm_poll(running, pid, main) }
             fn uninstall(sup: bool, present: bool, disable: i64, reload: i64) -> u8 { $m::uninstall_plan(sup, present, disable, reload) as u8 }
             fn sub(print: bool, sub: &Option<String>) -> u8 { $m::service_sub(print, $opt!(sub)) as u8 }
-            fn p_parse(v: &str) -> usize { let r = $m::parse_exec_start(v); r.words.iter().map(|w| w.len() + 1).sum::<usize>() + r.ok as usize }
+            fn p_parse(v: &str) -> usize { $m::parse_exec_start(v).map_or(0, |w| w.iter().map(|w| w.len() + 1).sum::<usize>() + 1) }
             fn p_render(words: &[String], dir: &str, path: &str) -> usize { $m::render_unit($vec!(words), dir, path).map_or(0, |t| t.len()) }
             fn p_path(p: &str) -> usize { $m::service_path_value(p).len() }
             fn p_unit(text: &str) -> usize { let r = $m::read_unit_text(text); r.words.len() + r.data_dir.map_or(0, |d| d.len()) }
@@ -146,7 +146,7 @@ mod llvm_lane {
     fn words(w: &PruvOwned<PruvOwned<u8>>) -> Vec<String> { w.as_slice().iter().map(own).collect() }
     fn text(t: PruvOwned<u8>) -> String { t.into_string().unwrap() }
     impl Lane for SolLane {
-        fn parse(v: &str) -> (bool, Vec<String>) { let r = sol::parse_exec_start(v); (r.ok, words(&r.words)) }
+        fn parse(v: &str) -> (bool, Vec<String>) { match sol::parse_exec_start(v) { Some(w) => (true, w), None => (false, Vec::new()) } }
         fn env(n: &str, v: &str) -> Option<String> { sol::serialize_environment(n, v) }
         fn path(p: &str) -> String { text(sol::service_path_value(p)) }
         fn render(words: &[String], dir: &str, path: &str) -> Option<String> { sol::render_unit(words.to_vec(), dir, path) }
@@ -175,7 +175,7 @@ mod llvm_lane {
         fn sub(print: bool, s: &Option<String>) -> u8 {
             match sol::service_sub(print, s) { sol::Sub::Print => 0, sol::Sub::Install => 1, sol::Sub::Status => 2, sol::Sub::Uninstall => 3, sol::Sub::Usage => 4 }
         }
-        fn p_parse(v: &str) -> usize { let r = sol::parse_exec_start(v); r.words.as_slice().iter().map(|w| w.len() + 1).sum::<usize>() + r.ok as usize }
+        fn p_parse(v: &str) -> usize { sol::parse_exec_start(v).map_or(0, |w| w.iter().map(|w| w.len() + 1).sum::<usize>() + 1) }
         fn p_render(words: &[String], dir: &str, path: &str) -> usize { sol::render_unit(words.to_vec(), dir, path).map_or(0, |t| t.len()) }
         fn p_path(p: &str) -> usize { sol::service_path_value(p).len() }
         fn p_unit(t: &str) -> usize { let r = sol::read_unit_text(t); r.words.len() + match &r.data_dir { pe::PruvOption::None => 0, pe::PruvOption::Some(d) => d.len() } }

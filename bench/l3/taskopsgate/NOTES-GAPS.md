@@ -25,7 +25,7 @@ The rs/rust mutant run killed 11 of 11 variants, 10 by proof and the fixed-deadl
 
 | Proposed row | Scope | Text |
 |---|---|---|
-| LMAPRF-G1 | Both backends, P11 / GAPFIX-7, related to LMAPQL-G1 | `Option<usize>` is rejected as `parse/small_int_unsupported`. LLVM probes rejected `usize` enum payloads as `type/small_int_unsupported` and `u64` entry payloads as `codegen/small_int_unsupported`. The harness adapts optional lengths/counts and the outcome payload to i64 equivalents. The affected click, wait, fetch and outcome groups total 1,620 cases, with zero decisions unported. |
+| LMAPRF-G1 | Both backends, closed by GAPFIX-7A / GAPFIX-11 | Re-ported (REPORT-1): optional lengths are `Option<usize>` and `Outcome::Ambiguous` carries `usize`, as in hand Rust. On rs/llvm the narrow Option params bind as `&PruvOption<usize>`; the harness converts them under `--cfg pruv_llvm`. |
 | LMAPRF-G2 | rs/llvm, LG-26 | An f64 entry parameter with an owned String result is rejected as `codegen/unsupported_type` (P18a). `guard_script` is unported on LLVM (1,042 cases); the other entries compile from the same source. |
 | LMAPRF-G3 | Guard formatting contract, R-6e-28 | The verifier models decimal append length and digit class, with digit values opaque. The guard contract proves the literal prefix and suffix and the inclusive size range. The Node judge checks the complete text in 1,042 cases, including range endpoints, negative fractions and signed zero. |
 

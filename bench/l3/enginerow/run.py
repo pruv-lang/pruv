@@ -22,7 +22,6 @@ PIN = HERE / "lair-lines.json"
 BATCH = "batch_summary"
 CELLS = ("switch_state", BATCH, "menu_state", "path_needed", "compare_of")
 BACKENDS = ("rust", "llvm")
-BATCH_ABI = "host entry crate::batch_summary has owned collections in its signature, which have no C ABI"
 MUTANTS = (
     ("ignore_latest", "if !f.has_latest { return Compare::Unknown; }", ""),
     ("ignore_tag", "Some(tag) => { return tag; }", "Some(tag) => { return Compare::Newer; }"),
@@ -140,22 +139,9 @@ def build(backend, folder, source=None):
             command.extend(["--emit", "rs", "-o", binding])
         return run(command, check=False)
 
+    # rs/llvm admits the owned Vec<Item> entry since GAPFIX-7b, so both lanes port batch_summary.
     batch = True
     result = compile_pruv(root)
-    if result.returncode and backend == "llvm" and any(
-        item.get("stage") == "codegen" and item.get("code") == "unsupported_type"
-        and item.get("message") == BATCH_ABI for item in diagnostics(result.stderr + result.stdout)
-    ):
-        print(f"rs/llvm batch_summary hand-only: {BATCH_ABI}", flush=True)
-        batch = False
-        start, item_marker, tail = root.read_text(encoding="utf-8").partition("pub enum ItemState ")
-        _, menu_marker, menu = tail.partition("pub enum UpdateBy ")
-        if not item_marker or not menu_marker:
-            raise RuntimeError("Batch section markers are missing")
-        root = folder / "root.pruv"
-        root.write_text(start + menu_marker + menu, encoding="utf-8")
-        shutil.copyfile(HERE / "pruv.json", root.with_name("pruv.json"))
-        result = compile_pruv(root)
     if result.returncode:
         return None, batch, result.stdout + result.stderr
 
