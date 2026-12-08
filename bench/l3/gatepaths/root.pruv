@@ -1,0 +1,1014 @@
+// LMAP-UP: Lair b5bfc4fc3 src/host/request-gate.ts, the pure decisions, ported from hand/gatepaths.rs with the same shape:
+// readAction, the REMOTE_CHANNEL_GROUPS grade table (spread tables resolved, later row wins), isRegisteredRemoteChannel,
+// the AI app-action verdict (assertAppActionChannel + assertRemoteChannelRules), the participant tables, the path key /
+// virtual root / hide / reveal per-string decisions, isProjectRoot and the takeAiSender title clip. The host keeps `walk`,
+// the deps callbacks, the Error building and the async plumbing (README.md "Not ported").
+
+// ---------------------------------------------------------------- byte helper
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- copied callees
+// bench/l3/reach `Group`, `view_kind`, `read_mark_kind`, `classify_app_request_kind` (logic unchanged; the `view_kind` table
+// is synced to the pin: 69 names, reach has the 59 of cabeafa5) and bench/l3/gatetables `host_admin_level`, unchanged.
+pub enum Group { View, Change, ReadMark, PcLook }
+
+// `VIEW_KINDS.has(kind)`: the `access: 'view'` rows of REQUEST_POLICY, in table order. No per-name pin: the elements of
+// a local str array are not readable in a contract (LG-2); the judge and run.py's table check hold the names.
+fn view_kind(kind: str) -> bool
+  ensures !result || len(kind) > 0
+{
+  let names: [str; 69] = [
+    "transfer-inspect", "snapshot", "check-engine", "check-limits", "local-model-scan", "system-resources",
+    "worktree-status", "worktree-list", "folder-status", "worktree-prep-view", "branch-view",
+    "worktree-merge-view", "copy-view", "inspect-folder-scope", "inspect-imported-folders",
+    "list-chat-folder-projects", "request-receipt", "list-prepared", "list-prepared-all", "command-allows-list",
+    "browser-capture", "session-images", "source-view", "session-children", "local-handoff-draft",
+    "reply-summary-list", "reply-summary-get", "reply-summary-settings", "pane-sets-read", "role-policy-read",
+    "new-chat-default-read", "engine-auto-update-state", "auto-compact-read", "schedule-list", "list-effects",
+    "schedule-local-log", "task-state-get", "task-state-detail-get", "task-dry-run-get", "task-shot-get",
+    "skills-list", "lair-custom-skills-list", "skills-off-list", "delegation-view", "delegation-steer-text",
+    "cli-overview", "engine-import-sources", "engine-import-list", "migrate-scan-start", "migrate-scan-read",
+    "migrate-scan-continue", "migrate-scan-cancel", "migrate-scan-main", "migrate-work-threads",
+    "migrate-work-checkup", "migrate-work-rule", "migrate-mcp-scan", "migrate-rules-scan",
+    "migrate-rules-preview", "migrate-memory-scan", "migrate-memory-paste", "migrate-archive-sources",
+    "migrate-archive-conversations", "migrate-archive-read", "migrate-run-read", "migrate-history",
+    "migrate-undo-preview", "import-summary-preview", "import-card-folder"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(kind, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `READ_MARK_KINDS.has(kind)`: the `access: 'read-mark'` rows of REQUEST_POLICY.
+fn read_mark_kind(kind: str) -> bool
+  ensures !result || len(kind) > 0
+{
+  let names: [str; 2] = ["mark-seen", "mark-all-seen"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(kind, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `classifyAppRequestKind(kind)`: view, then read-mark, else change.
+pub fn classify_app_request_kind(kind: str) -> Group
+  ensures result != Group::PcLook
+  ensures len(kind) > 0 || result == Group::Change
+{
+  if view_kind(kind) {
+    return Group::View;
+  }
+  if read_mark_kind(kind) {
+    return Group::ReadMark;
+  }
+  return Group::Change;
+}
+
+// HOST_ADMIN_ACTIONS (host-admin.ts:3-28) as the callers read it: 0 when not an own key (request-gate.ts:203,
+// remote-channels/host-admin.ts:64 and guest-mode.ts:1212 use hasOwnProperty / Object.hasOwn), 1 'view', 2 'change'.
+pub fn host_admin_level(action: str) -> i64
+  ensures 0 <= result && result <= 2
+{
+  let keys: [str; 22] = [
+    "status", "audit-list", "org-policy", "oidc-set", "oidc-remove", "oidc-test", "audit-export", "host-options",
+    "revoke-all", "pairing-code", "tailscale-serve-state", "tailscale-serve", "cli-status", "cli-install",
+    "cli-uninstall", "people-list", "invite-create", "invite-revoke", "person-set-role", "person-set-run",
+    "person-remove-project", "person-remove"
+  ];
+  let levels: [i64; 22] = [1, 1, 2, 2, 2, 2, 2, 2, 2, 2, 1, 2, 1, 2, 2, 1, 2, 2, 2, 2, 2, 2];
+  let mut i: i64 = 0;
+  while i < len(keys)
+    invariant 0 <= i && i <= len(keys)
+    decreases len(keys) - i
+  {
+    if string_eq(action, keys[i]) {
+      return levels[i];
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- readAction
+// request-gate.ts:127-136. `preview` is `action.mode === 'preview'`.
+fn starts(kind: str, lit: str) -> bool
+  ensures result ==> len(kind) >= len(lit)
+{
+  if len(kind) < len(lit) {
+    return false;
+  }
+  let mut i: usize = 0;
+  while i < len(lit)
+    invariant i <= len(lit) && len(lit) <= len(kind)
+    decreases len(lit) - i
+  {
+    if kind[i] != lit[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn read_action(kind: str, preview: bool) -> Group
+{
+  if same(kind, "scripts") || same(kind, "exists") {
+    return Group::View;
+  }
+  if same(kind, "replace") && preview {
+    return Group::View;
+  }
+  if starts(kind, "list") || starts(kind, "read") || starts(kind, "get") || starts(kind, "search") || starts(kind, "tree")
+    || starts(kind, "locate") || starts(kind, "find") || starts(kind, "status") || starts(kind, "preview")
+    || starts(kind, "quick") || starts(kind, "open") {
+    return Group::View;
+  }
+  if same(kind, "check-ignored") {
+    return Group::View;
+  }
+  return Group::Change;
+}
+
+// ---------------------------------------------------------------- REMOTE_CHANNEL_GROUPS (request-gate.ts:141-247)
+fn view_channel(c: str) -> bool
+  ensures !result || len(c) > 0
+{
+  let names: [str; 58] = [
+    "lair:notes-list", "lair:note-read", "lair:notes-search", "lair:boards-list", "lair:board-read",
+    "lair:board-clip-frames", "lair:read-handoff", "lair:read-compaction", "lair:read-delegation",
+    "lair:read-delivery", "lair:read-turn", "lair:find-in-session", "lair:session-state", "lair:list-projects",
+    "lair:list-tags", "lair:list-project-groups", "lair:list-attention", "lair:list-schedules",
+    "lair:read-schedule", "lair:list-worktrees", "lair:list-chat-folders", "lair:list-delegations",
+    "lair:list-children", "lair:list-account-models", "lair:read-sync", "lair:list-session-files",
+    "lair:list-file-sessions", "lair:list-computers", "lair:list-effects", "lair:list-restore-leftovers",
+    "lair:session-turns", "lair:read-rule-file", "lair:search-sessions", "lair:list-workspace-files",
+    "lair:preview-file", "lair:file-thumbnail", "lair:file-media", "remote:file-info", "lair:file-canvas",
+    "lair:canvas-internet", "internal:canvas-source", "internal:file-source", "remote:export-session",
+    "remote:export-delegation", "remote:export-note", "remote:export-browser-record", "remote:editors",
+    "remote:version-copy", "remote:last-restore", "lair:watch-workspace", "lair:watch-file",
+    "lair:terminal-shells", "lair:terminal-list", "lair:terminal-status", "remote:pc-presence",
+    "remote:theme-read", "remote:app-command-reply", "lair:terminal-command"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(c, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn change_channel(c: str) -> bool
+  ensures !result || len(c) > 0
+{
+  let names: [str; 66] = [
+    "lair:note-save", "lair:note-delete", "lair:board-create", "lair:board-rename", "lair:board-duplicate",
+    "lair:board-delete", "lair:board-add-text", "lair:board-move", "lair:board-save-text",
+    "lair:board-delete-cards", "lair:board-restore-cards", "lair:board-transfer", "lair:board-attach",
+    "lair:board-set-thumb", "lair:board-capture-screen", "lair:board-record", "lair:board-record-stop",
+    "lair:board-record-retry", "lair:board-record-cancel", "lair:board-open-capture-permission",
+    "lair:save-capture", "lair:copy-capture", "lair:save-file-copy", "lair:save-version-copy",
+    "lair:export-session", "lair:note-export", "lair:delegation-export", "lair:save-diagnostics",
+    "lair:board-add-image", "lair:provider-key-clear", "lair:mcp-secret-clear", "lair:link-handler-set",
+    "lair:remote-disable", "lair:remote-enable", "lair:browser-print", "lair:browser-pdf",
+    "lair:records-backup", "lair:records-import", "lair:save-draft", "lair:remove-unused-files",
+    "lair:remove-restore-leftover", "lair:write-rule-file", "lair:attach-text", "internal:dictation",
+    "internal:commit-upload", "remote:open-in-editor", "remote:save-file", "remote:export-session-to",
+    "remote:save-diagnostics", "remote:attach-pc-files", "remote:restart", "remote:update-apply",
+    "remote:backup", "remote:restore-inspect", "remote:restore", "remote:import-inspect", "remote:import-run",
+    "remote:pick", "lair:attach-workspace-files", "lair:attach-folder-files", "remote:theme-asset-read",
+    "remote:theme-transfer", "remote:theme-request", "remote:theme-package", "lair:terminal-create",
+    "lair:terminal-kill"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(c, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn pc_look_channel(c: str) -> bool
+  ensures !result || len(c) > 0
+{
+  let names: [str; 9] = [
+    "lair:capture-state", "lair:board-list-windows", "lair:records-import-inspect", "lair:records-result",
+    "lair:records-restore-inspect", "lair:build-diagnostics", "remote:logs", "remote:browse", "lair:list-folder"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(c, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn app_view_channel(c: str) -> bool
+  ensures !result || len(c) > 0
+{
+  let names: [str; 27] = [
+    "lair:browser-attach-check", "lair:browser-login-states", "lair:browser-vault-list",
+    "lair:browser-profile-get", "lair:browser-profile-fill-preview", "lair:browser-import-sources",
+    "lair:host-admin-policy", "lair:host-admin-audit", "lair:runner-status", "lair:update-status",
+    "lair:ui-theme", "lair:close-behavior", "lair:capture-shortcut-get", "lair:provider-key-status",
+    "lair:mcp-secret-status", "lair:browser-storage-mode", "lair:remote-devices", "lair:remote-tailscale-state",
+    "lair:remote-ssh-status", "lair:remote-ssh-keys", "lair:remote-cloudflare-status", "lair:remote-status",
+    "lair:remote-check", "lair:remote-ssh-public-key", "lair:dictation-model-status", "lair:theme-asset-stage",
+    "lair:theme-import-file-inspect"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(c, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn app_change_channel(c: str) -> bool
+  ensures !result || len(c) > 0
+{
+  let names: [str; 74] = [
+    "lair:browser-attach-image", "lair:browser-attach-tab", "lair:browser-continue-certificate",
+    "lair:browser-share", "lair:browser-takeover", "lair:browser-allow-blocked",
+    "lair:browser-permission-answer", "lair:browser-login-answer", "lair:browser-vault-delete",
+    "lair:browser-vault-code", "lair:browser-vault-code-remove", "lair:browser-profile-save",
+    "lair:browser-profile-remove", "lair:browser-profile-fill", "lair:browser-import-pick",
+    "lair:browser-import-start", "lair:browser-import-delete-file", "lair:provider-key-set",
+    "lair:mcp-secret-set", "lair:remote-connect", "lair:remote-ssh-register",
+    "lair:remote-cloudflare-save-token", "lair:records-restore", "lair:restart", "lair:update-apply",
+    "lair:restart-cancel", "lair:remote-device-full", "lair:remote-screen-on", "lair:remote-secure-screen-on",
+    "lair:remote-pairing-code", "lair:remote-reconnect", "lair:remote-update-address", "lair:remote-reregister",
+    "lair:host-admin-policy-set", "lair:host-admin-oidc-set", "lair:host-admin-oidc-remove",
+    "lair:host-admin-oidc-test", "lair:browser-import-cancel", "lair:runner-register",
+    "lair:set-close-behavior", "lair:capture-shortcut-set", "lair:update-check", "lair:update-download",
+    "lair:update-cancel", "lair:remote-device-rename", "lair:remote-device-view-only",
+    "lair:remote-device-revoke", "lair:remote-screen-off", "lair:remote-screen-kick", "lair:remote-host-rename",
+    "lair:remote-tailscale-serve", "lair:remote-tailscale-up", "lair:remote-ssh-enable",
+    "lair:remote-ssh-allow-network", "lair:remote-ssh-key-add", "lair:remote-ssh-key-remove",
+    "lair:remote-ssh-connect", "lair:remote-cloudflare-install", "lair:remote-cloudflare-login",
+    "lair:remote-cloudflare-create", "lair:remote-cloudflare-start", "lair:remote-cloudflare-stop",
+    "lair:remote-cloudflare-delete", "lair:remote-host-options", "lair:remote-device-revoke-all",
+    "lair:remote-host-forget", "lair:remote-ssh-key-create", "lair:remote-open-permission-settings",
+    "lair:remote-secure-screen-off", "lair:dictation-model-download", "lair:dictation-model-delete",
+    "lair:dictation-model-cancel", "lair:theme-export-file", "lair:theme-import-file"];
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names)
+    decreases len(names) - i
+  {
+    if same(c, names[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Host-passed argument facts of one channel call: `kind` is `String(arg?.kind ?? '')` of the request / action value (None
+// = absent), `action` the `request.action` text, `mode` the `action.mode` text, `raised` / `changes_raised` the
+// request-raise verdicts (bench/l3/raiseverdict), `browser_view` REMOTE_BROWSER_VIEW_ACTIONS.has(action) (not ported),
+// `prevent_sleep_set` is `request.preventSleep !== undefined`.
+pub struct Args { kind: Option<String>, action: Option<String>, mode: Option<String>, raised: bool, changes_raised: bool, prevent_sleep_set: bool, browser_view: bool }
+
+fn kind_group(a: Args) -> Group {
+  return match a.kind { Some(k) => classify_app_request_kind(k), None => classify_app_request_kind("") };
+}
+
+fn kind_read(a: Args, preview: bool) -> Group {
+  return match a.kind { Some(k) => read_action(k, preview), None => read_action("", preview) };
+}
+
+fn kind_is(a: Args, lit: str) -> bool {
+  return match a.kind { Some(k) => same(k, lit), None => false };
+}
+
+fn action_is(a: Args, lit: str) -> bool {
+  return match a.action { Some(k) => same(k, lit), None => false };
+}
+
+fn mode_preview(a: Args) -> bool {
+  return match a.mode { Some(m) => same(m, "preview"), None => false };
+}
+
+fn admin_view(a: Args) -> bool {
+  return match a.kind { Some(k) => host_admin_level(k) == 1, None => host_admin_level("") == 1 };
+}
+
+fn view_or_change(view: bool) -> Group {
+  if view {
+    return Group::View;
+  }
+  return Group::Change;
+}
+
+// the rows that are functions of the host arg facts (14 of them); None when `channel` is not one of them
+fn fn_row_group(channel: str, a: Args) -> Option<Group> {
+  if same(channel, "lair:request") {
+    if a.raised {
+      return Some(Group::Change);
+    }
+    return Some(kind_group(a));
+  }
+  if same(channel, "lair:common-rules") || same(channel, "lair:memory") || same(channel, "lair:common-memory")
+    || same(channel, "lair:project-rules") || same(channel, "lair:project-files") {
+    return Some(kind_read(a, mode_preview(a)));
+  }
+  if same(channel, "lair:comments") {
+    return Some(view_or_change(kind_is(a, "list") || kind_is(a, "counts")));
+  }
+  if same(channel, "lair:coedit") {
+    return Some(view_or_change(kind_is(a, "open") || kind_is(a, "pull") || kind_is(a, "presence") || kind_is(a, "close")));
+  }
+  if same(channel, "lair:changes") {
+    if a.changes_raised {
+      return Some(Group::Change);
+    }
+    return Some(kind_read(a, mode_preview(a)));
+  }
+  if same(channel, "remote:speech") {
+    return Some(view_or_change(kind_is(a, "status")));
+  }
+  if same(channel, "remote:host-admin") {
+    return Some(view_or_change(admin_view(a)));
+  }
+  if same(channel, "remote:screen-settings") {
+    return Some(view_or_change(!kind_is(a, "set")));
+  }
+  if same(channel, "remote:update") {
+    return Some(view_or_change(action_is(a, "status")));
+  }
+  if same(channel, "remote:browser") {
+    return Some(view_or_change(a.browser_view));
+  }
+  return None;
+}
+
+// the rows with a fixed grade
+fn static_group(channel: str) -> Option<Group> {
+  if view_channel(channel) {
+    return Some(Group::View);
+  }
+  if change_channel(channel) {
+    return Some(Group::Change);
+  }
+  if pc_look_channel(channel) {
+    return Some(Group::PcLook);
+  }
+  return None;
+}
+
+// channelGroup (request-gate.ts:274-278)
+pub fn channel_group(channel: str, a: Args) -> Option<Group> {
+  let row: Option<Group> = fn_row_group(channel, a);
+  if row != None {
+    return row;
+  }
+  return static_group(channel);
+}
+
+// isRegisteredRemoteChannel (request-gate.ts:280-282)
+pub fn is_registered(channel: str) -> bool {
+  let none: Args = Args { kind: None, action: None, mode: None, raised: false, changes_raised: false, prevent_sleep_set: false, browser_view: false };
+  return fn_row_group(channel, none) != None || static_group(channel) != None;
+}
+
+// ---------------------------------------------------------------- AI app actions (request-gate.ts:250-272, 611-622)
+
+// AI_APP_CHANNEL_GRADES entries that the table above does not shadow (the verdict reads channelGroup first)
+fn ai_app_grade(channel: str) -> Option<Group> {
+  if app_view_channel(channel) {
+    return Some(Group::View);
+  }
+  if app_change_channel(channel) {
+    return Some(Group::Change);
+  }
+  return None;
+}
+
+// AI_APP_REMOTE_ONLY_IF: true when the channel has an entry and its check fails (the app action is pc-only)
+fn remote_only_blocked(channel: str, phone: bool, web_trusted: bool, a: Args) -> bool {
+  if same(channel, "lair:dictation-model-download") || same(channel, "lair:dictation-model-delete") || same(channel, "lair:dictation-model-cancel") {
+    return !(phone || web_trusted);
+  }
+  if same(channel, "lair:remote-host-options") {
+    return a.prevent_sleep_set;
+  }
+  return same(channel, "lair:remote-check") || same(channel, "lair:remote-host-forget") || same(channel, "lair:remote-ssh-public-key")
+    || same(channel, "lair:remote-ssh-key-create") || same(channel, "lair:remote-open-permission-settings")
+    || same(channel, "lair:remote-secure-screen-off") || same(channel, "lair:remote-enable");
+}
+
+pub enum Verdict { Pass, Participant, UnknownAction, ViewOnly, PcOnly }
+
+// assertAppActionChannel + assertRemoteChannelRules as one verdict. The host calls `assertRemoteRegistryContext` between the
+// Participant and the other verdicts (README.md).
+pub fn app_action_verdict(remote: bool, participant: bool, full: bool, phone: bool, web_trusted: bool, channel: str, a: Args) -> Verdict {
+  if !remote {
+    return Verdict::Pass;
+  }
+  if participant {
+    return Verdict::Participant;
+  }
+  let mut group: Option<Group> = channel_group(channel, a);
+  if group == None {
+    group = ai_app_grade(channel);
+  }
+  match group {
+    None => { return Verdict::UnknownAction; },
+    Some(g) => {
+      if !full && g != Group::View {
+        return Verdict::ViewOnly;
+      }
+    },
+  }
+  if remote_only_blocked(channel, phone, web_trusted, a) {
+    return Verdict::PcOnly;
+  }
+  return Verdict::Pass;
+}
+
+// outsideRecordsRefused (request-gate.ts:121)
+pub fn outside_refused(full: bool, participant: bool) -> bool {
+  return !full || participant;
+}
+
+// ---------------------------------------------------------------- participant tables (request-gate.ts:647-655)
+pub fn is_run_kind(kind: str) -> bool {
+  return same(kind, "create-session") || same(kind, "send") || same(kind, "stop") || same(kind, "participant-key");
+}
+
+pub fn is_run_provider(name: str) -> bool {
+  return same(name, "anthropic") || same(name, "openai");
+}
+
+pub fn is_session_read(channel: str) -> bool {
+  return same(channel, "lair:session-state") || same(channel, "lair:session-turns") || same(channel, "lair:find-in-session");
+}
+
+pub fn is_file_target(channel: str) -> bool {
+  return same(channel, "lair:preview-file") || same(channel, "lair:file-thumbnail") || same(channel, "lair:file-media") || same(channel, "internal:file-source");
+}
+
+pub fn is_project_view_action(action: str) -> bool {
+  return same(action, "list-dir") || same(action, "read-text") || same(action, "search") || same(action, "quick-open") || same(action, "locate") || same(action, "exists");
+}
+
+pub fn is_project_edit_action(action: str) -> bool {
+  return same(action, "write-text") || same(action, "create") || same(action, "rename") || same(action, "trash");
+}
+
+pub fn is_collab_channel(channel: str) -> bool {
+  return same(channel, "lair:comments") || same(channel, "lair:coedit");
+}
+
+// ---------------------------------------------------------------- path keys (request-gate.ts:676-678)
+pub fn content_key(key: str) -> bool {
+  return same(key, "text") || same(key, "after") || same(key, "lineText") || same(key, "replacement") || same(key, "query")
+    || same(key, "include") || same(key, "exclude");
+}
+
+fn lower(c: u8) -> u8 {
+  if c >= 65 && c <= 90 {
+    return c + 32;
+  }
+  return c;
+}
+
+// the ASCII case-folded text `lit` (lower case) sits at `i`
+fn has_at(s: str, i: usize, lit: str) -> bool
+  requires i <= len(s)
+{
+  if len(lit) > len(s) - i {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < len(lit)
+    invariant k <= len(lit) && len(lit) <= len(s) - i
+    decreases len(lit) - k
+  {
+    if lower(s[i + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// /path|abs|real|root|folder|dir|files?$|existing|from|to$/i
+pub fn path_key(key: str) -> bool {
+  let n: usize = len(key);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(key)
+    decreases n - i
+  {
+    let c: u8 = lower(key[i]);
+    let mut hit: bool = false;
+    if c == 112 {
+      hit = has_at(key, i, "path");
+    } else if c == 97 {
+      hit = has_at(key, i, "abs");
+    } else if c == 114 {
+      hit = has_at(key, i, "real") || has_at(key, i, "root");
+    } else if c == 102 {
+      hit = has_at(key, i, "folder") || has_at(key, i, "from") || (i + 4 == n && has_at(key, i, "file")) || (i + 5 == n && has_at(key, i, "files"));
+    } else if c == 100 {
+      hit = has_at(key, i, "dir");
+    } else if c == 101 {
+      hit = has_at(key, i, "existing");
+    } else if c == 116 {
+      hit = i + 2 == n && has_at(key, i, "to");
+    }
+    if hit {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- virtual roots, hide / reveal (request-gate.ts:665-716)
+fn is_sep(c: u8) -> bool {
+  return c == 47 || c == 92;
+}
+
+// ABSOLUTE_LOOK: /^(\/|[A-Za-z]:[\\/]|\\\\)/
+fn absolute_look(s: str) -> bool {
+  let n: usize = len(s);
+  if n >= 1 && s[0] == 47 {
+    return true;
+  }
+  if n >= 3 && ((s[0] >= 65 && s[0] <= 90) || (s[0] >= 97 && s[0] <= 122)) && s[1] == 58 && (s[2] == 92 || s[2] == 47) {
+    return true;
+  }
+  return n >= 2 && s[0] == 92 && s[1] == 92;
+}
+
+// `.replace(/[\\/]+$/, '')`: the end of the text without its trailing separators
+fn strip_end(s: str) -> usize
+  ensures result <= len(s)
+{
+  let mut e: usize = len(s);
+  while e > 0 && is_sep(s[e - 1])
+    invariant e <= len(s)
+    decreases e
+  {
+    e = e - 1;
+  }
+  return e;
+}
+
+// out + t[lo..hi]; a cut inside a char (never happens for a str cut at ASCII bytes) adds nothing
+fn push_range(take out: String, t: str, lo: usize, hi: usize) -> String ! alloc
+  requires lo <= hi && hi <= len(t) && len(out) <= 1099511627776 && len(t) <= 1099511627776
+  ensures len(result) >= len(out) && len(result) <= len(out) + (hi - lo) && len(result) <= 1099511627776
+{
+  let mut o: String = move out;
+  if lo < hi && is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) {
+    if len(o) + (hi - lo) <= 1099511627776 {
+      o = string_push_str(move o, subview(t, i64(lo), i64(hi)));
+    }
+  }
+  return move o;
+}
+
+// `/shared/<id>/<last non-empty segment of the path, or project>`
+pub fn virtual_root(id: str, path: str) -> String ! alloc {
+  let e: usize = strip_end(path);
+  let mut s: usize = e;
+  while s > 0 && !is_sep(path[s - 1])
+    invariant s <= e && e <= len(path)
+    decreases s
+  {
+    s = s - 1;
+  }
+  let mut out: String = string_new();
+  if len(id) <= 1073741824 && len(path) <= 1073741824 {
+    let mut w: usize = 7;
+    if e - s > 7 {
+      w = e - s;
+    }
+    out = string_with_capacity(10 + len(id) + i64(w));
+  }
+  out = push_range(move out, "/shared/", 0, 8);
+  out = push_range(move out, id, 0, len(id));
+  out = push_range(move out, "/", 0, 1);
+  if e == 0 {
+    out = push_range(move out, "project", 0, 7);
+  } else {
+    out = push_range(move out, path, s, e);
+  }
+  return move out;
+}
+
+pub struct Proj { id: String, path: String, real_path: String }
+pub struct Root { root: String, virt: String }
+
+// UTF-16 length of a UTF-8 text (JS `.length`)
+fn units(s: str) -> usize
+  ensures result <= 2 * len(s)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(s)
+    invariant i <= len(s) && n <= 2 * i
+    decreases len(s) - i
+  {
+    let b: u8 = s[i];
+    if b < 128 || b >= 192 {
+      n = n + 1;
+      if b >= 240 {
+        n = n + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// the sort key of the roots: longer first, ties keep their place (stable sort)
+fn longer_first(a: Root, b: Root) -> i64 {
+  return i64(units(b.root)) - i64(units(a.root));
+}
+
+fn own(text: str) -> String ! alloc {
+  return string_from(text);
+}
+
+// the text without its trailing separators
+fn cut_end(t: str) -> String ! alloc {
+  let e: usize = strip_end(t);
+  return push_range(string_new(), t, 0, e);
+}
+
+// the `roots` of hideProjectPaths (request-gate.ts:703-704)
+pub fn hide_roots(projects: Vec<Proj>) -> Vec<Root> ! alloc
+  requires len(projects) <= 5000
+{
+  let mut out: Vec<Root> = vec_new::<Root>();
+  vec_reserve::<Root>(inout out, len(projects) * 2);
+  for i in 0..len(projects)
+    invariant len(out) <= 2 * i
+  {
+    let p: ref Proj = vec_get::<Proj>(projects, i);
+    let virt: String = virtual_root(p.id, p.path);
+    out = vec_push::<Root>(move out, Root { root: cut_end(p.path), virt: own(virt) });
+    if !same(p.path, p.real_path) {
+      out = vec_push::<Root>(move out, Root { root: cut_end(p.real_path), virt: move virt });
+    }
+  }
+  vec_sort_by::<Root>(inout out, longer_first);
+  return move out;
+}
+
+// the root text sits at i (i + len(r) <= len(t))
+fn match_at(t: str, i: usize, r: str) -> bool
+  requires i <= len(t) && len(r) <= len(t) - i
+{
+  let mut k: usize = 0;
+  while k < len(r)
+    invariant k <= len(r) && len(r) <= len(t) - i
+    decreases len(r) - k
+  {
+    if t[i + k] != r[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// text.split(root).join(virt) for a non-empty root
+fn replace_all(text: str, root: str, virt: str) -> String ! alloc
+  requires len(root) > 0
+{
+  let n: usize = len(text);
+  let rl: usize = len(root);
+  let mut out: String = string_with_capacity(i64(n));
+  let mut from: usize = 0;
+  let mut i: usize = 0;
+  while i + rl <= n
+    invariant from <= i && i <= n && rl > 0 && rl == len(root) && n == len(text)
+    decreases n - i
+  {
+    if match_at(text, i, root) {
+      out = push_range(move out, text, from, i);
+      out = push_range(move out, virt, 0, len(virt));
+      i = i + rl;
+      from = i;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = push_range(move out, text, from, n);
+  return move out;
+}
+
+fn contains_at_all(text: str, root: str) -> bool
+  requires len(root) > 0
+{
+  let n: usize = len(text);
+  let rl: usize = len(root);
+  let mut i: usize = 0;
+  while i + rl <= n
+    invariant i <= n && rl == len(root) && n == len(text)
+    decreases n - i
+  {
+    if match_at(text, i, root) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// the rest of a path after the root and its separator, with each `\` turned into `/`
+fn slashed(take out: String, t: str, from: usize) -> String ! alloc
+  requires from <= len(t)
+{
+  let mut o: String = move out;
+  let mut start: usize = from;
+  let mut i: usize = from;
+  while i < len(t)
+    invariant from <= start && start <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if t[i] == 92 {
+      o = push_range(move o, t, start, i);
+      o = push_range(move o, "/", 0, 1);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  o = push_range(move o, t, start, len(t));
+  return move o;
+}
+
+// the per-string decision of hideProjectPaths (request-gate.ts:705-716); `key` is the walk key ('' at the top)
+pub fn hide_text(text: str, key: str, roots: Vec<Root>) -> String ! alloc
+  requires len(roots) <= 10000
+{
+  let pk: bool = path_key(key);
+  if len(key) > 0 && !pk {
+    let mut out: String = string_from(text);
+    for i in 0..len(roots) {
+      let r: ref Root = vec_get::<Root>(roots, i);
+      if len(r.root) > 0 && contains_at_all(out, r.root) {
+        let next: String = replace_all(out, r.root, r.virt);
+        out = move next;
+      }
+    }
+    return move out;
+  }
+  for i in 0..len(roots) {
+    let r: ref Root = vec_get::<Root>(roots, i);
+    if same(text, r.root) {
+      return own(r.virt);
+    }
+    let rl: usize = len(r.root);
+    if len(text) > rl && starts(text, r.root) && is_sep(text[rl]) {
+      let mut out: String = string_new();
+      out = push_range(move out, r.virt, 0, len(r.virt));
+      out = push_range(move out, "/", 0, 1);
+      return slashed(move out, text, rl + 1);
+    }
+  }
+  if pk && absolute_look(text) && !starts(text, "/shared/") {
+    return string_new();
+  }
+  return string_from(text);
+}
+
+// the per-string decision of revealProjectPaths (request-gate.ts:692-700)
+pub fn reveal_text(text: str, key: str, projects: Vec<Proj>) -> String ! alloc
+  requires len(projects) <= 10000
+{
+  if !path_key(key) {
+    return string_from(text);
+  }
+  for i in 0..len(projects) {
+    let p: ref Proj = vec_get::<Proj>(projects, i);
+    let virt: String = virtual_root(p.id, p.path);
+    if same(text, virt) {
+      return own(p.path);
+    }
+    let vl: usize = len(virt);
+    if len(text) > vl && starts(text, virt) && text[vl] == 47 {
+      let e: usize = strip_end(p.path);
+      let mut has_back: bool = false;
+      let mut has_fwd: bool = false;
+      let mut k: usize = 0;
+      while k < len(p.path)
+        invariant k <= len(p.path)
+        decreases len(p.path) - k
+      {
+        if p.path[k] == 92 {
+          has_back = true;
+        } else if p.path[k] == 47 {
+          has_fwd = true;
+        }
+        k = k + 1;
+      }
+      let mut out: String = string_new();
+      out = push_range(move out, p.path, 0, e);
+      if has_back && !has_fwd {
+        out = push_range(move out, "\\", 0, 1);
+      } else {
+        out = push_range(move out, "/", 0, 1);
+      }
+      out = push_range(move out, text, vl + 1, len(text));
+      return move out;
+    }
+  }
+  return string_from(text);
+}
+
+// isProjectRoot (request-gate.ts:658): no text, or only empty / "." pieces between separators
+pub fn is_project_root(path: Option<String>) -> bool {
+  return match path { Some(p) => dots_only(p), None => true };
+}
+
+fn dots_only(p: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(p)
+    invariant i <= len(p)
+    decreases len(p) - i
+  {
+    if is_sep(p[i]) {
+      i = i + 1;
+    } else {
+      let mut j: usize = i;
+      while j < len(p) && !is_sep(p[j])
+        invariant i <= j && j <= len(p)
+        decreases len(p) - j
+      {
+        j = j + 1;
+      }
+      if j - i != 1 || p[i] != 46 {
+        return false;
+      }
+      i = j;
+    }
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- takeAiSender title clip (request-gate.ts:74-81)
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// JS `trim()`
+fn js_trimmed(text: str) -> ref str from(text)
+  ensures len(result) <= len(text)
+{
+  let mut lo: usize = 0;
+  while lo < len(text)
+    invariant lo <= len(text)
+    decreases len(text) - lo
+  {
+    let w: usize = space_at(text, lo);
+    if w == 0 { break; }
+    lo = lo + w;
+  }
+  let mut hi: usize = len(text);
+  while hi > lo
+    invariant lo <= hi && hi <= len(text)
+    decreases hi - lo
+  {
+    let w: usize = space_before(text, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  if is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi)) { return subview(text, i64(lo), i64(hi)); }
+  return subview(text, 0, 0);
+}
+
+// `title.trim().slice(0, max)` of a string `sessionTitle`; None when the clip is empty (the `{}` case). `max` counts UTF-16
+// units; a cut that would split a surrogate pair drops the whole char (KD-1: JS keeps the lone high surrogate).
+pub fn clip_title(title: Option<String>, max: usize) -> Option<String> ! alloc {
+  let mut out: Option<String> = None;
+  match title {
+    Some(t) => { out = clip_text(js_trimmed(t), max); },
+    None => {},
+  }
+  return move out;
+}
+
+fn clip_text(t: str, max: usize) -> Option<String> ! alloc {
+  let mut i: usize = 0;
+  let mut u: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && u <= 2 * i
+    decreases len(t) - i
+  {
+    let c: u8 = t[i];
+    let mut w: usize = 1;
+    let mut l: usize = 1;
+    if c >= 240 {
+      w = 2;
+      l = 4;
+    } else if c >= 224 {
+      l = 3;
+    } else if c >= 128 {
+      l = 2;
+    }
+    if u + w > max {
+      break;
+    }
+    if l > len(t) - i {
+      l = len(t) - i;
+    }
+    u = u + w;
+    i = i + l;
+  }
+  if i == 0 {
+    return None;
+  }
+  return Some(push_range(string_new(), t, 0, i));
+}
