@@ -45,28 +45,8 @@ def structure(hand, source):
         tokens = re.findall(r'"(?:\\.|[^"\\])*"|//[^\n]*|[^\s"]', code)
         return [token for token in tokens if not token.startswith("//")]
 
-    # This bounded loop uses an explicit limit to make termination provable.
-    # Match the whole loop, including the guard and both state updates.
-    proof_loop = r"""
-  let mut lim: usize = hi;
-  while cut < lim
-  {
-    let u: usize = units_at(u8(bytes[cut]));
-    if units + u <= 200 {
-      units = units + u;
-      cut = cut + 1;
-    } else {
-      lim = cut;
-    }
-  }"""
-    rust_loop = """
-  while cut < hi && units + units_at(bytes[cut]) <= 200 {
-    units += units_at(bytes[cut]);
-    cut += 1;
-  }"""
     rust_form = re.sub(r"^[ \t]*(?:requires|ensures|invariant|decreases|assert)\b[^\n]*\n",
                        "", source, flags=re.M)
-    rust_form = rust_form.replace(proof_loop, rust_loop)
     replacements = {
         "! alloc": "",
         "ref [u8]": "&[u8]",
@@ -95,7 +75,7 @@ def structure(hand, source):
         (r"(\w+) = string_push_str\(move \1, ([^\n]+?)\);", r"\1.push_str(\2);"),
         (r"string_from\((\w+)\)", r"\1.to_string()"),
         (r"string_eq\((\w+), (\w+)\)", r"\1 == \2"),
-        (r"(\w+) = \1 ([+-]) 1;", r"\1 \2= 1;"),
+        (r"(\w+) = \1 ([+-]) ([^\n]+);", r"\1 \2= \3;"),
         (r"\bmove ", ""),
     ):
         rust_form = re.sub(pattern, replacement, rust_form)
