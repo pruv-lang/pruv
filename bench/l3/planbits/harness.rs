@@ -214,8 +214,8 @@ impl Output {
 
     fn check(&self) -> usize {
         match self {
-            Self::Counts(PlanCounts::Progress(done, total)) => (done + 2 * total) as usize,
-            Self::Counts(PlanCounts::Counts(done, failed, left)) => (done + 2 * failed + 3 * left) as usize,
+            Self::Counts(PlanCounts::Progress(done, total)) => done + 2 * total,
+            Self::Counts(PlanCounts::Counts(done, failed, left)) => done + 2 * failed + 3 * left,
             Self::Target(id) => id.as_ref().map_or(0, |id| id.len() + 1),
             Self::Label(text) => text_bytes(text).len(),
             Self::Boolean(value) => usize::from(*value),
