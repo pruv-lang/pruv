@@ -2005,7 +2005,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         // LG-LLVM-DEBT-2: the binding passes `&PruvOwned<bool|i64>.as_raw()`, whose fields are private and kept by
         // the safe API (pruv_owned_alloc_v1 bounds cap <= 2^40 and checks the byte size; push keeps len <= cap;
         // data is null exactly when cap is 0; the only foreign way in, unsafe from_raw, runs pruv_owned_check_v1
-        // and requires valid T values), so the descriptor check and the per-byte 0/1 scan add nothing
+        // and requires valid T values), so the descriptor check and the per-byte 0/1 scan add nothing.
+        // PERFDEBT-4 C2: the same holds for a taken `PruvOwned<T>` (`&mut into_raw()` of the moved value).
         let q = mangle(&p.name);
         let (size, align) = owned_layout(&p.ty, tt);
         [format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
@@ -2105,6 +2106,19 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             })
         })
         .collect();
+    // PERFDEBT-4 C2: a `__typed` entry whose takes are all scalar `PruvOwned<T>` vectors registers no handoff records.
+    // Every stop exits the process (R-6p-11), so the records only freed those buffers right before exit; through the
+    // Rust binding that is left to process exit (SPEC R-6p-12), and the body's handoff updates find no record of ours.
+    // The test is on the declared params (`f.params`): `takes` also holds the scalar-vector components that a taken tuple
+    // or enum spreads into synthetic params, and those still need their records (R-6p-16 / R-6p-17 cleanup).
+    let tb: Vec<String> = if !mixed && !takes.is_empty()
+        && f.params.iter().filter(|p| p.take).all(|p| typed_owned_scalar(p)) {
+        let slots: Vec<String> = takes.iter().map(|p| format!("  %handoff.slot.{} = ", mangle(&p.name))).collect();
+        let begins: Vec<String> = takes.iter().map(|p| format!("  call void @pruv_handoff_begin(ptr %handoff.slot.{}, ", mangle(&p.name))).collect();
+        tb.into_iter().filter(|x| *x != "  %handoff.prev = load ptr, ptr @pruv_handoffs"
+            && !slots.iter().chain(&begins).any(|s| x.starts_with(s.as_str())))
+            .map(|x| x.replace("  store ptr %handoff.prev, ptr @pruv_handoffs\n", "")).collect()
+    } else { tb.into_iter().map(str::to_string).collect() };
     // LG-LLVM-DEBT-5: every binding call goes through `__typed`, so a scalar-only entry is inlined by an
     // LTO-linked host too.
     // LG4b: a tagged pair (Option/Result of a scalar) leaves `__typed` through a trailing `ptr %out` (tag at offset 0,
@@ -2145,8 +2159,10 @@ fn ir_label(line: &str) -> Option<&str> {
 
 /// LG-LLVM-DEBT-2: a read top-level `Vec<bool>` / `Vec<i64>` the binding passes as `&PruvOwned<T>`; it goes through
 /// `__typed` (also bindings::typed_abi_name), which drops the checks the PruvOwned API already guarantees.
+/// A read or taken scalar vector parameter that the Rust binding passes as a `PruvOwned<T>` (read: `as_raw()`, take:
+/// `&mut into_raw()`, a fresh temporary per argument), so `__typed` can skip its descriptor check and bool scan.
 pub(crate) fn typed_owned_scalar(p: &Param) -> bool {
-    !p.take && p.mode_pos.is_none() && crate::gtype::key_is_scalar_vec(&p.ty)
+    p.mode_pos.is_none() && crate::gtype::key_is_scalar_vec(&p.ty)
 }
 
 #[cfg(test)]
@@ -2246,6 +2262,40 @@ mod tests {
             assert!(!typed.contains(call), "{call}");
         }
         assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+    }
+
+    #[test]
+    fn typed_scalar_take_drops_check_and_handoff() {
+        // PERFDEBT-4 C2: a taken `PruvOwned<T>` through `__typed` has no descriptor check and no handoff record; the raw C
+        // entry keeps both (and its handoff record is unlinked before ret)
+        let mut prog = crate::parser::parse_source("
+            pub fn sum2(take a: Vec<i64>, take b: Vec<bool>) -> i64 { return wrapping_add(len(a), len(b)); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = crate::llvmgen::new_tt(&prog);
+        let mut m = Mod::new();
+        m.explicit = true;
+        let ir = abi_of(&prog.functions[0], &tt, AbiTarget::SysV, &mut m).unwrap();
+        let (raw, typed) = ir.split_once("define i64 @pruv_abi_sum2__typed").unwrap();
+        for call in ["@pruv_owned_check_v1(ptr %a.a", "@pruv_owned_check_v1(ptr %a.b", "@pruv_check_bool(ptr %d.b",
+                     "@pruv_handoff_begin", "store ptr %handoff.prev, ptr @pruv_handoffs"] {
+            assert!(raw.contains(call), "{call}");
+            assert!(!typed.contains(call), "{call}");
+        }
+        assert!(!typed.contains("%handoff."));
+        // a taken tuple spreads its vector into a synthetic take param; the declared param is no `PruvOwned<T>`, so
+        // `__typed` keeps the handoff record (R-6p-17 cleanup)
+        let mut prog = crate::parser::parse_source("
+            pub fn tup(take p: (Vec<i64>, i64)) -> i64 { return 0; }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = crate::llvmgen::new_tt(&prog);
+        let mut m = Mod::new();
+        m.explicit = true;
+        let ir = abi_of(&prog.functions[0], &tt, AbiTarget::SysV, &mut m).unwrap();
+        let (raw, typed) = ir.split_once("define i64 @pruv_abi_tup__typed").unwrap();
+        assert!(raw.contains("@pruv_handoff_begin"));
+        assert!(typed.contains("@pruv_handoff_begin"));
     }
 
     #[test]
