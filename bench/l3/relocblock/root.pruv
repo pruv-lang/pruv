@@ -1,0 +1,1110 @@
+// LMAP-TU: the decision half of Lair 813f560de src/backend/project-relocate/scope.ts, back part (relocateBlocks, the PR
+// folder list, unmanagedWorktrees parse / sort, gitTopLevel, the planIdOf JSON text) and project-relocate/job.ts
+// (readShape, recoveryAction, renameRecoveryAction, the rollbackArchives step pick), ported from hand/relocblock.rs with
+// the same structure. The host keeps the deps closures and Sets, runGit, createHash, fs calls and JSON.parse.
+// within_path (and the private i64 byte walks it calls) is bench/l3/relocrows' function, copied unchanged; json_string,
+// byte, byte_len and hex_digit are bench/l3/riskgate's, copied unchanged (never re-ported).
+
+// ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
+// Path separator of one OS: '/' everywhere, '\' too on Windows.
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// ------------------------------------------------------------------ node:path posix, the parts map.ts uses
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
+fn resolve_abs(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, false, inout lo, inout hi);
+  let out: String = string_from("/");
+  return push_spans(move out, p, lo, hi);
+}
+
+// posix.normalize.
+fn normalize(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 2
+{
+  if len(p) == 0 {
+    return string_from(".");
+  }
+  let abs: bool = p[0] == 47;
+  let trailing: bool = p[len(p) - 1] == 47;
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, !abs, inout lo, inout hi);
+  if len(lo) == 0 {
+    if abs {
+      return string_from("/");
+    }
+    if trailing {
+      return string_from("./");
+    }
+    return string_from(".");
+  }
+  let mut out: String = string_new();
+  if abs {
+    out = string_from("/");
+  }
+  out = push_spans(move out, p, lo, hi);
+  if trailing {
+    out = string_push_str(move out, "/");
+  }
+  return move out;
+}
+
+// posix.join(to, part) for a non-empty part.
+fn join(to: str, part: str) -> String ! alloc
+  requires len(to) <= 1000000 && len(part) <= 2000000
+{
+  if len(to) == 0 {
+    return normalize(part);
+  }
+  let mut joined: String = string_from(to);
+  joined = string_push_str(move joined, "/");
+  joined = string_push_str(move joined, part);
+  return normalize(string_to_str(joined));
+}
+
+// ------------------------------------------------------------------ project-relocate/map.ts createPathMap (posix)
+// Where path moves when the project folder `from` moves to `to`; a path outside `from` stays as it is.
+// A `from` that is not absolute would resolve against process.cwd(); the port keeps the path (KD-1).
+pub fn map_path(from: str, to: str, path: str) -> String ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(path) <= 1000000
+  ensures len(path) == 0 || path[0] != 47 ==> len(result) == len(path)
+{
+  if len(path) == 0 || path[0] != 47 || len(from) == 0 || from[0] != 47 {
+    return string_from(path);
+  }
+  let rf: String = resolve_abs(from);
+  let rp: String = resolve_abs(path);
+  let a: str = string_to_str(rf);
+  let b: str = string_to_str(rp);
+  if len(a) == len(b) && eq_range(a, 0, b, 0, len(a)) {
+    return string_from(to);
+  }
+  // withinKey: b starts with a + '/' (a itself when it is the root).
+  let mut start: i64 = len(a) + 1;
+  if len(a) == 1 {
+    start = 1;
+  }
+  if len(b) < start || (len(a) > 1 && (!eq_range(a, 0, b, 0, len(a)) || b[len(a)] != 47)) {
+    return string_from(path);
+  }
+  // escapes(): a part starting "..\" counts as leaving the folder on posix too (accident kept, KD-2).
+  if len(b) >= start + 3 && b[start] == 46 && b[start + 1] == 46 && b[start + 2] == 92 {
+    return string_from(path);
+  }
+  if !is_char_boundary(b, start) {
+    return string_from(path);
+  }
+  return join(to, subview(b, start, len(b)));
+}
+
+
+// ------------------------------------------------------------------ path-compare.ts withinPath (posix, allowSame)
+// withinKey(rootKey, pathKey, true, posix) (bench/l3/pathcmp within_key, the posix arm).
+fn within_key(r: str, p: str) -> bool
+  ensures (len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> result
+  ensures result && !(len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> len(r) < len(p)
+{
+  if string_eq(r, p) {
+    return true;
+  }
+  let n: i64 = len(r);
+  if n > 0 && r[n - 1] == 47 {
+    return n <= len(p) && eq_range(p, 0, r, 0, n);
+  }
+  return n < len(p) && eq_range(p, 0, r, 0, n) && p[n] == 47;
+}
+
+// withinPath(from, key) on posix. A relative or empty side would resolve against process.cwd(); the port says
+// "not inside" (KD-1, the same rule as map_path's KD-1).
+fn within_path(from: str, key: str) -> bool ! alloc
+  requires len(from) <= 1000000 && len(key) <= 1000000
+  ensures (len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47) ==> !result
+{
+  if len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47 {
+    return false;
+  }
+  let rf: String = resolve_abs(from);
+  let rk: String = resolve_abs(key);
+  return within_key(string_to_str(rf), string_to_str(rk));
+}
+
+
+// ------------------------------------------------------------------ scope.ts (back part)
+// A path over 1 MB counts as outside (map_path's bound, relocrows README G1); the hand fn does the same.
+fn within(from: str, key: str) -> bool ! alloc
+{
+  return len(from) <= 1000000 && len(key) <= 1000000 && within_path(from, key);
+}
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+pub enum Code {
+  NoWorkspace, RestartPending, Running, Terminal, Delegation, Apply, Restore, WorktreeBusy, SchedulePrecheck, PrCreate,
+  ForeignOwner, CoeditUnsaved, OldAliveWorktrees, SourceRead, GithubRead
+}
+pub enum Busy { Terminal, Delegation, Apply, Restore }
+pub enum Stage { Creating, Preparing, Merging, Ready, Removed }
+pub enum WtKind { Worktree, Copy }
+
+pub struct ScopeIn {
+  from: String, to: String, old_exists: bool, rename: bool, no_workspace: bool, restart_pending: bool,
+  source_read: bool, coedit: bool, held_from: bool, held_to: bool, precheck_from: bool, precheck_to: bool
+}
+pub struct SessB { id: String, project_path: String, running: bool, busy: Option<Busy>, foreign: bool }
+pub struct WtB { dir: String, source_root: String, stage: Stage, kind: WtKind, held: bool, inside: bool }
+pub struct WtSess { owner: usize, session: String }
+pub struct PrFlag { creating: bool, github: bool }
+pub struct Block { code: Code, sessions: Vec<String>, path: Option<String> }
+
+fn live(record: WtB) -> bool {
+  return record.stage != Stage::Removed;
+}
+
+fn has_text(v: Vec<String>, s: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(v)
+    invariant i <= len(v)
+    decreases len(v) - i
+  {
+    if string_eq(vec_get::<String>(v, i), s) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn push_new(take out: Vec<String>, folder: str) -> Vec<String> ! alloc {
+  if has_text(out, folder) || len(out) >= 1099511627775 {
+    return move out;
+  }
+  return vec_push::<String>(move out, copy_text(folder));
+}
+
+// The PR-creation check folders: from, to, gitRoots, live worktree dirs, gitTops, deduped by samePath in that order.
+fn pr_folder_list(from: str, to: str, git_roots: Vec<String>, worktrees: Vec<WtB>, git_tops: Vec<String>) -> Vec<String> ! alloc {
+  let mut out: Vec<String> = vec_new::<String>();
+  out = push_new(move out, from);
+  out = push_new(move out, to);
+  let mut r: usize = 0;
+  while r < len(git_roots)
+    invariant r <= len(git_roots)
+    decreases len(git_roots) - r
+  {
+    out = push_new(move out, vec_get::<String>(git_roots, r));
+    r = r + 1;
+  }
+  let mut w: usize = 0;
+  while w < len(worktrees)
+    invariant w <= len(worktrees)
+    decreases len(worktrees) - w
+  {
+    if vec_get::<WtB>(worktrees, w).inside && live(vec_get::<WtB>(worktrees, w)) {
+      out = push_new(move out, vec_get::<WtB>(worktrees, w).dir);
+    }
+    w = w + 1;
+  }
+  let mut t: usize = 0;
+  while t < len(git_tops)
+    invariant t <= len(git_tops)
+    decreases len(git_tops) - t
+  {
+    out = push_new(move out, vec_get::<String>(git_tops, t));
+    t = t + 1;
+  }
+  return move out;
+}
+
+pub fn pr_folders(from: str, to: str, git_roots: Vec<String>, worktrees: Vec<WtB>, git_tops: Vec<String>) -> Vec<String> ! alloc {
+  return pr_folder_list(from, to, git_roots, worktrees, git_tops);
+}
+
+// One add(code, sessionIds, path) fact: a session id and / or a path of one code.
+struct Ev { code: Code, id: String, has_id: bool, path: String, has_path: bool }
+
+fn add(take evs: Vec<Ev>, code: Code, id: str, has_id: bool, path: str, has_path: bool) -> Vec<Ev> ! alloc {
+  if len(evs) >= 1099511627775 {
+    return move evs;
+  }
+  return vec_push::<Ev>(move evs, Ev { code: code, id: copy_text(id), has_id: has_id, path: copy_text(path), has_path: has_path });
+}
+
+// A session id with its row index: a comparator cannot capture the session list (GAPFIX5-C1), so the ids travel with
+// the index (hand and Pruv alike).
+struct IdKey { id: String, index: usize }
+
+fn by_id(a: IdKey, b: IdKey) -> i64 {
+  let c: i64 = str_cmp(a.id, b.id);
+  if c != 0 {
+    return c;
+  }
+  if a.index < b.index {
+    return -1;
+  }
+  if a.index > b.index {
+    return 1;
+  }
+  return 0;
+}
+
+// The ids of one code, sorted by byte order (JS sort() code units) with duplicates dropped.
+fn sorted_ids(evs: Vec<Ev>, code: Code) -> Vec<String> ! alloc {
+  let mut keys: Vec<IdKey> = vec_new::<IdKey>();
+  let mut i: usize = 0;
+  while i < len(evs)
+    invariant i <= len(evs) && len(keys) <= i
+    decreases len(evs) - i
+  {
+    if vec_get::<Ev>(evs, i).code == code && vec_get::<Ev>(evs, i).has_id {
+      keys = vec_push::<IdKey>(move keys, IdKey { id: copy_text(vec_get::<Ev>(evs, i).id), index: i });
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<IdKey>(inout keys, by_id);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: usize = 0;
+  while k < len(keys)
+    invariant k <= len(keys) && len(out) <= k
+    decreases len(keys) - k
+  {
+    if len(out) == 0 || !string_eq(vec_get::<String>(out, len(out) - 1), vec_get::<IdKey>(keys, k).id) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<IdKey>(keys, k).id));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+fn within_any(tops: Vec<String>, key: str) -> bool ! alloc {
+  let mut t: usize = 0;
+  while t < len(tops)
+    invariant t <= len(tops)
+    decreases len(tops) - t
+  {
+    if within(vec_get::<String>(tops, t), key) {
+      return true;
+    }
+    t = t + 1;
+  }
+  return false;
+}
+
+fn top_holds(tops: Vec<String>, key: str) -> bool ! alloc {
+  let mut t: usize = 0;
+  while t < len(tops)
+    invariant t <= len(tops)
+    decreases len(tops) - t
+  {
+    if string_eq(vec_get::<String>(tops, t), key) || within(vec_get::<String>(tops, t), key) {
+      return true;
+    }
+    t = t + 1;
+  }
+  return false;
+}
+
+fn order_has(order: Vec<Code>, code: Code) -> bool {
+  let mut i: usize = 0;
+  while i < len(order)
+    invariant i <= len(order)
+    decreases len(order) - i
+  {
+    if vec_get::<Code>(order, i) == code {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// relocateBlocks: the blocks by code in first-add order, session ids merged and sorted, the first path kept.
+// Check order of Lair: no-workspace, restart-pending, per sorted candidate session (running, busy reason, foreign owner),
+// worktree-busy by stage / hold per live inside worktree, from / to hold, precheck, PR create, coedit, github read,
+// source read, old-alive-worktrees (not for a rename).
+pub fn relocate_blocks(scope: ScopeIn, scope_sessions: Vec<String>, sessions: Vec<SessB>, worktrees: Vec<WtB>,
+    wt_sessions: Vec<WtSess>, git_roots: Vec<String>, git_tops: Vec<String>, pr: Vec<PrFlag>) -> Vec<Block> ! alloc
+{
+  let prs: Vec<String> = pr_folder_list(scope.from, scope.to, git_roots, worktrees, git_tops);
+  let mut evs: Vec<Ev> = vec_new::<Ev>();
+  if scope.no_workspace {
+    evs = add(move evs, Code::NoWorkspace, "", false, "", false);
+  }
+  if scope.restart_pending {
+    evs = add(move evs, Code::RestartPending, "", false, "", false);
+  }
+  let mut candidates: HashSet<String> = set_new::<String>();
+  let mut a: usize = 0;
+  while a < len(scope_sessions)
+    invariant a <= len(scope_sessions)
+    decreases len(scope_sessions) - a
+  {
+    if len(candidates) < 1099511627775 {
+      let _s: bool = set_insert::<String>(inout candidates, copy_text(vec_get::<String>(scope_sessions, a)));
+    }
+    a = a + 1;
+  }
+  let mut e: usize = 0;
+  while e < len(wt_sessions)
+    invariant e <= len(wt_sessions)
+    decreases len(wt_sessions) - e
+  {
+    if vec_get::<WtSess>(wt_sessions, e).owner < len(worktrees) {
+      let o: usize = vec_get::<WtSess>(wt_sessions, e).owner;
+      if live(vec_get::<WtB>(worktrees, o)) && top_holds(git_tops, vec_get::<WtB>(worktrees, o).source_root) && len(candidates) < 1099511627775 {
+        let _s: bool = set_insert::<String>(inout candidates, copy_text(vec_get::<WtSess>(wt_sessions, e).session));
+      }
+    }
+    e = e + 1;
+  }
+  let mut keys: Vec<IdKey> = vec_new::<IdKey>();
+  let mut i: usize = 0;
+  while i < len(sessions)
+    invariant i <= len(sessions) && len(keys) <= i
+    decreases len(sessions) - i
+  {
+    if set_contains::<String>(candidates, vec_get::<SessB>(sessions, i).id) || within_any(git_tops, vec_get::<SessB>(sessions, i).project_path) {
+      keys = vec_push::<IdKey>(move keys, IdKey { id: copy_text(vec_get::<SessB>(sessions, i).id), index: i });
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<IdKey>(inout keys, by_id);
+  let mut k: usize = 0;
+  while k < len(keys)
+    invariant k <= len(keys)
+    decreases len(keys) - k
+  {
+    let at: usize = vec_get::<IdKey>(keys, k).index;
+    if at < len(sessions) {
+      if vec_get::<SessB>(sessions, at).running {
+        evs = add(move evs, Code::Running, vec_get::<SessB>(sessions, at).id, true, "", false);
+      }
+      match vec_get::<SessB>(sessions, at).busy {
+        Some(b) => {
+          if b == Busy::Terminal {
+            evs = add(move evs, Code::Terminal, vec_get::<SessB>(sessions, at).id, true, "", false);
+          } else if b == Busy::Delegation {
+            evs = add(move evs, Code::Delegation, vec_get::<SessB>(sessions, at).id, true, "", false);
+          } else if b == Busy::Apply {
+            evs = add(move evs, Code::Apply, vec_get::<SessB>(sessions, at).id, true, "", false);
+          } else {
+            evs = add(move evs, Code::Restore, vec_get::<SessB>(sessions, at).id, true, "", false);
+          }
+        },
+        None => {},
+      }
+      if vec_get::<SessB>(sessions, at).foreign {
+        evs = add(move evs, Code::ForeignOwner, vec_get::<SessB>(sessions, at).id, true, "", false);
+      }
+    }
+    k = k + 1;
+  }
+  let mut alive_worktree: bool = false;
+  let mut w: usize = 0;
+  while w < len(worktrees)
+    invariant w <= len(worktrees)
+    decreases len(worktrees) - w
+  {
+    if vec_get::<WtB>(worktrees, w).inside && live(vec_get::<WtB>(worktrees, w)) {
+      if vec_get::<WtB>(worktrees, w).kind == WtKind::Worktree {
+        alive_worktree = true;
+      }
+      if vec_get::<WtB>(worktrees, w).stage == Stage::Creating || vec_get::<WtB>(worktrees, w).stage == Stage::Preparing
+        || vec_get::<WtB>(worktrees, w).stage == Stage::Merging || vec_get::<WtB>(worktrees, w).held {
+        let mut any: bool = false;
+        let mut s: usize = 0;
+        while s < len(wt_sessions)
+          invariant s <= len(wt_sessions)
+          decreases len(wt_sessions) - s
+        {
+          if vec_get::<WtSess>(wt_sessions, s).owner == w {
+            evs = add(move evs, Code::WorktreeBusy, vec_get::<WtSess>(wt_sessions, s).session, true, vec_get::<WtB>(worktrees, w).dir, true);
+            any = true;
+          }
+          s = s + 1;
+        }
+        if !any {
+          evs = add(move evs, Code::WorktreeBusy, "", false, vec_get::<WtB>(worktrees, w).dir, true);
+        }
+      }
+    }
+    w = w + 1;
+  }
+  if scope.held_from {
+    evs = add(move evs, Code::WorktreeBusy, "", false, scope.from, true);
+  }
+  if scope.held_to {
+    evs = add(move evs, Code::WorktreeBusy, "", false, scope.to, true);
+  }
+  if scope.precheck_from {
+    evs = add(move evs, Code::SchedulePrecheck, "", false, scope.from, true);
+  }
+  if scope.precheck_to {
+    evs = add(move evs, Code::SchedulePrecheck, "", false, scope.to, true);
+  }
+  let mut p: usize = 0;
+  while p < len(prs)
+    invariant p <= len(prs)
+    decreases len(prs) - p
+  {
+    if p < len(pr) && vec_get::<PrFlag>(pr, p).creating {
+      evs = add(move evs, Code::PrCreate, "", false, vec_get::<String>(prs, p), true);
+    }
+    p = p + 1;
+  }
+  if scope.coedit {
+    evs = add(move evs, Code::CoeditUnsaved, "", false, scope.from, true);
+  }
+  let mut q: usize = 0;
+  while q < len(prs)
+    invariant q <= len(prs)
+    decreases len(prs) - q
+  {
+    if q < len(pr) && vec_get::<PrFlag>(pr, q).github {
+      evs = add(move evs, Code::GithubRead, "", false, vec_get::<String>(prs, q), true);
+    }
+    q = q + 1;
+  }
+  if scope.source_read {
+    evs = add(move evs, Code::SourceRead, "", false, "", false);
+  }
+  if !scope.rename && scope.old_exists && alive_worktree {
+    evs = add(move evs, Code::OldAliveWorktrees, "", false, scope.from, true);
+  }
+  let mut order: Vec<Code> = vec_new::<Code>();
+  let mut v: usize = 0;
+  while v < len(evs)
+    invariant v <= len(evs) && len(order) <= v
+    decreases len(evs) - v
+  {
+    if !order_has(order, vec_get::<Ev>(evs, v).code) {
+      order = vec_push::<Code>(move order, vec_get::<Ev>(evs, v).code);
+    }
+    v = v + 1;
+  }
+  let mut out: Vec<Block> = vec_new::<Block>();
+  let mut c: usize = 0;
+  while c < len(order)
+    invariant c <= len(order) && len(out) <= c
+    decreases len(order) - c
+  {
+    let code: Code = vec_get::<Code>(order, c);
+    let mut have: bool = false;
+    let mut text: String = string_new();
+    let mut x: usize = 0;
+    while x < len(evs)
+      invariant x <= len(evs)
+      decreases len(evs) - x
+    {
+      if vec_get::<Ev>(evs, x).code == code && vec_get::<Ev>(evs, x).has_path && !have {
+        text = copy_text(vec_get::<Ev>(evs, x).path);
+        have = true;
+      }
+      x = x + 1;
+    }
+    let mut path: Option<String> = None;
+    if have {
+      path = Some(move text);
+    }
+    out = vec_push::<Block>(move out, Block { code: code, sessions: sorted_ids(evs, code), path: move path });
+    c = c + 1;
+  }
+  return move out;
+}
+
+pub struct GitOut { ok: bool, out: String }
+pub struct Found { root: usize, path: String }
+pub struct Unman { found: Vec<Found>, unknown: Vec<usize> }
+
+fn by_path(a: Found, b: Found) -> i64 {
+  return str_cmp(a.path, b.path);
+}
+
+fn has_path(found: Vec<Found>, path: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(found)
+    invariant i <= len(found)
+    decreases len(found) - i
+  {
+    if string_eq(vec_get::<Found>(found, i).path, path) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// A found path not equal to its root, not a known dir and not found earlier.
+fn is_fresh(path: str, root: str, known: Vec<String>, found: Vec<Found>) -> bool {
+  return !string_eq(path, root) && !has_text(known, path) && !has_path(found, path);
+}
+
+// "worktree " at byte `at` of `text` (the porcelain line prefix).
+fn at_worktree(text: str, at: usize) -> bool {
+  if byte_len(text) < 9 || at > byte_len(text) - 9 {
+    return false;
+  }
+  return byte(text, at) == 119 && byte(text, at + 1) == 111 && byte(text, at + 2) == 114 && byte(text, at + 3) == 107
+    && byte(text, at + 4) == 116 && byte(text, at + 5) == 114 && byte(text, at + 6) == 101 && byte(text, at + 7) == 101
+    && byte(text, at + 8) == 32;
+}
+
+// One root's porcelain text: `worktree ` lines (the first skipped) not equal to the root, known or found earlier.
+fn scan_root(text: str, root: str, r: usize, known: Vec<String>, take found0: Vec<Found>) -> Vec<Found> ! alloc {
+  let mut found: Vec<Found> = move found0;
+  let n: usize = byte_len(text);
+  let mut first: bool = true;
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1
+    decreases n + 1 - start
+  {
+    let mut end: usize = start;
+    while end < n && byte(text, end) != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    {
+      end = end + 1;
+    }
+    let mut line_end: usize = end;
+    if end < n && line_end > start && byte(text, line_end - 1) == 13 {
+      line_end = line_end - 1;
+    }
+    if line_end - start >= 9 && at_worktree(text, start) {
+      if is_char_boundary(text, i64(start + 9)) && is_char_boundary(text, i64(line_end)) {
+        if first {
+          first = false;
+        } else if is_fresh(subview(text, start + 9, line_end), root, known, found) && len(found) < 1099511627775 {
+          found = vec_push::<Found>(move found, Found { root: r, path: copy_text(subview(text, start + 9, line_end)) });
+        }
+      }
+    }
+    start = end + 1;
+  }
+  return move found;
+}
+
+// unmanagedWorktrees after the host ran `git worktree list --porcelain` per root: `worktree ` lines, the first skipped,
+// then those equal to the root, known dirs or an earlier find skipped; found sorted by path (byte order; the Lair
+// localeCompare is ICU, README KD-2), unknown roots (a failed run) sorted by text.
+pub fn unmanaged(roots: Vec<String>, outs: Vec<GitOut>, known: Vec<String>) -> Unman ! alloc {
+  let mut found: Vec<Found> = vec_new::<Found>();
+  let mut unknown: Vec<IdKey> = vec_new::<IdKey>();
+  let mut r: usize = 0;
+  while r < len(roots)
+    invariant r <= len(roots)
+    decreases len(roots) - r
+  {
+    if r >= len(outs) || !vec_get::<GitOut>(outs, r).ok {
+      if len(unknown) < 1099511627775 {
+        unknown = vec_push::<IdKey>(move unknown, IdKey { id: copy_text(vec_get::<String>(roots, r)), index: r });
+      }
+    } else {
+      found = scan_root(vec_get::<GitOut>(outs, r).out, vec_get::<String>(roots, r), r, known, move found);
+    }
+    r = r + 1;
+  }
+  vec_sort_by::<Found>(inout found, by_path);
+  vec_sort_by::<IdKey>(inout unknown, by_id);
+  let mut order: Vec<usize> = vec_new::<usize>();
+  let mut u: usize = 0;
+  while u < len(unknown)
+    invariant u <= len(unknown) && len(order) == u
+    decreases len(unknown) - u
+  {
+    order = vec_push::<usize>(move order, vec_get::<IdKey>(unknown, u).index);
+    u = u + 1;
+  }
+  return Unman { found: move found, unknown: move order };
+}
+
+fn is_blank(b: u8) -> bool {
+  return b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13;
+}
+
+// gitTopLevel after the run: the trimmed output (ASCII whitespace; README KD-3), empty or a failed run is None.
+pub fn top_level(ok: bool, out: str) -> Option<String> ! alloc {
+  if !ok {
+    return None;
+  }
+  let n: usize = byte_len(out);
+  let mut lo: usize = 0;
+  let mut hi: usize = n;
+  while lo < hi && is_blank(byte(out, lo))
+    invariant lo <= hi && hi <= n
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_blank(byte(out, hi - 1))
+    invariant lo <= hi && hi <= n
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if lo == hi {
+    return None;
+  }
+  if is_char_boundary(out, i64(lo)) && is_char_boundary(out, i64(hi)) {
+    return Some(copy_text(subview(out, lo, hi)));
+  }
+  return None;
+}
+
+// ------------------------------------------------------------------ planIdOf JSON text
+// Bounded pushes: past 1e9 bytes (or a text over 1 MiB) the output is marked bad and left alone (README KD-4).
+fn push_c(take out: String, c: u8, inout bad: bool) -> String ! alloc
+  requires c < 128
+{
+  if len(out) > 1000000000 {
+    bad = true;
+    return move out;
+  }
+  return string_push_char(move out, c);
+}
+
+fn push_s(take out: String, s: str, inout bad: bool) -> String ! alloc {
+  if len(s) > 1048576 || len(out) > 1000000000 {
+    bad = true;
+    return move out;
+  }
+  return string_push_str(move out, s);
+}
+
+fn push_i(take out: String, x: i64, inout bad: bool) -> String ! alloc
+  requires x >= 0 && x <= 1099511627775
+{
+  if len(out) > 1000000000 {
+    bad = true;
+    return move out;
+  }
+  return string_push_int(move out, x);
+}
+
+fn push_json(take out: String, text: str, inout bad: bool) -> String ! alloc {
+  if len(text) > 1048576 || len(out) > 1000000000 {
+    bad = true;
+    return move out;
+  }
+  return json_string(move out, text, 0, byte_len(text));
+}
+
+// The sorted copy of a text list (JS sort(): byte order here, README KD-2).
+// The sorted keys of a text list (JS sort(): byte order here, README KD-2); emitted straight from the keys, no second copy.
+fn text_keys(texts: Vec<String>) -> Vec<IdKey> ! alloc {
+  let mut keys: Vec<IdKey> = vec_new::<IdKey>();
+  let mut i: usize = 0;
+  while i < len(texts)
+    invariant i <= len(texts) && len(keys) == i
+    decreases len(texts) - i
+  {
+    keys = vec_push::<IdKey>(move keys, IdKey { id: copy_text(vec_get::<String>(texts, i)), index: i });
+    i = i + 1;
+  }
+  vec_sort_by::<IdKey>(inout keys, by_id);
+  return move keys;
+}
+
+pub struct Counts {
+  sessions: usize, session_folders: usize, worktrees: usize, schedules: usize, sources: usize,
+  browser_keys: usize, checkpoints: usize, delegations: usize, github_prs: usize, rule_targets: usize,
+  extra_folders: usize
+}
+pub struct PlanFound { root: String, path: String }
+
+fn push_array(take out: String, keys: Vec<IdKey>, inout bad: bool) -> String ! alloc {
+  let mut o: String = move out;
+  o = push_c(move o, 91, inout bad);
+  let mut i: usize = 0;
+  while i < len(keys)
+    invariant i <= len(keys)
+    decreases len(keys) - i
+  {
+    if i > 0 {
+      o = push_c(move o, 44, inout bad);
+    }
+    o = push_json(move o, vec_get::<IdKey>(keys, i).id, inout bad);
+    i = i + 1;
+  }
+  o = push_c(move o, 93, inout bad);
+  return move o;
+}
+
+fn push_count(take out: String, key: str, value: usize, last: bool, inout bad: bool) -> String ! alloc
+  requires value <= 1099511627775
+{
+  let mut o: String = move out;
+  o = push_c(move o, 34, inout bad);
+  o = push_s(move o, key, inout bad);
+  o = push_s(move o, "\":", inout bad);
+  o = push_i(move o, i64(value), inout bad);
+  if !last {
+    o = push_c(move o, 44, inout bad);
+  }
+  return move o;
+}
+
+// planIdOf's JSON.stringify text (the host hashes it): [from, to, sorted ids, counts, sorted `root|path`, sorted unknown
+// roots, rename names when present]. A text over 1 MiB or a result over 1e9 bytes returns "" (README KD-4: unported).
+fn join_pair(root: str, path: str, inout bad: bool) -> String ! alloc {
+  let mut text: String = string_new();
+  text = push_s(move text, root, inout bad);
+  text = push_c(move text, 124, inout bad);
+  text = push_s(move text, path, inout bad);
+  return move text;
+}
+
+pub fn plan_text(from: str, to: str, session_ids: Vec<String>, counts: Counts, found: Vec<PlanFound>, unknown: Vec<String>,
+    has_rename: bool, from_name: str, to_name: str) -> String ! alloc
+  requires counts.sessions <= 1099511627775 && counts.session_folders <= 1099511627775 && counts.worktrees <= 1099511627775
+  requires counts.schedules <= 1099511627775 && counts.sources <= 1099511627775 && counts.browser_keys <= 1099511627775
+  requires counts.checkpoints <= 1099511627775 && counts.delegations <= 1099511627775 && counts.github_prs <= 1099511627775
+  requires counts.rule_targets <= 1099511627775 && counts.extra_folders <= 1099511627775
+{
+  let mut bad: bool = false;
+  let mut out: String = string_new();
+  out = push_c(move out, 91, inout bad);
+  out = push_json(move out, from, inout bad);
+  out = push_c(move out, 44, inout bad);
+  out = push_json(move out, to, inout bad);
+  out = push_c(move out, 44, inout bad);
+  out = push_array(move out, text_keys(session_ids), inout bad);
+  out = push_s(move out, ",{", inout bad);
+  out = push_count(move out, "sessions", counts.sessions, false, inout bad);
+  out = push_count(move out, "sessionFolders", counts.session_folders, false, inout bad);
+  out = push_count(move out, "worktrees", counts.worktrees, false, inout bad);
+  out = push_count(move out, "schedules", counts.schedules, false, inout bad);
+  out = push_count(move out, "sources", counts.sources, false, inout bad);
+  out = push_count(move out, "browserKeys", counts.browser_keys, false, inout bad);
+  out = push_count(move out, "checkpoints", counts.checkpoints, false, inout bad);
+  out = push_count(move out, "delegations", counts.delegations, false, inout bad);
+  out = push_count(move out, "githubPrs", counts.github_prs, false, inout bad);
+  out = push_count(move out, "ruleTargets", counts.rule_targets, false, inout bad);
+  out = push_count(move out, "extraFolders", counts.extra_folders, true, inout bad);
+  out = push_s(move out, "},", inout bad);
+  let mut joined: Vec<IdKey> = vec_new::<IdKey>();
+  let mut i: usize = 0;
+  while i < len(found)
+    invariant i <= len(found) && len(joined) == i
+    decreases len(found) - i
+  {
+    joined = vec_push::<IdKey>(move joined, IdKey { id: join_pair(vec_get::<PlanFound>(found, i).root, vec_get::<PlanFound>(found, i).path, inout bad), index: i });
+    i = i + 1;
+  }
+  vec_sort_by::<IdKey>(inout joined, by_id);
+  out = push_array(move out, joined, inout bad);
+  out = push_c(move out, 44, inout bad);
+  out = push_array(move out, text_keys(unknown), inout bad);
+  if has_rename {
+    out = push_c(move out, 44, inout bad);
+    out = push_json(move out, from_name, inout bad);
+    out = push_c(move out, 44, inout bad);
+    out = push_json(move out, to_name, inout bad);
+  }
+  out = push_c(move out, 93, inout bad);
+  if bad {
+    return string_new();
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ job.ts
+// One parsed JSON field (the host builds it from JSON.parse): Num(n) is a finite integral number, NumOther a finite
+// non-integral one; a non-finite number is Other.
+pub enum JVal { Absent, Null, Text(text: String), Num(n: i64), NumOther, BoolT, BoolF, Obj, Arr, Other }
+pub enum JobStage { Started, Renamed, Archive, Linking, Links, Db }
+pub struct ArchIn { obj: bool, from: JVal, to: JVal, done: JVal }
+pub struct JobIn {
+  obj: bool, version: JVal, project_id: JVal, from: JVal, to: JVal, plan_id: JVal, stage: JVal,
+  at: JVal, archives_arr: bool, rename: JVal
+}
+
+// text(value): a non-empty string.
+fn text_ok(value: JVal) -> bool {
+  match value {
+    JVal::Text(s) => { return len(s) > 0; },
+    _ => { return false; },
+  }
+}
+
+fn stage_of(value: JVal) -> Option<JobStage> {
+  match value {
+    JVal::Text(s) => {
+      if string_eq(s, "started") { return Some(JobStage::Started); }
+      if string_eq(s, "renamed") { return Some(JobStage::Renamed); }
+      if string_eq(s, "archive") { return Some(JobStage::Archive); }
+      if string_eq(s, "linking") { return Some(JobStage::Linking); }
+      if string_eq(s, "links") { return Some(JobStage::Links); }
+      if string_eq(s, "db") { return Some(JobStage::Db); }
+      return None;
+    },
+    _ => { return None; },
+  }
+}
+
+fn finite(value: JVal) -> bool {
+  match value {
+    JVal::Num(_n) => { return true; },
+    JVal::NumOther => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn is_version_one(value: JVal) -> bool {
+  match value {
+    JVal::Num(n) => { return n == 1; },
+    _ => { return false; },
+  }
+}
+
+fn is_bool(value: JVal) -> bool {
+  match value {
+    JVal::BoolT => { return true; },
+    JVal::BoolF => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn arch_ok(item: ArchIn) -> bool {
+  return item.obj && text_ok(item.from) && text_ok(item.to) && is_bool(item.done);
+}
+
+// readShape's verdict: the job's stage when the record has the shape, None when it is broken. `rename` is only copied.
+pub fn read_shape(job: JobIn, archives: Vec<ArchIn>) -> Option<JobStage> {
+  if !job.obj || !is_version_one(job.version) {
+    return None;
+  }
+  if !text_ok(job.project_id) || !text_ok(job.from) || !text_ok(job.to) || !text_ok(job.plan_id) {
+    return None;
+  }
+  let stage: Option<JobStage> = stage_of(job.stage);
+  if !finite(job.at) || !job.archives_arr {
+    return None;
+  }
+  let mut i: usize = 0;
+  while i < len(archives)
+    invariant i <= len(archives)
+    decreases len(archives) - i
+  {
+    if !arch_ok(vec_get::<ArchIn>(archives, i)) {
+      return None;
+    }
+    i = i + 1;
+  }
+  return stage;
+}
+
+pub enum Recover { Finished, Rollback, RollbackRename, Locate, Keep }
+pub enum ArchStep { Skip, Occupied, Rename }
+
+// recoveryAction: the DB project path equal to the job's new path means the transaction finished.
+pub fn recovery_action(db_path: Option<String>, to: str) -> Recover {
+  match db_path {
+    Some(p) => {
+      if string_eq(p, to) {
+        return Recover::Finished;
+      }
+      return Recover::Rollback;
+    },
+    None => { return Recover::Rollback; },
+  }
+}
+
+// renameRecoveryAction (the table of debate 2).
+pub fn rename_recovery(stage: JobStage, db_path: Option<String>, to: str, from_exists: bool, to_exists: bool) -> Recover {
+  match db_path {
+    Some(p) => {
+      if string_eq(p, to) {
+        return Recover::Finished;
+      }
+    },
+    None => {},
+  }
+  if stage == JobStage::Linking || stage == JobStage::Links || stage == JobStage::Db {
+    return Recover::Locate;
+  }
+  if to_exists && !from_exists {
+    return Recover::RollbackRename;
+  }
+  if from_exists && !to_exists {
+    return Recover::Rollback;
+  }
+  return Recover::Keep;
+}
+
+// One archive move of rollbackArchives (the host walks the moves in reverse): new place missing skips, old place taken
+// is a failure, else the move is renamed back.
+pub fn archive_step(to_exists: bool, from_exists: bool) -> ArchStep {
+  if !to_exists {
+    return ArchStep::Skip;
+  }
+  if from_exists {
+    return ArchStep::Occupied;
+  }
+  return ArchStep::Rename;
+}
+fn byte_len(s: str) -> usize
+    ensures result == len(s)
+{
+    return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+    requires i < len(s)
+{
+    return u8(s[i]);
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures 48 <= result && result <= 102
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// JSON.stringify of one text s[lo..hi]: quotes, \\ \" \b \f \n \r \t, other controls as \u00xx, everything else (UTF-8) as is.
+fn json_string(take out: String, s: str, lo: usize, hi: usize) -> String ! alloc
+    requires lo <= hi && hi <= len(s) && len(s) <= 1048576 && len(out) <= 1073741824
+    ensures len(result) <= len(out) + 6 * (hi - lo) + 2
+{
+    let mut o: String = move out;
+    let base: usize = usize(len(o));
+    o = string_push_char(move o, 34);
+    let mut run: usize = lo;
+    let mut i: usize = lo;
+    while i < hi
+        invariant lo <= run && run <= i && i <= hi && hi <= len(s)
+        invariant len(o) <= base + 1 + 6 * (run - lo) + (i - run)
+        decreases hi - i
+    {
+        let c: u8 = byte(s, i);
+        if c >= 32 && c != 34 && c != 92 {
+            i = i + 1;
+        } else {
+            if is_char_boundary(s, i64(run)) && is_char_boundary(s, i64(i)) {
+                o = string_push_str(move o, subview(s, run, i));
+            }
+            if c == 34 {
+                o = string_push_str(move o, "\\\"");
+            } else if c == 92 {
+                o = string_push_str(move o, "\\\\");
+            } else if c == 8 {
+                o = string_push_str(move o, "\\b");
+            } else if c == 12 {
+                o = string_push_str(move o, "\\f");
+            } else if c == 10 {
+                o = string_push_str(move o, "\\n");
+            } else if c == 13 {
+                o = string_push_str(move o, "\\r");
+            } else if c == 9 {
+                o = string_push_str(move o, "\\t");
+            } else {
+                o = string_push_str(move o, "\\u00");
+                o = string_push_char(move o, hex_digit(c / 16));
+                o = string_push_char(move o, hex_digit(c % 16));
+            }
+            i = i + 1;
+            run = i;
+        }
+    }
+    if is_char_boundary(s, i64(run)) && is_char_boundary(s, i64(hi)) {
+        o = string_push_str(move o, subview(s, run, hi));
+    }
+    o = string_push_char(move o, 34);
+    return move o;
+}
