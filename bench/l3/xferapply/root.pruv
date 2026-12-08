@@ -1,0 +1,833 @@
+// LMAP-TY: the decision half of Lair 5144fa1c7 src/backend/transfer/sessions.ts, back part (convert's reference survival,
+// textsFor, tagColor / tagFor, appendTo's delegation pick, applySessions' routing, undoSessions' plan) and
+// transfer/pane-sets.ts, back part (remapped, applyPaneSets' routing and localOf, undoPaneSets), ported from
+// hand/xferapply.rs with the same structure. The host keeps derivedId (sha256), transferTurn / transferDelegation copies,
+// join, stageFiles / install / fs, the store / deps writes, JSON, randomUUID, Date.now and the thrown errors.
+// is_preset / is_legacy / is_lower_hex_digit / is_lower_hex_color are bench/l3/convcolor's functions, copied unchanged.
+
+// ------------------------------------------------------------------ colors, bench/l3/convcolor copy
+fn is_preset(v: str) -> bool
+  ensures result ==> (3 <= len(v) && len(v) <= 7 && v[0] != 35)
+  ensures (len(v) == 3 && v[0] == 114 && v[1] == 101 && v[2] == 100) ==> result
+{
+  return string_eq(v, "red") || string_eq(v, "orange") || string_eq(v, "amber") || string_eq(v, "yellow") ||
+    string_eq(v, "lime") || string_eq(v, "green") || string_eq(v, "emerald") || string_eq(v, "teal") ||
+    string_eq(v, "sky") || string_eq(v, "blue") || string_eq(v, "indigo") || string_eq(v, "violet") ||
+    string_eq(v, "purple") || string_eq(v, "pink") || string_eq(v, "brown") || string_eq(v, "gray");
+}
+
+fn is_legacy(v: str) -> bool
+  ensures result ==> (4 <= len(v) && len(v) <= 8 && v[0] != 35)
+  ensures (len(v) == 4 && v[0] == 112 && v[1] == 108 && v[2] == 117 && v[3] == 109) ==> result
+{
+  return string_eq(v, "sand") || string_eq(v, "moss") || string_eq(v, "slate") || string_eq(v, "lavender") ||
+    string_eq(v, "rose") || string_eq(v, "stone") || string_eq(v, "clay") || string_eq(v, "olive") ||
+    string_eq(v, "plum");
+}
+
+fn is_lower_hex_digit(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 97 && b <= 102))
+{
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+}
+
+fn is_lower_hex_color(t: str) -> bool
+  ensures result == (len(t) == 7 && t[0] == 35 && (forall k in 1..7: (t[k] >= 48 && t[k] <= 57) || (t[k] >= 97 && t[k] <= 102)))
+{
+  if len(t) != 7 || t[0] != 35 {
+    return false;
+  }
+  let mut k: i64 = 1;
+  while k < 7
+    invariant 1 <= k && k <= 7 && len(t) == 7
+    invariant forall r in 1..k: (t[r] >= 48 && t[r] <= 57) || (t[r] >= 97 && t[r] <= 102)
+    decreases 7 - k
+  {
+    if !is_lower_hex_digit(t[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------ convert (l264-296)
+// One source turn's references (the turn's own id is in the parallel `ids` list).
+pub struct TurnRef { plan_of: Option<String>, revise_of: Option<String>, auto_of: Option<String> }
+// What survives of a converted turn's references: the index of the source turn each one points at; drop_auto when the turn
+// had an autoContinue whose `of` is not a source turn.
+pub struct TurnMap { plan_of: Option<usize>, revise_of: Option<usize>, auto_of: Option<usize>, drop_auto: bool }
+
+fn plan_look(known: HashMap<ref str, usize>, r: ref TurnRef) -> Option<usize> {
+  match r.plan_of {
+    Some(x) => { return map_get::<ref str, usize>(known, x); },
+    None => { return None; },
+  }
+}
+fn revise_look(known: HashMap<ref str, usize>, r: ref TurnRef) -> Option<usize> {
+  match r.revise_of {
+    Some(x) => { return map_get::<ref str, usize>(known, x); },
+    None => { return None; },
+  }
+}
+fn auto_look(known: HashMap<ref str, usize>, r: ref TurnRef) -> Option<usize> {
+  match r.auto_of {
+    Some(x) => { return map_get::<ref str, usize>(known, x); },
+    None => { return None; },
+  }
+}
+fn has_auto(r: ref TurnRef) -> bool {
+  match r.auto_of {
+    Some(_x) => { return true; },
+    None => { return false; },
+  }
+}
+
+// convert's turnId per picked turn: planOf / reviseOf / autoContinue.of survive only when they name a source turn.
+pub fn turn_maps(ids: Vec<String>, refs: Vec<TurnRef>, picked: Vec<usize>) -> Vec<TurnMap> ! alloc {
+  let mut known: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut k: usize = 0;
+  while k < len(ids)
+    invariant k <= len(ids) && len(known) <= k
+    decreases len(ids) - k
+  {
+    if !map_contains::<ref str, usize>(known, vec_get::<String>(ids, k)) && len(known) < 1099511627775 {
+      known = map_insert::<ref str, usize>(move known, vec_get::<String>(ids, k), k);
+    }
+    k = k + 1;
+  }
+  let mut out: Vec<TurnMap> = vec_new::<TurnMap>();
+  let mut i: usize = 0;
+  while i < len(picked)
+    invariant i <= len(picked) && len(out) <= i
+    decreases len(picked) - i
+  {
+    let p: usize = vec_get::<usize>(picked, i);
+    if p < len(refs) {
+      let auto: Option<usize> = auto_look(known, vec_get::<TurnRef>(refs, p));
+      let mut drop_auto: bool = false;
+      if has_auto(vec_get::<TurnRef>(refs, p)) {
+        match auto {
+          Some(_a) => {},
+          None => { drop_auto = true; },
+        }
+      }
+      let plan: Option<usize> = plan_look(known, vec_get::<TurnRef>(refs, p));
+      let revise: Option<usize> = revise_look(known, vec_get::<TurnRef>(refs, p));
+      out = vec_push::<TurnMap>(move out, TurnMap { plan_of: plan, revise_of: revise, auto_of: auto, drop_auto: drop_auto });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub struct DelRef { turn_id: String, delivered: Option<String>, corrected: Option<String>, retry_of: Option<String>, followup_of: Option<String> }
+// A kept delegation: its index in the list, and the source turn / delegation each reference points at.
+pub struct DelMap { at: usize, delivered: Option<usize>, corrected: Option<usize>, retry_of: Option<usize>, followup_of: Option<usize> }
+
+fn del_turn_known(turns: HashMap<ref str, usize>, r: ref DelRef) -> bool {
+  return map_contains::<ref str, usize>(turns, r.turn_id);
+}
+fn del_delivered(turns: HashMap<ref str, usize>, r: ref DelRef) -> Option<usize> {
+  match r.delivered {
+    Some(x) => { return map_get::<ref str, usize>(turns, x); },
+    None => { return None; },
+  }
+}
+fn del_corrected(turns: HashMap<ref str, usize>, r: ref DelRef) -> Option<usize> {
+  match r.corrected {
+    Some(x) => { return map_get::<ref str, usize>(turns, x); },
+    None => { return None; },
+  }
+}
+fn del_retry(dels: HashMap<ref str, usize>, r: ref DelRef) -> Option<usize> {
+  match r.retry_of {
+    Some(x) => { return map_get::<ref str, usize>(dels, x); },
+    None => { return None; },
+  }
+}
+fn del_followup(dels: HashMap<ref str, usize>, r: ref DelRef) -> Option<usize> {
+  match r.followup_of {
+    Some(x) => { return map_get::<ref str, usize>(dels, x); },
+    None => { return None; },
+  }
+}
+
+// convert's delegations: kept when their turn is a source turn; deliveredTurnId / correctionDeliveredTurnId survive when they
+// name a source turn, retryOf / followupOf when they name a source delegation.
+pub fn delegation_maps(turn_ids: Vec<String>, del_ids: Vec<String>, dels: Vec<DelRef>, picked: Vec<usize>) -> Vec<DelMap> ! alloc {
+  let mut turns: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut a: usize = 0;
+  while a < len(turn_ids)
+    invariant a <= len(turn_ids) && len(turns) <= a
+    decreases len(turn_ids) - a
+  {
+    if !map_contains::<ref str, usize>(turns, vec_get::<String>(turn_ids, a)) && len(turns) < 1099511627775 {
+      turns = map_insert::<ref str, usize>(move turns, vec_get::<String>(turn_ids, a), a);
+    }
+    a = a + 1;
+  }
+  let mut delegations: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut b: usize = 0;
+  while b < len(del_ids)
+    invariant b <= len(del_ids) && len(delegations) <= b
+    decreases len(del_ids) - b
+  {
+    if !map_contains::<ref str, usize>(delegations, vec_get::<String>(del_ids, b)) && len(delegations) < 1099511627775 {
+      delegations = map_insert::<ref str, usize>(move delegations, vec_get::<String>(del_ids, b), b);
+    }
+    b = b + 1;
+  }
+  let mut out: Vec<DelMap> = vec_new::<DelMap>();
+  let mut i: usize = 0;
+  while i < len(picked)
+    invariant i <= len(picked) && len(out) <= i
+    decreases len(picked) - i
+  {
+    let p: usize = vec_get::<usize>(picked, i);
+    if p < len(dels) && del_turn_known(turns, vec_get::<DelRef>(dels, p)) {
+      let delivered: Option<usize> = del_delivered(turns, vec_get::<DelRef>(dels, p));
+      let corrected: Option<usize> = del_corrected(turns, vec_get::<DelRef>(dels, p));
+      let retry: Option<usize> = del_retry(delegations, vec_get::<DelRef>(dels, p));
+      let followup: Option<usize> = del_followup(delegations, vec_get::<DelRef>(dels, p));
+      out = vec_push::<DelMap>(move out, DelMap { at: p, delivered: delivered, corrected: corrected, retry_of: retry, followup_of: followup });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// delegationId: a delivery / child id is remapped when it is a source delegation, else kept as it is.
+pub struct IdRef { known: bool, at: usize }
+pub fn id_refs(del_ids: Vec<String>, ids: Vec<String>) -> Vec<IdRef> ! alloc {
+  let mut known: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut a: usize = 0;
+  while a < len(del_ids)
+    invariant a <= len(del_ids) && len(known) <= a
+    decreases len(del_ids) - a
+  {
+    if !map_contains::<ref str, usize>(known, vec_get::<String>(del_ids, a)) && len(known) < 1099511627775 {
+      known = map_insert::<ref str, usize>(move known, vec_get::<String>(del_ids, a), a);
+    }
+    a = a + 1;
+  }
+  let mut out: Vec<IdRef> = vec_new::<IdRef>();
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(out) == i
+    decreases len(ids) - i
+  {
+    match map_get::<ref str, usize>(known, vec_get::<String>(ids, i)) {
+      Some(at) => { out = vec_push::<IdRef>(move out, IdRef { known: true, at: at }); },
+      None => { out = vec_push::<IdRef>(move out, IdRef { known: false, at: 0 }); },
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ textsFor (l299-310)
+pub struct TextRef { has_result: bool, has_partial: bool }
+// A kept text row; record is set when the row carries a result or a partialResult.
+pub struct TextOut { at: usize, record: bool }
+pub fn texts_rows(text_ids: Vec<String>, rows: Vec<TextRef>, included: Vec<String>) -> Vec<TextOut> ! alloc {
+  let mut set: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(included)
+    invariant k <= len(included)
+    decreases len(included) - k
+  {
+    if len(set) < 1099511627775 {
+      let _s: bool = set_insert::<ref str>(inout set, vec_get::<String>(included, k));
+    }
+    k = k + 1;
+  }
+  let mut out: Vec<TextOut> = vec_new::<TextOut>();
+  let mut i: usize = 0;
+  while i < len(text_ids) && i < len(rows)
+    invariant i <= len(text_ids) && i <= len(rows) && len(out) <= i
+    decreases len(text_ids) - i
+  {
+    if set_contains::<ref str>(set, vec_get::<String>(text_ids, i)) {
+      out = vec_push::<TextOut>(move out, TextOut { at: i, record: vec_get::<TextRef>(rows, i).has_result || vec_get::<TextRef>(rows, i).has_partial });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ tagColor / tagFor (l335-344)
+pub enum TagColor { Keep, Blue }
+// tagColor: a preset, a legacy name or `#` + 6 lowercase hex stays; anything else (or no value) is the default blue.
+pub fn tag_color(value: Option<String>) -> TagColor {
+  match value {
+    Some(v) => {
+      if is_preset(v) || is_legacy(v) || is_lower_hex_color(v) {
+        return TagColor::Keep;
+      }
+      return TagColor::Blue;
+    },
+    None => { return TagColor::Blue; },
+  }
+}
+
+// One JS whitespace code point of 3 bytes (U+1680, U+2000..200A, U+2028, U+2029, U+202F, U+205F, U+3000, U+FEFF)
+fn space3(b0: i64, b1: i64, b2: i64) -> bool {
+  return (b0 == 225 && b1 == 154 && b2 == 128)
+    || (b0 == 226 && b1 == 128 && ((b2 >= 128 && b2 <= 138) || b2 == 168 || b2 == 169 || b2 == 175))
+    || (b0 == 226 && b1 == 129 && b2 == 159)
+    || (b0 == 227 && b1 == 128 && b2 == 128)
+    || (b0 == 239 && b1 == 187 && b2 == 191);
+}
+
+// The byte length of the JS whitespace character starting at i (0 when it is not one).
+fn space_at(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures 0 <= result && result <= len(s) - i
+{
+  let b: i64 = s[i];
+  if (b >= 9 && b <= 13) || b == 32 {
+    return 1;
+  }
+  if b == 194 && i + 1 < len(s) && s[i + 1] == 160 {
+    return 2;
+  }
+  if i + 2 < len(s) && space3(b, s[i + 1], s[i + 2]) {
+    return 3;
+  }
+  return 0;
+}
+
+// The byte length of the JS whitespace character ending at j (0 when it is not one).
+fn space_end(s: str, j: i64) -> i64
+  requires 0 < j && j <= len(s)
+  ensures 0 <= result && result <= j
+{
+  let b: i64 = s[j - 1];
+  if (b >= 9 && b <= 13) || b == 32 {
+    return 1;
+  }
+  if j >= 2 && s[j - 2] == 194 && b == 160 {
+    return 2;
+  }
+  if j >= 3 && space3(s[j - 3], s[j - 2], b) {
+    return 3;
+  }
+  return 0;
+}
+
+// The byte span of a text kept by `slice(0, max_units)` over UTF-16 units; split when the cut falls inside a surrogate pair.
+pub struct Cut { none: bool, start: usize, end: usize, split: bool }
+
+// The UTF-8 length of the character whose lead byte is b.
+fn lead_len(b: i64) -> i64
+  ensures 1 <= result && result <= 4
+{
+  if b < 128 {
+    return 1;
+  }
+  if b >= 240 {
+    return 4;
+  }
+  if b >= 224 {
+    return 3;
+  }
+  return 2;
+}
+
+fn cut_run(text: str, start: i64, stop: i64, max_units: i64) -> Cut
+  requires 0 <= start && start <= stop && stop <= len(text) && 0 <= max_units && max_units <= 1099511627775
+  ensures result.start == start || result.none
+{
+  let mut units: i64 = 0;
+  let mut i: i64 = start;
+  let mut split: bool = false;
+  while i < stop
+    invariant start <= i && i <= stop && 0 <= units && units <= max_units
+    decreases stop - i
+  {
+    let l: i64 = lead_len(text[i]);
+    let mut w: i64 = 1;
+    if l == 4 {
+      w = 2;
+    }
+    if i + l > stop {
+      break;
+    }
+    if units + w > max_units {
+      if w == 2 && units + 1 == max_units {
+        split = true;
+      }
+      break;
+    }
+    units = units + w;
+    i = i + l;
+  }
+  return Cut { none: false, start: usize(start), end: usize(i), split: split };
+}
+
+// tagFor's name: trim, then the first max_units UTF-16 units; empty -> none.
+pub fn tag_name(name: str, max_units: usize) -> Cut
+  requires max_units <= 1000000
+{
+  let n: i64 = len(name);
+  let mut start: i64 = 0;
+  while start < n
+    invariant 0 <= start && start <= n
+    decreases n - start
+  {
+    let w: i64 = space_at(name, start);
+    if w == 0 {
+      break;
+    }
+    start = start + w;
+  }
+  let mut stop: i64 = n;
+  while stop > start
+    invariant start <= stop && stop <= n
+    decreases stop - start
+  {
+    let w: i64 = space_end(name, stop);
+    if w == 0 || w > stop - start {
+      break;
+    }
+    stop = stop - w;
+  }
+  if start >= stop || max_units == 0 {
+    return Cut { none: true, start: 0, end: 0, split: false };
+  }
+  let cut: Cut = cut_run(name, start, stop, i64(max_units));
+  if cut.end == usize(start) && !cut.split {
+    return Cut { none: true, start: 0, end: 0, split: false };
+  }
+  return cut;
+}
+
+// remapped's name cut: slice(0, max_units).
+pub fn name_cut(name: str, max_units: usize) -> Cut
+  requires max_units <= 1000000
+{
+  return cut_run(name, 0, len(name), i64(max_units));
+}
+
+// ------------------------------------------------------------------ appendTo selection (l392-405)
+// The delegations appendTo carries: those of an added turn, or referenced by an added turn's delivery, that the local session
+// does not already hold (present[i] is the host's answer for the derived id of delegation i).
+pub fn pick_delegations(del_ids: Vec<String>, del_turns: Vec<String>, added: Vec<String>, referenced: Vec<String>, present: Vec<bool>) -> Vec<usize> ! alloc {
+  let mut a: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(added)
+    invariant k <= len(added)
+    decreases len(added) - k
+  {
+    if len(a) < 1099511627775 {
+      let _s: bool = set_insert::<ref str>(inout a, vec_get::<String>(added, k));
+    }
+    k = k + 1;
+  }
+  let mut r: HashSet<ref str> = set_new::<ref str>();
+  let mut m: usize = 0;
+  while m < len(referenced)
+    invariant m <= len(referenced)
+    decreases len(referenced) - m
+  {
+    if len(r) < 1099511627775 {
+      let _s: bool = set_insert::<ref str>(inout r, vec_get::<String>(referenced, m));
+    }
+    m = m + 1;
+  }
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(del_ids) && i < len(del_turns) && i < len(present)
+    invariant i <= len(del_ids) && i <= len(del_turns) && i <= len(present) && len(out) <= i
+    decreases len(del_ids) - i
+  {
+    if (set_contains::<ref str>(a, vec_get::<String>(del_turns, i)) || set_contains::<ref str>(r, vec_get::<String>(del_ids, i))) && !vec_get::<bool>(present, i) {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ applySessions routing (l440-478)
+pub enum Choice { Skip, Append, Create, Copy, Other }
+pub enum Route { Skip, Append, Create, Copy, Invalid }
+// choice = selected or default; skipped when the choice is skip or the bundle has no such source.
+pub fn route(default_choice: Choice, selected: Option<Choice>, has_source: bool) -> Route {
+  let mut choice: Choice = default_choice;
+  match selected {
+    Some(c) => { choice = c; },
+    None => {},
+  }
+  if choice == Choice::Skip || !has_source {
+    return Route::Skip;
+  }
+  if choice == Choice::Append {
+    return Route::Append;
+  }
+  if choice == Choice::Create {
+    return Route::Create;
+  }
+  if choice == Choice::Copy {
+    return Route::Copy;
+  }
+  return Route::Invalid;
+}
+
+// local.get(source.parentSourceId): the position (in the list of source ids that were applied) of the last one equal to the
+// parent source id.
+pub fn parent_pos(done: Vec<String>, parent: Option<String>) -> Option<usize> {
+  match parent {
+    Some(p) => {
+      let mut i: usize = len(done);
+      while i > 0
+        invariant i <= len(done)
+        decreases i
+      {
+        i = i - 1;
+        if string_eq(vec_get::<String>(done, i), p) {
+          return Some(i);
+        }
+      }
+      return None;
+    },
+    None => { return None; },
+  }
+}
+
+pub struct Target { ok: bool, none: bool, at: usize }
+// the project target check: 'none' is the work root, else the first project with that id, else missing.
+pub fn project_check(target: str, ids: Vec<String>) -> Target {
+  if string_eq(target, "none") {
+    return Target { ok: true, none: true, at: 0 };
+  }
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<String>(ids, i), target) {
+      return Target { ok: true, none: false, at: i };
+    }
+    i = i + 1;
+  }
+  return Target { ok: false, none: false, at: 0 };
+}
+
+pub enum ErrCode { HashMismatch, MissingFile, Limit, WriteFailed }
+// the error code written for a failed item
+pub fn error_code(code: str) -> ErrCode {
+  if string_eq(code, "hash-mismatch") {
+    return ErrCode::HashMismatch;
+  }
+  if string_eq(code, "missing-file") {
+    return ErrCode::MissingFile;
+  }
+  if string_eq(code, "limit") {
+    return ErrCode::Limit;
+  }
+  return ErrCode::WriteFailed;
+}
+
+// ------------------------------------------------------------------ undoSessions plan (l491-539), undoPaneSets (l161-168)
+// a session that had turn rows: the first row that names it and the cut (its id is local_id[..cut])
+pub struct UGroup { row: usize, cut: usize }
+// a turn row: its group, its row and the cut (the turn id is local_id[cut + 1..])
+pub struct UTurn { group: usize, row: usize, cut: usize }
+pub struct UndoPlan { bad: bool, restored: usize, sessions: usize, groups: Vec<UGroup>, turns: Vec<UTurn> }
+
+// The group of the session named by the first `cut` bytes of `id`.
+fn group_get(m: HashMap<ref str, usize>, id: str, cut: i64) -> Option<usize>
+  requires 0 <= cut && cut <= len(id) && is_char_boundary(id, cut)
+{
+  let prefix: ref str = subview(id, 0, cut);
+  return map_get::<ref str, usize>(m, prefix);
+}
+
+pub fn undo_groups(is_turn: Vec<bool>, is_session: Vec<bool>, local_ids: Vec<String>) -> UndoPlan ! alloc {
+  let mut group_of: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut groups: Vec<UGroup> = vec_new::<UGroup>();
+  let mut turns: Vec<UTurn> = vec_new::<UTurn>();
+  let mut touched: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(is_turn) && i < len(is_session) && i < len(local_ids)
+    invariant i <= len(is_turn) && i <= len(is_session) && i <= len(local_ids) && len(groups) <= i && len(turns) <= i && len(group_of) <= len(groups) && len(touched) <= len(groups)
+    decreases len(is_turn) - i
+  {
+    if vec_get::<bool>(is_turn, i) {
+      let id: ref str = vec_get::<String>(local_ids, i);
+      let mut cut: i64 = 0;
+      while cut < len(id) && id[cut] != 47
+        invariant 0 <= cut && cut <= len(id)
+        decreases len(id) - cut
+      {
+        cut = cut + 1;
+      }
+      if cut == len(id) || cut == 0 || !is_char_boundary(id, cut) {
+        return UndoPlan { bad: true, restored: 0, sessions: 0, groups: vec_new::<UGroup>(), turns: vec_new::<UTurn>() };
+      }
+      let mut g: usize = len(groups);
+      match group_get(group_of, id, cut) {
+        Some(found) => { g = found; },
+        None => {
+          group_of = map_insert::<ref str, usize>(move group_of, subview(id, 0, cut), len(groups));
+          let _t: bool = set_insert::<ref str>(inout touched, subview(id, 0, cut));
+          groups = vec_push::<UGroup>(move groups, UGroup { row: i, cut: usize(cut) });
+        },
+      }
+      turns = vec_push::<UTurn>(move turns, UTurn { group: g, row: i, cut: usize(cut) });
+    }
+    i = i + 1;
+  }
+  let mut restored: usize = len(turns);
+  let mut j: usize = 0;
+  while j < len(is_turn) && j < len(is_session) && j < len(local_ids)
+    invariant j <= len(is_turn) && j <= len(is_session) && j <= len(local_ids) && restored <= len(turns) + j && len(touched) <= len(groups) + j
+    decreases len(is_turn) - j
+  {
+    if vec_get::<bool>(is_session, j) && len(touched) < 1099511627775 {
+      let _t: bool = set_insert::<ref str>(inout touched, vec_get::<String>(local_ids, j));
+      restored = restored + 1;
+    }
+    j = j + 1;
+  }
+  return UndoPlan { bad: false, restored: restored, sessions: len(touched), groups: move groups, turns: move turns };
+}
+
+pub struct Live { present: bool, busy: bool }
+// 'transfer-undo-blocked': a session with turn rows that exists and is busy; or a created session that exists and is busy
+// or holds a turn the copy did not create. live_row[k] / created_row[k] name the created-session row of turn k.
+pub fn undo_blocked(groups: Vec<Live>, sessions: Vec<Live>, live_row: Vec<usize>, live_ids: Vec<String>, created_row: Vec<usize>, created_ids: Vec<String>) -> bool {
+  let mut g: usize = 0;
+  while g < len(groups)
+    invariant g <= len(groups)
+    decreases len(groups) - g
+  {
+    if vec_get::<Live>(groups, g).present && vec_get::<Live>(groups, g).busy {
+      return true;
+    }
+    g = g + 1;
+  }
+  let mut s: usize = 0;
+  while s < len(sessions)
+    invariant s <= len(sessions)
+    decreases len(sessions) - s
+  {
+    if vec_get::<Live>(sessions, s).present {
+      if vec_get::<Live>(sessions, s).busy {
+        return true;
+      }
+      let mut k: usize = 0;
+      while k < len(live_row) && k < len(live_ids)
+        invariant k <= len(live_row) && k <= len(live_ids)
+        decreases len(live_row) - k
+      {
+        if vec_get::<usize>(live_row, k) == s {
+          let mut found: bool = false;
+          let mut c: usize = 0;
+          while !found && c < len(created_row) && c < len(created_ids)
+            invariant c <= len(created_row) && c <= len(created_ids)
+            decreases len(created_row) - c
+          {
+            if vec_get::<usize>(created_row, c) == s && string_eq(vec_get::<String>(created_ids, c), vec_get::<String>(live_ids, k)) {
+              found = true;
+            }
+            c = c + 1;
+          }
+          if !found {
+            return true;
+          }
+        }
+        k = k + 1;
+      }
+    }
+    s = s + 1;
+  }
+  return false;
+}
+
+pub struct USetRow { row: usize, remove: bool }
+// undoPaneSets: every pane-set row, and whether its set is still present (then it is removed).
+pub fn undo_sets(is_set: Vec<bool>, ids: Vec<String>, present: Vec<String>) -> Vec<USetRow> ! alloc {
+  let mut have: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(present)
+    invariant k <= len(present)
+    decreases len(present) - k
+  {
+    if len(have) < 1099511627775 {
+      let _s: bool = set_insert::<ref str>(inout have, vec_get::<String>(present, k));
+    }
+    k = k + 1;
+  }
+  let mut out: Vec<USetRow> = vec_new::<USetRow>();
+  let mut i: usize = 0;
+  while i < len(is_set) && i < len(ids)
+    invariant i <= len(is_set) && i <= len(ids) && len(out) <= i
+    decreases len(is_set) - i
+  {
+    if vec_get::<bool>(is_set, i) {
+      out = vec_push::<USetRow>(move out, USetRow { row: i, remove: set_contains::<ref str>(have, vec_get::<String>(ids, i)) });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ applyPaneSets (l99-145), remapped (l81-93)
+pub enum LinkKind { Null, Local, Existing }
+// localOf for one distinct bundle session: its local id is entry `entry`'s localId (Local), the existing local session of a
+// skipped entry (Existing), or null.
+pub struct Link { kind: LinkKind, entry: usize }
+
+fn zeros(n: usize) -> Vec<usize> ! alloc
+  requires n <= 1099511627775
+  ensures len(result) == n
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) == i
+    decreases n - i
+  {
+    out = vec_push::<usize>(move out, 0);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// The distinct bundle session that the key `session:<source id>` names.
+fn source_get(m: HashMap<ref str, usize>, key: str) -> Option<usize>
+  requires len(key) >= 8 && is_char_boundary(key, 8)
+{
+  let rest: ref str = subview(key, 8, len(key));
+  return map_get::<ref str, usize>(m, rest);
+}
+
+pub fn link_local(sources: Vec<String>, keys: Vec<String>, has_local: Vec<bool>, skipped: Vec<bool>, has_existing: Vec<bool>) -> Vec<Link> ! alloc
+  requires len(sources) <= 1000000
+{
+  let mut at: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut count: usize = 0;
+  let mut i: usize = 0;
+  while i < len(sources)
+    invariant i <= len(sources) && count <= i && len(at) <= i
+    decreases len(sources) - i
+  {
+    if !map_contains::<ref str, usize>(at, vec_get::<String>(sources, i)) && len(at) < 1099511627775 {
+      at = map_insert::<ref str, usize>(move at, vec_get::<String>(sources, i), count);
+      count = count + 1;
+    }
+    i = i + 1;
+  }
+  let mut kind: Vec<usize> = zeros(count);
+  let mut entry: Vec<usize> = zeros(count);
+  let mut e: usize = 0;
+  while e < len(keys) && e < len(has_local) && e < len(skipped) && e < len(has_existing)
+    invariant e <= len(keys) && e <= len(has_local) && e <= len(skipped) && e <= len(has_existing) && len(kind) == count && len(entry) == count
+    decreases len(keys) - e
+  {
+    let key: ref str = vec_get::<String>(keys, e);
+    if len(key) >= 8 && is_char_boundary(key, 8) && string_eq(subview(key, 0, 8), "session:") {
+      match source_get(at, key) {
+        Some(s) => {
+          if s < count {
+            let mut k: usize = 0;
+            if vec_get::<bool>(has_local, e) {
+              k = 1;
+            } else if vec_get::<bool>(skipped, e) && vec_get::<bool>(has_existing, e) {
+              k = 2;
+            }
+            kind[s] = k;
+            entry[s] = e;
+          }
+        },
+        None => {},
+      }
+    }
+    e = e + 1;
+  }
+  let mut out: Vec<Link> = vec_new::<Link>();
+  let mut s2: usize = 0;
+  while s2 < count
+    invariant s2 <= count && len(out) == s2 && len(kind) == count && len(entry) == count
+    decreases count - s2
+  {
+    let k2: usize = vec_get::<usize>(kind, s2);
+    let mut lk: LinkKind = LinkKind::Null;
+    if k2 == 1 {
+      lk = LinkKind::Local;
+    } else if k2 == 2 {
+      lk = LinkKind::Existing;
+    }
+    out = vec_push::<Link>(move out, Link { kind: lk, entry: vec_get::<usize>(entry, s2) });
+    s2 = s2 + 1;
+  }
+  return move out;
+}
+
+pub enum PaneKind { NotObject, Terminal, Plain }
+pub struct Pane { kind: PaneKind, session_id: Option<String> }
+pub enum PaneOutKind { Keep, Blank, Dest, Link }
+// A pane after remapped: kept as it is (not an object), blanked (terminal), only its dest dropped, or its sessionId replaced
+// by the local id of bundle source `at` (null or a string, the host's localOf).
+pub struct PaneOut { out: PaneOutKind, at: usize }
+
+fn pane_look(at: HashMap<ref str, usize>, p: ref Pane) -> Option<usize> {
+  match p.session_id {
+    Some(x) => { return map_get::<ref str, usize>(at, x); },
+    None => { return None; },
+  }
+}
+
+pub fn remap_panes(panes: Vec<Pane>, sources: Vec<String>) -> Vec<PaneOut> ! alloc {
+  let mut at: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut k: usize = 0;
+  while k < len(sources)
+    invariant k <= len(sources) && len(at) <= k
+    decreases len(sources) - k
+  {
+    if !map_contains::<ref str, usize>(at, vec_get::<String>(sources, k)) && len(at) < 1099511627775 {
+      at = map_insert::<ref str, usize>(move at, vec_get::<String>(sources, k), k);
+    }
+    k = k + 1;
+  }
+  let mut out: Vec<PaneOut> = vec_new::<PaneOut>();
+  let mut i: usize = 0;
+  while i < len(panes)
+    invariant i <= len(panes) && len(out) == i
+    decreases len(panes) - i
+  {
+    if vec_get::<Pane>(panes, i).kind == PaneKind::NotObject {
+      out = vec_push::<PaneOut>(move out, PaneOut { out: PaneOutKind::Keep, at: 0 });
+    } else if vec_get::<Pane>(panes, i).kind == PaneKind::Terminal {
+      out = vec_push::<PaneOut>(move out, PaneOut { out: PaneOutKind::Blank, at: 0 });
+    } else {
+      match pane_look(at, vec_get::<Pane>(panes, i)) {
+        Some(a) => { out = vec_push::<PaneOut>(move out, PaneOut { out: PaneOutKind::Link, at: a }); },
+        None => { out = vec_push::<PaneOut>(move out, PaneOut { out: PaneOutKind::Dest, at: 0 }); },
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// a set is made only when its choice is create and the bundle holds it
+pub fn pane_route(choice: Choice, has_source: bool) -> bool {
+  return choice == Choice::Create && has_source;
+}
+
+pub enum SetCode { Made, WriteFailed, Limit }
+// the outcome of one made set: write failed, over the limit, or made
+pub fn set_code(failed: bool, overflow: bool) -> SetCode {
+  if failed {
+    return SetCode::WriteFailed;
+  }
+  if overflow {
+    return SetCode::Limit;
+  }
+  return SetCode::Made;
+}
