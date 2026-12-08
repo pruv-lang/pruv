@@ -1,0 +1,836 @@
+// LMAP-UN: Lair src/backend/provider-accounts.ts (b5bfc4fc3) pure part. The same fns in the same order as
+// hand/providercfg.rs. `new URL(..)` stays on the host (LMAPBE-G1): the host passes the parse facts. Untyped JS input
+// is read by the host into CfgIn (typeof checks, models verdict, address verdict). Rejected entry shapes
+// (un3 Result<Config>, un3c Result<Head>) use build_refusal / build_head / read_head (GAPFIX-13 follow-up, GAPS row).
+// Copied unchanged from bench/l3/browseraddr: space_at, space_before, trim_start, trim_end, units_over;
+// bench/l3/codecomp: model_byte, model_name_ok; bench/l3/localctx: the context formulas (i64, domain <= 2^48).
+pub enum UrlPre { Chars, Rejected, Parse }
+pub enum UrlOut { Fine(url: String), Shape, Scheme, Rejected, NoHost }
+pub struct UrlParts { parsed: bool, protocol: String, has_user: bool, has_password: bool, has_search: bool, has_hash: bool, hostname: String, host: String, pathname: String }
+pub enum ModelsOut { Fine, Max, Shape, Duplicate(name: String) }
+pub enum Engine { Claude, Codex, Grok, Other }
+pub enum Kind { ApiKey, Custom, Local }
+pub enum Auth { Bearer, XApiKey }
+pub enum Api { ChatCompletions, Responses, Messages }
+pub enum Refusal { Shape, KindRequired, Models, NeedsKeyShape, ApiKeyNoAddress, Address, AuthOnlyClaude, ApiOnlyGrok }
+pub struct CfgIn { is_record: bool, kind: Option<Kind>, models_ok: bool, models_n: usize, needs_key_shape: bool, needs_key: bool, base_given: bool, address_bad: bool, base_url: Option<String>, auth_set: bool, auth: Option<Auth>, api_set: bool, api: Option<Api> }
+pub struct Head { kind: Kind, base_url: Option<String>, needs_key: bool, auth: Option<Auth>, api: Option<Api> }
+pub struct Config { kind: Kind, base_url: Option<String>, models: Vec<String>, needs_key: bool, auth: Option<Auth>, api: Option<Api> }
+pub struct EnvVar { name: String, value: String }
+pub struct Link { name: String, kind: Kind, base_url: Option<String>, models: Vec<String>, auth: Option<Auth>, api: Option<Api>, key: Option<String>, model: Option<String>, context_model: Option<String>, context: Option<u64> }
+pub struct Codex { args: Vec<String>, env: Vec<EnvVar>, api_key: Option<String> }
+pub struct Grok { toml: String, session: String, env: Vec<EnvVar> }
+
+// Byte length of a JS white space / line terminator char starting at k within t[k..hi), 0 if none.
+fn space_at(t: [u8], k: usize, hi: usize) -> usize
+  requires k < hi && hi <= len(t)
+  ensures result <= 3 && k + result <= hi
+{
+  let c: u8 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 { return 2; }
+  if k + 2 < hi {
+    let d: u8 = t[k + 1];
+    let e: u8 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: [u8], lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: u8 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: u8 = t[hi - 3];
+    let d: u8 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// input.trim() start: after the leading JS white space.
+fn trim_start(t: [u8]) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  let mut lo: usize = 0;
+  while lo < n
+    invariant lo <= n
+    decreases n - lo
+  {
+    let s: usize = space_at(t, lo, n);
+    if s == 0 { break; }
+    lo = lo + s;
+  }
+  return lo;
+}
+
+// input.trim() end (not before lo).
+fn trim_end(t: [u8], lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let s: usize = space_before(t, lo, hi);
+    if s == 0 { break; }
+    hi = hi - s;
+  }
+  return hi;
+}
+
+// More than limit UTF-16 units in t[lo..hi), counted from the UTF-8 bytes (lead byte >= 240 is two units).
+fn units_over(t: [u8], lo: usize, hi: usize, limit: usize) -> bool
+  requires lo <= hi && hi <= len(t) && limit <= 4096
+{
+  let mut units: usize = 0;
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && units <= limit
+    decreases hi - k
+  {
+    let b: u8 = t[k];
+    if b < 128 || b >= 192 { units = units + 1; }
+    if b >= 240 { units = units + 1; }
+    if units > limit { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn model_byte(c: u8) -> bool {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+    || c == 46 || c == 95 || c == 58 || c == 47 || c == 91 || c == 93 || c == 45;
+}
+
+// PROVIDER_MODEL_NAME (provider-accounts.ts:12) `/^[a-z\d][a-z\d._:/[\]-]{0,127}$/i`, exact on bytes.
+fn model_name_ok(model: str) -> bool
+{
+  let b: ref [u8] = str_bytes(model);
+  let n: usize = len(b);
+  if n < 1 || n > 128 { return false; }
+  let c: u8 = b[0];
+  if !((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122)) { return false; }
+  let mut k: usize = 1;
+  while k < n
+    invariant 1 <= k && k <= n && n == len(b)
+    decreases n - k
+  {
+    let d: u8 = b[k];
+    if !model_byte(d) { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn min(a: i64, b: i64) -> i64
+  ensures (a < b ==> result == a) && (a >= b ==> result == b)
+{ if a < b { return a; } return b; }
+fn max(a: i64, b: i64) -> i64
+  ensures (a > b ==> result == a) && (a <= b ==> result == b)
+{ if a > b { return a; } return b; }
+fn local_compact(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures result == context * 13 / 20
+{ return context * 13 / 20; }
+fn local_output(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures 256 <= result && result <= 32000
+{ return min(32000, max(256, context / 8)); }
+fn light_context(context: i64) -> bool
+  requires 0 <= context && context <= 281474976710656
+  ensures result == (context <= 44615)
+{ return local_compact(context) - 21000 < 8000; }
+fn tool_burst(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures 2000 <= result && result <= 25000
+{ return max(2000, min(25000, context / 8)); }
+fn light_compact_at(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures context - 57000 <= result && result <= context
+{ return context - local_output(context) - tool_burst(context); }
+fn engine_compact_at(engine: i64, context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures -57000 <= result && result <= context
+{
+  if light_context(context) { return light_compact_at(context); }
+  if engine == 0 { return context - min(local_output(context), 20000) - 13000; }
+  return local_compact(context);
+}
+fn base_load_tokens(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures result == 15000 || result == 16000
+{
+  if light_context(context) { return 15000; }
+  return 16000;
+}
+fn context_room(engine: i64, context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures -73000 <= result && result <= context
+{ return engine_compact_at(engine, context) - base_load_tokens(context); }
+fn floor_div(n: i64, d: i64) -> i64
+  requires d > 0
+{
+  if n < 0 { return -1 - (-1 - n) / d; }
+  return n / d;
+}
+fn compact_percent_of(context: i64) -> i64
+  requires 1 <= context && context <= 281474976710656
+{
+  if light_context(context) { return floor_div(200 * light_compact_at(context) + context, 2 * context); }
+  return 65;
+}
+fn claude_declared_context(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+  ensures context >= 44616 ==> result == -1
+{
+  if light_context(context) { return light_compact_at(context) + min(local_output(context), 20000) + 13000; }
+  return -1;
+}
+fn light_bash_output_chars(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+{ return tool_burst(context) * 3; }
+fn claude_tool_output_tokens(context: i64) -> i64
+  requires 0 <= context && context <= 281474976710656
+{
+  if light_context(context) { return tool_burst(context); }
+  return max(2000, min(25000, floor_div(context_room(0, context), 2)));
+}
+
+// normalizeProviderUrl before the host's URL parse: trim, length / character / `?` `#` checks.
+pub fn url_pre(raw: str) -> UrlPre
+{
+  let t: ref [u8] = str_bytes(raw);
+  let lo: usize = trim_start(t);
+  let hi: usize = trim_end(t, lo);
+  if lo == hi || units_over(t, lo, hi, 2048) { return UrlPre::Chars; }
+  let mut k: usize = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && hi <= len(t)
+    decreases hi - k
+  {
+    let b: u8 = t[k];
+    if b <= 32 || b == 127 || (b == 194 && k + 1 < hi && t[k + 1] >= 128 && t[k + 1] <= 159) {
+      return UrlPre::Chars;
+    }
+    k = k + 1;
+  }
+  k = lo;
+  while k < hi
+    invariant lo <= k && k <= hi && hi <= len(t)
+    decreases hi - k
+  {
+    if t[k] == 63 || t[k] == 35 { return UrlPre::Rejected; }
+    k = k + 1;
+  }
+  return UrlPre::Parse;
+}
+
+// `/\/+$/` cut: the end of t without its trailing `/` run.
+fn slash_end(s: str) -> usize
+  ensures result <= len(s)
+{
+  let t: ref [u8] = str_bytes(s);
+  let mut hi: usize = len(t);
+  while hi > 0
+    invariant hi <= len(t)
+    decreases hi
+  {
+    if t[hi - 1] != 47 { break; }
+    hi = hi - 1;
+  }
+  return hi;
+}
+
+// an owned copy of a lent text (the argument of a Vec element must be a direct borrowed text argument).
+fn own(w: str) -> String ! alloc
+{ return string_from(w); }
+
+// out + s: a String place of a record is lent to a `str` parameter (R-6d-3b), then appended.
+fn append(take out: String, s: str) -> String ! alloc
+  requires len(out) + len(s) <= 1000000000000
+  ensures len(result) == len(out) + len(s)
+{ return string_push_str(move out, s); }
+
+// out + s[..hi]; a `/` cut cannot split a UTF-8 sequence, the guard only discharges the verifier's boundary obligation.
+fn append_cut(take out: String, s: str, hi: usize) -> String ! alloc
+  requires hi <= len(s) && len(out) + len(s) <= 1000000000000
+  ensures len(result) <= len(out) + len(s)
+{
+  if !is_char_boundary(s, i64(hi)) { return move out; }
+  return string_push_str(move out, subview(s, 0, hi));
+}
+
+// normalizeProviderUrl after the host's URL parse.
+pub fn url_out(p: UrlParts) -> UrlOut ! alloc
+  requires len(p.protocol) <= 1000000 && len(p.host) <= 1000000 && len(p.pathname) <= 1000000
+{
+  if !p.parsed { return UrlOut::Shape; }
+  if !string_eq(p.protocol, "http:") && !string_eq(p.protocol, "https:") { return UrlOut::Scheme; }
+  if p.has_user || p.has_password || p.has_search || p.has_hash { return UrlOut::Rejected; }
+  if len(p.hostname) == 0 { return UrlOut::NoHost; }
+  let hi: usize = slash_end(p.pathname);
+  let mut out: String = string_with_capacity(len(p.protocol) + len(p.host) + i64(hi) + 2);
+  out = append(move out, p.protocol);
+  out = string_push_str(move out, "//");
+  out = append(move out, p.host);
+  out = append_cut(move out, p.pathname, hi);
+  return UrlOut::Fine(move out);
+}
+
+// normalizeLocalUrl between the two normalizations: the path with trailing `/` cut and one `/v1` cut.
+pub fn local_path(pathname: str) -> String ! alloc
+  requires len(pathname) <= 1000000000000
+{
+  let path: ref [u8] = str_bytes(pathname);
+  let mut hi: usize = slash_end(pathname);
+  if hi >= 3 && path[hi - 3] == 47 && path[hi - 2] == 118 && path[hi - 1] == 49 { hi = hi - 3; }
+  if !is_char_boundary(pathname, i64(hi)) { return string_new(); }
+  return string_from(subview(pathname, 0, hi));
+}
+
+// normalizeProviderModels on a listed array (the host maps non-string items to "").
+pub fn models_verdict(models: Vec<String>) -> ModelsOut ! alloc
+{
+  if len(models) > 32 { return ModelsOut::Max; }
+  let mut i: usize = 0;
+  while i < len(models)
+    invariant i <= len(models)
+    decreases len(models) - i
+  {
+    if !model_name_ok(vec_get::<String>(models, i)) { return ModelsOut::Shape; }
+    let mut j: usize = 0;
+    while j < i
+      invariant j <= i && i < len(models)
+      decreases i - j
+    {
+      if string_eq(vec_get::<String>(models, j), vec_get::<String>(models, i)) {
+        return ModelsOut::Duplicate(own(vec_get::<String>(models, i)));
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return ModelsOut::Fine;
+}
+
+// buildProviderConfig refusals, in the TS check order (address verdict passed by the host).
+pub fn build_refusal(engine: Engine, input: CfgIn) -> Option<Refusal>
+{
+  if !input.is_record { return Some(Refusal::Shape); }
+  let mut kind: Kind = Kind::ApiKey;
+  match input.kind {
+    None => { return Some(Refusal::KindRequired); }
+    Some(k) => { kind = k; }
+  }
+  if !input.models_ok { return Some(Refusal::Models); }
+  if input.needs_key_shape { return Some(Refusal::NeedsKeyShape); }
+  if kind == Kind::ApiKey {
+    if input.base_given || input.auth_set || input.api_set || input.models_n > 0 { return Some(Refusal::ApiKeyNoAddress); }
+    return None;
+  }
+  if (kind == Kind::Custom || input.base_given) && input.address_bad { return Some(Refusal::Address); }
+  let auth_some: bool = match input.auth { None => false, Some(a) => true };
+  let api_some: bool = match input.api { None => false, Some(a) => true };
+  if input.auth_set && !(engine == Engine::Claude && kind == Kind::Custom && auth_some) {
+    return Some(Refusal::AuthOnlyClaude);
+  }
+  if input.api_set && !(engine == Engine::Grok && kind == Kind::Custom && api_some) {
+    return Some(Refusal::ApiOnlyGrok);
+  }
+  return None;
+}
+
+// buildProviderConfig result (call only when build_refusal is None). Models stay the host's checked list.
+pub fn build_head(engine: Engine, input: CfgIn) -> Head ! alloc
+{
+  let mut kind: Kind = Kind::ApiKey;
+  match input.kind {
+    None => {}
+    Some(k) => { kind = k; }
+  }
+  if kind == Kind::ApiKey {
+    return Head { kind: kind, base_url: None, needs_key: true, auth: None, api: None };
+  }
+  let base: String = match input.base_url { None => string_from("http://localhost:11434"), Some(b) => string_from(b) };
+  let mut auth: Option<Auth> = None;
+  let mut api: Option<Api> = None;
+  if engine == Engine::Claude && kind == Kind::Custom {
+    auth = match input.auth { Some(Auth::XApiKey) => Some(Auth::XApiKey), _ => Some(Auth::Bearer) };
+  }
+  if engine == Engine::Grok && kind == Kind::Custom {
+    api = match input.api { None => Some(Api::ChatCompletions), Some(a) => Some(a) };
+  }
+  return Head { kind: kind, base_url: Some(base), needs_key: kind == Kind::Custom && input.needs_key, auth: auth, api: api };
+}
+
+// readProviderConfig for a stored provider (the host handles `undefined`); stored is the stored needsKey boolean.
+pub fn read_head(engine: Engine, input: CfgIn, stored: Option<bool>) -> Option<Head> ! alloc
+{
+  let refusal: bool = match build_refusal(engine, input) { None => false, Some(r) => true };
+  if refusal { return None; }
+  let mut s: bool = false;
+  match stored {
+    None => { return None; }
+    Some(v) => { s = v; }
+  }
+  let mut head: Head = build_head(engine, input);
+  if (head.kind == Kind::ApiKey && !s) || (head.kind == Kind::Local && s) { return None; }
+  head.needs_key = s;
+  return Some(head);
+}
+
+// out + s, kept inside 10^12 bytes (the guard only discharges the verifier's catalog bound; judged texts are far smaller).
+fn cat(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 1000000000000
+  ensures len(result) <= 1000000000000
+{
+  if len(out) + len(s) > 1000000000000 { return move out; }
+  return string_push_str(move out, s);
+}
+
+// out + one char code, same bound.
+fn put(take out: String, c: i64) -> String ! alloc
+  requires len(out) <= 1000000000000 && 0 <= c && c <= 1114111 && !(c >= 55296 && c <= 57343)
+  ensures len(result) <= 1000000000000
+{
+  if len(out) + 4 > 1000000000000 { return move out; }
+  return string_push_char(move out, c);
+}
+
+// out + decimal text of x, same bound.
+fn num(take out: String, x: i64) -> String ! alloc
+  requires len(out) <= 1000000000000
+  ensures len(result) <= 1000000000000
+{
+  if len(out) + 20 > 1000000000000 { return move out; }
+  return string_push_int(move out, x);
+}
+
+// an owned copy of a text of at most 10^12 bytes (beyond that the verifier's catalog bound is kept by an empty text; judged texts are far smaller).
+fn own_b(w: str) -> String ! alloc
+  ensures len(result) <= 1000000000000
+{
+  if len(w) > 1000000000000 { return string_new(); }
+  return string_from(w);
+}
+
+// providerHost: the parsed host, else the stored address (or "").
+pub fn provider_host(c: Config, parsed: Option<String>) -> String ! alloc
+{
+  match parsed {
+    Some(h) => { return string_from(h); }
+    None => {}
+  }
+  match c.base_url {
+    Some(b) => { return string_from(b); }
+    None => { return string_new(); }
+  }
+}
+
+// providerKindText.
+pub fn kind_text(c: Config, host: str) -> String ! alloc
+  requires len(host) <= 1000000000
+{
+  if c.kind == Kind::ApiKey { return string_from("API 키"); }
+  let mut out: String = string_with_capacity(len(host) + 40);
+  if c.kind == Kind::Custom { out = cat(move out, "사용자 지정 주소"); } else { out = cat(move out, "이 컴퓨터 모델"); }
+  out = cat(move out, " · ");
+  out = cat(move out, host);
+  return move out;
+}
+
+// providerModelIds: ids are the host's grokModelId of each model name.
+pub fn model_ids(grok: bool, c: Config, ids: Vec<String>) -> Vec<String> ! alloc
+  requires len(ids) <= 1000000 && len(c.models) <= 1000000
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if c.kind == Kind::ApiKey { return move out; }
+  if grok {
+    vec_reserve::<String>(inout out, len(ids));
+    let mut i: usize = 0;
+    while i < len(ids)
+      invariant i <= len(ids) && len(out) == i
+      decreases len(ids) - i
+    {
+      out = vec_push::<String>(move out, own(vec_get::<String>(ids, i)));
+      i = i + 1;
+    }
+    return move out;
+  }
+  vec_reserve::<String>(inout out, len(c.models));
+  let mut i: usize = 0;
+  while i < len(c.models)
+    invariant i <= len(c.models) && len(out) == i
+    decreases len(c.models) - i
+  {
+    out = vec_push::<String>(move out, own(vec_get::<String>(c.models, i)));
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `${key} #${n}`.
+fn label(key: str, n: i64) -> String ! alloc
+  requires 0 <= n
+{
+  if len(key) > 1000000000 { return string_new(); }
+  let mut out: String = string_with_capacity(len(key) + 24);
+  out = cat(move out, key);
+  out = cat(move out, " #");
+  out = num(move out, n);
+  return move out;
+}
+
+// redactedKeyNamer over the names of one object, in order.
+pub fn pick_names(names: Vec<String>) -> Vec<String> ! alloc
+  requires len(names) <= 1000000
+{
+  let mut used: HashSet<String> = set_new::<String>();
+  let mut next_number: HashMap<String, i64> = map_new::<String, i64>();
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(names));
+  let mut i: usize = 0;
+  while i < len(names)
+    invariant i <= len(names) && len(out) == i && len(used) <= i && len(next_number) <= i
+    decreases len(names) - i
+  {
+    let mut name: String = own(vec_get::<String>(names, i));
+    if set_contains::<String>(used, name) {
+      let mut n: i64 = 2;
+      match map_get::<String, i64>(next_number, vec_get::<String>(names, i)) {
+        Some(v) => { if v >= 2 && v <= 2000000 { n = v; } }
+        None => {}
+      }
+      // a free `#n` exists within len(used) + 1 steps (the set holds fewer names than that); the fuel only gives the loop its measure.
+      let mut tries: usize = 0;
+      name = label(vec_get::<String>(names, i), n);
+      while set_contains::<String>(used, name) && tries <= i && n < 4000000
+        invariant tries <= i + 1 && 2 <= n && n <= 4000000 && i < len(names)
+        decreases i + 1 - tries
+      {
+        n = n + 1;
+        tries = tries + 1;
+        name = label(vec_get::<String>(names, i), n);
+      }
+      next_number = map_insert::<String, i64>(move next_number, own(vec_get::<String>(names, i)), n + 1);
+    }
+    let fresh: bool = set_insert::<String>(inout used, own(name));
+    out = vec_push::<String>(move out, move name);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// 4 lower-case hex digits of a UTF-16 unit below 65536.
+fn hex_digit(d: i64) -> i64
+  requires 0 <= d && d <= 15
+  ensures (d <= 9 ==> result == 48 + d) && (d >= 10 ==> result == 87 + d)
+{
+  if d <= 9 { return 48 + d; }
+  return 87 + d;
+}
+
+// tomlString body: out + the quoted, escaped text of v.
+fn toml_into(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 1000000000000
+  ensures len(result) <= 1000000000000
+{
+  let mut o: String = put(move out, 34);
+  for c in v.chars()
+    invariant len(o) <= 1000000000000
+  {
+    let code: i64 = i64(c);
+    if code == 34 {
+      o = cat(move o, "\\\"");
+    } else if code == 92 {
+      o = cat(move o, "\\\\");
+    } else if code == 127 {
+      o = cat(move o, "\\u007f");
+    } else if code == 8232 {
+      o = cat(move o, "\\u2028");
+    } else if code == 8233 {
+      o = cat(move o, "\\u2029");
+    } else if code < 32 {
+      o = cat(move o, "\\u00");
+      o = put(move o, hex_digit(code / 16));
+      o = put(move o, hex_digit(code % 16));
+    } else {
+      o = put(move o, code);
+    }
+  }
+  return put(move o, 34);
+}
+
+// tomlString.
+pub fn toml_string(value: str) -> String ! alloc
+  requires len(value) <= 1000000000
+{
+  return toml_into(string_with_capacity(len(value) + 2), value);
+}
+
+// env + one variable, kept short (the guard only discharges the verifier's bound).
+fn env_add(take env: Vec<EnvVar>, name: str, value: str) -> Vec<EnvVar> ! alloc
+  requires len(env) <= 1000
+  ensures len(result) <= 1000
+{
+  if len(env) >= 1000 { return move env; }
+  return vec_push::<EnvVar>(move env, EnvVar { name: string_from(name), value: string_from(value) });
+}
+
+// args + one text, same bound.
+fn arg_add(take args: Vec<String>, s: str) -> Vec<String> ! alloc
+  requires len(args) <= 1000
+  ensures len(result) <= 1000
+{
+  if len(args) >= 1000 { return move args; }
+  return vec_push::<String>(move args, string_from(s));
+}
+
+// The local context that counts (`if (context)`): set, above 0 and inside the localctx domain, else 0.
+fn link_context(link: Link) -> i64
+  ensures 0 <= result && result <= 281474976710656
+{
+  if link.kind != Kind::Local { return 0; }
+  match link.context {
+    Some(c) => { if c > 0 && c <= 281474976710656 { return i64(c); } return 0; }
+    None => { return 0; }
+  }
+}
+
+// claudeProviderEnv, in the TS object key order.
+pub fn claude_env(link: Link) -> Vec<EnvVar> ! alloc
+{
+  let mut env: Vec<EnvVar> = vec_new::<EnvVar>();
+  if link.kind == Kind::ApiKey {
+    match link.key {
+      Some(k) => { if len(k) > 0 { env = env_add(move env, "ANTHROPIC_API_KEY", k); } }
+      None => {}
+    }
+    return move env;
+  }
+  match link.base_url {
+    Some(b) => { env = env_add(move env, "ANTHROPIC_BASE_URL", b); }
+    None => { env = env_add(move env, "ANTHROPIC_BASE_URL", "http://localhost:11434"); }
+  }
+  if link.kind == Kind::Local {
+    env = env_add(move env, "ANTHROPIC_AUTH_TOKEN", "ollama");
+    env = env_add(move env, "ANTHROPIC_API_KEY", "");
+  } else {
+    match link.key {
+      Some(k) => {
+        if len(k) > 0 {
+          let x_api: bool = match link.auth { Some(Auth::XApiKey) => true, _ => false };
+          if x_api { env = env_add(move env, "ANTHROPIC_API_KEY", k); } else { env = env_add(move env, "ANTHROPIC_AUTH_TOKEN", k); }
+        }
+      }
+      None => {}
+    }
+  }
+  match link.model {
+    Some(m) => {
+      if len(m) > 0 {
+        env = env_add(move env, "ANTHROPIC_DEFAULT_HAIKU_MODEL", m);
+        env = env_add(move env, "ANTHROPIC_DEFAULT_SONNET_MODEL", m);
+        env = env_add(move env, "ANTHROPIC_DEFAULT_OPUS_MODEL", m);
+      }
+    }
+    None => {}
+  }
+  let context: i64 = link_context(link);
+  if context > 0 {
+    let declared: i64 = claude_declared_context(context);
+    let mut shown: String = string_new();
+    if declared >= 0 { shown = num(move shown, declared); } else { shown = num(move shown, context); }
+    env = env_add(move env, "CLAUDE_CODE_MAX_CONTEXT_TOKENS", shown);
+    let mut output: String = string_new();
+    output = num(move output, local_output(context));
+    env = env_add(move env, "CLAUDE_CODE_MAX_OUTPUT_TOKENS", output);
+    let mut tool: String = string_new();
+    tool = num(move tool, claude_tool_output_tokens(context));
+    env = env_add(move env, "MAX_MCP_OUTPUT_TOKENS", tool);
+    env = env_add(move env, "CLAUDE_CODE_FILE_READ_MAX_OUTPUT_TOKENS", tool);
+    if declared >= 0 {
+      let mut chars: String = string_new();
+      chars = num(move chars, light_bash_output_chars(context));
+      env = env_add(move env, "BASH_MAX_OUTPUT_LENGTH", chars);
+    }
+  }
+  return move env;
+}
+
+// `model_providers.lair.<key>=` + the TOML text of v, as one `-c` argument.
+fn kv_arg(prefix: str, v: str) -> String ! alloc
+  requires len(prefix) <= 1000
+{
+  let mut a: String = string_from(prefix);
+  return toml_into(move a, v);
+}
+
+// codexProviderPrepare.
+pub fn codex_prepare(link: Link) -> Codex ! alloc
+{
+  let mut args: Vec<String> = vec_new::<String>();
+  let mut env: Vec<EnvVar> = vec_new::<EnvVar>();
+  if link.kind == Kind::ApiKey {
+    args = arg_add(move args, "-c");
+    args = arg_add(move args, "cli_auth_credentials_store=\"ephemeral\"");
+    args = arg_add(move args, "-c");
+    args = arg_add(move args, "forced_login_method=\"api\"");
+    args = arg_add(move args, "-c");
+    args = arg_add(move args, "model_provider=\"openai\"");
+    match link.key {
+      Some(k) => { if len(k) > 0 { return Codex { args: move args, env: move env, api_key: Some(string_from(k)) }; } }
+      None => {}
+    }
+    return Codex { args: move args, env: move env, api_key: None };
+  }
+  let mut url: String = match link.base_url { Some(b) => own_b(b), None => string_from("http://localhost:11434") };
+  args = arg_add(move args, "-c");
+  args = arg_add(move args, "model_provider=\"lair\"");
+  args = arg_add(move args, "-c");
+  let name_arg: String = kv_arg("model_providers.lair.name=", link.name);
+  args = arg_add(move args, name_arg);
+  args = arg_add(move args, "-c");
+  if link.kind == Kind::Local { url = cat(move url, "/v1"); }
+  let url_arg: String = kv_arg("model_providers.lair.base_url=", url);
+  args = arg_add(move args, url_arg);
+  args = arg_add(move args, "-c");
+  args = arg_add(move args, "model_providers.lair.wire_api=\"responses\"");
+  let context: i64 = link_context(link);
+  if context > 0 {
+    args = arg_add(move args, "-c");
+    let mut window: String = string_from("model_context_window=");
+    window = num(move window, context);
+    args = arg_add(move args, window);
+    args = arg_add(move args, "-c");
+    let mut limit: String = string_from("model_auto_compact_token_limit=");
+    limit = num(move limit, engine_compact_at(1, context));
+    args = arg_add(move args, limit);
+  }
+  if link.kind == Kind::Custom {
+    match link.key {
+      Some(k) => {
+        if len(k) > 0 {
+          args = arg_add(move args, "-c");
+          let env_arg: String = kv_arg("model_providers.lair.env_key=", "LAIR_PROVIDER_KEY");
+          args = arg_add(move args, env_arg);
+          env = env_add(move env, "LAIR_PROVIDER_KEY", k);
+        }
+      }
+      None => {}
+    }
+  }
+  return Codex { args: move args, env: move env, api_key: None };
+}
+
+// grokProviderPrepare: ids are the host's grokModelId of each model name.
+pub fn grok_prepare(link: Link, ids: Vec<String>) -> Grok ! alloc
+  requires len(ids) == len(link.models) && len(link.models) <= 1024
+{
+  let mut env: Vec<EnvVar> = vec_new::<EnvVar>();
+  if link.kind == Kind::ApiKey {
+    match link.key {
+      Some(k) => { if len(k) > 0 { env = env_add(move env, "XAI_API_KEY", k); } }
+      None => {}
+    }
+    return Grok { toml: string_new(), session: string_new(), env: move env };
+  }
+  let mut url: String = match link.base_url { Some(b) => own_b(b), None => string_from("http://localhost:11434") };
+  if link.kind == Kind::Local { url = cat(move url, "/v1"); }
+  let mut api: Api = Api::ChatCompletions;
+  if link.kind != Kind::Local {
+    match link.api { Some(a) => { api = a; } None => {} }
+  }
+  let known: i64 = link_context(link);
+  let mut toml: String = string_new();
+  let mut i: usize = 0;
+  while i < len(link.models)
+    invariant i <= len(link.models) && len(link.models) <= 1024 && len(ids) == len(link.models) && len(toml) <= 1000000000000
+    decreases len(link.models) - i
+  {
+    let is_ctx: bool = match link.context_model {
+      Some(m) => string_eq(m, vec_get::<String>(link.models, i)),
+      None => string_eq(vec_get::<String>(link.models, 0), vec_get::<String>(link.models, i)),
+    };
+    toml = cat(move toml, "\n[model.");
+    toml = toml_into(move toml, vec_get::<String>(ids, i));
+    toml = cat(move toml, "]\nmodel = ");
+    toml = toml_into(move toml, vec_get::<String>(link.models, i));
+    toml = cat(move toml, "\nname = ");
+    toml = toml_into(move toml, vec_get::<String>(link.models, i));
+    toml = cat(move toml, "\nbase_url = ");
+    toml = toml_into(move toml, url);
+    toml = cat(move toml, "\napi_backend = ");
+    match api {
+      Api::ChatCompletions => { toml = toml_into(move toml, "chat_completions"); }
+      Api::Responses => { toml = toml_into(move toml, "responses"); }
+      Api::Messages => { toml = toml_into(move toml, "messages"); }
+    }
+    toml = cat(move toml, "\nenv_key = ");
+    toml = toml_into(move toml, "LAIR_PROVIDER_KEY");
+    toml = cat(move toml, "\n");
+    if is_ctx && known > 0 {
+      toml = cat(move toml, "context_window = ");
+      toml = num(move toml, known);
+      toml = cat(move toml, "\nmax_completion_tokens = ");
+      toml = num(move toml, local_output(known));
+      toml = cat(move toml, "\n");
+    }
+    i = i + 1;
+  }
+  if len(link.models) > 0 {
+    toml = cat(move toml, "\n[models]\ndefault = ");
+    toml = toml_into(move toml, vec_get::<String>(ids, 0));
+    toml = cat(move toml, "\n");
+  }
+  let mut session: String = string_new();
+  if known > 0 {
+    session = cat(move session, "auto_compact_threshold_percent = ");
+    session = num(move session, compact_percent_of(known));
+    session = cat(move session, "\n");
+  }
+  match link.key {
+    Some(k) => { env = env_add(move env, "LAIR_PROVIDER_KEY", k); }
+    None => { env = env_add(move env, "LAIR_PROVIDER_KEY", "ollama"); }
+  }
+  return Grok { toml: move toml, session: move session, env: move env };
+}
+
+// providerModelsUrl.
+pub fn models_url(claude: bool, c: Config) -> Option<String> ! alloc
+{
+  if c.kind == Kind::ApiKey { return None; }
+  match c.base_url {
+    None => { return None; }
+    Some(base) => {
+      if len(base) == 0 || len(base) > 1000000000 { return None; }
+      let mut out: String = string_with_capacity(len(base) + 10);
+      out = cat(move out, base);
+      if c.kind == Kind::Local || claude { out = cat(move out, "/v1/models"); } else { out = cat(move out, "/models"); }
+      return Some(move out);
+    }
+  }
+}
