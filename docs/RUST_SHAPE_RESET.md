@@ -768,3 +768,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e126 (2026-12-09): LMAP-UR applyjudge, LMAP-US gitstatus.
 - e127 (2026-12-09): PERF-14 S1 (proved catalog helpers drop range checks in verified Rust builds) and S2 subset (no entry walk for string_eq-only String fields and take vectors handed back to the host, SPEC R-6f-9b).
 e128 gate: LMAP-UV/UW
+e129 gate: LMAP-UX/UY
