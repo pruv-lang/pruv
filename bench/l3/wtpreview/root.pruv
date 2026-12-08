@@ -1,0 +1,784 @@
+// LMAP-UE: decisions of Lair 5144fa1c7 src/backend/worktrees.ts (git porcelain parses, the problem list of the merge preview, the
+// remote-merge evidence, the clean preview counts), ported from hand/wtpreview.rs. Same functions in the same order.
+fn is_ws(b: u8) -> bool {
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn units_at(b: u8) -> usize
+  ensures result <= 2
+{
+  if b >= 128 && b < 192 {
+    return 0;
+  }
+  if b >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+fn piece(s: str, a: usize, b: usize) -> String ! alloc
+  requires a <= b && b <= usize(len(s)) && len(s) <= 1099511627776
+{
+  if is_char_boundary(s, i64(a)) && is_char_boundary(s, i64(b)) {
+    return string_from(subview(s, i64(a), i64(b)));
+  }
+  return string_with_capacity(0);
+}
+
+// the end of the longest prefix of s[lo..hi] (a char boundary) of at most max UTF-16 units
+fn cut_units(s: str, lo: usize, hi: usize, max: usize) -> usize
+  requires lo <= hi && hi <= usize(len(s)) && len(s) <= 1099511627776 && max <= 1099511627776
+  ensures lo <= result && result <= hi
+{
+  let bytes: ref [u8] = str_bytes(s);
+  let n: usize = usize(len(s));
+  let mut i: usize = lo;
+  let mut cut: usize = lo;
+  let mut units: usize = 0;
+  while i < hi
+    invariant lo <= cut && cut <= i && i <= hi && hi <= n && n <= usize(len(bytes)) && units <= max
+    decreases hi - i
+  {
+    let u: usize = units_at(u8(bytes[i]));
+    if units + u <= max {
+      units = units + u;
+      i = i + 1;
+      cut = i;
+    } else {
+      i = hi;
+    }
+  }
+  return cut;
+}
+
+fn reason_none() -> String ! alloc {
+  return string_from("Git 이 이유를 알리지 않았어.");
+}
+
+fn reason_timeout() -> String ! alloc {
+  return string_from("시간이 너무 오래 걸려 멈췄어.");
+}
+
+// ---------------------------------------------------------------- gitReason
+pub fn git_reason(timed_out: bool, err: str, out: str) -> String ! alloc
+  requires len(err) <= 1048576 && len(out) <= 1048576
+{
+  if timed_out {
+    return reason_timeout();
+  }
+  if len(err) == 0 {
+    return reason_of(out);
+  }
+  return reason_of(err);
+}
+
+fn reason_of(text: str) -> String ! alloc
+  requires len(text) <= 1048576
+{
+  let bytes: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut lo: usize = 0;
+  while lo < n && is_ws(u8(bytes[lo]))
+    invariant lo <= n && n <= usize(len(bytes))
+    decreases n - lo
+  {
+    lo = lo + 1;
+  }
+  let mut hi: usize = n;
+  while hi > lo && is_ws(u8(bytes[hi - 1]))
+    invariant lo <= hi && hi <= n && n <= usize(len(bytes))
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  // the start of the last three lines: after the third '\n' from the end
+  let mut start: usize = lo;
+  let mut newlines: usize = 0;
+  let mut i: usize = hi;
+  while i > lo && newlines < 3
+    invariant lo <= i && i <= hi && hi <= n && n <= usize(len(bytes)) && newlines <= 3 && lo <= start && start <= hi
+    decreases i
+  {
+    i = i - 1;
+    if u8(bytes[i]) == 10 {
+      newlines = newlines + 1;
+      if newlines == 3 {
+        start = i + 1;
+      }
+    }
+  }
+  let mut collapsed: String = string_with_capacity(i64(hi - start) + 1);
+  let mut k: usize = start;
+  while k < hi
+    invariant start <= k && k <= hi && hi <= n && n <= usize(len(bytes)) && n == usize(len(text)) && len(collapsed) <= i64(k - start) + 1
+    decreases hi - k
+  {
+    if is_ws(u8(bytes[k])) {
+      let k0: usize = k;
+      k = k + 1;
+      while k < hi && is_ws(u8(bytes[k]))
+        invariant k0 < k && start <= k && k <= hi && hi <= n && n <= usize(len(bytes))
+        decreases hi - k
+      {
+        k = k + 1;
+      }
+      collapsed = string_push_str(move collapsed, " ");
+    } else {
+      let mut j: usize = k + 1;
+      while j < hi && !is_ws(u8(bytes[j]))
+        invariant k < j && j <= hi && hi <= n && n <= usize(len(bytes))
+        decreases hi - j
+      {
+        j = j + 1;
+      }
+      if is_char_boundary(text, i64(k)) && is_char_boundary(text, i64(j)) {
+        collapsed = string_push_str(move collapsed, subview(text, i64(k), i64(j)));
+      }
+      k = j;
+    }
+  }
+  let end: usize = cut_units(collapsed, 0, usize(len(collapsed)), 300);
+  if end == 0 {
+    return reason_none();
+  }
+  return piece(collapsed, 0, end);
+}
+
+// ---------------------------------------------------------------- status parses
+pub struct StatusEntry { code: String, path: String }
+
+// `out.split('\0').filter(Boolean)`
+pub fn split_z(out: str) -> Vec<String> ! alloc
+  requires len(out) <= 1099511627776
+{
+  let bytes: ref [u8] = str_bytes(out);
+  let n: usize = usize(len(out));
+  let mut res: Vec<String> = vec_new::<String>();
+  let mut s: usize = 0;
+  let mut i: usize = 0;
+  while i <= n
+    invariant i <= n + 1 && s <= i && n <= usize(len(bytes)) && n == usize(len(out)) && len(res) <= i64(i)
+    decreases n + 1 - i
+  {
+    if i == n || u8(bytes[i]) == 0 {
+      if i > s && len(res) < 1099511627776 {
+        res = vec_push::<String>(move res, piece(out, s, i));
+      }
+      s = i + 1;
+    }
+    i = i + 1;
+  }
+  return move res;
+}
+
+fn entry_of(item: str) -> StatusEntry ! alloc
+  requires 4 <= len(item) && len(item) <= 1099511627776
+{
+  return StatusEntry { code: piece(item, 0, 2), path: piece(item, 3, usize(len(item))) };
+}
+
+fn ascii3(item: str) -> bool
+  requires 4 <= len(item)
+{
+  let b: ref [u8] = str_bytes(item);
+  return len(b) >= 3 && u8(b[0]) < 128 && u8(b[1]) < 128 && u8(b[2]) < 128;
+}
+
+// `git status --porcelain=v1 -z` boxes: items of at least 4 bytes, code = first 2, path from 3 (README KD-3: ASCII code)
+pub fn status_entries(out: str) -> Vec<StatusEntry> ! alloc
+  requires len(out) <= 1099511627776
+{
+  let items: Vec<String> = split_z(out);
+  let mut entries: Vec<StatusEntry> = vec_new::<StatusEntry>();
+  let mut k: usize = 0;
+  while k < usize(len(items))
+    invariant k <= usize(len(items)) && len(entries) <= i64(k) && len(items) <= 1099511627776
+    decreases usize(len(items)) - k
+  {
+    let item: ref str = vec_get::<String>(items, i64(k));
+    if len(item) >= 4 && len(item) <= 1099511627776 && ascii3(item) {
+      entries = vec_push::<StatusEntry>(move entries, entry_of(item));
+    }
+    k = k + 1;
+  }
+  return move entries;
+}
+
+fn is_unmerged(code: str) -> bool {
+  let b: ref [u8] = str_bytes(code);
+  let n: usize = usize(len(code));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= usize(len(b))
+    decreases n - i
+  {
+    if u8(b[i]) == 85 {
+      return true;
+    }
+    i = i + 1;
+  }
+  if n == 2 {
+    return (u8(b[0]) == 65 && u8(b[1]) == 65) || (u8(b[0]) == 68 && u8(b[1]) == 68);
+  }
+  return false;
+}
+
+pub fn unresolved(merging: bool, entries: Vec<StatusEntry>) -> bool {
+  if merging {
+    return true;
+  }
+  let mut i: usize = 0;
+  while i < usize(len(entries))
+    invariant i <= usize(len(entries))
+    decreases usize(len(entries)) - i
+  {
+    if is_unmerged(vec_get::<StatusEntry>(entries, i64(i)).code) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `split(/\r?\n/).filter(Boolean).slice(0, 30)`
+pub fn status_summary(out: str) -> Vec<String> ! alloc
+  requires len(out) <= 1099511627776
+{
+  let bytes: ref [u8] = str_bytes(out);
+  let n: usize = usize(len(out));
+  let mut res: Vec<String> = vec_new::<String>();
+  let mut s: usize = 0;
+  let mut i: usize = 0;
+  while i <= n && len(res) < 30
+    invariant i <= n + 1 && s <= i && n <= usize(len(bytes)) && n == usize(len(out)) && len(res) <= 30
+    decreases n + 1 - i
+  {
+    if i == n || u8(bytes[i]) == 10 {
+      let mut e: usize = i;
+      if i < n && e > s && u8(bytes[e - 1]) == 13 {
+        e = e - 1;
+      }
+      if e > s {
+        res = vec_push::<String>(move res, piece(out, s, e));
+      }
+      s = i + 1;
+    }
+    i = i + 1;
+  }
+  return move res;
+}
+
+// `path.replace(/\/$/, '')`
+fn strip_slash(p: str) -> String ! alloc
+  requires len(p) <= 1099511627776
+{
+  let m: usize = usize(len(p));
+  let b: ref [u8] = str_bytes(p);
+  if m > 0 && m <= usize(len(b)) && u8(b[m - 1]) == 47 {
+    return piece(p, 0, m - 1);
+  }
+  return copy_text(p);
+}
+
+// plannedPaths: the diff names, then (include_dirty) the dirty paths with one trailing `/` stripped, first-seen
+pub fn planned_paths(names: str, dirty_out: str, include_dirty: bool) -> Vec<String> ! alloc
+  requires len(names) <= 1099511627776 && len(dirty_out) <= 1099511627776
+{
+  let listed: Vec<String> = split_z(names);
+  let mut dirty: Vec<String> = vec_new::<String>();
+  if include_dirty {
+    let ents: Vec<StatusEntry> = status_entries(dirty_out);
+    let mut k: usize = 0;
+    while k < usize(len(ents))
+      invariant k <= usize(len(ents)) && len(dirty) <= i64(k)
+      decreases usize(len(ents)) - k
+    {
+      dirty = vec_push::<String>(move dirty, strip_slash(vec_get::<StatusEntry>(ents, i64(k)).path));
+      k = k + 1;
+    }
+  }
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut a: usize = 0;
+  while a < usize(len(listed))
+    invariant a <= usize(len(listed)) && len(out) <= i64(a) && len(seen) <= i64(a)
+    decreases usize(len(listed)) - a
+  {
+    let mut fresh: bool = false;
+    if len(seen) < 1099511627776 {
+      fresh = set_insert::<ref str>(inout seen, vec_get::<String>(listed, i64(a)));
+    }
+    if fresh && len(out) < 1099511627776 {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(listed, i64(a))));
+    }
+    a = a + 1;
+  }
+  let mut b: usize = 0;
+  while b < usize(len(dirty))
+    invariant b <= usize(len(dirty)) && len(out) <= i64(b) + len(listed) && len(seen) <= i64(b) + len(listed)
+    decreases usize(len(dirty)) - b
+  {
+    let mut fresh: bool = false;
+    if len(seen) < 1099511627776 {
+      fresh = set_insert::<ref str>(inout seen, vec_get::<String>(dirty, i64(b)));
+    }
+    if fresh && len(out) < 1099511627776 {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(dirty, i64(b))));
+    }
+    b = b + 1;
+  }
+  return move out;
+}
+
+// a risk path with its position: a comparator cannot capture the list, so the path travels with the key
+struct PathKey { path: String, index: usize }
+
+fn by_path(a: PathKey, b: PathKey) -> i64 {
+  return str_cmp(a.path, b.path);
+}
+
+// overwriteRisks: the union of the `-z` outputs, byte order (README KD-2)
+pub fn overwrite_risks(outs: Vec<String>) -> Vec<String> ! alloc
+  requires len(outs) <= 1048576
+{
+  let mut keys: Vec<PathKey> = vec_new::<PathKey>();
+  let mut o: usize = 0;
+  while o < usize(len(outs))
+    invariant o <= usize(len(outs))
+    decreases usize(len(outs)) - o
+  {
+    let part: Vec<String> = split_z(vec_get::<String>(outs, i64(o)));
+    let mut k: usize = 0;
+    while k < usize(len(part))
+      invariant k <= usize(len(part))
+      decreases usize(len(part)) - k
+    {
+      if len(keys) < 1099511627776 {
+        keys = vec_push::<PathKey>(move keys, PathKey { path: copy_text(vec_get::<String>(part, i64(k))), index: 0 });
+      }
+      k = k + 1;
+    }
+    o = o + 1;
+  }
+  vec_sort_by::<PathKey>(inout keys, by_path);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < usize(len(keys))
+    invariant i <= usize(len(keys)) && len(out) <= i64(i)
+    decreases usize(len(keys)) - i
+  {
+    if len(out) == 0 || !string_eq(vec_get::<String>(out, len(out) - 1), vec_get::<PathKey>(keys, i64(i)).path) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<PathKey>(keys, i64(i)).path));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- aheadBehind
+pub struct AB { ok: bool, ahead: u64, behind: u64 }
+
+// the decimal value of tok[a..b] when it is 1..15 digits, else -1
+fn digits(s: str, a: usize, b: usize) -> i64
+  requires a <= b && b <= usize(len(s))
+  ensures result >= -1
+{
+  if a == b || b - a > 15 {
+    return -1;
+  }
+  let bytes: ref [u8] = str_bytes(s);
+  let mut v: i64 = 0;
+  let mut i: usize = a;
+  while i < b
+    invariant a <= i && i <= b && b <= usize(len(bytes)) && 0 <= v && v < 1000000000000000000
+    decreases b - i
+  {
+    let c: u8 = u8(bytes[i]);
+    if c < 48 || c > 57 {
+      return -1;
+    }
+    if v >= 100000000000000000 {
+      return -1;
+    }
+    v = v * 10 + (i64(c) - 48);
+    i = i + 1;
+  }
+  return v;
+}
+
+// `rev-list --left-right --count base...HEAD` is `behind ahead`
+pub fn ahead_behind(code: i64, out: str) -> AB
+  requires len(out) <= 1099511627776
+{
+  let bad: AB = AB { ok: false, ahead: 0, behind: 0 };
+  if code != 0 {
+    return bad;
+  }
+  let bytes: ref [u8] = str_bytes(out);
+  let n: usize = usize(len(out));
+  let mut s: usize = 0;
+  while s < n && is_ws(u8(bytes[s]))
+    invariant s <= n && n <= usize(len(bytes))
+    decreases n - s
+  {
+    s = s + 1;
+  }
+  let mut e1: usize = s;
+  while e1 < n && !is_ws(u8(bytes[e1]))
+    invariant s <= e1 && e1 <= n && n <= usize(len(bytes))
+    decreases n - e1
+  {
+    e1 = e1 + 1;
+  }
+  let mut s2: usize = e1;
+  while s2 < n && is_ws(u8(bytes[s2]))
+    invariant e1 <= s2 && s2 <= n && n <= usize(len(bytes))
+    decreases n - s2
+  {
+    s2 = s2 + 1;
+  }
+  let mut e2: usize = s2;
+  while e2 < n && !is_ws(u8(bytes[e2]))
+    invariant s2 <= e2 && e2 <= n && n <= usize(len(bytes))
+    decreases n - e2
+  {
+    e2 = e2 + 1;
+  }
+  let behind: i64 = digits(out, s, e1);
+  let ahead: i64 = digits(out, s2, e2);
+  if behind < 0 || ahead < 0 {
+    return bad;
+  }
+  return AB { ok: true, ahead: u64(ahead), behind: u64(behind) };
+}
+
+// ---------------------------------------------------------------- remoteLost / autoDeletable
+pub struct Remote { has: bool, is_head: bool, anc: bool, count_ok: bool, count: u64, rev_anc: bool }
+pub struct Best { found: bool, count: u64, at: usize }
+
+// the evidence with the smallest count; the reverse walk keeps the first found on a tie
+pub fn remote_lost(merges: Vec<Remote>) -> Best {
+  let mut best: Best = Best { found: false, count: 0, at: 0 };
+  let mut k: usize = usize(len(merges));
+  while k > 0
+    invariant k <= usize(len(merges))
+    decreases k
+  {
+    k = k - 1;
+    let m: ref Remote = vec_get::<Remote>(merges, i64(k));
+    if m.has {
+      let mut ok: bool = false;
+      let mut c: u64 = 0;
+      if m.is_head {
+        ok = true;
+      } else if m.anc {
+        if m.count_ok {
+          ok = true;
+          c = m.count;
+        }
+      } else if m.rev_anc {
+        ok = true;
+      }
+      if ok && (!best.found || c < best.count) {
+        best = Best { found: true, count: c, at: k };
+      }
+    }
+  }
+  return best;
+}
+
+pub struct RemoteHit { has: bool, anc: bool }
+
+pub fn auto_deletable(has_oid: bool, is_base: bool, merged_eq: bool, hits: Vec<RemoteHit>) -> bool {
+  if !has_oid || is_base {
+    return false;
+  }
+  if merged_eq {
+    return true;
+  }
+  let mut i: usize = 0;
+  while i < usize(len(hits))
+    invariant i <= usize(len(hits))
+    decreases usize(len(hits)) - i
+  {
+    if vec_get::<RemoteHit>(hits, i64(i)).has && vec_get::<RemoteHit>(hits, i64(i)).anc {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- cleanPreview counts
+pub enum LoseKind { Unmerged, Nested, Ignored, Untracked, Tracked }
+pub struct CleanEntry { code: String, path: String, nested_git: bool, same: bool }
+pub struct LoseRow { kind: LoseKind, path: String }
+pub struct CleanOut { unmerged: u64, tracked: usize, untracked: usize, ignored: usize, nested: usize, lose: usize, names: Vec<LoseRow> }
+
+fn by_nested(a: PathKey, b: PathKey) -> i64 {
+  return str_cmp(a.path, b.path);
+}
+
+// p[0..end] equals q
+fn eq_prefix(p: str, end: usize, q: str) -> bool
+  requires end <= usize(len(p))
+{
+  if usize(len(q)) != end {
+    return false;
+  }
+  let pb: ref [u8] = str_bytes(p);
+  let qb: ref [u8] = str_bytes(q);
+  let mut j: usize = 0;
+  while j < end && u8(qb[j]) == u8(pb[j])
+    invariant j <= end && end <= usize(len(pb)) && end <= usize(len(qb))
+    decreases end - j
+  {
+    j = j + 1;
+  }
+  return j == end;
+}
+
+// is p[0..end] one of the nested paths
+fn nested_has(nested: Vec<PathKey>, p: str, end: usize) -> bool
+  requires end <= usize(len(p))
+{
+  let mut k: usize = 0;
+  while k < usize(len(nested))
+    invariant k <= usize(len(nested))
+    decreases usize(len(nested)) - k
+  {
+    if eq_prefix(p, end, vec_get::<PathKey>(nested, i64(k)).path) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn ends_slash(p: str) -> bool {
+  let b: ref [u8] = str_bytes(p);
+  let n: usize = usize(len(p));
+  return n > 0 && n <= usize(len(b)) && u8(b[n - 1]) == 47;
+}
+
+fn code_is(code: str, a: u8, b: u8) -> bool {
+  let c: ref [u8] = str_bytes(code);
+  return len(code) == 2 && len(c) >= 2 && u8(c[0]) == a && u8(c[1]) == b;
+}
+
+// the counting loop of cleanPreview: `links` are the 160000 paths whose `.git` exists; classes `!!` / `??` / else; the nested
+// paths sorted; the list order unmerged / nested / names cut at `cap`
+pub fn clean_counts(entries: Vec<CleanEntry>, links: Vec<String>, unmerged: u64, cap: usize) -> CleanOut ! alloc
+  requires len(entries) <= 1048576 && len(links) <= 1048576 && cap <= 1048576 && unmerged <= 9007199254740991
+{
+  let mut nested: Vec<PathKey> = vec_new::<PathKey>();
+  let mut l: usize = 0;
+  while l < usize(len(links))
+    invariant l <= usize(len(links)) && len(nested) <= i64(l)
+    decreases usize(len(links)) - l
+  {
+    let lp: usize = usize(len(vec_get::<String>(links, i64(l))));
+    if !nested_has(nested, vec_get::<String>(links, i64(l)), lp) && len(nested) < 1099511627776 {
+      nested = vec_push::<PathKey>(move nested, PathKey { path: copy_text(vec_get::<String>(links, i64(l))), index: 0 });
+    }
+    l = l + 1;
+  }
+  let mut tracked: usize = 0;
+  let mut untracked: usize = 0;
+  let mut ignored: usize = 0;
+  let mut rows: Vec<LoseRow> = vec_new::<LoseRow>();
+  let mut i: usize = 0;
+  while i < usize(len(entries))
+    invariant i <= usize(len(entries)) && tracked <= i && untracked <= i && ignored <= i && tracked + untracked + ignored <= i && len(rows) <= i64(cap) && len(nested) <= i64(i) + len(links)
+    decreases usize(len(entries)) - i
+  {
+    let e: ref CleanEntry = vec_get::<CleanEntry>(entries, i64(i));
+    let pn: usize = usize(len(e.path));
+    let slash: bool = ends_slash(e.path);
+    let mut path_end: usize = pn;
+    if slash && pn > 0 {
+      path_end = pn - 1;
+    }
+    let mut skip: bool = false;
+    if slash && !code_is(e.code, 32, 32) && e.nested_git {
+      if !nested_has(nested, e.path, path_end) && len(nested) < 1099511627776 {
+        nested = vec_push::<PathKey>(move nested, PathKey { path: piece(e.path, 0, path_end), index: 0 });
+      }
+      skip = true;
+    }
+    if !skip && nested_has(nested, e.path, path_end) {
+      skip = true;
+    }
+    if !skip {
+      let mut kind: LoseKind = LoseKind::Tracked;
+      if code_is(e.code, 33, 33) {
+        if !slash && e.same {
+          skip = true;
+        } else {
+          ignored = ignored + 1;
+          kind = LoseKind::Ignored;
+        }
+      } else if code_is(e.code, 63, 63) {
+        untracked = untracked + 1;
+        kind = LoseKind::Untracked;
+      } else {
+        tracked = tracked + 1;
+      }
+      if !skip && len(rows) < i64(cap) {
+        rows = vec_push::<LoseRow>(move rows, LoseRow { kind: kind, path: copy_text(e.path) });
+      }
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<PathKey>(inout nested, by_nested);
+  let nn: usize = usize(len(nested));
+  let mut lose: usize = nn + tracked + untracked + ignored;
+  if unmerged > 0 {
+    lose = lose + 1;
+  }
+  let mut names: Vec<LoseRow> = vec_new::<LoseRow>();
+  if unmerged > 0 && cap > 0 {
+    names = vec_push::<LoseRow>(move names, LoseRow { kind: LoseKind::Unmerged, path: string_push_int(string_with_capacity(20), i64(unmerged)) });
+  }
+  let mut n: usize = 0;
+  while n < nn && len(names) < i64(cap)
+    invariant n <= nn && len(names) <= i64(cap) && nn == usize(len(nested))
+    decreases nn - n
+  {
+    names = vec_push::<LoseRow>(move names, LoseRow { kind: LoseKind::Nested, path: copy_text(vec_get::<PathKey>(nested, i64(n)).path) });
+    n = n + 1;
+  }
+  let mut r: usize = 0;
+  while r < usize(len(rows)) && len(names) < i64(cap)
+    invariant r <= usize(len(rows)) && len(names) <= i64(cap)
+    decreases usize(len(rows)) - r
+  {
+    names = vec_push::<LoseRow>(move names, LoseRow { kind: vec_get::<LoseRow>(rows, i64(r)).kind, path: copy_text(vec_get::<LoseRow>(rows, i64(r)).path) });
+    r = r + 1;
+  }
+  return CleanOut { unmerged: unmerged, tracked: tracked, untracked: untracked, ignored: ignored, nested: nn, lose: lose, names: move names };
+}
+
+// ---------------------------------------------------------------- mergePreview
+pub enum Gate { Pass, NoBase, BaseGone, DirMissing, HeadUnreadable }
+
+pub fn preview_gate(base: str, base_exists: bool, dir_exists: bool, head_ok: bool) -> Gate {
+  if len(base) == 0 {
+    return Gate::NoBase;
+  }
+  if !base_exists {
+    return Gate::BaseGone;
+  }
+  if !dir_exists {
+    return Gate::DirMissing;
+  }
+  if !head_ok {
+    return Gate::HeadUnreadable;
+  }
+  return Gate::Pass;
+}
+
+pub enum Problem { Branch, Detached, Merging, Dirty, Overwrite, OverwriteMore, Unresolved, Nothing }
+pub struct ProblemRow { problem: Problem, files: String, more: usize }
+pub struct MergeOut { problems: Vec<ProblemRow>, message: String }
+
+fn plain(p: Problem) -> ProblemRow ! alloc {
+  return ProblemRow { problem: p, files: string_with_capacity(0), more: 0 };
+}
+
+fn push_row(take rows: Vec<ProblemRow>, take r: ProblemRow) -> Vec<ProblemRow> ! alloc
+  ensures len(result) <= len(rows) + 1
+{
+  if len(rows) >= 1099511627776 {
+    return move rows;
+  }
+  return vec_push::<ProblemRow>(move rows, move r);
+}
+
+fn push_text(take o: String, w: str) -> String ! alloc {
+  if len(w) > 1099511627776 - len(o) {
+    return move o;
+  }
+  return string_push_str(move o, w);
+}
+
+// the first up to 5 risks joined by `, `
+fn first_five(risks: Vec<String>) -> String ! alloc
+  requires len(risks) <= 1099511627776
+{
+  let mut o: String = string_with_capacity(64);
+  let mut i: usize = 0;
+  while i < usize(len(risks)) && i < 5
+    invariant i <= usize(len(risks)) && i <= 5
+    decreases usize(len(risks)) - i
+  {
+    if i > 0 {
+      o = push_text(move o, ", ");
+    }
+    o = push_text(move o, vec_get::<String>(risks, i64(i)));
+    i = i + 1;
+  }
+  return move o;
+}
+
+// the problem list order of mergePreview (nothing, unresolved, then sourceCheck: branch / detached, merging else dirty,
+// overwrite) and the message pick (README KD-1: ASCII trim)
+pub fn merge_problems(base: str, has_src: bool, src: str, merging: bool, dirty: bool, risks: Vec<String>, conflicted: bool, lines: usize, landed: bool, ahead: u64, subject_ok: bool, subject: str, branch: str) -> MergeOut ! alloc
+  requires len(risks) <= 1099511627776 && len(subject) <= 1099511627776 && len(branch) <= 1048576
+{
+  let mut head: Vec<ProblemRow> = vec_new::<ProblemRow>();
+  if lines == 0 && landed {
+    head = push_row(move head, plain(Problem::Nothing));
+  }
+  if conflicted {
+    head = push_row(move head, plain(Problem::Unresolved));
+  }
+  if !has_src {
+    head = push_row(move head, plain(Problem::Detached));
+  } else if !string_eq(src, base) {
+    head = push_row(move head, plain(Problem::Branch));
+  }
+  if merging {
+    head = push_row(move head, plain(Problem::Merging));
+  } else if dirty {
+    head = push_row(move head, plain(Problem::Dirty));
+  }
+  if len(risks) > 0 {
+    let files: String = first_five(risks);
+    if len(risks) > 5 {
+      head = push_row(move head, ProblemRow { problem: Problem::OverwriteMore, files: move files, more: usize(len(risks)) - 5 });
+    } else {
+      head = push_row(move head, ProblemRow { problem: Problem::Overwrite, files: move files, more: 0 });
+    }
+  }
+  let bytes: ref [u8] = str_bytes(subject);
+  let n: usize = usize(len(subject));
+  let mut lo: usize = 0;
+  while lo < n && is_ws(u8(bytes[lo]))
+    invariant lo <= n && n <= usize(len(bytes))
+    decreases n - lo
+  {
+    lo = lo + 1;
+  }
+  let mut hi: usize = n;
+  while hi > lo && is_ws(u8(bytes[hi - 1]))
+    invariant lo <= hi && hi <= n && n <= usize(len(bytes))
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if ahead == 1 && subject_ok && hi > lo {
+    let end: usize = cut_units(subject, lo, hi, 200);
+    return MergeOut { problems: move head, message: piece(subject, lo, end) };
+  }
+  let mut m: String = string_with_capacity(len(branch) + 16);
+  m = push_text(move m, branch);
+  m = push_text(move m, " 합치기");
+  return MergeOut { problems: move head, message: move m };
+}
