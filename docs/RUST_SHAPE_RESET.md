@@ -761,3 +761,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e119 (2026-12-08): LMAP-UD/UE (docstore, wtpreview), LMAP-UF/UG (gitsetpick, hostcli), LMAP-UH/UI (gitfail, scanpage) ports; REPORT-1 re-ports 11 closed-gap workarounds to Rust shape in 11 bench folders.
 - e120 (2026-12-08): REPORT-2 re-ports 8 more closed-gap workarounds to Rust shape (treelines, agentdl, enginesrc, planbits, localacct, ruletargets, ghevents, suspendparts table).
 - e121 (2026-12-08): GAPFIX-12 (typed-only Option<String> next to take; entry 2^40 walks dropped on never-read paths with proof reads marked before erasure and specialisation; u64/usize fields in Option<S> entry results on LLVM), LMAP-UJ/UK (panetree, claudeargs), LMAP-UL/UM (codexhome, runrec) ports.
+- e122 (2026-12-08): LMAP-UN/UO (providercfg, restorejudge), LMAP-UP/UQ (gatepaths, wtleft) ports.
