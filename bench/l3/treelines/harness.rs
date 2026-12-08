@@ -70,9 +70,9 @@ mod port {
     use super::{hand, sol};
 
     #[cfg(llvm)]
-    use sol::{pruv_elements::FieldFacts, pruv_owned::PruvOwned};
+    use sol::{pruv_elements::{FieldFacts, Topology}, pruv_owned::PruvOwned};
     #[cfg(not(llvm))]
-    use sol::FieldFacts;
+    use sol::{FieldFacts, Topology};
 
     fn field(f: &hand::FieldFacts) -> FieldFacts {
         FieldFacts { recorded: f.recorded, protected: f.protected,
@@ -90,6 +90,36 @@ mod port {
     pub fn fields(nodes: &[hand::FieldFacts]) -> impl Fn() -> Vec<bool> {
         let input: Vec<_> = nodes.iter().map(field).collect();
         move || sol::protected_nodes(&input)
+    }
+
+    #[cfg(llvm)]
+    fn topology(t: &hand::Topology) -> Topology {
+        use sol::pruv_elements::PruvOption;
+        Topology { parent: match t.parent { Some(p) => PruvOption::Some(p), None => PruvOption::None } }
+    }
+    #[cfg(not(llvm))]
+    fn topology(t: &hand::Topology) -> Topology {
+        Topology { parent: t.parent }
+    }
+
+    #[cfg(llvm)]
+    fn owned<T, U: sol::pruv_owned::PruvElement>(items: &[T], f: impl Fn(&T) -> U) -> PruvOwned<U> {
+        let mut out = PruvOwned::with_capacity(items.len());
+        for item in items { out.push(f(item)); }
+        out
+    }
+    #[cfg(not(llvm))]
+    fn owned<T, U>(items: &[T], f: impl Fn(&T) -> U) -> Vec<U> {
+        items.iter().map(f).collect()
+    }
+
+    pub fn ancestors(nodes: &[hand::Topology], protected: &[bool]) -> impl Fn() -> Vec<bool> {
+        let (nodes, protected) = (owned(nodes, topology), owned(protected, |&b| b));
+        move || sol::contains_field(&nodes, &protected)
+    }
+
+    pub fn under(nodes: &[hand::Topology], protected: &[bool], from: usize) -> bool {
+        sol::under_protected(&owned(nodes, topology), &owned(protected, |&b| b), from)
     }
 
     pub fn field_bits(nodes: &[hand::FieldFacts]) -> String {
@@ -176,7 +206,6 @@ fn run_case(line_in: &str, port_mode: bool) -> String {
                 == node_key(&b, &b_session, b_doc, b_gen, b_id)])
         }
         op @ ("A" | "U" | "T") => {
-            assert!(!port_mode, "topology is off-gate");
             let n: usize = t.next().unwrap().parse().unwrap();
             let mut nodes = Vec::with_capacity(n);
             let mut protected = Vec::with_capacity(n);
@@ -185,6 +214,14 @@ fn run_case(line_in: &str, port_mode: bool) -> String {
                 if parent.is_some_and(|p| p >= i) { return "Invalid".into(); }
                 nodes.push(Topology { parent });
                 if op != "T" { protected.push(flag(&mut t)); }
+            }
+            #[cfg(not(hand_only))]
+            if port_mode {
+                return match op {
+                    "A" => bits(&port::ancestors(&nodes, &protected)()),
+                    "U" => bits(&[port::under(&nodes, &protected, t.next().unwrap().parse().unwrap())]),
+                    _ => "Valid".into(),
+                };
             }
             match op {
                 "A" => bits(&hand::contains_field(&nodes, &protected)),
@@ -220,10 +257,14 @@ fn perf(cell: &str, port_mode: bool) {
             timed(|| { black_box(hand::protected_nodes(black_box(&input))); }, 80);
         }
         "contains_field L" => {
-            assert!(!port_mode);
             let input: Vec<_> = (0usize..100_000).map(|i| hand::Topology { parent:i.checked_sub(1) }).collect();
             let mut fields = vec![false;input.len()];
             *fields.last_mut().unwrap() = true;
+            #[cfg(not(hand_only))]
+            if port_mode {
+                let ancestors = port::ancestors(&input, &fields);
+                return timed(|| { black_box(ancestors()); }, 80);
+            }
             timed(|| { black_box(hand::contains_field(black_box(&input), black_box(&fields))); }, 80);
         }
         "line_choice M" => {

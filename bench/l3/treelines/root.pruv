@@ -24,6 +24,57 @@ pub fn protected_nodes(nodes: Vec<FieldFacts>) -> Vec<bool> ! alloc
     return move out;
 }
 
+// Each parent of node i is None or Some(p) with p < i (the host rejects any other forest).
+pub struct Topology { parent: Option<usize> }
+
+pub fn contains_field(nodes: Vec<Topology>, protected: Vec<bool>) -> [bool] ! alloc
+    requires len(nodes) == len(protected) && len(nodes) <= 1000000
+    ensures len(result) == len(nodes)
+{
+    let n: usize = len(nodes);
+    let mut marked: [bool] = alloc(i64(n), false);
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == len(nodes) && n == len(protected) && len(marked) == n
+        decreases n - i
+    {
+        if vec_get::<bool>(protected, i) {
+            let mut parent: Option<usize> = vec_get::<Topology>(nodes, i).parent;
+            let mut below: usize = i;
+            while let Some(index) = parent
+                invariant n == len(nodes) && n == len(protected) && len(marked) == n && below < n
+                decreases below
+            {
+                // Each parent is below its child in a checked forest; this also stands in for hand Rust's bounds check.
+                if index >= below || marked[index] { break; }
+                marked[index] = true;
+                parent = vec_get::<Topology>(nodes, index).parent;
+                below = index;
+            }
+        }
+        i = i + 1;
+    }
+    return marked;
+}
+
+pub fn under_protected(nodes: Vec<Topology>, protected: Vec<bool>, from: usize) -> bool
+    requires len(nodes) == len(protected) && from < len(nodes) && len(nodes) <= 1000000
+{
+    let mut parent: Option<usize> = vec_get::<Topology>(nodes, from).parent;
+    let mut below: usize = from;
+    while let Some(index) = parent
+        invariant below < len(nodes) && len(nodes) == len(protected)
+        decreases below
+    {
+        // Each parent is below its child in a checked forest; this also stands in for hand Rust's bounds check.
+        if index >= below { return false; }
+        if vec_get::<bool>(protected, index) { return true; }
+        parent = vec_get::<Topology>(nodes, index).parent;
+        below = index;
+    }
+    return false;
+}
+
 pub enum LineChoice { Skip, Show, Frame, Editor, Drag, Focus }
 pub struct LineFacts {
     matching_frame: bool, ignored: bool, editor: bool, drag: bool, focus: bool, aux_available: bool
