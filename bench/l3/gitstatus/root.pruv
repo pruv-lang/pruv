@@ -1,0 +1,1171 @@
+// LMAP-US: Lair src/backend/git-changes.ts (f332d96f1): porcelain v2 status entries, glance, list cut / picks, commit outside check,
+// push / fetch remote picks, badge line, remote branch names, rename pairs, index / head / attribute reads, read kind.
+// Hand Rust is hand/gitstatus.rs with the same public functions. eq_at / line_term / head_of / head_name / glance_branch are copied
+// unchanged from bench/l3/gitfail (UH).
+
+pub enum Group { Staged, Unstaged }
+pub enum Kind { Added, Deleted, Modified, Conflict }
+pub enum Mark { Untracked, Added, Deleted, Modified, Renamed, Conflict }
+
+pub struct Entry { path: String, rel: String, group: Group, kind: Kind, mark: Mark, untracked: bool, submodule: bool, old_path: Option<String>, old_rel: Option<String>, stamp: Option<String> }
+pub struct Track { upstream: Option<String>, ahead: Option<u64>, behind: Option<u64> }
+pub struct Listing { entries: Vec<Entry>, track: Track }
+pub struct Glance { branch: Option<String>, changed: usize }
+pub struct Cut { shown: usize, dropped: usize }
+pub struct Pick { index: usize, count: bool, stamp: bool }
+pub struct Outside { count: usize, first: Vec<String> }
+pub enum Chosen { Remote(name: String), NoRemote, Ambiguous }
+pub struct Badge { has_counts: bool, ahead: usize, behind: usize, has_unpushed: bool, unpushed: usize, ask_host: bool, host_branch: String, has_host_push: bool, host_push: String }
+pub struct RemoteRef { name: String, oid: String, symref: String }
+pub struct RemoteBranch { name: String, remote: String, oid: String }
+pub struct Pair { new_path: String, old_path: String }
+pub struct IndexEntry { mode: String, sha: String, stage: usize }
+pub struct Head { found: bool, mode: String, sha: String }
+pub struct Attrs { blocked: bool, binary: bool }
+
+fn own(w: str) -> String ! alloc
+  ensures len(result) == len(w)
+{ return string_from(w); }
+
+// ---------------------------------------------------------------- copied from bench/l3/gitfail
+// t[i..i + len(lit)] equals lit exactly
+fn eq_at(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): t[i + q] == lit[q]))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: t[i + q] == lit[q]
+    decreases m - k
+  {
+    if t[i + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+
+// a JS line terminator (`.` does not match it) at t[i]
+fn line_term(t: str, i: i64) -> bool
+  requires 0 <= i && i < len(t)
+{
+  return t[i] == 10 || t[i] == 13 || (i + 3 <= len(t) && t[i] == 226 && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169));
+}
+
+// /^# branch\.head (.+)$/ on the NUL record t[a..b]: true when it matches (the head is t[a + 14..b])
+fn head_of(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result ==> (b - a > 14 && t[a + 13] == 32 && is_char_boundary(t, a + 14))
+{
+  if b - a <= 14 || !eq_at(t, a, "# branch.head ") {
+    return false;
+  }
+  let mut i: i64 = a + 14;
+  while i < b
+    invariant a + 14 <= i && i <= b
+    decreases b - i
+  {
+    if line_term(t, i) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// the head name t[h..b], None for `(detached)`
+fn head_name(t: str, h: i64, b: i64) -> Option<String> ! alloc
+  requires 0 <= h && h <= b && b <= len(t) && is_char_boundary(t, h) && is_char_boundary(t, b)
+{
+  if b - h == 10 && eq_at(t, h, "(detached)") {
+    return None;
+  }
+  return Some(string_from(subview(t, h, b)));
+}
+
+pub fn glance_branch(raw: str) -> Option<String> ! alloc
+{
+  let n: i64 = len(raw);
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= a && a <= i && i <= n && is_char_boundary(raw, a)
+    decreases n - i
+  {
+    if raw[i] == 0 {
+      if head_of(raw, a, i) {
+        return head_name(raw, a + 14, i);
+      }
+      a = i + 1;
+    }
+    i = i + 1;
+  }
+  if head_of(raw, a, n) {
+    return head_name(raw, a + 14, n);
+  }
+  return None;
+}
+
+
+// ---------------------------------------------------------------- scanning helpers
+fn rec_end(raw: str, from: i64) -> i64
+  requires 0 <= from && from <= len(raw)
+  ensures from <= result && result <= len(raw)
+  ensures is_char_boundary(raw, result)
+  ensures result == len(raw) || raw[result] == 0
+{
+  return find_byte(raw, 0, from, len(raw));
+}
+
+// the first space of raw[from..to], else to
+fn sp_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, to)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+  ensures result == to || raw[result] == 32
+{
+  let mut i: i64 = from;
+  while i < to && raw[i] != 32
+    invariant from <= i && i <= to
+    decreases to - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// the start of field k of the record raw[a..b] (fields split at single spaces), -1 when it has fewer fields
+fn nth(raw: str, a: i64, b: i64, k: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(raw) && is_char_boundary(raw, a) && is_char_boundary(raw, b) && 0 <= k
+  ensures result == -1 || (a <= result && result <= b && is_char_boundary(raw, result))
+{
+  let mut pos: i64 = a;
+  let mut left: i64 = k;
+  while left > 0
+    invariant a <= pos && pos <= b && is_char_boundary(raw, pos) && 0 <= left
+    decreases left
+  {
+    let e: i64 = sp_end(raw, pos, b);
+    if e >= b {
+      return -1;
+    }
+    pos = e + 1;
+    left = left - 1;
+  }
+  return pos;
+}
+
+// the record raw[a..b] starts with lit
+fn starts(raw: str, a: i64, b: i64, lit: str) -> bool
+  requires 0 <= a && a <= b && b <= len(raw)
+  ensures result ==> a + len(lit) <= b
+{
+  if b - a < len(lit) {
+    return false;
+  }
+  return eq_at(raw, a, lit);
+}
+
+fn is_digit(c: i64) -> bool
+  ensures result == (c >= 48 && c <= 57)
+{
+  return c >= 48 && c <= 57;
+}
+
+fn digits_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw)
+  ensures from <= result && result <= to
+{
+  let mut i: i64 = from;
+  while i < to && is_digit(raw[i])
+    invariant from <= i && i <= to
+    decreases to - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// the digits of raw[from..to] as a number, saturating at 10^15 (KD-3)
+fn digits_value(raw: str, from: i64, to: i64) -> u64
+  requires 0 <= from && from <= to && to <= len(raw)
+{
+  let mut v: i64 = 0;
+  let mut i: i64 = from;
+  while i < to
+    invariant from <= i && i <= to && 0 <= v && v < 10000000000000000
+    decreases to - i
+  {
+    let d: i64 = raw[i];
+    if d >= 48 && d <= 57 && v < 1000000000000000 {
+      v = v * 10 + (d - 48);
+    }
+    i = i + 1;
+  }
+  if v > 1000000000000000 {
+    v = 1000000000000000;
+  }
+  return u64(v);
+}
+
+// `.+` of a JS regex without the s flag on raw[from..to]
+fn dot_plus(raw: str, from: i64, to: i64) -> bool
+  requires 0 <= from && from <= to && to <= len(raw)
+{
+  if from >= to {
+    return false;
+  }
+  let mut i: i64 = from;
+  while i < to
+    invariant from <= i && i <= to
+    decreases to - i
+  {
+    if line_term(raw, i) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// `# branch.ab +N -M` exactly: the index of the space between the numbers, else -1
+fn ab_split(raw: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(raw)
+  ensures result == -1 || (a + 14 <= result && result + 3 <= b)
+{
+  if !starts(raw, a, b, "# branch.ab +") {
+    return -1;
+  }
+  let s0: i64 = a + 13;
+  let i: i64 = digits_end(raw, s0, b);
+  if i == s0 || i + 2 >= b {
+    return -1;
+  }
+  if raw[i] != 32 || raw[i + 1] != 45 {
+    return -1;
+  }
+  let s1: i64 = i + 2;
+  let j: i64 = digits_end(raw, s1, b);
+  if j == s1 || j != b {
+    return -1;
+  }
+  return i;
+}
+
+// ---------------------------------------------------------------- status entries
+fn rel_text(raw: str, a: i64, b: i64, folder: str) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(raw) && is_char_boundary(raw, a) && is_char_boundary(raw, b)
+{
+  let n: i64 = len(folder);
+  if n == 0 {
+    return own(subview(raw, a, b));
+  }
+  if b - a > n && eq_range(raw, a, folder, 0, n) && raw[a + n] == 47 {
+    return own(subview(raw, a + n + 1, b));
+  }
+  return string_new();
+}
+
+fn kind_of(c: i64) -> Kind
+{
+  if c == 65 {
+    return Kind::Added;
+  }
+  if c == 68 {
+    return Kind::Deleted;
+  }
+  return Kind::Modified;
+}
+
+fn mark_of(k: Kind) -> Mark
+{
+  return match k { Kind::Conflict => Mark::Conflict, Kind::Added => Mark::Added, Kind::Deleted => Mark::Deleted, Kind::Modified => Mark::Modified };
+}
+
+fn make(raw: str, a: i64, b: i64, folder: str, group: Group, kind: Kind, mark: Mark, untracked: bool, sub: bool, take old_path: Option<String>, take old_rel: Option<String>, take stamp: Option<String>) -> Entry ! alloc
+  requires 0 <= a && a <= b && b <= len(raw) && is_char_boundary(raw, a) && is_char_boundary(raw, b)
+{
+  return Entry { path: own(subview(raw, a, b)), rel: rel_text(raw, a, b, folder), group: group, kind: kind, mark: mark, untracked: untracked, submodule: sub, old_path: move old_path, old_rel: move old_rel, stamp: move stamp };
+}
+
+fn none_s() -> Option<String>
+{
+  return None;
+}
+
+fn byte_is(raw: str, s: i64, b: i64, c: i64) -> bool
+  requires b <= len(raw)
+{
+  return s >= 0 && s < b && raw[s] == c;
+}
+
+// the field starting at s (a valid start from nth) up to the next space
+fn stamp_of(raw: str, s: i64, b: i64) -> Option<String> ! alloc
+  requires 0 <= b && b <= len(raw) && is_char_boundary(raw, b) && (s == -1 || (0 <= s && s <= b && is_char_boundary(raw, s)))
+{
+  if s < 0 {
+    return None;
+  }
+  return Some(own(subview(raw, s, sp_end(raw, s, b))));
+}
+
+pub fn status_entries(raw: str, folder_rel: str) -> Listing ! alloc
+  requires len(raw) <= 1073741824 && len(folder_rel) <= 1073741824
+{
+  let n: i64 = len(raw);
+  let mut out: Vec<Entry> = vec_new::<Entry>();
+  let mut upstream: Option<String> = None;
+  let mut ahead: Option<u64> = None;
+  let mut behind: Option<u64> = None;
+  let mut a: i64 = 0;
+  while a < n
+    invariant 0 <= a && a <= n + 1 && (a > n || is_char_boundary(raw, a)) && len(out) <= 2 * a
+    decreases n + 1 - a
+  {
+    let b: i64 = rec_end(raw, a);
+    let mut next: i64 = b + 1;
+    if b > a {
+      if starts(raw, a, b, "# ") {
+        if starts(raw, a, b, "# branch.upstream ") && raw[a + 17] == 32 && dot_plus(raw, a + 18, b) {
+          upstream = Some(own(subview(raw, a + 18, b)));
+        }
+        let m: i64 = ab_split(raw, a, b);
+        if m >= 0 {
+          ahead = Some(digits_value(raw, a + 13, m));
+          behind = Some(digits_value(raw, m + 2, b));
+        }
+      } else if starts(raw, a, b, "? ") && raw[a + 1] == 32 {
+        out = vec_push::<Entry>(move out, make(raw, a + 2, b, folder_rel, Group::Unstaged, Kind::Added, Mark::Untracked, true, false, none_s(), none_s(), none_s()));
+      } else if starts(raw, a, b, "1 ") && raw[a + 1] == 32 {
+        let s8: i64 = nth(raw, a, b, 8);
+        let s1: i64 = a + 2;
+        let e1: i64 = sp_end(raw, s1, b);
+        if s8 >= 0 && e1 - s1 >= 2 {
+          let sub: bool = byte_is(raw, nth(raw, a, b, 2), b, 83);
+          let s7: i64 = nth(raw, a, b, 7);
+          let c0: i64 = raw[s1];
+          let c1: i64 = raw[s1 + 1];
+          if c0 != 46 {
+            let kind: Kind = kind_of(c0);
+            let stamp: Option<String> = stamp_of(raw, s7, b);
+            out = vec_push::<Entry>(move out, make(raw, s8, b, folder_rel, Group::Staged, kind, mark_of(kind), false, sub, none_s(), none_s(), move stamp));
+          }
+          if c1 != 46 {
+            let kind: Kind = kind_of(c1);
+            out = vec_push::<Entry>(move out, make(raw, s8, b, folder_rel, Group::Unstaged, kind, mark_of(kind), false, sub, none_s(), none_s(), none_s()));
+          }
+        }
+      } else if starts(raw, a, b, "2 ") && raw[a + 1] == 32 {
+        // the next record is the old path, consumed whether or not it is empty
+        let mut oa: i64 = b;
+        let mut ob: i64 = b;
+        if b < n {
+          oa = b + 1;
+          ob = rec_end(raw, oa);
+          next = ob + 1;
+        }
+        let s9: i64 = nth(raw, a, b, 9);
+        let s1: i64 = a + 2;
+        let e1: i64 = sp_end(raw, s1, b);
+        if s9 >= 0 && e1 - s1 >= 2 {
+          let sub: bool = byte_is(raw, nth(raw, a, b, 2), b, 83);
+          let s7: i64 = nth(raw, a, b, 7);
+          let s8: i64 = nth(raw, a, b, 8);
+          let renamed: bool = byte_is(raw, s8, b, 82) && ob > oa;
+          let c0: i64 = raw[s1];
+          let c1: i64 = raw[s1 + 1];
+          if c0 != 46 {
+            let kind: Kind = if c0 == 67 { Kind::Added } else { kind_of(c0) };
+            let mark: Mark = if renamed && c0 == 82 { Mark::Renamed } else { mark_of(kind) };
+            let stamp: Option<String> = stamp_of(raw, s7, b);
+            let mut old_path: Option<String> = None;
+            let mut old_rel: Option<String> = None;
+            if renamed {
+              old_path = Some(own(subview(raw, oa, ob)));
+              old_rel = Some(rel_text(raw, oa, ob, folder_rel));
+            }
+            out = vec_push::<Entry>(move out, make(raw, s9, b, folder_rel, Group::Staged, kind, mark, false, sub, move old_path, move old_rel, move stamp));
+          }
+          if c1 != 46 {
+            let kind: Kind = kind_of(c1);
+            let mark: Mark = if renamed && c1 == 82 { Mark::Renamed } else { mark_of(kind) };
+            out = vec_push::<Entry>(move out, make(raw, s9, b, folder_rel, Group::Unstaged, kind, mark, false, sub, none_s(), none_s(), none_s()));
+          }
+        }
+      } else if starts(raw, a, b, "u ") && raw[a + 1] == 32 {
+        let s10: i64 = nth(raw, a, b, 10);
+        if s10 >= 0 {
+          out = vec_push::<Entry>(move out, make(raw, s10, b, folder_rel, Group::Unstaged, Kind::Conflict, Mark::Conflict, false, false, none_s(), none_s(), none_s()));
+        }
+      }
+    }
+    a = next;
+  }
+  return Listing { entries: move out, track: Track { upstream: move upstream, ahead: ahead, behind: behind } };
+}
+
+// ---------------------------------------------------------------- glance, cut, picks
+fn by_path(a: String, b: String) -> i64
+{
+  return str_cmp(a, b);
+}
+
+pub fn glance(raw: str, folder_rel: str) -> Glance ! alloc
+  requires len(raw) <= 1073741824 && len(folder_rel) <= 1073741824
+{
+  let listing: Listing = status_entries(raw, folder_rel);
+  let total: i64 = len(listing.entries);
+  let mut paths: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout paths, total);
+  let mut i: i64 = 0;
+  while i < total
+    invariant 0 <= i && i <= total && len(paths) == i
+    decreases total - i
+  {
+    paths = vec_push::<String>(move paths, own(vec_get::<Entry>(listing.entries, i).path));
+    i = i + 1;
+  }
+  vec_sort_by::<String>(inout paths, by_path);
+  let mut changed: i64 = 0;
+  let mut k: i64 = 0;
+  while k < total
+    invariant 0 <= k && k <= total && 0 <= changed && changed <= k && len(paths) == total
+    decreases total - k
+  {
+    if k == 0 || !string_eq(vec_get::<String>(paths, k - 1), vec_get::<String>(paths, k)) {
+      changed = changed + 1;
+    }
+    k = k + 1;
+  }
+  return Glance { branch: glance_branch(raw), changed: usize(changed) };
+}
+
+pub fn cut_list(total: usize, limit: usize) -> Cut
+{
+  if total > limit {
+    return Cut { shown: limit, dropped: total - limit };
+  }
+  return Cut { shown: total, dropped: 0 };
+}
+
+fn dir_path(p: str) -> bool
+{
+  return len(p) > 0 && p[len(p) - 1] == 47;
+}
+
+// Per shown entry: untracked non-directory entries are line-counted (first 200), unstaged non-conflict non-directory entries get a stamp.
+pub fn list_picks(entries: Vec<Entry>, limit: usize) -> Vec<Pick> ! alloc
+  requires len(entries) <= 1073741824
+{
+  let total: usize = usize(len(entries));
+  let shown: usize = if total > limit { limit } else { total };
+  let mut out: Vec<Pick> = vec_new::<Pick>();
+  vec_reserve::<Pick>(inout out, i64(shown));
+  let mut counted: usize = 0;
+  let mut i: usize = 0;
+  while i < shown
+    invariant i <= shown && shown <= total && total == usize(len(entries)) && usize(len(out)) == i && counted <= 200
+    decreases shown - i
+  {
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    let dir: bool = dir_path(e.path);
+    let mut count: bool = false;
+    if e.untracked && !dir && counted < 200 {
+      count = true;
+      counted = counted + 1;
+    }
+    let unstaged: bool = match e.group { Group::Unstaged => true, _ => false };
+    let conflict: bool = match e.kind { Kind::Conflict => true, _ => false };
+    out = vec_push::<Pick>(move out, Pick { index: i, count: count, stamp: unstaged && !conflict && !dir });
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- remote picks
+fn js_space(c: i64) -> bool
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+fn trim_start(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, from)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+{
+  let mut i: i64 = from;
+  while i < to && js_space(raw[i])
+    invariant from <= i && i <= to && is_char_boundary(raw, i)
+    decreases to - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn trim_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, to)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+{
+  let mut i: i64 = to;
+  while i > from && js_space(raw[i - 1])
+    invariant from <= i && i <= to && is_char_boundary(raw, i)
+    decreases i - from
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+fn lf_end(raw: str, from: i64) -> i64
+  requires 0 <= from && from <= len(raw)
+  ensures from <= result && result <= len(raw)
+  ensures is_char_boundary(raw, result)
+  ensures result == len(raw) || raw[result] == 10
+{
+  return find_byte(raw, 10, from, len(raw));
+}
+
+// `git remote` output: lines, trimmed, non-empty (KD-4: only ASCII white space is trimmed)
+pub fn remote_names(raw: str) -> Vec<String> ! alloc
+  requires len(raw) <= 1073741824
+{
+  let n: i64 = len(raw);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1 && (a > n || is_char_boundary(raw, a)) && len(out) <= a
+    decreases n + 1 - a
+  {
+    let e: i64 = lf_end(raw, a);
+    let ta: i64 = trim_start(raw, a, e);
+    let tb: i64 = trim_end(raw, ta, e);
+    if tb > ta {
+      out = vec_push::<String>(move out, own(subview(raw, ta, tb)));
+    }
+    a = e + 1;
+  }
+  return move out;
+}
+
+fn inside_dir(p: str, folder_rel: str) -> bool
+{
+  let n: i64 = len(folder_rel);
+  return string_eq(p, folder_rel) || (len(p) > n && eq_range(p, 0, folder_rel, 0, n) && p[n] == 47);
+}
+
+pub fn outside_staged(paths: Vec<String>, folder_rel: str) -> Outside ! alloc
+  requires len(paths) <= 1073741824
+{
+  let n: i64 = len(folder_rel);
+  let mut count: usize = 0;
+  let mut first: Vec<String> = vec_new::<String>();
+  if n > 0 {
+    let mut i: i64 = 0;
+    while i < len(paths)
+      invariant 0 <= i && i <= len(paths) && len(first) <= 5 && count <= usize(i) && usize(len(first)) <= count
+      decreases len(paths) - i
+    {
+      let inside: bool = inside_dir(vec_get::<String>(paths, i), folder_rel);
+      if !inside {
+        count = count + 1;
+        if len(first) < 5 {
+          first = vec_push::<String>(move first, own(vec_get::<String>(paths, i)));
+        }
+      }
+      i = i + 1;
+    }
+  }
+  return Outside { count: count, first: move first };
+}
+
+fn slash_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, to)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+{
+  return find_byte(raw, 47, from, to);
+}
+
+pub fn upstream_remote(configured: str, upstream: str) -> String ! alloc
+{
+  let cn: i64 = len(configured);
+  let ca: i64 = trim_start(configured, 0, cn);
+  let cb: i64 = trim_end(configured, ca, cn);
+  if cb > ca {
+    return own(subview(configured, ca, cb));
+  }
+  let un: i64 = len(upstream);
+  let ua: i64 = trim_start(upstream, 0, un);
+  let ub: i64 = trim_end(upstream, ua, un);
+  let at: i64 = slash_end(upstream, ua, ub);
+  return own(subview(upstream, ua, at));
+}
+
+pub fn push_remote(remotes: Vec<String>) -> Chosen ! alloc
+{
+  if len(remotes) == 0 {
+    return Chosen::NoRemote;
+  }
+  if len(remotes) == 1 {
+    return Chosen::Remote(own(vec_get::<String>(remotes, 0)));
+  }
+  let mut i: i64 = 0;
+  while i < len(remotes)
+    invariant 0 <= i && i <= len(remotes)
+    decreases len(remotes) - i
+  {
+    if string_eq(vec_get::<String>(remotes, i), "origin") {
+      return Chosen::Remote(own(vec_get::<String>(remotes, i)));
+    }
+    i = i + 1;
+  }
+  return Chosen::Ambiguous;
+}
+
+fn dash_first(s: str) -> bool
+{
+  return len(s) > 0 && s[0] == 45;
+}
+
+fn add_target(take t: Vec<String>, s: str) -> Vec<String> ! alloc
+  requires len(t) <= 100
+  ensures len(result) <= len(t) + 1
+{
+  if dash_first(s) {
+    return move t;
+  }
+  return vec_push::<String>(move t, own(s));
+}
+
+fn same_opt(o: Option<String>, s: str) -> bool
+{
+  return match o { None => false, Some(u) => string_eq(u, s) };
+}
+
+fn add_opt(take t: Vec<String>, o: Option<String>, ok: bool) -> Vec<String> ! alloc
+  requires len(t) <= 100
+  ensures len(result) <= len(t) + 1
+{
+  if !ok {
+    return move t;
+  }
+  return match o { None => move t, Some(s) => add_target(move t, s) };
+}
+
+pub fn fetch_targets(upstream: Option<String>, push: Option<String>, names: Vec<String>) -> Vec<String> ! alloc
+{
+  let have_u: bool = match upstream { None => false, Some(u) => !string_eq(u, ".") };
+  let have_p: bool = match push { None => false, Some(p) => len(p) > 0 && !(have_u && same_opt(upstream, p)) };
+  let use_name: bool = !have_u && !have_p && len(names) == 1;
+  let mut out: Vec<String> = vec_new::<String>();
+  out = add_opt(move out, upstream, have_u);
+  out = add_opt(move out, push, have_p);
+  if use_name {
+    out = add_target(move out, vec_get::<String>(names, 0));
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- badge line
+fn nul_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, to)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+  ensures result == to || raw[result] == 0
+{
+  return find_byte(raw, 0, from, to);
+}
+
+// the start of NUL field k of the line raw[a..b]; `b` (an empty field) when the line has fewer fields
+fn fld(raw: str, a: i64, b: i64, k: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(raw) && is_char_boundary(raw, a) && is_char_boundary(raw, b) && 0 <= k
+  ensures a <= result && result <= b && is_char_boundary(raw, result)
+{
+  let mut pos: i64 = a;
+  let mut left: i64 = k;
+  while left > 0
+    invariant a <= pos && pos <= b && is_char_boundary(raw, pos) && 0 <= left
+    decreases left
+  {
+    let e: i64 = nul_end(raw, pos, b);
+    if e >= b {
+      return b;
+    }
+    pos = e + 1;
+    left = left - 1;
+  }
+  return pos;
+}
+
+fn is_text(raw: str, s: i64, e: i64, lit: str) -> bool
+  requires 0 <= s && s <= e && e <= len(raw)
+{
+  return e - s == len(lit) && eq_at(raw, s, lit);
+}
+
+// /word (\d+)/ first match in raw[from..to], 0 when absent
+fn count_after(raw: str, from: i64, to: i64, word: str) -> u64
+  requires 0 <= from && from <= to && to <= len(raw)
+{
+  let m: i64 = len(word);
+  let mut i: i64 = from;
+  while i + m < to
+    invariant from <= i && i <= to
+    decreases to - i
+  {
+    if eq_at(raw, i, word) && is_digit(raw[i + m]) {
+      let a: i64 = i + m;
+      return digits_value(raw, a, digits_end(raw, a, to));
+    }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn refs_heads(raw: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(raw)
+  ensures result ==> (a + 11 <= b && is_char_boundary(raw, a + 11))
+{
+  return b - a >= 11 && eq_at(raw, a, "refs/heads/");
+}
+
+pub fn badge_line(raw: str) -> Option<Badge> ! alloc
+  requires len(raw) <= 1073741824
+{
+  let n: i64 = len(raw);
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1 && (a > n || is_char_boundary(raw, a))
+    decreases n + 1 - a
+  {
+    let b: i64 = lf_end(raw, a);
+    let e0: i64 = nul_end(raw, a, b);
+    if e0 - a == 1 && raw[a] == 42 {
+      let rs: i64 = fld(raw, a, b, 1);
+      let re: i64 = nul_end(raw, rs, b);
+      let us: i64 = fld(raw, a, b, 2);
+      let ue: i64 = nul_end(raw, us, b);
+      let ts: i64 = fld(raw, a, b, 3);
+      let te: i64 = nul_end(raw, ts, b);
+      let ps: i64 = fld(raw, a, b, 4);
+      let pe: i64 = nul_end(raw, ps, b);
+      let qs: i64 = fld(raw, a, b, 5);
+      let qe: i64 = nul_end(raw, qs, b);
+      let mut has_counts: bool = false;
+      let mut ahead: usize = 0;
+      let mut behind: usize = 0;
+      if ue > us && !is_text(raw, ts, te, "gone") {
+        has_counts = true;
+        ahead = usize(count_after(raw, ts, te, "ahead "));
+        behind = usize(count_after(raw, ts, te, "behind "));
+      }
+      let gone: bool = is_text(raw, qs, qe, "gone");
+      if starts(raw, ps, pe, "refs/remotes/") && !gone {
+        return Some(Badge { has_counts: has_counts, ahead: ahead, behind: behind, has_unpushed: true, unpushed: usize(count_after(raw, qs, qe, "ahead ")),
+          ask_host: false, host_branch: string_new(), has_host_push: false, host_push: string_new() });
+      }
+      let from: i64 = if refs_heads(raw, rs, re) { rs + 11 } else { rs };
+      let has_host_push: bool = pe > ps && !gone;
+      let host_push: String = if has_host_push { own(subview(raw, ps, pe)) } else { string_new() };
+      return Some(Badge { has_counts: has_counts, ahead: ahead, behind: behind, has_unpushed: false, unpushed: 0,
+        ask_host: true, host_branch: own(subview(raw, from, re)), has_host_push: has_host_push, host_push: move host_push });
+    }
+    a = b + 1;
+  }
+  return None;
+}
+
+// ---------------------------------------------------------------- remote branch names
+// UTF-16 length of a text
+fn units(s: str) -> i64
+  ensures 0 <= result && result <= 2 * len(s)
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s) && 0 <= u && u <= 2 * i
+    decreases len(s) - i
+  {
+    let c: i64 = s[i];
+    if c >= 240 {
+      u = u + 2;
+    } else if c < 128 || c >= 192 {
+      u = u + 1;
+    }
+    i = i + 1;
+  }
+  return u;
+}
+
+fn longer_first(a: String, b: String) -> i64
+{
+  return units(b) - units(a);
+}
+
+fn by_name(a: RemoteBranch, b: RemoteBranch) -> i64
+{
+  return str_cmp(a.name, b.name);
+}
+
+fn refs_remotes(raw: str) -> bool
+  ensures result ==> (len(raw) >= 13 && is_char_boundary(raw, 13))
+{
+  return len(raw) >= 13 && eq_at(raw, 0, "refs/remotes/");
+}
+
+fn name_from(raw: str) -> i64
+  ensures (result == 0 || result == 13) && result <= len(raw) && is_char_boundary(raw, result)
+{
+  if refs_remotes(raw) {
+    return 13;
+  }
+  return 0;
+}
+
+fn tail_from(name: str, from: i64) -> String ! alloc
+  requires 0 <= from && from <= len(name) && is_char_boundary(name, from) && is_char_boundary(name, len(name))
+{
+  return own(subview(name, from, len(name)));
+}
+
+fn head_to_slash(name: str, from: i64) -> String ! alloc
+  requires 0 <= from && from <= len(name) && is_char_boundary(name, from) && is_char_boundary(name, len(name))
+{
+  let e: i64 = slash_end(name, from, len(name));
+  if e >= len(name) { return own(subview(name, from, from)); }
+  return own(subview(name, from, e));
+}
+
+// name[from..] starts with `c/`
+fn remote_prefix(name: str, from: i64, c: str) -> bool
+  requires 0 <= from && from <= len(name)
+{
+  let m: i64 = len(c);
+  return len(name) - from > m && eq_range(name, from, c, 0, m) && name[from + m] == 47;
+}
+
+pub fn remote_branches(refs: Vec<RemoteRef>, names: Vec<String>) -> Vec<RemoteBranch> ! alloc
+  requires len(refs) <= 1073741824 && len(names) <= 1073741824
+{
+  let mut longest: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout longest, len(names));
+  let mut i: i64 = 0;
+  while i < len(names)
+    invariant 0 <= i && i <= len(names) && len(longest) == i
+    decreases len(names) - i
+  {
+    longest = vec_push::<String>(move longest, own(vec_get::<String>(names, i)));
+    i = i + 1;
+  }
+  vec_sort_by::<String>(inout longest, longer_first);
+  let mut out: Vec<RemoteBranch> = vec_new::<RemoteBranch>();
+  vec_reserve::<RemoteBranch>(inout out, len(refs));
+  let mut r: i64 = 0;
+  while r < len(refs)
+    invariant 0 <= r && r <= len(refs) && len(out) == 0 || len(out) <= r
+    decreases len(refs) - r
+  {
+    let item: ref RemoteRef = vec_get::<RemoteRef>(refs, r);
+    if len(item.symref) == 0 {
+      let from: i64 = name_from(item.name);
+      let nlen: i64 = len(item.name);
+      let mut found: i64 = -1;
+      let mut k: i64 = 0;
+      while k < len(longest) && found < 0
+        invariant 0 <= k && k <= len(longest) && found < len(longest)
+        decreases len(longest) - k
+      {
+        if remote_prefix(item.name, from, vec_get::<String>(longest, k)) {
+          found = k;
+        }
+        k = k + 1;
+      }
+      let rem: String = if found >= 0 { own(vec_get::<String>(longest, found)) } else { head_to_slash(item.name, from) };
+      out = vec_push::<RemoteBranch>(move out, RemoteBranch { name: tail_from(item.name, from), remote: move rem, oid: own(item.oid) });
+    }
+    r = r + 1;
+  }
+  vec_sort_by::<RemoteBranch>(inout out, by_name);
+  vec_truncate::<RemoteBranch>(inout out, 2000);
+  return move out;
+}
+
+// ---------------------------------------------------------------- rename pairs
+// raw[a..b] is `R<digits>` or (with copy) `C<digits>`
+fn status_word(raw: str, a: i64, b: i64, copy: bool) -> bool
+  requires 0 <= a && a <= b && b <= len(raw)
+{
+  if b <= a {
+    return false;
+  }
+  if !(raw[a] == 82 || (copy && raw[a] == 67)) {
+    return false;
+  }
+  return digits_end(raw, a + 1, b) == b;
+}
+
+fn seen_has(s: HashSet<String>, t: str) -> bool
+{
+  return set_contains::<String>(s, t);
+}
+
+pub fn rename_pairs(raw: str) -> Vec<Pair> ! alloc
+  requires len(raw) <= 1073741824
+{
+  let n: i64 = len(raw);
+  let mut pairs: Vec<Pair> = vec_new::<Pair>();
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1 && (a > n || is_char_boundary(raw, a)) && len(pairs) <= a && len(seen) <= a
+    decreases n + 1 - a
+  {
+    let e0: i64 = rec_end(raw, a);
+    if e0 >= n {
+      a = n + 1;
+    } else {
+      let s1: i64 = e0 + 1;
+      let e1: i64 = rec_end(raw, s1);
+      if e1 >= n {
+        a = n + 1;
+      } else {
+        let s2: i64 = e1 + 1;
+        let e2: i64 = rec_end(raw, s2);
+        if status_word(raw, a, e0, false) && !seen_has(seen, subview(raw, s2, e2)) {
+          let fresh: bool = set_insert::<String>(inout seen, own(subview(raw, s2, e2)));
+          pairs = vec_push::<Pair>(move pairs, Pair { new_path: own(subview(raw, s2, e2)), old_path: own(subview(raw, s1, e1)) });
+        }
+        if status_word(raw, a, e0, true) {
+          a = e2 + 1;
+        } else {
+          a = s2;
+        }
+      }
+    }
+  }
+  return move pairs;
+}
+
+// ---------------------------------------------------------------- index / head / attributes
+fn is_hex(c: i64) -> bool
+{
+  return is_digit(c) || (c >= 97 && c <= 102);
+}
+
+fn hex_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw)
+  ensures from <= result && result <= to
+{
+  let mut i: i64 = from;
+  while i < to && is_hex(raw[i])
+    invariant from <= i && i <= to
+    decreases to - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn word_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw)
+  ensures from <= result && result <= to
+{
+  let mut i: i64 = from;
+  while i < to && (is_digit(raw[i]) || (raw[i] >= 97 && raw[i] <= 122) || (raw[i] >= 65 && raw[i] <= 90) || raw[i] == 95)
+    invariant from <= i && i <= to
+    decreases to - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// raw[a..a + 6] are six digits followed by a space (the first two fields of a ls-files / ls-tree line)
+fn mode_head(raw: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(raw)
+  ensures result ==> (a + 7 <= b && is_char_boundary(raw, a + 7) && is_char_boundary(raw, a + 6))
+{
+  if b - a < 7 {
+    return false;
+  }
+  return digits_end(raw, a, a + 6) == a + 6 && raw[a + 6] == 32;
+}
+
+// the rest raw[from..b] equals path
+fn tail_is(raw: str, from: i64, b: i64, path: str) -> bool
+  requires 0 <= from && from <= b && b <= len(raw)
+{
+  return b - from == len(path) && eq_range(raw, from, path, 0, len(path));
+}
+
+// ^(\d{6}) ([0-9a-f]{40,64}) (\d)\t(.*)$ with the s flag, record raw[a..b]; the match end of the sha, else -1
+fn index_match(raw: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(raw)
+  ensures result == -1 || (a + 7 + 40 <= result && result + 3 <= b && result <= a + 7 + 64 && is_char_boundary(raw, result) && is_char_boundary(raw, result + 3) && is_char_boundary(raw, result + 1) && is_char_boundary(raw, a + 6) && is_char_boundary(raw, a + 7) && raw[result + 1] >= 48 && raw[result + 1] <= 57)
+{
+  if !mode_head(raw, a, b) {
+    return -1;
+  }
+  let lim: i64 = if b - (a + 7) > 64 { a + 7 + 64 } else { b };
+  let j: i64 = hex_end(raw, a + 7, lim);
+  if j - (a + 7) < 40 || j + 3 > b {
+    return -1;
+  }
+  if raw[j] != 32 || !is_digit(raw[j + 1]) || raw[j + 2] != 9 {
+    return -1;
+  }
+  return j;
+}
+
+pub fn index_entries(raw: str, path: str) -> Vec<IndexEntry> ! alloc
+  requires len(raw) <= 1073741824
+{
+  let n: i64 = len(raw);
+  let mut out: Vec<IndexEntry> = vec_new::<IndexEntry>();
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1 && (a > n || is_char_boundary(raw, a)) && len(out) <= a
+    decreases n + 1 - a
+  {
+    let b: i64 = rec_end(raw, a);
+    let j: i64 = index_match(raw, a, b);
+    if j >= 0 && tail_is(raw, j + 3, b, path) {
+      out = vec_push::<IndexEntry>(move out, IndexEntry { mode: own(subview(raw, a, a + 6)), sha: own(subview(raw, a + 7, j)), stage: usize(raw[j + 1] - 48) });
+    }
+    a = b + 1;
+  }
+  return move out;
+}
+
+// ^(\d{6}) (\w+) ([0-9a-f]{40,64})\t(.*)$ with the s flag, record raw[a..b]; the end of the sha, else -1 (the sha starts after the type word)
+fn head_type_end(raw: str, a: i64, b: i64) -> i64
+  requires 0 <= a && a <= b && b <= len(raw)
+  ensures result == -1 || (a + 8 <= result && result < b && raw[result] == 32 && is_char_boundary(raw, result) && is_char_boundary(raw, result + 1) && is_char_boundary(raw, a + 6))
+{
+  if !mode_head(raw, a, b) {
+    return -1;
+  }
+  let j: i64 = word_end(raw, a + 7, b);
+  if j == a + 7 || j >= b || raw[j] != 32 {
+    return -1;
+  }
+  return j;
+}
+
+pub fn head_entry(raw: str, path: str) -> Head ! alloc
+  requires len(raw) <= 1073741824
+{
+  let n: i64 = len(raw);
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1 && (a > n || is_char_boundary(raw, a))
+    decreases n + 1 - a
+  {
+    let b: i64 = rec_end(raw, a);
+    let j: i64 = head_type_end(raw, a, b);
+    if j >= 0 {
+      let s: i64 = j + 1;
+      let lim: i64 = if b - s > 64 { s + 64 } else { b };
+      let k: i64 = hex_end(raw, s, lim);
+      if k - s >= 40 && k < b && raw[k] == 9 && tail_is(raw, k + 1, b, path) {
+        return Head { found: true, mode: own(subview(raw, a, a + 6)), sha: own(subview(raw, s, k)) };
+      }
+    }
+    a = b + 1;
+  }
+  return Head { found: false, mode: string_new(), sha: string_new() };
+}
+
+// a `git check-attr` value that is set (not empty, `unspecified` or `unset`)
+fn attr_set(raw: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(raw)
+{
+  return e > s && !is_text(raw, s, e, "unspecified") && !is_text(raw, s, e, "unset");
+}
+
+pub fn attributes(raw: str) -> Attrs
+  requires len(raw) <= 1073741824
+{
+  let n: i64 = len(raw);
+  let mut filter: bool = false;
+  let mut ident: bool = false;
+  let mut encoding: bool = false;
+  let mut binary: bool = false;
+  let mut a: i64 = 0;
+  while a <= n
+    invariant 0 <= a && a <= n + 1 && (a > n || is_char_boundary(raw, a))
+    decreases n + 1 - a
+  {
+    let e0: i64 = rec_end(raw, a);
+    if e0 >= n {
+      a = n + 1;
+    } else {
+      let s1: i64 = e0 + 1;
+      let e1: i64 = rec_end(raw, s1);
+      if e1 >= n {
+        a = n + 1;
+      } else {
+        let s2: i64 = e1 + 1;
+        let e2: i64 = rec_end(raw, s2);
+        if is_text(raw, s1, e1, "filter") {
+          filter = attr_set(raw, s2, e2);
+        } else if is_text(raw, s1, e1, "ident") {
+          ident = attr_set(raw, s2, e2);
+        } else if is_text(raw, s1, e1, "working-tree-encoding") {
+          encoding = attr_set(raw, s2, e2);
+        } else if is_text(raw, s1, e1, "diff") {
+          binary = is_text(raw, s2, e2, "unset");
+        }
+        a = e2 + 1;
+      }
+    }
+  }
+  return Attrs { blocked: filter || ident || encoding, binary: binary };
+}
+
+pub fn read_kind(index: Vec<IndexEntry>, unstaged: bool, work_exists: bool, has_head: bool) -> Kind
+  requires len(index) <= 1073741824
+{
+  let mut conflict: bool = false;
+  let mut stage0: bool = false;
+  let mut i: i64 = 0;
+  while i < len(index)
+    invariant 0 <= i && i <= len(index)
+    decreases len(index) - i
+  {
+    if vec_get::<IndexEntry>(index, i).stage != 0 {
+      conflict = true;
+    } else {
+      stage0 = true;
+    }
+    i = i + 1;
+  }
+  if conflict {
+    return Kind::Conflict;
+  }
+  if unstaged {
+    if !stage0 {
+      return Kind::Added;
+    }
+    if !work_exists {
+      return Kind::Deleted;
+    }
+    return Kind::Modified;
+  }
+  if !has_head {
+    return Kind::Added;
+  }
+  if !stage0 {
+    return Kind::Deleted;
+  }
+  return Kind::Modified;
+}
