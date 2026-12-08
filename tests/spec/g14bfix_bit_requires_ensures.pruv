@@ -1,0 +1,16 @@
+// spec: R-6-2e accept
+// GAPFIX-14b-FIX: the same callee with a written ensures gives that fact at the code call
+fn high_clear(x: i64) -> bool
+  requires x >= 0
+  ensures result == (band(x, 128) == 0)
+{
+  return band(x, 128) == 0;
+}
+pub fn f(x: i64) -> i64
+  requires x >= 0
+{
+  if high_clear(x) {
+    assert band(x, 128) == 0;
+  }
+  return 0;
+}

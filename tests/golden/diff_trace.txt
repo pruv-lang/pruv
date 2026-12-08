@@ -2782,7 +2782,7 @@ runtime|tests/runtime/lgaps13_vec_tape.pruv	1 case: obl=41 1	default=d3294f3b221
 runtime|tests/runtime/lgaps16_rt_binder_record.pruv	1 case: obl=34 1	default=a1677a4359c8
 runtime|tests/runtime/lgaps16_rt_binder_scalar.pruv	1 case: obl=1 1	default=e50e03f1a427
 runtime|tests/runtime/lgaps17_utf8_subspan.pruv	1 case: obl=77 1	default=ffa6777e2545
-runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	default=d1cee7fabb40
+runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	default=6450d8af21ec
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	default=2c9c616f3b05
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=24 1	default=d38cd5c4fe6b
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	1 case: obl=3 1	default=27b1a3ac02b8
@@ -2820,7 +2820,7 @@ runtime|tests/runtime/p2_r_u16_paths.pruv	1 case: obl=25 1	default=a97727394ae5
 runtime|tests/runtime/p2_r_u16_push_oor.pruv	1 case: obl=4 1	default=67b690554447
 runtime|tests/runtime/p2_rt_bits.pruv	1 case: obl=16 1	default=12d3bd711c12
 runtime|tests/runtime/p2_rt_contract_guard.pruv	1 case: obl=1 1	default=23fb05d8deed
-runtime|tests/runtime/p2_rt_kernels.pruv	1 case: obl=190 1	default=4103465acfe6
+runtime|tests/runtime/p2_rt_kernels.pruv	1 case: obl=190 1	default=554d9efc78e5
 runtime|tests/runtime/p2_rt_shift_guard.pruv	1 case: obl=1 1	default=b57de226dba6
 runtime|tests/runtime/p2_rt_shifts.pruv	1 case: obl=50 1	default=42af4831a097
 runtime|tests/runtime/p2_rt_words.pruv	1 case: obl=103 1	default=968ec6b771a7

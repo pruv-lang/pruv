@@ -2782,7 +2782,7 @@ runtime|tests/runtime/lgaps13_vec_tape.pruv	1 case: obl=55 1	--infer=4c3a0dbe8da
 runtime|tests/runtime/lgaps16_rt_binder_record.pruv	1 case: obl=60 1	--infer=dcedf1c6e397
 runtime|tests/runtime/lgaps16_rt_binder_scalar.pruv	1 case: obl=1 1	--infer=607c313105ae
 runtime|tests/runtime/lgaps17_utf8_subspan.pruv	1 case: obl=89 1	--infer=31af41c64dbf
-runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	--infer=35654e782bea
+runtime|tests/runtime/lgaps18_word_mask.pruv	1 case: obl=78 1	--infer=368a6fc06bed
 runtime|tests/runtime/lgaps20_option_fixed.pruv	1 case: obl=30 1	--infer=bdfd8926748b
 runtime|tests/runtime/lgaps9_str_bytes.pruv	1 case: obl=24 1	--infer=0993fb66ea4a
 runtime|tests/runtime/lgllvm5_take_bytes_fail.pruv	1 case: obl=3 1	--infer=8c4ee4b10982
@@ -2820,7 +2820,7 @@ runtime|tests/runtime/p2_r_u16_paths.pruv	1 case: obl=25 1	--infer=48fb5583ac4e
 runtime|tests/runtime/p2_r_u16_push_oor.pruv	1 case: obl=4 1	--infer=80655960876b
 runtime|tests/runtime/p2_rt_bits.pruv	1 case: obl=16 1	--infer=b3bdea7ca77d
 runtime|tests/runtime/p2_rt_contract_guard.pruv	1 case: obl=1 1	--infer=33807120f485
-runtime|tests/runtime/p2_rt_kernels.pruv	1 case: obl=288 1	--infer=efbbf9dbfe72
+runtime|tests/runtime/p2_rt_kernels.pruv	1 case: obl=288 1	--infer=a959f475a737
 runtime|tests/runtime/p2_rt_shift_guard.pruv	1 case: obl=1 1	--infer=f4ac37ce5fc5
 runtime|tests/runtime/p2_rt_shifts.pruv	1 case: obl=50 1	--infer=2db2d01c974d
 runtime|tests/runtime/p2_rt_words.pruv	1 case: obl=115 1	--infer=c178525cc48f

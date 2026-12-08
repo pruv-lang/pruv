@@ -1,0 +1,16 @@
+// spec: R-6-2e reject
+// GAPFIX-14b-FIX: a bool callee with requires whose body calls a bit builtin gives no code body fact (its bit-vector
+// terms would enter every later query of the caller; lex::validate_utf8 timed out); only its ensures speak for it
+fn high_clear(x: i64) -> bool
+  requires x >= 0
+{
+  return band(x, 128) == 0;
+}
+pub fn f(x: i64) -> i64
+  requires x >= 0
+{
+  if high_clear(x) {
+    assert band(x, 128) == 0;
+  }
+  return 0;
+}
