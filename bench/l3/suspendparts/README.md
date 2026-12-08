@@ -53,17 +53,17 @@ of 1-9 ASCII digits equals the port's decimal parse. No bug rows.
   trailing trim, which cases detect. `whole_none` (unset gives 0, not the fallback) is rejected by `ensures`.
 - Structure: 23 fns in root.pruv, 23 in hand, same names in the same order. Diff 0.
 
-### Perf (PC Linux lane, 9 rounds, median, hand and Pruv timed alternately; ratio = Pruv / hand; allocs per round equal)
+### Perf (PC Linux WSL, --release, 9 rounds, median, hand and Pruv timed alternately; ratio = Pruv / hand; REPORT-2, 2026-12-08)
 
-| lane | rs/rust M | rs/rust L |
-|---|---|---|
-| plan (suspend + recheckAt entries) | 0.985 | 0.837 |
-| parts (`reply_parts_list`) | 0.994 | 0.978 |
-| config (`suspend_config` on `&Option<String>` x3, 100,000 calls) | 0.836 | 0.865 |
+| lane | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
+|---|---|---|---|---|
+| plan (suspend + recheckAt entries) | 0.774 | 0.753 | 0.846 | 0.902 |
+| parts (`reply_parts`, `Option<Vec<String>>`) | 0.949 | 0.971 | 0.987 | 0.948 |
+| config (`suspend_config` on `&Option<String>` x3, 100,000 calls) | 0.906 | 0.903 | 0.833 | 0.847 |
 
-rs/llvm (Mac smoke, 7 rounds, LGOPTSTR-L1): M plan 0.982, parts 0.932, config 0.982; L plan 0.834, parts 0.929,
-config 0.958 (smoke only, counted in REMEAS-n). The earlier rs/rust plan debt (1.726 / 1.600, LMAPI-N2 runtime `requires forall`) is
-gone with R-6f-13 / R-6f-14; the earlier table also timed every hand lane before every Pruv lane.
+Allocations per round are equal except rs/llvm plan (M 37,000 / 36,000, L 99 / 98: 1.03x / 1.01x, GAPS REPORT2-P6).
+The parts row was re-measured after LMAPAS-G1 (0c4c3e44) removed the `reply_parts_some` / `reply_parts_list` split.
+The earlier rs/rust plan debt (1.726 / 1.600, LMAPI-N2 runtime `requires forall`) is gone with R-6f-13 / R-6f-14.
 
 ## Contracts
 
