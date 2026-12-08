@@ -177,7 +177,7 @@ mod lane {
         items.iter().map(facts).collect()
     }
     pub fn auto_read(items: &Items) -> Vec<usize> {
-        sol::auto_read(items).into_iter().map(|i| i as usize).collect()
+        sol::auto_read(items)
     }
     pub fn display(text: &str) -> String {
         sol::display_target(text)
@@ -206,7 +206,7 @@ mod lane {
     }
     pub fn group(acts: &Acts) -> Runs {
         let o = sol::group_activity(acts);
-        (o.rows.iter().map(|r| (r.at, r.n)).collect(), o.counts.iter().map(|&c| c as u32).collect(), o.failed)
+        (o.rows.iter().map(|r| (r.at, r.n)).collect(), o.counts, o.failed)
     }
     pub fn group_sum(acts: &Acts) -> u64 {
         let o = sol::group_activity(acts);
@@ -262,7 +262,7 @@ mod lane {
         list
     }
     pub fn auto_read(items: &Items) -> Vec<usize> {
-        sol::auto_read(items).as_slice().iter().map(|&i| i as usize).collect()
+        sol::auto_read(items).as_slice().to_vec()
     }
     pub fn display(text: &str) -> String {
         sol::display_target(text).into_string().unwrap()
@@ -291,7 +291,7 @@ mod lane {
     }
     pub fn group(acts: &Acts) -> Runs {
         let o = sol::group_activity(acts);
-        (o.rows.as_slice().iter().map(|r| (r.at, r.n)).collect(), o.counts.as_slice().iter().map(|&c| c as u32).collect(), o.failed)
+        (o.rows.as_slice().iter().map(|r| (r.at, r.n)).collect(), o.counts.as_slice().to_vec(), o.failed)
     }
     pub fn group_sum(acts: &Acts) -> u64 {
         let o = sol::group_activity(acts);
