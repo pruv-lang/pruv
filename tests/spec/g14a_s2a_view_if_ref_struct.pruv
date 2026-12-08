@@ -1,0 +1,5 @@
+// spec: R-6w-9 reject
+// GAPFIX-14a S3: a value if of `ref S` records is not a view value if yet (only `ref str` and `ref [T]`)
+struct Row { name: String, n: i64 }
+fn f(a: Row, b: Row, c: bool) -> i64 { let r: ref Row = if c { a } else { b }; return r.n; }
+fn run() -> i64 ! alloc { let a: Row = Row { name: string_from("a"), n: 1 }; let b: Row = Row { name: string_from("b"), n: 2 }; return f(a, b, true); }

@@ -1,0 +1,8 @@
+// spec: R-6d-3d accept
+// LMAPSG-G2: string_push_str with a String field place (hand `out.push_str(&r.name)`), same-place reassignment
+struct Row { name: String, n: i64 }
+fn add(take out: String, r: Row) -> String ! alloc requires len(out) < 1000 && len(r.name) < 1000 {
+  let mut o: String = move out;
+  o = string_push_str(move o, r.name);
+  return move o;
+}

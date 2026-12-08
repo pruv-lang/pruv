@@ -1117,6 +1117,20 @@ impl Analysis<'_> {
                 // SD-LANG-16 (R-6g9-21): `let d: ref S = vec_get::<S>(P, i)` borrows the element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
                     && expr_ty(e).as_deref().is_some_and(struct_key) => return self.provenance(&c.args[0], locals),
+                // GAPFIX-14a S3 (R-6w-9): a value `if` of views borrows what either arm borrows
+                Expr::Call(c) if crate::ast::ValueIf::matches(c) => {
+                    for arm in &c.args[1..] {
+                        for (source, access) in self.provenance(arm, locals)? { merge(&mut roots, source, access); }
+                    }
+                    return Ok(roots);
+                }
+                // GAPFIX-14a S1 (R-6d-3d): a String field of `vec_get::<S>(P, i)` borrows the root of the list place P
+                Expr::FieldAccess(_) if crate::check::vec_elem_field(e) && expr_ty(e).as_deref() == Some("string") => {
+                    let mut base = e;
+                    while let Expr::FieldAccess(f) = base { base = &f.base; }
+                    let Expr::Call(c) = base else { unreachable!() };
+                    return self.provenance(&c.args[0], locals);
+                }
                 // LG-BORROW-F (R-6e-9): `let e: ref str = vec_get::<String>(P, i)` borrows the String element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
                     && c.targs.as_ref().and_then(|t| t.first()).is_some_and(|t| t.name == "string") => return self.provenance(&c.args[0], locals),

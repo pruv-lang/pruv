@@ -1,0 +1,36 @@
+// GAPFIX-14a stage 0 (passes today, closes LMAPTL-G1 / LMAPQL-G3): a String field of a `ref S` local is a borrowed
+// key of `HashMap<ref str, V>` / `HashSet<ref str>`, and a read borrowed-key set goes to a helper (hand `&HashSet<&str>`).
+struct Deleg { id: String, state: i64 }
+fn has(s: HashSet<ref str>, k: str) -> bool { return set_contains::<ref str>(s, k); }
+fn mk() -> Vec<Deleg> ! alloc ensures len(result) == 3 {
+  let mut v: Vec<Deleg> = vec_new::<Deleg>();
+  v = vec_push::<Deleg>(move v, Deleg { id: string_from("a"), state: 1 });
+  v = vec_push::<Deleg>(move v, Deleg { id: string_from("bc"), state: 2 });
+  v = vec_push::<Deleg>(move v, Deleg { id: string_from("a"), state: 3 });
+  return move v;
+}
+fn first_map(ds: Vec<Deleg>) -> i64 ! alloc requires len(ds) <= 1000 ensures -1 <= result && result <= 10009 {
+  let mut first: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut i: i64 = 0;
+  while i < len(ds) invariant 0 <= i && i <= len(ds) && len(first) <= i decreases len(ds) - i {
+    let d: ref Deleg = vec_get::<Deleg>(ds, i);
+    if !map_contains::<ref str, i64>(first, d.id) { first = map_insert::<ref str, i64>(move first, d.id, d.state); }
+    i = i + 1;
+  }
+  match map_get::<ref str, i64>(first, "a") { Some(x) => { if 0 <= x && x <= 9 { return len(first) * 10 + x; } return -1; }, None => { return 0; } }
+}
+fn union_count(ds: Vec<Deleg>) -> i64 ! alloc requires len(ds) <= 1000 ensures 0 <= result && result <= 11000 {
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut i: i64 = 0;
+  let mut dup: i64 = 0;
+  while i < len(ds) invariant 0 <= i && i <= len(ds) && len(seen) <= i && 0 <= dup && dup <= i decreases len(ds) - i {
+    let d: ref Deleg = vec_get::<Deleg>(ds, i);
+    if has(seen, d.id) { dup = dup + 1; } else { let f: bool = set_insert::<ref str>(inout seen, d.id); }
+    i = i + 1;
+  }
+  return len(seen) * 10 + dup;
+}
+fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 10 {
+  let ds: Vec<Deleg> = mk();
+  return first_map(ds) * 100 + union_count(ds) + k;
+}

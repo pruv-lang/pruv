@@ -1,0 +1,7 @@
+// spec: R-6d-3d reject
+// GAPFIX-14a S1: a String call result is not a String place; it is not a `str` view
+fn mk() -> String ! alloc { return string_from("ab"); }
+fn f() -> i64 ! alloc {
+  let x: ref str = mk();
+  return len(x);
+}

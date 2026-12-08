@@ -1,0 +1,3 @@
+// S1: lending a moved String field to its own append
+struct P { a: String, b: String }
+fn f(p: P) -> P ! alloc requires len(p.a) < 100 { let mut q: P = p; q.a = string_push_str(move q.a, q.a); return q; }

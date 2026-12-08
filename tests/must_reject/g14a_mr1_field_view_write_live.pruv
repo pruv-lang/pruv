@@ -1,0 +1,3 @@
+// S1: writing the owner while a field view is live
+struct Row { name: String, id: i64 }
+fn f(r: Row) -> i64 ! alloc { let mut q: Row = r; let x: ref str = q.name; q.name = string_from("z"); return len(x); }

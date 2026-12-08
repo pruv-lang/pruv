@@ -1,0 +1,19 @@
+// GAPFIX-14a stage 1 (R-6d-3d) edges: a String param pushed to a view list and used as the vec_join separator, a String
+// local as a `ref str` and a string_from source, an empty String local as a view and as a subview source.
+struct Acct { name: String, n: i64 }
+fn edge(take a: Acct, sep: String) -> i64 ! alloc requires len(a.name) <= 9 && len(sep) <= 9 ensures 0 <= result && result <= 999999 {
+  let mut out: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout out, a.name);
+  vec_push::<ref str>(inout out, sep);
+  let j: String = vec_join::<ref str>(out, sep);
+  let s: String = string_from("loc");
+  let x: ref str = s;
+  let y: String = string_from(s);
+  let e: String = string_from("");
+  let ev: ref str = e;
+  let z: ref str = subview(e, 0, 0);
+  return len(j) * 1000 + len(x) * 100 + len(y) * 10 + len(ev) + len(z);
+}
+fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 10 {
+  return edge(Acct { name: string_from("ab"), n: 0 }, string_from("-")) + k;
+}

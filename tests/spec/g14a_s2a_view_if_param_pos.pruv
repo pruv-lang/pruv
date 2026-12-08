@@ -1,0 +1,5 @@
+// spec: R-6w-9 reject
+// GAPFIX-14a S3: a view value if is a `let` value only; as a call argument of borrowed str params it stays refused
+fn n(s: str) -> i64 { return len(s); }
+fn f(c: bool) -> i64 ! alloc { let a: String = string_from("ab"); let b: String = string_from("c"); return n(if c { a } else { b }); }
+fn run() -> i64 ! alloc { return f(true); }

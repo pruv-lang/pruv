@@ -5983,6 +5983,16 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 return Ok(format!("&{}", v.name));
             }
         }
+        if let Expr::Call(c) = e {
+            if crate::ast::ValueIf::matches(c) {
+                // GAPFIX-14a S3 (R-6w-9): every arm is a view, hand `if c { err } else if d { &r.name } else { "" }`
+                let els = match &c.args[2] {
+                    Expr::Call(x) if crate::ast::ValueIf::matches(x) => self.borrowed_value(&c.args[2])?,
+                    x => format!("{{ {} }}", self.borrowed_value(x)?),
+                };
+                return Ok(format!("if {} {{ {} }} else {}", self.e(&c.args[0])?, self.borrowed_value(&c.args[1])?, els));
+            }
+        }
         self.arr_ref(e)
     }
 

@@ -1,0 +1,4 @@
+// spec: R-6w-9 reject
+// GAPFIX-14a S3: an arm of a view value if that is a temporary has no place to borrow
+fn f(err: str, c: bool) -> i64 ! alloc { let s: ref str = if c { string_from("x") } else { err }; return len(s); }
+fn run() -> i64 ! alloc { return f("ab", true); }

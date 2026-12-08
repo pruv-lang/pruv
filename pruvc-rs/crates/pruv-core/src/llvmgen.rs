@@ -6501,7 +6501,7 @@ impl<'a> FnGen<'a> {
             Stmt::Let(x) if x.borrowed && is_arr_name(&x.ty) => {
                 // A ref local holds a view pair without owning the buffer.
                 self.begin_temps();
-                let v = self.ev(&x.value, false)?;
+                let v = self.ev_view_if(&x.value)?;
                 let sl = self.view_slot(&x.name, &x.ty);
                 self.store(&sl, &v)?;
                 let sc = self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?;
@@ -9570,7 +9570,11 @@ impl<'a> FnGen<'a> {
         if !matches!(n, "string_eq" | "str_cmp") { self.m.vec_elems.insert(("u8".into(), false)); }
         if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
         let update = matches!(n, "string_push_f64" | "string_push_int" | "string_push_int_pad" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
-        let x = self.ev(arg(&e.args, 0)?, update || n == "string_into_str" || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))))?;
+        let x = if n == "string_from" {
+            self.ev_text_view(arg(&e.args, 0)?)? // GAPFIX-14a S1: copy a String place's bytes
+        } else {
+            self.ev(arg(&e.args, 0)?, update || n == "string_into_str" || n == "str_into_string" && matches!(e.args.first(), Some(Expr::Move(_))))?
+        };
         if n == "str_cmp" {
             let (pa, na) = self.string_bytes(x)?;
             let y = self.ev(arg(&e.args, 1)?, false)?;
@@ -9659,7 +9663,9 @@ impl<'a> FnGen<'a> {
         }
         let pending = self.temps.last().map_or(0, |temps| temps.len());
         if update { self.temps.last_mut().ok_or_else(|| IDX_ERR.to_string())?.push(x.clone()); }
-        let mut y = if capacity { x } else { self.ev(arg(&e.args, 1)?, false)? };
+        let mut y = if capacity { x } else if n == "string_push_str" {
+            self.ev_text_view(arg(&e.args, 1)?)? // GAPFIX-14a S1: append a String place's bytes in place
+        } else { self.ev(arg(&e.args, 1)?, false)? };
         // LG-LLVM-6 (per-push guards): a `char` value is a Unicode scalar by its type (a literal, a decoded char of a
         // valid str, or a checked conversion), as Rust's `push(c: char)` takes it; only an i64 code point is checked
         let typed_char = matches!(y.k, Kind::Narrow(w) if w.is_char());
@@ -10239,7 +10245,7 @@ impl<'a> FnGen<'a> {
             "vec_push" if matches!(arg(&e.args, 0)?, Expr::InoutArg(_)) => {
                 // `vec_push(inout parts, x)`: push into the list's own slot
                 let p = self.inout_place_ptr(&place(e)?)?;
-                let x = self.ev(arg(&e.args, 1)?, false)?;
+                let x = self.ev_text_view(arg(&e.args, 1)?)?;
                 let a = self.op(format!("insertvalue {ARR} zeroinitializer, ptr {}, 0", x.a))?;
                 let view = self.op(format!("insertvalue {ARR} {a}, i64 {}, 1", x.b))?;
                 let xp = self.spill(&V::agg(view, VIEW_ELEM))?;
@@ -10359,7 +10365,7 @@ impl<'a> FnGen<'a> {
                 // sum + (n - 1) * len(sep) (0 for an empty list). Pass 2 appends each view, with the separator
                 // before every view but the first, into a String box of that capacity (str) or a fresh [u8].
                 let v = self.ev(arg(&e.args, 0)?, false)?;
-                let sep = self.ev(arg(&e.args, 1)?, false)?;
+                let sep = self.ev_text_view(arg(&e.args, 1)?)?; // GAPFIX-14a S1: a String place separator
                 let bytes = e.ty.as_deref() == Some(ARRAY_U8);
                 let data = self.op(format!("extractvalue {ARR} {}, 0", v.a))?;
                 let n = self.op(format!("extractvalue {ARR} {}, 1", v.a))?;
@@ -10594,6 +10600,54 @@ impl<'a> FnGen<'a> {
             self.op(format!("extractvalue {ARR} {}, 1", key.a))?);
         parts.c = Some(self.op(format!("extractvalue {ARR} {}, 2", key.a))?);
         Ok(parts)
+    }
+
+    /// GAPFIX-14a S1 (R-6d-3d): a String place read in a `str` view position is its `{ data, len }` (nothing is
+    /// copied or freed); any other value is returned as it is.
+    fn ev_text_view(&mut self, e: &Expr) -> R<V> {
+        let v = self.ev(e, false)?;
+        if v.k != Kind::Agg || expr_ty(e).as_deref() != Some("string") || !crate::check::string_place(e) {
+            return Ok(v);
+        }
+        let (data, len) = self.string_bytes(v)?;
+        let mut view = V::with_b(Kind::Arr, data, len);
+        view.ty = Some(STR.into());
+        Ok(view)
+    }
+
+    /// GAPFIX-14a S3 (R-6w-9): a view value `if` (`let s: ref str = if c { a } else { b }`): branch + join through a
+    /// slot, so only the chosen arm runs (an unchosen `subview` may be out of range); each arm is a view, nothing owned
+    fn ev_view_if(&mut self, e: &Expr) -> R<V> {
+        let x = match e {
+            Expr::Call(x) if crate::ast::ValueIf::matches(x) => x,
+            _ => return self.ev_text_view(e),
+        };
+        let ty = need_ty(&x.ty)?;
+        let cond = self.ev(&x.args[0], false)?;
+        let then = self.label("vthen");
+        let els = self.label("velse");
+        let end = self.label("vend");
+        self.condbr(&cond.a, &then, &els)?;
+        let slot = self.new_slot("vif", &ty)?;
+        let mut arms = Vec::new();
+        for (label, arm) in [(&then, &x.args[1]), (&els, &x.args[2])] {
+            self.place(label);
+            let v = self.ev_view_if(arm)?;
+            self.store(&slot, &v)?;
+            arms.push(v);
+            self.br(&end)?;
+        }
+        self.place(&end);
+        let mut v = self.load(&slot)?;
+        if arms[0].layout != arms[1].layout {
+            return Err("llvmgen: view if arms with different array layouts".into());
+        }
+        v.layout = arms[0].layout;
+        v.rng = arms[0].rng.zip(arms[1].rng).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
+        if v.ty.is_none() {
+            v.ty = arms[0].ty.clone();
+        }
+        Ok(v)
     }
 
     fn use_map(&mut self, ty: &str) -> &'static str {

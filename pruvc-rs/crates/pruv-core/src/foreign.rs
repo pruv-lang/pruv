@@ -1171,6 +1171,8 @@ struct Ownership<'a> {
     map_binders: Vec<String>,
     bor: HashSet<String>,
     inout_vecs: HashSet<String>,
+    /// GAPFIX-14a S1: `Vec<ref str>` / `Vec<ref [u8]>` locals; a pushed String place is lent, not moved
+    view_lists: HashSet<String>,
     /// binders of the user-enum match arms being checked (payload views; only owned collection fields are collections)
     arm_bor: Vec<String>,
     /// binders of the value `match` arms being walked (they view the scrutinee; only the move hint reads this)
@@ -1219,6 +1221,7 @@ impl<'a> Ownership<'a> {
             .map(|p| p.name.clone()).collect();
         self.inout_vecs = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty.starts_with("vec<"))
             .map(|p| p.name.clone()).collect();
+        self.view_lists.clear();
         self.proc = f
             .params
             .iter()
@@ -1332,16 +1335,32 @@ impl<'a> Ownership<'a> {
                 }
                 Ok(Some(st))
             }
+            Stmt::Let(l) if l.borrowed && l.ty == "str" && crate::check::string_place(&l.value)
+                && crate::llvmgen::expr_ty(&l.value).as_deref() == Some("string")
+                || l.borrowed && (l.ty == "str" || key_is_array(&l.ty))
+                    && matches!(&l.value, Expr::Call(c) if crate::ast::ValueIf::matches(c)) => {
+                // GAPFIX-14a S1 (R-6d-3d): `let x: ref str = P` reads the String place P in place (LB2 checks the
+                // place and its liveness); a moved place is a use after move. S3 (R-6w-9): a view value `if` reads
+                // its arms the same way (one of them runs).
+                self.bor.remove(&l.name);
+                self.view_lists.remove(&l.name);
+                self.expr(&l.value, &mut st)?;
+                Ok(Some(st))
+            }
             Stmt::Let(l) if l.borrowed && !crate::borrowed::key_table(l) && !key_is_array(&l.ty) && l.ty != "str" => {
                 // SD-LANG-16 (R-6g9-21): a `ref S` local reads a record place (LB2 checks the place and its liveness):
                 // nothing is consumed, and the local is a borrowed name like a read parameter (no move out of it);
                 // the place is read, so a moved place is a use after move
                 self.expr(&l.value, &mut st)?;
                 self.bor.insert(l.name.clone());
+                if crate::borrowed::is_view_list(l) {
+                    self.view_lists.insert(l.name.clone());
+                }
                 Ok(Some(st))
             }
             Stmt::Let(l) => {
                 self.bor.remove(&l.name);
+                self.view_lists.remove(&l.name);
                 self.consume(&l.value, &mut st, "let")?;
                 self.consumed_field = None;
                 st.pop_partials(&l.name);
@@ -2185,6 +2204,8 @@ impl<'a> Ownership<'a> {
         match if self.funcs.contains_key(&e.name) { None } else { catalog_fn(&e.name) } {
             Some(f) => f.params.iter().enumerate().map(|(i, p)| {
                 if i == 1 && crate::borrowed::key_call(e) { return false; }
+                if i == 1 && e.name == "vec_push" && matches!(&e.args[0], Expr::InoutArg(a)
+                    if matches!(&*a.expr, Expr::Var(v) if self.view_lists.contains(&v.name))) { return false; }
                 p.take || (e.name == "set_insert" && i == 1 && matches!(&e.args[i], Expr::Move(_) | Expr::Call(_))) || (e.name == "map_insert" && i == 1 && matches!(crate::llvmgen::expr_ty(&e.args[i]).as_deref(), Some("string" | "array_u16"))) || (i + 1 == e.args.len() && matches!(e.name.as_str(), "vec_push" | "map_insert")
                     && crate::llvmgen::expr_ty(&e.args[i]).as_ref().is_some_and(|t| t == "string" || self.aggregates.contains(t)))
             }).collect(),
@@ -2338,7 +2359,7 @@ fn ctor_moves<'e>(e: &'e Expr, out: &mut Vec<&'e Move>) {
 pub fn check_ownership(f: &Function, funcs: &Takes, aggregates: &HashSet<String>, enums: &HashSet<String>,
                        variants: &HashMap<(String, String), Vec<String>>) -> Res<()> {
     Ownership {
-        funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
+        funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
         string_error_binders: HashSet::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),

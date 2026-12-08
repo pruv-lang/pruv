@@ -1,0 +1,2 @@
+// S3: a value if of views with a temporary arm
+fn f(err: str, c: bool) -> i64 ! alloc { let s: ref str = if c { err } else { string_from("x") }; return len(s); }

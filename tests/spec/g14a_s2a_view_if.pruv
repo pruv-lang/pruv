@@ -1,0 +1,7 @@
+// spec: R-6w-9 accept
+// LMAPIQ-G1: a value if picks one of two borrowed str params (hand `let src = if use_err { err } else { out };`)
+fn pick(err: str, out: str, use_err: bool) -> ref str from(err, out) {
+  let s: ref str = if use_err { err } else { out };
+  return s;
+}
+fn run() -> i64 ! alloc { let a: String = string_from("ab"); let b: String = string_from("cde"); let v: ref str = pick(a, b, false); return len(v); }

@@ -1,0 +1,28 @@
+// GAPFIX-14a stage 2a (R-6w-9): a value `if` over views (hand `let s: &str = if c { a } else { b };`)
+struct Row { name: String, tag: String }
+fn pick(err: str, out: str, use_err: bool) -> ref str from(err, out) {
+  let s: ref str = if use_err { err } else { out };
+  return s;
+}
+fn head(t: str, c: bool) -> i64 requires len(t) <= 99 ensures 0 <= result && result <= 99 {
+  let s: ref str = if c && len(t) >= 1 && is_char_boundary(t, 1) { subview(t, 0, 1) } else { t };
+  return len(s);
+}
+fn field(r: Row, k: i64) -> i64 requires len(r.name) <= 9 && len(r.tag) <= 9 ensures 0 <= result && result <= 9 {
+  let s: ref str = if k == 0 { r.name } else if k == 1 { r.tag } else { "" };
+  return len(s);
+}
+fn arr(a: [i64], b: [i64], c: bool) -> i64 requires len(a) <= 9 && len(b) <= 9 ensures 0 <= result && result <= 9 {
+  let x: ref [i64] = if c { a } else { b };
+  return len(x);
+}
+fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 10 {
+  let a: String = string_from("ab");
+  let b: String = string_from("cde");
+  let e: String = string_from("");
+  let v: ref str = pick(a, b, false);
+  let w: ref str = pick(a, b, true);
+  let r: Row = Row { name: string_from("wxyz"), tag: string_from("q") };
+  return len(v) * 1000000 + len(w) * 100000 + head(e, true) * 10000 + head(b, true) * 1000
+    + field(r, 0) * 100 + field(r, 1) * 10 + field(r, 2) + arr([1, 2], [3], false) * 10000000 + k;
+}

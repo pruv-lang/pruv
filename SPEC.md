@@ -935,6 +935,30 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [same struct](tests/must_reject/sdlang_1_inout_same_call.pruv), an element of the
   [inout Vec](tests/must_reject/sdl5_string_inout_vec_alias.pruv) and a
   [wrong ensures](tests/must_reject/sdl5_string_inout_wrong.pruv).
+- R-6d-3d **String places are `str` views (GAPFIX-14a S1, 2026-12-08).** A *String place* is a `String` local or
+  parameter, a field path of a local, parameter or `ref S` local, or a field path of `vec_get::<S>(v, i)` with `v` a
+  place. Besides a user `str` parameter (R-6d-3..3c), a String place is read in place, with no copy, as the source
+  of `string_from` (hand `String::from(&r.name)` / `r.name.clone()`) and of `string_push_str` (hand
+  `out.push_str(&r.name)`), as the source of a `str` `subview` (hand `&d.name[lo..hi]`), as the value of
+  `let x: ref str = P` (hand `let x: &str = &v[i].name;`), as the pushed value of `vec_push::<ref str>(inout l, P)`
+  (hand `parts.push(&turn.text)`) and as the inserted key of a borrowed-key table (R-6g9-22, hand
+  `seen.insert(evs[i].key.as_str())`). A stored view (`let`, list push, key insert) borrows the place's real root,
+  shared, while the view is live (R-6g-11, R-6g9-4): through a `ref S` local that is the place the local borrows,
+  not the local, and for a `vec_get` element field it is the root of `v`. Moving, assigning, regrowing or passing
+  the root `inout` while the view is live is `type/borrow_conflict`; reading a moved place is `type/foreign_move`
+  (`q.a = string_push_str(move q.a, q.a)`); a `String` call result is not a place (`type/type_mismatch`). The
+  immediate-call overlap rule of R-6d-3c is unchanged (the root is not frozen for a call argument). The verifier
+  reads the String's text value. Code: Rust `&r.name` / `.as_str()` (unchecked element access under R-6d-2); LLVM the
+  `{ data, len }` of the String's `{ data, len, cap }`, never freed. Tests:
+  [append accept](tests/spec/g14a_s1_push_field.pruv), [subview accept](tests/spec/g14a_s1_subview_field.pruv),
+  [element field, Vec grown](tests/spec/g14a_s1_elem_field_push_live.pruv),
+  [through a `ref S` local, root grown](tests/spec/g14a_s1_ref_root_write_live.pruv),
+  [owner moved](tests/spec/g14a_s1_moved_owner_live.pruv), [owner passed inout](tests/spec/g14a_s1_inout_owner_live.pruv),
+  [call result](tests/spec/g14a_s1_call_result.pruv), [runtime, every position, both backends](tests/runtime/g14a_1_string_place_lend.pruv),
+  [field keys through a `ref S` local](tests/runtime/g14a_0_field_keys.pruv); also rejected: a
+  [field write while live](tests/must_reject/g14a_mr1_field_view_write_live.pruv), an
+  [element field view while the Vec grows](tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv) and a
+  [moved field read by its own append](tests/must_reject/g14a_mr3_push_self_field.pruv).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
@@ -6470,6 +6494,21 @@ impl Counter {
     fn into_n(take self) -> i64 { return self.n; }
 }
 
+- R-6w-9 **View value `if` (GAPFIX-14a S3, 2026-12-08).** The value of `let s: ref str = ..` or `let x: ref [T] = ..`
+  may be a value `if` whose arms are view values: a `str` / array parameter, a `ref` local, a `subview`, a `from`
+  call, a String place (R-6d-3d), a string literal (for `ref str`) or a nested value `if` (hand
+  `let src: &str = if use_err { err } else { out };`, `if k == 0 { &r.name } else if k == 1 { &r.tag } else { "" }`).
+  Nothing is copied or consumed; the view borrows the roots of both arms (R-6g-11), so writing, moving or passing
+  `inout` either root while the view is live is `type/borrow_conflict`. An arm that is a temporary (`string_from(..)`,
+  a call returning an owned value) has no place to borrow: `type/borrow_signature`. A value `if` of `ref S` records
+  stays `type/borrow_signature`, and a value `if` in any other position keeps R-6w-1..4 (an owned `String` arm that
+  is not new is `type/value_branch_owned`). Code: Rust prints the arms as views (`if c { err } else { &r.name }`);
+  LLVM branches and joins the `{ data, len }` of the chosen arm through a slot (never a `select`: only the chosen arm
+  runs, so an unchosen `subview` is never range checked). Tests: [accept](tests/spec/g14a_s2a_view_if.pruv),
+  [runtime, params, String fields, nested, subview on an empty input, arrays, both backends](tests/runtime/g14a_2a_view_if.pruv),
+  [root write while live](tests/spec/g14a_s2a_view_if_write_live.pruv),
+  [temporary arm](tests/spec/g14a_s2a_view_if_temp_arm.pruv), [temporary arm, must_reject](tests/must_reject/g14a_mr10_value_if_temp_arm.pruv),
+  [`ref S` arms](tests/spec/g14a_s2a_view_if_ref_struct.pruv), [argument position](tests/spec/g14a_s2a_view_if_param_pos.pruv).
 fn run(k: i64) -> i64 requires k >= 0 && k <= 50 { let mut c: Counter = Counter::new(k); c.bump(); return c.get(); }
 ```
 - R-6x-1 **Impl blocks.** `impl Name { fn .. }` at the top level declares functions of the struct or enum `Name` of the
@@ -7587,7 +7626,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/array_alias` | type | a borrowed array or str is stored or returned without `copy` |
 | `type/borrow_conflict` | type | a root of a live borrow is written, moved or lent `inout` (exclusive root: used) (R-6g-11) |
 | `type/borrow_escape` | type | a returned borrow may borrow a local, not only its `from` parameters (R-6g-11), or a mutable borrowing struct is given data it does not already borrow (R-6g9-6) |
-| `type/borrow_signature` | type | a `ref` type or borrowing struct outside its allowed positions, or a bad `from` list (R-6g-11) |
+| `type/borrow_signature` | type | a `ref` type or borrowing struct outside its allowed positions, or a bad `from` list (R-6g-11); a temporary arm of a view value `if` (R-6w-9) |
 | `type/cast_range` | type | a narrowing cast in a contract, other than between two 64-bit types (R-6p-2, R-6p-5) |
 | `type/char_cast` | type | a conversion to char from a type other than `u32` or `u8`, or from char to a width that cannot hold it (R-6t-2) |
 | `type/char_op` | type | arithmetic on a char (R-6t-1) |

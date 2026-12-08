@@ -1,0 +1,10 @@
+// spec: R-6w-9 reject
+// GAPFIX-14a S3: a view value if borrows the roots of both arms; assigning one root while the view is live
+fn f(c: bool) -> i64 ! alloc {
+  let mut a: String = string_from("ab");
+  let b: String = string_from("c");
+  let s: ref str = if c { a } else { b };
+  a = string_from("x");
+  return len(s) + len(a);
+}
+fn run() -> i64 ! alloc { return f(true); }
