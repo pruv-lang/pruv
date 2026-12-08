@@ -17,7 +17,15 @@ type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
 #[cfg(not(pruv_llvm))]
 type PortVec<T> = Vec<T>;
 
-fn port_vec<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+// The llvm back end bounds `PruvOwned::push` by `PruvElement`; the rust lane has no such bound.
+#[cfg(pruv_llvm)]
+use sol::pruv_owned::PruvElement as Elem;
+#[cfg(not(pruv_llvm))]
+trait Elem {}
+#[cfg(not(pruv_llvm))]
+impl<T> Elem for T {}
+
+fn port_vec<T: Elem>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut out = PortVec::with_capacity(values.len());
     for value in values {
         out.push(value);

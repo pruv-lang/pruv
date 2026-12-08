@@ -20,8 +20,9 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-trait Out { fn text(self) -> String; }
-impl Out for String { fn text(self) -> String { self } }
+// `size` is what the perf lanes read: `text` would copy and UTF-8 validate the llvm result per call (hand pays neither).
+trait Out { fn text(self) -> String; fn size(&self) -> usize; }
+impl Out for String { fn text(self) -> String { self } fn size(&self) -> usize { self.len() } }
 @OUTIMPL@
 
 fn unhex(h: &str) -> String {
@@ -80,19 +81,19 @@ fn perf(rounds: usize, n: usize) {
     // sentenceBefore reads at most 600 units before `start`, so its lane walks the whole text in 600-unit steps.
     let lanes: [(&str, &dyn Fn() -> u64); 14] = [
         ("sentence_hand", &|| (0..start).step_by(600).map(|k| hand::sentence_before(black_box(u), k).len() as u64).sum()),
-        ("sentence_pruv", &|| (0..start).step_by(600).map(|k| sol::sentence_before(black_box(u), k).text().len() as u64).sum()),
+        ("sentence_pruv", &|| (0..start).step_by(600).map(|k| sol::sentence_before(black_box(u), k).size() as u64).sum()),
         ("toml_hand", &|| hand::toml_string(black_box(t)).len() as u64),
-        ("toml_pruv", &|| sol::toml_string(black_box(t)).text().len() as u64),
+        ("toml_pruv", &|| sol::toml_string(black_box(t)).size() as u64),
         ("strip_hand", &|| hand::strip_unsafe_text(black_box(t)).len() as u64),
-        ("strip_pruv", &|| sol::strip_unsafe_text(black_box(t)).text().len() as u64),
+        ("strip_pruv", &|| sol::strip_unsafe_text(black_box(t)).size() as u64),
         ("encode_hand", &|| hand::base64url_encode(black_box(t)).len() as u64),
-        ("encode_pruv", &|| sol::base64url_encode(black_box(t)).text().len() as u64),
+        ("encode_pruv", &|| sol::base64url_encode(black_box(t)).size() as u64),
         ("decode_hand", &|| hand::decode_config_text(black_box(b)).map_or(0, |x| x.len() as u64)),
         ("decode_pruv", &|| sol::decode_config_text(black_box(b)).map_or(0, |x| x.len() as u64)),
         ("title_hand", &|| hand::session_title_problem(black_box(b)) as u64),
         ("title_pruv", &|| sol::session_title_problem(black_box(b)) as u64),
         ("redact_hand", &|| hand::redact_password_query(black_box(t)).len() as u64),
-        ("redact_pruv", &|| sol::redact_password_query(black_box(t)).text().len() as u64),
+        ("redact_pruv", &|| sol::redact_password_query(black_box(t)).size() as u64),
     ];
     for (name, f) in lanes.iter() {
         black_box(f());

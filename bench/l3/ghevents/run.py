@@ -486,6 +486,10 @@ fn merged_back(m: &sol::MergedSeen) -> MergedSeen { MergedSeen { seen: sn_back(&
 fn sol_needs_of(e: EventKind, d: bool) -> Needs { nd(sol::needs_of(ek(e), d)) }
 fn sol_needs_k(k: usize, d: bool) -> Needs { sol_needs_of(kind_of((k % 3) as i64), d) }
 fn sol_merge_needs(l: &[Needs]) -> Needs { let v: Vec<sol::Needs> = l.iter().map(sn).collect(); nd(sol::merge_needs(&v)) }
+// The perf cell converts the list once outside the timed closure (hand takes the borrowed slice; a per-call copy was lane-only cost).
+type SolNeedsList = Vec<sol::Needs>;
+fn sol_needs_list(l: &[Needs]) -> SolNeedsList { l.iter().map(sn).collect() }
+fn sol_merge_list(v: &SolNeedsList) -> Needs { nd(sol::merge_needs(v)) }
 fn sol_poll_query(n: Needs) -> String { sol::poll_query(sn(&n)) }
 fn sol_repo_parts(r: &str) -> Option<RepoParts> { let p = sol::repo_parts(r); if p.ok { Some(RepoParts { host: p.host, owner: p.owner, name: p.name }) } else { None } }
 fn sol_draft_key(r: &str, n: i64) -> String { sol::draft_key(r, n) }'''
@@ -586,6 +590,14 @@ fn sol_merge_needs(l: &[Needs]) -> Needs {
     for n in l { v.push(sn(n)); }
     nd(sol::merge_needs(&v))
 }
+// The perf cell converts the list once outside the timed closure (hand takes the borrowed slice; a per-call copy was lane-only cost).
+type SolNeedsList = PruvOwned<pe::Needs>;
+fn sol_needs_list(l: &[Needs]) -> SolNeedsList {
+    let mut v = PruvOwned::with_capacity(l.len());
+    for n in l { v.push(sn(n)); }
+    v
+}
+fn sol_merge_list(v: &SolNeedsList) -> Needs { nd(sol::merge_needs(v)) }
 fn sol_poll_query(n: Needs) -> String { back(&sol::poll_query(sn(&n))) }
 fn sol_repo_parts(r: &str) -> Option<RepoParts> { let p = sol::repo_parts(r); if p.ok { Some(RepoParts { host: p.host, owner: p.owner, name: p.name }) } else { None } }
 fn sol_draft_key(r: &str, n: i64) -> String { back(&sol::draft_key(r, n)) }'''

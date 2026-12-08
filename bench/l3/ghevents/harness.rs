@@ -269,6 +269,7 @@ fn cells(lane_sol: bool, n: usize) -> Vec<Cell> {
     let stamp: &'static str = Box::leak(iso(now).into_boxed_str());
     let all = Needs { opened: true, updated: true, labels: true };
     let list: &'static Vec<Needs> = Box::leak(Box::new((0..n).map(|k| Needs { opened: k % 3 == 0, updated: k % 5 == 0, labels: k % 7 == 6 }).collect()));
+    let sol_list: &'static SolNeedsList = Box::leak(Box::new(sol_needs_list(list)));
     macro_rules! lane {
         ($m:ident, $match:path, $merge:path) => { vec![
             Cell { name: "match_pr", run: Box::new(move || { let o = $match(black_box(m_pr)); (o.add.len() + o.pending.len() + o.seen.len() + o.skipped.len()) as u64 }) },
@@ -282,7 +283,7 @@ fn cells(lane_sol: bool, n: usize) -> Vec<Cell> {
     if lane_sol {
         v.push(Cell { name: "poll_query", run: Box::new(move || (0..n).map(|k| sol_poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()) });
         v.push(Cell { name: "repo_parts", run: Box::new(move || (0..n).map(|k| sol_repo_parts(black_box(&repos[k])).map(|p| p.name.len() as u64 + 1).unwrap_or(0)).sum()) });
-        v.push(Cell { name: "needs_merge", run: Box::new(move || (0..n).map(|k| { let a = sol_needs_k(k, k % 2 == 0).clone(); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + sol_merge_needs(black_box(list)).opened as u64) });
+        v.push(Cell { name: "needs_merge", run: Box::new(move || (0..n).map(|k| { let a = sol_needs_k(k, k % 2 == 0).clone(); a.opened as u64 + a.updated as u64 + a.labels as u64 }).sum::<u64>() + sol_merge_list(black_box(sol_list)).opened as u64) });
         v.push(Cell { name: "draft_key", run: Box::new(move || (0..n).map(|k| sol_draft_key(black_box(&repos[k]), k as i64).len() as u64).sum()) });
     } else {
         v.push(Cell { name: "poll_query", run: Box::new(move || (0..n).map(|k| hand::poll_query(black_box(Needs { opened: k % 2 == 0, updated: k % 3 == 0, labels: k % 5 != 0 })).len() as u64).sum()) });
