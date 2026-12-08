@@ -2638,7 +2638,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (LG-LLVM-2) returns the result through the out descriptor `{data,len,cap}` of `{ptr,len,cap}` string descriptors, and
   its `--rust-bindings` entry returns `::std::vec::Vec<::std::string::String>` by adopting the runtime's buffers
   (`Vec::from_raw_parts`, the runtime allocates them through the Rust allocator with the same layouts; no copy and no
-  UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `PruvText::into_string`).
+  UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `pruv__adopt_string`).
   Rust `raw_entries` "c" still rejects the entry with `codegen/unsupported_type` (no C ABI).
   Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv) (both backends), [raw C](tests/spec/r6f_12_raw_c.pruv).
 - R-6f-13 **Entry `requires` implied by the typed inputs (LGAP-VECRES LMAPI-N2, 2026-12-04).** The Rust compiler
@@ -5175,7 +5175,8 @@ read by the checker, the verifier and both backends.
   struct layout in declaration order, including alignment padding and trailing padding.
   S is a nonempty public non-generic record without effective invariants. R-6p-16 also admits S inline and as a vector element in enum payloads. Supported fields are integer
   scalars, one-byte booleans, String or [u8] descriptors, and the fields specified in R-6p-21. For the flat fields covered here, under all trust modes the raw C entry
-  checks all outer descriptors, then each initialized element's bool bytes, nested descriptors
+  checks all outer descriptors (the mixed form of R-6f-9 checks argument by argument, in parameter order), then each
+  initialized element's bool bytes, nested descriptors
   and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) skips the outer descriptor check for a read `Vec<S>`. For both read and take it skips
   this per-element validation and (RGN) every overlap check below, here and in the R-6p-21 record scan. String elements and fields carry their UTF-8 invariant in `PruvText`. Byte fields retain `PruvOwned<u8>`.
   PERFDEBT-2 (LLVMSLOW-C1, 2026-12-08): in the R-6p-21 record scan (record, state, wide Option and enum roots outside
@@ -5377,9 +5378,11 @@ read by the checker, the verifier and both backends.
   R-6p-11 descriptors. Vector element size and alignment follow the element's native layout.
   Under every trust mode the raw C entry validates tags before inspecting active payloads, then descriptors in
   field order and initialized vector elements (including their tags and descriptors), then bool bytes before String UTF-8.
-  The `--rust-bindings` typed entry checks top-level records, their by-value fields and active payloads, and outer vector descriptors.
-  Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and pushing an element with ill-formed UTF-8
-  in a String position panics with the byte offset before insertion. The raw C entry checks a region list through each active allocation's full capacity in bytes,
+  The `--rust-bindings` typed entry checks top-level records and their active payloads; it skips the outer descriptor of a
+  read `Vec<S>` (R-6p-14, PERFDEBT-5 S1) and the UTF-8 of String positions (typed `PruvText`, PERFDEBT-5 S2).
+  Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and a String position only accepts a
+  `PruvText`, which is built from `&str`/`String` or through `PruvText::from_utf8` (an `Err` for ill-formed UTF-8); a byte
+  buffer in a String position is a Rust type error. The raw C entry checks a region list through each active allocation's full capacity in bytes,
   including spare capacity, against inout regions and other active owned buffers. For the mixed descriptor
   form of R-6f-9 the same sweep covers every outer buffer, every active String buffer, the argument slots,
   inout regions and the result slot. Any overlap exits 101 with `pruv: requires violated: <entry>: overlapping argument storage`
