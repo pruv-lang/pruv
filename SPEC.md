@@ -252,9 +252,11 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
   call a user function whose body is a fixed-size formula, such as an O(1) header check `valid(st)`. The checker
   replaces the call by the function's body, so the contract means exactly what the body computes:
   - The function is not generic, has no `inout` parameter, no `decreases` or `cost`, takes only `i64` (or another
-    scalar integer width, R-6p-5f), `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c) and returns `bool` or `i64`.
+    scalar integer width, R-6p-5f), `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c), a user enum or `Vec<String>`
+    (R-6-2g) and returns `bool` or `i64`.
     A `requires` is allowed and becomes a domain obligation at each use (R-6-2e).
-  - Its body has only immutable `i64`/`bool` lets (no refinement), `if` and `return`; every branch ends in `return`
+  - Its body has only immutable `i64`/`bool` lets (no refinement), `if`, a `match` on a user enum (R-6-2g) and
+    `return`; every branch ends in `return`
     (an `i64` function may branch too, R-6-2b). Expressions are literals, names, operators, `a[i]`, and calls of
     `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` and `str_cmp` (R-6-2c), string literals,
     `div_euclid` / `rem_euclid` (R-6-2e), integer casts (R-6p-5f), value `if` (R-6w-10) and other functions that follow
@@ -357,6 +359,21 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [runtime callee requires](tests/runtime/g14b_rt_callee_requires.pruv),
     [unread argument](tests/must_reject/g14b_a2_unused_arg_domain.pruv), [unread index](tests/must_reject/g14b_a2_unused_index.pruv),
     [requires once](tests/runtime/g14b_rt_guard_budget.pruv), [rem by -1](tests/runtime/g14b_rt_rem_euclid_min.pruv).
+    The code-call fact is the body without the `if R` choice (the call proved `R`), so a quantifier in `R` does not
+    withhold it (GAPFIX-14b audit A-04; [quantified requires](tests/spec/g14b_a04_quant_requires_fact.pruv),
+    [body only](tests/spec/g14b_a04_quant_requires_wrong.pruv)).
+  - R-6-2g **Enum and `Vec<String>` parameters in expanded bodies** (GAPFIX-14b S1d/S1e, 2026-12-09; LMAPSN-G1 a,
+    LMAPLM-G1, LMAPSD-G2). A function (or pred) expanded in a contract may take a non-generic user enum parameter and
+    a `Vec<String>` parameter. Its body may end in a `match` on a user enum (plain variant arms, each naming every
+    field binder or `_`, no guard, nested or literal pattern; every arm ends in `return`); the match folds into
+    `if is_variant(e, E::V) { arm } else { .. }` choices in arm order (the last arm is the final else; a `bool`
+    function folds into `&&`/`||`), and a binder is `variant_field(e, E::V, f)` read under its own arm's tag. A
+    `Vec<String>` parameter reads as in a `requires` (`len(v)`, `v[i]`, `len(v[i])`, `string_eq(v[i], s)`). The code
+    fact of R-6-1 follows the same expansion. Run-time requires evaluate the folded tests on both back ends. Tests:
+    [enum param](tests/spec/g14b_1d_enum_param.pruv), [payloads](tests/spec/g14b_1d_enum_payload.pruv),
+    [wrong field](tests/spec/g14b_1d_enum_wrong.pruv), [Vec<String> pred](tests/spec/g14b_1e_pred_vec_string.pruv),
+    [contents](tests/spec/g14b_1e_vec_string_distinct.pruv), [contents wrong](tests/spec/g14b_1e_vec_string_wrong.pruv),
+    [runtime](tests/runtime/g14b_rt_enum_helper_requires.pruv).
   - R-6-2f **`eq_range` in contracts** (GAPFIX-14b S3, 2026-12-09; LG-2, LMAPJU-E1, LMAPBX-A1). In a contract and in
     an expanded body `eq_range(a, i, b, j, n)` means `forall k in 0..n: a[i+k] == b[j+k]` with a fresh binder (no
     fresh symbol, so it may sit under a negation or a quantifier without capturing the user's binder). Its domain,
@@ -6336,6 +6353,12 @@ variants (R-6u-5).
   pattern): an edge whose next head fails ends the loop. Invariants are proved on every edge as before. Any other
   `e` (a call such as `vec_pop(inout s)`) keeps the unguarded rule above. Tests:
   [accept](tests/spec/g14b_4_while_let_payload.pruv), [not decreasing](tests/spec/g14b_4_while_let_not_decreasing.pruv).
+  A pattern with a literal, `_` or nested part (R-6u-6, `while let Some(0) = p`) is the same loop: the guard is the
+  variant test together with the payload tests over names, literals and operators that the pattern makes (here
+  `is_some(p) && some_val(p) == 0`); a part it cannot state (a nested constructor) leaves the variant test alone,
+  which still only weakens obligations on edges that end the loop (GAPFIX-14b audit B-03). The same guard applies to
+  `while true { match e { .. } }` whose failed arms are a lone `break;`. Tests:
+  [nested](tests/spec/g14b_4_while_let_nested.pruv), [nested not decreasing](tests/spec/g14b_4_while_let_nested_spin.pruv).
 
 - R-6u-6 **Wildcard, literal and nested patterns (P9a-6).** In a `match` statement and a value `match` (R-6w-5) an
   arm may be `_ =>` (every value), and a payload position may hold, besides a binder or a tuple pattern (R-6u-1), `_`,

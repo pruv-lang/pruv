@@ -2068,6 +2068,14 @@ impl Checker {
                 self.ckind = "ensures";
                 match self.x_template(f.line, f.col, &f.name, &fi) {
                     Ok(xa) => {
+                        // GAPFIX-14b audit A-04: a code call proves the callee's `requires` first, so its fact is the
+                        // body without the x_guarded choice (a quantified `requires` no longer hides the body fact)
+                        let xa = match xa {
+                            Expr::Call(c) if ValueIf::matches(&c) && c.args.len() == 3 && x_is_undef(&c.args[2]) => {
+                                c.args.into_iter().nth(1).expect("value if arm")
+                            }
+                            xa => xa,
+                        };
                         // a bit-vector body fact enters every later query of the caller; a `bool` callee gives it only
                         // without `requires` (as before R-6-2e): one with `requires` keeps its written `ensures`
                         // (GAPFIX-14b-FIX: lex::ascii_block's fact made validate_utf8's invariant query time out)
@@ -10346,10 +10354,79 @@ impl Checker {
                     x_sized(sl, sc, n, &j)?;
                     return Ok(j);
                 }
-                _ => unreachable!("x_scan_block admits only let, if and return"),
+                Stmt::Match(st) => return self.x_match(sl, sc, n, f, st, scope, env),
+                _ => unreachable!("x_scan_block admits only let, if, match and return"),
             }
             i += 1;
         }
+    }
+
+    /// R-6-2g (GAPFIX-14b S1d): `match e { E::A(x) => { .. return a; } E::B => { .. } }` folds into
+    /// `if is_variant(e, E::A) { a[x := variant_field(e, E::A, f0)] } else { .. }`, the last arm the final else;
+    /// a payload read sits under its own tag (the value-if arm domain of R-6w-3).
+    #[allow(clippy::too_many_arguments)]
+    fn x_match(&mut self, sl: i64, sc: i64, n: &str, f: &FuncInfo, st: &mut Match, scope: Scope,
+               env: HashMap<String, Expr>) -> Res<Expr> {
+        let (line, col) = (st.line, st.col);
+        let refuse = |why: &str| terr(line, col, "call_in_contract",
+            format!("function {} cannot be expanded in a contract: {}", n, why), X_FIX);
+        let t = self.expr(&mut st.scrutinee, &scope, true)?;
+        let Some(TypeDecl::Enum(decl)) = self.decls.get(&t.name).filter(|_| x_enum(&t, &self.decls)).cloned() else {
+            return Err(refuse("it matches a value that is not a user enum"));
+        };
+        let scrut = x_subst(&st.scrutinee, &env);
+        let mut seen: Vec<String> = Vec::new();
+        let mut arms: Vec<(Expr, Expr)> = Vec::new();
+        for a in st.arms.iter_mut() {
+            let Some(vd) = decl.variants.iter().find(|v| v.name == a.ctor) else {
+                return Err(terr(a.line, a.col, "unknown_variant", format!("enum {} has no variant {}", t.name, a.ctor), ""));
+            };
+            if a.enum_name.as_deref() != Some(t.name.as_str()) || seen.contains(&a.ctor) || a.binders.len() != vd.fields.len() {
+                return Err(refuse("its match arms do not name each variant of the enum once with all its fields"));
+            }
+            seen.push(a.ctor.clone());
+            let (mut asc, mut aenv) = (scope.clone(), env.clone());
+            for (b, fd) in a.binders.iter().zip(&vd.fields) {
+                if b == "_" {
+                    continue;
+                }
+                if asc.contains_key(b) {
+                    return Err(terr(a.line, a.col, "shadow",
+                        format!("{} is already defined; shadowing is not allowed", b), "use a new name"));
+                }
+                let mut vf = Expr::VariantField(VariantField {
+                    line: a.line, col: a.col, value: Box::new(scrut.clone()), enum_name: t.name.clone(),
+                    variant: a.ctor.clone(), field: fd.name.clone(), ty: None, enum_ty: None,
+                });
+                let fty = self.expr(&mut vf, &scope, true)?;
+                asc.insert(b.clone(), Entry { ty: fty, mutable: false, kind: "local" });
+                aenv.insert(b.clone(), vf);
+            }
+            let mut tag = Expr::IsVariant(IsVariant {
+                line: a.line, col: a.col, value: Box::new(scrut.clone()), enum_name: t.name.clone(),
+                variant: a.ctor.clone(), ty: None, enum_ty: None,
+            });
+            self.expr(&mut tag, &scope, true)?;
+            let v = self.x_walk(sl, sc, n, f, &mut a.body, asc, aenv)?;
+            arms.push((tag, v));
+        }
+        if seen.len() != decl.variants.len() {
+            return Err(refuse("its match arms do not name each variant of the enum once with all its fields"));
+        }
+        let (_, mut acc) = arms.pop().expect("a match has an arm");
+        while let Some((tag, v)) = arms.pop() {
+            acc = if f.ret == boolt() {
+                x_join(line, col, tag, v, acc)
+            } else {
+                let mut j = crate::ast::ValueIf::expr(line, col, tag, v, acc);
+                if let Expr::Call(c) = &mut j {
+                    c.ty = Some(f.ret.to_key());
+                }
+                j
+            };
+            x_sized(sl, sc, n, &acc)?;
+        }
+        Ok(acc)
     }
 
     /// R-6g9-10: `vec_push::<ref str>(inout l, v)`, `vec_get::<ref str>(l, i)`, `vec_clear::<ref str>(inout l)` and
@@ -11697,6 +11774,10 @@ fn x_record(ty: &GType, decls: &HashMap<String, TypeDecl>) -> bool {
     ty.owner.is_none() && ty.args.is_empty() && matches!(decls.get(&ty.name), Some(TypeDecl::Struct(_)))
 }
 
+fn x_enum(ty: &GType, decls: &HashMap<String, TypeDecl>) -> bool {
+    ty.owner.is_none() && ty.args.is_empty() && matches!(decls.get(&ty.name), Some(TypeDecl::Enum(e)) if e.tparams.is_empty())
+}
+
 fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<String> {
     if !f.tparams.is_empty() {
         return Some("it is generic".into());
@@ -11706,13 +11787,17 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
     }
     // R-6p-5b (SD-LANG-1): a `usize` parameter expands like an `i64` one (R-6p-5a compares mix the two in contracts)
     // LMAPEI-C2: a `str` parameter expands like a `[u8]` one (its length and bytes; R-6-5)
-    let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool(), strt()];
+    // R-6-2g (GAPFIX-14b S1e): a `Vec<String>` parameter reads as in a `requires` (len, v[i], bytes, string_eq)
+    let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(),
+        GType::array_bool(), strt(), GType::from_key("vec<string>")];
     if f.params.iter().any(|p| {
         let ty = GType::from_key(&p.ty);
         // R-6p-5f (GAPFIX-14b S1f): a scalar integer parameter of any width expands too (`fn sep(b: u8)`)
-        !ok.contains(&ty) && !x_record(&ty, decls) && !ty.int_width().is_some_and(|w| !w.is_char())
+        // R-6-2g (GAPFIX-14b S1d): a non-generic user enum parameter expands; a `match` on it folds into
+        // `is_variant` choices
+        !ok.contains(&ty) && !x_record(&ty, decls) && !x_enum(&ty, decls) && !ty.int_width().is_some_and(|w| !w.is_char())
     }) {
-        return Some("its parameters are not all i64, usize, bool, arrays of i64, u8 or bool, or structs".into());
+        return Some("its parameters are not all i64, usize, bool, arrays of i64, u8 or bool, Vec<String>, structs or enums".into());
     }
     let ret = GType::from_key(&f.ret);
     if ret != i64t() && ret != boolt() {
@@ -11783,6 +11868,16 @@ fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<Strin
                 }
                 return if !x.els.is_empty() { x_scan_block(f, &x.els, checker) } else { x_scan_block(f, &stmts[i + 1..], checker) };
             }
+            // R-6-2g (GAPFIX-14b S1d): a plain `match` on a user enum whose every arm ends in return folds into a
+            // chain of `is_variant` choices; its binders read the payload with `variant_field` under the arm's tag
+            Stmt::Match(m) if m.form == MatchForm::Match && !m.arms.is_empty()
+                && m.arms.iter().all(|a| a.enum_name.as_deref().is_some_and(|e| !e.is_empty())
+                    && a.pats.iter().all(Option::is_none) && arm_guard_of(&a.body).is_none())
+                && !Checker::has_ext_pattern(m.arms.iter().map(|a| (a.ctor.as_str(), a.binders.as_slice()))) =>
+            {
+                return x_scan_expr(&m.scrutinee, checker)
+                    .or_else(|| m.arms.iter().find_map(|a| x_scan_block(f, &a.body, checker)));
+            }
             _ => return Some(X_R_STMT.into()),
         }
     }
@@ -11831,6 +11926,8 @@ fn x_size(e: &Expr) -> usize {
         Expr::Index(x) => 1 + x_size(&x.array) + x_size(&x.index),
         Expr::Call(c) => 1 + c.args.iter().map(x_size).sum::<usize>(),
         Expr::FieldAccess(x) => 1 + x_size(&x.base),
+        Expr::IsVariant(x) => 1 + x_size(&x.value),
+        Expr::VariantField(x) => 1 + x_size(&x.value),
         Expr::Quant(x) => 1 + x_size(&x.lo) + x_size(&x.hi) + x_size(&x.body) + x.triggers.iter().map(x_size).sum::<usize>(),
         _ => 1,
     }
@@ -11889,6 +11986,8 @@ fn x_subst(e: &Expr, env: &HashMap<String, Expr>) -> Expr {
             line: c.line, col: c.col, name: c.name.clone(), args: c.args.iter().map(|a| x_subst(a, env)).collect(),
             ty: c.ty.clone(), targs: c.targs.clone(), inst: c.inst.clone(), old: c.old.clone(), opaque_c: c.opaque_c,
         }),
+        Expr::IsVariant(x) => Expr::IsVariant(IsVariant { value: Box::new(x_subst(&x.value, env)), ..x.clone() }),
+        Expr::VariantField(x) => Expr::VariantField(VariantField { value: Box::new(x_subst(&x.value, env)), ..x.clone() }),
         _ => e.clone(),
     }
 }
@@ -11962,6 +12061,13 @@ fn x_instantiate(tpl: &Expr, pnames: &[String], args: &[Expr], line: i64, col: i
         Expr::Call(c) => Expr::Call(Call {
             line, col, name: c.name.clone(), args: c.args.iter().map(|a| x_instantiate(a, pnames, args, line, col)).collect(),
             ty: c.ty.clone(), targs: c.targs.clone(), inst: c.inst.clone(), old: c.old.clone(), opaque_c: c.opaque_c,
+        }),
+        // R-6-2g (GAPFIX-14b S1d): the tag tests and payload reads of a folded `match` name the scrutinee too
+        Expr::IsVariant(x) => Expr::IsVariant(IsVariant {
+            line, col, value: Box::new(x_instantiate(&x.value, pnames, args, line, col)), ..x.clone()
+        }),
+        Expr::VariantField(x) => Expr::VariantField(VariantField {
+            line, col, value: Box::new(x_instantiate(&x.value, pnames, args, line, col)), ..x.clone()
         }),
         _ => tpl.clone(),
     }

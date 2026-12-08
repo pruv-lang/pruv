@@ -1,0 +1,29 @@
+// spec: R-6u-5a accept
+// GAPFIX-14b audit B-03: a nested or literal while-let pattern keeps the head guard of its measure
+fn walk(p0: Option<i64>) -> i64 {
+  let mut p: Option<i64> = p0;
+  let mut n: i64 = 0;
+  while let Some(0) = p
+    invariant n >= 0 && n <= 1
+    invariant is_some(p) ==> n == 0
+    decreases i64(some_val(p)) + 1
+  {
+    p = None;
+    n = n + 1;
+  }
+  return n;
+}
+enum Step { Go(k: i64, d: i64), Stop }
+fn count(s0: Step) -> i64 {
+  let mut s: Step = s0;
+  let mut n: i64 = 0;
+  while let Step::Go(_, 1) = s
+    invariant n >= 0 && n <= 1
+    invariant is_variant(s, Step::Go) ==> n == 0
+    decreases variant_field(s, Step::Go, d)
+  {
+    s = Step::Stop;
+    n = n + 1;
+  }
+  return n;
+}

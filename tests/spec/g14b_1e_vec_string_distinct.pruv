@@ -1,0 +1,14 @@
+// spec: R-6-2g accept
+// GAPFIX-14b S1e (LMAPLM-G1, LMAPSD-G2 param half): a pred and a helper over Vec<String> read element contents
+pred fn has(v: Vec<String>, k: str) -> bool {
+  return exists i in 0..len(v): string_eq(v[i], k);
+}
+pred fn first_is(v: Vec<String>, k: str) -> bool {
+  return len(v) > 0 && string_eq(v[0], k);
+}
+fn pick(v: Vec<String>) -> i64
+  requires has(v, "ab") && first_is(v, "ac")
+  ensures result >= 2
+{
+  return len(v);
+}
