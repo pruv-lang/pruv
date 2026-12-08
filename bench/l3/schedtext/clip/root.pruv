@@ -1,6 +1,6 @@
 // LMAP-UV: clippedTaskOutput 687-706 from Lair 8abc683d7 src/backend/schedules.ts (code-point head / tail cut and the omitted
 // count; the localized omitted and notice texts and the line joins stay host). Separate root: a `Clip{String, usize, String}`
-// result is refused by rs/llvm (LMAPUS-L1 / K04), so this root is judged on rs/rust and its rs/llvm cell is off the gate.
+// result needs its own root (LMAPUV-G2 / G3); it is judged on hand, rs/rust and rs/llvm like the main root.
 pub enum ClipMode { Whole, Plain, Collected, Over }
 pub struct Clip { mode: ClipMode, head: String, tail: String, count: usize }
 
