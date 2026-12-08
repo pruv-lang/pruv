@@ -5015,7 +5015,8 @@ read by the checker, the verifier and both backends.
   0..=2^40, and the byte size fits i64. Zero capacity requires null data; positive capacity requires non-null
   aligned data. Violations stop with `pruv: invalid representation: <value> (<field> of owned buffer)`
   (len, cap, byte size or data; exit 101). Handoff occurs after the last check; a later recoverable failure
-  frees all taken inputs as handed off. Whether buffers allocated after handoff (growth of an empty taken input,
+  frees all taken inputs as handed off, except the R-6p-12 typed-binding case (PERFDEBT-4 C2), which registers no
+  handoff and leaves those inputs to process exit. Whether buffers allocated after handoff (growth of an empty taken input,
   a partially built result) are freed before the process exits is unspecified. Only a normal return transfers the
   result to the host.
   R-6p-12 through R-6p-17 apply this ABI to scalar vectors, String, record vectors, flat inout state, owned enum payloads and owned tuple components.
@@ -5038,7 +5039,7 @@ read by the checker, the verifier and both backends.
   Even with trusted callers, every descriptor passes R-6p-11 before any bool element check.
   A byte outside 0..=1 stops with `pruv: invalid representation: <byte> (bool 0..=1)` (101).
   Then all taken inputs transfer together before requires and the body. A recoverable stop frees
-  taken inputs once, as handed off (R-6p-11). After the call the contents of a taken
+  taken inputs once, as handed off (R-6p-11; the typed-binding exception is below). After the call the contents of a taken
   descriptor are unspecified. Reads borrow in place. Normal return publishes the complete descriptor including
   spare capacity, freed once by the host. Descriptor check and handoff cost O(1), with zero bytes
   copied for ABI allocations. Bool validation costs O(len). Bindings use `&PruvOwned<T>` for read and
@@ -5046,7 +5047,15 @@ read by the checker, the verifier and both backends.
   the `__typed` entry, which skips that parameter's descriptor check and bool scan: `PruvOwned`'s fields are private,
   its safe constructors keep `cap <= 2^40`, `len <= cap`, a null buffer exactly when `cap == 0` and valid `T` values,
   and its only foreign constructor, the unsafe `from_raw`, runs the same descriptor check. The C entry
-  `pruv_abi_<f>` keeps both checks. LG-LLVM-DEBT-3 (2026-12-05): a `PruvOwned<T>` result (or result field) is taken
+  `pruv_abi_<f>` keeps both checks. PERFDEBT-4 C2 (2026-12-08): the same holds for a taken `PruvOwned<T>` (the binding
+  passes `&mut x.into_raw()` of the moved value, a fresh temporary per argument), so `__typed` also skips a take's
+  descriptor check and bool scan (outside the R-6p-21 record scan: with a record root in the same signature the scan's
+  own bool phase for that vector stays); and when every declared `take` parameter of the entry is such a vector (not a
+  tuple or enum holding one, not the mixed form of R-6f-9) `__typed` registers no handoff record. Then, for a stop
+  during that typed call, the taken buffers that only the handoff record reached (a vector the body still holds in a
+  caller frame when a callee stops) are not freed before the process exits; the stop still exits with 101, and
+  `atexit` handlers (such as an allocation counter) see them as live. The C entry keeps the checks, the handoff and
+  the stop cleanup (tests/abi/check_owned_vec.py balances). LG-LLVM-DEBT-3 (2026-12-05): a `PruvOwned<T>` result (or result field) is taken
   over with the hidden unsafe `from_pruv`, which skips `pruv_owned_check_v1`: the Pruv runtime allocated it
   (`cap <= 2^40`, byte size checked) or it is a taken input that passed that check on entry, Pruv pushes keep
   `len <= cap`, and its typing keeps valid `T` values; only the O(1) fact that a `cap == 0` descriptor has null data
