@@ -3,8 +3,7 @@
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv String result is read through @SB@ (`.as_bytes()` on
 // rs/rust, `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns); a Vec<i64> param goes through iv() (a Vec on
 // rs/rust, a PruvOwned<i64> on rs/llvm, `--cfg llvm`). The fillSlot / fillPreset entries take Vec<String> next to
-// Vec<i64> params; rs/llvm refuses them (LMAPAJ-G1), so they are built only with `--cfg sp` and that lane prints `wait`
-// for S / P cases.
+// Vec<i64> params (and `&[String]` ones on rs/llvm); the Pruv calls pass the Vec<i64> params through iv().
 // Line formats (texts are hex UTF-8, `-` is the empty text or an empty list):
 //   R|O|A|D <role>   I <engine>   T <model hex>   E <level> <efforts>
 //   S <tier> <level> <other 0|1> <example engine> <example pattern hex> <mode> <avoid> <models>
@@ -69,23 +68,20 @@ fn target(m: &Models, index: i64, effort: Option<&[u8]>) -> String {
     format!("{},{},{}", m.engines[i], hx(m.models[i].as_bytes()), opt(effort))
 }
 
-#[cfg(sp)]
 fn slot(w: &[&str], m: &Models) -> (String, String) {
     let n = |k: usize| -> i64 { w[k].parse().unwrap() };
     let (tier, l, o, xe, xp, mode, av) = (n(1), n(2), n(3) == 1, n(4), unhex(w[5]), n(6), n(7));
     let hi = hand::fill_slot_index(tier, l, o, xe, &xp, mode, av, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
     let he = hand::fill_slot_effort(tier, l, o, xe, &xp, mode, av, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-    let pi = sol::fill_slot_index(tier, l, o, xe, &xp, mode, av, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-    let pe = sol::fill_slot_effort(tier, l, o, xe, &xp, mode, av, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
+    let pi = sol::fill_slot_index(tier, l, o, xe, &xp, mode, av, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends));
+    let pe = sol::fill_slot_effort(tier, l, o, xe, &xp, mode, av, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends));
     (target(m, hi, he.as_deref().map(str::as_bytes)), target(m, pi, pe.as_ref().map(|s| s.as_bytes())))
 }
-#[cfg(not(sp))]
-fn slot(_: &[&str], _: &Models) -> (String, String) { ("wait".into(), "wait".into()) }
 
-#[cfg(sp)]
 fn preset(id: i64, m: &Models) -> (String, String) {
     let hr = hand::fill_preset_roles(id, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-    let pr = sol::fill_preset_roles(id, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
+    let pr = sol::fill_preset_roles(id, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends));
+    let pr = pr.as_slice();
     let mut h = Vec::new();
     let mut p = Vec::new();
     for role in 0..9usize {
@@ -101,12 +97,10 @@ fn preset(id: i64, m: &Models) -> (String, String) {
             s
         };
         h.push(render(&hr, &|k| hand::fill_preset_effort(id, role as i64, k, &m.engines, &m.models, &m.modes, &m.words, &m.ends).map(String::into_bytes)));
-        p.push(render(&pr, &|k| sol::fill_preset_effort(id, role as i64, k, &m.engines, &m.models, &m.modes, &m.words, &m.ends).map(String::into_bytes)));
+        p.push(render(pr, &|k| sol::fill_preset_effort(id, role as i64, k, &iv(&m.engines), &m.models, &iv(&m.modes), &m.words, &iv(&m.ends)).map(String::into_bytes)));
     }
     (h.join(";"), p.join(";"))
 }
-#[cfg(not(sp))]
-fn preset(_: i64, _: &Models) -> (String, String) { ("wait".into(), "wait".into()) }
 
 fn rules(id: i64) -> (String, String) {
     let hr = hand::preset_rules(id);
@@ -154,7 +148,7 @@ fn case(line: &str) -> String {
         "P" => {
             let (hp, pp) = preset(n(1), &models(w[2]));
             let (hr, pr) = rules(n(1));
-            if hp == "wait" { ("wait".into(), "wait".into()) } else { (format!("{hp}|{hr}"), format!("{pp}|{pr}")) }
+            (format!("{hp}|{hr}"), format!("{pp}|{pr}"))
         }
         "G" => merge(&w),
         _ => panic!("bad case {line}"),
@@ -225,8 +219,9 @@ fn perf(rounds: usize, n: usize) {
     }
 }
 
-#[cfg(sp)]
 fn sp_lanes<'a>(lanes: &mut Vec<(&str, Box<dyn Fn() -> u64 + 'a>)>, m: &'a Models, reps: usize) {
+    // the Vec<i64> params converted once, outside the timed loops
+    let pv: &'a (_, _, _) = Box::leak(Box::new((iv(&m.engines), iv(&m.modes), iv(&m.ends))));
     lanes.push(("slot_hand", Box::new(move || (0..reps).map(|k| {
         let t = (k % 3) as i64;
         let i = hand::fill_slot_index(t, 2, true, -1, "", 2, 0, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
@@ -235,19 +230,17 @@ fn sp_lanes<'a>(lanes: &mut Vec<(&str, Box<dyn Fn() -> u64 + 'a>)>, m: &'a Model
     }).sum())));
     lanes.push(("slot_pruv", Box::new(move || (0..reps).map(|k| {
         let t = (k % 3) as i64;
-        let i = sol::fill_slot_index(t, 2, true, -1, "", 2, 0, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
-        let e = sol::fill_slot_effort(t, 2, true, -1, "", 2, 0, &m.engines, &m.models, &m.modes, &m.words, &m.ends);
+        let i = sol::fill_slot_index(t, 2, true, -1, "", 2, 0, &pv.0, &m.models, &pv.1, &m.words, &pv.2);
+        let e = sol::fill_slot_effort(t, 2, true, -1, "", 2, 0, &pv.0, &m.models, &pv.1, &m.words, &pv.2);
         i as u64 + e.map_or(0, |s| s.len() as u64)
     }).sum())));
     lanes.push(("preset_hand", Box::new(move || (0..reps).map(|k| {
         hand::fill_preset_roles((k % 4) as i64, &m.engines, &m.models, &m.modes, &m.words, &m.ends).iter().map(|&x| x as u64).sum::<u64>()
     }).sum())));
     lanes.push(("preset_pruv", Box::new(move || (0..reps).map(|k| {
-        sol::fill_preset_roles((k % 4) as i64, &m.engines, &m.models, &m.modes, &m.words, &m.ends).iter().map(|&x| x as u64).sum::<u64>()
+        sol::fill_preset_roles((k % 4) as i64, &pv.0, &m.models, &pv.1, &m.words, &pv.2).as_slice().iter().map(|&x| x as u64).sum::<u64>()
     }).sum())));
 }
-#[cfg(not(sp))]
-fn sp_lanes<'a>(_: &mut Vec<(&str, Box<dyn Fn() -> u64 + 'a>)>, _: &'a Models, _: usize) {}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();

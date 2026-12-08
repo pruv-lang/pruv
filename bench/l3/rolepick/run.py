@@ -1,8 +1,7 @@
 """LMAP-AP runner: generated cases (boundaries + random) judged by Node on the Lair source at 6b68cbdf, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a small perf cell (M/L) against hand.
-On rs/llvm the fillSlot / fillPreset entries take Vec<String> next to Vec<i64> params, which the backend refuses
-(LMAPAJ-G1): the full root must fail with exactly that codegen/unsupported_type error, and the lane then builds the same
-root with those four entries private (`fn`, not `pub fn`) and runs the other cases; S / P print `wait`.
+The fillSlot / fillPreset entries (`&[String]` next to `Vec<i64>` params) are entries on both back ends
+(LMAPAJ-G1 closed), so the S / P cases run on rs/rust and rs/llvm.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -29,9 +28,6 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/rolepick.rs'
-ENTRIES = ('fill_slot_index', 'fill_slot_effort', 'fill_preset_roles', 'fill_preset_effort')
-LLVM_WAIT = {'stage': 'codegen', 'code': 'unsupported_type',
-             'message': 'host entry crate::{} has owned collections in its signature, which have no C ABI'}
 
 # The judged lines: role-policy.ts at 6b68cbdf is 307 lines; lines 1..7 are the header comment and the type-only
 # import, lines 8..307 (from the ROLE_IDS comment to the end of fillPreset) are loaded, with ENGINE_IDS (contracts.ts
@@ -214,45 +210,14 @@ def manifest(root):
     return m
 
 
-def private_entries(root, tag):
-    """the same root with the fillSlot / fillPreset entries private (the rs/llvm lane, LMAPAJ-G1)"""
-    d = WORK / f'{tag}_root'
-    d.mkdir(exist_ok=True)
-    src = Path(root).read_text()
-    for e in ENTRIES:
-        assert src.count(f'pub fn {e}(') == 1, e
-        src = src.replace(f'pub fn {e}(', f'fn {e}(')
-    (d / 'root.pruv').write_text(src)
-    return d / 'root.pruv'
-
-
-def is_llvm_wait(err):
-    """the exact refusal of the full root on rs/llvm: codegen/unsupported_type for one of the four entries"""
-    if not isinstance(err, list) or len(err) != 1:
-        return False
-    e = err[0]
-    return (e.get('stage'), e.get('code')) == (LLVM_WAIT['stage'], LLVM_WAIT['code']) and \
-        e.get('message') in [LLVM_WAIT['message'].format(n) for n in ENTRIES]
-
-
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, sp): sp is whether the fillSlot / fillPreset entries are in."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
-    sp = True
-    if backend == 'llvm':
-        out = WORK / f'{tag}_full'
-        out.mkdir(exist_ok=True)
-        sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-        if not sol['rc']:
-            return None, 'rs/llvm accepted the full root: LMAPAJ-G1 is gone, wire the S / P lanes', True
-        if not is_llvm_wait(sol['errors']):
-            return None, sol['errors'] or sol['stderr'], True
-        root, sp = private_entries(root, tag), False
     out = WORK / tag
     out.mkdir(exist_ok=True)
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], sp
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'rolepick', str(out))
@@ -262,12 +227,12 @@ def build(backend, tag, root=None):
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
     exe = out / 'runner'
-    cfg = (['--cfg', 'sp'] if sp else []) + (['--cfg', 'llvm'] if backend == 'llvm' else [])
+    cfg = ['--cfg', 'llvm'] if backend == 'llvm' else []
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra],
                        capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, sp
+    return exe, None
 
 
 def judged_cases():
@@ -289,41 +254,36 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
-        if s == 'wait':
-            assert h == 'wait' and cs['p'] in 'SP'
-            waits += 1
-            continue
         if ts != want:                    # only KD-2 makes the spec column differ (judge.mjs)
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, sp = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kinds = {}, {}
         for _, cs, _, _ in diffs:
             by[cs['p']] = by.get(cs['p'], 0) + 1
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        note = '' if sp else f'; wait (LMAPAJ-G1, exact codegen/unsupported_type checked): {waits} S/P cases'
         print(f'rs/{backend}: {len(cases)} cases, {len(diffs)} unexplained differences {by}; KD-2 judged by spec: '
-              f'{len(kd)} {kinds}{note}')
+              f'{len(kd)} {kinds}')
         for d in diffs[:12]:
             print('  DIFF', str(d)[:500])
         failed |= bool(diffs)
@@ -362,7 +322,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -378,7 +338,7 @@ def run_mutants(cases, expect):
 # ---------------------------------------------------------------- perf
 def run_perf():
     for _, backend in c.PAIRS:
-        exe, err, sp = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         rows = {}
@@ -389,8 +349,7 @@ def run_perf():
             for line in p.stdout.splitlines():
                 j = json.loads(line)
                 rows[(j['lane'], j['n'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('' if sp else ' — fillSlot / fillPreset wait (LMAPAJ-G1)'))
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
         for (lane, n), j in sorted(rows.items(), key=lambda kv: (kv[0][1], kv[0][0])):
             if lane.endswith('_pruv'):
                 h = rows[(lane[:-5] + '_hand', n)]

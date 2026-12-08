@@ -1,8 +1,7 @@
 """LMAP-AO runner: generated cases (boundaries + random) judged by Node on the Lair source at 6b68cbdf, hand Rust and
 Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a structure check; a perf cell (M 100 KB / L 5 MB diff)
-against hand. On rs/llvm with_patch_paths takes three Vec<String>, which the backend refuses (LMAPAJ-G1, LG-LLVM-4
-item 1): the full root must fail with exactly that codegen/unsupported_type error, and the lane then builds the same
-root with that entry made private and runs the summarizeDiff / stripPrefix cases; W cases print `wait`.
+against hand. with_patch_paths (three `&[String]` params, a `Vec<String>` result) is an entry on both back ends
+(LMAPAJ-G1 closed), so the W cases run on rs/rust and rs/llvm.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -29,10 +28,6 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/unidiff.rs'
-ENTRIES = ('with_patch_paths',)
-LLVM_WAIT = {'stage': 'codegen', 'code': 'unsupported_type',
-             'message': 'host entry crate::{} has owned collections in its signature, which have no C ABI'}
-
 # The judged file: all 93 lines at 6b68cbdf (the `import type` line is erased by Node's type stripping). The line
 # count, the first code line and the last line are asserted, so a different file cannot pass for this one.
 FIRST = "import type { FileChangeSummary } from '../shared/contracts';"
@@ -275,45 +270,14 @@ def manifest(root):
     return m
 
 
-def private_entries(root, tag):
-    """the same root with with_patch_paths private (the rs/llvm lane, LMAPAJ-G1)"""
-    d = WORK / f'{tag}_root'
-    d.mkdir(exist_ok=True)
-    src = Path(root).read_text()
-    for e in ENTRIES:
-        assert src.count(f'pub fn {e}(') == 1, e
-        src = src.replace(f'pub fn {e}(', f'fn {e}(')
-    (d / 'root.pruv').write_text(src)
-    return d / 'root.pruv'
-
-
-def is_llvm_wait(err):
-    """the exact refusal of the full root on rs/llvm: codegen/unsupported_type for with_patch_paths"""
-    if not isinstance(err, list) or len(err) != 1:
-        return False
-    e = err[0]
-    return (e.get('stage'), e.get('code')) == (LLVM_WAIT['stage'], LLVM_WAIT['code']) and \
-        e.get('message') in [LLVM_WAIT['message'].format(n) for n in ENTRIES]
-
-
 def build(backend, tag, root=None):
-    """root: optional mutant root.pruv. Returns (exe, err, wp): wp is whether with_patch_paths is in."""
+    """root: optional mutant root.pruv. Returns (exe, err)."""
     root = root or ROOT
-    wp = True
-    if backend == 'llvm':
-        out = WORK / f'{tag}_full'
-        out.mkdir(exist_ok=True)
-        sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
-        if not sol['rc']:
-            return None, 'rs/llvm accepted the full root: LMAPAJ-G1 is gone, wire the W lane', True
-        if not is_llvm_wait(sol['errors']):
-            return None, sol['errors'] or sol['stderr'], True
-        root, wp = private_entries(root, tag), False
     out = WORK / tag
     out.mkdir(exist_ok=True)
     sol = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     if sol['rc']:
-        return None, sol['errors'] or sol['stderr'], wp
+        return None, sol['errors'] or sol['stderr']
     extra = []
     if sol['ll']:
         extra, err = g.build_llvm_objects(sol['ll'], 'unidiff', str(out))
@@ -323,11 +287,10 @@ def build(backend, tag, root=None):
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@SB@', '.as_slice()' if backend == 'llvm' else '.as_bytes()'))
     exe = out / 'runner'
-    cfg = ['--cfg', 'wp'] if wp else []
-    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', *cfg, str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
+    p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:
         raise RuntimeError(p.stderr[-3000:])
-    return exe, None, wp
+    return exe, None
 
 
 def judged_cases():
@@ -349,33 +312,29 @@ def compare(exe, cases, expect, lanes=('hand', 'pruv')):
         return None, p.stderr[-500:]
     got = p.stdout.split('\n')[:-1]
     assert len(got) == len(cases)
-    diffs, kd, waits = [], [], 0
+    diffs, kd = [], []
     for cs, e, line in zip(cases, expect, got):
         h, s = line.split('\t')
         ts, want = e.split('\t')
-        if s == 'wait':
-            assert h == 'wait' and cs['p'] == 'W'
-            waits += 1
-            continue
         if ts != want:                    # only KD-1 makes the spec column differ (judge.mjs)
             kd.append(cs['p'])
         res = {'hand': h, 'pruv': s}
         for lane in lanes:
             if res[lane] != want:
                 diffs.append((lane, cs, want, res[lane]))
-    return (diffs, kd, waits), None
+    return (diffs, kd), None
 
 
 def run_cases(cases, expect):
     failed = False
     for _, backend in c.PAIRS:
-        exe, err, wp = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); failed = True; continue
         res, err = compare(exe, cases, expect)
         if err:
             print(f'rs/{backend}: runner failed: {err}'); failed = True; continue
-        diffs, kd, waits = res
+        diffs, kd = res
         by, kinds, total = {}, {}, {}
         for cs in cases:
             total[cs['p']] = total.get(cs['p'], 0) + 1
@@ -383,9 +342,8 @@ def run_cases(cases, expect):
             by[cs['p']] = by.get(cs['p'], 0) + 1
         for k in kd:
             kinds[k] = kinds.get(k, 0) + 1
-        note = '' if wp else f'; wait (LMAPAJ-G1, exact codegen/unsupported_type checked): {waits} W cases'
         print(f'rs/{backend}: {len(cases)} cases {total}, {len(diffs)} unexplained differences {by}; KD-1 judged by '
-              f'spec: {len(kd)} {kinds}{note}')
+              f'spec: {len(kd)} {kinds}')
         for d in diffs[:12]:
             print('  DIFF', str(d)[:500])
         failed |= bool(diffs)
@@ -440,7 +398,7 @@ def run_mutants(cases, expect):
         d = mdir / name
         d.mkdir(exist_ok=True)
         (d / 'root.pruv').write_text(src.replace(old, new))
-        exe, err, _ = build('rust', f'mut_{name}', d / 'root.pruv')
+        exe, err = build('rust', f'mut_{name}', d / 'root.pruv')
         if err:
             code = err[0].get('code') if isinstance(err, list) and err else str(err)[:60]
             status = f'rejected ({code})'
@@ -458,7 +416,7 @@ def run_mutants(cases, expect):
 def run_perf():
     m, l = args.sizes.split(',')
     for _, backend in c.PAIRS:
-        exe, err, wp = build(backend, f'rs_{backend}')
+        exe, err = build(backend, f'rs_{backend}')
         if err:
             print(f'rs/{backend}: compile/verify failed: {err}'); continue
         p = subprocess.run([str(exe), 'perf', str(args.rounds), m, l], capture_output=True, text=True, timeout=3600)
@@ -468,8 +426,7 @@ def run_perf():
         for line in p.stdout.splitlines():
             j = json.loads(line)
             rows[(j['cell'], j['lane'])] = j
-        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)'
-              + ('' if wp else ' — withPatchPaths wait (LMAPAJ-G1)'))
+        print(f'\nrs/{backend} perf (median ns over {args.rounds} rounds; ratio = Pruv / hand; allocs per round)')
         for (cell, lane), j in rows.items():
             if lane.endswith('_pruv'):
                 h = rows[(cell, lane[:-5] + '_hand')]

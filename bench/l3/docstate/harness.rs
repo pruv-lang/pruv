@@ -2,6 +2,7 @@
 mod hand;
 #[path = "@SOL@"]
 mod port;
+@PORT_LANE@
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;
@@ -150,8 +151,9 @@ macro_rules! state {
     ($lane:ident, $s:expr) => {{
         use $lane::DocPhase::*;
         $lane::DocState {
-            phase: [Queued, Reading, Done, Partial, Failed, Unsupported][$s.phase],
-            kind: kinds!($lane)[$s.kind],
+            phase: match $s.phase { 0 => Queued, 1 => Reading, 2 => Done, 3 => Partial, 4 => Failed, _ => Unsupported },
+            kind: { use $lane::DocKind::*;
+                match $s.kind { 0 => Pdf, 1 => Docx, 2 => Xlsx, 3 => Csv, 4 => Text, 5 => Image, 6 => Unknown, _ => Unsupported } },
             pages: $s.pages, blocks: $s.blocks, sheets: $s.sheets, lines: $s.lines,
             blurry: $s.blurry, progress_done: $s.done, progress_total: $s.total,
         }
@@ -159,7 +161,7 @@ macro_rules! state {
 }
 
 macro_rules! renderers {
-    ($lane:ident, $render_state:ident, $render_title:ident, $label:ident, $fail:ident) => {
+    ($lane:ident, $fns:ident, $render_state:ident, $render_title:ident, $label:ident, $fail:ident) => {
         fn $render_state(line: $lane::StateLine, s: &Doc) -> String {
             use $lane::{ExtentKind, StateTextKind::*};
             let text = match line.kind {
@@ -187,11 +189,11 @@ macro_rules! renderers {
                     t("readExtent", &[("extent", encode(&t(key, &[(arg, line.count_a.to_string())])))])
                 }
             };
-            format!("{}\n{text}", format!("{:?}", line.tone).to_ascii_lowercase())
+            format!("{}\n{text}", ["reading", "done", "partial", "failed", "blur", "idle"][line.tone as usize])
         }
 
         fn $render_title(
-            facts: $lane::TitleFacts, decisions: impl IntoIterator<Item = $lane::NoteLine>,
+            facts: $lane::TitleFacts, decisions: impl IntoIterator<Item = $fns::NoteLine>,
             confidence: impl FnOnce() -> String, s: &Doc,
         ) -> String {
             let mut lines = Vec::new();
@@ -215,9 +217,9 @@ macro_rules! renderers {
             }
             for (note, decision) in localized(&s.notes, &s.note_keys).zip(decisions) {
                 let note = match decision {
-                    $lane::NoteLine::Original => note,
-                    $lane::NoteLine::ShortBlur => t("noteBlurry", &[]),
-                    $lane::NoteLine::Skip => continue,
+                    $fns::NoteLine::Original => note,
+                    $fns::NoteLine::ShortBlur => t("noteBlurry", &[]),
+                    $fns::NoteLine::Skip => continue,
                 };
                 lines.push(t("note", &[("note", encode(&note))]));
             }
@@ -225,16 +227,16 @@ macro_rules! renderers {
         }
 
         fn $label(kind: usize) -> String {
-            use $lane::LabelKind::*;
-            match $lane::doc_kind_label(kinds!($lane)[kind]) {
+            use $fns::LabelKind::*;
+            match $fns::doc_kind_label(kinds!($fns)[kind]) {
                 Pdf => "PDF".into(), Docx => "DOCX".into(), Xlsx => "XLSX".into(), Csv => "CSV".into(),
                 Text => t("kindText", &[]), Image => t("kindImage", &[]), File => t("kindFile", &[]),
             }
         }
 
         fn $fail(reason: &str, key: &str) -> String {
-            use $lane::FailKind::*;
-            match $lane::fail_reason(reason) {
+            use $fns::FailKind::*;
+            match $fns::fail_reason(reason) {
                 OpenFailed => t("openFailed", &[]),
                 FileChanged => t("fileChanged", &[]),
                 Wire => local(key, reason),
@@ -242,12 +244,12 @@ macro_rules! renderers {
         }
     };
 }
-renderers!(hand, hand_state, hand_title, hand_label, hand_fail);
-renderers!(port, port_state, port_title, port_label, port_fail);
+renderers!(hand, hand, hand_state, hand_title, hand_label, hand_fail);
+renderers!(portt, portl, port_state, port_title, port_label, port_fail);
 
 fn doc(s: &Doc) -> (String, String) {
     let h = state!(hand, s);
-    let p = state!(port, s);
+    let p = state!(portt, s);
     let paired = s.note_keys.is_some();
     let empty = Vec::new();
     let keys = s.note_keys.as_ref().unwrap_or(&empty);
@@ -261,11 +263,11 @@ fn doc(s: &Doc) -> (String, String) {
             || hand::confidence_round(s.confidence).to_string(), s),
     ];
     let port = [
-        port_state(port::doc_state_text(p, n, paired, keys), s),
-        port_state(port::doc_chip_kind(p, n, paired, keys), s),
-        port_title(port::title_facts(p, &s.reason, s.missing.len(), s.ocr, s.units),
-            (0..n).map(|i| port::title_note(p.kind, s.ocr, n, paired, keys, i)),
-            || port::confidence_round(s.confidence).to_string(), s),
+        port_state(portl::doc_state_text(@PORT_REF@p, n, paired, keys), s),
+        port_state(portl::doc_chip_kind(@PORT_REF@p, n, paired, keys), s),
+        port_title(portl::title_facts(@PORT_REF@p, &s.reason, s.missing.len(), s.ocr, s.units),
+            (0..n).map(|i| portl::title_note(kinds!(portl)[s.kind], s.ocr, n, paired, keys, i)),
+            || portl::confidence_round(s.confidence).to_string(), s),
     ];
     (hand.join("\n"), port.join("\n"))
 }
@@ -286,7 +288,7 @@ fn cases() {
             }
             "col" => {
                 let i = fields.n();
-                let name = port::col_name(i);
+                let name = portl::col_name(i);
                 (hand::col_name(i), std::str::from_utf8(@PORT_BYTES@).unwrap().to_owned())
             }
             other => panic!("unknown case {other}"),
@@ -326,14 +328,14 @@ fn perf(lane: &str, cell: &str) {
             let mut lengths = 0;
             for i in 0..100_000 {
                 lengths += if hand { hand::col_name(black_box(i)).len() }
-                    else { port::col_name(black_box(i)).len() };
+                    else { portl::col_name(black_box(i)).len() };
             }
             black_box(lengths);
         }),
         "doc_state_text" | "doc_chip_kind" => {
             let docs: Vec<_> = (0..48).map(smoke_doc).collect();
             let h: Vec<_> = docs.iter().map(|s| state!(hand, s)).collect();
-            let p: Vec<_> = docs.iter().map(|s| state!(port, s)).collect();
+            let p: Vec<_> = docs.iter().map(|s| state!(portt, s)).collect();
             let keys = vec![String::from("wireDocs.note.pdfBlurry")];
             let no_keys = Vec::new();
             let chip = cell == "doc_chip_kind";
@@ -344,24 +346,24 @@ fn perf(lane: &str, cell: &str) {
                     black_box(entry(black_box(h[i % h.len()]), 1, paired.then_some(black_box(&keys))));
                 });
             } else {
-                let entry = if chip { port::doc_chip_kind } else { port::doc_state_text };
+                let entry = if chip { portl::doc_chip_kind } else { portl::doc_state_text };
                 measure(|| for i in 0..100_000 {
                     let paired = (i / 6) % 3 == 0;
                     let notes = if paired { &keys } else { &no_keys };
-                    black_box(entry(black_box(p[i % p.len()]), 1, paired, black_box(notes)));
+                    black_box(entry(black_box(@PORT_REF@p[i % p.len()]), 1, paired, black_box(notes)));
                 });
             }
         }
         "doc_kind_label" => {
             let h = kinds!(hand);
-            let p = kinds!(port);
+            let p = kinds!(portl);
             if hand {
                 measure(|| for i in 0..2_000_000 {
                     black_box(hand::doc_kind_label(black_box(h[i % h.len()])));
                 });
             } else {
                 measure(|| for i in 0..2_000_000 {
-                    black_box(port::doc_kind_label(black_box(p[i % p.len()])));
+                    black_box(portl::doc_kind_label(black_box(p[i % p.len()])));
                 });
             }
         }
@@ -373,7 +375,7 @@ fn perf(lane: &str, cell: &str) {
                 });
             } else {
                 measure(|| for i in 0..2_000_000 {
-                    black_box(port::fail_reason(black_box(reasons[i % reasons.len()])));
+                    black_box(portl::fail_reason(black_box(reasons[i % reasons.len()])));
                 });
             }
         }

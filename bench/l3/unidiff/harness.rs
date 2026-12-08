@@ -3,8 +3,7 @@
 // both lanes. The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text); a
 // list is `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@: `.as_bytes()` on
 // rs/rust, `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns; a Vec<i64> result through `.as_slice()` on
-// both. with_patch_paths is built only with `--cfg wp`: on rs/llvm its three Vec<String> params are refused
-// (LMAPAJ-G1), so that lane prints `wait` for W cases.
+// both. with_patch_paths takes `&[String]` params and returns a `Vec<String>` on both back ends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -44,12 +43,9 @@ fn sol_summary(d: &str, l: i64) -> String {
         sol::summarize_diff_dropped(d, l))
 }
 
-#[cfg(wp)]
 fn patch(p: &Vec<String>, q: &Vec<String>, r: &Vec<String>) -> (String, String) {
     ("W".to_string() + &words(&hand::with_patch_paths(p, q, r)), "W".to_string() + &words(&sol::with_patch_paths(p, q, r)))
 }
-#[cfg(not(wp))]
-fn patch(_: &Vec<String>, _: &Vec<String>, _: &Vec<String>) -> (String, String) { ("wait".into(), "wait".into()) }
 
 // S limit hex       summarizeDiff(text, limit): P<paths>|K<kinds>|A<added>|R<removed>|D<dropped>
 // X - hex           stripPrefix(text): S<hex>
@@ -132,8 +128,7 @@ fn run_lanes(cell: &str, bytes: usize, files: usize, rounds: usize, lanes: &[(&s
     }
 }
 
-// withPatchPaths over n diff paths and the n absolute patch paths (shuffled, a few duplicates); rs/rust only.
-#[cfg(wp)]
+// withPatchPaths over n diff paths and the n absolute patch paths (shuffled, a few duplicates).
 fn wp_perf(rounds: usize) {
     for (cell, n) in [("WM", 100usize), ("WL", 1000)] {
         let mut s: u64 = 0x2545F4914F6CDD1D;
@@ -149,8 +144,6 @@ fn wp_perf(rounds: usize) {
         run_lanes(cell, 0, n, rounds, &lanes);
     }
 }
-#[cfg(not(wp))]
-fn wp_perf(_: usize) {}
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
