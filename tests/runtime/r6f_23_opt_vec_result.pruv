@@ -1,0 +1,57 @@
+// R-6f-23 (GAPFIX-11): Option<Vec<T>> entry results, T = String, i64, bool, usize, u64
+pub fn words(n: i64) -> Option<Vec<String>> ! alloc {
+  if n < 0 || n > 100 { return None; }
+  let mut v: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n && len(v) == i decreases n - i {
+    v = vec_push::<String>(move v, string_from("w"));
+    i = i + 1;
+  }
+  return Some(move v);
+}
+pub fn idx(n: i64) -> Option<Vec<usize>> ! alloc {
+  if n < 0 { return None; }
+  let mut v: Vec<usize> = vec_new::<usize>();
+  v = vec_push::<usize>(move v, 18446744073709551615);
+  v = vec_push::<usize>(move v, 7);
+  return Some(move v);
+}
+pub fn wides(n: i64) -> Option<Vec<u64>> ! alloc {
+  if n == 0 { return None; }
+  let mut v: Vec<u64> = vec_new::<u64>();
+  v = vec_push::<u64>(move v, 9223372036854775808);
+  return Some(move v);
+}
+pub fn halves(n: i64) -> Option<Vec<u32>> ! alloc {
+  if n == 0 { return None; }
+  let mut v: Vec<u32> = vec_new::<u32>();
+  v = vec_push::<u32>(move v, 4294967295);
+  v = vec_push::<u32>(move v, 1);
+  return Some(move v);
+}
+pub fn nums(n: i64) -> Option<Vec<i64>> ! alloc {
+  if n < 0 { return None; }
+  let mut v: Vec<i64> = vec_new::<i64>();
+  if n > 0 { v = vec_push::<i64>(move v, n); v = vec_push::<i64>(move v, 0 - n); }
+  return Some(move v);
+}
+pub fn signed(n: i64) -> Option<Vec<i32>> ! alloc {
+  if n == 0 { return None; }
+  let mut v: Vec<i32> = vec_new::<i32>();
+  v = vec_push::<i32>(move v, -2147483648);
+  v = vec_push::<i32>(move v, -1);
+  v = vec_push::<i32>(move v, 2147483647);
+  return Some(move v);
+}
+pub fn flags(n: i64) -> Option<Vec<bool>> ! alloc {
+  if n < 0 { return None; }
+  let mut v: Vec<bool> = vec_new::<bool>();
+  v = vec_push::<bool>(move v, n > 1);
+  v = vec_push::<bool>(move v, true);
+  return Some(move v);
+}
+fn count_idx(n: i64) -> i64 ! alloc {
+  let r: Option<Vec<usize>> = idx(n);
+  match r { Some(v) => { return len(v); } None => { return 0 - 1; } }
+}
+pub fn counted(n: i64) -> i64 ! alloc { return count_idx(n); }

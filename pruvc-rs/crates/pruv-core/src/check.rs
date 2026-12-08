@@ -340,6 +340,11 @@ fn wide_int_wrapper(ty: &GType) -> bool {
         && ty.args[0].args.is_empty() && crate::intwidth::is_wide_arg(&ty.args[0].name)
 }
 
+/// R-6f-23 (GAPFIX-11): `Option<Vec<w>>`, the one two-level wide shape (hand Rust `Option<Vec<usize>>`).
+fn option_wide_vec(ty: &GType) -> bool {
+    ty.owner.is_none() && ty.name == "option" && ty.args.len() == 1 && ty.args[0].name == "vec" && wide_int_wrapper(&ty.args[0])
+}
+
 fn contains_unsupported_small_int_arg(ty: &GType) -> bool {
     if u16_option(ty) {
         return false;
@@ -2765,7 +2770,7 @@ impl Checker {
             return Err(f64_key(line, col));
         }
         let key_skip = usize::from(u16_key_map(ty)); // R-6e-5a: the key slot is checked by u16_key_map
-        if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
+        if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && !option_wide_vec(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -3201,9 +3206,10 @@ impl Checker {
                     if ft.f64_key() {
                         return Err(f64_key(f.line, f.col));
                     }
-                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) && ft.name != "u64" {
-                        // M12-09: a direct u64 payload is one word like i64; other narrow ints still need P11
-                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads other than u64 require P11", "use i64 or u64"));
+                    if matches!(d, TypeDecl::Enum(_)) && is_narrow(&ft) && !matches!(ft.name.as_str(), "u64" | "usize") {
+                        // M12-09: a direct u64 payload is one word like i64; R-6e-33a (GAPFIX-11): so is usize (64-bit
+                        // targets only, R-6p-23); other narrow ints still need P11
+                        return Err(small_int_unsupported(f.line, f.col, "non-i64 integer enum payloads other than u64 and usize require P11", "use i64, u64 or usize"));
                     }
                     if !d.tparams().is_empty() && (ft.is_array() || ft == strt() || ft.has_buffer_value()) {
                         // G9 A0; R-6e-31: an owned array / Vec payload field stays in non-generic declarations
@@ -4012,7 +4018,9 @@ impl Checker {
             // moves to the host by value (Rust `-> Option<String>`); E must be a plain host value.
             let ret = GType::from_key(&f.ret);
             let record = self.entry_record_payload(&ret).unwrap_or(&ret);
-            let string_result = ret.has_string_value() && !ret.has_string_error();
+            let string_result = ret.has_string_value() && !ret.has_string_error()
+                // R-6f-23 (GAPFIX-11): an owned `Option<Vec<String|i64|bool|wide>>` result (Rust `-> Option<Vec<T>>`)
+                || crate::llvmgen::host_opt_vec_ret(&f.ret);
             let mut seen = HashSet::new();
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
             // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).

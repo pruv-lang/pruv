@@ -1,0 +1,6 @@
+pub fn count(n: i64) -> i64 ! alloc {
+  let v: Vec<i64> = vec_new::<i64>();
+  let r: Option<Vec<i64>> = Some(move v);
+  match r { Some(a) => { let k: i64 = len(a); } None => { } }
+  match r { Some(b) => { return len(b); } None => { return 0; } }
+}

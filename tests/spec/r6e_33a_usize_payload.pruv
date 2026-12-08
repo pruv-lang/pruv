@@ -1,0 +1,10 @@
+// spec: R-6e-33a accept
+// GAPFIX-11 B6: a usize enum payload keeps values above i64::MAX through construction, match and a guarded contract
+enum DRef { Source(at: usize), Keep }
+fn hi(d: DRef) -> usize
+  requires is_variant(d, DRef::Source) && variant_field(d, DRef::Source, at) > 9223372036854775807
+  ensures result == variant_field(d, DRef::Source, at)
+{
+  match d { DRef::Source(b) => { return b; } DRef::Keep => { return 0; } }
+}
+fn top() -> usize ensures result == 18446744073709551615 { return hi(DRef::Source(18446744073709551615)); }

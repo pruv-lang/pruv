@@ -1445,7 +1445,7 @@ must_reject|must_reject/lgaps9_views_subview_len.pruv	2 cases: exit 2	llvm=0b377
 must_reject|must_reject/lgaps9_views_subview_sum.pruv	2 cases: exit 2	llvm=27d244e74916	rust=27d244e74916
 must_reject|must_reject/m12_09_cast.pruv	2 cases: exit 2	llvm=c80d67984b36	rust=c80d67984b36
 must_reject|must_reject/m12_09_mixed.pruv	2 cases: exit 2	llvm=4042bcefb1f2	rust=4042bcefb1f2
-must_reject|must_reject/m12_09_u8_payload.pruv	2 cases: exit 2	llvm=63c8e1da982e	rust=63c8e1da982e
+must_reject|must_reject/m12_09_u8_payload.pruv	2 cases: exit 2	llvm=3c569f7e87a3	rust=3c569f7e87a3
 must_reject|must_reject/m12_09_unguarded.pruv	2 cases: exit 2	llvm=323acc5ff3c8	rust=323acc5ff3c8
 must_reject|must_reject/p12a_inout_u8_entry.pruv	2 cases: exit 2	llvm=9dfab933044e	rust=9dfab933044e
 must_reject|must_reject/p12b_legacy_deferred.pruv	2 cases: exit 2	llvm=a4bddfb0b488	rust=a4bddfb0b488
@@ -1873,10 +1873,17 @@ must_reject|must_reject/r6e_25_deque_scalar.pruv	2 cases: exit 2	llvm=0b5348c712
 must_reject|must_reject/r6e_25_deque_second.pruv	2 cases: exit 2	llvm=142e92556e71	rust=142e92556e71
 must_reject|must_reject/r6e_25_deque_shift_index.pruv	2 cases: exit 2	llvm=c855f05a3a4a	rust=c855f05a3a4a
 must_reject|must_reject/r6e_25_deque_vec.pruv	2 cases: exit 2	llvm=bfd6628e757e	rust=bfd6628e757e
+must_reject|must_reject/r6e_33a_u32_payload.pruv	2 cases: exit 2	llvm=ee158c5cd888	rust=ee158c5cd888
+must_reject|must_reject/r6e_33a_usize_top_bit.pruv	2 cases: exit 2	llvm=a3b8f6a99f7b	rust=a3b8f6a99f7b
 must_reject|must_reject/r6f_11_u16_option_result.pruv	2 cases: exit 2	llvm=27c3e8ebbb0b	rust=27c3e8ebbb0b
 must_reject|must_reject/r6f_12_inout_vec_string.pruv	2 cases: exit 2	llvm=7824f6ad7637	rust=7824f6ad7637
-must_reject|must_reject/r6f_12_option_vec_string.pruv	2 cases: exit 2	llvm=e78d28546b12	rust=e78d28546b12
+must_reject|must_reject/r6f_12_option_vec_string.pruv	2 cases: exit 2	llvm=4a766154e6ee	rust=4a766154e6ee
 must_reject|must_reject/r6f_16_option_vec_field.pruv	2 cases: exit 2	llvm=e02bcd9d5f99	rust=e02bcd9d5f99
+must_reject|must_reject/r6f_23_move_reuse.pruv	2 cases: exit 2	llvm=ce365f4a245a	rust=ce365f4a245a
+must_reject|must_reject/r6f_23_nested_option.pruv	2 cases: exit 2	llvm=6f0e3c55d995	rust=6f0e3c55d995
+must_reject|must_reject/r6f_23_read_param.pruv	2 cases: exit 2	llvm=c4c69cbd54a9	rust=c4c69cbd54a9
+must_reject|must_reject/r6f_23_rematch.pruv	2 cases: exit 2	llvm=402c8d599806	rust=402c8d599806
+must_reject|must_reject/r6f_23_vec_option_vec.pruv	2 cases: exit 2	llvm=308898359c76	rust=308898359c76
 must_reject|must_reject/r6f_7_escape.pruv	2 cases: exit 2	llvm=be7795e55136	rust=be7795e55136
 must_reject|must_reject/r6f_7_from_dup.pruv	2 cases: exit 2	llvm=3c8a58f2fd61	rust=3c8a58f2fd61
 must_reject|must_reject/r6f_7_from_empty.pruv	2 cases: exit 2	llvm=b5dbca95c4e0	rust=b5dbca95c4e0
@@ -3940,6 +3947,12 @@ runtime|runtime/r6e_31g_option_struct [--no-verify]	2 cases: exit 2	llvm=0cd96d1
 runtime|runtime/r6e_31g_option_struct [default]	2 cases: exit 2	llvm=dcb5d821e33f	rust=f54931aeff75
 runtime|runtime/r6e_32b_from_deque [--foreign-checks all]	2 cases: exit 2	llvm=8523ee252676	rust=0364890da2bb
 runtime|runtime/r6e_32b_from_deque [default]	2 cases: exit 2	llvm=140685c76560	rust=1ed7d57c23e3
+runtime|runtime/r6e_33a_usize_payload [--no-verify]	2 cases: exit 2	llvm=237c557346dd	rust=223f6dfe8bea
+runtime|runtime/r6e_33a_usize_payload [default]	2 cases: exit 2	llvm=237c557346dd	rust=9c17e9a58674
+runtime|runtime/r6f_23_opt_vec_result [--no-verify]	2 cases: exit 2	llvm=1c33a251635f	rust=42545bc08b34
+runtime|runtime/r6f_23_opt_vec_result [default]	2 cases: exit 2	llvm=b0b208da47d8	rust=af1093c5dbd1
+runtime|runtime/r6f_23_opt_wide_vec_field [--no-verify]	2 cases: exit 2	llvm=a77c2a8148dd	rust=aa00893de03e
+runtime|runtime/r6f_23_opt_wide_vec_field [default]	2 cases: exit 2	llvm=58142ef04fdc	rust=3ba6bd86c462
 runtime|runtime/r6g4_6a_fixed_src [--no-verify]	2 cases: exit 2	llvm=bba1195b402b	rust=5354a52da66a
 runtime|runtime/r6g4_6a_fixed_src [default]	2 cases: exit 2	llvm=fd9a1060e4f5	rust=8bb3966e34ca
 runtime|runtime/r6g8_2d_boundary_string [--no-verify]	2 cases: exit 2	llvm=d2d6da1bb7dc	rust=497d871897dc

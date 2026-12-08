@@ -1383,7 +1383,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 || crate::intwidth::of(&f.ty).is_some())
             && !prog.functions.iter().flat_map(|f| &f.params).any(|p|
                 p.ty == ty || crate::llvmgen::host_vec_struct(&tt, &p.ty).is_some_and(|s| s.name == ty)));
-    let adopts = prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&f.ret).is_some() || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::lg13_param(f, p)));
+    // R-6f-23: an `Option<Vec<T>>` result is adopted only at an explicit host entry (legacy fns get no wrapper)
+    let opt_vec_entry = prog.explicit.as_ref().is_some_and(|x| prog.functions.iter().zip(&x.fns)
+        .any(|(f, mk)| mk.host_entry && crate::llvmgen::host_opt_vec_ret(&f.ret)));
+    let adopts = opt_vec_entry || prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&f.ret).is_some() && !crate::llvmgen::host_opt_vec_ret(&f.ret) || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::lg13_param(f, p)));
     if adopts {
         o.push(ADOPT.to_string());
     }
@@ -1768,7 +1771,16 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             a2.push("pruv__out.as_mut_ptr()".to_string());
             body.push(format!("{}pruv_abi_{}({});", sp, typed_abi_name(f), a2.join(", ")));
             let at = if crate::llvmgen::host_string_sum_nested(&f.ret) { 2 } else { 1 };
-            body.push(format!("let pruv__s = |o: &[i64; {}]| pruv__adopt_string(o[{at}] as *mut u8, o[{}], o[{}]);", size / 8, at + 1, at + 2));
+            let payload = crate::llvmgen::host_option_payload(&f.ret).filter(|_| crate::llvmgen::host_opt_vec_ret(&f.ret));
+            if payload == Some("vec<string>") {
+                // R-6f-23 (GAPFIX-11): the Vec<String> and its element Strings move to the host (LG-27 adopt)
+                body.push("let pruv__s = |o: &[i64; 4]| pruv__adopt_strings(pruv_owned::PruvOwnedRaw { data: o[1] as *mut u8, len: o[2], cap: o[3] });".into());
+            } else if payload.is_some() {
+                // R-6f-23 (GAPFIX-11): a scalar / wide Vec adopts the Pruv buffer (element type from the result type)
+                body.push("let pruv__s = |o: &[i64; 4]| pruv__adopt_vec(o[1] as *mut _, o[2], o[3]);".into());
+            } else {
+                body.push(format!("let pruv__s = |o: &[i64; {}]| pruv__adopt_string(o[{at}] as *mut u8, o[{}], o[{}]);", size / 8, at + 1, at + 2));
+            }
             body.push(match size {
                 32 => "if pruv__out[0] != 0 { Some(pruv__s(&pruv__out)) } else { None }".to_string(),
                 40 => "if pruv__out[0] != 0 { Ok(pruv__s(&pruv__out)) } else { Err(pruv__out[4]) }".to_string(),

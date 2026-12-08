@@ -1,0 +1,3 @@
+pub fn count(xs: Option<Vec<String>>) -> i64 {
+  return 0;
+}

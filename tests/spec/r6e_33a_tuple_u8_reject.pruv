@@ -1,0 +1,6 @@
+// spec: R-6e-33a reject
+// a u64 payload crosses an LLVM entry, but a u8 inside another variant's tuple payload still awaits P11
+pub enum E { A(x: u64), B(p: (i64, u8)) }
+pub fn f(e: E) -> i64 {
+  match e { E::A(x) => { return 1; } E::B(p) => { return 2; } }
+}
