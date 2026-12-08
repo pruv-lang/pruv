@@ -1844,7 +1844,7 @@ pub(crate) fn host_vec_string_c(f: &Function, p: &Param) -> bool {
 
 /// GAPFIX-1b: a Vec<String> parameter accepted only by the relaxed rule, so the entry has no raw C symbol.
 pub(crate) fn vec_string_typed_only(f: &Function) -> bool {
-    f.params.iter().any(|p| host_vec_string(f, p) && !host_vec_string_c(f, p))
+    f.params.iter().any(|p| host_vec_string(f, p) && !host_vec_string_c(f, p)) || opt_string_typed_only(f)
 }
 
 /// LG-27 (LLVM half): a bare `Vec<String>` entry result leaves through the out pointer as an R-6p-13 descriptor of
@@ -1861,9 +1861,16 @@ pub(crate) fn host_opt_u16(f: &Function, p: &Param) -> bool {
 
 /// LGOPTSTR-L1: a read `Option<String>` entry parameter (R-6f-15) crosses as (present flag, ptr, len), the bytes of
 /// the host's `Option<&str>` view; it may sit next to any parameters that are all read (no `inout`, no `take`), as a
-/// read Vec<String> does (L-LG13), since reads of shared bytes cannot change one another.
+/// read Vec<String> does (L-LG13), since reads of shared bytes cannot change one another. GAPFIX-12 item 1
+/// (LMAPPLAN102-G1): `take` neighbours are allowed too, but then the entry is typed-only (`opt_string_typed_only`):
+/// safe Rust cannot pass a view into a buffer it also moves, a raw C caller could.
 pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
-    p.ty == "option<string>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none() && !o.take)
+    p.ty == "option<string>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none())
+}
+
+/// GAPFIX-12 item 1: a read `Option<String>` next to a `take` parameter has no raw C symbol.
+pub(crate) fn opt_string_typed_only(f: &Function) -> bool {
+    f.params.iter().any(|p| host_opt_string(f, p)) && f.params.iter().any(|o| o.take)
 }
 
 /// LG-MAP-L3 (LG16-L2): a read `HashMap<String, V>` entry parameter (V = i64 / bool / String) crosses as an R-6p-13

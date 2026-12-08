@@ -1,0 +1,7 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 item 6a guard (review point 6), one entry per file: a taken vector keeps the walk of every field, even
+// unread ones (the Unread rule covers read parameters only).
+pub struct R { s: String, t: String, k: bool }
+pub fn taken(take rows: Vec<R>) -> usize {
+  return len(rows);
+}

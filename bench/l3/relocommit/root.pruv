@@ -255,13 +255,6 @@ fn push_text(take out: Vec<String>, s: str) -> Vec<String> ! alloc {
   return vec_push::<String>(move out, copy_text(s));
 }
 
-fn push_index(take out: Vec<usize>, i: usize) -> Vec<usize> ! alloc {
-  if len(out) >= 1099511627775 {
-    return move out;
-  }
-  return vec_push::<usize>(move out, i);
-}
-
 // A path over 1 MB counts as outside / stays as it is (map_path's bound, relocrows README G1; README KD-4).
 fn mapped(from: str, to: str, path: str) -> String ! alloc {
   if len(from) > 1000000 || len(to) > 1000000 || len(path) > 1000000 {
@@ -316,11 +309,11 @@ pub fn inside_records(from: str, to: str, records: Vec<WtRec>) -> Inside ! alloc
   hold = push_text(move hold, to);
   let mut i: usize = 0;
   while i < len(records)
-    invariant i <= len(records)
+    invariant i <= len(records) && len(picked) <= i
     decreases len(records) - i
   {
     if inside(from, vec_get::<WtRec>(records, i)) {
-      picked = push_index(move picked, i);
+      picked = vec_push::<usize>(move picked, i);
       if live(vec_get::<WtRec>(records, i)) {
         hold = push_text(move hold, vec_get::<WtRec>(records, i).dir);
       }
@@ -384,14 +377,14 @@ pub fn first_archives(moves: Vec<Move>) -> Option<Vec<usize>> ! alloc {
   let mut keep: Vec<usize> = vec_new::<usize>();
   let mut i: usize = 0;
   while i < len(moves)
-    invariant i <= len(moves)
+    invariant i <= len(moves) && len(keep) <= i
     decreases len(moves) - i
   {
     if vec_get::<Move>(moves, i).conflict {
       return None;
     }
     if vec_get::<Move>(moves, i).on_disk {
-      keep = push_index(move keep, i);
+      keep = vec_push::<usize>(move keep, i);
     }
     i = i + 1;
   }
@@ -429,13 +422,13 @@ pub fn merge_archives(job_from: Vec<String>, again: Vec<Move>) -> Option<Vec<usi
   let mut keep: Vec<usize> = vec_new::<usize>();
   let mut i: usize = 0;
   while i < len(again)
-    invariant i <= len(again)
+    invariant i <= len(again) && len(keep) <= i
     decreases len(again) - i
   {
     if vec_get::<Move>(again, i).on_disk {
       let known: bool = has_text(job_from, vec_get::<Move>(again, i).from_dir) || kept_from(again, keep, vec_get::<Move>(again, i).from_dir);
       if !known {
-        keep = push_index(move keep, i);
+        keep = vec_push::<usize>(move keep, i);
       }
     }
     i = i + 1;
@@ -679,11 +672,11 @@ pub fn folders_within(from: str, folders: Vec<FolderRow>) -> Vec<usize> ! alloc 
   let mut out: Vec<usize> = vec_new::<usize>();
   let mut i: usize = 0;
   while i < len(folders)
-    invariant i <= len(folders)
+    invariant i <= len(folders) && len(out) <= i
     decreases len(folders) - i
   {
     if folder_within(from, vec_get::<FolderRow>(folders, i)) {
-      out = push_index(move out, i);
+      out = vec_push::<usize>(move out, i);
     }
     i = i + 1;
   }

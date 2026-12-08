@@ -1,0 +1,2 @@
+{"gen_absent": ["pruv_elem.from_dir.len()", "pruv_elem.to_dir.len()"],
+ "run": {"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["Some([0, 2]) None"]}}

@@ -571,6 +571,7 @@ must_reject|tests/must_reject/g10p_v_read_unconfirmed.pruv	1 case: obl=3 1	--inf
 must_reject|tests/must_reject/g10p_v_spawn_equal.pruv	1 case: obl=1 1	--infer=80c38bcfd78f
 must_reject|tests/must_reject/g10p_v_write_after_close.pruv	1 case: obl=2 1	--infer=dc7b1aaebd59
 must_reject|tests/must_reject/g10p_v_write_unconfirmed.pruv	1 case: obl=1 1	--infer=a2b8cb12ef40
+must_reject|tests/must_reject/g12_1_inout_vec_opt_string.pruv	1 case: obl=0 1	--infer=6523839d2d99
 must_reject|tests/must_reject/g1_array_of_struct.pruv	1 case: obl=0 1	--infer=65e84f23888f
 must_reject|tests/must_reject/g1_bad_variant_contract.pruv	1 case: obl=2 1	--infer=4fb057557b11
 must_reject|tests/must_reject/g1_call_requires.pruv	1 case: obl=2 1	--infer=d592c534958f

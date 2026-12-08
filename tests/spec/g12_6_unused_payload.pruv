@@ -1,0 +1,17 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 item 6 (GAPFIX11-P2, srvsetup kept_addresses, bench/l3/srvsetup/root.pruv:502-527): a String payload
+// bound by a match arm but never used gets no entry walk.
+pub enum JVal { Other, Bool(b: bool), Text(t: String), Int(n: i64) }
+pub struct JRow { v: JVal }
+fn is_text(row: JRow) -> bool {
+  match row.v { JVal::Text(t) => { return true; }, JVal::Other => { return false; }, JVal::Bool(b) => { return false; }, JVal::Int(n) => { return false; } }
+}
+pub fn kept(rows: Vec<JRow>) -> Vec<usize> ! alloc {
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(rows) invariant i <= len(rows) decreases len(rows) - i {
+    if is_text(vec_get::<JRow>(rows, i)) && len(out) < 1099511627775 { out = vec_push::<usize>(move out, i); }
+    i = i + 1;
+  }
+  return move out;
+}

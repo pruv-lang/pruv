@@ -27,6 +27,7 @@ pub mod codegen;
 pub mod diagnostic;
 pub mod dump;
 pub mod emit_common;
+mod elem_touch;
 pub mod fixed_prefix;
 pub mod foreign;
 pub mod foreign_codegen;

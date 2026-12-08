@@ -1,0 +1,2 @@
+{"backend": "llvm", "run": {"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "stdout_lines": ["f d Some(7) None"],
+  "ll_contains": ["@pruv_abi_merge_entry__typed("], "ll_absent": ["@pruv_abi_merge_entry("]}}

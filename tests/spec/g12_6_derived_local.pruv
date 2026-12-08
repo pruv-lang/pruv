@@ -1,0 +1,10 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 confirm audit 2: a local that executed code binds from `r` (here `n = len(r.a)`) and that only an assert
+// mentions keeps the walk of what executed code read to compute it (`a`), and nothing more: the never-read `b` has no
+// walk (the bound the assert relies on is the bound of `a`).
+pub struct R { a: String, b: String }
+pub fn f(r: R, pad: Vec<i64>) -> i64 {
+  let n: i64 = len(r.a);
+  assert n <= 1099511627776;
+  return n + len(pad);
+}

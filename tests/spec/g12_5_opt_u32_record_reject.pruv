@@ -1,0 +1,7 @@
+// spec: R-6e-33a reject
+// GAPFIX-12 item 5: only u64 / usize fields of an Option<S> result are full words; a u32 field still awaits P11
+pub struct AB { ahead: u64, behind: u32 }
+pub fn ahead_behind(code: i64) -> Option<AB> {
+  if code != 0 { return None; }
+  return Some(AB { ahead: 1, behind: 2 });
+}
