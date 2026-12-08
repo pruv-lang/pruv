@@ -19,7 +19,7 @@ Lair `c324aeda`의 `accounts-local.ts`에서 로컬 계정의 순수 계산을 �
 
 Hand Rust와 Pruv는 같은 순서로 계산한다. Hand Rust는 바이트를 `u8`, 위치를 `usize`로 다루며 바이트 순회에서 `i64`로 넓히지 않는다(LMAPHE-S1). rs/llvm의 레코드 벡터와 소유 문자열 변환은 하네스 경계에서 처리한다.
 
-`Vec<enum>` 매개변수 제약(RESULTS.txt s13) 때문에 `Vec<Server { product }>`를 받는다. rs/llvm에서 벡터 레코드 안의 `Option<enum>` 필드가 거부되므로 `Unknown`을 열거형 값으로 둔다(기록할 GAPS 행). `Vec<u32>` 결과 제약(s10) 때문에 `Vec<NameSuffix>`를 반환한다. `Vec<String>` 페이로드가 있는 열거형도 거부되므로 `local_choice`는 `Option<ChoiceError>`를 반환하고 `picked_models`를 별도로 호출한다.
+`Vec<enum>` 매개변수 제약(RESULTS.txt s13) 때문에 `Vec<Server { product }>`를 받는다. `Server.product`는 Hand Rust와 같은 `Option<LocalProduct>`이고 `None`이 Lair의 `product === undefined`다(LMAPRR-G1 닫힘, REPORT-2: rs/llvm에서도 벡터 레코드 안의 `Option<enum>` 필드가 `PruvOption`으로 건너간다). `Vec<u32>` 결과 제약(s10) 때문에 `Vec<NameSuffix>`를 반환한다. `Vec<String>` 페이로드가 있는 열거형도 거부되므로 `local_choice`는 `Option<ChoiceError>`를 반환하고 `picked_models`를 별도로 호출한다.
 
 ## KD
 
@@ -40,6 +40,11 @@ python3 bench/l3/localacct/run.py perf --rounds 3 --rss
 python3 bench/l3/localacct/run.py perf --backend llvm --cell scan_batch --lane pruv
 ```
 
-`cases`는 rs/rust와 rs/llvm 각각에서 Hand Rust 및 Pruv 출력을 Lair와 대조한다. `mutants`는 임시 복사본의 한 줄을 바꿔 rs/rust에서 증명 거부 또는 출력 차이를 센다. `perf`는 라운드 중앙값의 시간과 Rust 할당 횟수를 보고하며 `--rss`는 GNU `/usr/bin/time -v`의 최대 RSS를 출력한다. M 셀은 모델 입력 1–200줄, S 셀은 기존 이름 0–64개, 계정 0–200개 또는 스캔 주소 0–40개를 사용한다. `product_of`와 `row_status`는 작은 입력을 반복한다.
+`cases`는 rs/rust와 rs/llvm 각각에서 Hand Rust 및 Pruv 출력을 Lair와 대조한다. `mutants`는 임시 복사본의 한 줄을 바꿔 rs/rust에서 증명 거부 또는 출력 차이를 센다. `perf`는 라운드 중앙값의 시간과 Rust 할당 횟수를 보고하며 `--rss`는 GNU `/usr/bin/time -v`의 최대 RSS를 출력한다. M 셀은 모델 입력 1–200줄, S 셀은 기존 이름 0–64개, 서버 0–64개(`name_suffixes`), 계정 0–200개 또는 스캔 주소 0–40개를 사용한다. `product_of`와 `row_status`는 작은 입력을 반복한다.
 
 Hand 대비 1.0배를 넘는 셀의 비율은 소유자가 기록한다. 관련 GAPS 행은 LMAPKG-G1(`Vec<String>` 중복을 선형 검색), LMAPEK-P1, LMAPEN-P1(`Vec<String>` 매개변수 두 개), LMAPFA-G1(`Vec<String>` 요소는 직접 함수 인자로만 전달 가능해 `push_name` 및 `copy_of`를 사용하고 Hand에서도 같은 구조를 따름), LMAPBE-G1(URL 호스트), LMAPRB-P2다.
+
+REPORT-2 `name_suffixes` smoke (PC Linux WSL, --release, 7 rounds, hand / Pruv alternating, K=5 median): rs/rust 1.004x,
+rs/llvm 2.45x, allocations 1.0x, RSS equal or lower. The counters are `u32` as in hand Rust (with `i64` counters rs/rust
+was 1.91x). rs/llvm lays out each `Server` as `{ i1, { i64 } }` (16 B against Rust's 1 B niche `Option<LocalProduct>`)
+and compares tag and payload separately; GAPS REPORT2-P5.
