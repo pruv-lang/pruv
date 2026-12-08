@@ -486,20 +486,19 @@ pub fn has_agents_link(text: str, declaring_rel: str) -> bool ! alloc
     return false;
   }
   let fenced: String = outside_fences(text);
-  let visible: String = strip_code(string_to_str(fenced));
-  let t: str = string_to_str(visible);
+  let visible: String = strip_code(fenced);
   let mut i: i64 = 0;
-  while i < len(t)
-    invariant 0 <= i && i <= len(t)
-    invariant len(t) <= len(text)
-    decreases len(t) - i
+  while i < len(visible)
+    invariant 0 <= i && i <= len(visible)
+    invariant len(visible) <= len(text)
+    decreases len(visible) - i
   {
-    if t[i] == 64 && (i == 0 || before_ok(t[i - 1])) {
+    if visible[i] == 64 && (i == 0 || before_ok(visible[i - 1])) {
       let mut found: bool = false;
       if nested {
-        found = link_at(t, i + 1, "../");
+        found = link_at(visible, i + 1, "../");
       } else {
-        found = link_at(t, i + 1, "./") || link_at(t, i + 1, "");
+        found = link_at(visible, i + 1, "./") || link_at(visible, i + 1, "");
       }
       if found {
         return true;
