@@ -1,0 +1,8 @@
+// GAPFIX-14a stage 2c (R-6g9-21, S4a): host entries take a read `ref S` record (hand `pub fn plan(facts: &SlotFacts, n: i64)`)
+pub enum Kind { Plain, Key }
+pub struct SlotFacts { open: bool, kind: Kind, notes: i64 }
+pub struct Rec { name: String, tags: Vec<String>, n: i64 }
+pub fn plan(facts: ref SlotFacts, n: i64) -> i64 requires 0 <= n && n <= 100 && 0 <= facts.notes && facts.notes <= 100 {
+  match facts.kind { Kind::Plain => { return n + facts.notes; } Kind::Key => { if facts.open { return n * 2; } return n; } }
+}
+pub fn score(r: ref Rec) -> i64 requires 0 <= r.n && r.n <= 100 && len(r.name) <= 100 && len(r.tags) <= 100 { return r.n + len(r.name) * 10 + len(r.tags) * 100; }

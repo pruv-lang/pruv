@@ -2511,7 +2511,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
   non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
   `inout`, a field path, `host`, a scalar or another type); anything else, and any other borrowed type at an entry
-  (`ref [u16]`, `Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. The body follows R-6g-11:
+  (`Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. GAPFIX-14a S4d (LG-3, 2026-12-08): a
+  `ref [u16]` result is allowed the same way, its `from` list naming only direct read `[u16]` parameters (Rust
+  `pub fn clip16<'a>(s: &'a [u16], ..) -> &'a [u16]`; LLVM `{ ptr, len }` with `len` in u16 elements in the 16-byte out
+  slot, bindings `&'a [u16]`). Tests: [accept](tests/spec/g14a_s2b_u16_entry.pruv),
+  [runtime, non-zero start, empty, two sources, both backends](tests/runtime/g14a_2b_entry_u16_view.pruv),
+  [from a `[u8]` parameter](tests/spec/g14a_s2b_u16_from_u8.pruv), [from `inout`](tests/spec/g14a_s2b_u16_from_inout.pruv),
+  [outside the from list](tests/spec/g14a_s2b_u16_escape.pruv). The body follows R-6g-11:
   a result whose provenance is outside the `from` list is `type/borrow_escape`, a `str` cut not proved on a
   character boundary is `verify/utf8_boundary`, and a `[u8]` → `str` view not proved valid UTF-8 (for example by
   `requires utf8_valid_span(b, lo, hi)`) is `verify/utf8_invalid`. The Rust entry is
@@ -3951,6 +3957,13 @@ borrowed value is live.
   The LLVM shallow copy of a `ref S` local is sound because no write to the source (a field, a nested field, a
   buffer push, an `inout` pass) is accepted while `d` is live (SD-LANG-17, [field write](tests/must_reject/sdl17_ref_local_field_write.pruv),
   [buffer push](tests/must_reject/sdl17_ref_local_buf_push.pruv), [runtime](tests/runtime/sdl17_ref_local_buf.pruv)).
+  GAPFIX-14a S4a (2026-12-08): a root `pub` non-generic host entry may take a read `ref S` parameter too, plain or
+  owned record (hand `pub fn plan(facts: &SlotFacts, n: i64) -> i64`): Rust body, wrapper and the `--rust-bindings`
+  LLVM wrapper take `&S` (`&pruv_elements::S` in the bindings); the LLVM raw ABI passes the record as for `c: S`.
+  `inout` / `take` stay `type/borrow_signature`, and `raw_entries` "c" has no borrowed record form
+  (`codegen/unsupported_type`). Tests: [entry accept](tests/spec/g14a_s2c_entry_ref_plain.pruv),
+  [runtime, plain and owned records, both backends](tests/runtime/g14a_2c_entry_ref_record.pruv),
+  [entry inout](tests/spec/g14a_s2c_entry_ref_inout.pruv), [raw "c"](tests/spec/g14a_s2c_entry_ref_raw_c.pruv).
 - R-6g9-22 **Borrowed text keys.** A non-generic function may declare a local
   `HashMap<ref str, V>` with scalar values or a `HashSet<ref str>`.
   - **Operations.** Construct an empty table, reassign a map with
@@ -6481,19 +6494,6 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   [borrowed owned arm](tests/must_reject/p9_match_owned_borrow.pruv),
   [contract](tests/must_reject/p9_match_contract.pruv), [tuple pattern](tests/must_reject/p9_match_pattern.pruv),
   [binder scope](tests/must_reject/p9_match_binder_scope.pruv), [arm comma](tests/must_reject/p9_match_arm_comma.pruv).
-
-## 6x. Methods (P9b)
-```
-struct Counter { n: i64, step: i64 }
-
-impl Counter {
-    fn new(step: i64) -> Counter requires step >= 0 { return Counter { n: 0, step: step }; }
-    fn get(self) -> i64 { return self.n; }
-    fn bump(inout self) -> () requires self.n >= 0 && self.n <= 1000 && self.step >= 0 && self.step <= 100
-        ensures self.n == old(self).n + old(self).step { self.n = self.n + self.step; }
-    fn into_n(take self) -> i64 { return self.n; }
-}
-
 - R-6w-9 **View value `if` (GAPFIX-14a S3, 2026-12-08).** The value of `let s: ref str = ..` or `let x: ref [T] = ..`
   may be a value `if` whose arms are view values: a `str` / array parameter, a `ref` local, a `subview`, a `from`
   call, a String place (R-6d-3d), a string literal (for `ref str`) or a nested value `if` (hand
@@ -6509,6 +6509,19 @@ impl Counter {
   [root write while live](tests/spec/g14a_s2a_view_if_write_live.pruv),
   [temporary arm](tests/spec/g14a_s2a_view_if_temp_arm.pruv), [temporary arm, must_reject](tests/must_reject/g14a_mr10_value_if_temp_arm.pruv),
   [`ref S` arms](tests/spec/g14a_s2a_view_if_ref_struct.pruv), [argument position](tests/spec/g14a_s2a_view_if_param_pos.pruv).
+
+## 6x. Methods (P9b)
+```
+struct Counter { n: i64, step: i64 }
+
+impl Counter {
+    fn new(step: i64) -> Counter requires step >= 0 { return Counter { n: 0, step: step }; }
+    fn get(self) -> i64 { return self.n; }
+    fn bump(inout self) -> () requires self.n >= 0 && self.n <= 1000 && self.step >= 0 && self.step <= 100
+        ensures self.n == old(self).n + old(self).step { self.n = self.n + self.step; }
+    fn into_n(take self) -> i64 { return self.n; }
+}
+
 fn run(k: i64) -> i64 requires k >= 0 && k <= 50 { let mut c: Counter = Counter::new(k); c.bump(); return c.get(); }
 ```
 - R-6x-1 **Impl blocks.** `impl Name { fn .. }` at the top level declares functions of the struct or enum `Name` of the

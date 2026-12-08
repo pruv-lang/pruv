@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["[105, 106] true 0", "0 0", "[7] true"], "gen_contains": ["-> &'a [u16]"]}

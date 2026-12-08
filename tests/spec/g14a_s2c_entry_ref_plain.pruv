@@ -1,0 +1,8 @@
+// spec: R-6g9-21 accept
+// LMAPRG-G1 (GAPFIX-14a S4a): a host entry takes a read `ref S` of a plain record as `&S` (hand
+// `pub fn plan(facts: &SlotFacts, n: i64) -> i64`), where `facts: SlotFacts` would copy the record
+pub struct SlotFacts { open: bool, notes: i64 }
+pub fn plan(facts: ref SlotFacts, n: i64) -> i64 requires 0 <= n && n <= 100 && 0 <= facts.notes && facts.notes <= 100 {
+  if facts.open { return n + facts.notes; }
+  return n;
+}
