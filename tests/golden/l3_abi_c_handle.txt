@@ -1,8 +1,8 @@
 # golden l3_abi_c_handle.txt: check_c_handle: generated bindings / LLVM IR / Rust text per case
-c_handle|raw_entries=c/app	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=452a9775426d	rust-bindings=b3b870d00b05
-c_handle|raw_entries=c/app2	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=0974b115b099	rust-bindings=2cb577be912d
-c_handle|raw_entries=crate/app	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=452a9775426d	rust-bindings=03b9a81fdfdb
-c_handle|rust-backend raw_entries=c	1 case: rust-lib 1	rust-lib=876c4ace8521
-c_handle|rust-backend raw_entries=crate	1 case: rust-lib 1	rust-lib=0575638d0b12
-c_handle|two_programs/twoa	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=ddc60a95d03e	rust-bindings=11b8923842e8
-c_handle|two_programs/twob	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=3a4ac5aabe0f	rust-bindings=0620a065fd4f
+c_handle|raw_entries=c/app	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=a2d0339f8cce	rust-bindings=b3b870d00b05
+c_handle|raw_entries=c/app2	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=9e2ccb3888e9	rust-bindings=2cb577be912d
+c_handle|raw_entries=crate/app	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=a2d0339f8cce	rust-bindings=03b9a81fdfdb
+c_handle|rust-backend raw_entries=c	1 case: rust-lib 1	rust-lib=f76601000852
+c_handle|rust-backend raw_entries=crate	1 case: rust-lib 1	rust-lib=49f9d47dd448
+c_handle|two_programs/twoa	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=ddc60a95d03e	rust-bindings=dcac1f64edee
+c_handle|two_programs/twob	2 cases: llvm-ir 1, rust-bindings 1	llvm-ir=3a4ac5aabe0f	rust-bindings=e5650ffafbb5
