@@ -1,0 +1,29 @@
+// R-6f-23 (GAPFIX-11): Option<Vec<T>> entry results through the raw C entry and the typed Rust binding
+pub fn words(n: i64) -> Option<Vec<String>> ! alloc {
+  if n < 0 || n > 100 { return None; }
+  let mut v: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n && len(v) == i decreases n - i {
+    v = vec_push::<String>(move v, string_from("word"));
+    i = i + 1;
+  }
+  return Some(move v);
+}
+pub fn idx(n: i64) -> Option<Vec<usize>> ! alloc {
+  if n < 0 || n > 100 { return None; }
+  let mut v: Vec<usize> = vec_new::<usize>();
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n && len(v) == i decreases n - i {
+    v = vec_push::<usize>(move v, 18446744073709551615);
+    i = i + 1;
+  }
+  return Some(move v);
+}
+// the 32-byte result slot is compared with the owned buffer of a record argument (R-6f-23, overlap scan)
+pub struct Ids { ids: Vec<i64> }
+pub fn ids_head(r: Ids) -> Option<Vec<i64>> ! alloc {
+  if len(r.ids) == 0 { return None; }
+  let mut v: Vec<i64> = vec_new::<i64>();
+  v = vec_push::<i64>(move v, vec_get::<i64>(r.ids, 0));
+  return Some(move v);
+}

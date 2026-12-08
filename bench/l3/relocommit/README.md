@@ -15,7 +15,7 @@ prefix of `root.pruv` / `hand/relocommit.rs` (`is_sep` … `within_path`, `map_p
 | `inside_records(from, to, &[WtRec])` | `inside` filter of `commitRelocate` + the `holdAdmin` list | `Inside { records (indices), hold (texts) }` |
 | `map_worktrees(from, to, &[WtRec], picked)` | `mapWorktree` over the picked records | `Vec<WtMapped>` |
 | `settings_conflict(from, to, keys)` | the worktree settings key check | `bool` |
-| `first_archives(&[Move])` / `merge_archives(job_from, &[Move])` | the first archive pick / the merge after quiesce | `Picked { conflict, keep }` |
+| `first_archives(&[Move])` / `merge_archives(job_from, &[Move])` | the first archive pick / the merge after quiesce | `Option<Vec<usize>>` (None = conflict) |
 | `repair_groups(from, to, &[WtRec], picked, &[Unman])` | `repos` grouping + `repairRan` | `Repos { repos, repair_ran }` |
 | `repair_out(out)` | `result.failed?.out.trim().slice(0, 500)` | `String` |
 | `session_union(plan_ids, &[WtRec], picked)` | the `ids` set | `Vec<String>` |
@@ -27,8 +27,7 @@ prefix of `root.pruv` / `hand/relocommit.rs` (`is_sep` … `within_path`, `map_p
 Not ported (host): every `deps` call (`holdAdmin`, `worktreeRecords`, `vault`, `lstatSync`, `renameSync`, `rollbackArchives`,
 `removeJob`, `notify`), the database, the Git repair run, message texts. A record in a `Vec` cannot be changed in place
 (MAIN-RI1), so `repair_groups` builds the groups in two passes and results carry record indices (`sources`, `keep`, `records`)
-instead of copies. `Option<Vec<usize>>` and a bare `Vec<usize>` result are not entry shapes (LMAPPLAN100), so results are small
-records with a `Vec` field.
+instead of copies. The archive picks return `Option<Vec<usize>>` (R-6f-23, GAPFIX-11; was a `Picked { conflict, keep }` record).
 
 ## Known differences
 

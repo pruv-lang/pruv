@@ -1,0 +1,15 @@
+// R-6f-23 / R-6p-23 (GAPFIX-11): Option<Vec<u32>> as an internal record field; u32::MAX survives, None stays None
+struct Record { ids: Option<Vec<u32>> }
+fn mk(n: i64) -> Record ! alloc {
+  if n < 0 { return Record { ids: None }; }
+  let mut v: Vec<u32> = vec_new::<u32>();
+  v = vec_push::<u32>(move v, 4294967295);
+  return Record { ids: Some(move v) };
+}
+pub fn top(n: i64) -> i64 ! alloc {
+  let r: Record = mk(n);
+  match r.ids {
+    Some(v) => { if len(v) > 0 { return i64(vec_get::<u32>(v, 0)); } return 0 - 2; }
+    None => { return 0 - 1; }
+  }
+}

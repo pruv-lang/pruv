@@ -19,7 +19,7 @@ function, so it is ported here and judged against install.ts, not against `updch
 | `install_plan(&InstIn)` | `cmdInstall` verdict order | `InstPlan { bad, copy_tree, link_current, link_bin, action }` |
 | `valid_port(JVal, fallback)` | `validPort` | `u32` |
 | `default_fields(host_name)` / `normalize_fields(&RawIn, host_name)` | `defaultSettings` / `normalizeFields` | `Fields` |
-| `kept_addresses(is_array, &[JRow])` | `Array.isArray(..) ? ..filter(string) : []` | `Kept { rows }` (kept row indices) |
+| `kept_addresses(is_array, &[JRow])` | `Array.isArray(..) ? ..filter(string) : []` | `Vec<usize>` (kept row indices) |
 | `host_id_check(host_id, file_host_id)` | `HOST_ID.test` and the file id check | `Option<HostBad>` |
 | `default_host_name(host)` | `defaultHostName` | `String` |
 
@@ -52,7 +52,6 @@ The judge runs as linux with cwd `/`.
 * `Vec<JVal>` as a parameter is rejected: `JRow { v: JVal }` wrapper (GAPFIX7-B).
 * One payload-enum kind per record (LMAPPLAN99-G1): `RawIn` holds eight `JVal`s, `InstIn` holds `Cur` and `Bin` (both `String`
   payloads), accepted on both back ends.
-* An `Option<Vec<usize>>` / bare `Vec<usize>` result is rejected: `Kept { rows }`.
 * Tiny rs/llvm cells carry the call and allocation cost of LMAPJE-P1 / LMAPTW-P7.
 
 ## Run

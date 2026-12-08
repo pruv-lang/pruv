@@ -1,0 +1,3 @@
+enum DRef { Source(at: usize), Keep }
+fn g(d: DRef) -> bool ensures result { match d { DRef::Source(b) => { return b <= 9223372036854775807; } DRef::Keep => { return true; } } }
+pub fn main() -> () ! io { print(0); }

@@ -1365,7 +1365,7 @@ must_reject|tests/must_reject/lgaps9_views_subview_len.pruv	1 case: obl=5 1	--in
 must_reject|tests/must_reject/lgaps9_views_subview_sum.pruv	1 case: obl=5 1	--infer=38c14c9536a5
 must_reject|tests/must_reject/m12_09_cast.pruv	1 case: obl=1 1	--infer=7fed9dd0c02d
 must_reject|tests/must_reject/m12_09_mixed.pruv	1 case: obl=0 1	--infer=a58c9e4c943f
-must_reject|tests/must_reject/m12_09_u8_payload.pruv	1 case: obl=0 1	--infer=9c92d8802849
+must_reject|tests/must_reject/m12_09_u8_payload.pruv	1 case: obl=0 1	--infer=88faf5a942f7
 must_reject|tests/must_reject/m12_09_unguarded.pruv	1 case: obl=1 1	--infer=8026e4f06e23
 must_reject|tests/must_reject/p12a_inout_u8_entry.pruv	1 case: obl=0 1	--infer=cb8da9103c57
 must_reject|tests/must_reject/p12b_legacy_deferred.pruv	1 case: obl=0 1	--infer=0e73c13bc41f
@@ -1793,10 +1793,17 @@ must_reject|tests/must_reject/r6e_25_deque_scalar.pruv	1 case: obl=0 1	--infer=f
 must_reject|tests/must_reject/r6e_25_deque_second.pruv	1 case: obl=3 1	--infer=68e190898ff1
 must_reject|tests/must_reject/r6e_25_deque_shift_index.pruv	1 case: obl=2 1	--infer=e1bcb079be75
 must_reject|tests/must_reject/r6e_25_deque_vec.pruv	1 case: obl=0 1	--infer=3956d391ed19
+must_reject|tests/must_reject/r6e_33a_u32_payload.pruv	1 case: obl=0 1	--infer=d5a85a2af63b
+must_reject|tests/must_reject/r6e_33a_usize_top_bit.pruv	1 case: obl=2 1	--infer=e3f5372939ab
 must_reject|tests/must_reject/r6f_11_u16_option_result.pruv	1 case: obl=0 1	--infer=399b441bea12
 must_reject|tests/must_reject/r6f_12_inout_vec_string.pruv	1 case: obl=0 1	--infer=5ac3f6819d42
-must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	--infer=87e2c61265ef
+must_reject|tests/must_reject/r6f_12_option_vec_string.pruv	1 case: obl=0 1	--infer=58a90f36c5f6
 must_reject|tests/must_reject/r6f_16_option_vec_field.pruv	1 case: obl=0 1	--infer=03ef10492cb1
+must_reject|tests/must_reject/r6f_23_move_reuse.pruv	1 case: obl=0 1	--infer=e655d6e7313b
+must_reject|tests/must_reject/r6f_23_nested_option.pruv	1 case: obl=0 1	--infer=40123f16a166
+must_reject|tests/must_reject/r6f_23_read_param.pruv	1 case: obl=0 1	--infer=92bfcd6f3450
+must_reject|tests/must_reject/r6f_23_rematch.pruv	1 case: obl=0 1	--infer=564741e89312
+must_reject|tests/must_reject/r6f_23_vec_option_vec.pruv	1 case: obl=0 1	--infer=751aef43494b
 must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: obl=0 1	--infer=f805ae6c9df4
 must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	--infer=23a41c75f46c
 must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	--infer=8163f5fda385
@@ -2967,6 +2974,9 @@ runtime|tests/runtime/r6e_31e_field_match.pruv	1 case: obl=1 1	--infer=68924ac4f
 runtime|tests/runtime/r6e_31f_more_elems.pruv	1 case: obl=33 1	--infer=50a42025b3ec
 runtime|tests/runtime/r6e_31g_option_struct.pruv	1 case: obl=20 1	--infer=a61530c1b691
 runtime|tests/runtime/r6e_32b_from_deque.pruv	1 case: obl=18 1	--infer=0d13a32a5d0d
+runtime|tests/runtime/r6e_33a_usize_payload.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/r6f_23_opt_vec_result.pruv	1 case: obl=33 1	--infer=6b0b2f11878a
+runtime|tests/runtime/r6f_23_opt_wide_vec_field.pruv	1 case: obl=4 1	--infer=e55556d85d68
 runtime|tests/runtime/r6g4_6a_fixed_src.pruv	1 case: obl=80 1	--infer=9cfc0d67a0eb
 runtime|tests/runtime/r6g8_2d_boundary_string.pruv	1 case: obl=2 1	--infer=472163655296
 runtime|tests/runtime/r6g8_2d_boundary_take.pruv	1 case: obl=2 1	--infer=28b17353a8d6

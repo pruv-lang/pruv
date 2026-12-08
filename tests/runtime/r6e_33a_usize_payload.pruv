@@ -1,0 +1,7 @@
+// R-6e-33a (GAPFIX-11): usize and u64 enum payloads cross host entries on both back ends (P11 word ABI, full word)
+pub enum DRef { Source(at: usize), Keep }
+pub enum Counts { Progress(done: u64, total: u64), Idle }
+pub fn pick(n: usize) -> DRef { if n > 3 { return DRef::Source(n); } return DRef::Keep; }
+pub fn back(d: DRef) -> usize { match d { DRef::Source(b) => { return b; } DRef::Keep => { return 7; } } }
+pub fn counts(done: u64, total: u64) -> Counts { if total == 0 { return Counts::Idle; } return Counts::Progress(done, total); }
+pub fn total(c: Counts) -> u64 { match c { Counts::Progress(d, t) => { return t; } Counts::Idle => { return 0; } } }

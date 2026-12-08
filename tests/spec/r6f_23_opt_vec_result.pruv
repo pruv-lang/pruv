@@ -1,0 +1,20 @@
+// spec: R-6f-23 accept
+// GAPFIX-11 A1: an entry returns Option<Vec<String>> / Option<Vec<usize>>; a Pruv caller matches and moves the payload
+pub fn words(n: i64) -> Option<Vec<String>> ! alloc {
+  if n < 0 { return None; }
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_from("a"));
+  return Some(move v);
+}
+pub fn idx(n: i64) -> Option<Vec<usize>> ! alloc {
+  if n < 0 { return None; }
+  let mut v: Vec<usize> = vec_new::<usize>();
+  v = vec_push::<usize>(move v, 18446744073709551615);
+  return Some(move v);
+}
+pub fn count(n: i64) -> i64 ! alloc
+  ensures result >= 0 - 1
+{
+  let r: Option<Vec<usize>> = idx(n);
+  match r { Some(v) => { return len(v); } None => { return 0 - 1; } }
+}

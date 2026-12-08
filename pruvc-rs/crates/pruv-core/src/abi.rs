@@ -902,6 +902,9 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
         inouts.push(("%out".into(), words(tt, &f.ret)?.to_string(), 8));
     } else if host_descriptor(tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) {
         inouts.push(("%out".into(), "24".into(), 1));
+    } else if let Some(size) = crate::llvmgen::host_string_sum(&f.ret) {
+        // R-6f-8 / R-6f-23: the tagged result slot is compared with every owned region of the record arguments
+        inouts.push(("%out".into(), size.to_string(), 1));
     }
     // Each phase walk of one root defines nothing used outside it, so a TYPED block joins straight-line code
     // (abi_of_target adds a branch where a dropped block leaves two labels in a row).

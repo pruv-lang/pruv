@@ -1,0 +1,15 @@
+// spec: R-6f-23 accept
+// R-6p-23 admits Option<Vec<w>> as an internal record field too (like R-6e-31 Option<Vec<i64>>); u32::MAX survives
+struct Record { ids: Option<Vec<u32>> }
+fn mk(n: i64) -> Record ! alloc {
+  if n < 0 { return Record { ids: None }; }
+  let mut v: Vec<u32> = vec_new::<u32>();
+  v = vec_push::<u32>(move v, 4294967295);
+  return Record { ids: Some(move v) };
+}
+pub fn main() -> () ! io, alloc {
+  let r: Record = mk(1);
+  match r.ids { Some(v) => { print(len(v)); if len(v) > 0 { print(vec_get::<u32>(v, 0)); } } None => { print(0); } }
+  let e: Record = mk(0 - 1);
+  match e.ids { Some(v) => { print(len(v)); } None => { print(7); } }
+}

@@ -30,6 +30,7 @@ Names and argument order follow `abi_of` in `pruvc/llvmgen.py` (lines 1214–128
 ## Wide integer ABI
 
 Run `python3 tests/abi/check_wide_int.py --pruvc PATH` for the R-6p-23 C and Rust callers. The `abi_wide_int` stage runs the same check.
+Run `python3 tests/abi/check_opt_vec_result.py --pruvc PATH` for the R-6f-23 `Option<Vec<T>>` result C and Rust callers. The `abi_opt_vec_result` stage runs the same check.
 
 ## Runtime v2 link test
 `check_runtime_v2.py [--pruvc PATH]` actually links the 6 cases of G2 A4 (`docs/G2_A4_IMPL.md` §6) on the host target:

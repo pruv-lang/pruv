@@ -1786,9 +1786,15 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 /// L-LG11: an entry result with an owned String in the Some / Ok slot leaves through the out pointer as a tagged
 /// descriptor; the value is the C size in bytes (tag words, the R-6p-13 String descriptor, the i64 error word).
 pub(crate) fn host_string_sum(t: &str) -> Option<usize> {
-    if t == "option<string>" { return Some(32); }
+    // R-6f-23 (GAPFIX-11): an `Option<Vec<T>>` result uses the same 32-byte tagged descriptor (tag word, descriptor)
+    if t == "option<string>" || host_opt_vec_ret(t) { return Some(32); }
     if !t.starts_with("result<") || g_error(t) != "i64" { return None; }
     match g_arg(t) { "string" => Some(40), "option<string>" => Some(48), _ => None }
+}
+
+/// R-6f-23 (GAPFIX-11): an `Option<Vec<T>>` entry result, T = String, i64, bool or a wide integer (R-6p-23).
+pub(crate) fn host_opt_vec_ret(t: &str) -> bool {
+    host_option_payload(t).is_some_and(|v| t != "option" && (v == "vec<string>" || crate::gtype::key_is_scalar_vec(v)))
 }
 
 /// L-LG11: the result is `Result<Option<String>, i64>` (the Some flag word sits before the descriptor).
@@ -14640,7 +14646,8 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         && (host || !std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|t| wide_option(t) || host_vec_struct(tt, t).is_some() || host_enum(tt, t).is_some() || host_tuple(tt, t).is_some() || host_record_result(tt, t).is_some()))
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
-        && (host || !host_vec_string_ret(f) && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
+        // R-6f-23 (GAPFIX-11): the `Option<Vec<T>>` result out convention, too (a legacy internal fn stays internal)
+        && (host || !host_vec_string_ret(f) && !host_opt_vec_ret(&f.ret) && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
         && (!has_take_array(f) || host && host_take_bytes(f))
         // GAPFIX-2: a borrowed view result crosses the host boundary only at an explicit-mode host entry (R-6f-7)
         && (host || !f.borrowed_result)

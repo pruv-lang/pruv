@@ -76,12 +76,20 @@ pub(crate) fn has_narrow_scalar_sig(f: &Function, tt: &TypeTable) -> bool {
 pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool {
     fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>) -> bool {
         if crate::llvmgen::sealed_record(tt, ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(ty)).is_some() || crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() || crate::llvmgen::host_record_result(tt, ty).is_some() { return false; }
-        if crate::llvmgen::wide_option(ty) || crate::gtype::key_is_scalar_vec(ty) { return false; }
+        // R-6f-23 (GAPFIX-11): so is an `Option<Vec<w>>` result (tagged descriptor of the scalar Vec)
+        if crate::llvmgen::wide_option(ty) || crate::gtype::key_is_scalar_vec(ty) || crate::llvmgen::host_opt_vec_ret(ty) { return false; }
         if let Some(width) = crate::intwidth::of(ty) {
             return width.is_char();
         }
         if let Some(TypeDecl::Struct(s)) = tt.decl(ty) {
             return seen.insert(ty.into()) && s.fields.iter().any(|field| unsupported(&field.ty, tt, seen));
+        }
+        // R-6e-33a (GAPFIX-11): a value-enum payload of u64 / usize is one full word of the P11 word ABI (the
+        // bindings convert with `as`, every bit pattern is a valid value); other narrow payloads still need P11
+        // (any other payload keeps the old whole-type narrow scan: a `u8` inside a tuple payload stays out)
+        if let Some(TypeDecl::Enum(e)) = tt.decl(ty) {
+            return e.variants.iter().flat_map(|v| &v.fields)
+                .any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
         }
         has_narrow(tt, ty, &mut Default::default(), true)
     }

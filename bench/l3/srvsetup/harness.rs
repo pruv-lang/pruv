@@ -235,7 +235,7 @@ macro_rules! lane {
                 "K" => {
                     let arr = flag(&mut p);
                     let rows = $conv::vec(rows(&mut p, |p| rec::JRow { v: jv(p) }));
-                    run!(n, $api::kept_addresses(black_box(arr), bb(&rows)), |v| idxs(v.rows.as_slice()))
+                    run!(n, $api::kept_addresses(black_box(arr), bb(&rows)), |v| idxs(v.as_slice()))
                 }
                 "C" => {
                     let id = s(&mut p);

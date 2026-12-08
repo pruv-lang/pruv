@@ -281,28 +281,26 @@ pub fn settings_conflict(from: &str, to: &str, keys: &[String]) -> bool {
 }
 
 pub struct Move { pub from_dir: String, pub to_dir: String, pub on_disk: bool, pub conflict: bool }
-pub struct Picked { pub conflict: bool, pub keep: Vec<usize> }
-
-/// The first archive pick: any conflict rejects; else the moves that exist on disk become the job's archives.
-pub fn first_archives(moves: &[Move]) -> Picked {
+/// The first archive pick: any conflict rejects (None); else the moves that exist on disk become the job's archives.
+pub fn first_archives(moves: &[Move]) -> Option<Vec<usize>> {
     let mut keep: Vec<usize> = Vec::new();
     for (i, mv) in moves.iter().enumerate() {
         if mv.conflict {
-            return Picked { conflict: true, keep: Vec::new() };
+            return None;
         }
         if mv.on_disk {
             keep.push(i);
         }
     }
-    Picked { conflict: false, keep }
+    Some(keep)
 }
 
-/// The archive merge after quiesce: any conflict rejects; else the existing moves whose old dir is not yet in the job
+/// The archive merge after quiesce: any conflict rejects (None); else the existing moves whose old dir is not yet in the job
 /// (nor kept earlier in this pass) are appended in order.
-pub fn merge_archives(job_from: &[String], again: &[Move]) -> Picked {
+pub fn merge_archives(job_from: &[String], again: &[Move]) -> Option<Vec<usize>> {
     for mv in again {
         if mv.conflict {
-            return Picked { conflict: true, keep: Vec::new() };
+            return None;
         }
     }
     let mut keep: Vec<usize> = Vec::new();
@@ -329,7 +327,7 @@ pub fn merge_archives(job_from: &[String], again: &[Move]) -> Picked {
             keep.push(i);
         }
     }
-    Picked { conflict: false, keep }
+    Some(keep)
 }
 
 pub struct Unman { pub root: String, pub path: String }

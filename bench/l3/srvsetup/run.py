@@ -541,7 +541,7 @@ MUTANTS = {
     'is_true_flip': ('fn is_true(v: JVal) -> bool\n{\n  match v {\n    JVal::Bool(b) => { return b; },', 'fn is_true(v: JVal) -> bool\n{\n  match v {\n    JVal::Bool(b) => { return !b; },'),
     'name_blank_kept': ('if len(tr) == 0 { return string_from(host_name); }', ''),
     'via_proxy': ('if string_eq(t, "proxy") { return Via::Proxy; }', ''),
-    'kept_arr_ignored': ('if !addresses_arr { return Kept { rows: move kept }; }', ''),
+    'kept_arr_ignored': ('if !addresses_arr { return move kept; }', ''),
     'kept_text_only': ('fn row_is_text(row: JRow) -> bool\n{\n  match row.v {\n    JVal::Text(t) => { return true; },', 'fn row_is_text(row: JRow) -> bool\n{\n  match row.v {\n    JVal::Text(t) => { return false; },'),
     'hostid_len': ('if len(t) != 36 { return false; }', 'if len(t) != 35 { return false; }'),
     'hostid_dash': ('if i == 8 || i == 13 || i == 18 || i == 23 {', 'if i == 8 || i == 13 || i == 18 {'),
@@ -611,6 +611,7 @@ def perf_cells():
         ('absolute_flag', {'k': 'A', 'flag': {'kind': 2, 'text': '/a/./b/../c'}, 'fallback': '/x'}, 100000),
         ('normalize_tiny', {'k': 'F', 'tokens': ['b1', 't' + ' Lair host '.encode().hex(), 'b1', 'i2000', 'b1', 'i47882', 't' + b'proxy'.hex(), 'b1'], 'name': 'mac'}, 50000),
         ('kept_M', {'k': 'K', 'arr': True, 'rows': ['o' if x is None else 't' + x.encode().hex() for x in rows]}, 100),
+        ('kept_L', {'k': 'K', 'arr': True, 'rows': ['o' if x is None else 't' + x.encode().hex() for x in rows * 10]}, 10),  # GAPFIX-11
         ('host_id_tiny', {'k': 'C', 'id': '0123ABCD-4567-89ef-0123-456789abcdef', 'file': '0123abcd-4567-89ef-0123-456789abcdef'}, 200000),
         ('host_name_tiny', {'k': 'X', 'host': 'some-machine.local'}, 100000),
     ]
