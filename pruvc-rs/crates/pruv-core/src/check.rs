@@ -10807,9 +10807,7 @@ impl Checker {
             }
             // L3-10: eq_range(a: [T], i, b: [T], j, n) -> bool, code only, T an integer element type
             "eq_range" => {
-                if c {
-                    return Err(terr(line, col, "effect_in_contract", "eq_range is not allowed in contracts", ""));
-                }
+                // R-6-2f (GAPFIX-14b S3): in a contract it means forall k in 0..n: a[i+k] == b[j+k]
                 arity(5)?;
                 // 4.3f-S (R-6b-4): byte operands, each `[u8]` or `str` (UTF-8 bytes, hand Rust `as_bytes()`),
                 // may mix; a string literal is borrowed as its static bytes (no alloc), as in find_byte.
@@ -11772,7 +11770,7 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
         Expr::Call(c) => {
             // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
             if checker.funcs.contains_key(&c.name) || c.name == "len" || is_bit_builtin(&c.name)
-                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq" | "str_cmp" | "div_euclid" | "rem_euclid")
+                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq" | "str_cmp" | "div_euclid" | "rem_euclid" | "eq_range")
                 || crate::intwidth::of(&c.name).is_some_and(|w| !w.is_char()) {
                 c.args.iter().enumerate().find_map(|(i, a)| {
                     let literal_bytes = matches!(a, Expr::StrLit(_)) && checker.funcs.get(&c.name).is_some_and(|f| {
@@ -12903,11 +12901,12 @@ mod tests {
 
     // L3-10: eq_range
     #[test]
-    fn eq_range_rejected_in_contracts() {
-        let e = run("fn f(a: [u8], b: [u8]) -> bool requires eq_range(a, 0, b, 0, 1) { return true; }").unwrap_err();
-        assert_eq!(e.message, "eq_range is not allowed in contracts");
-        let e = run("fn f(a: [u8], b: [u8]) -> bool ensures eq_range(a, 0, b, 0, 1) { return true; }").unwrap_err();
-        assert_eq!(e.message, "eq_range is not allowed in contracts");
+    fn eq_range_typed_in_contracts() {
+        // R-6-2f (GAPFIX-14b S3): eq_range types in contracts; its bounds are verify/contract_domain
+        assert!(run("fn f(a: [u8], b: [u8]) -> bool requires eq_range(a, 0, b, 0, 1) { return true; }").is_ok());
+        assert!(run("fn f(a: [u8], b: [u8]) -> bool ensures eq_range(a, 0, b, 0, 1) { return true; }").is_ok());
+        let e = run("fn f(a: [u8], b: [i64]) -> bool requires eq_range(a, 0, b, 0, 1) { return true; }").unwrap_err();
+        assert_eq!(e.code, "type_mismatch");
     }
 
     // L3-10: eq_range

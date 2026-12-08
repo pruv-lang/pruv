@@ -1,0 +1,8 @@
+// spec: R-6-2f accept
+// GAPFIX-14b S3 (review A11): eq_range behind a false antecedent is never reached
+fn same(a: str, b: str, n: i64) -> bool
+  requires 0 <= n && n <= len(a)
+  ensures result ==> eq_range(a, 0, b, 0, n)
+{
+  return false;
+}

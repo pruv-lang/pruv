@@ -11841,6 +11841,54 @@ impl<'a> FnGen<'a> {
                     let cmp = self.str_cmp(&pa, &na, &pb, &nb)?;
                     return Ok(V::new(Kind::I128, self.op(format!("sext i64 {cmp} to i128"))?));
                 }
+                if n == "eq_range" {
+                    // R-6-2f (GAPFIX-14b S3): a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
+                    // undefined, as the contract domain says
+                    let size = |e: &Expr| match expr_ty(e).as_deref() {
+                        Some("array_u8" | "str" | "string") | None => Some(1usize),
+                        Some("array_u16") => Some(2),
+                        Some("array" | "array_i64") => Some(8),
+                        _ => None,
+                    };
+                    let sb = size(arg(a, 2)?);
+                    let sz = size(arg(a, 0)?).filter(|z| Some(*z) == sb)
+                        .ok_or_else(|| format!("llvmgen: unsupported expression in requires: {:?}", e))?;
+                    let (pa, la) = self.ctext(arg(a, 0)?)?;
+                    let iv = self.cev(arg(a, 1)?)?;
+                    let (pb, lb) = self.ctext(arg(a, 2)?)?;
+                    let jv = self.cev(arg(a, 3)?)?;
+                    let nv = self.cev(arg(a, 4)?)?;
+                    let la = self.op(format!("sext i64 {la} to i128"))?;
+                    let lb = self.op(format!("sext i64 {lb} to i128"))?;
+                    let ie = self.op(format!("add i128 {}, {}", iv.a, nv.a))?;
+                    let je = self.op(format!("add i128 {}, {}", jv.a, nv.a))?;
+                    let mut ok = self.op(format!("icmp sge i128 {}, 0", iv.a))?;
+                    for c in [format!("icmp sge i128 {}, 0", jv.a), format!("icmp sge i128 {}, 0", nv.a),
+                              format!("icmp sle i128 {ie}, {la}"), format!("icmp sle i128 {je}, {lb}")] {
+                        let t = self.op(c)?;
+                        ok = self.op(format!("and i1 {ok}, {t}"))?;
+                    }
+                    self.guard(&ok, und("eq_range outside its operands".to_string()), false)?;
+                    let i64v = self.op(format!("trunc i128 {} to i64", iv.a))?;
+                    let j64v = self.op(format!("trunc i128 {} to i64", jv.a))?;
+                    let n64v = self.op(format!("trunc i128 {} to i64", nv.a))?;
+                    let ty = match sz { 1 => "i8", 2 => "i16", _ => "i64" };
+                    let qa = self.op(format!("getelementptr inbounds {ty}, ptr {pa}, i64 {i64v}"))?;
+                    let qb = self.op(format!("getelementptr inbounds {ty}, ptr {pb}, i64 {j64v}"))?;
+                    // an empty range is equal; an empty buffer may have a null data pointer (memcmp(null, null, 0) is UB)
+                    let pre = self.cur.clone();
+                    let lmem = self.label("ceqr.mem");
+                    let ljoin = self.label("ceqr.join");
+                    let empty = self.op(format!("icmp eq i64 {n64v}, 0"))?;
+                    self.condbr(&empty, &ljoin, &lmem)?;
+                    self.place(&lmem);
+                    let r = self.eqr_mem(&qa, &qb, &n64v, sz)?;
+                    let lend = self.cur.clone();
+                    self.br(&ljoin)?;
+                    self.place(&ljoin);
+                    let v = self.op(format!("phi i1 [ true, %{pre} ], [ {r}, %{lend} ]"))?;
+                    return Ok(V::new(Kind::I1, v));
+                }
                 if n == "string_eq" {
                     // LGCF-L2 (R-6-2c): byte equality of two texts, as the body's string_eq
                     let (pa, la) = self.ctext(arg(a, 0)?)?;

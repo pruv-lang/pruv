@@ -172,8 +172,8 @@ it can never be silently dropped.
   `lgaps18_word_mask_partial` (a mask without one high bit), `lgaps18_word_mask_stale` (a write after the load).
 - `eq_range(a, i, b, j, n)`: `a` and `b` of one type, `[i64]`, `[u8]` or `[u16]` (R-6p-4), or each a byte operand, `[u8]`,
   `str` or a string literal, mixed freely (R-6b-4) (else `type_mismatch`); `i, j, n: i64`; a
-  `bool`, true iff `a[i+k] == b[j+k]` for every `k` in `0..n` (true for `n == 0`). Code only (`effect_in_contract` in a
-  contract), name reserved. The verifier must prove, in this order, `0 <= i`, `0 <= j`, `0 <= n`, `i + n <= len(a)`,
+  `bool`, true iff `a[i+k] == b[j+k]` for every `k` in `0..n` (true for `n == 0`). In a contract it is
+  R-6-2f (until GAPFIX-14b `effect_in_contract`); the name is reserved. The verifier must prove, in this order, `0 <= i`, `0 <= j`, `0 <= n`, `i + n <= len(a)`,
   `j + n <= len(b)` (`verify` error `index_oob`). It then knows the result exactly: `r == forall k in 0..n: a[i+k] ==
   b[j+k]`, over the array values at the call (later writes do not change `r`). Both backends evaluate the five
   arguments once each, in source order. The Rust backend compares the two slices in one call; the LLVM backend
@@ -348,6 +348,18 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [zero divisor](tests/spec/g14b_1c_euclid_zero_divisor.pruv), [in a contract](tests/spec/r6p_5c_in_contract.pruv),
     [pred body](tests/spec/r6p_5c_pred_body.pruv), [runtime Euclidean](tests/runtime/g14b_rt_euclid_requires.pruv),
     [runtime callee requires](tests/runtime/g14b_rt_callee_requires.pruv).
+  - R-6-2f **`eq_range` in contracts** (GAPFIX-14b S3, 2026-12-09; LG-2, LMAPJU-E1, LMAPBX-A1). In a contract and in
+    an expanded body `eq_range(a, i, b, j, n)` means `forall k in 0..n: a[i+k] == b[j+k]` with a fresh binder (no
+    fresh symbol, so it may sit under a negation or a quantifier without capturing the user's binder). Its domain,
+    left to right, is the code obligation list as `verify/contract_domain`: `0 <= i`, `0 <= j`, `0 <= n`,
+    `i + n <= len(a)`, `j + n <= len(b)` (a zero length still needs its start inside). Operand rules are those of code
+    (R-6b-4). Code calls keep their exact fact, so `ensures result == eq_range(..)` proves by equality. Run-time
+    requires compare the two ranges (Rust slice `==`, LLVM `memcmp`, an empty range is equal) and stop with
+    `pruv: requires undefined: eq_range outside its operands` under `--no-verify`. Tests:
+    [accept](tests/spec/g14b_3_eq_range_contract.pruv), [zero length](tests/spec/g14b_3_eq_range_zero_ok.pruv),
+    [unreached](tests/spec/g14b_3_eq_range_guarded_ok.pruv), [start out](tests/spec/g14b_3_eq_range_oob.pruv),
+    [binder](tests/spec/g14b_3_eq_range_binder.pruv), [runtime](tests/runtime/g14b_rt_eq_range_requires.pruv),
+    [runtime undefined](tests/runtime/g14b_rt_eq_range_undefined.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
@@ -6281,6 +6293,13 @@ variants (R-6u-5).
   [irrefutable](tests/must_reject/p8_while_let_irrefutable.pruv),
   [borrowed target](tests/must_reject/p8_borrow_target_while.pruv),
   [mutable None](tests/must_reject/p8_while_let_mut_none.pruv).
+- R-6u-5a **Measure guarded by the head (GAPFIX-14b S4, 2026-12-09; REPORT2-G1).** When `e` is pure (a name or a
+  field path of one), the domain of `D` (for example `some_val(parent)` in `decreases i64(some_val(parent))`) and
+  `D >= 0` are proved only under "`e` matches `P`" at the head, and the back-edge decrease `D_next < D_start` only
+  under "`e` matches `P`" on the back-edge state (`is_some(p)` for `Some(x) = p`, the variant test for an enum
+  pattern): an edge whose next head fails ends the loop. Invariants are proved on every edge as before. Any other
+  `e` (a call such as `vec_pop(inout s)`) keeps the unguarded rule above. Tests:
+  [accept](tests/spec/g14b_4_while_let_payload.pruv), [not decreasing](tests/spec/g14b_4_while_let_not_decreasing.pruv).
 
 - R-6u-6 **Wildcard, literal and nested patterns (P9a-6).** In a `match` statement and a value `match` (R-6w-5) an
   arm may be `_ =>` (every value), and a payload position may hold, besides a binder or a tuple pattern (R-6u-1), `_`,

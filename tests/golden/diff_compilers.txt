@@ -1118,7 +1118,7 @@ must_reject|must_reject/l3_cx_assert_reason.pruv	2 cases: exit 2	llvm=6078119b7e
 must_reject|must_reject/l3_cx_branch_meaning.pruv	2 cases: exit 2	llvm=8052f8fa40c8	rust=8052f8fa40c8
 must_reject|must_reject/l3_cx_branch_no_return.pruv	2 cases: exit 2	llvm=3eb184faa0a1	rust=3eb184faa0a1
 must_reject|must_reject/l3_cx_caller_pre.pruv	2 cases: exit 2	llvm=8052f8fa40c8	rust=8052f8fa40c8
-must_reject|must_reject/l3_cx_calls_eq_range.pruv	2 cases: exit 2	llvm=fe44694bf089	rust=fe44694bf089
+must_reject|must_reject/l3_cx_calls_eq_range.pruv	2 cases: exit 2	llvm=9fdc14d65f00	rust=9fdc14d65f00
 must_reject|must_reject/l3_cx_cost.pruv	2 cases: exit 2	llvm=c13eb753ba93	rust=c13eb753ba93
 must_reject|must_reject/l3_cx_cost_call.pruv	2 cases: exit 2	llvm=6af12468e1ca	rust=6af12468e1ca
 must_reject|must_reject/l3_cx_decreases.pruv	2 cases: exit 2	llvm=67f76820fba8	rust=67f76820fba8
@@ -1152,7 +1152,7 @@ must_reject|must_reject/l3_cx_unknown.pruv	2 cases: exit 2	llvm=58bda59d9dce	rus
 must_reject|must_reject/l3_cx_while.pruv	2 cases: exit 2	llvm=c2d077de8561	rust=c2d077de8561
 must_reject|must_reject/l3_eq_range_alias_shift.pruv	2 cases: exit 2	llvm=055596a0449c	rust=055596a0449c
 must_reject|must_reject/l3_eq_range_bool.pruv	2 cases: exit 2	llvm=7a6011839499	rust=7a6011839499
-must_reject|must_reject/l3_eq_range_contract.pruv	2 cases: exit 2	llvm=69c8fb81838b	rust=69c8fb81838b
+must_reject|must_reject/l3_eq_range_contract.pruv	2 cases: exit 2	llvm=2ff28ab416a8	rust=2ff28ab416a8
 must_reject|must_reject/l3_eq_range_empty_false.pruv	2 cases: exit 2	llvm=7c5b614c4f8d	rust=7c5b614c4f8d
 must_reject|must_reject/l3_eq_range_false_true.pruv	2 cases: exit 2	llvm=f078553279e7	rust=f078553279e7
 must_reject|must_reject/l3_eq_range_frame.pruv	2 cases: exit 2	llvm=12f5f6a50888	rust=12f5f6a50888
@@ -2757,6 +2757,9 @@ runtime|runtime/g14a_2c_entry_ref_record [default]	2 cases: exit 2	llvm=4bfe1f1e
 runtime|runtime/g14a_2d_audit2 [--no-verify]	2 cases: exit 2	llvm=14088189698e	rust=dcda8376018d
 runtime|runtime/g14a_2d_audit2 [default]	2 cases: exit 2	llvm=e501955b17cc	rust=7743a68c7131
 runtime|runtime/g14b_rt_callee_requires [--no-verify]	2 cases: exit 2	llvm=194e51139763	rust=4e014fe3d20f
+runtime|runtime/g14b_rt_eq_range_requires [--no-verify]	2 cases: exit 2	llvm=7e807e25753e	rust=9cec475fa569
+runtime|runtime/g14b_rt_eq_range_requires [default]	2 cases: exit 2	llvm=c347ae769f10	rust=c59e595c24d6
+runtime|runtime/g14b_rt_eq_range_undefined [--no-verify]	2 cases: exit 2	llvm=3faf9f4fc246	rust=389a8a4e14df
 runtime|runtime/g14b_rt_euclid_requires [--no-verify]	2 cases: exit 2	llvm=c92a7118be86	rust=209f8fdc853e
 runtime|runtime/g14b_rt_narrow_cast_requires [--no-verify]	2 cases: exit 2	llvm=862022d0ae66	rust=e62020ca20f2
 runtime|runtime/g14b_rt_value_if_requires [--no-verify]	2 cases: exit 2	llvm=21889180e057	rust=eb5072df4cb3

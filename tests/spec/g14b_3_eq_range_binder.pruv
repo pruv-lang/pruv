@@ -1,0 +1,8 @@
+// spec: R-6-2f reject
+// GAPFIX-14b S3 (review A12): the quantifier binder k must not be captured by eq_range's inner offset
+fn f(a: str) -> bool
+  requires string_eq(a, "ab")
+  ensures forall k in 0..2: eq_range(a, k, "a", 0, 1)
+{
+  return true;
+}

@@ -4029,6 +4029,23 @@ pruv_hi <= (pruv_b.len() as i128) && \
                         b, lo, hi
                     ));
                 }
+                if n == "eq_range" {
+                    // R-6-2f (GAPFIX-14b S3): a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
+                    // undefined, as the contract domain says
+                    let bytes = |e: &Expr| matches!(expr_ty(e).as_deref(), Some("array_u8" | "str" | "string")) || matches!(e, Expr::StrLit(_));
+                    let (l, r) = if bytes(arg(a, 0)?) || bytes(arg(a, 2)?) {
+                        (self.ctext_operand(arg(a, 0)?, true)?, self.ctext_operand(arg(a, 2)?, true)?)
+                    } else {
+                        (format!("&({})[..]", self.carr(arg(a, 0)?)?), format!("&({})[..]", self.carr(arg(a, 2)?)?))
+                    };
+                    let (i, j, m) = (self.c(arg(a, 1)?)?, self.c(arg(a, 3)?)?, self.c(arg(a, 4)?)?);
+                    return Ok(format!(
+                        "match ({l}, {i}, {r}, {j}, {m}) {{ (pruv_a, pruv_i, pruv_b, pruv_j, pruv_n) => {{ \
+if pruv_i < 0 || pruv_j < 0 || pruv_n < 0 || pruv_i + pruv_n > (pruv_a.len() as i128) || pruv_j + pruv_n > (pruv_b.len() as i128) \
+{{ pruv_ud(\"eq_range outside its operands\") }} \
+pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usize)..((pruv_j + pruv_n) as usize)] }} }}"
+                    ));
+                }
                 if matches!(n, "str_cmp" | "string_eq") {
                     let bytes = n == "string_eq" || byte_comparison(x);
                     let lhs = self.ctext_operand(arg(a, 0)?, bytes)?;
