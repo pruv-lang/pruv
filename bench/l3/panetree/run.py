@@ -246,6 +246,24 @@ def gen_cases():
                 for gap in [0, 1]:
                     cases.append({'k': 'GT', 'tree': S(d, L('a'), L('b')), 'n': 'n', 'w': 480 * 2 - 0 + e - 0.0 if False else base_w * 2 - e, 'h': base_h * 2 - e, 'gap': gap})
                     cases.append({'k': 'LF', 'tree': S(d, L('a'), L('b')), 'w': base_w - e, 'h': base_h - e, 'gap': gap})
+    # survivor kills (found by a brute-force of the Lair TS against edited copies; see NOTES.md):
+    # fits eps 1e-3 (smallest width a hair under 240), grow without the new-line fallback, grow usable bound `>= 0` (line leaf width exactly 0, before.width ~5e-7)
+    cases.append({"k": "GT", "tree": {"t": "s", "d": "v", "s": 0.3, "a": {"t": "l", "id": "p0"}, "b": {"t": "l", "id": "p1"}}, "n": "new", "w": 479.9992, "h": 239, "gap": 0})
+    cases.append({"k": "GT", "tree": {"t": "l", "id": "p0"}, "n": "new", "w": 479.9991, "h": 42.841578917097614, "gap": 0})
+    cases.append({"k": "GT", "tree": {"t": "s", "d": "v", "s": 0.3336461326486554, "a": {"t": "s", "d": "v", "s": 0.5, "a": {"t": "l", "id": "p0"}, "b": {"t": "l", "id": "p1"}}, "b": {"t": "s", "d": "v", "s": 0.5, "a": {"t": "l", "id": "p2"}, "b": {"t": "l", "id": "p3"}}}, "n": "new", "w": 479.9999, "h": 239, "gap": 0})
+    cases.append({"k": "GT", "tree": {"t": "l", "id": "p0"}, "n": "new", "w": 479.99996, "h": 200, "gap": 0})
+    cases.append({"k": "GT", "tree": {"t": "s", "d": "v", "s": 0.95, "a": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "l", "id": "p0"}, "b": {"t": "l", "id": "p1"}}, "b": {"t": "l", "id": "p2"}}, "b": {"t": "s", "d": "h", "s": 0.4734501402092983, "a": {"t": "l", "id": "p3"}, "b": {"t": "s", "d": "v", "s": 0.3, "a": {"t": "l", "id": "p4"}, "b": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "l", "id": "p5"}, "b": {"t": "l", "id": "p6"}}}}}, "n": "new", "w": 999.99999, "h": 719, "gap": 4})
+    cases.append({"k": "GT", "tree": {"t": "s", "d": "v", "s": 0.8891488599913425, "a": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "l", "id": "p0"}, "b": {"t": "s", "d": "h", "s": 0.95, "a": {"t": "l", "id": "p1"}, "b": {"t": "l", "id": "p2"}}}, "b": {"t": "s", "d": "h", "s": 0.3, "a": {"t": "l", "id": "p3"}, "b": {"t": "s", "d": "v", "s": 0.5, "a": {"t": "s", "d": "h", "s": 0.7, "a": {"t": "l", "id": "p4"}, "b": {"t": "l", "id": "p5"}}, "b": {"t": "s", "d": "h", "s": 0.05, "a": {"t": "l", "id": "p6"}, "b": {"t": "l", "id": "p7"}}}}}, "n": "new", "w": 10, "h": 239, "gap": 0})
+    cases.append({"k": "GT", "tree": {"t": "s", "d": "v", "s": 0.05, "a": {"t": "s", "d": "h", "s": 0.95, "a": {"t": "s", "d": "v", "s": 0.5, "a": {"t": "l", "id": "p0"}, "b": {"t": "s", "d": "h", "s": 0.95, "a": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "l", "id": "p1"}, "b": {"t": "l", "id": "p2"}}, "b": {"t": "l", "id": "p3"}}}, "b": {"t": "l", "id": "p4"}}, "b": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "l", "id": "p5"}, "b": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "l", "id": "p6"}, "b": {"t": "l", "id": "p7"}}}}, "n": "new", "w": 1920, "h": 360, "gap": 8})
+    cases.append({"k": "GT", "tree": {"t": "s", "d": "v", "s": 0.95, "a": {"t": "s", "d": "h", "s": 0.19135936393041053, "a": {"t": "l", "id": "p0"}, "b": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "l", "id": "p1"}, "b": {"t": "l", "id": "p2"}}}, "b": {"t": "s", "d": "h", "s": 0.5, "a": {"t": "s", "d": "v", "s": 0.5, "a": {"t": "s", "d": "h", "s": 0.6196470559534114, "a": {"t": "l", "id": "p3"}, "b": {"t": "s", "d": "h", "s": 0.3, "a": {"t": "l", "id": "p4"}, "b": {"t": "l", "id": "p5"}}}, "b": {"t": "l", "id": "p6"}}, "b": {"t": "l", "id": "p7"}}}, "n": "new", "w": 4, "h": 174.82983730423413, "gap": 1})
+    cases.append({'k': 'GT', 'tree': L('a'), 'n': 'new', 'w': 5e-7, 'h': 1000, 'gap': 5e-7})
+    cases.append({'k': 'GT', 'tree': L('a'), 'n': 'new', 'w': 0, 'h': 1000, 'gap': 0})
+    # equalize with total == 0 and a negative box height, with a gap and a same-direction nest (equivalent mutants, kept as regression cases)
+    for gap in [0, 3]:
+        for d in 'hv':
+            cases.append({'k': 'EQ', 'tree': chain(4, d), 'box': True, 'w': 0, 'h': 0, 'gap': gap})
+            cases.append({'k': 'EQ', 'tree': chain(4, d), 'box': True, 'w': -7, 'h': -7, 'gap': gap})
+            cases.append({'k': 'EQ', 'tree': S(d, S(d, L('a'), L('b')), L('c')), 'box': True, 'w': 0, 'h': -1, 'gap': gap})
     trees = gen_trees(r, 700)
     for t in trees[:len(fixed_trees(r))]:
         cases += ops_for(r, t, True)
