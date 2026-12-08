@@ -773,3 +773,4 @@ e130 gate: REMEAS-20
 e131 gate: GAPFIX-14b part 1
 - e131 (2026-12-09): GAPFIX-14b part 1 + GAPFIX-14b-FIX + GAPFIX-14c part 1 gate.
 - e132 (2026-12-09): GAPFIX-14b2 gate.
+- e132 (2026-12-09): GAPFIX-14b2 gate (rerun: codex read_turns_oversize_child_alive timing flake, 165/165 alone).
