@@ -2008,7 +2008,10 @@ impl<'a> Gen<'a> {
         if verified {
             (g.lazy_elems, g.eq_elems) = lazy_elem_params(prog, &g.entries);
             let rec = |ty: &str| g.is_recursive(ty);
-            let touch = crate::elem_touch::entry_touch(prog, &g.entries, &g.table, &rec);
+            // PERF-14 S2: EqOnly fields and `take` entry parameters only under the R-6d-2 condition, and not for
+            // trust_callers or raw_entries (review B8: those keep the whole walk)
+            let ext = g.unchecked_collections() && !trust_callers && prog.raw_entries.is_none();
+            let touch = crate::elem_touch::entry_touch(prog, &g.entries, &g.table, &rec, ext);
             g.touch = touch;
         }
         // T0 (TIDY_SPEC 4.8 item 4): `lg` = functions without a requires whose public Rust item takes an array or str
@@ -8312,6 +8315,13 @@ fn gen_rust_concrete_core(
     crate::emit_common::set_type_disp(prog.explicit.as_ref().map(|x| x.tdisp.clone()).unwrap_or_default());
     let mut g = Gen::new(prog, verified, trust_callers, budget, foreign_checks);
     g.proven_entries = proven_entries;
+    // PERF-14 S1 (R-6d-2): Rust source helpers drop catalog range obligations the verifier proved at each call site.
+    // Not under trust_callers (host values reach the body unchecked), raw_entries, or for LLVM shims (other Gen::new).
+    if g.unchecked_collections() && !trust_callers && prog.raw_entries.is_none() {
+        if let Some(fg) = g.fg.as_mut() {
+            fg.proved = true;
+        }
+    }
     if proven_entries {
         g.plan_fp();
     }

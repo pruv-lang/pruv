@@ -1,0 +1,19 @@
+// spec: R-6f-9b accept
+// PERF-14 S2 guard (review B5): EqOnly is per use. `a` is only compared by `string_eq` (no walk); `b` is
+// compared and also measured by `len`, so its walk stays.
+pub struct R { a: String, b: String }
+pub fn count(rows: Vec<R>, key: str) -> i64
+  requires len(rows) < 1099511627776
+{
+  let mut n: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && 0 <= n && n <= i64(i) * 2
+    decreases len(rows) - i
+  {
+    if string_eq(vec_get::<R>(rows, i).a, key) { n = n + 1; }
+    if string_eq(vec_get::<R>(rows, i).b, key) && len(vec_get::<R>(rows, i).b) > 0 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}

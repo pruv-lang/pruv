@@ -1,0 +1,1 @@
+{"flags": ["--foreign-checks", "all"], "gen_contains": ["pruv_g6_req(\"string_push_char\", \"c is a Unicode scalar value\")", "pruv_g6_req(\"string_push_char\", \"len(s) + 4 <= 2^40\")"], "run": {"backends": ["rust"], "exit": 0, "stdout_lines": ["14"], "flags_matrix": [["--foreign-checks", "all"]]}}

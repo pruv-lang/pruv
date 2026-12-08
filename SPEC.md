@@ -887,6 +887,18 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   could rest on). A field operand reads the field directly, without a clone. With `--no-verify`,
   `--foreign-checks all` or a user `trusted rust fn`, Rust uses the checked catalog helper. The inlined read is
   still listed in `.foreign.json` and `--trust-report` as a `vec_get` use. This rule does not change LLVM lowering.
+  PERF-14 S1: under the same conditions, and also without `--trust-callers` (host values then reach the body unchecked)
+  and without manifest `raw_entries`, the Rust source catalog helpers drop the precondition checks that are pure
+  range obligations proved at every call site: the `len + k <= 2^40` / `len < 2^40` growth bounds of `vec_push`,
+  `map_insert`, `string_from`, `string_push_str`, `string_push_char`, `string_prepend_char`, `string_push_int(_pad)`,
+  `string_push_f64` and `str_into_string`, and the Unicode scalar check of `string_push_char` / `string_prepend_char`
+  (whose conversion is already unchecked). Kept: representation checks (`repr(..)`, capacity, truncate boundary),
+  index guards, the non-negative pad operand, file / process / network resource preconditions, the checked char
+  conversion of `off`, every check of user `foreign` / `trusted` functions, and the helpers the LLVM backend's Rust
+  shims copy (they keep every check). The condition also trusts `trusted rust struct` impls (R-6d-4), so it does not
+  mean every line of the program is proved. Tests: [proved](tests/spec/p14_s1_push_char_proved.pruv),
+  kept under [--no-verify](tests/spec/p14_s1_push_char_no_verify.pruv), [all](tests/spec/p14_s1_push_char_all.pruv),
+  [--trust-callers](tests/spec/p14_s1_push_char_trust_callers.pruv), [a trusted fn](tests/spec/p14_s1_push_char_trusted.pruv), [raw_entries](tests/spec/p14_s1_push_char_raw.pruv).
   Under the same conditions `vec_push::<T>(vec_new::<T>(), x)` is emitted as `::std::vec![x]` (one element at
   exact capacity, no length check, since an empty vector meets `len(v) < 2^40`); both uses stay listed.
   VEC-PUSH-1: under the same conditions `w = vec_push::<T>(move w, x)` on a local `w` is emitted as `w.push(x);`
@@ -2647,10 +2659,22 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   Why this is sound: a buffer no executed operation reads cannot change any result or any branch; the verifier still
   assumes the bound on every path ([verify/overflow](tests/spec/g12_6_read_field_unbounded.pruv) stays), and
   every path that some operation or contract reads is still checked before the body runs. Equality-only and
-  read-site checks for fields (the R-6f-9 / R-6f-9a analogues) are not part of this rule.
+  read-site checks for fields (the R-6f-9 analogue) are not part of this rule.
+  PERF-14 S2 (2026-12-09), only under the PERF-14 S1 condition of R-6d-2 (verified, foreign checks not `all`, no user
+  `trusted rust fn`, no `--trust-callers`, no `raw_entries`): (1) EqOnly (an exception to the sentence above, for executed code only): a `String` / `str` field projection used only as
+  a direct operand of `string_eq` (strings have no `==`) does not read the field (R-6f-9a: equality does not depend on the
+  bound), so it is not walked; any other use of the same field in the scanned code still reads it. (2) A `take`
+  parameter `q` of a host entry (never of an internal callee: an internal call's result does not go to the host) is
+  scanned like a read one through exactly one alias `let [mut] A = move q;` (bound once, not a ghost let, no `ensures`
+  on the entry). `len(A)`, element roots of `A` and calls are read as above; `return A`, `return vec_push::<S>(move A, x)`
+  and `A = vec_push::<S>(move A, x)` hand the vector back without reading its elements. Host-visible change: an
+  element path the entry never reads is handed back to the host as it came in, even if it is longer than 2^40, instead
+  of being refused at entry. The vector length check stays. A `take` parameter without such an alias keeps every walk.
   Tests: [unread fields](tests/spec/g12_6_unread_fields.pruv), [unused payload](tests/spec/g12_6_unused_payload.pruv),
   [len-read field](tests/spec/g12_6_len_read_field.pruv), [walk kept](tests/spec/g12_6_walk_kept.pruv),
-  [take keeps every field](tests/spec/g12_6_walk_kept_take.pruv), walk kept for a read only in
+  [take keeps every field](tests/spec/g12_6_walk_kept_take.pruv), S2 [take returned](tests/spec/p14_s2_take_returned.pruv) and
+  [its --no-verify walk](tests/spec/p14_s2_take_no_verify.pruv), [an inout write keeps the walk](tests/spec/p14_s2_inout_kept.pruv), [EqOnly is per use](tests/spec/p14_s2_eq_len_kept.pruv), audit cases [partial move](tests/spec/p14_s2_partial_move_kept.pruv),
+  [same-named binder](tests/spec/p14_s2_same_name_kept.pruv), [alias passed to a reader](tests/spec/p14_s2_alias_call.pruv), walk kept for a read only in
   [decreases](tests/spec/g12_6_kept_decreases.pruv), [cost](tests/spec/g12_6_kept_cost.pruv),
   [a ghost initialiser](tests/spec/g12_6_kept_ghost.pruv), [an erased lemma argument](tests/spec/g12_6_kept_lemma.pruv);
   [a used Some binder](tests/spec/g12_6_used_some_binder.pruv), [--no-verify keeps the full walk](tests/spec/g12_6_no_verify_walk.pruv);

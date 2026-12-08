@@ -110,6 +110,9 @@ pub struct ForeignGen {
     pub req: bool,
     /// ensures checks are emitted (mode all)
     pub ens: bool,
+    /// PERF-14 S1 (R-6d-2): catalog range obligations (`len + k <= 2^40` growth, char scalar) are proved at every call
+    /// site; set only by the Rust source path of a verified build without trust_callers / raw_entries (never by shims)
+    pub proved: bool,
     budget: u64,
     /// helper name -> text (insertion order = first use)
     items: Vec<(String, String)>,
@@ -135,6 +138,7 @@ impl ForeignGen {
             mode: mode.to_string(),
             req: mode != "off",
             ens: mode == "all",
+            proved: false,
             budget,
             items: Vec::new(),
             catalog: Vec::new(),
@@ -289,6 +293,11 @@ impl ForeignGen {
         } else {
             Vec::new()
         }
+    }
+
+    /// PERF-14 S1: a catalog precondition that is a proof fact (growth bound, char scalar); not emitted when `proved`
+    fn proved_line(&self, cond: &str, text: &str) -> Vec<String> {
+        if self.proved { Vec::new() } else { self.req_line(cond, text) }
     }
 
     fn ens_line(&self, cond: &str, text: &str) -> Vec<String> {
@@ -469,7 +478,7 @@ impl ForeignGen {
             "vec_push" => {
                 let t = rty_g(g(0)?, false);
                 let v = rty_g(&GType::new(vector, vec![g(0)?.clone()]), false);
-                let mut body = self.req_line("(v.len() as u64) < (1u64 << 40)", "len(v) < 2^40");
+                let mut body = self.proved_line("(v.len() as u64) < (1u64 << 40)", "len(v) < 2^40");
                 body.extend(self.snap(&v, "v"));
                 body.push(if deque { "v.push_back(x);" } else { "v.push(x);" }.to_string());
                 body.extend(self.ens_line("v.len() == pruv_snap.len() + 1", "len(result) == len(v) + 1"));
@@ -551,7 +560,7 @@ impl ForeignGen {
                 if matches!(g(0)?.to_key().as_str(), "string" | "array_u16") {
                     // SD-LANG-31 R-6e-5a: an owned [u16] key moves in like a String key; checks borrow it as a slice
                     let view = if g(0)?.to_key() == "string" { "as_str" } else { "as_slice" };
-                    let mut body = self.req_line(&format!("(m.len() as u64) < (1u64 << 40) || m.contains_key(k.{view}())"), "k in m || len(m) < 2^40");
+                    let mut body = self.proved_line(&format!("(m.len() as u64) < (1u64 << 40) || m.contains_key(k.{view}())"), "k in m || len(m) < 2^40");
                     if self.ens {
                         body.extend(self.snap(&m, "m"));
                         body.extend([
@@ -584,7 +593,7 @@ impl ForeignGen {
                     body.push("m".into());
                     return Ok(self.fn_text(name, &format!("mut m: {}, k: {}, v: {}", m, k, t), Some(m.as_str()), &body));
                 }
-                let mut body = self.req_line("m.contains_key(&k) || (m.len() as u64) < (1u64 << 40)", "k in m || len(m) < 2^40");
+                let mut body = self.proved_line("m.contains_key(&k) || (m.len() as u64) < (1u64 << 40)", "k in m || len(m) < 2^40");
                 body.extend(self.snap(&m, "m"));
                 body.push("let _ = m.insert(k, v);".to_string());
                 body.extend(self.ens_line(
@@ -621,7 +630,7 @@ impl ForeignGen {
                 Ok(self.fn_text(name, "", Some(STRING), &body))
             }
             "string_from" => {
-                let mut body = self.req_line("(text.len() as u64) <= (1u64 << 40)", "len(text) <= 2^40");
+                let mut body = self.proved_line("(text.len() as u64) <= (1u64 << 40)", "len(text) <= 2^40");
                 body.push(format!("let pruv_r: {} = text.to_string();", STRING));
                 body.extend(self.ens_line("pruv_r.len() == text.len()", "len(result) == len(text)"));
                 if self.ens {
@@ -633,7 +642,7 @@ impl ForeignGen {
             }
             "string_push_str" => {
                 let mut body =
-                    self.req_line("(s.len() as u64) + (text.len() as u64) <= (1u64 << 40)", "len(s) + len(text) <= 2^40");
+                    self.proved_line("(s.len() as u64) + (text.len() as u64) <= (1u64 << 40)", "len(s) + len(text) <= 2^40");
                 body.extend(self.snap(STRING, "s"));
                 body.push("s.push_str(text);".to_string());
                 body.extend(self.ens_line("s.len() == pruv_snap.len() + text.len()", "len(result) == len(s) + len(text)"));
@@ -653,11 +662,11 @@ impl ForeignGen {
             }
             "string_push_char" => {
                 // LB9 (R-6g8-2): `s.push(c)` as hand Rust writes it
-                let mut body = self.req_line(
+                let mut body = self.proved_line(
                     "c >= 0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF)",
                     "c is a Unicode scalar value",
                 );
-                body.extend(self.req_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"));
+                body.extend(self.proved_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"));
                 body.extend(self.snap(STRING, "s"));
                 if self.req {
                     body.push("let pruv_c: char = unsafe { ::std::char::from_u32_unchecked(c as u32) };".to_string());
@@ -688,7 +697,7 @@ impl ForeignGen {
                 if pad {
                     body.extend(self.req_line("x >= 0", "0 <= x"));
                 }
-                body.extend(self.req_line("(s.len() as u64) + 20 <= (1u64 << 40)", "len(s) + 20 <= 2^40"));
+                body.extend(self.proved_line("(s.len() as u64) + 20 <= (1u64 << 40)", "len(s) + 20 <= 2^40"));
                 body.extend(self.snap(STRING, "s"));
                 if pad {
                     body.push(
@@ -724,7 +733,7 @@ impl ForeignGen {
             }
             "string_push_f64" => {
                 // P18a-2 (RUST_PARITY §16.5): `write!(s, "{}", x)`, Rust Display (shortest round trip, no exponent)
-                let mut body = self.req_line("(s.len() as u64) + 400 <= (1u64 << 40)", "len(s) + 400 <= 2^40");
+                let mut body = self.proved_line("(s.len() as u64) + 400 <= (1u64 << 40)", "len(s) + 400 <= 2^40");
                 body.extend(self.snap(STRING, "s"));
                 body.push("{ use ::std::fmt::Write as _; let _ = ::std::write!(s, \"{}\", x); }".to_string());
                 if self.ens {
@@ -786,11 +795,11 @@ impl ForeignGen {
             }
             "string_prepend_char" => {
                 // `s.insert(0, c)` as hand Rust writes it
-                let mut body = self.req_line(
+                let mut body = self.proved_line(
                     "c >= 0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF)",
                     "c is a Unicode scalar value",
                 );
-                body.extend(self.req_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"));
+                body.extend(self.proved_line("(s.len() as u64) + 4 <= (1u64 << 40)", "len(s) + 4 <= 2^40"));
                 body.extend(self.snap(STRING, "s"));
                 if self.req {
                     body.push("let pruv_c: char = unsafe { ::std::char::from_u32_unchecked(c as u32) };".to_string());
@@ -838,7 +847,7 @@ impl ForeignGen {
             "str_into_string" => {
                 // R-6e-23b: the handover is the value itself; SD-LANG-17 (19.31): checked code checks the requires
                 // `len(v) <= 2^40` as LLVM does
-                let mut body = self.req_line("(s.len() as u64) <= (1u64 << 40)", "len(v) <= 2^40");
+                let mut body = self.proved_line("(s.len() as u64) <= (1u64 << 40)", "len(v) <= 2^40");
                 body.push("s".to_string());
                 Ok(self.fn_text(name, &format!("s: {}", STRING), Some(STRING), &body))
             }

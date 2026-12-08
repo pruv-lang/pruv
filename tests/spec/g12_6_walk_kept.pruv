@@ -1,9 +1,10 @@
 // spec: R-6f-9b accept
 // GAPFIX-12 item 6a guard (review points 3, 6), one entry per file: the entry walk stays for a field the body reads
-// (even equality-only until stage 6b) and the unread field `t` next to it has none. The take case is
+// (here by `len`; an equality-only use has no walk since PERF-14 S2, see p14_s2_eq_len_kept) and the unread field
+// `t` next to it has none. The take case is
 // g12_6_walk_kept_take.pruv.
 pub struct R { s: String, t: String, k: bool }
 pub fn read(rows: Vec<R>) -> bool {
   if len(rows) == 0 { return false; }
-  return string_eq(vec_get::<R>(rows, 0).s, "x");
+  return len(vec_get::<R>(rows, 0).s) == 1 && string_eq(vec_get::<R>(rows, 0).s, "x");
 }

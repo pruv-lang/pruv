@@ -1,0 +1,16 @@
+// spec: R-6f-9b accept
+// PERF-14 S2 guard (rule ii, review B6): a taken vector whose field `s` is read after an inout write keeps the entry walk
+// of `s` (checked before the body runs, so a too-long `s` fails before the write); the never-read `t` has no walk.
+pub struct R { s: String, t: String }
+pub struct G { n: i64 }
+pub fn bump(inout g: G, take rows: Vec<R>) -> Vec<R> ! alloc
+  requires len(rows) < 1099511627776 && 0 <= g.n && g.n < 1000
+{
+  let mut list: Vec<R> = move rows;
+  g.n = g.n + 1;
+  if len(list) > 0 {
+    let w: usize = len(vec_get::<R>(list, 0).s);
+    if w < 1000 { g.n = g.n + i64(w); }
+  }
+  return move list;
+}

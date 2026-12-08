@@ -1,0 +1,1 @@
+{"flags": ["--no-verify"], "gen_contains": ["pruv_elem.dir.len()", "pruv_elem.note.len()"], "run": {"backends": ["rust"], "exit": 0, "stdout_lines": ["3 c 7"], "flags_matrix": [["--no-verify"]]}}
