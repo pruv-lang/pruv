@@ -1060,7 +1060,8 @@ fn adopt_element(tt: &TypeTable, ty: &str, expr: &str) -> String {
         "vec<string>" => "pruv__adopt_strings(raw)".into(),
         "array_u8" => "pruv__adopt_vec(raw.data, raw.len, raw.cap)".into(),
         t if crate::gtype::key_is_scalar_vec(t) => "pruv__adopt_vec(raw.data.cast(), raw.len, raw.cap)".into(),
-        t if crate::llvmgen::host_vec_struct_any(tt, t).is_some() => {
+        // GAPFIX-13: a Vec<E> field of a value enum inside an adopted element (e.g. `Option<Vec<S>>` result)
+        t if crate::llvmgen::host_vec_enum(tt, t).is_some() || crate::llvmgen::host_vec_struct_any(tt, t).is_some() => {
             let elem = crate::llvmgen::native_vec_elem(t).unwrap();
             let inner = adopt_element(tt, elem, "v");
             format!("pruv__adopt_vec_drop(raw.data.cast::<pruv_elements::{elem}>(), raw.len, raw.cap, |v| {inner})")
