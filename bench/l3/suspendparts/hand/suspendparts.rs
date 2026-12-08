@@ -275,7 +275,7 @@ fn astral_at(b: &[u8], at: usize) -> i64 {
 // One part per REPLY_PART_SIZE units of `text`. A part whose end falls inside a surrogate pair ends with the lone high
 // surrogate and the next part starts with the lone low one, both `\udXXX` escapes (well-formed JSON.stringify), so
 // joining the decoded `d`s gives the text back.
-fn reply_parts(id: &str, text: &str) -> Option<Vec<String>> {
+pub fn reply_parts(id: &str, text: &str) -> Option<Vec<String>> {
     let len = utf16_len(text);
     if len <= reply_part_min() {
         return None;
@@ -340,20 +340,4 @@ fn reply_parts(id: &str, text: &str) -> Option<Vec<String>> {
         i += 1;
     }
     Some(parts)
-}
-
-// replyParts(id, text) as two entries (as the Pruv port, README LG-11 row): whether there are parts, and the parts
-// (empty for null).
-pub fn reply_parts_some(id: &str, text: &str) -> bool {
-    match reply_parts(id, text) {
-        None => false,
-        Some(_) => true,
-    }
-}
-
-pub fn reply_parts_list(id: &str, text: &str) -> Vec<String> {
-    match reply_parts(id, text) {
-        None => Vec::new(),
-        Some(parts) => parts,
-    }
 }
