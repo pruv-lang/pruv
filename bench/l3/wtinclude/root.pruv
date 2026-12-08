@@ -1,0 +1,530 @@
+// LMAP-UU: Lair f332d96f1 src/backend/worktrees.ts, the pure decisions of the include preview and the base diff
+// (same fns, same order as hand/wtinclude.rs).
+pub struct Cand { path: String, ignored: bool, link: bool, file: bool, readable: bool, size: u64 }
+pub struct File { path: String, size: u64 }
+pub enum SkipWhy { Nested, Link, NotFile, Unreadable }
+pub struct Skip { path: String, why: SkipWhy }
+pub enum OverKind { Candidates, Files, Bytes }
+pub struct Include { files: Vec<File>, skipped: Vec<Skip>, bytes: u64, over: Option<OverKind>, over_count: u64 }
+pub struct Flags { approved: bool, changed: bool }
+pub enum Kind { Added, Deleted, Modified }
+pub struct Change { path: String, kind: Kind, added: Option<u64>, removed: Option<u64>, binary: bool }
+pub struct BaseChanges { entries: Vec<Change>, dropped: usize }
+pub enum Why { TooLarge, NotText }
+
+struct Span { lo: usize, hi: usize }
+struct Stat { lo: usize, hi: usize, added: u64, removed: u64, binary: bool }
+
+fn own(text: str) -> String ! alloc {
+  return string_from(text);
+}
+
+// the whole text appended (guarded)
+fn add(take out: String, t: str) -> String ! alloc
+  requires len(out) <= 1099511627776 && len(t) <= 1099511627776
+  ensures len(result) >= len(out) && len(result) <= len(out) + len(t) && len(result) <= 1099511627776
+{
+  let mut o: String = move out;
+  if len(o) + len(t) <= 1099511627776 {
+    o = string_push_str(move o, t);
+  }
+  return move o;
+}
+
+// JS `a < b` on strings (UTF-16 units): byte order, except an astral character (lead byte F0..F4) is below U+E000..U+FFFF (lead EE / EF)
+fn cmp16(a: str, b: str) -> i64 {
+  let x: ref [u8] = str_bytes(a);
+  let y: ref [u8] = str_bytes(b);
+  let nx: usize = usize(len(x));
+  let ny: usize = usize(len(y));
+  let mut n: usize = ny;
+  if nx < ny { n = nx; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= nx && n <= ny && nx == usize(len(x)) && ny == usize(len(y))
+    decreases n - i
+  {
+    let p: u8 = u8(x[i]);
+    let q: u8 = u8(y[i]);
+    if p != q {
+      if p >= 240 && (q == 238 || q == 239) { return -1; }
+      if q >= 240 && (p == 238 || p == 239) { return 1; }
+      if p < q { return -1; }
+      return 1;
+    }
+    i = i + 1;
+  }
+  if nx < ny { return -1; }
+  if nx > ny { return 1; }
+  return 0;
+}
+
+fn by_file(a: File, b: File) -> i64 {
+  return cmp16(a.path, b.path);
+}
+
+fn by_skip(a: Skip, b: Skip) -> i64 {
+  return cmp16(a.path, b.path);
+}
+
+fn by_change(a: Change, b: Change) -> i64 {
+  return cmp16(a.path, b.path);
+}
+
+fn ends_slash(p: str) -> bool {
+  let b: ref [u8] = str_bytes(p);
+  let n: usize = usize(len(b));
+  return n > 0 && u8(b[n - 1]) == 47;
+}
+
+// a byte total that stops at 2^53 - 1 (the exact range of a JS number)
+fn sat_add(a: u64, b: u64) -> u64
+  requires a <= 9007199254740991
+  ensures result <= 9007199254740991
+{
+  if b > 9007199254740991 - a { return 9007199254740991; }
+  return a + b;
+}
+
+// `Math.ceil(bytes / 1024 / 1024)`
+fn ceil_mb(bytes: u64) -> u64 {
+  let mut m: u64 = bytes / 1048576;
+  if bytes % 1048576 > 0 { m = m + 1; }
+  return m;
+}
+
+// includePreview 1226-1236: why a candidate is left out (None: it is a file to copy)
+fn skip_why(path: str, link: bool, file: bool, readable: bool) -> Option<SkipWhy> {
+  if ends_slash(path) { return Some(SkipWhy::Nested); }
+  if !readable { return Some(SkipWhy::Unreadable); }
+  if link { return Some(SkipWhy::Link); }
+  if !file { return Some(SkipWhy::NotFile); }
+  return None;
+}
+
+// includePreview 1201-1253: the picks on the facts of each candidate
+pub fn include_plan(cands: Vec<Cand>, has_pattern: bool, killed: bool, cand_limit: usize, file_limit: usize, byte_limit: u64) -> Include ! alloc {
+  let mut files: Vec<File> = vec_new::<File>();
+  let mut skipped: Vec<Skip> = vec_new::<Skip>();
+  let mut over: Option<OverKind> = None;
+  let mut over_count: u64 = 0;
+  if has_pattern {
+    if killed || len(cands) > cand_limit {
+      over = Some(OverKind::Candidates);
+    } else {
+      let mut i: usize = 0;
+      while i < len(cands)
+        invariant i <= len(cands)
+        decreases len(cands) - i
+      {
+        if vec_get::<Cand>(cands, i).ignored {
+          match skip_why(vec_get::<Cand>(cands, i).path, vec_get::<Cand>(cands, i).link, vec_get::<Cand>(cands, i).file, vec_get::<Cand>(cands, i).readable) {
+            Some(w) => {
+              if len(skipped) < 1099511627776 {
+                skipped = vec_push::<Skip>(move skipped, Skip { path: own(vec_get::<Cand>(cands, i).path), why: w });
+              }
+            },
+            None => {
+              if len(files) < 1099511627776 {
+                files = vec_push::<File>(move files, File { path: own(vec_get::<Cand>(cands, i).path), size: vec_get::<Cand>(cands, i).size });
+              }
+            },
+          }
+        }
+        i = i + 1;
+      }
+    }
+  }
+  vec_sort_by::<File>(inout files, by_file);
+  vec_sort_by::<Skip>(inout skipped, by_skip);
+  let mut bytes: u64 = 0;
+  let mut k: usize = 0;
+  while k < len(files)
+    invariant k <= len(files) && bytes <= 9007199254740991
+    decreases len(files) - k
+  {
+    bytes = sat_add(bytes, vec_get::<File>(files, k).size);
+    k = k + 1;
+  }
+  match over {
+    None => {
+      if len(files) > file_limit {
+        over = Some(OverKind::Files);
+        over_count = u64(len(files));
+      }
+    },
+    Some(o) => {},
+  }
+  match over {
+    None => {
+      if bytes > byte_limit {
+        over = Some(OverKind::Bytes);
+        over_count = ceil_mb(bytes);
+      }
+    },
+    Some(o) => {},
+  }
+  return Include { files: move files, skipped: move skipped, bytes: bytes, over: over, over_count: over_count };
+}
+
+// includePreview 1252-1253: `approved` / `changed` from the host's hash compare
+pub fn include_flags(has_approval: bool, same_hash: bool) -> Flags {
+  let approved: bool = has_approval && same_hash;
+  return Flags { approved: approved, changed: has_approval && !approved };
+}
+
+// one group of three digits of `n.toLocaleString('en-US')` (g < 1000): `,` and padded once a group came before
+fn group_part(take out: String, g: u64, started: bool) -> String ! alloc
+  requires len(out) < 1000000000000 && g < 1000
+  ensures len(result) <= len(out) + 20
+{
+  let mut o: String = move out;
+  if started {
+    o = string_push_char(move o, 44);
+    o = string_push_int_pad(move o, i64(g), 3);
+  } else if g > 0 {
+    o = string_push_int(move o, i64(g));
+  }
+  return move o;
+}
+
+// `n.toLocaleString('en-US')` of a count below 2^53
+pub fn group_digits(n: u64) -> String ! alloc
+  requires n <= 9007199254740991
+{
+  let g5: u64 = n / 1000000000000000;
+  let g4: u64 = (n / 1000000000000) % 1000;
+  let g3: u64 = (n / 1000000000) % 1000;
+  let g2: u64 = (n / 1000000) % 1000;
+  let g1: u64 = (n / 1000) % 1000;
+  let g0: u64 = n % 1000;
+  let mut out: String = string_new();
+  out = group_part(move out, g5, false);
+  out = group_part(move out, g4, g5 > 0);
+  out = group_part(move out, g3, g5 > 0 || g4 > 0);
+  out = group_part(move out, g2, g5 > 0 || g4 > 0 || g3 > 0);
+  out = group_part(move out, g1, g5 > 0 || g4 > 0 || g3 > 0 || g2 > 0);
+  out = group_part(move out, g0, g5 > 0 || g4 > 0 || g3 > 0 || g2 > 0 || g1 > 0);
+  if len(out) == 0 { out = string_push_char(move out, 48); }
+  return move out;
+}
+
+// includePreview 1214 / 1243 / 1247: the over text of a reason (count: the file count, or the MB for bytes)
+pub fn over_text(kind: OverKind, count: u64, file_limit: usize) -> String ! alloc
+  requires count <= 9007199254740991 && file_limit <= 9007199254740991
+{
+  let mut out: String = string_new();
+  match kind {
+    OverKind::Candidates => {
+      out = add(move out, ".worktreeinclude 에 맞는 파일이 너무 많아(");
+      let limit: String = group_digits(u64(file_limit));
+      out = add(move out, limit);
+      out = add(move out, "개 한도). 패턴을 좁혀 줘.");
+    },
+    OverKind::Files => {
+      out = add(move out, "복사할 파일이 ");
+      let shown: String = group_digits(count);
+      out = add(move out, shown);
+      out = add(move out, "개라 한도(");
+      let limit: String = group_digits(u64(file_limit));
+      out = add(move out, limit);
+      out = add(move out, "개)를 넘었어. 패턴을 좁혀 줘.");
+    },
+    OverKind::Bytes => {
+      out = add(move out, "복사할 파일이 합계 ");
+      let mb: String = group_digits(count);
+      out = add(move out, mb);
+      out = add(move out, "MB 라 한도(200MB)를 넘었어. 패턴을 좁혀 줘.");
+    },
+  }
+  return move out;
+}
+
+// `out.split('\0')`: every piece, empty ones too
+fn split_nul(out: str) -> Vec<Span> ! alloc
+  requires len(out) <= 1099511627776
+{
+  let b: ref [u8] = str_bytes(out);
+  let n: usize = usize(len(out));
+  let mut spans: Vec<Span> = vec_new::<Span>();
+  let mut s: usize = 0;
+  let mut i: usize = 0;
+  while i <= n
+    invariant i <= n + 1 && s <= i && n <= usize(len(b)) && n == usize(len(out)) && len(spans) <= i
+    decreases n + 1 - i
+  {
+    if i == n || u8(b[i]) == 0 {
+      if len(spans) < 1099511627776 {
+        spans = vec_push::<Span>(move spans, Span { lo: s, hi: i });
+      }
+      s = i + 1;
+    }
+    i = i + 1;
+  }
+  return move spans;
+}
+
+// a run of ASCII digits at `lo..hi` (more than 15 digits stop growing the value; README domain)
+fn digits_value(s: str, lo: usize, hi: usize) -> u64
+  requires lo <= hi && hi <= usize(len(s))
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut n: u64 = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && hi <= usize(len(s)) && usize(len(s)) <= usize(len(b))
+    decreases hi - i
+  {
+    let d: u8 = u8(b[i]);
+    if n < 1000000000000000 && d >= 48 && d <= 57 { n = n * 10 + u64(d - 48); }
+    i = i + 1;
+  }
+  return n;
+}
+
+// `/^(\d+|-)\t(\d+|-)\t(.+)$/s` on one record: the two fields and the path range
+fn stat_of(s: str, lo: usize, hi: usize) -> Option<Stat>
+  requires lo <= hi && hi <= usize(len(s))
+{
+  let b: ref [u8] = str_bytes(s);
+  let mut i: usize = lo;
+  let mut binary: bool = false;
+  let mut added: u64 = 0;
+  let mut removed: u64 = 0;
+  if i < hi && u8(b[i]) == 45 {
+    binary = true;
+    i = i + 1;
+  } else {
+    let from: usize = i;
+    while i < hi && u8(b[i]) >= 48 && u8(b[i]) <= 57
+      invariant from <= i && i <= hi && hi <= usize(len(s)) && usize(len(s)) <= usize(len(b))
+      decreases hi - i
+    {
+      i = i + 1;
+    }
+    if i == from { return None; }
+    added = digits_value(s, from, i);
+  }
+  if i >= hi || u8(b[i]) != 9 { return None; }
+  i = i + 1;
+  if i < hi && u8(b[i]) == 45 {
+    i = i + 1;
+  } else {
+    let from: usize = i;
+    while i < hi && u8(b[i]) >= 48 && u8(b[i]) <= 57
+      invariant from <= i && i <= hi && hi <= usize(len(s)) && usize(len(s)) <= usize(len(b))
+      decreases hi - i
+    {
+      i = i + 1;
+    }
+    if i == from { return None; }
+    removed = digits_value(s, from, i);
+  }
+  if i >= hi || u8(b[i]) != 9 { return None; }
+  i = i + 1;
+  if i >= hi { return None; }
+  return Some(Stat { lo: i, hi: hi, added: added, removed: removed, binary: binary });
+}
+
+// NAME_STATUS_KIND of the first character of a status field
+fn kind_of(first: u8) -> Option<Kind> {
+  if first == 65 { return Some(Kind::Added); }
+  if first == 68 { return Some(Kind::Deleted); }
+  if first == 77 || first == 84 { return Some(Kind::Modified); }
+  return None;
+}
+
+// the text of a range as an owned String (empty when a cut is not a char boundary)
+fn piece(s: str, a: usize, b: usize) -> String ! alloc
+  requires a <= b && b <= usize(len(s)) && len(s) <= 1099511627776
+{
+  if is_char_boundary(s, i64(a)) && is_char_boundary(s, i64(b)) {
+    return string_from(subview(s, i64(a), i64(b)));
+  }
+  return string_with_capacity(0);
+}
+
+// baseChanges 1456-1471: the entries of the two `-z` outputs (a path counted twice keeps the last record)
+pub fn base_changes(names: str, stats: str, limit: usize) -> BaseChanges ! alloc
+  requires len(names) <= 1099511627776 && len(stats) <= 1099511627776 && limit <= 1099511627776
+{
+  let rows: Vec<Span> = split_nul(stats);
+  let mut counts: Vec<Stat> = vec_new::<Stat>();
+  let mut at: HashMap<String, i64> = map_new::<String, i64>();
+  let mut r: usize = 0;
+  while r < len(rows)
+    invariant r <= len(rows) && len(counts) <= r && len(at) <= r
+    decreases len(rows) - r
+  {
+    if vec_get::<Span>(rows, r).lo <= vec_get::<Span>(rows, r).hi && vec_get::<Span>(rows, r).hi <= usize(len(stats)) {
+      match stat_of(stats, vec_get::<Span>(rows, r).lo, vec_get::<Span>(rows, r).hi) {
+        Some(st) => {
+          if st.lo <= st.hi && st.hi <= usize(len(stats)) && len(counts) < 1099511627775 && len(at) < 1099511627775 {
+            at = map_insert::<String, i64>(move at, piece(stats, st.lo, st.hi), i64(len(counts)));
+            counts = vec_push::<Stat>(move counts, Stat { lo: st.lo, hi: st.hi, added: st.added, removed: st.removed, binary: st.binary });
+          }
+        },
+        None => {},
+      }
+    }
+    r = r + 1;
+  }
+  let nb: ref [u8] = str_bytes(names);
+  let parts: Vec<Span> = split_nul(names);
+  let mut entries: Vec<Change> = vec_new::<Change>();
+  let mut i: usize = 0;
+  while i + 1 < len(parts)
+    invariant i <= len(parts) && len(entries) <= i && usize(len(names)) <= usize(len(nb))
+    decreases len(parts) - i
+  {
+    let a: Span = vec_get::<Span>(parts, i);
+    let c: Span = vec_get::<Span>(parts, i + 1);
+    let mut first: u8 = 0;
+    if a.hi > a.lo && a.hi <= usize(len(names)) { first = u8(nb[a.lo]); }
+    match kind_of(first) {
+      Some(kind) => {
+        if c.lo <= c.hi && c.hi <= usize(len(names)) && len(entries) < 1099511627776 {
+          let mut change: Change = Change { path: piece(names, c.lo, c.hi), kind: kind, added: None, removed: None, binary: false };
+          let key: String = piece(names, c.lo, c.hi);
+          match map_get::<String, i64>(at, key) {
+            Some(k) => {
+              if k >= 0 && usize(k) < len(counts) {
+                if vec_get::<Stat>(counts, usize(k)).binary {
+                  change.binary = true;
+                } else {
+                  change.added = Some(vec_get::<Stat>(counts, usize(k)).added);
+                  change.removed = Some(vec_get::<Stat>(counts, usize(k)).removed);
+                }
+              }
+            },
+            None => {},
+          }
+          entries = vec_push::<Change>(move entries, move change);
+        }
+      },
+      None => {},
+    }
+    i = i + 2;
+  }
+  vec_sort_by::<Change>(inout entries, by_change);
+  let total: usize = len(entries);
+  if total > limit { vec_truncate::<Change>(inout entries, i64(limit)); }
+  let mut dropped: usize = 0;
+  if total > limit { dropped = total - limit; }
+  return BaseChanges { entries: move entries, dropped: dropped };
+}
+
+// baseFile 1487-1489: the path check (UTF-16 length at most 4096, no NUL / backslash, no empty / `.` / `..` part, first part not `.git` in any case)
+pub fn base_path_ok(path: str) -> bool
+  requires len(path) <= 1099511627776
+{
+  let b: ref [u8] = str_bytes(path);
+  let n: usize = usize(len(path));
+  if n == 0 { return false; }
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= usize(len(b)) && units <= 2 * i
+    decreases n - i
+  {
+    let c: u8 = u8(b[i]);
+    if c < 128 || c >= 192 { units = units + 1; }
+    if c >= 240 { units = units + 1; }
+    if c == 0 || c == 92 { return false; }
+    i = i + 1;
+  }
+  if units > 4096 { return false; }
+  let mut s: usize = 0;
+  let mut j: usize = 0;
+  while j <= n
+    invariant j <= n + 1 && s <= j && n <= usize(len(b)) && n == usize(len(path))
+    decreases n + 1 - j
+  {
+    if j == n || u8(b[j]) == 47 {
+      let w: usize = j - s;
+      if w == 0 { return false; }
+      if w == 1 && u8(b[s]) == 46 { return false; }
+      if w == 2 && u8(b[s]) == 46 && u8(b[s + 1]) == 46 { return false; }
+      if s == 0 && w == 4 && u8(b[0]) == 46 && (u8(b[1]) == 103 || u8(b[1]) == 71) && (u8(b[2]) == 105 || u8(b[2]) == 73) && (u8(b[3]) == 116 || u8(b[3]) == 84) { return false; }
+      s = j + 1;
+    }
+    j = j + 1;
+  }
+  return true;
+}
+
+// baseFile 1493: the kind of the first status record (`ok`: the diff exited 0)
+pub fn base_kind(ok: bool, out: str) -> Option<Kind> {
+  if !ok { return None; }
+  let b: ref [u8] = str_bytes(out);
+  if len(b) == 0 { return None; }
+  return kind_of(u8(b[0]));
+}
+
+// baseFile 1497: an added file has no "before" side to read
+pub fn blob_before(kind: Kind) -> bool {
+  match kind {
+    Kind::Added => { return false; },
+    Kind::Deleted => { return true; },
+    Kind::Modified => { return true; },
+  }
+}
+
+// baseFile 1498: a deleted file has no "after" side to read
+pub fn blob_after(kind: Kind) -> bool {
+  match kind {
+    Kind::Added => { return true; },
+    Kind::Deleted => { return false; },
+    Kind::Modified => { return true; },
+  }
+}
+
+// baseFile 1500-1503: the reason shown for a side that cannot be shown: the "before" one first
+pub fn pick_hidden(before: Option<Why>, after: Option<Why>) -> Option<Why> {
+  match before {
+    Some(w) => { return Some(w); },
+    None => { return after; },
+  }
+}
+
+// undoSource 1636: the changed paths outside the planned list, the first five joined by ", " (None: none outside)
+pub fn undo_outside(changed: Vec<String>, planned: Vec<String>) -> Option<String> ! alloc {
+  let mut set: HashSet<ref str> = set_new::<ref str>();
+  let mut k: usize = 0;
+  while k < len(planned)
+    invariant k <= len(planned) && len(set) <= k
+    decreases len(planned) - k
+  {
+    let _added: bool = set_insert::<ref str>(inout set, vec_get::<String>(planned, k));
+    k = k + 1;
+  }
+  let mut out: String = string_new();
+  let mut shown: usize = 0;
+  let mut i: usize = 0;
+  while i < len(changed)
+    invariant i <= len(changed) && shown <= i && len(out) <= 1099511627776
+    decreases len(changed) - i
+  {
+    if !set_contains::<ref str>(set, vec_get::<String>(changed, i)) {
+      if shown < 5 {
+        if shown > 0 { out = add(move out, ", "); }
+        out = add(move out, vec_get::<String>(changed, i));
+      }
+      shown = shown + 1;
+    }
+    i = i + 1;
+  }
+  if shown == 0 { return None; }
+  return Some(out);
+}
+
+// undoSource 1637: the refusal text around the list
+pub fn undo_why(files: str) -> String ! alloc
+  requires len(files) <= 1099511627776
+{
+  let mut out: String = string_new();
+  out = add(move out, "반영 예정 밖의 파일이 바뀌어 있어(");
+  out = add(move out, files);
+  out = add(move out, ") 강제로 되돌리지 않았어.");
+  return move out;
+}
