@@ -22,16 +22,15 @@ CELLS = ("frame_key", "origin_index", "axis_rect", "contains")
 GEOMETRY = frozenset(("Q",))
 GEOMETRY_MARKER = "\npub struct Quad "
 MUTANTS = (
-    ("opaque_walks_on", "if f.security_set { return None::<i64>; }", "if f.security_set { return Some::<i64>(i64(at)); }"),
-    ("security_after_inherit", "if f.security_http { return Some::<i64>(i64(at)); }", "if f.security_http && !f.about_blank { return Some::<i64>(i64(at)); }"),
-    ("url_http_ignored", "if f.url_http { return Some::<i64>(i64(at)); }", "if f.url_http { return None::<i64>; }"),
-    ("orphan_blank_has_origin", "if !f.has_parent { return None::<i64>; }\n      if usize(f.parent) >= len(frames) { return None::<i64>; }\n      at = usize(f.parent);",
-     "if !f.has_parent { return Some::<i64>(i64(at)); }\n      if usize(f.parent) >= len(frames) { return None::<i64>; }\n      at = usize(f.parent);"),
-    ("unparsed_has_origin", "      return None::<i64>;\n    }\n    steps = steps + 1;", "      return Some::<i64>(i64(at));\n    }\n    steps = steps + 1;"),
+    ("opaque_walks_on", "if f.security_set { return None::<usize>; }", "if f.security_set { return Some::<usize>(at); }"),
+    ("security_after_inherit", "if f.security_http { return Some::<usize>(at); }", "if f.security_http && !f.about_blank { return Some::<usize>(at); }"),
+    ("url_http_ignored", "if f.url_http { return Some::<usize>(at); }", "if f.url_http { return None::<usize>; }"),
+    ("orphan_blank_has_origin", "        None => { return None::<usize>; }", "        None => { return Some::<usize>(at); }"),
+    ("unparsed_has_origin", "      return None::<usize>;\n    }\n    steps = steps + 1;", "      return Some::<usize>(at);\n    }\n    steps = steps + 1;"),
     ("key_swapped", "u64(target_gen) * 4294967296 + u64(frame_doc)", "u64(frame_doc) * 4294967296 + u64(target_gen)"),
     ("contains_root_skipped", "if at == usize(root) { return true; }", "if at == usize(root) && steps > 0 { return true; }"),
-    ("contains_one_level", "    at = usize(f.parent);\n    steps = steps + 1;\n  }\n  return false;\n}\n\npub struct Quad",
-     "    return at == usize(root) || usize(f.parent) == usize(root);\n  }\n  return false;\n}\n\npub struct Quad"),
+    ("contains_one_level", "        at = usize(parent);\n      }\n    }\n    steps = steps + 1;\n  }\n  return false;\n}\n\npub struct Quad",
+     "        return at == usize(root) || usize(parent) == usize(root);\n      }\n    }\n    steps = steps + 1;\n  }\n  return false;\n}\n\npub struct Quad"),
     ("contains_any_ancestor", "if usize(root) >= len(frames) { return false; }", "if usize(root) >= len(frames) { return true; }"),
     ("eps_strict", "gap(q.y0, q.y1) <= 0.5", "gap(q.y0, q.y1) < 0.5"),
     ("height_uses_y1", "let height: f64 = q.y3 - q.y0;", "let height: f64 = q.y3 - q.y1;"),
