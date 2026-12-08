@@ -1,0 +1,662 @@
+// LMAP-TX: the decision half of Lair 5144fa1c7 src/backend/transfer/sessions.ts, front part (collectSessions' pick order /
+// carried content / attachment verdicts, localOf, unreceived, previewSessions' picks and project target) and
+// transfer/pane-sets.ts, front part (collectPaneSets' session picks, previewPaneSets' set rows), ported from
+// hand/xfercollect.rs with the same structure. The host keeps the store / deps closures and Maps, every Turn / Delegation /
+// attachment object, createHash (the derived ids), existsSync / join, JSON.stringify byte lengths, structuredClone of
+// layouts and the thrown errors. id_byte and safe_id are bench/l3/xferpkg's functions, copied unchanged.
+
+// ------------------------------------------------------------------ ID (schema.ts l12), bench/l3/xferpkg copy
+// one char of `[a-zA-Z0-9_-]`
+fn id_byte(b: i64) -> bool
+  ensures result == ((b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 45)
+{
+  return (b >= 97 && b <= 122) || (b >= 65 && b <= 90) || (b >= 48 && b <= 57) || b == 95 || b == 45;
+}
+
+// `ID.test(id)` with ID = /^[a-zA-Z0-9_-]{1,200}$/
+pub fn safe_id(id: str) -> bool
+  ensures (len(id) < 1 || len(id) > 200) ==> !result
+  ensures (len(id) >= 1 && len(id) <= 200 && forall k in 0..len(id): ((id[k] >= 97 && id[k] <= 122) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 48 && id[k] <= 57) || id[k] == 95 || id[k] == 45)) ==> result
+  ensures result ==> forall k in 0..len(id): ((id[k] >= 97 && id[k] <= 122) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 48 && id[k] <= 57) || id[k] == 95 || id[k] == 45)
+{
+  let n: i64 = len(id);
+  if n < 1 || n > 200 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n
+    invariant forall k in 0..i: ((id[k] >= 97 && id[k] <= 122) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 48 && id[k] <= 57) || id[k] == 95 || id[k] == 45)
+    decreases n - i
+  {
+    if !id_byte(id[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------ collectSessions: pick order (l120-166)
+// One store session: the row index of its parent in the same list (None when it has no parent or the parent is not in
+// the store), and the temporary flag. The host resolves the parent id once.
+pub struct SRow { parent: Option<usize>, temporary: bool }
+// One session of the bundle: its row, and the position of its parent when that parent is in the bundle before it.
+pub struct Placed { row: usize, parent_at: Option<usize> }
+pub enum CollectBad { MissingSession }
+pub struct Order { rows: Vec<Placed>, missing: Option<CollectBad> }
+
+// Children lists in compressed form: the children of row p are list[start[p]..start[p + 1]], in items order.
+struct Kids { start: Vec<usize>, list: Vec<usize> }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+fn zeros(n: usize) -> Vec<usize> ! alloc
+  requires n <= 1099511627775
+  ensures len(result) == n
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) == i
+    decreases n - i
+  {
+    out = vec_push::<usize>(move out, 0);
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn flags(n: usize) -> Vec<bool> ! alloc
+  requires n <= 1099511627775
+  ensures len(result) == n
+{
+  let mut out: Vec<bool> = vec_new::<bool>();
+  vec_reserve::<bool>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && len(out) == i
+    decreases n - i
+  {
+    out = vec_push::<bool>(move out, false);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// The non-temporary items that have a parent row, grouped by that parent (first-seen order inside a parent).
+fn kids(sessions: Vec<SRow>, items: Vec<usize>) -> Kids ! alloc
+  requires len(sessions) <= 1099511627774
+{
+  let n: usize = len(sessions);
+  let mut start: Vec<usize> = zeros(n + 1);
+  let mut a: usize = 0;
+  while a < len(items)
+    invariant a <= len(items) && len(start) == n + 1
+    decreases len(items) - a
+  {
+    let q: usize = vec_get::<usize>(items, a);
+    if q < n && !vec_get::<SRow>(sessions, q).temporary {
+      match vec_get::<SRow>(sessions, q).parent {
+        Some(p) => {
+          if p < n && vec_get::<usize>(start, p + 1) < 1099511627775 {
+            let bumped: usize = vec_get::<usize>(start, p + 1) + 1;
+            start[p + 1] = bumped;
+          }
+        },
+        None => {},
+      }
+    }
+    a = a + 1;
+  }
+  let mut at: usize = 0;
+  while at < n
+    invariant at <= n && len(start) == n + 1
+    decreases n - at
+  {
+    if vec_get::<usize>(start, at) <= 549755813887 && vec_get::<usize>(start, at + 1) <= 549755813887 {
+      let summed: usize = vec_get::<usize>(start, at + 1) + vec_get::<usize>(start, at);
+      start[at + 1] = summed;
+    }
+    at = at + 1;
+  }
+  let mut next: Vec<usize> = zeros(n + 1);
+  let mut c: usize = 0;
+  while c < n + 1
+    invariant c <= n + 1 && len(next) == n + 1 && len(start) == n + 1
+    decreases n + 1 - c
+  {
+    let from_start: usize = vec_get::<usize>(start, c);
+    next[c] = from_start;
+    c = c + 1;
+  }
+  let total: usize = vec_get::<usize>(start, n);
+  let mut list: Vec<usize> = zeros(if total <= 1099511627775 { total } else { 0 });
+  let mut b: usize = 0;
+  while b < len(items)
+    invariant b <= len(items) && len(next) == n + 1 && len(start) == n + 1
+    decreases len(items) - b
+  {
+    let q: usize = vec_get::<usize>(items, b);
+    if q < n && !vec_get::<SRow>(sessions, q).temporary {
+      match vec_get::<SRow>(sessions, q).parent {
+        Some(p) => {
+          if p < n && vec_get::<usize>(next, p) < len(list) {
+            let slot: usize = vec_get::<usize>(next, p);
+            list[slot] = q;
+            next[p] = slot + 1;
+          }
+        },
+        None => {},
+      }
+    }
+    b = b + 1;
+  }
+  return Kids { start: move start, list: move list };
+}
+
+// Depth-first, parent before children, in kids order, each row once: the order visit / place of Lair build with
+// recursion. A row is marked when it is taken off the stack, so a row reached twice is taken the first time (the order of
+// the recursive call); children go on the stack last first. One walk takes at most n + 1 rows off the stack.
+fn walk(down: Kids, from: usize, inout seen: Vec<bool>, inout order: Vec<usize>) -> () ! alloc
+{
+  let n: usize = len(seen);
+  let mut stack: Vec<usize> = vec_new::<usize>();
+  stack = vec_push::<usize>(move stack, from);
+  let mut steps: usize = 0;
+  while steps <= n + 1 && len(stack) > 0
+    invariant steps <= n + 2
+    decreases n + 2 - steps
+  {
+    match vec_pop::<usize>(inout stack) {
+      None => {},
+      Some(x) => {
+        if x < n && !vec_get::<bool>(seen, x) {
+          seen[x] = true;
+          if len(order) < 1099511627775 {
+            order = vec_push::<usize>(move order, x);
+          }
+          if x + 1 < len(down.start) {
+            let mut j: usize = vec_get::<usize>(down.start, x + 1);
+            while j > vec_get::<usize>(down.start, x)
+              decreases j
+            {
+              j = j - 1;
+              if j < len(down.list) && len(stack) < 1099511627775 {
+                stack = vec_push::<usize>(move stack, vec_get::<usize>(down.list, j));
+              }
+            }
+          }
+        }
+      },
+    }
+    steps = steps + 1;
+  }
+}
+
+// collectSessions order: the picked rows (selection order, then children depth-first when with_children), put
+// parent-first, with each row's parent position. A picked temporary row is the transfer-missing-session error.
+pub fn collect_order(sessions: Vec<SRow>, picked: Vec<usize>, with_children: bool) -> Order ! alloc
+  requires len(sessions) <= 1099511627774
+{
+  let n: usize = len(sessions);
+  let mut all_rows: Vec<usize> = vec_new::<usize>();
+  if with_children {
+    let mut r: usize = 0;
+    while r < n
+      invariant r <= n && len(all_rows) == r
+      decreases n - r
+    {
+      all_rows = vec_push::<usize>(move all_rows, r);
+      r = r + 1;
+    }
+  }
+  let all: Kids = kids(sessions, all_rows);
+  let mut in_picked: Vec<bool> = flags(n);
+  let mut order: Vec<usize> = vec_new::<usize>();
+  let mut a: usize = 0;
+  while a < len(picked)
+    invariant a <= len(picked) && len(in_picked) == n
+    decreases len(picked) - a
+  {
+    let r: usize = vec_get::<usize>(picked, a);
+    if r < n && !vec_get::<bool>(in_picked, r) {
+      if vec_get::<SRow>(sessions, r).temporary {
+        return Order { rows: vec_new::<Placed>(), missing: Some(CollectBad::MissingSession) };
+      }
+      walk(all, r, inout in_picked, inout order);
+    }
+    a = a + 1;
+  }
+  let down: Kids = kids(sessions, order);
+  let mut placed: Vec<bool> = flags(n);
+  let mut ordered: Vec<usize> = vec_new::<usize>();
+  let mut b: usize = 0;
+  while b < len(order)
+    invariant b <= len(order) && len(placed) == n
+    decreases len(order) - b
+  {
+    let q: usize = vec_get::<usize>(order, b);
+    let mut root: bool = true;
+    if q < n {
+      match vec_get::<SRow>(sessions, q).parent {
+        None => {},
+        Some(p) => {
+          if p < n && vec_get::<bool>(in_picked, p) {
+            root = false;
+          }
+        },
+      }
+    }
+    if root {
+      walk(down, q, inout placed, inout ordered);
+    }
+    b = b + 1;
+  }
+  let mut c: usize = 0;
+  while c < len(order)
+    invariant c <= len(order) && len(placed) == n
+    decreases len(order) - c
+  {
+    walk(down, vec_get::<usize>(order, c), inout placed, inout ordered);
+    c = c + 1;
+  }
+  let mut pos: Vec<usize> = zeros(n);
+  let mut at: usize = 0;
+  while at < len(ordered)
+    invariant at <= len(ordered) && len(pos) == n
+    decreases len(ordered) - at
+  {
+    let row: usize = vec_get::<usize>(ordered, at);
+    if row < n {
+      pos[row] = at;
+    }
+    at = at + 1;
+  }
+  let mut rows: Vec<Placed> = vec_new::<Placed>();
+  let mut index: usize = 0;
+  while index < len(ordered)
+    invariant index <= len(ordered) && len(pos) == n && len(rows) == index
+    decreases len(ordered) - index
+  {
+    let row: usize = vec_get::<usize>(ordered, index);
+    let mut parent_at: Option<usize> = None;
+    if row < n {
+      match vec_get::<SRow>(sessions, row).parent {
+        Some(p) => {
+          if p < n && vec_get::<bool>(in_picked, p) && vec_get::<usize>(pos, p) < index {
+            parent_at = Some(vec_get::<usize>(pos, p));
+          }
+        },
+        None => {},
+      }
+    }
+    rows = vec_push::<Placed>(move rows, Placed { row: row, parent_at: parent_at });
+    index = index + 1;
+  }
+  return Order { rows: move rows, missing: None };
+}
+
+// ------------------------------------------------------------------ collectSessions: carried content (l167-180)
+// Turn['status']: the first four are FINISHED (l109).
+pub enum TStatus { Completed, Failed, Interrupted, Unknown, Running, WaitingApproval, Stopping }
+pub struct TurnS { id: String, status: TStatus }
+pub struct DelS { turn_id: String, running: bool }
+pub enum Excluded { Running, Empty }
+// Kept turn rows, kept delegation rows (indices into the inputs) and why the session is excluded from the preview.
+pub struct Kept { turns: Vec<usize>, delegations: Vec<usize>, excluded: Option<Excluded> }
+
+fn finished(status: TStatus) -> bool {
+  match status {
+    TStatus::Completed => { return true; },
+    TStatus::Failed => { return true; },
+    TStatus::Interrupted => { return true; },
+    TStatus::Unknown => { return true; },
+    TStatus::Running => { return false; },
+    TStatus::WaitingApproval => { return false; },
+    TStatus::Stopping => { return false; },
+  }
+}
+
+// One session's carried turns and delegations: a busy session carries nothing and is running; finished turns only (none
+// is empty); delegations that are not running and belong to a kept turn.
+pub fn session_content(busy: bool, turns: Vec<TurnS>, delegations: Vec<DelS>) -> Kept ! alloc {
+  if busy {
+    return Kept { turns: vec_new::<usize>(), delegations: vec_new::<usize>(), excluded: Some(Excluded::Running) };
+  }
+  let mut kept: Vec<usize> = vec_new::<usize>();
+  let mut ids: HashSet<String> = set_new::<String>();
+  let mut t: usize = 0;
+  while t < len(turns)
+    invariant t <= len(turns) && len(kept) <= t
+    decreases len(turns) - t
+  {
+    if finished(vec_get::<TurnS>(turns, t).status) {
+      kept = vec_push::<usize>(move kept, t);
+      if len(ids) < 1099511627775 {
+        let _s: bool = set_insert::<String>(inout ids, copy_text(vec_get::<TurnS>(turns, t).id));
+      }
+    }
+    t = t + 1;
+  }
+  let mut excluded: Option<Excluded> = None;
+  if len(kept) == 0 {
+    excluded = Some(Excluded::Empty);
+  }
+  let mut dels: Vec<usize> = vec_new::<usize>();
+  let mut d: usize = 0;
+  while d < len(delegations)
+    invariant d <= len(delegations) && len(dels) <= d
+    decreases len(delegations) - d
+  {
+    if !vec_get::<DelS>(delegations, d).running && set_contains::<String>(ids, vec_get::<DelS>(delegations, d).turn_id) {
+      dels = vec_push::<usize>(move dels, d);
+    }
+    d = d + 1;
+  }
+  return Kept { turns: move kept, delegations: move dels, excluded: excluded };
+}
+
+// What the host found for one kept delegation: a saved result, a partial result, a task.
+pub struct DText { has_result: bool, has_partial: bool, has_task: bool }
+
+// The delegations that get a text row: any of the three present.
+pub fn text_rows(texts: Vec<DText>) -> Vec<usize> ! alloc {
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(texts)
+    invariant i <= len(texts) && len(out) <= i
+    decreases len(texts) - i
+  {
+    if vec_get::<DText>(texts, i).has_result || vec_get::<DText>(texts, i).has_partial || vec_get::<DText>(texts, i).has_task {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ collectSessions: attachment verdicts (l181-203)
+// One attachment of a kept turn, in turn then attachment order. name_units is name.length (UTF-16 units), sent is
+// transferFileName(name) and sent_plain is plainFileName(sent), on_disk is existsSync of the copy.
+pub struct Att { id: String, name: String, name_units: usize, sent: String, sent_plain: bool, copy: bool, on_disk: bool }
+pub enum AttKind { Skip, Reference, Carry }
+pub struct AttOut { kind: AttKind, new_file: bool }
+
+fn has_slash(text: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(text)
+    invariant i <= len(text)
+    decreases len(text) - i
+  {
+    if text[i] == 47 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// session_id / id / sent joined by '/', the blob name of Lair.
+fn blob_name(session_id: str, id: str, sent: str) -> String ! alloc
+  requires len(session_id) <= 1048576 && len(id) <= 1048576 && len(sent) <= 4096
+  ensures len(result) == len(session_id) + len(id) + len(sent) + 2
+{
+  let mut out: String = string_from(session_id);
+  out = string_push_str(move out, "/");
+  out = string_push_str(move out, id);
+  out = string_push_str(move out, "/");
+  out = string_push_str(move out, sent);
+  return move out;
+}
+
+// A reference attachment stays a reference; a copy attachment is carried (its file listed once per blob name) when the
+// ids, the sent name, the name length and the file pass, else it drops to a reference.
+pub fn attachments(session_id: str, atts: Vec<Att>) -> Vec<AttOut> ! alloc {
+  let session_ok: bool = safe_id(session_id);
+  let mut name_of: HashMap<String, String> = map_new::<String, String>();
+  let mut files: HashSet<String> = set_new::<String>();
+  let mut out: Vec<AttOut> = vec_new::<AttOut>();
+  let mut i: usize = 0;
+  while i < len(atts)
+    invariant i <= len(atts) && len(out) == i
+    decreases len(atts) - i
+  {
+    if !vec_get::<Att>(atts, i).copy {
+      out = vec_push::<AttOut>(move out, AttOut { kind: AttKind::Skip, new_file: false });
+    } else {
+      let mut renamed: bool = false;
+      match map_get::<String, String>(name_of, vec_get::<Att>(atts, i).id) {
+        Some(was) => {
+          renamed = !string_eq(was, vec_get::<Att>(atts, i).sent);
+        },
+        None => {},
+      }
+      if !session_ok || !safe_id(vec_get::<Att>(atts, i).id) || !vec_get::<Att>(atts, i).sent_plain || vec_get::<Att>(atts, i).name_units > 255
+          || has_slash(vec_get::<Att>(atts, i).name) || renamed || len(vec_get::<Att>(atts, i).sent) > 4096 {
+        out = vec_push::<AttOut>(move out, AttOut { kind: AttKind::Reference, new_file: false });
+      } else {
+        let blob: String = blob_name(session_id, vec_get::<Att>(atts, i).id, vec_get::<Att>(atts, i).sent);
+        if !set_contains::<String>(files, blob) && !vec_get::<Att>(atts, i).on_disk {
+          out = vec_push::<AttOut>(move out, AttOut { kind: AttKind::Reference, new_file: false });
+        } else {
+          let mut new_file: bool = false;
+          if len(files) < 1099511627775 {
+            new_file = set_insert::<String>(inout files, move blob);
+          }
+          if len(name_of) < 1099511627775 {
+            name_of = map_insert::<String, String>(move name_of, copy_text(vec_get::<Att>(atts, i).id), copy_text(vec_get::<Att>(atts, i).sent));
+          }
+          out = vec_push::<AttOut>(move out, AttOut { kind: AttKind::Carry, new_file: new_file });
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ localOf / unreceived / previewSessions (l210-247)
+// One origin of the source session: the received session still exists (live) and is temporary.
+pub struct LocalRow { live: bool, temporary: bool }
+
+// localOf: the first origin whose session is live and not temporary.
+pub fn local_of(rows: Vec<LocalRow>) -> Option<usize> {
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows)
+    decreases len(rows) - i
+  {
+    if vec_get::<LocalRow>(rows, i).live && !vec_get::<LocalRow>(rows, i).temporary {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// unreceived: the source turns not received before and whose derived id is not already in the local session.
+// derived[i] is the host's derived id of turn_ids[i].
+pub fn unreceived(received: Vec<String>, present: Vec<String>, derived: Vec<String>, turn_ids: Vec<String>) -> Vec<usize> ! alloc {
+  let mut got: HashSet<ref str> = set_new::<ref str>();
+  let mut a: usize = 0;
+  while a < len(received)
+    invariant a <= len(received)
+    decreases len(received) - a
+  {
+    if len(got) < 1099511627775 {
+      let _s: bool = set_insert::<ref str>(inout got, vec_get::<String>(received, a));
+    }
+    a = a + 1;
+  }
+  let mut here: HashSet<ref str> = set_new::<ref str>();
+  let mut b: usize = 0;
+  while b < len(present)
+    invariant b <= len(present)
+    decreases len(present) - b
+  {
+    if len(here) < 1099511627775 {
+      let _s: bool = set_insert::<ref str>(inout here, vec_get::<String>(present, b));
+    }
+    b = b + 1;
+  }
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(turn_ids) && i < len(derived)
+    invariant i <= len(turn_ids) && i <= len(derived) && len(out) <= i
+    decreases len(turn_ids) - i
+  {
+    if !set_contains::<ref str>(got, vec_get::<String>(turn_ids, i)) && !set_contains::<ref str>(here, vec_get::<String>(derived, i)) {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub enum PState { New, Received, ReceivedChanged }
+pub enum Choice { Create, Append, Copy, Skip }
+// The preview row's state, default choice and which of create / append / copy are offered (skip always is).
+pub struct PickFlat { state: PState, default_choice: Choice, can_create: bool, can_append: bool, can_copy: bool }
+
+// previewSessions picks of one source session: turns carried turns, a live local session found (local_found), its recorded
+// update time equal to the source's (same_updated), new_turns unreceived turns.
+pub fn preview_pick(turns: usize, local_found: bool, same_updated: bool, new_turns: usize) -> PickFlat {
+  if turns == 0 {
+    return PickFlat { state: PState::New, default_choice: Choice::Skip, can_create: false, can_append: false, can_copy: false };
+  }
+  if !local_found {
+    return PickFlat { state: PState::New, default_choice: Choice::Create, can_create: true, can_append: false, can_copy: false };
+  }
+  let mut state: PState = PState::ReceivedChanged;
+  if same_updated {
+    state = PState::Received;
+  }
+  let mut default_choice: Choice = Choice::Skip;
+  if new_turns > 0 {
+    default_choice = Choice::Append;
+  }
+  return PickFlat { state: state, default_choice: default_choice, can_create: false, can_append: true, can_copy: true };
+}
+
+pub struct ProjN { name: String }
+
+// The project whose name equals the first session's project name (exact), else none.
+pub fn project_target(source_project: Option<String>, projects: Vec<ProjN>) -> Option<usize> {
+  match source_project {
+    None => { return None; },
+    Some(name) => {
+      let mut i: usize = 0;
+      while i < len(projects)
+        invariant i <= len(projects)
+        decreases len(projects) - i
+      {
+        if string_eq(vec_get::<ProjN>(projects, i).name, name) {
+          return Some(i);
+        }
+        i = i + 1;
+      }
+      return None;
+    },
+  }
+}
+
+// ------------------------------------------------------------------ pane-sets.ts (l32-73)
+// One entry of a set's pane map as the host flattened it. known is the host's "the session exists and is not temporary"
+// for session_id.
+pub enum PaneKind { NotObject, Terminal, Plain }
+pub struct Pane { kind: PaneKind, session_id: Option<String>, known: bool }
+
+// collectPaneSets session picks: the first pane of each distinct session id that passes ID and is known, over the plain
+// panes in order (not-object entries are skipped, terminal entries are blanked).
+pub fn pane_sessions(panes: Vec<Pane>) -> Vec<usize> ! alloc {
+  let mut seen: HashSet<String> = set_new::<String>();
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(panes)
+    invariant i <= len(panes) && len(out) <= i
+    decreases len(panes) - i
+  {
+    if vec_get::<Pane>(panes, i).kind == PaneKind::Plain {
+      match vec_get::<Pane>(panes, i).session_id {
+        Some(id) => {
+          if safe_id(id) && vec_get::<Pane>(panes, i).known && len(seen) < 1099511627775 {
+            if set_insert::<String>(inout seen, copy_text(id)) {
+              out = vec_push::<usize>(move out, i);
+            }
+          }
+        },
+        None => {},
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub struct SetPanes { panes: Vec<Pane> }
+pub struct SetItem { pane_count: usize, session_panes: usize, over_limit: bool }
+
+fn pane_sets_max() -> usize
+  ensures result == 9
+{ return 9; }
+
+// The counts of one set: its object panes and those whose session id is in the bundle.
+fn set_counts(set: ref SetPanes, in_bundle: HashSet<ref str>) -> SetItem {
+  let mut pane_count: usize = 0;
+  let mut session_panes: usize = 0;
+  let mut p: usize = 0;
+  while p < len(set.panes)
+    invariant p <= len(set.panes) && pane_count <= p && session_panes <= p
+    decreases len(set.panes) - p
+  {
+    let pane: ref Pane = vec_get::<Pane>(set.panes, p);
+    if pane.kind != PaneKind::NotObject {
+      pane_count = pane_count + 1;
+      match pane.session_id {
+        Some(id) => {
+          if set_contains::<ref str>(in_bundle, id) {
+            session_panes = session_panes + 1;
+          }
+        },
+        None => {},
+      }
+    }
+    p = p + 1;
+  }
+  return SetItem { pane_count: pane_count, session_panes: session_panes, over_limit: false };
+}
+
+// previewPaneSets set rows: the object panes, those whose session id is in the bundle, and whether the receiving side
+// already holds the maximum when this set comes (current sets there, room = max - current, one used per set).
+pub fn set_items(current: usize, sets: Vec<SetPanes>, carried: Vec<String>) -> Vec<SetItem> ! alloc {
+  let mut in_bundle: HashSet<ref str> = set_new::<ref str>();
+  let mut c: usize = 0;
+  while c < len(carried)
+    invariant c <= len(carried)
+    decreases len(carried) - c
+  {
+    if len(in_bundle) < 1099511627775 {
+      let _s: bool = set_insert::<ref str>(inout in_bundle, vec_get::<String>(carried, c));
+    }
+    c = c + 1;
+  }
+  let mut room: usize = 0;
+  if current < pane_sets_max() {
+    room = pane_sets_max() - current;
+  }
+  let mut out: Vec<SetItem> = vec_new::<SetItem>();
+  let mut s: usize = 0;
+  while s < len(sets)
+    invariant s <= len(sets) && len(out) == s
+    decreases len(sets) - s
+  {
+    let counts: SetItem = set_counts(vec_get::<SetPanes>(sets, s), in_bundle);
+    out = vec_push::<SetItem>(move out, SetItem { pane_count: counts.pane_count, session_panes: counts.session_panes, over_limit: s >= room });
+    s = s + 1;
+  }
+  return move out;
+}
