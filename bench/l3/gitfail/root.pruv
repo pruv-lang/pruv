@@ -1,0 +1,969 @@
+// LMAP-UH: git failure verdicts of Lair 18e452470 src/backend/git-changes.ts (commitFailure, pushFailure,
+// remoteFailureCode, gitFailure, gitProblem, chunked, chunkedPaths, decode, encodeLike, splitFields and the pure picks
+// of readRepo / target / glance / countOne), ported from hand/gitfail.rs with the same functions, loops and branches.
+// Regex chains are ordered byte matchers; JS trim uses the JS white-space table; UTF-16 counts come from UTF-8 lead
+// bytes (a cut that would split a surrogate pair drops the half, KD-2). README.md has the structure table.
+// Copied unchanged except `pub` dropped: bench/l3/gitremote (strip_user_info block) and bench/l3/ccsettings (JS trim).
+
+// ---------------------------------------------------------------- copied from bench/l3/gitremote (stripUserInfo)
+fn is_space(b: i64) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+fn is_alnum(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+fn is_alpha(b: i64) -> bool
+  ensures result == ((b >= 65 && b <= 90) || (b >= 97 && b <= 122))
+{
+  return (b >= 65 && b <= 90) || (b >= 97 && b <= 122);
+}
+
+// \w (ASCII; JS `\b` without the u flag)
+fn is_word(b: i64) -> bool
+  ensures result == ((b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95)
+{
+  return is_alnum(b) || b == 95;
+}
+
+// ASCII toLowerCase of one byte (KD-1)
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if is_upper(b) {
+    return b + 32;
+  }
+  return b;
+}
+
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+
+// t[i..i + len(lit)] equals lit after ASCII lowering (`/i` on a lower-case literal)
+fn eq_ci(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[i + q], lit[q])))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: lower_is(t[i + q], lit[q])
+    decreases m - k
+  {
+    if lower(t[i + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// t[i..i + len(lit)] equals lit exactly
+fn eq_at(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): t[i + q] == lit[q]))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: t[i + q] == lit[q]
+    decreases m - k
+  {
+    if t[i + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// lit occurs in t (ASCII case-insensitive): true when it starts t, false when t is shorter
+fn has_ci(t: str, lit: str) -> bool
+  ensures !result || len(lit) <= len(t)
+  ensures !(len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[q], lit[q]))) || result
+{
+  let mut i: i64 = 0;
+  while i + len(lit) <= len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant i == 0 || !(len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[q], lit[q])))
+    decreases len(t) - i
+  {
+    if eq_ci(t, i, lit) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// \b([a-z][a-z0-9+.-]*:\/\/) at i (`/i`, ASCII `\b`): the index after "://", or -1
+fn scheme_at(t: str, i: i64) -> i64
+  requires 0 <= i && i < len(t)
+  ensures result == -1 || (i + 4 <= result && result <= len(t) && t[result - 1] == 47 && is_alpha(t[i]))
+  ensures !(i > 0 && is_word(t[i - 1])) || result == -1
+{
+  let n: i64 = len(t);
+  if !is_alpha(t[i]) || (i > 0 && is_word(t[i - 1])) {
+    return -1;
+  }
+  let mut k: i64 = i + 1;
+  while k < n && (is_alnum(t[k]) || t[k] == 43 || t[k] == 46 || t[k] == 45)
+    invariant i + 1 <= k && k <= n
+    decreases n - k
+  {
+    k = k + 1;
+  }
+  if !eq_at(t, k, "://") {
+    return -1;
+  }
+  return k + 3;
+}
+
+// [^\s/]*@ at s (greedy): the index after the last '@' of the run, or -1
+fn user_at(t: str, s: i64) -> i64
+  requires 0 <= s && s <= len(t)
+  ensures result == -1 || (s < result && result <= len(t) && t[result - 1] == 64)
+  ensures !(forall q in s..len(t): t[q] != 64) || result == -1
+{
+  let n: i64 = len(t);
+  let mut j: i64 = s;
+  let mut at: i64 = -1;
+  while j < n && t[j] != 47 && !is_space(t[j])
+    invariant s <= j && j <= n
+    invariant at == -1 || (s <= at && at < j && t[at] == 64)
+    decreases n - j
+  {
+    if t[j] == 64 {
+      at = j;
+    }
+    j = j + 1;
+  }
+  if at == -1 {
+    return -1;
+  }
+  return at + 1;
+}
+
+fn strip_user_info(text: str) -> String ! alloc
+  requires len(text) <= 1048576
+  ensures len(result) <= len(text)
+  ensures !(forall q in 0..len(text): text[q] != 64) || len(result) == len(text)
+{
+  let n: i64 = len(text);
+  let mut out: String = string_with_capacity(n);
+  let mut r: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= r && r <= i && i <= n && len(out) <= r && is_char_boundary(text, r)
+    invariant !(forall q in 0..n: text[q] != 64) || (r == 0 && len(out) == 0)
+    decreases n - i
+  {
+    let s: i64 = scheme_at(text, i);
+    let mut e: i64 = -1;
+    if s != -1 {
+      e = user_at(text, s);
+    }
+    if e != -1 {
+      out = string_push_str(move out, subview(text, r, s));
+      r = e;
+      i = e;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(text, r, n));
+  return move out;
+}
+
+// ---------------------------------------------------------------- JS trim: copied from bench/l3/ccsettings (unchanged)
+// JS trim byte table from acctname (LMAPRB-P2).
+fn space_at(t: str, k: i64, hi: i64) -> i64
+  requires 0 <= k && k < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= hi
+  ensures (t[k] >= 33 && t[k] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[k] == 32 || (t[k] >= 9 && t[k] <= 13))
+  ensures result == 2 ==> t[k] == 194
+  ensures result == 3 ==> (t[k] == 225 || t[k] == 226 || t[k] == 227 || t[k] == 239)
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 < hi {
+    let d: i64 = t[k + 1];
+    let e: i64 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && lo <= hi - result
+  ensures (t[hi - 1] >= 33 && t[hi - 1] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[hi - 1] == 32 || (t[hi - 1] >= 9 && t[hi - 1] <= 13))
+  ensures result == 2 ==> t[hi - 2] == 194
+  ensures result == 3 ==> (t[hi - 3] == 225 || t[hi - 3] == 226 || t[hi - 3] == 227 || t[hi - 3] == 239)
+{
+  let c: i64 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 {
+    return 2;
+  }
+  if hi - lo >= 3 {
+    let a: i64 = t[hi - 3];
+    let d: i64 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+fn trimmed(text: str) -> ref str from(text)
+  ensures len(result) <= len(text)
+{
+  let n: i64 = len(text);
+  let mut lo: i64 = 0;
+  while lo < n
+    invariant 0 <= lo && lo <= n && is_char_boundary(text, lo)
+    decreases n - lo
+  {
+    let width: i64 = space_at(text, lo, n);
+    if width == 0 { break; }
+    lo = lo + width;
+  }
+  let mut hi: i64 = n;
+  while lo < hi
+    invariant lo <= hi && hi <= n && is_char_boundary(text, hi)
+    decreases hi - lo
+  {
+    let width: i64 = space_before(text, lo, hi);
+    if width == 0 { break; }
+    hi = hi - width;
+  }
+  return subview(text, lo, hi);
+}
+
+// ---------------------------------------------------------------- types
+pub enum CommitWhy { Timeout, NoIdentity, Gpg, Unmerged, IndexLock, Failed }
+pub enum PushWhy { Timeout, Rejected, Auth, Network, Failed }
+// GitFailureCode (shared/schedule-lists.ts GIT_FAILURE_CODES), in the Lair order
+pub enum Code { Auth, HostKey, Network, Timeout, RejectedNonFf, Dirty, Conflict, Diverged, NoUpstream, Detached, TargetChanged, OverwriteUntracked, Other }
+pub struct CommitFail { why: CommitWhy, output: String }
+pub struct PushFail { why: PushWhy, output: String, terminal: String }
+pub struct GitFail { code: Code, output: String }
+pub enum Problem { IndexLock, Dubious, Detail(line: String, message: String), ExitCode(message: String) }
+pub enum Eol { Lf, Crlf, Mixed, NoEol }
+pub struct Encoded { bom: bool, body: String }
+pub struct QuickRepo { top: String, oid: String, branch: Option<String> }
+pub enum PathCheck { Invalid, Outside, Inside }
+struct Breaks { crlf: i64, lf: i64, cr: i64 }
+
+// ---------------------------------------------------------------- byte helpers
+// `lit` occurs in t exactly
+fn has(t: str, lit: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i + len(lit) <= len(t)
+    invariant 0 <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if eq_at(t, i, lit) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// /\b40[13]\b/
+fn has_401_403(t: str) -> bool
+{
+  let n: i64 = len(t);
+  let mut i: i64 = 0;
+  while i + 3 <= n
+    invariant 0 <= i && i <= n
+    decreases n - i
+  {
+    if t[i] == 52 && t[i + 1] == 48 && (t[i + 2] == 49 || t[i + 2] == 51)
+      && (i == 0 || !is_word(t[i - 1])) && (i + 3 == n || !is_word(t[i + 3])) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// UTF-16 units of the char whose UTF-8 lead byte is b
+fn lead_units(b: i64) -> i64
+  ensures result == 1 || result == 2
+{
+  if b >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+fn is_cont(b: i64) -> bool
+  ensures result == (b >= 128 && b < 192)
+{
+  return b >= 128 && b < 192;
+}
+
+// UTF-16 length of t[0..n]
+fn units_of(t: str, n: i64) -> i64
+  requires 0 <= n && n <= len(t)
+  ensures 0 <= result && result <= 2 * n
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && 0 <= u && u <= 2 * i
+    decreases n - i
+  {
+    if !is_cont(t[i]) {
+      u = u + lead_units(t[i]);
+    }
+    i = i + 1;
+  }
+  return u;
+}
+
+// end of the longest char prefix of t[0..end] within `max` UTF-16 units (`slice(0, max)`, a split pair dropped: KD-2)
+fn head_end(t: str, end: i64, max: i64) -> i64
+  requires 0 <= end && end <= len(t) && is_char_boundary(t, end) && max >= 0 && max <= 1048576
+  ensures 0 <= result && result <= end && is_char_boundary(t, result)
+{
+  let mut i: i64 = 0;
+  let mut u: i64 = 0;
+  while i < end
+    invariant 0 <= i && i <= end && is_char_boundary(t, i) && 0 <= u && u <= max
+    decreases end - i
+  {
+    let w: i64 = lead_units(t[i]);
+    if u + w > max {
+      break;
+    }
+    u = u + w;
+    let from: i64 = i + 1;
+    i = from;
+    while i < end && is_cont(t[i])
+      invariant from <= i && i <= end
+      decreases end - i
+    {
+      i = i + 1;
+    }
+  }
+  return i;
+}
+
+// start of the longest char suffix of t within `max` UTF-16 units (`slice(-max)`, a split pair dropped: KD-2)
+fn tail_start(t: str, max: i64) -> i64
+  requires max >= 0 && max <= 1048576
+  ensures 0 <= result && result <= len(t) && is_char_boundary(t, result)
+{
+  let mut i: i64 = len(t);
+  let mut u: i64 = 0;
+  while i > 0
+    invariant 0 <= i && i <= len(t) && is_char_boundary(t, i) && 0 <= u && u <= max
+    decreases i
+  {
+    let mut j: i64 = i - 1;
+    while j > 0 && is_cont(t[j])
+      invariant 0 <= j && j < i
+      decreases j
+    {
+      j = j - 1;
+    }
+    let w: i64 = lead_units(t[j]);
+    if u + w > max {
+      break;
+    }
+    u = u + w;
+    i = j;
+  }
+  return i;
+}
+
+// ---------------------------------------------------------------- commitFailure / pushFailure / remoteFailureCode
+pub fn commit_failure(timed_out: bool, stderr: str) -> CommitFail ! alloc
+  ensures timed_out ==> result.why == CommitWhy::Timeout
+  ensures len(result.output) <= len(stderr)
+{
+  let t: ref str = trimmed(stderr);
+  let mut why: CommitWhy = CommitWhy::Failed;
+  if timed_out {
+    why = CommitWhy::Timeout;
+  } else if has_ci(t, "please tell me who you are") || has_ci(t, "author identity unknown") || has_ci(t, "empty ident") {
+    why = CommitWhy::NoIdentity;
+  } else if has_ci(t, "gpg failed") || has_ci(t, "failed to sign") || has_ci(t, "error: cannot run gpg") {
+    why = CommitWhy::Gpg;
+  } else if has_ci(t, "unmerged files") || has_ci(t, "committing is not possible") {
+    why = CommitWhy::Unmerged;
+  } else if has(t, "index.lock") {
+    why = CommitWhy::IndexLock;
+  }
+  return CommitFail { why: why, output: string_from(t) };
+}
+
+fn rejected(t: str) -> bool
+{
+  return has_ci(t, "[rejected]") || has_ci(t, "non-fast-forward") || has_ci(t, "fetch first") || has_ci(t, "updates were rejected");
+}
+
+fn auth_common(t: str) -> bool
+{
+  return has_ci(t, "permission denied") || has_ci(t, "authentication failed") || has_ci(t, "could not read username")
+    || has_ci(t, "could not read password") || has_ci(t, "terminal prompts disabled");
+}
+
+fn network_common(t: str) -> bool
+{
+  return has_ci(t, "could not resolve host") || has_ci(t, "unable to access") || has_ci(t, "connection refused")
+    || has_ci(t, "connection timed out");
+}
+
+pub fn push_failure(timed_out: bool, stderr: str, command: str) -> PushFail ! alloc
+  ensures timed_out ==> result.why == PushWhy::Timeout
+  ensures len(result.output) <= len(stderr)
+{
+  let t: ref str = trimmed(stderr);
+  let mut why: PushWhy = PushWhy::Failed;
+  if timed_out {
+    why = PushWhy::Timeout;
+  } else if rejected(t) {
+    why = PushWhy::Rejected;
+  } else if auth_common(t) || has_ci(t, "host key verification failed") || has_ci(t, "publickey") || has(t, "403") || has(t, "401") {
+    why = PushWhy::Auth;
+  } else if network_common(t) || has_ci(t, "network is unreachable") || has_ci(t, "could not read from remote repository") {
+    why = PushWhy::Network;
+  }
+  let mut terminal: String = string_new();
+  if why == PushWhy::Rejected {
+    terminal = string_from("git pull");
+  } else {
+    terminal = string_from(command);
+  }
+  return PushFail { why: why, output: string_from(t), terminal: move terminal };
+}
+
+pub fn remote_failure_code(timed_out: bool, stderr: str) -> Code
+  ensures timed_out ==> result == Code::Timeout
+{
+  if timed_out {
+    return Code::Timeout;
+  }
+  if has_ci(stderr, "host key verification failed") || has_ci(stderr, "remote host identification has changed") {
+    return Code::HostKey;
+  }
+  if auth_common(stderr) || has_ci(stderr, "publickey") || has_401_403(stderr) {
+    return Code::Auth;
+  }
+  if rejected(stderr) {
+    return Code::RejectedNonFf;
+  }
+  if network_common(stderr) || has_ci(stderr, "connection reset") || has_ci(stderr, "network is unreachable")
+    || has_ci(stderr, "could not read from remote repository") || has_ci(stderr, "does not appear to be a git repository")
+    || has_ci(stderr, "unable to connect") {
+    return Code::Network;
+  }
+  return Code::Other;
+}
+
+// ---------------------------------------------------------------- gitFailure / gitProblem
+// t[start..] as an owned copy
+fn tail_copy(t: str, start: i64) -> String ! alloc
+  requires 0 <= start && start <= len(t) && is_char_boundary(t, start)
+  ensures len(result) == len(t) - start
+{
+  return string_from(subview(t, start, len(t)));
+}
+
+pub fn git_failure(code: Code, stderr: str) -> GitFail ! alloc
+  requires len(stderr) <= 1048576
+  ensures result.code == code
+  ensures len(result.output) <= len(stderr)
+{
+  let stripped: String = strip_user_info(trimmed(stderr));
+  let start: i64 = tail_start(stripped, 2000);
+  if start == 0 {
+    return GitFail { code: code, output: move stripped };
+  }
+  return GitFail { code: code, output: tail_copy(stripped, start) };
+}
+
+pub fn git_problem(code: i64, stderr: str, action: str) -> Problem ! alloc
+  requires len(action) <= 1048576 && len(stderr) <= 1048576
+{
+  let text: ref str = trimmed(stderr);
+  if has(text, "index.lock") {
+    return Problem::IndexLock;
+  }
+  if has_ci(text, "dubious ownership") {
+    return Problem::Dubious;
+  }
+  let mut message: String = string_with_capacity(len(action) + 64);
+  message = string_push_str(move message, action);
+  message = string_push_str(move message, "하지 못했어. Git: ");
+  if len(text) == 0 {
+    message = string_push_str(move message, "종료 코드 ");
+    message = string_push_int(move message, code);
+    return Problem::ExitCode(move message);
+  }
+  // the text is trimmed, so its first line is not blank (the `find(item => item.trim())` pick)
+  let mut end: i64 = 0;
+  while end < len(text) && text[end] != 10
+    invariant 0 <= end && end <= len(text)
+    decreases len(text) - end
+  {
+    end = end + 1;
+  }
+  let h: i64 = head_end(text, end, 300);
+  message = string_push_str(move message, subview(text, 0, h));
+  return Problem::Detail(string_from(subview(text, 0, h)), move message);
+}
+
+// ---------------------------------------------------------------- chunked / chunkedPaths
+pub fn chunked(weights: Vec<u64>, size: usize, max_weight: u64) -> Vec<usize> ! alloc
+  ensures len(result) <= len(weights)
+  ensures (len(weights) == 0) == (len(result) == 0)
+{
+  let mut ends: Vec<usize> = vec_new::<usize>();
+  let mut count: usize = 0;
+  let mut weight: u64 = 0;
+  let mut i: usize = 0;
+  while i < len(weights)
+    invariant i <= len(weights) && count <= i && len(ends) + count <= i
+    invariant (count == 0) == (i == 0)
+    invariant count == 1 || weight <= max_weight
+    invariant count == 0 ==> weight == 0
+    invariant i == 0 || len(ends) < i
+    decreases len(weights) - i
+  {
+    let w: u64 = vec_get::<u64>(weights, i);
+    if count > 0 && (count >= size || weight > max_weight || w > max_weight - weight) {
+      ends = vec_push::<usize>(move ends, i);
+      count = 0;
+      weight = 0;
+    }
+    count = count + 1;
+    weight = weight + w;
+    i = i + 1;
+  }
+  if count > 0 {
+    ends = vec_push::<usize>(move ends, len(weights));
+  }
+  return move ends;
+}
+
+pub fn chunked_paths(paths: Vec<String>) -> Vec<usize> ! alloc
+  ensures len(result) <= len(paths)
+  ensures (len(paths) == 0) == (len(result) == 0)
+{
+  let mut ends: Vec<usize> = vec_new::<usize>();
+  let mut start: usize = 0;
+  let mut weight: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(paths)
+    invariant start <= i && i <= len(paths) && len(ends) + (i - start) <= i
+    invariant i == 0 || len(ends) < i
+    invariant start == i ==> weight == 0
+    invariant i > 0 ==> start < i
+    invariant 0 <= weight && (weight <= 20000 || i == start + 1)
+    decreases len(paths) - i
+  {
+    let w: i64 = units_of(vec_get::<String>(paths, i), len(vec_get::<String>(paths, i))) + 1;
+    if i > start && (i - start >= 100 || weight > 20000 || w > 20000 - weight) {
+      ends = vec_push::<usize>(move ends, i);
+      start = i;
+      weight = 0;
+    }
+    weight = weight + w;
+    i = i + 1;
+  }
+  if len(paths) > start {
+    ends = vec_push::<usize>(move ends, len(paths));
+  }
+  return move ends;
+}
+
+// ---------------------------------------------------------------- decode / encodeLike / countOne
+// \r\n pairs, lone \n and lone \r in bytes[from..]
+fn breaks(bytes: [u8], from: usize) -> Breaks
+  requires from <= len(bytes)
+  ensures result.crlf >= 0 && result.lf >= 0 && result.cr >= 0
+  ensures result.crlf + result.lf + result.cr <= len(bytes) - i64(from)
+{
+  let mut crlf: i64 = 0;
+  let mut lf: i64 = 0;
+  let mut cr: i64 = 0;
+  let mut i: usize = from;
+  while i < len(bytes)
+    invariant from <= i && i <= len(bytes) && crlf >= 0 && lf >= 0 && cr >= 0
+    invariant crlf + lf + cr <= i64(i) - i64(from)
+    decreases len(bytes) - i64(i)
+  {
+    if bytes[i] == 13 {
+      if i + 1 < len(bytes) && bytes[i + 1] == 10 {
+        crlf = crlf + 1;
+        i = i + 1;
+      } else {
+        cr = cr + 1;
+      }
+    } else if bytes[i] == 10 {
+      lf = lf + 1;
+    }
+    i = i + 1;
+  }
+  return Breaks { crlf: crlf, lf: lf, cr: cr };
+}
+
+// no NUL in the first 8000 bytes and valid UTF-8 (TextDecoder fatal)
+fn is_text(bytes: [u8]) -> bool
+  ensures result ==> utf8_valid(bytes)
+{
+  let mut i: usize = 0;
+  while i < len(bytes) && i < 8000
+    invariant i <= len(bytes)
+    decreases len(bytes) - i64(i)
+  {
+    if bytes[i] == 0 {
+      return false;
+    }
+    i = i + 1;
+  }
+  return utf8_valid(bytes);
+}
+
+pub fn decode_eol(bytes: [u8]) -> Option<Eol>
+  ensures is_some(result) ==> utf8_valid(bytes)
+{
+  if !is_text(bytes) {
+    return None;
+  }
+  let b: Breaks = breaks(bytes, 0);
+  if b.cr > 0 || (b.crlf > 0 && b.lf > 0) {
+    return Some(Eol::Mixed);
+  }
+  if b.crlf > 0 {
+    return Some(Eol::Crlf);
+  }
+  if b.lf > 0 {
+    return Some(Eol::Lf);
+  }
+  return Some(Eol::NoEol);
+}
+
+fn has_bom(bytes: [u8]) -> bool
+  ensures result ==> len(bytes) >= 3
+{
+  return len(bytes) >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191;
+}
+
+// encodeLike: the BOM flag and the body (the harness puts the BOM bytes in front, P11)
+pub fn encode_like(before: [u8], text: str) -> Encoded ! alloc
+  requires len(text) <= 1073741824
+  ensures len(result.body) >= len(text)
+{
+  let mut crlf: bool = false;
+  match decode_eol(before) {
+    Some(e) => { crlf = e == Eol::Crlf; },
+    None => { },
+  }
+  let n: i64 = len(text);
+  if !crlf {
+    return Encoded { bom: has_bom(before), body: string_from(text) };
+  }
+  let mut lone: i64 = 0;
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && 0 <= lone && lone <= k
+    decreases n - k
+  {
+    if text[k] == 10 && (k == 0 || text[k - 1] != 13) {
+      lone = lone + 1;
+    }
+    k = k + 1;
+  }
+  let mut body: String = string_with_capacity(n + lone);
+  let mut run: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= run && run <= i && i <= n && is_char_boundary(text, run) && len(body) <= run + i
+    invariant len(body) >= run
+    decreases n - i
+  {
+    if text[i] == 10 && (i == 0 || text[i - 1] != 13) {
+      body = string_push_str(move body, subview(text, run, i));
+      body = string_push_char(move body, 13);
+      run = i;
+    }
+    i = i + 1;
+  }
+  body = string_push_str(move body, subview(text, run, n));
+  return Encoded { bom: has_bom(before), body: move body };
+}
+
+// countOne: lines of a small untracked file (`split(/\r\n|\r|\n/).length` less a final break), None when binary
+pub fn text_lines(bytes: [u8]) -> Option<usize>
+  ensures is_some(result) ==> utf8_valid(bytes)
+{
+  if !is_text(bytes) {
+    return None;
+  }
+  let mut from: usize = 0;
+  if has_bom(bytes) {
+    from = 3;
+  }
+  if from == len(bytes) {
+    return Some(0);
+  }
+  let b: Breaks = breaks(bytes, from);
+  let last: u8 = bytes[len(bytes) - 1];
+  let mut closed: i64 = 0;
+  if last == 10 || last == 13 {
+    closed = 1;
+  }
+  return Some(usize(b.crlf + b.lf + b.cr + 1 - closed));
+}
+
+// ---------------------------------------------------------------- splitFields
+pub fn split_fields(line: str, count: usize) -> Vec<usize> ! alloc
+  requires len(line) <= 1073741824
+{
+  let n: i64 = len(line);
+  let mut ends: Vec<usize> = vec_new::<usize>();
+  let mut start: i64 = 0;
+  let mut k: usize = 1;
+  while k < count
+    invariant 0 <= start && start <= n && k >= 1
+    invariant len(ends) + 1 == k && len(ends) <= start
+    decreases count - k
+  {
+    let mut at: i64 = start;
+    while at < n && line[at] != 32
+      invariant start <= at && at <= n
+      decreases n - at
+    {
+      at = at + 1;
+    }
+    if at == n {
+      break;
+    }
+    ends = vec_push::<usize>(move ends, usize(at));
+    start = at + 1;
+    k = k + 1;
+  }
+  ends = vec_push::<usize>(move ends, usize(n));
+  return move ends;
+}
+
+// ---------------------------------------------------------------- readRepo quick path / target / glance
+fn line_end(t: str, from: i64) -> i64
+  requires 0 <= from && from <= len(t)
+  ensures from <= result && result <= len(t)
+  ensures result == len(t) || t[result] == 10
+{
+  let mut i: i64 = from;
+  while i < len(t) && t[i] != 10
+    invariant from <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// /^[0-9a-f]{40,64}$/ on t[a..b]
+fn is_oid(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+{
+  if b - a < 40 || b - a > 64 {
+    return false;
+  }
+  let mut i: i64 = a;
+  while i < b
+    invariant a <= i && i <= b
+    decreases b - i
+  {
+    if !((t[i] >= 48 && t[i] <= 57) || (t[i] >= 97 && t[i] <= 102)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn quick_repo(code: i64, stdout: str) -> Option<QuickRepo> ! alloc
+  ensures code != 0 ==> !is_some(result)
+{
+  if code != 0 {
+    return None;
+  }
+  let n: i64 = len(stdout);
+  let e0: i64 = line_end(stdout, 0);
+  if e0 == n { return None; }
+  let e1: i64 = line_end(stdout, e0 + 1);
+  if e1 == n { return None; }
+  let e2: i64 = line_end(stdout, e1 + 1);
+  if e2 == n { return None; }
+  let e3: i64 = line_end(stdout, e2 + 1);
+  if e3 + 1 != n { return None; }
+  let r: i64 = e2 + 1;
+  if e0 == 0 || !(e1 - e0 - 1 == 4 && eq_at(stdout, e0 + 1, "true")) || !is_oid(stdout, e1 + 1, e2) {
+    return None;
+  }
+  let mut branch: Option<String> = None;
+  if e3 - r == 4 && eq_at(stdout, r, "HEAD") {
+    branch = None;
+  } else if e3 - r >= 11 && eq_at(stdout, r, "refs/heads/") {
+    if e3 - r > 11 {
+      branch = Some(string_from(subview(stdout, r + 11, e3)));
+    }
+  } else {
+    return None;
+  }
+  return Some(QuickRepo { top: string_from(subview(stdout, 0, e0)), oid: string_from(subview(stdout, e1 + 1, e2)), branch: move branch });
+}
+
+// an empty, `.` or `..` segment t[a..b]
+fn bad_part(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+{
+  return b == a || (b - a == 1 && t[a] == 46) || (b - a == 2 && t[a] == 46 && t[a + 1] == 46);
+}
+
+pub fn target_path(path: str, folder_rel: str) -> PathCheck
+  ensures len(path) == 0 ==> result == PathCheck::Invalid
+{
+  let mut n: i64 = len(path);
+  if n > 0 && path[n - 1] == 47 {
+    n = n - 1;
+  }
+  if n == 0 || units_of(path, n) > 4096 {
+    return PathCheck::Invalid;
+  }
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i <= n
+    invariant 0 <= a && a <= i && i <= n + 1
+    decreases n + 1 - i
+  {
+    if i == n || path[i] == 47 {
+      if bad_part(path, a, i) || (a == 0 && i == 4 && eq_ci(path, 0, ".git")) {
+        return PathCheck::Invalid;
+      }
+      a = i + 1;
+    } else if path[i] == 0 || path[i] == 92 {
+      return PathCheck::Invalid;
+    }
+    i = i + 1;
+  }
+  let f: i64 = len(folder_rel);
+  if f > 0 && !(n == f && eq_at(path, 0, folder_rel)) && !(n > f && eq_at(path, 0, folder_rel) && path[f] == 47) {
+    return PathCheck::Outside;
+  }
+  return PathCheck::Inside;
+}
+
+// a JS line terminator (`.` does not match it) at t[i]
+fn line_term(t: str, i: i64) -> bool
+  requires 0 <= i && i < len(t)
+{
+  return t[i] == 10 || t[i] == 13 || (i + 3 <= len(t) && t[i] == 226 && t[i + 1] == 128 && (t[i + 2] == 168 || t[i + 2] == 169));
+}
+
+// /^# branch\.head (.+)$/ on the NUL record t[a..b]: true when it matches (the head is t[a + 14..b])
+fn head_of(t: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(t)
+  ensures result ==> (b - a > 14 && t[a + 13] == 32 && is_char_boundary(t, a + 14))
+{
+  if b - a <= 14 || !eq_at(t, a, "# branch.head ") {
+    return false;
+  }
+  let mut i: i64 = a + 14;
+  while i < b
+    invariant a + 14 <= i && i <= b
+    decreases b - i
+  {
+    if line_term(t, i) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// the head name t[h..b], None for `(detached)`
+fn head_name(t: str, h: i64, b: i64) -> Option<String> ! alloc
+  requires 0 <= h && h <= b && b <= len(t) && is_char_boundary(t, h) && is_char_boundary(t, b)
+{
+  if b - h == 10 && eq_at(t, h, "(detached)") {
+    return None;
+  }
+  return Some(string_from(subview(t, h, b)));
+}
+
+pub fn glance_branch(raw: str) -> Option<String> ! alloc
+{
+  let n: i64 = len(raw);
+  let mut a: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= a && a <= i && i <= n && is_char_boundary(raw, a)
+    decreases n - i
+  {
+    if raw[i] == 0 {
+      if head_of(raw, a, i) {
+        return head_name(raw, a + 14, i);
+      }
+      a = i + 1;
+    }
+    i = i + 1;
+  }
+  if head_of(raw, a, n) {
+    return head_name(raw, a + 14, n);
+  }
+  return None;
+}
