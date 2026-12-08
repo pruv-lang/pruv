@@ -2578,6 +2578,24 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   include `[u8]` views, which the renaming treats the same way.
   Tests: [equality scan](tests/spec/lgvecstr_eq_scan.pruv), [str_cmp equality scan](tests/spec/lgvecstr_cmp_scan.pruv),
   [owned let](tests/spec/lgvecstr_eq_owned_let.pruv).
+- R-6f-9b **Unread buffer paths of record entry parameters (GAPFIX-12 item 6a, 2026-12-08).** In verified Rust output,
+  for a read (not `take`, not `inout`) host entry parameter `p` whose type is `S`, `Vec<S>` or `Option<S>` / `Option<String>`
+  (S a non-generic, non-recursive, non-sealed user struct or enum), the entry walk that checks buffer lengths against
+  2^40 skips every field and payload no executed code reads. The scan follows `p` through its function and every
+  Pruv function it reaches: `len(p)`, `vec_get::<S>(p, i)` and the root itself are element roots; a field projection
+  `root.f` reads `f`; a `match` on a root or on `root.f` whose binders are all unused reads only the tag (no payload);
+  passing a root, `root.f` or the whole vector to a read parameter of the same type of a Pruv (not trusted, not
+  foreign) function reads what that parameter reads (a call cycle reads everything). Any other mention reads the
+  whole value: a let binding, a return, a comparison of a whole element, a pass to a `take` / `inout` / trusted
+  parameter, a rebinding of the name, and every mention inside `requires` / `ensures` / loop invariants / `decreases` /
+  `assert` other than `len(p)`. A read path keeps today's walk; the vector length check stays. `--no-verify` output,
+  LLVM entries (whose typed record vectors already skip the element walk) and `take` / `inout` parameters are unchanged.
+  Why this is sound: a buffer no executed operation reads cannot change any result or any branch; the verifier still
+  assumes the bound on every path ([verify/overflow](tests/spec/g12_6_read_field_unbounded.pruv) stays), and
+  every path that some operation or contract reads is still checked before the body runs. Equality-only and
+  read-site checks for fields (the R-6f-9 / R-6f-9a analogues) are not part of this rule.
+  Tests: [unread fields](tests/spec/g12_6_unread_fields.pruv), [unused payload](tests/spec/g12_6_unused_payload.pruv),
+  [len-read field](tests/spec/g12_6_len_read_field.pruv), [walk kept](tests/spec/g12_6_walk_kept.pruv).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
@@ -2636,7 +2654,12 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   2026-12-05) takes it as `(present: i64, ptr, len)` in the C ABI (present 0 = `None`, then ptr and len are not read)
   and its Rust binding keeps the same `&Option<String>` surface (`match o.as_deref()`); the C entry also checks the
   `Some` bytes as UTF-8 like a raw `str` parameter, the typed Rust entry skips that check. LLVM still refuses (`codegen/unsupported_type`)
-  such a parameter in an entry that also has an `inout`, `out` or `take` parameter. Tests:
+  such a parameter in an entry that also has an `inout` or `out` parameter. Next to a `take` parameter (GAPFIX-12
+  LMAPPLAN102-G1, 2026-12-08) it is accepted with no raw C symbol: only the typed `pruv_abi_f__typed` entry exists, as
+  for a GAPFIX-1b relaxed `Vec<String>` signature, because a C caller could pass the option bytes as a view into a
+  buffer it also moves (safe Rust cannot). Tests: [take vector](tests/spec/g12_1_take_vec_opt_string.pruv),
+  [take record vector](tests/spec/g12_1_take_vec_rec_opt_string.pruv),
+  [inout reject](tests/must_reject/g12_1_inout_vec_opt_string.pruv). Tests:
   [runtime](tests/spec/r6f_15_string_option_param.pruv), [take](tests/spec/r6f_15_take.pruv),
   [LLVM](tests/spec/r6f_15_llvm_string_option_param.pruv), [LLVM reject](tests/spec/r6f_15_llvm.pruv).
 - R-6f-16 **String and byte-buffer fields in struct entry results (LG-REC-OUT LMAPAH-G1, 2026-12-04).** An R-6f-3 struct result may also

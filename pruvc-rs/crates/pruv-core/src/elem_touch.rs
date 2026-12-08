@@ -1,0 +1,365 @@
+//! GAPFIX-12 item 6a (R-6f-9b, Unread class): the buffer paths of a read host entry parameter that no executed code
+//! reads, so the rs/rust entry glue need not walk them to establish the 2^40 representation bound.
+//!
+//! The verifier assumes every buffer an entry receives is at most 2^40 long (SPEC "Length bound at host boundaries").
+//! A buffer the program never mentions cannot influence any executed operation, so the bound on it is never used and
+//! the O(n) entry walk over it (which hand Rust does not have) can go. Only the Unread class is decided here: a path
+//! counts as read (`Touch::All`) on any mention the scan does not recognise, on every mention inside a contract
+//! (requires / ensures / loop invariant / decreases / assert) other than `len` of a vector root, and on any whole
+//! element use other than a field projection, a match whose binders are all unused, or a pass to a plain read
+//! parameter of a Pruv function (followed into that function; cycles count as read).
+use crate::ast::*;
+use crate::foreign_shim::{walk_expr, walk_stmts, Node};
+use crate::gtype::GType;
+use crate::typeinfo::TypeTable;
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The parts of a value that some code reads. `Part(map)` on a record lists the fields read (missing = unread); on an
+/// enum or option it means only the tag is read (no payload buffer).
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Touch {
+    All,
+    Part(BTreeMap<String, Touch>),
+}
+
+impl Touch {
+    fn none() -> Touch {
+        Touch::Part(BTreeMap::new())
+    }
+    fn merge(self, other: Touch) -> Touch {
+        match (self, other) {
+            (Touch::Part(mut a), Touch::Part(b)) => {
+                for (k, v) in b {
+                    let t = match a.remove(&k) { Some(x) => x.merge(v), None => v };
+                    a.insert(k, t);
+                }
+                Touch::Part(a)
+            }
+            _ => Touch::All,
+        }
+    }
+    /// The touch of field `name` (a missing field is unread: `None`).
+    pub(crate) fn field(&self, name: &str) -> Option<&Touch> {
+        match self {
+            Touch::All => Some(&Touch::All),
+            Touch::Part(m) => m.get(name),
+        }
+    }
+    pub(crate) fn is_all(&self) -> bool {
+        matches!(self, Touch::All)
+    }
+}
+
+struct Ctx<'a> {
+    fns: HashMap<&'a str, &'a Function>,
+    table: &'a TypeTable,
+    recursive: &'a dyn Fn(&str) -> bool,
+    memo: HashMap<(String, String), Touch>,
+    busy: HashSet<(String, String)>,
+}
+
+/// The touch of every read user-record / enum / Vec-of-those parameter of the host entries that is not `All`.
+pub(crate) fn entry_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool) -> HashMap<(String, String), Touch> {
+    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new() };
+    let mut out = HashMap::new();
+    for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
+        for p in &f.params {
+            if user_root(&cx, &p.ty).is_none() {
+                continue;
+            }
+            let t = param_touch(&mut cx, &f.name, &p.name);
+            if !t.is_all() {
+                out.insert((f.name.clone(), p.name.clone()), t);
+            }
+        }
+    }
+    out
+}
+
+/// For a parameter type `S` / `Vec<S>` (S a non-generic, non-recursive user record or enum, or an Option over one or
+/// over String): (is a vector, element type key).
+fn user_root(cx: &Ctx<'_>, ty: &str) -> Option<(bool, String)> {
+    let g = GType::from_key(ty);
+    let (vec, elem) = if g.name == "vec" && g.args.len() == 1 { (true, g.args[0].clone()) } else { (false, g) };
+    let ok = |e: &GType| match cx.table.decl(&e.name) {
+        Some(TypeDecl::Struct(s)) => !s.sealed && s.host.is_none() && s.tparams.is_empty() && !(cx.recursive)(&e.name),
+        Some(TypeDecl::Enum(en)) => en.tparams.is_empty() && !(cx.recursive)(&e.name),
+        _ => false,
+    };
+    let fine = ok(&elem) || !vec && elem.name == "option" && elem.args.len() == 1 && (elem.args[0].name == "string" || ok(&elem.args[0]));
+    fine.then(|| (vec, elem.to_key()))
+}
+
+fn plain_param<'a>(cx: &Ctx<'a>, fname: &str, pname: &str) -> Option<(&'a Function, &'a Param)> {
+    let f = *cx.fns.get(fname)?;
+    let p = f.params.iter().find(|p| p.name == pname)?;
+    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none()).then_some((f, p))
+}
+
+fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
+    let key = (fname.to_string(), pname.to_string());
+    if let Some(t) = cx.memo.get(&key) {
+        return t.clone();
+    }
+    if !cx.busy.insert(key.clone()) {
+        return Touch::All;
+    }
+    let t = match plain_param(cx, fname, pname) {
+        Some((f, p)) => match user_root(cx, &p.ty) {
+            Some((vec, elem)) => scan(cx, f, pname, vec, &elem),
+            None => Touch::All,
+        },
+        None => Touch::All,
+    };
+    cx.busy.remove(&key);
+    cx.memo.insert(key, t.clone());
+    t
+}
+
+fn is_name(e: &Expr, q: &str) -> bool {
+    matches!(e, Expr::Var(v) if v.name == q) || matches!(e, Expr::Move(v) if v.name == q && v.fields.is_empty())
+}
+
+/// Contract expressions inside a body (loop invariants, decreases, asserts) and the match statements.
+fn collect<'a>(stmts: &'a [Stmt], contracts: &mut Vec<&'a Expr>, matches: &mut Vec<&'a Match>, rebound: &mut Vec<&'a str>) {
+    for s in stmts {
+        match s {
+            Stmt::Let(l) => rebound.push(&l.name),
+            Stmt::If(i) => {
+                collect(&i.then, contracts, matches, rebound);
+                collect(&i.els, contracts, matches, rebound);
+            }
+            Stmt::While(w) => {
+                contracts.extend(w.invariants.iter());
+                contracts.push(&w.decreases);
+                collect(&w.body, contracts, matches, rebound);
+            }
+            Stmt::ForMap(w) => {
+                rebound.push(&w.key);
+                rebound.push(&w.val);
+                contracts.extend(w.invariants.iter());
+                collect(&w.body, contracts, matches, rebound);
+            }
+            Stmt::Assert(a) => contracts.push(&a.cond),
+            Stmt::Match(m) => {
+                matches.push(m);
+                for arm in &m.arms {
+                    rebound.extend(arm.binders.iter().map(|b| b.as_str()));
+                    collect(&arm.body, contracts, matches, rebound);
+                }
+                collect(&m.els, contracts, matches, rebound);
+            }
+            _ => {}
+        }
+    }
+}
+
+fn mentions(stmts: &[Stmt], name: &str) -> bool {
+    let mut hit = false;
+    walk_stmts(stmts, &mut |n| match n {
+        Node::Expr(e) => hit |= is_name(e, name) || matches!(e, Expr::Move(v) if v.name == name),
+        Node::Let(l) => hit |= l.name == name,
+        Node::ForMap(w) => hit |= w.key == name || w.val == name,
+    });
+    hit
+}
+
+fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch {
+    let user = |cx: &Ctx<'_>, name: &str| cx.fns.contains_key(name);
+    let mut contracts: Vec<&Expr> = f.requires.iter().chain(&f.ensures).collect();
+    let mut matches = Vec::new();
+    let mut rebound = Vec::new();
+    collect(&f.body, &mut contracts, &mut matches, &mut rebound);
+    if rebound.contains(&q) {
+        return Touch::All;
+    }
+    // every mention of `q` inside a contract
+    let mut in_contract: HashSet<*const Expr> = HashSet::new();
+    for c in &contracts {
+        walk_expr(c, &mut |n| if let Node::Expr(e) = n {
+            if is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q) {
+                in_contract.insert(e as *const Expr);
+            }
+        });
+    }
+    // the element expression rooted at `q`, returning the root mention
+    let elem_root = |cx: &Ctx<'_>, e: &Expr| -> Option<*const Expr> {
+        if vec {
+            match e {
+                Expr::Call(c) if c.name == "vec_get" && !user(cx, &c.name) && c.args.len() == 2 && is_name(&c.args[0], q) => Some(&c.args[0] as *const Expr),
+                _ => None,
+            }
+        } else {
+            is_name(e, q).then_some(e as *const Expr)
+        }
+    };
+    let field_ty = |cx: &Ctx<'_>, g: &str| -> Option<String> {
+        match cx.table.decl(&GType::from_key(elem).name) {
+            Some(TypeDecl::Struct(s)) => s.fields.iter().find(|x| x.name == g).map(|x| x.ty.clone()),
+            _ => None,
+        }
+    };
+    let mut touch = Touch::none();
+    let mut handled: HashSet<*const Expr> = HashSet::new();
+    let mut len_ok: HashSet<*const Expr> = HashSet::new();
+    let mut field_set: HashMap<*const Expr, Touch> = HashMap::new();
+    // matches whose binders are all unused read only the tag of their scrutinee
+    for m in &matches {
+        let unused = m.arms.iter().all(|a| a.pats.iter().all(|p| p.is_none()) && a.binders.iter().all(|b| !mentions(&a.body, b)));
+        if !unused {
+            continue;
+        }
+        if let Some(r) = elem_root(cx, &m.scrutinee) {
+            if !matches!(cx.table.decl(&GType::from_key(elem).name), Some(TypeDecl::Struct(_))) {
+                handled.insert(r);
+            }
+        } else if let Expr::FieldAccess(fa) = &m.scrutinee {
+            if elem_root(cx, &fa.base).is_some() {
+                field_set.insert(&m.scrutinee as *const Expr, Touch::none());
+            }
+        }
+    }
+    let mut nodes: Vec<&Expr> = Vec::new();
+    for e in f.requires.iter().chain(&f.ensures) {
+        ex(e, &mut nodes);
+    }
+    st(&f.body, &mut nodes);
+    // pre-order: a call is seen before its argument field projections
+    for &e in &nodes {
+        let ptr = e as *const Expr;
+        match e {
+            Expr::Call(c) if c.name == "len" && !user(cx, &c.name) && c.args.len() == 1 && vec && is_name(&c.args[0], q) => {
+                handled.insert(&c.args[0] as *const Expr);
+                len_ok.insert(&c.args[0] as *const Expr);
+            }
+            Expr::Call(c) if user(cx, &c.name) => {
+                let Some(h) = cx.fns.get(c.name.as_str()).copied() else { continue };
+                for (k, a) in c.args.iter().enumerate() {
+                    let hp = h.params.get(k);
+                    let follow = |cx: &mut Ctx<'_>, want: &str| match hp {
+                        Some(hp) if hp.ty == want => param_touch(cx, &h.name, &hp.name),
+                        _ => Touch::All,
+                    };
+                    if let Some(r) = elem_root(cx, a) {
+                        let t = follow(cx, elem);
+                        handled.insert(r);
+                        touch = std::mem::replace(&mut touch, Touch::All).merge(t);
+                    } else if vec && is_name(a, q) {
+                        let ty = f.params.iter().find(|p| p.name == q).map(|p| p.ty.clone()).unwrap_or_default();
+                        let t = follow(cx, &ty);
+                        handled.insert(a as *const Expr);
+                        touch = std::mem::replace(&mut touch, Touch::All).merge(t);
+                    } else if let Expr::FieldAccess(fa) = a {
+                        if elem_root(cx, &fa.base).is_some() {
+                            let t = match field_ty(cx, &fa.field) { Some(ty) => follow(cx, &ty), None => Touch::All };
+                            field_set.insert(a as *const Expr, t);
+                        }
+                    }
+                }
+            }
+            Expr::FieldAccess(fa) => {
+                if let Some(r) = elem_root(cx, &fa.base) {
+                    handled.insert(r);
+                    let t = field_set.get(&ptr).cloned().unwrap_or(Touch::All);
+                    let mut m = BTreeMap::new();
+                    m.insert(fa.field.clone(), t);
+                    touch = std::mem::replace(&mut touch, Touch::All).merge(Touch::Part(m));
+                }
+            }
+            _ => {}
+        }
+    }
+    for &e in &nodes {
+        let ptr = e as *const Expr;
+        if !(is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q)) {
+            continue;
+        }
+        if !handled.contains(&ptr) || in_contract.contains(&ptr) && !len_ok.contains(&ptr) {
+            return Touch::All;
+        }
+    }
+    // contract expressions inside the body were walked above too; a non-`len` mention there was caught
+    touch
+}
+
+/// Every expression of `e` in pre-order (as `foreign_shim::walk_expr`, keeping the borrow).
+fn ex<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
+    out.push(e);
+    match e {
+        Expr::Move(_) | Expr::Spent(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) => {}
+        Expr::InoutArg(x) => ex(&x.expr, out),
+        Expr::Unary(x) => ex(&x.operand, out),
+        Expr::Binary(x) => {
+            ex(&x.left, out);
+            ex(&x.right, out);
+        }
+        Expr::Call(x) => x.args.iter().for_each(|a| ex(a, out)),
+        Expr::Index(x) => {
+            ex(&x.array, out);
+            ex(&x.index, out);
+        }
+        Expr::Ctor(x) => {
+            if let Some(a) = &x.arg {
+                ex(a, out);
+            }
+        }
+        Expr::Quant(x) => {
+            ex(&x.lo, out);
+            ex(&x.hi, out);
+            ex(&x.body, out);
+            x.triggers.iter().for_each(|t| ex(t, out));
+        }
+        Expr::StructLit(x) => x.fields.iter().for_each(|fi| ex(&fi.value, out)),
+        Expr::EnumCtor(x) => x.args.iter().for_each(|a| ex(a, out)),
+        Expr::FieldAccess(x) => ex(&x.base, out),
+        Expr::IsVariant(x) => ex(&x.value, out),
+        Expr::VariantField(x) => ex(&x.value, out),
+    }
+}
+
+/// Every expression of `stmts` (as `foreign_shim::walk_stmts`, plus `else` blocks of unlowered matches).
+fn st<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a Expr>) {
+    for s in stmts {
+        match s {
+            Stmt::Let(l) => ex(&l.value, out),
+            Stmt::Assign(a) => ex(&a.value, out),
+            Stmt::IndexAssign(a) => {
+                ex(&a.index, out);
+                ex(&a.value, out);
+            }
+            Stmt::If(i) => {
+                ex(&i.cond, out);
+                st(&i.then, out);
+                st(&i.els, out);
+            }
+            Stmt::While(w) => {
+                ex(&w.cond, out);
+                w.invariants.iter().for_each(|e| ex(e, out));
+                ex(&w.decreases, out);
+                st(&w.body, out);
+            }
+            Stmt::ForMap(w) => {
+                ex(&w.place, out);
+                w.invariants.iter().for_each(|e| ex(e, out));
+                st(&w.body, out);
+            }
+            Stmt::Break(_) | Stmt::Continue(_) => {}
+            Stmt::Return(r) => {
+                if let Some(v) = &r.value {
+                    ex(v, out);
+                }
+            }
+            Stmt::Assert(a) => ex(&a.cond, out),
+            Stmt::Par(x) => x.calls.iter().for_each(|c| ex(c, out)),
+            Stmt::ExprStmt(x) => ex(&x.expr, out),
+            Stmt::FieldAssign(x) => ex(&x.value, out),
+            Stmt::Match(m) => {
+                ex(&m.scrutinee, out);
+                for arm in &m.arms {
+                    st(&arm.body, out);
+                }
+                st(&m.els, out);
+            }
+        }
+    }
+}

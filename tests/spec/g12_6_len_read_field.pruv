@@ -1,0 +1,22 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 item 6 (LMAPUB-P1, engchild child_counts, bench/l3/engchild/root.pruv:64-90): an unread String field
+// gets no entry check (stage 6a, Unread); the Vec field read through len() in run_count keeps its entry check until stage
+// 6b moves it to the read site.
+pub enum Engine { A, B }
+pub struct Hold { session: String, engine: Engine, runs: Vec<u64> }
+fn run_count(held: Hold) -> usize
+  ensures result <= 1099511627775
+{
+  let n: usize = len(held.runs);
+  if n > 1099511627775 { return 1099511627775; }
+  return n;
+}
+pub fn terminals(holds: Vec<Hold>, engine: Engine) -> usize {
+  let mut t: usize = 0;
+  let mut i: usize = 0;
+  while i < len(holds) invariant i <= len(holds) && t <= 2199023255550 decreases len(holds) - i {
+    if vec_get::<Hold>(holds, i).engine == engine && t < 1099511627775 { t = t + run_count(vec_get::<Hold>(holds, i)); }
+    i = i + 1;
+  }
+  return t;
+}

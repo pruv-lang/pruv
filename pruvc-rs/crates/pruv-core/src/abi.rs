@@ -2383,6 +2383,10 @@ mod tests {
             (vec![param("a", "vec<string>", true, false), param("b", "vec<string>", true, false)], true),
             (vec![param("a", "vec<string>", true, false), param("b", "array_u8", false, false)], true),
             (vec![param("a", "vec<string>", false, false), param("b", "array_u8", false, true)], true),
+            // GAPFIX-12 item 1: a read Option<String> next to a take parameter is typed-only; next to reads it keeps both
+            (vec![param("a", "vec<string>", true, false), param("o", "option<string>", false, false)], true),
+            (vec![param("a", "vec<string>", false, false), param("o", "option<string>", false, false)], false),
+            (vec![param("o", "option<string>", false, false), param("n", "i64", false, false)], false),
         ];
         for (params, typed_only) in cases {
             f.params = params;

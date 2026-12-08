@@ -1,0 +1,14 @@
+// spec: LMAPPLAN102-G1 accept (GAPFIX-12 item 1)
+// A `take Vec<String>` next to a read `Option<String>` on one host entry. Hand Rust: fn m(e: Vec<String>, folder: &Option<String>).
+// LLVM: the entry is typed-only (GAPFIX-1b): `pruv_abi_m__typed` exists, the raw `pruv_abi_m` C symbol does not.
+pub fn m(take e: Vec<String>, folder: Option<String>) -> Vec<String> ! alloc
+  requires len(e) < 1000
+  ensures len(result) == len(e) + 1
+{
+  let mut v: Vec<String> = move e;
+  match folder {
+    Some(f) => { v = vec_push::<String>(move v, string_from(f)); },
+    None => { v = vec_push::<String>(move v, string_from("-")); }
+  }
+  return move v;
+}

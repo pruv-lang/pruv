@@ -1,0 +1,16 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 item 6a guard (review points 3, 6): the entry walk stays for a field the body reads (`read`, even
+// equality-only until stage 6b) and for every field of a taken vector (`taken`), while the unread field `t` next to a
+// read one has no walk (`read`) and a vector whose fields are all unread has none (`free`).
+pub struct R { s: String, t: String, k: bool }
+pub fn read(rows: Vec<R>) -> bool {
+  if len(rows) == 0 { return false; }
+  return string_eq(vec_get::<R>(rows, 0).s, "x");
+}
+pub fn taken(take rows: Vec<R>) -> usize {
+  return len(rows);
+}
+pub fn free(rows: Vec<R>) -> bool {
+  if len(rows) == 0 { return false; }
+  return vec_get::<R>(rows, 0).k;
+}
