@@ -532,9 +532,9 @@ fn apply_rec(h: Hits, item: Rec, path: str, ctx: Ctx, mine: Vec<String>, rewind_
   if !string_eq(item.session_id, ctx.session_id) { return add_from(h, 0, true, item.session_id, ctx.sessions); }
   let mut g: Hits = h;
   if len(item.peers) > 0 {
-    g = add_from(g, 1, true, vec_get::<String>(item.peers, 0), ctx.sessions);
+    g = add_from(g, 1, len(vec_get::<String>(item.peers, 0)) > 0, vec_get::<String>(item.peers, 0), ctx.sessions);
   } else if len(item.concurrent) > 0 {
-    g = add_from(g, 1, true, vec_get::<String>(item.concurrent, 0), ctx.sessions);
+    g = add_from(g, 1, len(vec_get::<String>(item.concurrent, 0)) > 0, vec_get::<String>(item.concurrent, 0), ctx.sessions);
   } else if item.peers_overflow || item.slot_overflow || item.interleaved {
     g = add_from(g, 1, false, "", ctx.sessions);
   }

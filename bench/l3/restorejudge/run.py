@@ -56,6 +56,7 @@ MUTANTS = (
     ("sort_order", "return str_cmp(a.path, b.path);", "return str_cmp(b.path, a.path);"),
     ("op_written", "if (!ctx.has_op || in_list(ctx.written, c.path))", "if (in_list(ctx.written, c.path))"),
     ("trash_present", "t.present && t.readable && !t.same {", "t.present && t.readable {"),
+    ("peer_empty_id", "add_from(g, 1, len(vec_get::<String>(item.peers, 0)) > 0,", "add_from(g, 1, true,"),
     ("trash_missing", "if safe_parts_ok(t.path, t.host_abs) && !t.present && t.readable {", "if safe_parts_ok(t.path, t.host_abs) && !t.present {"),
 )
 

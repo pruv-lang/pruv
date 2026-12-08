@@ -93,7 +93,7 @@ function judgeCase(extreme) {
     const id = 'R' + (i + 1);
     const r = {id, prev: chance(1 - cp(0.12)) ? prevId : (chance(0.5) ? undefined : 'Z'), owner: calm ? (chance(0.85) ? 'request' : pick(owners)) : pick(owners), stage: pick(stages), sessionId: calm ? (chance(0.9) ? 'S' : 'A') : pick(SIDS), turnId: pick(TIDS),
       opId: chance(0.5) ? pick(['o1', 'o2']) : undefined, madeSession: undefined, broken: chance(cp(0.08)), changesOverflow: chance(cp(0.06)), mixed: chance(calm ? 0.12 : 0.15), unconfirmed: chance(calm ? 0.1 : 0.12),
-      interleaved: chance(cp(0.12)), peersOverflow: chance(cp(0.08)), peers: chance(cp(0.25)) ? subset(SIDS, 0.4) : [], changes: []};
+      interleaved: chance(cp(0.12)), peersOverflow: chance(cp(0.08)), peers: chance(cp(0.25)) ? subset(chance(0.2) ? [...SIDS, ''] : SIDS, 0.4) : [], changes: []};
     for (const path of subset(extreme ? [...PATHS, ...UNSAFE] : PATHS, 0.3)) r.changes.push({path, status: pick(['M', 'D', 'A', 'MD'])});
     if (chance(0.1) && r.changes.length) r.changes.push({...r.changes[0], status: pick(['D', 'M'])});
     body.push(r);
@@ -102,14 +102,15 @@ function judgeCase(extreme) {
   const judgeRec = {id: 'J', prev: chance(1 - cp(0.1)) ? prevId : undefined, broken: chance(cp(0.08)), changesOverflow: chance(cp(0.06)), changes: subset(PATHS, 0.25).map(path => ({path, status: 'M'}))};
   const kind = chance(calm ? 0.9 : 0.7) ? 'rewind' : 'restore';
   const turnIds = subset(TIDS, calm ? 0.95 : 0.7);
-  const turnId = chance(0.85) ? pick(TIDS) : undefined;
+  let turnId = chance(0.85) ? pick(TIDS) : undefined;
   const session = {id: 'S', turns: turnIds.map(id => ({id})), lastCanceled: chance(0.3) ? {id: pick(TIDS)} : undefined};
-  const sessions = SIDS.map(id => ({id, title: chance(0.6) ? pick(['Alpha', '안녕', 'T 2', '😀 x']) : '', temporary: chance(0.3)}));
+  if (session.lastCanceled && chance(0.5)) { session.turns = session.turns.filter(t => t.id !== session.lastCanceled.id); if (chance(0.7)) turnId = session.lastCanceled.id; }
+  const sessions = SIDS.map(id => ({id, title: chance(0.6) ? pick(['Alpha', '안녕', 'T 2', '😀 x', '  Alpha  ', '  ']) : '', temporary: chance(0.3)}));
   const ops = {o1: chance(0.7) ? {id: 'o1', sessionId: pick(SIDS)} : undefined, o2: chance(0.5) ? {id: 'o2', sessionId: pick(SIDS)} : undefined};
   for (const r of body) r.madeSession = r.opId && ops[r.opId] ? ops[r.opId].sessionId : undefined;
   let op;
   if (chance(calm ? 0.1 : 0.4)) {
-    const results = subset(PATHS, 0.5).map(path => ({path, outcome: pick(['ok', 'skipped', 'unknown']), action: pick(['write', 'trash'])}));
+    const results = subset(extreme ? [...PATHS, ...UNSAFE] : PATHS, 0.5).map(path => ({path, outcome: pick(['ok', 'skipped', 'unknown']), action: pick(['write', 'trash'])}));
     op = {id: pick(['o1', 'o2']), results, after: chance(0.6) ? 'A' : undefined, target: chance(0.7) ? 'T2' : undefined,
       late: chance(0.4) ? {snapshot: chance(0.7) && body.length ? pick(body).id : 'zz', paths: subset(PATHS, 0.5)} : undefined, sessionId: 'S'};
   }
@@ -174,7 +175,7 @@ function judgePacket(c) {
     L(c.body, r => recTokens(r, slot(r))), recTokens({...c.judgeRec, owner: 'request', stage: 'judge', sessionId: '', turnId: '', changes: c.judgeRec.changes}, {concurrent: [], concurrentOverflow: false}),
     T(t.target.id), T(sess.id), B(t.kind === 'rewind'), L(sess.turns, x => T(x.id)), O(t.turnId), O(sess.lastCanceled?.id),
     B(Boolean(op)), T(op?.id ?? ''), B(Boolean(op && !op.after)), O(op?.late?.snapshot), L(op?.late?.paths ?? [], T), L(written, T),
-    L(c.cands, cand), L(unknownTrash, ut), L(c.sessions, s => `${T(s.id)} ${T(s.title)} ${B(s.temporary)}`),
+    L(c.cands, cand), L(unknownTrash, ut), L(c.sessions, s => `${T(s.id)} ${T(s.title.trim())} ${B(s.temporary)}`),
     L(t.target.excluded, e => T(e.path)), B(t.target.excludedTruncated), B(overlapAll), L(overlapAbs, T),
   ].join(' ');
 }

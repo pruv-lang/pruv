@@ -11,6 +11,8 @@ the folder overlap test (`within`). The judge runs exact Lair cuts (10 consecuti
 hands the same facts to the harness. Overlap is passed as two host facts (`overlap_all`, `overlap_abs`), so
 `wsfolder/form.pruv` is not reused here.
 
+Host contract: session titles arrive already trimmed (Lair `title.trim()`), session ids are unique, and `lstat` answers do not change between the two checks of an unknown trash path.
+
 Known differences (tagged rows, compared against the spec lane, not Lair):
 
 - KD-1: `firstLine` cuts at 80 UTF-16 units. Lair keeps a lone surrogate when the cut falls inside a pair; the port drops the pair.
@@ -32,9 +34,9 @@ Set `PRUVC_RS` to the pruvc binary. Build output goes under `work/`. Use the Lin
 Perf cells keep the host-fact conversions inside the timed region for both lanes. The scan is quadratic in the
 record and candidate counts, so the cells are small.
 
-- Total cases: 3000 (seed 1: judge 1626, chain 361, peer 383, first 340, diff 290), plus 20000 (seed 7)
+- Total cases: 3000 (seed 1: judge 1595, chain 363, peer 359, first 371, diff 312), plus 20000 (seed 7)
 - Unexplained differences on rs/rust: 0
 - Unexplained differences on rs/llvm: 0
-- Known differences: KD1 35, KD2 223 (seed 1, 3000 random)
-- Mutants killed: 36/36 (2 by the compiler, 34 by cases)
+- Known differences: KD1 57, KD2 212 (seed 1, 3000 random)
+- Mutants killed: 37/37 (2 by the compiler, 35 by cases)
 - Structure diff vs hand: 0 (14 public signatures)
