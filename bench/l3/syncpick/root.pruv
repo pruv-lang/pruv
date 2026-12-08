@@ -1,0 +1,482 @@
+// LMAP-UT: Lair f332d96f1 src/backend/sync-engine.ts, the pure picks of the pull side (same fns, same order as hand/syncpick.rs).
+// Version vectors are `Vec<Ver>` in the JS object key order; the host passes hashes / ids / facts it parsed (README).
+pub struct Ver { device: String, n: u64 }
+pub struct Local { present: bool, deleted: bool, hash: Option<String>, updated: Option<String> }
+pub enum Step { Ignore, Skipped, Deferred, ApplyRemote, Join, RemoteWins, LocalWins }
+pub struct Plan { step: Step, vv: Vec<Ver>, loser_vv: Vec<Ver> }
+pub enum CopyWhy { Diverged, DeletedElsewhere }
+pub struct TurnText { id: String, prompt: Option<String>, reply: Option<String> }
+pub enum TitleKey { Named, Unnamed }
+pub struct CompactionKeep { account: bool, thread_id: bool, documents: bool }
+pub struct BranchKeep { start_op: bool, compare: bool }
+pub struct Exec { project_path: String, approval_policy: String, sandbox: String }
+
+fn own(text: str) -> String ! alloc {
+  return string_from(text);
+}
+
+// the whole text appended (guarded)
+fn add(take out: String, t: str) -> String ! alloc
+  requires len(out) <= 1099511627776 && len(t) <= 1099511627776
+  ensures len(result) >= len(out) && len(result) <= len(out) + len(t) && len(result) <= 1099511627776
+{
+  let mut o: String = move out;
+  if len(o) + len(t) <= 1099511627776 {
+    o = string_push_str(move o, t);
+  }
+  return move o;
+}
+
+// `a === b` of two optional texts (None = undefined)
+fn opt_same(a: Option<String>, b: Option<String>) -> bool {
+  match a {
+    Some(x) => {
+      match b {
+        Some(y) => { return string_eq(x, y); },
+        None => { return false; },
+      }
+    },
+    None => {
+      match b {
+        Some(y) => { return false; },
+        None => { return true; },
+      }
+    },
+  }
+}
+
+// `o === t` of an optional text and a text
+fn opt_is(o: Option<String>, t: str) -> bool {
+  match o {
+    Some(x) => { return string_eq(x, t); },
+    None => { return false; },
+  }
+}
+
+// `(o ?? '') === t`
+fn or_empty_is(o: Option<String>, t: str) -> bool {
+  match o {
+    Some(x) => { return string_eq(x, t); },
+    None => { return len(t) == 0; },
+  }
+}
+
+// byte order of `t` against `o ?? ''`
+fn cmp_or_empty(t: str, o: Option<String>) -> i64 {
+  match o {
+    Some(x) => { return str_cmp(t, x); },
+    None => { return str_cmp(t, ""); },
+  }
+}
+
+// `b[key] ?? 0`
+fn vv_get(v: Vec<Ver>, key: str) -> u64 {
+  let mut i: usize = 0;
+  while i < len(v)
+    invariant i <= len(v)
+    decreases len(v) - i
+  {
+    let e: ref Ver = vec_get::<Ver>(v, i);
+    if string_eq(e.device, key) { return e.n; }
+    i = i + 1;
+  }
+  return 0;
+}
+
+fn vv_has(v: Vec<Ver>, key: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(v)
+    invariant i <= len(v)
+    decreases len(v) - i
+  {
+    let e: ref Ver = vec_get::<Ver>(v, i);
+    if string_eq(e.device, key) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// vvLeq: every own entry is at most the other side's value (0 when absent)
+fn vv_leq(a: Vec<Ver>, b: Vec<Ver>) -> bool {
+  let mut i: usize = 0;
+  while i < len(a)
+    invariant i <= len(a)
+    decreases len(a) - i
+  {
+    let e: ref Ver = vec_get::<Ver>(a, i);
+    if e.n > vv_get(b, e.device) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn vv_equal(a: Vec<Ver>, b: Vec<Ver>) -> bool {
+  return vv_leq(a, b) && vv_leq(b, a);
+}
+
+fn copy_ver(v: Ver) -> Ver ! alloc {
+  return Ver { device: own(v.device), n: v.n };
+}
+
+// vvMerge: A keys first (max of both), then B-only keys in B order
+fn vv_merge(a: Vec<Ver>, b: Vec<Ver>) -> Vec<Ver> ! alloc {
+  let mut out: Vec<Ver> = vec_new::<Ver>();
+  if len(a) + len(b) <= 1000000 { vec_reserve::<Ver>(inout out, i64(len(a) + len(b))); }
+  let mut i: usize = 0;
+  while i < len(a)
+    invariant i <= len(a) && len(out) <= i
+    decreases len(a) - i
+  {
+    let e: ref Ver = vec_get::<Ver>(a, i);
+    let other: u64 = vv_get(b, e.device);
+    let mut n: u64 = e.n;
+    if other > n { n = other; }
+    if len(out) < 1099511627775 {
+      out = vec_push::<Ver>(move out, Ver { device: own(e.device), n: n });
+    }
+    i = i + 1;
+  }
+  let mut j: usize = 0;
+  while j < len(b)
+    invariant j <= len(b)
+    decreases len(b) - j
+  {
+    let e: ref Ver = vec_get::<Ver>(b, j);
+    if !vv_has(a, e.device) {
+      if len(out) < 1099511627775 {
+        out = vec_push::<Ver>(move out, copy_ver(vec_get::<Ver>(b, j)));
+      }
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// `{ ...L, [me]: (L[me] ?? 0) + 1 }`: the own counter keeps its place, a new one goes last (counters stay safe integers)
+fn vv_bump(l: Vec<Ver>, me: str) -> Vec<Ver> ! alloc {
+  let mut out: Vec<Ver> = vec_new::<Ver>();
+  if len(l) < 1000000 { vec_reserve::<Ver>(inout out, i64(len(l)) + 1); }
+  let mut found: bool = false;
+  let mut i: usize = 0;
+  while i < len(l)
+    invariant i <= len(l) && len(out) <= i
+    decreases len(l) - i
+  {
+    let e: ref Ver = vec_get::<Ver>(l, i);
+    if len(out) < 1099511627775 {
+      if string_eq(e.device, me) {
+        found = true;
+        let mut n: u64 = e.n;
+        if n < 9007199254740991 { n = n + 1; }
+        out = vec_push::<Ver>(move out, Ver { device: own(e.device), n: n });
+      } else {
+        out = vec_push::<Ver>(move out, copy_ver(vec_get::<Ver>(l, i)));
+      }
+    }
+    i = i + 1;
+  }
+  if !found {
+    if len(out) < 1099511627775 {
+      out = vec_push::<Ver>(move out, Ver { device: own(me), n: 1 });
+    }
+  }
+  return move out;
+}
+
+fn vv_copy(v: Vec<Ver>) -> Vec<Ver> ! alloc {
+  let mut out: Vec<Ver> = vec_new::<Ver>();
+  if len(v) <= 1000000 { vec_reserve::<Ver>(inout out, i64(len(v))); }
+  let mut i: usize = 0;
+  while i < len(v)
+    invariant i <= len(v) && len(out) <= i
+    decreases len(v) - i
+  {
+    if len(out) < 1099511627775 {
+      out = vec_push::<Ver>(move out, copy_ver(vec_get::<Ver>(v, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn plan(step: Step, take vv: Vec<Ver>) -> Plan ! alloc {
+  return Plan { step: step, vv: move vv, loser_vv: vec_new::<Ver>() };
+}
+
+// remoteItem (585-594): the host reads the file, hashes, and passes the facts. `shape_ok` is the tombstone shape + hash check or
+// the body present + hash check.
+pub fn item_ok(kind: str, item_kind: str, id: str, item_id: str, vv_ok: bool, item_vv: Vec<Ver>, entry_vv: Vec<Ver>,
+               item_hash: str, entry_hash: str, shape_ok: bool) -> bool
+  ensures result ==> (string_eq(item_kind, kind) && string_eq(item_id, id) && vv_ok && string_eq(item_hash, entry_hash) && shape_ok)
+{
+  if !string_eq(item_kind, kind) || !string_eq(item_id, id) || !vv_ok { return false; }
+  if !vv_equal(item_vv, entry_vv) || !string_eq(item_hash, entry_hash) { return false; }
+  return shape_ok;
+}
+
+// consider (596-647) up to the first host call: what the host does next, and with which version vector
+pub fn consider(l: Vec<Ver>, r: Vec<Ver>, row_hash: Option<String>, is_session: bool, ok: bool, busy: bool, local: Local, me: str,
+                remote_deleted: bool, remote_updated: str, item_hash: str) -> Plan ! alloc
+{
+  if vv_leq(r, l) { return plan(Step::Ignore, vec_new::<Ver>()); }
+  if !ok { return plan(Step::Skipped, vec_new::<Ver>()); }
+  if is_session && busy { return plan(Step::Deferred, vec_new::<Ver>()); }
+  let mut has_row: bool = false;
+  match row_hash {
+    Some(h) => { has_row = true; },
+    None => {},
+  }
+  let unsent: bool = local.present && (!has_row || !opt_same(local.hash, row_hash));
+  if !unsent && has_row && vv_leq(l, r) { return plan(Step::ApplyRemote, vv_merge(l, r)); }
+  if !local.present { return plan(Step::ApplyRemote, vv_merge(l, r)); }
+  if opt_is(local.hash, item_hash) { return plan(Step::Join, vv_merge(l, r)); }
+  let mut remote_wins: bool = false;
+  if remote_deleted != local.deleted {
+    remote_wins = remote_deleted;
+  } else if !has_row && !local.deleted {
+    remote_wins = true;
+  } else if !or_empty_is(local.updated, remote_updated) {
+    remote_wins = cmp_or_empty(remote_updated, local.updated) > 0;
+  } else {
+    remote_wins = cmp_or_empty(item_hash, local.hash) > 0;
+  }
+  let mut bumped: Vec<Ver> = vec_new::<Ver>();
+  if unsent { bumped = vv_bump(l, me); }
+  let mut merged: Vec<Ver> = vec_new::<Ver>();
+  let mut loser_vv: Vec<Ver> = vec_new::<Ver>();
+  if unsent {
+    merged = vv_merge(bumped, r);
+    if is_session && remote_wins { loser_vv = vv_copy(bumped); }
+  } else {
+    merged = vv_merge(l, r);
+    if is_session && remote_wins { loser_vv = vv_copy(l); }
+  }
+  if is_session && !remote_wins { loser_vv = vv_copy(r); }
+  let mut step: Step = Step::LocalWins;
+  if remote_wins { step = Step::RemoteWins; }
+  return Plan { step: step, vv: move merged, loser_vv: move loser_vv };
+}
+
+// does the tombstone set hold this turn's id
+fn known_has(known: HashSet<ref str>, t: TurnText) -> bool {
+  return set_contains::<ref str>(known, t.id);
+}
+
+// the winner slot of this turn's id (the last turn of a repeated id)
+fn slot_of(theirs: HashMap<String, i64>, t: TurnText) -> Option<i64> {
+  return map_get::<String, i64>(theirs, t.id);
+}
+
+fn same_turn(a: TurnText, b: TurnText) -> bool {
+  return opt_same(a.prompt, b.prompt) && opt_same(a.reply, b.reply);
+}
+
+// needsCopy (752-764); the winner lookup keeps the last turn of a repeated id
+pub fn needs_copy(loser: Vec<TurnText>, has_winner: bool, winner: Vec<TurnText>, tomb: Vec<String>) -> Option<CopyWhy> ! alloc {
+  if !has_winner {
+    let mut known: HashSet<ref str> = set_new::<ref str>();
+    let mut k: usize = 0;
+    while k < len(tomb)
+      invariant k <= len(tomb) && len(known) <= k
+      decreases len(tomb) - k
+    {
+      let _added: bool = set_insert::<ref str>(inout known, vec_get::<String>(tomb, k));
+      k = k + 1;
+    }
+    let mut i: usize = 0;
+    while i < len(loser)
+      invariant i <= len(loser)
+      decreases len(loser) - i
+    {
+      if !known_has(known, vec_get::<TurnText>(loser, i)) { return Some(CopyWhy::DeletedElsewhere); }
+      i = i + 1;
+    }
+    return None;
+  }
+  let mut theirs: HashMap<String, i64> = map_new::<String, i64>();
+  let mut w: usize = 0;
+  while w < len(winner)
+    invariant w <= len(winner) && len(theirs) <= w
+    decreases len(winner) - w
+  {
+    if len(theirs) < 1099511627775 {
+      theirs = map_insert::<String, i64>(move theirs, own(vec_get::<TurnText>(winner, w).id), i64(w));
+    }
+    w = w + 1;
+  }
+  let mut i: usize = 0;
+  while i < len(loser)
+    invariant i <= len(loser)
+    decreases len(loser) - i
+  {
+    match slot_of(theirs, vec_get::<TurnText>(loser, i)) {
+      None => { return Some(CopyWhy::Diverged); },
+      Some(o) => {
+        if o >= 0 && usize(o) < len(winner) {
+          if !same_turn(vec_get::<TurnText>(winner, usize(o)), vec_get::<TurnText>(loser, i)) { return Some(CopyWhy::Diverged); }
+        }
+      },
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// makeCopy (657-670): `prior.ownerName || '다른 기기'`
+pub fn copy_from_name(owner: Option<String>) -> String ! alloc {
+  match owner {
+    Some(o) => {
+      if len(o) > 0 { return own(o); }
+    },
+    None => {},
+  }
+  return own("다른 기기");
+}
+
+// `${originalTitle} (충돌 사본 · ${fromName})`
+pub fn copy_title(title: str, owner: Option<String>) -> String ! alloc {
+  let from: String = copy_from_name(owner);
+  let mut out: String = string_new();
+  out = add(move out, title);
+  out = add(move out, " (충돌 사본 · ");
+  out = add(move out, from);
+  out = add(move out, ")");
+  return move out;
+}
+
+// the conflictTitleI18n key: named when `prior.ownerName` is truthy
+pub fn title_key(owner: Option<String>) -> TitleKey {
+  match owner {
+    Some(o) => {
+      if len(o) > 0 { return TitleKey::Named; }
+    },
+    None => {},
+  }
+  return TitleKey::Unnamed;
+}
+
+// applyRemote setting check (696): the key is a known setting key and is the item id
+pub fn setting_key_ok(key: str, id: str, keys: Vec<String>) -> bool {
+  if !string_eq(key, id) { return false; }
+  let mut i: usize = 0;
+  while i < len(keys)
+    invariant i <= len(keys)
+    decreases len(keys) - i
+  {
+    if string_eq(vec_get::<String>(keys, i), key) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// firstPull (742): the first reconcile is over when nothing was skipped or deferred
+pub fn reconcile_done(skipped: usize, deferred: usize, reconciling: bool) -> bool
+  ensures result == (skipped == 0 && deferred == 0 && reconciling)
+{
+  return skipped == 0 && deferred == 0 && reconciling;
+}
+
+// hydrateSession (158-186, 196-226)
+// `if (base.instructionLanguage !== 'en') delete`: kept only when it is 'en'
+pub fn keep_instruction(lang: Option<String>) -> bool {
+  return opt_is(lang, "en");
+}
+
+// the kept fields of a received compaction that this device already has (`own`): account / threadId when defined, the restart
+// documents when both restarts are objects and the own one has an array
+pub fn compaction_keep(has_own: bool, account_set: bool, thread_set: bool, restarts: bool, own_documents: bool) -> CompactionKeep
+  ensures result.account == (has_own && account_set) && result.thread_id == (has_own && thread_set)
+  ensures result.documents == (has_own && restarts && own_documents)
+{
+  return CompactionKeep { account: has_own && account_set, thread_id: has_own && thread_set, documents: has_own && restarts && own_documents };
+}
+
+// the branch link: startOp / compare are kept when the own branch has the same root and turn
+pub fn branch_keep(own_root: Option<String>, next_root: Option<String>, own_at: Option<String>, next_at: Option<String>,
+                   start_op_set: bool, compare_set: bool) -> BranchKeep
+  ensures (result.start_op ==> start_op_set) && (result.compare ==> compare_set)
+  ensures (!start_op_set ==> !result.start_op) && (!compare_set ==> !result.compare)
+{
+  let same: bool = opt_same(own_root, next_root) && opt_same(own_at, next_at);
+  return BranchKeep { start_op: same && start_op_set, compare: same && compare_set };
+}
+
+// an unknown folder id is dropped (S4)
+pub fn drop_folder(is_text: bool, known: bool) -> bool
+  ensures result == (is_text && !known)
+{
+  return is_text && !known;
+}
+
+// the projectPath of a received session: `None` leaves the field as it is
+pub fn project_path(owner_is_me: bool, origin: Option<String>, current: Option<String>, existing: bool) -> Option<String> ! alloc {
+  if !owner_is_me {
+    match origin {
+      Some(o) => { return Some(own(o)); },
+      None => {
+        match current {
+          Some(c) => { return Some(own(c)); },
+          None => { return Some(string_new()); },
+        }
+      },
+    }
+  }
+  if !existing {
+    match origin {
+      Some(o) => { return Some(own(o)); },
+      None => { return Some(string_new()); },
+    }
+  }
+  return None;
+}
+
+// `typeof projectPath === 'string' && isAbsolute(projectPath) ? projectPath : ctx.directory`
+pub fn use_project_path(is_text: bool, absolute: bool) -> bool
+  ensures result == (is_text && absolute)
+{
+  return is_text && absolute;
+}
+
+// the attachment this device already has is kept (same mode, same name, same hash for a copy)
+pub fn attachment_kept(has_kept: bool, kept_mode: str, ref_kind: str, kept_name: str, safe_name: str, ref_sha: Option<String>,
+                       kept_sha: Option<String>) -> bool {
+  if !has_kept || !string_eq(kept_mode, ref_kind) || !string_eq(kept_name, safe_name) { return false; }
+  if !string_eq(ref_kind, "copy") { return true; }
+  match ref_sha {
+    None => { return true; },
+    Some(s) => {
+      if len(s) == 0 { return true; }
+      return opt_is(kept_sha, s);
+    },
+  }
+}
+
+// the execution fields kept from this device's turn, with the lair defaults
+pub fn exec_fields(keep_path: Option<String>, directory: str, approval: Option<String>, sandbox: Option<String>) -> Exec ! alloc {
+  let mut project_path: String = own(directory);
+  match keep_path {
+    Some(p) => { project_path = own(p); },
+    None => {},
+  }
+  let mut approval_policy: String = own("on-request");
+  match approval {
+    Some(a) => { approval_policy = own(a); },
+    None => {},
+  }
+  let mut box_mode: String = own("read-only");
+  match sandbox {
+    Some(s) => { box_mode = own(s); },
+    None => {},
+  }
+  return Exec { project_path: move project_path, approval_policy: move approval_policy, sandbox: move box_mode };
+}
+
+// seenAt: a conflict copy starts unseen (only when new); else a missing seenAt becomes the session's updatedAt
+pub fn seen_at(conflict_of: bool, existing: bool, seen_is_text: bool, updated: str) -> Option<String> ! alloc {
+  if conflict_of {
+    if !existing { return Some(own("1970-01-01T00:00:00.000Z")); }
+    return None;
+  }
+  if !seen_is_text { return Some(own(updated)); }
+  return None;
+}
