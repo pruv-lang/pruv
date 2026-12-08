@@ -1,0 +1,42 @@
+// GAPFIX-14a stage 1 (S1): a String field place (of a param, a `ref S` local or `vec_get::<S>(v, i)`) is a `str` view in
+// every read-`str` position: string_from, string_push_str's source, subview, `let x: ref str`, a view-list push and a
+// borrowed key (LMAPSU-G1, LMAPSF-G1, LMAPSG-G2, LMAPSD-G4, LMAPTW-G1, LMAPQS-G3, LMAPQL-G3 direct form).
+struct Acct { name: String, n: i64 }
+fn mk() -> Vec<Acct> ! alloc ensures len(result) == 3 {
+  let mut v: Vec<Acct> = vec_new::<Acct>();
+  v = vec_push::<Acct>(move v, Acct { name: string_from("ab"), n: 1 });
+  v = vec_push::<Acct>(move v, Acct { name: string_from("cde"), n: 2 });
+  v = vec_push::<Acct>(move v, Acct { name: string_from("ab"), n: 3 });
+  return move v;
+}
+fn lend(v: Vec<Acct>) -> i64 ! alloc
+  requires len(v) == 3
+  ensures 0 <= result && result <= 99999999
+{
+  let r: ref Acct = vec_get::<Acct>(v, 0);
+  if len(r.name) < 1 || len(r.name) > 9 || !is_char_boundary(r.name, 1) || len(vec_get::<Acct>(v, 1).name) > 9
+    || len(vec_get::<Acct>(v, 2).name) > 9 { return 0; }
+  let a: String = string_from(vec_get::<Acct>(v, 1).name);
+  let b: String = string_from(r.name);
+  let c: String = string_push_str(move b, vec_get::<Acct>(v, 1).name);
+  let h: ref str = subview(r.name, 0, 1);
+  let x: ref str = vec_get::<Acct>(v, 2).name;
+  let mut out: Vec<ref str> = vec_new::<ref str>();
+  vec_push::<ref str>(inout out, r.name);
+  vec_push::<ref str>(inout out, vec_get::<Acct>(v, 1).name);
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let f1: bool = set_insert::<ref str>(inout seen, vec_get::<Acct>(v, 0).name);
+  let f2: bool = set_insert::<ref str>(inout seen, x);
+  let mut ok: i64 = 0;
+  if string_eq(c, "abcde") && string_eq(h, "a") && f1 && !f2 { ok = 1; }
+  return len(a) * 1000000 + len(c) * 100000 + len(h) * 10000 + len(x) * 1000 + len(out) * 100 + len(seen) * 10 + ok;
+}
+fn field_param(r: Acct) -> String ! alloc requires len(r.name) <= 100 ensures len(result) == len(r.name) + 1 {
+  let s: String = string_from("<");
+  return string_push_str(move s, r.name);
+}
+fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 10 {
+  let v: Vec<Acct> = mk();
+  let t: String = field_param(Acct { name: string_from("xyz"), n: 0 });
+  return lend(v) + len(t) * 10000000 + k;
+}

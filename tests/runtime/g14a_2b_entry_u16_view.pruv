@@ -1,0 +1,9 @@
+// GAPFIX-14a stage 2b (R-6f-7, S4d, LG-3): a host entry returns `ref [u16]` borrowed from its read `[u16]` argument
+// (hand `pub fn clip16<'a>(s: &'a [u16], a: usize, b: usize) -> &'a [u16] { &s[a..b] }`): no copy, the host frees nothing.
+pub fn clip16(s: [u16], a: i64, b: i64) -> ref [u16] from(s) requires 0 <= a && a <= b && b <= len(s) ensures len(result) == b - a {
+  return subview(s, a, b);
+}
+pub fn pick16(x: [u16], y: [u16], first: bool) -> ref [u16] from(x, y) {
+  if first { return x; }
+  return y;
+}

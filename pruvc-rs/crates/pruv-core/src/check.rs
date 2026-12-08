@@ -549,6 +549,9 @@ struct Checker {
     cur_params: Vec<String>,
     /// LG6: checking the operands of a subview(...) argument
     in_view: bool,
+    /// GAPFIX-14a S1 (R-6d-3d): a String place may stand for a `str` view here (a `let` view, a view `if` arm,
+    /// a `vec_push::<ref str>` value, a `vec_join` separator); other view positions keep asking for a `str`
+    string_place_view: bool,
     /// P7-1 B: the next user_arg_slices is a direct internal call argument, which may borrow a [T; N] as [T]
     fixed_borrow: bool,
 }
@@ -1246,6 +1249,16 @@ pub(crate) fn place_root(e: &Expr) -> Option<&str> {
     }
 }
 
+/// GAPFIX-14a S1 (R-6d-3d): a String place, read in place as a `str` view: a local or parameter, a field path of
+/// one, or a field path of `vec_get::<S>(v, i)` with `v` a place. A moved value or a call result is not a place.
+pub(crate) fn string_place(e: &Expr) -> bool {
+    match e {
+        Expr::Var(_) => true,
+        Expr::FieldAccess(_) => place_root(e).is_some() || vec_elem_field(e),
+        _ => false,
+    }
+}
+
 /// SD-LANG 1: `vec_get::<S>(v, i).f...`, a field path of a borrowed Vec element
 pub(crate) fn vec_elem_field(e: &Expr) -> bool {
     match e {
@@ -1908,6 +1921,7 @@ impl Checker {
             s5_errors: Vec::new(),
             par_groups: Vec::new(),
             in_view: false,
+            string_place_view: false,
             fixed_borrow: false,
             explicit: false,
             host_entry: Vec::new(),
@@ -5490,8 +5504,12 @@ impl Checker {
                         v => Err(terr(v.line(), v.col(), "borrow_signature",
                             "a Vec<ref str> local starts as vec_new::<ref str>()", "")),
                     }
+                } else if s.borrowed && sty.view_payload().is_none() && (sty == strt() || sty.is_array())
+                    && matches!(&s.value, Expr::Call(x) if ValueIf::matches(x))
+                {
+                    self.view_if(&mut s.value, &sty, scope)
                 } else if s.borrowed && sty.view_payload().is_none() {
-                    self.view_value(&mut s.value, &sty, scope, false)
+                    self.string_place_view_value(&mut s.value, &sty, scope, false)
                 } else if s.borrowed && crate::borrowed::is_option_str_view(&s.ty) && place_root(&s.value).is_some()
                     && self.option_string_place(&s.value, scope)
                 {
@@ -7359,9 +7377,13 @@ impl Checker {
         matches!(e, Expr::Var(v) if scope.get(&v.name).is_some_and(|entry| entry.kind == "map_iter"))
     }
 
-    fn expect_str_arg(&mut self, e: &mut Expr, scope: &Scope, contract: bool) -> Res<()> {
+    fn expect_str_arg(&mut self, e: &mut Expr, scope: &Scope, contract: bool, view: bool) -> Res<()> {
         let got = self.text_expr(e, scope, contract)?;
         if got.to_key() == "string" && Self::is_iteration_binder(e, scope) {
+            return Ok(());
+        }
+        // GAPFIX-14a S1 (R-6d-3d): a String place is a `str` view in a view position (hand `&r.name` / `v[i].f.as_str()`)
+        if view && self.string_place_view && !contract && got.to_key() == "string" && string_place(e) {
             return Ok(());
         }
         self.check_expected_type(e, &strt(), None, got)?;
@@ -7439,6 +7461,47 @@ impl Checker {
         Ok(())
     }
 
+    fn string_place_view_value(&mut self, e: &mut Expr, ty: &GType, scope: &Scope, c: bool) -> Res<()> {
+        let old = std::mem::replace(&mut self.string_place_view, true);
+        let r = self.view_value(e, ty, scope, c);
+        self.string_place_view = old;
+        r
+    }
+
+    /// GAPFIX-14a S3 (R-6w-9): `let s: ref str = if c { a } else { b }` (hand `let s: &str = if c { a } else { b };`):
+    /// every arm is a view value (a nested value `if` too); a temporary arm has no place to borrow
+    fn view_if(&mut self, e: &mut Expr, ty: &GType, scope: &Scope) -> Res<()> {
+        let Expr::Call(call) = e else { unreachable!("view if") };
+        self.static_lit = false;
+        let [cond, then, els] = call.args.as_mut_slice() else { unreachable!("value if arity") };
+        self.expect(cond, &boolt(), scope, false, None)?;
+        for arm in [&mut *then, &mut *els] {
+            let r = if matches!(arm, Expr::Call(x) if ValueIf::matches(x)) {
+                self.view_if(arm, ty, scope)
+            } else {
+                self.string_place_view_value(arm, ty, scope, false)
+            };
+            // only a well-typed temporary is reported as one (an unknown function, a bad argument keeps its own code)
+            if r.as_ref().is_err_and(|err| matches!(err.code.as_str(), "borrow_signature" | "type_mismatch"))
+                && matches!(arm, Expr::Call(x) if x.name != "subview" && !ValueIf::matches(x)) && self.fresh_arm(arm) {
+                // a call whose own arguments do not type-check (`string_from(false)`) keeps that error
+                let mut alone = arm.clone();
+                let found = self.expr(&mut alone, scope, false)?;
+                // only an owned value of the view's own kind is a temporary to borrow (`len(a)` keeps type_mismatch)
+                let owned = if *ty == strt() { GType::from_key("string") } else { ty.clone() };
+                if found != owned {
+                    return r;
+                }
+                return Err(terr(arm.line(), arm.col(), "borrow_signature",
+                    "an arm of a view value `if` is a temporary with no place to borrow",
+                    "bind the value to a local first and borrow the local"));
+            }
+            r?;
+        }
+        call.ty = Some(ty.to_key());
+        Ok(())
+    }
+
     /// R-6g9-3: a `[]` that no view position accepted (a call argument, an operand) is an error
     /// (several string-literal branches accept a StrLit without typing it)
     fn reject_stray_empty_views(&mut self, f: &Function) -> Res<()> {
@@ -7484,7 +7547,8 @@ impl Checker {
                 if x.args.len() != 3 {
                     return Err(terr(x.line, x.col, "arity", format!("subview takes 3 argument(s), got {}", x.args.len()), ""));
                 }
-                let source_is_place = place_root(&x.args[0]).is_some();
+                // GAPFIX-14a S1: a String field of `vec_get::<S>(v, i)` is a place source too
+                let source_is_place = place_root(&x.args[0]).is_some() || string_view && self.string_place_view && vec_elem_field(&x.args[0]);
                 let string_element = string_view && matches!(&x.args[0], Expr::Call(call)
                     if call.name == "vec_get" && !self.funcs.contains_key("vec_get")
                         && call.targs.as_ref().is_some_and(|args| args.len() == 1 && args[0].name == "string"));
@@ -7500,7 +7564,7 @@ impl Checker {
                         if !source_is_place && !string_element {
                             return Err(Self::view_context(x));
                         }
-                        if got != GType::array_u8() && !(string_key && got.to_key() == "string") {
+                        if got != GType::array_u8() && !((string_key || !c && self.string_place_view && string_place(&x.args[0])) && got.to_key() == "string") {
                             self.check_expected_type(&x.args[0], ty, None, got)?;
                         }
                     } else {
@@ -7531,7 +7595,7 @@ impl Checker {
                     return Ok(false);
                 }
             }
-            return self.expect_str_arg(e, scope, c).map(|_| false);
+            return self.expect_str_arg(e, scope, c, borrow_vector).map(|_| false);
         }
         if ty.name == "vecdeque" && matches!(e, Expr::Call(x) if matches!(x.name.as_str(), "vec_new" | "vec_push")) {
             return self.expect(e, ty, scope, c, None).map(|_| false);
@@ -10330,7 +10394,7 @@ impl Checker {
         if n == "vec_join" {
             // LG6-VJ (R-6g9-16): `vec_join::<ref T>(parts, sep)` copies the views with `sep` between them into one
             // new owned value (hand `parts.join(sep)`): a `String` for `str` views, a `[u8]` for `[u8]` views
-            self.view_value(&mut e.args[1], &elem, scope, c)?;
+            self.string_place_view_value(&mut e.args[1], &elem, scope, c)?;
             self.used_effects.insert("alloc".to_string());
             let r = if bytes { GType::from_key("array_u8") } else { GType::from_key("string") };
             e.ty = Some(r.to_key());
@@ -10355,7 +10419,7 @@ impl Checker {
             return Ok(unitt());
         }
         if n == "vec_push" {
-            self.view_value(&mut e.args[1], &elem, scope, c)?;
+            self.string_place_view_value(&mut e.args[1], &elem, scope, c)?;
             self.used_effects.insert("alloc".to_string());
             e.ty = Some(unitt().to_key());
             return Ok(unitt());
@@ -11154,6 +11218,15 @@ impl Checker {
                         }
                     } else if i == 0 && want_deque && n == "vec_push" {
                         self.expect(arg, &GType::new("vecdeque", want.args), scope, c, None)?;
+                    } else if !c && want == strt() && (n == "string_from" && i == 0 || n == "string_push_str" && i == 1)
+                        && string_place(arg)
+                    {
+                        // GAPFIX-14a S1 (R-6d-3d): a String place is read in place as the copied / appended text
+                        // (hand `String::from(&r.name)` / `s.push_str(&r.name)`), no extra copy
+                        let got = self.text_expr(arg, scope, c)?;
+                        if got.to_key() != "string" {
+                            self.check_expected_type(arg, &want, None, got)?;
+                        }
                     } else if i == 1 && n == "vec_get" {
                         self.expect_index(arg, scope, c)?;
                     } else if i == 1 && matches!(n.as_str(), "string_push_char" | "string_prepend_char")

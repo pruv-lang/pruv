@@ -1,0 +1,10 @@
+// spec: R-6d-3d reject
+// GAPFIX-14a S1: a String field view of `vec_get::<S>(w, i)` borrows `w`; growing `w` while the view is live is refused
+struct Row { name: String, id: i64 }
+fn f() -> i64 ! alloc {
+  let mut w: Vec<Row> = vec_new::<Row>();
+  w = vec_push::<Row>(move w, Row { name: string_from("a"), id: 0 });
+  let x: ref str = vec_get::<Row>(w, 0).name;
+  w = vec_push::<Row>(move w, Row { name: string_from("b"), id: 1 });
+  return len(x);
+}

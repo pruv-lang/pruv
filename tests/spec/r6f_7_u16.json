@@ -1,1 +1,1 @@
-{"stage":"type","code":"borrow_signature"}
+{"gen_contains": ["-> &'a [u16]"]}

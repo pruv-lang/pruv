@@ -580,6 +580,10 @@ must_reject|tests/must_reject/g12_4_opt_record_inout.pruv	1 case: obl=0 1	--infe
 must_reject|tests/must_reject/g12_4_vec_enum_u32_payload.pruv	1 case: obl=0 1	--infer=e3d432fcafdf
 must_reject|tests/must_reject/g13_2_result_enum_err_match_twice.pruv	1 case: obl=0 1	--infer=9fc312bfb32a
 must_reject|tests/must_reject/g13_2_result_payload_enum_err.pruv	1 case: obl=0 1	--infer=17eefc3fc85d
+must_reject|tests/must_reject/g14a_mr10_value_if_temp_arm.pruv	1 case: obl=0 1	--infer=6958e7b7f5b6
+must_reject|tests/must_reject/g14a_mr1_field_view_write_live.pruv	1 case: obl=0 1	--infer=04eed04d1d8e
+must_reject|tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv	1 case: obl=0 1	--infer=c9d01f1c589c
+must_reject|tests/must_reject/g14a_mr3_push_self_field.pruv	1 case: obl=0 1	--infer=db109acda751
 must_reject|tests/must_reject/g1_array_of_struct.pruv	1 case: obl=0 1	--infer=65e84f23888f
 must_reject|tests/must_reject/g1_bad_variant_contract.pruv	1 case: obl=2 1	--infer=4fb057557b11
 must_reject|tests/must_reject/g1_call_requires.pruv	1 case: obl=2 1	--infer=d592c534958f
@@ -1006,7 +1010,7 @@ must_reject|tests/must_reject/g9p_unbounded_result_overflow.pruv	1 case: obl=6 1
 must_reject|tests/must_reject/g9p_unchanged_measure.pruv	1 case: obl=4 1	--infer=7152668afad5
 must_reject|tests/must_reject/g9p_unit_false_ensures.pruv	1 case: obl=7 1	--infer=8d14f6c43d11
 must_reject|tests/must_reject/g9p_unit_phase_equal.pruv	1 case: obl=9 1	--infer=5189b92b139b
-must_reject|tests/must_reject/gapfix2_entry_inout.pruv	1 case: obl=0 1	--infer=bd3b4250c680
+must_reject|tests/must_reject/gapfix2_entry_inout.pruv	1 case: obl=0 1	--infer=a585983e9ded
 must_reject|tests/must_reject/gapfix2_entry_local.pruv	1 case: obl=0 1	--infer=ca24d97b066e
 must_reject|tests/must_reject/gapfix2_entry_temp.pruv	1 case: obl=0 1	--infer=50e33c52d434
 must_reject|tests/must_reject/gapfix5b2_insert_invariant.pruv	1 case: obl=4 1	--infer=9e12c6ea3f6b
@@ -1814,9 +1818,9 @@ must_reject|tests/must_reject/r6f_23_read_param.pruv	1 case: obl=0 1	--infer=92b
 must_reject|tests/must_reject/r6f_23_rematch.pruv	1 case: obl=0 1	--infer=564741e89312
 must_reject|tests/must_reject/r6f_23_vec_option_vec.pruv	1 case: obl=0 1	--infer=751aef43494b
 must_reject|tests/must_reject/r6f_7_escape.pruv	1 case: obl=0 1	--infer=f805ae6c9df4
-must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	--infer=23a41c75f46c
-must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	--infer=8163f5fda385
-must_reject|tests/must_reject/r6f_7_from_inout.pruv	1 case: obl=0 1	--infer=f35bc4e45bb7
+must_reject|tests/must_reject/r6f_7_from_dup.pruv	1 case: obl=0 1	--infer=123465e1e8dc
+must_reject|tests/must_reject/r6f_7_from_empty.pruv	1 case: obl=0 1	--infer=8057d99bb530
+must_reject|tests/must_reject/r6f_7_from_inout.pruv	1 case: obl=0 1	--infer=5bfb5d5d16ef
 must_reject|tests/must_reject/r6f_7_utf8_boundary.pruv	1 case: obl=2 1	--infer=a3ffd39a5a42
 must_reject|tests/must_reject/r6f_7_utf8_invalid.pruv	1 case: obl=2 1	--infer=29a4121785d9
 must_reject|tests/must_reject/r6f_8_option_param.pruv	1 case: obl=0 1	--infer=df5cc8acef53
@@ -2451,6 +2455,14 @@ runtime|tests/runtime/g10p_r22_env.pruv	1 case: obl=53 1	--infer=f94ec1000df1
 runtime|tests/runtime/g10p_r23_quiet.pruv	1 case: obl=68 1	--infer=381ceba627c8
 runtime|tests/runtime/g10p_r24_env_quiet.pruv	1 case: obl=115 1	--infer=90678a311d5e
 runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5f
+runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: obl=67 1	--infer=de82c3d4c127
+runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: obl=60 1	--infer=5bc0a7db2a44
+runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: obl=20 1	--infer=4bc976104e8a
+runtime|tests/runtime/g14a_1c_audit_views.pruv	1 case: obl=15 1	--infer=c2fceaeb14b9
+runtime|tests/runtime/g14a_2a_view_if.pruv	1 case: obl=31 1	--infer=a15e0ce9a9c6
+runtime|tests/runtime/g14a_2b_entry_u16_view.pruv	1 case: obl=2 1	--infer=c82e8795154a
+runtime|tests/runtime/g14a_2c_entry_ref_record.pruv	1 case: obl=6 1	--infer=5569799826b6
+runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: obl=47 1	--infer=bc79e65565d8
 runtime|tests/runtime/g1_r01_copy.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g1_r02_nested.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g1_r03_variants.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

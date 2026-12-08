@@ -1,0 +1,12 @@
+// spec: R-6d-3d reject
+// GAPFIX-14a S1 (review point 1): a view taken through a `ref S` local borrows the owning root `w`, not the local `d`;
+// the last use of `d` does not end the loan, so growing `w` while `x` is live is refused
+struct Row { name: String, id: i64 }
+fn f() -> i64 ! alloc {
+  let mut w: Vec<Row> = vec_new::<Row>();
+  w = vec_push::<Row>(move w, Row { name: string_from("a"), id: 0 });
+  let d: ref Row = vec_get::<Row>(w, 0);
+  let x: ref str = d.name;
+  w = vec_push::<Row>(move w, Row { name: string_from("b"), id: 1 });
+  return len(x);
+}

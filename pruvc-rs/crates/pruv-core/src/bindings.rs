@@ -732,6 +732,12 @@ fn struct_inout_abi_error_at(
             .any(|t| crate::gtype::dependencies(&GType::from_key(t)).iter().any(|n| matches!(tt.decl(n), Some(TypeDecl::Struct(s)) if s.sealed))) {
             return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type", "sealed records have no C ABI", "")));
         }
+        if host && prog.raw_entries.as_deref() == Some("c") && f.params.iter().any(|p| p.by_ref) {
+            // GAPFIX-14a S4a: a `ref S` entry parameter is `&S` for a Rust host; the C ABI has no borrowed record form
+            let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
+            return Some((i, crate::diagnostic::PruvError::new("codegen", f.line, f.col, "unsupported_type",
+                format!("host entry {name} takes a ref struct parameter, which has no C ABI"), "use Rust raw_entries crate or unsafe")));
+        }
         if host && prog.raw_entries.as_deref() == Some("c") && crate::llvmgen::view_ret(f) {
             // R-6f-7 / GAPFIX-2: a view result (borrowed or static) is owned by no one, so the C handle has no way to say so
             let name = meta.map_or(f.name.as_str(), |m| m.disp.as_str());
@@ -1681,6 +1687,9 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
                 } else if f.borrowed_result && f.borrow_from.as_ref().is_some_and(|from| from.contains(&p.name)) && rust_ty(&p.ty, true).starts_with('&') {
                     // GAPFIX-2 (R-6f-7): a `from` parameter of a borrowed view result keeps the result's lifetime
                     format!("{}: &'a {}", p.name, &rust_ty(&p.ty, true)[1..])
+                } else if p.by_ref && !rust_ty(&p.ty, true).starts_with('&') {
+                    // GAPFIX-14a S4a: a read `ref S` entry parameter of a scalar record is `&S` (the body reads fields)
+                    format!("{}: &{}", p.name, rust_ty(&p.ty, true))
                 } else {
                     format!("{}: {}", p.name, rust_ty(&p.ty, true))
                 }
@@ -1689,7 +1698,7 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
         let ps = ps.join(", ");
         let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> pruv_elements::PruvOption<{}>", g_arg(&f.ret)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> pruv_elements::{}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
-            let base = if f.ret == "str" { "str".to_string() } else { "[u8]".to_string() };
+            let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
         } else { format!(" -> {}", rust_ty(&f.ret, false)) };
         let mut pre: Vec<String> = Vec::new();
@@ -1946,12 +1955,17 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
                  pruv__out.len as usize) } else { ::std::vec::Vec::new() }"
                     .to_string(),
             );
-        } else if crate::llvmgen::view_ret(f) && (f.ret == "str" || f.ret == "array_u8") {
+        } else if crate::llvmgen::view_ret(f) && matches!(f.ret.as_str(), "str" | "array_u8" | "array_u16") {
             // GAPFIX-2: a view result is `{ ptr, len }` into the `from` arguments or static data; the host owns nothing
-            let (out_ty, empty) = if f.ret == "str" { ("Pruv__Str", "\"\"") } else { ("Pruv__ArrayU8", "&[]") };
+            // (GAPFIX-14a S4d: a `ref [u16]` result counts `len` in u16 elements)
+            let (out_ty, empty, elem) = match f.ret.as_str() {
+                "str" => ("Pruv__Str", "\"\"", "u8"),
+                "array_u16" => ("Pruv__ArrayU16", "&[]", "u16"),
+                _ => ("Pruv__ArrayU8", "&[]", "u8"),
+            };
             body.push(format!("let mut pruv__out = {out_ty} {{ data: ::std::ptr::null_mut(), len: 0 }};"));
             body.push(format!("{callo};"));
-            let view = "::std::slice::from_raw_parts(pruv__out.data as *const u8, pruv__out.len as usize)";
+            let view = format!("::std::slice::from_raw_parts(pruv__out.data as *const {elem}, pruv__out.len as usize)");
             body.push(format!("if pruv__out.len > 0 {{ {} }} else {{ {empty} }}",
                 if f.ret == "str" { format!("::std::str::from_utf8_unchecked({view})") } else { view.to_string() }));
         } else if f.ret == "str" {

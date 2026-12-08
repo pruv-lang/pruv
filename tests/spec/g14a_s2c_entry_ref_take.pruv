@@ -1,0 +1,4 @@
+// spec: R-6g9-21 reject
+// GAPFIX-14a P2 audit: a host entry `take` of a `ref S` parameter
+pub struct S { n: i64 }
+pub fn f(take s: ref S) -> i64 { return s.n; }

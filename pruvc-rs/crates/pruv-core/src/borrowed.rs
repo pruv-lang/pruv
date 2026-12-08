@@ -344,9 +344,10 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
         let host = hosts.get(i).copied().unwrap_or(false);
         let permitted = f.tparams.is_empty() && f.foreign.is_none() && !host;
         // R-6f-7 (LG-3): a non-generic root host entry may return `ref str` / `ref [u8]` borrowed from its direct read
-        // `str` / `[u8]` parameters (Rust `&'a str` tied to `&'a` arguments); every other position stays banned.
+        // `str` / `[u8]` parameters (Rust `&'a str` tied to `&'a` arguments), and (GAPFIX-14a S4d) `ref [u16]` borrowed
+        // from its direct read `[u16]` parameters; every other position stays banned.
         let host_view = host && f.tparams.is_empty() && f.foreign.is_none()
-            && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>");
+            && matches!(f.ret.as_str(), "@ref<str>" | "@ref<array_u8>" | "@ref<array_u16>");
         for p in &mut f.params {
             if let Some(ty) = key_table_type(&p.ty) {
                 if !permitted || p.take || p.mode_pos.is_some() { return Err(signature(f.line, f.col)); }
@@ -357,7 +358,9 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             // SD-LANG-16 (R-6g9-21): a read `ref S` parameter of a plain user struct is a read parameter that Rust
             // passes as `&S`; the checker and the verifier see `S`.
             if let Some(base) = struct_ref(&p.ty, &records) {
-                if !permitted || p.take || p.mode_pos.is_some() {
+                // GAPFIX-14a S4a: a root host entry takes a read `ref S` too (hand `pub fn plan(facts: &SlotFacts)`)
+                let entry_ok = host && f.tparams.is_empty() && f.foreign.is_none();
+                if !(permitted || entry_ok) || p.take || p.mode_pos.is_some() {
                     return Err(error(f.line, f.col, "borrow_signature", "a ref struct parameter is a read parameter of a non-generic function"));
                 }
                 p.ty = base;
@@ -378,10 +381,10 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             // path, no `inout`, `take`, state or borrowing-struct parameter), even when only a literal is returned.
             let names = f.borrow_from.as_deref().unwrap_or(&[]);
             let direct = |n: &String| f.params.iter().any(|p| &p.name == n && !p.take && p.mode_pos.is_none()
-                && !p.by_ref && matches!(p.ty.as_str(), "str" | "array_u8"));
+                && !p.by_ref && if f.ret == "@ref<array_u16>" { p.ty == "array_u16" } else { matches!(p.ty.as_str(), "str" | "array_u8") });
             if names.is_empty() || names.iter().enumerate().any(|(k, n)| names[..k].contains(n) || !direct(n)) {
                 return Err(error(f.line, f.col, "borrow_signature",
-                    "a host entry view result borrows only from direct read str / [u8] parameters: from(p1, .., pn)"));
+                    "a host entry view result borrows only from direct read str / [u8] parameters (a ref [u16] result: [u16] parameters): from(p1, .., pn)"));
             }
             f.ret = f.ret["@ref<".len()..f.ret.len() - 1].to_string();
             f.borrowed_result = true;
@@ -1114,6 +1117,20 @@ impl Analysis<'_> {
                     }
                 }
                 Expr::Call(c) if matches!(c.name.as_str(), "subview" | "str_bytes") => return self.provenance(&c.args[0], locals),
+                // GAPFIX-14a S3 (R-6w-9): a value `if` of views borrows what either arm borrows
+                Expr::Call(c) if crate::ast::ValueIf::matches(c) => {
+                    for arm in &c.args[1..] {
+                        for (source, access) in self.provenance(arm, locals)? { merge(&mut roots, source, access); }
+                    }
+                    return Ok(roots);
+                }
+                // GAPFIX-14a S1 (R-6d-3d): a String field of `vec_get::<S>(P, i)` borrows the root of the list place P
+                Expr::FieldAccess(_) if crate::check::vec_elem_field(e) && expr_ty(e).as_deref() == Some("string") => {
+                    let mut base = e;
+                    while let Expr::FieldAccess(f) = base { base = &f.base; }
+                    let Expr::Call(c) = base else { unreachable!() };
+                    return self.provenance(&c.args[0], locals);
+                }
                 // SD-LANG-16 (R-6g9-21): `let d: ref S = vec_get::<S>(P, i)` borrows the element of the list place P
                 Expr::Call(c) if c.name == "vec_get" && c.args.len() == 2 && !self.functions.contains_key("vec_get")
                     && expr_ty(e).as_deref().is_some_and(struct_key) => return self.provenance(&c.args[0], locals),

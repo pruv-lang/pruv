@@ -1,0 +1,16 @@
+// GAPFIX-14a audit fixes: a `take` String parameter read as a `str` view (hand `let s: &str = &a;`) and a view `if`
+// joining a `vec_get::<String>` element view with a literal (LLVM: one `str` layout for both arms)
+fn owned_len(take a: String) -> i64 requires len(a) <= 99 ensures 0 <= result && result <= 99 {
+  let s: ref str = a;
+  return len(s);
+}
+fn first_or_empty(v: Vec<String>, c: bool) -> i64 requires len(v) > 0 && len(v[0]) <= 99 ensures 0 <= result && result <= 99 {
+  let t: ref str = vec_get::<String>(v, 0);
+  let s: ref str = if c { t } else { "" };
+  return len(s);
+}
+fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 10 {
+  let v0: Vec<String> = vec_new::<String>();
+  let v: Vec<String> = vec_push::<String>(move v0, string_from("abcd"));
+  return owned_len(string_from("xyz")) * 1000 + first_or_empty(v, true) * 100 + first_or_empty(v, false) * 10 + k;
+}

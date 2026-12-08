@@ -1,0 +1,5 @@
+// spec: R-6w-9 reject
+// GAPFIX-14a P2 audit: passing an arm root `inout` while the view is live
+struct Row { name: String, id: i64 }
+fn bump(inout r: Row) -> () { r.id = 1; }
+fn f(c: bool, take q: Row) -> i64 ! alloc { let mut r: Row = q; let s: ref str = if c { r.name } else { "" }; bump(inout r); return len(s); }

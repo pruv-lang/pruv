@@ -1,0 +1,1 @@
+{"gen_contains": ["o.push_str(&r.name)"], "gen_absent": [".clone()"]}

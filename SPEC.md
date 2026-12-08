@@ -935,6 +935,33 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [same struct](tests/must_reject/sdlang_1_inout_same_call.pruv), an element of the
   [inout Vec](tests/must_reject/sdl5_string_inout_vec_alias.pruv) and a
   [wrong ensures](tests/must_reject/sdl5_string_inout_wrong.pruv).
+- R-6d-3d **String places are `str` views (GAPFIX-14a S1, 2026-12-08).** A *String place* is a `String` local or
+  parameter, a field path of a local, parameter or `ref S` local, or a field path of `vec_get::<S>(v, i)` with `v` a
+  place. Besides a user `str` parameter (R-6d-3..3c), a String place is read in place, with no copy, as the source
+  of `string_from` (hand `String::from(&r.name)` / `r.name.clone()`) and of `string_push_str` (hand
+  `out.push_str(&r.name)`), as the source of a `str` `subview` (hand `&d.name[lo..hi]`), as the value of
+  `let x: ref str = P` (hand `let x: &str = &v[i].name;`), as the pushed value of `vec_push::<ref str>(inout l, P)`
+  (hand `parts.push(&turn.text)`), as the separator of `vec_join::<ref str>` (hand `parts.join(&sep[..])`) and as
+  the inserted key of a borrowed-key table (R-6g9-22, hand `seen.insert(evs[i].key.as_str())`). A stored view (`let`, list push, key insert) borrows the place's real root,
+  shared, while the view is live (R-6g-11, R-6g9-4): through a `ref S` local that is the place the local borrows,
+  not the local, and for a `vec_get` element field it is the root of `v`. Moving, assigning, regrowing or passing
+  the root `inout` while the view is live is `type/borrow_conflict`; reading a moved place is `type/foreign_move`
+  (`q.a = string_push_str(move q.a, q.a)`); a `String` call result is not a place (`type/type_mismatch`). The
+  immediate-call overlap rule of R-6d-3c is unchanged (the root is not frozen for a call argument). The verifier
+  reads the String's text value. Code: Rust `&r.name` / `.as_str()` (unchecked element access under R-6d-2); LLVM the
+  `{ data, len }` of the String's `{ data, len, cap }`, never freed. Tests:
+  [append accept](tests/spec/g14a_s1_push_field.pruv), [subview accept](tests/spec/g14a_s1_subview_field.pruv),
+  [element field, Vec grown](tests/spec/g14a_s1_elem_field_push_live.pruv),
+  [through a `ref S` local, root grown](tests/spec/g14a_s1_ref_root_write_live.pruv),
+  [owner moved](tests/spec/g14a_s1_moved_owner_live.pruv), [owner passed inout](tests/spec/g14a_s1_inout_owner_live.pruv),
+  [call result](tests/spec/g14a_s1_call_result.pruv), [runtime, every position, both backends](tests/runtime/g14a_1_string_place_lend.pruv),
+  [field keys through a `ref S` local](tests/runtime/g14a_0_field_keys.pruv); also rejected: a
+  [field write while live](tests/must_reject/g14a_mr1_field_view_write_live.pruv), an
+  [element field view while the Vec grows](tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv) and a
+  [moved field read by its own append](tests/must_reject/g14a_mr3_push_self_field.pruv). Other view positions (such as an
+  `Option<ref str>` payload) still ask for a `str` (`type/type_mismatch`, [Option payload](tests/spec/g14a_s1_option_payload.pruv)); a `take` String parameter is
+  read as `&a` ([runtime](tests/runtime/g14a_1c_audit_views.pruv)), also when pushed to a `Vec<ref str>` (hand `l.push(&t)`,
+  [runtime](tests/runtime/g14a_2d_audit2.pruv)).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
@@ -2310,7 +2337,8 @@ fn tree_count(t: Tree) -> i64
   owned collections must name the allocator in the symbol version (as `_v1` does) and give the free function with
   the value. Borrowed views lower to `{ ptr, i64 }` on LLVM (R-6g9-1) and borrowing structs (R-6g-11) to an
   aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`),
-  except the `ref str` / `ref [u8]` entry result of R-6f-7 (Rust and LLVM).
+  except the `ref str` / `ref [u8]` / `ref [u16]` entry result of R-6f-7 (Rust and LLVM) and the read `ref S` entry
+  parameter of R-6g9-21 (Rust `&S`; LLVM bindings `&S` in the element layout; raw "c" `codegen/unsupported_type`).
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
   [L3_LB3](docs/L3_LB3.md).
@@ -2487,7 +2515,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   host entry may return `ref str` or `ref [u8]` (R-6g-11) with `-> ref T from(p1, .., pn)`. The `from` list is
   non-empty, names each parameter at most once, and names only direct read `str` / `[u8]` parameters (not `take`,
   `inout`, a field path, `host`, a scalar or another type); anything else, and any other borrowed type at an entry
-  (`ref [u16]`, `Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. The body follows R-6g-11:
+  (`Option<ref str>`, a borrowing struct), stays `type/borrow_signature`. GAPFIX-14a S4d (LG-3, 2026-12-08): a
+  `ref [u16]` result is allowed the same way, its `from` list naming only direct read `[u16]` parameters (Rust
+  `pub fn clip16<'a>(s: &'a [u16], ..) -> &'a [u16]`; LLVM `{ ptr, len }` with `len` in u16 elements in the 16-byte out
+  slot, bindings `&'a [u16]`). Tests: [accept](tests/spec/g14a_s2b_u16_entry.pruv),
+  [runtime, non-zero start, empty, two sources, both backends](tests/runtime/g14a_2b_entry_u16_view.pruv),
+  [from a `[u8]` parameter](tests/spec/g14a_s2b_u16_from_u8.pruv), [from `inout`](tests/spec/g14a_s2b_u16_from_inout.pruv),
+  [outside the from list](tests/spec/g14a_s2b_u16_escape.pruv). The body follows R-6g-11:
   a result whose provenance is outside the `from` list is `type/borrow_escape`, a `str` cut not proved on a
   character boundary is `verify/utf8_boundary`, and a `[u8]` → `str` view not proved valid UTF-8 (for example by
   `requires utf8_valid_span(b, lo, hi)`) is `verify/utf8_invalid`. The Rust entry is
@@ -3024,8 +3058,8 @@ borrowed value is live.
     struct, and (borrowing struct only) a read parameter, a `let mut` local, an `inout` parameter (R-6g9-6) or a
     variant field of a borrowing enum (R-6g9-17).
     Anywhere else (`let mut` of a `ref` type, a parameter declared `ref`, `inout` of a `ref` type, `take`,
-    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the Rust
-    `ref str` / `ref [u8]` result of R-6f-7) or `par` argument) is `type/borrow_signature`.
+    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the
+    `ref str` / `ref [u8]` / `ref [u16]` result of R-6f-7 and the read `ref S` parameter of R-6g9-21) or `par` argument) is `type/borrow_signature`.
   - *Results.* A function whose result is `ref T` or a borrowing struct writes `-> T from(p1, .., pn)` (`from` is
     contextual), naming at least one parameter, each at most once; each `pi` is a `[u8]` / `str` parameter (read or `inout`) or a
     borrowing-struct read parameter. A missing or bad `from` list is `type/borrow_signature`, and so is an `ensures`
@@ -3927,6 +3961,15 @@ borrowed value is live.
   The LLVM shallow copy of a `ref S` local is sound because no write to the source (a field, a nested field, a
   buffer push, an `inout` pass) is accepted while `d` is live (SD-LANG-17, [field write](tests/must_reject/sdl17_ref_local_field_write.pruv),
   [buffer push](tests/must_reject/sdl17_ref_local_buf_push.pruv), [runtime](tests/runtime/sdl17_ref_local_buf.pruv)).
+  GAPFIX-14a S4a (2026-12-08): a root `pub` non-generic host entry may take a read `ref S` parameter too, plain or
+  owned record (hand `pub fn plan(facts: &SlotFacts, n: i64) -> i64`): Rust body, wrapper and the `--rust-bindings`
+  LLVM wrapper take `&S` (`&pruv_elements::S` in the bindings for a record with owned fields, `&S` for a record of
+  scalars, f64 included); the LLVM raw ABI passes the record as for `c: S`.
+  `inout` / `take` stay `type/borrow_signature`, and `raw_entries` "c" has no borrowed record form
+  (`codegen/unsupported_type`). Tests: [entry accept](tests/spec/g14a_s2c_entry_ref_plain.pruv),
+  [runtime, plain and owned records, both backends](tests/runtime/g14a_2c_entry_ref_record.pruv),
+  [entry inout](tests/spec/g14a_s2c_entry_ref_inout.pruv), [entry take](tests/spec/g14a_s2c_entry_ref_take.pruv), [raw "c"](tests/spec/g14a_s2c_entry_ref_raw_c.pruv),
+  [scalar and f64 records, both backends](tests/runtime/g14a_2d_audit2.pruv).
 - R-6g9-22 **Borrowed text keys.** A non-generic function may declare a local
   `HashMap<ref str, V>` with scalar values or a `HashSet<ref str>`.
   - **Operations.** Construct an empty table, reassign a map with
@@ -6363,7 +6406,8 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   is not a bare literal fixes the type and the other arm is checked against it (`type/type_mismatch`). The result
   type is an integer, `bool`, `char`, a non-borrowing struct or enum, an `Option`/`Result` of these, a tuple, an array,
   a `String`/`str`, a collection, an extended struct or a type parameter (P9a-8: every type argument is a value,
-  R-6p, and each application is proved and compiled with its own type). A fixed array, a view, a borrowing struct,
+  R-6p, and each application is proved and compiled with its own type). A fixed array, a view (except the `ref str` /
+  `ref [T]` view `if` of R-6w-9), a borrowing struct,
   a handle and a `Result` with a `String` error are `type/value_branch_type` (a `unit` value `if` is `type/unit_let` or
   `type/return_type` earlier) (R-6r-5: a `Result<(), E>` is a value). For an owned type (arrays,
   strings, collections, extended structs and tuples with an owned component) every arm is a new value: a call (not one whose
@@ -6457,6 +6501,28 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   [borrowed owned arm](tests/must_reject/p9_match_owned_borrow.pruv),
   [contract](tests/must_reject/p9_match_contract.pruv), [tuple pattern](tests/must_reject/p9_match_pattern.pruv),
   [binder scope](tests/must_reject/p9_match_binder_scope.pruv), [arm comma](tests/must_reject/p9_match_arm_comma.pruv).
+- R-6w-9 **View value `if` (GAPFIX-14a S3, 2026-12-08).** The value of `let s: ref str = ..` or `let x: ref [T] = ..`
+  may be a value `if` whose arms are view values: a `str` / array parameter, a `ref` local, a `subview`, a `from`
+  call, a String place (R-6d-3d), a string literal (for `ref str`) or a nested value `if` (hand
+  `let src: &str = if use_err { err } else { out };`, `if k == 0 { &r.name } else if k == 1 { &r.tag } else { "" }`).
+  Nothing is copied or consumed; the view borrows the roots of both arms (R-6g-11), so writing, moving or passing
+  `inout` either root while the view is live is `type/borrow_conflict`. An arm that is a temporary (`string_from(..)`,
+  a call returning an owned value) has no place to borrow: `type/borrow_signature`. A value `if` of `ref S` records
+  stays `type/borrow_signature`, and a value `if` in any other position keeps R-6w-1..4 (an owned `String` arm that
+  is not new is `type/value_branch_owned`). Code: Rust prints the arms as views (`if c { err } else { &r.name }`);
+  LLVM branches and joins the `{ data, len }` of the chosen arm through a slot (never a `select`: only the chosen arm
+  runs, so an unchosen `subview` is never range checked). Tests: [accept](tests/spec/g14a_s2a_view_if.pruv),
+  [runtime, params, String fields, nested, subview on an empty input, arrays, both backends](tests/runtime/g14a_2a_view_if.pruv),
+  [root write while live](tests/spec/g14a_s2a_view_if_write_live.pruv), [else arm root](tests/spec/g14a_s2a_view_if_else_write.pruv),
+  [arm root passed inout](tests/spec/g14a_s2a_view_if_arm_inout.pruv), [`ref [u8]` arm root](tests/spec/g14a_s2a_view_if_bytes_write.pruv),
+  [temporary arm](tests/spec/g14a_s2a_view_if_temp_arm.pruv), [temporary arm, must_reject](tests/must_reject/g14a_mr10_value_if_temp_arm.pruv),
+  [`ref S` arms](tests/spec/g14a_s2a_view_if_ref_struct.pruv), [argument position](tests/spec/g14a_s2a_view_if_param_pos.pruv).
+  An arm that does not type-check keeps its own code ([unknown function](tests/spec/g14a_s2a_view_if_unknown_fn.pruv),
+  [`string_from(false)`, `type/type_mismatch`](tests/spec/g14a_s2a_view_if_bad_arg.pruv); a call of another type
+  such as `len(a)`, [`type/type_mismatch`](tests/spec/g14a_s2a_view_if_scalar_call.pruv));
+  arms of a `vec_get::<String>` element view and a literal join ([runtime](tests/runtime/g14a_1c_audit_views.pruv));
+  a `[u8]` view `if` of a `vec_get::<ref [u8]>` element and a parameter, an arm condition that allocates, and a local
+  named `vif` ([runtime, both backends](tests/runtime/g14a_2d_audit2.pruv)).
 
 ## 6x. Methods (P9b)
 ```
@@ -7587,7 +7653,7 @@ not in it. Tests: [tests/spec/r8_1_ok.pruv](tests/spec/r8_1_ok.pruv),
 | `type/array_alias` | type | a borrowed array or str is stored or returned without `copy` |
 | `type/borrow_conflict` | type | a root of a live borrow is written, moved or lent `inout` (exclusive root: used) (R-6g-11) |
 | `type/borrow_escape` | type | a returned borrow may borrow a local, not only its `from` parameters (R-6g-11), or a mutable borrowing struct is given data it does not already borrow (R-6g9-6) |
-| `type/borrow_signature` | type | a `ref` type or borrowing struct outside its allowed positions, or a bad `from` list (R-6g-11) |
+| `type/borrow_signature` | type | a `ref` type or borrowing struct outside its allowed positions, or a bad `from` list (R-6g-11); a temporary arm of a view value `if` (R-6w-9) |
 | `type/cast_range` | type | a narrowing cast in a contract, other than between two 64-bit types (R-6p-2, R-6p-5) |
 | `type/char_cast` | type | a conversion to char from a type other than `u32` or `u8`, or from char to a width that cannot hold it (R-6t-2) |
 | `type/char_op` | type | arithmetic on a char (R-6t-1) |

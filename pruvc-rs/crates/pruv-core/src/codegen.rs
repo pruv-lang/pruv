@@ -5983,6 +5983,16 @@ pruv_hi <= (pruv_b.len() as i128) && \
                 return Ok(format!("&{}", v.name));
             }
         }
+        if let Expr::Call(c) = e {
+            if crate::ast::ValueIf::matches(c) {
+                // GAPFIX-14a S3 (R-6w-9): every arm is a view, hand `if c { err } else if d { &r.name } else { "" }`
+                let els = match &c.args[2] {
+                    Expr::Call(x) if crate::ast::ValueIf::matches(x) => self.borrowed_value(&c.args[2])?,
+                    x => format!("{{ {} }}", self.borrowed_value(x)?),
+                };
+                return Ok(format!("if {} {{ {} }} else {}", self.e(&c.args[0])?, self.borrowed_value(&c.args[1])?, els));
+            }
+        }
         self.arr_ref(e)
     }
 
@@ -6067,7 +6077,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
             if self.inouts.contains(&x.name) {
                 return Ok(format!("&*{}", x.name)); // G5: a shared reborrow of an inout parameter
             }
-            if !self.params.contains(&x.name) || self.take_arrays.contains(&x.name) {
+            // GAPFIX-14a S1 (R-6d-3d): a `take` String parameter is an owned `String`, borrowed as `&b`
+            if !self.params.contains(&x.name) || self.take_arrays.contains(&x.name)
+                || self.take_params.contains(&x.name) && self.vars.get(&x.name).is_some_and(|t| t == "string")
+            {
                 return Ok(format!("&{}", x.name));
             }
             return Ok(x.name.clone());
@@ -6282,7 +6295,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     Expr::StrLit(l) if l.empty => "&[]".to_string(),
                     Expr::StrLit(l) => lit_str(&l.value),
                     // a `str` parameter or a view local is already `&str` (an `inout` `str` is rejected earlier)
-                    Expr::Var(v) if self.refs.contains(&v.name) || self.params.contains(&v.name) => v.name.clone(),
+                    // GAPFIX-14a: a `take` String parameter is owned, so it is borrowed like a local (`l.push(&t)`)
+                    Expr::Var(v) if self.refs.contains(&v.name) || (self.params.contains(&v.name)
+                        && !(self.take_params.contains(&v.name) && self.vars.get(&v.name).is_some_and(|t| t == "string"))) => v.name.clone(),
                     // an owned `String` local or field is borrowed, as hand `parts.push(&head)`
                     a @ Expr::Var(_) => format!("&{}", self.e(a)?),
                     a @ Expr::FieldAccess(_) if !self.is_ref_value(a) => format!("&{}", self.e(a)?),

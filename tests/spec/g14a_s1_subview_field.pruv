@@ -1,0 +1,7 @@
+// spec: R-6d-3d accept
+// LMAPSD-G4: a String field passed to subview (hand `&d.name[..]`)
+struct Draft { name: String, body: String }
+fn name_head(d: Draft) -> i64 {
+  let h: ref str = subview(d.name, 0, len(d.name));
+  return len(h);
+}

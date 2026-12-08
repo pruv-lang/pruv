@@ -1,0 +1,9 @@
+// spec: R-6d-3d reject
+// GAPFIX-14a S1 (review point 1): moving the owner while a field view is live is refused
+struct Row { name: String, id: i64 }
+fn eat(take r: Row) -> i64 { return r.id; }
+fn f(take r: Row) -> i64 ! alloc {
+  let x: ref str = r.name;
+  let k: i64 = eat(move r);
+  return len(x) + k;
+}

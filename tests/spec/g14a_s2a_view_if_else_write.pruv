@@ -1,0 +1,4 @@
+// spec: R-6w-9 reject
+// GAPFIX-14a P2 audit: writing the root of the else arm while the view is live
+struct Row { name: String, id: i64 }
+fn f(c: bool, a: str, take q: Row) -> i64 ! alloc { let mut r: Row = q; let s: ref str = if c { a } else { r.name }; r.name = string_from("z"); return len(s); }
