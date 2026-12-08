@@ -1,0 +1,11 @@
+// spec: R-6p-21 accept
+// GAPFIX11-D4 accept (GAPFIX-12 item 4, tw3 / LMAPPLAN99-G1): a String-payload enum next to an i64-payload enum in one record
+pub enum JStr { Absent, Text(text: String), Other }
+pub enum JNum { Absent, Num(n: i64), Other }
+pub struct S { a: JStr, b: JNum }
+pub fn score(s: S) -> i64
+  ensures -1 <= result
+{
+  let x: i64 = match s.a { JStr::Text(t) => 1, JStr::Absent => 0, JStr::Other => 0 - 1 };
+  match s.b { JNum::Num(n) => { if n > 0 { return x + 1; } return x; }, JNum::Absent => { return x; }, JNum::Other => { return x; } }
+}

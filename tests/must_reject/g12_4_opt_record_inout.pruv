@@ -1,0 +1,2 @@
+pub struct FeedV { release: i64, version: String }
+pub fn f(inout feed: Option<FeedV>) -> () { return; }

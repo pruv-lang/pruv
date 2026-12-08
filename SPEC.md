@@ -2319,7 +2319,7 @@ fn tree_count(t: Tree) -> i64
   admits as a vector element (a plain value, or an owned aggregate with `[u8]`, `[u16]` or `[i64]` buffers or `Vec<i64>` / `Vec<bool>`
   handles); each element is dropped with its owned fields when the vector
   is dropped or replaced, and a field assignment through `vec_at_mut` drops the old field value. Output and the
-  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element is restricted to R-6p-14 and R-6p-21 records; `Vec<Vec<i64>>` stays `type/foreign_owned_type` ([reject](tests/spec/r6e_22_reject_nested_vec_result.pruv), [accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
+  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element accepts R-6p-14 and R-6p-21 records and the value enums specified in R-6p-21; `Vec<Vec<i64>>` stays `type/foreign_owned_type` ([reject](tests/spec/r6e_22_reject_nested_vec_result.pruv), [accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
   [accept handle field, plain enum and copy struct](tests/spec/r6e_22_vl_plain.pruv),
   [accept String element field](tests/spec/r6e_22_vl_string.pruv),
   [accept read-only parameter and result in legacy mode, both backends](tests/spec/lg3_vec_struct.pruv).
@@ -5396,6 +5396,22 @@ read by the checker, the verifier and both backends.
   `-> Vec<K>`, K with `Option<i64>` / `Option<bool>` fields), which was `codegen/unsupported_type` before; the raw
   entry checks each element's option tags and bool bytes as for any R-6p-21 element. Test:
   [Vec of a scalar-option record](tests/spec/g13_3_vec_scalar_option_record.pruv).
+  A record field, entry parameter or result of type `Vec<E>` also admits a fieldless enum or an enum whose
+  fields are all i64, bool, u64 or usize. The vector proof model retains the length, element tag and active
+  payload facts used by indexed matches. LLVM uses the R-6p-11 descriptor and adopts an owned result. Each
+  element has an i64 tag and, for payload variants, an eight-aligned union. The raw entry checks each initialized
+  tag against the variant count and each active bool byte against 1. The typed binding accepts valid Rust enums.
+  A value-payload enum beside an owning enum uses the same native layout. A record of scalars and value-payload
+  enums alone retains the word ABI. Only an explicit host entry exports a `Vec<E>` parameter or result; in a
+  program without entry marks such a function stays internal, as before. Tests cover [fieldless elements](tests/spec/g12_4_vec_enum_field.pruv),
+  [value payloads](tests/spec/g12_4_vec_value_enum.pruv), [mixed enums](tests/spec/g12_4_mixed_payload_enums.pruv)
+  and [unsupported u32 payload](tests/must_reject/g12_4_vec_enum_u32_payload.pruv).
+  A read entry can borrow an `Option<S>` containing an owning record eligible as an option payload.
+  Rust exposes `&Option<S>`. The LLVM entry takes a pointer to an i64 tag followed by the native record.
+  A raw tag outside 0..=1 fails with `pruv: invalid representation: n (option tag)`. Only Some activates
+  the record checks, including string lengths. Matching Some exposes the record's usual field facts.
+  Tests cover [read Some and None](tests/spec/g12_4_opt_record_param.pruv) and
+  [refused inout](tests/must_reject/g12_4_opt_record_inout.pruv).
   A path back to the same record, including through Option, Vec or enum payloads, is rejected
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
   fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only

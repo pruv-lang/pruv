@@ -77,7 +77,7 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
     fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>, ret: bool) -> bool {
         if crate::llvmgen::sealed_record(tt, ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(ty)).is_some() || crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() || crate::llvmgen::host_record_result(tt, ty).is_some() { return false; }
         // R-6f-23 (GAPFIX-11): so is an `Option<Vec<w>>` result (tagged descriptor of the scalar Vec)
-        if crate::llvmgen::wide_option(ty) || crate::gtype::key_is_scalar_vec(ty) || crate::llvmgen::host_opt_vec_ret(ty) || ret && crate::llvmgen::option_record_vec_element(ty).is_some() { return false; }
+        if crate::llvmgen::host_vec_enum(tt, ty).is_some() || crate::llvmgen::wide_option(ty) || crate::gtype::key_is_scalar_vec(ty) || crate::llvmgen::host_opt_vec_ret(ty) || ret && crate::llvmgen::option_record_vec_element(ty).is_some() { return false; }
         if let Some(width) = crate::intwidth::of(ty) {
             return width.is_char();
         }
@@ -103,7 +103,7 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
     (f.ret != "array_u16" && unsupported(&f.ret, tt, &mut seen, true))
         || f.params.iter().any(|p| if p.ty == "array_u16" {
             p.take || p.mode_pos.is_some()
-        } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::host_record_param(tt, p).is_some() {
+        } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::owning_record_option(tt, &p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() {
             false // L-LG10: a read Option<[u16]> param has a (flag, ptr, len) host layout
         } else {
             unsupported(&p.ty, tt, &mut seen, false)

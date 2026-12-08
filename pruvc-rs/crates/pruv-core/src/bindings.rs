@@ -898,11 +898,12 @@ pub fn owned_collection_abi_error(
         };
         if let Some(name) = name {
             let expanded = |ty: &str| crate::llvmgen::option_record_vec_element(ty).is_some()
+                || crate::llvmgen::host_vec_enum(&tt, ty).is_some()
                 || crate::llvmgen::host_record_result(&tt, ty).is_some()
                 || crate::llvmgen::host_vec_struct(&tt, ty).is_some_and(crate::llvmgen::expanded_host_record)
                 || crate::llvmgen::enum_with_expanded_records(&tt, ty);
             let roots = std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str())).filter(|ty| expanded(ty))
-                .chain(f.params.iter().filter(|p| crate::llvmgen::host_record_param(&tt, p).is_some()).map(|p| p.ty.as_str()));
+                .chain(f.params.iter().filter(|p| crate::llvmgen::host_record_param(&tt, p).is_some() || crate::llvmgen::owning_record_option(&tt, &p.ty)).map(|p| p.ty.as_str()));
             for ty in abi_type_order(&tt, roots) {
                 if let Some(index) = prog.types.iter().position(|d| d.name() == ty) {
                     let public = g4.and_then(|g| g.ty_meta.get(index)).map(|m| m.is_pub)
@@ -937,7 +938,8 @@ pub fn owned_collection_abi_error(
                 // L-LG13: a sole Vec<String> parameter next to plain scalars has a descriptor C ABI
                 && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_vec_string(f, p) && !crate::llvmgen::mixed_vec_string(&tt, f, p))
                 // LGOPTSTR-L1: so does a read Option<String> one (present flag, ptr, len)
-                && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_opt_string(f, p) && !crate::llvmgen::host_opt_vec_param(p))
+                && (prog.raw_entries.as_deref() == Some("c") || !crate::llvmgen::host_opt_string(f, p) && !crate::llvmgen::host_opt_vec_param(p)
+                    && !crate::llvmgen::owning_record_option(&tt, &p.ty))
                 // LG-MAP-L3 (LG16-L2): so does a read HashMap<String, V> one (a descriptor of entry views)
                 && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_map_param(f, p).is_none())).map(|p| &p.ty))
                 .filter(|ty| prog.raw_entries.as_deref() == Some("c") || (crate::llvmgen::sealed_record(&tt, ty).is_none() && ty.as_str() != "vec<f64>" && crate::llvmgen::host_tuple(&tt, ty).is_none() && !crate::llvmgen::host_descriptor(&tt, ty) && crate::llvmgen::host_enum(&tt, ty).is_none()))
@@ -977,7 +979,10 @@ fn host_records<'a>(f: &'a Function, tt: &'a TypeTable) -> impl Iterator<Item=&'
         .filter_map(|ty| crate::llvmgen::host_enum(tt, ty)).flat_map(|e| &e.variants)
         .flat_map(|v| &v.fields).filter_map(|f| crate::llvmgen::host_vec_struct(tt, &f.ty).or_else(|| crate::llvmgen::host_record_any(tt, &f.ty)));
     std::iter::once(crate::llvmgen::host_vec_struct(tt, crate::llvmgen::host_option_payload(&f.ret).unwrap_or(&f.ret)).or_else(|| crate::llvmgen::host_record_result(tt, &f.ret))).chain(f.params.iter().map(|p|
-        crate::llvmgen::host_vec_struct(tt, &p.ty).or_else(|| crate::llvmgen::host_state(tt, p)).or_else(|| crate::llvmgen::host_record_param(tt, p)))).flatten().chain(nested).chain(std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
+        crate::llvmgen::host_vec_struct(tt, &p.ty).or_else(|| crate::llvmgen::host_state(tt, p)).or_else(|| crate::llvmgen::host_record_param(tt, p)))).flatten().chain(nested)
+        .chain(f.params.iter().filter(|p| crate::llvmgen::owning_record_option(tt, &p.ty))
+            .filter_map(|p| crate::llvmgen::host_record_any(tt, g_arg(&p.ty))))
+        .chain(std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
             .filter_map(|t| crate::llvmgen::host_tuple(tt,t)).flat_map(|s| &s.fields)
             .filter_map(|f| crate::llvmgen::host_vec_struct(tt,&f.ty)))
 }
@@ -1098,7 +1103,7 @@ pub fn owned_header(prog: &Program) -> String {
     let tuples: std::collections::BTreeMap<_,_> = host_types.iter().filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).map(|s| (&s.name,s)).collect();
     let roots = prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
         .filter(|(_, mark)| mark.host_entry).flat_map(|(f, _)| host_records(f, &tt).map(|s| s.name.as_str()))
-        .chain(host_types.iter().copied().filter(|t| wide_option(t) || crate::llvmgen::host_enum(&tt,t).is_some()));
+        .chain(host_types.iter().copied().filter(|t| wide_option(t) || crate::llvmgen::host_vec_enum(&tt, t).is_some() || crate::llvmgen::host_enum(&tt,t).is_some()));
     let order = abi_type_order(&tt, roots);
     let mut emitted = std::collections::BTreeSet::new();
     for ty in order {
@@ -1153,6 +1158,12 @@ pub fn owned_header(prog: &Program) -> String {
                 out.push_str(&format!("#define {name}_{} INT64_C({tag})\n", v.name));
             }
         }
+    }
+    let record_options: std::collections::BTreeSet<_> = prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
+        .filter(|(_, mark)| mark.host_entry).flat_map(|(f, _)| &f.params)
+        .filter(|p| crate::llvmgen::owning_record_option(&tt, &p.ty)).map(|p| g_arg(&p.ty)).collect();
+    for ty in record_options {
+        out.push_str(&format!("typedef struct {{ int64_t tag; pruv_element_{ty} payload; }} pruv_record_option_{ty};\n"));
     }
     for (name,s) in tuples {
         out.push_str("typedef struct {\n");
@@ -1236,7 +1247,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         .filter(|(i, _)| prog.explicit.as_ref().is_some_and(|m| m.fns[*i].host_entry))
         .flat_map(|(_, f)| host_records(f, &tt).map(|s| s.name.as_str()).chain(
             std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str()))
-                .filter(|t| wide_option(t) || crate::llvmgen::host_enum(&tt, t).is_some())))
+                .filter(|t| wide_option(t) || crate::llvmgen::host_vec_enum(&tt, t).is_some() || crate::llvmgen::host_enum(&tt, t).is_some())))
         .collect();
     let record_order = abi_type_order(&tt, record_roots.iter().copied());
     let records: std::collections::BTreeSet<_> = record_order.iter().copied()
@@ -1299,6 +1310,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     o.push("#[repr(C)]\npub struct Pruv__Tagged { pub tag: i64, pub value: i64 }".to_string());
     let element_type = |ty: &str| match crate::llvmgen::host_vec_struct(&tt, ty) {
         Some(s) => format!("pruv_elements::{}", s.name),
+        None if crate::llvmgen::host_vec_enum(&tt, ty).is_some() => format!("pruv_elements::{}", crate::llvmgen::native_vec_elem(ty).unwrap()),
         None => crate::llvmgen::native_vec_elem(ty).unwrap().to_string(),
     };
     let enums: std::collections::BTreeMap<_,_> = prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
@@ -1310,6 +1322,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         o.push("pub mod pruv_elements {".into());
         if record_order.iter().any(|ty| crate::llvmgen::host_option_payload(ty).is_some()) {
             o.push("#[repr(C, u8)]\npub enum PruvOption<T> { None, Some(T) }".into());
+        }
+        if prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
+            .any(|(f, mark)| mark.host_entry && f.params.iter().any(|p| crate::llvmgen::owning_record_option(&tt, &p.ty))) {
+            o.push("#[repr(C, i64)]\npub enum PruvRecordOption<T> { None, Some(T) }".into());
         }
         for name in &records {
             let Some(TypeDecl::Struct(s)) = tt.decl(name) else { unreachable!() };
@@ -1393,7 +1409,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 .replace("from_slice(src: &[T]) -> Self", "from_slice(src: &[T]) -> Self where T: Copy")
                 .replace("unsafe { pruv_owned_free_v1(self.raw.data", "if self.raw.len > 0 { unsafe { ::std::ptr::drop_in_place(::std::ptr::slice_from_raw_parts_mut(self.raw.data.cast::<T>(), self.len())) } }\n            unsafe { pruv_owned_free_v1(self.raw.data");
         }
-        if mixed_strings || prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some() || !p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || crate::llvmgen::native_vec_elem(&p.ty).is_some_and(|e| records.contains(e))))) {
+        if mixed_strings || prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some() || !p.take && (crate::gtype::key_is_owned_descriptor(&p.ty) || prog.explicit.is_some() && crate::llvmgen::host_vec_enum(&tt, &p.ty).is_some() || crate::llvmgen::native_vec_elem(&p.ty).is_some_and(|e| records.contains(e))))) {
             helper = helper.replace("        pub fn into_raw", "        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.raw }\n\n        pub fn into_raw");
         }
         o.push(helper);
@@ -1488,7 +1504,7 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
                 ps.extend(["i64", "*const u8", "i64"]); // LGOPTSTR-L1: present flag, pointer, length
             } else if crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(&tt, f, p) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
-            } else if wide_option(&p.ty) || crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
+            } else if wide_option(&p.ty) || crate::llvmgen::owning_record_option(&tt, &p.ty) || crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() { ps.push(if p.take { "*mut ::std::ffi::c_void" } else { "*const ::std::ffi::c_void" }); } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
                 ps.push(if p.take { "*mut pruv_owned::PruvOwnedRaw" } else { "*const pruv_owned::PruvOwnedRaw" });
             } else if crate::llvmgen::host_state(&tt, p).is_some() {
                 ps.push("*mut ::std::ffi::c_void");
@@ -1586,6 +1602,8 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
                     format!("{}: {}", p.name, if p.take { "::std::vec::Vec<::std::string::String>" } else { "&[::std::string::String]" })
                 } else if crate::llvmgen::mixed_vec_string(&tt, f, p) {
                     format!("{}: {}pruv_owned::PruvOwned<pruv_owned::PruvOwned<u8>>", p.name, if p.take { "" } else { "&" })
+                } else if crate::llvmgen::owning_record_option(&tt, &p.ty) {
+                    format!("{}: &pruv_elements::PruvRecordOption<pruv_elements::{}>", p.name, g_arg(&p.ty))
                 } else if wide_option(&p.ty) {
                     format!("{}: &pruv_elements::PruvOption<{}>", p.name, g_arg(&p.ty))
                 } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {
@@ -1666,6 +1684,8 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
                 let w = format!("pruv__w_{}", p.name);
                 strings_param(&mut pre, &w, &p.name, p.take);
                 args.push(if p.take { format!("&mut {w}") } else { format!("&{w}") });
+            } else if crate::llvmgen::owning_record_option(&tt, &p.ty) {
+                args.push(format!("({} as *const pruv_elements::PruvRecordOption<pruv_elements::{}>).cast()", p.name, g_arg(&p.ty)));
             } else if wide_option(&p.ty) {
                 args.push(format!("({} as *const pruv_elements::PruvOption<{}>).cast()", p.name, g_arg(&p.ty)));
             } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {

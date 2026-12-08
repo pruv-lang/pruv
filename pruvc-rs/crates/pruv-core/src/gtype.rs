@@ -408,10 +408,10 @@ pub(crate) fn key_is_nested_collection_field(key: &str) -> bool {
 }
 
 /// Collection types permitted as owned fields of non-generic declarations.
-pub(crate) fn key_is_owned_field(key: &str) -> bool {
+pub(crate) fn key_is_owned_field(key: &str, tt: &crate::typeinfo::TypeTable) -> bool {
     // R-6e-29: an `Option<String>` field owns its String like a String field
     // R-6e-31: an `Option<[i64]>` / `Option<Vec<i64>>` field owns its buffer the same way
-    key_is_scalar_vec(key) || key == "string" || key == "option<string>" || key_is_nested_collection_field(key)
+    key_is_scalar_vec(key) || crate::llvmgen::host_vec_enum(tt, key).is_some() || key == "string" || key == "option<string>" || key_is_nested_collection_field(key)
         || GType::try_from_key(key).is_ok_and(|t| t.has_buffer_value())
 }
 

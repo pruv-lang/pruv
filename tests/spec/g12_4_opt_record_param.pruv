@@ -1,0 +1,6 @@
+// spec: R-6p-21 accept
+// GAPFIX11-D4 accept (GAPFIX-12 item 4, g_opt_record_string): read Option<S> param, S an owning record (Rust &Option<FeedV>)
+pub struct FeedV { release: i64, version: String }
+pub fn newer(feed: Option<FeedV>, have: i64) -> bool {
+  match feed { Some(f) => { return f.release > have && len(f.version) > 0; }, None => { return false; } }
+}

@@ -1,0 +1,2 @@
+{"backend": "rust", "gen_contains": ["pub fn newer(feed: &::std::option::Option<FeedV>, have: i64) -> bool", "pruv_part.version.len() as u64"],
+ "run": {"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "stdout_lines": ["true false false"]}}

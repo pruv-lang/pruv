@@ -2871,7 +2871,7 @@ impl Checker {
                             && d.fields.iter().any(|f| crate::gtype::key_is_collection(&f.ty) || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16"))
                             && d.fields.iter().all(|f| {
                                 let ft = GType::from_key(&f.ty);
-                                crate::gtype::key_is_owned_field(&f.ty)
+                                crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                                     || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                                     || self.record_map_field(&ft)
                                     || is_value(&ft, &|n| self.value_decl(n))
@@ -3261,7 +3261,8 @@ impl Checker {
                             "use a struct field or a String payload"));
                     }
                     if ft.contains_collection()
-                        && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty)
+                        && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty, &self.tt)
+                            && (matches!(d, TypeDecl::Struct(_)) || crate::llvmgen::host_vec_enum(&self.tt, &f.ty).is_none())
                             && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
                             || (crate::llvmgen::host_enum(&self.tt, d.name()).is_some() || crate::llvmgen::host_tuple(&self.tt, d.name()).is_some()) && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
                             || crate::llvmgen::host_record(&self.tt, d.name()).is_some()
@@ -3578,7 +3579,7 @@ impl Checker {
                 if d.tparams.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
                     && d.fields.iter().all(|f| {
                         let t = GType::from_key(&f.ty);
-                        crate::gtype::key_is_owned_field(&f.ty)
+                        crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                             || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                             || self.collection_records.borrow().contains(&ty.name) && self.record_map_field(&t)
                             || (!t.contains_collection() && !t.is_array() && t != strt()
@@ -3595,7 +3596,7 @@ impl Checker {
             && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty() && d.host.is_none()
                 && d.fields.iter().all(|f| {
                     let t = GType::from_key(&f.ty);
-                    crate::gtype::key_is_owned_field(&f.ty)
+                    crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                         || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                         || (!t.contains_collection() && !t.is_array() && t != strt()
                             && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
@@ -3630,7 +3631,7 @@ impl Checker {
                 && d.fields.iter().all(|f| {
                     let ty = GType::from_key(&f.ty);
                     self.nested_child_type(&ty)
-                        || crate::gtype::key_is_owned_field(&f.ty)
+                        || crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                         || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                         || is_value(&ty, &|n| self.value_decl(n))
                 })).then(|| name.clone())
@@ -3643,7 +3644,7 @@ impl Checker {
             && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d))
                 if d.tparams.is_empty() && d.fields.iter().all(|f| {
                     let ft = GType::from_key(&f.ty);
-                    crate::gtype::key_is_owned_field(&f.ty)
+                    crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                         || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                         || self.collection_records.borrow().contains(&ty.name) && self.record_map_field(&ft)
                         || is_value(&ft, &|n| self.value_decl(n))
@@ -3776,7 +3777,7 @@ impl Checker {
                 }
                 if matches!(d, TypeDecl::Struct(_)) && ft.is_collection()
                     && crate::llvmgen::host_record(&self.tt, d.name()).is_none()
-                    && !crate::gtype::key_is_owned_field(&fd.ty) && !self.state_collection(&ft)
+                    && !crate::gtype::key_is_owned_field(&fd.ty, &self.tt) && !self.state_collection(&ft)
                 {
                     return Err(terr(fd.line, fd.col, "foreign_owned_type", format!("field {} cannot have the collection type {}", fd.name, tn(&ft)), ""));
                 }
@@ -3877,7 +3878,7 @@ impl Checker {
                             && matches!(self.decls.get(&element.name), Some(TypeDecl::Struct(d))
                                 if d.fields.iter().all(|f| {
                                     !crate::gtype::key_is_nested_collection_field(&f.ty)
-                                        && (crate::gtype::key_is_owned_field(&f.ty)
+                                        && (crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                                             || is_value(&GType::from_key(&f.ty), &|n| self.value_decl(n)))
                                 }));
                     }
@@ -3942,6 +3943,7 @@ impl Checker {
             let ty = GType::from_key(key);
             ty == GType::new("option", vec![GType::array_u16()]) || key == "option<string>"
                 || crate::llvmgen::host_opt_vec_ret(key)
+                || crate::llvmgen::owning_record_option(&self.tt, key)
         };
         for (i, f) in prog.functions.iter().enumerate() {
             if !self.host_entry.get(i).copied().unwrap_or(false) {
@@ -3969,7 +3971,7 @@ impl Checker {
             let host_vector = |key: &str| {
                 let ty = GType::from_key(key);
                 matches!((ty.name.as_str(), ty.args.as_slice()), ("vec", [elem])
-                    if (crate::gtype::key_is_scalar_vec(key) || is_f64(elem)
+                    if (crate::gtype::key_is_scalar_vec(key) || is_f64(elem) || crate::llvmgen::host_vec_enum(&self.tt, key).is_some()
                         || crate::llvmgen::host_vec_struct(&self.tt, key).is_some()
                         || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem))
                         && self.invariant_owner(&elem.to_key()).is_none())
@@ -5734,7 +5736,7 @@ impl Checker {
                 }
                 let saved = std::mem::replace(&mut self.field_move, moved);
                 if matches!(v.kind, "local" | "inout" | "map_inout")
-                    && (crate::gtype::key_is_owned_field(&cur.to_key()) || self.state_collection(&cur))
+                    && (crate::gtype::key_is_owned_field(&cur.to_key(), &self.tt) || self.state_collection(&cur))
                 {
                     if let Expr::Call(call) = &s.value {
                         self.field_move = call.args.iter().enumerate().find_map(|(i, arg)| {
