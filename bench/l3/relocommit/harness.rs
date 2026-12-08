@@ -129,6 +129,8 @@ macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 fn idxs(v: &[usize]) -> String { if v.is_empty() { "_".into() } else { v.iter().map(|i| i.to_string()).collect::<Vec<_>>().join(",") } }
 fn optx(o: Option<String>) -> String { o.map_or("-".to_string(), |t| hex(&t)) }
 fn b01(b: bool) -> &'static str { if b { "1" } else { "0" } }
+// the archive picks: None is a conflict (the wire keeps `<conflict>:<kept idx>`)
+fn picked(v: &Option<Vec<usize>>) -> String { match v { None => "1:_".into(), Some(k) => format!("0:{}", idxs(k)) } }
 
 const ABANDON: [&str; 5] = ["locate-kept", "locate-needed", "rethrow-clean", "rollback-kept", "rename-rollback-failed"];
 const THROWN: [&str; 4] = ["original", "repair-kept", "rollback-failed", "rollback-failed-repair-kept"];
@@ -187,12 +189,12 @@ macro_rules! lane {
                 }
                 "F" => {
                     let moves = $conv::vec(rows(&mut p, |p| mv(p)));
-                    run!(n, $api::first_archives(bb(&moves)), |v| format!("{}:{}", b01(v.conflict), idxs(v.keep.as_slice())))
+                    run!(n, $api::first_archives(bb(&moves)), |v| picked(&v))
                 }
                 "M" => {
                     let job_from = rows(&mut p, |p| s(p));
                     let again = $conv::vec(rows(&mut p, |p| mv(p)));
-                    run!(n, $api::merge_archives(bb(&job_from), bb(&again)), |v| format!("{}:{}", b01(v.conflict), idxs(v.keep.as_slice())))
+                    run!(n, $api::merge_archives(bb(&job_from), bb(&again)), |v| picked(&v))
                 }
                 "G" => {
                     let (from, to) = (s(&mut p), s(&mut p));

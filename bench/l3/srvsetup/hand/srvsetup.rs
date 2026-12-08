@@ -399,7 +399,6 @@ pub fn normalize_fields(raw: &RawIn, host_name: &str) -> Fields {
 }
 
 pub struct JRow { pub v: JVal }
-pub struct Kept { pub rows: Vec<usize> }
 
 fn row_is_text(row: &JRow) -> bool {
     match &row.v {
@@ -409,15 +408,15 @@ fn row_is_text(row: &JRow) -> bool {
 }
 
 /// `Array.isArray(raw.addresses) ? raw.addresses.filter(item => typeof item === 'string') : []`: the kept row indices.
-pub fn kept_addresses(addresses_arr: bool, rows: &[JRow]) -> Kept {
+pub fn kept_addresses(addresses_arr: bool, rows: &[JRow]) -> Vec<usize> {
     let mut kept: Vec<usize> = Vec::new();
-    if !addresses_arr { return Kept { rows: kept }; }
+    if !addresses_arr { return kept; }
     let mut i: usize = 0;
     while i < rows.len() {
         if row_is_text(&rows[i]) { kept.push(i); }
         i += 1;
     }
-    Kept { rows: kept }
+    kept
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]

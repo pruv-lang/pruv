@@ -498,7 +498,6 @@ pub fn normalize_fields(raw: RawIn, host_name: str) -> Fields ! alloc
 }
 
 pub struct JRow { v: JVal }
-pub struct Kept { rows: Vec<usize> }
 
 fn row_is_text(row: JRow) -> bool
 {
@@ -511,10 +510,10 @@ fn row_is_text(row: JRow) -> bool
 }
 
 // `Array.isArray(raw.addresses) ? raw.addresses.filter(item => typeof item === 'string') : []`: the kept row indices.
-pub fn kept_addresses(addresses_arr: bool, rows: Vec<JRow>) -> Kept ! alloc
+pub fn kept_addresses(addresses_arr: bool, rows: Vec<JRow>) -> Vec<usize> ! alloc
 {
   let mut kept: Vec<usize> = vec_new::<usize>();
-  if !addresses_arr { return Kept { rows: move kept }; }
+  if !addresses_arr { return move kept; }
   let mut i: usize = 0;
   while i < len(rows)
     invariant i <= len(rows)
@@ -525,7 +524,7 @@ pub fn kept_addresses(addresses_arr: bool, rows: Vec<JRow>) -> Kept ! alloc
     }
     i = i + 1;
   }
-  return Kept { rows: move kept };
+  return move kept;
 }
 
 pub enum HostBad { BadFormat, Mismatch }

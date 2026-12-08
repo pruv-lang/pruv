@@ -635,6 +635,10 @@ def perf_cells():
     mv = [{'from': f'/k/d{k}', 'exists': k % 2 == 0, 'conflict': False} for k in range(500)]
     cells.append(('first_M', {'k': 'F', 'moves': mv}, 2000))
     cells.append(('merge_M', {'k': 'M', 'jobFrom': [f'/k/d{k}' for k in range(0, 500, 5)], 'moves': mv[:200]}, 200))
+    # GAPFIX-11: L sizes of the Option<Vec<usize>> picks
+    mvl = [{'from': f'/k/d{k}', 'exists': k % 2 == 0, 'conflict': False} for k in range(5000)]
+    cells.append(('first_L', {'k': 'F', 'moves': mvl}, 200))
+    cells.append(('merge_L', {'k': 'M', 'jobFrom': [f'/k/d{k}' for k in range(0, 2000, 5)], 'moves': mvl[:1000]}, 10))
     cells.append(('out_M', {'k': 'O', 'out': '  ' + 'é' * 1000 + '  '}, 20000))
     cells.append(('abandon_rename', {'k': 'Y', 'stage': 'archive', 'failures': 0, 'toPresent': True, 'fromPresent': False, 'reversedOk': True}, 200000))
     cells.append(('recover_notice', {'k': 'Q', 'rename': True, 'action': 'rollback-rename', 'failures': 0, 'reversedOk': True}, 200000))

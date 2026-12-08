@@ -379,10 +379,8 @@ pub fn settings_conflict(from: str, to: str, keys: Vec<String>) -> bool ! alloc 
 }
 
 pub struct Move { from_dir: String, to_dir: String, on_disk: bool, conflict: bool }
-pub struct Picked { conflict: bool, keep: Vec<usize> }
-
-// The first archive pick: any conflict rejects; else the moves that exist on disk become the job's archives.
-pub fn first_archives(moves: Vec<Move>) -> Picked ! alloc {
+// The first archive pick: any conflict rejects (None); else the moves that exist on disk become the job's archives.
+pub fn first_archives(moves: Vec<Move>) -> Option<Vec<usize>> ! alloc {
   let mut keep: Vec<usize> = vec_new::<usize>();
   let mut i: usize = 0;
   while i < len(moves)
@@ -390,14 +388,14 @@ pub fn first_archives(moves: Vec<Move>) -> Picked ! alloc {
     decreases len(moves) - i
   {
     if vec_get::<Move>(moves, i).conflict {
-      return Picked { conflict: true, keep: vec_new::<usize>() };
+      return None;
     }
     if vec_get::<Move>(moves, i).on_disk {
       keep = push_index(move keep, i);
     }
     i = i + 1;
   }
-  return Picked { conflict: false, keep: move keep };
+  return Some(move keep);
 }
 
 fn kept_from(again: Vec<Move>, keep: Vec<usize>, dir: str) -> bool {
@@ -415,16 +413,16 @@ fn kept_from(again: Vec<Move>, keep: Vec<usize>, dir: str) -> bool {
   return false;
 }
 
-// The archive merge after quiesce: any conflict rejects; else the existing moves whose old dir is not yet in the job
+// The archive merge after quiesce: any conflict rejects (None); else the existing moves whose old dir is not yet in the job
 // (nor kept earlier in this pass) are appended in order.
-pub fn merge_archives(job_from: Vec<String>, again: Vec<Move>) -> Picked ! alloc {
+pub fn merge_archives(job_from: Vec<String>, again: Vec<Move>) -> Option<Vec<usize>> ! alloc {
   let mut c: usize = 0;
   while c < len(again)
     invariant c <= len(again)
     decreases len(again) - c
   {
     if vec_get::<Move>(again, c).conflict {
-      return Picked { conflict: true, keep: vec_new::<usize>() };
+      return None;
     }
     c = c + 1;
   }
@@ -442,7 +440,7 @@ pub fn merge_archives(job_from: Vec<String>, again: Vec<Move>) -> Picked ! alloc
     }
     i = i + 1;
   }
-  return Picked { conflict: false, keep: move keep };
+  return Some(move keep);
 }
 
 pub struct Unman { root: String, path: String }
