@@ -2753,8 +2753,8 @@ runtime|runtime/g14a_2b_entry_u16_view [--no-verify]	2 cases: exit 2	llvm=c2cc59
 runtime|runtime/g14a_2b_entry_u16_view [default]	2 cases: exit 2	llvm=da5dbb4cdc94	rust=c7f398c162e2
 runtime|runtime/g14a_2c_entry_ref_record [--no-verify]	2 cases: exit 2	llvm=16d5304e4162	rust=35c1aa0dca77
 runtime|runtime/g14a_2c_entry_ref_record [default]	2 cases: exit 2	llvm=4bfe1f1eb9a2	rust=a63cdee85b1f
-runtime|runtime/g14a_2d_audit2 [--no-verify]	2 cases: exit 2	llvm=e00f20aa5be0	rust=a202282823f7
-runtime|runtime/g14a_2d_audit2 [default]	2 cases: exit 2	llvm=6fb40c5ccc25	rust=dd4e16ecbfd0
+runtime|runtime/g14a_2d_audit2 [--no-verify]	2 cases: exit 2	llvm=14088189698e	rust=dcda8376018d
+runtime|runtime/g14a_2d_audit2 [default]	2 cases: exit 2	llvm=e501955b17cc	rust=b8e90cfd6bc2
 runtime|runtime/g1_r01_copy [--no-verify --trust-callers]	2 cases: exit 2	llvm=efc717735440	rust=35e6db3da260
 runtime|runtime/g1_r01_copy [--no-verify]	2 cases: exit 2	llvm=efc717735440	rust=35e6db3da260
 runtime|runtime/g1_r01_copy [--trust-callers]	2 cases: exit 2	llvm=efc717735440	rust=f6bfa2583dce

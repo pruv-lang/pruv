@@ -5045,7 +5045,7 @@ mutate|tests/runtime/g14a_1c_audit_views.pruv	6 cases: error parse/syntax 6	0/ch
 mutate|tests/runtime/g14a_2a_view_if.pruv	6 cases: error parse/syntax 4, error type/unknown_name 1, error type/unknown_typ	0/check=502474c25df6	1/check=915287e2ab7f	2/check=421590234e43	3/check=2ed86d152c46	4/check=b8e341eaee62	5/check=6b85617d5eb9
 mutate|tests/runtime/g14a_2b_entry_u16_view.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/unknown_name 1	0/check=1a74990e63c6	1/check=c47942c8b95f	2/check=ef66151d9342	3/check=55ed1c9f31e2	4/check=c85974789cbd	5/check=c73118103e86
 mutate|tests/runtime/g14a_2c_entry_ref_record.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, error type/unknown_f	0/check=cdd3bf9aba98	1/check=38b2c0cf2224	2/check=7823d3ed3412	3/check=b0bb47205a71	4/check=9b5999a33b15	5/check=0536f95674f0
-mutate|tests/runtime/g14a_2d_audit2.pruv	6 cases: error parse/syntax 4, error parse/bad_char 2	0/check=05c3719b6439	1/check=23da2a073706	2/check=90fdda350c34	3/check=72f80194ba67	4/check=2e596ef860ea	5/check=3d406d0451de
+mutate|tests/runtime/g14a_2d_audit2.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/reserved_name	0/check=ce71523c930f	1/check=06f107bb2b92	2/check=250a00469399	3/check=8d550b2c89bf	4/check=20476eef5ed2	5/check=9a3315ed193e
 mutate|tests/runtime/g1_r01_copy.pruv	6 cases: error parse/syntax 3, error parse/bad_char 1, error type/unknown_type 1	0/check=8e1ad57a7e8f	1/check=f9d7c45cefa9	2/check=5327b3fd4842	3/check=153bca9a9247	4/check=738a842ac5c8	5/check=599e1e8b50d7
 mutate|tests/runtime/g1_r02_nested.pruv	6 cases: error parse/syntax 6	0/check=a84c88bcf79a	1/check=f5b57ccc66f2	2/check=433e3823cd52	3/check=b26ba5102e70	4/check=4846dedce8cf	5/check=e9880f0c3e54
 mutate|tests/runtime/g1_r03_variants.pruv	6 cases: error parse/syntax 6	0/check=fd3303ef283d	1/check=3ffdf876d738	2/check=2a01f3dffe70	3/check=eb3159928382	4/check=2885b194bbad	5/check=86c6b6eb2d1a
@@ -5913,7 +5913,7 @@ runtime|tests/runtime/g14a_1c_audit_views.pruv	1 case: ok 1	check=8e67d47ed696
 runtime|tests/runtime/g14a_2a_view_if.pruv	1 case: ok 1	check=7cb26cdef5d3
 runtime|tests/runtime/g14a_2b_entry_u16_view.pruv	1 case: ok 1	check=724cf511f2ae
 runtime|tests/runtime/g14a_2c_entry_ref_record.pruv	1 case: ok 1	check=ae1a20a0d634
-runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: ok 1	check=73769cda2d2d
+runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: ok 1	check=5fd580db97b9
 runtime|tests/runtime/g1_r01_copy.pruv	1 case: ok 1	check=5327b3fd4842
 runtime|tests/runtime/g1_r02_nested.pruv	1 case: ok 1	check=1179f8fed6eb
 runtime|tests/runtime/g1_r03_variants.pruv	1 case: ok 1	check=a0ea1251e318

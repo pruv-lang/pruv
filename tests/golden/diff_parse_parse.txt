@@ -4863,7 +4863,7 @@ mutate|tests/runtime/g14a_1c_audit_views.pruv	6 cases: error parse/syntax 6	0/pa
 mutate|tests/runtime/g14a_2a_view_if.pruv	6 cases: error parse/syntax 4, ok 2	0/parse=a93ec2a85a62	1/parse=dc41aca472ad	2/parse=421590234e43	3/parse=2ed86d152c46	4/parse=b8e341eaee62	5/parse=6b85617d5eb9
 mutate|tests/runtime/g14a_2b_entry_u16_view.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/parse=1ee602e84b29	1/parse=c47942c8b95f	2/parse=ef66151d9342	3/parse=9245a339ec1f	4/parse=c85974789cbd	5/parse=c73118103e86
 mutate|tests/runtime/g14a_2c_entry_ref_record.pruv	6 cases: error parse/syntax 4, error parse/reserved_name 1, ok 1	0/parse=cdd3bf9aba98	1/parse=c11e71bd5c32	2/parse=7823d3ed3412	3/parse=b0bb47205a71	4/parse=9b5999a33b15	5/parse=0536f95674f0
-mutate|tests/runtime/g14a_2d_audit2.pruv	6 cases: error parse/syntax 4, error parse/bad_char 2	0/parse=05c3719b6439	1/parse=23da2a073706	2/parse=90fdda350c34	3/parse=72f80194ba67	4/parse=2e596ef860ea	5/parse=3d406d0451de
+mutate|tests/runtime/g14a_2d_audit2.pruv	6 cases: error parse/syntax 4, error parse/bad_char 1, error parse/reserved_name	0/parse=ce71523c930f	1/parse=06f107bb2b92	2/parse=250a00469399	3/parse=8d550b2c89bf	4/parse=20476eef5ed2	5/parse=9a3315ed193e
 mutate|tests/runtime/g1_r01_copy.pruv	6 cases: error parse/syntax 3, ok 2, error parse/bad_char 1	0/parse=35064f765c5f	1/parse=f9d7c45cefa9	2/parse=aa344d950c2e	3/parse=153bca9a9247	4/parse=738a842ac5c8	5/parse=599e1e8b50d7
 mutate|tests/runtime/g1_r02_nested.pruv	6 cases: error parse/syntax 6	0/parse=a84c88bcf79a	1/parse=f5b57ccc66f2	2/parse=433e3823cd52	3/parse=b26ba5102e70	4/parse=4846dedce8cf	5/parse=e9880f0c3e54
 mutate|tests/runtime/g1_r03_variants.pruv	6 cases: error parse/syntax 6	0/parse=fd3303ef283d	1/parse=3ffdf876d738	2/parse=2a01f3dffe70	3/parse=eb3159928382	4/parse=2885b194bbad	5/parse=86c6b6eb2d1a
@@ -5731,7 +5731,7 @@ runtime|tests/runtime/g14a_1c_audit_views.pruv	1 case: ok 1	parse=a8012fea7103
 runtime|tests/runtime/g14a_2a_view_if.pruv	1 case: ok 1	parse=d03673be33ea
 runtime|tests/runtime/g14a_2b_entry_u16_view.pruv	1 case: ok 1	parse=3d05e3c7bc9d
 runtime|tests/runtime/g14a_2c_entry_ref_record.pruv	1 case: ok 1	parse=69be3c9d09ef
-runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: ok 1	parse=da6fb7d69161
+runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: ok 1	parse=490664037185
 runtime|tests/runtime/g1_r01_copy.pruv	1 case: ok 1	parse=aa344d950c2e
 runtime|tests/runtime/g1_r02_nested.pruv	1 case: ok 1	parse=e183ae05290d
 runtime|tests/runtime/g1_r03_variants.pruv	1 case: ok 1	parse=5c6567c3ea6d

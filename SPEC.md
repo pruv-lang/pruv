@@ -3968,7 +3968,7 @@ borrowed value is live.
   `inout` / `take` stay `type/borrow_signature`, and `raw_entries` "c" has no borrowed record form
   (`codegen/unsupported_type`). Tests: [entry accept](tests/spec/g14a_s2c_entry_ref_plain.pruv),
   [runtime, plain and owned records, both backends](tests/runtime/g14a_2c_entry_ref_record.pruv),
-  [entry inout](tests/spec/g14a_s2c_entry_ref_inout.pruv), [raw "c"](tests/spec/g14a_s2c_entry_ref_raw_c.pruv),
+  [entry inout](tests/spec/g14a_s2c_entry_ref_inout.pruv), [entry take](tests/spec/g14a_s2c_entry_ref_take.pruv), [raw "c"](tests/spec/g14a_s2c_entry_ref_raw_c.pruv),
   [scalar and f64 records, both backends](tests/runtime/g14a_2d_audit2.pruv).
 - R-6g9-22 **Borrowed text keys.** A non-generic function may declare a local
   `HashMap<ref str, V>` with scalar values or a `HashSet<ref str>`.
@@ -6407,7 +6407,7 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   type is an integer, `bool`, `char`, a non-borrowing struct or enum, an `Option`/`Result` of these, a tuple, an array,
   a `String`/`str`, a collection, an extended struct or a type parameter (P9a-8: every type argument is a value,
   R-6p, and each application is proved and compiled with its own type). A fixed array, a view (except the `ref str` /
-  `ref [u8]` / `ref [u16]` view `if` of R-6w-9), a borrowing struct,
+  `ref [T]` view `if` of R-6w-9), a borrowing struct,
   a handle and a `Result` with a `String` error are `type/value_branch_type` (a `unit` value `if` is `type/unit_let` or
   `type/return_type` earlier) (R-6r-5: a `Result<(), E>` is a value). For an owned type (arrays,
   strings, collections, extended structs and tuples with an owned component) every arm is a new value: a call (not one whose
@@ -6513,11 +6513,13 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   LLVM branches and joins the `{ data, len }` of the chosen arm through a slot (never a `select`: only the chosen arm
   runs, so an unchosen `subview` is never range checked). Tests: [accept](tests/spec/g14a_s2a_view_if.pruv),
   [runtime, params, String fields, nested, subview on an empty input, arrays, both backends](tests/runtime/g14a_2a_view_if.pruv),
-  [root write while live](tests/spec/g14a_s2a_view_if_write_live.pruv),
+  [root write while live](tests/spec/g14a_s2a_view_if_write_live.pruv), [else arm root](tests/spec/g14a_s2a_view_if_else_write.pruv),
+  [arm root passed inout](tests/spec/g14a_s2a_view_if_arm_inout.pruv), [`ref [u8]` arm root](tests/spec/g14a_s2a_view_if_bytes_write.pruv),
   [temporary arm](tests/spec/g14a_s2a_view_if_temp_arm.pruv), [temporary arm, must_reject](tests/must_reject/g14a_mr10_value_if_temp_arm.pruv),
   [`ref S` arms](tests/spec/g14a_s2a_view_if_ref_struct.pruv), [argument position](tests/spec/g14a_s2a_view_if_param_pos.pruv).
   An arm that does not type-check keeps its own code ([unknown function](tests/spec/g14a_s2a_view_if_unknown_fn.pruv),
-  [`string_from(false)`, `type/type_mismatch`](tests/spec/g14a_s2a_view_if_bad_arg.pruv));
+  [`string_from(false)`, `type/type_mismatch`](tests/spec/g14a_s2a_view_if_bad_arg.pruv); a call of another type
+  such as `len(a)`, [`type/type_mismatch`](tests/spec/g14a_s2a_view_if_scalar_call.pruv));
   arms of a `vec_get::<String>` element view and a literal join ([runtime](tests/runtime/g14a_1c_audit_views.pruv));
   a `[u8]` view `if` of a `vec_get::<ref [u8]>` element and a parameter, an arm condition that allocates, and a local
   named `vif` ([runtime, both backends](tests/runtime/g14a_2d_audit2.pruv)).

@@ -7486,7 +7486,12 @@ impl Checker {
                 && matches!(arm, Expr::Call(x) if x.name != "subview" && !ValueIf::matches(x)) && self.fresh_arm(arm) {
                 // a call whose own arguments do not type-check (`string_from(false)`) keeps that error
                 let mut alone = arm.clone();
-                self.expr(&mut alone, scope, false)?;
+                let found = self.expr(&mut alone, scope, false)?;
+                // only an owned value of the view's own kind is a temporary to borrow (`len(a)` keeps type_mismatch)
+                let owned = if *ty == strt() { GType::from_key("string") } else { ty.clone() };
+                if found != owned {
+                    return r;
+                }
                 return Err(terr(arm.line(), arm.col(), "borrow_signature",
                     "an arm of a view value `if` is a temporary with no place to borrow",
                     "bind the value to a local first and borrow the local"));

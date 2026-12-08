@@ -21,6 +21,17 @@ fn nested(c: bool, d: bool) -> i64 ! alloc ensures 0 <= result && result <= 2 {
   let s: ref str = if c { "ab" } else if d && len(alloc(1, 0)) == 1 { "x" } else { "" };
   return len(s);
 }
+fn nested2(c: bool) -> i64 ! alloc ensures 0 <= result && result <= 3 {
+  let s: ref str = if c { if len(alloc(2, 0)) == 2 { "abc" } else { "" } } else { if len(alloc(1, 0)) == 1 { "x" } else { "" } };
+  return len(s);
+}
+fn second(a: [u8], b: [u8], c: bool) -> i64 ! alloc requires len(a) == 2 && len(b) == 2 ensures 0 <= result && result <= 255 {
+  let mut l: Vec<ref [u8]> = vec_new::<ref [u8]>();
+  vec_push::<ref [u8]>(inout l, a);
+  let t: ref [u8] = vec_get::<ref [u8]>(l, 0);
+  let x: ref [u8] = if c { b } else { t };
+  return i64(x[1]);
+}
 fn named(c: bool) -> i64 ! alloc ensures 0 <= result && result <= 3 {
   let mut vif: [i64] = alloc(0, 0);
   arr_push(inout vif, 1);
@@ -29,6 +40,9 @@ fn named(c: bool) -> i64 ! alloc ensures 0 <= result && result <= 3 {
 }
 pub fn run(k: i64) -> i64 ! alloc requires 0 <= k && k <= 9 {
   let b: [u8] = alloc(3, 7);
+  let p: [u8] = alloc(2, 7);
+  let q: [u8] = alloc(2, 19);
   return pushed(string_from("q")) * 10000 + bytes_if(b, true) * 1000 + bytes_if(b, false) * 100
-    + nested(false, true) * 10 + named(false) + k;
+    + nested(false, true) * 10 + named(false) + k + nested2(true) * 100000 + nested2(false) * 1000000
+    + second(p, q, true) * 10000000 + second(p, q, false) * 1000000000;
 }

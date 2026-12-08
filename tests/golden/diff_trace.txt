@@ -2462,7 +2462,7 @@ runtime|tests/runtime/g14a_1c_audit_views.pruv	1 case: obl=15 1	default=c3d907c2
 runtime|tests/runtime/g14a_2a_view_if.pruv	1 case: obl=31 1	default=5bb82c4f1817
 runtime|tests/runtime/g14a_2b_entry_u16_view.pruv	1 case: obl=2 1	default=14059dfe741c
 runtime|tests/runtime/g14a_2c_entry_ref_record.pruv	1 case: obl=6 1	default=f3c5944592eb
-runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: obl=26 1	default=bfe1b8a62ea3
+runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: obl=47 1	default=7b5bf23e3329
 runtime|tests/runtime/g1_r01_copy.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g1_r02_nested.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g1_r03_variants.pruv	1 case: obl=0 1	default=c0f6163aeb7a
