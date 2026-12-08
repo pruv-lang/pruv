@@ -8134,6 +8134,17 @@ pub fn gen_rust_ex_g4_with_entries(
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
     }
     if crate::typeinfo::first_g3_use(prog).is_some() || g4.is_some() {
+        // GAPFIX-12 R-6f-9b: mono drops `decreases` from specialised copies, so proof reads are marked first (OR-only;
+        // already done when the caller ran check::opaque_inline)
+        let marked;
+        let prog = if verified {
+            let mut p = prog.clone();
+            crate::elem_touch::mark_proof_reads(&mut p);
+            marked = p;
+            &marked
+        } else {
+            prog
+        };
         let plan = crate::mono::specialize_g4(prog, g4).map_err(|e| match e {
             crate::mono::MonoError::Limit(p) => GenError::Diag(p),
             crate::mono::MonoError::Internal(m) => GenError::Msg(m),

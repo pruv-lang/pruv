@@ -76,15 +76,16 @@ struct Ctx<'a> {
     recursive: &'a dyn Fn(&str) -> bool,
     memo: HashMap<(String, String), Touch>,
     busy: HashSet<(String, String)>,
+    proof: HashSet<(String, String)>,
 }
 
 /// The touch of every read user-record / enum / Vec-of-those parameter of the host entries that is not `All`.
 pub(crate) fn entry_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool) -> HashMap<(String, String), Touch> {
-    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new() };
+    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new(), proof: proof_read_set(prog) };
     let mut out = HashMap::new();
     for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
         for p in &f.params {
-            if user_root(&cx, &p.ty).is_none() {
+            if user_root(&cx, &p.ty).is_none() || !reaches_buffer(table, &p.ty, &mut HashSet::new()) {
                 continue;
             }
             let t = param_touch(&mut cx, &f.name, &p.name);
@@ -110,10 +111,42 @@ fn user_root(cx: &Ctx<'_>, ty: &str) -> Option<(bool, String)> {
     fine.then(|| (vec, elem.to_key()))
 }
 
+/// Whether a value of type `ty` can hold a buffer (string, vector, array, map, ...) that the entry walk checks.
+fn reaches_buffer(table: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
+    let g = GType::from_key(ty);
+    reaches_g(table, &g, seen)
+}
+
+fn reaches_g(table: &TypeTable, g: &GType, seen: &mut HashSet<String>) -> bool {
+    if matches!(g.name.as_str(), "option" | "result") || crate::gtype::is_tuple_name(&g.name) {
+        return g.args.iter().any(|a| reaches_g(table, a, seen))
+            || table.decl(&g.name).is_some_and(|_| reaches_decl(table, &g.name, seen));
+    }
+    if g.name == "bool" || g.name == "f64" || g.name == "unit" || crate::intwidth::of(&g.name).is_some() {
+        return false;
+    }
+    match table.decl(&g.name) {
+        Some(_) if g.args.is_empty() => reaches_decl(table, &g.name, seen),
+        _ => true, // strings, vectors, arrays, maps, generic instances: assume a buffer
+    }
+}
+
+fn reaches_decl(table: &TypeTable, name: &str, seen: &mut HashSet<String>) -> bool {
+    if !seen.insert(name.to_string()) {
+        return false;
+    }
+    match table.decl(name) {
+        Some(TypeDecl::Struct(s)) => s.fields.iter().any(|f| reaches_buffer(table, &f.ty, seen)),
+        Some(TypeDecl::Enum(e)) => e.variants.iter().flat_map(|v| &v.fields).any(|f| reaches_buffer(table, &f.ty, seen)),
+        _ => true,
+    }
+}
+
 fn plain_param<'a>(cx: &Ctx<'a>, fname: &str, pname: &str) -> Option<(&'a Function, &'a Param)> {
     let f = *cx.fns.get(fname)?;
     let p = f.params.iter().find(|p| p.name == pname)?;
-    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none() && !p.proof_read).then_some((f, p))
+    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none() && !p.proof_read
+        && !cx.proof.contains(&(fname.to_string(), pname.to_string()))).then_some((f, p))
 }
 
 fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
@@ -125,6 +158,8 @@ fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
         return Touch::All;
     }
     let t = match plain_param(cx, fname, pname) {
+        // a type that reaches no buffer has no walk to drop: nothing to analyse (keeps doubling scalar records linear)
+        Some((_, p)) if !reaches_buffer(cx.table, &p.ty, &mut HashSet::new()) => Touch::none(),
         Some((f, p)) => match user_root(cx, &p.ty) {
             Some((vec, elem)) => scan(cx, f, pname, vec, &elem),
             None => Touch::All,
@@ -311,8 +346,20 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch
 /// reads to compute it (a let of a whole element or a rebinding reads everything); only a match binder can be used by
 /// proof code alone while the scan sees the match as tag-only.
 pub fn mark_proof_reads(prog: &mut Program) {
-    let lemmas: HashSet<String> = prog.functions.iter().filter(|f| f.lemma).map(|f| f.name.clone()).collect();
+    let set = proof_read_set(prog);
     for f in prog.functions.iter_mut() {
+        for p in f.params.iter_mut() {
+            p.proof_read |= set.contains(&(f.name.clone(), p.name.clone()));
+        }
+    }
+}
+
+/// The (function, parameter) pairs `mark_proof_reads` marks, without changing the program (codegen also applies it,
+/// so a caller that skipped `check::opaque_inline` keeps every walk a proof in the code it still holds needs).
+pub(crate) fn proof_read_set(prog: &Program) -> HashSet<(String, String)> {
+    let lemmas: HashSet<String> = prog.functions.iter().filter(|f| f.lemma).map(|f| f.name.clone()).collect();
+    let mut out = HashSet::new();
+    for f in &prog.functions {
         let vec_params: HashSet<String> = f.params.iter().filter(|p| p.ty.starts_with("vec<")).map(|p| p.name.clone()).collect();
         let mut proof: Vec<&Expr> = f.requires.iter().chain(&f.ensures).chain(f.decreases.iter()).chain(f.cost.iter()).collect();
         let mut binds: Vec<(Vec<String>, &Expr)> = Vec::new();
@@ -321,7 +368,7 @@ pub fn mark_proof_reads(prog: &mut Program) {
         for e in &proof {
             proof_names(e, &vec_params, &mut named);
         }
-        let flags: Vec<bool> = f.params.iter().map(|p| {
+        for p in &f.params {
             let mut derived: HashSet<String> = HashSet::from([p.name.clone()]);
             loop {
                 let before = derived.len();
@@ -336,12 +383,12 @@ pub fn mark_proof_reads(prog: &mut Program) {
                     break;
                 }
             }
-            derived.iter().any(|n| named.contains(n))
-        }).collect();
-        for (p, flag) in f.params.iter_mut().zip(flags) {
-            p.proof_read |= flag;
+            if derived.iter().any(|n| named.contains(n)) {
+                out.insert((f.name.clone(), p.name.clone()));
+            }
         }
     }
+    out
 }
 
 fn proof_parts<'a>(stmts: &'a [Stmt], lemmas: &HashSet<String>, proof: &mut Vec<&'a Expr>, binds: &mut Vec<(Vec<String>, &'a Expr)>) {
@@ -390,7 +437,10 @@ fn proof_names(e: &Expr, exempt: &HashSet<String>, out: &mut HashSet<String>) {
     let mut skip: HashSet<*const Expr> = HashSet::new();
     for n in &nodes {
         if let Expr::Call(c) = n {
-            if c.name == "len" && c.args.len() == 1 && matches!(&c.args[0], Expr::Var(v) if exempt.contains(&v.name)) {
+            // `len(v)` of a vector parameter (its O(1) check always stays) and `is_some(x)` / `is_none(x)` (the tag
+            // only, no buffer length) need no walk
+            if c.args.len() == 1 && (c.name == "len" && matches!(&c.args[0], Expr::Var(v) if exempt.contains(&v.name))
+                || matches!(c.name.as_str(), "is_some" | "is_none") && matches!(&c.args[0], Expr::Var(_))) {
                 skip.insert(&c.args[0] as *const Expr);
             }
         }
@@ -519,5 +569,57 @@ mod tests {
         let small = crate::parser::parse_source("pub struct R0 { s: String, k: bool }\npub fn top(x: R0) -> bool { return x.k; }\n").unwrap();
         let t2 = entry_touch(&small, &entries, &crate::emit_common::make_type_table(&small), &|_| false);
         assert!(t2.get(&("top".to_string(), "x".to_string())).is_some_and(|t| t.field("s").is_none()));
+    }
+}
+
+#[cfg(test)]
+mod confirm_tests {
+    use super::*;
+
+    /// Confirm audit 3: 30 doubling levels over a bufferless `R0` are skipped before any summary is built.
+    #[test]
+    fn bufferless_doubling_records_are_skipped() {
+        let n = 30;
+        let mut src = String::from("pub struct R0 { k: bool }\nfn g0(x: R0) -> bool { return x.k; }\n");
+        for i in 1..=n {
+            src += &format!("pub struct R{i} {{ left: R{p}, right: R{p} }}\n", p = i - 1);
+            src += &format!("fn g{i}(x: R{i}) -> bool {{ if g{p}(x.left) {{ return true; }} return g{p}(x.right); }}\n", p = i - 1);
+        }
+        src += &format!("pub fn top(x: R{n}) -> bool {{ return g{n}(x); }}\n");
+        let prog = crate::parser::parse_source(&src).expect("parses");
+        let table = crate::emit_common::make_type_table(&prog);
+        assert!(!reaches_buffer(&table, &format!("R{n}"), &mut HashSet::new()));
+        let start = std::time::Instant::now();
+        let touch = entry_touch(&prog, &HashSet::from(["top".to_string()]), &table, &|_| false);
+        assert!(start.elapsed() < std::time::Duration::from_secs(1), "took {:?}", start.elapsed());
+        assert!(touch.is_empty());
+    }
+
+    /// Confirm audit 1: the codegen API without `check::opaque_inline` (no marking by the caller) still keeps the walk
+    /// of a field only `decreases` reads, on the mono path (a generic function forces specialisation, which drops
+    /// `decreases`), with and without a generic function in the program.
+    #[test]
+    fn codegen_api_marks_proof_reads() {
+        let body = "pub struct R { b: String, k: bool }\n\
+            pub fn f(r: R, pad: Vec<i64>) -> i64 decreases 1099511627776 - len(r.b) { return 0; }\n";
+        for extra in ["", "fn id<T>(x: T) -> T { return x; }\npub fn g(x: i64) -> i64 { return id::<i64>(x); }\n"] {
+            // the pruv-rust-dump pipeline (module loader + checker) minus `check::opaque_inline`
+            let dir = std::env::temp_dir().join(format!("pruv_elem_touch_{}_{}", std::process::id(), extra.len()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("root.pruv");
+            std::fs::write(&path, format!("{body}{extra}")).unwrap();
+            let loaded = crate::modules::load_program(&path).unwrap_or_else(|_| panic!("loads"));
+            let _ = std::fs::remove_dir_all(&dir);
+            let mut prog = loaded.prog;
+            let mut g4 = loaded.g4;
+            match g4.as_mut() {
+                Some(g) => { crate::check::check_explicit(&mut prog, g, &[]).unwrap_or_else(|_| panic!("checks")); }
+                None => { crate::check::check(&mut prog).unwrap_or_else(|_| panic!("checks")); }
+            }
+            assert!(prog.functions.iter().all(|f| f.params.iter().all(|p| !p.proof_read)), "not marked by the caller");
+            let (rs, _) = crate::codegen::gen_rust_ex_g4_with_entries(&prog, g4.as_ref(), true, false, 0, "requires", &[], false)
+                .unwrap_or_else(|_| panic!("generates"));
+            assert!(rs.contains("if (r.b.len() as u64) > (1u64 << 40)"), "walk kept ({})", if extra.is_empty() { "no generic fn" } else { "generic fn" });
+        }
     }
 }

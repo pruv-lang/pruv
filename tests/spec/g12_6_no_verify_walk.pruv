@@ -1,0 +1,18 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 audit (missing tests): with --no-verify nothing is proved, so the unread fields of
+// g12_6_unread_fields.pruv keep their full entry walk.
+pub struct Move { from_dir: String, to_dir: String, on_disk: bool, conflict: bool }
+fn push_index(take out: Vec<usize>, i: usize) -> Vec<usize> ! alloc {
+  if len(out) >= 1099511627775 { return move out; }
+  return vec_push::<usize>(move out, i);
+}
+pub fn first(moves: Vec<Move>) -> Option<Vec<usize>> ! alloc {
+  let mut keep: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(moves) invariant i <= len(moves) decreases len(moves) - i {
+    if vec_get::<Move>(moves, i).conflict { return None; }
+    if vec_get::<Move>(moves, i).on_disk { keep = push_index(move keep, i); }
+    i = i + 1;
+  }
+  return Some(move keep);
+}

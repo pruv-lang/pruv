@@ -1,0 +1,11 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 audit (missing tests): a match on `root.e` whose Some binder is used reads the payload, so `e` keeps its
+// walk; the unread `t` next to it has none.
+pub struct R { e: Option<String>, t: String }
+pub fn f(rows: Vec<R>) -> usize {
+  if len(rows) == 0 { return 0; }
+  match vec_get::<R>(rows, 0).e {
+    Some(s) => { return len(s); }
+    None => { return 0; }
+  }
+}
