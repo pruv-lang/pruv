@@ -1,0 +1,462 @@
+// LMAP-UB: the decision half of Lair 5144fa1c7 src/backend/engine-children.ts as a state-transition table, ported from
+// hand/engchild.rs with the same structure (same types, same fns in the same order). The host keeps the module globals,
+// the listener set, spawn / child events, AbortSignal / timers, the win32 folder list and every text; the state records,
+// the hold rows and the verdicts go through here.
+
+pub enum Engine { Codex, Claude, Grok, Opencode, Kiro, Qwen, Agy, Gemini, Copilot, Cursor }
+
+// Per-engine record: counts, generation, installJob, updateJob, updateReserved.
+pub struct EngState { count: usize, generation: u64, install_job: Option<String>, update_job: Option<String>, reserved: bool }
+// One terminalHolds row (Map insertion order is the Vec order).
+pub struct Hold { session: String, engine: Engine, runs: Vec<u64> }
+pub struct Counts { requests: usize, terminals: usize }
+pub enum Gate { Free, Installing, Updating }
+pub struct Next { state: EngState, ok: bool }
+// A count change the host applies and then notifies the engine of (listener calls, in this order).
+pub struct Delta { engine: Engine, up: usize, down: usize }
+pub struct HoldOut { holds: Vec<Hold>, delta: Vec<Delta>, gate: Gate }
+pub enum StartCode { Eacces, Enoent, Etxtbsy, Ebusy, Eperm, Enoexec, Other }
+pub enum Retry { Return, Rethrow, Stopped, Wait }
+pub enum Again { Stopped, Second }
+pub enum Last { Return, Failed, Rethrow }
+
+fn copy_text(s: str) -> String ! alloc { return string_from(s); }
+
+fn copy_option(value: Option<String>) -> Option<String> ! alloc
+  ensures is_some(result) == is_some(value)
+{
+  match value {
+    Some(s) => { return Some(copy_text(s)); }
+    None => { return None; }
+  }
+}
+
+fn option_is(value: Option<String>, job: str) -> bool
+  ensures result == (is_some(value) && string_eq(some_val(value), job))
+{
+  match value {
+    Some(s) => { return string_eq(s, job); }
+    None => { return false; }
+  }
+}
+
+fn has_job(value: Option<String>) -> bool
+  ensures result == is_some(value)
+{
+  match value {
+    Some(s) => { return true; }
+    None => { return false; }
+  }
+}
+
+// updateReserved || updateJob picks the updating text over the installing one.
+fn updating(state: EngState) -> bool {
+  return state.reserved || has_job(state.update_job);
+}
+
+fn gate_error(state: EngState) -> Gate {
+  if updating(state) {
+    return Gate::Updating;
+  }
+  return Gate::Installing;
+}
+
+fn run_count(held: Hold) -> usize
+  ensures result <= 1099511627775
+{
+  let n: usize = len(held.runs);
+  if n > 1099511627775 {
+    return 1099511627775;
+  }
+  return n;
+}
+
+fn held_engine(held: Hold) -> Engine {
+  return held.engine;
+}
+
+// engineChildCounts: terminals = run-set sizes of this engine's holds; requests = max(0, count - terminals).
+pub fn child_counts(state: EngState, holds: Vec<Hold>, engine: Engine) -> Counts {
+  let mut terminals: usize = 0;
+  let mut i: usize = 0;
+  while i < len(holds)
+    invariant i <= len(holds) && terminals <= 2199023255550
+    decreases len(holds) - i
+  {
+    if held_engine(vec_get::<Hold>(holds, i)) == engine && terminals < 1099511627775 {
+      terminals = terminals + run_count(vec_get::<Hold>(holds, i));
+    }
+    i = i + 1;
+  }
+  let mut requests: usize = 0;
+  if state.count > terminals {
+    requests = state.count - terminals;
+  }
+  return Counts { requests: requests, terminals: terminals };
+}
+
+// engineLocked: an install job or a reservation holds the lock.
+pub fn locked(state: EngState) -> bool {
+  return has_job(state.install_job) || state.reserved;
+}
+
+// engineInstallOnlyJob: the install job unless an update job owns the lock.
+pub fn install_only_job(state: EngState) -> Option<String> ! alloc {
+  if has_job(state.update_job) {
+    return None;
+  }
+  return copy_option(state.install_job);
+}
+
+// assertEngineFree: the install check context passes; an install job or a leftover install refuses.
+pub fn free_gate(state: EngState, leftover: bool, in_check: bool) -> Gate {
+  if in_check {
+    return Gate::Free;
+  }
+  if has_job(state.install_job) || leftover {
+    return gate_error(state);
+  }
+  return Gate::Free;
+}
+
+// assertEngineOpenable: the free gate, then a running update (outside the check context) refuses.
+pub fn openable_gate(state: EngState, leftover: bool, in_check: bool) -> Gate {
+  let free: Gate = free_gate(state, leftover, in_check);
+  if free != Gate::Free {
+    return free;
+  }
+  if has_job(state.update_job) && !in_check {
+    return gate_error(state);
+  }
+  return Gate::Free;
+}
+
+fn copy_state(state: EngState) -> EngState ! alloc {
+  return EngState { count: state.count, generation: state.generation, install_job: copy_option(state.install_job),
+                    update_job: copy_option(state.update_job), reserved: state.reserved };
+}
+
+// reserveEngineUpdate: false when already reserved.
+pub fn reserve(state: EngState) -> Next ! alloc {
+  if state.reserved {
+    return Next { state: copy_state(state), ok: false };
+  }
+  return Next { state: EngState { count: state.count, generation: state.generation, install_job: copy_option(state.install_job),
+                                  update_job: copy_option(state.update_job), reserved: true }, ok: true };
+}
+
+// releaseEngineUpdate.
+pub fn release_update(state: EngState) -> EngState ! alloc {
+  return EngState { count: state.count, generation: state.generation, install_job: copy_option(state.install_job),
+                    update_job: copy_option(state.update_job), reserved: false };
+}
+
+// beginEngineInstall: the job, and a new generation number.
+pub fn begin_install(state: EngState, job: str) -> EngState ! alloc
+  requires state.generation < 18446744073709551615
+{
+  return EngState { count: state.count, generation: state.generation + 1, install_job: Some(copy_text(job)),
+                    update_job: copy_option(state.update_job), reserved: state.reserved };
+}
+
+// endEngineInstall: clear only the matching job id (install and update separately).
+pub fn end_install(state: EngState, job: str) -> EngState ! alloc {
+  let mut install: Option<String> = copy_option(state.install_job);
+  if option_is(state.install_job, job) {
+    install = None;
+  }
+  let mut update: Option<String> = copy_option(state.update_job);
+  if option_is(state.update_job, job) {
+    update = None;
+  }
+  return EngState { count: state.count, generation: state.generation, install_job: move install, update_job: move update, reserved: state.reserved };
+}
+
+// beginEngineUpdateIfIdle: children, another install job or a leftover install refuse; else begin the install and own it as an update.
+pub fn begin_update_if_idle(state: EngState, job: str, leftover: bool) -> Next ! alloc
+  requires state.generation < 18446744073709551615
+{
+  if state.count > 0 || has_job(state.install_job) || leftover {
+    return Next { state: copy_state(state), ok: false };
+  }
+  return Next { state: EngState { count: state.count, generation: state.generation + 1, install_job: Some(copy_text(job)),
+                                  update_job: Some(copy_text(job)), reserved: state.reserved }, ok: true };
+}
+
+// trackEngineProcess, up: a spawned child counts.
+pub fn track_start(state: EngState) -> EngState ! alloc
+  requires state.count < 1099511627775
+{
+  return EngState { count: state.count + 1, generation: state.generation, install_job: copy_option(state.install_job),
+                    update_job: copy_option(state.update_job), reserved: state.reserved };
+}
+
+// trackEngineProcess, finish: counts down once per child (done is the host's per-child flag); ok = changed (notify).
+pub fn track_finish(state: EngState, done: bool) -> Next ! alloc {
+  if done {
+    return Next { state: copy_state(state), ok: false };
+  }
+  let mut count: usize = 0;
+  if state.count > 0 {
+    count = state.count - 1;
+  }
+  return Next { state: EngState { count: count, generation: state.generation, install_job: copy_option(state.install_job),
+                                  update_job: copy_option(state.update_job), reserved: state.reserved }, ok: true };
+}
+
+fn copy_runs(runs: Vec<u64>) -> Vec<u64> ! alloc {
+  let mut out: Vec<u64> = vec_new::<u64>();
+  let mut i: usize = 0;
+  while i < len(runs)
+    invariant i <= len(runs) && len(out) == i
+    decreases len(runs) - i
+  {
+    out = vec_push::<u64>(move out, vec_get::<u64>(runs, i));
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn copy_hold(held: Hold) -> Hold ! alloc {
+  return Hold { session: copy_text(held.session), engine: held.engine, runs: copy_runs(held.runs) };
+}
+
+fn same_session(held: Hold, session: str) -> bool {
+  return string_eq(held.session, session);
+}
+
+fn same_engine(held: Hold, engine: Engine) -> bool {
+  return held.engine == engine;
+}
+
+fn pushed_run(take runs: Vec<u64>, run: u64) -> Vec<u64> ! alloc {
+  if len(runs) >= 1099511627775 {
+    return move runs;
+  }
+  return vec_push::<u64>(move runs, run);
+}
+
+fn with_run(held: Hold, engine: Engine, run: u64) -> Hold ! alloc {
+  return Hold { session: copy_text(held.session), engine: engine, runs: pushed_run(copy_runs(held.runs), run) };
+}
+
+fn add_hold(take out: Vec<Hold>, take held: Hold) -> Vec<Hold> ! alloc {
+  if len(out) >= 1099511627775 {
+    return move out;
+  }
+  return vec_push::<Hold>(move out, move held);
+}
+
+fn add_delta(take delta: Vec<Delta>, engine: Engine, up: usize, down: usize) -> Vec<Delta> ! alloc {
+  if len(delta) >= 1099511627775 {
+    return move delta;
+  }
+  return vec_push::<Delta>(move delta, Delta { engine: engine, up: up, down: down });
+}
+
+// holdEngineTerminal after the host took the run number: the gate (a refusal changes nothing), a hold under another
+// engine is released first (its runs go down), then the run joins the session's hold (a re-held session keeps its slot,
+// a released one moves to the end) and the engine's count goes up by one.
+pub fn hold_terminal(state: EngState, leftover: bool, in_check: bool, holds: Vec<Hold>, session: str, engine: Engine, run: u64) -> HoldOut ! alloc {
+  let gate: Gate = openable_gate(state, leftover, in_check);
+  let mut out: Vec<Hold> = vec_new::<Hold>();
+  let mut delta: Vec<Delta> = vec_new::<Delta>();
+  if gate != Gate::Free {
+    let mut k: usize = 0;
+    while k < len(holds)
+      invariant k <= len(holds)
+      decreases len(holds) - k
+    {
+      out = add_hold(move out, copy_hold(vec_get::<Hold>(holds, k)));
+      k = k + 1;
+    }
+    return HoldOut { holds: move out, delta: move delta, gate: gate };
+  }
+  let mut placed: bool = false;
+  let mut i: usize = 0;
+  while i < len(holds)
+    invariant i <= len(holds)
+    decreases len(holds) - i
+  {
+    if same_session(vec_get::<Hold>(holds, i), session) {
+      if same_engine(vec_get::<Hold>(holds, i), engine) {
+        out = add_hold(move out, with_run(vec_get::<Hold>(holds, i), engine, run));
+        placed = true;
+      } else {
+        delta = add_delta(move delta, held_engine(vec_get::<Hold>(holds, i)), 0, run_count(vec_get::<Hold>(holds, i)));
+      }
+    } else {
+      out = add_hold(move out, copy_hold(vec_get::<Hold>(holds, i)));
+    }
+    i = i + 1;
+  }
+  if !placed {
+    let mut runs: Vec<u64> = vec_new::<u64>();
+    runs = vec_push::<u64>(move runs, run);
+    out = add_hold(move out, Hold { session: copy_text(session), engine: engine, runs: move runs });
+  }
+  delta = add_delta(move delta, engine, 1, 0);
+  return HoldOut { holds: move out, delta: move delta, gate: gate };
+}
+
+// the runs of a hold without the first one equal to run; found says it was there
+fn runs_without(runs: Vec<u64>, run: u64, inout found: bool) -> Vec<u64> ! alloc {
+  let mut out: Vec<u64> = vec_new::<u64>();
+  let mut i: usize = 0;
+  while i < len(runs)
+    invariant i <= len(runs) && len(out) <= i
+    decreases len(runs) - i
+  {
+    if vec_get::<u64>(runs, i) == run && !found {
+      found = true;
+    } else {
+      out = vec_push::<u64>(move out, vec_get::<u64>(runs, i));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// the element goes through a helper: a vec_get record's Vec field passed straight on is emitted as `&&Vec` on rs/rust (GAPS row)
+fn held_runs_without(held: Hold, run: u64, inout found: bool) -> Vec<u64> ! alloc {
+  return runs_without(held.runs, run, inout found);
+}
+
+fn trimmed_hold(held: Hold, take runs: Vec<u64>) -> Hold ! alloc {
+  return Hold { session: copy_text(held.session), engine: held.engine, runs: move runs };
+}
+
+// releaseEngineTerminal: no hold = nothing; no run = all its runs; a run = that run only (a late stop of an earlier
+// run is skipped); an emptied hold is deleted.
+pub fn release_terminal(holds: Vec<Hold>, session: str, has_run: bool, run: u64) -> HoldOut ! alloc {
+  let mut out: Vec<Hold> = vec_new::<Hold>();
+  let mut delta: Vec<Delta> = vec_new::<Delta>();
+  let mut i: usize = 0;
+  while i < len(holds)
+    invariant i <= len(holds)
+    decreases len(holds) - i
+  {
+    if !same_session(vec_get::<Hold>(holds, i), session) {
+      out = add_hold(move out, copy_hold(vec_get::<Hold>(holds, i)));
+    } else if !has_run {
+      delta = add_delta(move delta, held_engine(vec_get::<Hold>(holds, i)), 0, run_count(vec_get::<Hold>(holds, i)));
+    } else {
+      let mut found: bool = false;
+      let runs: Vec<u64> = held_runs_without(vec_get::<Hold>(holds, i), run, inout found);
+      if found {
+        delta = add_delta(move delta, held_engine(vec_get::<Hold>(holds, i)), 0, 1);
+        if len(runs) > 0 {
+          out = add_hold(move out, trimmed_hold(vec_get::<Hold>(holds, i), move runs));
+        }
+      } else {
+        out = add_hold(move out, copy_hold(vec_get::<Hold>(holds, i)));
+      }
+    }
+    i = i + 1;
+  }
+  return HoldOut { holds: move out, delta: move delta, gate: Gate::Free };
+}
+
+// START_FAILURE_CODES as a fixed table compared directly.
+pub fn start_code(code: str) -> StartCode {
+  if string_eq(code, "EACCES") { return StartCode::Eacces; }
+  if string_eq(code, "ENOENT") { return StartCode::Enoent; }
+  if string_eq(code, "ETXTBSY") { return StartCode::Etxtbsy; }
+  if string_eq(code, "EBUSY") { return StartCode::Ebusy; }
+  if string_eq(code, "EPERM") { return StartCode::Eperm; }
+  if string_eq(code, "ENOEXEC") { return StartCode::Enoexec; }
+  return StartCode::Other;
+}
+
+fn code_in_table(code: Option<String>) -> bool {
+  match code {
+    Some(c) => { return start_code(c) != StartCode::Other; }
+    None => { return false; }
+  }
+}
+
+// engineStartFailure: a WireError is left alone; only a string code in the table is a start failure.
+pub fn start_failure(is_wire: bool, code: Option<String>) -> bool {
+  if is_wire {
+    return false;
+  }
+  return code_in_table(code);
+}
+
+// startEngine, first attempt: a pid returns; an error outside the table is rethrown; an aborted signal stops;
+// else wait two seconds.
+pub fn first_attempt(started: bool, failure: bool, aborted: bool) -> Retry {
+  if started {
+    return Retry::Return;
+  }
+  if !failure {
+    return Retry::Rethrow;
+  }
+  if aborted {
+    return Retry::Stopped;
+  }
+  return Retry::Wait;
+}
+
+// startEngine, after the two-second race: an abort stops, else the second attempt runs.
+pub fn after_wait(aborted: bool) -> Again {
+  if aborted {
+    return Again::Stopped;
+  }
+  return Again::Second;
+}
+
+// startEngine, second attempt: a pid returns; a table error becomes the start failure, any other is rethrown.
+pub fn second_attempt(started: bool, failure: bool) -> Last {
+  if started {
+    return Last::Return;
+  }
+  if failure {
+    return Last::Failed;
+  }
+  return Last::Rethrow;
+}
+
+fn byte(s: str, i: usize) -> u8
+  requires i < len(s)
+{
+  return u8(s[i]);
+}
+
+fn lower(b: u8) -> u8 {
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// spawnEngine's win32 launcher test: an ACP engine started from a .js / .cjs / .mjs file (ASCII case-insensitive) runs under node.exe.
+pub fn needs_node(win32: bool, acp: bool, command: str) -> bool {
+  if !win32 || !acp {
+    return false;
+  }
+  let n: usize = usize(len(command));
+  if n < 3 || lower(byte(command, n - 1)) != 115 || lower(byte(command, n - 2)) != 106 {
+    return false;
+  }
+  let c: u8 = byte(command, n - 3);
+  if c == 46 {
+    return true;
+  }
+  return n >= 4 && byte(command, n - 4) == 46 && (lower(c) == 99 || lower(c) == 109);
+}
+
+// The first folder (host order: command dir, PATH split on ';', four dirs up) whose node.exe the host found.
+pub fn node_pick(present: Vec<bool>) -> Option<usize> {
+  let mut i: usize = 0;
+  while i < len(present)
+    invariant i <= len(present)
+    decreases len(present) - i
+  {
+    if vec_get::<bool>(present, i) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
