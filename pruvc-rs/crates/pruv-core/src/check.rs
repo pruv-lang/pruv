@@ -10327,7 +10327,10 @@ impl Checker {
                     } else {
                         self.x_walk(sl, sc, n, f, rest, scope.clone(), env.clone())?
                     };
-                    let j = if f.ret == boolt() {
+                    // GAPFIX-14b audit A-05: the requires guard of x_guarded (an else that only returns U) is a
+                    // choice for bool too, so the run-time check evaluates R once
+                    let guard_if = matches!(st.els.as_slice(), [Stmt::Return(r)] if r.value.as_ref().is_some_and(x_is_undef));
+                    let j = if f.ret == boolt() && !guard_if {
                         x_join(st.line, st.col, cond, t, el)
                     } else {
                         // LMAPEI-C1: the i64 result of a branching body is the guarded choice of the two arms
@@ -11456,7 +11459,28 @@ impl Checker {
                         format!("rename {} in the argument or in the body of {}", q.var, n)));
                 }
             }
-            let x = x_instantiate(&tpl, &f.pnames, &e.args, line, col);
+            let mut x = x_instantiate(&tpl, &f.pnames, &e.args, line, col);
+            // GAPFIX-14b audit A-02: an argument the body does not read still has its contract domain (R-6-2e):
+            // it is evaluated first, as the choice `if a == a { X } else { X }`; one of another type is refused
+            let mut used = HashSet::new();
+            x_names(&tpl, &mut used);
+            for (pn, a) in f.pnames.iter().zip(&e.args) {
+                if used.contains(pn) || matches!(a, Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_)) {
+                    continue;
+                }
+                let at = expr_ty(a).as_deref().map(GType::from_key);
+                if !at.as_ref().is_some_and(|t| *t == boolt() || crate::intwidth::of(&t.name).is_some() && t.args.is_empty()) {
+                    return Err(terr(line, col, "call_in_contract",
+                        format!("function {} cannot be expanded in a contract: its body does not read the parameter {}, whose argument is not a plain value", n, pn),
+                        format!("bind the argument to a name first, or drop the parameter {}", pn)));
+                }
+                let cond = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(a.clone()), right: Box::new(a.clone()), ty: Some("bool".into()) });
+                let ty = Some(f.ret.to_key());
+                x = crate::ast::ValueIf::expr(line, col, cond, x.clone(), x);
+                if let Expr::Call(c) = &mut x {
+                    c.ty = ty;
+                }
+            }
             x_sized(line, col, &n, &x)?;
             self.x_pending = Some(x);
             return Ok(substitute(&f.ret, &m));
@@ -11705,6 +11729,16 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
 /// U an expression whose domain is false (`1 / 0`), so every application proves R on its own path
 /// (`verify/contract_domain`) and a run-time `requires` that reaches it with R false stops as undefined. A
 /// callee's `requires` stays an obligation even when the folded body no longer names the parameter it constrains.
+/// the undefined value U of x_guarded: `1 / 0`, or `1 / 0 == 0` for a bool result
+fn x_is_undef(e: &Expr) -> bool {
+    let lit = |e: &Expr, v: &str| matches!(e, Expr::IntLit(x) if x.value == v);
+    match e {
+        Expr::Binary(b) if b.op == "/" => lit(&b.left, "1") && lit(&b.right, "0"),
+        Expr::Binary(b) if b.op == "==" => x_is_undef(&b.left) && lit(&b.right, "0"),
+        _ => false,
+    }
+}
+
 fn x_guarded(f: &Function) -> Vec<Stmt> {
     let Some(first) = f.requires.first() else { return f.body.clone() };
     let (line, col) = (first.line(), first.col());

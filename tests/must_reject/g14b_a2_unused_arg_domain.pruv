@@ -1,0 +1,4 @@
+// GAPFIX-14b audit A-02 (R-6-2e): an argument the expanded body does not read keeps its contract domain
+pub fn pos(x: i64) -> i64 requires x > 0 { return 1; }
+pub fn keep(y: i64) -> i64 { return 7; }
+pub fn f(x: i64) -> i64 requires keep(pos(x)) == 7 { return 1; }

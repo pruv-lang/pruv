@@ -784,6 +784,16 @@ pub fn net_prelude(hook: &str) -> String {
     out.join("\n")
 }
 
+/// GAPFIX-14b audit C5: generated text reads the `pruv_budget` variable (a whole identifier, so a function name such
+/// as `has_pruv_budget` in a message does not count)
+fn uses_budget(s: &str) -> bool {
+    let b = s.as_bytes();
+    let word = |c: u8| c.is_ascii_alphanumeric() || c == b'_';
+    s.match_indices("pruv_budget").any(|(i, m)| {
+        (i == 0 || !word(b[i - 1])) && b.get(i + m.len()).map_or(true, |&c| !word(c))
+    })
+}
+
 pub const G6_PRELUDE: &str = r##"#[allow(dead_code)]
 #[cold]
 #[inline(never)]
@@ -865,7 +875,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 "##;
 
 /// Appended right after SAFE_PRELUDE only in safe mode for programs that use `[u8]`.
@@ -2963,7 +2973,7 @@ impl<'a> Gen<'a> {
                 self.emit(1, line);
             }
             // GAPFIX-14b S7: the budget only when a generated check reads it (quantifiers, structural ==, sizes)
-            if checks.iter().any(|c| c.contains("pruv_budget")) || self.fuse_plan(f).is_some() {
+            if checks.iter().any(|c| uses_budget(c)) || self.fuse_plan(f).is_some() {
                 let line = format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget));
                 self.emit(1, &line);
             }
@@ -3480,17 +3490,16 @@ impl<'a> Gen<'a> {
     /// GAPFIX-14b S7: an operand that is only borrowed (`is_some`, `is_ok`, the String payload of `some_val` /
     /// `ok_val`): a parameter whose contract value is a plain `.clone()` of it is read in place, no copy
     fn c_borrowed(&mut self, e: &Expr) -> R<String> {
-        let code = self.c(e)?;
         if let Expr::Var(v) = e {
-            if !self.bound.iter().any(|b| b == &v.name) {
-                if let Some(place) = code.strip_suffix(".clone()") {
-                    if place == v.name || place == format!("(*{})", v.name) {
-                        return Ok(place.to_string());
-                    }
-                }
+            let tn = v.ty.as_deref().map(key_name).unwrap_or("");
+            // audit C4: the tag and the String payload read the parameter itself, whatever its error type
+            if matches!(tn, "option" | "result") && self.params.contains(&v.name) && !self.bound.iter().any(|b| b == &v.name)
+                && !self.is_ext(v.ty.as_deref())
+            {
+                return Ok(if self.inouts.contains(&v.name) { format!("(*{})", v.name) } else { v.name.clone() });
             }
         }
-        Ok(code)
+        self.c(e)
     }
 
     /// GAPFIX-14b S7 (R-6rq-1): the i64 text of an operand that is an integer parameter of at most 64 signed bits
@@ -3498,6 +3507,13 @@ impl<'a> Gen<'a> {
     fn c_i64_leaf(&self, e: &Expr) -> Option<String> {
         match e {
             Expr::IntLit(x) if x.kind != crate::ast::LitKind::Float => {
+                // audit C7: a typed literal (a `const` use) of a type outside the leaf widths keeps i128
+                if let Some(t) = x.ty.as_deref() {
+                    let w = crate::intwidth::of(key_name(t))?;
+                    if !(w.signed && w.bits <= 64 || !w.signed && w.bits < 64) || matches!(key_name(t), "char" | "isize" | "usize") {
+                        return None;
+                    }
+                }
                 let v: i64 = x.value.replace('_', "").parse().ok()?;
                 Some(if v < 0 { format!("({}i64)", v) } else { format!("{}i64", v) })
             }
@@ -3507,7 +3523,7 @@ impl<'a> Gen<'a> {
                 }
                 let t = x.ty.as_deref()?;
                 let w = crate::intwidth::of(key_name(t))?;
-                if !(w.signed && w.bits <= 64 || !w.signed && w.bits < 64) {
+                if !(w.signed && w.bits <= 64 || !w.signed && w.bits < 64) || matches!(key_name(t), "char" | "isize" | "usize") {
                     return None;
                 }
                 let name = if self.inouts.contains(&x.name) { format!("(*{})", x.name) } else { x.name.clone() };
@@ -4080,15 +4096,22 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     // R-6-2f (GAPFIX-14b S3): a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
                     // undefined, as the contract domain says
                     let bytes = |e: &Expr| matches!(expr_ty(e).as_deref(), Some("array_u8" | "str" | "string")) || matches!(e, Expr::StrLit(_));
+                    // GAPFIX-14b audit B-02: a string literal operand is compared by its UTF-8 bytes
+                    let mut bop = |g: &mut Self, e: &Expr| -> R<String> {
+                        match e {
+                            Expr::StrLit(x) if !x.empty => Ok(format!("({}).as_bytes()", lit_str(&x.value))),
+                            _ => g.ctext_operand(e, true),
+                        }
+                    };
                     let (l, r) = if bytes(arg(a, 0)?) || bytes(arg(a, 2)?) {
-                        (self.ctext_operand(arg(a, 0)?, true)?, self.ctext_operand(arg(a, 2)?, true)?)
+                        (bop(self, arg(a, 0)?)?, bop(self, arg(a, 2)?)?)
                     } else {
                         (format!("&({})[..]", self.carr(arg(a, 0)?)?), format!("&({})[..]", self.carr(arg(a, 2)?)?))
                     };
                     let (i, j, m) = (self.c(arg(a, 1)?)?, self.c(arg(a, 3)?)?, self.c(arg(a, 4)?)?);
                     return Ok(format!(
                         "match ({l}, {i}, {r}, {j}, {m}) {{ (pruv_a, pruv_i, pruv_b, pruv_j, pruv_n) => {{ \
-if pruv_i < 0 || pruv_j < 0 || pruv_n < 0 || pruv_i + pruv_n > (pruv_a.len() as i128) || pruv_j + pruv_n > (pruv_b.len() as i128) \
+if pruv_i < 0 || pruv_j < 0 || pruv_n < 0 || pruv_i > (pruv_a.len() as i128) - pruv_n || pruv_j > (pruv_b.len() as i128) - pruv_n \
 {{ pruv_ud(\"eq_range outside its operands\") }} \
 pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usize)..((pruv_j + pruv_n) as usize)] }} }}"
                     ));

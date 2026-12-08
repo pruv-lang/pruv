@@ -134,8 +134,7 @@ c1:
   %ov = and i1 %am, %bm
   br i1 %ov, label %of, label %c2
 of:
-  call void @pruv_panic_undefined(ptr @.str.3)
-  unreachable
+  ret i128 0
 c2:
   %q = sdiv i128 %a, %b
   %r = srem i128 %a, %b

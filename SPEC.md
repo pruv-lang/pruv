@@ -335,19 +335,25 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     written in the contract gets, so `pred fn is_a(s: str) -> bool { return string_eq(s, "a"); }` expands. A function
     with `requires R` expands as `if R { body } else { <undefined> }`: at each application `R` at the arguments,
     under the application's guard, is a `verify/contract_domain` obligation (like `is_some` before `some_val`), and it
-    stays one even when the body folds to a constant. With `--no-verify` a host-entry run-time check that reaches the
+    stays one even when the body folds to a constant; a run-time check evaluates `R` once (also for a `bool` callee).
+    An argument whose parameter the expanded body does not read keeps its own contract domain: it is evaluated
+    first (an integer or `bool` argument), and an unread argument of another type that is not a plain name or
+    literal is `type/call_in_contract`. With `--no-verify` a host-entry run-time check that reaches the
     application outside `R` stops with `pruv: requires undefined` (exit 101) on both back ends. A code call proves `R`
     first, so it gets the body fact too (R-6-1); when the template gives none (a struct parameter), a read observer
     keeps its earlier exact-read fact. `div_euclid(a, b)` / `rem_euclid(a, b)` in a contract or an expanded body are the
     exact Euclidean operations on contract integers (the z3 integer `div` / `mod`, equal to Rust's for every sign of
     `b`); their one domain fact is `b != 0` (`verify/contract_domain`), and run-time requires evaluate them in i128
-    with the same zero-divisor stop. Tests: [string literal](tests/spec/g14b_1a_pred_str_literal.pruv),
+    with the same zero-divisor stop (`rem_euclid(a, -1)` is `0` for every `a`; only a quotient outside i128 stops,
+    as for `/`). Tests: [string literal](tests/spec/g14b_1a_pred_str_literal.pruv),
     [callee requires](tests/spec/g14b_1c_callee_requires.pruv),
     [callee requires unproved](tests/spec/g14b_1c_callee_requires_unproved.pruv),
     [requires kept](tests/spec/g14b_1c_requires_kept_forall.pruv), [rem_euclid](tests/spec/g14b_1c_rem_euclid.pruv),
     [zero divisor](tests/spec/g14b_1c_euclid_zero_divisor.pruv), [in a contract](tests/spec/r6p_5c_in_contract.pruv),
     [pred body](tests/spec/r6p_5c_pred_body.pruv), [runtime Euclidean](tests/runtime/g14b_rt_euclid_requires.pruv),
-    [runtime callee requires](tests/runtime/g14b_rt_callee_requires.pruv).
+    [runtime callee requires](tests/runtime/g14b_rt_callee_requires.pruv),
+    [unread argument](tests/must_reject/g14b_a2_unused_arg_domain.pruv), [unread index](tests/must_reject/g14b_a2_unused_index.pruv),
+    [requires once](tests/runtime/g14b_rt_guard_budget.pruv), [rem by -1](tests/runtime/g14b_rt_rem_euclid_min.pruv).
   - R-6-2f **`eq_range` in contracts** (GAPFIX-14b S3, 2026-12-09; LG-2, LMAPJU-E1, LMAPBX-A1). In a contract and in
     an expanded body `eq_range(a, i, b, j, n)` means `forall k in 0..n: a[i+k] == b[j+k]` with a fresh binder (no
     fresh symbol, so it may sit under a negation or a quantifier without capturing the user's binder). Its domain,
@@ -355,11 +361,14 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     `i + n <= len(a)`, `j + n <= len(b)` (a zero length still needs its start inside). Operand rules are those of code
     (R-6b-4). Code calls keep their exact fact, so `ensures result == eq_range(..)` proves by equality. Run-time
     requires compare the two ranges (Rust slice `==`, LLVM `memcmp`, an empty range is equal) and stop with
-    `pruv: requires undefined: eq_range outside its operands` under `--no-verify`. Tests:
+    `pruv: requires undefined: eq_range outside its operands` under `--no-verify` (the bounds are checked as
+    `i <= len(a) - n`, so starts and lengths beyond i128 sums stop too); a string literal operand is its UTF-8
+    bytes. Tests:
     [accept](tests/spec/g14b_3_eq_range_contract.pruv), [zero length](tests/spec/g14b_3_eq_range_zero_ok.pruv),
     [unreached](tests/spec/g14b_3_eq_range_guarded_ok.pruv), [start out](tests/spec/g14b_3_eq_range_oob.pruv),
     [binder](tests/spec/g14b_3_eq_range_binder.pruv), [runtime](tests/runtime/g14b_rt_eq_range_requires.pruv),
-    [runtime undefined](tests/runtime/g14b_rt_eq_range_undefined.pruv).
+    [runtime undefined](tests/runtime/g14b_rt_eq_range_undefined.pruv), [huge bounds](tests/runtime/g14b_rt_eq_range_bounds.pruv),
+    [literal bytes](tests/runtime/g14b_rt_eq_range_literal.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
@@ -7264,10 +7273,12 @@ It never skips the length bound below.
 run-time `requires` checks above; a larger value never makes a false `requires` pass.
 
 - R-6rq-1 **Cheap entry checks (GAPFIX-14b S7).** The run-time `requires` of a host entry gives the same results,
-  messages and stops as above, and its generated code is shaped as follows: a comparison whose two operands are each
+  messages and stops as above on both back ends; on rs/rust its generated code is shaped as follows (rs/llvm keeps its
+  i128 evaluation and its own budget slot, with equal results): a comparison whose two operands are each
   an integer parameter of at most 64 signed bits (`i8`..`i64`, `u8`..`u32`) or an integer literal inside i64 is
-  evaluated in i64 (no i128 widening: no arithmetic happens); `is_some(o)`, `is_ok(o)` and the `String` payload of
-  `some_val(o)` / `ok_val(o)` read an owned `Option<String>` / `Result<String, E>` parameter in place (no copy); the
+  evaluated in i64 (no i128 widening: no arithmetic happens; `char`, `isize`, `usize` and typed constants of other
+  types keep i128); `is_some(o)`, `is_ok(o)` and the `String` payload of
+  `some_val(o)` / `ok_val(o)` read an owned `Option<String>` / `Result<String, E>` parameter in place (no copy, any `E`); the
   iteration budget exists only when a generated check reads it (quantifiers, aggregates, structural `==`, sizes).
   Any arithmetic, `u64` operand or bound variable keeps the i128 evaluation. Tests:
   [i64 range](tests/runtime/g14b_rt_entry_i64_range.pruv), [Option<String>](tests/runtime/g14b_rt_entry_i64_checks.pruv).

@@ -11823,7 +11823,8 @@ impl<'a> FnGen<'a> {
                     let mut arms = Vec::new();
                     for (label, arm) in [(&then, arg(a, 1)?), (&els, arg(a, 2)?)] {
                         self.place(label);
-                        let v = self.cev(arm)?;
+                        // GAPFIX-14b audit A-01: an arm's temporaries are dropped inside that arm
+                        let v = self.cregion(&|g| g.cev(arm))?;
                         arms.push((v, self.cur.clone()));
                         self.br(&end)?;
                     }
@@ -11860,11 +11861,13 @@ impl<'a> FnGen<'a> {
                     let nv = self.cev(arg(a, 4)?)?;
                     let la = self.op(format!("sext i64 {la} to i128"))?;
                     let lb = self.op(format!("sext i64 {lb} to i128"))?;
-                    let ie = self.op(format!("add i128 {}, {}", iv.a, nv.a))?;
-                    let je = self.op(format!("add i128 {}, {}", jv.a, nv.a))?;
+                    // GAPFIX-14b audit B-01: i <= len(a) - n (no i + n, which can leave i128); with n >= 0 and
+                    // 0 <= len the difference stays inside i128, and a negative n already fails the conjunction
+                    let ia = self.op(format!("sub i128 {la}, {}", nv.a))?;
+                    let jb = self.op(format!("sub i128 {lb}, {}", nv.a))?;
                     let mut ok = self.op(format!("icmp sge i128 {}, 0", iv.a))?;
                     for c in [format!("icmp sge i128 {}, 0", jv.a), format!("icmp sge i128 {}, 0", nv.a),
-                              format!("icmp sle i128 {ie}, {la}"), format!("icmp sle i128 {je}, {lb}")] {
+                              format!("icmp sle i128 {}, {ia}", iv.a), format!("icmp sle i128 {}, {jb}", jv.a)] {
                         let t = self.op(c)?;
                         ok = self.op(format!("and i1 {ok}, {t}"))?;
                     }
@@ -13752,8 +13755,7 @@ c1:\n\
 \x20 %ov = and i1 %am, %bm\n\
 \x20 br i1 %ov, label %of, label %c2\n\
 of:\n\
-\x20 call void @pruv_panic_undefined(ptr {o})\n\
-\x20 unreachable\n\
+{ofb}\
 c2:\n\
 \x20 %q = sdiv i128 %a, %b\n\
 \x20 %r = srem i128 %a, %b\n\
@@ -13769,9 +13771,10 @@ c2:\n\
 \x20 ret i128 {res}\n\
 }}\n",
         nm = nm,
+        // GAPFIX-14b audit A-03: i128::MIN rem -1 is 0 (only the quotient leaves i128)
+        ofb = if is_div { format!("  call void @pruv_panic_undefined(ptr {o})\n  unreachable\n") } else { "  ret i128 0\n".to_string() },
         z = z,
         min = SIGNED_MIN128,
-        o = o,
         res = res
     )
 }
