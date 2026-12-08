@@ -103,7 +103,8 @@ impl Encoded for &str {
 }
 #[cfg(llvm)]
 impl Encoded for sol::pruv_owned::PruvOwned<u8> {
-    fn as_text(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
+    // Timed code must not pay a UTF-8 scan on this lane only; the hand lane's String is not scanned and cases compare against hand output.
+    fn as_text(&self) -> &str { unsafe { std::str::from_utf8_unchecked(self.as_slice()) } }
 }
 #[cfg(llvm)]
 use sol::pruv_elements as port;

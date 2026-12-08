@@ -59,9 +59,7 @@ impl NoteBytes for String {
 #[cfg(all(not(hand_only), llvm))]
 impl NoteBytes for solution::pruv_owned::PruvOwned<u8> {
     fn note_bytes(&self) -> &[u8] {
-        let bytes = self.as_slice();
-        std::str::from_utf8(bytes).unwrap();
-        bytes
+        self.as_slice()
     }
 }
 
