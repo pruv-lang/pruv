@@ -259,11 +259,16 @@ def gen_cases():
     cases.append({'k': 'GT', 'tree': L('a'), 'n': 'new', 'w': 5e-7, 'h': 1000, 'gap': 5e-7})
     cases.append({'k': 'GT', 'tree': L('a'), 'n': 'new', 'w': 0, 'h': 1000, 'gap': 0})
     # equalize with total == 0 and a negative box height, with a gap and a same-direction nest (equivalent mutants, kept as regression cases)
-    for gap in [0, 3]:
+    for gap in [0, 3, -3]:
         for d in 'hv':
             cases.append({'k': 'EQ', 'tree': chain(4, d), 'box': True, 'w': 0, 'h': 0, 'gap': gap})
             cases.append({'k': 'EQ', 'tree': chain(4, d), 'box': True, 'w': -7, 'h': -7, 'gap': gap})
             cases.append({'k': 'EQ', 'tree': S(d, S(d, L('a'), L('b')), L('c')), 'box': True, 'w': 0, 'h': -1, 'gap': gap})
+    # negative gap (equalize has no precondition on gap): total == 0 and a non-zero box
+    for d in 'hv':
+        cases.append({'k': 'EQ', 'tree': S(d, S(d, L('a'), L('b')), L('c')), 'box': True, 'w': 0, 'h': 0, 'gap': -3})
+        cases.append({'k': 'EQ', 'tree': chain(5, d), 'box': True, 'w': 900, 'h': 700, 'gap': -3})
+        cases.append({'k': 'EQ', 'tree': chain(5, d), 'box': True, 'w': 900, 'h': 700, 'gap': -50})
     trees = gen_trees(r, 700)
     for t in trees[:len(fixed_trees(r))]:
         cases += ops_for(r, t, True)
