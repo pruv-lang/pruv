@@ -19,7 +19,7 @@
 | 이슈 | 확인한 진단과 처리 |
 |---|---|
 | R-6p-21 / GAPFIX-7 | Rust에서 직접 `Vec<State>` 인자를 선언하면 `type/entry_signature`가 발생한다. enum 필드를 가진 `Item`으로 감싼 `take states: Vec<Item>`는 Rust에서 소유 벡터 인자로 컴파일된다. |
-| LLVM 소유 컬렉션 공개 ABI · GAPS 후보 | 동일한 `Vec<Item>`에서 `codegen/unsupported_type`이 발생한다. 메시지는 `host entry crate::batch_summary has owned collections in its signature, which have no C ABI`다. 정확히 이 진단이 발생할 때 runner는 배치 선언 구간을 제외하고 나머지 엔트리를 LLVM으로 재빌드한다. 배치 430건은 LLVM 실행에서 hand-only다. |
+| LLVM 소유 컬렉션 공개 ABI (LMAPRJ-G2) · 닫힘 | GAPFIX-7b 이후 rs/llvm이 `take states: Vec<Item>` 엔트리를 그대로 받는다. runner의 배치 제외 재빌드 경로를 지웠고 배치 430건도 LLVM에서 Pruv로 실행한다. |
 | `Vec<u32>` 대체안 · GAPS 후보 | LLVM 프로브에서 `parse/small_int_unsupported`, `u32: non-i64 integer and [u16] type arguments require P11`로 거부됐다. 따라서 벡터 태그 대체안을 적용하지 않고 두 소스의 `Vec<Item>` 형태를 유지했다. |
 | `CopyKind::None` 파싱 · GAPS 후보 | enum 선언에서 `parse/syntax`, `expected identifier, found 'None'`이 발생해 양쪽 구현에서 `CopyKind::NoCommand`를 사용한다. |
 
