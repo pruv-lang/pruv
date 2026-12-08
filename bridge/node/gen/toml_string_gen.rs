@@ -155,7 +155,6 @@ fn toml_string__pruv_body(value: &str) -> ::std::string::String {
 pub fn toml_string(value: &str) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(value: usize) -> ! { if (value as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", value) } unreachable!() }
     if ((value.len() as u64) > (1u64 << 40)) { pruv_len_slow(value.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((value.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::toml_string: (len(value) <= 100000000000)"); }
     toml_string__pruv_body(value)
 }

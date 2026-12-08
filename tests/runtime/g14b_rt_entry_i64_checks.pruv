@@ -1,0 +1,7 @@
+// GAPFIX-14b S7: host-entry requires on i64 / i32 params and an Option<String> param keep their result and text
+pub fn plan(pid: i64, sig: i32, target: Option<String>) -> i64
+  requires -1 <= pid && pid <= 4194304 && 0 <= sig && sig < 64
+  requires is_some(target) ==> len(some_val(target)) < 4
+{
+  return pid + i64(sig);
+}

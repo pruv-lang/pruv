@@ -210,11 +210,10 @@ fn around_plan__pruv_body(buf: &[u8], target: i64, before: i64, after: i64, max_
 pub fn around_plan(buf: &[u8], target: i64, before: i64, after: i64, max_bytes: i64) -> ::std::vec::Vec<i64> {
     #[cold] #[inline(never)] fn pruv_len_slow(buf: usize) -> ! { if (buf as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", buf) } unreachable!() }
     if ((buf.len() as u64) > (1u64 << 40)) { pruv_len_slow(buf.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((1i128 <= (target as i128)) && ((target as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((1 <= target) && (target <= 1000000000000000))"); }
-    if !(((0i128 <= (before as i128)) && ((before as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((0 <= before) && (before <= 1000000000000000))"); }
-    if !(((0i128 <= (after as i128)) && ((after as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((0 <= after) && (after <= 1000000000000000))"); }
-    if !(((0i128 <= (max_bytes as i128)) && ((max_bytes as i128) <= 1099511627776i128))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((0 <= max_bytes) && (max_bytes <= 1099511627776))"); }
+    if !(((1i64 <= target) && (target <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((1 <= target) && (target <= 1000000000000000))"); }
+    if !(((0i64 <= before) && (before <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((0 <= before) && (before <= 1000000000000000))"); }
+    if !(((0i64 <= after) && (after <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((0 <= after) && (after <= 1000000000000000))"); }
+    if !(((0i64 <= max_bytes) && (max_bytes <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::around_plan: ((0 <= max_bytes) && (max_bytes <= 1099511627776))"); }
     around_plan__pruv_body(buf, target, before, after, max_bytes)
 }
 

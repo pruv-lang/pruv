@@ -118,9 +118,8 @@ fn text_lines__pruv_body(s: &str, chars: i64) -> ::std::vec::Vec<i64> {
 pub fn text_lines(s: &str, chars: i64) -> ::std::vec::Vec<i64> {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 500000000000i128)) { panic!("{}", "pruv: requires violated: crate::text_lines: (len(s) <= 500000000000)"); }
-    if !((((-1000000000000000i128) <= (chars as i128)) && ((chars as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::text_lines: ((-1000000000000000 <= chars) && (chars <= 1000000000000000))"); }
+    if !((((-1000000000000000i64) <= chars) && (chars <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::text_lines: ((-1000000000000000 <= chars) && (chars <= 1000000000000000))"); }
     text_lines__pruv_body(s, chars)
 }
 

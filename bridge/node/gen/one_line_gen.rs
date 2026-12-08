@@ -186,9 +186,8 @@ fn one_line__pruv_body(s: &str, max: i64) -> ::std::string::String {
 pub fn one_line(s: &str, max: i64) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::one_line: (len(s) <= 100000000000)"); }
-    if !(((0i128 <= (max as i128)) && ((max as i128) <= 100000000000i128))) { panic!("{}", "pruv: requires violated: crate::one_line: ((0 <= max) && (max <= 100000000000))"); }
+    if !(((0i64 <= max) && (max <= 100000000000i64))) { panic!("{}", "pruv: requires violated: crate::one_line: ((0 <= max) && (max <= 100000000000))"); }
     one_line__pruv_body(s, max)
 }
 

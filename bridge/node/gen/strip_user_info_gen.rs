@@ -219,7 +219,6 @@ fn strip_user_info__pruv_body(text: &str) -> ::std::string::String {
 pub fn strip_user_info(text: &str) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(text: usize) -> ! { if (text as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", text) } unreachable!() }
     if ((text.len() as u64) > (1u64 << 40)) { pruv_len_slow(text.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((text.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::strip_user_info: (len(text) <= 100000000000)"); }
     strip_user_info__pruv_body(text)
 }

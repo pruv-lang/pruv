@@ -130,8 +130,7 @@ fn grouped_number__pruv_body(value: i64) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn grouped_number(value: i64) -> ::std::string::String {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !((((-1000000000000000i128) <= (value as i128)) && ((value as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::grouped_number: ((-1000000000000000 <= value) && (value <= 1000000000000000))"); }
+    if !((((-1000000000000000i64) <= value) && (value <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::grouped_number: ((-1000000000000000 <= value) && (value <= 1000000000000000))"); }
     grouped_number__pruv_body(value)
 }
 

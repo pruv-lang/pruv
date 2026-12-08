@@ -88,9 +88,8 @@ fn align_offset__pruv_body(s: &str, offset: i64) -> i64 {
 pub fn align_offset(s: &str, offset: i64) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::align_offset: (len(s) <= 100000000000)"); }
-    if !(((0i128 <= (offset as i128)) && ((offset as i128) <= 100000000000i128))) { panic!("{}", "pruv: requires violated: crate::align_offset: ((0 <= offset) && (offset <= 100000000000))"); }
+    if !(((0i64 <= offset) && (offset <= 100000000000i64))) { panic!("{}", "pruv: requires violated: crate::align_offset: ((0 <= offset) && (offset <= 100000000000))"); }
     align_offset__pruv_body(s, offset)
 }
 

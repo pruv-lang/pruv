@@ -134,8 +134,7 @@ fn stamp__pruv_body(ms: i64) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn stamp(ms: i64) -> ::std::string::String {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !((((-1000000000000000i128) <= (ms as i128)) && ((ms as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::stamp: ((-1000000000000000 <= ms) && (ms <= 1000000000000000))"); }
+    if !((((-1000000000000000i64) <= ms) && (ms <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::stamp: ((-1000000000000000 <= ms) && (ms <= 1000000000000000))"); }
     stamp__pruv_body(ms)
 }
 

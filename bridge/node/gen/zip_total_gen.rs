@@ -54,12 +54,11 @@ fn u16le__pruv_body(b: &[u8], at: i64) -> i64 {
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
+#[inline(always)]
 pub fn u16le(b: &[u8], at: i64) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(b: usize) -> ! { if (b as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", b) } unreachable!() }
     if ((b.len() as u64) > (1u64 << 40)) { pruv_len_slow(b.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((0i128 <= (at as i128)) && (pruv_cadd((at as i128), 2i128) <= (b.len() as i128)))) { panic!("{}", "pruv: requires violated: u16le: ((0 <= at) && ((at + 2) <= len(b)))"); }
+    if !(((0i64 <= at) && (pruv_cadd((at as i128), 2i128) <= (b.len() as i128)))) { panic!("{}", "pruv: requires violated: u16le: ((0 <= at) && ((at + 2) <= len(b)))"); }
     u16le__pruv_body(b, at)
 }
 
@@ -78,8 +77,7 @@ fn u32le__pruv_body(b: &[u8], at: i64) -> i64 {
 pub fn u32le(b: &[u8], at: i64) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(b: usize) -> ! { if (b as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", b) } unreachable!() }
     if ((b.len() as u64) > (1u64 << 40)) { pruv_len_slow(b.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((0i128 <= (at as i128)) && (pruv_cadd((at as i128), 4i128) <= (b.len() as i128)))) { panic!("{}", "pruv: requires violated: u32le: ((0 <= at) && ((at + 4) <= len(b)))"); }
+    if !(((0i64 <= at) && (pruv_cadd((at as i128), 4i128) <= (b.len() as i128)))) { panic!("{}", "pruv: requires violated: u32le: ((0 <= at) && ((at + 4) <= len(b)))"); }
     u32le__pruv_body(b, at)
 }
 
@@ -106,7 +104,6 @@ fn find_eocd__pruv_body(buf: &[u8]) -> i64 {
 pub fn find_eocd(buf: &[u8]) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(buf: usize) -> ! { if (buf as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", buf) } unreachable!() }
     if ((buf.len() as u64) > (1u64 << 40)) { pruv_len_slow(buf.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((buf.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: find_eocd: (len(buf) <= 1000000000000)"); }
     find_eocd__pruv_body(buf)
 }
@@ -149,7 +146,6 @@ fn zip_uncompressed_total__pruv_body(buf: &[u8]) -> i64 {
 pub fn zip_uncompressed_total(buf: &[u8]) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(buf: usize) -> ! { if (buf as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", buf) } unreachable!() }
     if ((buf.len() as u64) > (1u64 << 40)) { pruv_len_slow(buf.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((buf.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: zip_uncompressed_total: (len(buf) <= 1000000000000)"); }
     zip_uncompressed_total__pruv_body(buf)
 }

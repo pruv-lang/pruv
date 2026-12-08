@@ -246,8 +246,7 @@ fn chunk_page__pruv_body(page: i64, s: &str, max: i64) -> ::std::vec::Vec<i64> {
 pub fn chunk_page(page: i64, s: &str, max: i64) -> ::std::vec::Vec<i64> {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((2i128 <= (max as i128)) && ((max as i128) <= 1099511627776i128))) { panic!("{}", "pruv: requires violated: crate::chunk_page: ((2 <= max) && (max <= 1099511627776))"); }
+    if !(((2i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::chunk_page: ((2 <= max) && (max <= 1099511627776))"); }
     if !(((s.len() as i128) <= 300000000000i128)) { panic!("{}", "pruv: requires violated: crate::chunk_page: (len(s) <= 300000000000)"); }
     chunk_page__pruv_body(page, s, max)
 }
@@ -267,8 +266,7 @@ fn chunk_image__pruv_body(s: &str, max: i64) -> ::std::vec::Vec<i64> {
 pub fn chunk_image(s: &str, max: i64) -> ::std::vec::Vec<i64> {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((2i128 <= (max as i128)) && ((max as i128) <= 1099511627776i128))) { panic!("{}", "pruv: requires violated: crate::chunk_image: ((2 <= max) && (max <= 1099511627776))"); }
+    if !(((2i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::chunk_image: ((2 <= max) && (max <= 1099511627776))"); }
     if !(((s.len() as i128) <= 500000000000i128)) { panic!("{}", "pruv: requires violated: crate::chunk_image: (len(s) <= 500000000000)"); }
     chunk_image__pruv_body(s, max)
 }

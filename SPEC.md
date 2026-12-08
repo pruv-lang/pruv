@@ -7263,6 +7263,15 @@ It never skips the length bound below.
 `--contract-budget N` (`1..2**62`, default `2^30`) sets the per-call quantifier and aggregate iteration budget of the
 run-time `requires` checks above; a larger value never makes a false `requires` pass.
 
+- R-6rq-1 **Cheap entry checks (GAPFIX-14b S7).** The run-time `requires` of a host entry gives the same results,
+  messages and stops as above, and its generated code is shaped as follows: a comparison whose two operands are each
+  an integer parameter of at most 64 signed bits (`i8`..`i64`, `u8`..`u32`) or an integer literal inside i64 is
+  evaluated in i64 (no i128 widening: no arithmetic happens); `is_some(o)`, `is_ok(o)` and the `String` payload of
+  `some_val(o)` / `ok_val(o)` read an owned `Option<String>` / `Result<String, E>` parameter in place (no copy); the
+  iteration budget exists only when a generated check reads it (quantifiers, aggregates, structural `==`, sizes).
+  Any arithmetic, `u64` operand or bound variable keeps the i128 evaluation. Tests:
+  [i64 range](tests/runtime/g14b_rt_entry_i64_range.pruv), [Option<String>](tests/runtime/g14b_rt_entry_i64_checks.pruv).
+
 ### Length bound at host boundaries
 The verifier assumes every array (and `Map`) parameter, every buffer field and every `str` has a length (byte length
 for `str`) in `0..=2^40` (item 6 above). Every place where a host buffer first enters proved code checks that bound

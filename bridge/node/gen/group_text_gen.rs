@@ -315,8 +315,7 @@ fn group_bounds__pruv_body(s: &str, ends: &[i64], max: i64) -> ::std::vec::Vec<i
 pub fn group_bounds(s: &str, ends: &[i64], max: i64) -> ::std::vec::Vec<i64> {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize, ends: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } if (ends as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", ends) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) | ((ends.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len(), ends.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((2i128 <= (max as i128)) && ((max as i128) <= 1099511627776i128))) { panic!("{}", "pruv: requires violated: crate::group_bounds: ((2 <= max) && (max <= 1099511627776))"); }
+    if !(((2i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::group_bounds: ((2 <= max) && (max <= 1099511627776))"); }
     if !(((s.len() as i128) <= 250000000000i128)) { panic!("{}", "pruv: requires violated: crate::group_bounds: (len(s) <= 250000000000)"); }
     group_bounds__pruv_body(s, ends, max)
 }

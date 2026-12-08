@@ -85,7 +85,6 @@ fn valid_thread__pruv_body(s: &str) -> bool {
 pub fn valid_thread(s: &str) -> bool {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::valid_thread: (len(s) <= 100000000000)"); }
     valid_thread__pruv_body(s)
 }

@@ -1,0 +1,6 @@
+// GAPFIX-14b S7: the i64 compare of a host-entry requires still stops outside the range (first failing clause text)
+pub fn plan(pid: i64, sig: i32) -> i64
+  requires -1 <= pid && pid <= 4194304 && 0 <= sig && sig < 64
+{
+  return pid + i64(sig);
+}

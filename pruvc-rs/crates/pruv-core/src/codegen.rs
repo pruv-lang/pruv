@@ -2962,7 +2962,8 @@ impl<'a> Gen<'a> {
             for line in &conversions {
                 self.emit(1, line);
             }
-            if !checks.is_empty() {
+            // GAPFIX-14b S7: the budget only when a generated check reads it (quantifiers, structural ==, sizes)
+            if checks.iter().any(|c| c.contains("pruv_budget")) || self.fuse_plan(f).is_some() {
                 let line = format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget));
                 self.emit(1, &line);
             }
@@ -3157,7 +3158,7 @@ impl<'a> Gen<'a> {
             // SD-LANG-2 R-6e-29c: the String payload of an owned `Option<String>` / `Result<String, E>` is borrowed
             // (the contract must not move the parameter)
             Expr::Call(x) if matches!(x.name.as_str(), "some_val" | "ok_val") && x.ty.as_deref() == Some("string") => {
-                let o = self.c(arg(&x.args, 0)?)?;
+                let o = self.c_borrowed(arg(&x.args, 0)?)?;
                 Ok(if x.name == "some_val" {
                     format!("({o}).as_ref().map(|pruv_sv| pruv_sv.as_str()).unwrap_or_else(|| pruv_ud(\"some_val of None\"))")
                 } else {
@@ -3476,6 +3477,46 @@ impl<'a> Gen<'a> {
         })
     }
 
+    /// GAPFIX-14b S7: an operand that is only borrowed (`is_some`, `is_ok`, the String payload of `some_val` /
+    /// `ok_val`): a parameter whose contract value is a plain `.clone()` of it is read in place, no copy
+    fn c_borrowed(&mut self, e: &Expr) -> R<String> {
+        let code = self.c(e)?;
+        if let Expr::Var(v) = e {
+            if !self.bound.iter().any(|b| b == &v.name) {
+                if let Some(place) = code.strip_suffix(".clone()") {
+                    if place == v.name || place == format!("(*{})", v.name) {
+                        return Ok(place.to_string());
+                    }
+                }
+            }
+        }
+        Ok(code)
+    }
+
+    /// GAPFIX-14b S7 (R-6rq-1): the i64 text of an operand that is an integer parameter of at most 64 signed bits
+    /// (i8..i64, u8..u32) or an integer literal inside i64; None otherwise (bound variables, u64, arithmetic)
+    fn c_i64_leaf(&self, e: &Expr) -> Option<String> {
+        match e {
+            Expr::IntLit(x) if x.kind != crate::ast::LitKind::Float => {
+                let v: i64 = x.value.replace('_', "").parse().ok()?;
+                Some(if v < 0 { format!("({}i64)", v) } else { format!("{}i64", v) })
+            }
+            Expr::Var(x) => {
+                if self.bound.iter().any(|b| b == &x.name) || !self.params.contains(&x.name) {
+                    return None;
+                }
+                let t = x.ty.as_deref()?;
+                let w = crate::intwidth::of(key_name(t))?;
+                if !(w.signed && w.bits <= 64 || !w.signed && w.bits < 64) {
+                    return None;
+                }
+                let name = if self.inouts.contains(&x.name) { format!("(*{})", x.name) } else { x.name.clone() };
+                Some(if key_name(t) == "i64" { name } else { format!("({} as i64)", name) })
+            }
+            _ => None,
+        }
+    }
+
     fn c(&mut self, e: &Expr) -> R<String> {
         match e {
             Expr::Spent(_) => Err("cost_unavailable: Stage 5 cost verification is not implemented yet".into()),
@@ -3545,6 +3586,12 @@ impl<'a> Gen<'a> {
                     let r = self.cx(&x.right)?;
                     let code = format!("pruv_ceq__{}({}, {}, &mut pruv_budget)", tn, l, r);
                     return Ok(if op == "==" { code } else { format!("(!{})", code) });
+                }
+                if matches!(op, "<" | "<=" | ">" | ">=" | "==" | "!=") && self.cp.is_some() {
+                    // GAPFIX-14b S7: a host-entry check comparing two i64-representable leaves stays in i64
+                    if let (Some(l), Some(r)) = (self.c_i64_leaf(&x.left), self.c_i64_leaf(&x.right)) {
+                        return Ok(format!("({} {} {})", l, op, r));
+                    }
                 }
                 if op == "==>" {
                     let l = self.c(&x.left)?;
@@ -4064,13 +4111,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     return Ok(format!("pruv_c{}({}, {})", n, a0, a1));
                 }
                 if n == "is_some" {
-                    return Ok(format!("{}.is_some()", self.c(arg(a, 0)?)?));
+                    return Ok(format!("{}.is_some()", self.c_borrowed(arg(a, 0)?)?));
+                }
+                if n == "is_ok" {
+                    return Ok(format!("{}.is_ok()", self.c_borrowed(arg(a, 0)?)?));
                 }
                 if n == "some_val" {
                     return Ok(format!("{}.unwrap_or_else(|| pruv_ud(\"some_val of None\"))", self.c(arg(a, 0)?)?));
-                }
-                if n == "is_ok" {
-                    return Ok(format!("{}.is_ok()", self.c(arg(a, 0)?)?));
                 }
                 if n == "ok_val" {
                     return Ok(format!("{}.ok().unwrap_or_else(|| pruv_ud(\"ok_val of Err\"))", self.c(arg(a, 0)?)?));
@@ -9413,9 +9460,10 @@ mod tests {
         assert!(s.starts_with(&format!("{head}{SAFE_PRELUDE}")));
         assert!(s.contains(CONTRACT_PRELUDE));
         assert!(s.contains("fn f__pruv_body(x: i64) -> i64 {\n    return pruv_add(x, 1i64);\n}\n"));
-        assert!(s.contains("    let mut pruv_budget: i64 = 1_073_741_824;\n"));
+        // GAPFIX-14b S7: no budget without a reader, and an i64 compare of a param and a literal
+        assert!(!s.contains("    let mut pruv_budget: i64 = 1_073_741_824;\n"));
         assert!(s.contains(
-            "    if !(((x as i128) > 0i128)) { panic!(\"{}\", \"pruv: requires violated: f: (x > 0)\"); }\n    f__pruv_body(x)\n}\n"
+            "    if !((x > 0i64)) { panic!(\"{}\", \"pruv: requires violated: f: (x > 0)\"); }\n    f__pruv_body(x)\n}\n"
         ));
         // with trust_callers there is no check or budget
         let t = gen_rust(&p, true, true, 5).unwrap();

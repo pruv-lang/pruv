@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 101, "stdout_lines": ["-1", "4194367", "8", "ab"], "stderr_contains": "pruv: requires violated: crate::plan: (is_some(target) ==> (len(some_val(target)) < 4))"}

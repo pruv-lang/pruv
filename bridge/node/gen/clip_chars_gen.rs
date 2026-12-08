@@ -92,9 +92,8 @@ fn clip_chars__pruv_body(s: &str, chars: i64) -> ::std::string::String {
 pub fn clip_chars(s: &str, chars: i64) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::clip_chars: (len(s) <= 100000000000)"); }
-    if !(((0i128 <= (chars as i128)) && ((chars as i128) <= 100000000000i128))) { panic!("{}", "pruv: requires violated: crate::clip_chars: ((0 <= chars) && (chars <= 100000000000))"); }
+    if !(((0i64 <= chars) && (chars <= 100000000000i64))) { panic!("{}", "pruv: requires violated: crate::clip_chars: ((0 <= chars) && (chars <= 100000000000))"); }
     clip_chars__pruv_body(s, chars)
 }
 

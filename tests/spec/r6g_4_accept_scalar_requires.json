@@ -1,1 +1,1 @@
-{"flags":["--no-verify"],"gen_contains": ["(*n) as i128"]}
+{"flags":["--no-verify"],"gen_contains": ["((*n) >= 0i64)"]}

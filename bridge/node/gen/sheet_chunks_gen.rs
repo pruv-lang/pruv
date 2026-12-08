@@ -144,9 +144,8 @@ fn range_of__pruv_body(row1: i64, row2: i64, col1: i64, col2: i64) -> ::std::str
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn range_of(row1: i64, row2: i64, col1: i64, col2: i64) -> ::std::string::String {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((((1i128 <= (row1 as i128)) && ((row1 as i128) <= 1000000000000000i128)) && (1i128 <= (row2 as i128))) && ((row2 as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::range_of: ((((1 <= row1) && (row1 <= 1000000000000000)) && (1 <= row2)) && (row2 <= 1000000000000000))"); }
-    if !(((((1i128 <= (col1 as i128)) && ((col1 as i128) <= 1000000000000000i128)) && (1i128 <= (col2 as i128))) && ((col2 as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: crate::range_of: ((((1 <= col1) && (col1 <= 1000000000000000)) && (1 <= col2)) && (col2 <= 1000000000000000))"); }
+    if !(((((1i64 <= row1) && (row1 <= 1000000000000000i64)) && (1i64 <= row2)) && (row2 <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::range_of: ((((1 <= row1) && (row1 <= 1000000000000000)) && (1 <= row2)) && (row2 <= 1000000000000000))"); }
+    if !(((((1i64 <= col1) && (col1 <= 1000000000000000i64)) && (1i64 <= col2)) && (col2 <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: crate::range_of: ((((1 <= col1) && (col1 <= 1000000000000000)) && (1 <= col2)) && (col2 <= 1000000000000000))"); }
     range_of__pruv_body(row1, row2, col1, col2)
 }
 
@@ -247,9 +246,8 @@ fn sheet_groups__pruv_body(rows: &[i64], col1s: &[i64], col2s: &[i64], lens: &[i
 pub fn sheet_groups(rows: &[i64], col1s: &[i64], col2s: &[i64], lens: &[i64], header: i64, max: i64) -> ::std::vec::Vec<i64> {
     #[cold] #[inline(never)] fn pruv_len_slow(rows: usize, col1s: usize, col2s: usize, lens: usize) -> ! { if (rows as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", rows) } if (col1s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", col1s) } if (col2s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", col2s) } if (lens as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", lens) } unreachable!() }
     if ((rows.len() as u64) > (1u64 << 40)) | ((col1s.len() as u64) > (1u64 << 40)) | ((col2s.len() as u64) > (1u64 << 40)) | ((lens.len() as u64) > (1u64 << 40)) { pruv_len_slow(rows.len(), col1s.len(), col2s.len(), lens.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((0i128 <= (header as i128)) && ((header as i128) <= 1099511627776i128))) { panic!("{}", "pruv: requires violated: crate::sheet_groups: ((0 <= header) && (header <= 1099511627776))"); }
-    if !(((1i128 <= (max as i128)) && ((max as i128) <= 1099511627776i128))) { panic!("{}", "pruv: requires violated: crate::sheet_groups: ((1 <= max) && (max <= 1099511627776))"); }
+    if !(((0i64 <= header) && (header <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::sheet_groups: ((0 <= header) && (header <= 1099511627776))"); }
+    if !(((1i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::sheet_groups: ((1 <= max) && (max <= 1099511627776))"); }
     if !(((rows.len() as i128) <= 100000000000i128)) { panic!("{}", "pruv: requires violated: crate::sheet_groups: (len(rows) <= 100000000000)"); }
     sheet_groups__pruv_body(rows, col1s, col2s, lens, header, max)
 }

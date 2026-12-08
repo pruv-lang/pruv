@@ -132,7 +132,6 @@ fn luhn__pruv_body(s: &str) -> bool {
 pub fn luhn(s: &str) -> bool {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 10000000000i128)) { panic!("{}", "pruv: requires violated: crate::luhn: (len(s) <= 10000000000)"); }
     luhn__pruv_body(s)
 }

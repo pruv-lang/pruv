@@ -149,7 +149,6 @@ fn cut_cell__pruv_body(text: &str) -> ::std::string::String {
 pub fn cut_cell(text: &str) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(text: usize) -> ! { if (text as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", text) } unreachable!() }
     if ((text.len() as u64) > (1u64 << 40)) { pruv_len_slow(text.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((text.len() as i128) <= 1000000000000i128)) { panic!("{}", "pruv: requires violated: crate::cut_cell: (len(text) <= 1000000000000)"); }
     cut_cell__pruv_body(text)
 }
