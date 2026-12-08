@@ -2068,7 +2068,10 @@ impl Checker {
                 self.ckind = "ensures";
                 match self.x_template(f.line, f.col, &f.name, &fi) {
                     Ok(xa) => {
-                        if (!f.pred || f.opaque) && (fi.ret == boolt() || !x_has_bit(&xa))
+                        // a bit-vector body fact enters every later query of the caller; a `bool` callee gives it only
+                        // without `requires` (as before R-6-2e): one with `requires` keeps its written `ensures`
+                        // (GAPFIX-14b-FIX: lex::ascii_block's fact made validate_utf8's invariant query time out)
+                        if (!f.pred || f.opaque) && ((fi.ret == boolt() && f.requires.is_empty()) || !x_has_bit(&xa))
                             && (f.opaque || !(x_has_quant(&xa) || fi.params.iter().any(|p| x_record(p, &self.decls))))
                         {
                             f.x_auto = Some(xa);

@@ -270,7 +270,7 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     bounds the reads after it. The fact uses the same expansion as contracts. An `i64` function whose body calls a
     bit builtin (`band`, `bor`, `bxor`, `wrapping_shl`, `ushr`, `wrapping_add`, `wrapping_mul`) gets no such fact,
     because it would bring bit-vector terms into every later query of the caller; give it an explicit `ensures`
-    instead. `bool` functions always get it. A function that cannot be expanded keeps only its written `ensures`.
+    instead. `bool` functions get it unless they have a `requires` (R-6-2e). A function that cannot be expanded keeps only its written `ensures`.
   - R-6-1 The body fact crosses modules: a `pub fn` in another module gives the same fact at a
     call in the caller's module (since R-6-2e also when it has a `requires`, which the call proves first). A callee
     that breaks any other rule above gives none, so a fact
@@ -340,7 +340,10 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     first (an integer or `bool` argument), and an unread argument of another type that is not a plain name or
     literal is `type/call_in_contract`. With `--no-verify` a host-entry run-time check that reaches the
     application outside `R` stops with `pruv: requires undefined` (exit 101) on both back ends. A code call proves `R`
-    first, so it gets the body fact too (R-6-1); when the template gives none (a struct parameter), a read observer
+    first, so it gets the body fact too (R-6-1), except a `bool` callee whose body calls a bit builtin: it keeps only
+    its written `ensures` as before (GAPFIX-14b-FIX: `lex::ascii_block`'s bit-vector fact made `validate_utf8`'s loop
+    invariant query time out; [no fact](tests/spec/g14bfix_bit_requires_no_fact.pruv),
+    [ensures](tests/spec/g14bfix_bit_requires_ensures.pruv)); when the template gives none (a struct parameter), a read observer
     keeps its earlier exact-read fact. `div_euclid(a, b)` / `rem_euclid(a, b)` in a contract or an expanded body are the
     exact Euclidean operations on contract integers (the z3 integer `div` / `mod`, equal to Rust's for every sign of
     `b`); their one domain fact is `b != 0` (`verify/contract_domain`), and run-time requires evaluate them in i128
