@@ -1,3 +1,1 @@
-pub fn count(xs: Option<Vec<String>>) -> i64 {
-  return 0;
-}
+pub fn count(take xs: Option<Vec<String>>) -> i64 { return 0; }

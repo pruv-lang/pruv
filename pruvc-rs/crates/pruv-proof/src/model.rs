@@ -1462,7 +1462,10 @@ impl Model {
                     && self.wf_trivial(&Ty::from_gtype(e))?,
                 None => false,
             },
-            Ty::Inst(g) if g.name == "option" => self.wf_trivial(&Ty::from_gtype(&g.args[0]))?,
+            Ty::Inst(g) if g.name == "option" => {
+                let payload = Ty::from_gtype(&g.args[0]);
+                g.args[0].name != "vec" && self.wf_trivial(&payload)?
+            }
             // G9 A1: a recursive type has the wf_D definition (never trivially true here)
             Ty::User(n) if self.scc_of.contains_key(n) => false,
             Ty::User(_) | Ty::Inst(_) => match self.nominal_kind(ty) {

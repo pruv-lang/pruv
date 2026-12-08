@@ -81,7 +81,7 @@ fn owns_positive(t: &str) -> bool {
         return t == "result<vec<i64>>" || value_error_key(error) && matches!(value, "string" | "option<string>");
     }
     matches!(value, ARRAY_F64 | "vec<f64>" | "string" | "vec<string>" | "array" | "array_u8" | "array_u16")
-        || crate::gtype::key_is_scalar_vec(value)
+        || crate::gtype::key_is_scalar_vec(value) || option_record_vec_element(t).is_some()
 }
 
 /// textout G3 (LG-LLVM-5): the error of an owned-Ok Result may be any integer, bool, or a plain (non-generic) user enum
@@ -1790,9 +1790,15 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 /// descriptor; the value is the C size in bytes (tag words, the R-6p-13 String descriptor, the i64 error word).
 pub(crate) fn host_string_sum(t: &str) -> Option<usize> {
     // R-6f-23 (GAPFIX-11): an `Option<Vec<T>>` result uses the same 32-byte tagged descriptor (tag word, descriptor)
-    if t == "option<string>" || host_opt_vec_ret(t) { return Some(32); }
+    if t == "option<string>" || host_opt_vec_ret(t) || option_record_vec_element(t).is_some() { return Some(32); }
     if !t.starts_with("result<") || g_error(t) != "i64" { return None; }
     match g_arg(t) { "string" => Some(40), "option<string>" => Some(48), _ => None }
+}
+
+/// The checker validates the nominal element against the R-6p-21 record table.
+pub(crate) fn option_record_vec_element(t: &str) -> Option<&str> {
+    let elem = t.strip_prefix("option<vec<")?.strip_suffix(">>")?;
+    (!elem.contains('<') && crate::emit_common::is_user_key(elem)).then_some(elem)
 }
 
 /// R-6f-23 (GAPFIX-11): an `Option<Vec<T>>` entry result, T = String, i64, bool or a wide integer (R-6p-23).
@@ -1871,9 +1877,15 @@ pub(crate) fn host_opt_string(f: &Function, p: &Param) -> bool {
     p.ty == "option<string>" && !p.take && p.mode_pos.is_none() && f.params.iter().all(|o| o.mode_pos.is_none())
 }
 
+/// A borrowed vector option has a presence word and a pointer to its view descriptor.
+pub(crate) fn host_opt_vec_param(p: &Param) -> bool {
+    !p.take && p.mode_pos.is_none() && host_opt_vec_ret(&p.ty)
+}
+
 /// GAPFIX-12 item 1: a read `Option<String>` next to a `take` parameter has no raw C symbol.
 pub(crate) fn opt_string_typed_only(f: &Function) -> bool {
     f.params.iter().any(|p| host_opt_string(f, p)) && f.params.iter().any(|o| o.take)
+        || f.params.iter().any(host_opt_vec_param) && f.params.iter().any(|p| p.take || p.mode_pos.is_some())
 }
 
 /// LG-MAP-L3 (LG16-L2): a read `HashMap<String, V>` entry parameter (V = i64 / bool / String) crosses as an R-6p-13
@@ -1935,7 +1947,7 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
     (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
         (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some_and(expanded_host_record)) ||
-        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && host_map_param(f, p).is_none())
+        is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none())
 }
 
 /// internal LLVM result type: an extended (G9) aggregate result goes through explicit output storage
@@ -14657,7 +14669,7 @@ pub fn is_host_abi_fn(f: &Function, tt: &TypeTable, explicit: bool, host: bool) 
         // L-LG13 / L-LG10: the Vec<String> and Option<[u16]> ABIs exist only for explicit host entries (their take
         // handoff is registered per host entry)
         // R-6f-23 (GAPFIX-11): the `Option<Vec<T>>` result out convention, too (a legacy internal fn stays internal)
-        && (host || !host_vec_string_ret(f) && !host_opt_vec_ret(&f.ret) && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_map_param(f, p).is_some()))
+        && (host || !host_vec_string_ret(f) && !host_opt_vec_ret(&f.ret) && option_record_vec_element(&f.ret).is_none() && !f.params.iter().any(|p| host_vec_string(f, p) || mixed_vec_string(tt, f, p) || host_opt_u16(f, p) || host_opt_string(f, p) || host_opt_vec_param(p) || host_map_param(f, p).is_some()))
         && (!has_take_array(f) || host && host_take_bytes(f))
         // GAPFIX-2: a borrowed view result crosses the host boundary only at an explicit-mode host entry (R-6f-7)
         && (host || !f.borrowed_result)

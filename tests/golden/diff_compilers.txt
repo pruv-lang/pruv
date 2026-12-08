@@ -652,6 +652,10 @@ must_reject|must_reject/g10p_v_spawn_equal.pruv	2 cases: exit 2	llvm=aeba54a11d5
 must_reject|must_reject/g10p_v_write_after_close.pruv	2 cases: exit 2	llvm=68f7f4db5c14	rust=68f7f4db5c14
 must_reject|must_reject/g10p_v_write_unconfirmed.pruv	2 cases: exit 2	llvm=d8a2ebcb05c7	rust=d8a2ebcb05c7
 must_reject|must_reject/g12_1_inout_vec_opt_string.pruv	2 cases: exit 2	llvm=c628a1382c55	rust=c628a1382c55
+must_reject|must_reject/g12_2_opt_opt_vec_rec.pruv	2 cases: exit 2	llvm=41bac569041a	rust=41bac569041a
+must_reject|must_reject/g12_2_opt_vec_inout_param.pruv	2 cases: exit 2	llvm=e4fa3f1146d6	rust=e4fa3f1146d6
+must_reject|must_reject/g12_2_opt_vec_nested_element.pruv	2 cases: exit 2	llvm=ebb7431090b8	rust=ebb7431090b8
+must_reject|must_reject/g12_2_opt_vec_rec_move_reuse.pruv	2 cases: exit 2	llvm=feddb3fcfe0f	rust=feddb3fcfe0f
 must_reject|must_reject/g13_2_result_enum_err_match_twice.pruv	2 cases: exit 2	llvm=a4726fd3f6b7	rust=a4726fd3f6b7
 must_reject|must_reject/g13_2_result_payload_enum_err.pruv	2 cases: exit 2	llvm=55c35c42b619	rust=55c35c42b619
 must_reject|must_reject/g1_array_of_struct.pruv	2 cases: exit 2	llvm=bb376e76aad2	rust=bb376e76aad2

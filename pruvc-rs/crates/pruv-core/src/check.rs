@@ -2800,7 +2800,9 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
-                if ty.has_owned_value() || self.entry_owned_sum && ty == &self.cur_ret {
+                let owned = ty.has_owned_value() && (crate::llvmgen::option_record_vec_element(&ty.to_key()).is_none()
+                    || crate::llvmgen::host_vec_struct(&self.tt, &a.to_key()).is_some());
+                if owned || self.entry_owned_sum && ty == &self.cur_ret {
                     // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
                     // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
                     self.check_type(line, col, a)?;
@@ -3938,7 +3940,8 @@ impl Checker {
         let resizes = resize_params(prog);
         let read_option_param = |key: &str| {
             let ty = GType::from_key(key);
-            ty == GType::new("option", vec![GType::array_u16()]) || ty.to_key() == "option<string>"
+            ty == GType::new("option", vec![GType::array_u16()]) || key == "option<string>"
+                || crate::llvmgen::host_opt_vec_ret(key)
         };
         for (i, f) in prog.functions.iter().enumerate() {
             if !self.host_entry.get(i).copied().unwrap_or(false) {
@@ -4025,7 +4028,8 @@ impl Checker {
             let record = self.entry_record_payload(&ret).unwrap_or(&ret);
             let string_result = ret.has_string_value() && !ret.has_string_error()
                 // R-6f-23 (GAPFIX-11): an owned `Option<Vec<String|i64|bool|wide>>` result (Rust `-> Option<Vec<T>>`)
-                || crate::llvmgen::host_opt_vec_ret(&f.ret);
+                || crate::llvmgen::host_opt_vec_ret(&f.ret)
+                || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|v| crate::llvmgen::host_vec_struct(&self.tt, v).is_some());
             let mut seen = HashSet::new();
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
             // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).

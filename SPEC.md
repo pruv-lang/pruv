@@ -1764,7 +1764,7 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, a read `Option<String>` parameter, R-6f-15, and an `Option<Vec<T>>` result, R-6f-23) (`type/entry_signature`, as `Option<Vec<i64>>` already was;
+  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, a read `Option<String>` parameter, R-6f-15, and the direct vector options in R-6f-23 and R-6e-31m) (`type/entry_signature`;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
   `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
@@ -2435,7 +2435,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9, R-6f-11 and R-6f-15. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8, R-6f-12 and R-6f-23. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9, R-6f-11, R-6f-15 and R-6e-31m. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8, R-6f-12 and R-6f-23. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2625,7 +2625,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
   (R-6e-31h). Before the body the entry checks the `Some` array length against 2^40 (`pruv: invalid representation`,
-  as R-6p-8). With R-6f-15 and R-6f-23 (`Option<Vec<T>>` results) these are the exceptions to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
+  as R-6p-8). With R-6f-15, R-6f-23 and R-6e-31m these are the exceptions to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
   `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
   [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
 - R-6f-12 **`Vec<String>` entry results (LGAP-VECRES LG-27, 2026-12-04).** In explicit mode a Rust host entry may
@@ -2743,9 +2743,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   entry parameter is not part of this rule and stays `type/entry_signature` (an inout Vec parameter cannot be reassigned as a whole,
   so `vec_push` cannot grow it). Tests: [accept](tests/spec/r6f_21_vec_result_record.pruv), [reject](tests/spec/r6f_21_inout_vec_param.pruv).
 - R-6f-23 **`Option<Vec<T>>` entry results (GAPFIX-11, 2026-12-08).** A root entry may return `Option<Vec<T>>` for `T` in
-  `String`, `i64`, `bool`, `u64`, `usize`, `u32`, `i32` (hand Rust `pub fn e(..) -> Option<Vec<String>>`). This is the only
-  exception to the R-6e-31a host option ban for a `Vec` payload, and only for the direct result: an `Option<Vec<T>>`
-  parameter stays `type/entry_signature`, `Option<Vec<S>>` for a record `S`, `Result<Vec<T>, E>` other than the R-6f-18 `Result<Vec<i64>, i64>`, `Option<Option<Vec<w>>>`
+  `String`, `i64`, `bool`, `u64`, `usize`, `u32`, `i32` (hand Rust `pub fn e(..) -> Option<Vec<String>>`). R-6e-31m extends this rule to read parameters and record-vector results.
+  `Result<Vec<T>, E>` other than the R-6f-18 `Result<Vec<i64>, i64>`, `Option<Option<Vec<w>>>`
   and `Vec<Option<Vec<w>>>` stay rejected (`type/foreign_owned_type` / `type/small_int_unsupported`). Inside Pruv the type is an
   ordinary owned option (R-6e-31): `Some(move v)` moves `v`, a `match` moves the option and its payload binder, and a use after
   either move is `type/foreign_move`; R-6p-23 admits `Option<Vec<w>>` as the one two-level wide shape. No new proof facts.
@@ -2757,8 +2756,22 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (LG-27 `Vec<String>` adoption, `Vec::from_raw_parts` for scalar vectors). Tests: [accept](tests/spec/r6f_23_opt_vec_result.pruv),
   [runtime](tests/runtime/r6f_23_opt_vec_result.pruv), [param reject](tests/spec/r6f_23_param_reject.pruv), C and Rust callers (`tests/abi/check_opt_vec_result.py`), rejected:
   [move reuse](tests/must_reject/r6f_23_move_reuse.pruv), [second match](tests/must_reject/r6f_23_rematch.pruv),
-  [read param](tests/must_reject/r6f_23_read_param.pruv), [nested option](tests/must_reject/r6f_23_nested_option.pruv),
+  [take param](tests/must_reject/r6f_23_read_param.pruv), [nested option](tests/must_reject/r6f_23_nested_option.pruv),
   [Vec of Option<Vec>](tests/must_reject/r6f_23_vec_option_vec.pruv).
+- R-6e-31m **Optional record-vector results and borrowed vector parameters (GAPFIX-13).**
+  An R-6p-21 element record `S` may occur in a direct `Option<Vec<S>>`. Construction moves the vector,
+  and matching an owned option transfers its active payload. A root entry may return it by value.
+  LLVM uses the R-6f-23 32-byte result slot, zeroes the inactive descriptor and adds no result checks.
+  The Rust binding moves the initialized elements and their owned fields into the returned `Vec<S>`, whose drop releases them.
+  For the scalar and String elements of R-6f-23, a read parameter is `&Option<Vec<T>>`. The LLVM entry takes an i64
+  presence word and a descriptor pointer. Tag 0 ignores the pointer. Tag 1 checks the descriptor, then String
+  descriptors and UTF-8 or bool bytes as applicable. Any other tag stops with `pruv: invalid representation: n (option tag)`.
+  Raw output storage must be disjoint from the active descriptor and its buffers. A take or inout neighbour requires
+  a typed-only entry or a refusal. At entry the option model implies `is_some(xs) ==> len(some_val(xs)) <= 2^40`.
+  Tests: [result](tests/spec/g12_2_opt_vec_rec_result.pruv), [read parameters](tests/spec/g12_2_opt_vec_param.pruv),
+  [move reuse](tests/must_reject/g12_2_opt_vec_rec_move_reuse.pruv), [nested option](tests/must_reject/g12_2_opt_opt_vec_rec.pruv),
+  [inout](tests/must_reject/g12_2_opt_vec_inout_param.pruv), [nested vector](tests/must_reject/g12_2_opt_vec_nested_element.pruv),
+  [inout String](tests/spec/r6f_23_param_reject.pruv), [inout scalar](tests/spec/r6p_12_option_vec.pruv), [C caller](tests/abi/r6f_23_caller.c), [raw entry checks](tests/spec/g12_2_opt_vec_param_llvm.rs).
 - R-6f-20 **Sealed records.** `sealed struct S` (optionally preceded by `pub`) is a non-generic LG16 struct.
   Its fields may be plain scalars, `String`, `Option<String>`, arrays of i64, u8 or bool, or vectors of i64, bool or String.
   Only Pruv constructs values. Both Rust host interfaces expose private fields and derive only Clone and Debug.
@@ -5139,7 +5152,7 @@ read by the checker, the verifier and both backends.
   stays checked inline (`pruv: invalid representation`). Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
-  [WinX64](tests/abi/winci/c_caller_p12g.c), [option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
+  [WinX64](tests/abi/winci/c_caller_p12g.c), [inout option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
   [inout](tests/must_reject/r6p_8_vec_inout.pruv).
 
 - R-6p-13 **String entries on LLVM.** A root host entry reads a String through a borrowed

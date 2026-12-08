@@ -164,7 +164,8 @@ impl GType {
         self.owner.is_none() && self.name == "option" && self.args.first().is_some_and(|a| {
             a.owner.is_none() && (matches!(a.to_key().as_str(), "array" | "array_u8" | "array_u16" | "array<f64>"
                 | "vec<f64>" | "vec<string>" | "vec<bool>" | "vec<i64>" // SD-LANG-8 R-6e-31f
-                | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>")) // R-6f-23 (GAPFIX-11)
+                | "vec<u64>" | "vec<usize>" | "vec<u32>" | "vec<i32>")
+                || a.name == "vec" && matches!(a.args.as_slice(), [s] if s.is_user_type() && s.args.is_empty()))
         })
     }
 

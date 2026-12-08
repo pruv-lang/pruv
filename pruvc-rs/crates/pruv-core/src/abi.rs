@@ -640,19 +640,43 @@ enum RecordCheck {
     Argument,
 }
 
+/// Storage written by the raw entry, including the hidden Windows return slot.
+fn output_region(tt: &TypeTable, f: &Function, target: AbiTarget) -> R<Option<(&'static str, usize)>> {
+    let rt = f.ret.as_str();
+    let bytes = if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
+        enum_size(tt, e)
+    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() {
+        field_layout(tt, rt).0
+    } else if let Some(size) = crate::llvmgen::host_string_sum(rt) {
+        size
+    } else if is_array_name(rt) || rt == "str" {
+        16
+    } else if crate::llvmgen::host_descriptor(tt, rt) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() {
+        24
+    } else if is_agg(rt) {
+        words(tt, rt)? * 8
+    } else if matches!(rt, "option" | "result") && target == AbiTarget::WinX64 {
+        return Ok(Some(("%sret", 16)));
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(("%out", bytes)))
+}
+
 type Region = (String, String, usize);
 
 struct RecordScan<'a> {
     tt: &'a TypeTable,
     lines: Vec<String>,
     next: usize,
+    prefix: &'a str,
     repr: String,
 }
 
 impl<'a> RecordScan<'a> {
     fn name(&mut self) -> String {
         self.next += 1;
-        format!("record.{}", self.next)
+        format!("{}.{}", self.prefix, self.next)
     }
 
     fn line(&mut self, line: String) { self.lines.push(format!("  {line}")); }
@@ -761,7 +785,7 @@ impl<'a> RecordScan<'a> {
             if check == RecordCheck::Descriptors { return; }
             if let Some(elem) = native_vec_elem(ty).filter(|t| *t == "string" || host_record_any(self.tt, t).is_some()) {
                 let id = self.name();
-                let id = if check == RecordCheck::Regions { id } else { format!("elemchk.{id}") };
+                let id = if check == RecordCheck::Regions || self.prefix != "record" { id } else { format!("elemchk.{id}") };
                 self.line(format!("br label %{id}.start"));
                 self.lines.push(format!("{id}.start:"));
                 self.line(format!("br label %{id}.loop"));
@@ -827,7 +851,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
     let name = m.string(&crate::emit_common::type_disp(&f.name));
     let msg = m.string("overlapping argument storage");
     let failure = format!("call void @pruv_panic_requires(ptr {name}, ptr {msg})");
-    let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, repr };
+    let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: "record", repr };
     let mut roots = Vec::new();
     // PERFDEBT-2: roots the safe binding passes as a typed Rust value (`&pe::R`, `&mut pe::R`, `&pe::E`,
     // `&pe::PruvOption<T>`); their non-UTF-8 checks sit between TYPED_BEGIN / TYPED_END and `__typed` drops them
@@ -1011,7 +1035,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // The record walker already checks these roots when it scans a compound entry.
     if record_descriptors.is_empty() && f.params.iter().any(|p| wide_option(&p.ty)) {
         m.uses_repr = true;
-        let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, repr: m.string("record tag or pointer") };
+        let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: "record", repr: m.string("record tag or pointer") };
         for p in f.params.iter().filter(|p| wide_option(&p.ty)) {
             let ptr = format!("%a.{}", mangle(&p.name));
             scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
@@ -1259,6 +1283,42 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ]);
             }
             pre.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
+        } else if !field && crate::llvmgen::host_opt_vec_param(p) {
+            let tag = format!("%a.{q}.tag");
+            let ptr = format!("%a.{q}");
+            ext.extend([format!("i64 {tag}"), format!("ptr {ptr}")]);
+            let ty = st(&p.ty, false);
+            let vec_ty = g_arg(&p.ty);
+            let prefix = format!("optvec.{q}");
+            let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: &prefix, repr: m.string("descriptor pointer") };
+            m.uses_repr = true;
+            m.record_checks = true;
+            let valid = scan.op(format!("icmp ult i64 {tag}, 2"));
+            scan.require(&valid, format!("call void @pruv_panic_repr(i64 {tag}, ptr {})", m.string("option tag")));
+            let slot = scan.op(format!("alloca {ty}"));
+            scan.line(format!("store {ty} zeroinitializer, ptr {slot}"));
+            let out = output_region(tt, f, target)?;
+            scan.active(&tag, 1, |scan| {
+                scan.aligned_pointer(&ptr, 8);
+                scan.walk(vec_ty, &ptr, RecordCheck::Argument, &mut |_, _, _| {});
+                if let Some((out, bytes)) = out {
+                    m.overlap = true;
+                    let output = (out.into(), bytes.to_string(), 1);
+                    let failure = format!("call void @pruv_panic_requires(ptr {}, ptr {})",
+                        m.string(&crate::emit_common::type_disp(&f.name)), m.string("overlapping argument storage"));
+                    scan.lines.push(OVL_BEGIN.into());
+                    scan.overlap(&(ptr.clone(), "24".into(), 1), &output, None, &failure);
+                    scan.walk(vec_ty, &ptr, RecordCheck::Regions, &mut |s, _, r| s.overlap(&r, &output, None, &failure));
+                    scan.lines.push(OVL_END.into());
+                }
+                let desc = lty(vec_ty);
+                let payload = scan.op(format!("load {desc}, ptr {ptr}"));
+                let some = scan.op(format!("insertvalue {ty} zeroinitializer, i1 true, 0"));
+                let some = scan.op(format!("insertvalue {ty} {some}, {desc} {payload}, 1"));
+                scan.line(format!("store {ty} {some}, ptr {slot}"));
+            });
+            tags.extend(scan.lines);
+            args.push(format!("ptr {slot}"));
         } else if !field && crate::llvmgen::host_opt_string(f, p) {
             // LGOPTSTR-L1: (present flag, ptr, len) -> internal { i1, { ptr, i64, i64 } } (a read view: cap = len); an
             // absent value ignores ptr / len. The raw entry checks the Some bytes' UTF-8 (the `__typed` one drops it)
@@ -1569,7 +1629,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             } else if crate::llvmgen::host_vec_string(f, p) {
                 // L-LG13: the outer descriptor itself (its element buffers are covered by the sole-owner rule)
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
-            } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) {
+            } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) && !crate::llvmgen::host_opt_vec_param(p) {
                 let size = match crate::llvmgen::host_enum(tt, &p.ty) {
                     Some(e) => enum_size(tt,e),
                     None if wide_option(&p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() => field_layout(tt, &p.ty).0,
@@ -1585,22 +1645,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 body.push(format!("  %cap.{q} = load i64, ptr %cp.{q}"));
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), *size, false));
             }
-            if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
-                ptrs.push(("%out".into(), enum_size(tt,e).to_string(), 1, false));
-            } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() {
-                ptrs.push(("%out".into(), field_layout(tt, rt).0.to_string(), 1, false));
-            } else if let Some(size) = crate::llvmgen::host_string_sum(rt) {
-                ptrs.push(("%out".into(), size.to_string(), 1, false));
-            } else if is_array_name(rt) || rt == "str" {
-                ptrs.push(("%out".to_string(), "16".to_string(), 1, false));
-            } else if crate::llvmgen::host_descriptor(tt, rt) || crate::llvmgen::host_vec_string_ret(f) {
-                ptrs.push(("%out".into(), "24".into(), 1, false));
-            } else if is_agg(rt) {
-                ptrs.push(("%out".to_string(), (words(tt, rt)? * 8).to_string(), 1, false));
-            } else if (rt == "option" || rt == "result") && target == AbiTarget::WinX64 {
-                // Windows x64 only: the 16-byte option/result is returned through the hidden `%sret` pointer, which is
-                // result storage just like `%out` (the two are mutually exclusive); Python has no Windows target
-                ptrs.push(("%sret".to_string(), "16".to_string(), 1, false));
+            if let Some((out, bytes)) = output_region(tt, f, target)? {
+                ptrs.push((out.into(), bytes.to_string(), 1, false));
             }
             if ptrs.len() == 1 {
                 // a lone inout region has no partner, but @pruv_overlap also rejects a negative length / size overflow of
