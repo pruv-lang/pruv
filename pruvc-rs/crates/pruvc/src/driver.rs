@@ -459,6 +459,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             write_text(&a.out, &ir)?;
             remove_stale_manifest(&a.out)?;
             if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
+            if let Some(path) = &a.abi_manifest { write_text(path, &pruv_core::abi_manifest::abi_manifest(gprog, &ir))?; }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
                 None => Err(Fail::Internal("missing bindings path".to_string())),
@@ -474,6 +475,7 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
             std::fs::copy(&obj, &a.out).map_err(|e| Fail::Internal(pruv_core::pyio::io_error_message(Path::new(&a.out), &e)))?;
             remove_stale_manifest(&a.out)?;
             if let Some(path) = &a.owned_header { write_text(path, &pruv_core::bindings::owned_header(gprog))?; }
+            if let Some(path) = &a.abi_manifest { write_text(path, &pruv_core::abi_manifest::abi_manifest(gprog, &ir))?; }
             match &a.bindings {
                 Some(b) => write_text(b, &bindings),
                 None => Ok(()),

@@ -1,0 +1,4 @@
+// GAPFIX-14c stage C guard: a field of a read Vec element is not an inout argument
+pub struct Hold { runs: Vec<u64> }
+fn grow(inout runs: Vec<u64>) -> () ! alloc { }
+pub fn f(holds: Vec<Hold>) -> () ! alloc requires len(holds) > 0 { grow(inout vec_get::<Hold>(holds, 0).runs); }

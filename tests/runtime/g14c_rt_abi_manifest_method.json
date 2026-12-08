@@ -1,0 +1,2 @@
+{"backends": ["llvm"], "exit": 0, "stdout_lines": ["7"],
+ "abi_manifest_contains": ["\"name\": \"C__typed\", \"symbol\": \"pruv_abi_C__typed\", \"prototype\": \"i64 (", "\"typed_symbol\": \"pruv_abi_C__typed__typed\""]}

@@ -146,7 +146,8 @@ G10 runtime fixtures run with a fresh temporary working directory per row, for r
 Optional runtime json field "ll_contains": [strings] (llvm backend only) must each occur in
 the WHOLE generated .ll text (not just __pruv_body functions); "ll_absent" [strings] (G5 A3) must each be absent from it.
 G4 A3 spec.json fields (llvm backend only unless stated): "llvm_exports" [symbols] (required for every G4 project, expanded
-with typed variants for the Rust compiler), "bindings_contains" / "bindings_absent" [strings] (the generated Rust bindings), "llvm"
+with typed variants for the Rust compiler), "bindings_contains" / "bindings_absent" [strings] (the generated Rust bindings),
+"abi_manifest_contains" [strings] (GAPFIX-14c G: the --abi-manifest JSON of the llvm row), "llvm"
 {fields} (overrides top-level fields of the llvm rows), "lto_symbols_absent" [exact symbol names] (LG4b: under the
 ThinLTO host link only, `nm` of the binary must not list them, i.e. the entries were inlined), and an optional main_llvm.rs next to main.rs (the llvm host driver; flat samples: T_llvm.rs next to T.rs).
 tests/llvm_pending.txt (one repo-relative sample path per line, # comments): the llvm rows of the listed examples and
@@ -1524,6 +1525,9 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             ll = os.path.join(work, key + ".ll")
             gen = os.path.join(work, key + "_gen.rs")
             src = _g4().copy_project(pruv, os.path.join(work, "g4rt_" + key)) if proj else pruv
+            abi_json = os.path.join(work, key + ".abi.json")   # GAPFIX-14c G: "abi_manifest_contains"
+            if spec.get("abi_manifest_contains"):
+                xflags = xflags + ["--abi-manifest", abi_json]
             if hook_env:
                 c = subprocess.run(_driver().argv(src, ll, ["--rust-bindings", gen] + list(flags) + xflags, "llvm"),
                                    env=dict(os.environ, **hook_env),
@@ -1626,6 +1630,11 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             for s in spec.get("ll_absent") or []:   # G5 A3: strings that must not occur anywhere in the .ll
                 if s in ll_text:
                     problems.append("ll contains forbidden %r" % s)
+            if spec.get("abi_manifest_contains"):   # GAPFIX-14c G: the --abi-manifest text (one JSON line)
+                abi_text = open(abi_json).read() if os.path.exists(abi_json) else ""
+                for s in spec["abi_manifest_contains"]:
+                    if s not in abi_text:
+                        problems.append("abi manifest lacks %r" % s)
             if spec.get("bindings_contains") or spec.get("bindings_absent"):   # G4 A3: the generated Rust bindings (gen)
                 bind_text = open(gen).read()
                 for s in spec.get("bindings_contains") or []:

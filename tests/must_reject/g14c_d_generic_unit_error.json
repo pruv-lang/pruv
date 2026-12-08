@@ -1,0 +1,1 @@
+{"stage":"codegen","code":"unsupported_type","flags":["--backend","llvm","--emit","ll","--rust-bindings","/tmp/pruv_g14c_d_generic_unit_error_bindings.rs"]}

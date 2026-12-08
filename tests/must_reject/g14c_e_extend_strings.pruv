@@ -1,0 +1,2 @@
+// GAPFIX-14c stage E guard: vec_extend_from_slice of String elements stays out on both back ends (owned clone per element)
+pub fn joined(a: Vec<String>) -> Vec<String> ! alloc { let mut o: Vec<String> = vec_new::<String>(); vec_extend_from_slice::<String>(inout o, a); return move o; }

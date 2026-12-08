@@ -1,0 +1,4 @@
+// GAPFIX-14c F3 (GAPFIX7B-A4): the raw C entry checks a taken record in the R-6p-21 phases across its fields
+// (tags, descriptors, bools, UTF-8), so the first failure is the earliest phase, not the earliest field
+pub struct R { s: String, o: Option<bool>, b: bool }
+pub fn f(take r: R, w: Vec<String>) -> i64 { return len(w); }

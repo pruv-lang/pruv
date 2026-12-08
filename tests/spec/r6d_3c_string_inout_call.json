@@ -1,1 +1,1 @@
-{"gen_contains": ["begin(&mut col, t.prompt.as_str())", ".prompt }).as_str())", "begin(&mut col, s.as_str())", "begin(&mut p.col, p.prompt.as_str())"], "gen_absent": [".clone()", "to_string()"]}
+{"gen_contains": ["begin(&mut col, t.prompt.as_str())", "(*unsafe { (v).get_unchecked((0i64) as usize) }).prompt.as_str()", "begin(&mut col, s.as_str())", "begin(&mut p.col, p.prompt.as_str())"], "gen_absent": [".clone()", "to_string()"]}

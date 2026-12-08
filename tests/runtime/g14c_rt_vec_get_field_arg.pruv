@@ -1,0 +1,7 @@
+// GAPFIX-14c stage C (LMAPST-G2, LMAPUB-G1, LMAPUI-G3): a Vec field of a vec_get element passed to a Vec parameter
+pub struct Person { name: String, access: Vec<String> }
+pub struct Hold { session: String, runs: Vec<u64> }
+fn has_project(a: Vec<String>, p: str) -> bool { return len(a) > 0 && string_eq(vec_get::<String>(a, 0), p); }
+fn runs_without(runs: Vec<u64>, run: u64, inout found: bool) -> () { if len(runs) > 0 && vec_get::<u64>(runs, 0) == run { found = true; } }
+pub fn person_has(people: Vec<Person>, project: str) -> bool requires len(people) > 0 { return has_project(vec_get::<Person>(people, 0).access, project); }
+pub fn held(holds: Vec<Hold>, run: u64) -> bool requires len(holds) > 0 { let mut found: bool = false; runs_without(vec_get::<Hold>(holds, 0).runs, run, inout found); return found; }

@@ -64,6 +64,8 @@ pub struct Args {
     /// ll: always Some (default included), obj: only when given explicitly, None for the rest.
     pub bindings: Option<String>,
     pub owned_header: Option<String>,
+    /// GAPFIX-14c G: --abi-manifest PATH (LLVM ll or obj output only).
+    pub abi_manifest: Option<String>,
     /// The driver reads it once stage 7 (the Rust-source backend) arrives. For now it only keeps the validated path pair.
     pub also_llvm: Option<(String, String)>,
     /// obj/exe are always Some (default host). rs/ll only when --target was given (validated but not used).
@@ -80,7 +82,7 @@ pub fn usage_error(msg: &str) -> i32 {
 }
 
 // Option names and the number of values they take. The declaration order is also the order of argparse's abbreviation-ambiguity message.
-static OPTS: [(&str, usize); 21] = [
+static OPTS: [(&str, usize); 22] = [
     ("-o", 1),
     ("--no-verify", 0),
     ("--trust-callers", 0),
@@ -88,6 +90,7 @@ static OPTS: [(&str, usize); 21] = [
     ("--backend", 1),
     ("--rust-bindings", 1),
     ("--owned-header", 1),
+    ("--abi-manifest", 1),
     ("--infer", 0),
     ("--show-inferred", 0),
     ("--rust-extern", 1),
@@ -117,6 +120,7 @@ struct Raw {
     backend: Option<&'static str>,
     rust_bindings: Option<String>,
     owned_header: Option<String>,
+    abi_manifest: Option<String>,
     rust_extern: Vec<String>,
     rust_search: Vec<String>,
     libs: Vec<String>,
@@ -294,6 +298,7 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
         match name {
             "-o" => r.out = vals.pop(),
             "--owned-header" => r.owned_header = vals.pop(),
+            "--abi-manifest" => r.abi_manifest = vals.pop(),
             "--rust-bindings" => r.rust_bindings = vals.pop(),
             "--rust-extern" => r.rust_extern.extend(vals.pop()),
             "--rust-search" => r.rust_search.extend(vals.pop()),
@@ -619,6 +624,11 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         if outs.iter().any(|(_, p)| same_path(h, p)) { return Err("--owned-header requires a distinct output path".into()); }
         outs.push(("--owned-header", h));
     }
+    if let Some(h) = &r.abi_manifest {
+        if !matches!(kind, Kind::Ll | Kind::Obj) { return Err("--abi-manifest requires LLVM ll or obj output".into()); }
+        if outs.iter().any(|(_, p)| same_path(h, p)) { return Err("--abi-manifest requires a distinct output path".into()); }
+        outs.push(("--abi-manifest", h));
+    }
     for (label, p) in &outs {
         if same_path(&input, p) {
             return Err(format!("{label} path must differ from the input path"));
@@ -628,6 +638,14 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     if let Some(m) = &r.manifest {
         if same_path(m, &format!("{out}.foreign.json")) {
             return Err("--manifest path must differ from the output manifest path <out>.foreign.json".to_string());
+        }
+    }
+    // GAPFIX-14c G: the sidecar files must not overwrite the --manifest input or the <out>.foreign.json a later build
+    // removes as stale
+    for (label, side) in [("--owned-header", &r.owned_header), ("--abi-manifest", &r.abi_manifest)] {
+        let Some(side) = side else { continue };
+        if r.manifest.as_deref().is_some_and(|m| same_path(side, m)) || same_path(side, &format!("{out}.foreign.json")) {
+            return Err(format!("{label} path must differ from the --manifest path and <out>.foreign.json"));
         }
     }
     // G4b-2: the report must not overwrite the input or be overwritten by an output written after it
@@ -659,6 +677,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         budget,
         bindings,
         owned_header: r.owned_header,
+        abi_manifest: r.abi_manifest,
         also_llvm: r.also_llvm,
         target,
         cpu,
@@ -687,6 +706,19 @@ mod tests {
         assert_eq!(p(&["a.pruv", "-o", "x.ll", "--backend", "llvm"]).unwrap().kind, Kind::Ll);
         assert!(p(&["a.pruv", "-o", "x", "--backend", "rust", "--emit", "ll"]).is_err());
         assert!(p(&["a.pruv", "-o", "x", "--backend", "llvm", "--emit", "rs"]).is_err());
+    }
+
+    #[test]
+    fn abi_manifest_paths() {
+        let ok = p(&["a.pruv", "-o", "x.ll", "--backend", "llvm", "--abi-manifest", "m.json"]).unwrap();
+        assert_eq!(ok.abi_manifest.as_deref(), Some("m.json"));
+        assert!(p(&["a.pruv", "-o", "x.rs", "--abi-manifest", "m.json"]).is_err());
+        assert!(p(&["a.pruv", "-o", "x.ll", "--backend", "llvm", "--abi-manifest", "x.rs"]).is_err());
+        assert_eq!(p(&["a.pruv", "-o", "x.o", "--backend", "llvm", "--emit", "obj", "--manifest", "Cargo.toml",
+            "--abi-manifest", "Cargo.toml"]).unwrap_err(),
+            "--abi-manifest path must differ from the --manifest path and <out>.foreign.json");
+        assert!(p(&["a.pruv", "-o", "x.o", "--backend", "llvm", "--emit", "obj", "--abi-manifest", "x.o.foreign.json"]).is_err());
+        assert!(p(&["a.pruv", "-o", "x.o", "--backend", "llvm", "--emit", "obj", "--owned-header", "x.o.foreign.json"]).is_err());
     }
 
     #[test]
