@@ -141,6 +141,10 @@ def generate(seed, count):
         add('N', catalog=['a.queuing', 'a.sending', 'a.helper', 'b.queued', 'a.helpers'], raw=raw, max=3, kd=False)
     for raw in ('a.zzz', 'a.abz', 'a.ZZZ', 'A.zoo', 'a.zoo-zzz', 'a.zzzzz', 'a.ZZZZZ'):
         add('N', catalog=['a.zzz', 'a.zoo', 'a.zz', 'a.abz', 'a.ZZZ', 'a.ZZZZ', 'a.zzzz'], raw=raw, max=5, kd=False)
+    wide = ['a.abc-n%02d' % i for i in range(25)]
+    add('N', catalog=wide, raw='a.abc', max=25, kd=False)
+    add('N', catalog=wide, raw='a.abc-n', max=7, kd=False)
+    add('N', catalog=['a.abc-def%02d' % i if i % 2 == 0 else 'a.abc-xxx%02d' % i for i in range(26)], raw='a.abc-def', max=26, kd=False)
     for catalog in (['a.abcxx', 'a.abc😀'], ['a.abc😀', 'a.abcxx'], ['x.abc中中', 'x.abc😀', 'x.abcéé'], ['a.abc', 'a.abc😀', 'a.abcxx', 'a.abcx']):
         add('N', catalog=catalog, raw=catalog[0].split('.')[0] + '.abc', max=3, kd=True)
 

@@ -29,6 +29,7 @@ const javascript = stripTypeScriptTypes(readFileSync(source, 'utf8'), { mode: 's
 const specJavascript = javascript.split('\n').map(line => line.startsWith('const clip = ')
   ? 'const clip = (value, max) => { if (value.length <= max) return value; const cap = Math.max(0, max - 1); let out = ""; let units = 0; for (const ch of value) { if (units + ch.length > cap) break; out += ch; units += ch.length; } return out + "…"; };'
   : line).join('\n');
+if (specJavascript === javascript) throw new Error('KD swap of the clip line did not match');
 const load = async code => import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'));
 const api = await load(javascript);
 const specApi = await load(specJavascript);
