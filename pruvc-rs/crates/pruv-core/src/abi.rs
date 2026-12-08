@@ -2186,8 +2186,8 @@ mod tests {
             col: 1,
             name: "f".into(),
             params: vec![
-                Param { borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None },
-                Param { borrowed_keys: false, by_ref: false, name: "b".into(), ty: "bool".into(), refine: None, take: false, mode_pos: None },
+                Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None },
+                Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "b".into(), ty: "bool".into(), refine: None, take: false, mode_pos: None },
             ],
             ret: "bool".into(),
             effects: vec![],
@@ -2215,7 +2215,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: "option".into(),
             effects: vec![],
             requires: vec![],
@@ -2374,7 +2374,7 @@ mod tests {
     #[test]
     fn relaxed_vec_string_signature_has_no_raw_symbol() {
         // GAPFIX-1b: the raw `pruv_abi_f` of a signature only the relaxed rule accepts is not defined
-        let param = |name: &str, ty: &str, take: bool, inout: bool| Param { borrowed_keys: false, by_ref: false, name: name.into(), ty: ty.into(), refine: None, take, mode_pos: inout.then_some((0, 0)) };
+        let param = |name: &str, ty: &str, take: bool, inout: bool| Param { proof_read: false, borrowed_keys: false, by_ref: false, name: name.into(), ty: ty.into(), refine: None, take, mode_pos: inout.then_some((0, 0)) };
         let mut f = opt_fn();
         f.ret = "i64".into();
         let cases = [
@@ -2437,7 +2437,7 @@ mod tests {
     /// `inout a: [i64]` host entry returning `ret` (explicit mode)
     fn inout_arr_fn(ret: &str) -> Function {
         let mut f = opt_fn();
-        f.params = vec![Param { borrowed_keys: false, by_ref: false, name: "a".into(), ty: "array".into(), refine: None, take: false, mode_pos: Some((1, 1)) }];
+        f.params = vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "a".into(), ty: "array".into(), refine: None, take: false, mode_pos: Some((1, 1)) }];
         f.ret = ret.into();
         f
     }

@@ -1,0 +1,9 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 audit M2: a field read only by a ghost initialiser (erased before code generation) keeps its entry walk
+pub struct R { b: String, k: bool }
+pub fn f(rows: Vec<R>) -> i64 {
+  if len(rows) == 0 { return 0; }
+  ghost let n: i64 = len(vec_get::<R>(rows, 0).b);
+  assert n <= 1099511627776;
+  return 1;
+}

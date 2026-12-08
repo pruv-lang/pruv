@@ -48,7 +48,27 @@ impl Touch {
     pub(crate) fn is_all(&self) -> bool {
         matches!(self, Touch::All)
     }
+    /// Node count, stopping once it passes `cap`.
+    fn size(&self, cap: usize) -> usize {
+        match self {
+            Touch::All => 1,
+            Touch::Part(m) => {
+                let mut n = 1;
+                for t in m.values() {
+                    n += t.size(cap - n.min(cap));
+                    if n > cap {
+                        break;
+                    }
+                }
+                n
+            }
+        }
+    }
 }
+
+/// Audit M4: a summary larger than this many nodes counts as `All` (keeps the whole walk), so nested records that
+/// double at each level cannot make the analysis exponential.
+const TOUCH_CAP: usize = 64;
 
 struct Ctx<'a> {
     fns: HashMap<&'a str, &'a Function>,
@@ -93,7 +113,7 @@ fn user_root(cx: &Ctx<'_>, ty: &str) -> Option<(bool, String)> {
 fn plain_param<'a>(cx: &Ctx<'a>, fname: &str, pname: &str) -> Option<(&'a Function, &'a Param)> {
     let f = *cx.fns.get(fname)?;
     let p = f.params.iter().find(|p| p.name == pname)?;
-    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none()).then_some((f, p))
+    (f.foreign.is_none() && !f.trusted() && !p.take && p.mode_pos.is_none() && !p.proof_read).then_some((f, p))
 }
 
 fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
@@ -111,6 +131,7 @@ fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
         },
         None => Touch::All,
     };
+    let t = if t.size(TOUCH_CAP) > TOUCH_CAP { Touch::All } else { t };
     cx.busy.remove(&key);
     cx.memo.insert(key, t.clone());
     t
@@ -282,6 +303,111 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch
     touch
 }
 
+/// GAPFIX-12 audit M1/M2: before proof-only code is erased (ghost lets, proved lemma calls) and before mono drops
+/// `decreases`, mark every parameter that a contract, `decreases`, `cost`, loop invariant, assertion, ghost let or
+/// lemma call mentions, directly or through a match binder over it. A marked parameter keeps its whole entry walk.
+/// `len(q)` of a vector parameter itself is exempt: the outer O(1) length check always stays. A local that executed
+/// code binds (let, assignment, map loop) needs no tracking: the scan below already counts every path executed code
+/// reads to compute it (a let of a whole element or a rebinding reads everything); only a match binder can be used by
+/// proof code alone while the scan sees the match as tag-only.
+pub fn mark_proof_reads(prog: &mut Program) {
+    let lemmas: HashSet<String> = prog.functions.iter().filter(|f| f.lemma).map(|f| f.name.clone()).collect();
+    for f in prog.functions.iter_mut() {
+        let vec_params: HashSet<String> = f.params.iter().filter(|p| p.ty.starts_with("vec<")).map(|p| p.name.clone()).collect();
+        let mut proof: Vec<&Expr> = f.requires.iter().chain(&f.ensures).chain(f.decreases.iter()).chain(f.cost.iter()).collect();
+        let mut binds: Vec<(Vec<String>, &Expr)> = Vec::new();
+        proof_parts(&f.body, &lemmas, &mut proof, &mut binds);
+        let mut named: HashSet<String> = HashSet::new();
+        for e in &proof {
+            proof_names(e, &vec_params, &mut named);
+        }
+        let flags: Vec<bool> = f.params.iter().map(|p| {
+            let mut derived: HashSet<String> = HashSet::from([p.name.clone()]);
+            loop {
+                let before = derived.len();
+                for (targets, src) in &binds {
+                    let mut names = HashSet::new();
+                    proof_names(src, &HashSet::new(), &mut names);
+                    if names.iter().any(|n| derived.contains(n)) {
+                        derived.extend(targets.iter().cloned());
+                    }
+                }
+                if derived.len() == before {
+                    break;
+                }
+            }
+            derived.iter().any(|n| named.contains(n))
+        }).collect();
+        for (p, flag) in f.params.iter_mut().zip(flags) {
+            p.proof_read |= flag;
+        }
+    }
+}
+
+fn proof_parts<'a>(stmts: &'a [Stmt], lemmas: &HashSet<String>, proof: &mut Vec<&'a Expr>, binds: &mut Vec<(Vec<String>, &'a Expr)>) {
+    for s in stmts {
+        match s {
+            Stmt::Let(l) => {
+                if l.ghost {
+                    proof.push(&l.value);
+                }
+            }
+            Stmt::Assert(a) => proof.push(&a.cond),
+            Stmt::ExprStmt(x) => {
+                if matches!(&x.expr, Expr::Call(c) if lemmas.contains(&c.name)) {
+                    proof.push(&x.expr);
+                }
+            }
+            Stmt::If(i) => {
+                proof_parts(&i.then, lemmas, proof, binds);
+                proof_parts(&i.els, lemmas, proof, binds);
+            }
+            Stmt::While(w) => {
+                proof.extend(w.invariants.iter());
+                proof.push(&w.decreases);
+                proof_parts(&w.body, lemmas, proof, binds);
+            }
+            Stmt::ForMap(w) => {
+                proof.extend(w.invariants.iter());
+                proof_parts(&w.body, lemmas, proof, binds);
+            }
+            Stmt::Match(m) => {
+                for arm in &m.arms {
+                    binds.push((arm.binders.clone(), &m.scrutinee));
+                    proof_parts(&arm.body, lemmas, proof, binds);
+                }
+                proof_parts(&m.els, lemmas, proof, binds);
+            }
+            _ => {}
+        }
+    }
+}
+
+/// The variable names `e` mentions, except a `len(v)` of a vector parameter in `exempt`.
+fn proof_names(e: &Expr, exempt: &HashSet<String>, out: &mut HashSet<String>) {
+    let mut nodes = Vec::new();
+    ex(e, &mut nodes);
+    let mut skip: HashSet<*const Expr> = HashSet::new();
+    for n in &nodes {
+        if let Expr::Call(c) = n {
+            if c.name == "len" && c.args.len() == 1 && matches!(&c.args[0], Expr::Var(v) if exempt.contains(&v.name)) {
+                skip.insert(&c.args[0] as *const Expr);
+            }
+        }
+    }
+    for n in nodes {
+        match n {
+            Expr::Var(v) if !skip.contains(&(n as *const Expr)) => {
+                out.insert(v.name.clone());
+            }
+            Expr::Move(v) => {
+                out.insert(v.name.clone());
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Every expression of `e` in pre-order (as `foreign_shim::walk_expr`, keeping the borrow).
 fn ex<'a>(e: &'a Expr, out: &mut Vec<&'a Expr>) {
     out.push(e);
@@ -361,5 +487,37 @@ fn st<'a>(stmts: &'a [Stmt], out: &mut Vec<&'a Expr>) {
                 st(&m.els, out);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Audit M4: records that double at each level (R30 has 2^30 paths) and functions that read both halves. Without
+    /// the node cap the summaries are exponential; with it every over-cap sub-summary counts as read and the analysis is quick.
+    /// (Entry types are only one record level deep today, so this shape is reached through the analysis directly.)
+    #[test]
+    fn doubling_records_hit_the_cap() {
+        let n = 30;
+        let mut src = String::from("pub struct R0 { s: String, k: bool }\nfn g0(x: R0) -> bool { return x.k; }\n");
+        for i in 1..=n {
+            src += &format!("pub struct R{i} {{ left: R{p}, right: R{p} }}\n", p = i - 1);
+            src += &format!("fn g{i}(x: R{i}) -> bool {{ if g{p}(x.left) {{ return true; }} return g{p}(x.right); }}\n", p = i - 1);
+        }
+        src += &format!("pub fn top(x: R{n}) -> bool {{ return g{n}(x); }}\n");
+        let prog = crate::parser::parse_source(&src).expect("parses");
+        let table = crate::emit_common::make_type_table(&prog);
+        let entries: HashSet<String> = HashSet::from(["top".to_string()]);
+        let start = std::time::Instant::now();
+        let touch = entry_touch(&prog, &entries, &table, &|_| false);
+        assert!(start.elapsed() < std::time::Duration::from_secs(5), "took {:?}", start.elapsed());
+        // the doubled halves are over the cap, so each is read whole (full walk); never an exponential summary
+        let t = touch.get(&("top".to_string(), "x".to_string())).cloned().unwrap_or(Touch::All);
+        assert!(t.is_all() || t.field("left").is_some_and(Touch::is_all) && t.field("right").is_some_and(Touch::is_all), "{t:?}");
+        // a small shape below the cap still gets a summary
+        let small = crate::parser::parse_source("pub struct R0 { s: String, k: bool }\npub fn top(x: R0) -> bool { return x.k; }\n").unwrap();
+        let t2 = entry_touch(&small, &entries, &crate::emit_common::make_type_table(&small), &|_| false);
+        assert!(t2.get(&("top".to_string(), "x".to_string())).is_some_and(|t| t.field("s").is_none()));
     }
 }

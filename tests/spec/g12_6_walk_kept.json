@@ -1,2 +1,3 @@
-{"gen_contains": ["for pruv_elem in rows.iter() { if (pruv_elem.s.len() as u64) > (1u64 << 40) { panic!(\"pruv: invalid representation: {} (str length)\", pruv_elem.s.len()); } }", "if (pruv_elem.t.len() as u64) > (1u64 << 40)"],
- "run": {"backends": ["rust"], "exit": 0, "stdout_lines": ["true 2 false"]}}
+{"gen_contains": ["for pruv_elem in rows.iter() { if (pruv_elem.s.len() as u64) > (1u64 << 40) { panic!(\"pruv: invalid representation: {} (str length)\", pruv_elem.s.len()); } }"],
+ "gen_absent": ["pruv_elem.t.len()"],
+ "run": {"backends": ["rust"], "exit": 0, "stdout_lines": ["true"]}}

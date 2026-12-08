@@ -1,0 +1,4 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 audit M1: a field read only by the decreases measure keeps its entry walk (the 2^40 bound proves it >= 0)
+pub struct R { b: String, k: bool }
+pub fn f(r: R, pad: Vec<i64>) -> i64 decreases 1099511627776 - len(r.b) { return 0; }

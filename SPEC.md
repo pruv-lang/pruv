@@ -2141,7 +2141,9 @@ fn tree_count(t: Tree) -> i64
   The same full-word reading holds for the `u64` / `usize` fields of a record that is the payload of an `Option<S>` entry
   result on LLVM (GAPFIX-12 item 5, GAPFIX11-D5: `-> Option<AB{ahead: u64, behind: u64}>` takes the `Option<AB{i64, i64}>`
   word layout and the binding converts with `as`); any other narrow field still stops with `codegen/small_int_unsupported`.
-  Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv).
+  The record as an `Option<S>` *parameter* is not covered and keeps the stop (audit M3).
+  Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv),
+  [Option<AB> parameter, llvm](tests/spec/g12_5_opt_record_param_reject.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -2592,14 +2594,23 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   foreign) function reads what that parameter reads (a call cycle reads everything). Any other mention reads the
   whole value: a let binding, a return, a comparison of a whole element, a pass to a `take` / `inout` / trusted
   parameter, a rebinding of the name, and every mention inside `requires` / `ensures` / loop invariants / `decreases` /
-  `assert` other than `len(p)`. A read path keeps today's walk; the vector length check stays. `--no-verify` output,
+  `assert` other than `len(p)`. Proof-only code is read before it is erased (audit M1/M2): when the function header's
+  `requires` / `ensures` / `decreases` / `cost`, a loop invariant or measure, an `assert`, a `ghost let` initialiser or
+  the argument of a `lemma` call mentions `p` or a local bound from `p` (let, assignment, match binder, map loop),
+  other than `len(p)` of a vector parameter, the whole of `p` counts as read, in that function and in every caller that
+  passes to it. A summary larger than 64 nodes also counts as read (audit M4: records that double at each level stay
+  linear to analyse). A read path keeps today's walk; the vector length check stays. `--no-verify` output,
   LLVM entries (whose typed record vectors already skip the element walk) and `take` / `inout` parameters are unchanged.
   Why this is sound: a buffer no executed operation reads cannot change any result or any branch; the verifier still
   assumes the bound on every path ([verify/overflow](tests/spec/g12_6_read_field_unbounded.pruv) stays), and
   every path that some operation or contract reads is still checked before the body runs. Equality-only and
   read-site checks for fields (the R-6f-9 / R-6f-9a analogues) are not part of this rule.
   Tests: [unread fields](tests/spec/g12_6_unread_fields.pruv), [unused payload](tests/spec/g12_6_unused_payload.pruv),
-  [len-read field](tests/spec/g12_6_len_read_field.pruv), [walk kept](tests/spec/g12_6_walk_kept.pruv).
+  [len-read field](tests/spec/g12_6_len_read_field.pruv), [walk kept](tests/spec/g12_6_walk_kept.pruv),
+  [take keeps every field](tests/spec/g12_6_walk_kept_take.pruv), walk kept for a read only in
+  [decreases](tests/spec/g12_6_kept_decreases.pruv), [cost](tests/spec/g12_6_kept_cost.pruv),
+  [a ghost initialiser](tests/spec/g12_6_kept_ghost.pruv), [an erased lemma argument](tests/spec/g12_6_kept_lemma.pruv);
+  node cap: unit test `elem_touch::tests::doubling_records_hit_the_cap`.
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view

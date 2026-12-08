@@ -588,6 +588,9 @@ pub struct Param {
     pub by_ref: bool,
     /// Read table parameter with borrowed text keys (checker type has owned keys).
     pub borrowed_keys: bool,
+    /// GAPFIX-12 R-6f-9b: set before proof-only code is erased when a contract, `decreases`, `cost`, ghost statement,
+    /// assertion or lemma call of this function mentions the parameter (its entry walk then stays whole)
+    pub proof_read: bool,
 }
 
 /// G6 A0: the declaration data of a `trusted rust fn` (Python `Function.foreign`): the Rust path and the
