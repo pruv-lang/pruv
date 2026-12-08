@@ -1,0 +1,836 @@
+// LMAP-TZ: the decision half of Lair 5144fa1c7 src/backend/project-relocate/commit.ts (inside records, the worktree path
+// map, settings / archive conflicts, repair groups, the session id union, rule-target remap, the failure and recovery
+// tables), ported from hand/relocommit.rs with the same structure. The host keeps every fs call, the job record I/O, deps.*,
+// vault.*, repairWorktrees, the WireError texts, the memory switch, Date.now and the running flag.
+// is_sep .. within_path / map_path are bench/l3/relocrows' functions and `within` / `copy_text` are bench/l3/relocblock's,
+// copied unchanged; byte / byte_len are bench/l3/riskgate's.
+
+// ------------------------------------------------------------------ shared separator rule (later file pieces reuse it)
+// Path separator of one OS: '/' everywhere, '\' too on Windows.
+pub fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// ------------------------------------------------------------------ node:path posix, the parts map.ts uses
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
+fn resolve_abs(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, false, inout lo, inout hi);
+  let out: String = string_from("/");
+  return push_spans(move out, p, lo, hi);
+}
+
+// posix.normalize.
+fn normalize(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 2
+{
+  if len(p) == 0 {
+    return string_from(".");
+  }
+  let abs: bool = p[0] == 47;
+  let trailing: bool = p[len(p) - 1] == 47;
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, !abs, inout lo, inout hi);
+  if len(lo) == 0 {
+    if abs {
+      return string_from("/");
+    }
+    if trailing {
+      return string_from("./");
+    }
+    return string_from(".");
+  }
+  let mut out: String = string_new();
+  if abs {
+    out = string_from("/");
+  }
+  out = push_spans(move out, p, lo, hi);
+  if trailing {
+    out = string_push_str(move out, "/");
+  }
+  return move out;
+}
+
+// posix.join(to, part) for a non-empty part.
+fn join(to: str, part: str) -> String ! alloc
+  requires len(to) <= 1000000 && len(part) <= 2000000
+{
+  if len(to) == 0 {
+    return normalize(part);
+  }
+  let mut joined: String = string_from(to);
+  joined = string_push_str(move joined, "/");
+  joined = string_push_str(move joined, part);
+  return normalize(string_to_str(joined));
+}
+
+// ------------------------------------------------------------------ project-relocate/map.ts createPathMap (posix)
+// Where path moves when the project folder `from` moves to `to`; a path outside `from` stays as it is.
+// A `from` that is not absolute would resolve against process.cwd(); the port keeps the path (KD-1).
+pub fn map_path(from: str, to: str, path: str) -> String ! alloc
+  requires len(from) <= 1000000 && len(to) <= 1000000 && len(path) <= 1000000
+  ensures len(path) == 0 || path[0] != 47 ==> len(result) == len(path)
+{
+  if len(path) == 0 || path[0] != 47 || len(from) == 0 || from[0] != 47 {
+    return string_from(path);
+  }
+  let rf: String = resolve_abs(from);
+  let rp: String = resolve_abs(path);
+  let a: str = string_to_str(rf);
+  let b: str = string_to_str(rp);
+  if len(a) == len(b) && eq_range(a, 0, b, 0, len(a)) {
+    return string_from(to);
+  }
+  // withinKey: b starts with a + '/' (a itself when it is the root).
+  let mut start: i64 = len(a) + 1;
+  if len(a) == 1 {
+    start = 1;
+  }
+  if len(b) < start || (len(a) > 1 && (!eq_range(a, 0, b, 0, len(a)) || b[len(a)] != 47)) {
+    return string_from(path);
+  }
+  // escapes(): a part starting "..\" counts as leaving the folder on posix too (accident kept, KD-2).
+  if len(b) >= start + 3 && b[start] == 46 && b[start + 1] == 46 && b[start + 2] == 92 {
+    return string_from(path);
+  }
+  if !is_char_boundary(b, start) {
+    return string_from(path);
+  }
+  return join(to, subview(b, start, len(b)));
+}
+
+
+// ------------------------------------------------------------------ path-compare.ts withinPath (posix, allowSame)
+// withinKey(rootKey, pathKey, true, posix) (bench/l3/pathcmp within_key, the posix arm).
+fn within_key(r: str, p: str) -> bool
+  ensures (len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> result
+  ensures result && !(len(r) == len(p) && (forall k in 0..len(r): r[k] == p[k])) ==> len(r) < len(p)
+{
+  if string_eq(r, p) {
+    return true;
+  }
+  let n: i64 = len(r);
+  if n > 0 && r[n - 1] == 47 {
+    return n <= len(p) && eq_range(p, 0, r, 0, n);
+  }
+  return n < len(p) && eq_range(p, 0, r, 0, n) && p[n] == 47;
+}
+
+// withinPath(from, key) on posix. A relative or empty side would resolve against process.cwd(); the port says
+// "not inside" (KD-1, the same rule as map_path's KD-1).
+fn within_path(from: str, key: str) -> bool ! alloc
+  requires len(from) <= 1000000 && len(key) <= 1000000
+  ensures (len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47) ==> !result
+{
+  if len(from) == 0 || from[0] != 47 || len(key) == 0 || key[0] != 47 {
+    return false;
+  }
+  let rf: String = resolve_abs(from);
+  let rk: String = resolve_abs(key);
+  return within_key(string_to_str(rf), string_to_str(rk));
+}
+
+
+// ------------------------------------------------------------------ scope.ts (back part)
+// A path over 1 MB counts as outside (map_path's bound, relocrows README G1); the hand fn does the same.
+fn within(from: str, key: str) -> bool ! alloc
+{
+  return len(from) <= 1000000 && len(key) <= 1000000 && within_path(from, key);
+}
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{ return string_from(s); }
+
+// ------------------------------------------------------------------ commit.ts
+fn has_text(v: Vec<String>, s: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(v)
+    invariant i <= len(v)
+    decreases len(v) - i
+  {
+    if string_eq(vec_get::<String>(v, i), s) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn push_text(take out: Vec<String>, s: str) -> Vec<String> ! alloc {
+  if len(out) >= 1099511627775 {
+    return move out;
+  }
+  return vec_push::<String>(move out, copy_text(s));
+}
+
+fn push_index(take out: Vec<usize>, i: usize) -> Vec<usize> ! alloc {
+  if len(out) >= 1099511627775 {
+    return move out;
+  }
+  return vec_push::<usize>(move out, i);
+}
+
+// A path over 1 MB counts as outside / stays as it is (map_path's bound, relocrows README G1; README KD-4).
+fn mapped(from: str, to: str, path: str) -> String ! alloc {
+  if len(from) > 1000000 || len(to) > 1000000 || len(path) > 1000000 {
+    return string_from(path);
+  }
+  return map_path(from, to, path);
+}
+
+fn mapped_opt(from: str, to: str, path: Option<String>) -> Option<String> ! alloc {
+  match path {
+    Some(p) => { return Some(mapped(from, to, p)); },
+    None => { return None; },
+  }
+}
+
+fn within_opt(from: str, path: Option<String>) -> bool ! alloc {
+  match path {
+    Some(p) => { return within(from, p); },
+    None => { return false; },
+  }
+}
+
+pub enum WtKind { Worktree, Copy }
+
+// One worktree record with the fields commit reads; `removed` is `stage === 'removed'` (liveWorktree, bench/l3/relocscope).
+pub struct WtRec {
+  source_root: String, dir: String, prep_root: Option<String>, managed_dir: Option<String>, removed: bool, kind: WtKind,
+  session_ids: Vec<String>, manifest_file: Option<String>, backup_dir: Option<String>, log_file: Option<String>
+}
+
+pub struct WtMapped {
+  source_root: String, dir: String, prep_root: Option<String>, managed_dir: Option<String>, manifest_file: Option<String>,
+  backup_dir: Option<String>, log_file: Option<String>
+}
+
+fn live(record: WtRec) -> bool {
+  return !record.removed;
+}
+
+fn inside(from: str, record: WtRec) -> bool ! alloc {
+  return within(from, record.source_root) || within(from, record.dir) || within_opt(from, record.prep_root)
+    || within_opt(from, record.managed_dir);
+}
+
+pub struct Inside { records: Vec<usize>, hold: Vec<String> }
+
+// `deps.worktreeRecords().filter(inside)` and the hold list: from, to, then the dirs of the live inside records.
+pub fn inside_records(from: str, to: str, records: Vec<WtRec>) -> Inside ! alloc {
+  let mut picked: Vec<usize> = vec_new::<usize>();
+  let mut hold: Vec<String> = vec_new::<String>();
+  hold = push_text(move hold, from);
+  hold = push_text(move hold, to);
+  let mut i: usize = 0;
+  while i < len(records)
+    invariant i <= len(records)
+    decreases len(records) - i
+  {
+    if inside(from, vec_get::<WtRec>(records, i)) {
+      picked = push_index(move picked, i);
+      if live(vec_get::<WtRec>(records, i)) {
+        hold = push_text(move hold, vec_get::<WtRec>(records, i).dir);
+      }
+    }
+    i = i + 1;
+  }
+  return Inside { records: move picked, hold: move hold };
+}
+
+fn map_record(from: str, to: str, record: WtRec) -> WtMapped ! alloc {
+  return WtMapped {
+    source_root: mapped(from, to, record.source_root),
+    dir: mapped(from, to, record.dir),
+    prep_root: mapped_opt(from, to, record.prep_root),
+    managed_dir: mapped_opt(from, to, record.managed_dir),
+    manifest_file: mapped_opt(from, to, record.manifest_file),
+    backup_dir: mapped_opt(from, to, record.backup_dir),
+    log_file: mapped_opt(from, to, record.log_file)
+  };
+}
+
+// `mapWorktree` for the picked records: every path through the map, an absent optional path stays absent.
+pub fn map_worktrees(from: str, to: str, records: Vec<WtRec>, picked: Vec<usize>) -> Vec<WtMapped> ! alloc {
+  let mut out: Vec<WtMapped> = vec_new::<WtMapped>();
+  let mut k: usize = 0;
+  while k < len(picked)
+    invariant k <= len(picked)
+    decreases len(picked) - k
+  {
+    let i: usize = vec_get::<usize>(picked, k);
+    if i < len(records) && len(out) < 1099511627775 {
+      out = vec_push::<WtMapped>(move out, map_record(from, to, vec_get::<WtRec>(records, i)));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// The settings-key conflict: some key inside `from` moves to a different key that another key already holds (samePath on
+// linux is byte equality; the quadratic scan of Lair is kept, the mapped key is computed once per key).
+pub fn settings_conflict(from: str, to: str, keys: Vec<String>) -> bool ! alloc {
+  let mut k: usize = 0;
+  while k < len(keys)
+    invariant k <= len(keys)
+    decreases len(keys) - k
+  {
+    if within(from, vec_get::<String>(keys, k)) {
+      let moved: String = mapped(from, to, vec_get::<String>(keys, k));
+      if !string_eq(moved, vec_get::<String>(keys, k)) && has_text(keys, moved) {
+        return true;
+      }
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+pub struct Move { from_dir: String, to_dir: String, on_disk: bool, conflict: bool }
+pub struct Picked { conflict: bool, keep: Vec<usize> }
+
+// The first archive pick: any conflict rejects; else the moves that exist on disk become the job's archives.
+pub fn first_archives(moves: Vec<Move>) -> Picked ! alloc {
+  let mut keep: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(moves)
+    invariant i <= len(moves)
+    decreases len(moves) - i
+  {
+    if vec_get::<Move>(moves, i).conflict {
+      return Picked { conflict: true, keep: vec_new::<usize>() };
+    }
+    if vec_get::<Move>(moves, i).on_disk {
+      keep = push_index(move keep, i);
+    }
+    i = i + 1;
+  }
+  return Picked { conflict: false, keep: move keep };
+}
+
+fn kept_from(again: Vec<Move>, keep: Vec<usize>, dir: str) -> bool {
+  let mut k: usize = 0;
+  while k < len(keep)
+    invariant k <= len(keep)
+    decreases len(keep) - k
+  {
+    let at: usize = vec_get::<usize>(keep, k);
+    if at < len(again) && string_eq(vec_get::<Move>(again, at).from_dir, dir) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// The archive merge after quiesce: any conflict rejects; else the existing moves whose old dir is not yet in the job
+// (nor kept earlier in this pass) are appended in order.
+pub fn merge_archives(job_from: Vec<String>, again: Vec<Move>) -> Picked ! alloc {
+  let mut c: usize = 0;
+  while c < len(again)
+    invariant c <= len(again)
+    decreases len(again) - c
+  {
+    if vec_get::<Move>(again, c).conflict {
+      return Picked { conflict: true, keep: vec_new::<usize>() };
+    }
+    c = c + 1;
+  }
+  let mut keep: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(again)
+    invariant i <= len(again)
+    decreases len(again) - i
+  {
+    if vec_get::<Move>(again, i).on_disk {
+      let known: bool = has_text(job_from, vec_get::<Move>(again, i).from_dir) || kept_from(again, keep, vec_get::<Move>(again, i).from_dir);
+      if !known {
+        keep = push_index(move keep, i);
+      }
+    }
+    i = i + 1;
+  }
+  return Picked { conflict: false, keep: move keep };
+}
+
+pub struct Unman { root: String, path: String }
+pub struct Repo { source_root: String, worktree_dirs: Vec<String> }
+pub struct Repos { repos: Vec<Repo>, repair_ran: bool }
+
+// Index of the repo group of `source_root` (samePath = byte equality), added when new.
+fn repo_of(inout roots: Vec<String>, source_root: str) -> usize ! alloc {
+  let mut i: usize = 0;
+  while i < len(roots)
+    invariant i <= len(roots)
+    decreases len(roots) - i
+  {
+    if string_eq(vec_get::<String>(roots, i), source_root) {
+      return i;
+    }
+    i = i + 1;
+  }
+  if len(roots) < 1099511627775 {
+    roots = vec_push::<String>(move roots, copy_text(source_root));
+  }
+  let n: usize = len(roots);
+  if n == 0 {
+    return 0;
+  }
+  return n - 1;
+}
+
+fn holds_dir(owners: Vec<usize>, dirs: Vec<String>, owner: usize, dir: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(dirs) && i < len(owners)
+    invariant i <= len(dirs) && i <= len(owners)
+    decreases len(dirs) - i
+  {
+    if vec_get::<usize>(owners, i) == owner && string_eq(vec_get::<String>(dirs, i), dir) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Adds `dir` to group `owner` unless that group already holds it.
+fn add_dir(inout owners: Vec<usize>, inout dirs: Vec<String>, owner: usize, dir: str) -> () ! alloc {
+  if holds_dir(owners, dirs, owner, dir) {
+    return;
+  }
+  if len(owners) < 1099511627775 && len(dirs) < 1099511627775 {
+    owners = vec_push::<usize>(move owners, owner);
+    dirs = vec_push::<String>(move dirs, copy_text(dir));
+  }
+}
+
+// The repair groups: live 'worktree' records among the picked ones (mapped), then the unmanaged worktrees under their
+// own root, grouped by source root in first-seen order. The groups are built in two passes (roots, then the dirs per
+// root) because a record in a Vec cannot be changed in place (MAIN-RI1).
+pub fn repair_groups(from: str, to: str, records: Vec<WtRec>, picked: Vec<usize>, unmanaged: Vec<Unman>) -> Repos ! alloc {
+  let mut roots: Vec<String> = vec_new::<String>();
+  let mut owners: Vec<usize> = vec_new::<usize>();
+  let mut dirs: Vec<String> = vec_new::<String>();
+  let mut k: usize = 0;
+  while k < len(picked)
+    invariant k <= len(picked)
+    decreases len(picked) - k
+  {
+    let i: usize = vec_get::<usize>(picked, k);
+    if i < len(records) && live(vec_get::<WtRec>(records, i)) && vec_get::<WtRec>(records, i).kind == WtKind::Worktree {
+      let root: String = mapped(from, to, vec_get::<WtRec>(records, i).source_root);
+      let owner: usize = repo_of(inout roots, string_to_str(root));
+      let dir: String = mapped(from, to, vec_get::<WtRec>(records, i).dir);
+      add_dir(inout owners, inout dirs, owner, string_to_str(dir));
+    }
+    k = k + 1;
+  }
+  let mut u: usize = 0;
+  while u < len(unmanaged)
+    invariant u <= len(unmanaged)
+    decreases len(unmanaged) - u
+  {
+    let owner: usize = repo_of(inout roots, vec_get::<Unman>(unmanaged, u).root);
+    let dir: String = mapped(from, to, vec_get::<Unman>(unmanaged, u).path);
+    add_dir(inout owners, inout dirs, owner, string_to_str(dir));
+    u = u + 1;
+  }
+  let mut repos: Vec<Repo> = vec_new::<Repo>();
+  let mut r: usize = 0;
+  while r < len(roots)
+    invariant r <= len(roots)
+    decreases len(roots) - r
+  {
+    let mut worktree_dirs: Vec<String> = vec_new::<String>();
+    let mut d: usize = 0;
+    while d < len(dirs) && d < len(owners)
+      invariant d <= len(dirs) && d <= len(owners)
+      decreases len(dirs) - d
+    {
+      if vec_get::<usize>(owners, d) == r {
+        worktree_dirs = push_text(move worktree_dirs, vec_get::<String>(dirs, d));
+      }
+      d = d + 1;
+    }
+    if len(repos) < 1099511627775 {
+      repos = vec_push::<Repo>(move repos, Repo { source_root: copy_text(vec_get::<String>(roots, r)), worktree_dirs: move worktree_dirs });
+    }
+    r = r + 1;
+  }
+  return Repos { repos: move repos, repair_ran: len(dirs) > 0 };
+}
+
+fn is_blank(b: u8) -> bool {
+  return b == 32 || b == 9 || b == 10 || b == 11 || b == 12 || b == 13;
+}
+
+fn byte_len(s: str) -> usize
+  ensures result == len(s)
+{
+  return usize(len(s));
+}
+
+fn byte(s: str, i: usize) -> u8
+  requires i < len(s)
+{
+  return u8(s[i]);
+}
+
+// The repair output cut: `out.trim().slice(0, 500)` in UTF-16 units. The trim is ASCII whitespace (README KD-3) and a
+// character that would straddle unit 500 is dropped whole (KD-5).
+pub fn repair_out(out: str) -> String ! alloc {
+  let n: usize = byte_len(out);
+  let mut lo: usize = 0;
+  let mut hi: usize = n;
+  while lo < hi && is_blank(byte(out, lo))
+    invariant lo <= hi && hi <= n
+    decreases hi - lo
+  {
+    lo = lo + 1;
+  }
+  while hi > lo && is_blank(byte(out, hi - 1))
+    invariant lo <= hi && hi <= n
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  let mut at: usize = lo;
+  let mut units: usize = 0;
+  while at < hi
+    invariant lo <= at && at <= hi && units <= 500
+    decreases hi - at
+  {
+    let lead: u8 = byte(out, at);
+    let mut step: usize = 4;
+    let mut width: usize = 2;
+    if lead < 128 {
+      step = 1;
+      width = 1;
+    } else if lead < 224 {
+      step = 2;
+      width = 1;
+    } else if lead < 240 {
+      step = 3;
+      width = 1;
+    }
+    if units + width > 500 || step > hi - at {
+      break;
+    }
+    units = units + width;
+    at = at + step;
+  }
+  if is_char_boundary(out, i64(lo)) && is_char_boundary(out, i64(at)) {
+    return copy_text(subview(out, lo, at));
+  }
+  return string_new();
+}
+
+fn add_ids(take out: Vec<String>, record: WtRec) -> Vec<String> ! alloc {
+  let mut o: Vec<String> = move out;
+  let mut j: usize = 0;
+  while j < len(record.session_ids)
+    invariant j <= len(record.session_ids)
+    decreases len(record.session_ids) - j
+  {
+    o = push_text(move o, vec_get::<String>(record.session_ids, j));
+    j = j + 1;
+  }
+  return move o;
+}
+
+// The session id union: the plan's ids, then the picked records' session ids, first seen. The ids are gathered flat first
+// (a text inside a record in a Vec cannot be a borrowed set key), then the first-seen ones are copied out.
+pub fn session_union(plan_ids: Vec<String>, records: Vec<WtRec>, picked: Vec<usize>) -> Vec<String> ! alloc {
+  let mut flat: Vec<String> = vec_new::<String>();
+  let mut p: usize = 0;
+  while p < len(plan_ids)
+    invariant p <= len(plan_ids)
+    decreases len(plan_ids) - p
+  {
+    flat = push_text(move flat, vec_get::<String>(plan_ids, p));
+    p = p + 1;
+  }
+  let mut k: usize = 0;
+  while k < len(picked)
+    invariant k <= len(picked)
+    decreases len(picked) - k
+  {
+    let i: usize = vec_get::<usize>(picked, k);
+    if i < len(records) {
+      flat = add_ids(move flat, vec_get::<WtRec>(records, i));
+    }
+    k = k + 1;
+  }
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut n: usize = 0;
+  while n < len(flat)
+    invariant n <= len(flat)
+    decreases len(flat) - n
+  {
+    if len(seen) < 1099511627775 {
+      if set_insert::<ref str>(inout seen, vec_get::<String>(flat, n)) {
+        out = push_text(move out, vec_get::<String>(flat, n));
+      }
+    }
+    n = n + 1;
+  }
+  return move out;
+}
+
+pub struct FolderRow { path: Option<String> }
+
+fn folder_within(from: str, row: FolderRow) -> bool ! alloc {
+  return within_opt(from, row.path);
+}
+
+// The session folders inside `from`: rows with a path within it.
+pub fn folders_within(from: str, folders: Vec<FolderRow>) -> Vec<usize> ! alloc {
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < len(folders)
+    invariant i <= len(folders)
+    decreases len(folders) - i
+  {
+    if folder_within(from, vec_get::<FolderRow>(folders, i)) {
+      out = push_index(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub struct Remap { changed: bool, keys: Vec<String>, sources: Vec<usize> }
+
+fn find_text(v: Vec<String>, s: str) -> Option<usize> {
+  let mut i: usize = 0;
+  while i < len(v)
+    invariant i <= len(v)
+    decreases len(v) - i
+  {
+    if string_eq(vec_get::<String>(v, i), s) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// The rule-target remap: only when some key maps to a different key, then the mapped keys in first-seen order. Two keys that
+// map to one key collapse like Object.fromEntries: the first position stays and the last input key's value wins, so
+// `sources[k]` is the index of the input key whose value the output key k carries (README KD-6).
+pub fn rule_targets(from: str, to: str, keys: Vec<String>) -> Remap ! alloc {
+  let mut moved: Vec<String> = vec_new::<String>();
+  let mut sources: Vec<usize> = vec_new::<usize>();
+  let mut changed: bool = false;
+  let mut k: usize = 0;
+  while k < len(keys)
+    invariant k <= len(keys) && len(moved) == len(sources)
+    decreases len(keys) - k
+  {
+    let next: String = mapped(from, to, vec_get::<String>(keys, k));
+    if !string_eq(next, vec_get::<String>(keys, k)) {
+      changed = true;
+    }
+    match find_text(moved, string_to_str(next)) {
+      Some(p) => {
+        if p < len(sources) {
+          sources[p] = k;
+        }
+      },
+      None => {
+        if len(moved) < 1099511627775 && len(sources) < 1099511627775 {
+          moved = vec_push::<String>(move moved, move next);
+          sources = vec_push::<usize>(move sources, k);
+        }
+      },
+    }
+    k = k + 1;
+  }
+  if !changed {
+    return Remap { changed: false, keys: vec_new::<String>(), sources: vec_new::<usize>() };
+  }
+  return Remap { changed: true, keys: move moved, sources: move sources };
+}
+
+// ------------------------------------------------------------------ failure and recovery tables
+pub enum JobStage { Started, Renamed, Archive, Linking, Links, Db }
+pub enum Recover { Finished, Rollback, RollbackRename, Locate, Keep }
+pub enum Abandon { LocateKept, LocateNeeded, RethrowClean, RollbackKept, RenameRollbackFailed }
+pub enum Thrown { Original, RepairKept, RollbackFailed, RollbackFailedRepairKept }
+pub struct PlainOut { remove_job: bool, thrown: Thrown }
+pub enum Notice { Recovered, RecoveredRenamed, RollbackIncomplete, RecoverLocate, RecoverKept, RecoverRolledBack, RolledBack }
+pub struct NoticeOut { notice: Notice, remove_job: bool }
+pub struct Steps { reverse_rename: bool, rollback: bool }
+
+fn past_repair(stage: JobStage) -> bool {
+  return stage == JobStage::Linking || stage == JobStage::Links;
+}
+
+// abandonRename, first fs question: is the reverse rename (to -> from) tried (not after repair started, only when the new
+// path alone is present)?
+pub fn needs_reverse(stage: JobStage, to_present: bool, from_present: bool) -> bool {
+  return !past_repair(stage) && to_present && !from_present;
+}
+
+// abandonRename after `rollbackArchives` (`failures` left) and the reverse rename (`reversed_ok`, read only when it ran).
+pub fn abandon_rename(stage: JobStage, failures: usize, to_present: bool, from_present: bool, reversed_ok: bool) -> Abandon {
+  if past_repair(stage) {
+    if failures > 0 {
+      return Abandon::LocateKept;
+    }
+    return Abandon::LocateNeeded;
+  }
+  let mut reversed: bool = from_present && !to_present;
+  if to_present && !from_present {
+    reversed = reversed_ok;
+  }
+  if reversed && failures == 0 {
+    return Abandon::RethrowClean;
+  }
+  if reversed {
+    return Abandon::RollbackKept;
+  }
+  return Abandon::RenameRollbackFailed;
+}
+
+// abandon (not renaming) after `rollbackArchives`: the record goes only when nothing is left; what is thrown follows
+// the failures and whether repair already ran.
+pub fn abandon_plain(failures: usize, repair_kept: bool) -> PlainOut {
+  if failures > 0 {
+    if repair_kept {
+      return PlainOut { remove_job: false, thrown: Thrown::RollbackFailedRepairKept };
+    }
+    return PlainOut { remove_job: false, thrown: Thrown::RollbackFailed };
+  }
+  if repair_kept {
+    return PlainOut { remove_job: true, thrown: Thrown::RepairKept };
+  }
+  return PlainOut { remove_job: true, thrown: Thrown::Original };
+}
+
+// Which fs steps the start recovery runs for `action` (recover / recoverRename).
+pub fn recover_steps(rename: bool, action: Recover) -> Steps {
+  if action == Recover::Finished || (rename && action == Recover::Keep) {
+    return Steps { reverse_rename: false, rollback: false };
+  }
+  return Steps { reverse_rename: rename && action == Recover::RollbackRename, rollback: true };
+}
+
+// The notice and the job record fate after the steps ran (`failures` left, `reversed_ok` the reverse rename result).
+pub fn recover_notice(rename: bool, action: Recover, failures: usize, reversed_ok: bool) -> NoticeOut {
+  if action == Recover::Finished {
+    if rename {
+      return NoticeOut { notice: Notice::RecoveredRenamed, remove_job: true };
+    }
+    return NoticeOut { notice: Notice::Recovered, remove_job: true };
+  }
+  if rename && action == Recover::Keep {
+    return NoticeOut { notice: Notice::RecoverKept, remove_job: false };
+  }
+  if rename && action == Recover::RollbackRename && !reversed_ok {
+    return NoticeOut { notice: Notice::RecoverKept, remove_job: false };
+  }
+  if failures > 0 {
+    return NoticeOut { notice: Notice::RollbackIncomplete, remove_job: false };
+  }
+  if rename && action == Recover::Locate {
+    return NoticeOut { notice: Notice::RecoverLocate, remove_job: true };
+  }
+  if rename {
+    return NoticeOut { notice: Notice::RecoverRolledBack, remove_job: true };
+  }
+  return NoticeOut { notice: Notice::RolledBack, remove_job: true };
+}
