@@ -1,4 +1,4 @@
-pub enum LeftBucket { Ended, Minutes, Hours, Today, Tomorrow, Date }
+pub enum LeftBucket { Ended, Minutes(n: usize), Hours(n: usize), Today, Tomorrow, Date }
 pub enum ExpiryKey { Keep, Unset, Clear, Hour, Today, Tomorrow, Week, Custom }
 pub enum Resolved { Keep, Clear, Invalid, At(ms: i64) }
 
@@ -42,21 +42,11 @@ pub fn left_bucket(expired: bool, at: i64, now: i64, day_diff: i64) -> LeftBucke
 {
   if expired { return LeftBucket::Ended; }
   let minutes: usize = minutes_left(at, now);
-  if minutes < 60 { return LeftBucket::Minutes; }
-  if minutes < 180 { return LeftBucket::Hours; }
+  if minutes < 60 { return LeftBucket::Minutes(minutes); }
+  if minutes < 180 { return LeftBucket::Hours(minutes / 60); }
   if day_diff == 0 { return LeftBucket::Today; }
   if day_diff == 1 { return LeftBucket::Tomorrow; }
   return LeftBucket::Date;
-}
-
-// Used by the host only for Minutes and Hours.
-pub fn left_count(at: i64, now: i64) -> usize
-  requires NEG_BOUND <= at && at <= TIME_BOUND
-  requires NEG_BOUND <= now && now <= TIME_BOUND
-{
-  let minutes: usize = minutes_left(at, now);
-  if minutes < 60 { return minutes; }
-  return minutes / 60;
 }
 
 pub fn next_text_change(at: i64, now: i64, next_midnight: i64) -> i64

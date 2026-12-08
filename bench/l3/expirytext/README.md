@@ -8,8 +8,8 @@ time buckets, scheduler constants, refresh due times, and the next text change.
 - `hand/expirytext.rs` is the Rust reference. Hand Rust walks bytes as `u8`
   with `usize` positions and never widens those bytes or positions to `i64`
   (LMAPHE-S1).
-- `root.pruv` holds the decisions. The public bucket kind and count are separate
-  entries. The host queries the count for minute and hour buckets.
+- `root.pruv` holds the decisions. Like hand Rust, the minute and hour buckets
+  carry their `usize` count as an enum payload (LMAPRC-G1 re-port).
 - `judge.mjs` checks each pinned line in `lair-lines.json` against the source
   copy before executing those lines in a Node VM module under `TZ=UTC`.
   Synthetic CommonMemory items and localization stubs expose the bucket results.
