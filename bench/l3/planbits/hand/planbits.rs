@@ -2,7 +2,7 @@ pub enum StepStatus { Pending, Running, Done, Failed, Skipped, NotRun }
 pub enum PlanState { Running, Finished }
 pub struct Step { pub action: String, pub status: StepStatus, pub target: Option<String> }
 pub struct SessionRow { pub id: String, pub title: String }
-pub enum PlanCounts { Progress(i64, i64), Counts(i64, i64, i64) }
+pub enum PlanCounts { Progress(usize, usize), Counts(usize, usize, usize) }
 pub enum FormMode { Create, Join }
 pub struct Form {
     pub mode: FormMode,
@@ -38,7 +38,7 @@ pub fn plan_counts(steps: &[Step], state: PlanState) -> PlanCounts {
         }
     }
     match state {
-        PlanState::Running => PlanCounts::Progress(done, steps.len().try_into().unwrap()),
+        PlanState::Running => PlanCounts::Progress(done, steps.len()),
         PlanState::Finished => PlanCounts::Counts(done, failed, left),
     }
 }

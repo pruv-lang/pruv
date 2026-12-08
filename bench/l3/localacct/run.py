@@ -17,7 +17,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import llvm_lto
 
 CELLS = ("parse_names", "toggle_model_text", "default_name_index", "account_urls",
-         "scan_batch", "product_of", "row_status")
+         "scan_batch", "product_of", "row_status", "name_suffixes")
 
 
 def run(command, *, payload=None, check=True):
@@ -89,7 +89,8 @@ def mutants(source):
     yield from (
         ("suffix_threshold", "numbered: total >= 2, n: if total >= 2", "numbered: total >= 1, n: if total >= 1"),
         ("suffix_counts_self", "if j < i { before", "if j <= i { before"),
-        ("suffix_zero_based", "u32(before + 1)", "u32(before)"),
+        ("suffix_zero_based", "{ before + 1 } else", "{ before } else"),
+        ("suffix_any_product", "if other.product == me.product {", "if true {"),
         ("parse_no_dedup", "if !listed(out, subview(text, lo, hi)) {", "if true {"),
         ("parse_no_trim", "out = vec_push::<String>(move out, string_from(subview(text, lo, hi)));",
          "if is_char_boundary(text, start) && is_char_boundary(text, k) { out = vec_push::<String>(move out, string_from(subview(text, start, k))); }"),

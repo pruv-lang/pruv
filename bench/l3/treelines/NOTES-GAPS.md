@@ -48,3 +48,16 @@ Ratios are Pruv / hand Rust. Time is the round median; alloc/heap come from the 
 Smoke max 3.165x (`protected_nodes` L rs/llvm time). Every cell above 1.0x is in GAPS.md (LMAPQX-P1..P3). The tiny role compare is the LMAPJE-P1 / LMAPJP-P1 call boundary.
 
 RUST_SHAPE_RESET §8 line: QX treelines - protected verdict / line choice / role sets match on both backends; parent forest and ref key hand-only; PC Linux smoke measured, rs/llvm over 1.0x.
+
+## Re-port (REPORT-2, 2026-12-08): LMAPQX-G1, GAPFIX7-A
+
+`contains_field` and `under_protected` are ported with `Topology { parent: Option<usize> }` (R-6p-23). Cases on the Mac: hand 2,189, rs/rust and rs/llvm 2,180 each (only the 9 ref-key cases stay hand-only), 0 differences. Mutants 15/15 (4 new: `mark_nothing`, `stop_at_parent`, `under_inverted`, `under_no_walk`). The proof-only `below` bound in the `while let` walk is GAPS row REPORT2-G1.
+
+Perf smoke, PC Linux WSL, --release, hand/Pruv alternating, 7 rounds, changed cell only:
+
+| cell | backend | time | alloc | peak heap | max RSS |
+|---|---|---|---|---|---|
+| contains_field L · depth 100,000 | rs/rust | 1.041x | 1.000x | 1.000x | 1.500x |
+| contains_field L · depth 100,000 | rs/llvm | 1.319x | 1.000x | 1.000x | 1.500x |
+
+The RSS ratio is the harness: the Pruv lane holds the hand input and its converted copy before timing; the timed call allocates the same as hand.

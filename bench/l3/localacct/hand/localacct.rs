@@ -75,9 +75,8 @@ pub fn product_kind(host: &str, port: &str) -> Option<LocalProduct> {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ProductKey { Unknown, Ollama, LmStudio, LlamaCpp, Vllm, Jan, Sglang, KoboldCpp, TgWebui, Lemonade }
-pub struct Server { pub product: ProductKey }
+/// serverNames 40: `product === undefined` is None.
+pub struct Server { pub product: Option<LocalProduct> }
 pub struct NameSuffix { pub numbered: bool, pub n: u32 }
 
 /// serverNames 40: a count pass and a numbering pass per server (O(n^2), n is small).

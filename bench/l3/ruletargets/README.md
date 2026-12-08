@@ -70,19 +70,19 @@ PC Linux lane (WSL pruv-ubuntu), 2026-12-04, branch lair/pc-b32b7ee1 with d199 +
   `bridge_source_of` ensures). Dropping only `link == 0` from the Grok branch is an equivalent mutant (a link needs codex
   without the override, so body already holds AGENTS.md) and is not counted.
 - structure diff vs hand: 0 (same functions in the same order, same loops, same allocation spots).
-- perf (median of 9 rounds, ratio Pruv / hand; lane CPU was at 100% with two sibling runs, so these are carried, not
-  quiet-lane numbers):
+- perf (REPORT-2, 2026-12-08: PC Linux WSL, --release, median of 9 rounds, hand / Pruv alternating; ratio Pruv / hand):
 
 | back end | cell | n | Pruv ns | hand ns | ratio | allocs Pruv/hand |
 |---|---|---|---|---|---|---|
-| rs/rust | link | 2000 (63 KB) | 50106 | 47401 | 1.057 | 4/2 |
-| rs/rust | targets | 2000 | 123190 | 106261 | 1.159 | 5695/5695 |
-| rs/rust | link | 200000 (6.5 MB) | 5655403 | 4988325 | 1.134 | 4/2 |
-| rs/rust | targets | 200000 | 14212618 | 12794852 | 1.111 | 569805/569805 |
-| rs/llvm | link | 2000 | 48202 | 51799 | 0.931 | 3/2 |
-| rs/llvm | targets | 2000 | 155948 | 170517 | 0.915 | 10588/10588 |
-| rs/llvm | link | 200000 | 5048393 | 5344205 | 0.945 | 3/2 |
-| rs/llvm | targets | 200000 | 17144844 | 19183257 | 0.894 | 1065342/1065342 |
+| rs/rust | link | 2000 (63 KB) | 46317 | 47998 | 0.965 | 2/2 |
+| rs/rust | targets | 2000 | 111519 | 101568 | 1.098 | 5695/5695 |
+| rs/rust | link | 200000 (6.5 MB) | 4600559 | 4935552 | 0.932 | 2/2 |
+| rs/rust | targets | 200000 | 12181642 | 12353674 | 0.986 | 569805/569805 |
+| rs/llvm | link | 2000 | 55407 | 55751 | 0.994 | 2/2 |
+| rs/llvm | targets | 2000 | 137978 | 188183 | 0.733 | 10588/10588 |
+| rs/llvm | link | 200000 | 5530360 | 5759472 | 0.960 | 2/2 |
+| rs/llvm | targets | 200000 | 15278682 | 18781829 | 0.813 | 1065342/1065342 |
 
-  The extra link allocations are `string_to_str` (G6: an owned copy) for `fenced -> strip_code` and `visible -> t`; the
-  hand Rust borrows. rs/llvm targets lanes both go through the flat driver.
+  LMAPAG-G2 closed (REPORT-2): `has_agents_link` lends `fenced` to `strip_code` and walks `visible` directly (R-6d-3),
+  so the two `string_to_str` copies are gone and link allocates 2/2 like hand Rust. targets M rs/rust 1.098x is the
+  unchanged entry (GAPS REPORT2-P7). rs/llvm targets lanes both go through the flat driver.

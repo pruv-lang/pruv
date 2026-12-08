@@ -97,9 +97,8 @@ pub fn product_kind(host: str, port: str) -> Option<LocalProduct> {
 }
 
 // ---------------------------------------------------------------- serverNames 40
-// Unknown is `product === undefined` (an Option<enum> field in a Vec record is refused on rs/llvm: GAPS row)
-pub enum ProductKey { Unknown, Ollama, LmStudio, LlamaCpp, Vllm, Jan, Sglang, KoboldCpp, TgWebui, Lemonade }
-pub struct Server { product: ProductKey }
+// None is `product === undefined`
+pub struct Server { product: Option<LocalProduct> }
 // n = 0 and numbered = false: the name stays as is; numbered: the name gets " n"
 pub struct NameSuffix { numbered: bool, n: u32 }
 
@@ -113,11 +112,11 @@ pub fn name_suffixes(servers: Vec<Server>) -> Vec<NameSuffix> ! alloc
     decreases len(servers) - i64(i)
   {
     let me: ref Server = vec_get::<Server>(servers, i);
-    let mut total: i64 = 0;
-    let mut before: i64 = 0;
+    let mut total: u32 = 0;
+    let mut before: u32 = 0;
     let mut j: usize = 0;
     while j < usize(len(servers))
-      invariant j <= len(servers) && 0 <= before && before <= total && total <= i64(j)
+      invariant j <= len(servers) && i64(before) <= i64(total) && i64(total) <= i64(j)
       decreases len(servers) - i64(j)
     {
       let other: ref Server = vec_get::<Server>(servers, j);
@@ -127,7 +126,7 @@ pub fn name_suffixes(servers: Vec<Server>) -> Vec<NameSuffix> ! alloc
       }
       j = j + 1;
     }
-    out = vec_push::<NameSuffix>(move out, NameSuffix { numbered: total >= 2, n: if total >= 2 { u32(before + 1) } else { 0 } });
+    out = vec_push::<NameSuffix>(move out, NameSuffix { numbered: total >= 2, n: if total >= 2 { before + 1 } else { 0 } });
     i = i + 1;
   }
   return move out;

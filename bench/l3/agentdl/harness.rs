@@ -33,6 +33,28 @@ macro_rules! state {
     };
 }
 
+#[cfg(not(pruv_llvm))]
+fn sol_entries(entries: &[hand::Entry]) -> Vec<sol::Entry> {
+    entries.iter().map(|e| sol::Entry {
+        state: state!(sol, e.state as u8), received: e.received, total: e.total,
+    }).collect()
+}
+
+// rs/llvm takes the record Vec as PruvOwned and the narrow Option field as PruvOption.
+#[cfg(pruv_llvm)]
+fn sol_entries(entries: &[hand::Entry]) -> sol::pruv_owned::PruvOwned<sol::pruv_elements::Entry> {
+    use sol::pruv_elements as elements;
+    let mut out = sol::pruv_owned::PruvOwned::with_capacity(entries.len());
+    for e in entries {
+        out.push(elements::Entry {
+            state: state!(elements, e.state as u8),
+            received: e.received,
+            total: match e.total { Some(t) => elements::PruvOption::Some(t), None => elements::PruvOption::None },
+        });
+    }
+    out
+}
+
 fn states(tokens: &mut SplitWhitespace<'_>) -> Vec<hand::State> {
     (0..number(tokens)).map(|_| state!(hand, number::<u8>(tokens))).collect()
 }
@@ -66,7 +88,7 @@ fn check_line(line: &str) -> (String, Option<String>) {
                 let total = tokens.next().unwrap().parse().ok();
                 hand::Entry { state, received, total }
             }).collect();
-            (hand::request_bytes(&entries).to_string(), None)
+            (hand::request_bytes(&entries).to_string(), Some(sol::request_bytes(&sol_entries(&entries)).to_string()))
         }
         "C" => (bit(hand::file_count_refused(&states(&mut tokens))).to_string(), None),
         "A" => (bit(hand::any_running(&states(&mut tokens))).to_string(), None),
@@ -189,6 +211,13 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
                 state: state!(hand, i % 5), received: i as u64, total: Some(2 * i as u64),
             }).collect();
             measure(rounds, 4, |_| hand::request_bytes(black_box(&entries)));
+        }
+        ("request_bytes", "pruv") => {
+            let entries: Vec<_> = (0..1_000_000).map(|i| hand::Entry {
+                state: state!(hand, i % 5), received: i as u64, total: Some(2 * i as u64),
+            }).collect();
+            let entries = sol_entries(&entries);
+            measure(rounds, 4, |_| sol::request_bytes(black_box(&entries)));
         }
         ("file_count_refused", "hand") => {
             let mut entries = vec![hand::State::Failed; 1024];

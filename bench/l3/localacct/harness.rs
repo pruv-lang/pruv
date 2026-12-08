@@ -68,10 +68,14 @@ macro_rules! row {
     };
 }
 
+// key 0 is `product === undefined` (None), 1..9 the products in enum order
 macro_rules! product {
-    ($key:path, $n:expr) => {{
+    ($key:path, $some:path, $none:expr, $n:expr) => {{
         use $key::*;
-        [Unknown, Ollama, LmStudio, LlamaCpp, Vllm, Jan, Sglang, KoboldCpp, TgWebui, Lemonade].into_iter().nth($n).unwrap()
+        match $n {
+            0 => $none,
+            n => $some([Ollama, LmStudio, LlamaCpp, Vllm, Jan, Sglang, KoboldCpp, TgWebui, Lemonade].into_iter().nth(n - 1).unwrap()),
+        }
     }};
 }
 
@@ -80,19 +84,26 @@ fn suffixes(values: impl IntoIterator<Item = (bool, u32)>) -> String {
         .collect::<Vec<_>>().join(",")
 }
 
+#[cfg(not(pruv_llvm))]
+fn sol_servers(keys: &[usize]) -> Vec<sol::Server> {
+    keys.iter().map(|&n| sol::Server { product: product!(sol::LocalProduct, Some, None, n) }).collect()
+}
+#[cfg(pruv_llvm)]
+fn sol_servers(keys: &[usize]) -> sol::pruv_owned::PruvOwned<sol::pruv_elements::Server> {
+    use sol::pruv_elements::{LocalProduct, PruvOption, Server};
+    let mut input = sol::pruv_owned::PruvOwned::with_capacity(keys.len());
+    for &n in keys {
+        input.push(Server { product: product!(LocalProduct, PruvOption::Some, PruvOption::None, n) });
+    }
+    input
+}
+
+fn hand_servers(keys: &[usize]) -> Vec<hand::Server> {
+    keys.iter().map(|&n| hand::Server { product: product!(hand::LocalProduct, Some, None, n) }).collect()
+}
+
 fn sol_suffixes(keys: &[usize]) -> String {
-    #[cfg(not(pruv_llvm))]
-    let input = keys.iter().map(|&n| sol::Server { product: product!(sol::ProductKey, n) }).collect();
-    #[cfg(pruv_llvm)]
-    let input = {
-        use sol::pruv_elements::{ProductKey, Server};
-        let mut input = sol::pruv_owned::PruvOwned::with_capacity(keys.len());
-        for &n in keys {
-            input.push(Server { product: product!(ProductKey, n) });
-        }
-        input
-    };
-    suffixes(sol::name_suffixes(&input).as_slice().iter().map(|s| (s.numbered, s.n)))
+    suffixes(sol::name_suffixes(&sol_servers(keys)).as_slice().iter().map(|s| (s.numbered, s.n)))
 }
 
 #[cfg(not(pruv_llvm))]
@@ -139,8 +150,7 @@ fn check(line: &str) -> (String, String) {
         }
         "name_suffixes" => {
             let keys: Vec<usize> = (0..number(&mut fields)).map(|_| number(&mut fields)).collect();
-            let servers = keys.iter().map(|&n| hand::Server { product: product!(hand::ProductKey, n) }).collect();
-            (suffixes(hand::name_suffixes(&servers).into_iter().map(|s| (s.numbered, s.n))), sol_suffixes(&keys))
+            (suffixes(hand::name_suffixes(&hand_servers(&keys)).into_iter().map(|s| (s.numbered, s.n))), sol_suffixes(&keys))
         }
         "parse_names" => {
             let input = text(&mut fields);
@@ -301,6 +311,17 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
             measure(rounds, 1_000_000, |i| {
                 operation(hosts[i % hosts.len()], if i % 5 == 0 { "/v1" } else { "/" }, ports[i % ports.len()]) as u64
             });
+        }
+        "name_suffixes" => {
+            // 0..=64 servers, a mix of None and repeated products
+            let keys: Vec<Vec<usize>> = (0..=64).map(|n| (0..n).map(|i| (i * 7 + n) % 10).collect()).collect();
+            if is_hand {
+                let inputs: Vec<_> = keys.iter().map(|k| hand_servers(k)).collect();
+                measure(rounds, 100_000, |i| hand::name_suffixes(&inputs[i % inputs.len()]).iter().map(|s| u64::from(s.n)).sum());
+            } else {
+                let inputs: Vec<_> = keys.iter().map(|k| sol_servers(k)).collect();
+                measure(rounds, 100_000, |i| sol::name_suffixes(&inputs[i % inputs.len()]).as_slice().iter().map(|s| u64::from(s.n)).sum());
+            }
         }
         "row_status" => measure(rounds, 1_000_000, |i| {
             let mask = (i % 64) as u32;

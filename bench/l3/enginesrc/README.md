@@ -20,7 +20,7 @@ structure.
 
 | lines | TS | Pruv entry | result |
 |---|---|---|---|
-| 65-76 | `NPM_PACKAGES` | `npm_package` / `npm_scoped` / `npm_scope` / `npm_name` (private, engine code 0..9) | bool / str |
+| 65-76 | `NPM_PACKAGES` | `npm_scope` / `npm_name` (private, engine code 0..9, `""` when absent) | str |
 | 84-88 | `norm(path, win)` | `norm(path, win)` | String |
 | 90-92 | `inside(path, folder, win)` | `inside(...)` | bool |
 | 94-96 | `contains(path, piece, win)` | `contains(...)` | bool |
@@ -118,10 +118,9 @@ Two cells are over hand, not fixed here (the source matches hand line for line; 
 
 ## Gaps
 
-- **LMAPBH-G1 (new)**: returning the empty literal `""` from a `-> str` fn needs `! alloc` (non-empty literals do not).
-  `NPM_PACKAGES` has an empty scope for opencode and no entry for agy / kiro / cursor, so the table is split into
-  `npm_package` / `npm_scoped` (bools) and `npm_scope` / `npm_name` that require them and only return non-empty
-  literals. The hand Rust has the same split.
+- **LMAPBH-G1 (closed, re-ported REPORT-2)**: `return ""` from a `-> str` fn no longer needs `! alloc` (LG-STRORD), so
+  `NPM_PACKAGES` is one `npm_scope` / `npm_name` pair returning `""` when absent, as in the TS table; the bool split
+  (`npm_package` / `npm_scoped`) is gone from Pruv and hand Rust.
 - LMAPAH-G1: record results with `String` fields as one entry per field (`npm_root_*`, `brew_cask_*`,
   `parse_grok_cli_*`); each entry recomputes the record.
 - LMAPAL-G2: `NPM_PACKAGES` and the cask names as fns.

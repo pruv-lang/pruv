@@ -4,7 +4,7 @@ Splits out of Lair `5f14b25b:src/desktop/browser/agent-downloads.ts`: the downlo
 
 Byte values in hand Rust are `u64` counts. This piece has no raw byte walk; when raw bytes are walked the rule is `u8` with `usize` positions. List positions and file counters are `usize`. The received array is not copied; slices are read.
 
-`root.pruv` gives, on both backends, the limit constants and byte limit, the per-key retire/drop verdicts, the display-line kind, the list-end marker and whether to wait. Request byte summing, the file-count refusal, the in-progress search and bulk list retire/drop are verified only in the Rust reference (gaps G1-G3 in NOTES-GAPS.md). The list-end verdict takes the list's in-progress flag as a host fact. No known differences from the original.
+`root.pruv` gives, on both backends, the limit constants and byte limit, the per-key retire/drop verdicts, the display-line kind, the list-end marker, whether to wait and request byte summing (`Entry.total: Option<u64>`, LMAPQY-G1 re-port). The file-count refusal, the in-progress search and bulk list retire/drop are verified only in the Rust reference (gaps G2-G3 in NOTES-GAPS.md). The list-end verdict takes the list's in-progress flag as a host fact. No known differences from the original.
 
 ## Run
 

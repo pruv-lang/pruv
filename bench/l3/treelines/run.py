@@ -26,7 +26,7 @@ RANGES = {
     "walk": (177, 215), "lineHead": (225, 235), "iframeIgnored": (237, 237),
     "lineDecision": (259, 268), "value": (278, 278),
 }
-HAND_ONLY = {"ancestor", "under", "forest", "key"}
+HAND_ONLY = {"key"}
 CELLS = ("protected_nodes L", "contains_field L", "line_choice M", "role compare tiny")
 MUTANTS = {
     "omit_recorded": ("out, f.recorded || f.protected", "out, f.protected"),
@@ -42,6 +42,13 @@ MUTANTS = {
     "lose_drag": ("if f.drag { return LineChoice::Drag; }", "if false { return LineChoice::Drag; }"),
     "no_static_dedup": ("len(name) == 0 || includes(parent_name, name)", "len(name) == 0"),
     "early_clip": ("while end < n && units < 120", "while end < n && units < 119"),
+    "mark_nothing": ("marked[index] = true;", "marked[index] = false;"),
+    "stop_at_parent": ("marked[index] = true;\n                parent = vec_get::<Topology>(nodes, index).parent;",
+                       "marked[index] = true;\n                parent = None::<usize>;"),
+    "under_inverted": ("if vec_get::<bool>(protected, index) { return true; }",
+                       "if !vec_get::<bool>(protected, index) { return true; }"),
+    "under_no_walk": ("parent = vec_get::<Topology>(nodes, index).parent;\n        below = index;",
+                      "parent = None::<usize>;\n        below = index;"),
     "miss_textbox": ("return string_eq(role, role_textbox)\n        || string_eq(role, role_searchbox)",
                      "return string_eq(role, role_searchbox)"),
 }
@@ -164,9 +171,7 @@ def smoke(exes, rounds):
     over = []
     peak = 0
     for cell in CELLS:
-        available = {"hand": exes["hand"]}
-        if cell != "contains_field L":
-            available.update({k: v for k, v in exes.items() if k != "hand"})
+        available = dict(exes)
         results = {mode: [] for mode in available}
         for r in range(rounds):
             order = list(available)
@@ -182,8 +187,6 @@ def smoke(exes, rounds):
             for metric, ratio in zip(("time", "alloc", "heap", "RSS"), ratios):
                 if ratio > 1:
                     over.append(f"{cell} {mode} {metric}: {ratio:.4f}x")
-        if cell == "contains_field L":
-            print(f"{cell} | rust/llvm | off-gate", flush=True)
     for row in over:
         print(f"over 1.0x: {row}", flush=True)
     print(f"smoke max {peak:.4f}x")

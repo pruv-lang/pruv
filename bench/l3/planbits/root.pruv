@@ -2,7 +2,7 @@ pub enum StepStatus { Pending, Running, Done, Failed, Skipped, NotRun }
 pub enum PlanState { Running, Finished }
 pub struct Step { action: String, status: StepStatus, target: Option<String> }
 pub struct SessionRow { id: String, title: String }
-pub enum PlanCounts { Progress(done: i64, total: i64), Counts(done: i64, failed: i64, left: i64) }
+pub enum PlanCounts { Progress(done: usize, total: usize), Counts(done: usize, failed: usize, left: usize) }
 pub enum FormMode { Create, Join }
 pub struct Form { mode: FormMode, passphrase: String, again: String, device_name: String, ack: bool, records: bool, attachments: bool, settings: bool }
 pub struct PasswordForm { current: String, next: String, again: String }
@@ -13,11 +13,11 @@ pub struct StatusPart { kind: PartKind, n: Option<i64> }
 pub fn plan_counts(steps: Vec<Step>, state: PlanState) -> PlanCounts
   requires len(steps) <= 64
 {
-  let mut done: i64 = 0;
-  let mut failed: i64 = 0;
-  let mut left: i64 = 0;
+  let mut done: usize = 0;
+  let mut failed: usize = 0;
+  let mut left: usize = 0;
   for i in 0..len(steps)
-    invariant 0 <= done && 0 <= failed && 0 <= left && done + failed + left <= i
+    invariant done + failed + left <= i
   {
     match vec_get::<Step>(steps, i).status {
       StepStatus::Done => { done = done + 1; }

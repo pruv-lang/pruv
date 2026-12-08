@@ -341,7 +341,8 @@ def compare(exe, name, judged):
 MUTANTS = [
     ('ignore_not_run', 'StepStatus::NotRun => { left = left + 1; }',
      'StepStatus::NotRun => {}'),
-    ('check_fourth', 'if len(checked) == 3 { break; }', 'if len(checked) == 4 { break; }'),
+    ('check_two', 'if checked == 3 { break; }', 'if checked >= 2 { break; }'),
+    ('progress_total_done', 'PlanCounts::Progress(done, len(steps))', 'PlanCounts::Progress(done, done)'),
     ('no_send', ' || contains(action, "send")', ''),
     ('skip_agreement', '!string_eq(vec_get::<SessionRow>(sessions, previous).id, '
      'vec_get::<SessionRow>(sessions, j).id)', 'false'),
