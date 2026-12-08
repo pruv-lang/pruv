@@ -1,0 +1,6 @@
+// spec: R-6e-11 accept
+// PERFDEBT-3 C1: rs/llvm compares whole 8-byte words before the byte tail. The order must stay unsigned byte order
+// with the first differing byte deciding, whatever word or byte position it sits in, then the shorter text first.
+pub fn cmp(a: str, b: str) -> i64 {
+  return str_cmp(a, b);
+}

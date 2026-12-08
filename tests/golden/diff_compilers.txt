@@ -4014,8 +4014,8 @@ runtime|runtime/r6z2_vec_sort_enum_run [--no-verify]	2 cases: exit 2	llvm=f220a9
 runtime|runtime/r6z2_vec_sort_enum_run [default]	2 cases: exit 2	llvm=4c6bb4d6ca3e	rust=c4e5255fe6de
 runtime|runtime/r6z2_vec_sort_merge_run [--no-verify]	2 cases: exit 2	llvm=fc20ef1970d2	rust=869832dc1e51
 runtime|runtime/r6z2_vec_sort_merge_run [default]	2 cases: exit 2	llvm=c6c3a38eafb4	rust=d47308e18dd8
-runtime|runtime/r6z2_vec_sort_run [--no-verify]	2 cases: exit 2	llvm=4408120f0aca	rust=8d2b200048ab
-runtime|runtime/r6z2_vec_sort_run [default]	2 cases: exit 2	llvm=e9404dd85687	rust=0b33807c0d46
+runtime|runtime/r6z2_vec_sort_run [--no-verify]	2 cases: exit 2	llvm=259487c72d3c	rust=8d2b200048ab
+runtime|runtime/r6z2_vec_sort_run [default]	2 cases: exit 2	llvm=91d11ab7fd7c	rust=0b33807c0d46
 runtime|runtime/refine_array_edges [--no-verify]	2 cases: exit 2	llvm=988ec7f04eb6	rust=4455053220da
 runtime|runtime/refine_array_edges [--trust-callers]	2 cases: exit 2	llvm=caf97c116596	rust=745f11a112f0
 runtime|runtime/refine_array_edges [default]	2 cases: exit 2	llvm=988ec7f04eb6	rust=3f8679839493

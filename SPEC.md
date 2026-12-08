@@ -1357,9 +1357,10 @@ fn tree_count(t: Tree) -> i64
   `A[j] == B[j]` for all `j` in `[0, na)`. The term is `ite(eq, 0, ite(lt, -1, 1))`. In code the
   verifier binds a fresh result to this term. Contracts use the term directly (R-6-2c).
   Rust prints `a.cmp(b) as i64` on borrowed operands, with direct comparisons for a call compared against literal zero.
-  LLVM compares the shared byte prefix in an inline byte loop that stops at the first differing byte (unsigned), and
-  compares lengths when the prefix matches.
-  Tests: [ordering](tests/spec/r6e_11_str_cmp.pruv), [equality](tests/spec/r6e_11_string_eq.pruv), [reject](tests/spec/r6e_11_eq_non_text.pruv),
+  LLVM compares the shared prefix inline: whole 8-byte words first (at the first unequal word the byte-swapped
+  little-endian words compare unsigned, which is the order of their first differing byte), then the remaining bytes in
+  a byte loop that stops at the first differing byte (unsigned), and compares lengths when the prefix matches.
+  Tests: [ordering](tests/spec/r6e_11_str_cmp.pruv), [word compare](tests/spec/r6e_11_str_cmp_words.pruv), [equality](tests/spec/r6e_11_string_eq.pruv), [reject](tests/spec/r6e_11_eq_non_text.pruv),
   [reject](tests/spec/r6e_11_eq_moved_elem.pruv), [quantified ordering](tests/spec/r6e_11_str_cmp_forall.pruv),
   [quantified ordering violation](tests/spec/r6e_11_str_cmp_forall_fail.pruv).
 - R-6e-12 **Moving an array.** `move x` transfers an owned array local or a `take` array

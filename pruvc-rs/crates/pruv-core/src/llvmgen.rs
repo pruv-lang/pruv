@@ -7470,22 +7470,49 @@ impl<'a> FnGen<'a> {
         self.op(format!("phi i1 [{at_end}, %{start}], [{ok}, %{from}]"))
     }
 
-    /// str_cmp as an inline byte loop with early exit at the first differing byte (unsigned byte order), then the
-    /// lengths. A memcmp call cost 1.2-1.7x on short keys under LTO (memnorm iso_less, cmdallows at_less, LG-STRORD).
+    /// str_cmp inline (unsigned byte order, then the lengths). Whole 8-byte words are compared first; at the first
+    /// unequal word the byte-swapped words (loads are little-endian, as `load_word`) compare in byte order, which is
+    /// the order of their first differing byte. The remaining < 8 bytes go through a byte loop. PERFDEBT-3 C1: the
+    /// plain byte loop walked a shared 20-byte prefix byte by byte, 2.4-3.2x hand's memcmp (versionfold merge-L).
+    /// A memcmp call cost 1.2-1.7x on short keys under LTO (memnorm iso_less, cmdallows at_less, LG-STRORD), so the
+    /// compare stays inline.
     fn str_cmp(&mut self, pa: &str, na: &str, pb: &str, nb: &str) -> R<String> {
         let shorter = self.op(format!("icmp ult i64 {na}, {nb}"))?;
         let len = self.op(format!("select i1 {shorter}, i64 {na}, i64 {nb}"))?;
         let pre = self.cur.clone();
+        let whead = self.label("strcmp.whead");
+        let wbody = self.label("strcmp.wbody");
+        let wdiff = self.label("strcmp.wdiff");
         let head = self.label("strcmp.head");
         let body = self.label("strcmp.body");
         let diff = self.label("strcmp.diff");
         let tail = self.label("strcmp.tail");
         let done = self.label("strcmp.done");
+        let w = self.tmp();
+        let w8 = self.tmp();
+        self.br(&whead)?;
+        self.place(&whead);
+        self.ins(format!("{w} = phi i64 [ 0, %{pre} ], [ {w8}, %{wbody} ]"))?;
+        self.ins(format!("{w8} = add nuw nsw i64 {w}, 8"))?;
+        let fits = self.op(format!("icmp ule i64 {w8}, {len}"))?;
+        self.condbr(&fits, &wbody, &head)?;
+        self.place(&wbody);
+        let wa = self.op(format!("getelementptr inbounds i8, ptr {pa}, i64 {w}"))?;
+        let wb = self.op(format!("getelementptr inbounds i8, ptr {pb}, i64 {w}"))?;
+        let xa = self.op(format!("load i64, ptr {wa}, align 1"))?;
+        let xb = self.op(format!("load i64, ptr {wb}, align 1"))?;
+        let same = self.op(format!("icmp eq i64 {xa}, {xb}"))?;
+        self.condbr(&same, &whead, &wdiff)?;
+        self.place(&wdiff);
+        let sa = self.bswap(64, &xa)?;
+        let sb = self.bswap(64, &xb)?;
+        let wlt = self.op(format!("icmp ult i64 {sa}, {sb}"))?;
+        let by_word = self.op(format!("select i1 {wlt}, i64 -1, i64 1"))?;
+        self.br(&done)?;
+        self.place(&head);
         let k = self.tmp();
         let k1 = self.tmp();
-        self.br(&head)?;
-        self.place(&head);
-        self.ins(format!("{k} = phi i64 [ 0, %{pre} ], [ {k1}, %{body} ]"))?;
+        self.ins(format!("{k} = phi i64 [ {w}, %{whead} ], [ {k1}, %{body} ]"))?;
         let end = self.op(format!("icmp eq i64 {k}, {len}"))?;
         self.condbr(&end, &tail, &body)?;
         self.place(&body);
@@ -7506,7 +7533,7 @@ impl<'a> FnGen<'a> {
         let by_len = self.op(format!("select i1 {lengths_equal}, i64 0, i64 {sign}"))?;
         self.br(&done)?;
         self.place(&done);
-        self.op(format!("phi i64 [ {by_byte}, %{diff} ], [ {by_len}, %{tail} ]"))
+        self.op(format!("phi i64 [ {by_word}, %{wdiff} ], [ {by_byte}, %{diff} ], [ {by_len}, %{tail} ]"))
     }
 
     /// Byte equality of two texts: equal lengths, then (when non-empty) one memcmp. When one length is a literal
