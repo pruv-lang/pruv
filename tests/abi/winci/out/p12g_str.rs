@@ -244,7 +244,7 @@ impl pruv_owned::PruvOwned<u8> {
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
-unsafe fn pruv__adopt_vec<T: Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
+unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
     extern "C" { fn pruv_runtime_rust_allocator_v2(); }
     let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
     assert!(0 <= len && len <= cap || cap == 0 && len >= 0, "pruv: bad owned buffer");
@@ -252,31 +252,6 @@ unsafe fn pruv__adopt_vec<T: Copy>(data: *mut T, len: i64, cap: i64) -> ::std::v
         if len == 0 { ::std::vec::Vec::new() } else { unsafe { ::std::slice::from_raw_parts(data, len as usize) }.to_vec() }
     } else {
         unsafe { ::std::vec::Vec::from_raw_parts(data, len as usize, cap as usize) }
-    }
-}
-#[allow(dead_code, non_snake_case, unused)]
-unsafe fn pruv__adopt_string(data: *mut u8, len: i64, cap: i64) -> ::std::string::String {
-    unsafe { ::std::string::String::from_utf8_unchecked(pruv__adopt_vec(data, len, cap)) }
-}
-
-#[allow(dead_code, non_snake_case, unused)]
-unsafe fn pruv__adopt_strings(raw: pruv_owned::PruvOwnedRaw) -> ::std::vec::Vec<::std::string::String> {
-    let (data, len, cap) = (raw.data, raw.len, raw.cap);
-    assert!(0 <= len && len <= cap && (cap == 0) == data.is_null() && data as usize % 8 == 0, "pruv: bad Vec<String> result");
-    if cap == 0 { return ::std::vec::Vec::new(); }
-    let slots = data.cast::<[i64; 3]>();
-    if ::std::mem::size_of::<::std::string::String>() == 24 && ::std::mem::align_of::<::std::string::String>() == 8 {
-        // each 24-byte slot is rewritten in place as the String that owns the same bytes
-        let out = data.cast::<::std::string::String>();
-        for i in 0..len as usize {
-            let [p, l, c] = unsafe { slots.add(i).read() };
-            unsafe { out.add(i).write(pruv__adopt_string(p as *mut u8, l, c)) };
-        }
-        unsafe { ::std::vec::Vec::from_raw_parts(out, len as usize, cap as usize) }
-    } else {
-        let v = (0..len as usize).map(|i| { let [p, l, c] = unsafe { slots.add(i).read() }; unsafe { pruv__adopt_string(p as *mut u8, l, c) } }).collect();
-        unsafe { ::std::alloc::dealloc(data, ::std::alloc::Layout::from_size_align_unchecked(cap as usize * 24, 8)) };
-        v
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

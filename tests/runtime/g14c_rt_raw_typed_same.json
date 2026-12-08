@@ -1,0 +1,4 @@
+{"backends": ["llvm"], "exit": 0, "stdout_lines": ["true -9223372036854775806 1.5"],
+ "abi_manifest_contains": ["\"name\": \"mix\", \"symbol\": \"pruv_abi_mix\", \"prototype\": \"i64 (i64 %a.a, i64 %a.b)\", \"typed_symbol\": \"pruv_abi_mix__typed\", \"typed_prototype\": \"i64 (i64 %a.a, i64 %a.b)\"",
+   "\"name\": \"total\", \"symbol\": \"pruv_abi_total\", \"prototype\": \"i64 (ptr %a.v.a, i64 %a.v.n)\", \"typed_symbol\": \"pruv_abi_total__typed\"",
+   "\"name\": \"avg\", \"symbol\": \"pruv_abi_avg\", \"prototype\": \"double (double  %a0, double  %a1)\", \"typed_symbol\": null, \"typed_prototype\": null, \"typed_caller\": null"]}

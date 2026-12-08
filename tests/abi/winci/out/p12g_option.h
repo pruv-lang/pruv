@@ -1,6 +1,7 @@
 #pragma once
 #include <stddef.h>
 #include "pruv_owned.h"
+#define PRUV_LAYOUT 1
 typedef struct {
     int64_t tag;
     union {

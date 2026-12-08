@@ -1,0 +1,4 @@
+// GAPFIX-14c F3 (GAPFIX7B-A4): in a taken Vec of value enums the raw C entry checks every element tag before any
+// bool payload byte, so a bad tag in a later element is reported before a bad bool in an earlier one
+pub enum Item { Empty, Pair(on: bool, bits: u64), Count(n: usize) }
+pub fn f(take items: Vec<Item>, w: Vec<String>) -> i64 { return len(items) + len(w); }

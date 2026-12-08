@@ -1,0 +1,8 @@
+// GAPFIX-14c stage G (GAPFIX2-M1): --abi-manifest lists each host entry's raw and `__typed` symbols with their
+// prototypes, the parameters (name, mode, type) and the result kind: owned / static / borrowed / value
+pub fn name(n: i64) -> String ! alloc { return string_from("x"); }
+pub fn lit(n: i64) -> str { return "x"; }
+pub fn head(s: str) -> ref str from(s) { return s; }
+pub fn count(take v: Vec<String>) -> i64 { return len(v); }
+pub fn pick(a: i64) -> Option<i64> { if a > 0 { return Some(a); } return None; }
+pub fn bump(inout xs: [i64]) -> i64 { if len(xs) > 0 { xs[0] = 7; } return 0; }

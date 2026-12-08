@@ -709,7 +709,7 @@ fn output_region(tt: &TypeTable, f: &Function, target: AbiTarget) -> R<Option<(&
         enum_size(tt, e)
     } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() {
         field_layout(tt, rt).0
-    } else if let Some(size) = crate::llvmgen::host_string_sum(rt) {
+    } else if let Some(size) = crate::llvmgen::host_string_sum(tt, rt) {
         size
     } else if is_array_name(rt) || rt == "str" {
         16
@@ -846,7 +846,8 @@ impl<'a> RecordScan<'a> {
             }
             if check == RecordCheck::Descriptors { return; }
             if let Some(elem) = native_vec_elem(ty).filter(|t| *t == "string" || host_record_any(self.tt, t).is_some()
-                || crate::llvmgen::value_enum(self.tt, t).is_some() && matches!(check, RecordCheck::Elements | RecordCheck::Argument)) {
+                || crate::llvmgen::value_enum(self.tt, t).is_some()
+                    && matches!(check, RecordCheck::Elements | RecordCheck::Bool | RecordCheck::Argument)) {
                 let id = self.name();
                 let id = if check == RecordCheck::Regions || self.prefix != "record" { id } else { format!("elemchk.{id}") };
                 self.line(format!("br label %{id}.start"));
@@ -859,10 +860,10 @@ impl<'a> RecordScan<'a> {
                 self.lines.push(format!("{id}.item:"));
                 let slot = self.op(format!("getelementptr {}, ptr {data}, i64 %{id}.i", lty(elem)));
                 if check == RecordCheck::Elements {
+                    // GAPFIX-14c F3: a value-enum element's bool payloads wait for the Bool phase, so every element
+                    // tag is checked before any bool byte is read
                     self.walk(elem, &slot, RecordCheck::Tags, region);
-                    if crate::llvmgen::value_enum(self.tt, elem).is_some() {
-                        self.walk(elem, &slot, RecordCheck::Bool, region);
-                    } else {
+                    if crate::llvmgen::value_enum(self.tt, elem).is_none() {
                         self.walk(elem, &slot, RecordCheck::Descriptors, region);
                     }
                 }
@@ -1007,8 +1008,13 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
             inouts.push((ptr, "1".into(), crate::intwidth::of(&p.ty).map_or(1, |w| w.bits as usize / 8)));
         }
         if mixed {
+            // GAPFIX7B-A4 (GAPFIX-14c F3): arguments stay in declaration order; within one argument the checks run
+            // in the R-6p-21 phases across all its fields (tags, active payloads' descriptors and elements, bools,
+            // then UTF-8), so no field's bytes are read before every descriptor of the argument is checked
             for (ty, slot) in &roots[first..] {
-                scan.walk(ty, slot, RecordCheck::Argument, &mut |_, _, _| {});
+                for phase in [RecordCheck::Tags, RecordCheck::Descriptors, RecordCheck::Elements, RecordCheck::Bool, RecordCheck::Utf8] {
+                    scan.walk(ty, slot, phase, &mut |_, _, _| {});
+                }
             }
         }
     }
@@ -1020,7 +1026,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
         inouts.push(("%out".into(), words(tt, &f.ret)?.to_string(), 8));
     } else if host_descriptor(tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) {
         inouts.push(("%out".into(), "24".into(), 1));
-    } else if let Some(size) = crate::llvmgen::host_string_sum(&f.ret) {
+    } else if let Some(size) = crate::llvmgen::host_string_sum(tt, &f.ret) {
         // R-6f-8 / R-6f-23: the tagged result slot is compared with every owned region of the record arguments
         inouts.push(("%out".into(), size.to_string(), 1));
     }
@@ -1947,7 +1953,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push(format!("  store {ty} %result.value, ptr %out"));
         body.push("  ret void".into());
         ret = "void";
-    } else if crate::llvmgen::host_string_sum(rt).is_some() {
+    } else if crate::llvmgen::host_string_sum(tt, rt).is_some() {
         // L-LG11: C layout `{ int64_t tag; [int64_t some;] pruv_owned_v1 value; [int64_t err;] }`; an inactive
         // descriptor / error word is written as zero, so the host never sees bytes of an inactive slot
         ext.push("ptr %out".into());
@@ -1976,7 +1982,12 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push(format!("  %rs.do = getelementptr inbounds i8, ptr %out, i64 {off}"));
         body.push(format!("  store {d} %rs.dz, ptr %rs.do"));
         if rt.starts_with("result<") {
-            body.push(format!("  %rs.e = extractvalue {ty} %rs.v, 2"));
+            // GAPFIX-14c D: the error word is the i64 error, 0 for a unit struct, the variant index of a fieldless enum
+            match crate::llvmgen::sum_error_word(tt, crate::llvmgen::g_error(rt)) {
+                Some(crate::llvmgen::ErrWord::Unit) => body.push("  %rs.e = add i64 0, 0".into()),
+                Some(crate::llvmgen::ErrWord::Tag) => body.push(format!("  %rs.e = extractvalue {ty} %rs.v, 2, 0")),
+                _ => body.push(format!("  %rs.e = extractvalue {ty} %rs.v, 2")),
+            }
             body.push("  %rs.ez = select i1 %rs.t, i64 0, i64 %rs.e".into());
             body.push(format!("  %rs.eo = getelementptr inbounds i8, ptr %out, i64 {}", off + 24));
             body.push("  store i64 %rs.ez, ptr %rs.eo".into());
@@ -2164,7 +2175,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
     // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
     // descriptor and UTF-8 calls go, the inline length bound stays
-    let typed_vs: Vec<String> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).map(|p| {
+    // GAPFIX-14c F1 (GAPFIX-1b): a taken Vec<String> too: pruv__strings_take built every element descriptor from a
+    // Rust String (UTF-8 by type, empty ones normalised to null data, cap > 2^40 goes through the checked copy path,
+    // the Rust allocator marker), so the per-element check proves nothing new; the outer descriptor check stays
+    let typed_vs: Vec<String> = f.params.iter().filter(|p| crate::llvmgen::host_vec_string(f, p)).map(|p| {
         format!("  call void @pruv_owned_check_v1(ptr %field.{}.0, i64 1, i64 1)", mangle(&p.name))
     }).chain(f.params.iter().filter(|p| !mixed && typed_owned_scalar(p)).flat_map(|p| {
         // LG-LLVM-DEBT-2: the binding passes `&PruvOwned<bool|i64>.as_raw()`, whose fields are private and kept by
@@ -2425,6 +2439,24 @@ mod tests {
         }
         assert!(raw.contains("@pruv_owned_check_v1(ptr %a.rows"));
         assert!(!typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+    }
+
+    #[test]
+    fn typed_take_strings_skips_element_checks() {
+        // GAPFIX-14c F1 (GAPFIX-1b): pruv__strings_take built every element from a Rust String; the raw C entry
+        // keeps the per-element check, the typed twin keeps only the outer descriptor check
+        let mut prog = crate::parser::parse_source("
+            pub fn count_long(take v: Vec<String>) -> i64 { return len(v); }
+        ").unwrap();
+        crate::check::check(&mut prog).unwrap();
+        let tt = crate::llvmgen::new_tt(&prog);
+        let mut m = Mod::new();
+        m.explicit = true;
+        let ir = abi_of(&prog.functions[0], &tt, AbiTarget::SysV, &mut m).unwrap();
+        let (raw, typed) = ir.split_once("define i64 @pruv_abi_count_long__typed").unwrap();
+        assert!(raw.contains("@pruv_owned_check_v1(ptr %field.v.0"));
+        assert!(!typed.contains("@pruv_owned_check_v1(ptr %field.v.0"));
+        assert!(typed.contains("@pruv_owned_check_v1(ptr %a.v"));
     }
 
     #[test]

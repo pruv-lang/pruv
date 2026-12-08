@@ -7297,15 +7297,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                         let v = self.e(&call.args[0])?;
                         let i = self.e(&call.args[1])?;
                         let field = format!("(*({}).get_unchecked(({}) as usize)).{}", v, i, path.join("."));
-                        return Ok(if expr_ty(e).as_deref().is_some_and(|ty| {
-                            key_is_collection(ty) || GType::from_key(ty).is_array()
-                        }) {
-                            format!("(unsafe {{ &{} }})", field)
-                        } else if self.is_ext(expr_ty(e).as_deref()) || expr_ty(e).as_deref().is_some_and(|ty| {
+                        return Ok(if self.is_ext(expr_ty(e).as_deref()) || expr_ty(e).as_deref().is_some_and(|ty| {
                             let t = GType::from_key(ty);
-                            t.owns_string() || t.has_buffer_value()
+                            key_is_collection(ty) || t.is_array() || t.owns_string() || t.has_buffer_value()
                         }) {
-                            // an extended field (R-6e-31h: or an owned Option<String> / Option<[T]>) stays a place so a read view borrows it in place (no move out of the Vec)
+                            // an extended or collection field (R-6e-31h: or an owned Option<String> / Option<[T]>) stays a place so a read view borrows it once, in place (no move out of the Vec; LMAPST-G2: a `&(unsafe { &x })` argument was E0308)
                             format!("(*unsafe {{ ({}).get_unchecked(({}) as usize) }}).{}", v, i, path.join("."))
                         } else {
                             format!("(unsafe {{ {} }})", field)
@@ -8381,7 +8377,9 @@ fn gen_rust_concrete_core(
                 }
                 if crate::llvmgen::host_record_result(&tt, &f.ret).is_some()
                     || f.params.iter().any(|p| crate::llvmgen::host_record_param(&tt, p).is_some())
-                    || crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret) || f.params.iter().any(|p| key_is_collection(&p.ty)
+                    || crate::llvmgen::host_tuple(&tt,&f.ret).is_some() || f.params.iter().any(|p| crate::llvmgen::host_tuple(&tt,&p.ty).is_some()) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || key_is_collection(&f.ret)
+                    // R-6f-8: a `Result<String, E>` result owns a String, so it has no raw C ABI either
+                    || crate::llvmgen::host_string_sum(&tt, &f.ret).is_some() || f.params.iter().any(|p| key_is_collection(&p.ty)
                     || prog.g9.as_ref().is_some_and(|g| g.extended.contains(&p.ty))) {
                     return Err(GenError::Diag(PruvError::new(
                         "codegen", f.line, f.col, "unsupported_type",

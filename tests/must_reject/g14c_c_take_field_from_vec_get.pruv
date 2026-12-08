@@ -1,0 +1,4 @@
+// GAPFIX-14c stage C guard: the place fix must not let a Vec field move out of a borrowed vec_get element
+pub struct Hold { runs: Vec<u64> }
+fn eat(take runs: Vec<u64>) -> i64 { return len(runs); }
+pub fn f(holds: Vec<Hold>) -> i64 requires len(holds) > 0 { return eat(vec_get::<Hold>(holds, 0).runs); }
