@@ -2706,6 +2706,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [sum](tests/spec/lg_ownout_record_sum.pruv), reject [second match](tests/must_reject/lg_ownout_result_match_twice.pruv),
   [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv), reject
   [`Option<[i64]>` field](tests/spec/r6f_16_option_array_field.pruv), [tuple](tests/spec/r6f_16_tuple_result.pruv).
+  GAPFIX-13 (LMAPPLAN104-G1, LMAPUN-G1, 2026-12-08): the error of such a `Result<R, E>` may also be a non-generic
+  fieldless enum (hand Rust `-> Result<Config, Refusal>`, `Config` with `String`, `Option<String>`, `Vec<String>` and
+  enum fields); everything above holds as for `i64` (the error is a plain value, the payload moves as before). Rust backend:
+  the entry returns `::std::result::Result<R, E>` by value. LLVM keeps the i64-error word ABI only and refuses an enum
+  error with `codegen/unsupported_type` for now. An error enum with a payload keeps `type/type_argument`.
+  Tests: [accept, Rust](tests/spec/g13_2_result_record_enum_err.pruv), [LLVM refusal](tests/spec/g13_2_result_record_enum_err_llvm.pruv),
+  reject [second match](tests/must_reject/g13_2_result_enum_err_match_twice.pruv), [payload error enum](tests/must_reject/g13_2_result_payload_enum_err.pruv).
 - R-6f-17 **`HashMap<String, V>` at the entry boundary (LG-16, 2026-12-05).** A Rust host entry may take a read
   `HashMap<String, V>` parameter and return an owned `HashMap<String, V>` result, where `V` is `i64`, `bool` or a plain
   non-generic struct without an invariant that is either a plain host value or an R-6f-3 / R-6f-16 result record (so

@@ -1,0 +1,28 @@
+// spec: R-6f-16 accept (GAPFIX-13 stage 2, LMAPPLAN104-G1, LMAPUN-G1): an entry result `Result<R, E>` with R an owned
+// record (String / Option<String> / Vec<String> / enum fields) and E a fieldless enum (hand Rust
+// `-> Result<Config, Refusal>`), plus `Option<R>` for the same R; Rust backend
+pub enum Kind { ApiKey, Custom, Local }
+pub enum Auth { Bearer, XApiKey }
+pub enum Refusal { Shape, Models, Address }
+pub struct Config { kind: Kind, base_url: Option<String>, models: Vec<String>, needs_key: bool, auth: Option<Auth> }
+pub struct Head { kind: Kind, base_url: Option<String>, needs_key: bool }
+pub fn build_config(code: i64, url: str) -> Result<Config, Refusal> ! alloc
+  ensures code == 1 ==> !is_ok(result)
+{
+  if code == 1 { return Err(Refusal::Models); }
+  if code == 2 { return Err(Refusal::Address); }
+  let mut models: Vec<String> = vec_new::<String>();
+  models = vec_push::<String>(move models, string_from("m1"));
+  models = vec_push::<String>(move models, string_from(url));
+  let c: Config = Config { kind: Kind::Custom, base_url: Some(string_from(url)), models: move models, needs_key: true, auth: Some(Auth::XApiKey) };
+  return Ok(move c);
+}
+pub fn build_head(code: i64) -> Result<Head, Refusal> ! alloc {
+  if code != 0 { return Err(Refusal::Shape); }
+  return Ok(Head { kind: Kind::Local, base_url: None, needs_key: false });
+}
+pub fn read_config(code: i64) -> Option<Config> ! alloc {
+  if code != 0 { return None; }
+  let models: Vec<String> = vec_new::<String>();
+  return Some(Config { kind: Kind::ApiKey, base_url: None, models: move models, needs_key: false, auth: None });
+}

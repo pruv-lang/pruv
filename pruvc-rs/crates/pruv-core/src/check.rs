@@ -3836,7 +3836,12 @@ impl Checker {
 
     fn entry_record_payload<'a>(&self, ty: &'a GType) -> Option<&'a GType> {
         let payload = ty.args.first()?;
-        ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none())
+        // GAPFIX-13 (LMAPPLAN104-G1): the error of an entry `Result<R, E>` may also be a fieldless enum (one tag
+        // word, like the `i64` error)
+        let fieldless_error = |e: &GType| e.owner.is_none() && e.args.is_empty()
+            && matches!(self.decls.get(&e.name), Some(TypeDecl::Enum(d)) if d.tparams.is_empty()
+                && d.variants.iter().all(|v| v.fields.is_empty()));
+        ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none_or(fieldless_error))
             && !crate::gtype::is_tuple_name(&payload.name) && self.is_result_record(payload)
             && !crate::llvmgen::nested_owning_record(&self.tt, &payload.name)).then_some(payload)
     }

@@ -1,0 +1,9 @@
+// spec: R-6f-16 reject
+// GAPFIX-13 stage 2: `Result<R, E>` with a fieldless enum error is a Rust-backend entry result for now; the LLVM
+// backend refuses it cleanly (its word ABI carries an i64 error only)
+pub enum Refusal { Shape, Models }
+pub struct Head { name: String, n: i64 }
+pub fn build_head(code: i64) -> Result<Head, Refusal> ! alloc {
+  if code != 0 { return Err(Refusal::Shape); }
+  return Ok(Head { name: string_new(), n: 1 });
+}
