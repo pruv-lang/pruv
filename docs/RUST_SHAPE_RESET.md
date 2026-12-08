@@ -753,3 +753,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e111 (2026-12-08): LMAP-TL/TM restartblock and attnrows ports.
 - e112 (2026-12-08): LMAP-TN/TO phonetext and delcontract ports.
 - e113 (2026-12-08): LMAP-TP/TQ regview and regcheck, LMAP-TR/TS delapply and delstate ports; REMEAS-16 bench harness fixes.
+- e114 (2026-12-08): LMAP-TV/TW updcheck and updflow ports.
