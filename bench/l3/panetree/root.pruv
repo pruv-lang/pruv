@@ -1,0 +1,1105 @@
+// LMAP-UJ: Lair src/logic/pane-layout-tree.ts (pin e462eb0f9), ported from hand/panetree.rs with the same shape and fn order.
+// Arena: `nodes` + `root`, children before parents (a < i, b < i); a tree result is a fresh arena, root = last node.
+pub enum Dir { H, V }
+pub enum Kind { Leaf, Split }
+pub enum Edge { Left, Right, Top, Bottom }
+pub struct PNode { kind: Kind, pane: String, dir: Dir, a: usize, b: usize, size_a: f64 }
+pub struct Size { width: f64, height: f64 }
+pub struct PathOut { found: bool, path: Vec<bool> }
+
+fn size_a_min() -> f64 ensures result == 0.05 { return 0.05; }
+fn size_a_max() -> f64 { return 0.95; }
+fn pane_min_h() -> f64 { return 240.0; }
+fn pane_min_v() -> f64 { return 120.0; }
+// Output arena cap (KD-1): a push past it is dropped and answers the last node.
+fn node_cap() -> usize
+  ensures result == 1000000000
+{
+  return 1000000000;
+}
+
+fn children_ok(node: usize, a: usize, b: usize) -> bool
+  ensures result == (a < node && b < node)
+{
+  return a < node && b < node;
+}
+
+fn copy_str(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+fn mk_leaf(pane: str) -> PNode ! alloc
+  ensures result.kind == Kind::Leaf
+{
+  return PNode { kind: Kind::Leaf, pane: string_from(pane), dir: Dir::H, a: 0, b: 0, size_a: 0.0 };
+}
+
+fn mk_split(dir: Dir, a: usize, b: usize, size_a: f64) -> PNode ! alloc
+  ensures result.kind == Kind::Split && result.a == a && result.b == b
+{
+  return PNode { kind: Kind::Split, pane: string_new(), dir: dir, a: a, b: b, size_a: size_a };
+}
+
+fn mk_copy(n: PNode) -> PNode ! alloc
+  ensures result.kind == n.kind && result.a == n.a && result.b == n.b
+{
+  return PNode { kind: n.kind, pane: copy_str(n.pane), dir: n.dir, a: n.a, b: n.b, size_a: n.size_a };
+}
+
+fn push(inout out: Vec<PNode>, take n: PNode) -> usize ! alloc
+  ensures len(out) >= len(old(out))
+{
+  if usize(len(out)) >= node_cap() {
+    return usize(len(out)) - 1;
+  }
+  let at: usize = usize(len(out));
+  out = vec_push::<PNode>(move out, move n);
+  return at;
+}
+
+// ------------------------------------------------------------------ leaves
+fn leaves_into(nodes: Vec<PNode>, node: usize, inout out: Vec<String>) -> bool ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    if len(out) < 1099511627775 {
+      out = vec_push::<String>(move out, copy_str(vec_get::<PNode>(nodes, node).pane));
+    }
+    return true;
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return false; }
+  let ok_a: bool = leaves_into(nodes, a, inout out);
+  let ok_b: bool = leaves_into(nodes, b, inout out);
+  return ok_a && ok_b;
+}
+
+pub fn leaves(nodes: Vec<PNode>, root: usize) -> Vec<String> ! alloc
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if root < usize(len(nodes)) {
+    let ok: bool = leaves_into(nodes, root, inout out);
+  }
+  return move out;
+}
+
+fn has_leaf(nodes: Vec<PNode>, node: usize, pane: str) -> bool
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    return string_eq(vec_get::<PNode>(nodes, node).pane, pane);
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return false; }
+  if has_leaf(nodes, a, pane) { return true; }
+  return has_leaf(nodes, b, pane);
+}
+
+pub fn clamp_size_a(n: f64) -> f64
+  ensures result >= 0.05 && result <= 0.95
+  ensures (f64_is_finite(n) && n >= 0.05 && n <= 0.95) ==> result == n
+  ensures !f64_is_finite(n) ==> result == 0.5
+{
+  if f64_is_finite(n) {
+    if n < 0.05 { return 0.05; }
+    if n > 0.95 { return 0.95; }
+    return n;
+  }
+  return 0.5;
+}
+
+// ------------------------------------------------------------------ paths
+pub fn node_at_path(nodes: Vec<PNode>, root: usize, path: Vec<bool>) -> Option<usize>
+{
+  if root >= usize(len(nodes)) { return None; }
+  let mut node: usize = root;
+  let mut i: usize = 0;
+  while i < usize(len(path))
+    invariant node < usize(len(nodes))
+    invariant i <= usize(len(path))
+    decreases len(path) - i64(i)
+  {
+    if vec_get::<PNode>(nodes, node).kind != Kind::Split { return None; }
+    let a: usize = vec_get::<PNode>(nodes, node).a;
+    let b: usize = vec_get::<PNode>(nodes, node).b;
+    if !children_ok(node, a, b) { return None; }
+    if vec_get::<bool>(path, i) { node = b; } else { node = a; }
+    i = i + 1;
+  }
+  return Some(node);
+}
+
+fn path_into(nodes: Vec<PNode>, node: usize, pane: str, inout rev: Vec<bool>) -> bool ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    return string_eq(vec_get::<PNode>(nodes, node).pane, pane);
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return false; }
+  if path_into(nodes, a, pane, inout rev) {
+    if len(rev) < 1000000000 { rev = vec_push::<bool>(move rev, false); }
+    return true;
+  }
+  if path_into(nodes, b, pane, inout rev) {
+    if len(rev) < 1000000000 { rev = vec_push::<bool>(move rev, true); }
+    return true;
+  }
+  return false;
+}
+
+pub fn path_to_leaf(nodes: Vec<PNode>, root: usize, pane: str) -> PathOut ! alloc
+{
+  let mut rev: Vec<bool> = vec_new::<bool>();
+  if root < usize(len(nodes)) {
+    if path_into(nodes, root, pane, inout rev) {
+      let mut path: Vec<bool> = vec_new::<bool>();
+      let mut i: i64 = len(rev);
+      while i > 0
+        invariant 0 <= i && i <= len(rev) && len(path) == len(rev) - i
+        decreases i
+      {
+        i = i - 1;
+        path = vec_push::<bool>(move path, vec_get::<bool>(rev, i));
+      }
+      return PathOut { found: true, path: move path };
+    }
+  }
+  return PathOut { found: false, path: vec_new::<bool>() };
+}
+
+// ------------------------------------------------------------------ rebuild primitives
+fn copy_tree(nodes: Vec<PNode>, node: usize, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    return push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let na: usize = copy_tree(nodes, a, inout out);
+  let nb: usize = copy_tree(nodes, b, inout out);
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, vec_get::<PNode>(nodes, node).size_a));
+}
+
+fn copy_all(nodes: Vec<PNode>, root: usize) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if root < usize(len(nodes)) {
+    let at: usize = copy_tree(nodes, root, inout out);
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ setSizeAtPath
+fn set_size_into(nodes: Vec<PNode>, node: usize, path: Vec<bool>, at: usize, value: f64, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    return push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  if at >= usize(len(path)) {
+    let na: usize = copy_tree(nodes, a, inout out);
+    let nb: usize = copy_tree(nodes, b, inout out);
+    return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, value));
+  }
+  let mut na: usize = 0;
+  let mut nb: usize = 0;
+  if vec_get::<bool>(path, at) {
+    na = copy_tree(nodes, a, inout out);
+    nb = set_size_into(nodes, b, path, at + 1, value, inout out);
+  } else {
+    na = set_size_into(nodes, a, path, at + 1, value, inout out);
+    nb = copy_tree(nodes, b, inout out);
+  }
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, vec_get::<PNode>(nodes, node).size_a));
+}
+
+pub fn set_size_at_path(nodes: Vec<PNode>, root: usize, path: Vec<bool>, size_a: f64) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if root < usize(len(nodes)) {
+    let at: usize = set_size_into(nodes, root, path, 0, clamp_size_a(size_a), inout out);
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ splitLeaf
+fn split_into(nodes: Vec<PNode>, node: usize, pane: str, dir: Dir, new_pane: str, inout done: bool, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    let l: usize = push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+    if !done && string_eq(vec_get::<PNode>(nodes, node).pane, pane) {
+      done = true;
+      let r: usize = push(inout out, mk_leaf(new_pane));
+      return push(inout out, mk_split(dir, l, r, 0.5));
+    }
+    return l;
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let na: usize = split_into(nodes, a, pane, dir, new_pane, inout done, inout out);
+  let nb: usize = split_into(nodes, b, pane, dir, new_pane, inout done, inout out);
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, vec_get::<PNode>(nodes, node).size_a));
+}
+
+pub fn split_leaf(nodes: Vec<PNode>, root: usize, pane: str, dir: Dir, new_pane: str) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  let mut done: bool = false;
+  if root < usize(len(nodes)) {
+    let at: usize = split_into(nodes, root, pane, dir, new_pane, inout done, inout out);
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ removeLeaf
+fn remove_into(nodes: Vec<PNode>, node: usize, pane: str, inout done: bool, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    return push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  if !done {
+    if vec_get::<PNode>(nodes, a).kind == Kind::Leaf && string_eq(vec_get::<PNode>(nodes, a).pane, pane) {
+      done = true;
+      return copy_tree(nodes, b, inout out);
+    }
+    if vec_get::<PNode>(nodes, b).kind == Kind::Leaf && string_eq(vec_get::<PNode>(nodes, b).pane, pane) {
+      done = true;
+      return copy_tree(nodes, a, inout out);
+    }
+  }
+  let na: usize = remove_into(nodes, a, pane, inout done, inout out);
+  let nb: usize = remove_into(nodes, b, pane, inout done, inout out);
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, vec_get::<PNode>(nodes, node).size_a));
+}
+
+pub fn remove_leaf(nodes: Vec<PNode>, root: usize, pane: str) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  let mut done: bool = false;
+  if root < usize(len(nodes)) {
+    let at: usize = remove_into(nodes, root, pane, inout done, inout out);
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ siblingFirstLeaf
+fn first_leaf(nodes: Vec<PNode>, node: usize) -> Option<String> ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return Some(copy_str(vec_get::<PNode>(nodes, node).pane)); }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return None; }
+  return first_leaf(nodes, a);
+}
+
+fn sibling_walk(nodes: Vec<PNode>, node: usize, pane: str) -> Option<String> ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return None; }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return None; }
+  if vec_get::<PNode>(nodes, a).kind == Kind::Leaf && string_eq(vec_get::<PNode>(nodes, a).pane, pane) {
+    return first_leaf(nodes, b);
+  }
+  if vec_get::<PNode>(nodes, b).kind == Kind::Leaf && string_eq(vec_get::<PNode>(nodes, b).pane, pane) {
+    return first_leaf(nodes, a);
+  }
+  match sibling_walk(nodes, a, pane) {
+    Some(x) => { return Some(x); }
+    None => { return sibling_walk(nodes, b, pane); }
+  }
+}
+
+pub fn sibling_first_leaf(nodes: Vec<PNode>, root: usize, pane: str) -> Option<String> ! alloc
+{
+  if root >= usize(len(nodes)) { return None; }
+  return sibling_walk(nodes, root, pane);
+}
+
+// ------------------------------------------------------------------ swapLeaves
+fn swap_into(nodes: Vec<PNode>, node: usize, pa: str, pb: str, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    if string_eq(vec_get::<PNode>(nodes, node).pane, pa) { return push(inout out, mk_leaf(pb)); }
+    if string_eq(vec_get::<PNode>(nodes, node).pane, pb) { return push(inout out, mk_leaf(pa)); }
+    return push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let na: usize = swap_into(nodes, a, pa, pb, inout out);
+  let nb: usize = swap_into(nodes, b, pa, pb, inout out);
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, vec_get::<PNode>(nodes, node).size_a));
+}
+
+pub fn swap_leaves(nodes: Vec<PNode>, root: usize, pane_a: str, pane_b: str) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if root >= usize(len(nodes)) { return move out; }
+  if string_eq(pane_a, pane_b) || !has_leaf(nodes, root, pane_a) || !has_leaf(nodes, root, pane_b) {
+    let at: usize = copy_tree(nodes, root, inout out);
+  } else {
+    let at: usize = swap_into(nodes, root, pane_a, pane_b, inout out);
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ clampRatioMinPx
+pub fn clamp_ratio_min_px(dir: Dir, ratio: f64, total: f64, divider: f64, min_a: Option<f64>, min_b: Option<f64>) -> f64
+  ensures result >= 0.05 && result <= 0.95
+  ensures (!(total > 0.0) && f64_is_finite(ratio) && ratio >= 0.05 && ratio <= 0.95) ==> result == ratio
+{
+  let mut single: f64 = pane_min_h();
+  if dir == Dir::V { single = pane_min_v(); }
+  if !(total > 0.0) { return clamp_size_a(ratio); }
+  let mut gap: f64 = 0.0;
+  if divider > 0.0 { gap = divider; }
+  let share: f64 = total + gap;
+  let mut ma: f64 = single;
+  match min_a {
+    Some(x) => { ma = x; }
+    None => { ma = single; }
+  }
+  let mut mb: f64 = single;
+  match min_b {
+    Some(x) => { mb = x; }
+    None => { mb = single; }
+  }
+  let lo: f64 = (ma + gap) / share;
+  let hi: f64 = 1.0 - (mb + gap) / share;
+  if lo > hi + 0.000000001 { return 0.5; }
+  let mut r: f64 = 0.5;
+  if f64_is_finite(ratio) { r = ratio; }
+  return clamp_size_a(f64_min(hi, f64_max(lo, r)));
+}
+
+// ------------------------------------------------------------------ splitSizes, withSplitSizes
+fn sizes_into(nodes: Vec<PNode>, node: usize, inout out: Vec<f64>) -> bool ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return true; }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return false; }
+  if len(out) < 1099511627775 {
+    out = vec_push::<f64>(move out, vec_get::<PNode>(nodes, node).size_a);
+  }
+  let ok_a: bool = sizes_into(nodes, a, inout out);
+  let ok_b: bool = sizes_into(nodes, b, inout out);
+  return ok_a && ok_b;
+}
+
+pub fn split_sizes(nodes: Vec<PNode>, root: usize) -> Vec<f64> ! alloc
+{
+  let mut out: Vec<f64> = vec_new::<f64>();
+  if root < usize(len(nodes)) {
+    let ok: bool = sizes_into(nodes, root, inout out);
+  }
+  return move out;
+}
+
+fn with_sizes_into(nodes: Vec<PNode>, node: usize, sizes: Vec<f64>, inout at: usize, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    return push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let mut size_a: f64 = 0.5;
+  if at < usize(len(sizes)) { size_a = clamp_size_a(vec_get::<f64>(sizes, at)); }
+  if at < 1099511627775 { at = at + 1; }
+  let na: usize = with_sizes_into(nodes, a, sizes, inout at, inout out);
+  let nb: usize = with_sizes_into(nodes, b, sizes, inout at, inout out);
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, size_a));
+}
+
+pub fn with_split_sizes_ok(nodes: Vec<PNode>, root: usize, sizes: Vec<f64>) -> bool ! alloc
+{
+  if root >= usize(len(nodes)) { return false; }
+  return len(split_sizes(nodes, root)) == len(sizes);
+}
+
+// null (a count mismatch) is an empty result; `with_split_sizes_ok` tells the two apart (Option<Vec<record>> is foreign_owned_type, uk3).
+pub fn with_split_sizes(nodes: Vec<PNode>, root: usize, sizes: Vec<f64>) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if root >= usize(len(nodes)) { return move out; }
+  if !with_split_sizes_ok(nodes, root, sizes) { return move out; }
+  let mut at: usize = 0;
+  let last: usize = with_sizes_into(nodes, root, sizes, inout at, inout out);
+  return move out;
+}
+
+// ------------------------------------------------------------------ renameLeaf
+fn rename_into(nodes: Vec<PNode>, node: usize, from: str, to: str, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    if string_eq(vec_get::<PNode>(nodes, node).pane, from) { return push(inout out, mk_leaf(to)); }
+    return push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let na: usize = rename_into(nodes, a, from, to, inout out);
+  let nb: usize = rename_into(nodes, b, from, to, inout out);
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, vec_get::<PNode>(nodes, node).size_a));
+}
+
+pub fn rename_leaf(nodes: Vec<PNode>, root: usize, from: str, to: str) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if root < usize(len(nodes)) {
+    let at: usize = rename_into(nodes, root, from, to, inout out);
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ moveLeaf (replaceLeaf is private)
+fn dir_of(edge: Edge) -> Dir
+{
+  if edge == Edge::Left || edge == Edge::Right { return Dir::H; }
+  return Dir::V;
+}
+
+fn replace_into(nodes: Vec<PNode>, node: usize, target: str, source: str, edge: Edge, inout done: bool, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    if !done && string_eq(vec_get::<PNode>(nodes, node).pane, target) {
+      done = true;
+      let s: usize = push(inout out, mk_leaf(source));
+      let t: usize = push(inout out, mk_leaf(target));
+      if edge == Edge::Left || edge == Edge::Top { return push(inout out, mk_split(dir_of(edge), s, t, 0.5)); }
+      return push(inout out, mk_split(dir_of(edge), t, s, 0.5));
+    }
+    return push(inout out, mk_copy(vec_get::<PNode>(nodes, node)));
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let na: usize = replace_into(nodes, a, target, source, edge, inout done, inout out);
+  let nb: usize = replace_into(nodes, b, target, source, edge, inout done, inout out);
+  return push(inout out, mk_split(vec_get::<PNode>(nodes, node).dir, na, nb, vec_get::<PNode>(nodes, node).size_a));
+}
+
+fn can_move(nodes: Vec<PNode>, root: usize, source: str, target: str) -> bool
+{
+  if root >= usize(len(nodes)) { return false; }
+  if vec_get::<PNode>(nodes, root).kind != Kind::Split { return false; }
+  if string_eq(source, target) { return false; }
+  return has_leaf(nodes, root, source) && has_leaf(nodes, root, target);
+}
+
+// An unchanged tree (nothing to move) comes back as a plain copy; `can_move` tells the two apart.
+pub fn move_leaf(nodes: Vec<PNode>, root: usize, source: str, target: str, edge: Edge) -> Vec<PNode> ! alloc
+{
+  if !can_move(nodes, root, source, target) { return copy_all(nodes, root); }
+  let rest: Vec<PNode> = remove_leaf(nodes, root, source);
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if len(rest) == 0 { return move out; }
+  let mut done: bool = false;
+  let at: usize = replace_into(rest, usize(len(rest)) - 1, target, source, edge, inout done, inout out);
+  return move out;
+}
+
+// ------------------------------------------------------------------ required size
+fn req_w(nodes: Vec<PNode>, node: usize, gap: f64) -> f64
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return pane_min_h(); }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return 0.0; }
+  let wa: f64 = req_w(nodes, a, gap);
+  let wb: f64 = req_w(nodes, b, gap);
+  if vec_get::<PNode>(nodes, node).dir == Dir::V { return f64_max(wa, wb); }
+  return wa + wb + gap;
+}
+
+pub fn tree_required_width(nodes: Vec<PNode>, root: usize, gap: f64) -> f64
+{
+  if root >= usize(len(nodes)) { return 0.0; }
+  return req_w(nodes, root, gap);
+}
+
+fn req_h(nodes: Vec<PNode>, node: usize, gap: f64) -> f64
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return pane_min_v(); }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return 0.0; }
+  let ha: f64 = req_h(nodes, a, gap);
+  let hb: f64 = req_h(nodes, b, gap);
+  if vec_get::<PNode>(nodes, node).dir == Dir::H { return f64_max(ha, hb); }
+  return ha + hb + gap;
+}
+
+pub fn tree_required_height(nodes: Vec<PNode>, root: usize, gap: f64) -> f64
+{
+  if root >= usize(len(nodes)) { return 0.0; }
+  return req_h(nodes, root, gap);
+}
+
+// ------------------------------------------------------------------ equalizeSizes
+pub struct Need { cols: usize, rows: usize, width: f64, height: f64 }
+
+fn leaf_need() -> Need
+  ensures result.cols == 1 && result.rows == 1
+{ return Need { cols: 1, rows: 1, width: pane_min_h(), height: pane_min_v() }; }
+
+// Children come before parents, so one forward pass fills `needs` by pushing in index order (no in-place replace, MAIN-RI1).
+fn measure_all(nodes: Vec<PNode>, gap: f64) -> Vec<Need> ! alloc
+{
+  let mut needs: Vec<Need> = vec_new::<Need>();
+  let mut i: usize = 0;
+  while i < usize(len(nodes))
+    invariant usize(len(needs)) == i
+    invariant i <= usize(len(nodes))
+    decreases len(nodes) - i64(i)
+  {
+    let mut need: Need = leaf_need();
+    if vec_get::<PNode>(nodes, i).kind == Kind::Split {
+      let a: usize = vec_get::<PNode>(nodes, i).a;
+      let b: usize = vec_get::<PNode>(nodes, i).b;
+      if children_ok(i, a, b) {
+        let na: Need = vec_get::<Need>(needs, a);
+        let nb: Need = vec_get::<Need>(needs, b);
+        let dir: Dir = vec_get::<PNode>(nodes, i).dir;
+        let mut cols: usize = 1;
+        let mut rows: usize = 1;
+        // Saturating at 1e9 (the node cap): counts of a tree under the cap never reach it, so no result changes.
+        if dir == Dir::H { if na.cols < 1000000000 && nb.cols < 1000000000 { cols = na.cols + nb.cols; } else { cols = 1000000000; } }
+        if dir == Dir::V { if na.rows < 1000000000 && nb.rows < 1000000000 { rows = na.rows + nb.rows; } else { rows = 1000000000; } }
+        let mut width: f64 = na.width + nb.width + gap;
+        if dir == Dir::V { width = f64_max(na.width, nb.width); }
+        let mut height: f64 = na.height + nb.height + gap;
+        if dir == Dir::H { height = f64_max(na.height, nb.height); }
+        need = Need { cols: cols, rows: rows, width: width, height: height };
+      }
+    }
+    needs = vec_push::<Need>(move needs, move need);
+    i = i + 1;
+  }
+  return move needs;
+}
+
+fn need_of(nodes: Vec<PNode>, needs: Vec<Need>, node: usize) -> Need
+  requires usize(len(nodes)) > node && usize(len(needs)) >= usize(len(nodes))
+  ensures result.cols >= 1 && result.cols <= 1000000000 && result.rows >= 1 && result.rows <= 1000000000
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return leaf_need(); }
+  let n: Need = vec_get::<Need>(needs, node);
+  let mut cols: usize = n.cols;
+  let mut rows: usize = n.rows;
+  if cols < 1 { cols = 1; }
+  if cols > 1000000000 { cols = 1000000000; }
+  if rows < 1 { rows = 1; }
+  if rows > 1000000000 { rows = 1000000000; }
+  return Need { cols: cols, rows: rows, width: n.width, height: n.height };
+}
+
+fn build_even(nodes: Vec<PNode>, needs: Vec<Need>, node: usize, width: f64, height: f64, gap: f64, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node && usize(len(needs)) >= usize(len(nodes))
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return push(inout out, mk_copy(vec_get::<PNode>(nodes, node))); }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let na: Need = need_of(nodes, needs, a);
+  let nb: Need = need_of(nodes, needs, b);
+  let dir: Dir = vec_get::<PNode>(nodes, node).dir;
+  let horizontal: bool = dir == Dir::H;
+  let mut total: f64 = height;
+  if horizontal { total = width; }
+  let mut ratio: f64 = f64(i64(na.rows)) / f64(i64(na.rows + nb.rows));
+  let mut min_a: f64 = na.height;
+  let mut min_b: f64 = nb.height;
+  if horizontal {
+    ratio = f64(i64(na.cols)) / f64(i64(na.cols + nb.cols));
+    min_a = na.width;
+    min_b = nb.width;
+  }
+  let size_a: f64 = clamp_ratio_min_px(dir, ratio, total, gap, Some(min_a), Some(min_b));
+  let mut a_px: f64 = 0.0;
+  let mut b_px: f64 = 0.0;
+  if total > 0.0 {
+    a_px = size_a * (total + gap) - gap;
+    b_px = (1.0 - size_a) * (total + gap) - gap;
+  }
+  let mut aw: f64 = width;
+  let mut ah: f64 = a_px;
+  let mut bw: f64 = width;
+  let mut bh: f64 = b_px;
+  if horizontal {
+    aw = a_px;
+    ah = height;
+    bw = b_px;
+    bh = height;
+  }
+  let ia: usize = build_even(nodes, needs, a, aw, ah, gap, inout out);
+  let ib: usize = build_even(nodes, needs, b, bw, bh, gap, inout out);
+  return push(inout out, mk_split(dir, ia, ib, size_a));
+}
+
+pub fn equalize_sizes(nodes: Vec<PNode>, root: usize, has_box: bool, box_w: f64, box_h: f64, gap: f64) -> Vec<PNode> ! alloc
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if root >= usize(len(nodes)) { return move out; }
+  let needs: Vec<Need> = measure_all(nodes, gap);
+  if usize(len(needs)) < usize(len(nodes)) { return move out; }
+  let mut w: f64 = 0.0;
+  let mut h: f64 = 0.0;
+  if has_box { w = f64_max(box_w, 0.0); h = f64_max(box_h, 0.0); }
+  let at: usize = build_even(nodes, needs, root, w, h, gap, inout out);
+  return move out;
+}
+
+// ------------------------------------------------------------------ growTree
+// Counts saturate at 1e9 (the node cap); a tree under the cap never reaches it.
+fn count_of(nodes: Vec<PNode>, node: usize, dir: Dir) -> usize
+  requires usize(len(nodes)) > node
+  ensures result >= 1 && result <= 1000000000
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Split && vec_get::<PNode>(nodes, node).dir == dir {
+    let a: usize = vec_get::<PNode>(nodes, node).a;
+    let b: usize = vec_get::<PNode>(nodes, node).b;
+    if !children_ok(node, a, b) { return 1; }
+    let ca: usize = count_of(nodes, a, dir);
+    let cb: usize = count_of(nodes, b, dir);
+    if ca + cb > 1000000000 { return 1000000000; }
+    return ca + cb;
+  }
+  return 1;
+}
+
+// counts_into: the number of `c`-cells of every `m`-line (the TS pieces), in order.
+fn counts_into(nodes: Vec<PNode>, node: usize, m: Dir, c: Dir, inout out: Vec<usize>) -> bool ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Split && vec_get::<PNode>(nodes, node).dir == m {
+    let a: usize = vec_get::<PNode>(nodes, node).a;
+    let b: usize = vec_get::<PNode>(nodes, node).b;
+    if children_ok(node, a, b) {
+      let ok_a: bool = counts_into(nodes, a, m, c, inout out);
+      let ok_b: bool = counts_into(nodes, b, m, c, inout out);
+      return ok_a && ok_b;
+    }
+  }
+  if len(out) < 1099511627775 { out = vec_push::<usize>(move out, count_of(nodes, node, c)); }
+  return true;
+}
+
+// evenChain of the subtree at `node`, appended to `out`; returns the new index.
+fn even_chain(nodes: Vec<PNode>, node: usize, dir: Dir, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind != Kind::Split || vec_get::<PNode>(nodes, node).dir != dir {
+    return copy_tree(nodes, node, inout out);
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return push(inout out, mk_leaf("")); }
+  let ratio: f64 = f64(i64(count_of(nodes, a, dir))) / f64(i64(count_of(nodes, node, dir)));
+  let na: usize = even_chain(nodes, a, dir, inout out);
+  let nb: usize = even_chain(nodes, b, dir, inout out);
+  return push(inout out, mk_split(dir, na, nb, f64_min(size_a_max(), f64_max(size_a_min(), ratio))));
+}
+
+// fillTree(index): the `index`-th line (in order) gets {split C, line, new leaf, 0.5} re-chained along C.
+fn fill_into(nodes: Vec<PNode>, node: usize, m: Dir, c: Dir, index: usize, inout at: usize, new_pane: str, inout out: Vec<PNode>) -> usize ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Split && vec_get::<PNode>(nodes, node).dir == m {
+    let a: usize = vec_get::<PNode>(nodes, node).a;
+    let b: usize = vec_get::<PNode>(nodes, node).b;
+    if children_ok(node, a, b) {
+      let na: usize = fill_into(nodes, a, m, c, index, inout at, new_pane, inout out);
+      let nb: usize = fill_into(nodes, b, m, c, index, inout at, new_pane, inout out);
+      return push(inout out, mk_split(m, na, nb, vec_get::<PNode>(nodes, node).size_a));
+    }
+  }
+  let here: usize = at;
+  if at < 1099511627775 { at = at + 1; }
+  if here != index { return copy_tree(nodes, node, inout out); }
+  let mut tmp: Vec<PNode> = vec_new::<PNode>();
+  let l: usize = copy_tree(nodes, node, inout tmp);
+  let r: usize = push(inout tmp, mk_leaf(new_pane));
+  let top: usize = push(inout tmp, mk_split(c, l, r, 0.5));
+  if top >= usize(len(tmp)) { return push(inout out, mk_leaf("")); }
+  return even_chain(tmp, top, c, inout out);
+}
+
+fn new_line_tree(nodes: Vec<PNode>, root: usize, m: Dir, new_pane: str) -> Vec<PNode> ! alloc
+  requires usize(len(nodes)) > root
+{
+  let mut tmp: Vec<PNode> = vec_new::<PNode>();
+  let l: usize = copy_tree(nodes, root, inout tmp);
+  let r: usize = push(inout tmp, mk_leaf(new_pane));
+  let top: usize = push(inout tmp, mk_split(m, l, r, 0.5));
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  if top < usize(len(tmp)) {
+    let at: usize = even_chain(tmp, top, m, inout out);
+  }
+  return move out;
+}
+
+fn fill_tree(nodes: Vec<PNode>, root: usize, m: Dir, c: Dir, index: usize, new_pane: str) -> Vec<PNode> ! alloc
+  requires usize(len(nodes)) > root
+{
+  let mut out: Vec<PNode> = vec_new::<PNode>();
+  let mut at: usize = 0;
+  let last: usize = fill_into(nodes, root, m, c, index, inout at, new_pane, inout out);
+  return move out;
+}
+
+pub struct Leaf2 { width: f64, height: f64 }
+
+fn smallest_walk(nodes: Vec<PNode>, node: usize, width: f64, height: f64, gap: f64, inout min: Leaf2) -> bool
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    min = Leaf2 { width: f64_min(min.width, width), height: f64_min(min.height, height) };
+    return true;
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, a, b) { return false; }
+  let horizontal: bool = vec_get::<PNode>(nodes, node).dir == Dir::H;
+  let mut total: f64 = height;
+  if horizontal { total = width; }
+  let size_a: f64 = vec_get::<PNode>(nodes, node).size_a;
+  let a_px: f64 = size_a * (total + gap) - gap;
+  let b_px: f64 = (1.0 - size_a) * (total + gap) - gap;
+  let mut aw: f64 = width;
+  let mut ah: f64 = a_px;
+  let mut bw: f64 = width;
+  let mut bh: f64 = b_px;
+  if horizontal {
+    aw = a_px;
+    ah = height;
+    bw = b_px;
+    bh = height;
+  }
+  let ok_a: bool = smallest_walk(nodes, a, aw, ah, gap, inout min);
+  let ok_b: bool = smallest_walk(nodes, b, bw, bh, gap, inout min);
+  return ok_a && ok_b;
+}
+
+fn smallest_leaf(nodes: Vec<PNode>, root: usize, w: f64, h: f64, gap: f64) -> Leaf2
+  requires usize(len(nodes)) > root
+{
+  let mut min: Leaf2 = Leaf2 { width: 1.0 / 0.0, height: 1.0 / 0.0 };
+  let ok: bool = smallest_walk(nodes, root, w, h, gap, inout min);
+  return min;
+}
+
+// KD-1: SPEC has no f64_ln; |ln(w / h / (4/3))| is compared as max(r, 1/r) with r = w / h / (4/3) (same order except last-ulp ties).
+fn distance(leaf: Leaf2) -> f64
+{
+  let r: f64 = leaf.width / leaf.height / (4.0 / 3.0);
+  if r > 1.0 { return r; }
+  return 1.0 / r;
+}
+
+fn fits(candidate: Vec<PNode>, before: Leaf2, w: f64, h: f64, gap: f64) -> bool
+{
+  if len(candidate) == 0 { return false; }
+  let after: Leaf2 = smallest_leaf(candidate, usize(len(candidate)) - 1, w, h, gap);
+  return (after.width >= pane_min_h() - 0.000001 || after.width >= before.width - 0.000001)
+      && (after.height >= pane_min_v() - 0.000001 || after.height >= before.height - 0.000001);
+}
+
+// null (nothing fits) is an empty result; the host tells it apart by the length (Option<Vec<record>> is foreign_owned_type, uk3).
+pub fn grow_tree(nodes: Vec<PNode>, root: usize, new_pane: str, box_w: f64, box_h: f64, gap: f64) -> Vec<PNode> ! alloc
+{
+  let mut none: Vec<PNode> = vec_new::<PNode>();
+  if root >= usize(len(nodes)) { return move none; }
+  let mut m: Dir = Dir::H;
+  if vec_get::<PNode>(nodes, root).kind == Kind::Split && vec_get::<PNode>(nodes, root).dir == Dir::V { m = Dir::V; }
+  let mut c: Dir = Dir::V;
+  if m == Dir::V { c = Dir::H; }
+  let mut counts: Vec<usize> = vec_new::<usize>();
+  let ok: bool = counts_into(nodes, root, m, c, inout counts);
+  let before: Leaf2 = smallest_leaf(nodes, root, box_w, box_h, gap);
+  let mut widest: usize = 0;
+  let mut i: usize = 0;
+  while i < usize(len(counts))
+    invariant i <= usize(len(counts))
+    decreases len(counts) - i64(i)
+  {
+    if vec_get::<usize>(counts, i) > widest { widest = vec_get::<usize>(counts, i); }
+    i = i + 1;
+  }
+  // order[0] of the TS (short lines sorted by (count, index)) is the first line with the smallest count below `widest`.
+  let mut first_short: Option<usize> = None;
+  let mut best: usize = 0;
+  i = 0;
+  while i < usize(len(counts))
+    invariant i <= usize(len(counts))
+    decreases len(counts) - i64(i)
+  {
+    let n: usize = vec_get::<usize>(counts, i);
+    if n < widest {
+      match first_short {
+        Some(k) => { if n < best { first_short = Some(i); best = n; } }
+        None => { first_short = Some(i); best = n; }
+      }
+    }
+    i = i + 1;
+  }
+  match first_short {
+    Some(k) => {
+      let cand: Vec<PNode> = fill_tree(nodes, root, m, c, k, new_pane);
+      if fits(cand, before, box_w, box_h, gap) { return move cand; }
+      let cand2: Vec<PNode> = new_line_tree(nodes, root, m, new_pane);
+      if fits(cand2, before, box_w, box_h, gap) { return move cand2; }
+      return move none;
+    }
+    None => {
+      let new_line: Vec<PNode> = new_line_tree(nodes, root, m, new_pane);
+      let first_fill: Vec<PNode> = fill_tree(nodes, root, m, c, 0, new_pane);
+      if len(new_line) == 0 || len(first_fill) == 0 { return move none; }
+      let line_leaf: Leaf2 = smallest_leaf(new_line, usize(len(new_line)) - 1, box_w, box_h, gap);
+      let fill_leaf: Leaf2 = smallest_leaf(first_fill, usize(len(first_fill)) - 1, box_w, box_h, gap);
+      let usable: bool = line_leaf.width > 0.0 && line_leaf.height > 0.0 && fill_leaf.width > 0.0 && fill_leaf.height > 0.0;
+      let fill_first: bool = usable && distance(fill_leaf) < distance(line_leaf);
+      if fill_first {
+        if fits(first_fill, before, box_w, box_h, gap) { return move first_fill; }
+        if fits(new_line, before, box_w, box_h, gap) { return move new_line; }
+      } else {
+        if fits(new_line, before, box_w, box_h, gap) { return move new_line; }
+        if fits(first_fill, before, box_w, box_h, gap) { return move first_fill; }
+      }
+      let mut index: usize = 1;
+      while index < usize(len(counts))
+        invariant index >= 1
+        decreases len(counts) - i64(index)
+      {
+        let cand: Vec<PNode> = fill_tree(nodes, root, m, c, index, new_pane);
+        if fits(cand, before, box_w, box_h, gap) { return move cand; }
+        index = index + 1;
+      }
+      return move none;
+    }
+  }
+}
+
+// ------------------------------------------------------------------ leavesFitBox, dockFits, dockNewFits, boxAtPath
+fn fit_walk(nodes: Vec<PNode>, node: usize, width: f64, height: f64, gap: f64) -> bool
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf { return width >= pane_min_h() - 0.5 && height >= pane_min_v() - 0.5; }
+  let ia: usize = vec_get::<PNode>(nodes, node).a;
+  let ib: usize = vec_get::<PNode>(nodes, node).b;
+  if !children_ok(node, ia, ib) { return false; }
+  let horizontal: bool = vec_get::<PNode>(nodes, node).dir == Dir::H;
+  let mut total: f64 = height;
+  if horizontal { total = width; }
+  let mut a: f64 = vec_get::<PNode>(nodes, node).size_a * (total + gap) - gap;
+  if horizontal {
+    a = f64_max(a, req_w(nodes, ia, gap));
+    a = f64_min(a, total - gap - req_w(nodes, ib, gap));
+  }
+  let b: f64 = total - a - gap;
+  if horizontal { return fit_walk(nodes, ia, a, height, gap) && fit_walk(nodes, ib, b, height, gap); }
+  return fit_walk(nodes, ia, width, a, gap) && fit_walk(nodes, ib, width, b, gap);
+}
+
+pub fn leaves_fit_box(nodes: Vec<PNode>, root: usize, w: f64, h: f64, gap: f64) -> bool
+{
+  if root >= usize(len(nodes)) { return false; }
+  return fit_walk(nodes, root, w, h, gap);
+}
+
+pub fn dock_fits(nodes: Vec<PNode>, root: usize, source: str, target: str, edge: Edge, has_box: bool, w: f64, h: f64, gap: f64) -> bool ! alloc
+{
+  if !can_move(nodes, root, source, target) { return false; }
+  if !has_box { return true; }
+  let next: Vec<PNode> = move_leaf(nodes, root, source, target, edge);
+  if len(next) == 0 { return false; }
+  let last: usize = usize(len(next)) - 1;
+  return tree_required_width(next, last, gap) <= w && tree_required_height(next, last, gap) <= h;
+}
+
+pub fn dock_new_fits(nodes: Vec<PNode>, root: usize, target: str, edge: Edge, w: f64, h: f64, gap: f64, temp: str) -> bool ! alloc
+{
+  let cand: Vec<PNode> = split_leaf(nodes, root, target, dir_of(edge), temp);
+  if len(cand) == 0 { return false; }
+  return dock_fits(cand, usize(len(cand)) - 1, temp, target, edge, true, w, h, gap);
+}
+
+pub fn box_at_path(nodes: Vec<PNode>, root: usize, path: Vec<bool>, w: f64, h: f64, gap: f64) -> Option<Size> ! alloc
+{
+  if root >= usize(len(nodes)) { return None; }
+  let mut width: f64 = w;
+  let mut height: f64 = h;
+  let mut node: usize = root;
+  let mut i: usize = 0;
+  while i < usize(len(path))
+    invariant node < usize(len(nodes))
+    invariant i <= usize(len(path))
+    decreases len(path) - i64(i)
+  {
+    if vec_get::<PNode>(nodes, node).kind != Kind::Split { return None; }
+    let ia: usize = vec_get::<PNode>(nodes, node).a;
+    let ib: usize = vec_get::<PNode>(nodes, node).b;
+    if !children_ok(node, ia, ib) { return None; }
+    let side: bool = vec_get::<bool>(path, i);
+    let horizontal: bool = vec_get::<PNode>(nodes, node).dir == Dir::H;
+    let mut total: f64 = height;
+    if horizontal { total = width; }
+    let mut a: f64 = vec_get::<PNode>(nodes, node).size_a * (total + gap) - gap;
+    if horizontal { a = f64_min(f64_max(a, req_w(nodes, ia, gap)), total - gap - req_w(nodes, ib, gap)); }
+    let mut length: f64 = a;
+    if side { length = total - a - gap; }
+    if horizontal { width = length; } else { height = length; }
+    if side { node = ib; } else { node = ia; }
+    i = i + 1;
+  }
+  return Some(Size { width: width, height: height });
+}
+
+// ------------------------------------------------------------------ treeFingerprint, layoutRev
+// Every append is guarded by the output length (1 TB), the only place the output could outgrow the string bound.
+fn hex_digit(d: i64) -> i64
+  requires d >= 0 && d < 16
+  ensures result >= 48 && result <= 102
+{
+  if d < 10 { return 48 + d; }
+  return 87 + d;
+}
+
+fn json_str(take out0: String, s: str) -> String ! alloc
+{
+  let mut out: String = move out0;
+  if len(out) < 1099511627700 { out = string_push_char(move out, 34); }
+  for c in s.chars() {
+    if len(out) >= 1099511627700 { continue; }
+    let code: i64 = i64(u32(c));
+    if code == 34 { out = string_push_str(move out, "\\\""); }
+    else if code == 92 { out = string_push_str(move out, "\\\\"); }
+    else if code == 8 { out = string_push_str(move out, "\\b"); }
+    else if code == 12 { out = string_push_str(move out, "\\f"); }
+    else if code == 10 { out = string_push_str(move out, "\\n"); }
+    else if code == 13 { out = string_push_str(move out, "\\r"); }
+    else if code == 9 { out = string_push_str(move out, "\\t"); }
+    else if code < 32 {
+      out = string_push_str(move out, "\\u00");
+      out = string_push_char(move out, hex_digit(code / 16));
+      out = string_push_char(move out, hex_digit(code % 16));
+    } else { out = string_push_char(move out, code); }
+  }
+  if len(out) < 1099511627700 { out = string_push_char(move out, 34); }
+  return move out;
+}
+
+fn finger_into(nodes: Vec<PNode>, node: usize, take out0: String) -> String ! alloc
+  requires usize(len(nodes)) > node
+  decreases node
+{
+  let mut out: String = move out0;
+  if vec_get::<PNode>(nodes, node).kind == Kind::Leaf {
+    return json_str(move out, vec_get::<PNode>(nodes, node).pane);
+  }
+  let a: usize = vec_get::<PNode>(nodes, node).a;
+  let b: usize = vec_get::<PNode>(nodes, node).b;
+  if len(out) < 1099511627700 { out = string_push_char(move out, 91); }
+  if len(out) < 1099511627700 {
+    if vec_get::<PNode>(nodes, node).dir == Dir::H { out = string_push_str(move out, "\"h\","); }
+    else { out = string_push_str(move out, "\"v\","); }
+  }
+  if children_ok(node, a, b) {
+    out = finger_into(nodes, a, move out);
+    if len(out) < 1099511627700 { out = string_push_char(move out, 44); }
+    out = finger_into(nodes, b, move out);
+  }
+  if len(out) < 1099511627700 { out = string_push_char(move out, 93); }
+  return move out;
+}
+
+pub fn tree_fingerprint(nodes: Vec<PNode>, root: usize) -> String ! alloc
+{
+  let mut out: String = string_new();
+  if root < usize(len(nodes)) {
+    out = finger_into(nodes, root, move out);
+  }
+  return move out;
+}
+
+// FNV-1a 32 over the UTF-16 units of `text`, base 36. The 32-bit hash lives in an i64 (0 <= hash < 2^32): there is no u32 wrapping multiply.
+pub fn layout_rev(text: str) -> String ! alloc
+{
+  let mut hash: i64 = 2166136261;
+  for u in text.encode_utf16() invariant 0 <= hash && hash < 4294967296 {
+    hash = band(bxor(hash, i64(u)), 4294967295);
+    hash = band(hash * 16777619, 4294967295);
+  }
+  let mut s: String = string_new();
+  if hash == 0 { return string_from("0"); }
+  let mut n: i64 = hash;
+  let mut k: i64 = 0;
+  while n > 0 && k < 12
+    invariant n >= 0 && k >= 0 && k <= 12 && len(s) <= k
+    decreases n
+  {
+    s = string_prepend_char(move s, hex_digit36(n % 36));
+    n = n / 36;
+    k = k + 1;
+  }
+  return move s;
+}
+
+fn hex_digit36(d: i64) -> i64
+  requires d >= 0 && d < 36
+  ensures result >= 48 && result <= 122
+{
+  if d < 10 { return 48 + d; }
+  return 87 + d;
+}

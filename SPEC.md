@@ -2138,6 +2138,12 @@ fn tree_count(t: Tree) -> i64
   [i64 value](tests/spec/r6e_33_u64_payload_i64.pruv), [runtime](tests/runtime/m12_09_u64_enum.pruv), rejected:
   [i64 value](tests/must_reject/m12_09_mixed.pruv), [unguarded variant_field](tests/must_reject/m12_09_unguarded.pruv),
   [cast above i64::MAX](tests/must_reject/m12_09_cast.pruv), [u8 payload](tests/must_reject/m12_09_u8_payload.pruv).
+  The same full-word reading holds for the `u64` / `usize` fields of a record that is the payload of an `Option<S>` entry
+  result on LLVM (GAPFIX-12 item 5, GAPFIX11-D5: `-> Option<AB{ahead: u64, behind: u64}>` takes the `Option<AB{i64, i64}>`
+  word layout and the binding converts with `as`); any other narrow field still stops with `codegen/small_int_unsupported`.
+  The record as an `Option<S>` *parameter* is not covered and keeps the stop (audit M3).
+  Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv),
+  [Option<AB> parameter, llvm](tests/spec/g12_5_opt_record_param_reject.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -2578,6 +2584,40 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   include `[u8]` views, which the renaming treats the same way.
   Tests: [equality scan](tests/spec/lgvecstr_eq_scan.pruv), [str_cmp equality scan](tests/spec/lgvecstr_cmp_scan.pruv),
   [owned let](tests/spec/lgvecstr_eq_owned_let.pruv).
+- R-6f-9b **Unread buffer paths of record entry parameters (GAPFIX-12 item 6a, 2026-12-08).** In verified Rust output,
+  for a read (not `take`, not `inout`) host entry parameter `p` whose type is `S`, `Vec<S>` or `Option<S>` / `Option<String>`
+  (S a non-generic, non-recursive, non-sealed user struct or enum), the entry walk that checks buffer lengths against
+  2^40 skips every field and payload no executed code reads. The scan follows `p` through its function and every
+  Pruv function it reaches: `len(p)`, `vec_get::<S>(p, i)` and the root itself are element roots; a field projection
+  `root.f` reads `f`; a `match` on a root or on `root.f` whose binders are all unused reads only the tag (no payload);
+  passing a root, `root.f` or the whole vector to a read parameter of the same type of a Pruv (not trusted, not
+  foreign) function reads what that parameter reads (a call cycle reads everything). Any other mention reads the
+  whole value: a let binding, a return, a comparison of a whole element, a pass to a `take` / `inout` / trusted
+  parameter, a rebinding of the name, and every mention inside `requires` / `ensures` / loop invariants / `decreases` /
+  `assert` other than `len(p)`. Proof-only code is read before it is erased (audit M1/M2): when the function header's
+  `requires` / `ensures` / `decreases` / `cost`, a loop invariant or measure, an `assert`, a `ghost let` initialiser or
+  the argument of a `lemma` call mentions `p` or a match binder over `p`, other than `len(p)` of a vector parameter and
+  `is_some(x)` / `is_none(x)` (tag facts, no buffer length), the whole of `p` counts as read, in that function and in
+  every caller that passes to it. A local that executed code binds from `p` (let, assignment, map loop) is not traced
+  further: computing it already counts as a read of every path it reads (a whole element, a field, a call followed
+  into the callee, whose own proof reads are marked), so a proof fact about the local can only rest on bounds of paths
+  that keep their walk ([derived local](tests/spec/g12_6_derived_local.pruv): `n = len(r.a)` in an assert keeps the
+  `a` walk, the never-read `b` has none). The marks are taken before erasure and specialisation, by
+  `check::opaque_inline` and again by the Rust code generator API (OR-only). A type that reaches no buffer is not
+  analysed; a summary larger than 64 nodes counts as read (audit M4: records that double at each level stay linear). A read path keeps today's walk; the vector length check stays. `--no-verify` output,
+  LLVM entries (whose typed record vectors already skip the element walk) and `take` / `inout` parameters are unchanged.
+  Why this is sound: a buffer no executed operation reads cannot change any result or any branch; the verifier still
+  assumes the bound on every path ([verify/overflow](tests/spec/g12_6_read_field_unbounded.pruv) stays), and
+  every path that some operation or contract reads is still checked before the body runs. Equality-only and
+  read-site checks for fields (the R-6f-9 / R-6f-9a analogues) are not part of this rule.
+  Tests: [unread fields](tests/spec/g12_6_unread_fields.pruv), [unused payload](tests/spec/g12_6_unused_payload.pruv),
+  [len-read field](tests/spec/g12_6_len_read_field.pruv), [walk kept](tests/spec/g12_6_walk_kept.pruv),
+  [take keeps every field](tests/spec/g12_6_walk_kept_take.pruv), walk kept for a read only in
+  [decreases](tests/spec/g12_6_kept_decreases.pruv), [cost](tests/spec/g12_6_kept_cost.pruv),
+  [a ghost initialiser](tests/spec/g12_6_kept_ghost.pruv), [an erased lemma argument](tests/spec/g12_6_kept_lemma.pruv);
+  [a used Some binder](tests/spec/g12_6_used_some_binder.pruv), [--no-verify keeps the full walk](tests/spec/g12_6_no_verify_walk.pruv);
+  unit tests `elem_touch::tests::doubling_records_hit_the_cap`, `elem_touch::confirm_tests::{bufferless_doubling_records_are_skipped,
+  codegen_api_marks_proof_reads}`.
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
@@ -2636,7 +2676,12 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   2026-12-05) takes it as `(present: i64, ptr, len)` in the C ABI (present 0 = `None`, then ptr and len are not read)
   and its Rust binding keeps the same `&Option<String>` surface (`match o.as_deref()`); the C entry also checks the
   `Some` bytes as UTF-8 like a raw `str` parameter, the typed Rust entry skips that check. LLVM still refuses (`codegen/unsupported_type`)
-  such a parameter in an entry that also has an `inout`, `out` or `take` parameter. Tests:
+  such a parameter in an entry that also has an `inout` or `out` parameter. Next to a `take` parameter (GAPFIX-12
+  LMAPPLAN102-G1, 2026-12-08) it is accepted with no raw C symbol: only the typed `pruv_abi_f__typed` entry exists, as
+  for a GAPFIX-1b relaxed `Vec<String>` signature, because a C caller could pass the option bytes as a view into a
+  buffer it also moves (safe Rust cannot). Tests: [take vector](tests/spec/g12_1_take_vec_opt_string.pruv),
+  [take record vector](tests/spec/g12_1_take_vec_rec_opt_string.pruv),
+  [inout reject](tests/must_reject/g12_1_inout_vec_opt_string.pruv). Tests:
   [runtime](tests/spec/r6f_15_string_option_param.pruv), [take](tests/spec/r6f_15_take.pruv),
   [LLVM](tests/spec/r6f_15_llvm_string_option_param.pruv), [LLVM reject](tests/spec/r6f_15_llvm.pruv).
 - R-6f-16 **String and byte-buffer fields in struct entry results (LG-REC-OUT LMAPAH-G1, 2026-12-04).** An R-6f-3 struct result may also

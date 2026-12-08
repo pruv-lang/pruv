@@ -1,0 +1,9 @@
+// spec: GAPFIX-12 stage 0 (review point 15): a record result holding a value-payload enum next to a String keeps the
+// R-6f-16 word result ABI (tag word, one word per variant payload, then the String descriptor) before item 4 widens
+// native record layouts; the binding line below is the golden for that ABI.
+pub enum E { A(v: i64), B(w: i64) }
+pub struct R { e: E, s: String }
+pub fn make(take s: String, k: i64) -> R {
+  if k > 0 { return R { e: E::A(k), s: move s }; }
+  return R { e: E::B(k), s: move s };
+}

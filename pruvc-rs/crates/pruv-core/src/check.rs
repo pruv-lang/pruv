@@ -11822,6 +11822,7 @@ fn x_instantiate(tpl: &Expr, pnames: &[String], args: &[Expr], line: i64, col: i
 /// (a run-time contract check evaluates the body). Idempotent: an inlined program has no opaque contract call left.
 /// `verified` is false under `--no-verify`: no lemma was proved, so lemmas stay ordinary checked calls (R-6o-7).
 pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>, verified: bool) {
+    crate::elem_touch::mark_proof_reads(prog); // GAPFIX-12 R-6f-9b: before ghost / lemma erasure and mono
     crate::traits::strip(prog, g4.as_deref_mut()); // P14 (SPEC 6z): conformance functions and trait stubs are proof-only
     if verified {
         strip_lemmas(prog, g4.as_deref_mut());

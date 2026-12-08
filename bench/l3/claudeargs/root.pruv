@@ -1,0 +1,516 @@
+// LMAP-UK: Claude CLI arguments of Lair e462eb0f9 src/backend/claude-cli.ts (TOOLS / WEB_TOOLS / PARTICIPANT_OFF_TOOLS tables,
+// claudeArgs, claudeWebScopeVerdict verdict, readContextUsage, relaysOf, buildSpec checks + tail, fingerprintArgs), ported from
+// hand/claudeargs.rs with the same structure. is_upper .. host_within are copied unchanged from bench/l3/langhint (hostWithin).
+// Host keeps: the --settings JSON text and the app instructions (params), the object rewrite and deny text of the web verdict,
+// fs / spawn, webHost URL parse (the host passes Option<String>).
+
+pub enum Mode { Research, Plan, Work }
+pub enum Verdict { Scope, Pass, Deny }
+pub enum SpecError { BadModel, BadResume, EphemeralNoResume, EphemeralNoScratch }
+pub struct ArgOpts {
+  mode: Option<Mode>,
+  effort: Option<String>,
+  ephemeral: bool,
+  participant: bool,
+  user_mcp: bool,
+  web_off: bool,
+  fork: bool,
+  rewind_at: Option<String>,
+}
+pub struct MemIn {
+  path: Option<String>,
+  kind: Option<String>,
+}
+// kind: 0 user, 1 project, 2 local, 3 managed, 4 memory, 5 other (an enum field in a record result is GAPFIX11-D3)
+pub struct RuleFile {
+  path: String,
+  kind: i64,
+  label: Option<String>,
+}
+
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+// ASCII toLowerCase of one byte (KD-1)
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if is_upper(b) {
+    return b + 32;
+  }
+  return b;
+}
+
+// lower(a) == b
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+
+// ---------------------------------------------------------------- hostWithin
+// lower(h[i + k]) == s[j + k] for k < n
+fn eq_lower(h: str, i: i64, s: str, j: i64, n: i64) -> bool
+  requires 0 <= n && 0 <= i && i + n <= len(h) && 0 <= j && j + n <= len(s)
+  ensures result == (forall q in 0..n: lower_is(h[i + q], s[j + q]))
+{
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: lower_is(h[i + q], s[j + q])
+    decreases n - k
+  {
+    if !lower_is(h[i + k], s[j + k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// h === site || h.endsWith(`.${site}`) with h = host.toLowerCase()
+fn site_hit(host: str, site: str) -> bool
+  ensures result == ((len(host) == len(site) && (forall q in 0..len(site): lower_is(host[q], site[q])))
+    || (len(host) > len(site) && host[len(host) - len(site) - 1] == 46
+        && (forall q in 0..len(site): lower_is(host[len(host) - len(site) + q], site[q]))))
+{
+  let n: i64 = len(host);
+  let m: i64 = len(site);
+  if n == m && eq_lower(host, 0, site, 0, m) {
+    return true;
+  }
+  return n > m && host[n - m - 1] == 46 && eq_lower(host, n - m, site, 0, m);
+}
+
+fn host_within(host: str, sites: Vec<String>) -> bool
+  requires len(sites) <= 1048576
+  ensures !result || len(sites) > 0
+{
+  let mut i: i64 = 0;
+  while i < len(sites)
+    invariant 0 <= i && i <= len(sites)
+    decreases len(sites) - i
+  {
+    if site_hit(host, vec_get::<String>(sites, i)) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- tools
+fn push_tool(take v: Vec<String>, name: str, keep: bool) -> Vec<String> ! alloc
+  requires len(v) < 1048576
+  ensures len(result) <= len(v) + 1 && len(result) >= len(v)
+{
+  if keep {
+    return vec_push::<String>(move v, string_from(name));
+  }
+  return move v;
+}
+
+// TOOLS in table order minus WEB_TOOLS when web is off and PARTICIPANT_OFF_TOOLS for a participant
+pub fn tool_list(web_off: bool, participant: bool) -> Vec<String> ! alloc
+  ensures len(result) <= 24
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = push_tool(move v, "Task", true);
+  v = push_tool(move v, "Agent", true);
+  v = push_tool(move v, "Bash", true);
+  v = push_tool(move v, "PowerShell", true);
+  v = push_tool(move v, "Read", true);
+  v = push_tool(move v, "Glob", true);
+  v = push_tool(move v, "Grep", true);
+  v = push_tool(move v, "LS", true);
+  v = push_tool(move v, "Write", true);
+  v = push_tool(move v, "Edit", true);
+  v = push_tool(move v, "MultiEdit", true);
+  v = push_tool(move v, "NotebookEdit", true);
+  v = push_tool(move v, "WebFetch", !web_off);
+  v = push_tool(move v, "WebSearch", !web_off);
+  v = push_tool(move v, "TodoWrite", true);
+  v = push_tool(move v, "TaskCreate", true);
+  v = push_tool(move v, "TaskGet", true);
+  v = push_tool(move v, "TaskList", true);
+  v = push_tool(move v, "TaskUpdate", true);
+  v = push_tool(move v, "TaskStop", true);
+  v = push_tool(move v, "Skill", !participant);
+  v = push_tool(move v, "ToolSearch", true);
+  v = push_tool(move v, "AskUserQuestion", !participant);
+  v = push_tool(move v, "ExitPlanMode", true);
+  return move v;
+}
+
+fn push_text(take s: String, x: str) -> String ! alloc
+  requires len(s) + len(x) <= 1099511627776
+  ensures len(result) == len(s) + len(x)
+{
+  return string_push_str(move s, x);
+}
+
+fn tool_csv(web_off: bool, participant: bool) -> String ! alloc
+{
+  let tools: Vec<String> = tool_list(web_off, participant);
+  let mut s: String = string_new();
+  let mut i: i64 = 0;
+  while i < len(tools)
+    invariant 0 <= i && i <= len(tools) && len(s) <= 1099511627776
+    decreases len(tools) - i
+  {
+    if len(s) + len(vec_get::<String>(tools, i)) + 1 > 1099511627776 {
+      return move s;
+    }
+    if i > 0 {
+      s = string_push_str(move s, ",");
+    }
+    s = push_text(move s, vec_get::<String>(tools, i));
+    i = i + 1;
+  }
+  return move s;
+}
+
+// ---------------------------------------------------------------- claudeArgs
+fn push_s(take v: Vec<String>, x: str) -> Vec<String> ! alloc
+  requires len(v) < 4194304
+  ensures len(result) == len(v) + 1
+{
+  return vec_push::<String>(move v, string_from(x));
+}
+
+// JS truthiness of an optional text: present and not empty
+fn has_text(x: Option<String>) -> bool
+{
+  match x {
+    Some(t) => { return len(t) > 0; },
+    None => { return false; }
+  }
+}
+
+pub fn claude_args(model: str, thread: Option<String>, o: ArgOpts, settings: str, prompt: str) -> Vec<String> ! alloc
+{
+  let mut read_only: bool = false;
+  let mut plan: bool = false;
+  match o.mode {
+    Some(m) => {
+      read_only = m == Mode::Research || m == Mode::Plan;
+      plan = m == Mode::Plan;
+    },
+    None => {}
+  }
+  let mut v: Vec<String> = vec_new::<String>();
+  v = push_s(move v, "-p");
+  v = push_s(move v, "--output-format");
+  v = push_s(move v, "stream-json");
+  v = push_s(move v, "--input-format");
+  v = push_s(move v, "stream-json");
+  v = push_s(move v, "--verbose");
+  v = push_s(move v, "--permission-prompt-tool");
+  v = push_s(move v, "stdio");
+  v = push_s(move v, "--permission-mode");
+  if plan { v = push_s(move v, "plan"); } else { v = push_s(move v, "manual"); }
+  v = push_s(move v, "--tools");
+  v = vec_push::<String>(move v, tool_csv(o.web_off, o.participant));
+  v = push_s(move v, "--settings");
+  v = push_s(move v, settings);
+  if !(o.user_mcp && !read_only && !o.ephemeral && !o.participant) {
+    v = push_s(move v, "--strict-mcp-config");
+  }
+  v = push_s(move v, "--append-system-prompt");
+  v = push_s(move v, prompt);
+  v = push_s(move v, "--system-prompt-snapshot");
+  v = push_s(move v, "off");
+  if !string_eq(model, "default") {
+    v = push_s(move v, "--model");
+    if plan && string_eq(model, "haiku") { v = push_s(move v, "claude-haiku-4-5"); } else { v = push_s(move v, model); }
+  }
+  match o.effort {
+    Some(e) => {
+      if len(e) > 0 {
+        v = push_s(move v, "--effort");
+        v = push_s(move v, e);
+      }
+    },
+    None => {}
+  }
+  if o.ephemeral {
+    v = push_s(move v, "--no-session-persistence");
+  }
+  match thread {
+    Some(t) => {
+      if len(t) > 0 {
+        v = push_s(move v, "--resume");
+        v = push_s(move v, t);
+        match o.rewind_at {
+          Some(r) => {
+            if len(r) > 0 {
+              v = push_s(move v, "--resume-session-at");
+              v = push_s(move v, r);
+            }
+          },
+          None => {}
+        }
+        if o.fork {
+          v = push_s(move v, "--fork-session");
+        }
+      }
+    },
+    None => {}
+  }
+  return move v;
+}
+
+// ---------------------------------------------------------------- fingerprintArgs
+// drops --resume / --resume-session-at with the value after it, and --fork-session
+pub fn fingerprint_args(args: Vec<String>) -> Vec<String> ! alloc
+  requires len(args) <= 1048576
+{
+  let mut kept: Vec<String> = vec_new::<String>();
+  let mut i: i64 = 0;
+  while i < len(args)
+    invariant 0 <= i && i <= len(args) + 1 && len(kept) <= i
+    decreases len(args) - i
+  {
+    if string_eq(vec_get::<String>(args, i), "--resume") || string_eq(vec_get::<String>(args, i), "--resume-session-at") {
+      i = i + 2;
+    } else if string_eq(vec_get::<String>(args, i), "--fork-session") {
+      i = i + 1;
+    } else {
+      kept = push_s(move kept, vec_get::<String>(args, i));
+      i = i + 1;
+    }
+  }
+  return move kept;
+}
+
+// ---------------------------------------------------------------- claudeWebScopeVerdict (verdict only)
+// WebSearch: the host rewrites allowed_domains to the sites (Scope); WebFetch: allowed when the host is inside the sites (Pass)
+pub fn web_scope_verdict(tool: str, host: Option<String>, sites: Vec<String>) -> Verdict
+  requires len(sites) <= 1048576
+{
+  if string_eq(tool, "WebSearch") {
+    return Verdict::Scope;
+  }
+  match host {
+    Some(h) => {
+      if len(h) > 0 && host_within(h, sites) {
+        return Verdict::Pass;
+      }
+    },
+    None => {}
+  }
+  return Verdict::Deny;
+}
+
+// ---------------------------------------------------------------- readContextUsage
+fn rule_kind(t: str) -> i64
+{
+  if string_eq(t, "User") { return 0; }
+  if string_eq(t, "Project") { return 1; }
+  if string_eq(t, "Local") { return 2; }
+  if string_eq(t, "Managed") { return 3; }
+  if string_eq(t, "AutoMem") { return 4; }
+  return 5;
+}
+
+// UTF-16 units of s, stopping once the count passes cap
+fn units_over(s: str, cap: i64) -> bool
+  requires 0 <= cap && cap <= 1000000
+{
+  let mut n: i64 = 0;
+  for c in s.chars()
+    invariant 0 <= n && n <= cap
+  {
+    if i64(u32(c)) >= 65536 { n = n + 2; } else { n = n + 1; }
+    if n > cap { return true; }
+  }
+  return false;
+}
+
+// the first 40 UTF-16 units of s (a pair that would straddle the cut is dropped: KD-1)
+fn label_of(s: str) -> String ! alloc
+  requires len(s) <= 1099511627776
+{
+  let mut out: String = string_new();
+  let mut n: i64 = 0;
+  for c in s.chars()
+    invariant 0 <= n && n <= 40
+  {
+    let code: i64 = i64(u32(c));
+    let mut w: i64 = 1;
+    if code >= 65536 { w = 2; }
+    if n + w > 40 { return move out; }
+    if len(out) >= 1099511627700 { return move out; }
+    out = string_push_char(move out, code);
+    n = n + w;
+  }
+  return move out;
+}
+
+fn has_nul(s: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    if s[i] == 0 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// has_list: body.memoryFiles is an array (fallback for Option<Vec<MemIn>>: uk3 / GAPFIX11-D1); false -> empty result and the host says "undefined"
+pub fn read_context_usage(has_list: bool, items: Vec<MemIn>) -> Vec<RuleFile> ! alloc
+  requires len(items) <= 1048576
+{
+  let mut files: Vec<RuleFile> = vec_new::<RuleFile>();
+  if !has_list { return move files; }
+  let mut i: i64 = 0;
+  while i < len(items) && i < 100
+    invariant 0 <= i && i <= len(items) && i <= 100 && len(files) <= i
+    decreases len(items) - i
+  {
+    match vec_get::<MemIn>(items, i).path {
+      Some(p) => {
+        if len(p) > 0 && p[0] == 47 && !units_over(p, 4096) && !has_nul(p) {
+          let mut name: String = string_new();
+          match vec_get::<MemIn>(items, i).kind {
+            Some(t) => { name = string_from(t); },
+            None => {}
+          }
+          let k: i64 = rule_kind(name);
+          let mut label: Option<String> = None;
+          if k == 5 && len(name) > 0 && len(name) <= 1099511627776 { label = Some(label_of(name)); }
+          files = vec_push::<RuleFile>(move files, RuleFile { path: string_from(p), kind: k, label: move label });
+        }
+      },
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move files;
+}
+
+// ---------------------------------------------------------------- relaysOf (the verdict: relays are given)
+pub fn relays_on(participant: bool, has_relays: bool, mode: Option<Mode>, ephemeral: bool) -> bool
+{
+  let mut research_plan: bool = false;
+  match mode {
+    Some(m) => { research_plan = m == Mode::Research || m == Mode::Plan; },
+    None => {}
+  }
+  return !participant && has_relays && !research_plan && !ephemeral;
+}
+
+// ---------------------------------------------------------------- buildSpec checks
+fn model_ch(b: i64) -> bool
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 46 || b == 95 || b == 58 || b == 47 || b == 91 || b == 93 || b == 45;
+}
+
+// MODEL = /^[a-z\d][a-z\d._:/[\]-]{0,127}$/i
+fn model_ok(m: str) -> bool
+{
+  if len(m) < 1 || len(m) > 128 { return false; }
+  if !((m[0] >= 48 && m[0] <= 57) || (m[0] >= 65 && m[0] <= 90) || (m[0] >= 97 && m[0] <= 122)) { return false; }
+  let mut i: i64 = 1;
+  while i < len(m)
+    invariant 1 <= i && i <= len(m)
+    decreases len(m) - i
+  {
+    if !model_ch(m[i]) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn is_hex(b: i64) -> bool
+{
+  return (b >= 48 && b <= 57) || (b >= 65 && b <= 70) || (b >= 97 && b <= 102);
+}
+
+// SESSION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+fn session_ok(s: str) -> bool
+{
+  if len(s) != 36 { return false; }
+  let mut i: i64 = 0;
+  while i < 36
+    invariant 0 <= i && i <= 36 && len(s) == 36
+    decreases 36 - i
+  {
+    if i == 8 || i == 13 || i == 18 || i == 23 {
+      if s[i] != 45 { return false; }
+    } else {
+      if !is_hex(s[i]) { return false; }
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn spec_check(model: str, thread: Option<String>, ephemeral: bool, scratch: Option<String>) -> Option<SpecError>
+{
+  if !model_ok(model) { return Some(SpecError::BadModel); }
+  match thread {
+    Some(t) => { if len(t) > 0 && !session_ok(t) { return Some(SpecError::BadResume); } },
+    None => {}
+  }
+  if ephemeral && has_text(thread) { return Some(SpecError::EphemeralNoResume); }
+  if ephemeral && !has_text(scratch) { return Some(SpecError::EphemeralNoScratch); }
+  return None;
+}
+
+// the args after claudeArgs: --include-partial-messages --replay-user-messages, one --add-dir per folder, the light-run flags
+pub fn launch_tail(folders: Vec<String>, participant: bool, light: bool) -> Vec<String> ! alloc
+  requires len(folders) <= 1048576
+{
+  let mut v: Vec<String> = vec_new::<String>();
+  v = push_s(move v, "--include-partial-messages");
+  v = push_s(move v, "--replay-user-messages");
+  let mut i: i64 = 0;
+  while i < len(folders)
+    invariant 0 <= i && i <= len(folders) && len(v) == i * 2 + 2
+    decreases len(folders) - i
+  {
+    v = push_s(move v, "--add-dir");
+    v = push_s(move v, vec_get::<String>(folders, i));
+    i = i + 1;
+  }
+  if !participant && light {
+    v = push_s(move v, "--disallowedTools");
+    v = push_s(move v, "Agent,Task,AskUserQuestion,NotebookEdit,WebFetch,WebSearch,TodoWrite");
+    v = push_s(move v, "--disable-slash-commands");
+  }
+  return move v;
+}
+
+// decimal digits of n (n >= 0)
+fn push_dec(take s: String, n: i64) -> String ! alloc
+  requires n >= 0 && len(s) < 1099511627000
+  ensures len(result) >= len(s) + 1
+  decreases n
+{
+  if n >= 10 {
+    let head: String = push_dec(move s, n / 10);
+    if len(head) >= 1099511627700 { return move head; }
+    return string_push_char(move head, 48 + n % 10);
+  }
+  return string_push_char(move s, 48 + n);
+}
+
+// CLAUDE_CODE_AUTO_COMPACT_WINDOW = String(autoCompactTokens + 33000) when autoCompactTokens is truthy (host: tokens >= 0, 0 = off)
+pub fn compact_window(tokens: Option<i64>) -> Option<String> ! alloc
+  requires !is_some(tokens) || (some_val(tokens) >= 0 && some_val(tokens) <= 1000000000000)
+{
+  match tokens {
+    Some(t) => {
+      if t == 0 { return None; }
+      return Some(push_dec(string_new(), t + 33000));
+    },
+    None => { return None; }
+  }
+}

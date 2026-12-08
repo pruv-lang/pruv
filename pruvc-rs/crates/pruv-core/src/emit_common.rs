@@ -74,7 +74,7 @@ pub(crate) fn has_narrow_scalar_sig(f: &Function, tt: &TypeTable) -> bool {
 
 /// Scalar widths, struct integer fields and read/result u16 buffers have an LLVM host layout.
 pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool {
-    fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>) -> bool {
+    fn unsupported(ty: &str, tt: &TypeTable, seen: &mut std::collections::HashSet<String>, ret: bool) -> bool {
         if crate::llvmgen::sealed_record(tt, ty.strip_prefix("option<").and_then(|s| s.strip_suffix('>')).unwrap_or(ty)).is_some() || crate::llvmgen::host_tuple(tt, ty).is_some() || crate::llvmgen::host_vec_struct(tt, ty).is_some() || crate::llvmgen::host_enum(tt, ty).is_some() || crate::llvmgen::host_record_result(tt, ty).is_some() { return false; }
         // R-6f-23 (GAPFIX-11): so is an `Option<Vec<w>>` result (tagged descriptor of the scalar Vec)
         if crate::llvmgen::wide_option(ty) || crate::gtype::key_is_scalar_vec(ty) || crate::llvmgen::host_opt_vec_ret(ty) { return false; }
@@ -82,7 +82,7 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
             return width.is_char();
         }
         if let Some(TypeDecl::Struct(s)) = tt.decl(ty) {
-            return seen.insert(ty.into()) && s.fields.iter().any(|field| unsupported(&field.ty, tt, seen));
+            return seen.insert(ty.into()) && s.fields.iter().any(|field| unsupported(&field.ty, tt, seen, false));
         }
         // R-6e-33a (GAPFIX-11): a value-enum payload of u64 / usize is one full word of the P11 word ABI (the
         // bindings convert with `as`, every bit pattern is a valid value); other narrow payloads still need P11
@@ -91,16 +91,22 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
             return e.variants.iter().flat_map(|v| &v.fields)
                 .any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
         }
+        // GAPFIX-12 item 5 (GAPFIX11-D5): u64 / usize fields of an `Option<S>` record payload are full words, like
+        // the enum payloads above; any other narrow field still needs P11
+        // (the top-level entry result only: SPEC R-6e-33a admits no such parameter; audit M3)
+        if let Some(TypeDecl::Struct(s)) = ty.strip_prefix("option<").filter(|_| ret).and_then(|r| r.strip_suffix('>')).and_then(|p| tt.decl(p)) {
+            return s.fields.iter().any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
+        }
         has_narrow(tt, ty, &mut Default::default(), true)
     }
     let mut seen = Default::default();
-    (f.ret != "array_u16" && unsupported(&f.ret, tt, &mut seen))
+    (f.ret != "array_u16" && unsupported(&f.ret, tt, &mut seen, true))
         || f.params.iter().any(|p| if p.ty == "array_u16" {
             p.take || p.mode_pos.is_some()
         } else if crate::llvmgen::host_opt_u16(f, p) || crate::llvmgen::host_record_param(tt, p).is_some() {
             false // L-LG10: a read Option<[u16]> param has a (flag, ptr, len) host layout
         } else {
-            unsupported(&p.ty, tt, &mut seen)
+            unsupported(&p.ty, tt, &mut seen, false)
         })
 }
 

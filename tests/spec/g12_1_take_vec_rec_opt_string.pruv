@@ -1,0 +1,12 @@
+// spec: LMAPPLAN102-G1 accept (GAPFIX-12 item 1, ui3 shape): take Vec<record> + str + Option<String> + Option<u64>
+pub struct Entry { dir: String, size: Option<u64> }
+pub fn merge_entry(take entries: Vec<Entry>, dir: str, folder: Option<String>, size: Option<u64>) -> Vec<Entry> ! alloc
+  requires len(entries) < 1000
+{
+  let mut v: Vec<Entry> = move entries;
+  match folder {
+    Some(f) => { v = vec_push::<Entry>(move v, Entry { dir: string_from(f), size: size }); },
+    None => { v = vec_push::<Entry>(move v, Entry { dir: string_from(dir), size: size }); }
+  }
+  return move v;
+}

@@ -383,7 +383,7 @@ impl Lower<'_> {
                                 mode == 1 && sig.kind == "Fn" {
                             return Err(kind())
                         }
-                        caps.push(Param { borrowed_keys: false, by_ref: false,
+                        caps.push(Param { proof_read: false, borrowed_keys: false, by_ref: false,
                                 name,
                                 ty,
                                 mode_pos: (mode == 1).then_some((l, c)),

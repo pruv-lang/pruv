@@ -1819,6 +1819,8 @@ struct Gen<'a> {
     /// PERFRM4-E1: (function, parameter) whose `Vec<String>` elements are length-checked where they are read
     /// (vec_get) instead of by a per-call loop in the entry glue (see lazy_elem_params)
     lazy_elems: HashSet<(String, String)>,
+    /// GAPFIX-12 item 6a (R-6f-9b): the read parts of record / enum entry parameters (missing = no entry walk)
+    touch: HashMap<(String, String), crate::elem_touch::Touch>,
     /// R-6f-9a: lazy pairs whose equality-only reads need no length check.
     eq_elems: HashSet<(String, String)>,
     /// G4 A2: some function needs the runtime contract helpers (explicit mode)
@@ -1999,11 +2001,15 @@ impl<'a> Gen<'a> {
             diag: None,
             lg: HashSet::new(),
             lazy_elems: HashSet::new(),
+            touch: HashMap::new(),
             eq_elems: HashSet::new(),
             body_named: HashSet::new(),
         };
         if verified {
             (g.lazy_elems, g.eq_elems) = lazy_elem_params(prog, &g.entries);
+            let rec = |ty: &str| g.is_recursive(ty);
+            let touch = crate::elem_touch::entry_touch(prog, &g.entries, &g.table, &rec);
+            g.touch = touch;
         }
         // T0 (TIDY_SPEC 4.8 item 4): `lg` = functions without a requires whose public Rust item takes an array or str
         // (legacy: every non-private function; explicit mode: host entries). Like a function with a requires, such a
@@ -8128,6 +8134,17 @@ pub fn gen_rust_ex_g4_with_entries(
         return Err(GenError::Msg("foreign_checks must be requires, all or off".to_string()));
     }
     if crate::typeinfo::first_g3_use(prog).is_some() || g4.is_some() {
+        // GAPFIX-12 R-6f-9b: mono drops `decreases` from specialised copies, so proof reads are marked first (OR-only;
+        // already done when the caller ran check::opaque_inline)
+        let marked;
+        let prog = if verified {
+            let mut p = prog.clone();
+            crate::elem_touch::mark_proof_reads(&mut p);
+            marked = p;
+            &marked
+        } else {
+            prog
+        };
         let plan = crate::mono::specialize_g4(prog, g4).map_err(|e| match e {
             crate::mono::MonoError::Limit(p) => GenError::Diag(p),
             crate::mono::MonoError::Internal(m) => GenError::Msg(m),
@@ -8759,7 +8776,9 @@ pub fn raw_module_with(mode: &str, items: &[(String, String, String, Vec<String>
 
 /// Validate host-built state and vectors in place. Flat elements need no loop.
 fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
-    fn visit(ty: &GType, path: &str, g: &Gen, helpers: &mut std::collections::BTreeMap<String, String>) -> Vec<String> {
+    use crate::elem_touch::Touch;
+    // GAPFIX-12 item 6a: `touch` = the parts some code reads (R-6f-9b); an unread field or payload is not walked
+    fn visit(ty: &GType, path: &str, g: &Gen, helpers: &mut std::collections::BTreeMap<String, String>, touch: &Touch) -> Vec<String> {
         let mut lines = Vec::new();
         let kind = match ty.name.as_str() {
             "string" | "str" => Some("str"),
@@ -8772,23 +8791,24 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
         }
         match (ty.name.as_str(), ty.args.as_slice()) {
             ("vec" | "vecdeque" | "hashset", [elem]) => {
-                let inner = visit(elem, "pruv_elem", g, helpers);
+                let inner = visit(elem, "pruv_elem", g, helpers, touch);
                 if !inner.is_empty() {
                     lines.push(format!("for pruv_elem in {path}.iter() {{ {} }}", inner.join(" ")));
                 }
             }
             ("hashmap", [key, value]) => {
-                let mut inner = visit(key, "pruv_key", g, helpers);
-                inner.extend(visit(value, "pruv_value", g, helpers));
+                let mut inner = visit(key, "pruv_key", g, helpers, &Touch::All);
+                inner.extend(visit(value, "pruv_value", g, helpers, &Touch::All));
                 if !inner.is_empty() {
                     lines.push(format!("for (pruv_key, pruv_value) in {path}.iter() {{ {} }}", inner.join(" ")));
                 }
             }
+            ("option" | "result", _) if !touch.is_all() => {}
             ("option" | "result", _) => {
                 let tag = if ty.name == "option" { "Some" } else { "Ok" };
                 for (tag, elem) in [(tag, ty.args.first()), ("Err", ty.result_error())] {
                     if let Some(elem) = elem {
-                        let inner = visit(elem, "pruv_part", g, helpers);
+                        let inner = visit(elem, "pruv_part", g, helpers, &Touch::All);
                         if !inner.is_empty() {
                             lines.push(format!("if let {tag}(pruv_part) = {path}.as_ref() {{ {} }}", inner.join(" ")));
                         }
@@ -8812,16 +8832,18 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
                 match decl {
                     TypeDecl::Struct(s) => {
                         for field in &s.fields {
-                            fields.extend(visit(&GType::from_key(&field.ty), &format!("{base}.{}", field.name), g, helpers));
+                            let Some(t) = (if recursive { Some(&Touch::All) } else { touch.field(&field.name) }) else { continue };
+                            fields.extend(visit(&GType::from_key(&field.ty), &format!("{base}.{}", field.name), g, helpers, t));
                         }
                     }
+                    TypeDecl::Enum(_) if !recursive && !touch.is_all() => {}
                     TypeDecl::Enum(e) => {
                         for v in &e.variants {
                             let mut inner = Vec::new();
                             let mut names = Vec::new();
                             for (i, field) in v.fields.iter().enumerate() {
                                 let name = format!("pruv_field_{i}");
-                                inner.extend(visit(&GType::from_key(&field.ty), &name, g, helpers));
+                                inner.extend(visit(&GType::from_key(&field.ty), &name, g, helpers, &Touch::All));
                                 names.push(name);
                             }
                             if !inner.is_empty() {
@@ -8861,7 +8883,8 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
                 // PERFRM4-E1: the elements are checked where they are read; only the vector length here
                 return vec![format!("if ({}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {}.len()); }}", p.name, p.name)];
             }
-            visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers)
+            let touch = g.touch.get(&(f.name.clone(), p.name.clone())).cloned().unwrap_or(Touch::All);
+            visit(&GType::from_key(&p.ty), &p.name, g, &mut helpers, &touch)
         }).collect();
     lines.extend(helpers.into_values());
     lines
@@ -9305,7 +9328,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "f".into(),
-            params: vec![Param { borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "x".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires,
@@ -9356,7 +9379,7 @@ mod tests {
             line: 1,
             col: 1,
             name: "g".into(),
-            params: vec![Param { borrowed_keys: false, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "a".into(), ty: aty.into(), refine: None, take: false, mode_pos: None }],
             ret: "i64".into(),
             effects: vec![],
             requires: vec![],
@@ -9590,7 +9613,7 @@ mod tests {
             line: 1,
             col: 1,
             name: name.into(),
-            params: vec![Param { borrowed_keys: false, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
+            params: vec![Param { proof_read: false, borrowed_keys: false, by_ref: false, name: "n".into(), ty: "i64".into(), refine: None, take: false, mode_pos: None }],
             ret: ret.into(),
             effects: vec![],
             requires: vec![],

@@ -1,0 +1,9 @@
+// spec: R-6f-9b accept
+// GAPFIX-12 audit M2: a field read only by the argument of a proved (erased) lemma call keeps its entry walk
+pub struct R { b: String, k: bool }
+lemma fn small(n: i64) -> () requires 0 <= n && n <= 1099511627776 ensures n <= 1099511627776 { }
+pub fn f(r: R, pad: Vec<i64>) -> i64 {
+  if len(pad) == 0 { return 0; }
+  small(len(r.b));
+  return 1;
+}

@@ -1,0 +1,6 @@
+// spec: R-6e-33a accept (GAPFIX-12 item 5, GAPFIX11-D5 ue1b): `-> Option<AB{u64, u64}>` on rs/llvm, u64 top bit
+pub struct AB { ahead: u64, behind: u64 }
+pub fn ahead_behind(code: i64) -> Option<AB> {
+  if code != 0 { return None; }
+  return Some(AB { ahead: 18446744073709551615, behind: 2 });
+}
