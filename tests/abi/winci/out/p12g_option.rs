@@ -216,6 +216,7 @@ pub mod pruv_owned {
         pub fn as_str(&self) -> &str { unsafe { ::std::str::from_utf8_unchecked(self.0.as_slice()) } }
         pub fn as_slice(&self) -> &[u8] { self.0.as_slice() }
         pub fn len(&self) -> usize { self.0.len() }
+        pub fn capacity(&self) -> usize { self.0.capacity() }
         pub fn into_string(self) -> String {
             let raw = self.into_raw();
             unsafe { String::from_utf8_unchecked(super::pruv__adopt_vec(raw.data, raw.len, raw.cap)) }
