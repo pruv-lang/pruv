@@ -8,12 +8,6 @@ pub enum SkipReason { Sensitive, Scope, Limit }
 pub enum DecisionKind { Undecided, Rules, Auto, Manual, Dismissed }
 pub enum Edited { AtSave, Later }
 
-pub struct BlockedValue { reason: Blocked }
-pub struct SkipValue { reason: SkipReason }
-pub struct EditedValue { kind: Edited }
-
-pub struct MatchPosition { index: u32 }
-
 pub struct MemRow {
   scope: Scope, project_id: Option<String>, session_id: Option<String>, text: String, end_ms: Option<i64>,
 }
@@ -22,16 +16,16 @@ pub struct SkipFacts {
   sensitive: bool, scope: Scope, project_exists: bool, chars: u32, used: u32, item_limit: u32, scope_limit: u32,
 }
 pub struct ViewFacts {
-  blocked: Option<BlockedValue>, decision: DecisionKind, rule: bool, candidate_text: String,
+  blocked: Option<Blocked>, decision: DecisionKind, rule: bool, candidate_text: String,
   saved_text: Option<String>, current_text: Option<String>, revision_equal: bool,
   current_end: Option<i64>, candidate_end: Option<i64>, now: i64, same_count: u32,
   same_end: Option<i64>, similar_end: Option<i64>, auto_save: bool,
-  skipped: Option<SkipValue>, next_expiry: Option<i64>,
+  skipped: Option<SkipReason>, next_expiry: Option<i64>,
 }
 pub struct CandidateView {
-  state: CandidateState, blocked: Option<BlockedValue>, shown_text: Option<String>, edited: Option<EditedValue>,
+  state: CandidateState, blocked: Option<Blocked>, shown_text: Option<String>, edited: Option<Edited>,
   undoable: Option<bool>, removed: Option<bool>, expired: Option<bool>, changes_at: Option<i64>,
-  auto_skipped: Option<SkipValue>,
+  auto_skipped: Option<SkipReason>,
 }
 
 pub fn candidate_owner(scope: Scope, session_id: str, project_id: Option<String>) -> Option<String> ! alloc
@@ -82,13 +76,13 @@ fn same_text(a: Option<String>, b: Option<String>) -> bool {
   }
 }
 
-pub fn same_in(rows: Vec<MemRow>, scope: Scope, owner: Option<String>, text: str) -> Vec<MatchPosition> ! alloc
+pub fn same_in(rows: Vec<MemRow>, scope: Scope, owner: Option<String>, text: str) -> Vec<u32> ! alloc
   requires len(rows) <= 400
   requires len(text) <= 1600
   ensures len(result) <= len(rows)
 {
   let wanted: Option<String> = crate::memtext::normalize_memory_text(text);
-  let mut out: Vec<MatchPosition> = vec_new::<MatchPosition>();
+  let mut out: Vec<u32> = vec_new::<u32>();
   let mut i: usize = 0;
   while i < usize(len(rows))
     invariant i <= len(rows) && len(rows) <= 400 && len(out) <= i
@@ -100,7 +94,7 @@ pub fn same_in(rows: Vec<MemRow>, scope: Scope, owner: Option<String>, text: str
       if scope == Scope::Project { same_owner = same_text(row.project_id, owner); }
       if scope == Scope::Session { same_owner = same_text(row.session_id, owner); }
       if same_owner && len(row.text) <= 549755813888 && same_text(crate::memtext::normalize_memory_text(row.text), wanted) {
-        out = vec_push::<MatchPosition>(move out, MatchPosition { index: u32(i) });
+        out = vec_push::<u32>(move out, u32(i));
       }
     }
     i = i + 1;
@@ -218,7 +212,7 @@ pub fn candidate_state(f: ViewFacts) -> CandidateView ! alloc
       Some(text) => {
         if !same_text(crate::memtext::normalize_memory_text(text), crate::memtext::normalize_memory_text(f.candidate_text)) {
           view.shown_text = Some(string_from(text));
-          view.edited = Some(EditedValue { kind: Edited::AtSave });
+          view.edited = Some(Edited::AtSave);
         }
       }
       None => {}
@@ -234,11 +228,11 @@ pub fn candidate_state(f: ViewFacts) -> CandidateView ! alloc
       let current: Option<String> = crate::memtext::normalize_memory_text(text);
       if !same_text(current, crate::memtext::normalize_memory_text(f.candidate_text)) {
         view.shown_text = Some(string_from(text));
-        view.edited = Some(EditedValue { kind: Edited::AtSave });
+        view.edited = Some(Edited::AtSave);
         match f.saved_text {
           Some(saved) => {
             if !same_text(crate::memtext::normalize_memory_text(saved), current) {
-              view.edited = Some(EditedValue { kind: Edited::Later });
+              view.edited = Some(Edited::Later);
             }
           }
           None => {}
@@ -278,7 +272,7 @@ pub fn candidate_state(f: ViewFacts) -> CandidateView ! alloc
         view.auto_skipped = f.skipped;
         match f.skipped {
           Some(skipped) => {
-            if skipped.reason == SkipReason::Limit {
+            if skipped == SkipReason::Limit {
               view.changes_at = earlier(view.changes_at, f.next_expiry);
             }
           }

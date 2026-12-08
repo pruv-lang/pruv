@@ -3,11 +3,7 @@ pub struct TextList { count: usize, max_len: usize, all_nonempty: bool }
 pub struct Headers { count: usize, max_name: usize, max_value: usize, all_names_nonempty: bool }
 pub enum SentFlag { True, False, Other }
 pub enum ErrKind { Ambiguous, Timeout, Other }
-pub enum Outcome { Sent, Ambiguous(n: i64), Timeout, NotFound, Failed }
-
-pub fn optional_text(n: i64, max: i64) -> bool
-  ensures result == (n > 0 && n <= max)
-{ return n > 0 && n <= max; }
+pub enum Outcome { Sent, Ambiguous(n: usize), Timeout, NotFound, Failed }
 
 pub fn text(n: usize, max: usize) -> bool
   ensures result == (n > 0 && n <= max)
@@ -21,11 +17,15 @@ fn present(value: Option<i64>) -> bool
   ensures result == is_some(value)
 { match value { Some(n) => { return true; } None => { return false; } } }
 
+fn given(len: Option<usize>) -> bool
+  ensures result == is_some(len)
+{ match len { Some(n) => { return true; } None => { return false; } } }
+
 fn equal(value: Option<i64>, wanted: i64) -> bool
   ensures result == (is_some(value) && some_val(value) == wanted)
 { match value { Some(n) => { return n == wanted; } None => { return false; } } }
 
-fn body_fits(body: Option<i64>) -> bool
+fn body_fits(body: Option<usize>) -> bool
   ensures result == (!is_some(body) || some_val(body) <= 1048576)
 { match body { Some(n) => { return n <= 1048576; } None => { return true; } } }
 
@@ -41,7 +41,7 @@ pub fn evaluate_op_valid(expression: usize) -> bool
   ensures result == (text(expression, 100000))
 { return text(expression, 100000); }
 
-pub fn fetch_op_valid(shape: bool, url: usize, method_allowed: bool, body: Option<i64>, headers: Headers) -> bool
+pub fn fetch_op_valid(shape: bool, url: usize, method_allowed: bool, body: Option<usize>, headers: Headers) -> bool
   ensures result == (shape && text(url, 10000) && method_allowed && (!is_some(body) || some_val(body) <= 1048576)
         && headers.count <= 50 && headers.max_name <= 200 && headers.max_value <= 8000 && headers.all_names_nonempty)
 { return shape && text(url, 10000) && method_allowed && body_fits(body)
@@ -83,30 +83,30 @@ pub fn fit_result(size: usize) -> bool
   ensures result == (size <= 262144)
 { return size <= 262144; }
 
-pub fn click_op_valid(shape: bool, selector: Option<i64>, index: Option<i64>, x: Option<i64>, y: Option<i64>) -> bool
-  ensures result == (shape && ((is_some(selector) && optional_text(some_val(selector), 1000) && ((is_some(index) && some_val(index) == -1) || (!is_some(index) || (some_val(index) >= 0 && some_val(index) <= 10000))))
+pub fn click_op_valid(shape: bool, selector: Option<usize>, index: Option<i64>, x: Option<i64>, y: Option<i64>) -> bool
+  ensures result == (shape && ((is_some(selector) && text(some_val(selector), 1000) && ((is_some(index) && some_val(index) == -1) || (!is_some(index) || (some_val(index) >= 0 && some_val(index) <= 10000))))
         || (!is_some(selector) && is_some(x) && is_some(y) && (!is_some(x) || (some_val(x) >= 0 && some_val(x) <= 100000)) && (!is_some(y) || (some_val(y) >= 0 && some_val(y) <= 100000)))))
 {
     match selector {
-        Some(n) => { return shape && optional_text(n, 1000) && (equal(index, -1) || count(index, 10000)); }
+        Some(n) => { return shape && text(n, 1000) && (equal(index, -1) || count(index, 10000)); }
         None => { return shape && present(x) && present(y) && count(x, 100000) && count(y, 100000); }
     }
 }
 
-pub fn wait_op_valid(shape: bool, selector: Option<i64>, url: Option<i64>, expression: Option<i64>, timeout: Option<i64>) -> bool
-  ensures result == (shape && ((is_some(selector) && optional_text(some_val(selector), 1000) && !is_some(url) && !is_some(expression))
-        || (!is_some(selector) && is_some(url) && optional_text(some_val(url), 4000) && !is_some(expression))
-        || (!is_some(selector) && !is_some(url) && is_some(expression) && optional_text(some_val(expression), 100000))) && (!is_some(timeout) || (some_val(timeout) >= 0 && some_val(timeout) <= 60000)) && !(is_some(timeout) && some_val(timeout) == 0))
+pub fn wait_op_valid(shape: bool, selector: Option<usize>, url: Option<usize>, expression: Option<usize>, timeout: Option<i64>) -> bool
+  ensures result == (shape && ((is_some(selector) && text(some_val(selector), 1000) && !is_some(url) && !is_some(expression))
+        || (!is_some(selector) && is_some(url) && text(some_val(url), 4000) && !is_some(expression))
+        || (!is_some(selector) && !is_some(url) && is_some(expression) && text(some_val(expression), 100000))) && (!is_some(timeout) || (some_val(timeout) >= 0 && some_val(timeout) <= 60000)) && !(is_some(timeout) && some_val(timeout) == 0))
 {
     let mut one: bool = false;
     match selector {
-        Some(n) => { one = optional_text(n, 1000) && !present(url) && !present(expression); }
+        Some(n) => { one = text(n, 1000) && !given(url) && !given(expression); }
         None => {
             match url {
-                Some(n) => { one = optional_text(n, 4000) && !present(expression); }
+                Some(n) => { one = text(n, 4000) && !given(expression); }
                 None => {
                     match expression {
-                        Some(n) => { one = optional_text(n, 100000); }
+                        Some(n) => { one = text(n, 100000); }
                         None => {}
                     }
                 }
@@ -116,7 +116,7 @@ pub fn wait_op_valid(shape: bool, selector: Option<i64>, url: Option<i64>, expre
     return shape && one && count(timeout, 60000) && !equal(timeout, 0);
 }
 
-pub fn outcome_of(sent: SentFlag, error: ErrKind, matched: Option<i64>) -> Outcome
+pub fn outcome_of(sent: SentFlag, error: ErrKind, matched: Option<usize>) -> Outcome
   ensures (result == Outcome::Sent) == (sent == SentFlag::True)
   ensures (result == Outcome::Failed) == (sent == SentFlag::Other)
   ensures is_variant(result, Outcome::Ambiguous) == (sent == SentFlag::False && error == ErrKind::Ambiguous && is_some(matched))

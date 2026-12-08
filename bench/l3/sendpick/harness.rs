@@ -22,6 +22,13 @@ type PortText = Owned<u8>;
 type PortText = String;
 
 #[cfg(llvm)]
+fn port_index(value: abi::PruvOption<usize>) -> Option<usize> {
+    match value { abi::PruvOption::Some(i) => Some(i), abi::PruvOption::None => None }
+}
+#[cfg(not(llvm))]
+fn port_index(value: Option<usize>) -> Option<usize> { value }
+
+#[cfg(llvm)]
 fn pack<T: sol::pruv_owned::PruvElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut result = Owned::with_capacity(values.len());
     for value in values { result.push(value); }
@@ -122,7 +129,7 @@ fn cases(line: &str) -> (String, String) {
             let port = port_turns(&turns);
             let (req, rep, cut) = LABELS;
             (turn_case(hand::last_replied(&turns), hand::content_all(&turns, req, rep, cut)),
-             turn_case(sol::last_replied(&port).map(|i| usize::try_from(i).unwrap()), sol::content_all(&port, req, rep, cut)))
+             turn_case(port_index(sol::last_replied(&port)), sol::content_all(&port, req, rep, cut)))
         }
         "hosts" => {
             let wired = flag(f[0]);

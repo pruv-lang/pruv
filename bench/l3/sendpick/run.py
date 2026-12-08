@@ -23,7 +23,7 @@ MUTANTS = (
     ("availability", "if !host.current { return true; }", "if host.current { return true; }"),
     ("nbsp", "a == 194 && s[at + 1] == 160", "a == 194 && s[at + 1] == 161"),
     ("bom", "a == 239 && b == 187 && c == 191", "a == 239 && b == 187 && c == 190"),
-    ("last_order", "if nonblank(reply) { return Some(i64(end)); }", "if nonblank(reply) { return None; }"),
+    ("last_order", "if nonblank(reply) { return Some(end); }", "if nonblank(reply) { return None; }"),
     ("content_cut", "let cut: bool = len(turns) > ALL_TURNS_MAX;", "let cut: bool = len(turns) >= ALL_TURNS_MAX;"),
     ("content_status", "if turn.status == TurnStatus::Completed {\n      match turn.reply {\n        Some(reply) => {\n          let r", "if turn.status == TurnStatus::Running {\n      match turn.reply {\n        Some(reply) => {\n          let r"),
     ("separator", "\"\\n\\n---\\n\\n\"", "\"\\n\\n===\\n\\n\""),

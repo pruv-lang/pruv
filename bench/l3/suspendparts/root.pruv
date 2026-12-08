@@ -415,7 +415,7 @@ fn astral_at(b: str, at: i64) -> i64
 // One part per REPLY_PART_SIZE units of `text`. A part whose end falls inside a surrogate pair ends with the lone high
 // surrogate and the next part starts with the lone low one, both `\udXXX` escapes (well-formed JSON.stringify), so
 // joining the decoded `d`s gives the text back.
-fn reply_parts(id: str, text: str) -> Option<Vec<String>> ! alloc
+pub fn reply_parts(id: str, text: str) -> Option<Vec<String>> ! alloc
   requires len(id) < LIST_LIMIT && len(text) < LIST_LIMIT
   ensures (forall q in 0..len(text): text[q] < 128) ==> (is_some(result) == (len(text) > 65536))
   ensures is_some(result) ==> len(some_val(result)) >= 3
@@ -497,35 +497,4 @@ fn reply_parts(id: str, text: str) -> Option<Vec<String>> ! alloc
     i = i + 1;
   }
   return Some(move parts);
-}
-
-// replyParts(id, text) as two entries (an `Option<Vec<String>>` entry result is refused, README LG-11 row): whether
-// there are parts, and the parts (empty for null).
-pub fn reply_parts_some(id: str, text: str) -> bool ! alloc
-  requires len(id) < LIST_LIMIT && len(text) < LIST_LIMIT
-  ensures (forall q in 0..len(text): text[q] < 128) ==> (result == (len(text) > 65536))
-{
-  match reply_parts(id, text) {
-    None => {
-      return false;
-    }
-    Some(parts) => {
-      return true;
-    }
-  }
-}
-
-pub fn reply_parts_list(id: str, text: str) -> Vec<String> ! alloc
-  requires len(id) < LIST_LIMIT && len(text) < LIST_LIMIT
-  ensures (forall q in 0..len(text): text[q] < 128) ==> ((len(text) <= 65536) == (len(result) == 0))
-  ensures len(result) == 0 || len(result) >= 3
-{
-  match reply_parts(id, text) {
-    None => {
-      return vec_new::<String>();
-    }
-    Some(parts) => {
-      return move parts;
-    }
-  }
 }

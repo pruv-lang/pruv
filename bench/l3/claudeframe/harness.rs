@@ -5,6 +5,16 @@ mod hand;
 mod solution;
 
 use std::hint::black_box;
+
+#[cfg(all(not(hand_only), not(pruv_llvm)))]
+fn port_index(value: Option<usize>) -> Option<usize> { value }
+#[cfg(all(not(hand_only), pruv_llvm))]
+fn port_index(value: solution::pruv_elements::PruvOption<usize>) -> Option<usize> {
+    match value {
+        solution::pruv_elements::PruvOption::Some(i) => Some(i),
+        solution::pruv_elements::PruvOption::None => None,
+    }
+}
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
 
@@ -25,8 +35,7 @@ fn next(lane: Lane, text: &str, from: usize) -> Option<usize> {
     match lane {
         Lane::Hand => hand::next_newline(text, from),
         #[cfg(not(hand_only))]
-        Lane::Pruv => solution::bench_newline(text, from.try_into().unwrap())
-            .map(|i| i.try_into().unwrap()),
+        Lane::Pruv => port_index(solution::next_newline(text, from)),
     }
 }
 
@@ -34,7 +43,7 @@ fn request(lane: Lane, units: usize, valid: bool, subtype: &str, sdk: bool, app:
     match lane {
         Lane::Hand => format!("{:?}", hand::control_request(units, valid, subtype, sdk, app, sink)),
         #[cfg(not(hand_only))]
-        Lane::Pruv => format!("{:?}", solution::control_request(units.try_into().unwrap(), valid, subtype, sdk, app, sink)),
+        Lane::Pruv => format!("{:?}", solution::control_request(units, valid, subtype, sdk, app, sink)),
     }
 }
 

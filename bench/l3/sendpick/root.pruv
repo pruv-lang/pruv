@@ -130,9 +130,9 @@ fn nonblank(s: str) -> bool
   return bounds.0 < bounds.1;
 }
 
-pub fn last_replied(turns: Vec<Turn>) -> Option<i64>
+pub fn last_replied(turns: Vec<Turn>) -> Option<usize>
   requires len(turns) <= 202
-  ensures is_some(result) ==> 0 <= some_val(result) && some_val(result) < len(turns) && turns[some_val(result)].status == TurnStatus::Completed
+  ensures is_some(result) ==> some_val(result) < len(turns) && turns[some_val(result)].status == TurnStatus::Completed
   ensures len(turns) == 0 ==> !is_some(result)
   ensures len(turns) == 1 && turns[0].status == TurnStatus::Completed && is_some(turns[0].reply) && string_eq(some_val(turns[0].reply), "x") ==> result == Some(0)
 {
@@ -146,7 +146,7 @@ pub fn last_replied(turns: Vec<Turn>) -> Option<i64>
     let turn: ref Turn = vec_get::<Turn>(turns, end);
     if turn.status == TurnStatus::Completed {
       match turn.reply {
-        Some(reply) => { if nonblank(reply) { return Some(i64(end)); } },
+        Some(reply) => { if nonblank(reply) { return Some(end); } },
         None => {}
       }
     }

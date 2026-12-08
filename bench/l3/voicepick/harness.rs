@@ -70,6 +70,13 @@ fn encode(text: &str) -> String {
 
 
 #[cfg(not(pruv_llvm))]
+fn port_index(value: Option<usize>) -> Option<usize> { value }
+#[cfg(pruv_llvm)]
+fn port_index(value: port::pruv_elements::PruvOption<usize>) -> Option<usize> {
+    match value { port::pruv_elements::PruvOption::Some(i) => Some(i), port::pruv_elements::PruvOption::None => None }
+}
+
+#[cfg(not(pruv_llvm))]
 type PortVoices = Vec<port::Voice>;
 #[cfg(pruv_llvm)]
 type PortVoices = port::pruv_owned::PruvOwned<port::pruv_elements::Voice>;
@@ -119,8 +126,7 @@ fn cases() {
                     });
                 }
                 let hand = hand::pick_voice(&voices, &setting, &sentence);
-                let port = port::pick_voice(&port_voices(&voices), &setting, &sentence)
-                    .map(|index| usize::try_from(index).unwrap());
+                let port = port_index(port::pick_voice(&port_voices(&voices), &setting, &sentence));
                 let index = |value: Option<usize>| value.map_or("-".into(), |i| i.to_string());
                 writeln!(out, "{}|{}", index(hand), index(port)).unwrap();
             }

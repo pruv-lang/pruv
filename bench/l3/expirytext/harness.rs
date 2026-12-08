@@ -72,13 +72,7 @@ fn check(line: &str) -> (String, String) {
         }
         "B" => {
             let (expired, at, now, day) = (bit!(), number!(), number!(), number!());
-            let bucket = sol::left_bucket(expired, at, now, day);
-            let port = match bucket {
-                sol::LeftBucket::Minutes | sol::LeftBucket::Hours => {
-                    format!("{bucket:?}({})", sol::left_count(at, now))
-                }
-                _ => format!("{bucket:?}"),
-            };
+            let port = format!("{:?}", sol::left_bucket(expired, at, now, day));
             (format!("{:?}", hand::left_bucket(expired, at, now, day)), port)
         }
         "N" => {
@@ -224,8 +218,8 @@ fn perf(cell: &str, lane: &str, rounds: usize) {
                 let (expired, at) = inputs(i);
                 match sol::left_bucket(expired, at, NOW, 0) {
                     sol::LeftBucket::Ended => 0,
-                    sol::LeftBucket::Minutes => sol::left_count(at, NOW) as u64,
-                    sol::LeftBucket::Hours => 60 + sol::left_count(at, NOW) as u64,
+                    sol::LeftBucket::Minutes(n) => n as u64,
+                    sol::LeftBucket::Hours(n) => 60 + n as u64,
                     sol::LeftBucket::Today => 63,
                     sol::LeftBucket::Tomorrow => 64,
                     sol::LeftBucket::Date => 65,

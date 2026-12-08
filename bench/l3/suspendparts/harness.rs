@@ -84,9 +84,10 @@ macro_rules! case {
             "R" => {
                 let id = unhex(t.next());
                 let text = text_of(t.next());
-                let some = $m::reply_parts_some(&id, &text);
-                let parts = $m::reply_parts_list(&id, &text);
-                if some { format!("S{}|{}", parts.len(), parts.join("\x01")) } else { format!("N{}", parts.len()) }
+                match $m::reply_parts(&id, &text) {
+                    Some(parts) => format!("S{}|{}", parts.len(), parts.join("\x01")),
+                    None => "N0".to_string(),
+                }
             }
             p => panic!("bad case {p}"),
         }
@@ -137,8 +138,9 @@ macro_rules! lanes {
             (format!("parts_{}", $tag), Box::new(move || {
                 let mut sum = 0u64;
                 for _ in 0..rr {
-                    let parts = $m::reply_parts_list(black_box("reply-01J9ZK"), black_box(txt.as_str()));
-                    sum += parts.len() as u64 + parts.iter().map(|p| p.len() as u64).sum::<u64>();
+                    if let Some(parts) = $m::reply_parts(black_box("reply-01J9ZK"), black_box(txt.as_str())) {
+                        sum += parts.len() as u64 + parts.iter().map(|p| p.len() as u64).sum::<u64>();
+                    }
                 }
                 sum
             })),
