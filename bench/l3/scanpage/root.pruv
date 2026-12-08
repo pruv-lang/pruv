@@ -1,0 +1,927 @@
+// LMAP-UI: Lair src/backend/migrate/work-scan.ts (ScanBudget, insideRoot, inspectFolder order, toRow picks,
+// WorkScan page / mainPage / add / publish) and src/backend/migrate/work-checkup.ts (addTo, mergeEntry, verdictOf,
+// scopeDirs, listed, claudeRulesMode, extraAccounts, fileView / mcpOtherView display and order, opencodeMcp, factsOf)
+// at Lair 18e452470. Same functions, order and loops as hand/scanpage.rs. Timers, Promises, fs, Maps keyed by folder,
+// ISO time text, sha256 keys and JSON reads stay with the host.
+
+// ---------------------------------------------------------------- work-scan.ts
+
+pub struct Budget { left: i64, time_up: bool, gate: bool }
+pub struct Spend { budget: Budget, wait: bool, pause: bool }
+pub struct Opened { budget: Budget, woke: bool }
+pub enum Other { Temporary, Missing, Automated, Unknown }
+pub enum Engine { Claude, Codex, Grok, Opencode, Qwen }
+pub struct Slot { engine: Engine, count: i64, approx: bool }
+pub struct Line { engines: Vec<Slot>, lair: i64, human: i64, last_ms: Option<i64> }
+pub struct Add { engine: Engine, count: i64, approx: bool, lair: i64, human: i64, last_ms: Option<i64> }
+pub struct PageOut { at: usize, next: usize, more: bool, consumed: usize }
+pub struct Publish { remember: bool, append: bool }
+pub struct MainKey { id: u64, last_ms: Option<u64>, inspected: bool, other: bool }
+pub struct Ranked { at: usize, id: u64, last_ms: Option<u64> }
+pub struct MainOrder { order: Vec<usize>, folded: usize }
+pub struct Window { at: usize, next: usize, more: bool }
+
+// spend (89-100): take count off; within budget and time -> go on; else wait at the gate, pausing once per gate
+pub fn spend(b: Budget, count: i64) -> Spend
+  requires b.left >= -1099511627776 && b.left <= 1099511627776 && count >= -1099511627776 && count <= 1099511627776
+{
+  let left: i64 = b.left - count;
+  if left >= 0 && !b.time_up {
+    return Spend { budget: Budget { left: left, time_up: b.time_up, gate: b.gate }, wait: false, pause: false };
+  }
+  return Spend { budget: Budget { left: left, time_up: b.time_up, gate: true }, wait: true, pause: !b.gate };
+}
+
+// renew (103-108): fresh count (WORK_SCAN_BUDGET.stats), arm() clears timeUp, the gate opens
+pub fn renew(b: Budget) -> Opened
+{
+  return Opened { budget: Budget { left: 200000, time_up: false, gate: false }, woke: b.gate };
+}
+
+// release (111-114): disarm keeps timeUp, the gate opens
+pub fn release(b: Budget) -> Opened
+{
+  return Opened { budget: Budget { left: b.left, time_up: b.time_up, gate: false }, woke: b.gate };
+}
+
+// insideRoot (148-152) on resolved absolute posix paths: relative(root, path) is '', or not '..' / '../..'
+pub fn inside_root(root: str, path: str) -> bool
+{
+  if string_eq(root, path) || string_eq(root, "/") {
+    return true;
+  }
+  let n: i64 = len(root);
+  if len(path) <= n || path[n] != 47 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n < len(path)
+    decreases n - i
+  {
+    if path[i] != root[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// roots.some(root => insideRoot(root, path)) (157)
+pub fn in_temp(roots: Vec<String>, path: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(roots)
+    invariant i <= len(roots)
+    decreases len(roots) - i
+  {
+    if inside_root(vec_get::<String>(roots, i), path) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// inspectFolder order (154-161): not absolute > temporary > missing; None = read the git info
+pub fn inspect_order(absolute: bool, in_temp: bool, present: bool) -> Option<Other>
+{
+  if !absolute {
+    return Some(Other::Unknown);
+  }
+  if in_temp {
+    return Some(Other::Temporary);
+  }
+  if !present {
+    return Some(Other::Missing);
+  }
+  return None;
+}
+
+// toRow other (164): the inspected other, else automated when no Lair and no human turn
+pub fn row_other(other: Option<Other>, lair: u64, human: u64) -> Option<Other>
+{
+  match other {
+    Some(o) => { return Some(o); },
+    None => {
+      if lair == 0 && human == 0 { return Some(Other::Automated); }
+      return None;
+    },
+  }
+}
+
+// toRow name (166): posix basename(folder) || folder
+pub fn row_name(folder: str) -> ref str from(folder)
+{
+  let mut end: i64 = 0;
+  let mut i: i64 = len(folder);
+  while i > 0 && folder[i - 1] == 47
+    invariant 0 <= i && i <= len(folder) && (i == len(folder) || folder[i] == 47)
+    decreases i
+  {
+    i = i - 1;
+  }
+  if i > 0 {
+    end = i;
+  }
+  while i > 0 && folder[i - 1] != 47
+    invariant 0 <= i && i <= end && end <= len(folder) && (end == 0 || end == len(folder) || folder[end] == 47)
+    decreases i
+  {
+    i = i - 1;
+  }
+  if end == 0 {
+    return folder;
+  }
+  return subview(folder, i, end);
+}
+
+// add (316-335) merge part: engine slot in Map order, counts, approx, lastMs max
+pub fn add(take line: Line, entry: Add) -> Line ! alloc
+  requires len(line.engines) < 1099511627776
+  requires line.lair >= -1099511627776 && line.lair <= 1099511627776 && entry.lair >= -1099511627776 && entry.lair <= 1099511627776
+  requires line.human >= -1099511627776 && line.human <= 1099511627776 && entry.human >= -1099511627776 && entry.human <= 1099511627776
+  requires entry.count >= -1099511627776 && entry.count <= 1099511627776
+{
+  let mut cur: Line = move line;
+  let mut k: usize = 0;
+  while k < len(cur.engines) && vec_get::<Slot>(cur.engines, k).engine != entry.engine
+    invariant k <= len(cur.engines)
+    decreases len(cur.engines) - k
+  {
+    k = k + 1;
+  }
+  if k < len(cur.engines) {
+    match vec_at_mut::<Slot>(inout cur.engines, i64(k)) {
+      Some(slot) => {
+        if slot.count >= -4611686018427387904 && slot.count <= 4611686018427387904 {
+          slot.count = slot.count + entry.count;
+        }
+        slot.approx = slot.approx || entry.approx;
+      },
+      None => {},
+    }
+  } else {
+    cur.engines = vec_push::<Slot>(move cur.engines, Slot { engine: entry.engine, count: entry.count, approx: entry.approx });
+  }
+  cur.lair = cur.lair + entry.lair;
+  cur.human = cur.human + entry.human;
+  match entry.last_ms {
+    Some(ms) => {
+      let mut later: bool = true;
+      match cur.last_ms {
+        Some(old) => { later = ms > old; },
+        None => {},
+      }
+      if later {
+        cur.last_ms = Some(ms);
+      }
+    },
+    None => {},
+  }
+  return move cur;
+}
+
+// publish (341-348): remember main rows; append to the log unless an unread slot already holds the line
+pub fn publish(other: Option<Other>, broad: bool, log_at: Option<usize>, consumed: usize) -> Publish
+{
+  let remember: bool = (match other { Some(_) => false, None => true }) && !broad;
+  let mut append: bool = true;
+  match log_at {
+    Some(at) => { append = at < consumed; },
+    None => {},
+  }
+  return Publish { remember: remember, append: append };
+}
+
+// page (269-279): clamp offset, at most READ_ROWS_MAX (200) log slots, consumed only grows
+pub fn page(log_len: usize, offset: i64, consumed: usize) -> PageOut
+  requires log_len <= 1099511627776
+{
+  let mut at: usize = 0;
+  if offset <= 0 {
+    at = 0;
+  } else if offset >= i64(log_len) {
+    at = log_len;
+  } else {
+    at = usize(offset);
+  }
+  let mut end: usize = log_len;
+  if log_len - at > 200 {
+    end = at + 200;
+  }
+  let mut used: usize = consumed;
+  if end > consumed {
+    used = end;
+  }
+  return PageOut { at: at, next: end, more: end < log_len, consumed: used };
+}
+
+// mainPage order (289-297): ISO lastAt desc (missing last; ISO text order = ms order in 0..=9999 years), id asc
+fn by_recent(a: Ranked, b: Ranked) -> i64
+{
+  match a.last_ms {
+    Some(x) => {
+      match b.last_ms {
+        Some(y) => {
+          if x > y { return -1; }
+          if x < y { return 1; }
+        },
+        None => { return -1; },
+      }
+    },
+    None => {
+      if !(match b.last_ms { Some(_) => false, None => true }) { return 1; }
+    },
+  }
+  if a.id < b.id { return -1; }
+  if a.id > b.id { return 1; }
+  return 0;
+}
+
+// last_ms is u64 here: a Vec record param with an Option<i64> field is refused on rs/llvm (LMAPUI-G1)
+pub fn main_order(rows: Vec<MainKey>) -> MainOrder ! alloc
+  requires len(rows) <= 1099511627776
+{
+  let mut kept: Vec<Ranked> = vec_new::<Ranked>();
+  vec_reserve::<Ranked>(inout kept, i64(len(rows)));
+  let mut folded: usize = 0;
+  let mut i: usize = 0;
+  while i < len(rows)
+    invariant i <= len(rows) && len(kept) + folded <= i
+    decreases len(rows) - i
+  {
+    if vec_get::<MainKey>(rows, i).inspected {
+      if vec_get::<MainKey>(rows, i).other {
+        folded = folded + 1;
+      } else {
+        kept = vec_push::<Ranked>(move kept, Ranked { at: i, id: vec_get::<MainKey>(rows, i).id, last_ms: vec_get::<MainKey>(rows, i).last_ms });
+      }
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<Ranked>(inout kept, by_recent);
+  let mut order: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout order, i64(len(kept)));
+  let mut k: usize = 0;
+  while k < len(kept)
+    invariant k <= len(kept) && len(order) == k && len(kept) <= 1099511627776
+    decreases len(kept) - k
+  {
+    order = vec_push::<usize>(move order, vec_get::<Ranked>(kept, k).at);
+    k = k + 1;
+  }
+  return MainOrder { order: move order, folded: folded };
+}
+
+// mainPage window (298-299): MAIN_ROWS_MAX (40) rows from the clamped offset
+pub fn main_window(total: usize, offset: i64) -> Window
+  requires total <= 1099511627776
+{
+  let mut at: usize = 0;
+  if offset <= 0 {
+    at = 0;
+  } else if offset >= i64(total) {
+    at = total;
+  } else {
+    at = usize(offset);
+  }
+  let mut end: usize = total;
+  if total - at > 40 {
+    end = at + 40;
+  }
+  return Window { at: at, next: end, more: end < total };
+}
+
+// ---------------------------------------------------------------- work-checkup.ts
+
+pub enum Prob { Broken, TooLarge }
+pub struct Entry { dir: String, folder: Option<String>, id: Option<String>, rels: Vec<String>, path: String, link: bool, size: Option<u64>, problem: Option<Prob> }
+pub struct Found { link: bool, size: Option<u64>, problem: Option<Prob>, id: Option<String> }
+pub enum FState { Reads, Default, Shadowed, Unknown, Unread }
+pub struct EngineState { engine: Engine, state: FState }
+pub enum Verdict { Used, Only, Shadowed, Unknown, Unread }
+pub enum Walk { Root, Git, Folder }
+pub enum Settings { Missing, Failed, Read }
+pub enum Files { Unset, ManagedOnly, Standard, Changed }
+pub struct Plugin { files: Files, disabled: bool }
+pub enum Mode { Plain, Changed, AllUnknown }
+pub struct Display { text: String, above: bool }
+pub enum Kind { ClaudeUser, ClaudeProject, CodexUser, CursorUser, CursorProject, WindsurfUser, DevinUser, DevinProject, GeminiUser, GeminiProject, CopilotUser, CopilotProject, VscodeUser, VscodeProject, ClineUser, RooUser, RooProject, ClaudeDesktop, OpencodeUser, OpencodeProject, QwenUser, QwenProject, KiroUser, KiroProject, AgyUser, AgyProject }
+pub struct McpFile { kind: Kind, problem: bool, count: usize }
+pub struct McpEntry { file: usize, name: String, live: bool }
+pub enum McpVerdict { Unknown, NoServers, Used }
+pub struct McpLine { verdict: McpVerdict, servers: usize }
+pub enum Above { Agents, Claude }
+pub struct Facts { agents: bool, overrides: bool, claude: bool, claude_nested: bool, claude_local: bool, qwen: bool, opencode_above: Option<Above>, claude_above: bool, codex_above: u64, agents_at: Option<usize> }
+// GAPFIX-11 follow-up: a Vec of a plain enum is not an entry type yet (LMAPPLAN97-G1 / GAPFIX7-B); one-field wrapper
+pub struct EngineOf { engine: Engine }
+
+// a Vec<String> element passed to string_from goes through a str parameter (LMAPTW-G1)
+fn copy_text(s: str) -> String ! alloc
+  ensures string_eq(result, s)
+{
+  return string_from(s);
+}
+
+fn has_text(list: Vec<String>, item: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(list)
+    invariant i <= len(list)
+    decreases len(list) - i
+  {
+    if string_eq(vec_get::<String>(list, i), item) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// addTo (163-167) for one dir's list: items not yet in it, first seen first
+// (list is read and rebuilt: `take list` beside the read `items` Vec is refused on rs/llvm, LMAPUI-G2)
+pub fn add_to(list: Vec<String>, items: Vec<String>) -> Vec<String> ! alloc
+  requires len(list) + len(items) < 1099511627776
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, i64(len(list) + len(items)));
+  let mut k: usize = 0;
+  while k < len(list)
+    invariant k <= len(list) && len(out) == k
+    decreases len(list) - k
+  {
+    out = vec_push::<String>(move out, copy_text(vec_get::<String>(list, k)));
+    k = k + 1;
+  }
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= len(list) + i
+    decreases len(items) - i
+  {
+    if !has_text(out, vec_get::<String>(items, i)) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(items, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn same_opt(a: Option<String>, has: bool, b: str) -> bool
+{
+  match a {
+    Some(x) => { return has && string_eq(x, b); },
+    None => { return !has; },
+  }
+}
+
+fn same_key(e: Entry, dir: str, id: str, has_folder: bool, folder: str) -> bool
+{
+  if !string_eq(e.dir, dir) {
+    return false;
+  }
+  match e.id {
+    Some(x) => {
+      if !string_eq(x, id) { return false; }
+    },
+    None => { return false; },
+  }
+  return same_opt(e.folder, has_folder, folder);
+}
+
+fn keep_text(has: bool, t: str) -> Option<String> ! alloc
+{
+  if has && len(t) > 0 {
+    return Some(string_from(t));
+  }
+  return None;
+}
+
+fn id_of(found: Found) -> Option<String> ! alloc
+{
+  match found.id {
+    Some(t) => { return keep_text(true, t); },
+    None => { return None; },
+  }
+}
+
+// mergeEntry (170-177): same dir + dev:ino id + folder -> add the name once; else a new project entry
+// (folder: `has_folder` + text, LMAPPLAN102-G1: a take Vec beside an Option<String> param is refused on rs/llvm)
+pub fn merge_entry(take entries: Vec<Entry>, dir: str, has_folder: bool, folder: str, rel: str, path: str, found: Found) -> Vec<Entry> ! alloc
+  requires len(entries) < 1099511627776
+{
+  let mut list: Vec<Entry> = move entries;
+  match found.id {
+    Some(id) => {
+      let mut k: usize = 0;
+      while k < len(list) && !same_key(vec_get::<Entry>(list, k), dir, id, has_folder, folder)
+        invariant k <= len(list)
+        decreases len(list) - k
+      {
+        k = k + 1;
+      }
+      if k < len(list) {
+        if !named_in(vec_get::<Entry>(list, k), rel) {
+          match vec_at_mut::<Entry>(inout list, i64(k)) {
+            Some(same) => {
+              if len(same.rels) < 1099511627776 {
+                same.rels = vec_push::<String>(move same.rels, string_from(rel));
+              }
+            },
+            None => {},
+          }
+        }
+        return move list;
+      }
+    },
+    None => {},
+  }
+  // one name at exact capacity (R-6d-2: emitted as `vec![x]`, as hand)
+  let rels: Vec<String> = vec_push::<String>(vec_new::<String>(), string_from(rel));
+  list = vec_push::<Entry>(move list, Entry {
+    dir: string_from(dir), folder: keep_text(has_folder, folder), id: id_of(found), rels: move rels, path: string_from(path),
+    link: found.link, size: found.size, problem: found.problem,
+  });
+  return move list;
+}
+
+// verdictOf (179-185)
+pub fn verdict_of(states: Vec<EngineState>) -> Verdict
+{
+  let mut ok: usize = 0;
+  let mut shadowed: bool = false;
+  let mut unknown: bool = false;
+  let mut i: usize = 0;
+  while i < len(states)
+    invariant i <= len(states) && ok <= i
+    decreases len(states) - i
+  {
+    let s: FState = vec_get::<EngineState>(states, i).state;
+    if s == FState::Reads || s == FState::Default {
+      ok = ok + 1;
+    } else if s == FState::Shadowed {
+      shadowed = true;
+    } else if s == FState::Unknown {
+      unknown = true;
+    }
+    i = i + 1;
+  }
+  if ok > 0 {
+    if ok == len(states) { return Verdict::Used; }
+    return Verdict::Only;
+  }
+  if shadowed {
+    return Verdict::Shadowed;
+  }
+  if unknown {
+    return Verdict::Unknown;
+  }
+  return Verdict::Unread;
+}
+
+// scopeDirs (221-225): how many chain folders the table reads (a prefix of chain)
+pub fn scope_dirs(walk: Walk, chain_len: usize, git_index: Option<usize>) -> usize
+  requires chain_len <= 1099511627776
+{
+  let mut want: usize = 1;
+  if walk == Walk::Root {
+    return chain_len;
+  } else if walk == Walk::Git {
+    match git_index {
+      Some(g) => {
+        if g >= chain_len { return chain_len; }
+        want = g + 1;
+      },
+      None => {},
+    }
+  }
+  if want < chain_len { return want; }
+  return chain_len;
+}
+
+fn id_in(id: str, user: Vec<Entry>) -> bool
+{
+  let mut j: usize = 0;
+  while j < len(user)
+    invariant j <= len(user)
+    decreases len(user) - j
+  {
+    match vec_get::<Entry>(user, j).id {
+      Some(x) => {
+        if string_eq(x, id) { return true; }
+      },
+      None => {},
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+// listed (314-318): project entries whose dev:ino is not one of the user entries (user entries follow on the host)
+pub fn listed(project: Vec<Entry>, user: Vec<Entry>) -> Vec<usize> ! alloc
+  requires len(project) <= 1099511627776
+{
+  let mut kept: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout kept, i64(len(project)));
+  let mut i: usize = 0;
+  while i < len(project)
+    invariant i <= len(project) && len(kept) <= i
+    decreases len(project) - i
+  {
+    let mut mine: bool = false;
+    match vec_get::<Entry>(project, i).id {
+      Some(id) => { mine = id_in(id, user); },
+      None => {},
+    }
+    if !mine {
+      kept = vec_push::<usize>(move kept, i);
+    }
+    i = i + 1;
+  }
+  return move kept;
+}
+
+// claudeRulesMode (333-351) over the AGENTS_MD_PLUGINS facts the host read from settings.json
+pub fn claude_rules_mode(settings: Settings, plugins: Vec<Plugin>) -> Mode
+{
+  if settings == Settings::Missing {
+    return Mode::Plain;
+  }
+  if settings == Settings::Failed {
+    return Mode::AllUnknown;
+  }
+  let mut changed: bool = false;
+  let mut i: usize = 0;
+  while i < len(plugins)
+    invariant i <= len(plugins)
+    decreases len(plugins) - i
+  {
+    let f: Files = vec_get::<Plugin>(plugins, i).files;
+    if f == Files::ManagedOnly {
+      return Mode::AllUnknown;
+    }
+    if f == Files::Changed {
+      changed = true;
+    }
+    if vec_get::<Plugin>(plugins, i).disabled {
+      changed = true;
+    }
+    i = i + 1;
+  }
+  if changed { return Mode::Changed; }
+  return Mode::Plain;
+}
+
+// extraAccounts (483-488): line engines that have an account source; a failed source list gives none
+pub fn extra_accounts(line: Vec<EngineOf>, with_account: Vec<EngineOf>, failed: bool) -> Vec<usize> ! alloc
+{
+  let mut kept: Vec<usize> = vec_new::<usize>();
+  if failed {
+    return move kept;
+  }
+  let mut i: usize = 0;
+  while i < len(line)
+    invariant i <= len(line) && len(kept) <= i
+    decreases len(line) - i
+  {
+    let mut j: usize = 0;
+    while j < len(with_account) && vec_get::<EngineOf>(with_account, j).engine != vec_get::<EngineOf>(line, i).engine
+      invariant j <= len(with_account)
+      decreases len(with_account) - j
+    {
+      j = j + 1;
+    }
+    if j < len(with_account) {
+      kept = vec_push::<usize>(move kept, i);
+    }
+    i = i + 1;
+  }
+  return move kept;
+}
+
+// Node posix relative(from, to) for resolved absolute paths (path.posix.relative, Node 26), written after `lead`
+// (the `~/` of a home display) so the display is built once
+fn relative(from: str, to: str, lead: str) -> String ! alloc
+  requires len(from) >= 1 && len(to) >= 1 && from[0] == 47 && to[0] == 47
+  requires len(from) <= 1073741824 && len(to) <= 1073741824 && len(lead) <= 16
+{
+  let mut out: String = string_with_capacity(len(lead) + 2 * len(from) + len(to));
+  out = string_push_str(move out, lead);
+  if string_eq(from, to) {
+    return move out;
+  }
+  let from_len: i64 = len(from) - 1;
+  let to_len: i64 = len(to) - 1;
+  let mut length: i64 = to_len;
+  if from_len < to_len {
+    length = from_len;
+  }
+  let mut last_sep: i64 = -1;
+  let mut i: i64 = 0;
+  while i < length && from[1 + i] == to[1 + i]
+    invariant 0 <= i && i <= length && -1 <= last_sep && last_sep < i
+    invariant last_sep == -1 || (from[1 + last_sep] == 47 && to[1 + last_sep] == 47)
+    decreases length - i
+  {
+    if from[1 + i] == 47 {
+      last_sep = i;
+    }
+    i = i + 1;
+  }
+  if i == length {
+    if to_len > length {
+      if to[1 + i] == 47 {
+        out = string_push_str(move out, subview(to, 2 + i, len(to)));
+        return move out;
+      }
+      if i == 0 {
+        out = string_push_str(move out, subview(to, 1, len(to)));
+        return move out;
+      }
+    } else if from_len > length {
+      if from[1 + i] == 47 {
+        last_sep = i;
+      } else if i == 0 {
+        last_sep = 0;
+      }
+    }
+  }
+  let rest: i64 = 1 + last_sep;
+  let mut k: i64 = 1 + rest;
+  while k <= len(from)
+    invariant 1 <= k && k <= len(from) + 1 && len(out) <= len(lead) + 3 * k
+    decreases len(from) + 1 - k
+  {
+    if k == len(from) || from[k] == 47 {
+      if len(out) == len(lead) {
+        out = string_push_str(move out, "..");
+      } else {
+        out = string_push_str(move out, "/..");
+      }
+    }
+    k = k + 1;
+  }
+  out = string_push_str(move out, subview(to, rest, len(to)));
+  return move out;
+}
+
+// `rel === '..' || rel.startsWith('../')` on the text after `at`
+fn climbs(t: str, at: i64) -> bool
+  requires 0 <= at && at <= 16
+{
+  return len(t) >= at + 2 && t[at] == 46 && t[at + 1] == 46 && (len(t) == at + 2 || t[at + 2] == 47);
+}
+
+// fileView / mcpOtherView display (492-499, 524-526): `~/` + relative(home) when inside home, else the path;
+// project scope: relative(folder) and whether it climbs above the folder
+pub fn display_of(user: bool, home: str, folder: str, path: str) -> Display ! alloc
+  requires len(home) >= 1 && len(folder) >= 1 && len(path) >= 1 && home[0] == 47 && folder[0] == 47 && path[0] == 47
+  requires len(home) <= 1073741824 && len(folder) <= 1073741824 && len(path) <= 1073741824
+{
+  if user {
+    let part: String = relative(home, path, "~/");
+    if len(part) > 2 && !climbs(part, 2) {
+      return Display { text: move part, above: false };
+    }
+    return Display { text: string_from(path), above: false };
+  }
+  let text: String = relative(folder, path, "");
+  let above: bool = climbs(text, 0);
+  return Display { text: move text, above: above };
+}
+
+fn user_scope(kind: Kind) -> bool
+{
+  if kind == Kind::ClaudeProject || kind == Kind::CursorProject || kind == Kind::DevinProject || kind == Kind::GeminiProject
+    || kind == Kind::CopilotProject || kind == Kind::VscodeProject || kind == Kind::RooProject || kind == Kind::OpencodeProject
+    || kind == Kind::QwenProject || kind == Kind::KiroProject || kind == Kind::AgyProject {
+    return false;
+  }
+  return true;
+}
+
+fn opencode_kind(kind: Kind) -> bool
+{
+  return kind == Kind::OpencodeUser || kind == Kind::OpencodeProject;
+}
+
+fn mine_at(files: Vec<McpFile>, entries: Vec<McpEntry>, k: usize) -> bool
+  requires k < len(entries)
+{
+  let f: usize = vec_get::<McpEntry>(entries, k).file;
+  return f < len(files) && opencode_kind(vec_get::<McpFile>(files, f).kind);
+}
+
+// opencodeMcp (468-481): unknown on a problem file; else names merged last-wins, live servers counted
+// (entries grouped by file in file order, `file` indexes files: the host builds both from one read)
+pub fn opencode_mcp(files: Vec<McpFile>, entries: Vec<McpEntry>) -> McpLine
+{
+  let mut i: usize = 0;
+  while i < len(files)
+    invariant i <= len(files)
+    decreases len(files) - i
+  {
+    if opencode_kind(vec_get::<McpFile>(files, i).kind) && vec_get::<McpFile>(files, i).problem {
+      return McpLine { verdict: McpVerdict::Unknown, servers: 0 };
+    }
+    i = i + 1;
+  }
+  let mut servers: usize = 0;
+  let mut j: usize = 0;
+  while j < len(entries)
+    invariant j <= len(entries) && servers <= j
+    decreases len(entries) - j
+  {
+    if mine_at(files, entries, j) && vec_get::<McpEntry>(entries, j).live {
+      let mut k: usize = j + 1;
+      while k < len(entries) && !(mine_at(files, entries, k) && string_eq(vec_get::<McpEntry>(entries, k).name, vec_get::<McpEntry>(entries, j).name))
+        invariant j < k && k <= len(entries)
+        decreases len(entries) - k
+      {
+        k = k + 1;
+      }
+      if k == len(entries) {
+        servers = servers + 1;
+      }
+    }
+    j = j + 1;
+  }
+  if servers == 0 {
+    return McpLine { verdict: McpVerdict::NoServers, servers: servers };
+  }
+  return McpLine { verdict: McpVerdict::Used, servers: servers };
+}
+
+// mcpOtherView lines (519-542): skip the Claude project file and empty clean files; project scope first, then user
+pub fn mcp_other_order(files: Vec<McpFile>) -> Vec<usize> ! alloc
+  requires len(files) <= 274877906944
+{
+  let mut order: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout order, i64(len(files)));
+  let mut pass: i64 = 0;
+  while pass < 2
+    invariant 0 <= pass && pass <= 2 && len(order) <= pass * len(files)
+    decreases 2 - pass
+  {
+    let mut i: usize = 0;
+    while i < len(files)
+      invariant i <= len(files) && len(order) <= pass * len(files) + i64(i)
+      decreases len(files) - i
+    {
+      let k: Kind = vec_get::<McpFile>(files, i).kind;
+      if k != Kind::ClaudeProject && (vec_get::<McpFile>(files, i).count > 0 || vec_get::<McpFile>(files, i).problem) && user_scope(k) == (pass == 1) {
+        order = vec_push::<usize>(move order, i);
+      }
+      i = i + 1;
+    }
+    pass = pass + 1;
+  }
+  return move order;
+}
+
+// the Entry is passed whole: `vec_get::<Entry>(v, k).rels` as a Vec argument breaks rs/rust (LMAPUI-G3)
+fn named_in(e: Entry, name: str) -> bool
+{
+  return has_text(e.rels, name);
+}
+
+fn top_named(e: Entry, folder: str, name: str) -> bool
+{
+  return (match e.folder { Some(_) => false, None => true }) && string_eq(e.dir, folder) && has_text(e.rels, name);
+}
+
+fn claude_named(e: Entry) -> bool
+{
+  return has_text(e.rels, "CLAUDE.md") || has_text(e.rels, ".claude/CLAUDE.md") || has_text(e.rels, "CLAUDE.local.md");
+}
+
+fn codex_hit(entries: Vec<Entry>, dir: str, name: str) -> Option<usize>
+{
+  let mut k: usize = 0;
+  while k < len(entries)
+    invariant k <= len(entries)
+    decreases len(entries) - k
+  {
+    if codex_ok(vec_get::<Entry>(entries, k), dir, name) {
+      return Some(k);
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+fn codex_ok(e: Entry, dir: str, name: str) -> bool
+{
+  if !string_eq(e.dir, dir) || !(match e.folder { Some(_) => false, None => true }) {
+    return false;
+  }
+  match e.problem {
+    Some(p) => { if p == Prob::Broken { return false; } },
+    None => {},
+  }
+  match e.size {
+    Some(s) => { if s == 0 { return false; } },
+    None => {},
+  }
+  return has_text(e.rels, name);
+}
+
+fn size_or_zero(e: Entry) -> u64
+{
+  match e.size {
+    Some(s) => { return s; },
+    None => { return 0; },
+  }
+}
+
+fn above_of(entries: Vec<Entry>, folder: str, dirs: Vec<String>, name: str) -> bool
+{
+  let mut k: usize = 0;
+  while k < len(entries)
+    invariant k <= len(entries)
+    decreases len(entries) - k
+  {
+    if !string_eq(vec_get::<Entry>(entries, k).dir, folder) && (match vec_get::<Entry>(entries, k).folder { Some(_) => false, None => true })
+      && has_text(dirs, vec_get::<Entry>(entries, k).dir) && named_in(vec_get::<Entry>(entries, k), name) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// factsOf (589-620) pure picks: folder files, AGENTS.md entry, Codex first-file sizes above, OpenCode / Claude above
+pub fn facts_of(entries: Vec<Entry>, folder: str, codex: bool, codex_dirs: Vec<String>, opencode: bool, opencode_dirs: Vec<String>) -> Facts
+{
+  let mut agents: bool = false;
+  let mut overrides: bool = false;
+  let mut claude: bool = false;
+  let mut claude_nested: bool = false;
+  let mut claude_local: bool = false;
+  let mut qwen: bool = false;
+  let mut agents_at: Option<usize> = None;
+  let mut claude_above: bool = false;
+  let mut i: usize = 0;
+  while i < len(entries)
+    invariant i <= len(entries)
+    decreases len(entries) - i
+  {
+    if (match vec_get::<Entry>(entries, i).folder { Some(_) => false, None => true }) {
+      if string_eq(vec_get::<Entry>(entries, i).dir, folder) {
+        agents = agents || top_named(vec_get::<Entry>(entries, i), folder, "AGENTS.md");
+        overrides = overrides || top_named(vec_get::<Entry>(entries, i), folder, "AGENTS.override.md");
+        claude = claude || top_named(vec_get::<Entry>(entries, i), folder, "CLAUDE.md");
+        claude_nested = claude_nested || top_named(vec_get::<Entry>(entries, i), folder, ".claude/CLAUDE.md");
+        claude_local = claude_local || top_named(vec_get::<Entry>(entries, i), folder, "CLAUDE.local.md");
+        qwen = qwen || top_named(vec_get::<Entry>(entries, i), folder, "QWEN.md");
+        if (match agents_at { Some(_) => false, None => true }) && top_named(vec_get::<Entry>(entries, i), folder, "AGENTS.md") {
+          agents_at = Some(i);
+        }
+      } else if claude_named(vec_get::<Entry>(entries, i)) {
+        claude_above = true;
+      }
+    }
+    i = i + 1;
+  }
+  // ENGINE_RULE_FILES.codex.files order: AGENTS.override.md, AGENTS.md; first hit per folder above
+  let mut codex_above: u64 = 0;
+  if codex {
+    let mut d: usize = 0;
+    while d < len(codex_dirs)
+      invariant d <= len(codex_dirs)
+      decreases len(codex_dirs) - d
+    {
+      if !string_eq(vec_get::<String>(codex_dirs, d), folder) {
+        let mut hit: Option<usize> = codex_hit(entries, vec_get::<String>(codex_dirs, d), "AGENTS.override.md");
+        if (match hit { Some(_) => false, None => true }) {
+          hit = codex_hit(entries, vec_get::<String>(codex_dirs, d), "AGENTS.md");
+        }
+        match hit {
+          Some(k) => {
+            if k < len(entries) {
+              // sizes are file sizes (Number in Lair); the sum saturates instead of wrapping
+              let size: u64 = size_or_zero(vec_get::<Entry>(entries, k));
+              if size <= 18446744073709551615 - codex_above {
+                codex_above = codex_above + size;
+              } else {
+                codex_above = 18446744073709551615;
+              }
+            }
+          },
+          None => {},
+        }
+      }
+      d = d + 1;
+    }
+  }
+  let mut opencode_above: Option<Above> = None;
+  if opencode {
+    if above_of(entries, folder, opencode_dirs, "AGENTS.md") {
+      opencode_above = Some(Above::Agents);
+    } else if above_of(entries, folder, opencode_dirs, "CLAUDE.md") {
+      opencode_above = Some(Above::Claude);
+    }
+  }
+  return Facts { agents: agents, overrides: overrides, claude: claude, claude_nested: claude_nested, claude_local: claude_local,
+    qwen: qwen, opencode_above: opencode_above, claude_above: claude_above, codex_above: codex_above, agents_at: agents_at };
+}
