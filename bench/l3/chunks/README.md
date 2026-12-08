@@ -85,10 +85,8 @@ KD rows (the judge's spec column; `judge.mjs` `specSplit`):
 - **LG-24** shape: `if cut < 1 { cut = 1; }` after the step back, on both sides. Unreachable on valid UTF-8 (no 4-byte
   lead before a found `\n` / space, and `max >= 2`), but the prover reads bytes raw and cannot see it through the unit
   walk, so `byte_at`'s `1 <= cut` needs it.
-- **L-LG13** (rs/llvm `wait`): the full root stops at exactly
-  `codegen/unsupported_type: host entry crate::join_range_parts has owned collections in its signature, which have no C ABI`
-  (run.py checks the stage, code and message). A copy where `join_range_parts` is not `pub` builds; its T cells run
-  and the 3356 J cells print `wait`.
+- **L-LG13** (closed): `join_range_parts` takes a `&[String]` and returns a `PruvOwned<u8>` on rs/llvm, so the J cells run on both
+  back ends (the harness reads the result through `sol_text`).
 - **LG-14**: the join contract cannot pin element text of a `Vec<String>` param (see Contracts).
 
 ## Results (PC Linux lane, linuxrun.sh)
@@ -96,7 +94,7 @@ KD rows (the judge's spec column; `judge.mjs` `specSplit`):
 - cases: 30832 (T 27476: all texts of up to 5 of `a`, space, `\n`, 🦀, é at max 2..7, cut shapes at and around `max`
   and `max / 2`, 3000 random short + 500 long texts with Unicode spaces at max up to 1200; J 3356: full join at
   399/400/401 units, kept + 3 at 400/401, first part 394..402 units, emoji parts, leading empty parts, no parts,
-  3000 random lists). rs/rust 0 unexplained differences; rs/llvm 0 unexplained differences, J `wait` 3356.
+  3000 random lists). rs/rust 0 unexplained differences; rs/llvm 0 unexplained differences (J cells run on both).
 - mutants (17): 10 detected by cases, 6 rejected by the verifier, 1 equivalent (`keep_empty`, see above):
 
 | mutant | result |
@@ -125,4 +123,4 @@ KD rows (the judge's spec column; `judge.mjs` `specSplit`):
 | rs/rust | split | 0.915 | 0.940 |
 | rs/rust | join | 1.117 | 1.125 |
 | rs/llvm | split | 0.952 | 0.989 |
-| rs/llvm | join | wait (L-LG13) | wait |
+| rs/llvm | join | not re-measured | not re-measured |

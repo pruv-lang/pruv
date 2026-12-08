@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-T harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. `sol_join` is @SOLJOIN@: on rs/rust it calls the entry
-// `join_range_parts`; on rs/llvm that entry takes a `Vec<String>` (no C ABI, L-LG13), so run.py builds a copy where it
-// is not `pub` and the J cells print `wait` while the T cells (`split_text_test`: `str`, `i64`, `[i64]`) run.
+// `join_range_parts` (a `&[String]` entry with a `PruvOwned<u8>` result on rs/llvm, handled by `sol_text` in run.py).
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

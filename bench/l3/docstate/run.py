@@ -79,6 +79,13 @@ def oracle_file(out, lair_copy):
     return oracle
 
 
+# `portl`: the binding's root items. `portt`: the types of struct-param entries; on rs/llvm those are the C-layout
+# `pruv_elements` mirrors (DocState/StateLine/TitleFacts and the enums inside them), on rs/rust the same root types.
+PORT_LANE_RUST = "mod portl { pub use super::port::*; } mod portt { pub use super::port::*; }"
+PORT_LANE_LLVM = ("mod portl { pub use super::port::*; } "
+                  "mod portt { pub use super::port::pruv_elements::*; }")
+
+
 def build(root, backend, out):
     out.mkdir()
     llvm = backend == "llvm"
@@ -99,6 +106,8 @@ def build(root, backend, out):
     main = out / "main.rs"
     main.write_text((HERE / "harness.rs").read_text(encoding="utf-8")
                     .replace("@PORT_BYTES@", "name.as_slice()" if llvm else "name.as_bytes()")
+                    .replace("@PORT_LANE@", PORT_LANE_LLVM if llvm else PORT_LANE_RUST)
+                    .replace("@PORT_REF@", "&" if llvm else "")
                     .replace("@SOL@", str(binding)).replace("@HAND@", str(HERE / "hand/docstate.rs")),
                     encoding="utf-8")
     exe = out / "runner"

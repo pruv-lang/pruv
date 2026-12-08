@@ -1,7 +1,6 @@
 """LMAP-T runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm. On rs/llvm the full root stops at the exact `codegen/unsupported_type` error
-(`join_range_parts` takes a `Vec<String>`: L-LG13), so the J cells print `wait`; a copy where that entry is not `pub`
-builds and the T cells (`split_text_test`) run. Mutants of root.pruv; a small perf cell (M/L) against hand.
+Pruv compared on rs/rust and rs/llvm (`join_range_parts` takes a `&[String]` and returns `PruvOwned<u8>` on both
+back ends since L-LG13 closed, so the J and T cells run on both). Mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -175,29 +174,15 @@ def compile_pkg(backend, out, src=SRC):
 
 
 def build(backend, tag, src=SRC):
-    """Returns (exe, err, wait). On rs/llvm the exact refusal for `join_range_parts` is checked, then a copy where it
-    is not `pub` is built with the J cells printing `wait`."""
+    """Returns (exe, err, wait); wait is always None now (the L-LG13 refusal is gone)."""
     out = WORK / tag
     out.mkdir(exist_ok=True)
     r = compile_pkg(backend, out, src)
     wait = None
     if r['rc']:
-        errs = r['errors']
-        if not (backend == 'llvm' and errs and errs[0].get('stage') == 'codegen'
-                and errs[0].get('code') == 'unsupported_type' and errs[0].get('message') == LLVM_WAIT):
-            return None, errs or r['stderr'], None
-        wait = errs[0]['message']
-        text = Path(src).read_text()
-        assert text.count(JOIN_PUB) == 1
-        cp = out / 'nojoin'
-        cp.mkdir(exist_ok=True)
-        (cp / 'pruv.json').write_text(MANIFEST.read_text())
-        (cp / 'root.pruv').write_text(text.replace(JOIN_PUB, JOIN_PUB[4:]))
-        r = compile_pkg(backend, out, cp / 'root.pruv')
-        if r['rc']:
-            return None, r['errors'] or r['stderr'], None
+        return None, r['errors'] or r['stderr'], None
     harness = out / 'main.rs'
-    join = 'None' if wait else 'Some(sol::join_range_parts(parts))'
+    join = 'Some(sol_text(sol::join_range_parts(parts)))'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs']).replace('@HAND@', str(HERE / 'hand/chunks.rs'))
                        .replace('@SOLJOIN@', join).replace('@SOLTEXT@', TEXT_LLVM if r.get('ll') else TEXT_RUST))
     extra = []

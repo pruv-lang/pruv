@@ -21,14 +21,14 @@ type PortText = Owned<u8>;
 #[cfg(not(llvm))]
 type PortText = String;
 
+#[cfg(llvm)]
+fn pack<T: sol::pruv_owned::PruvElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+    let mut result = Owned::with_capacity(values.len());
+    for value in values { result.push(value); }
+    result
+}
+#[cfg(not(llvm))]
 fn pack<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
-    #[cfg(llvm)]
-    {
-        let mut result = Owned::with_capacity(values.len());
-        for value in values { result.push(value); }
-        result
-    }
-    #[cfg(not(llvm))]
     values.collect()
 }
 fn text(s: &str) -> PortText {
