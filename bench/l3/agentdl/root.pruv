@@ -1,6 +1,7 @@
 pub enum State { Progress, Done, Failed, Cancelled, Limit }
 pub enum Line { Progress, ProgressWithTotal, Done, DoneWithPath, Failed, Cancelled, Limit }
 pub enum Tail { Empty, StillRunning, End }
+pub struct Entry { state: State, received: u64, total: Option<u64> }
 
 pub fn file_max() -> u64
   ensures result == 104857600
@@ -13,6 +14,27 @@ pub fn request_max() -> u64
 pub fn request_files() -> usize
   ensures result == 20
 { return 20; }
+
+pub fn request_bytes(entries: Vec<Entry>) -> u64 {
+  let n: usize = len(entries);
+  let mut sum: u64 = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(entries)
+    decreases n - i
+  {
+    let entry: Entry = vec_get::<Entry>(entries, i);
+    let total: u64 = match entry.total { None => 0, Some(t) => t };
+    let charge: u64 = match entry.state {
+      State::Progress => if entry.received > total { entry.received } else { total },
+      State::Done => entry.received,
+      _ => 0,
+    };
+    sum = if charge > 18446744073709551615 - sum { 18446744073709551615 } else { sum + charge };
+    i = i + 1;
+  }
+  return sum;
+}
 
 pub fn over_limit(received: u64, request_total: u64) -> bool
   ensures result == (received > 104857600 || request_total > 209715200)

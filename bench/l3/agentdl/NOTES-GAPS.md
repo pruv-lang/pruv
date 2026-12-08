@@ -43,3 +43,9 @@ Time is the round median, alloc count the Rust allocator counter median, heap th
 | file_count_refused M (1,024) | rs/rust, rs/llvm | - | - | - | - | unported G2 |
 
 No measured cell is over 1.0x. `over_limit` is the tiny entry to compare with LMAPJE-P1 and LMAPJP-P1 in REMEAS. The hand-only reference times (for the future port): request_bytes L 7.8 ms, droppable_lists L 1.2 ms, file_count_refused M 0.23 ms.
+
+## Re-port (REPORT-2, 2026-12-08): LMAPQY-G1
+
+`request_bytes` is ported with `Entry { state, received: u64, total: Option<u64> }` (R-6p-23) on both back ends, the hand Rust shape. The harness gives rs/llvm the record Vec as `PruvOwned<pruv_elements::Entry>` (`--cfg pruv_llvm`). Cases on the Mac: 1,181 hand, 544 port, 637 hand-only (G2/G3: `C A D R`), 0 unexplained, per back end. Mutants 17/17 (3 new: `progress_received_only`, `done_zero`, `closed_counts`).
+
+Perf smoke, PC Linux WSL, --release, hand/Pruv alternating K=5, 7 rounds each: `request_bytes` L (1M) rs/rust 1.104x time, rs/llvm 1.071x; allocs 0/0, heap 0/0. RSS 1.94x is the harness (the Pruv lane holds the hand entries and their converted copy). G2 / G3 stay open (`Vec<State>` entry params still `type/entry_signature`).

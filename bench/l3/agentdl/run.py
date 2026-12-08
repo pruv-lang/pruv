@@ -25,7 +25,7 @@ COMMIT = "5f14b25b"
 RANGES = ((15, 17), (90, 90), (109, 122), (151, 154),
           (172, 172), (204, 206), (208, 209), (211, 224))
 BACKENDS = ("rust", "llvm")
-HAND_ONLY = frozenset("BCADR")
+HAND_ONLY = frozenset("CADR")
 MUTANTS = (
     ("file_max", "return 104857600;", "return 104857599;"),
     ("request_max", "return 209715200;", "return 209715201;"),
@@ -40,6 +40,10 @@ MUTANTS = (
     ("cancelled", "return Line::Cancelled;", "return Line::Failed;"),
     ("drop_running", "return retired && !any_progress;", "return retired && any_progress;"),
     ("retire_absent", "return present && matches;", "return matches;"),
+    ("progress_received_only", "State::Progress => if entry.received > total { entry.received } else { total },",
+     "State::Progress => entry.received,"),
+    ("done_zero", "State::Done => entry.received,", "State::Done => 0,"),
+    ("closed_counts", "_ => 0,", "_ => entry.received,"),
     ("tail_running", "return Tail::StillRunning;", "return Tail::End;"),
 )
 
@@ -179,8 +183,8 @@ def build(backend, folder, source=None):
         return None, result.stdout + result.stderr
     extra = []
     if backend == "llvm":
-        extra = llvm_lto.bench_link_args(os.environ.get("CLANG", "clang"), ir,
-                                        REPO / "pruvc/runtime.c", rustc=rustc)
+        extra = ["--cfg", "pruv_llvm", *llvm_lto.bench_link_args(os.environ.get("CLANG", "clang"), ir,
+                                        REPO / "pruvc/runtime.c", rustc=rustc)]
     main = folder / "main.rs"
     main.write_text((HERE / "harness.rs").read_text(encoding="utf-8")
                     .replace("@SOL@", str(binding))
@@ -280,13 +284,21 @@ def perf_mode(scratch, rounds):
             failed = True
             continue
         for cell in ("request_bytes", "droppable_lists", "over_limit", "file_count_refused"):
-            hand, hcheck = smoke_sample(executable, cell, "hand", rounds)
-            if cell != "over_limit":
+            if cell not in ("over_limit", "request_bytes"):
+                hand, _ = smoke_sample(executable, cell, "hand", rounds)
                 print(f"rs/{backend} {cell}: hand={hand} port=unported", flush=True)
                 continue
-            pruv, pcheck = smoke_sample(executable, cell, "pruv", rounds)
-            if hcheck != pcheck:
-                raise RuntimeError(f"Smoke checksum mismatch {backend}/{cell}: {hcheck} != {pcheck}")
+            # Alternate hand and port samples (K=5) and keep the per-metric median.
+            samples = {"hand": [], "pruv": []}
+            checks = set()
+            for k in range(5):
+                for lane in (("hand", "pruv") if k % 2 == 0 else ("pruv", "hand")):
+                    values, check = smoke_sample(executable, cell, lane, rounds)
+                    samples[lane].append(values)
+                    checks.add(check)
+            if len(checks) != 1:
+                raise RuntimeError(f"Smoke checksum mismatch {backend}/{cell}: {checks}")
+            hand, pruv = (tuple(sorted(col)[2] for col in zip(*samples[lane])) for lane in ("hand", "pruv"))
             print(f"rs/{backend} {cell}: hand={hand} port={pruv} "
                   f"ratios={tuple(ratio(h, p) for h, p in zip(hand, pruv))}", flush=True)
     return failed
