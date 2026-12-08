@@ -1,0 +1,764 @@
+// LMAP-UW: action name hints, irreversibility, clips, duplicate material, result text and approval-card decision from
+// Lair 8abc683d7 src/backend/app-actions.ts. Hand Rust first (hand/actionpick.rs), same shape.
+pub enum Outcome { Done, Accepted, Blocked, Conflict, Partial, Failed, Unknown }
+pub enum Lang { Ko, En }
+pub struct Detail { message: Option<String>, error: Option<String>, reason: Option<String>, conflicts: usize }
+pub enum Effect { Read, Low, Change, Closed }
+pub enum Grade { View, Setting, Read, Change, Closed }
+pub enum Mode { Ask, Workspace, Full }
+pub struct CardFacts { approve_plan: bool, question: bool, auto_approve: bool, effect: Effect, grade: Option<Grade>, cardless: bool, remote_computer: bool }
+pub struct DupArgs { text: Option<String>, item_id: Option<String>, turn_id: Option<String>, plan_turn_id: Option<String>, at_turn_id: Option<String>, input_text: Option<String>, send_text: Option<String>, send_extra: Option<String> }
+struct Span { lo: usize, hi: usize }
+struct Hit { index: usize, score: usize, units: usize }
+
+
+// ---- nearActionNames (:260-268)
+fn fold(c: u8) -> u8 {
+  if 65 <= c && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn is_word(c: u8) -> bool {
+  return (97 <= c && c <= 122) || (65 <= c && c <= 90) || (48 <= c && c <= 57);
+}
+
+// Byte index of the first '.', or the length when there is none.
+fn first_dot(raw: str) -> usize
+  ensures result <= usize(len(raw))
+{
+  let b: ref [u8] = str_bytes(raw);
+  let n: usize = usize(len(b));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c == 46 { return i; }
+    i = i + 1;
+  }
+  return n;
+}
+
+// The runs of [a-z0-9] (case folded) after the first '.' that are at least 3 bytes long.
+fn words_of(raw: str, dot: usize) -> Vec<Span> ! alloc
+  requires dot < usize(len(raw)) && len(raw) <= 1000000
+{
+  let b: ref [u8] = str_bytes(raw);
+  let n: usize = usize(len(b));
+  let mut words: Vec<Span> = vec_new::<Span>();
+  let mut start: usize = 0;
+  let mut inside: bool = false;
+  let mut i: usize = dot + 1;
+  while i <= n
+    invariant dot < i && i <= n + 1 && n == usize(len(b)) && start <= i && usize(len(words)) <= i
+    decreases n + 1 - i
+  {
+    let mut word: bool = false;
+    if i < n {
+      let c: u8 = b[i];
+      word = is_word(c);
+    }
+    if word {
+      if !inside { start = i; inside = true; }
+    } else if inside {
+      if i - start >= 3 { words = vec_push::<Span>(move words, Span { lo: start, hi: i }); }
+      inside = false;
+    }
+    i = i + 1;
+  }
+  return move words;
+}
+
+fn contains_fold(name: str, raw: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= usize(len(raw))
+{
+  let x: ref [u8] = str_bytes(name);
+  let r: ref [u8] = str_bytes(raw);
+  let n: usize = usize(len(x));
+  let m: usize = hi - lo;
+  if m > n { return false; }
+  let mut s: usize = 0;
+  while s + m <= n
+    invariant s + m <= n + 1 && n == usize(len(x)) && hi <= usize(len(r)) && lo <= hi
+    decreases n + 1 - s - m
+  {
+    let mut k: usize = 0;
+    let mut same: bool = true;
+    while k < m
+      invariant k <= m && s + m <= n && n == usize(len(x)) && hi <= usize(len(r)) && lo + m == hi
+      decreases m - k
+    {
+      let p: u8 = x[s + k];
+      let q: u8 = r[lo + k];
+      if fold(p) != fold(q) { same = false; k = m; } else { k = k + 1; }
+    }
+    if same { return true; }
+    s = s + 1;
+  }
+  return false;
+}
+
+// name.startsWith(area + '.') with area = raw[0..dot] (case sensitive).
+fn in_area(name: str, raw: str, dot: usize) -> bool
+  requires dot < usize(len(raw))
+{
+  let x: ref [u8] = str_bytes(name);
+  let r: ref [u8] = str_bytes(raw);
+  if usize(len(x)) <= dot { return false; }
+  let dc: u8 = x[dot];
+  if dc != 46 { return false; }
+  let mut k: usize = 0;
+  while k < dot
+    invariant k <= dot && dot < usize(len(x)) && dot < usize(len(r))
+    decreases dot - k
+  {
+    let p: u8 = x[k];
+    let q: u8 = r[k];
+    if p != q { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// UTF-16 length from UTF-8 bytes (4-byte sequences are two units).
+fn utf16_len(text: str) -> usize
+  ensures result <= 2 * usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(b));
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && units <= 2 * i
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+    }
+    i = i + 1;
+  }
+  return units;
+}
+
+fn hit_score(name: str, raw: str, words: Vec<Span>, dot: usize) -> usize
+  requires dot < usize(len(raw))
+  ensures result <= 2 * usize(len(words)) + 1
+{
+  let mut found: usize = 0;
+  let n: usize = usize(len(words));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(words)) && found <= i
+    decreases n - i
+  {
+    let w: ref Span = vec_get::<Span>(words, i);
+    let mut hit: bool = false;
+    if w.lo <= w.hi && w.hi <= usize(len(raw)) {
+      hit = contains_fold(name, raw, w.lo, w.hi);
+      if !hit && w.hi - w.lo >= 5 { hit = contains_fold(name, raw, w.lo, w.lo + 4); }
+    }
+    if hit { found = found + 1; }
+    i = i + 1;
+  }
+  let mut score: usize = found * 2;
+  if in_area(name, raw, dot) { score = score + 1; }
+  return score;
+}
+
+fn by_hit(a: Hit, b: Hit) -> i64 {
+  if a.score > b.score { return -1; }
+  if a.score < b.score { return 1; }
+  if a.units < b.units { return -1; }
+  if a.units > b.units { return 1; }
+  return 0;
+}
+
+pub fn near_action_names(catalog: Vec<String>, raw: str, max: usize) -> Vec<String> ! alloc
+  requires len(raw) <= 1000000 && max <= 1000000 && len(catalog) <= 1000000
+{
+  let dot: usize = first_dot(raw);
+  if dot >= usize(len(raw)) { return vec_new::<String>(); }
+  let words: Vec<Span> = words_of(raw, dot);
+  if len(words) == 0 { return vec_new::<String>(); }
+  let n: usize = usize(len(catalog));
+  let mut hits: Vec<Hit> = vec_new::<Hit>();
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(catalog)) && usize(len(hits)) <= i
+    decreases n - i
+  {
+    let name: ref str = vec_get::<String>(catalog, i);
+    let score: usize = hit_score(name, raw, words, dot);
+    if score >= 2 { hits = vec_push::<Hit>(move hits, Hit { index: i, score: score, units: utf16_len(name) }); }
+    i = i + 1;
+  }
+  vec_sort_by::<Hit>(inout hits, by_hit);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut k: usize = 0;
+  while k < usize(len(hits)) && k < max
+    invariant k <= usize(len(hits)) && k <= max && usize(len(out)) <= k
+    decreases usize(len(hits)) - k
+  {
+    let at: usize = vec_get::<Hit>(hits, k).index;
+    if at < n {
+      let name: ref str = vec_get::<String>(catalog, at);
+      out = vec_push::<String>(move out, string_from(name));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---- isIrreversible (:270-280): kind parts against the fixed table, "undo" prefix, name table, host pair flag.
+fn bytes_eq(text: str, lo: usize, hi: usize, lit: str) -> bool
+  requires lo <= hi && hi <= usize(len(text))
+{
+  let x: ref [u8] = str_bytes(text);
+  let y: ref [u8] = str_bytes(lit);
+  let m: usize = usize(len(y));
+  if hi - lo != m { return false; }
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == usize(len(y)) && lo + m == hi && hi <= usize(len(x))
+    decreases m - k
+  {
+    let p: u8 = x[lo + k];
+    let q: u8 = y[k];
+    if p != q { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn part_hit(kind: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= usize(len(kind))
+{
+  return bytes_eq(kind, lo, hi, "delete") || bytes_eq(kind, lo, hi, "remove") || bytes_eq(kind, lo, hi, "discard")
+    || bytes_eq(kind, lo, hi, "restore") || bytes_eq(kind, lo, hi, "merge") || bytes_eq(kind, lo, hi, "clean")
+    || bytes_eq(kind, lo, hi, "purge") || bytes_eq(kind, lo, hi, "clear") || bytes_eq(kind, lo, hi, "reset")
+    || bytes_eq(kind, lo, hi, "overwrite");
+}
+
+fn kind_pattern(kind: str) -> bool {
+  let b: ref [u8] = str_bytes(kind);
+  let n: usize = usize(len(b));
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i <= n
+    invariant i <= n + 1 && start <= i && n == usize(len(b))
+    decreases n + 1 - i
+  {
+    let mut cut: bool = i == n;
+    if i < n {
+      let c: u8 = b[i];
+      cut = c == 45;
+    }
+    if cut {
+      if part_hit(kind, start, i) { return true; }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+pub fn is_irreversible(name: str, kind: str, reversible_pair: bool) -> bool {
+  if bytes_eq(name, 0, usize(len(name)), "app.remote-device-revoke-all") { return true; }
+  if !kind_pattern(kind) { return false; }
+  if usize(len(kind)) >= 4 && bytes_eq(kind, 0, 4, "undo") { return false; }
+  return !reversible_pair;
+}
+
+// ---- clip (:297), clipBytes (:756-760)
+fn push_clipped(take out: String, value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000 && len(out) <= 100000000
+  ensures len(result) <= len(out) + len(value) + 3
+{
+  let n: usize = usize(len(value));
+  if units_over(value, 0, n, max) {
+    let mut cut: usize = 0;
+    if max > 0 { cut = max - 1; }
+    let p: usize = units_prefix(value, cut);
+    let mut done: String = string_push_str(move out, subview(value, 0, p));
+    done = string_push_char(move done, 8230);
+    return move done;
+  }
+  return string_push_str(move out, value);
+}
+
+pub fn clip(value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000
+{
+  return push_clipped(string_new(), value, max);
+}
+
+pub fn clip_bytes(text: str, bytes: usize) -> String ! alloc
+  requires len(text) <= 100000000
+{
+  let n: usize = usize(len(text));
+  if n <= bytes { return string_from(text); }
+  let b: ref [u8] = str_bytes(text);
+  let mut end: usize = bytes;
+  while end > 0 && !is_char_boundary(text, i64(end))
+    invariant end <= bytes && bytes < n && n == usize(len(b))
+    decreases end
+  {
+    end = end - 1;
+  }
+  // The TS drops every trailing U+FFFD (EF BF BD), the cut one and real ones before it.
+  while end >= 3
+    invariant end <= bytes && bytes < n && n == usize(len(b)) && is_char_boundary(text, i64(end))
+    decreases end
+  {
+    let a: u8 = b[end - 3];
+    let m: u8 = b[end - 2];
+    let c: u8 = b[end - 1];
+    if !(a == 239 && m == 191 && c == 189 && is_char_boundary(text, i64(end - 3))) { break; }
+    end = end - 3;
+  }
+  return string_from(subview(text, 0, end));
+}
+
+// ---- dupMaterial (:913-931): the host reads args into DupArgs (None when not a string).
+fn push_trim(take out: String, value: str) -> String ! alloc
+  requires len(out) <= 1000000000 && len(value) <= 100000000
+  ensures len(result) <= len(out) + len(value)
+{
+  let n: usize = usize(len(value));
+  let start: usize = trim_start(value, 0, n, false);
+  let end: usize = trim_end(value, start, n, false);
+  return string_push_str(move out, subview(value, start, end));
+}
+
+// Field numbers: 0 text, 1 item_id, 2 turn_id, 3 plan_turn_id, 4 at_turn_id, 5 input_text, 6 send_text, 7 send_extra.
+fn field_blank(a: ref DupArgs, which: usize) -> bool {
+  if which == 0 { match a.text { Some(v) => { return trim_range_empty(v, false); }, None => { return true; } } }
+  if which == 1 { match a.item_id { Some(v) => { return trim_range_empty(v, false); }, None => { return true; } } }
+  if which == 2 { match a.turn_id { Some(v) => { return trim_range_empty(v, false); }, None => { return true; } } }
+  if which == 3 { match a.plan_turn_id { Some(v) => { return trim_range_empty(v, false); }, None => { return true; } } }
+  match a.at_turn_id { Some(v) => { return trim_range_empty(v, false); }, None => { return true; } }
+}
+
+fn push_field(take out: String, a: ref DupArgs, which: usize) -> String ! alloc
+  requires len(out) <= 1000000000
+  ensures len(result) <= len(out) + 100000000
+  requires !is_some(a.text) || len(some_val(a.text)) <= 100000000
+  requires !is_some(a.item_id) || len(some_val(a.item_id)) <= 100000000
+  requires !is_some(a.turn_id) || len(some_val(a.turn_id)) <= 100000000
+  requires !is_some(a.plan_turn_id) || len(some_val(a.plan_turn_id)) <= 100000000
+  requires !is_some(a.at_turn_id) || len(some_val(a.at_turn_id)) <= 100000000
+  requires !is_some(a.input_text) || len(some_val(a.input_text)) <= 100000000
+  requires !is_some(a.send_text) || len(some_val(a.send_text)) <= 100000000
+  requires !is_some(a.send_extra) || len(some_val(a.send_extra)) <= 100000000
+{
+  if which == 0 { match a.text { Some(v) => { return push_trim(move out, v); }, None => { return move out; } } }
+  if which == 1 { match a.item_id { Some(v) => { return push_trim(move out, v); }, None => { return move out; } } }
+  if which == 2 { match a.turn_id { Some(v) => { return push_trim(move out, v); }, None => { return move out; } } }
+  if which == 3 { match a.plan_turn_id { Some(v) => { return push_trim(move out, v); }, None => { return move out; } } }
+  if which == 4 { match a.at_turn_id { Some(v) => { return push_trim(move out, v); }, None => { return move out; } } }
+  if which == 5 { match a.input_text { Some(v) => { return push_trim(move out, v); }, None => { return move out; } } }
+  if which == 6 { match a.send_text { Some(v) => { return push_trim(move out, v); }, None => { return move out; } } }
+  match a.send_extra { Some(v) => { return push_trim(move out, v); }, None => { return move out; } }
+}
+
+pub fn dup_material(name: str, args: ref DupArgs) -> Option<String> ! alloc
+  requires !is_some(args.text) || len(some_val(args.text)) <= 100000000
+  requires !is_some(args.item_id) || len(some_val(args.item_id)) <= 100000000
+  requires !is_some(args.turn_id) || len(some_val(args.turn_id)) <= 100000000
+  requires !is_some(args.plan_turn_id) || len(some_val(args.plan_turn_id)) <= 100000000
+  requires !is_some(args.at_turn_id) || len(some_val(args.at_turn_id)) <= 100000000
+  requires !is_some(args.input_text) || len(some_val(args.input_text)) <= 100000000
+  requires !is_some(args.send_text) || len(some_val(args.send_text)) <= 100000000
+  requires !is_some(args.send_extra) || len(some_val(args.send_extra)) <= 100000000
+{
+  let n: usize = usize(len(name));
+  if bytes_eq(name, 0, n, "request.send") || bytes_eq(name, 0, n, "request.prepare-send") || bytes_eq(name, 0, n, "request.queue-edit") {
+    if field_blank(args, 0) { return None; }
+    let mut out: String = push_field(string_new(), args, 1);
+    out = string_push_char(move out, 0);
+    out = push_field(move out, args, 0);
+    return Some(move out);
+  }
+  if bytes_eq(name, 0, n, "request.repeat-turn") {
+    if field_blank(args, 2) { return None; }
+    return Some(push_field(string_new(), args, 2));
+  }
+  if bytes_eq(name, 0, n, "request.approve-plan") {
+    if field_blank(args, 3) { return None; }
+    return Some(push_field(string_new(), args, 3));
+  }
+  if bytes_eq(name, 0, n, "request.queue-send") {
+    if field_blank(args, 1) { return None; }
+    return Some(push_field(string_new(), args, 1));
+  }
+  if bytes_eq(name, 0, n, "request.queue-resume") { return Some(string_from("resume")); }
+  if bytes_eq(name, 0, n, "request.branch-create") {
+    let mut out: String = push_field(string_new(), args, 4);
+    out = string_push_char(move out, 0);
+    out = push_field(move out, args, 5);
+    out = string_push_char(move out, 0);
+    out = push_field(move out, args, 6);
+    out = string_push_char(move out, 0);
+    out = push_field(move out, args, 7);
+    return Some(move out);
+  }
+  return None;
+}
+
+// ---- outcomeLabel (:934-944), outcomeDetailParts (:957-965), outcomeLine (:947-949), outcomeDetail (:968-971)
+pub fn outcome_label(outcome: Outcome, lang: Lang) -> String ! alloc
+  ensures len(result) <= 100
+{
+  match lang {
+    Lang::Ko => {
+      match outcome {
+        Outcome::Done => { return string_from("완료했습니다"); },
+        Outcome::Accepted => { return string_from("시작했습니다"); },
+        Outcome::Blocked => { return string_from("조건이 맞지 않아 바뀐 것이 없습니다"); },
+        Outcome::Conflict => { return string_from("충돌했습니다"); },
+        Outcome::Partial => { return string_from("일부만 바뀌었습니다"); },
+        Outcome::Failed => { return string_from("실패했습니다"); },
+        Outcome::Unknown => { return string_from("결과를 확인하지 못했습니다"); }
+      }
+    },
+    Lang::En => {
+      match outcome {
+        Outcome::Done => { return string_from("Done"); },
+        Outcome::Accepted => { return string_from("Started"); },
+        Outcome::Blocked => { return string_from("Conditions were not met; nothing changed"); },
+        Outcome::Conflict => { return string_from("Conflict"); },
+        Outcome::Partial => { return string_from("Only partly changed"); },
+        Outcome::Failed => { return string_from("Failed"); },
+        Outcome::Unknown => { return string_from("The result could not be confirmed"); }
+      }
+    }
+  }
+}
+
+// replace(/\s+/g, ' ') of the trimmed text, then clip(.., 160).
+fn push_message(take out: String, value: str) -> String ! alloc
+  requires len(out) <= 100000000 && len(value) <= 100000000
+  ensures len(result) <= len(out) + len(value) + 3
+{
+  let n: usize = usize(len(value));
+  let start: usize = trim_start(value, 0, n, false);
+  let end: usize = trim_end(value, start, n, false);
+  let squeezed: String = squeeze(subview(value, start, end));
+  return push_clipped(move out, string_to_str(squeezed), 160);
+}
+
+// The text of the first present field (an empty string still wins), trimmed.
+fn message_blank(d: ref Detail) -> bool {
+  match d.message {
+    Some(v) => { return trim_range_empty(v, false); },
+    None => {
+      match d.error {
+        Some(e) => { return trim_range_empty(e, false); },
+        None => {
+          match d.reason {
+            Some(r) => { return trim_range_empty(r, false); },
+            None => { return true; }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn push_picked(take out: String, d: ref Detail) -> String ! alloc
+  requires len(out) <= 1000000
+  ensures len(result) <= len(out) + 1000003
+  requires !is_some(d.message) || len(some_val(d.message)) <= 1000000
+  requires !is_some(d.error) || len(some_val(d.error)) <= 1000000
+  requires !is_some(d.reason) || len(some_val(d.reason)) <= 1000000
+{
+  match d.message {
+    Some(v) => { return push_message(move out, v); },
+    None => {
+      match d.error {
+        Some(e) => { return push_message(move out, e); },
+        None => {
+          match d.reason {
+            Some(r) => { return push_message(move out, r); },
+            None => { return move out; }
+          }
+        }
+      }
+    }
+  }
+}
+
+fn push_conflicts(take out: String, count: usize, lang: Lang) -> String ! alloc
+  requires count <= 9007199254740991 && len(out) <= 100000000
+  ensures len(result) <= len(out) + 100
+{
+  match lang {
+    Lang::Ko => {
+      let mut o: String = string_push_str(move out, "충돌 파일 ");
+      o = string_push_int(move o, i64(count));
+      return string_push_str(move o, "개");
+    },
+    Lang::En => {
+      let mut o: String = string_push_int(move out, i64(count));
+      return string_push_str(move o, " conflicting files");
+    }
+  }
+}
+
+// The parts joined with ' · ' (before the final clip). Empty when there are no parts.
+fn detail_joined(d: ref Detail, lang: Lang) -> String ! alloc
+  requires d.conflicts <= 9007199254740991
+  requires !is_some(d.message) || len(some_val(d.message)) <= 1000000
+  requires !is_some(d.error) || len(some_val(d.error)) <= 1000000
+  requires !is_some(d.reason) || len(some_val(d.reason)) <= 1000000
+  ensures len(result) <= 1001000
+{
+  let mut out: String = string_new();
+  let has_message: bool = !message_blank(d);
+  if has_message { out = push_picked(move out, d); }
+  if d.conflicts > 0 {
+    if has_message { out = string_push_str(move out, " · "); }
+    out = push_conflicts(move out, d.conflicts, lang);
+  }
+  return move out;
+}
+
+pub fn outcome_line(outcome: Outcome, detail: ref Detail, lang: Lang) -> String ! alloc
+  requires detail.conflicts <= 9007199254740991
+  requires !is_some(detail.message) || len(some_val(detail.message)) <= 1000000
+  requires !is_some(detail.error) || len(some_val(detail.error)) <= 1000000
+  requires !is_some(detail.reason) || len(some_val(detail.reason)) <= 1000000
+{
+  let mut line: String = outcome_label(outcome, lang);
+  let joined: String = detail_joined(detail, lang);
+  if len(joined) > 0 {
+    line = string_push_str(move line, " · ");
+    line = string_push_str(move line, string_to_str(joined));
+  }
+  return push_clipped(string_new(), string_to_str(line), 300);
+}
+
+pub fn outcome_detail(detail: ref Detail, lang: Lang) -> Option<String> ! alloc
+  requires detail.conflicts <= 9007199254740991
+  requires !is_some(detail.message) || len(some_val(detail.message)) <= 1000000
+  requires !is_some(detail.error) || len(some_val(detail.error)) <= 1000000
+  requires !is_some(detail.reason) || len(some_val(detail.reason)) <= 1000000
+{
+  let joined: String = detail_joined(detail, lang);
+  if len(joined) == 0 { return None; }
+  return Some(push_clipped(string_new(), string_to_str(joined), 300));
+}
+
+// ---- effectOf (:1303-1307): the screen grade map; the table effect comes from the host.
+pub fn effect_of(grade: Option<Grade>, table: Effect) -> Effect {
+  match grade {
+    Some(g) => {
+      match g {
+        Grade::Closed => { return Effect::Closed; },
+        Grade::Read => { return Effect::Read; },
+        Grade::Change => { return Effect::Change; },
+        Grade::View => { return Effect::Low; },
+        Grade::Setting => { return Effect::Low; }
+      }
+    },
+    None => { return table; }
+  }
+}
+
+// ---- needsApprovalCard (:1310-1321) on host facts.
+fn grade_is_view(grade: Option<Grade>) -> bool {
+  match grade {
+    Some(g) => {
+      match g {
+        Grade::View => { return true; },
+        Grade::Setting => { return false; },
+        Grade::Read => { return false; },
+        Grade::Change => { return false; },
+        Grade::Closed => { return false; }
+      }
+    },
+    None => { return false; }
+  }
+}
+
+fn effect_is(effect: Effect, want: Effect) -> bool {
+  match effect {
+    Effect::Read => { match want { Effect::Read => { return true; }, Effect::Low => { return false; }, Effect::Change => { return false; }, Effect::Closed => { return false; } } },
+    Effect::Low => { match want { Effect::Read => { return false; }, Effect::Low => { return true; }, Effect::Change => { return false; }, Effect::Closed => { return false; } } },
+    Effect::Change => { match want { Effect::Read => { return false; }, Effect::Low => { return false; }, Effect::Change => { return true; }, Effect::Closed => { return false; } } },
+    Effect::Closed => { match want { Effect::Read => { return false; }, Effect::Low => { return false; }, Effect::Change => { return false; }, Effect::Closed => { return true; } } }
+  }
+}
+
+pub fn needs_card(facts: ref CardFacts, mode: Mode) -> bool {
+  if facts.approve_plan || facts.question { return true; }
+  let mut workspace: bool = false;
+  match mode {
+    Mode::Workspace => { workspace = true; },
+    Mode::Ask => {},
+    Mode::Full => {}
+  }
+  let skipped: bool = facts.auto_approve || effect_is(facts.effect, Effect::Read) || grade_is_view(facts.grade)
+    || (workspace && effect_is(facts.effect, Effect::Low)) || facts.cardless || facts.remote_computer;
+  return !skipped;
+}
+// ---- JS String.prototype.trim set, UTF-16 unit counts and control checks (copied from bench/l3/schedpick, LMAP-TG; Lair
+// 8abc683d7 does not change these lines). `wide` is false everywhere in this piece.
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+
+
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+
+// ---- UTF-16 prefix cut (clipValue 212-214, quoted 726-731 slice(0, 7) on headOid): the largest char boundary whose prefix
+// fits `cap` UTF-16 units. KD: when `cap` falls inside an astral pair JS keeps the lone high surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+
+// JS \s (the trim set), per code point.
+fn js_space(v: i64) -> bool {
+  if v == 32 || (9 <= v && v <= 13) || v == 160 || v == 5760 || (8192 <= v && v <= 8202) { return true; }
+  return v == 8232 || v == 8233 || v == 8239 || v == 8287 || v == 12288 || v == 65279;
+}
+
+// replace(/\s+/g, ' ')
+fn squeeze(text: str) -> String ! alloc
+  requires len(text) <= 100000000
+  ensures len(result) <= len(text)
+{
+  let mut out: String = string_with_capacity(len(text));
+  let mut in_space: bool = false;
+  for c in text.chars()
+    invariant len(out) <= index(c)
+  {
+    if js_space(i64(c)) {
+      if !in_space { out = string_push_char(move out, 32); in_space = true; }
+    } else {
+      in_space = false;
+      out = string_push_char(move out, c);
+    }
+  }
+  return move out;
+}
+
+fn trim_range_empty(text: str, wide: bool) -> bool {
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, wide);
+  return start == n;
+}
