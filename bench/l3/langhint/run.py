@@ -317,7 +317,7 @@ def build(backend, tag, root=None):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
                        .replace('@HAND@', str(HERE / 'hand/langhint.rs')).replace('@TXTWAIT@', 'true' if waits else 'false')
-                       .replace('@OWNED@', 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { self.into_string().unwrap() } }' if sol['ll'] else ''))
+                       .replace('@OWNED@', 'impl Text for sol::pruv_owned::PruvText { fn text(self) -> String { self.into_string() } }' if sol['ll'] else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

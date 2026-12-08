@@ -371,7 +371,7 @@ def manifest(root):
 
 
 # the owned text result type of the compiled module, when it has one (its `pruv_owned` module)
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):

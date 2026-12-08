@@ -198,12 +198,12 @@ struct SolLane;
 #[cfg(llvm)]
 mod llvm_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn pown(o: &pe::PruvOption<PruvOwned<u8>>) -> Option<String> { match o { pe::PruvOption::None => None, pe::PruvOption::Some(t) => Some(own(t)) } }
-    fn list(w: &PruvOwned<PruvOwned<u8>>) -> Vec<String> { w.as_slice().iter().map(own).collect() }
-    fn plist(v: &[String]) -> PruvOwned<PruvOwned<u8>> { let mut o = PruvOwned::with_capacity(v.len()); for t in v { o.push(PruvOwned::from_str(t)); } o }
-    fn text(t: PruvOwned<u8>) -> String { t.into_string().unwrap() }
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    fn pown(o: &pe::PruvOption<PruvText>) -> Option<String> { match o { pe::PruvOption::None => None, pe::PruvOption::Some(t) => Some(own(t)) } }
+    fn list(w: &PruvOwned<PruvText>) -> Vec<String> { w.as_slice().iter().map(own).collect() }
+    fn plist(v: &[String]) -> PruvOwned<PruvText> { let mut o = PruvOwned::with_capacity(v.len()); for t in v { o.push(PruvOwned::from_str(t)); } o }
+    fn text(t: PruvText) -> String { t.into_string() }
     fn tun(k: hand::Tunnel) -> pe::Tunnel { conv!(k, hand, pe, Tunnel, Tailscale, Cloudflare, Neither) }
     fn pvia(v: &pe::PruvOption<pe::CfVia>) -> Option<hand::CfVia> { match v { pe::PruvOption::None => None, pe::PruvOption::Some(x) => Some(conv!(*x, pe, hand, CfVia, Cloudflare, Proxy)) } }
     fn svia(v: Option<hand::CfVia>) -> Option<sol::CfVia> { v.map(|x| conv!(x, hand, sol, CfVia, Cloudflare, Proxy)) }

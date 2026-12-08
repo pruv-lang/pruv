@@ -413,9 +413,9 @@ use rlane::SolLane;
 #[cfg(llvm)]
 mod llane {
     use super::*;
-    use crate::sol::{self as s, pruv_elements as pe, pruv_elements::PruvOption, pruv_owned::{PruvElement, PruvOwned}};
-    fn text(t: &str) -> PruvOwned<u8> { PruvOwned::from_str(t) }
-    fn text_of(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    use crate::sol::{self as s, pruv_elements as pe, pruv_elements::PruvOption, pruv_owned::{PruvElement, PruvOwned, PruvText}};
+    fn text(t: &str) -> PruvText { PruvOwned::from_str(t) }
+    fn text_of(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
     fn vec<T: PruvElement>(v: Vec<T>) -> PruvOwned<T> {
         let mut out = PruvOwned::with_capacity(v.len());
         for x in v { out.push(x); }
@@ -457,7 +457,7 @@ mod llane {
         }
     }
     fn entry_b(x: &pe::Entry) -> h::Entry {
-        let os = |t: &PruvOption<PruvOwned<u8>>| match t { PruvOption::None => None, PruvOption::Some(v) => Some(text_of(v)) };
+        let os = |t: &PruvOption<PruvText>| match t { PruvOption::None => None, PruvOption::Some(v) => Some(text_of(v)) };
         h::Entry {
             dir: text_of(&x.dir), folder: os(&x.folder), id: os(&x.id), rels: x.rels.as_slice().iter().map(text_of).collect(), path: text_of(&x.path),
             link: x.link, size: opt_b(&x.size), problem: match &x.problem { PruvOption::None => None, PruvOption::Some(p) => Some(h_prob(tag(p))) },

@@ -180,13 +180,13 @@ macro_rules! lane {
 fn rust_text(s: &str) -> &str { s }
 
 #[cfg(all(not(hand_only), llvm))]
-fn llvm_text(s: &PruvOwned<u8>) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
+fn llvm_text(s: &PruvText) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
 
 lane!(hand, run_hand, perf_hand, Vec, matches, rust_text);
 #[cfg(all(not(hand_only), not(llvm)))]
 lane!(sol, run_sol, perf_sol, Vec, project_matches, rust_text);
 #[cfg(all(not(hand_only), llvm))]
-use sol::pruv_owned::PruvOwned;
+use sol::pruv_owned::{PruvOwned, PruvText};
 #[cfg(all(not(hand_only), llvm))]
 lane!(sol, run_sol, perf_sol, PruvOwned, project_matches, llvm_text);
 

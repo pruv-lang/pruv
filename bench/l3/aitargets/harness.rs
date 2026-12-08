@@ -2,7 +2,7 @@
 // LMAP-DV harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell> <n>` times both lanes
 // (`safe_text` over an n-byte mixed text with 16 keys, `limits_flags` over n windows).
 // The compiled Pruv module and the hand Rust are the SOL / HAND path slots. String results are `String` on rs/rust and
-// `PruvOwned<u8>` on rs/llvm; run.py fills the OUTIMPL slot with the llvm impl. Case line encodings (run.py writes them):
+// `PruvText` on rs/llvm; run.py fills the OUTIMPL slot with the llvm impl. Case line encodings (run.py writes them):
 // a text is the hex of its UTF-8 bytes (`-` empty), a text list `_` (none) or hex items joined by `,`, an optional text
 // `0 -` (absent) or `1 <hex>`. Outputs as judge.mjs.
 #[path = "@SOL@"] mod sol;

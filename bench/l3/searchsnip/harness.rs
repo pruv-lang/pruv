@@ -12,7 +12,7 @@ use std::io::{self, BufRead};
 use std::time::Instant;
 
 #[cfg(llvm)]
-type PruvOutput = pruv::pruv_owned::PruvOwned<u8>;
+type PruvOutput = pruv::pruv_owned::PruvText;
 #[cfg(not(llvm))]
 type PruvOutput = String;
 

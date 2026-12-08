@@ -326,7 +326,6 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %r = call i64 @length__pruv_body(ptr %a.s)
   ret i64 %r
 }
@@ -368,7 +367,6 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %r = call i1 @matches_text__pruv_body(ptr %a.s)
   %rz = zext i1 %r to i64
   ret i64 %rz
@@ -412,7 +410,6 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.s = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.s, ptr %a.s, i64 1)
@@ -554,11 +551,9 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %v.other = load { ptr, i64, i64 }, ptr %a.other
   %d.other = extractvalue { ptr, i64, i64 } %v.other, 0
   %n.other = extractvalue { ptr, i64, i64 } %v.other, 1
-  call void @pruv_check_utf8(ptr %d.other, i64 %n.other)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.s = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.s, ptr %a.s, i64 1)

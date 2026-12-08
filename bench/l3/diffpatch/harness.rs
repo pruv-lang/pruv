@@ -26,7 +26,7 @@ impl TextResult for String {
 }
 
 #[cfg(pruv_llvm)]
-impl TextResult for solution::pruv_owned::PruvOwned<u8> {
+impl TextResult for solution::pruv_owned::PruvText {
     fn bytes(&self) -> &[u8] { self.as_slice() }
 }
 

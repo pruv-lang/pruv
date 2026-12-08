@@ -41,7 +41,7 @@ impl QuoteBytes for String {
 }
 
 #[cfg(pruv_llvm)]
-impl QuoteBytes for sol::pruv_owned::PruvOwned<u8> {
+impl QuoteBytes for sol::pruv_owned::PruvText {
     fn quote_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

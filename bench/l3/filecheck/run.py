@@ -147,7 +147,7 @@ def harness_line(cs):
     return f"L {cs['root']} {cs['folder']} {cs['sep']}"
 
 
-OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):

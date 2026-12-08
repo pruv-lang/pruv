@@ -5,7 +5,7 @@ use std::io::{self, BufRead};
 use std::str::{FromStr, SplitWhitespace};
 
 #[cfg(llvm)]
-use sol::{pruv_elements as elem, pruv_owned::PruvOwned as Buffer};
+use sol::{pruv_elements as elem, pruv_owned::{PruvOwned as Buffer, PruvText}};
 #[cfg(not(llvm))]
 use sol as elem;
 
@@ -226,12 +226,12 @@ fn cell_summary<'a>(cells: impl Iterator<Item = &'a str>, more: impl std::fmt::D
     format!("{}:{}", encode(&cells.collect::<Vec<_>>().join(", ")), more)
 }
 #[cfg(llvm)]
-fn slot_str(s: &Buffer<u8>) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
+fn slot_str(s: &PruvText) -> &str { s.as_str() }
 #[cfg(not(llvm))]
 fn slot_str(s: &str) -> &str { s }
 
 #[cfg(llvm)]
-fn slot_buffer(s: &str) -> Buffer<u8> { Buffer::from_str(s) }
+fn slot_buffer(s: &str) -> PruvText { Buffer::from_str(s) }
 #[cfg(not(llvm))]
 fn slot_buffer(s: &str) -> String { s.to_owned() }
 
@@ -472,7 +472,7 @@ type PortSpans = Vec<elem::Span>;
 #[cfg(not(llvm))]
 type PortParts = Vec<elem::Part>;
 #[cfg(llvm)]
-fn port_text(r: Buffer<u8>) -> String { encode(std::str::from_utf8(r.as_slice()).unwrap()) }
+fn port_text(r: PruvText) -> String { encode(r.as_str()) }
 #[cfg(not(llvm))]
 fn port_text(r: String) -> String { encode(&r) }
 

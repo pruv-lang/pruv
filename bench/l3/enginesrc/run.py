@@ -355,7 +355,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@BY@', 'impl By for sol::pruv_owned::PruvOwned<u8> { fn by(&self) -> &[u8] { self.as_slice() } }' if backend == 'llvm' else '').replace('@HAND@', str(HAND)))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@BY@', 'impl By for sol::pruv_owned::PruvText { fn by(&self) -> &[u8] { self.as_slice() } }' if backend == 'llvm' else '').replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

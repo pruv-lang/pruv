@@ -347,7 +347,7 @@ impl AllowList for SolList {
     fn n(&self) -> usize { self.len() }
 }'''
 GLUE_LLVM = '''type SolList = sol::pruv_owned::PruvOwned<sol::pruv_elements::CommandAllow>;
-fn owned(s: &str) -> sol::pruv_owned::PruvOwned<u8> { sol::pruv_owned::PruvOwned::from_slice(s.as_bytes()) }
+fn owned(s: &str) -> sol::pruv_owned::PruvText { sol::pruv_owned::PruvOwned::from_str(&s) }
 impl AllowList for SolList {
     fn build(items: &[Item]) -> Self {
         let mut l = sol::pruv_owned::PruvOwned::with_capacity(items.len());

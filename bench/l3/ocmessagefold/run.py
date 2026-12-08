@@ -174,7 +174,7 @@ def build(compiler, backend, directory, root=ROOT):
         extra, error = compiler.build_llvm_objects(sol['ll'], 'ocmessagefold', str(directory))
         if error:
             raise RuntimeError(error)
-        implementation = 'impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+        implementation = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
     harness = directory / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
                        .replace('@HAND@', str(HAND)).replace('@OUTIMPL@', implementation))

@@ -1,6 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // `cases` reads packets on stdin and prints `<hand>\t<pruv>` canonical results; `perf <cell> <lane> <rounds>` times one lane.
-// A Pruv `String` result is a std String on rs/rust and a PruvOwned<u8> on rs/llvm, read through the `Bytes` trait
+// A Pruv `String` result is a std String on rs/rust and a PruvText on rs/llvm, read through the `Bytes` trait
 // (run.py fills @OUTIMPL@ with the llvm impl). `Vec<i64>` results are read through `as_slice()` on both.
 #[path = "@HAND@"]
 mod hand;

@@ -36,7 +36,7 @@ impl PreviewBytes for String {
 }
 
 #[cfg(pruv_llvm)]
-impl PreviewBytes for sol::pruv_owned::PruvOwned<u8> {
+impl PreviewBytes for sol::pruv_owned::PruvText {
     fn preview_bytes(&self) -> &[u8] {
         self.as_slice()
     }

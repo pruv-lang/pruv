@@ -157,7 +157,7 @@ def gen_cases():
             cases.append('L ' + (','.join(hx(x) for x in names) or '-'))
     return cases
 
-GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(&self) -> &[u8] { self.as_slice() } }'
+GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 GLUE_RUST = ''
 
 

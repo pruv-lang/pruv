@@ -1,6 +1,6 @@
 {
   "gen_contains": [
-    "pub fn n(words: &[::std::string::String], p: &(pruv_owned::PruvOwned<u8>, i64)) -> i64",
+    "pub fn n(words: &[::std::string::String], p: &(pruv_owned::PruvText, i64)) -> i64",
     "pruv_abi_n__typed"
   ],
   "backend": "llvm",

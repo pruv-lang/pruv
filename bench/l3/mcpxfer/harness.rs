@@ -54,7 +54,7 @@ fn srv(w: &str) -> Srv {
 }
 fn srvs(w: &str) -> Vec<Srv> { items(w, ',').iter().map(|x| srv(x)).collect() }
 
-// model results: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py fills OUTIMPL with the llvm impl)
+// model results: String on rs/rust, PruvText on rs/llvm (run.py fills OUTIMPL with the llvm impl)
 trait Text { fn utf8(&self) -> &[u8]; }
 impl Text for String { fn utf8(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

@@ -34,7 +34,7 @@ impl KeyBytes for String {
 }
 
 #[cfg(pruv_llvm)]
-impl KeyBytes for sol::pruv_owned::PruvOwned<u8> {
+impl KeyBytes for sol::pruv_owned::PruvText {
     fn key_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

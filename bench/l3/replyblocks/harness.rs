@@ -26,7 +26,7 @@ fn unhex(h: &str) -> String {
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
     String::from_utf8(b).unwrap()
 }
-// An owned Pruv text result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl).
+// An owned Pruv text result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl).
 trait Out { fn text(self) -> String; }
 impl Out for String { fn text(self) -> String { self } }
 @OUTIMPL@

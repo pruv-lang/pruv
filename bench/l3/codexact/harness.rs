@@ -18,8 +18,8 @@ impl IntoText for String {
     fn into_text(self) -> String { self }
 }
 #[cfg(llvm)]
-impl IntoText for pruv::pruv_owned::PruvOwned<u8> {
-    fn into_text(self) -> String { self.into_string().expect("Pruv UTF-8 output") }
+impl IntoText for pruv::pruv_owned::PruvText {
+    fn into_text(self) -> String { self.into_string() }
 }
 
 struct Words<'a>(std::str::SplitWhitespace<'a>);

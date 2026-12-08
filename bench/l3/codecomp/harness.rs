@@ -30,7 +30,7 @@ fn unhex(w: &str) -> String {
     let h = &w[1..];
     String::from_utf8((0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect()).unwrap()
 }
-// rs/llvm hands owned text back as PruvOwned<u8> (run.py adds that impl when the emitted module has it); rs/rust as String.
+// rs/llvm hands owned text back as PruvText (run.py adds that impl when the emitted module has it); rs/rust as String.
 trait Text { fn text(self) -> String; }
 impl Text for String { fn text(self) -> String { self } }
 //@OWNED@

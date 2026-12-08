@@ -17,7 +17,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-// An owned Pruv string result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl).
+// An owned Pruv string result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl).
 trait Out { fn bytes(self) -> Vec<u8>; }
 impl Out for String { fn bytes(self) -> Vec<u8> { self.into_bytes() } }
 @OUTIMPL@

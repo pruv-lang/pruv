@@ -67,7 +67,7 @@ use port::pruv_elements as output_types;
 use port as output_types;
 
 #[cfg(policydiff_llvm)]
-fn port_text(value: port::pruv_owned::PruvOwned<u8>) -> String { value.into_string().unwrap() }
+fn port_text(value: port::pruv_owned::PruvText) -> String { value.into_string() }
 #[cfg(not(policydiff_llvm))]
 fn port_text(value: String) -> String { value }
 

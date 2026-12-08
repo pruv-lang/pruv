@@ -5,7 +5,7 @@ use sol::{pruv_elements::{Gate, Mode, PruvOption, Req}, pruv_owned::PruvOwned};
 fn main() {
     let r = Req {
         mode: PruvOption::Some(Mode::Slow),
-        who: PruvOption::Some(PruvOwned::from_slice(b"who")),
+        who: PruvOption::Some(PruvOwned::from_str("who")),
         n: 23,
     };
     let r = sol::req_keep(r);

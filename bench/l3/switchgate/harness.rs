@@ -16,7 +16,7 @@ fn decode(word: &str) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-// Pruv String results are String on rs/rust and PruvOwned<u8> on rs/llvm (run.py fills @OUTIMPL@ for llvm).
+// Pruv String results are String on rs/rust and PruvText on rs/llvm (run.py fills @OUTIMPL@ for llvm).
 trait Bytes { fn u8s(&self) -> &[u8]; }
 impl Bytes for String { fn u8s(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

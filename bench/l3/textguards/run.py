@@ -216,7 +216,7 @@ def harness_line(cs):
     return f"{cs['p']} x{cs['t'].encode('utf-8').hex()}"
 
 
-OUTIMPL = ('impl Out for sol::pruv_owned::PruvOwned<u8> '
+OUTIMPL = ('impl Out for sol::pruv_owned::PruvText '
            '{ fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }')
 
 

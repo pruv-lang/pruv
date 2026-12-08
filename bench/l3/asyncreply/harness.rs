@@ -2,7 +2,7 @@
 // LMAP-BC harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <entries> <question bytes>
 // <clip bytes>` times both lanes. The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `Vec<i64>`
 // entry param is `&Vec<i64>` on rs/rust and `&PruvOwned<i64>` on rs/llvm and a `String` result is a `String` /
-// `PruvOwned<u8>`, so run.py fills the SOLGLUE slot with the builder and the OUTIMPL slot with the llvm result impl.
+// `PruvText`, so run.py fills the SOLGLUE slot with the builder and the OUTIMPL slot with the llvm result impl.
 // `Vec<String>` params are std on both backends.
 // Line formats (texts hex UTF-8, `-` the empty text; a chunked text is `-` or `<hex>*<count>` joined by `,`):
 //   C   Q <question chunks>   B <entries: `-` or `<item id>:<index>:<question chunks>:<answer>` joined by `/`>

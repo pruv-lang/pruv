@@ -279,7 +279,7 @@ def manifest(root):
     return m
 
 
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):

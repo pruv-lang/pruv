@@ -74,9 +74,9 @@ mod regular {
 }
 #[cfg(llvm)]
 mod abi {
-    use super::sol::{pruv_elements::{PruvOption, Tab}, pruv_owned::PruvOwned};
-    pub fn text(value: String) -> PruvOwned<u8> { PruvOwned::from_str(&value) }
-    pub fn optional(value: Option<String>) -> PruvOption<PruvOwned<u8>> {
+    use super::sol::{pruv_elements::{PruvOption, Tab}, pruv_owned::{PruvOwned, PruvText}};
+    pub fn text(value: String) -> PruvText { PruvOwned::from_str(&value) }
+    pub fn optional(value: Option<String>) -> PruvOption<PruvText> {
         match value {
             Some(value) => PruvOption::Some(text(value)),
             None => PruvOption::None,

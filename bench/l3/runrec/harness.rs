@@ -183,11 +183,11 @@ std_lane!(SolLane, sol);
 #[cfg(llvm)]
 mod sol_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
     mod pe_element { pub trait Elem: crate::sol::pruv_owned::PruvElement {} impl<T: crate::sol::pruv_owned::PruvElement> Elem for T {} }
     fn owned<T: pe_element::Elem>(v: Vec<T>) -> PruvOwned<T> { let mut o = PruvOwned::with_capacity(v.len()); for x in v { o.push(x); } o }
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
     fn ck(k: &pe::CrossKind) -> u8 { match k { pe::CrossKind::Both => 0, pe::CrossKind::Unsure => 1, pe::CrossKind::Command => 2, pe::CrossKind::Terminal => 3, pe::CrossKind::Temporary => 4 } }
     fn cross_of(c: &NCross) -> pe::Cross {
         pe::Cross {

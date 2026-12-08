@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports, unused_macros)]
 // LMAP-BG harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <bytes>` times both lanes.
 // Compiled Pruv module: @SOL@ (root.pruv, or a stub when the back end cannot build it: HAVE = false and every line
-// prints `wait`). Hand Rust: @HAND@. A `String` result is `String` on rs/rust and `PruvOwned<u8>` on rs/llvm (run.py
+// prints `wait`). Hand Rust: @HAND@. A `String` result is `String` on rs/rust and `PruvText` on rs/llvm (run.py
 // fills @LLVM_OUT@); `Option<String>` and `Vec<String>` results are std types on both back ends.
 // Case line: `<op> <hex a> <hex b> <hex d> <flag>` (`~` = empty). Canonical lines as judge.mjs prints them.
 #[path = "@SOL@"] mod sol;

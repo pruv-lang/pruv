@@ -28,7 +28,7 @@ mod port {
 mod port {
     pub use super::sol::{Clock, clock, done_op, now_op, op_label_for};
     pub use super::sol::pruv_elements::{AgentRun, NowFacts, OpFacts, TabFacts};
-    use super::sol::{self, pruv_elements::PruvOption, pruv_owned::PruvOwned};
+    use super::sol::{self, pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvText}};
 
     pub fn opt<T>(value: Option<T>) -> PruvOption<T> {
         match value {
@@ -36,7 +36,7 @@ mod port {
             None => PruvOption::None,
         }
     }
-    pub fn text(value: &str) -> PruvOwned<u8> { PruvOwned::from_str(value) }
+    pub fn text(value: &str) -> PruvText { PruvOwned::from_str(value) }
     pub fn run_id(run: &AgentRun) -> &str { std::str::from_utf8(run.turn_id.as_slice()).unwrap() }
 
     pub fn agent_work(tab: TabFacts, prev: Option<AgentRun>, now: i64)

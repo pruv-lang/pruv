@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-BN harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (cell M or L). The compiled Pruv module and hand Rust are the SOL / HAND path slots; the OUTIMPL slot adds the rs/llvm
-// result type (`PruvOwned<u8>`). `Vec<String>` params and results are std Vec on both back ends. Encodings as
+// result type (`PruvText`). `Vec<String>` params and results are std Vec on both back ends. Encodings as
 // judge.mjs: text hex (`-` empty), bool 0 / 1, a name list as hex texts joined by `,` (`-` empty).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

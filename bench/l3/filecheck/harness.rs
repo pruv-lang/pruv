@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-NV harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust hand/filecheck.rs. A Pruv `String` result is a std String on rs/rust
-// and a PruvOwned<u8> on rs/llvm, read through the `Bytes` trait (run.py fills @OUTIMPL@ with the llvm impl). The host
+// and a PruvText on rs/llvm, read through the `Bytes` trait (run.py fills @OUTIMPL@ with the llvm impl). The host
 // steps (the errno string table, the callee answers as flags, the temp-folder test) run here; the decisions are the
 // module's.
 #[path = "@SOL@"] mod sol;

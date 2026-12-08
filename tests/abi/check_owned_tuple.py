@@ -55,7 +55,7 @@ fn main() {
     assert_eq!(sol::inspect(&(sol::Coords { x: 31, y: -7 }, (23, true), mixed.2)), 3);
     let text = sol::make_text();
     assert_eq!(sol::read_text(&text), 5);
-    assert_eq!(sol::keep_text(text).0.into_string().unwrap(), "café");
+    assert_eq!(sol::keep_text(text).0.into_string(), "café");
     let pair = (PruvOwned::from_slice(&[255]), PruvOwned::from_slice(&[19, -5]));
     assert_eq!(sol::read_pair(&pair), 2);
     let (bytes, nums) = sol::keep_pair(pair, true);

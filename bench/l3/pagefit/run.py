@@ -33,9 +33,9 @@ fn sol_sizes(values: &[i64]) -> Vec<i64> { values.to_vec() }
 fn result_bytes(value: &String) -> &[u8] { value.as_bytes() }
 """,
     "llvm": """
-use sol::pruv_owned::PruvOwned;
+use sol::pruv_owned::{PruvOwned, PruvText};
 fn sol_sizes(values: &[i64]) -> PruvOwned<i64> { PruvOwned::from_slice(values) }
-fn result_bytes(value: &PruvOwned<u8>) -> &[u8] { value.as_slice() }
+fn result_bytes(value: &PruvText) -> &[u8] { value.as_slice() }
 """,
 }
 

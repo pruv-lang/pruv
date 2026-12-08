@@ -38,7 +38,7 @@ fn pack(words: &[String]) -> (String, Vec<i64>) {
     (j, ends)
 }
 
-// The unit result as text: rs/rust returns String, rs/llvm the owned UTF-8 bytes (PruvOwned<u8>, @UNITTEXT@).
+// The unit result as text: rs/rust returns String, rs/llvm the owned UTF-8 bytes (PruvText, @UNITTEXT@).
 trait UnitText { fn text(&self) -> &str; }
 impl UnitText for String { fn text(&self) -> &str { self } }
 @UNITTEXT@

@@ -2,7 +2,7 @@
 // LMAP-AJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text); a key list is
 // `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@: `.as_bytes()` on rs/rust,
-// `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns. An Option<String> result is a std String on both backends.
+// `.as_slice()` of the PruvText an rs/llvm entry returns. An Option<String> result is a std String on both backends.
 // Both backends build the target / mark entries (LMAPAJ-G1 closed by LG-LLVM-4).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

@@ -23,7 +23,7 @@ fn unhex(h: &str) -> String {
     String::from_utf8((0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect()).unwrap()
 }
 fn hx(b: &[u8]) -> String { let mut o = String::new(); for c in b { o.push_str(&format!("{c:02x}")); } o }
-// The clip result is a String on rs/rust and PruvOwned<u8> on rs/llvm; both are read as bytes.
+// The clip result is a String on rs/rust and PruvText on rs/llvm; both are read as bytes.
 trait Text { fn bytes(&self) -> &[u8]; }
 impl Text for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

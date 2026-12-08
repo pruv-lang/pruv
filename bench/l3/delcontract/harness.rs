@@ -75,9 +75,9 @@ mod native {
 }
 #[cfg(llvm)]
 mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement}};
-    pub fn text(s: String) -> PruvOwned<u8> { PruvOwned::from_str(&s) }
-    pub fn text_of(s: &PruvOwned<u8>) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
+    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
+    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
+    pub fn text_of(s: &PruvText) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
     pub fn option<T>(s: Option<T>) -> PruvOption<T> {
         match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
     }
@@ -86,8 +86,8 @@ mod abi {
         for row in s { out.push(row); }
         out
     }
-    pub fn texts(s: Vec<String>) -> PruvOwned<PruvOwned<u8>> { vec(s.into_iter().map(text).collect()) }
-    pub fn output(s: PruvOwned<u8>) -> String { s.into_string().unwrap() }
+    pub fn texts(s: Vec<String>) -> PruvOwned<PruvText> { vec(s.into_iter().map(text).collect()) }
+    pub fn output(s: PruvText) -> String { s.into_string() }
     pub fn opt_out<T>(s: PruvOption<T>) -> Option<T> { match s { PruvOption::None => None, PruvOption::Some(v) => Some(v) } }
     pub fn opt_map<T, R>(s: &PruvOption<T>, f: impl Fn(&T) -> R) -> Option<R> {
         match s { PruvOption::None => None, PruvOption::Some(v) => Some(f(v)) }

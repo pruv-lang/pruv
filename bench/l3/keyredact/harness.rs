@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AY harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes>` times both lanes.
 // The compiled Pruv module and hand Rust are the SOL / HAND path slots. The OUTIMPL slot adds the rs/llvm types: results
-// (`PruvOwned<u8>`, `PruvOwned<i64>`) and `SolInts`, the `Vec<i64>` param form of `merge_run_lists` (`Vec<i64>` on
+// (`PruvText`, `PruvOwned<i64>`) and `SolInts`, the `Vec<i64>` param form of `merge_run_lists` (`Vec<i64>` on
 // rs/rust, `PruvOwned<i64>` on rs/llvm). Encodings as judge.mjs: text hex (`-` empty), text list `L` + hex items,
 // int list `I` + decimals, bool 0 / 1. In case lines a text list is `-` or `k<hex>` items joined by `,`.
 #[path = "@SOL@"] mod sol;

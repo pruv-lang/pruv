@@ -13,7 +13,6 @@ HERE = Path(__file__).resolve().parent
 LIMIT = 1 << 40
 BAD = "pruv: invalid representation: {} ({})\n"
 results = []
-S2_PENDING = ["bind.text_type", "bind.no_bytes_for_string", "ir.typed_name_len_no_utf8"]
 
 
 def note(name, ok, detail=""):
@@ -125,6 +124,12 @@ def binding_checks(pruvc, work):
     floats = function_bodies(ir).get("pruv_abi_floats", "")
     note("ir.float_take_slot", "load { ptr, i64, i64 }, ptr %v0" in floats
          and "@floats__pruv_body(ptr %take0," in floats)
+    bindings = (work / "sol.rs").read_text()
+    note("bind.text_type", "pub struct PruvText(" in bindings)
+    note("bind.no_bytes_for_string", "pub name: super::pruv_owned::PruvText," in bindings)
+    for name in ("name_len", "got_len", "text_len", "two_takes"):
+        typed = fns.get(f"pruv_abi_{name}__typed")
+        note(f"ir.typed_{name}_no_utf8", typed is not None and "pruv_check_utf8" not in typed)
     raw = fns.get("pruv_abi_name_len", "")
     note("ir.raw_name_len_keeps_utf8", "pruv_check_utf8" in raw, "raw entry lost its UTF-8 check")
     rows_typed = fns.get("pruv_abi_rows__typed", "")
@@ -147,8 +152,6 @@ def main():
         binding_checks(pruvc, work)
         if not a.no_run:
             runtime_checks(pruvc, a.root, work)
-    for name in S2_PENDING:
-        print(f"SKIP {name} (S2 pending)")
     failed = [n for n, ok in results if not ok]
     print(f"{len(results) - len(failed)}/{len(results)} pass; failing: {' '.join(failed) or 'none'}")
     sys.exit(1 if failed else 0)

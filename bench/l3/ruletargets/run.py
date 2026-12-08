@@ -180,7 +180,7 @@ fn sol_n(engines: &[i64], d: &[u8], x: &[bool; 3]) -> u64 {
 fn hand_n(engines: &[i64], d: &[u8], x: &[bool; 3]) -> u64 {
     hand::targets_for_codes(engines, hand_facts(d), x[0], x[1], x[2]).len() as u64
 }'''
-LLVM_IMPLS = ('impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn b(&self) -> Vec<u8> { self.as_slice().to_vec() } }\n'
+LLVM_IMPLS = ('impl Bytes for sol::pruv_owned::PruvText { fn b(&self) -> Vec<u8> { self.as_slice().to_vec() } }\n'
               'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn v(&self) -> Vec<i64> { self.as_slice().to_vec() } '
               'fn n(&self) -> usize { self.as_slice().len() } }')
 STUB = '''#[derive(Clone, Copy)] pub struct Facts { pub agents: bool, pub override_md: bool, pub claude: bool, pub claude_nested: bool,

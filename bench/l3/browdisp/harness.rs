@@ -2,7 +2,7 @@
 // LMAP-EC harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (cells: M = url_spans over 1 KiB, L = url_spans over 1 MiB, D = the input decision of 100,000 calls over a 20-step run).
 // The compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL adds the rs/llvm result types
-// (`PruvOwned<u8>`, `PruvOwned<i64>`). Encodings as judge.mjs: a text is `-` for '', else the hex of its UTF-8 bytes;
+// (`PruvText`, `PruvOwned<i64>`). Encodings as judge.mjs: a text is `-` for '', else the hex of its UTF-8 bytes;
 // lists are `,` joined, `-` when empty.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -20,7 +20,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `&str` (hand), `String` (rs/rust) or `PruvOwned<u8>` (rs/llvm).
+/// A text result: `&str` (hand), `String` (rs/rust) or `PruvText` (rs/llvm).
 trait Bytes { fn utf8(&self) -> &[u8]; }
 impl Bytes for String { fn utf8(&self) -> &[u8] { self.as_bytes() } }
 impl Bytes for &str { fn utf8(&self) -> &[u8] { self.as_bytes() } }

@@ -2,7 +2,7 @@
 // LMAP-AA harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@ (the progress entry is a bare Vec<String> result on both backends, LG-27).
 // The hand Rust is @HAND@. Texts are hex UTF-8 (`-` is the empty text). A Pruv String result is read through @SB@:
-// `.as_bytes()` on rs/rust, `.as_slice()` of the PruvOwned<u8> the rs/llvm entry returns.
+// `.as_bytes()` on rs/rust, `.as_slice()` of the PruvText the rs/llvm entry returns.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

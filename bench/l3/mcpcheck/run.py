@@ -381,7 +381,7 @@ def manifest(root):
 
 GLUE_RUST = 'fn sol_b(v: &[bool]) -> Vec<bool> { v.to_vec() }'
 GLUE_LLVM = 'fn sol_b(v: &[bool]) -> sol::pruv_owned::PruvOwned<bool> { sol::pruv_owned::PruvOwned::from_slice(v) }'
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):

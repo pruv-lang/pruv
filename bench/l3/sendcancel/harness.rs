@@ -2,7 +2,7 @@
 // LMAP-FJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (prune_queue over 100,000 delivery ids with 1,000 canceled (L); previous_index 1,000 sessions x 200 turns (M);
 // title_of on a 1 MiB text (L); since_cut over 100,000 rows (L)). The compiled Pruv module and hand Rust are the SOL /
-// HAND path slots; OUTIMPL adds the rs/llvm result types (`PruvOwned<u8>`, `PruvOwned<i64>`). The host halves are here:
+// HAND path slots; OUTIMPL adds the rs/llvm result types (`PruvText`, `PruvOwned<i64>`). The host halves are here:
 // reading the records into bools / codes / columns, the session rebuild from the answers (`next`), the deps calls and
 // the rendering judge.mjs prints. Case encodings as judge.mjs.
 #[path = "@SOL@"] mod sol;
@@ -24,7 +24,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvOwned<u8>` (rs/llvm); an int list: `Vec<i64>` or `PruvOwned<i64>`.
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm); an int list: `Vec<i64>` or `PruvOwned<i64>`.
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 trait Codes { fn codes(&self) -> &[i64]; }

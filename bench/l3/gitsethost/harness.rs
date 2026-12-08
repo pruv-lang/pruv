@@ -13,7 +13,7 @@ use std::io::{self, BufRead};
 use std::time::{Duration, Instant};
 
 #[cfg(pruv_llvm)]
-type WebText = api::pruv_owned::PruvOwned<u8>;
+type WebText = api::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
 type WebText = String;
 

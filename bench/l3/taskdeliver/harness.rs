@@ -43,7 +43,7 @@ fn decode(token: &str) -> String {
 trait Bytes { fn u8s(&self) -> &[u8]; }
 impl Bytes for String { fn u8s(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(llvm)]
-impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn u8s(&self) -> &[u8] { self.as_slice() } }
+impl Bytes for sol::pruv_owned::PruvText { fn u8s(&self) -> &[u8] { self.as_slice() } }
 
 fn hex(text: &[u8]) -> String {
     use std::fmt::Write;

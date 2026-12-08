@@ -13,7 +13,7 @@ use api::*;
 #[cfg(not(pruv_llvm))]
 type Native<T> = Vec<T>;
 #[cfg(pruv_llvm)]
-type Text = Native<u8>;
+type Text = api::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
 type Text = String;
 #[cfg(not(pruv_llvm))]

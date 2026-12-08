@@ -176,7 +176,7 @@ def gen_cases():
             cases.append(f'K {hx(t)} {r.randint(0, 12)}')
     return cases
 
-GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(&self) -> &[u8] { self.as_slice() } }'
+GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 GLUE_RUST = ''
 
 

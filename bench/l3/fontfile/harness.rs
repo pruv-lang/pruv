@@ -22,7 +22,7 @@ fn unhex(s: &str) -> Vec<u8> {
     (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
 
-// An owned Pruv string result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl, as bench/l3/paths).
+// An owned Pruv string result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl, as bench/l3/paths).
 // n() reads the length without a copy, so the perf lanes do not count a harness allocation.
 trait Out { fn bytes(self) -> Vec<u8>; fn n(&self) -> usize; }
 impl Out for String { fn bytes(self) -> Vec<u8> { self.into_bytes() } fn n(&self) -> usize { self.len() } }

@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports, unused_macros)]
 // LMAP-FF harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust hand/xferskills.rs. A Pruv `String` result is a std String on
-// rs/rust and a PruvOwned<u8> on rs/llvm, read through the `Bytes` trait; Vec<i64> results through `Ints` (run.py fills
+// rs/rust and a PruvText on rs/llvm, read through the `Bytes` trait; Vec<i64> results through `Ints` (run.py fills
 // the OUTIMPL slot below with the llvm impls).
 // The host steps (the content hash compare, the joins and the occupied paths, the registry answers, plainFileName,
 // NFC / NFKD from run.py) run here on the case's world, the same world judge.mjs gives the TS; the decisions are the

@@ -21,7 +21,7 @@ static A: Counting = Counting;
 
 const HAVE: bool = @HAVE@;
 
-// Pruv String results: std String on rs/rust, `PruvOwned<u8>` on rs/llvm (run.py adds that impl there).
+// Pruv String results: std String on rs/rust, `PruvText` on rs/llvm (run.py adds that impl there).
 trait Bytes { fn b(&self) -> Vec<u8>; }
 impl Bytes for String { fn b(&self) -> Vec<u8> { self.as_bytes().to_vec() } }
 @LLVM_BYTES@

@@ -36,7 +36,7 @@ MUTANTS = (
      ("&& same_high(old_text, next, prefix) {", "&& false && same_high(old_text, next, prefix) {")),
 )
 OWNED_TEXT = (
-    "impl TextBytes for sol::pruv_owned::PruvOwned<u8> {"
+    "impl TextBytes for sol::pruv_owned::PruvText {"
     " fn bytes(&self) -> &[u8] { self.as_slice() } }"
 )
 

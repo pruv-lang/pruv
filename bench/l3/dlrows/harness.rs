@@ -48,7 +48,7 @@ fn exercise<T, R: Copy>(rounds: usize, args: R, mut call: impl FnMut(R) -> T) ->
 }
 
 #[cfg(llvm_backend)]
-fn solution_text(bytes: solution::pruv_owned::PruvOwned<u8>) -> String {
+fn solution_text(bytes: solution::pruv_owned::PruvText) -> String {
     std::str::from_utf8(bytes.as_slice()).unwrap().to_owned()
 }
 

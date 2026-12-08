@@ -489,19 +489,19 @@ fn sol_merge_needs(l: &[Needs]) -> Needs { let v: Vec<sol::Needs> = l.iter().map
 fn sol_poll_query(n: Needs) -> String { sol::poll_query(sn(&n)) }
 fn sol_repo_parts(r: &str) -> Option<RepoParts> { let p = sol::repo_parts(r); if p.ok { Some(RepoParts { host: p.host, owner: p.owner, name: p.name }) } else { None } }
 fn sol_draft_key(r: &str, n: i64) -> String { sol::draft_key(r, n) }'''
-GLUE_LLVM = '''use sol::pruv_owned::PruvOwned;
+GLUE_LLVM = '''use sol::pruv_owned::{PruvOwned, PruvText};
 use sol::pruv_elements as pe;
 type EvL = PruvOwned<pe::Event>; type PrL = PruvOwned<pe::PolledPr>; type LbL = PruvOwned<pe::PolledLabel>; type PmL = PruvOwned<pe::Perm>;
 type SnL = PruvOwned<pe::SeenEntry>; type I64L = PruvOwned<i64>;
-fn owned(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
-fn back(o: &PruvOwned<u8>) -> String { String::from_utf8(o.as_slice().to_vec()).unwrap() }
+fn owned(s: &str) -> PruvText { PruvOwned::from_str(&s) }
+fn back(o: &PruvText) -> String { String::from_utf8(o.as_slice().to_vec()).unwrap() }
 fn ek(k: EventKind) -> pe::EventKind { match k { EventKind::PrOpened => pe::EventKind::PrOpened, EventKind::ChecksFailed => pe::EventKind::ChecksFailed, EventKind::IssueLabeled => pe::EventKind::IssueLabeled } }
 fn ek_back(k: &pe::EventKind) -> EventKind { match k { pe::EventKind::PrOpened => EventKind::PrOpened, pe::EventKind::ChecksFailed => EventKind::ChecksFailed, pe::EventKind::IssueLabeled => EventKind::IssueLabeled } }
 fn vd(v: Verdict) -> pe::Verdict { match v { Verdict::Allow => pe::Verdict::Allow, Verdict::Deny => pe::Verdict::Deny, Verdict::Retry => pe::Verdict::Retry } }
 fn sk_back(s: &pe::Skip) -> Skip { match s { pe::Skip::TooOld => Skip::TooOld, pe::Skip::NoPermission => Skip::NoPermission, pe::Skip::TooMany => Skip::TooMany, pe::Skip::Partial => Skip::Partial } }
 fn om(o: Option<i64>) -> pe::PruvOption<i64> { match o { Some(v) => pe::PruvOption::Some(v), None => pe::PruvOption::None } }
 fn om_back(o: &pe::PruvOption<i64>) -> Option<i64> { match o { pe::PruvOption::Some(v) => Some(*v), pe::PruvOption::None => None } }
-fn strs(v: &[String]) -> PruvOwned<PruvOwned<u8>> {
+fn strs(v: &[String]) -> PruvOwned<PruvText> {
     let mut l = PruvOwned::with_capacity(v.len());
     for s in v { l.push(owned(s)); }
     l

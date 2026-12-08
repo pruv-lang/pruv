@@ -132,7 +132,7 @@ fn sol_rows(rows: &[hand::AccountUrl]) -> SolRows {
 fn sol_toggle(text: &str, name: &str, on: bool) -> String {
     let out = sol::toggle_model_text(text, name, on);
     #[cfg(pruv_llvm)]
-    let out = out.into_string().unwrap();
+    let out = out.into_string();
     out
 }
 

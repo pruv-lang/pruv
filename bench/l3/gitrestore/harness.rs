@@ -55,7 +55,7 @@ impl NoteBytes for String {
 }
 
 #[cfg(all(not(hand_only), llvm))]
-impl NoteBytes for solution::pruv_owned::PruvOwned<u8> {
+impl NoteBytes for solution::pruv_owned::PruvText {
     fn note_bytes(&self) -> &[u8] {
         self.as_slice()
     }

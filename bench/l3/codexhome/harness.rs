@@ -190,12 +190,12 @@ mod sol_lane {
 #[cfg(llvm)]
 mod sol_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
     fn hk(k: &pe::HintKind) -> u8 { match k { pe::HintKind::Unverifiable => 0, pe::HintKind::Leftover => 1 } }
     fn pk(k: &pe::PartKind) -> u8 { match k { pe::PartKind::Reason => 0, pe::PartKind::Unknown => 1, pe::PartKind::Unverifiable => 2, pe::PartKind::Leftover => 3 } }
     fn wk(k: &pe::WireKind) -> u8 { match k { pe::WireKind::StartFailed => 0, pe::WireKind::CleanupFailed => 1, pe::WireKind::Unknown => 2, pe::WireKind::Given => 3 } }
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
     fn close(c: &NClose) -> pe::CloseResult {
         pe::CloseResult { child_done: c.child, tree_gone: c.tree, not_started: c.not_started, has_i18n: c.has_i18n,
             cleanup_error: match &c.err { Some(e) => pe::PruvOption::Some(ostr(e)), None => pe::PruvOption::None } }

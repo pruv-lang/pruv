@@ -37,7 +37,7 @@ impl Ints for Vec<i64> {
 }
 
 #[cfg(tabcopy_llvm)]
-impl Text for sol::pruv_owned::PruvOwned<u8> {
+impl Text for sol::pruv_owned::PruvText {
     fn utf8(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
 }
 #[cfg(tabcopy_llvm)]

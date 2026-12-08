@@ -181,7 +181,7 @@ def gen_cases():
     return cases
 
 
-OUT_LLVM = ('impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn utf8(&self) -> &[u8] { self.as_slice() } }\n'
+OUT_LLVM = ('impl Bytes for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }\n'
             'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }')
 OUT_RUST = ''
 

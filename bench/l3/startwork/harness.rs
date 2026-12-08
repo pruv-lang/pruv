@@ -16,7 +16,7 @@ use api::pruv_owned::PruvOwned as Native;
 #[cfg(not(pruv_llvm))]
 type Native<T> = Vec<T>;
 #[cfg(pruv_llvm)]
-type Text = Native<u8>;
+type Text = api::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
 type Text = String;
 

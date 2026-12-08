@@ -72,7 +72,7 @@ macro_rules! slice {
     ($mode:ident, $value:expr) => { &$value };
 }
 macro_rules! editor_text {
-    (llvm, $value:expr) => { sol::pruv_owned::PruvOwned::from_slice(($value).as_bytes()) };
+    (llvm, $value:expr) => { sol::pruv_owned::PruvOwned::from_str(&($value)) };
     ($mode:ident, $value:expr) => { $value.to_owned() };
 }
 macro_rules! editor_str {

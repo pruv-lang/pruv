@@ -3,7 +3,7 @@
 // process and prints `<ns per call> <peak RSS KiB> <allocs per call> <peak heap bytes above setup>`. Texts travel as
 // `-` (empty) or chunks `<hex>*<count>` joined by `+`; texts that come back are printed as hex up to 64 bytes, else
 // `#<bytes>:<FNV-1a 32 hex>` (judge.mjs prints the same). The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv
-// `String` result is a std String on rs/rust and a PruvOwned<u8> on rs/llvm (`--cfg llvm`); a Vec<String> result is a
+// `String` result is a std String on rs/rust and a PruvText on rs/llvm (`--cfg llvm`); a Vec<String> result is a
 // std Vec<String> on both. The allocation counts only see Rust-side allocations (the llvm runtime allocates in C).
 #[path = "@HAND@"] mod hand;
 #[path = "@SOL@"] mod sol;
@@ -44,7 +44,7 @@ static A: Counting = Counting;
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(llvm)]
-impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }
+impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

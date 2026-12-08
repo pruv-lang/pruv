@@ -145,7 +145,7 @@ def harness_line(cs):
     return f"{cs['p']} {hexu(cs['u'])}"
 
 
-OUTIMPL = ('impl Out for sol::pruv_owned::PruvOwned<u8> '
+OUTIMPL = ('impl Out for sol::pruv_owned::PruvText '
            '{ fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }\n'
            'impl<T> Seq<T> for sol::pruv_owned::PruvOwned<T> { fn items(&self) -> &[T] { self.as_slice() } }')
 

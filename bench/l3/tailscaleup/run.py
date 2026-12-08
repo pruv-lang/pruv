@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 HAND = HERE / "hand/tailscaleup.rs"
 ROOT = HERE / "root.pruv"
 COMPILER = Path("/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc")
-LLVM_OWNED_TEXT = """impl OwnedText for sol::pruv_owned::PruvOwned<u8> {
+LLVM_OWNED_TEXT = """impl OwnedText for sol::pruv_owned::PruvText {
     fn into_text(self) -> String {
         String::from_utf8(self.as_slice().to_vec()).unwrap()
     }

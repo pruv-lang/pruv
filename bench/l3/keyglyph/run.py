@@ -169,7 +169,7 @@ def build(compiler, backend, directory, root, proof_cache):
         extra, error = compiler.build_llvm_objects(result['ll'], 'keyglyph', str(directory))
         if error:
             raise RuntimeError(error)
-        glue = ('impl Text for sol::pruv_owned::PruvOwned<u8> { '
+        glue = ('impl Text for sol::pruv_owned::PruvText { '
                 'fn bytes(&self) -> &[u8] { self.as_slice() } }')
     harness = directory / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', result['rs'])

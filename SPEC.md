@@ -2561,7 +2561,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   When these forms do not cover a read or taken `Vec<String>` beside an R-6p-14 record vector, an R-6p-21
   record, an inout state, or another R-6p-11 owned descriptor, LLVM passes the R-6p-21 field layout directly.
   The outer descriptor holds String descriptors of size 24 and alignment 8. The Rust binding borrows
-  `&PruvOwned<PruvOwned<u8>>` or consumes `PruvOwned<PruvOwned<u8>>` by value, transferring both allocation
+  `&PruvOwned<PruvText>` or consumes `PruvOwned<PruvText>` by value, transferring both allocation
   levels without copying. A signature already covered by LG-13 or GAPFIX-1b keeps its binding and entry symbols.
   The raw mixed entry supports native descriptors, native record parameters, inout arrays or state and plain
   bool/integer arguments with a unit, bool/integer, descriptor or native record result. Additional ABI forms
@@ -2638,7 +2638,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (LG-LLVM-2) returns the result through the out descriptor `{data,len,cap}` of `{ptr,len,cap}` string descriptors, and
   its `--rust-bindings` entry returns `::std::vec::Vec<::std::string::String>` by adopting the runtime's buffers
   (`Vec::from_raw_parts`, the runtime allocates them through the Rust allocator with the same layouts; no copy and no
-  UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `PruvOwned::into_string`).
+  UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `PruvText::into_string`).
   Rust `raw_entries` "c" still rejects the entry with `codegen/unsupported_type` (no C ABI).
   Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv) (both backends), [raw C](tests/spec/r6f_12_raw_c.pruv).
 - R-6f-13 **Entry `requires` implied by the typed inputs (LGAP-VECRES LMAPI-N2, 2026-12-04).** The Rust compiler
@@ -5151,7 +5151,7 @@ read by the checker, the verifier and both backends.
   (byte size checked, growth clamped to `cap <= 2^40` for every vector element kind and for
   byte arrays and String blocks) or it is a taken input with a valid descriptor. Pruv pushes keep
   `len <= cap`, and its typing keeps valid `T` values; only the O(1) fact that a `cap == 0` descriptor has null data
-  stays checked inline (`pruv: invalid representation`). Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
+  stays checked inline (`pruv: invalid representation`). `PruvText::from_pruv` applies the same inline check to an owned String result. Pruv typing guarantees its UTF-8. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
   [WinX64](tests/abi/winci/c_caller_p12g.c), [inout option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
@@ -5159,13 +5159,12 @@ read by the checker, the verifier and both backends.
 
 - R-6p-13 **String entries on LLVM.** A root host entry reads a String through a borrowed
   `const pruv_owned_v1 *`, takes it through `pruv_owned_v1 *`, and returns it through a final
-  `pruv_owned_v1 *out` with void return. Byte size and alignment are (1,1). Every descriptor
+  `pruv_owned_v1 *out` with void return. Byte size and alignment are (1,1). At the raw entry every descriptor
   passes R-6p-11 before UTF-8 validation, including under `--trust-callers`. Invalid UTF-8
   stops with exit 101 and the failing byte offset. Only after validation do all taken inputs
   transfer, before requires. A subsequent failure releases each taken input once. Only a normal
   return writes the output, which the host frees once. Descriptor validation and handoff cost
-  O(1) with zero buffer bytes copied. UTF-8 validation costs O(len). Bindings borrow or consume a
-  `PruvOwned<u8>`. Tests: [entries](tests/spec/r6f_4_take_string_llvm.pruv),
+  O(1) with zero buffer bytes copied. UTF-8 validation costs O(len). The Rust binding borrows, consumes or returns `PruvText`. Its constructors accept Rust text or validate a byte slice once. The typed entry relies on this UTF-8 invariant. Tests: [entries](tests/spec/r6f_4_take_string_llvm.pruv),
   [inout rejection](tests/spec/r6p_13_string_inout.pruv),
   [`Result<i64, String>` result rejection](tests/must_reject/r6p_13_result_string.pruv), [C caller](tests/abi/winci/c_caller_p12g_str.c),
   [allocation counts and Rust bindings](tests/abi/check_owned_string.py).
@@ -5178,12 +5177,11 @@ read by the checker, the verifier and both backends.
   scalars, one-byte booleans, String or [u8] descriptors, and the fields specified in R-6p-21. For the flat fields covered here, under all trust modes the raw C entry
   checks all outer descriptors, then each initialized element's bool bytes, nested descriptors
   and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) skips the outer descriptor check for a read `Vec<S>`. For both read and take it skips
-  this per-element validation and (RGN) every overlap check below, here and in the R-6p-21 record scan. The safe binding checks String positions at `PruvOwned::push`; ill-formed UTF-8 panics before insertion.
+  this per-element validation and (RGN) every overlap check below, here and in the R-6p-21 record scan. String elements and fields carry their UTF-8 invariant in `PruvText`. Byte fields retain `PruvOwned<u8>`.
   PERFDEBT-2 (LLVMSLOW-C1, 2026-12-08): in the R-6p-21 record scan (record, state, wide Option and enum roots outside
   the mixed form of R-6f-9) the typed entry also skips the root pointer's null and alignment check, the root's enum and
   Option tag checks, its descriptor checks and its bool bytes: the binding passes a Rust reference (non-null, aligned) to a
-  `pruv_elements` record, Rust enum or `PruvOption` value, whose tags and bools Rust typing keeps valid, and whose `PruvOwned` fields hold the descriptor facts above. It keeps the UTF-8 check of the root's
-  own String fields, since a `PruvOwned<u8>` field also stands for `[u8]` and `PruvOwned::from_slice` takes any bytes. The
+  `pruv_elements` record, Rust enum or `PruvOption` value, whose tags and bools Rust typing keeps valid, and whose `PruvOwned` fields hold the descriptor facts above. It also skips UTF-8 checks for String fields, including active Option and enum payloads. The
   raw C entry keeps every check (pruv-core `abi` tests `typed_record_roots_drop_value_checks`,
   `typed_record_scan_keeps_root_checks_and_drops_region_walk`).
   With an `inout` array or record in the same signature, each element's String
@@ -5254,8 +5252,8 @@ read by the checker, the verifier and both backends.
   of `(String, i64)` are 0 and 3, and `([u8], Vec<i64>)` uses six words.
   Read takes `const int64_t *words`, take uses `int64_t *words`, and a result uses a final
   `int64_t *out_words` and void return. Rust bindings borrow or consume a native tuple of
-  scalars and `PruvOwned<T>` values. String uses the R-6p-13 UTF-8 conversions.
-  In every trust mode the wrapper validates descriptors, then representations (including bool
+  scalars, `PruvOwned<T>` buffers and `PruvText` strings. The typed entry relies on the R-6p-13 UTF-8 invariant.
+  In every trust mode the raw wrapper validates descriptors, then representations (including bool
   words, bool elements and UTF-8), then checks overlapping argument regions (using capacity for
   owned buffers) when at least one region is taken or inout (the raw C entry only; the `--rust-bindings` typed entry checks no overlap, R-6p-21 RGN). Read-only regions may overlap. In an entry with a tuple input an
   overlap stops with `overlapping argument storage` (also when one side is an inout state, instead of the R-6p-15 message). Each taken tuple passed by slot uses distinct wrapper-local storage. Separate taken buffers also undergo the overlap check before handoff. Failure before handoff exits 101 with no frees. After handoff a false

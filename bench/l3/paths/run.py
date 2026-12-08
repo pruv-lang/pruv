@@ -175,7 +175,7 @@ def spec_judge(cs, why):
     return hx(cs['path'])
 
 
-OUTIMPL = 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn bytes(self) -> Vec<u8> { self.as_slice().to_vec() } }'
+OUTIMPL = 'impl Out for sol::pruv_owned::PruvText { fn bytes(self) -> Vec<u8> { self.as_slice().to_vec() } }'
 
 
 def build(backend, src, tag):

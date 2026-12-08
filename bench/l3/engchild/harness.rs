@@ -74,8 +74,8 @@ mod native {
 }
 #[cfg(llvm)]
 mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement}};
-    pub fn text(s: String) -> PruvOwned<u8> { PruvOwned::from_str(&s) }
+    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
+    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
     pub fn option<T>(s: Option<T>) -> PruvOption<T> {
         match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
     }
@@ -95,13 +95,13 @@ use native as abi;
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }
 #[cfg(llvm)]
-impl Txt for crate::sol::pruv_owned::PruvOwned<u8> {
+impl Txt for crate::sol::pruv_owned::PruvText {
     fn txt(&self) -> String { String::from_utf8_lossy(self.as_slice()).into_owned() }
 }
 trait OptTxt { fn opt_txt(&self) -> Option<String>; }
 impl OptTxt for Option<String> { fn opt_txt(&self) -> Option<String> { self.clone() } }
 #[cfg(llvm)]
-impl OptTxt for crate::sol::pruv_elements::PruvOption<crate::sol::pruv_owned::PruvOwned<u8>> {
+impl OptTxt for crate::sol::pruv_elements::PruvOption<crate::sol::pruv_owned::PruvText> {
     fn opt_txt(&self) -> Option<String> {
         match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(v.txt()) }
     }

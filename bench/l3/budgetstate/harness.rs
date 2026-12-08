@@ -31,9 +31,9 @@ fn hex(text: &str) -> String {
 
 #[cfg(llvm)]
 mod abi {
-    use super::port::{self, pruv_elements as e, pruv_owned::PruvOwned};
-    fn string(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
-    fn optional(s: &Option<String>) -> e::PruvOption<PruvOwned<u8>> {
+    use super::port::{self, pruv_elements as e, pruv_owned::{PruvOwned, PruvText}};
+    fn string(s: &str) -> PruvText { PruvOwned::from_str(&s) }
+    fn optional(s: &Option<String>) -> e::PruvOption<PruvText> {
         match s { Some(s) => e::PruvOption::Some(string(s)), None => e::PruvOption::None }
     }
     pub fn runs(rows: Vec<port::Run>) -> PruvOwned<e::Run> {

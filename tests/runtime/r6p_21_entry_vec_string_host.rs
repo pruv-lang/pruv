@@ -1,8 +1,8 @@
 use sol::pruv_elements as pe;
-use sol::pruv_owned::PruvOwned;
+use sol::pruv_owned::{PruvOwned, PruvText};
 
-fn owned(s: &str) -> PruvOwned<u8> {
-    PruvOwned::from_slice(s.as_bytes())
+fn owned(s: &str) -> PruvText {
+    PruvOwned::from_str(s)
 }
 
 // GAPFIX-3B: a host `&[String]` next to a record vec. The record phase once walked each String as an owned

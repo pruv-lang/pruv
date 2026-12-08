@@ -260,8 +260,8 @@ def manifest(root):
     return m
 
 
-# String results: rs/rust gives String, rs/llvm gives pruv_owned::PruvOwned<u8> (e498 ABI)
-LLVM_STR = 'impl Str for sol::pruv_owned::PruvOwned<u8> { fn s(self) -> String { self.into_string().unwrap() } }'
+# String results: rs/rust gives String, rs/llvm gives pruv_owned::PruvText (e498 ABI)
+LLVM_STR = 'impl Str for sol::pruv_owned::PruvText { fn s(self) -> String { self.into_string() } }'
 
 
 def build(backend, tag, root=None):

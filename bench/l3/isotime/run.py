@@ -297,7 +297,7 @@ def harness_line(cs):
     return f"B {cs['active']} {cs['since'][0]} {cs['since'][1]} {cs['now']}"
 
 
-OUTIMPL = 'impl Txt for sol::pruv_owned::PruvOwned<u8> { fn utf8(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Txt for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None, lib=None):

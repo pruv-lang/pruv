@@ -26,11 +26,11 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-// branch_title returns String on rs/rust and PruvOwned<u8> on rs/llvm
+// branch_title returns String on rs/rust and PruvText on rs/llvm
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(noans)]
-impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }
+impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }
 
 const STATUS: [&str; 7] = ["running", "waiting-approval", "stopping", "completed", "failed", "interrupted", "unknown"];
 const MODES: [&str; 4] = ["undefined", "execute", "plan", "research"];

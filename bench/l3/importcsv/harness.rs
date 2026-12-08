@@ -1,8 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AI harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@ (everything above the ENTRIES line on rs/llvm: zip / looksBinary / safeDownloadName
-// / completionBlockedName) and @TXT@ (parse_csv and map_password_rows, whose signatures hold Vec<String>: the same file on
-// rs/rust, a stub on rs/llvm where they wait, so TXT_WAIT is true). The hand Rust is @HAND@.
+// The runner fills @SOL@ and @HAND@. The txt module re-exports the CSV entries when the backend supports them.
 // Encodings (judge.mjs writes the same): text and bytes are hex, `-` is empty; a row is its cells as `.hex` each (`-`
 // for a row with no cells); rows are `;`-joined after `R`; a mapPasswordRows result is `null` or `I` + items `;`-joined,
 // an item `.url.username.password` + `.otpauth` or `!` when it has none.
@@ -25,7 +23,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-// An owned Pruv string result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl, as bench/l3/paths).
+// An owned Pruv string result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl, as bench/l3/paths).
 trait Out { fn bytes(self) -> Vec<u8>; fn n(&self) -> usize; }
 impl Out for String { fn bytes(self) -> Vec<u8> { self.into_bytes() } fn n(&self) -> usize { self.len() } }
 @OUTIMPL@
@@ -38,7 +36,7 @@ fn unhex(h: &str) -> String { String::from_utf8(unhex_bytes(h)).unwrap() }
 fn hxb(s: &[u8]) -> String { s.iter().map(|b| format!("{b:02x}")).collect() }
 fn hx(s: &str) -> String { hxb(s.as_bytes()) }
 
-fn rows(cells: &[String], ends: &[i64]) -> String {
+fn rows(cells: &[impl std::ops::Deref<Target = str>], ends: &[i64]) -> String {
     let mut out = String::from("R");
     let mut start = 0usize;
     for (k, &e) in ends.iter().enumerate() {
@@ -61,7 +59,7 @@ fn parse_rows(ws: &[&str]) -> (Vec<String>, Vec<i64>) {
     (cells, ends)
 }
 
-fn logins(found: bool, url: &[String], user: &[String], pw: &[String], otp: &[String], has: &[bool]) -> String {
+fn logins<T: std::ops::Deref<Target = str>>(found: bool, url: &[T], user: &[T], pw: &[T], otp: &[T], has: &[bool]) -> String {
     if !found { return "null".into(); }
     let mut out = String::from("I");
     for k in 0..url.len() {
@@ -88,7 +86,7 @@ fn case(line: &str) -> String {
         "C" => {
             let t = unhex(w[1]);
             let a = hand::parse_csv(&t);
-            (rows(&a.cells, &a.ends), if TXT_WAIT { "wait".into() } else { let b = txt::parse_csv(&t); rows(&b.cells, &b.ends) })
+            (rows(&a.cells, &a.ends), if TXT_WAIT { "wait".into() } else { let b = txt::parse_csv(&t); rows(b.cells.as_slice(), b.ends.as_slice()) })
         }
         "P" => {
             let (cells, ends) = parse_rows(&w[2..]);
@@ -97,7 +95,7 @@ fn case(line: &str) -> String {
             let h = logins(a.found, &a.url, &a.username, &a.password, &a.otpauth, &a.has_otp);
             (h, if TXT_WAIT { "wait".into() } else {
                 let b = txt::map_password_rows(&cells, &ends);
-                logins(b.found, &b.url, &b.username, &b.password, &b.otpauth, &b.has_otp)
+                logins(b.found, b.url.as_slice(), b.username.as_slice(), b.password.as_slice(), b.otpauth.as_slice(), b.has_otp.as_slice())
             })
         }
         "Z" => { let b = unhex_bytes(w[1]); (zip(hand::zip_uncompressed_total(&b)), zip(sol::zip_uncompressed_total(&b))) }

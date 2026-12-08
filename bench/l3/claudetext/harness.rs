@@ -25,7 +25,7 @@ static ALLOCATOR: Counting = Counting;
 trait Bytes { fn u8s(&self) -> &[u8]; }
 impl Bytes for String { fn u8s(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(llvm)]
-impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn u8s(&self) -> &[u8] { self.as_slice() } }
+impl Bytes for sol::pruv_owned::PruvText { fn u8s(&self) -> &[u8] { self.as_slice() } }
 
 fn number(value: &str) -> i64 { value.parse().unwrap() }
 fn flag(value: &str) -> bool { value == "1" }

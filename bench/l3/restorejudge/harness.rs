@@ -243,14 +243,14 @@ mod ad_ll {
     use super::*;
     use super::sol::pruv_elements as e;
     use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::PruvOwned;
+    use super::sol::pruv_owned::{PruvOwned, PruvText};
     pub type Recs = PruvOwned<e::Rec>;
     pub type Links = PruvOwned<e::Link>;
     pub type Items = PruvOwned<e::Item>;
-    pub fn txt(s: &PruvOwned<u8>) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
-    fn s(x: &str) -> PruvOwned<u8> { PruvOwned::from_str(x) }
-    fn os(x: &Option<String>) -> O<PruvOwned<u8>> { match x { Some(x) => O::Some(s(x)), None => O::None } }
-    fn strs(v: &[String]) -> PruvOwned<PruvOwned<u8>> {
+    pub fn txt(s: &PruvText) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
+    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
+    fn os(x: &Option<String>) -> O<PruvText> { match x { Some(x) => O::Some(s(x)), None => O::None } }
+    fn strs(v: &[String]) -> PruvOwned<PruvText> {
         let mut out = PruvOwned::with_capacity(v.len());
         for x in v { out.push(s(x)); }
         out

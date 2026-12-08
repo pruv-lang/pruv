@@ -30,7 +30,7 @@ static ALLOCATOR: Counting = Counting;
 
 #[cfg(llvm)]
 mod lane {
-    use super::sol::{self, pruv_elements as abi, pruv_owned::PruvOwned};
+    use super::sol::{self, pruv_elements as abi, pruv_owned::{PruvOwned, PruvText}};
     pub use abi::{TsState, UiIn};
     pub use sol::{off_guard, open_guard, port_address, resume_human, row_kind, ts_address,
         ts_is_on, ts_phase, ts_suggested_port, GateIn, TsPhase, Wait};
@@ -49,7 +49,7 @@ mod lane {
             TsPhase::Error => abi::TsPhase::Error,
         }
     }
-    pub fn text(s: &str) -> PruvOwned<u8> { PruvOwned::from_str(s) }
+    pub fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
     pub fn option<T>(value: Option<T>) -> abi::PruvOption<T> {
         match value {
             Some(value) => abi::PruvOption::Some(value),

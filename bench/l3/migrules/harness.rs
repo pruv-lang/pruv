@@ -33,7 +33,7 @@ fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<
 }
 
 #[cfg(pruv_llvm)]
-fn port_input(text: &str) -> PortVec<u8> {
+fn port_input(text: &str) -> sol::pruv_owned::PruvText {
     PortVec::from_str(text)
 }
 #[cfg(not(pruv_llvm))]
@@ -70,7 +70,7 @@ fn text(fields: &mut Fields<'_>) -> String { unhex(next(fields)) }
 trait TextBytes { fn bytes(&self) -> &[u8]; }
 impl TextBytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(pruv_llvm)]
-impl TextBytes for PortVec<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }
+impl TextBytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }
 
 fn list(values: &[impl TextBytes]) -> String {
     values.iter().map(|value| hex(value.bytes())).collect::<Vec<_>>().join(",")

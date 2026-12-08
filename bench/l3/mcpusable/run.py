@@ -279,7 +279,7 @@ def manifest(root):
 
 
 OUTIMPL = ('impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }\n'
-           'impl Text for sol::pruv_owned::PruvOwned<u8> { fn utf8(&self) -> &[u8] { self.as_slice() } }')
+           'impl Text for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }')
 
 
 def build(backend, tag, root=None):

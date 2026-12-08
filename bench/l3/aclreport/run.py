@@ -101,7 +101,7 @@ def main():
 
         def build(backend, source, dest, extra=()):
             text_impl = (
-                "impl OutputText for sol::pruv_owned::PruvOwned<u8> { "
+                "impl OutputText for sol::pruv_owned::PruvText { "
                 "fn bytes(&self) -> &[u8] { self.as_slice() } }"
                 if backend == "llvm" else ""
             )

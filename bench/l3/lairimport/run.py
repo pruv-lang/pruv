@@ -270,7 +270,7 @@ def main():
             glue = ""
             extra = []
             if backend == "llvm":
-                glue = "impl Text for pruv::pruv_owned::PruvOwned<u8> { fn as_bytes(&self) -> &[u8] { self.as_slice() } }"
+                glue = "impl Text for pruv::pruv_owned::PruvText { fn as_bytes(&self) -> &[u8] { self.as_slice() } }"
                 extra, error = compiler.build_llvm_objects(compiled["ll"], "lairimport", str(directory))
                 if error:
                     raise RuntimeError(error)

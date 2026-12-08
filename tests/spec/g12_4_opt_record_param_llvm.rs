@@ -17,6 +17,6 @@ fn main() {
     let bad = std::process::Command::new(std::env::current_exe().unwrap()).arg("invalid-tag").output().unwrap();
     assert_eq!(bad.status.code(), Some(101));
     assert!(String::from_utf8_lossy(&bad.stderr).contains("pruv: invalid representation: 256 (option tag)"));
-    let f = PruvRecordOption::Some(FeedV { release: 9, version: PruvOwned::<u8>::from_slice(b"1.2") });
+    let f = PruvRecordOption::Some(FeedV { release: 9, version: PruvOwned::from_str("1.2") });
     println!("{} {} {}", sol::newer(&f, 3), sol::newer(&f, 9), sol::newer(&PruvRecordOption::None, 0));
 }

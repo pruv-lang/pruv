@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-BH harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
 // The compiled Pruv module and the hand Rust are the two `#[path]` mods; every entry takes `&str` / `i64` / `bool` and
-// gives `bool` / a String: a std String on rs/rust, a PruvOwned<u8> on rs/llvm, both read as bytes through `By`
+// gives `bool` / a String: a std String on rs/rust, a PruvText on rs/llvm, both read as bytes through `By`
 // (@BY@ adds the rs/llvm impl).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

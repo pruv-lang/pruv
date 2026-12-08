@@ -198,8 +198,8 @@ struct SolLane;
 #[cfg(llvm)]
 mod llvm_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
     impl Lane for SolLane {
         fn commit(t: bool, e: &str) -> (u8, String) { let r = sol::commit_failure(t, e); (r.why as u8, own(&r.output)) }
         fn push(t: bool, e: &str, c: &str) -> (u8, String, String) { let r = sol::push_failure(t, e, c); (r.why as u8, own(&r.output), own(&r.terminal)) }

@@ -738,7 +738,6 @@ entry:
   %field.tuple$002ep$002e0.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e0.1
   %field.tuple$002ep$002e0.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 0
   %field.tuple$002ep$002e0.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e0.1.d, i64 %field.tuple$002ep$002e0.1.n)
   %next.tuple$002ep$002e0 = add i64 %i.tuple$002ep$002e0, 1
   br label %scan.tuple$002ep$002e0
   done.tuple$002ep$002e0:
@@ -895,7 +894,6 @@ entry:
   %field.tuple$002ep$002e0.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e0.1
   %field.tuple$002ep$002e0.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 0
   %field.tuple$002ep$002e0.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e0.1.d, i64 %field.tuple$002ep$002e0.1.n)
   %next.tuple$002ep$002e0 = add i64 %i.tuple$002ep$002e0, 1
   br label %scan.tuple$002ep$002e0
   done.tuple$002ep$002e0:
@@ -959,7 +957,6 @@ entry:
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
-  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
   %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
   store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %r = call i64 @read_text__pruv_body(ptr %tuple.p)
@@ -1036,7 +1033,6 @@ entry:
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
-  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
   %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
   store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
@@ -1419,7 +1415,6 @@ entry:
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
-  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
   br i1 %w.6, label %enum.ok0, label %enum.bad0
 enum.bad0:
   call void @pruv_panic_repr(i64 %w.5, ptr @.str.14)
@@ -1543,7 +1538,6 @@ entry:
   %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
   %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
   %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
-  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e4, i64 %n.tuple$002ep$002e4)
   br i1 %w.13, label %enum.ok0, label %enum.bad0
 enum.bad0:
   call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
@@ -1724,7 +1718,6 @@ entry:
   %v.other = load { ptr, i64, i64 }, ptr %a.other
   %d.other = extractvalue { ptr, i64, i64 } %v.other, 0
   %n.other = extractvalue { ptr, i64, i64 } %v.other, 1
-  call void @pruv_check_utf8(ptr %d.other, i64 %n.other)
   %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
   store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
@@ -2044,7 +2037,6 @@ entry:
   %field.tuple$002ep$002e0.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e0.1
   %field.tuple$002ep$002e0.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 0
   %field.tuple$002ep$002e0.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e0.1.d, i64 %field.tuple$002ep$002e0.1.n)
   %next.tuple$002ep$002e0 = add i64 %i.tuple$002ep$002e0, 1
   br label %scan.tuple$002ep$002e0
   done.tuple$002ep$002e0:
@@ -2065,7 +2057,6 @@ entry:
   %field.tuple$002ep$002e3.1.v = load { ptr, i64, i64 }, ptr %field.tuple$002ep$002e3.1
   %field.tuple$002ep$002e3.1.d = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e3.1.v, 0
   %field.tuple$002ep$002e3.1.n = extractvalue { ptr, i64, i64 } %field.tuple$002ep$002e3.1.v, 1
-  call void @pruv_check_utf8(ptr %field.tuple$002ep$002e3.1.d, i64 %field.tuple$002ep$002e3.1.n)
   %next.tuple$002ep$002e3 = add i64 %i.tuple$002ep$002e3, 1
   br label %scan.tuple$002ep$002e3
   done.tuple$002ep$002e3:
@@ -2165,7 +2156,6 @@ null.s.ok:
   %state.s.0.v = load { ptr, i64, i64 }, ptr %state.s.0
   %state.s.0.d = extractvalue { ptr, i64, i64 } %state.s.0.v, 0
   %state.s.0.n = extractvalue { ptr, i64, i64 } %state.s.0.v, 1
-  call void @pruv_check_utf8(ptr %state.s.0.d, i64 %state.s.0.n)
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load { ptr, i64, i64 }, ptr %w.1
   %w.3 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 zeroinitializer, { ptr, i64, i64 } %w.2, 0
@@ -2175,7 +2165,6 @@ null.s.ok:
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
-  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
   %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
   store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %r = call i64 @state_alias__pruv_body(ptr %a.s, ptr %tuple.p)
@@ -2278,7 +2267,6 @@ valid.e.ok:
   %v.$0025field$002ee$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ee$002e1$002e0
   %d.$0025field$002ee$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ee$002e1$002e0, 0
   %n.$0025field$002ee$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ee$002e1$002e0, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ee$002e1$002e0, i64 %n.$0025field$002ee$002e1$002e0)
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load { ptr, i64, i64 }, ptr %w.1
   %w.3 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 zeroinitializer, { ptr, i64, i64 } %w.2, 0
@@ -2288,7 +2276,6 @@ valid.e.ok:
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
-  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
   %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
   store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
@@ -2412,7 +2399,6 @@ entry:
   %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
   %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
   %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
-  call void @pruv_check_utf8(ptr %d.tuple$002ep$002e4, i64 %n.tuple$002ep$002e4)
   br i1 %w.13, label %enum.ok0, label %enum.bad0
 enum.bad0:
   call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
@@ -2515,11 +2501,9 @@ entry:
   %v.a = load { ptr, i64, i64 }, ptr %a.a
   %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
   %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
-  call void @pruv_check_utf8(ptr %d.a, i64 %n.a)
   %v.b = load { ptr, i64, i64 }, ptr %a.b
   %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
   %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
-  call void @pruv_check_utf8(ptr %d.b, i64 %n.b)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.a = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 1)

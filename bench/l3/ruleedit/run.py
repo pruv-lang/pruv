@@ -306,7 +306,7 @@ def build(backend, tag=None, src=None):
     stub.write_text(STUB)
     hsrc = ((HERE / 'harness.rs').read_text().replace('@SOL@', sol or str(stub))
             .replace('@HAVE@', 'true' if sol else 'false').replace('@HAND@', str(HERE / 'hand/ruleedit.rs'))
-            .replace('@LLVM_OUT@', 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn b(&self) -> &[u8] '
+            .replace('@LLVM_OUT@', 'impl Out for sol::pruv_owned::PruvText { fn b(&self) -> &[u8] '
                      '{ self.as_slice() } }' if sol and built['ll'] else ''))
     harness = out / 'main.rs'
     harness.write_text(hsrc)

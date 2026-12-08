@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-BR harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both lanes.
 // The compiled Pruv module and hand Rust are the SOL / HAND path slots; the OUTIMPL slot adds the owned text result
-// type (`PruvOwned<u8>`) when the module has one. Encodings as judge.mjs: text hex (`-` empty), bool 0 / 1; a text
+// type (`PruvText`) when the module has one. Encodings as judge.mjs: text hex (`-` empty), bool 0 / 1; a text
 // list is `-` or `k<hex>` items joined by `,`; a disk list is `<names>|<paths>`.
 // The host side of discoverMac (split the df output at '\n', diskutil info per mount, `diskutil info /`) and of
 // discoverLinux (readdir / readlink / basename of the by-label links) is done here or by run.py, as Lair's host keeps it.

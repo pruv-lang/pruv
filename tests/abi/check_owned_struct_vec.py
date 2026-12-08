@@ -47,7 +47,7 @@ fn main() {
     assert!(std::panic::catch_unwind(|| {
         let mut items = PruvOwned::with_capacity(1);
         for n in 0..2 {
-            items.push(Item { n, flag: true, title: PruvOwned::from_slice(b"x"), bytes: PruvOwned::from_slice(b"y") });
+            items.push(Item { n, flag: true, title: PruvOwned::from_str("x"), bytes: PruvOwned::from_slice(b"y") });
         }
     }).is_err());
 }

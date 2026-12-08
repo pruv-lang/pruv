@@ -444,7 +444,6 @@ null.st.ok:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %r = call i64 @update__pruv_body(ptr %a.st)
   ret i64 %r
 }
@@ -535,7 +534,6 @@ len.ok.0:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %r = call i64 @read__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
   ret i64 %r
 }
@@ -626,7 +624,6 @@ len.ok.0:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %r = call i64 @other__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
   ret i64 %r
 }
@@ -779,11 +776,9 @@ len.ok.0:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %v.v = load { ptr, i64, i64 }, ptr %a.v
   %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
   %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
-  call void @pruv_check_utf8(ptr %d.v, i64 %n.v)
   %buf.v = load ptr, ptr %a.v
   %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
   %cap.v = load i64, ptr %cap.ptr.v
@@ -939,7 +934,6 @@ null.st.ok:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v

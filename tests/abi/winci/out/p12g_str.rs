@@ -92,10 +92,59 @@ pub mod pruv_owned {
         }
     }
 
-    // Host vector elements admit String but not [u8], so an element with this layout is a String.
-    // A [u8] record field has the same layout and accepts arbitrary bytes.
+    // Preserve the existing checked insertion path for hosts using byte-buffer elements.
     impl PruvElement for PruvOwned<u8> {
         fn pruv_check(&self) { pruv_check_str(self); }
+    }
+    impl PruvElement for PruvText {}
+
+    /// An owned ABI String. Its initialized bytes are always UTF-8.
+    #[repr(transparent)]
+    pub struct PruvText(PruvOwned<u8>);
+
+    impl From<&str> for PruvText {
+        fn from(s: &str) -> Self { Self(PruvOwned::from_slice(s.as_bytes())) }
+    }
+
+    impl From<String> for PruvText {
+        fn from(s: String) -> Self {
+            if s.capacity() == 0 || s.capacity() as u64 > 1u64 << 40 {
+                return Self::from(s.as_str());
+            }
+            // This marker is only defined when the runtime uses the Rust allocator.
+            extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+            let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+            let mut bytes = ::std::mem::ManuallyDrop::new(s.into_bytes());
+            let raw = PruvOwnedRaw { data: bytes.as_mut_ptr(), len: bytes.len() as i64, cap: bytes.capacity() as i64 };
+            Self(PruvOwned { raw, element: ::std::marker::PhantomData })
+        }
+    }
+
+    impl PruvText {
+        pub fn from_utf8(bytes: &[u8]) -> Result<Self, ::std::str::Utf8Error> {
+            ::std::str::from_utf8(bytes).map(Self::from)
+        }
+        /// # Safety
+        /// The caller transfers an exclusively owned, valid Pruv String result or field.
+        pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self { Self(unsafe { PruvOwned::from_pruv(raw) }) }
+        pub fn as_str(&self) -> &str { unsafe { ::std::str::from_utf8_unchecked(self.0.as_slice()) } }
+        pub fn as_slice(&self) -> &[u8] { self.0.as_slice() }
+        pub fn len(&self) -> usize { self.0.len() }
+        pub fn into_string(self) -> String {
+            let raw = self.into_raw();
+            unsafe { String::from_utf8_unchecked(super::pruv__adopt_vec(raw.data, raw.len, raw.cap)) }
+        }
+        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.0.raw }
+        pub fn into_raw(self) -> PruvOwnedRaw { self.0.into_raw() }
+    }
+
+    impl ::std::ops::Deref for PruvText {
+        type Target = str;
+        fn deref(&self) -> &str { self.as_str() }
+    }
+
+    impl PruvOwned<u8> {
+        pub fn from_str(s: &str) -> PruvText { PruvText::from(s) }
     }
 
     #[repr(C)]
@@ -110,6 +159,7 @@ pub mod pruv_owned {
     }
 
     #[allow(dead_code)]
+    #[repr(transparent)]
     pub struct PruvOwned<T: Copy> {
         raw: PruvOwnedRaw,
         element: ::std::marker::PhantomData<T>,
@@ -186,7 +236,6 @@ pub mod pruv_owned {
     }
 }
 impl pruv_owned::PruvOwned<u8> {
-    pub fn from_str(s: &str) -> Self { Self::from_slice(s.as_bytes()) }
     // PERFRM4-E3: the owned bytes become the String's buffer (same Rust layout cap / 1); only the UTF-8 check remains
     pub fn into_string(self) -> ::std::result::Result<::std::string::String, ::std::string::FromUtf8Error> {
         let raw = self.into_raw();
@@ -204,7 +253,6 @@ unsafe fn pruv__adopt_vec<T: Copy>(data: *mut T, len: i64, cap: i64) -> ::std::v
         unsafe { ::std::vec::Vec::from_raw_parts(data, len as usize, cap as usize) }
     }
 }
-
 #[allow(dead_code, non_snake_case, unused)]
 unsafe fn pruv__adopt_string(data: *mut u8, len: i64, cap: i64) -> ::std::string::String {
     unsafe { ::std::string::String::from_utf8_unchecked(pruv__adopt_vec(data, len, cap)) }
@@ -240,39 +288,39 @@ extern "C" {
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn length(s: &pruv_owned::PruvOwned<u8>) -> i64 {
+pub fn length(s: &pruv_owned::PruvText) -> i64 {
     unsafe {
         pruv_abi_length__typed(s.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn matches_text(s: &pruv_owned::PruvOwned<u8>) -> bool {
+pub fn matches_text(s: &pruv_owned::PruvText) -> bool {
     unsafe {
         pruv_abi_matches_text__typed(s.as_raw()) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn keep(s: pruv_owned::PruvOwned<u8>) -> pruv_owned::PruvOwned<u8> {
+pub fn keep(s: pruv_owned::PruvText) -> pruv_owned::PruvText {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_keep__typed(&mut s.into_raw(), &mut pruv__out);
-        pruv_owned::PruvOwned::from_pruv(pruv__out)
+        pruv_owned::PruvText::from_pruv(pruv__out)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn made() -> pruv_owned::PruvOwned<u8> {
+pub fn made() -> pruv_owned::PruvText {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_made__typed(&mut pruv__out);
-        pruv_owned::PruvOwned::from_pruv(pruv__out)
+        pruv_owned::PruvText::from_pruv(pruv__out)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn checked(s: pruv_owned::PruvOwned<u8>, other: &pruv_owned::PruvOwned<u8>) -> i64 {
+pub fn checked(s: pruv_owned::PruvText, other: &pruv_owned::PruvText) -> i64 {
     unsafe {
         pruv_abi_checked__typed(&mut s.into_raw(), other.as_raw())
     }

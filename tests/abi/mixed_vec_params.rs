@@ -4,11 +4,11 @@ use sol::{pruv_elements::{Gate, Row}, pruv_owned::PruvOwned};
 
 fn main() {
     let mut ids = PruvOwned::with_capacity(3);
-    ids.push(PruvOwned::from_slice(b"blue"));
+    ids.push(PruvOwned::from_str("blue"));
     let id_slots = ids.as_slice().as_ptr().cast::<u8>();
     let blue = ids.as_slice()[0].as_slice().as_ptr();
     let mut rows = PruvOwned::with_capacity(2);
-    rows.push(Row { id: PruvOwned::from_slice(b"red"), n: 17 });
+    rows.push(Row { id: PruvOwned::from_str("red"), n: 17 });
     let row_slots = rows.as_slice().as_ptr();
     let red = rows.as_slice()[0].id.as_slice().as_ptr();
 

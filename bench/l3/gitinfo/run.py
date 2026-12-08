@@ -137,7 +137,7 @@ def build(out, rustc, compiler=None, backend='rust', mutant=None, flags=()):
             link.extend(llvm_lto.bench_link_args(clang, output, REPO / 'pruvc/runtime.c'))
     output_impl = ''
     if compiler and backend == 'llvm':
-        output_impl = '''impl Bytes for sol::pruv_owned::PruvOwned<u8> {
+        output_impl = '''impl Bytes for sol::pruv_owned::PruvText {
     fn output_bytes(&self) -> &[u8] {
         self.as_slice()
     }

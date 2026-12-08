@@ -19,6 +19,7 @@ def check(work, compiler):
     for name in ("with_inout", "keep", "reverse", "keep_ids", "gate_take", "scalar"):
         raw = ir.split(f" @pruv_abi_{name}(", 1)[1].split("\n}", 1)[0]
         typed = ir.split(f" @pruv_abi_{name}__typed(", 1)[1].split("\n}", 1)[0]
+        assert "@pruv_check_utf8" in raw and "@pruv_check_utf8" not in typed
         assert raw.count("call i32 @pruv_region_check_v1") == 1
         assert "@pruv_overlap" not in raw
         assert "@pruv_region_" not in typed and "@pruv_overlap" not in typed

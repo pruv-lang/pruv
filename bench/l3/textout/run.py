@@ -150,12 +150,10 @@ def build(backend, piece_flags=None, tag=None, srcs=None):
             # LGLLVM2-C1: both LLVM modules carry the same runtime.c object and the same #[no_mangle] Rust host
             # allocator helpers; the runner links one runtime object and keeps the helpers of the first module only
             if any(a.endswith('_rt.o') for a in extra):
-                gen = Path(built['rs'])
-                gen.write_text(re.sub(r'#\[no_mangle\]\npub (?:unsafe )?extern "C" fn pruv_host_\w+\(.*?\n\}\n', '',
-                                      gen.read_text(), flags=re.S))
+                extra += ['--cfg', f'pruv_shared_host="textout_{piece}"']
             have = set(zip(extra[::2], extra[1::2]))
             for pr in zip(objs[::2], objs[1::2]):
-                if pr not in have and not (have and pr[1].endswith('_rt.o')):
+                if pr not in have and not (sols and pr[1].endswith('_rt.o')):
                     extra += list(pr)
         sols[piece] = built['rs']
     stub = out / 'stub.rs'
@@ -164,9 +162,9 @@ def build(backend, piece_flags=None, tag=None, srcs=None):
     src = (HERE / 'harness.rs').read_text()
     for key, piece in (('U', 'unit'), ('C', 'cli')):
         src = src.replace(f'@SOL{key}@', sols.get(piece, str(stub))).replace(f'@HAVE_{key}@', 'true' if piece in sols else 'false')
-    # rs/llvm returns the unit String as PruvOwned<u8> (valid UTF-8, the body built it from str bytes)
-    owned = 'unit' in sols and 'PruvOwned<u8>' in Path(sols['unit']).read_text()
-    src = src.replace('@UNITTEXT@', 'impl UnitText for solu::pruv_owned::PruvOwned<u8> { fn text(&self) -> &str { '
+    # rs/llvm returns the unit String as PruvText (valid UTF-8, the body built it from str bytes)
+    owned = 'unit' in sols and 'PruvText' in Path(sols['unit']).read_text()
+    src = src.replace('@UNITTEXT@', 'impl UnitText for solu::pruv_owned::PruvText { fn text(&self) -> &str { '
                       'std::str::from_utf8(self.as_slice()).unwrap() } }' if owned else '')
     src = src.replace('@HANDU@', str(HERE / 'hand/unit.rs')).replace('@HANDC@', str(HERE / 'hand/cli.rs'))
     harness = out / 'main.rs'

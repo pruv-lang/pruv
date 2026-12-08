@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports, unused_variables)]
 // LMAP-AP harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv String result is read through @SB@ (`.as_bytes()` on
-// rs/rust, `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns); a Vec<i64> param goes through iv() (a Vec on
+// rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns); a Vec<i64> param goes through iv() (a Vec on
 // rs/rust, a PruvOwned<i64> on rs/llvm, `--cfg llvm`). The fillSlot / fillPreset entries take Vec<String> next to
 // Vec<i64> params (and `&[String]` ones on rs/llvm); the Pruv calls pass the Vec<i64> params through iv().
 // Line formats (texts are hex UTF-8, `-` is the empty text or an empty list):

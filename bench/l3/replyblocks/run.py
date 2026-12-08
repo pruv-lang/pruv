@@ -26,7 +26,7 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 ROOT, MANIFEST, HAND = HERE / 'root.pruv', HERE / 'pruv.json', HERE / 'hand/replyblocks.rs'
-OUTIMPL = 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { self.into_string().unwrap() } }'
+OUTIMPL = 'impl Out for sol::pruv_owned::PruvText { fn text(self) -> String { self.into_string() } }'
 VEC_ENTRIES = ['split_reply_suggestions', 'split_reply_memory']
 
 # The import lines of reply-blocks.ts (lines 4-6) and the exact lines they stand for (LMAP-O form, asserted).

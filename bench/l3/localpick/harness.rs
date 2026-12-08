@@ -129,8 +129,8 @@ fn sol_vec<T: SolElement>(items: impl ExactSizeIterator<Item = T>) -> SolVec<T> 
 }
 
 #[cfg(pruv_llvm)]
-fn sol_text(s: &str) -> sol::pruv_owned::PruvOwned<u8> {
-    sol::pruv_owned::PruvOwned::from_slice(s.as_bytes())
+fn sol_text(s: &str) -> sol::pruv_owned::PruvText {
+    sol::pruv_owned::PruvOwned::from_str(&s)
 }
 
 #[cfg(not(pruv_llvm))]

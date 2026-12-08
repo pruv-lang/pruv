@@ -70,7 +70,7 @@ type Records<T> = sol::pruv_owned::PruvOwned<T>;
 type Records<T> = Vec<T>;
 
 #[cfg(llvm)]
-fn native_string(s: &str) -> sol::pruv_owned::PruvOwned<u8> { sol::pruv_owned::PruvOwned::from_str(s) }
+fn native_string(s: &str) -> sol::pruv_owned::PruvText { sol::pruv_owned::PruvOwned::from_str(s) }
 #[cfg(all(not(llvm), not(hand_only)))]
 fn native_string(s: &str) -> String { s.to_owned() }
 

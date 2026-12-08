@@ -621,7 +621,6 @@ valid.p.ok:
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
   %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
   %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
   %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
   %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
   %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
@@ -644,14 +643,12 @@ valid.p.ok:
   %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
   %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
   %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
   %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
   br label %scan.$0025field$002ep$002e5$002e0
   done.$0025field$002ep$002e5$002e0:
   %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
   %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
   %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
   %r = call i64 @read__pruv_body(ptr %a.p)
   ret i64 %r
 }
@@ -875,7 +872,6 @@ len.ok.0:
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
   %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
   %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
   %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
   %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
   %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
@@ -898,14 +894,12 @@ len.ok.0:
   %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
   %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
   %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
   %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
   br label %scan.$0025field$002ep$002e5$002e0
   done.$0025field$002ep$002e5$002e0:
   %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
   %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
   %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
   %buf.$0025field$002ep$002e1$002e0 = load ptr, ptr %a.$0025field$002ep$002e1$002e0
   %cp.$0025field$002ep$002e1$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0, i32 0, i32 2
   %cap.$0025field$002ep$002e1$002e0 = load i64, ptr %cp.$0025field$002ep$002e1$002e0
@@ -1285,7 +1279,6 @@ valid.p.ok:
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
   %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
   %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
   %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
   %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
   %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
@@ -1308,14 +1301,12 @@ valid.p.ok:
   %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
   %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
   %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
   %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
   br label %scan.$0025field$002ep$002e5$002e0
   done.$0025field$002ep$002e5$002e0:
   %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
   %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
   %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.$0025field$002ep$002e1$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e1$002e0, ptr %a.$0025field$002ep$002e1$002e0, i64 1)
@@ -1517,7 +1508,6 @@ valid.p.ok:
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
   %d.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 0
   %n.$0025field$002ep$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e1$002e0, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e1$002e0, i64 %n.$0025field$002ep$002e1$002e0)
   %v.$0025field$002ep$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0
   %d.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 0
   %n.$0025field$002ep$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e4$002e0, 1
@@ -1540,14 +1530,12 @@ valid.p.ok:
   %field.$0025field$002ep$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002ep$002e5$002e0.1
   %field.$0025field$002ep$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 0
   %field.$0025field$002ep$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002ep$002e5$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.$0025field$002ep$002e5$002e0.1.d, i64 %field.$0025field$002ep$002e5$002e0.1.n)
   %next.$0025field$002ep$002e5$002e0 = add i64 %i.$0025field$002ep$002e5$002e0, 1
   br label %scan.$0025field$002ep$002e5$002e0
   done.$0025field$002ep$002e5$002e0:
   %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
   %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
   %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002ep$002e6$002e0$002e1, i64 %n.$0025field$002ep$002e6$002e0$002e1)
   %c.ok = icmp ne i64 %a.ok, 0
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.$0025field$002ep$002e1$002e0 = alloca %pruv.handoff
@@ -1888,7 +1876,6 @@ valid.second.ok:
   %v.$0025field$002efirst$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002efirst$002e1$002e0
   %d.$0025field$002efirst$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e1$002e0, 0
   %n.$0025field$002efirst$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e1$002e0, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002efirst$002e1$002e0, i64 %n.$0025field$002efirst$002e1$002e0)
   %v.$0025field$002efirst$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002efirst$002e4$002e0
   %d.$0025field$002efirst$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e4$002e0, 0
   %n.$0025field$002efirst$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e4$002e0, 1
@@ -1911,18 +1898,15 @@ valid.second.ok:
   %field.$0025field$002efirst$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002efirst$002e5$002e0.1
   %field.$0025field$002efirst$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002efirst$002e5$002e0.1.v, 0
   %field.$0025field$002efirst$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002efirst$002e5$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.$0025field$002efirst$002e5$002e0.1.d, i64 %field.$0025field$002efirst$002e5$002e0.1.n)
   %next.$0025field$002efirst$002e5$002e0 = add i64 %i.$0025field$002efirst$002e5$002e0, 1
   br label %scan.$0025field$002efirst$002e5$002e0
   done.$0025field$002efirst$002e5$002e0:
   %v.$0025field$002efirst$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002efirst$002e6$002e0$002e1
   %d.$0025field$002efirst$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e6$002e0$002e1, 0
   %n.$0025field$002efirst$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002efirst$002e6$002e0$002e1, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002efirst$002e6$002e0$002e1, i64 %n.$0025field$002efirst$002e6$002e0$002e1)
   %v.$0025field$002esecond$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002esecond$002e1$002e0
   %d.$0025field$002esecond$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e1$002e0, 0
   %n.$0025field$002esecond$002e1$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e1$002e0, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002esecond$002e1$002e0, i64 %n.$0025field$002esecond$002e1$002e0)
   %v.$0025field$002esecond$002e4$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002esecond$002e4$002e0
   %d.$0025field$002esecond$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e4$002e0, 0
   %n.$0025field$002esecond$002e4$002e0 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e4$002e0, 1
@@ -1945,14 +1929,12 @@ valid.second.ok:
   %field.$0025field$002esecond$002e5$002e0.1.v = load { ptr, i64, i64 }, ptr %field.$0025field$002esecond$002e5$002e0.1
   %field.$0025field$002esecond$002e5$002e0.1.d = extractvalue { ptr, i64, i64 } %field.$0025field$002esecond$002e5$002e0.1.v, 0
   %field.$0025field$002esecond$002e5$002e0.1.n = extractvalue { ptr, i64, i64 } %field.$0025field$002esecond$002e5$002e0.1.v, 1
-  call void @pruv_check_utf8(ptr %field.$0025field$002esecond$002e5$002e0.1.d, i64 %field.$0025field$002esecond$002e5$002e0.1.n)
   %next.$0025field$002esecond$002e5$002e0 = add i64 %i.$0025field$002esecond$002e5$002e0, 1
   br label %scan.$0025field$002esecond$002e5$002e0
   done.$0025field$002esecond$002e5$002e0:
   %v.$0025field$002esecond$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002esecond$002e6$002e0$002e1
   %d.$0025field$002esecond$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e6$002e0$002e1, 0
   %n.$0025field$002esecond$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002esecond$002e6$002e0$002e1, 1
-  call void @pruv_check_utf8(ptr %d.$0025field$002esecond$002e6$002e0$002e1, i64 %n.$0025field$002esecond$002e6$002e0$002e1)
   %c.ok = icmp ne i64 %a.ok, 0
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.$0025field$002efirst$002e1$002e0 = alloca %pruv.handoff

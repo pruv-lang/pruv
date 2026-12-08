@@ -14,7 +14,7 @@ HERE = Path(__file__).resolve().parent
 HAND = HERE / "hand/codexlogin.rs"
 ROOT = HERE / "root.pruv"
 LOCAL_COMPILER = Path("/Users/spica4345/Projects/pruv/pruvc-rs/target/release/pruvc")
-LLVM_TEXT = """impl sol::pruv_owned::PruvOwned<u8> {
+LLVM_TEXT = """impl sol::pruv_owned::PruvText {
     fn as_bytes(&self) -> &[u8] { self.as_slice() }
 }"""
 MUTANTS = (

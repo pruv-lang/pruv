@@ -44,7 +44,7 @@ impl TextResult for &str {
     fn as_utf8(&self) -> &str { self }
 }
 #[cfg(pruv_llvm)]
-impl TextResult for solution::pruv_owned::PruvOwned<u8> {
+impl TextResult for solution::pruv_owned::PruvText {
     fn as_utf8(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
     fn raw(&self) -> &[u8] { self.as_slice() }
 }
