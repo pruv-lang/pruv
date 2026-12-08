@@ -6078,7 +6078,7 @@ runtime|tests/runtime/r6z1_from_bits.pruv	4 cases: ok 4	VT=001eb6d0b0b8	Vt=4315f
 runtime|tests/runtime/r6z2_vec_sort_cyclic_run.pruv	4 cases: ok 4	VT=2c5ae40158bf	Vt=7a359c6de13a	vT=668f2f50a305	vt=8002511c949e
 runtime|tests/runtime/r6z2_vec_sort_enum_run.pruv	4 cases: ok 4	VT=5e9d362cc684	Vt=9b60f4cb7abe	vT=b50b889db86c	vt=6f5f30efaeee
 runtime|tests/runtime/r6z2_vec_sort_merge_run.pruv	4 cases: ok 4	VT=b0570df1e39c	Vt=00f9be4681dc	vT=d382746d89de	vt=66ca879e549a
-runtime|tests/runtime/r6z2_vec_sort_run.pruv	4 cases: ok 4	VT=0d44ffdc7972	Vt=0d44ffdc7972	vT=505793c84025	vt=505793c84025
+runtime|tests/runtime/r6z2_vec_sort_run.pruv	4 cases: ok 4	VT=1be5f78aab5d	Vt=1be5f78aab5d	vT=2a135abf2e18	vt=2a135abf2e18
 runtime|tests/runtime/refine_array_edges.pruv	4 cases: ok 4	VT=599ea43b1402	Vt=282bca60165d	vT=599ea43b1402	vt=282bca60165d
 runtime|tests/runtime/refine_edges.pruv	4 cases: ok 4	VT=af1c5596e5db	Vt=92b014910575	vT=af1c5596e5db	vt=92b014910575
 runtime|tests/runtime/refine_elem_high.pruv	4 cases: ok 4	VT=599ea43b1402	Vt=282bca60165d	vT=599ea43b1402	vt=282bca60165d
