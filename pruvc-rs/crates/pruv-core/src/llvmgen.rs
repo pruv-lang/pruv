@@ -10612,6 +10612,7 @@ impl<'a> FnGen<'a> {
         let (data, len) = self.string_bytes(v)?;
         let mut view = V::with_b(Kind::Arr, data, len);
         view.ty = Some(STR.into());
+        view.layout = "i8";
         Ok(view)
     }
 
@@ -10639,10 +10640,11 @@ impl<'a> FnGen<'a> {
         }
         self.place(&end);
         let mut v = self.load(&slot)?;
-        if arms[0].layout != arms[1].layout {
+        // a `str` view is bytes whatever layout tag its arm carried (a literal, a String place, a `vec_get` element)
+        if ty != STR && arms[0].layout != arms[1].layout {
             return Err("llvmgen: view if arms with different array layouts".into());
         }
-        v.layout = arms[0].layout;
+        v.layout = if ty == STR { "i8" } else { arms[0].layout };
         v.rng = arms[0].rng.zip(arms[1].rng).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
         if v.ty.is_none() {
             v.ty = arms[0].ty.clone();

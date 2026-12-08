@@ -2458,6 +2458,7 @@ runtime|tests/runtime/g10p_sdl18_orphan.pruv	1 case: obl=3 1	--infer=0e7e82077b5
 runtime|tests/runtime/g14a_0_field_keys.pruv	1 case: obl=67 1	--infer=de82c3d4c127
 runtime|tests/runtime/g14a_1_string_place_lend.pruv	1 case: obl=60 1	--infer=5bc0a7db2a44
 runtime|tests/runtime/g14a_1b_string_place_edges.pruv	1 case: obl=20 1	--infer=4bc976104e8a
+runtime|tests/runtime/g14a_1c_audit_views.pruv	1 case: obl=15 1	--infer=c2fceaeb14b9
 runtime|tests/runtime/g14a_2a_view_if.pruv	1 case: obl=31 1	--infer=a15e0ce9a9c6
 runtime|tests/runtime/g14a_2b_entry_u16_view.pruv	1 case: obl=2 1	--infer=c82e8795154a
 runtime|tests/runtime/g14a_2c_entry_ref_record.pruv	1 case: obl=6 1	--infer=5569799826b6

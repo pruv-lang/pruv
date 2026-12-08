@@ -941,8 +941,8 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   of `string_from` (hand `String::from(&r.name)` / `r.name.clone()`) and of `string_push_str` (hand
   `out.push_str(&r.name)`), as the source of a `str` `subview` (hand `&d.name[lo..hi]`), as the value of
   `let x: ref str = P` (hand `let x: &str = &v[i].name;`), as the pushed value of `vec_push::<ref str>(inout l, P)`
-  (hand `parts.push(&turn.text)`) and as the inserted key of a borrowed-key table (R-6g9-22, hand
-  `seen.insert(evs[i].key.as_str())`). A stored view (`let`, list push, key insert) borrows the place's real root,
+  (hand `parts.push(&turn.text)`), as the separator of `vec_join::<ref str>` (hand `parts.join(&sep[..])`) and as
+  the inserted key of a borrowed-key table (R-6g9-22, hand `seen.insert(evs[i].key.as_str())`). A stored view (`let`, list push, key insert) borrows the place's real root,
   shared, while the view is live (R-6g-11, R-6g9-4): through a `ref S` local that is the place the local borrows,
   not the local, and for a `vec_get` element field it is the root of `v`. Moving, assigning, regrowing or passing
   the root `inout` while the view is live is `type/borrow_conflict`; reading a moved place is `type/foreign_move`
@@ -958,7 +958,9 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [field keys through a `ref S` local](tests/runtime/g14a_0_field_keys.pruv); also rejected: a
   [field write while live](tests/must_reject/g14a_mr1_field_view_write_live.pruv), an
   [element field view while the Vec grows](tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv) and a
-  [moved field read by its own append](tests/must_reject/g14a_mr3_push_self_field.pruv).
+  [moved field read by its own append](tests/must_reject/g14a_mr3_push_self_field.pruv). Other view positions (such as an
+  `Option<ref str>` payload) still ask for a `str` (`type/type_mismatch`, [Option payload](tests/spec/g14a_s1_option_payload.pruv)); a `take` String parameter is
+  read as `&a` ([runtime](tests/runtime/g14a_1c_audit_views.pruv)).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
@@ -6509,6 +6511,8 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   [root write while live](tests/spec/g14a_s2a_view_if_write_live.pruv),
   [temporary arm](tests/spec/g14a_s2a_view_if_temp_arm.pruv), [temporary arm, must_reject](tests/must_reject/g14a_mr10_value_if_temp_arm.pruv),
   [`ref S` arms](tests/spec/g14a_s2a_view_if_ref_struct.pruv), [argument position](tests/spec/g14a_s2a_view_if_param_pos.pruv).
+  An arm that does not type-check keeps its own code ([unknown function](tests/spec/g14a_s2a_view_if_unknown_fn.pruv));
+  arms of a `vec_get::<String>` element view and a literal join ([runtime](tests/runtime/g14a_1c_audit_views.pruv)).
 
 ## 6x. Methods (P9b)
 ```

@@ -6077,7 +6077,10 @@ pruv_hi <= (pruv_b.len() as i128) && \
             if self.inouts.contains(&x.name) {
                 return Ok(format!("&*{}", x.name)); // G5: a shared reborrow of an inout parameter
             }
-            if !self.params.contains(&x.name) || self.take_arrays.contains(&x.name) {
+            // GAPFIX-14a S1 (R-6d-3d): a `take` String parameter is an owned `String`, borrowed as `&b`
+            if !self.params.contains(&x.name) || self.take_arrays.contains(&x.name)
+                || self.take_params.contains(&x.name) && self.vars.get(&x.name).is_some_and(|t| t == "string")
+            {
                 return Ok(format!("&{}", x.name));
             }
             return Ok(x.name.clone());
