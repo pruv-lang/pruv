@@ -1,0 +1,921 @@
+// restorejudge: Lair src/backend/file-restore.ts (b5bfc4fc3) firstLine, peers, compareDiffBase and the decision core of judge.
+// The callees (table_note .. safe_parts_ok) are copied unchanged from bench/l3/gitrestore at the end of this file.
+
+pub enum Owner { Request, Outside, Op }
+pub enum Stage { Before, After, Op, Judge }
+pub enum Group { Restore, Trash, Protect }
+pub enum Reason { OtherSession, Shared, Later, Mixed, Unconfirmed, Outside, Changed, Overlap, Broken, BranchExcluded, Unknown }
+
+pub struct Change { path: String, deleted: bool }
+pub struct Rec { id: String, prev: Option<String>, owner: Owner, stage: Stage, session_id: String, turn_id: String, op_id: Option<String>, made_session: Option<String>, broken: bool, overflow: bool, mixed: bool, unconfirmed: bool, interleaved: bool, peers_overflow: bool, slot_overflow: bool, changes: Vec<Change>, peers: Vec<String>, concurrent: Vec<String> }
+pub struct Link { id: String, prev: Option<String>, overflow: bool, broken: bool }
+
+fn own(w: str) -> String ! alloc
+  ensures len(result) == len(w)
+{ return string_from(w); }
+
+// "first-seen union of peers and concurrent" is walked in place by the callers; ids are not materialized.
+fn has_peer(r: Rec, id: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < usize(len(r.peers))
+    invariant i <= usize(len(r.peers))
+    decreases usize(len(r.peers)) - i
+  {
+    if string_eq(vec_get::<String>(r.peers, i), id) { return true; }
+    i = i + 1;
+  }
+  let mut j: usize = 0;
+  while j < usize(len(r.concurrent))
+    invariant j <= usize(len(r.concurrent))
+    decreases usize(len(r.concurrent)) - j
+  {
+    if string_eq(vec_get::<String>(r.concurrent, j), id) { return true; }
+    j = j + 1;
+  }
+  return false;
+}
+
+// Byte length of a JS white space / line terminator char starting at k within t[k..hi), 0 if none.
+fn space_at(t: [u8], k: usize, hi: usize) -> usize
+  requires k < hi && hi <= len(t)
+  ensures result <= 3 && k + result <= hi
+{
+  let c: u8 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 { return 2; }
+  if k + 2 < hi {
+    let d: u8 = t[k + 1];
+    let e: u8 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: [u8], lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: u8 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: u8 = t[hi - 3];
+    let d: u8 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+
+// Option<String> equals a text.
+fn opt_is(o: Option<String>, t: str) -> bool
+{
+  return match o { None => false, Some(s) => string_eq(s, t) };
+}
+
+fn opt_some(o: Option<String>) -> bool
+{
+  return match o { None => false, Some(s) => true };
+}
+
+// chain continuity: first body record follows the target, each follows the one before, the judge follows the last.
+pub fn chain_unknown(body: Vec<Link>, target: str, judge: Link) -> bool
+{
+  let n: usize = usize(len(body));
+  let mut unknown: bool = judge.broken || (!opt_some(judge.prev) && n > 0);
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n
+    decreases n - i
+  {
+    let item: ref Link = vec_get::<Link>(body, i);
+    let want: bool = if i == 0 { opt_is(item.prev, target) } else { opt_is(item.prev, vec_get::<Link>(body, i - 1).id) };
+    if !want || item.overflow || item.broken { unknown = true; }
+    i = i + 1;
+  }
+  let last_ok: bool = if n > 0 { opt_is(judge.prev, vec_get::<Link>(body, n - 1).id) } else { opt_is(judge.prev, target) };
+  if judge.overflow || !last_ok { unknown = true; }
+  return unknown;
+}
+
+// start of the first non-empty trimmed line of the display text, -1 when none.
+fn first_lo(t: [u8]) -> i64
+  ensures result == -1 || (0 <= result && result < i64(len(t)))
+{
+  let n: usize = len(t);
+  let mut s: usize = 0;
+  while s <= n
+    invariant s <= n + 1
+    decreases n + 1 - s
+  {
+    let mut e: usize = s;
+    while e < n && t[e] != 10
+      invariant s <= e && e <= n
+      decreases n - e
+    {
+      e = e + 1;
+    }
+    let mut lo: usize = s;
+    while lo < e
+      invariant s <= lo && lo <= e
+      decreases e - lo
+    {
+      let w: usize = space_at(t, lo, e);
+      if w == 0 { break; }
+      lo = lo + w;
+    }
+    if lo < e { return i64(lo); }
+    s = e + 1;
+  }
+  return -1;
+}
+
+// end of that line after trimming (lo < the line end).
+fn first_hi(t: [u8], lo: usize) -> usize
+  requires lo < len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let n: usize = len(t);
+  let mut e: usize = lo;
+  while e < n && t[e] != 10
+    invariant lo <= e && e <= n
+    decreases n - e
+  {
+    e = e + 1;
+  }
+  let mut hi: usize = e;
+  while hi > lo
+    invariant lo <= hi && hi <= e && e <= n
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// firstLine: the first non-empty line, 80 UTF-16 units then an ellipsis; a cut inside a surrogate pair drops the pair (KD-1).
+pub fn first_line(display: str) -> String ! alloc
+  requires len(display) <= 1000000000
+{
+  let t: ref [u8] = str_bytes(display);
+  let first: i64 = first_lo(t);
+  if first < 0 { return string_from("(첨부만)"); }
+  let lo: usize = usize(first);
+  let hi: usize = first_hi(t, lo);
+  let mut units: usize = 0;
+  let mut k: usize = lo;
+  let mut cut: usize = hi;
+  let mut over: bool = false;
+  while k < hi
+    invariant lo <= k && k <= hi && hi <= len(t) && units <= 80 && cut <= hi
+    decreases hi - k
+  {
+    let b: u8 = t[k];
+    if b < 128 || b >= 192 {
+      let w: usize = if b >= 240 { 2 } else { 1 };
+      if units + w > 80 { over = true; cut = k; break; }
+      units = units + w;
+    }
+    k = k + 1;
+  }
+  if !over {
+    if !is_char_boundary(display, i64(lo)) || !is_char_boundary(display, i64(hi)) { return string_new(); }
+    return string_from(subview(display, lo, hi));
+  }
+  if !is_char_boundary(display, i64(lo)) || !is_char_boundary(display, i64(cut)) || cut < lo { return string_new(); }
+  let mut out: String = string_from(subview(display, lo, cut));
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+fn in_list(list: Vec<String>, id: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < usize(len(list))
+    invariant i <= usize(len(list))
+    decreases usize(len(list)) - i
+  {
+    if string_eq(vec_get::<String>(list, i), id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// sharedPeer: the first concurrent peer id, '' when only overflow / interleave says shared, None otherwise.
+pub fn shared_peer(r: Rec) -> Option<String> ! alloc
+{
+  if len(r.peers) > 0 { return Some(own(vec_get::<String>(r.peers, 0))); }
+  if len(r.concurrent) > 0 { return Some(own(vec_get::<String>(r.concurrent, 0))); }
+  if r.peers_overflow || r.slot_overflow || r.interleaved { return Some(string_new()); }
+  return None;
+}
+
+// sharedWithMe: another session's record whose peers include one of mine.
+pub fn shared_with_me(r: Rec, mine: Vec<String>) -> bool
+{
+  if in_list(mine, r.session_id) { return false; }
+  let mut i: usize = 0;
+  while i < usize(len(r.peers))
+    invariant i <= usize(len(r.peers))
+    decreases usize(len(r.peers)) - i
+  {
+    if in_list(mine, vec_get::<String>(r.peers, i)) { return true; }
+    i = i + 1;
+  }
+  let mut j: usize = 0;
+  while j < usize(len(r.concurrent))
+    invariant j <= usize(len(r.concurrent))
+    decreases usize(len(r.concurrent)) - j
+  {
+    if in_list(mine, vec_get::<String>(r.concurrent, j)) { return true; }
+    j = j + 1;
+  }
+  return false;
+}
+
+// compareDiffBase: 0 the first real turn's before record, 1 the baseline (prepMixed), 2 none (prepMixed).
+pub fn diff_base(baseline_has: bool, baseline_key: str, copied: [i64], before_has: [i64], before_key: Vec<String>, before_unconfirmed: [i64]) -> i64
+  requires len(copied) == len(before_has) && len(copied) == len(before_key) && len(copied) == len(before_unconfirmed)
+{
+  let mut first: i64 = -1;
+  let mut i: i64 = 0;
+  while i < len(copied)
+    invariant 0 <= i && i <= len(copied) && first == -1
+    decreases len(copied) - i
+  {
+    if copied[i] == 0 { first = i; break; }
+    i = i + 1;
+  }
+  if first >= 0 {
+    if before_has[first] == 1 && before_unconfirmed[first] == 0 && baseline_has && string_eq(vec_get::<String>(before_key, first), baseline_key) { return 0; }
+  }
+  if baseline_has { return 1; }
+  return 2;
+}
+
+// others: first-seen ids of other sessions' non-outside records.
+pub fn others_ids(recs: Vec<Rec>, session_id: str) -> Vec<String> ! alloc
+  requires len(recs) <= 1000000
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < usize(len(recs))
+    invariant i <= usize(len(recs)) && len(out) <= i64(i)
+    decreases usize(len(recs)) - i
+  {
+    let r: ref Rec = vec_get::<Rec>(recs, i);
+    let outside: bool = match r.owner { Owner::Outside => true, _ => false };
+    if !outside && !string_eq(r.session_id, session_id) && !in_list(out, r.session_id) {
+      out = vec_push::<String>(move out, own(r.session_id));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// base record: the newest record that is not an outside-owner op snapshot (-1 none).
+pub fn base_pick(recs: Vec<Rec>) -> i64
+{
+  let mut i: i64 = len(recs);
+  while i > 0
+    invariant 0 <= i && i <= len(recs)
+    decreases i
+  {
+    i = i - 1;
+    let r: ref Rec = vec_get::<Rec>(recs, i);
+    let skip: bool = match r.stage { Stage::Op => match r.owner { Owner::Outside => true, _ => false }, _ => false };
+    if !skip { return i; }
+  }
+  return -1;
+}
+
+pub struct Cand { path: String, abs: String, status: i64, on_disk: bool, same: bool }
+pub struct Utrash { path: String, abs: String, host_abs: bool, present: bool, readable: bool, same: bool }
+pub struct Sess { id: String, title: String, temporary: bool }
+pub struct Ctx { target_id: String, session_id: String, rewind: bool, turn_ids: Vec<String>, target_turn: Option<String>, last_canceled: Option<String>, has_op: bool, op_id: String, no_after: bool, late_snapshot: Option<String>, late_paths: Vec<String>, written: Vec<String>, cands: Vec<Cand>, unknown_trash: Vec<Utrash>, sessions: Vec<Sess>, excluded: Vec<String>, excluded_truncated: bool, overlap_all: bool, overlap_abs: Vec<String> }
+pub struct Item { path: String, group: Group, would_trash: bool, reason: Option<Reason>, title_session: Option<String>, temporary: bool, note: String }
+
+// the reasons of one path: bit mask by reason code; k0 / k1 say how the other-session / shared title is known
+// (-2 no title, -1 untitled fallback, >= 0 session index); temp marks a temporary session among the reasons.
+struct Hits { mask: i64, k0: i64, k1: i64, temp: bool }
+
+fn bitv(code: i64) -> i64
+  requires 0 <= code && code < 11
+  ensures 1 <= result && result <= 1024
+{
+  if code == 0 { return 1; }
+  if code == 1 { return 2; }
+  if code == 2 { return 4; }
+  if code == 3 { return 8; }
+  if code == 4 { return 16; }
+  if code == 5 { return 32; }
+  if code == 6 { return 64; }
+  if code == 7 { return 128; }
+  if code == 8 { return 256; }
+  if code == 9 { return 512; }
+  return 1024;
+}
+
+fn has_bit(mask: i64, code: i64) -> bool
+  requires 0 <= code && code < 11 && 0 <= mask && mask < 2048
+{
+  return (mask / bitv(code)) % 2 == 1;
+}
+
+fn reason_of(code: i64) -> Reason
+{
+  if code == 0 { return Reason::OtherSession; }
+  if code == 1 { return Reason::Shared; }
+  if code == 2 { return Reason::Later; }
+  if code == 3 { return Reason::Mixed; }
+  if code == 4 { return Reason::Unconfirmed; }
+  if code == 5 { return Reason::Outside; }
+  if code == 6 { return Reason::Changed; }
+  if code == 7 { return Reason::Overlap; }
+  if code == 8 { return Reason::Broken; }
+  if code == 9 { return Reason::BranchExcluded; }
+  return Reason::Unknown;
+}
+
+fn hits_new() -> Hits
+  ensures result.mask == 0
+{
+  return Hits { mask: 0, k0: -2, k1: -2, temp: false };
+}
+
+fn hits_add(h: Hits, code: i64) -> Hits
+  requires 0 <= code && code < 11 && 0 <= h.mask && h.mask < 2048
+  ensures 0 <= result.mask && result.mask < 2048
+{
+  if has_bit(h.mask, code) { return h; }
+  let m: i64 = h.mask + bitv(code);
+  if m >= 2048 { return h; }
+  return Hits { mask: m, k0: h.k0, k1: h.k1, temp: h.temp };
+}
+
+// index of the session with a non-empty title and that id, -1 when untitled / unknown.
+fn titled(sessions: Vec<Sess>, id: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(sessions))
+{
+  let mut i: i64 = 0;
+  while i < len(sessions)
+    invariant 0 <= i && i <= len(sessions)
+    decreases len(sessions) - i
+  {
+    let s: ref Sess = vec_get::<Sess>(sessions, i);
+    if string_eq(s.id, id) && len(s.title) > 0 { return i; }
+    i = i + 1;
+  }
+  return -1;
+}
+
+fn temp_of(sessions: Vec<Sess>, id: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(sessions)
+    invariant 0 <= i && i <= len(sessions)
+    decreases len(sessions) - i
+  {
+    let s: ref Sess = vec_get::<Sess>(sessions, i);
+    if string_eq(s.id, id) && s.temporary { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn title_key(sessions: Vec<Sess>, id: str) -> i64
+{
+  return titled(sessions, id);
+}
+
+// other-session (0) / shared (1) with the title of session `id`; a reason already held keeps its first title.
+fn add_from(h: Hits, code: i64, has_id: bool, id: str, sessions: Vec<Sess>) -> Hits
+  requires 0 <= code && code < 2 && 0 <= h.mask && h.mask < 2048
+  ensures 0 <= result.mask && result.mask < 2048
+{
+  if has_bit(h.mask, code) { return h; }
+  let h2: Hits = hits_add(h, code);
+  if !has_id { return h2; }
+  let k: i64 = title_key(sessions, id);
+  let temp: bool = h2.temp || temp_of(sessions, id);
+  if code == 0 { return Hits { mask: h2.mask, k0: k, k1: h2.k1, temp: temp }; }
+  return Hits { mask: h2.mask, k0: h2.k0, k1: k, temp: temp };
+}
+
+// the title text of key k (>= 0 a session index, -1 the untitled fallback), bounded for the note builder.
+fn title_text(sessions: Vec<Sess>, k: i64) -> String ! alloc
+  ensures len(result) <= 99000000000
+{
+  if k < 0 || k >= len(sessions) { return string_from("제목 없는 대화"); }
+  if len(vec_get::<Sess>(sessions, k).title) > 99000000000 { return string_new(); }
+  return own(vec_get::<Sess>(sessions, k).title);
+}
+
+// protectNote of the held reasons (reason order), titles only for other-session / shared.
+fn hits_note(h: Hits, sessions: Vec<Sess>) -> String ! alloc
+  requires 0 <= h.mask && h.mask < 2048
+{
+  let mut codes: Vec<i64> = vec_new::<i64>();
+  let mut titles: Vec<String> = vec_new::<String>();
+  let mut has: Vec<i64> = vec_new::<i64>();
+  let mut un: Vec<i64> = vec_new::<i64>();
+  let mut c: i64 = 0;
+  while c < 11
+    invariant 0 <= c && c <= 11 && len(codes) <= c && len(titles) == len(codes) && len(has) == len(codes) && len(un) == len(codes)
+    invariant forall j in 0..len(titles): len(titles[j]) <= 99000000000
+    decreases 11 - c
+  {
+    if has_bit(h.mask, c) {
+      let k: i64 = if c == 0 { h.k0 } else if c == 1 { h.k1 } else { -2 };
+      codes = vec_push::<i64>(move codes, c);
+      titles = vec_push::<String>(move titles, if k == -2 { string_new() } else { title_text(sessions, k) });
+      has = vec_push::<i64>(move has, if k == -2 { 0 } else { 1 });
+      un = vec_push::<i64>(move un, if k == -1 { 1 } else { 0 });
+    }
+    c = c + 1;
+  }
+  return protect_note(codes, titles, has, un);
+}
+
+fn by_item(a: Item, b: Item) -> i64
+{
+  return str_cmp(a.path, b.path);
+}
+
+
+fn opt_copy(o: Option<String>) -> Option<String> ! alloc
+{
+  let mut out: Option<String> = None;
+  match o {
+    None => {}
+    Some(s) => { out = Some(own(s)); }
+  }
+  return move out;
+}
+
+fn opt_both_eq(a: Option<String>, b: Option<String>) -> bool
+{
+  return match a { None => false, Some(x) => opt_is(b, x) };
+}
+
+fn opt_text_is(o: Option<String>, t: str) -> bool
+{
+  return opt_is(o, t);
+}
+
+// the first change of `item` at `path` is a deletion.
+fn change_deleted(item: Rec, path: str) -> bool
+{
+  let mut c: i64 = 0;
+  while c < len(item.changes)
+    invariant 0 <= c && c <= len(item.changes)
+    decreases len(item.changes) - c
+  {
+    let ch: ref Change = vec_get::<Change>(item.changes, c);
+    if string_eq(ch.path, path) { return ch.deleted; }
+    c = c + 1;
+  }
+  return false;
+}
+
+fn in_changes(changes: Vec<Change>, path: str) -> bool
+{
+  let mut c: i64 = 0;
+  while c < len(changes)
+    invariant 0 <= c && c <= len(changes)
+    decreases len(changes) - c
+  {
+    if string_eq(vec_get::<Change>(changes, c).path, path) { return true; }
+    c = c + 1;
+  }
+  return false;
+}
+
+// what one record that changed `path` adds to the reasons (Lair `for (const item of explained)` body).
+fn apply_rec(h: Hits, item: Rec, path: str, ctx: Ctx, mine: Vec<String>, rewind_turns: Vec<String>) -> Hits
+  requires 0 <= h.mask && h.mask < 2048
+  ensures 0 <= result.mask && result.mask < 2048
+{
+  if shared_with_me(item, mine) { return add_from(h, 1, true, item.session_id, ctx.sessions); }
+  let is_outside: bool = match item.owner { Owner::Outside => true, _ => false };
+  let is_op: bool = match item.owner { Owner::Op => true, _ => false };
+  if is_outside {
+    if ctx.has_op && opt_text_is(ctx.late_snapshot, item.id) && in_list(ctx.late_paths, path) && change_deleted(item, path) { return h; }
+    return hits_add(h, 5);
+  }
+  if is_op {
+    let is_mine: bool = if ctx.has_op { opt_text_is(item.op_id, ctx.op_id) } else { opt_text_is(item.made_session, ctx.session_id) };
+    if is_mine { return h; }
+    return match item.made_session {
+      None => hits_add(h, 5),
+      Some(ms) => if string_eq(ms, ctx.session_id) { hits_add(h, 5) } else { add_from(h, 0, true, ms, ctx.sessions) },
+    };
+  }
+  if !string_eq(item.session_id, ctx.session_id) { return add_from(h, 0, true, item.session_id, ctx.sessions); }
+  let mut g: Hits = h;
+  if len(item.peers) > 0 {
+    g = add_from(g, 1, true, vec_get::<String>(item.peers, 0), ctx.sessions);
+  } else if len(item.concurrent) > 0 {
+    g = add_from(g, 1, true, vec_get::<String>(item.concurrent, 0), ctx.sessions);
+  } else if item.peers_overflow || item.slot_overflow || item.interleaved {
+    g = add_from(g, 1, false, "", ctx.sessions);
+  }
+  if ctx.has_op || !in_list(rewind_turns, item.turn_id) { return hits_add(g, 5); }
+  if item.mixed { g = hits_add(g, 3); }
+  if item.unconfirmed { g = hits_add(g, 4); }
+  if item.broken { g = hits_add(g, 8); }
+  return g;
+}
+
+// one candidate path: its action and reasons; pushes the plan item (nothing when the path is skipped).
+fn judge_one(take out: Vec<Item>, path: str, abs: str, status: i64, on_disk: bool, same: bool, recs: Vec<Rec>, judge: Rec, ctx: Ctx, mine: Vec<String>, rewind_turns: Vec<String>, unknown_all: bool) -> Vec<Item> ! alloc
+  requires len(out) < 1000000 && len(recs) <= 100000
+  ensures len(result) <= len(out) + 1
+{
+  let mut action_trash: bool = false;
+  if status == 0 {
+    if on_disk { return move out; }
+  } else if status == 1 {
+    if excluded_at(ctx.excluded, path) >= 0 { return move out; }
+    action_trash = true;
+  }
+  let mut h: Hits = hits_new();
+  if status == 1 && ctx.excluded_truncated { h = hits_add(h, 10); }
+  if unknown_all { h = hits_add(h, 8); }
+  if ctx.overlap_all || in_list(ctx.overlap_abs, abs) { h = hits_add(h, 7); }
+  let mut explained: bool = false;
+  let mut r: i64 = 0;
+  while r < len(recs)
+    invariant 0 <= r && r <= len(recs) && 0 <= h.mask && h.mask < 2048
+    decreases len(recs) - r
+  {
+    let item: ref Rec = vec_get::<Rec>(recs, r);
+    let mut c: i64 = 0;
+    while c < len(item.changes)
+      invariant 0 <= c && c <= len(item.changes) && 0 <= h.mask && h.mask < 2048
+      decreases len(item.changes) - c
+    {
+      if string_eq(vec_get::<Change>(item.changes, c).path, path) {
+        explained = true;
+        h = apply_rec(h, item, path, ctx, mine, rewind_turns);
+      }
+      c = c + 1;
+    }
+    r = r + 1;
+  }
+  if !explained && !ctx.no_after { h = hits_add(h, 10); }
+  if ctx.no_after {
+    if !same { h = hits_add(h, 6); }
+  } else if in_changes(judge.changes, path) { h = hits_add(h, 6); }
+  let group: Group = if action_trash { Group::Trash } else { Group::Restore };
+  if h.mask == 0 {
+    return vec_push::<Item>(move out, Item { path: own(path), group: group, would_trash: false, reason: None, title_session: None, temporary: false, note: string_new() });
+  }
+  let mut primary: i64 = 0;
+  while primary < 10 && !has_bit(h.mask, primary)
+    invariant 0 <= primary && primary <= 10
+    decreases 10 - primary
+  {
+    primary = primary + 1;
+  }
+  let key: i64 = if primary == 1 { h.k1 } else { h.k0 };
+  let mut title: Option<String> = None;
+  if key != -2 { title = Some(title_text(ctx.sessions, key)); }
+  return vec_push::<Item>(move out, Item { path: own(path), group: Group::Protect, would_trash: action_trash, reason: Some(reason_of(primary)), title_session: move title, temporary: h.temp, note: hits_note(h, ctx.sessions) });
+}
+
+fn ut_has(list: Vec<Utrash>, path: str) -> bool
+{
+  let mut i: i64 = 0;
+  while i < len(list)
+    invariant 0 <= i && i <= len(list)
+    decreases len(list) - i
+  {
+    if string_eq(vec_get::<Utrash>(list, i).path, path) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// rewind turn set: the turn ids a rewind covers.
+fn rewind_set(ctx: Ctx) -> Vec<String> ! alloc
+  requires len(ctx.turn_ids) <= 1000000
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  if !ctx.rewind { return move out; }
+  let mut at: i64 = -1;
+  match ctx.target_turn {
+    None => {}
+    Some(t) => {
+      let mut i: i64 = 0;
+      while i < len(ctx.turn_ids)
+        invariant 0 <= i && i <= len(ctx.turn_ids) && -1 <= at && at < len(ctx.turn_ids)
+        decreases len(ctx.turn_ids) - i
+      {
+        if string_eq(vec_get::<String>(ctx.turn_ids, i), t) { at = i; break; }
+        i = i + 1;
+      }
+    }
+  }
+  if at < 0 && opt_some(ctx.target_turn) && opt_both_eq(ctx.last_canceled, ctx.target_turn) {
+    out = vec_push::<String>(move out, match ctx.target_turn { None => string_new(), Some(t) => own(t) });
+    return move out;
+  }
+  let mut k: i64 = if at < 0 { 0 } else { at };
+  while k < len(ctx.turn_ids)
+    invariant 0 <= k && k <= len(ctx.turn_ids) && len(out) <= k
+    decreases len(ctx.turn_ids) - k
+  {
+    out = vec_push::<String>(move out, own(vec_get::<String>(ctx.turn_ids, k)));
+    k = k + 1;
+  }
+  return move out;
+}
+
+// the decision core of judge: plan items sorted by path (byte order, KD-2).
+pub fn judge_items(recs: Vec<Rec>, judge: Rec, ctx: Ctx) -> Vec<Item> ! alloc
+  requires len(recs) <= 100000 && len(ctx.cands) <= 100000 && len(ctx.unknown_trash) <= 100000 && len(ctx.turn_ids) <= 1000000
+{
+  let mut links: Vec<Link> = vec_new::<Link>();
+  let mut i: i64 = 0;
+  while i < len(recs)
+    invariant 0 <= i && i <= len(recs) && len(links) <= i
+    decreases len(recs) - i
+  {
+    let r: ref Rec = vec_get::<Rec>(recs, i);
+    links = vec_push::<Link>(move links, Link { id: own(r.id), prev: opt_copy(r.prev), overflow: r.overflow, broken: r.broken });
+    i = i + 1;
+  }
+  let jl: Link = Link { id: own(judge.id), prev: opt_copy(judge.prev), overflow: judge.overflow, broken: judge.broken };
+  let unknown_all: bool = chain_unknown(links, ctx.target_id, jl);
+  let rewind_turns: Vec<String> = rewind_set(ctx);
+  let mut mine: Vec<String> = vec_new::<String>();
+  mine = vec_push::<String>(move mine, own(ctx.session_id));
+  let mut out: Vec<Item> = vec_new::<Item>();
+  let mut a: i64 = 0;
+  while a < len(ctx.cands)
+    invariant 0 <= a && a <= len(ctx.cands) && len(out) <= a
+    decreases len(ctx.cands) - a
+  {
+    let c: ref Cand = vec_get::<Cand>(ctx.cands, a);
+    if (!ctx.has_op || in_list(ctx.written, c.path)) && !ut_has(ctx.unknown_trash, c.path) {
+      out = judge_one(move out, c.path, c.abs, c.status, c.on_disk, c.same, recs, judge, ctx, mine, rewind_turns, unknown_all);
+    }
+    a = a + 1;
+  }
+  let mut u: i64 = 0;
+  while u < len(ctx.unknown_trash)
+    invariant 0 <= u && u <= len(ctx.unknown_trash) && len(out) <= len(ctx.cands) + u
+    decreases len(ctx.unknown_trash) - u
+  {
+    let t: ref Utrash = vec_get::<Utrash>(ctx.unknown_trash, u);
+    if safe_parts_ok(t.path, t.host_abs) && !t.present && t.readable {
+      out = judge_one(move out, t.path, t.abs, 0, false, t.same, recs, judge, ctx, mine, rewind_turns, unknown_all);
+    }
+    u = u + 1;
+  }
+  let mut p: i64 = 0;
+  while p < len(ctx.unknown_trash)
+    invariant 0 <= p && p <= len(ctx.unknown_trash) && len(out) <= len(ctx.cands) + len(ctx.unknown_trash) + p
+    decreases len(ctx.unknown_trash) - p
+  {
+    let t: ref Utrash = vec_get::<Utrash>(ctx.unknown_trash, p);
+    if safe_parts_ok(t.path, t.host_abs) && t.present && t.readable && !t.same {
+      out = vec_push::<Item>(move out, Item { path: own(t.path), group: Group::Protect, would_trash: false, reason: Some(Reason::Changed), title_session: None, temporary: false, note: hits_note(Hits { mask: 64, k0: -2, k1: -2, temp: false }, ctx.sessions) });
+    }
+    p = p + 1;
+  }
+  vec_sort_by::<Item>(inout out, by_item);
+  return move out;
+}
+
+// ---- copied unchanged from bench/l3/gitrestore/root.pruv (table_note .. safe_parts_ok) ----
+fn table_note(code: i64) -> str
+  ensures 1 <= len(result) && len(result) <= 256
+  ensures code == 1 ==> string_eq(result, "같은 폴더에서 다른 대화가 함께 돌아 어느 쪽 변경인지 가려내지 못했어")
+{
+    if code == 0 { return "다른 대화의 요청이 바꿨어"; }
+    if code == 1 { return "같은 폴더에서 다른 대화가 함께 돌아 어느 쪽 변경인지 가려내지 못했어"; }
+    if code == 2 { return "원래 요청 뒤의 요청이나 되돌리기가 바꿨어"; }
+    if code == 3 { return "명령 위임·터미널이 함께 바꿔 이 요청의 변경만 가려내지 못했어"; }
+    if code == 4 { return "결과를 알 수 없는 요청이 바꿨어"; }
+    if code == 5 { return "그 뒤 사용자나 다른 도구가 바꿨어"; }
+    if code == 6 { return "지금 내용이 마지막 기록과 달라(그 뒤 바뀜)"; }
+    if code == 7 { return "겹치는 다른 폴더 범위의 기록에서도 바뀌었어"; }
+    if code == 8 { return "변경 기록이 끊겨 확인하지 못했어"; }
+    if code == 9 { return "갈래 쪽에서 체크포인트 밖이 됐어"; }
+    return "기록에 없는 변경이라 확인하지 못했어";
+}
+
+fn append_note(take base: String, code: i64, title: str, has_title: bool) -> String ! alloc
+  requires len(base) + len(title) + 256 <= 1099511627776
+  ensures len(base) < len(result) && len(result) <= len(base) + len(title) + 256
+  ensures code == 0 && !has_title ==> len(result) == len(base) + len("다른 대화()의 요청이 바꿨어")
+  ensures code == 0 && !has_title && len(base) == 0 ==> string_eq(result, "다른 대화()의 요청이 바꿨어")
+  ensures code == 1 && (!has_title || len(title) == 0) ==> len(result) == len(base) + len("같은 폴더에서 다른 대화가 함께 돌아 어느 쪽 변경인지 가려내지 못했어")
+  ensures code == 1 && (!has_title || len(title) == 0) && len(base) == 0 ==> string_eq(result, "같은 폴더에서 다른 대화가 함께 돌아 어느 쪽 변경인지 가려내지 못했어")
+{
+    let mut out: String = move base;
+    if code == 0 {
+        out = string_push_str(move out, "다른 대화(");
+        if has_title { out = string_push_str(move out, title); }
+        out = string_push_str(move out, ")의 요청이 바꿨어");
+    } else if code == 1 && has_title && len(title) != 0 {
+        out = string_push_str(move out, "같은 폴더에서 다른 대화(");
+        out = string_push_str(move out, title);
+        out = string_push_str(move out, ")가 함께 돌아 어느 쪽 변경인지 가려내지 못했어");
+    } else {
+        let note: str = table_note(code);
+        out = string_push_str(move out, note);
+    }
+    return move out;
+}
+
+pub fn reason_note(code: i64, title: str, has_title: bool) -> String ! alloc
+  requires len(title) + 256 <= 1099511627776
+  ensures len(result) > 0
+  ensures code == 0 && !has_title ==> string_eq(result, "다른 대화()의 요청이 바꿨어")
+  ensures code == 1 && (!has_title || len(title) == 0) ==> string_eq(result, "같은 폴더에서 다른 대화가 함께 돌아 어느 쪽 변경인지 가려내지 못했어")
+{
+    let out: String = string_with_capacity(0);
+    return append_note(move out, code, title, has_title);
+}
+
+pub fn reason_wire_code(code: i64, has_title: bool, untitled: bool) -> i64
+  requires 0 <= code && code < 11
+  ensures code <= 1 && has_title && !untitled ==> result == 11 + code
+  ensures (code > 1 || !has_title || untitled) ==> result == code
+{
+    if code <= 1 && has_title && !untitled { return 11 + code; }
+    return code;
+}
+
+fn reason_at(codes: [i64], code: i64) -> i64
+  ensures result == -1 || (0 <= result && result < len(codes) && codes[result] == code)
+  ensures result == -1 ==> (forall j in 0..len(codes): codes[j] != code)
+{
+    let mut i: i64 = 0;
+    while i < len(codes)
+      invariant 0 <= i && i <= len(codes)
+      invariant forall j in 0..i: codes[j] != code
+      decreases len(codes)-i
+    {
+        if codes[i] == code { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+pub fn protect_order(codes: [i64]) -> Vec<i64> ! alloc
+  ensures len(result) <= 11
+  ensures len(codes) == 0 ==> len(result) == 0
+  ensures len(codes) == 1 && 0 <= codes[0] && codes[0] < 11 ==> len(result) == 1 && result[0] == codes[0]
+{
+    let mut out: Vec<i64> = vec_new::<i64>();
+    let mut code: i64 = 0;
+    while code < 11
+      invariant 0 <= code && code <= 11 && len(out) <= code
+      invariant len(codes) == 0 ==> len(out) == 0
+      invariant len(codes) == 1 ==> ((0 <= codes[0] && codes[0] < code && len(out) == 1 && out[0] == codes[0]) || ((codes[0] < 0 || codes[0] >= code) && len(out) == 0))
+      decreases 11-code
+    {
+        if reason_at(codes, code) >= 0 { out = vec_push::<i64>(move out, code); }
+        code = code + 1;
+    }
+    return move out;
+}
+
+// Eleven notes of at most title bytes + 256 and ten separators must fit the String cap.
+pub fn protect_note(codes: [i64], titles: Vec<String>, has_title: [i64], untitled: [i64]) -> String ! alloc
+  requires len(codes) == len(titles) && len(codes) == len(has_title) && len(codes) == len(untitled)
+  requires forall j in 0..len(titles): len(titles[j]) <= 99000000000
+  ensures len(codes) == 0 ==> len(result) == 0
+  ensures len(codes) == 1 && 0 <= codes[0] && codes[0] < 11 ==> len(result) > 0
+  ensures len(codes) == 1 && codes[0] == 0 && has_title[0] != 1 ==> string_eq(result, "다른 대화()의 요청이 바꿨어")
+{
+    let mut out: String = string_with_capacity(0);
+    let mut code: i64 = 0;
+    while code < 11
+      invariant 0 <= code && code <= 11
+      invariant len(out) <= code * 99000000260
+      invariant code == 0 ==> len(out) == 0
+      invariant code > 0 && len(codes) == 1 && codes[0] == 0 && has_title[0] != 1 ==> string_eq(out, "다른 대화()의 요청이 바꿨어")
+      invariant len(codes) == 0 ==> len(out) == 0
+      invariant len(codes) == 1 && 0 <= codes[0] && codes[0] < code ==> len(out) > 0
+      decreases 11-code
+    {
+        let at: i64 = reason_at(codes, code);
+        if at >= 0 {
+            let title: ref str = vec_get::<String>(titles, at);
+            if len(out) != 0 { out = string_push_str(move out, " · "); }
+            out = append_note(move out, code, title, has_title[at] == 1);
+        }
+        code = code + 1;
+    }
+    return move out;
+}
+
+fn prefix(item: str, path: str) -> bool
+  requires len(item) <= len(path)
+  ensures result == (forall j in 0..len(item): item[j] == path[j])
+{
+    let mut i: i64 = 0;
+    while i < len(item)
+      invariant 0 <= i && i <= len(item)
+      invariant forall j in 0..i: item[j] == path[j]
+      decreases len(item)-i
+    {
+        if item[i] != path[i] { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn excluded_match(item: str, path: str) -> bool
+  ensures len(item) == 0 && len(path) == 0 ==> result
+  ensures len(item) == 0 && len(path) > 0 ==> !result
+{
+    let n: i64 = len(item);
+    return (n == len(path) || (n < len(path) && n > 0 && item[n - 1] == 47))
+        && prefix(item, path);
+}
+
+pub fn excluded_at(paths: Vec<String>, path: str) -> i64
+  ensures result == -1 || (0 <= result && result < len(paths))
+  ensures len(paths) == 0 ==> result == -1
+  ensures len(paths) > 0 && len(paths[0]) == 0 && len(path) == 0 ==> result == 0
+{
+    let mut i: i64 = 0;
+    while i < len(paths)
+      invariant 0 <= i && i <= len(paths)
+      invariant len(paths) > 0 && len(paths[0]) == 0 && len(path) == 0 ==> i == 0
+      decreases len(paths)-i
+    {
+        if excluded_match(vec_get::<String>(paths, i), path) { return i; }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn part_ok(path: str, start: i64, end: i64) -> bool
+  requires 0 <= start && start <= end && end <= len(path)
+  ensures end == start ==> !result
+  ensures end == start + 1 ==> result == (path[start] != 46)
+{
+    let width: i64 = end - start;
+    if width == 0 { return false; }
+    if width == 1 { return path[start] != 46; }
+    if width == 2 { return path[start] != 46 || path[start + 1] != 46; }
+    return !(width == 4 && path[start] == 46
+        && (path[start + 1] == 103 || path[start + 1] == 71)
+        && (path[start + 2] == 105 || path[start + 2] == 73)
+        && (path[start + 3] == 116 || path[start + 3] == 84));
+}
+
+pub fn safe_parts_ok(path: str, host_absolute: bool) -> bool
+  ensures len(path) == 0 || host_absolute ==> !result
+  ensures !host_absolute && len(path) == 1 ==> result == (path[0] != 0 && path[0] != 92 && path[0] != 47 && path[0] != 46)
+{
+    if len(path) == 0 || host_absolute || path[0] == 47 { return false; }
+    let mut units: i64 = 0;
+    let mut start: i64 = 0;
+    let mut i: i64 = 0;
+    while i < len(path)
+      invariant 0 <= start && start <= i && i <= len(path)
+      invariant 0 <= units && units <= 4096
+      invariant i == 0 ==> units == 0
+      invariant len(path) == 1 ==> start == 0
+      invariant len(path) == 1 && i == 1 ==> path[0] != 0 && path[0] != 92
+      decreases len(path)-i
+    {
+        let c: i64 = path[i];
+        if c == 0 || c == 92 { return false; }
+        if c >= 240 { units = units + 2; }
+        else if c < 128 || c >= 192 { units = units + 1; }
+        if units > 4096 { return false; }
+        if c == 47 {
+            if !part_ok(path, start, i) { return false; }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    return part_ok(path, start, i);
+}
