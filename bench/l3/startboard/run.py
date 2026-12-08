@@ -15,6 +15,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[2]
 PIN = HERE / "lair-lines.json"
+LAIR_PIN = "ba0065e5"
 BACKENDS = ("rust", "llvm")
 CELLS = {
     "account_view": 300,
@@ -63,7 +64,14 @@ def pinned_copy(requested, scratch):
     copy = scratch / "lair"
     target = copy / "src/renderer/start-board.ts"
     target.parent.mkdir(parents=True)
-    shutil.copyfile(source, target)
+    if source.is_file():
+        shutil.copyfile(source, target)
+    else:
+        # No brief copy: read the pinned file from a Lair checkout (LAIR_REPO or ~/Projects/lair) with git show.
+        lair = os.environ.get("LAIR_REPO") or str(Path.home() / "Projects/lair")
+        shown = subprocess.run(["git", "-C", lair, "show", f"{LAIR_PIN}:src/renderer/start-board.ts"],
+                               capture_output=True, check=True)
+        target.write_bytes(shown.stdout)
     return copy
 
 
