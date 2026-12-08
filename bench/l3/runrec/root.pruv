@@ -1,0 +1,1101 @@
+// LMAP-UM: Lair e462eb0f9 src/backend/run-record.ts, the pure decisions, ported from hand/runrec.rs with the same shape:
+// holdAbove, markDelivered / markChildDelivered / attemptExtra / the delivery attempt cap, storedReceiptMatchesSend,
+// receivedRequest, judgeSendBeforeRun, pruneChildResults, mergeCrossEdits, the per-item decisions of noteCrossEdits and
+// the text parts of mentionedFiles. The host keeps statSync, structuredClone, the store callbacks, JSON.parse, the writes
+// and every message (README.md "Not ported"). form.pruv is bench/l3/pathcmp/form.pruv unchanged (via wsfolder).
+// Platform codes as pathcmp: 0 win32, 1 darwin, anything else other.
+mod form;
+
+// ---------------------------------------------------------------- holdAbove
+// within = withinPath(root, candidate) from workspace.ts: the host passes both insideKey values ('' for null)
+fn within(root_key: str, cand_key: str, platform: i64) -> bool
+  ensures (len(root_key) == 0 || len(cand_key) == 0) ==> !result
+{
+  return len(root_key) > 0 && len(cand_key) > 0
+    && crate::form::within_key(root_key, cand_key, true, crate::form::platform_of(platform));
+}
+
+// holdKey is a strict parent folder of ownKey
+pub fn hold_above(hold_key: str, own_key: str, platform: i64) -> bool
+{
+  return within(hold_key, own_key, platform) && !within(own_key, hold_key, platform);
+}
+
+// ---------------------------------------------------------------- delivery marks
+pub enum Extra { Correction, Apply }
+pub enum Mark { Nothing, First, Correction }
+
+// markDelivered: which slot the turn id goes to. delivered = deliveredTurnId is truthy, corrected = correctedAt !==
+// undefined, correction_set = correctionDeliveredTurnId !== undefined
+pub fn mark_delivered(delivered: bool, corrected: bool, correction_set: bool) -> Mark
+  ensures !delivered ==> result == Mark::First
+  ensures delivered && corrected && !correction_set ==> result == Mark::Correction
+  ensures delivered && !(corrected && !correction_set) ==> result == Mark::Nothing
+{
+  if !delivered {
+    return Mark::First;
+  }
+  if corrected && !correction_set {
+    return Mark::Correction;
+  }
+  return Mark::Nothing;
+}
+
+// markChildDelivered: written only when not yet delivered
+pub fn mark_child_delivered(delivered: bool) -> bool
+  ensures result == !delivered
+{
+  return !delivered;
+}
+
+// attemptExtra: a correction delivery, or an apply-only resend (apply_only = applyOnly?.has(item.id))
+pub fn attempt_extra(delivered: bool, corrected: bool, correction_set: bool, apply_only: bool) -> Option<Extra>
+{
+  if delivered && corrected && !correction_set {
+    return Some(Extra::Correction);
+  }
+  if apply_only {
+    return Some(Extra::Apply);
+  }
+  return None;
+}
+
+// recordDeliveryAttempt: `[...attempts, attempt].slice(-20)` drops this many oldest attempts (kept = attempts before)
+pub fn attempts_dropped(kept: usize) -> usize
+  requires kept < 1073741824
+  ensures kept + 1 <= 20 ==> result == 0
+  ensures kept + 1 > 20 ==> result == kept + 1 - 20
+{
+  if kept + 1 > 20 {
+    return kept + 1 - 20;
+  }
+  return 0;
+}
+
+// ---------------------------------------------------------------- receipts
+// Copied unchanged from rewindgate (Lair `identifier`, requests/common.ts:71, /^[a-f\d]{8}-...-[a-f\d]{12}$/i).
+fn lower_hex(c: i64) -> bool
+{
+  return (48 <= c && c <= 57) || (97 <= c && c <= 102);
+}
+
+pub fn identifier_ok(s: str) -> bool
+{
+  if len(s) != 36 { return false; }
+  let mut i: i64 = 0;
+  while i < len(s)
+    invariant 0 <= i && i <= len(s)
+    decreases len(s) - i
+  {
+    let c: i64 = s[i];
+    if i == 8 || i == 13 || i == 18 || i == 23 {
+      if c != 45 { return false; }
+    } else if !(lower_hex(c) || (65 <= c && c <= 70)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// JSON.stringify(a) === JSON.stringify(b) for string arrays
+pub fn same_ids(a: Vec<String>, b: Vec<String>) -> bool
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut i: usize = 0;
+  while i < len(a)
+    invariant i <= len(a) && len(a) == len(b)
+    decreases len(a) - i
+  {
+    if !string_eq(vec_get::<String>(a, i), vec_get::<String>(b, i)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// storedReceiptMatchesSend after the host parsed the JSON: text = payload.text when it is a string, ids = the string
+// elements of payload.attachmentIds ([] when it is no array); only the identifier-shaped ids count
+pub fn receipt_matches(text: Option<String>, ids: Vec<String>, send_text: str, send_ids: Vec<String>) -> bool
+{
+  match text {
+    Some(t) => {
+      if !string_eq(t, send_text) {
+        return false;
+      }
+    },
+    None => { return false; },
+  }
+  let mut j: usize = 0;
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && j <= len(send_ids) && j <= i
+    decreases len(ids) - i
+  {
+    if identifier_ok(vec_get::<String>(ids, i)) {
+      if j >= len(send_ids) || !string_eq(vec_get::<String>(ids, i), vec_get::<String>(send_ids, j)) {
+        return false;
+      }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return j == len(send_ids);
+}
+
+pub enum Recv { Missing, Part(index: usize), Turn(index: usize) }
+
+// receivedRequest over host-flattened turns: turn t has merged parts (merged_len[t] of them, ids flattened in
+// merged_ids) when has_merged[t], else it is itself the request. Part(k) = k-th flattened part, Turn(t) = the turn
+pub fn received_request(turn_ids: Vec<String>, has_merged: Vec<bool>, merged_ids: Vec<String>, merged_len: Vec<usize>, id: str) -> Recv
+  requires len(turn_ids) == len(has_merged) && len(turn_ids) == len(merged_len) && len(turn_ids) < 1073741824
+  requires len(merged_ids) < 1073741824
+{
+  let mut flat: usize = 0;
+  let mut t: usize = 0;
+  while t < len(turn_ids)
+    invariant t <= len(turn_ids) && flat <= len(merged_ids)
+    decreases len(turn_ids) - t
+  {
+    if vec_get::<bool>(has_merged, t) {
+      let m: usize = vec_get::<usize>(merged_len, t);
+      if m > len(merged_ids) - flat {
+        return Recv::Missing;
+      }
+      let mut p: usize = 0;
+      while p < m
+        invariant p <= m && flat + m <= len(merged_ids)
+        decreases m - p
+      {
+        if string_eq(vec_get::<String>(merged_ids, flat + p), id) {
+          return Recv::Part(flat + p);
+        }
+        p = p + 1;
+      }
+      flat = flat + m;
+    } else if string_eq(vec_get::<String>(turn_ids, t), id) {
+      return Recv::Turn(t);
+    }
+    t = t + 1;
+  }
+  return Recv::Missing;
+}
+
+pub enum Verdict { Run, Same, OtherContent, PreparedMismatch }
+
+// the host answers of the deps and the content compares, in judgeSendBeforeRun's check order (the discard refusal runs
+// first on the host)
+pub struct SendFacts {
+  stored_live: bool,
+  stored_same: bool,
+  state_live: bool,
+  prepared_given: bool,
+  prepared_same: bool,
+  prior_found: bool,
+  prior_same: bool,
+  queued_found: bool,
+  queued_same: bool,
+}
+
+pub fn judge_send(f: SendFacts) -> Verdict
+{
+  if f.stored_live {
+    if !f.stored_same {
+      return Verdict::OtherContent;
+    }
+    if f.state_live {
+      return Verdict::Same;
+    }
+  }
+  if f.prepared_given && !f.prepared_same {
+    return Verdict::PreparedMismatch;
+  }
+  if f.prior_found {
+    if !f.prior_same {
+      return Verdict::OtherContent;
+    }
+    return Verdict::Same;
+  }
+  if f.queued_found {
+    if !f.queued_same {
+      return Verdict::OtherContent;
+    }
+    return Verdict::Same;
+  }
+  return Verdict::Run;
+}
+
+// ---------------------------------------------------------------- child results
+// a finished result: delivered by another request, or dropped
+fn is_finished(delivered: str, dropped: bool, keep: str) -> bool
+{
+  return (len(delivered) > 0 && !string_eq(delivered, keep)) || dropped;
+}
+
+// pruneChildResults: keep the last 50 finished results (delivered by a turn other than `keep`, or dropped), never
+// remove an unfinished one; every result sharing an id with a cut one goes too. None = the same array (nothing to cut).
+// Some = the kept positions in order. keep = '' when keepTurnId is undefined.
+pub fn prune_child_results(ids: Vec<String>, delivered: Vec<String>, dropped: Vec<bool>, keep: str) -> Option<Vec<usize>> ! alloc
+  requires len(ids) == len(delivered) && len(ids) == len(dropped) && len(ids) < 1073741824
+{
+  let mut finished: usize = 0;
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && finished <= i
+    decreases len(ids) - i
+  {
+    if is_finished(vec_get::<String>(delivered, i), vec_get::<bool>(dropped, i), keep) {
+      finished = finished + 1;
+    }
+    i = i + 1;
+  }
+  if finished <= 50 {
+    return None;
+  }
+  let to_cut: usize = finished - 50;
+  let mut cut: HashSet<ref str> = set_new::<ref str>();
+  let mut taken: usize = 0;
+  i = 0;
+  while i < len(ids) && taken < to_cut
+    invariant i <= len(ids) && taken <= to_cut && taken <= i && len(cut) <= taken
+    decreases len(ids) - i
+  {
+    if is_finished(vec_get::<String>(delivered, i), vec_get::<bool>(dropped, i), keep) {
+      let _fresh: bool = set_insert::<ref str>(inout cut, vec_get::<String>(ids, i));
+      taken = taken + 1;
+    }
+    i = i + 1;
+  }
+  let mut out: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout out, i64(len(ids)));
+  i = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(out) <= i
+    decreases len(ids) - i
+  {
+    if !set_contains::<ref str>(cut, vec_get::<String>(ids, i)) {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return Some(move out);
+}
+
+// ---------------------------------------------------------------- cross edits
+pub enum CrossKind { Both, Unsure, Command, Terminal, Temporary }
+
+pub struct Cross { session: String, turn: Option<String>, kind: CrossKind, title: String, paths: Vec<String>, more: Option<usize>, temporary: bool }
+
+fn own(s: str) -> String ! alloc
+{
+  return string_from(s);
+}
+
+fn copy_paths(paths: Vec<String>) -> Vec<String> ! alloc
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(paths)
+    invariant i <= len(paths) && len(out) <= i
+    decreases len(paths) - i
+  {
+    out = vec_push::<String>(move out, own(vec_get::<String>(paths, i)));
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn copy_turn(turn: Option<String>) -> Option<String> ! alloc
+{
+  match turn {
+    Some(t) => { return Some(own(t)); },
+    None => {},
+  }
+  return None;
+}
+
+fn copy_cross(c: Cross) -> Cross ! alloc
+{
+  return Cross { session: own(c.session), turn: copy_turn(c.turn), kind: c.kind, title: own(c.title), paths: copy_paths(c.paths), more: c.more, temporary: c.temporary };
+}
+
+// the same (session, turn, kind) key
+fn same_line(a: Cross, b: Cross) -> bool
+{
+  if !string_eq(a.session, b.session) || a.kind != b.kind {
+    return false;
+  }
+  match a.turn {
+    Some(x) => {
+      match b.turn {
+        Some(y) => { return string_eq(x, y); },
+        None => { return false; },
+      }
+    },
+    None => {
+      match b.turn {
+        Some(y) => { return false; },
+        None => { return true; },
+      }
+    },
+  }
+}
+
+fn has_line(list: Vec<Cross>, line: Cross) -> bool
+{
+  let mut j: usize = 0;
+  while j < len(list)
+    invariant j <= len(list)
+    decreases len(list) - j
+  {
+    if same_line(vec_get::<Cross>(list, j), line) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+// mergeCrossEdits (and noteCrossEdits' `add`): up to 50 lines, one per (session, turn, kind)
+pub fn merge_cross_edits(take merged: Vec<Cross>, lines: Vec<Cross>) -> Vec<Cross> ! alloc
+  requires len(merged) < 1073741824 && len(lines) < 1073741824
+{
+  let mut out: Vec<Cross> = move merged;
+  let mut i: usize = 0;
+  while i < len(lines)
+    invariant i <= len(lines)
+    decreases len(lines) - i
+  {
+    if len(out) >= 50 {
+      break;
+    }
+    if !has_line(out, vec_get::<Cross>(lines, i)) {
+      out = vec_push::<Cross>(move out, copy_cross(vec_get::<Cross>(lines, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// the same folder or a folder that is neither above nor below
+fn same_key(key: str, slot_key: str, platform: i64) -> bool
+{
+  return !hold_above(key, slot_key, platform) && !hold_above(slot_key, key, platform);
+}
+
+// byte k of `s:h` (the `${sessionId}:${holdId}` id)
+fn joined_byte(s: str, h: str, k: i64) -> i64
+  requires 0 <= k && k < len(s) + 1 + len(h)
+{
+  if k < len(s) {
+    return s[k];
+  }
+  if k == len(s) {
+    return 58;
+  }
+  return h[k - len(s) - 1];
+}
+
+fn joined_eq(s1: str, h1: str, s2: str, h2: str) -> bool
+{
+  if len(s1) + len(h1) != len(s2) + len(h2) {
+    return false;
+  }
+  let n: i64 = len(s1) + 1 + len(h1);
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n && n == len(s2) + 1 + len(h2)
+    decreases n - k
+  {
+    if joined_byte(s1, h1, k) != joined_byte(s2, h2, k) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// an earlier item has the same `session:hold` id (the `seen` set)
+fn dup_before(it_session: Vec<String>, it_hold: Vec<String>, i: usize) -> bool
+  requires len(it_session) == len(it_hold) && i < len(it_session)
+{
+  let mut j: usize = 0;
+  while j < i
+    invariant j <= i && i < len(it_session) && len(it_session) == len(it_hold)
+    decreases i - j
+  {
+    if joined_eq(vec_get::<String>(it_session, j), vec_get::<String>(it_hold, j), vec_get::<String>(it_session, i), vec_get::<String>(it_hold, i)) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+// first index of the first item with this session id
+fn first_with(it_session: Vec<String>, sid: str) -> Option<usize>
+{
+  let mut j: usize = 0;
+  while j < len(it_session)
+    invariant j <= len(it_session)
+    decreases len(it_session) - j
+  {
+    if string_eq(vec_get::<String>(it_session, j), sid) {
+      return Some(j);
+    }
+    j = j + 1;
+  }
+  return None;
+}
+
+// sum of theirs_len[0..i], capped (the host's ranges never reach the cap)
+fn offset_of(theirs_len: Vec<usize>, i: usize) -> usize
+  requires i <= len(theirs_len)
+  ensures result <= 1073741824
+{
+  let mut s: usize = 0;
+  let mut k: usize = 0;
+  while k < i
+    invariant k <= i && i <= len(theirs_len) && s <= 1073741824
+    decreases i - k
+  {
+    let l: usize = vec_get::<usize>(theirs_len, k);
+    if l > 1073741824 - s {
+      return 1073741824;
+    }
+    s = s + l;
+    k = k + 1;
+  }
+  return s;
+}
+
+// the first occurrence of mine[i] in the set of mine
+fn mine_first(mine: Vec<String>, i: usize) -> bool
+  requires i < len(mine)
+{
+  let mut j: usize = 0;
+  while j < i
+    invariant j <= i && i < len(mine)
+    decreases i - j
+  {
+    if string_eq(vec_get::<String>(mine, j), vec_get::<String>(mine, i)) {
+      return false;
+    }
+    j = j + 1;
+  }
+  return true;
+}
+
+fn in_range(theirs: Vec<String>, from: usize, to: usize, p: str) -> bool
+  requires from <= to && to <= len(theirs)
+{
+  let mut j: usize = from;
+  while j < to
+    invariant from <= j && j <= to && to <= len(theirs)
+    decreases to - j
+  {
+    if string_eq(vec_get::<String>(theirs, j), p) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+fn plain_line(kind: CrossKind, session: str, title: str, temporary: bool) -> Cross ! alloc
+{
+  return Cross { session: own(session), turn: None, kind: kind, title: own(title), paths: vec_new::<String>(), more: None, temporary: temporary };
+}
+
+// the `both` line of one peer turn: the first 5 paths of mine that the peer turn changed too (+ the rest as `more`)
+fn push_both(take out: Vec<Cross>, mine: Vec<String>, theirs: Vec<String>, from: usize, to: usize, session: str, hold: str, title: str) -> Vec<Cross> ! alloc
+  requires from <= to && to <= len(theirs) && len(mine) < 1073741824 && len(out) < 1073741824
+  ensures len(result) <= len(out) + 1
+{
+  let mut paths: Vec<String> = vec_new::<String>();
+  let mut total: usize = 0;
+  let mut k: usize = 0;
+  while k < len(mine)
+    invariant k <= len(mine) && total <= k && len(paths) <= 5 && len(paths) <= total
+    decreases len(mine) - k
+  {
+    if mine_first(mine, k) && in_range(theirs, from, to, vec_get::<String>(mine, k)) {
+      total = total + 1;
+      if total <= 5 {
+        paths = vec_push::<String>(move paths, own(vec_get::<String>(mine, k)));
+      }
+    }
+    k = k + 1;
+  }
+  let mut res: Vec<Cross> = move out;
+  if total == 0 {
+    return move res;
+  }
+  let mut more: Option<usize> = None;
+  if total > 5 {
+    more = Some(total - 5);
+  }
+  res = vec_push::<Cross>(move res, Cross { session: own(session), turn: Some(own(hold)), kind: CrossKind::Both, title: own(title), paths: move paths, more: more, temporary: false });
+  return move res;
+}
+
+// the item with this session id that is a request on the same key (`beside.find(...)`), first by item order
+fn peer_request(it_session: Vec<String>, it_request: Vec<bool>, it_key: Vec<String>, sid: str, slot_key: str, platform: i64) -> Option<usize>
+  requires len(it_session) == len(it_request) && len(it_session) == len(it_key)
+{
+  let mut j: usize = 0;
+  while j < len(it_session)
+    invariant j <= len(it_session) && len(it_session) == len(it_request) && len(it_session) == len(it_key)
+    decreases len(it_session) - j
+  {
+    if string_eq(vec_get::<String>(it_session, j), sid) && vec_get::<bool>(it_request, j)
+        && same_key(vec_get::<String>(it_key, j), slot_key, platform) {
+      return Some(j);
+    }
+    j = j + 1;
+  }
+  return None;
+}
+
+// `beside[0]`: the first item on the same key
+fn first_beside(it_key: Vec<String>, slot_key: str, platform: i64) -> Option<usize>
+{
+  let mut j: usize = 0;
+  while j < len(it_key)
+    invariant j <= len(it_key)
+    decreases len(it_key) - j
+  {
+    if same_key(vec_get::<String>(it_key, j), slot_key, platform) {
+      return Some(j);
+    }
+    j = j + 1;
+  }
+  return None;
+}
+
+// deps.session(sid)?.temporary || some entry of the session is temporary
+fn session_temporary(it_session: Vec<String>, it_temp: Vec<bool>, it_peer_temp: Vec<bool>, sid: str) -> bool
+  requires len(it_session) == len(it_temp) && len(it_session) == len(it_peer_temp)
+{
+  let mut seen: bool = false;
+  let mut j: usize = 0;
+  while j < len(it_session)
+    invariant j <= len(it_session) && len(it_session) == len(it_temp) && len(it_session) == len(it_peer_temp)
+    decreases len(it_session) - j
+  {
+    if string_eq(vec_get::<String>(it_session, j), sid) {
+      if vec_get::<bool>(it_temp, j) {
+        return true;
+      }
+      if !seen {
+        seen = true;
+        if vec_get::<bool>(it_peer_temp, j) {
+          return true;
+        }
+      }
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+// noteCrossEdits' lines for one finished request, in the order they are added (the host merges them with
+// merge_cross_edits). slot_key = the request's own hold key; changed_no = slot.changed === 'no'; no_files = no slot.files;
+// mine = turn.changes paths; the items are slot.concurrent (kind, key, hold) with the host's facts per item:
+// it_peer_temp = deps.session(sessionId)?.temporary, it_title = titleOf(sessionId), it_peer_ok = the peer turn exists,
+// is not running and has a checkpoint, theirs = the paths of those peer turns, flattened (theirs_len per item)
+pub fn cross_lines(slot_key: str, platform: i64, changed_no: bool, no_files: bool, uncertain: bool, mine: Vec<String>,
+                   it_session: Vec<String>, it_hold: Vec<String>, it_request: Vec<bool>, it_terminal: Vec<bool>, it_key: Vec<String>,
+                   it_temp: Vec<bool>, it_peer_temp: Vec<bool>, it_title: Vec<String>, it_peer_ok: Vec<bool>,
+                   theirs: Vec<String>, theirs_len: Vec<usize>) -> Vec<Cross> ! alloc
+  requires len(it_session) == len(it_hold) && len(it_session) == len(it_request) && len(it_session) == len(it_terminal) && len(it_session) == len(it_key)
+  requires len(it_session) == len(it_temp) && len(it_session) == len(it_peer_temp) && len(it_session) == len(it_title)
+  requires len(it_session) == len(it_peer_ok) && len(it_session) == len(theirs_len)
+  requires len(it_session) < 1073741824 && len(mine) < 1073741824 && len(theirs) < 1073741824
+{
+  let n: usize = len(it_session);
+  let unchanged: bool = changed_no && len(mine) == 0 && no_files;
+  let mut out: Vec<Cross> = vec_new::<Cross>();
+  let mut first_req: Option<usize> = None;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(it_session) && n == len(it_hold) && n == len(it_request) && n == len(it_terminal) && n == len(it_key)
+    invariant n == len(it_temp) && n == len(it_peer_temp) && n == len(it_title) && n == len(it_peer_ok) && n == len(theirs_len)
+    invariant len(out) <= i
+    decreases n - i
+  {
+    if !dup_before(it_session, it_hold, i) {
+      let same: bool = same_key(vec_get::<String>(it_key, i), slot_key, platform);
+      let request: bool = vec_get::<bool>(it_request, i);
+      if request && same {
+        match first_req {
+          Some(f) => {},
+          None => { first_req = Some(i); },
+        }
+      }
+      if vec_get::<bool>(it_temp, i) || vec_get::<bool>(it_peer_temp, i) {
+        if !unchanged && same {
+          out = vec_push::<Cross>(move out, plain_line(CrossKind::Temporary, vec_get::<String>(it_session, i), vec_get::<String>(it_title, i), true));
+        }
+      } else if !request && !vec_get::<bool>(it_terminal, i) {
+        if !unchanged && same {
+          out = vec_push::<Cross>(move out, plain_line(CrossKind::Command, vec_get::<String>(it_session, i), vec_get::<String>(it_title, i), false));
+        }
+      } else if !request {
+        if !unchanged && same {
+          out = vec_push::<Cross>(move out, plain_line(CrossKind::Terminal, vec_get::<String>(it_session, i), vec_get::<String>(it_title, i), false));
+        }
+      } else if vec_get::<bool>(it_peer_ok, i) {
+        let from: usize = offset_of(theirs_len, i);
+        let l: usize = vec_get::<usize>(theirs_len, i);
+        if from <= len(theirs) && l <= len(theirs) - from {
+          out = push_both(move out, mine, theirs, from, from + l, vec_get::<String>(it_session, i), vec_get::<String>(it_hold, i), vec_get::<String>(it_title, i));
+        }
+      }
+    }
+    i = i + 1;
+  }
+  if uncertain {
+    let mut at: Option<usize> = first_req;
+    match at {
+      Some(f) => {},
+      None => { at = first_beside(it_key, slot_key, platform); },
+    }
+    match at {
+      Some(k) => {
+        if k < n {
+        let sid: ref str = vec_get::<String>(it_session, k);
+        if len(sid) > 0 {
+          let mut turn: Option<String> = None;
+          match peer_request(it_session, it_request, it_key, sid, slot_key, platform) {
+            Some(p) => {
+              if p < n && len(vec_get::<String>(it_hold, p)) > 0 {
+                turn = Some(own(vec_get::<String>(it_hold, p)));
+              }
+            },
+            None => {},
+          }
+          let mut title: String = string_new();
+          match first_with(it_session, sid) {
+            Some(t) => {
+              if t < n {
+                title = own(vec_get::<String>(it_title, t));
+              }
+            },
+            None => {},
+          }
+          out = vec_push::<Cross>(move out, Cross { session: own(sid), turn: move turn, kind: CrossKind::Unsure, title: move title, paths: vec_new::<String>(), more: None, temporary: session_temporary(it_session, it_temp, it_peer_temp, sid) });
+        }
+        }
+      },
+      None => {},
+    }
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- mentioned files (text parts)
+// Copied unchanged from codexhome: the length of the JS white space char at t[k] (\s: 1, 2 or 3 bytes), 0 when none
+fn space_at(t: str, k: i64, hi: i64) -> i64
+  requires 0 <= k && k < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= hi
+  ensures (t[k] >= 33 && t[k] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[k] == 32 || (t[k] >= 9 && t[k] <= 13))
+  ensures result == 2 ==> t[k] == 194
+  ensures result == 3 ==> (t[k] == 225 || t[k] == 226 || t[k] == 227 || t[k] == 239)
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 < hi {
+    let d: i64 = t[k + 1];
+    let e: i64 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+fn is_digit(c: i64) -> bool
+{
+  return c >= 48 && c <= 57;
+}
+
+fn alpha(c: i64) -> bool
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+fn alnum(c: i64) -> bool
+{
+  return is_digit(c) || alpha(c);
+}
+
+// the end of t[s..e] after `.replace(/:\d+(?::\d+)?$/, '')`: a trailing `:line` or `:line:col`
+fn strip_line_end(t: str, s: i64, e: i64) -> i64
+  requires 0 <= s && s <= e && e <= len(t)
+  ensures s <= result && result <= e
+{
+  let mut k: i64 = e;
+  while k > s && is_digit(t[k - 1])
+    invariant s <= k && k <= e
+    decreases k - s
+  {
+    k = k - 1;
+  }
+  if k == e || k == s || t[k - 1] != 58 {
+    return e;
+  }
+  let c1: i64 = k - 1;
+  let mut m: i64 = c1;
+  while m > s && is_digit(t[m - 1])
+    invariant s <= m && m <= c1
+    decreases m - s
+  {
+    m = m - 1;
+  }
+  if m < c1 && m > s && t[m - 1] == 58 {
+    return m - 1;
+  }
+  return c1;
+}
+
+// the path-shape test of mentionedFiles (`isAbsolute` of the platform, then the shape regexes)
+pub fn path_shaped(p: str, windows: bool) -> bool
+{
+  let n: i64 = len(p);
+  if n == 0 {
+    return false;
+  }
+  let c0: i64 = p[0];
+  let re1: bool = c0 == 47 && n > 1 && p[1] != 47 && space_at(p, 1, n) == 0;
+  if !windows {
+    return re1;
+  }
+  let absolute: bool = c0 == 47 || c0 == 92 || (n > 2 && alpha(c0) && p[1] == 58 && (p[2] == 47 || p[2] == 92));
+  if !absolute {
+    return false;
+  }
+  let re2: bool = n > 3 && alpha(c0) && p[1] == 58 && (p[2] == 47 || p[2] == 92) && p[3] != 47 && p[3] != 92 && space_at(p, 3, n) == 0;
+  let re3: bool = n > 1 && c0 == 92 && p[1] == 92;
+  return re1 || re2 || re3;
+}
+
+// /\.[A-Za-z0-9]{1,10}$/ on the last path segment
+pub fn has_extension(p: str) -> bool
+{
+  let n: i64 = len(p);
+  let mut e: i64 = n;
+  while e > 0 && alnum(p[e - 1])
+    invariant 0 <= e && e <= n
+    decreases e
+  {
+    e = e - 1;
+  }
+  if e == 0 || n - e < 1 || n - e > 10 {
+    return false;
+  }
+  return p[e - 1] == 46;
+}
+
+// /^[\\/]{2}/: a network location
+pub fn is_network(p: str) -> bool
+{
+  return len(p) >= 2 && (p[0] == 47 || p[0] == 92) && (p[1] == 47 || p[1] == 92);
+}
+
+pub enum Stat { Folder, File, Missing, Unknown }
+
+// `found === 'folder' || (found === 'missing' && !hasExtension(path))` skips the path
+pub fn keep_found(found: Stat, ext: bool) -> bool
+{
+  if found == Stat::Folder {
+    return false;
+  }
+  if found == Stat::Missing && !ext {
+    return false;
+  }
+  return true;
+}
+
+pub enum Decoded { Skip, Use, Fallback }
+
+// the percent-decoded path: a folder skips the path, a file is used, anything else falls back to the written path
+pub fn decoded_verdict(found: Stat) -> Decoded
+{
+  if found == Stat::Folder {
+    return Decoded::Skip;
+  }
+  if found == Stat::File {
+    return Decoded::Use;
+  }
+  return Decoded::Fallback;
+}
+
+// the paths of `](path)`, `](<path>)` and backtick spans, `:line:col` stripped, first-seen order, each once
+pub fn link_paths(reply: str) -> Vec<String> ! alloc
+  requires len(reply) <= 1073741824
+{
+  let n: i64 = len(reply);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) <= i && len(seen) <= i
+    decreases n - i
+  {
+    let mut next: i64 = i + 1;
+    let mut hit: bool = false;
+    let mut a: i64 = i;
+    let mut b: i64 = i;
+    if reply[i] == 93 && i + 1 < n && reply[i + 1] == 40 {
+      let j: i64 = i + 2;
+      if j < n && reply[j] == 60 {
+        let mut k: i64 = j + 1;
+        while k < n && reply[k] != 62 && reply[k] != 10
+          invariant j + 1 <= k && k <= n
+          decreases n - k
+        {
+          k = k + 1;
+        }
+        if k > j + 1 && k + 1 < n && reply[k] == 62 && reply[k + 1] == 41 {
+          hit = true;
+          a = j + 1;
+          b = k;
+          next = k + 2;
+        }
+      }
+      if !hit {
+        let mut k: i64 = j;
+        while k < n && reply[k] != 41 && space_at(reply, k, n) == 0
+          invariant j <= k && k <= n
+          decreases n - k
+        {
+          k = k + 1;
+        }
+        if k > j && k < n && reply[k] == 41 {
+          hit = true;
+          a = j;
+          b = k;
+          next = k + 1;
+        }
+      }
+    } else if reply[i] == 96 {
+      let mut k: i64 = i + 1;
+      while k < n && reply[k] != 96 && reply[k] != 10
+        invariant i + 1 <= k && k <= n
+        decreases n - k
+      {
+        k = k + 1;
+      }
+      if k > i + 1 && k < n && reply[k] == 96 {
+        hit = true;
+        a = i + 1;
+        b = k;
+        next = k + 1;
+      }
+    }
+    if hit && a <= b && b <= n {
+      let e: i64 = strip_line_end(reply, a, b);
+      if is_char_boundary(reply, a) && is_char_boundary(reply, e) {
+        let p: ref str = subview(reply, a, e);
+        let fresh: bool = set_insert::<ref str>(inout seen, p);
+        if fresh {
+          out = vec_push::<String>(move out, own(p));
+        }
+      }
+    }
+    i = next;
+  }
+  return move out;
+}
+
+// a white space char ends at i
+fn ws_before(t: str, i: i64) -> bool
+  requires 0 < i && i <= len(t)
+{
+  if space_at(t, i - 1, i) == 1 {
+    return true;
+  }
+  if i >= 2 && space_at(t, i - 2, i) == 2 {
+    return true;
+  }
+  return i >= 3 && space_at(t, i - 3, i) == 3;
+}
+
+// the lookbehind `(?<=^|[\s(\[{（［「『:：])` of the plain-path scan
+fn class_before(t: str, i: i64) -> bool
+  requires 0 <= i && i <= len(t)
+{
+  if i == 0 {
+    return true;
+  }
+  if ws_before(t, i) {
+    return true;
+  }
+  let c: i64 = t[i - 1];
+  if c == 40 || c == 91 || c == 123 || c == 58 {
+    return true;
+  }
+  if i >= 3 {
+    let a: i64 = t[i - 3];
+    let b: i64 = t[i - 2];
+    if a == 239 && b == 188 && (c == 136 || c == 187 || c == 154) {
+      return true;
+    }
+    if a == 227 && b == 128 && (c == 140 || c == 142) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// `(?<!(?<![A-Za-z])[A-Za-z]:)` fails: a drive letter and ':' end at i
+fn drive_before(t: str, i: i64) -> bool
+  requires 0 <= i && i <= len(t)
+{
+  if i < 2 || t[i - 1] != 58 || !alpha(t[i - 2]) {
+    return false;
+  }
+  return !(i >= 3 && alpha(t[i - 3]));
+}
+
+// a char of the plain path run ends before it: white space ` ' " < > ( ) , （ ） ，
+fn stop_at(t: str, k: i64, n: i64) -> bool
+  requires 0 <= k && k < n && n <= len(t)
+{
+  if space_at(t, k, n) > 0 {
+    return true;
+  }
+  let c: i64 = t[k];
+  if c == 96 || c == 39 || c == 34 || c == 60 || c == 62 || c == 40 || c == 41 || c == 44 {
+    return true;
+  }
+  return k + 2 < n && c == 239 && t[k + 1] == 188 && (t[k + 2] == 136 || t[k + 2] == 137 || t[k + 2] == 140);
+}
+
+// the end of t[s..e] after `.replace(/[.,;:!?。、」』)]+$/, '')`
+fn punct_end(t: str, s: i64, e: i64) -> i64
+  requires 0 <= s && s <= e && e <= len(t)
+  ensures s <= result && result <= e
+{
+  let mut k: i64 = e;
+  while k > s
+    invariant s <= k && k <= e
+    decreases k - s
+  {
+    let c: i64 = t[k - 1];
+    if c == 46 || c == 44 || c == 59 || c == 58 || c == 33 || c == 63 || c == 41 {
+      k = k - 1;
+    } else if k - 3 >= s && t[k - 3] == 227 && t[k - 2] == 128 && (t[k - 1] == 129 || t[k - 1] == 130 || t[k - 1] == 141 || t[k - 1] == 143) {
+      k = k - 3;
+    } else {
+      break;
+    }
+  }
+  return k;
+}
+
+// the plain absolute paths of a reply (`/x` and `C:\x` after a start, white space or an opening mark), trailing
+// punctuation cut, first-seen order, each once
+pub fn plain_paths(reply: str) -> Vec<String> ! alloc
+  requires len(reply) <= 1073741824
+{
+  let n: i64 = len(reply);
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && len(out) <= i && len(seen) <= i
+    decreases n - i
+  {
+    let mut next: i64 = i + 1;
+    let mut hit: bool = false;
+    if class_before(reply, i) {
+      let c: i64 = reply[i];
+      if c == 47 && !drive_before(reply, i) {
+        let mut k: i64 = i + 1;
+        while k < n && !stop_at(reply, k, n)
+          invariant i + 1 <= k && k <= n
+          decreases n - k
+        {
+          k = k + 1;
+        }
+        if k > i + 1 {
+          hit = true;
+          next = k;
+        }
+      }
+      if !hit && alpha(c) && i + 3 < n && reply[i + 1] == 58 && (reply[i + 2] == 92 || reply[i + 2] == 47) {
+        let mut k: i64 = i + 3;
+        while k < n && !stop_at(reply, k, n)
+          invariant i + 3 <= k && k <= n
+          decreases n - k
+        {
+          k = k + 1;
+        }
+        if k > i + 3 {
+          hit = true;
+          next = k;
+        }
+      }
+    }
+    if hit && i < next && next <= n {
+      let e: i64 = punct_end(reply, i, next);
+      if is_char_boundary(reply, i) && is_char_boundary(reply, e) {
+        let p: ref str = subview(reply, i, e);
+        let fresh: bool = set_insert::<ref str>(inout seen, p);
+        if fresh {
+          out = vec_push::<String>(move out, own(p));
+        }
+      }
+    }
+    i = next;
+  }
+  return move out;
+}
+
+// Hangul syllables U+AC00..U+D7A3 as a 3-byte UTF-8 char
+fn is_hangul(a: i64, b: i64, c: i64) -> bool
+{
+  if c < 128 || c > 191 {
+    return false;
+  }
+  if a == 234 {
+    return b >= 176 && b <= 191;
+  }
+  if a == 235 || a == 236 {
+    return b >= 128 && b <= 191;
+  }
+  return a == 237 && b >= 128 && b <= 158 && (b < 158 || c <= 163);
+}
+
+// `raw.replace(/[가-힣]+$/, '')` when it cuts something and keeps something (the second candidate of a plain path)
+pub fn hangul_stripped(raw: str) -> Option<String> ! alloc
+{
+  let n: i64 = len(raw);
+  let mut e: i64 = n;
+  while e >= 3 && is_hangul(raw[e - 3], raw[e - 2], raw[e - 1])
+    invariant 0 <= e && e <= n
+    decreases e
+  {
+    e = e - 3;
+  }
+  if e == n || e == 0 || !is_char_boundary(raw, e) {
+    return None;
+  }
+  return Some(own(subview(raw, 0, e)));
+}
