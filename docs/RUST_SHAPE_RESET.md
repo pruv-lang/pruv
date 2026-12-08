@@ -759,3 +759,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e117 (2026-12-08): LMAP-TX/TY xfercollect and xferapply, LMAP-UB/UC engchild and srvunit ports; PERFDEBT-4 C2 typed scalar Vec entry skips owned check.
 - e118 (2026-12-08): L3FIX six L3 port harness/bench drift fixes; GAPFIX-11 Option<Vec<T>> entry results (R-6f-23) and usize enum payloads (R-6e-33a).
 - e119 (2026-12-08): LMAP-UD/UE (docstore, wtpreview), LMAP-UF/UG (gitsetpick, hostcli), LMAP-UH/UI (gitfail, scanpage) ports; REPORT-1 re-ports 11 closed-gap workarounds to Rust shape in 11 bench folders.
+- e120 (2026-12-08): REPORT-2 re-ports 8 more closed-gap workarounds to Rust shape (treelines, agentdl, enginesrc, planbits, localacct, ruletargets, ghevents, suspendparts table).
