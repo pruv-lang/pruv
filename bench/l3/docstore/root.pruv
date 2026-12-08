@@ -1,0 +1,938 @@
+// LMAP-UD: document archive decisions of Lair 5144fa1c7 src/documents/archive.ts (chunk row layout, range read, ended roots,
+// cache drops, eviction plan), chunker.ts (grouping) and search.ts (BM25 index build, scoring), ported from hand/docstore.rs.
+pub struct ChunkIn { text: String, has_ocr: bool }
+pub struct ChunkRow { n: usize, chars: usize, o: usize, b: usize, ocr: bool }
+pub struct Span { start: usize, end: usize, first: usize, rows: Vec<usize> }
+
+fn units_at(b: u8) -> usize
+  ensures result <= 2
+{
+  if b >= 128 && b < 192 {
+    return 0;
+  }
+  if b >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// `text.length` (UTF-16 units) of UTF-8 bytes.
+fn utf16_units(s: str) -> usize
+  requires len(s) <= 1099511627776
+  ensures result <= 2 * usize(len(s))
+{
+  let bytes: ref [u8] = str_bytes(s);
+  let n: usize = usize(len(s));
+  let mut u: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n <= usize(len(bytes)) && u <= 2 * i
+    decreases n - i
+  {
+    u = u + units_at(u8(bytes[i]));
+    i = i + 1;
+  }
+  return u;
+}
+
+pub fn chunk_rows(chunks: Vec<ChunkIn>) -> Vec<ChunkRow> ! alloc
+  requires len(chunks) <= 1000000000
+{
+  let mut out: Vec<ChunkRow> = vec_new::<ChunkRow>();
+  vec_reserve::<ChunkRow>(inout out, len(chunks));
+  let mut offset: usize = 0;
+  let mut i: usize = 0;
+  while i < usize(len(chunks))
+    invariant i <= usize(len(chunks)) && offset <= 1099511627776 && len(out) == i64(i)
+    decreases usize(len(chunks)) - i
+  {
+    let b: usize = usize(len(vec_get::<ChunkIn>(chunks, i64(i)).text));
+    if b > 1099511627776 - offset {
+      return move out;
+    }
+    out = vec_push::<ChunkRow>(move out, ChunkRow { n: i + 1, chars: utf16_units(vec_get::<ChunkIn>(chunks, i64(i)).text), o: offset, b: b, ocr: vec_get::<ChunkIn>(chunks, i64(i)).has_ocr });
+    offset = offset + b;
+    i = i + 1;
+  }
+  return move out;
+}
+
+// archive.ts:110-120: the rows of the closed range n in from..=to (their indices), and the byte span they cover.
+// `first` is the index of the first row, `start` its offset, `end` the last row's offset + length. No row: all zero.
+pub fn read_span(rows: Vec<ChunkRow>, from: usize, to: usize) -> Span ! alloc
+  requires len(rows) <= 1000000000
+{
+  let mut picked: Vec<usize> = vec_new::<usize>();
+  let mut first: usize = 0;
+  let mut start: usize = 0;
+  let mut end: usize = 0;
+  let mut i: usize = 0;
+  while i < usize(len(rows))
+    invariant i <= usize(len(rows)) && len(picked) <= i64(i)
+    decreases usize(len(rows)) - i
+  {
+    let row: ref ChunkRow = vec_get::<ChunkRow>(rows, i64(i));
+    if row.n >= from && row.n <= to && row.o <= 1099511627776 && row.b <= 1099511627776 {
+      if len(picked) == 0 {
+        first = i;
+        start = row.o;
+      }
+      end = row.o + row.b;
+      picked = vec_push::<usize>(move picked, i);
+    }
+    i = i + 1;
+  }
+  return Span { start: start, end: end, first: first, rows: move picked };
+}
+
+// archive.ts:137 `under`: path === root || path.startsWith(root.endsWith(sep) ? root : root + sep).
+fn under(path: str, root: str, sep: u8) -> bool {
+  let pb: ref [u8] = str_bytes(path);
+  let rb: ref [u8] = str_bytes(root);
+  let pn: usize = usize(len(path));
+  let rn: usize = usize(len(root));
+  if pn < rn {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < rn
+    invariant k <= rn && rn <= pn && pn <= usize(len(pb)) && rn <= usize(len(rb))
+    decreases rn - k
+  {
+    if u8(pb[k]) != u8(rb[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  if pn == rn {
+    return true;
+  }
+  if rn > 0 && u8(rb[rn - 1]) == sep {
+    return true;
+  }
+  return u8(pb[rn]) == sep;
+}
+
+// archive.ts:86 `isRootEnded`.
+pub fn root_ended(path: str, roots: Vec<String>, sep: u8) -> bool {
+  let mut i: usize = 0;
+  while i < usize(len(roots))
+    invariant i <= usize(len(roots))
+    decreases usize(len(roots)) - i
+  {
+    if under(path, vec_get::<String>(roots, i64(i)), sep) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// archive.ts:140-146 `dropArchiveCaches` for one cache: the indices of the cached paths under root (the host deletes
+// them and adds the counts of both caches).
+pub fn drop_caches(paths: Vec<String>, root: str, sep: u8) -> Vec<usize> ! alloc
+  requires len(paths) <= 1000000000
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut i: usize = 0;
+  while i < usize(len(paths))
+    invariant i <= usize(len(paths)) && len(out) <= i64(i)
+    decreases usize(len(paths)) - i
+  {
+    if under(vec_get::<String>(paths, i64(i)), root, sep) {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- evict (archive.ts:163-194) as a plan
+pub struct Entry { name: String, is_dir: bool, mtime: i64, has_meta: bool, bytes: u64 }
+pub enum Act { Skip, RemoveStale, Count }
+pub struct ActRow { act: Act }
+pub struct EvictPlan { acts: Vec<ActRow>, remove: Vec<usize> }
+struct Counted { mtime: i64, index: usize }
+
+fn hex_digit(b: u8) -> bool {
+  return (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+}
+
+// VERSION_PATTERN /^[0-9a-f]{64}$/
+fn is_version(name: str) -> bool {
+  if len(name) != 64 {
+    return false;
+  }
+  let bytes: ref [u8] = str_bytes(name);
+  let mut i: usize = 0;
+  while i < 64
+    invariant i <= 64 && usize(len(bytes)) >= 64
+    decreases 64 - i
+  {
+    if !hex_digit(u8(bytes[i])) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// /^\.(tmp|old)-/
+fn is_temp_name(name: str) -> bool {
+  if len(name) < 5 {
+    return false;
+  }
+  let b: ref [u8] = str_bytes(name);
+  if u8(b[0]) != 46 || u8(b[4]) != 45 {
+    return false;
+  }
+  let tmp: bool = u8(b[1]) == 116 && u8(b[2]) == 109 && u8(b[3]) == 112;
+  let old: bool = u8(b[1]) == 111 && u8(b[2]) == 108 && u8(b[3]) == 100;
+  return tmp || old;
+}
+
+fn stale_ms() -> i64 {
+  return 3600000;
+}
+
+fn clamp_bytes(b: u64) -> u64
+  ensures result <= 1099511627776
+{
+  if b > 1099511627776 {
+    return 1099511627776;
+  }
+  return b;
+}
+
+fn by_mtime(a: Counted, b: Counted) -> i64 {
+  if a.mtime < b.mtime { return -1; }
+  if a.mtime > b.mtime { return 1; }
+  return 0;
+}
+
+fn pinned_or_keep(pinned: Vec<String>, keep: str, name: str) -> bool {
+  if string_eq(name, keep) {
+    return true;
+  }
+  let mut j: usize = 0;
+  while j < usize(len(pinned))
+    invariant j <= usize(len(pinned))
+    decreases usize(len(pinned)) - j
+  {
+    if string_eq(vec_get::<String>(pinned, i64(j)), name) {
+      return true;
+    }
+    j = j + 1;
+  }
+  return false;
+}
+
+pub fn evict_plan(entries: Vec<Entry>, now: i64, limit: u64, pinned: Vec<String>, keep: str) -> EvictPlan ! alloc
+  requires len(entries) <= 1048576 && len(pinned) <= 1048576 && 0 <= now && now <= 1152921504606846976
+{
+  let mut acts: Vec<ActRow> = vec_new::<ActRow>();
+  vec_reserve::<ActRow>(inout acts, len(entries));
+  let mut counted: Vec<Counted> = vec_new::<Counted>();
+  let mut total: u64 = 0;
+  let mut i: usize = 0;
+  while i < usize(len(entries))
+    invariant i <= usize(len(entries)) && len(acts) == i64(i) && len(counted) <= i64(i) && total <= 1099511627776 * u64(i)
+    decreases usize(len(entries)) - i
+  {
+    let e: ref Entry = vec_get::<Entry>(entries, i64(i));
+    let stale: bool = e.mtime < now - stale_ms();
+    let mut act: Act = Act::Skip;
+    if e.is_dir {
+      if !is_version(e.name) {
+        if is_temp_name(e.name) && stale {
+          act = Act::RemoveStale;
+        }
+      } else if !e.has_meta {
+        if stale {
+          act = Act::RemoveStale;
+        }
+      } else {
+        act = Act::Count;
+        total = total + clamp_bytes(e.bytes);
+        counted = vec_push::<Counted>(move counted, Counted { mtime: e.mtime, index: i });
+      }
+    }
+    acts = vec_push::<ActRow>(move acts, ActRow { act: act });
+    i = i + 1;
+  }
+  vec_sort_by::<Counted>(inout counted, by_mtime);
+  let mut remove: Vec<usize> = vec_new::<usize>();
+  let mut k: usize = 0;
+  while k < usize(len(counted)) && total > limit
+    invariant k <= usize(len(counted)) && len(remove) <= i64(k)
+    decreases usize(len(counted)) - k
+  {
+    let idx: usize = vec_get::<Counted>(counted, i64(k)).index;
+    if idx < usize(len(entries)) {
+      let e: ref Entry = vec_get::<Entry>(entries, i64(idx));
+      if !pinned_or_keep(pinned, keep, e.name) {
+        remove = vec_push::<usize>(move remove, idx);
+        let b: u64 = clamp_bytes(e.bytes);
+        if b <= total {
+          total = total - b;
+        }
+      }
+    }
+    k = k + 1;
+  }
+  return EvictPlan { acts: move acts, remove: move remove };
+}
+
+// ---------------------------------------------------------------- splitText: bench/l3/chunks functions, copied unchanged (README of chunks)
+// Units a byte adds: 0 for a continuation byte (128..=191), 2 for a 4-byte lead (a surrogate pair), else 1.
+fn width(c: i64) -> i64
+  ensures (c >= 128 && c < 192) ==> result == 0
+  ensures c >= 240 ==> result == 2
+  ensures !(c >= 128 && c < 192) && c < 240 ==> result == 1
+{
+  if c >= 128 && c < 192 {
+    return 0;
+  }
+  if c >= 240 {
+    return 2;
+  }
+  return 1;
+}
+
+// `trim()` white space, ASCII set 9..13 and 32 (KD-1: the TS uses the Unicode set).
+fn is_space(c: i64) -> bool
+  ensures result == (c == 32 || (c >= 9 && c <= 13))
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+// The first byte of `s[lo..hi]` after leading white space (`hi` if all white space).
+fn trim_start(s: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s) && is_char_boundary(s, lo)
+  ensures lo <= result && result <= hi && is_char_boundary(s, result)
+  ensures forall k in lo..result: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+  ensures result < hi ==> !(s[result] == 32 || (s[result] >= 9 && s[result] <= 13))
+{
+  let mut i: i64 = lo;
+  while i < hi && is_space(s[i])
+    invariant lo <= i && i <= hi && is_char_boundary(s, i)
+    invariant forall k in lo..i: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+    decreases hi - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// The end of `s[lo..hi]` before trailing white space (`lo` if all white space).
+fn trim_end(s: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s) && is_char_boundary(s, hi)
+  ensures lo <= result && result <= hi && is_char_boundary(s, result)
+  ensures forall k in result..hi: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+  ensures result > lo ==> !(s[result - 1] == 32 || (s[result - 1] >= 9 && s[result - 1] <= 13))
+{
+  let mut j: i64 = hi;
+  while j > lo && is_space(s[j - 1])
+    invariant lo <= j && j <= hi && is_char_boundary(s, j)
+    invariant forall k in j..hi: s[k] == 32 || (s[k] >= 9 && s[k] <= 13)
+    decreases j - lo
+  {
+    j = j - 1;
+  }
+  return j;
+}
+
+// ---------------------------------------------------------------- splitText (chunker.ts:7)
+// `rest.length > max` for `rest = s[lo..hi]` (stops at the first unit past `max`).
+fn longer_than(s: str, lo: i64, hi: i64, max: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s) && 0 <= max
+  ensures result ==> lo < hi
+  ensures (forall k in lo..hi: s[k] < 128) ==> result == (hi - lo > max)
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo) && u <= max
+    invariant (forall k in lo..hi: s[k] < 128) ==> u == i - lo
+    decreases hi - i
+  {
+    u = u + width(s[i]);
+    if u > max {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `rest.lastIndexOf(ch, max)` for an ASCII `ch` (a unit index, -1 if absent).
+fn last_unit_of(s: str, lo: i64, hi: i64, ch: i64, max: i64) -> i64
+  requires 0 <= lo && lo <= hi && hi <= len(s) && 0 <= max
+  ensures -1 <= result && result <= max
+  ensures (forall k in lo..hi: s[k] < 128) ==> (result == -1 || (result < hi - lo && s[lo + result] == ch))
+  ensures (forall k in lo..hi: s[k] < 128) ==> (forall k in lo..hi: (k - lo > result && k - lo <= max) ==> s[k] != ch)
+{
+  let mut found: i64 = -1;
+  let mut u: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi && u <= max
+    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo) && -1 <= found && found <= max && found < u + 1
+    invariant (forall k in lo..hi: s[k] < 128) ==> (u == i - lo && (found == -1 || (found < i - lo && s[lo + found] == ch)))
+    invariant (forall k in lo..hi: s[k] < 128) ==> (forall k in lo..i: k - lo > found ==> s[k] != ch)
+    decreases hi - i
+  {
+    let c: i64 = s[i];
+    if c == ch {
+      found = u;
+    }
+    u = u + width(c);
+    i = i + 1;
+  }
+  return found;
+}
+
+// `rest.charCodeAt(cut - 1)` is a high surrogate (0xD800..0xDBFF): unit `cut - 1` is the first unit of a 4-byte char.
+fn high_before(s: str, lo: i64, hi: i64, cut: i64) -> bool
+  requires 0 <= lo && lo <= hi && hi <= len(s)
+  ensures (forall k in lo..hi: s[k] < 128) ==> !result
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi && u < cut
+    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo)
+    decreases hi - i
+  {
+    let c: i64 = s[i];
+    if c >= 240 && u == cut - 1 {
+      return true;
+    }
+    u = u + width(c);
+    i = i + 1;
+  }
+  return false;
+}
+
+// The byte index of unit `cut` of `s[lo..hi]` (the first char start at or after it; `hi` past the end).
+fn byte_at(s: str, lo: i64, hi: i64, cut: i64) -> i64
+  requires 0 <= lo && lo < hi && hi <= len(s) && is_char_boundary(s, hi) && 1 <= cut
+  ensures lo < result && result <= hi && is_char_boundary(s, result)
+  ensures ((forall k in lo..hi: s[k] < 128) && cut <= hi - lo) ==> result == lo + cut
+{
+  let mut u: i64 = 0;
+  let mut i: i64 = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && 0 <= u && u <= 2 * (i - lo) && (i == lo ==> u == 0)
+    invariant (forall k in lo..hi: s[k] < 128) ==> (u == i - lo && i - lo <= cut)
+    decreases hi - i
+  {
+    let c: i64 = s[i];
+    if (c < 128 || c >= 192) && u >= cut {
+      return i;
+    }
+    u = u + width(c);
+    i = i + 1;
+  }
+  return i;
+}
+
+// `s[a..b]` copied.
+fn piece(s: str, a: i64, b: i64) -> String ! alloc
+  requires 0 <= a && a <= b && b <= len(s) && is_char_boundary(s, a) && is_char_boundary(s, b)
+  ensures len(result) == b - a && forall k in 0..b - a: result[k] == s[a + k]
+{
+  return string_from(subview(s, a, b));
+}
+
+fn split_text(text: str, max: i64) -> Vec<String> ! alloc
+  requires 2 <= max && max <= 1099511627776
+  ensures len(result) <= len(text)
+  ensures len(text) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut lo: i64 = trim_start(text, 0, len(text));
+  let mut hi: i64 = trim_end(text, lo, len(text));
+  while longer_than(text, lo, hi, max)
+    invariant 0 <= lo && lo <= hi && hi <= len(text) && is_char_boundary(text, lo) && is_char_boundary(text, hi)
+    invariant len(out) <= lo
+    decreases hi - lo
+  {
+    let mut cut: i64 = last_unit_of(text, lo, hi, 10, max);
+    if 2 * cut < max {
+      cut = last_unit_of(text, lo, hi, 32, max);
+    }
+    if 2 * cut < max {
+      cut = max;
+    }
+    if high_before(text, lo, hi, cut) {
+      cut = cut - 1;
+    }
+    // LG-24: never true on valid UTF-8 (no 4-byte lead sits before a found `\n` / ` `, and `max >= 2`), but the
+    // prover reads the bytes raw and cannot see it through the unit walk.
+    if cut < 1 {
+      cut = 1;
+    }
+    let at: i64 = byte_at(text, lo, hi, cut);
+    let a: i64 = trim_start(text, lo, at);
+    let b: i64 = trim_end(text, a, at);
+    if b > a {
+      out = vec_push::<String>(move out, piece(text, a, b));
+    }
+    lo = trim_start(text, at, hi);
+    hi = trim_end(text, lo, hi);
+  }
+  if lo < hi {
+    out = vec_push::<String>(move out, piece(text, lo, hi));
+  }
+  return move out;
+}
+
+
+// ---------------------------------------------------------------- groupNumbered / chunkPage / chunkImage (chunker.ts)
+pub enum LocKind { Page, Lines, Block, Image }
+pub struct Item { n: usize, text: String }
+pub struct Draft { kind: LocKind, from: usize, to: usize, text: String }
+
+fn copy_text(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  return string_from(s);
+}
+
+fn push_word(take out: String, w: str) -> String ! alloc
+  ensures len(w) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(w)
+{
+  if len(w) > 1099511627776 - len(out) {
+    return move out;
+  }
+  return string_push_str(move out, w);
+}
+
+// `parts.join('\n').trim()` of items[start..stop], pushed as a draft of lines from..to when it is not empty (flush).
+fn flush(take out: Vec<Draft>, items: Vec<Item>, start: usize, stop: usize, kind: LocKind) -> Vec<Draft> ! alloc
+  requires start <= stop && stop <= usize(len(items)) && len(out) <= 1099511627776 && len(items) <= 1099511627776
+  ensures len(result) <= 1099511627776
+{
+  let mut joined: String = string_new();
+  let mut i: usize = start;
+  while i < stop
+    invariant start <= i && i <= stop && stop <= usize(len(items))
+    decreases stop - i
+  {
+    if i > start {
+      joined = push_word(move joined, "\n");
+    }
+    joined = push_word(move joined, vec_get::<Item>(items, i64(i)).text);
+    i = i + 1;
+  }
+  let lo: i64 = trim_start(joined, 0, len(joined));
+  let hi: i64 = trim_end(joined, lo, len(joined));
+  let mut o: Vec<Draft> = move out;
+  if hi > lo && stop > start && len(o) < 1099511627776 {
+    o = vec_push::<Draft>(move o, Draft { kind: kind, from: vec_get::<Item>(items, i64(start)).n, to: vec_get::<Item>(items, i64(stop - 1)).n, text: piece(joined, lo, hi) });
+  }
+  return move o;
+}
+
+pub fn group_numbered(items: Vec<Item>, max: usize, kind: LocKind) -> Vec<Draft> ! alloc
+  requires 2 <= max && max <= 1099511627776 && len(items) <= 1000000000
+{
+  let mut out: Vec<Draft> = vec_new::<Draft>();
+  let mut start: usize = 0;
+  let mut stop: usize = 0;
+  let mut size: usize = 0;
+  let mut i: usize = 0;
+  while i < usize(len(items))
+    invariant i <= usize(len(items)) && start <= stop && stop <= i && size <= max + 1 && (stop == start ==> size == 0) && len(out) <= 1099511627776
+    decreases usize(len(items)) - i
+  {
+    let n: usize = utf16_units(vec_get::<Item>(items, i64(i)).text);
+    if n > max {
+      out = flush(move out, items, start, stop, kind);
+      start = i + 1;
+      stop = i + 1;
+      size = 0;
+      let pieces: Vec<String> = split_text(vec_get::<Item>(items, i64(i)).text, i64(max));
+      let mut k: usize = 0;
+      while k < usize(len(pieces))
+        invariant k <= usize(len(pieces)) && len(out) <= 1099511627776
+        decreases usize(len(pieces)) - k
+      {
+        if len(out) < 1099511627776 {
+          out = vec_push::<Draft>(move out, Draft { kind: kind, from: vec_get::<Item>(items, i64(i)).n, to: vec_get::<Item>(items, i64(i)).n, text: copy_text(vec_get::<String>(pieces, i64(k))) });
+        }
+        k = k + 1;
+      }
+    } else {
+      if stop > start && size + n + 1 > max {
+        out = flush(move out, items, start, stop, kind);
+        start = i;
+        stop = i;
+        size = 0;
+      }
+      stop = i + 1;
+      size = size + n + 1;
+    }
+    i = i + 1;
+  }
+  out = flush(move out, items, start, stop, kind);
+  return move out;
+}
+
+pub fn chunk_page(page: usize, text: str, max: usize) -> Vec<Draft> ! alloc
+  requires 2 <= max && max <= 1099511627776
+{
+  return drafts_of(split_text(text, i64(max)), LocKind::Page, page);
+}
+
+pub fn chunk_image(text: str, max: usize) -> Vec<Draft> ! alloc
+  requires 2 <= max && max <= 1099511627776
+{
+  return drafts_of(split_text(text, i64(max)), LocKind::Image, 0);
+}
+
+fn drafts_of(pieces: Vec<String>, kind: LocKind, n: usize) -> Vec<Draft> ! alloc
+  requires len(pieces) <= 1099511627776
+{
+  let mut out: Vec<Draft> = vec_new::<Draft>();
+  let mut k: usize = 0;
+  while k < usize(len(pieces))
+    invariant k <= usize(len(pieces)) && len(out) == i64(k)
+    decreases usize(len(pieces)) - k
+  {
+    out = vec_push::<Draft>(move out, Draft { kind: kind, from: n, to: n, text: copy_text(vec_get::<String>(pieces, i64(k))) });
+    k = k + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- search.ts buildIndex / scoreIndex
+pub struct Doc { tokens: Vec<String> }
+pub struct Posting { cell: usize, tf: usize }
+pub struct Term { token: String, list: Vec<Posting> }
+pub struct Index { count: usize, total: usize, lens: Vec<usize>, terms: Vec<Term> }
+
+// `avg = count ? Math.max(total / count, 1) : 1`
+pub fn average(total: usize, count: usize) -> f64
+  requires total <= 1099511627776 && count <= 1099511627776
+{
+  if count == 0 {
+    return 1.0;
+  }
+  let a: f64 = f64(i64(total)) / f64(i64(count));
+  if a < 1.0 {
+    return 1.0;
+  }
+  return a;
+}
+
+fn if_min(a: usize, b: usize) -> usize
+  ensures result <= a && result <= b
+{
+  if a < b {
+    return a;
+  }
+  return b;
+}
+
+fn lim() -> i64 {
+  return 1099511627000;
+}
+
+// search.ts buildIndex: per text the term counts in first-seen order, the postings `(cell, tf)` appended per term in the
+// order the terms were first seen. Working lists are flat (a record Vec cannot be edited in place, MAIN-RI1): one posting
+// per (text, term) in text order, then grouped per term by a counting pass.
+pub fn build_index(docs: Vec<Doc>) -> Index ! alloc
+  requires len(docs) <= 1000000
+{
+  let mut slots: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut lens: Vec<usize> = vec_new::<usize>();
+  let mut total: usize = 0;
+  let mut pcell: Vec<usize> = vec_new::<usize>();
+  let mut ptf: Vec<usize> = vec_new::<usize>();
+  let mut pslot: Vec<usize> = vec_new::<usize>();
+  let mut stamp: Vec<usize> = vec_new::<usize>();
+  let mut spost: Vec<usize> = vec_new::<usize>();
+  let mut first_doc: Vec<usize> = vec_new::<usize>();
+  let mut first_tok: Vec<usize> = vec_new::<usize>();
+  let mut d: usize = 0;
+  while d < usize(len(docs))
+    invariant d <= usize(len(docs)) && len(lens) == i64(d) && total <= 1099511627776
+      && len(stamp) <= lim() && len(spost) == len(stamp) && len(first_doc) == len(stamp) && len(first_tok) == len(stamp)
+      && len(pcell) <= lim() && len(ptf) == len(pcell) && len(pslot) == len(pcell) && len(slots) <= len(stamp)
+    decreases usize(len(docs)) - d
+  {
+    let doc: ref Doc = vec_get::<Doc>(docs, i64(d));
+    let n: usize = usize(len(doc.tokens));
+    let mut t: usize = 0;
+    while t < n
+      invariant t <= n && len(stamp) <= lim() && len(spost) == len(stamp) && len(first_doc) == len(stamp) && len(first_tok) == len(stamp)
+        && len(pcell) <= lim() && len(ptf) == len(pcell) && len(pslot) == len(pcell) && len(slots) <= len(stamp)
+      decreases n - t
+    {
+      let mut ok: bool = true;
+      let mut slot: usize = 0;
+      match map_get::<ref str, i64>(slots, vec_get::<String>(doc.tokens, i64(t))) {
+        Some(found) => {
+          if found >= 0 && found < len(stamp) {
+            slot = usize(found);
+          } else {
+            ok = false;
+          }
+        },
+        None => {
+          if len(stamp) < lim() {
+            slot = usize(len(stamp));
+            slots = map_insert::<ref str, i64>(move slots, vec_get::<String>(doc.tokens, i64(t)), i64(slot));
+            stamp = vec_push::<usize>(move stamp, 0);
+            spost = vec_push::<usize>(move spost, 0);
+            first_doc = vec_push::<usize>(move first_doc, d);
+            first_tok = vec_push::<usize>(move first_tok, t);
+          } else {
+            ok = false;
+          }
+        }
+      }
+      if ok && slot < usize(len(stamp)) {
+        if vec_get::<usize>(stamp, i64(slot)) == d + 1 {
+          let at: usize = vec_get::<usize>(spost, i64(slot));
+          if at < usize(len(ptf)) && vec_get::<usize>(ptf, i64(at)) < 1099511627776 {
+            let tf1: usize = vec_get::<usize>(ptf, i64(at)) + 1;
+            let old: usize = replace(inout ptf[at], tf1);
+          }
+        } else if len(pcell) < lim() {
+          let o1: usize = replace(inout stamp[slot], d + 1);
+          let o2: usize = replace(inout spost[slot], usize(len(pcell)));
+          pcell = vec_push::<usize>(move pcell, d);
+          ptf = vec_push::<usize>(move ptf, 1);
+          pslot = vec_push::<usize>(move pslot, slot);
+        }
+      }
+      t = t + 1;
+    }
+    lens = vec_push::<usize>(move lens, n);
+    if n <= 1099511627776 - total {
+      total = total + n;
+    }
+    d = d + 1;
+  }
+  // group the postings per term (stable: text order inside a term)
+  let terms_n: usize = usize(len(stamp));
+  let posts: usize = usize(len(pslot));
+  let mut start: Vec<usize> = vec_new::<usize>();
+  let mut k: usize = 0;
+  while k <= terms_n
+    invariant k <= terms_n + 1 && len(start) == i64(k) && terms_n <= usize(lim()) && posts <= usize(lim()) && len(first_doc) == i64(terms_n) && len(first_tok) == i64(terms_n) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(pslot) == i64(posts)
+    decreases terms_n + 1 - k
+  {
+    start = vec_push::<usize>(move start, 0);
+    k = k + 1;
+  }
+  let mut p: usize = 0;
+  while p < posts
+    invariant p <= posts && len(start) == i64(terms_n) + 1 && terms_n <= usize(lim()) && len(first_doc) == i64(terms_n) && len(first_tok) == i64(terms_n) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(pslot) == i64(posts)
+    decreases posts - p
+  {
+    let s: usize = vec_get::<usize>(pslot, i64(p));
+    if s < terms_n {
+      if vec_get::<usize>(start, i64(s + 1)) < 1099511627776 {
+        let c1: usize = vec_get::<usize>(start, i64(s + 1)) + 1;
+        let o: usize = replace(inout start[s + 1], c1);
+      }
+    }
+    p = p + 1;
+  }
+  k = 1;
+  while k <= terms_n
+    invariant 1 <= k && k <= terms_n + 1 && len(start) == i64(terms_n) + 1 && terms_n <= usize(lim()) && len(first_doc) == i64(terms_n) && len(first_tok) == i64(terms_n) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(pslot) == i64(posts)
+    decreases terms_n + 1 - k
+  {
+    if vec_get::<usize>(start, i64(k)) <= 1099511627776 && vec_get::<usize>(start, i64(k - 1)) <= 1099511627776 {
+      let sum: usize = vec_get::<usize>(start, i64(k)) + vec_get::<usize>(start, i64(k - 1));
+      let o: usize = replace(inout start[k], sum);
+    }
+    k = k + 1;
+  }
+  let mut fill: Vec<usize> = vec_new::<usize>();
+  k = 0;
+  while k < terms_n
+    invariant k <= terms_n && len(fill) == i64(k) && len(start) == i64(terms_n) + 1 && terms_n <= usize(lim()) && len(first_doc) == i64(terms_n) && len(first_tok) == i64(terms_n) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(pslot) == i64(posts)
+    decreases terms_n - k
+  {
+    fill = vec_push::<usize>(move fill, vec_get::<usize>(start, i64(k)));
+    k = k + 1;
+  }
+  let mut order: Vec<usize> = vec_new::<usize>();
+  p = 0;
+  while p < posts
+    invariant p <= posts && len(order) == i64(p) && len(start) == i64(terms_n) + 1 && len(fill) == i64(terms_n) && terms_n <= usize(lim()) && len(first_doc) == i64(terms_n) && len(first_tok) == i64(terms_n) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(pslot) == i64(posts)
+    decreases posts - p
+  {
+    order = vec_push::<usize>(move order, 0);
+    p = p + 1;
+  }
+  p = 0;
+  while p < posts
+    invariant p <= posts && len(order) == i64(posts) && len(fill) == i64(terms_n) && len(start) == i64(terms_n) + 1 && terms_n <= usize(lim()) && len(first_doc) == i64(terms_n) && len(first_tok) == i64(terms_n) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(pslot) == i64(posts)
+    decreases posts - p
+  {
+    let s: usize = vec_get::<usize>(pslot, i64(p));
+    if s < terms_n {
+      let at: usize = vec_get::<usize>(fill, i64(s));
+      if at < posts {
+        let o1: usize = replace(inout order[at], p);
+        let o2: usize = replace(inout fill[s], at + 1);
+      }
+    }
+    p = p + 1;
+  }
+  let mut terms: Vec<Term> = vec_new::<Term>();
+  k = 0;
+  while k < terms_n
+    invariant k <= terms_n && len(terms) == i64(k) && len(start) == i64(terms_n) + 1 && len(order) == i64(posts)
+      && len(first_doc) == i64(terms_n) && len(first_tok) == i64(terms_n) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(pslot) == i64(posts) && len(docs) <= 1000000
+    decreases terms_n - k
+  {
+    let lo: usize = vec_get::<usize>(start, i64(k));
+    let hi: usize = vec_get::<usize>(start, i64(k + 1));
+    let mut list: Vec<Posting> = vec_new::<Posting>();
+    let top: usize = if_min(hi, posts);
+    let mut q: usize = if_min(lo, top);
+    while q < top
+      invariant q <= top && top <= posts && len(order) == i64(posts) && len(pcell) == i64(posts) && len(ptf) == i64(posts) && len(list) <= lim()
+      decreases top - q
+    {
+      let at: usize = vec_get::<usize>(order, i64(q));
+      if at < posts && len(list) < lim() {
+        list = vec_push::<Posting>(move list, Posting { cell: vec_get::<usize>(pcell, i64(at)), tf: vec_get::<usize>(ptf, i64(at)) });
+      }
+      q = q + 1;
+    }
+    let fd: usize = vec_get::<usize>(first_doc, i64(k));
+    let ft: usize = vec_get::<usize>(first_tok, i64(k));
+    let mut token: String = string_new();
+    if fd < usize(len(docs)) {
+      let doc: ref Doc = vec_get::<Doc>(docs, i64(fd));
+      if ft < usize(len(doc.tokens)) {
+        token = copy_text(vec_get::<String>(doc.tokens, i64(ft)));
+      }
+    }
+    terms = vec_push::<Term>(move terms, Term { token: move token, list: move list });
+    k = k + 1;
+  }
+  return Index { count: usize(len(lens)), total: total, lens: move lens, terms: move terms };
+}
+
+// scoreIndex (search.ts:50-65): the query token set in first-seen order against the terms. `df` is the posting count.
+// `Math.log` has no Pruv counterpart: the host takes idf = ln(1 + (count - df + 0.5) / (df + 0.5)) per hit.
+pub struct Hit { slot: usize, df: usize }
+
+pub fn query_hits(terms: Vec<Term>, query: Vec<String>) -> Vec<Hit> ! alloc
+  requires len(terms) <= 1000000000 && len(query) <= 1000000
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<Hit> = vec_new::<Hit>();
+  let mut i: usize = 0;
+  while i < usize(len(query))
+    invariant i <= usize(len(query)) && len(out) <= i64(i) && len(seen) <= i64(i)
+    decreases usize(len(query)) - i
+  {
+    let mut fresh: bool = false;
+    if len(seen) < 1099511627776 {
+      fresh = set_insert::<ref str>(inout seen, vec_get::<String>(query, i64(i)));
+    }
+    if fresh {
+      let mut s: usize = 0;
+      let mut found: bool = false;
+      while s < usize(len(terms)) && !found
+        invariant s <= usize(len(terms)) && len(out) <= i64(i) + 1 && (!found ==> len(out) <= i64(i))
+        decreases usize(len(terms)) - s
+      {
+        let t: ref Term = vec_get::<Term>(terms, i64(s));
+        if !found && len(out) < 1099511627776 && string_eq(t.token, vec_get::<String>(query, i64(i))) {
+          out = vec_push::<Hit>(move out, Hit { slot: s, df: usize(len(t.list)) });
+          found = true;
+        }
+        s = s + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- f64 record entries (rs/rust only, LG-26: the rs/llvm build cuts from here)
+pub struct IdfHit { slot: usize, idf: f64 }
+pub struct Score { cell: usize, score: f64 }
+
+// one posting's BM25 part: idf * tf * (K1 + 1) / (tf + K1 * (1 - B + B * len / avg)), the operation order of search.ts:60-61
+pub fn term_score(tf: usize, len: usize, avg: f64, idf: f64) -> f64
+  requires tf <= 1099511627776 && len <= 1099511627776
+{
+  let norm: f64 = f64(i64(tf)) + 1.2 * (1.0 - 0.75 + 0.75 * f64(i64(len)) / avg);
+  return idf * f64(i64(tf)) * (1.2 + 1.0) / norm;
+}
+
+// scoreIndex (search.ts:50-65): per hit the postings add term_score to their cell; results come out in first-touch order
+// (the JS Map order), the sort by score stays with the host. f64 record results are rs/rust only (LG-26).
+pub fn score_index(avg: f64, lens: Vec<usize>, terms: Vec<Term>, hits: Vec<IdfHit>) -> Vec<Score> ! alloc
+  requires len(lens) <= 1000000 && len(terms) <= 1000000 && len(hits) <= 1000000
+{
+  let mut acc: Vec<f64> = vec_new::<f64>();
+  let mut touched: Vec<bool> = vec_new::<bool>();
+  let mut z: usize = 0;
+  while z < usize(len(lens))
+    invariant z <= usize(len(lens)) && len(acc) == i64(z) && len(touched) == i64(z)
+    decreases usize(len(lens)) - z
+  {
+    acc = vec_push::<f64>(move acc, 0.0);
+    touched = vec_push::<bool>(move touched, false);
+    z = z + 1;
+  }
+  let mut order: Vec<usize> = vec_new::<usize>();
+  let mut h: usize = 0;
+  while h < usize(len(hits))
+    invariant h <= usize(len(hits)) && len(acc) == len(lens) && len(touched) == len(lens) && len(order) <= len(lens)
+    decreases usize(len(hits)) - h
+  {
+    let hit: ref IdfHit = vec_get::<IdfHit>(hits, i64(h));
+    if hit.slot < usize(len(terms)) {
+      let t: ref Term = vec_get::<Term>(terms, i64(hit.slot));
+      let mut p: usize = 0;
+      while p < usize(len(t.list))
+        invariant p <= usize(len(t.list)) && len(acc) == len(lens) && len(touched) == len(lens) && len(order) <= len(lens)
+        decreases usize(len(t.list)) - p
+      {
+        let post: ref Posting = vec_get::<Posting>(t.list, i64(p));
+        if post.cell < usize(len(lens)) {
+          let l: usize = vec_get::<usize>(lens, i64(post.cell));
+          let tf: usize = if_min(post.tf, 1099511627776);
+          let l2: usize = if_min(l, 1099511627776);
+          let add: f64 = term_score(tf, l2, avg, hit.idf);
+          let cur: f64 = vec_get::<f64>(acc, i64(post.cell));
+          let nv: f64 = cur + add;
+          let at: usize = post.cell;
+          let old_acc: f64 = replace(inout acc[at], nv);
+          if !vec_get::<bool>(touched, i64(at)) && len(order) < len(lens) {
+            let old_t: bool = replace(inout touched[at], true);
+            order = vec_push::<usize>(move order, post.cell);
+          }
+        }
+        p = p + 1;
+      }
+    }
+    h = h + 1;
+  }
+  let mut out: Vec<Score> = vec_new::<Score>();
+  let mut k: usize = 0;
+  while k < usize(len(order))
+    invariant k <= usize(len(order)) && len(out) <= i64(k) && len(acc) == len(lens)
+    decreases usize(len(order)) - k
+  {
+    let c: usize = vec_get::<usize>(order, i64(k));
+    if c < usize(len(acc)) {
+      out = vec_push::<Score>(move out, Score { cell: c, score: vec_get::<f64>(acc, i64(c)) });
+    }
+    k = k + 1;
+  }
+  return move out;
+}
