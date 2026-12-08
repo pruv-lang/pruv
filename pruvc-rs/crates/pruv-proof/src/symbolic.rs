@@ -324,11 +324,20 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::Binary(b) => b.op == "/" || b.op == "%" || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
-                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp")
+                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid")
+                || contract_narrowing(c).is_some()
         }
         Expr::Quant(q) => q.kind == "max" || q.kind == "min",
         _ => false,
     }
+}
+
+/// R-6p-5f (GAPFIX-14b S1f): the target of a narrowing integer cast in a contract (the 64-bit pairs keep the value,
+/// R-6p-5), whose domain is the target range.
+fn contract_narrowing(c: &pruv_core::ast::Call) -> Option<&'static IntWidth> {
+    let target = intwidth::of(&c.name)?;
+    let source = expr_int_width(crate::infer::expr_ty(c.args.first()?).map(String::as_str));
+    (!source.fits_in(target) && !(source.bits == 64 && target.bits == 64)).then_some(target)
 }
 
 /// verify.py `_kids` (line 103).
@@ -7449,10 +7458,32 @@ impl<'a> FnVerifier<'a> {
                 Some(a) => self.dom(a, st, g, env, kind),
                 None => Ok(None),
             },
+            Expr::Call(x) if ast::ValueIf::matches(x) => {
+                // R-6w-3 (GAPFIX-14b S1b): an arm's domain is needed only on its own path, like `&&`/`||`/`==>`
+                let [cond, then, els] = x.args.as_slice() else { unreachable!("value if") };
+                let dc = self.dom(cond, st, g, env, kind)?;
+                let c = self.ev_ast(cond, st, g, false, env)?;
+                let mut g1 = g.to_vec();
+                g1.push(c.clone());
+                let dt = self.dom(then, st, &g1, env, kind)?;
+                let mut g2 = g.to_vec();
+                g2.push(c.not());
+                let de = self.dom(els, st, &g2, env, kind)?;
+                Ok(conj(&self.z, vec![dc, imp(&c, dt), imp(&c.not(), de)]))
+            }
             Expr::Call(x) => {
                 let mut parts: Vec<Option<Ast>> = Vec::new();
                 for a in &x.args {
                     parts.push(self.dom(a, st, g, env, kind)?);
+                }
+                if let (true, Some(target)) = (wo, contract_narrowing(x)) {
+                    let v = self.ev_ast(&x.args[0], st, g, false, env)?;
+                    parts.push(Some(in_int_range(&self.z, &v, target)));
+                }
+                if wo && matches!(x.name.as_str(), "div_euclid" | "rem_euclid") && x.args.len() == 2 {
+                    // R-6-2e (GAPFIX-14b S1c): a contract Euclidean operation is exact, its one domain is divisor != 0
+                    let r = self.ev_ast(&x.args[1], st, g, false, env)?;
+                    parts.push(Some(r.ne_i(0)));
                 }
                 if wo && x.name == "file_byte" {
                     let f = self.ev(&x.args[0], st, g, false, env)?;

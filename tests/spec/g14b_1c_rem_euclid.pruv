@@ -1,0 +1,13 @@
+// spec: R-6-2e accept
+// GAPFIX-14b S1c (LMAPIY-G2): rem_euclid in an expanded fn
+fn jong(cp: i64) -> i64
+  requires 44032 <= cp && cp <= 55203
+{
+  return rem_euclid(cp - 44032, 28);
+}
+fn has_jong(cp: i64) -> bool
+  requires 44032 <= cp && cp <= 55203
+  ensures result == (jong(cp) != 0)
+{
+  return rem_euclid(cp - 44032, 28) != 0;
+}

@@ -1,5 +1,5 @@
-// spec: R-6w-2 reject
-// A value `if` in a contract is rejected; the cases are written with ==>.
+// spec: R-6w-10 accept
+// A value `if` of an integer type in a contract is an ite (GAPFIX-14b S2; was rejected before).
 fn f(c: bool) -> i64
   ensures result == (if c { 1 } else { 2 })
 {

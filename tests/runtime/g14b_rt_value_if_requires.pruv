@@ -1,0 +1,7 @@
+// GAPFIX-14b S2: a value `if` in a host entry requires runs on both back ends (only the chosen arm is read)
+pub fn pick(a: [i64], i: i64, wide: bool) -> i64
+  requires (if 0 <= i && i < len(a) { a[i] } else { 0 }) >= 0
+  requires (if wide { 1000 } else { 10 }) > i
+{
+  return i;
+}

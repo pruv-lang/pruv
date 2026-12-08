@@ -1,0 +1,10 @@
+// spec: R-6p-5f reject
+// GAPFIX-14b S1f: u8(x) in a contract needs 0 <= x <= 255
+fn sep(b: u8) -> bool {
+  return b == 47;
+}
+fn f(x: i64) -> bool
+  ensures result == sep(u8(x))
+{
+  return x == 47;
+}

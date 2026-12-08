@@ -1,1 +1,1 @@
-{"stage": "type", "code": "call_in_contract", "line": 5, "col": 25, "message": "function p cannot be expanded in a contract: it has requires"}
+{"stage": "verify", "code": "contract_domain", "line": 6}

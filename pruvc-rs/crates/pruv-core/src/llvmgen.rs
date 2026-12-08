@@ -11849,9 +11849,27 @@ impl<'a> FnGen<'a> {
                     return Ok(V::new(Kind::I1, r));
                 }
                 if let Some(v) = self.float_call(x, true)? { return Ok(v); }
-                if crate::intwidth::of(n).is_some() {
+                if let Some(target) = crate::intwidth::of(n) {
                     // Widening casts preserve the mathematical integer used in contracts.
-                    return self.cev(arg(a, 0)?);
+                    let a0 = arg(a, 0)?;
+                    let v = self.cev(a0)?;
+                    let source = expr_ty(a0).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                    if v.k == Kind::I128 && !source.fits_in(target) && !(source.bits == 64 && target.bits == 64) {
+                        // R-6p-5f (GAPFIX-14b S1f): a narrowing cast keeps the value and is undefined outside the target
+                        let lo = self.op(format!("icmp sge i128 {}, {}", v.a, target.min))?;
+                        let hi = self.op(format!("icmp sle i128 {}, {}", v.a, target.max))?;
+                        let ok = self.op(format!("and i1 {}, {}", lo, hi))?;
+                        self.guard(&ok, und(format!("{} cast outside its range", target.name)), false)?;
+                    }
+                    return Ok(v);
+                }
+                if n == "div_euclid" || n == "rem_euclid" {
+                    // R-6-2e (GAPFIX-14b S1c): contract `/` and `%` are already the Euclidean operations
+                    let l = self.cev(arg(a, 0)?)?;
+                    let r = self.cev(arg(a, 1)?)?;
+                    let func = if n == "div_euclid" { "pruv_cdiv" } else { "pruv_crem" };
+                    let v = self.op(format!("call i128 @{}(i128 {}, i128 {})", func, l.a, r.a))?;
+                    return Ok(V::new(Kind::I128, v));
                 }
                 if crate::foreign::FILE_OBSERVERS.contains(&n) {
                     let v = self.cev(arg(a, 0)?)?;

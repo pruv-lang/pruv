@@ -1,0 +1,13 @@
+// spec: R-6w-10 accept
+// GAPFIX-14b (review A2): nested branch arms and an exists that stops at k = 0
+fn at(a: [i64], k: i64) -> i64 {
+  if k == 0 { return 1; }
+  if k < 0 { return 0; }
+  if k < len(a) { return a[k]; }
+  return 0;
+}
+fn f(a: [i64]) -> bool
+  ensures result == (exists k in 0..2: at(a, k) == 1)
+{
+  return true;
+}

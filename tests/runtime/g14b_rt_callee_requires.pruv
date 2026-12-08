@@ -1,0 +1,12 @@
+// GAPFIX-14b S1c: a user fn with requires expands into a host entry requires; outside its requires it is undefined (reached with --no-verify; a checked build proves the domain)
+pub fn half(x: i64) -> i64
+  requires x >= 0 && x < 1000000
+{
+  return x / 2;
+}
+
+pub fn small(x: i64) -> i64
+  requires half(x) < 10
+{
+  return x;
+}

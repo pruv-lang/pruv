@@ -1,0 +1,7 @@
+// spec: R-6-2e reject
+// GAPFIX-14b S1c: a contract rem_euclid needs a proved non-zero divisor (verify/contract_domain)
+fn f(a: i64, b: i64) -> i64
+  requires rem_euclid(a, b) == 0
+{
+  return a;
+}

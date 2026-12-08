@@ -1,0 +1,13 @@
+// spec: R-6-2e accept
+// GAPFIX-14b S1c (LMAPIY-G2): a callee with requires expands where its requires is proved
+fn decode_three(a: i64, b: i64, c: i64) -> i64
+  requires 0 <= a && a < 16 && 0 <= b && b < 64 && 0 <= c && c < 64
+{
+  return a * 4096 + b * 64 + c;
+}
+fn hangul(a: i64, b: i64, c: i64) -> bool
+  requires 0 <= a && a < 16 && 0 <= b && b < 64 && 0 <= c && c < 64
+  ensures result == (decode_three(a, b, c) >= 44032)
+{
+  return decode_three(a, b, c) >= 44032;
+}

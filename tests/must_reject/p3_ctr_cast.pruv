@@ -1,2 +1,3 @@
 // P3: i64 to u32 in a contract is a narrowing cast (only 64-bit pairs are allowed)
+// GAPFIX-14b (R-6p-5f): the cast keeps the value and needs the target range (was type/cast_range)
 fn f(x: i64) -> i64 requires u32(x) > 0 { return x; }

@@ -3822,9 +3822,22 @@ impl<'a> Gen<'a> {
                     }
                     return Ok(f64_method(n, &xs).unwrap_or_default());
                 }
-                if crate::intwidth::of(n).is_some() {
+                if let Some(target) = crate::intwidth::of(n) {
                     // Widening casts preserve the mathematical integer used in contracts.
-                    return self.c(arg(a, 0)?);
+                    let a0 = arg(a, 0)?;
+                    let v = self.c(a0)?;
+                    let source = expr_ty(a0).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                    if !source.fits_in(target) && !(source.bits == 64 && target.bits == 64) {
+                        // R-6p-5f (GAPFIX-14b S1f): a narrowing cast keeps the value and is undefined outside the target
+                        return Ok(format!("({{ let pruv_cv: i128 = {v}; if pruv_cv < ({lo}i128) || pruv_cv > ({hi}i128) {{ pruv_ud({m}) }} pruv_cv }})",
+                            lo = target.min, hi = target.max, m = rstr(&format!("{} cast outside its range", target.name))));
+                    }
+                    return Ok(v);
+                }
+                if n == "div_euclid" || n == "rem_euclid" {
+                    // R-6-2e (GAPFIX-14b S1c): contract `/` and `%` are already the Euclidean operations
+                    let f = if n == "div_euclid" { "pruv_cdiv" } else { "pruv_crem" };
+                    return Ok(format!("{}({}, {})", f, self.c(arg(a, 0)?)?, self.c(arg(a, 1)?)?));
                 }
                 if n == "len" {
                     return Ok(format!("({}.len() as i128)", self.carr(arg(a, 0)?)?));

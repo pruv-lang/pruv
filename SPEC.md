@@ -251,11 +251,13 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
 - User functions in contracts (L3 P06): a contract (`requires`, `ensures`, `invariant`, `assert`, `decreases`) may
   call a user function whose body is a fixed-size formula, such as an O(1) header check `valid(st)`. The checker
   replaces the call by the function's body, so the contract means exactly what the body computes:
-  - The function is not generic, has no `inout` parameter, no `requires`, `decreases` or `cost`, takes only `i64`,
-    `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c) and returns `bool` or `i64`.
+  - The function is not generic, has no `inout` parameter, no `decreases` or `cost`, takes only `i64` (or another
+    scalar integer width, R-6p-5f), `bool`, `[i64]`, `[u8]`, `[bool]`, `str` (R-6-2c) and returns `bool` or `i64`.
+    A `requires` is allowed and becomes a domain obligation at each use (R-6-2e).
   - Its body has only immutable `i64`/`bool` lets (no refinement), `if` and `return`; every branch ends in `return`
     (an `i64` function may branch too, R-6-2b). Expressions are literals, names, operators, `a[i]`, and calls of
-    `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` and `str_cmp` (R-6-2c) and other functions that follow
+    `len`, the bit builtins, `load_be`, `load_le`, `utf8_valid`, `string_eq` and `str_cmp` (R-6-2c), string literals,
+    `div_euclid` / `rem_euclid` (R-6-2e), integer casts (R-6p-5f), value `if` (R-6w-10) and other functions that follow
     these rules (no recursion: a cycle is `type/call_in_contract`).
   - Lets are substituted into their uses and early returns become `&&`/`||`, so the result is one contract
     expression placed at the call (its diagnostics point at the call). It is at most 4096 nodes.
@@ -269,8 +271,9 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     bit builtin (`band`, `bor`, `bxor`, `wrapping_shl`, `ushr`, `wrapping_add`, `wrapping_mul`) gets no such fact,
     because it would bring bit-vector terms into every later query of the caller; give it an explicit `ensures`
     instead. `bool` functions always get it. A function that cannot be expanded keeps only its written `ensures`.
-  - R-6-1 The body fact crosses modules: a `pub fn` with no `requires` in another module gives the same fact at a
-    call in the caller's module. A callee with a `requires` (or any other rule above broken) gives none, so a fact
+  - R-6-1 The body fact crosses modules: a `pub fn` in another module gives the same fact at a
+    call in the caller's module (since R-6-2e also when it has a `requires`, which the call proves first). A callee
+    that breaks any other rule above gives none, so a fact
     that only the body proves fails at the call (`verify/assert` for an `assert`). An `opaque fn` (section 6o) gives
     none either. Tests: [accept](tests/spec/r6_1_body_facts/root.pruv),
     [reject](tests/spec/r6_1_body_facts_requires/root.pruv).
@@ -327,6 +330,24 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [llvm run-time requires](tests/spec/r6_2bcd_runtime_requires.pruv),
     [quantified string_eq](tests/spec/r6_2c_runtime_string_eq.pruv),
     [accept](tests/spec/r6_2d_vec_text_len.pruv), [wrong ensures](tests/spec/r6_2d_vec_text_len_wrong.pruv).
+  - R-6-2e **Literals, callee requires and Euclidean operations in expanded bodies** (GAPFIX-14b S1a/S1c, 2026-12-09;
+    LGCF-F3, LMAPIY-G2). A string literal in an expanded body (or a pred) is the same constant byte term a literal
+    written in the contract gets, so `pred fn is_a(s: str) -> bool { return string_eq(s, "a"); }` expands. A function
+    with `requires R` expands as `if R { body } else { <undefined> }`: at each application `R` at the arguments,
+    under the application's guard, is a `verify/contract_domain` obligation (like `is_some` before `some_val`), and it
+    stays one even when the body folds to a constant. With `--no-verify` a host-entry run-time check that reaches the
+    application outside `R` stops with `pruv: requires undefined` (exit 101) on both back ends. A code call proves `R`
+    first, so it gets the body fact too (R-6-1); when the template gives none (a struct parameter), a read observer
+    keeps its earlier exact-read fact. `div_euclid(a, b)` / `rem_euclid(a, b)` in a contract or an expanded body are the
+    exact Euclidean operations on contract integers (the z3 integer `div` / `mod`, equal to Rust's for every sign of
+    `b`); their one domain fact is `b != 0` (`verify/contract_domain`), and run-time requires evaluate them in i128
+    with the same zero-divisor stop. Tests: [string literal](tests/spec/g14b_1a_pred_str_literal.pruv),
+    [callee requires](tests/spec/g14b_1c_callee_requires.pruv),
+    [callee requires unproved](tests/spec/g14b_1c_callee_requires_unproved.pruv),
+    [requires kept](tests/spec/g14b_1c_requires_kept_forall.pruv), [rem_euclid](tests/spec/g14b_1c_rem_euclid.pruv),
+    [zero divisor](tests/spec/g14b_1c_euclid_zero_divisor.pruv), [in a contract](tests/spec/r6p_5c_in_contract.pruv),
+    [pred body](tests/spec/r6p_5c_pred_body.pruv), [runtime Euclidean](tests/runtime/g14b_rt_euclid_requires.pruv),
+    [runtime callee requires](tests/runtime/g14b_rt_callee_requires.pruv).
   - R-6-3 **Quantifier triggers** (L3 R03D, G3): `forall i in lo..hi trigger t1, ..., tn: e` (and `exists`) names the
     terms that let the verifier use the quantified fact: the verifier instantiates it only for an `i` where all of
     `t1..tn` appear as terms (one multi-pattern). Each `t` is an array read `a[x]` that mentions `i`. Triggers never
@@ -4905,8 +4926,9 @@ read by the checker, the verifier and both backends.
   `x` of any scalar integer type (`as` stays reserved). A widening cast (every value of the source type is a value of
   the target: `u8` to `u16`/`i64`, `u16` to `i64`, or the same type) always succeeds and the verifier knows
   `result == x`. A narrowing cast (`i64` to `u8`/`u16`, `u16` to `u8`) must be proven in range: the verifier proves
-  `min <= x <= max` of the target type (`verify/cast_range`), and nothing wraps or saturates. In a contract only
-  widening casts are allowed (a narrowing cast there is `type/cast_range`); write ranges with `i64(..)`. Code: proven
+  `min <= x <= max` of the target type (`verify/cast_range`), and nothing wraps or saturates. In a contract a
+  narrowing cast keeps the value and needs the same range as a domain fact (R-6p-5f; it was `type/cast_range`
+  before 2026-12-09). Code: proven
   narrowing is `x as u8` in Rust and `trunc` in LLVM; with `--no-verify` an out-of-range value stops the program with
   `pruv: arithmetic error: cast out of range` (exit 101). Tests: [accept](tests/spec/r6p_2_accept.pruv),
   [reject](tests/spec/r6p_2_reject.pruv), [contract](tests/spec/r6p_2_reject_contract.pruv).
@@ -4946,7 +4968,7 @@ read by the checker, the verifier and both backends.
   accepted where the context type is `u64`/`usize`, `i64(x)` of such a value must be proven `<= i64::MAX`
   (`verify/cast_range`), and `print` writes it unsigned. A contract may also cast between two 64-bit types
   (`i64`, `u64`, `usize`, `isize`), since contract values are unbounded integers and nothing is truncated; other
-  narrowing casts in a contract stay `type/cast_range`. Signed `/` and `%` need a proven non-negative dividend and a
+  narrowing casts in a contract follow R-6p-5f. Signed `/` and `%` need a proven non-negative dividend and a
   positive divisor (`verify/div`), so Pruv never depends on truncating versus flooring division. Unary `-`, `!`,
   bitwise operators and shifts on any width other than `i64` and `u64` (R-6p-20) stay `type/small_int_op`. **Indexes:** an array index
   (`a[i]` read or write on `[i64]`, `[u8]`, `[u16]` or `[bool]`) may be `i64` or any unsigned width
@@ -5006,14 +5028,26 @@ read by the checker, the verifier and both backends.
   must_reject `r6p_5e_i32_index`, `r6p_5e_mix_code`, `r6p_5e_len_i64_mix`, `r6p_5e_push_char_high`,
   `r6p_5e_contract_arith`, `r6p_5e_oob`, `r6p_5e_vec_get_oob`, `r6p_5e_str_contract_oob`,
   `r6p_5e_vec_contract_oob`, `r6p_5e_len_mul`, `r6p_5e_len_rem`.
+- R-6p-5f **Narrowing casts in contracts (GAPFIX-14b S1f, 2026-12-09; LMAPSD-G1, LMAPPZ-S1).** `u8(e)`,
+  `u16(e)`, `i32(e)` and the other narrowing casts may appear in a contract and in an expanded body. The cast keeps
+  the value (contract integers are unbounded); its domain is `min <= e <= max` of the target, a
+  `verify/contract_domain` obligation under the cast's guard (so an unreached cast behind a false antecedent needs
+  nothing, and `u8(x) == u8(x)` still needs the range). An expanded function may take a parameter of any scalar
+  integer width (`fn sep(b: u8)`), so a contract calls the same helper the code calls with an explicit `u8(..)`
+  (no `i64` twin). Run-time requires check the range in i128 on both back ends and stop with
+  `pruv: requires undefined: u8 cast outside its range` (exit 101) under `--no-verify`. The 64-bit pairs keep
+  R-6p-5. Tests: [accept](tests/spec/g14b_1f_contract_narrow_cast.pruv),
+  [unreached](tests/spec/g14b_1f_cast_guarded_ok.pruv), [out of range](tests/spec/g14b_1f_narrow_cast_out.pruv),
+  [contract](tests/spec/r6p_2_reject_contract.pruv), [runtime](tests/runtime/g14b_rt_narrow_cast_requires.pruv),
+  must_reject `g14b_1f_cast_unbounded`.
 - R-6p-5c **Euclidean division `div_euclid` / `rem_euclid` (SD-LANG-1, 2026-12-01).** `div_euclid(a, b)` and
   `rem_euclid(a, b)` take two `i64` operands and return `i64`, with Rust's `i64::div_euclid` / `i64::rem_euclid`
   meaning: `a == b * q + r` with `0 <= r < |b|`. The proof obligation (code `verify/div`, message "divisor != 0 and
   not i64::MIN / -1", fix text "prove divisor != 0 and not (dividend == i64::MIN && divisor == -1)" since SD-LANG-2; before it
   repeated the plain `/` text "divisor > 0 and dividend >= 0") is that `b != 0` and not `a == i64::MIN && b == -1`; the verifier's integer `div` / `mod` are
   the same Euclidean operations, so the result is exact (for example `rem_euclid(z, 146097)` is in `0..146097`).
-  They are code only: in a contract they are `type/effect_in_contract`, and in a `pred` body (or another
-  function expanded in a contract) `type/pred_signature`; other operand types are
+  In a contract and in a `pred` body (or another function expanded in a contract) they follow R-6-2e (until
+  2026-12-09 they were `type/effect_in_contract` and `type/pred_signature` there); other operand types are
   `type/type_mismatch`; the names are reserved (`type/reserved`). The Rust backend prints `i64::div_euclid(a, b)`
   (with `--no-verify`, `i64::checked_div_euclid` and a panic outside the domain); the LLVM backend rounds
   `sdiv` / `srem` to the Euclidean result and checks the domain first with `--no-verify`. The `verify/div` fix text
@@ -6437,9 +6471,7 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   strings, collections, extended structs and tuples with an owned component) every arm is a new value: a call (not one whose
   result borrows an argument through `from` or `ref`), a literal, a constructor or a bare `move x` (`type/value_branch_owned`; write `move x` or `copy(x)`); a `move x` arm
   stands only where the result is consumed (a `let`, a `return`, an owned argument), and a string literal arm makes a
-  `String`, so the function needs `! alloc`. A value `if` in a contract is `type/value_branch_context` (write the
-  cases with `==>`), and a function whose body uses a value `if` is not expanded in a contract
-  (`type/call_in_contract`; write the body with statement `if`s). `else if let` is not a value arm.
+  `String`, so the function needs `! alloc`. A value `if` in a contract is R-6w-10. `else if let` is not a value arm.
 - R-6w-3 **Proof and ownership.** The verifier evaluates each arm under its path condition: an arm's obligations
   (an index, a division, a callee's `requires`) and a callee's `ensures` hold only when the arm is chosen, and the
   result is `ite(c, v1, v2)`. A value moved in one arm is maybe-moved after the `if` (`type/foreign_move` on a later
@@ -6547,6 +6579,19 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   arms of a `vec_get::<String>` element view and a literal join ([runtime](tests/runtime/g14a_1c_audit_views.pruv));
   a `[u8]` view `if` of a `vec_get::<ref [u8]>` element and a parameter, an arm condition that allocates, and a local
   named `vif` ([runtime, both backends](tests/runtime/g14a_2d_audit2.pruv)).
+- R-6w-10 **Value `if` in contracts (GAPFIX-14b S2/S1b, 2026-12-09).** A value `if` whose type is an integer, `bool`
+  or `f64` may stand in a `requires`, `ensures`, `invariant`, `assert`, `decreases` and in a pred or expanded function
+  body (hand `if flag { a } else { b }`; it replaces the split `c ==> result == a`, `!c ==> result == b`). It means
+  `ite(c, e1, e2)`; the domain of an arm (an index, `some_val`, a division, a callee's `requires`) is needed only on
+  its own path: `dom(c) && (c ==> dom(e1)) && (!c ==> dom(e2))`, also for the `if` chains an expanded function
+  folds to (`verify/contract_domain` otherwise). A value `if` of any other type in a contract (an `Option`, a
+  record, a string) is `type/value_branch_context`; a value `match` in a contract stays `type/value_branch_context`
+  (write an `if is_variant(..)` chain). Run-time `requires` evaluate only the chosen arm on both back ends.
+  Tests: [accept](tests/spec/g14b_2_value_if_contract.pruv), [wrong arm](tests/spec/g14b_2_value_if_wrong.pruv),
+  [unguarded `some_val`](tests/spec/g14b_2_value_if_some_unguarded.pruv), [Option type](tests/spec/g14b_2_value_if_option.pruv),
+  [guarded arm domain](tests/spec/g14b_1b_value_if_arm_domain.pruv), [arm meaning](tests/spec/g14b_1b_value_if_arm_wrong.pruv),
+  [nested arms](tests/spec/g14b_1b_nested_arm_domain.pruv), [unguarded call argument](tests/spec/g14b_1b_call_arg_domain.pruv),
+  [runtime, both backends](tests/runtime/g14b_rt_value_if_requires.pruv), [Option type, must_reject](tests/must_reject/p9_if_contract.pruv).
 
 ## 6x. Methods (P9b)
 ```

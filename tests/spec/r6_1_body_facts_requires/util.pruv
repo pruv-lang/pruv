@@ -1,4 +1,9 @@
-// with a requires clause the body is not expanded at the call site; only ensures speak for it
+// a body that does not expand (a mutable local) gives no fact at the call site; only ensures speak for it
+// (GAPFIX-14b: a `requires` alone no longer stops the fact, R-6-2e)
 pub fn five(x: i64) -> i64
   requires x >= 0
-{ return 5; }
+{
+  let mut r: i64 = 0;
+  r = 5;
+  return r;
+}

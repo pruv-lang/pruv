@@ -1,0 +1,8 @@
+// spec: R-6w-10 reject
+// GAPFIX-14b: a value `if` in ensures means exactly its arms
+fn pick(flag: bool, a: i64, b: i64) -> i64
+  ensures result == if flag { a } else { b }
+{
+  if flag { return b; }
+  return b;
+}

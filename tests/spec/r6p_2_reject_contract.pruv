@@ -1,4 +1,5 @@
-// spec: R-6p-2 reject
+// spec: R-6p-5f reject
+// A narrowing cast in a contract needs 0 <= x <= 255 (verify/contract_domain; type/cast_range before GAPFIX-14b)
 fn f(x: i64) -> i64
   requires u8(x) == 1
 {
