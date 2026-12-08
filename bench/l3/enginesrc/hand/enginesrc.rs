@@ -149,16 +149,7 @@ pub fn unset_or(value: &str, fallback: &str, win: bool) -> bool {
 // ---------------------------------------------------------------- npm (NPM_PACKAGES 65, npmRoot 118)
 // engine codes in NPM_PACKAGES order: 0 claude, 1 codex, 2 grok, 3 opencode, 4 agy, 5 qwen, 6 kiro, 7 gemini,
 // 8 copilot, 9 cursor (any other code has no package)
-// the codes with a package (NPM_PACKAGES `name` not empty) and those whose package has a scope
-fn npm_package(engine: i64) -> bool {
-    engine == 0 || engine == 1 || engine == 2 || engine == 3 || engine == 5 || engine == 7 || engine == 8
-}
-
-fn npm_scoped(engine: i64) -> bool {
-    engine == 0 || engine == 1 || engine == 2 || engine == 5 || engine == 7 || engine == 8
-}
-
-// NPM_PACKAGES[engine].scope for a scoped code
+// NPM_PACKAGES[engine].scope ("" for opencode and the codes with no package)
 fn npm_scope(engine: i64) -> &'static str {
     if engine == 0 {
         return "@anthropic-ai";
@@ -170,11 +161,13 @@ fn npm_scope(engine: i64) -> &'static str {
         return "@qwen-code";
     } else if engine == 7 {
         return "@google";
+    } else if engine == 8 {
+        return "@github";
     }
-    "@github"
+    ""
 }
 
-// NPM_PACKAGES[engine].name for a code with a package
+// NPM_PACKAGES[engine].name ("" for a code with no package)
 fn npm_name(engine: i64) -> &'static str {
     if engine == 0 {
         return "claude-code";
@@ -188,8 +181,10 @@ fn npm_name(engine: i64) -> &'static str {
         return "qwen-code";
     } else if engine == 7 {
         return "gemini-cli";
+    } else if engine == 8 {
+        return "copilot";
     }
-    "copilot"
+    ""
 }
 
 pub struct NpmRoot {
@@ -200,14 +195,14 @@ pub struct NpmRoot {
 
 // the outermost `/node_modules/<scope>/<name>` that ends the text or a part; root and modules sliced from `real`
 fn npm_root(real: &str, engine: i64, win: bool) -> NpmRoot {
-    if !npm_package(engine) {
+    let name = npm_name(engine);
+    if name.is_empty() {
         return NpmRoot { has: false, root: String::new(), modules: String::new() };
     }
-    let name = npm_name(engine);
+    let scope = npm_scope(engine);
     let mut needle = String::with_capacity(30 + name.len());
     needle.push_str("/node_modules/");
-    if npm_scoped(engine) {
-        let scope = npm_scope(engine);
+    if !scope.is_empty() {
         needle.push_str(scope);
         needle.push('/');
     }

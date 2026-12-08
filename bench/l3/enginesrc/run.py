@@ -441,6 +441,7 @@ MUTANTS = [
     ('contains_fold', 'return find(hay, needle, 0, false, true) >= 0;', 'return find(hay, needle, 0, false, win) >= 0;'),
     ('unset_blank', 'return hi == lo || same(', 'return same('),
     ('npm_scope', 'return "@xai-official";', 'return "@xai";'),
+    ('npm_scope_empty', 'if len(scope) > 0 {', 'if len(scope) >= 0 {'),
     ('npm_slash', 'needle = string_push_char(move needle, 47);\n  }\n  needle = string_push_str(move needle, name);',
      'needle = string_push_char(move needle, 92);\n  }\n  needle = string_push_str(move needle, name);'),
     ('npm_end', 'if end == len(real) || key(real[end], win, win) == 47 {', 'if end == len(real) {'),
