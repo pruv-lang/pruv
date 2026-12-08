@@ -1,0 +1,12 @@
+// GAPFIX-14c stage D (LMAPQS-G4, LMAPUL-G1): `Result<String, E>` entry results with a unit-struct or fieldless-enum E
+pub struct TooLarge {}
+pub enum NameErr { Empty, Bad }
+pub fn build(n: i64) -> Result<String, TooLarge> ! alloc { if n > 0 { return Ok::<String, TooLarge>(string_from("ok")); } return Err::<String, TooLarge>(TooLarge {}); }
+pub fn account_folder(s: str) -> Result<String, NameErr> ! alloc {
+  if len(s) == 0 { return Err::<String, NameErr>(NameErr::Empty); }
+  if string_eq(s, "..") { return Err::<String, NameErr>(NameErr::Bad); }
+  return Ok::<String, NameErr>(string_from(s));
+}
+// an error enum named `Copy` does not shadow the trait bound inside the LLVM bindings helpers
+pub enum Copy { Z, A }
+pub fn copied(n: i64) -> Result<String, Copy> ! alloc { if n > 0 { return Ok::<String, Copy>(string_from("c")); } return Err::<String, Copy>(Copy::A); }

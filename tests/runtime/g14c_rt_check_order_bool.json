@@ -1,0 +1,1 @@
+{"backends": ["llvm"], "exit": 101, "stderr_contains": "bool 0..=1", "stderr_absent": "UTF-8"}

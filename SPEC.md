@@ -2321,7 +2321,9 @@ fn tree_count(t: Tree) -> i64
   functions), Rust first checks `len(P) + len(s) <= 2^40` and otherwise fails as a foreign `requires`
   violation. The verifier proves the new length is at most 2^40 and sets it to
   `len(old P) + len(s)`, keeps the old prefix and makes the suffix equal to `s`, preserving sibling
-  fields. LLVM rejects it as `codegen/unsupported_type`. Tests:
+  fields. LLVM (GAPFIX-14c E, LMAPJY-G1) lowers it to one reserve to `len(P) + len(s)` (amortized like Rust's
+  `reserve`; the same 2^40 check first when unverified), one `memcpy` when the slice slots have the Vec slot width (a
+  narrow-stored `[i64]` widens element by element) and the length store. Tests:
   [accept](tests/spec/r6e_18_vec_extend.pruv), [reject element type](tests/spec/r6e_18_extend_string.pruv),
   [reject borrowed vector](tests/spec/r6e_18_extend_borrowed.pruv),
   [run-time length check](tests/spec/r6e_18_extend_guard.pruv).
@@ -2609,9 +2611,17 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   error stays `type/entry_signature`; an array or `Vec` error is `type/result_error_type` as for any `Result`). The Rust
   entry returns the value as is (`pub fn e(..) -> ::std::option::Option<::std::string::String>`), so the host owns
   the moved-out string without a copy; its length is trusted like an R-6p-8 `String` result. Parameters of these
-  types stay `type/entry_signature`, except a read `Option<String>` parameter (R-6f-15). LLVM and `--rust-bindings` reject the entry with `codegen/unsupported_type`
-  (no C ABI yet). Tests: [runtime](tests/spec/r6f_8_string_results.pruv), [LLVM](tests/spec/r6f_8_llvm.pruv),
-  [String error](tests/spec/r6f_8_string_error.pruv).
+  types stay `type/entry_signature`, except a read `Option<String>` parameter (R-6f-15). On LLVM (L-LG11) `Option<String>` and
+  `Result<String, E>` cross as a tagged descriptor `{ tag, pruv_owned_v1, err }` (32 / 40 bytes) when `E` is `i64`,
+  a unit struct (error word 0) or a fieldless enum (error word = variant index in declaration order; the binding
+  rebuilds the variant with an explicit `match` on `Err` only) (GAPFIX-14c D, LMAPQS-G4, LMAPUL-G1);
+  `Result<Option<String>, E>` (48 bytes) needs `E = i64`. Other errors (payload enums, records with fields, generic
+  unit structs and generic enums, on `--emit ll` and `--emit obj` alike) and a `raw_entries = "c"` program on either
+  back end reject the entry with `codegen/unsupported_type`
+  ([generic unit error](tests/must_reject/g14c_d_generic_unit_error.pruv),
+  [raw_entries c](tests/must_reject/g14c_d_raw_c_result_string.pruv)). Tests: [runtime](tests/spec/r6f_8_string_results.pruv), [LLVM](tests/spec/r6f_8_llvm.pruv),
+  [String error](tests/spec/r6f_8_string_error.pruv),
+  [unit / enum error on LLVM](tests/runtime/g14c_rt_result_string_err.pruv).
 - R-6f-9 **`Vec<String>` entry parameters (LGAP-ENTRY LG-13, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `words: Vec<String>` (Rust `&::std::vec::Vec<::std::string::String>`) or `take words: Vec<String>`
   (Rust `::std::vec::Vec<::std::string::String>`, moved into the body without a copy). Like R-6p-8 the entry checks
@@ -2646,7 +2656,10 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   loses its loop: another host entry reached from a bounded one (and the functions it calls) still checks its
   `vec_get` reads, but keeps its own loop unless its own walk passes, since the host may call it directly
   ([LLVM bounded](tests/spec/lgllvmdebt3_bounded_elem.pruv), [over the bound](tests/spec/lgllvmdebt3_bounded_elem_fail.pruv),
-  [entry reached from a bounded one](tests/spec/lgllvmdebt3_bounded_direct.pruv)). Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
+  [entry reached from a bounded one](tests/spec/lgllvmdebt3_bounded_direct.pruv)). GAPFIX-14c F1: the `__typed`
+  entry of a `take Vec<String>` also drops the per-element `pruv_owned_check_v1`, since the binding builds every
+  element descriptor from a Rust `String` (`[0,0,0]` for capacity 0, the checked copy path above 2^40); it keeps the
+  outer descriptor check, and the C entry keeps both. Tests: [runtime](tests/spec/r6f_9_vec_string_param.pruv),
   [LLVM runtime](tests/spec/r6f_9_llvm_vec_string_param.pruv), [LLVM mixed](tests/spec/r6f_9_llvm_vec_string_mixed.pruv), [LLVM tuple](tests/spec/r6f_9_llvm_vec_string_tuple.pruv),
   [LLVM take](tests/spec/r6f_9_llvm.pruv), [LLVM inout](tests/spec/r6f_9_llvm_inout.pruv).
   When these forms do not cover a read or taken `Vec<String>` beside an R-6p-14 record vector, an R-6p-21
@@ -5324,8 +5337,19 @@ read by the checker, the verifier and both backends.
   vector it validates the outer descriptor and the initialized elements, including String descriptors and UTF-8,
   before inspecting the next argument. One R-6p-21 overlap sweep follows all representation checks.
   A failing requires after handoff releases each taken vector's initialized owned fields and then its outer buffer.
-  `--owned-header PATH` emits the C11 layout and a per-record inline free function.
-  Tests: [narrow field layout](tests/spec/r6p_14_struct_vec.pruv), [empty result](tests/spec/r6f_1_llvm_entry.pruv), [C caller](tests/abi/winci/c_caller_p12g_svec.c), [entries](tests/abi/winci/src/p12g_svec.pruv),
+  `--owned-header PATH` emits the C11 layout and a per-record inline free function, and
+  `#define PRUV_LAYOUT 1` (the declaration-order raw layout). `--abi-manifest PATH` (ll or obj output, GAPFIX-14c G)
+  writes one JSON object: `raw_layout` (the same number) and, per host entry, `symbol` / `prototype` of the raw C entry,
+  `typed_symbol` / `typed_prototype` of the `__typed` twin (null when absent; f64 entries have only the raw symbol and
+  relaxed `Vec<String>` entries only the twin), `typed_caller: "rust_bindings"` (the twin skips the checks the generated
+  bindings guarantee, so C callers use the raw symbol), the params (name, `read` / `take` / `inout`, type) and the
+  result (type, kind `owned` / `static` / `borrowed` / `value`, the `from` params, and `release: "pruv_owned_free_v1"`
+  for owned results). The prototypes are read from the emitted IR; an entry `<name>` pairs with the symbols
+  `pruv_abi_<name>` and `pruv_abi_<name>__typed` exactly ([method named typed](tests/runtime/g14c_rt_abi_manifest_method.pruv)).
+  The `--owned-header` and `--abi-manifest` paths differ from every output, the input, the `--manifest` file and
+  `<out>.foreign.json` (usage error). The generated bindings print a `pruv__adopt_*`
+  helper only when a wrapper or method of the same text calls it (GAPFIX7B-N6).
+  Tests: [manifest](tests/runtime/g14c_rt_abi_manifest.pruv), [narrow field layout](tests/spec/r6p_14_struct_vec.pruv), [empty result](tests/spec/r6f_1_llvm_entry.pruv), [C caller](tests/abi/winci/c_caller_p12g_svec.c), [entries](tests/abi/winci/src/p12g_svec.pruv),
   [Rust caller, failure order and allocation counts](tests/abi/check_owned_struct_vec.py),
   [nested record vector](tests/spec/r6p_9_owned_vec.pruv), [invariant element](tests/must_reject/r6p_8_vec_invariant.pruv),
   [inout vector](tests/must_reject/r6p_8_vec_inout.pruv), [inout record vector](tests/must_reject/r6p_14_struct_vec_inout.pruv),

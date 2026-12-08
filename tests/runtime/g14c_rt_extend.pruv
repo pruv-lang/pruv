@@ -1,0 +1,23 @@
+// GAPFIX-14c stage E (LMAPJY-G1): vec_extend_from_slice on rs/llvm (hand `o.extend_from_slice(a)`): growth to
+// len + len(a) in one step (spare room too small, empty Vec + 5), bool slots, negative and large i64, empty slices
+pub fn joined(a: [i64], b: [i64]) -> Vec<i64> ! alloc requires len(a) <= 1000 && len(b) <= 1000 {
+  let mut o: Vec<i64> = vec_new::<i64>();
+  vec_extend_from_slice::<i64>(inout o, a);
+  vec_extend_from_slice::<i64>(inout o, b);
+  return move o;
+}
+pub fn after_three(b: [i64]) -> Vec<i64> ! alloc requires len(b) <= 1000 {
+  let mut o: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout o, 4);
+  o = vec_push::<i64>(move o, 10);
+  o = vec_push::<i64>(move o, 20);
+  o = vec_push::<i64>(move o, 30);
+  vec_extend_from_slice::<i64>(inout o, b);
+  return move o;
+}
+pub fn flags(a: [bool], b: [bool]) -> Vec<bool> ! alloc requires len(a) <= 1000 && len(b) <= 1000 {
+  let mut o: Vec<bool> = vec_new::<bool>();
+  vec_extend_from_slice::<bool>(inout o, a);
+  vec_extend_from_slice::<bool>(inout o, b);
+  return move o;
+}

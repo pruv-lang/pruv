@@ -1,8 +1,9 @@
 // spec: R-6f-8 reject
-// The LLVM backend has a C ABI for owned String sums with an i64 error only: an enum error stays rejected.
-pub enum Why { Empty, Long }
+// The LLVM backend has a C ABI for owned String sums whose error is i64, a unit struct or a fieldless enum
+// (GAPFIX-14c D): an error with a payload stays rejected.
+pub enum Why { Empty(n: i64), Long }
 pub fn first(s: str) -> Result<String, Why> ! alloc {
-  if len(s) == 0 { return Err(Why::Empty); }
+  if len(s) == 0 { return Err(Why::Empty(0)); }
   let mut o: String = string_new();
   o = string_push_str(move o, s);
   return Ok(move o);

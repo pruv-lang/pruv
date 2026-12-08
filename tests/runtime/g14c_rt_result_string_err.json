@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["Some(\"ok\") true", "err Empty", "err Bad", "ok acct", "Some(\"c\") Some(A)"]}

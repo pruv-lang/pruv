@@ -1829,11 +1829,40 @@ pub fn has_ext_sig(f: &Function, tt: &TypeTable) -> bool {
 
 /// L-LG11: an entry result with an owned String in the Some / Ok slot leaves through the out pointer as a tagged
 /// descriptor; the value is the C size in bytes (tag words, the R-6p-13 String descriptor, the i64 error word).
-pub(crate) fn host_string_sum(t: &str) -> Option<usize> {
+pub(crate) fn host_string_sum(tt: &TypeTable, t: &str) -> Option<usize> {
     // R-6f-23 (GAPFIX-11): an `Option<Vec<T>>` result uses the same 32-byte tagged descriptor (tag word, descriptor)
     if t == "option<string>" || host_opt_vec_ret(t) || option_record_vec_element(t).is_some() { return Some(32); }
-    if !t.starts_with("result<") || g_error(t) != "i64" { return None; }
-    match g_arg(t) { "string" => Some(40), "option<string>" => Some(48), _ => None }
+    if !t.starts_with("result<") { return None; }
+    match (g_arg(t), sum_error_word(tt, g_error(t))) {
+        ("string", Some(_)) => Some(40),
+        ("option<string>", Some(ErrWord::I64)) => Some(48),
+        _ => None,
+    }
+}
+
+/// GAPFIX-14c D: how the error of a tagged String result fills its i64 error word.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum ErrWord {
+    I64,
+    /// a unit struct: the word is 0
+    Unit,
+    /// a fieldless enum: the word is the variant index in declaration order
+    Tag,
+}
+
+/// GAPFIX-14c D (LMAPQS-G4, LMAPUL-G1): the error type of a 40-byte `Result<String, E>` entry result is i64, a unit
+/// struct or a fieldless enum; anything else (payload enums, records with fields) has no error word.
+pub(crate) fn sum_error_word(tt: &TypeTable, e: &str) -> Option<ErrWord> {
+    if e == "i64" { return Some(ErrWord::I64); }
+    match tt.decl(e)? {
+        // a generic instance (G3 name) is refused like a generic enum, so `--emit ll` (after specialization) and
+        // `--emit obj` (before) agree
+        TypeDecl::Struct(s) if s.fields.is_empty() && s.tparams.is_empty() && s.host.is_none()
+            && !e.starts_with(G3_TYPE_PREFIX) => Some(ErrWord::Unit),
+        TypeDecl::Enum(en) if !en.borrowing && en.tparams.is_empty() && !e.starts_with(G3_TYPE_PREFIX)
+            && en.variants.iter().all(|v| v.fields.is_empty()) => Some(ErrWord::Tag),
+        _ => None,
+    }
 }
 
 /// The checker validates the nominal element against the R-6p-21 record table.
@@ -1849,7 +1878,7 @@ pub(crate) fn host_opt_vec_ret(t: &str) -> bool {
 
 /// L-LG11: the result is `Result<Option<String>, i64>` (the Some flag word sits before the descriptor).
 pub(crate) fn host_string_sum_nested(t: &str) -> bool {
-    host_string_sum(t) == Some(48)
+    t.starts_with("result<") && g_error(t) == "i64" && g_arg(t) == "option<string>"
 }
 
 /// L-LG13: a read or `take` Vec<String> entry parameter crosses as an R-6p-13 descriptor of String descriptors. The
@@ -1986,7 +2015,7 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
 }
 
 pub fn host_unsupported_ext(f: &Function, tt: &TypeTable) -> bool {
-    (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(&f.ret).is_none()) || f.params.iter().any(|p|
+    (is_ext_t(tt, &f.ret) && f.ret != "result<vec<i64>>" && host_record_result(tt, &f.ret).is_none() && !host_owned_result_record(tt, &f.ret) && !host_descriptor(tt, &f.ret) && !host_vec_string_ret(f) && host_enum(tt, &f.ret).is_none() && host_tuple(tt, &f.ret).is_none() && host_string_sum(tt, &f.ret).is_none()) || f.params.iter().any(|p|
         (p.mode_pos.is_some() && host_record(tt, &p.ty).is_some_and(expanded_host_record)) ||
         is_ext_t(tt, &p.ty) && sealed_record(tt, &p.ty).is_none() && !host_descriptor(tt, &p.ty) && host_state(tt, p).is_none() && host_record_param(tt, p).is_none() && host_enum(tt, &p.ty).is_none() && host_tuple(tt, &p.ty).is_none() && !host_vec_string(f, p) && !mixed_vec_string(tt, f, p) && !host_opt_u16(f, p) && !host_opt_string(f, p) && !host_opt_vec_param(p) && host_map_param(f, p).is_none())
 }
@@ -9909,7 +9938,7 @@ impl<'a> FnGen<'a> {
     }
 
     fn native_vec_call(&mut self, e: &Call, elem: &str, owned: bool) -> R<V> {
-        if elem == VIEW_ELEM || e.name == "vec_reserve" || (vec_scalar(elem) && e.name == "vec_clear") {
+        if elem == VIEW_ELEM || e.name == "vec_reserve" || e.name == "vec_extend_from_slice" || (vec_scalar(elem) && e.name == "vec_clear") {
             if let Some(v) = self.view_list_call(e, elem, owned)? {
                 return Ok(v);
             }
@@ -10359,6 +10388,84 @@ impl<'a> FnGen<'a> {
                 self.ins(format!("store {ARR} {b}, ptr {p}"))?;
                 self.br(&done)?;
                 self.place(&done);
+                Ok(Some(V::unit()))
+            }
+            "vec_extend_from_slice" if matches!(elem, "i64" | "bool") => {
+                // GAPFIX-14c E (LMAPJY-G1): hand `o.extend_from_slice(a)`: one reserve to len + len(a) (the 2^40 bound
+                // checked before any growth or copy), one memcpy when the slice slots have the Vec slot width (a
+                // narrow-stored [i64] widens element by element), then the length. The checker keeps `o` and `a`
+                // disjoint, and the slice is read before the Vec header so a grown buffer never moves it.
+                let s = self.ev(arg(&e.args, 1)?, false)?;
+                let s = self.scalar_vec_view(s)?;
+                let p = self.inout_place_ptr(&place(e)?)?;
+                let slot = if elem == "bool" { 1usize } else { 8 };
+                let src = buffer_size(&s);
+                if elem == "bool" && src != 1 { return Err("llvmgen: vec_extend_from_slice of a packed bool slice".into()); }
+                let value = self.op(format!("load {ARR}, ptr {p}"))?;
+                let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
+                let len = self.op(format!("extractvalue {ARR} {value}, 1"))?;
+                let cap = self.op(format!("extractvalue {ARR} {value}, 2"))?;
+                if !self.verified {
+                    // LG7-B4: checked exactly when unverified (verified code proves the bound)
+                    let room = self.op(format!("sub i64 {}, {len}", 1u64 << 40))?;
+                    let fits = self.op(format!("icmp ule i64 {}, {room}", s.b))?;
+                    self.guard(&fits, Fail::RequiresFreed("vec_extend_from_slice".into(), "len(o) + len(a) <= 2^40".into()), false)?;
+                }
+                let need = self.op(format!("add i64 {len}, {}", s.b))?;
+                let short = self.op(format!("icmp ult i64 {cap}, {need}"))?;
+                let ready = self.cur.clone();
+                let grow = self.label("xgrow");
+                let done = self.label("xgrown");
+                self.condbr(&short, &grow, &done)?;
+                self.place(&grow);
+                // amortized like Rust's reserve: max(need, 2 * cap), within 2^40
+                let double = self.op(format!("mul i64 {cap}, 2"))?;
+                let more = self.op(format!("icmp ugt i64 {double}, {need}"))?;
+                let want = self.op(format!("select i1 {more}, i64 {double}, i64 {need}"))?;
+                let want = self.bounded_capacity(&want)?;
+                let old = self.op(format!("mul i64 {cap}, {slot}"))?;
+                let bytes = self.op(format!("mul i64 {want}, {slot}"))?;
+                let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {slot})"))?;
+                if self.m.track_handoffs {
+                    self.ins(format!("call void @pruv_handoff_update(ptr {data}, ptr {fresh}, i64 {bytes})"))?;
+                }
+                let a = self.op(format!("insertvalue {ARR} {value}, ptr {fresh}, 0"))?;
+                let grown_value = self.op(format!("insertvalue {ARR} {a}, i64 {want}, 2"))?;
+                let grown = self.cur.clone();
+                self.br(&done)?;
+                self.place(&done);
+                let header = self.op(format!("phi {ARR} [ {value}, %{ready} ], [ {grown_value}, %{grown} ]"))?;
+                let base = self.op(format!("extractvalue {ARR} {header}, 0"))?;
+                let off = if slot == 1 { len.clone() } else { self.op(format!("mul i64 {len}, 8"))? };
+                let at = self.op(format!("getelementptr inbounds i8, ptr {base}, i64 {off}"))?;
+                if src == slot {
+                    let n = self.op(format!("mul i64 {}, {slot}", s.b))?;
+                    self.ins(format!("call void @llvm.memcpy.p0.p0.i64(ptr {at}, ptr {}, i64 {n}, i1 false)", s.a))?;
+                } else {
+                    // a narrow-stored [i64] view: widen each element (signed layouts sext, u16 zext)
+                    let w = src * 8;
+                    let ext = if s.layout.starts_with('u') { "zext" } else { "sext" };
+                    let head = self.cur.clone();
+                    let body = self.label("xwide");
+                    let end = self.label("xwide_end");
+                    let any = self.op(format!("icmp ugt i64 {}, 0", s.b))?;
+                    self.condbr(&any, &body, &end)?;
+                    self.place(&body);
+                    let k = self.tmp();
+                    let k1 = self.tmp();
+                    self.ins(format!("{k} = phi i64 [ 0, %{head} ], [ {k1}, %{body} ]"))?;
+                    self.ins(format!("{k1} = add nuw nsw i64 {k}, 1"))?;
+                    let sp = self.op(format!("getelementptr inbounds i{w}, ptr {}, i64 {k}", s.a))?;
+                    let x = self.op(format!("load i{w}, ptr {sp}"))?;
+                    let x = self.op(format!("{ext} i{w} {x} to i64"))?;
+                    let dp = self.op(format!("getelementptr inbounds i64, ptr {at}, i64 {k}"))?;
+                    self.ins(format!("store i64 {x}, ptr {dp}"))?;
+                    let more = self.op(format!("icmp ult i64 {k1}, {}", s.b))?;
+                    self.condbr(&more, &body, &end)?;
+                    self.place(&end);
+                }
+                let fin = self.op(format!("insertvalue {ARR} {header}, i64 {need}, 1"))?;
+                self.ins(format!("store {ARR} {fin}, ptr {p}"))?;
                 Ok(Some(V::unit()))
             }
             "vec_join" => {
@@ -13814,6 +13921,8 @@ pub(crate) fn native_vec_call_elem(c: &Call) -> Option<&str> {
         // SD-LANG-17 (R-6e-32, gap 32b): a native Vec / VecDeque drain (a view list is rejected by the checker)
         "vec_drain" if elem != VIEW_ELEM && ty != "string" => Some(elem),
         "vec_reserve" | "vec_pop" | "vec_join" if elem == VIEW_ELEM => Some(elem),
+        // GAPFIX-14c E (LMAPJY-G1): an i64 / bool Vec extends from a slice natively
+        "vec_extend_from_slice" if matches!(elem, "i64" | "bool") && !native_deque(ty) => Some(elem),
         _ => None,
     }
 }
@@ -14609,7 +14718,7 @@ pub fn g6_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                         "vec_clear" if !c.inst.as_ref().and_then(|i| i.args.first()).is_some_and(|t| g6_scalar(&t.to_key())) => {
                             rust_only.push((c.line, c.col, "vec_clear"));
                         }
-                        "vec_extend_from_slice" => rust_only.push((c.line, c.col, "vec_extend_from_slice")),
+                        "vec_extend_from_slice" if native_vec_call_elem(c).is_none() => rust_only.push((c.line, c.col, "vec_extend_from_slice")),
                         // SD-LANG-17 (R-6e-32b, gap 57): only the native deque layout can transfer its elements.
                         "vec_from_deque" if !funcs.contains_key(c.name.as_str()) => rust_only.push((c.line, c.col, "vec_from_deque")),
                         // SD-LANG-17 (gap 32b): native vectors and deques drain on LLVM; other element kinds stay

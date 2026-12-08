@@ -1,0 +1,5 @@
+// GAPFIX-14c F6 (LGD5-T1): the raw C entry and its `__typed` twin give the same results; the manifest lists the exact
+// pruv_abi_* symbol set (an f64 entry has only the raw symbol)
+pub fn mix(a: i64, b: i64) -> i64 { return wrapping_add(wrapping_mul(a, 3), b); }
+pub fn total(v: [i64]) -> i64 { let mut s: i64 = 0; for x in v { s = wrapping_add(s, x); } return s; }
+pub fn avg(x: f64, y: f64) -> f64 { return (x + y) / 2.0; }

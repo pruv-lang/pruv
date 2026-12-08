@@ -1,0 +1,4 @@
+// spec: R-6f-8 reject
+// GAPFIX-14c D: on the Rust back end `raw_entries = "c"` refuses a `Result<String, E>` entry result (it owns a String)
+pub enum E { A }
+pub fn f(x: i64) -> Result<String, E> ! alloc { return Err(E::A); }

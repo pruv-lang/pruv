@@ -1,0 +1,4 @@
+// spec: R-6f-8 reject
+// GAPFIX-14c D: a generic empty-struct error is refused on --emit ll as on --emit obj (generic enums are refused too)
+pub struct E<T> {}
+pub fn f(x: i64) -> Result<String, E<i64>> ! alloc { return Err::<String, E<i64>>(E::<i64> {}); }

@@ -18,6 +18,7 @@
 pub const SCHEMA_AST: &str = "pruv-ast-v1";
 
 pub mod abi;
+pub mod abi_manifest;
 pub mod ast;
 pub mod closures;
 mod borrowed;

@@ -1,0 +1,5 @@
+// GAPFIX-14c G: an impl method named `typed` keeps its own manifest entry: raw symbol `C__typed`, twin
+// `C__typed__typed` (the legacy form exports every function)
+struct C { n: i64 }
+impl C { fn typed(self) -> i64 { return self.n; } }
+fn f(k: i64) -> i64 { let c: C = C { n: k }; return c.typed(); }
