@@ -267,7 +267,7 @@ def pane_dict(r, n):
 
 def js_entries(d):
     # Object.entries order: canonical array-index keys ascending, then the other keys in insertion order
-    idx = sorted((k for k in d if k.isdigit() and (k == '0' or not k.startswith('0')) and int(k) < 4294967295), key=int)
+    idx = sorted((k for k in d if k.isascii() and k.isdigit() and (k == '0' or not k.startswith('0')) and int(k) < 4294967295), key=int)
     return [d[k] for k in idx] + [d[k] for k in d if k not in idx]
 
 
