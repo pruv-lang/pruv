@@ -80,11 +80,8 @@ names (every pattern, case mixes, near misses, KD-2 text), effort lists × level
 - Structure: 27 fns in root.pruv and hand, same names in the same order (diff 0).
 - Cases: 4583 on rs/rust and rs/llvm: **0 unexplained differences**. KD-2 judged by spec: 38 on rs/rust (T 2, P 31,
   S 5), 2 on rs/llvm (T).
-- rs/llvm: the fillSlot / fillPreset entries take `Vec<String>` params next to `Vec<i64>` / `str`; the backend refuses
-  them (**LMAPAJ-G1**, LG-LLVM-4 item 1). run.py builds the full root and requires exactly
-  `codegen/unsupported_type: host entry crate::fill_slot_index has owned collections in its signature, which have no C ABI`,
-  then builds the same root with the four entries private and runs the rest (0 unexplained); 3413 S / P cases print
-  `wait`. If the backend starts accepting the full root, run.py fails and says so.
+- rs/llvm: the fillSlot / fillPreset entries (`&[String]` next to `PruvOwned<i64>` / `str`) are entries on both back ends since
+  LMAPAJ-G1 closed; the harness passes the `Vec<i64>` params through `iv()` and every S / P case runs on both (0 unexplained).
 - Mutants (rs/rust): 15/15 — 12 detected by cases, 3 rejected by the verifier (`lower_off`, `app_use_verify`:
   ensures; `effort_mid`: call requires). `use != delegate → no targets` is dead for the four presets (main / off roles
   have no slots), so its mutant was equivalent and was replaced by `second_avoid`.

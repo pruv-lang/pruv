@@ -74,13 +74,8 @@ The cases:
 - **Structure:** 33 fns in root.pruv and in hand, with the same names in the same order (diff 0).
 - **Cases:** 4172 on rs/rust and on rs/llvm, with **0 unexplained differences**. 1204 cases (S 1110, X 94) differ
   between Lair and the spec only by KD-1, and are judged by the spec.
-- **rs/llvm wait:**
-  - `with_patch_paths` takes three `Vec<String>`, and the backend refuses them (**LMAPAJ-G1**, LG-LLVM-4 item 1).
-  - run.py builds the full root and requires exactly this error:
-    `codegen/unsupported_type: host entry crate::with_patch_paths has owned collections in its signature, which have no C ABI`
-  - It then builds the same root with that entry private. The 3746 S / X cases run there (0 unexplained), and the 426
-    W cases print `wait`.
-  - If the backend starts accepting the full root, run.py fails and says so.
+- **rs/llvm:** `with_patch_paths` (three `&[String]` params, a `Vec<String>` result) is an entry on rs/llvm too since LMAPAJ-G1
+  closed, so the 426 W cases run on both back ends (0 unexplained). Earlier runs printed `wait` for them.
   - The summarizeDiff entries (`str, i64` → `Vec<String>` / `Vec<i64>` / i64) and `strip_prefix` all run on rs/llvm.
 - **Mutants (rs/rust):** 19 in total. 15 were detected by cases and 2 were rejected by the verifier (`ws_no_vt` and
   `git_one_space`, both ensures). 2 are equivalent and were kept on purpose (run.py `EQUIVALENT`):
@@ -167,8 +162,8 @@ and the next run did not repeat it. Allocations per round are equal in every lan
 
 ## Gaps and guards
 
-- **LMAPAJ-G1 (rs/llvm):** a `Vec<String>` entry parameter is refused (LG-LLVM-4 item 1). `with_patch_paths` waits on
-  rs/llvm, and the rs/rust cell carries its perf gate.
+- **LMAPAJ-G1 (closed):** a `Vec<String>` entry parameter is accepted on rs/llvm; the W cases run there and the harness
+  has no wait lane.
 - **LMAPAM-P1:** no `Vec` of a String-field record as an entry parameter. Hence `paths` rather than `changes`.
 - **Guards that never trigger at run time**, because the verifier has no facts that would discharge them:
   - `copy_span` copies `s[lo..hi]` only on char boundaries. Every cut sits next to an ASCII byte or at a line end, so
