@@ -1,0 +1,11 @@
+// spec: R-6f-9b accept
+// PERF-14 S2 audit B3: the whole alias passed to a read parameter is followed into the callee, which reads only the
+// outer length, so `s` gets no element walk.
+pub struct R { s: String }
+fn count(xs: Vec<R>) -> usize { return len(xs); }
+pub fn f(take q: Vec<R>) -> usize
+  requires len(q) < 1099511627776
+{
+  let a: Vec<R> = move q;
+  return count(a);
+}

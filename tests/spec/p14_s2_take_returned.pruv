@@ -1,0 +1,22 @@
+// spec: R-6f-9b accept
+// PERF-14 S2 (LMAPUI-P2 scanpage merge_entry): a taken Vec<record> that is moved through the body and returned to the
+// host keeps only the checks of paths the body reads: `dir` is compared by equality only (EqOnly, R-6f-9a), `note` is
+// never read, so neither gets the per-call element walk. The O(1) vector length check stays.
+pub struct E { dir: String, note: String, n: i64 }
+fn same(e: E, dir: str) -> bool {
+  return string_eq(e.dir, dir);
+}
+pub fn merge(take es: Vec<E>, dir: str, n: i64) -> Vec<E> ! alloc
+  requires len(es) < 1099511627776 && 0 <= n && n <= 1000
+{
+  let mut list: Vec<E> = move es;
+  let mut k: usize = 0;
+  while k < len(list) && !same(vec_get::<E>(list, k), dir)
+    invariant k <= len(list)
+    decreases len(list) - k
+  {
+    k = k + 1;
+  }
+  if k < len(list) { return move list; }
+  return vec_push::<E>(move list, E { dir: string_from(dir), note: string_new(), n: n });
+}

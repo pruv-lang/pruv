@@ -8,6 +8,12 @@
 //! (requires / ensures / loop invariant / decreases / assert) other than `len` of a vector root, and on any whole
 //! element use other than a field projection, a match whose binders are all unused, or a pass to a plain read
 //! parameter of a Pruv function (followed into that function; cycles count as read).
+//!
+//! PERF-14 S2 (R-6f-9b classes 2 and the `take` rule), only when `Ctx::ext` (verified, foreign checks not `all`, no user
+//! trusted fn, no trust_callers, no raw_entries): a string field used only as a direct operand of string equality
+//! (`string_eq`) is EqOnly (R-6f-9a: equality does not depend on the bound), so it is not walked; and a
+//! `take` parameter of a host entry is scanned like a read one through one alias `let A = move q;`, where `return A`,
+//! `return vec_push(move A, x)` and `A = vec_push(move A, x)` hand the elements back to the host unread.
 use crate::ast::*;
 use crate::foreign_shim::{walk_expr, walk_stmts, Node};
 use crate::gtype::GType;
@@ -77,18 +83,20 @@ struct Ctx<'a> {
     memo: HashMap<(String, String), Touch>,
     busy: HashSet<(String, String)>,
     proof: HashSet<(String, String)>,
+    /// PERF-14 S2: EqOnly fields and `take` entry parameters (see the module note)
+    ext: bool,
 }
 
 /// The touch of every read user-record / enum / Vec-of-those parameter of the host entries that is not `All`.
-pub(crate) fn entry_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool) -> HashMap<(String, String), Touch> {
-    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new(), proof: proof_read_set(prog) };
+pub(crate) fn entry_touch(prog: &Program, entries: &HashSet<String>, table: &TypeTable, recursive: &dyn Fn(&str) -> bool, ext: bool) -> HashMap<(String, String), Touch> {
+    let mut cx = Ctx { fns: prog.functions.iter().map(|f| (f.name.as_str(), f)).collect(), table, recursive, memo: HashMap::new(), busy: HashSet::new(), proof: proof_read_set(prog), ext };
     let mut out = HashMap::new();
     for f in prog.functions.iter().filter(|f| entries.contains(&f.name)) {
         for p in &f.params {
             if user_root(&cx, &p.ty).is_none() || !reaches_buffer(table, &p.ty, &mut HashSet::new()) {
                 continue;
             }
-            let t = param_touch(&mut cx, &f.name, &p.name);
+            let t = if p.take { take_touch(&mut cx, f, p) } else { param_touch(&mut cx, &f.name, &p.name) };
             if !t.is_all() {
                 out.insert((f.name.clone(), p.name.clone()), t);
             }
@@ -161,7 +169,7 @@ fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
         // a type that reaches no buffer has no walk to drop: nothing to analyse (keeps doubling scalar records linear)
         Some((_, p)) if !reaches_buffer(cx.table, &p.ty, &mut HashSet::new()) => Touch::none(),
         Some((f, p)) => match user_root(cx, &p.ty) {
-            Some((vec, elem)) => scan(cx, f, pname, vec, &elem),
+            Some((vec, elem)) => scan(cx, f, pname, vec, &elem, false),
             None => Touch::All,
         },
         None => Touch::All,
@@ -170,6 +178,69 @@ fn param_touch(cx: &mut Ctx<'_>, fname: &str, pname: &str) -> Touch {
     cx.busy.remove(&key);
     cx.memo.insert(key, t.clone());
     t
+}
+
+/// PERF-14 S2: a `take` parameter of a host entry (never of an internal callee: an internal call's result is not
+/// handed to the host, review B2). Same exclusions as `plain_param` but `take`; a contract on `result` keeps the walk.
+fn take_touch(cx: &mut Ctx<'_>, f: &Function, p: &Param) -> Touch {
+    if !cx.ext || f.foreign.is_some() || f.trusted() || p.mode_pos.is_some() || p.proof_read
+        || cx.proof.contains(&(f.name.clone(), p.name.clone())) || !f.ensures.is_empty() {
+        return Touch::All;
+    }
+    let t = match user_root(cx, &p.ty) {
+        Some((vec, elem)) => scan(cx, f, &p.name, vec, &elem, true),
+        None => Touch::All,
+    };
+    if t.size(TOUCH_CAP) > TOUCH_CAP { Touch::All } else { t }
+}
+
+/// PERF-14 S2: the one alias `A` of `let [mut] A = move q;` (bound once, q not mentioned elsewhere is checked by scan).
+fn take_alias(stmts: &[Stmt], q: &str) -> Option<String> {
+    let mut found: Vec<String> = Vec::new();
+    walk_stmts(stmts, &mut |n| if let Node::Let(l) = n {
+        if !l.ghost && matches!(&l.value, Expr::Move(v) if v.name == q && v.fields.is_empty()) {
+            found.push(l.name.clone());
+        }
+    });
+    (found.len() == 1).then(|| found.remove(0))
+}
+
+fn push_of<'a>(e: &'a Expr, a: &str, user: &dyn Fn(&str) -> bool) -> Option<&'a Expr> {
+    match e {
+        Expr::Call(c) if c.name == "vec_push" && !user(&c.name) && c.args.len() == 2
+            && matches!(&c.args[0], Expr::Move(v) if v.name == a && v.fields.is_empty()) => Some(&c.args[0]),
+        _ => None,
+    }
+}
+
+/// PERF-14 S2: the mentions of alias `a` that hand the vector back to the host whole: `return A`, `return move A`,
+/// `return vec_push(move A, x)` and `A = vec_push(move A, x)` (the assignment keeps it the same alias).
+fn host_moves(stmts: &[Stmt], a: &str, user: &dyn Fn(&str) -> bool, out: &mut HashSet<*const Expr>) {
+    for s in stmts {
+        match s {
+            Stmt::Return(r) => match &r.value {
+                Some(e) if is_name(e, a) => { out.insert(e as *const Expr); }
+                Some(e) => if let Some(m) = push_of(e, a, user) { out.insert(m as *const Expr); },
+                None => {}
+            },
+            Stmt::Assign(x) if x.name == a && !x.deref => {
+                if let Some(m) = push_of(&x.value, a, user) { out.insert(m as *const Expr); }
+            }
+            Stmt::If(i) => {
+                host_moves(&i.then, a, user, out);
+                host_moves(&i.els, a, user, out);
+            }
+            Stmt::While(w) => host_moves(&w.body, a, user, out),
+            Stmt::ForMap(w) => host_moves(&w.body, a, user, out),
+            Stmt::Match(m) => {
+                for arm in &m.arms {
+                    host_moves(&arm.body, a, user, out);
+                }
+                host_moves(&m.els, a, user, out);
+            }
+            _ => {}
+        }
+    }
 }
 
 fn is_name(e: &Expr, q: &str) -> bool {
@@ -220,20 +291,39 @@ fn mentions(stmts: &[Stmt], name: &str) -> bool {
     hit
 }
 
-fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch {
+fn scan(cx: &mut Ctx<'_>, f: &Function, q0: &str, vec: bool, elem: &str, take: bool) -> Touch {
     let user = |cx: &Ctx<'_>, name: &str| cx.fns.contains_key(name);
     let mut contracts: Vec<&Expr> = f.requires.iter().chain(&f.ensures).collect();
     let mut matches = Vec::new();
     let mut rebound = Vec::new();
     collect(&f.body, &mut contracts, &mut matches, &mut rebound);
-    if rebound.contains(&q) {
+    if rebound.contains(&q0) {
         return Touch::All;
     }
+    // PERF-14 S2: a taken parameter is followed through its one alias; the alias is scanned in its place
+    let mut handed: HashSet<*const Expr> = HashSet::new();
+    let alias = if take { take_alias(&f.body, q0) } else { None };
+    if take {
+        let Some(a) = alias.as_deref() else { return Touch::All };
+        if rebound.iter().filter(|n| **n == a).count() != 1 {
+            return Touch::All;
+        }
+        let fns = &cx.fns;
+        host_moves(&f.body, a, &|n| fns.contains_key(n), &mut handed);
+        // audit B1: only the alias initialiser `let A = move q;` itself (a partial `move q.f` stays a read)
+        walk_stmts(&f.body, &mut |n| if let Node::Let(l) = n {
+            if l.name == a && !l.ghost && matches!(&l.value, Expr::Move(v) if v.name == q0 && v.fields.is_empty()) {
+                handed.insert(&l.value as *const Expr);
+            }
+        });
+    }
+    let q: &str = alias.as_deref().unwrap_or(q0);
+    let is_name = |e: &Expr, n: &str| is_name(e, n) || n == q && is_name(e, q0);
     // every mention of `q` inside a contract
     let mut in_contract: HashSet<*const Expr> = HashSet::new();
     for c in &contracts {
         walk_expr(c, &mut |n| if let Node::Expr(e) = n {
-            if is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q) {
+            if is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q || v.name == q0) {
                 in_contract.insert(e as *const Expr);
             }
         });
@@ -280,6 +370,22 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch
         ex(e, &mut nodes);
     }
     st(&f.body, &mut nodes);
+    // PERF-14 S2 (R-6f-9a, review B5): direct operands of string equality; a string field among them is EqOnly
+    let mut eq_ops: HashSet<*const Expr> = HashSet::new();
+    if cx.ext {
+        for &e in &nodes {
+            match e {
+                Expr::Call(c) if c.name == "string_eq" && !user(cx, &c.name) && c.args.len() == 2 => {
+                    eq_ops.extend(c.args.iter().map(|a| a as *const Expr));
+                }
+                Expr::Binary(b) if matches!(b.op.as_str(), "==" | "!=") => {
+                    eq_ops.insert(&*b.left as *const Expr);
+                    eq_ops.insert(&*b.right as *const Expr);
+                }
+                _ => {}
+            }
+        }
+    }
     // pre-order: a call is seen before its argument field projections
     for &e in &nodes {
         let ptr = e as *const Expr;
@@ -301,7 +407,7 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch
                         handled.insert(r);
                         touch = std::mem::replace(&mut touch, Touch::All).merge(t);
                     } else if vec && is_name(a, q) {
-                        let ty = f.params.iter().find(|p| p.name == q).map(|p| p.ty.clone()).unwrap_or_default();
+                        let ty = f.params.iter().find(|p| p.name == q0).map(|p| p.ty.clone()).unwrap_or_default();
                         let t = follow(cx, &ty);
                         handled.insert(a as *const Expr);
                         touch = std::mem::replace(&mut touch, Touch::All).merge(t);
@@ -312,6 +418,14 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch
                         }
                     }
                 }
+            }
+            Expr::FieldAccess(fa) if eq_ops.contains(&ptr)
+                && matches!(field_ty(cx, &fa.field).as_deref(), Some("string" | "str")) && elem_root(cx, &fa.base).is_some() => {
+                // EqOnly: no bound on this field is used, so it is not walked (no entry in the map)
+                if let Some(r) = elem_root(cx, &fa.base) {
+                    handled.insert(r);
+                }
+                touch = std::mem::replace(&mut touch, Touch::All).merge(Touch::none());
             }
             Expr::FieldAccess(fa) => {
                 if let Some(r) = elem_root(cx, &fa.base) {
@@ -327,10 +441,10 @@ fn scan(cx: &mut Ctx<'_>, f: &Function, q: &str, vec: bool, elem: &str) -> Touch
     }
     for &e in &nodes {
         let ptr = e as *const Expr;
-        if !(is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q)) {
+        if !(is_name(e, q) || matches!(e, Expr::Move(v) if v.name == q || v.name == q0)) {
             continue;
         }
-        if !handled.contains(&ptr) || in_contract.contains(&ptr) && !len_ok.contains(&ptr) {
+        if !handled.contains(&ptr) && !handed.contains(&ptr) || in_contract.contains(&ptr) && !len_ok.contains(&ptr) {
             return Touch::All;
         }
     }
@@ -360,7 +474,30 @@ pub(crate) fn proof_read_set(prog: &Program) -> HashSet<(String, String)> {
     let lemmas: HashSet<String> = prog.functions.iter().filter(|f| f.lemma).map(|f| f.name.clone()).collect();
     let mut out = HashSet::new();
     for f in &prog.functions {
-        let vec_params: HashSet<String> = f.params.iter().filter(|p| p.ty.starts_with("vec<")).map(|p| p.name.clone()).collect();
+        let mut vec_params: HashSet<String> = f.params.iter().filter(|p| p.ty.starts_with("vec<")).map(|p| p.name.clone()).collect();
+        // PERF-14 S2: `len(A)` of an alias `let A = move q;` of a vector parameter is exempt like `len(q)`
+        let mut aliases = Vec::new();
+        walk_stmts(&f.body, &mut |n| if let Node::Let(l) = n {
+            if let Expr::Move(v) = &l.value {
+                if v.fields.is_empty() && vec_params.contains(&v.name) { aliases.push(l.name.clone()); }
+            }
+        });
+        // audit B2: only an alias name bound once in the function (a same-named let / binder elsewhere is another value)
+        let mut contracts = Vec::new();
+        let mut matches = Vec::new();
+        let mut bound: Vec<&str> = f.params.iter().map(|p| p.name.as_str()).collect();
+        collect(&f.body, &mut contracts, &mut matches, &mut bound);
+        let mut quant: Vec<String> = Vec::new();
+        let mut all: Vec<&Expr> = Vec::new();
+        st(&f.body, &mut all);
+        for e in f.requires.iter().chain(&f.ensures) {
+            ex(e, &mut all);
+        }
+        for e in &all {
+            if let Expr::Quant(x) = e { quant.push(x.var.clone()); }
+        }
+        aliases.retain(|a| bound.iter().filter(|n| **n == a.as_str()).count() == 1 && !quant.contains(a));
+        vec_params.extend(aliases);
         let mut proof: Vec<&Expr> = f.requires.iter().chain(&f.ensures).chain(f.decreases.iter()).chain(f.cost.iter()).collect();
         let mut binds: Vec<(Vec<String>, &Expr)> = Vec::new();
         proof_parts(&f.body, &lemmas, &mut proof, &mut binds);
@@ -397,6 +534,9 @@ fn proof_parts<'a>(stmts: &'a [Stmt], lemmas: &HashSet<String>, proof: &mut Vec<
             Stmt::Let(l) => {
                 if l.ghost {
                     proof.push(&l.value);
+                } else if matches!(&l.value, Expr::Move(v) if v.fields.is_empty()) {
+                    // PERF-14 S2: `let A = move q;` makes proof uses of A proof uses of q
+                    binds.push((vec![l.name.clone()], &l.value));
                 }
             }
             Stmt::Assert(a) => proof.push(&a.cond),
@@ -560,14 +700,14 @@ mod tests {
         let table = crate::emit_common::make_type_table(&prog);
         let entries: HashSet<String> = HashSet::from(["top".to_string()]);
         let start = std::time::Instant::now();
-        let touch = entry_touch(&prog, &entries, &table, &|_| false);
+        let touch = entry_touch(&prog, &entries, &table, &|_| false, false);
         assert!(start.elapsed() < std::time::Duration::from_secs(5), "took {:?}", start.elapsed());
         // the doubled halves are over the cap, so each is read whole (full walk); never an exponential summary
         let t = touch.get(&("top".to_string(), "x".to_string())).cloned().unwrap_or(Touch::All);
         assert!(t.is_all() || t.field("left").is_some_and(Touch::is_all) && t.field("right").is_some_and(Touch::is_all), "{t:?}");
         // a small shape below the cap still gets a summary
         let small = crate::parser::parse_source("pub struct R0 { s: String, k: bool }\npub fn top(x: R0) -> bool { return x.k; }\n").unwrap();
-        let t2 = entry_touch(&small, &entries, &crate::emit_common::make_type_table(&small), &|_| false);
+        let t2 = entry_touch(&small, &entries, &crate::emit_common::make_type_table(&small), &|_| false, false);
         assert!(t2.get(&("top".to_string(), "x".to_string())).is_some_and(|t| t.field("s").is_none()));
     }
 }
@@ -590,7 +730,7 @@ mod confirm_tests {
         let table = crate::emit_common::make_type_table(&prog);
         assert!(!reaches_buffer(&table, &format!("R{n}"), &mut HashSet::new()));
         let start = std::time::Instant::now();
-        let touch = entry_touch(&prog, &HashSet::from(["top".to_string()]), &table, &|_| false);
+        let touch = entry_touch(&prog, &HashSet::from(["top".to_string()]), &table, &|_| false, false);
         assert!(start.elapsed() < std::time::Duration::from_secs(1), "took {:?}", start.elapsed());
         assert!(touch.is_empty());
     }

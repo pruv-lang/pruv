@@ -1,0 +1,15 @@
+// spec: R-6f-9b accept
+// PERF-14 S2 audit B1: a partial `move q.s` on one branch reads `s`, so the entry keeps the walk of `s` even though
+// the other branch moves the whole `q` into an alias.
+pub struct R { s: String, n: usize }
+pub fn f(take q: R, flag: bool, pad: Vec<i64>) -> usize
+  requires len(pad) < 1099511627776
+{
+  if flag {
+    let s: String = move q.s;
+    return len(s);
+  } else {
+    let a: R = move q;
+    return a.n;
+  }
+}
