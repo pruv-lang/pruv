@@ -1,0 +1,825 @@
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// JS `trim()`
+fn js_trimmed(text: str) -> ref str from(text)
+  ensures len(result) <= len(text)
+{
+  let mut lo: usize = 0;
+  while lo < len(text)
+    invariant lo <= len(text)
+    decreases len(text) - lo
+  {
+    let w: usize = space_at(text, lo);
+    if w == 0 { break; }
+    lo = lo + w;
+  }
+  let mut hi: usize = len(text);
+  while hi > lo
+    invariant lo <= hi && hi <= len(text)
+    decreases hi - lo
+  {
+    let w: usize = space_before(text, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  if is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi)) { return subview(text, i64(lo), i64(hi)); }
+  return subview(text, 0, 0);
+}
+
+// the first index in lo..hi that is not JS white space (hi when all of it is)
+fn trim_start(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t)
+  ensures result >= lo && result <= hi
+{
+  let mut a: usize = lo;
+  while a < hi
+    invariant lo <= a && a <= hi && hi <= len(t)
+    decreases hi - a
+  {
+    let w: usize = space_at(t, a);
+    if w == 0 { break; }
+    if w > hi - a { break; }
+    a = a + w;
+  }
+  return a;
+}
+
+// the end of lo..hi without trailing JS white space (not before lo)
+fn trim_end(t: str, lo: usize, hi: usize) -> usize
+  requires lo <= hi && hi <= len(t)
+  ensures result >= lo && result <= hi
+{
+  let mut z: usize = hi;
+  while z > lo
+    invariant lo <= z && z <= hi && hi <= len(t)
+    decreases z - lo
+  {
+    let w: usize = space_before(t, lo, z);
+    if w == 0 { break; }
+    z = z - w;
+  }
+  return z;
+}
+
+fn push_range(take out: String, t: str, lo: usize, hi: usize) -> String ! alloc
+  requires lo <= hi && hi <= len(t) && len(out) <= 1099511627776 && len(t) <= 1099511627776
+  ensures len(result) >= len(out) && len(result) <= len(out) + (hi - lo) && len(result) <= 1099511627776
+{
+  let mut o: String = move out;
+  if lo < hi && is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) {
+    if len(o) + (hi - lo) <= 1099511627776 {
+      o = string_push_str(move o, subview(t, i64(lo), i64(hi)));
+    }
+  }
+  return move o;
+}
+
+fn own(text: str) -> String ! alloc {
+  return string_from(text);
+}
+
+// the whole text appended (guarded)
+fn add(take out: String, t: str) -> String ! alloc
+  requires len(out) <= 1099511627776 && len(t) <= 1099511627776
+  ensures len(result) >= len(out) && len(result) <= len(out) + len(t) && len(result) <= 1099511627776
+{
+  return push_range(move out, t, 0, len(t));
+}
+
+// the decimal text of a count appended (guarded)
+fn add_num(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 1099511627776
+  ensures len(result) >= len(out) && len(result) <= len(out) + 20 && len(result) <= 1099511627776
+{
+  let mut o: String = move out;
+  if len(o) + 20 <= 1099511627776 && n <= 9223372036854775807 {
+    o = string_push_int(move o, i64(n));
+  }
+  return move o;
+}
+
+// `s.startsWith(lit)` at byte i
+fn has_at(s: str, i: usize, lit: str) -> bool
+  requires i <= len(s)
+{
+  if len(lit) > len(s) - i {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < len(lit)
+    invariant k <= len(lit) && len(lit) <= len(s) - i
+    decreases len(lit) - k
+  {
+    if s[i + k] != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// the UTF-16 length (`.length`) of a UTF-8 text
+fn units_of(s: str) -> usize
+  ensures result <= 2 * len(s)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(s)
+    invariant i <= len(s) && n <= 2 * i
+    decreases len(s) - i
+  {
+    let b: u8 = s[i];
+    if b < 128 || b >= 192 {
+      n = n + 1;
+      if b >= 240 {
+        n = n + 1;
+      }
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// the end index of `s.slice(0, max)` of the text lo..hi in UTF-16 units; a cut that would split a surrogate pair drops the
+// whole char (KD-1)
+fn cut_units(t: str, lo: usize, hi: usize, max: usize) -> usize
+  requires lo <= hi && hi <= len(t)
+  ensures result >= lo && result <= hi
+{
+  let mut i: usize = lo;
+  let mut u: usize = 0;
+  while i < hi
+    invariant lo <= i && i <= hi && hi <= len(t) && u <= 2 * (i - lo)
+    decreases hi - i
+  {
+    let c: u8 = t[i];
+    let mut w: usize = 1;
+    let mut l: usize = 1;
+    if c >= 240 {
+      w = 2;
+      l = 4;
+    } else if c >= 224 {
+      l = 3;
+    } else if c >= 128 {
+      l = 2;
+    }
+    if u + w > max {
+      break;
+    }
+    if l > hi - i {
+      l = hi - i;
+    }
+    u = u + w;
+    i = i + l;
+  }
+  return i;
+}
+
+// `s.slice(0, max)`
+fn clipped(t: str, max: usize) -> String ! alloc {
+  return push_range(string_new(), t, 0, cut_units(t, 0, len(t), max));
+}
+
+// `s.slice(0, max)` of the text lo..hi
+fn clipped_range(t: str, lo: usize, hi: usize, max: usize) -> String ! alloc
+  requires lo <= hi && hi <= len(t)
+{
+  return push_range(string_new(), t, lo, cut_units(t, lo, hi, max));
+}
+
+// the index of the next '\n' at or after `from`, or the text length
+fn find_nl(t: str, from: usize) -> usize
+  requires from <= len(t)
+  ensures result >= from && result <= len(t)
+{
+  let n: usize = len(t);
+  let mut i: usize = from;
+  while i < n && t[i] != 10
+    invariant from <= i && i <= n && n == len(t)
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// the end of the line that starts at `start` and stops at the '\n' at `nl` (split(/\r?\n/): one '\r' before the '\n' goes too)
+fn line_stop(t: str, start: usize, nl: usize) -> usize
+  requires start <= nl && nl <= len(t)
+  ensures result >= start && result <= nl
+{
+  if nl < len(t) && nl > start && t[nl - 1] == 13 {
+    return nl - 1;
+  }
+  return nl;
+}
+
+// the index of the first byte `b` in from..to, or `to`
+fn seek_byte(t: str, from: usize, to: usize, b: u8) -> usize
+  requires from <= to && to <= len(t)
+  ensures result >= from && result <= to
+{
+  let mut i: usize = from;
+  while i < to
+    invariant from <= i && i <= to && to <= len(t)
+    decreases to - i
+  {
+    if t[i] == b {
+      return i;
+    }
+    i = i + 1;
+  }
+  return to;
+}
+
+// the bytes lo..hi of `t` are the text `b`
+fn range_is(t: str, lo: usize, hi: usize, b: str) -> bool
+  requires lo <= hi && hi <= len(t)
+{
+  let n: usize = len(b);
+  if hi - lo != n {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n && n == len(b) && hi - lo == n && lo + n == hi && hi <= len(t)
+    decreases n - k
+  {
+    if t[lo + k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `ports` holds `x`
+fn has_port(ports: Vec<usize>, x: usize) -> bool {
+  let mut i: usize = 0;
+  while i < len(ports)
+    invariant i <= len(ports)
+    decreases len(ports) - i
+  {
+    if vec_get::<usize>(ports, i) == x {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- worktreeDirName (worktrees.ts:229)
+pub fn cut_name(name: str) -> String ! alloc {
+  return clipped(name, 20);
+}
+
+pub fn dir_name(name: str, id: str) -> String ! alloc {
+  let n: usize = len(id);
+  let mut plain: String = string_new();
+  let mut run: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(id) && run <= i && len(plain) + (i - run) <= i
+    decreases n - i
+  {
+    if id[i] == 45 {
+      plain = push_range(move plain, id, run, i);
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  plain = push_range(move plain, id, run, n);
+  let mut out: String = string_new();
+  if len(name) <= 1073741824 && len(id) <= 1073741824 {
+    out = string_with_capacity(len(name) + 9 + len(id));
+  }
+  out = add(move out, name);
+  out = add(move out, "-");
+  out = push_range(move out, plain, 0, cut_units(plain, 0, len(plain), 8));
+  return move out;
+}
+
+// ---------------------------------------------------------------- listGitWorktrees (worktrees.ts:240)
+pub struct Listed { path: String, head: Option<String>, branch: Option<String> }
+
+pub fn parse_worktrees(out: str) -> Vec<Listed> ! alloc {
+  let n: usize = len(out);
+  let mut list: Vec<Listed> = vec_new::<Listed>();
+  let mut have: bool = false;
+  let mut path: String = string_new();
+  let mut head: Option<String> = None;
+  let mut branch: Option<String> = None;
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1 && n == len(out)
+    decreases n + 1 - start
+  {
+    let nl: usize = find_nl(out, start);
+    let stop: usize = line_stop(out, start, nl);
+    if start + 9 <= stop && has_at(out, start, "worktree ") {
+      if have && len(list) < 1099511627776 {
+        list = vec_push::<Listed>(move list, Listed { path: move path, head: move head, branch: move branch });
+      }
+      have = true;
+      path = push_range(string_new(), out, start + 9, stop);
+      head = None;
+      branch = None;
+    } else if have && start + 5 <= stop && has_at(out, start, "HEAD ") {
+      head = Some(push_range(string_new(), out, start + 5, stop));
+    } else if have && start + 7 <= stop && has_at(out, start, "branch ") {
+      let mut from: usize = start + 7;
+      if from + 11 <= stop && has_at(out, from, "refs/heads/") {
+        from = from + 11;
+      }
+      branch = Some(push_range(string_new(), out, from, stop));
+    }
+    if nl >= n {
+      break;
+    }
+    start = nl + 1;
+  }
+  if have && len(list) < 1099511627776 {
+    list = vec_push::<Listed>(move list, Listed { path: move path, head: move head, branch: move branch });
+  }
+  return move list;
+}
+
+// ---------------------------------------------------------------- checkBranchName (worktrees.ts:1300)
+pub enum NameErr { Empty, Bad, Dash, At }
+
+pub fn branch_name_err(raw: str) -> Option<NameErr> {
+  let name: ref str = js_trimmed(raw);
+  let n: usize = len(name);
+  if n == 0 {
+    return Some(NameErr::Empty);
+  }
+  if units_of(name) > 200 {
+    return Some(NameErr::Bad);
+  }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(name)
+    decreases n - i
+  {
+    if name[i] == 0 {
+      return Some(NameErr::Bad);
+    }
+    i = i + 1;
+  }
+  if name[0] == 45 {
+    return Some(NameErr::Dash);
+  }
+  let mut k: usize = 0;
+  while k + 1 < n
+    invariant k <= n && n == len(name)
+    decreases n - k
+  {
+    if name[k] == 64 && name[k + 1] == 123 {
+      return Some(NameErr::At);
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+// `check.code !== 0 || check.out.trim() !== name` (code_ok = the host's `code === 0`)
+pub fn check_rejects(code_ok: bool, out: str, raw: str) -> bool {
+  if !code_ok {
+    return true;
+  }
+  return !same(js_trimmed(out), js_trimmed(raw));
+}
+
+// `name.slice(0, 80)` of the trimmed name (the message argument)
+pub fn name_arg(raw: str) -> String ! alloc {
+  return clipped(js_trimmed(raw), 80);
+}
+
+// ---------------------------------------------------------------- listBranches (worktrees.ts:1384)
+pub struct Used { branch: String, dir: String }
+pub struct Branch { name: String, current: bool, used_by: Option<String>, time: Option<String>, subject: Option<String> }
+
+pub fn parse_branches(out: str, head: Option<String>, used: Vec<Used>) -> Vec<Branch> ! alloc {
+  let n: usize = len(out);
+  let mut list: Vec<Branch> = vec_new::<Branch>();
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1 && n == len(out)
+    decreases n + 1 - start
+  {
+    let nl: usize = find_nl(out, start);
+    let stop: usize = line_stop(out, start, nl);
+    if start + 11 <= stop && has_at(out, start, "refs/heads/") {
+      let name_lo: usize = start + 11;
+      let t1: usize = seek_byte(out, name_lo, stop, 9);
+      let mut after: usize = t1;
+      if t1 < stop {
+        after = t1 + 1;
+      }
+      let t2: usize = seek_byte(out, after, stop, 9);
+      let mut time: Option<String> = None;
+      let mut subject: Option<String> = None;
+      if t1 < stop {
+        if t1 + 1 < t2 {
+          time = Some(push_range(string_new(), out, t1 + 1, t2));
+        }
+        if t2 < stop && t2 + 1 < stop {
+          subject = Some(clipped_range(out, t2 + 1, stop, 200));
+        }
+      }
+      let mut dir: Option<String> = None;
+      let mut k: usize = 0;
+      while k < len(used)
+        invariant k <= len(used)
+        decreases len(used) - k
+      {
+        let u: ref Used = vec_get::<Used>(used, k);
+        if range_is(out, name_lo, t1, u.branch) {
+          dir = None;
+          if len(u.dir) > 0 {
+            dir = Some(own(u.dir));
+          }
+        }
+        k = k + 1;
+      }
+      let mut current: bool = false;
+      match head {
+        Some(h) => { current = range_is(out, name_lo, t1, h); },
+        None => {},
+      }
+      if len(list) < 1099511627776 {
+        list = vec_push::<Branch>(move list, Branch { name: push_range(string_new(), out, name_lo, t1), current: current, used_by: move dir, time: move time, subject: move subject });
+      }
+    }
+    if nl >= n {
+      break;
+    }
+    start = nl + 1;
+  }
+  return move list;
+}
+
+// ---------------------------------------------------------------- copy / start / notice texts
+// `n.toLocaleString('en-US')` of a whole number
+pub fn group_digits(n: usize) -> String ! alloc {
+  let plain: String = add_num(string_new(), n);
+  let m: usize = len(plain);
+  let mut out: String = string_new();
+  let mut i: usize = 0;
+  while i < m
+    invariant i <= m && m == len(plain) && len(out) <= 2 * i
+    decreases m - i
+  {
+    if i > 0 && (m - i) % 3 == 0 {
+      out = add(move out, ",");
+    }
+    out = push_range(move out, plain, i, i + 1);
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub struct CopyCounts { included: i64, excluded: i64 }
+pub enum CopyWire { Started, StartedCounts }
+
+// copyNoticeWire: the key (`copy` present or not)
+pub fn copy_wire(copy: Option<CopyCounts>) -> CopyWire {
+  let mut key: CopyWire = CopyWire::Started;
+  match copy {
+    Some(c) => { key = CopyWire::StartedCounts; },
+    None => {},
+  }
+  return key;
+}
+
+// copyNotice (worktrees.ts:1074)
+pub fn copy_notice(name: str, copy: Option<CopyCounts>) -> String ! alloc {
+  let mut out: String = string_new();
+  out = add(move out, "격리 복사본에서 시작했어 · ");
+  out = add(move out, name);
+  match copy {
+    Some(c) => {
+      out = add(move out, "(파일 ");
+      let mut a: usize = 0;
+      if c.included > 0 {
+        a = usize(c.included);
+      }
+      let mut z: usize = 0;
+      if c.excluded > 0 {
+        z = usize(c.excluded);
+      }
+      let inc: String = group_digits(a);
+      out = add(move out, inc);
+      out = add(move out, "개 복사, ");
+      let exc: String = group_digits(z);
+      out = add(move out, exc);
+      out = add(move out, "개 뺌)");
+    },
+    None => {},
+  }
+  out = add(move out, ". 복사본은 파일 작업을 나누는 것이지 보안 경계가 아니야. 원래 폴더에는 반영을 눌러야 들어가.");
+  return move out;
+}
+
+// startStateNote text (worktrees.ts:1123); the key is `startCompare` when `compare`, else `startRestored`
+pub fn start_note(written: usize, deleted: usize, compare: bool) -> String ! alloc {
+  let mut out: String = string_new();
+  if compare {
+    out = add(move out, "그 요청 앞의 파일 상태(반영 ");
+  } else {
+    out = add(move out, "되돌린 파일 상태(반영 ");
+  }
+  out = add_num(move out, written);
+  out = add(move out, "개 · 삭제 ");
+  out = add_num(move out, deleted);
+  if compare {
+    out = add(move out, "개)를 이 작업트리에 만들었어. 비교는 이 상태를 기준으로 해.");
+  } else {
+    out = add(move out, "개)를 이 작업트리에 만들었어.");
+  }
+  return move out;
+}
+
+pub enum IncludeKey { Copied, CopiedExisting, CopiedSkipped, CopiedDetail }
+
+// the key pick of the `.worktreeinclude` copy note (worktrees.ts:1146)
+pub fn include_key(existing: usize, skipped: usize) -> IncludeKey {
+  if existing > 0 && skipped > 0 {
+    return IncludeKey::CopiedDetail;
+  }
+  if existing > 0 {
+    return IncludeKey::CopiedExisting;
+  }
+  if skipped > 0 {
+    return IncludeKey::CopiedSkipped;
+  }
+  return IncludeKey::Copied;
+}
+
+// the text of the `.worktreeinclude` copy note
+pub fn include_note(copied: usize, existing: usize, skipped: usize) -> String ! alloc {
+  let mut out: String = string_new();
+  out = add(move out, ".worktreeinclude 로 무시된 파일 ");
+  out = add_num(move out, copied);
+  out = add(move out, "개를 복사했어");
+  if existing > 0 || skipped > 0 {
+    out = add(move out, " (");
+    if existing > 0 {
+      out = add(move out, "이미 있어 덮지 않은 ");
+      out = add_num(move out, existing);
+      out = add(move out, "개");
+    }
+    if existing > 0 && skipped > 0 {
+      out = add(move out, " · ");
+    }
+    if skipped > 0 {
+      out = add(move out, "건너뛴 ");
+      out = add_num(move out, skipped);
+      out = add(move out, "개");
+    }
+    out = add(move out, ")");
+  }
+  out = add(move out, ".");
+  return move out;
+}
+
+// the text of the failed include copy note
+pub fn failed_note(reason: str) -> String ! alloc {
+  let mut out: String = string_new();
+  out = add(move out, "무시된 파일을 복사하지 못했어. ");
+  out = add(move out, reason);
+  return move out;
+}
+
+// the setup command note: `started` = the host's `startSetup(..) === true`
+pub fn setup_note(started: bool, reason: str) -> String ! alloc {
+  let mut out: String = string_new();
+  if started {
+    out = add(move out, "준비 명령을 실행하고 있어. 끝나면 요청을 시작해.");
+  } else {
+    out = add(move out, "준비 명령을 시작하지 못했어. ");
+    out = add(move out, reason);
+  }
+  return move out;
+}
+
+// firstLine (worktrees.ts:57): `text.trim().split(/\r?\n/).find(line => line.trim())?.trim() ?? ''`
+pub fn first_line(text: str) -> String ! alloc {
+  let t: ref str = js_trimmed(text);
+  let n: usize = len(t);
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1 && n == len(t)
+    decreases n + 1 - start
+  {
+    let nl: usize = find_nl(t, start);
+    let stop: usize = line_stop(t, start, nl);
+    let lo: usize = trim_start(t, start, stop);
+    let hi: usize = trim_end(t, lo, stop);
+    if lo < hi {
+      return push_range(string_new(), t, lo, hi);
+    }
+    if nl >= n {
+      break;
+    }
+    start = nl + 1;
+  }
+  return string_new();
+}
+
+// `record.baseRef || record.baseOid.slice(0, 7)`
+pub fn base_name(base_ref: str, base_oid: str) -> String ! alloc {
+  if len(base_ref) > 0 {
+    return own(base_ref);
+  }
+  return clipped(base_oid, 7);
+}
+
+pub enum NoticeKey { Started, StartedWithNotes, StartedAuto, StartedAutoWithNotes, StartedAutoUntitled, StartedAutoUntitledWithNotes }
+
+// worktreeNoticeWire key pick (`extras` = number of tail notes)
+pub fn notice_key(auto_title: Option<String>, extras: usize) -> NoticeKey ! alloc {
+  let mut key: NoticeKey = NoticeKey::Started;
+  if extras > 0 {
+    key = NoticeKey::StartedWithNotes;
+  }
+  match auto_title {
+    Some(t) => {
+      let line: String = first_line(t);
+      let titled: bool = len(line) > 0;
+      if extras > 0 {
+        if titled {
+          key = NoticeKey::StartedAutoWithNotes;
+        } else {
+          key = NoticeKey::StartedAutoUntitledWithNotes;
+        }
+      } else if titled {
+        key = NoticeKey::StartedAuto;
+      } else {
+        key = NoticeKey::StartedAutoUntitled;
+      }
+    },
+    None => {},
+  }
+  return key;
+}
+
+// worktreeNotice (worktrees.ts:1169)
+pub fn notice(branch: str, base_ref: str, base_oid: str, auto_title: Option<String>) -> String ! alloc {
+  let mut head: String = string_new();
+  head = add(move head, "새 작업트리에서 시작했어 · ");
+  head = add(move head, branch);
+  head = add(move head, " ← ");
+  let base: String = base_name(base_ref, base_oid);
+  head = add(move head, base);
+  head = add(move head, ". 작업트리는 파일 작업을 나누는 것이지 보안 경계가 아니야.");
+  let mut out: String = move head;
+  match auto_title {
+    Some(t) => {
+      let mut title: String = first_line(t);
+      if len(title) == 0 {
+        title = own("제목 없는 대화");
+      }
+      let mut text: String = string_new();
+      text = add(move text, "같은 저장소에 쓰는 대화(");
+      text = add(move text, title);
+      text = add(move text, ")가 있어 ");
+      text = add(move text, out);
+      out = move text;
+    },
+    None => {},
+  }
+  return move out;
+}
+
+// worktreeEnv (worktrees.ts:1185): the `LAIR_PORT` value
+pub fn env_port(port: Option<usize>) -> Option<String> ! alloc {
+  let mut out: Option<String> = None;
+  match port {
+    Some(p) => { out = Some(add_num(string_new(), p)); },
+    None => {},
+  }
+  return move out;
+}
+
+// readSetupLog line tail (worktrees.ts:1290): `split(/\r?\n/).slice(-maxLines).join("\n")` (`slice(-0)` keeps every line)
+pub fn tail_lines(text: str, max: usize) -> String ! alloc {
+  let n: usize = len(text);
+  let mut total: usize = 1;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(text) && total <= i + 1
+    decreases n - i
+  {
+    if text[i] == 10 {
+      total = total + 1;
+    }
+    i = i + 1;
+  }
+  let mut skip: usize = 0;
+  if max > 0 && max < total {
+    skip = total - max;
+  }
+  let mut out: String = string_with_capacity(0);
+  if n <= 1073741824 {
+    out = string_with_capacity(i64(n));
+  }
+  let mut start: usize = 0;
+  let mut k: usize = 0;
+  while start <= n
+    invariant start <= n + 1 && n == len(text) && len(out) <= start && k <= start
+    decreases n + 1 - start
+  {
+    let nl: usize = find_nl(text, start);
+    if k >= skip {
+      if k > skip {
+        out = add(move out, "\n");
+      }
+      out = push_range(move out, text, start, line_stop(text, start, nl));
+    }
+    k = k + 1;
+    if nl >= n {
+      break;
+    }
+    start = nl + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- allocatePort group pick (worktrees.ts:322)
+// `claims` / `used`: first ports of claimed groups and of live records; `free[n]`: the host's probe answer for group n
+// (all ten ports free); a group past the end of `free` counts as taken
+pub fn port_pick(claims: Vec<usize>, used: Vec<usize>, free: Vec<bool>) -> Option<usize> {
+  let mut n: usize = 0;
+  while n < 1000
+    invariant n <= 1000
+    decreases 1000 - n
+  {
+    let first: usize = 4100 + n * 10;
+    if !has_port(claims, first) && !has_port(used, first) && n < len(free) && vec_get::<bool>(free, n) {
+      return Some(first);
+    }
+    n = n + 1;
+  }
+  return None;
+}
