@@ -2141,9 +2141,12 @@ fn tree_count(t: Tree) -> i64
   The same full-word reading holds for the `u64` / `usize` fields of a record that is the payload of an `Option<S>` entry
   result on LLVM (GAPFIX-12 item 5, GAPFIX11-D5: `-> Option<AB{ahead: u64, behind: u64}>` takes the `Option<AB{i64, i64}>`
   word layout and the binding converts with `as`); any other narrow field still stops with `codegen/small_int_unsupported`.
-  The record as an `Option<S>` *parameter* is not covered and keeps the stop (audit M3).
+  GAPFIX-13 (LMAPUQ-G1): the same holds for the record as a read `Option<S>` entry *parameter* (hand Rust
+  `copy: Option<CopyCounts>`, `CopyCounts { included: usize, excluded: usize }`): the binding writes the fields as
+  words with `as`, every bit pattern is a valid `u64` / `usize`, so the raw entry adds no field check; the verifier
+  models the fields with the range `0 ..= 2^64-1` as everywhere else. A `u32` / `i32` field still stops.
   Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv),
-  [Option<AB> parameter, llvm](tests/spec/g12_5_opt_record_param_reject.pruv).
+  [Option<S> parameter, usize::MAX and u64 top bit](tests/spec/g13_3_opt_wide_record_param.pruv), [u32 field parameter, llvm](tests/spec/g13_3_opt_u32_record_param_reject.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -5368,7 +5371,11 @@ read by the checker, the verifier and both backends.
   C11 emits layouts and cleanup helpers. LLVM Rust bindings use `#[repr(C, i64)]` for tagged
   enum payloads and `#[repr(C, u8)]` for options, and drop only the active fields. Rust backend entries expose ordinary Rust types.
   An entry record made only of integers, bools and `Option<i64|bool>` fields keeps its word ABI
-  (R-6p-3); the same record reached as a field, vector element or enum payload uses this layout.
+  (R-6p-3); the same record reached as a field, vector element or enum payload uses this layout. GAPFIX-13
+  (LMAPUI-G1): this includes the element of a top-level `Vec<K>` entry parameter or result (hand Rust `rows: &[K]`,
+  `-> Vec<K>`, K with `Option<i64>` / `Option<bool>` fields), which was `codegen/unsupported_type` before; the raw
+  entry checks each element's option tags and bool bytes as for any R-6p-21 element. Test:
+  [Vec of a scalar-option record](tests/spec/g13_3_vec_scalar_option_record.pruv).
   A path back to the same record, including through Option, Vec or enum payloads, is rejected
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
   fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only

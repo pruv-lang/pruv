@@ -116,8 +116,11 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
 
 pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
     let elem = ty.strip_prefix("vec<")?.strip_suffix('>')?;
-    // GAPFIX-7b: a vector element may also hold `Option<E>` fields (no element had them before, so no ABI moves)
-    record_on_path(tt, elem, &mut HashSet::new(), FieldForms::Elements).filter(|s| !scalar_option_record(s))
+    // GAPFIX-7b: a vector element may also hold `Option<E>` fields (no element had them before, so no ABI moves).
+    // GAPFIX-13 (LMAPUI-G1): the legacy word ABI of a scalar-option record (`Option<i64|bool>` fields) exists only for
+    // the record itself as an entry argument or result; as a vector element it had no ABI, so it takes the native
+    // element layout (an `Option<i64>` field is the same tag + word slot as an `Option<u64>` one)
+    record_on_path(tt, elem, &mut HashSet::new(), FieldForms::Elements)
 }
 
 /// `host_vec_struct` for a vector reached as a field of an entry record or enum payload (no legacy-ABI exception).

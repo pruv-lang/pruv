@@ -1,0 +1,36 @@
+// spec: R-6p-21 accept (GAPFIX-13 stage 3, LMAPUI-G1): a `Vec<K>` entry parameter and result whose record has only
+// scalar and `Option<i64>` / `Option<bool>` fields (hand Rust `rows: &[K]`, `-> Vec<K>`) on rs/llvm; as a vector
+// element the record takes the native element layout (its legacy word ABI covers only K itself as an argument)
+pub struct K { id: i64, last_ms: Option<i64>, seen: Option<bool> }
+pub fn newest(rows: Vec<K>) -> i64 {
+  let mut best: i64 = 0 - 1;
+  let mut i: i64 = 0;
+  while i < len(rows) invariant 0 <= i && i <= len(rows) decreases len(rows) - i {
+    let r: K = vec_get::<K>(rows, i);
+    match r.last_ms {
+      Some(ms) => { if ms > best { best = ms; } },
+      None => {}
+    }
+    i = i + 1;
+  }
+  return best;
+}
+pub fn seen_count(rows: Vec<K>) -> i64 {
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(rows) invariant 0 <= i && i <= len(rows) && 0 <= n && n <= i decreases len(rows) - i {
+    let r: K = vec_get::<K>(rows, i);
+    match r.seen {
+      Some(b) => { if b { n = n + 1; } },
+      None => {}
+    }
+    i = i + 1;
+  }
+  return n;
+}
+pub fn make(k: i64) -> Vec<K> ! alloc {
+  let mut v: Vec<K> = vec_new::<K>();
+  v = vec_push::<K>(move v, K { id: 1, last_ms: Some(k), seen: None });
+  v = vec_push::<K>(move v, K { id: 2, last_ms: None, seen: Some(true) });
+  return move v;
+}

@@ -1,0 +1,20 @@
+// spec: R-6e-33a accept (GAPFIX-13 stage 3, LMAPUQ-G1): a read `Option<S>` entry parameter whose record has
+// u64 / usize fields (hand Rust `copy: Option<CopyCounts>`, CopyCounts { included: usize, excluded: usize }) on rs/llvm;
+// the fields are full words, every bit pattern is a valid value, so the raw entry adds no field check
+pub struct CopyCounts { included: usize, excluded: usize }
+pub struct AB { ahead: u64, behind: u64 }
+pub fn total(copy: Option<CopyCounts>) -> i64 {
+  match copy {
+    Some(c) => {
+      if c.included > 1000 || c.excluded > 1000 { return 0 - 2; }
+      return i64(c.included) + i64(c.excluded);
+    },
+    None => { return 0 - 1; }
+  }
+}
+pub fn top(x: Option<AB>) -> bool {
+  match x {
+    Some(ab) => { return ab.ahead == 18446744073709551615 && ab.behind == 2; },
+    None => { return false; }
+  }
+}

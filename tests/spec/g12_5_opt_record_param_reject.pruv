@@ -1,5 +1,0 @@
-// spec: R-6e-33a reject
-// GAPFIX-12 audit M3: the u64 / usize full-word reading of an Option<S> record covers entry results only; the same
-// record as a parameter still stops on LLVM
-pub struct AB { n: u64 }
-pub fn f(x: Option<AB>) -> i64 { return 0; }

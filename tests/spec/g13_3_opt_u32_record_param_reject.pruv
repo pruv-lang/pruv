@@ -1,0 +1,4 @@
+// spec: R-6e-33a reject
+// GAPFIX-13 stage 3: a read Option<S> parameter takes u64 / usize fields as full words; a u32 field still awaits P11
+pub struct AB { n: u64, m: u32 }
+pub fn f(x: Option<AB>) -> i64 { return 0; }
