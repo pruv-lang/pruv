@@ -465,9 +465,9 @@ MUTANTS = [
     ('add_same_from', 'copy_allow(vec_get::<CommandAllow>(list, k), at, from)',
      'copy_allow(vec_get::<CommandAllow>(list, k), at, vec_get::<CommandAllow>(list, k).from)'),
     ('add_push', '  if same < 0 {\n    items = vec_push', '  if same < 1 {\n    items = vec_push'),
-    ('evict_dir', 'return a[k] < b[k];', 'return a[k] > b[k];'),
-    # `a[k] < b[k]` -> `a[k] <= b[k]` is equivalent (the bytes differ there); the tie rule is mutated instead.
-    ('evict_tie', 'return len(a) < len(b);', 'return len(a) <= len(b);'),
+    ('evict_dir', 'return str_cmp(a, b) < 0;', 'return str_cmp(a, b) > 0;'),
+    # `at_less` is `str_cmp(a, b) < 0` since LG-STRORD; `<= 0` mutates the tie rule (equal `at`: the later item is oldest).
+    ('evict_tie', 'return str_cmp(a, b) < 0;', 'return str_cmp(a, b) <= 0;'),
     ('evict_start', 'let mut i: i64 = 1;', 'let mut i: i64 = 2;'),
     ('evict_drain', 'vec_drain::<CommandAllow>(inout items, oldest, oldest + 1);', 'vec_drain::<CommandAllow>(inout items, 0, 1);'),
     ('remove_field', '!string_eq(vec_get::<CommandAllow>(list, k).id, allow_id)', '!string_eq(vec_get::<CommandAllow>(list, k).cwd, allow_id)'),
