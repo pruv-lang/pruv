@@ -5378,8 +5378,9 @@ read by the checker, the verifier and both backends.
   R-6p-11 descriptors. Vector element size and alignment follow the element's native layout.
   Under every trust mode the raw C entry validates tags before inspecting active payloads, then descriptors in
   field order and initialized vector elements (including their tags and descriptors), then bool bytes before String UTF-8.
-  The `--rust-bindings` typed entry checks top-level records and their active payloads; it skips the outer descriptor of a
-  read `Vec<S>` (R-6p-14, PERFDEBT-5 S1) and the UTF-8 of String positions (typed `PruvText`, PERFDEBT-5 S2).
+  The `--rust-bindings` typed entry skips the root value checks listed in R-6p-14 (PERFDEBT-2: root null/alignment, tags,
+  descriptors, bools), the outer descriptor of a read `Vec<S>` (PERFDEBT-5 S1) and the UTF-8 of String positions (typed
+  `PruvText`, PERFDEBT-5 S2).
   Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and a String position only accepts a
   `PruvText`, which is built from `&str`/`String` or through `PruvText::from_utf8` (an `Err` for ill-formed UTF-8); a byte
   buffer in a String position is a Rust type error. The raw C entry checks a region list through each active allocation's full capacity in bytes,
