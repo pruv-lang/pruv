@@ -15,6 +15,9 @@ fn is_bad(b: u8) -> bool {
 
 fn units_at(b: u8) -> usize
   ensures result <= 2
+  ensures b >= 240 ==> result == 2
+  ensures (b >= 128 && b < 192) ==> result == 0
+  ensures (b < 128 || (b >= 192 && b < 240)) ==> result == 1
 {
   if b >= 128 && b < 192 {
     return 0;
@@ -55,18 +58,12 @@ pub fn copy_name(name: str) -> String ! alloc
   }
   let mut cut: usize = lo;
   let mut units: usize = 0;
-  let mut lim: usize = hi;
-  while cut < lim
-    invariant lo <= cut && cut <= lim && lim <= hi && hi <= n && n <= usize(len(bytes)) && units <= 200
-    decreases lim - cut
+  while cut < hi && units + units_at(u8(bytes[cut])) <= 200
+    invariant lo <= cut && cut <= hi && hi <= n && n <= usize(len(bytes)) && units <= 200
+    decreases hi - cut
   {
-    let u: usize = units_at(u8(bytes[cut]));
-    if units + u <= 200 {
-      units = units + u;
-      cut = cut + 1;
-    } else {
-      lim = cut;
-    }
+    units = units + units_at(u8(bytes[cut]));
+    cut = cut + 1;
   }
   let mut o: String = string_with_capacity(i64(cut - lo) + 8);
   let mut i: usize = lo;
