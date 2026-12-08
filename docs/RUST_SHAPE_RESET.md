@@ -763,3 +763,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e121 (2026-12-08): GAPFIX-12 (typed-only Option<String> next to take; entry 2^40 walks dropped on never-read paths with proof reads marked before erasure and specialisation; u64/usize fields in Option<S> entry results on LLVM), LMAP-UJ/UK (panetree, claudeargs), LMAP-UL/UM (codexhome, runrec) ports.
 - e122 (2026-12-08): LMAP-UN/UO (providercfg, restorejudge), LMAP-UP/UQ (gatepaths, wtleft) ports.
 - e123 (2026-12-08): GAPFIX-13 (Option<Vec<S>> entries, Result<R, fieldless enum> on rs/rust, Option<S{usize}> params, Vec<E> value enums).
+- e124 (2026-12-08): PERFDEBT-5 (2^40 capacity clamp on every growth path, typed Vec<record> owned check dropped, PruvText for String binding positions, take-slot copy + noalias) and REMEAS-19c harness fixes.
