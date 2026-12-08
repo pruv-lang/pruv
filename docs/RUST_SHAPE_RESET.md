@@ -756,3 +756,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e114 (2026-12-08): LMAP-TV/TW updcheck and updflow ports.
 - e115 (2026-12-08): LMAP-TT/TU relocscope and relocblock ports; PERFDEBT-3 C1 str_cmp by 8-byte words; REMEAS-18 harness and uploadnames fixes.
 - e116 (2026-12-08): LMAP-TZ/UA relocommit and srvsetup ports.
+- e117 (2026-12-08): LMAP-TX/TY xfercollect and xferapply, LMAP-UB/UC engchild and srvunit ports; PERFDEBT-4 C2 typed scalar Vec entry skips owned check.
