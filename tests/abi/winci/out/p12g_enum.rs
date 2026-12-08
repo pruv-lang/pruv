@@ -26,19 +26,18 @@ pub mod pruv_elements {
 #[repr(C)]
 pub struct Item {
     pub flag: bool,
-    pub title: super::pruv_owned::PruvOwned<u8>,
+    pub title: super::pruv_owned::PruvText,
     pub code: u16,
 }
 impl super::pruv_owned::PruvElement for Item {
     fn pruv_check(&self) {
-        super::pruv_owned::pruv_check_str(&self.title);
     }
 }
 impl Item { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 #[repr(C, i64)]
 pub enum Packet {
     Empty,
-    Text(super::pruv_owned::PruvOwned<u8>),
+    Text(super::pruv_owned::PruvText),
     Bytes(super::pruv_owned::PruvOwned<u8>),
     Numbers(super::pruv_owned::PruvOwned<i64>),
     Flags(super::pruv_owned::PruvOwned<bool>),
@@ -49,7 +48,7 @@ pub enum Packet {
 impl super::pruv_owned::PruvElement for Packet {
     fn pruv_check(&self) { match self {
         Self::Empty => {  }
-        Self::Text(f0) => { super::pruv_owned::pruv_check_str(f0); }
+        Self::Text(_) => {  }
         Self::Bytes(_) => {  }
         Self::Numbers(_) => {  }
         Self::Flags(_) => {  }
@@ -144,10 +143,59 @@ pub mod pruv_owned {
         }
     }
 
-    // Host vector elements admit String but not [u8], so an element with this layout is a String.
-    // A [u8] record field has the same layout and accepts arbitrary bytes.
+    // Preserve the existing checked insertion path for hosts using byte-buffer elements.
     impl PruvElement for PruvOwned<u8> {
         fn pruv_check(&self) { pruv_check_str(self); }
+    }
+    impl PruvElement for PruvText {}
+
+    /// An owned ABI String. Its initialized bytes are always UTF-8.
+    #[repr(transparent)]
+    pub struct PruvText(PruvOwned<u8>);
+
+    impl From<&str> for PruvText {
+        fn from(s: &str) -> Self { Self(PruvOwned::from_slice(s.as_bytes())) }
+    }
+
+    impl From<String> for PruvText {
+        fn from(s: String) -> Self {
+            if s.capacity() == 0 || s.capacity() as u64 > 1u64 << 40 {
+                return Self::from(s.as_str());
+            }
+            // This marker is only defined when the runtime uses the Rust allocator.
+            extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+            let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+            let mut bytes = ::std::mem::ManuallyDrop::new(s.into_bytes());
+            let raw = PruvOwnedRaw { data: bytes.as_mut_ptr(), len: bytes.len() as i64, cap: bytes.capacity() as i64 };
+            Self(PruvOwned { raw, element: ::std::marker::PhantomData })
+        }
+    }
+
+    impl PruvText {
+        pub fn from_utf8(bytes: &[u8]) -> Result<Self, ::std::str::Utf8Error> {
+            ::std::str::from_utf8(bytes).map(Self::from)
+        }
+        /// # Safety
+        /// The caller transfers an exclusively owned, valid Pruv String result or field.
+        pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self { Self(unsafe { PruvOwned::from_pruv(raw) }) }
+        pub fn as_str(&self) -> &str { unsafe { ::std::str::from_utf8_unchecked(self.0.as_slice()) } }
+        pub fn as_slice(&self) -> &[u8] { self.0.as_slice() }
+        pub fn len(&self) -> usize { self.0.len() }
+        pub fn into_string(self) -> String {
+            let raw = self.into_raw();
+            unsafe { String::from_utf8_unchecked(super::pruv__adopt_vec(raw.data, raw.len, raw.cap)) }
+        }
+        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.0.raw }
+        pub fn into_raw(self) -> PruvOwnedRaw { self.0.into_raw() }
+    }
+
+    impl ::std::ops::Deref for PruvText {
+        type Target = str;
+        fn deref(&self) -> &str { self.as_str() }
+    }
+
+    impl PruvOwned<u8> {
+        pub fn from_str(s: &str) -> PruvText { PruvText::from(s) }
     }
 
     #[repr(C)]
@@ -220,8 +268,8 @@ pub mod pruv_owned {
 
         /// # Safety
         /// `raw` is a descriptor the linked Pruv code hands over (a result or result field). LG-LLVM-DEBT-3: the Pruv
-        /// runtime allocated it (cap <= 2^40, byte size checked) or it is a taken input that passed
-        /// pruv_owned_check_v1 on entry; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
+        /// runtime checks allocation sizes and clamps growth to cap <= 2^40 for every vector element kind
+        /// and for [u8]/String blocks. A transferred input already satisfies the descriptor bounds; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
         /// ownership fact stays checked inline: a cap 0 descriptor owns nothing, so its data must be null (Drop frees
         /// a non-null data).
         #[doc(hidden)]
@@ -236,6 +284,17 @@ pub mod pruv_owned {
             if self.raw.len > 0 { unsafe { ::std::ptr::drop_in_place(::std::ptr::slice_from_raw_parts_mut(self.raw.data.cast::<T>(), self.len())) } }
             unsafe { pruv_owned_free_v1(self.raw.data, self.raw.cap, Self::SIZE, Self::ALIGN) };
         }
+    }
+}
+#[allow(dead_code, non_snake_case, unused)]
+unsafe fn pruv__adopt_vec<T: Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
+    extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+    let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+    assert!(0 <= len && len <= cap || cap == 0 && len >= 0, "pruv: bad owned buffer");
+    if cap == 0 {
+        if len == 0 { ::std::vec::Vec::new() } else { unsafe { ::std::slice::from_raw_parts(data, len as usize) }.to_vec() }
+    } else {
+        unsafe { ::std::vec::Vec::from_raw_parts(data, len as usize, cap as usize) }
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

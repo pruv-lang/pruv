@@ -17,7 +17,7 @@ type PortVec<T> = Owned<T>;
 #[cfg(not(llvm))]
 type PortVec<T> = Vec<T>;
 #[cfg(llvm)]
-type PortText = Owned<u8>;
+type PortText = sol::pruv_owned::PruvText;
 #[cfg(not(llvm))]
 type PortText = String;
 

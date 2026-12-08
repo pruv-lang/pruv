@@ -1,11 +1,11 @@
 use super::*;
 
 use sol::pruv_elements as pe;
-use sol::pruv_owned::PruvOwned;
+use sol::pruv_owned::{PruvOwned, PruvText};
 
-fn owned_strings(strings: &[String]) -> PruvOwned<PruvOwned<u8>> {
+fn owned_strings(strings: &[String]) -> PruvOwned<PruvText> {
     let mut out = PruvOwned::with_capacity(strings.len());
-    for s in strings { out.push(PruvOwned::from_slice(s.as_bytes())); }
+    for s in strings { out.push(PruvOwned::from_str(s)); }
     out
 }
 
@@ -66,11 +66,11 @@ fn to_engine_state(v: &EngineState) -> pe::EngineState {
 
 fn to_target(s: &Target) -> pe::Target {
     pe::Target {
-        engine: match &s.engine { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        model: match &s.model { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        effort: match &s.effort { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        account: match &s.account { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        speed: match &s.speed { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
+        engine: match &s.engine { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        model: match &s.model { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        effort: match &s.effort { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        account: match &s.account { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        speed: match &s.speed { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
     }
 }
 
@@ -79,32 +79,32 @@ fn to_requested(s: &Requested) -> pe::Requested {
         mode: match &s.mode { Option::Some(v) => pe::PruvOption::Some(to_worker_mode(v)), Option::None => pe::PruvOption::None },
         role: match &s.role { Option::Some(v) => pe::PruvOption::Some(to_role(v)), Option::None => pe::PruvOption::None },
         target: match &s.target { Option::Some(v) => pe::PruvOption::Some(to_target(v)), Option::None => pe::PruvOption::None },
-        folder: match &s.folder { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
+        folder: match &s.folder { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
         timeout: match &s.timeout { Option::Some(v) => pe::PruvOption::Some(*v), Option::None => pe::PruvOption::None },
     }
 }
 
 fn to_direct(s: &Direct) -> pe::Direct {
     pe::Direct {
-        task: PruvOwned::from_slice((&s.task).as_bytes()),
+        task: PruvOwned::from_str(&s.task),
         mode: match &s.mode { Option::Some(v) => pe::PruvOption::Some(to_worker_mode(v)), Option::None => pe::PruvOption::None },
         role: match &s.role { Option::Some(v) => pe::PruvOption::Some(to_role(v)), Option::None => pe::PruvOption::None },
         target: match &s.target { Option::Some(v) => pe::PruvOption::Some(to_target(v)), Option::None => pe::PruvOption::None },
-        folder: match &s.folder { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
+        folder: match &s.folder { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
         timeout: match &s.timeout { Option::Some(v) => pe::PruvOption::Some(*v), Option::None => pe::PruvOption::None },
     }
 }
 
 fn to_stored_delegation(s: &StoredDelegation) -> pe::StoredDelegation {
     pe::StoredDelegation {
-        task: PruvOwned::from_slice((&s.task).as_bytes()),
+        task: PruvOwned::from_str(&s.task),
         mode: to_deleg_mode(&s.mode),
-        directory: PruvOwned::from_slice((&s.directory).as_bytes()),
-        engine: match &s.engine { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        model: match &s.model { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        effort: match &s.effort { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        speed: match &s.speed { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
-        account_id: match &s.account_id { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_slice(v.as_bytes())), Option::None => pe::PruvOption::None },
+        directory: PruvOwned::from_str(&s.directory),
+        engine: match &s.engine { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        model: match &s.model { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        effort: match &s.effort { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        speed: match &s.speed { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
+        account_id: match &s.account_id { Option::Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)), Option::None => pe::PruvOption::None },
         timeout_minutes: match &s.timeout_minutes { Option::Some(v) => pe::PruvOption::Some(*v), Option::None => pe::PruvOption::None },
         resolved_by: match &s.resolved_by { Option::Some(v) => pe::PruvOption::Some(to_resolved_by(v)), Option::None => pe::PruvOption::None },
         requested: match &s.requested { Option::Some(v) => pe::PruvOption::Some(to_requested(v)), Option::None => pe::PruvOption::None },
@@ -138,7 +138,7 @@ fn to_engine_facts(s: &EngineFacts) -> pe::EngineFacts {
 
 fn to_account_models(s: &AccountModels) -> pe::AccountModels {
     pe::AccountModels {
-        id: PruvOwned::from_slice((&s.id).as_bytes()),
+        id: PruvOwned::from_str(&s.id),
         models: owned_strings(&s.models),
     }
 }

@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-CG harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (cell M or L). The compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL adds the rs/llvm text
-// result type (`PruvOwned<u8>`). Encodings as judge.mjs: a field is `~` absent, `-` '', else the hex of its UTF-8
+// result type (`PruvText`). Encodings as judge.mjs: a field is `~` absent, `-` '', else the hex of its UTF-8
 // bytes. The host part is here: the answeredFrom string -> code map, `~` read as '' for answeredBy / answeredDevice
 // (this function treats undefined and '' the same), and the rebuilt object as JSON.stringify writes it.
 #[path = "@SOL@"] mod sol;
@@ -20,7 +20,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvOwned<u8>` (rs/llvm).
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

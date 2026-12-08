@@ -9,7 +9,7 @@ use std::hint::black_box;
 use std::io::{self, BufRead};
 use std::time::Instant;
 
-// A String result is a String on rs/rust and a PruvOwned<u8> on rs/llvm; both are read as text.
+// A String result is a String on rs/rust and a PruvText on rs/llvm; both are read as text.
 trait IntoText { fn into_text(self) -> String; }
 impl IntoText for String { fn into_text(self) -> String { self } }
 @OUTIMPL@

@@ -921,7 +921,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
     let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: "record", repr };
     let mut roots = Vec::new();
     // PERFDEBT-2: roots the safe binding passes as a typed Rust value (`&pe::R`, `&mut pe::R`, `&pe::E`,
-    // `&pe::PruvOption<T>`); their non-UTF-8 checks sit between TYPED_BEGIN / TYPED_END and `__typed` drops them
+    // `&pe::PruvOption<T>`); their representation checks sit between TYPED_BEGIN / TYPED_END and `__typed` drops them
     let mut typed_roots = Vec::new();
     let mut inouts = Vec::new();
     for p in &f.params {
@@ -1028,7 +1028,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
     // (abi_of_target adds a branch where a dropped block leaves two labels in a row).
     let typed_walk = |scan: &mut RecordScan, phase: RecordCheck| {
         for ((ty, ptr), typed) in roots.iter().zip(&typed_roots) {
-            let skip = *typed && phase != RecordCheck::Utf8;
+            let skip = *typed || phase == RecordCheck::Utf8;
             if skip { scan.lines.push(TYPED_BEGIN.into()); }
             scan.walk(ty, ptr, phase, &mut |_, _, _| {});
             if skip { scan.lines.push(TYPED_END.into()); }
@@ -1082,8 +1082,7 @@ const OVL_END: &str = ";pruv.overlap}";
 /// option `&pe::PruvOption<T>`; SPEC R-6p-14 typed-entry note). The raw C entry keeps the blocks, `__typed` drops
 /// them: a Rust reference is non-null and aligned, Rust enum / PruvOption / bool values have valid tags and bytes,
 /// and every nested `PruvOwned` descriptor comes from the private-field PruvOwned API (pruv_owned_alloc_v1 bounds
-/// cap <= 2^40 and the byte size, push keeps len <= cap, data is null exactly when cap is 0). UTF-8 of a root
-/// record's own String fields stays: a `PruvOwned<u8>` field is also the [u8] layout and `from_slice` takes any bytes.
+/// cap <= 2^40 and the byte size, push keeps len <= cap, data is null exactly when cap is 0). PruvText fields carry the UTF-8 invariant.
 const TYPED_BEGIN: &str = ";pruv.typed{";
 const TYPED_END: &str = ";pruv.typed}";
 
@@ -1113,6 +1112,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut ext: Vec<String> = Vec::new();
     let mut pre: Vec<String> = Vec::new();
     let mut args: Vec<String> = Vec::new();
+    let mut tuple_slots = Vec::new();
     let mut w = Words::new(tt);
     let mut descriptors = Vec::new();
     let mut nested_descriptors = Vec::new();
@@ -1226,8 +1226,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let value = w.de(&p.ty, &format!("%a.{q}"), 0, None, false)?;
             pre.append(&mut w.lines);
             if crate::llvmgen::is_ext_t(tt,&p.ty) {
-                pre.push(format!("%tuple.{q} = alloca {ty}"));
-                pre.push(format!("store {ty} {value}, ptr %tuple.{q}"));
+                tuple_slots.push(format!("  %tuple.{q} = alloca {ty}"));
+                tuple_slots.push(format!("  store {ty} {value}, ptr %tuple.{q}"));
                 args.push(format!("ptr %tuple.{q}"));
             } else {
                 args.push(format!("{ty} {value}"));
@@ -1841,6 +1841,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
     body.extend(record_overlap);
+    body.extend(tuple_slots);
     let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) || crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(tt, f, p))).map(|(p,_)| p).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
@@ -2138,19 +2139,34 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     debug_assert_eq!(depth, 0, "unbalanced overlap markers in {}", f.name);
     body.retain(|x| !matches!(x.trim(), OVL_BEGIN | OVL_END | TYPED_BEGIN | TYPED_END));
+    // Only arguments passed by caller slot need storage. Tuple decoding already
+    // builds a local slot, and taken byte arrays pass their data, length and capacity.
+    let typed_call = format!("{entry}({})", args.join(", "));
+    let mut copies = Vec::new();
+    for p in f.params.iter().filter(|p| p.take) {
+        let q = mangle(&p.name);
+        let caller = format!("ptr %a.{q}");
+        if let Some(arg) = args.iter_mut().find(|arg| **arg == caller) {
+            let ty = lty(&p.ty);
+            copies.push(format!("  %take.slot.{q} = alloca {ty}"));
+            copies.push(format!("  %take.value.{q} = load {ty}, {caller}"));
+            copies.push(format!("  store {ty} %take.value.{q}, ptr %take.slot.{q}"));
+            *arg = format!("ptr %take.slot.{q}");
+        }
+    }
+    if !copies.is_empty() {
+        let i = body.iter().position(|line| line.ends_with(&typed_call)).expect("ABI body call");
+        body[i] = body[i].replace(&typed_call, &format!("{entry}({})", args.join(", ")));
+        body.splice(i..i, copies);
+    }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
     // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
     // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
     // LMAPAP-P1: the same for a read Vec<String> (`&[String]` views the binding builds): the per-element
     // descriptor and UTF-8 calls go, the inline length bound stays
-    let typed_vs: Vec<String> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).flat_map(|p| {
-        let e = format!("%field.{}.0", mangle(&p.name));
-        [format!("  call void @pruv_owned_check_v1(ptr {e}, i64 1, i64 1)"), format!("  call void @pruv_check_utf8(ptr {e}.d, i64 {e}.n)")]
-    }).chain(f.params.iter().filter(|p| crate::llvmgen::host_map_param(f, p).is_some()).flat_map(|p| {
-        // LG-MAP-L3: the binding's views are a Rust map's own Strings (valid UTF-8)
-        let q = mangle(&p.name);
-        [format!("  call void @pruv_check_utf8(ptr %mk.{q}, i64 %mkl.{q})"), format!("  call void @pruv_check_utf8(ptr %mvd.{q}, i64 %mvl.{q})")]
-    })).chain(f.params.iter().filter(|p| !mixed && typed_owned_scalar(p)).flat_map(|p| {
+    let typed_vs: Vec<String> = f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_string(f, p)).map(|p| {
+        format!("  call void @pruv_owned_check_v1(ptr %field.{}.0, i64 1, i64 1)", mangle(&p.name))
+    }).chain(f.params.iter().filter(|p| !mixed && typed_owned_scalar(p)).flat_map(|p| {
         // LG-LLVM-DEBT-2: the binding passes `&PruvOwned<bool|i64>.as_raw()`, whose fields are private and kept by
         // the safe API (pruv_owned_alloc_v1 bounds cap <= 2^40 and checks the byte size; push keeps len <= cap;
         // data is null exactly when cap is 0; the only foreign way in, unsafe from_raw, runs pruv_owned_check_v1
@@ -2160,9 +2176,15 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let (size, align) = owned_layout(&p.ty, tt);
         [format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
          format!("  call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})")]
+    })).chain(f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_struct(tt, &p.ty).is_some()).map(|p| {
+        // with_capacity/from_slice allocate checked storage, push preserves its bounds,
+        // from_raw checks the descriptor, and the growth clamp bounds from_pruv results.
+        let q = mangle(&p.name);
+        let (size, align) = owned_layout(&p.ty, tt);
+        format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})")
     })).chain(f.params.iter().filter_map(|p| crate::llvmgen::host_vec_struct(tt, &p.ty).map(|s| (p, s))).flat_map(|(p, s)| {
         // GAPFIX-5c: the flat R-6p-14 element scan (a Vec<record> param outside the R-6p-21 record scan). The binding
-        // built every element through PruvOwned::push (PruvElement: UTF-8 of String fields), nested descriptors come
+        // built every element through PruvOwned::push with PruvText in String fields. Nested descriptors come
         // from the private-field PruvOwned API (pruv_owned_alloc_v1 bounds cap <= 2^40) and bools are Rust bools, so
         // the typed entry drops the per-element checks; the per-element overlap calls (inout regions) stay.
         let q = mangle(&p.name);
@@ -2171,9 +2193,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let ty = field.ty.clone();
             ptrs.into_iter().flat_map(move |ptr| match ty.as_str() {
                 "bool" => vec![format!("  call void @pruv_check_bool(ptr {ptr}, i64 1)")],
-                "string" => vec![format!("  call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)"),
-                                 format!("  call void @pruv_check_utf8(ptr {ptr}.d, i64 {ptr}.n)")],
-                "array_u8" => vec![format!("  call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)")],
+                "string" | "array_u8" => vec![format!("  call void @pruv_owned_check_v1(ptr {ptr}, i64 1, i64 1)")],
                 _ => vec![],
             })
         })
@@ -2240,18 +2260,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             if typed_vs.iter().any(|t| t == *line) {
                 return false;
             }
-            // LG-LLVM-DEBT-3: only each typed `&str` / `&[bool]` / `Option<&str>` parameter's own check goes (an exact
-            // per-parameter match, with or without tuple inputs); an owned String (`%d.`), a nested descriptor or an
-            // enum's bool leaf keeps its check
-            !f.params.iter().any(|p| {
+            // ABI text comes from PruvText or a native Rust str/String view.
+            if line.trim_start().starts_with("call void @pruv_check_utf8(") { return false; }
+            !f.params.iter().filter(|p| p.ty == "array_bool").any(|p| {
                 let q = mangle(&p.name);
-                if crate::llvmgen::host_opt_string(f, p) {
-                    return *line == format!("  call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)");
-                }
-                let check = match p.ty.as_str() {
-                    "str" => "pruv_check_utf8", "array_bool" => "pruv_check_bool", _ => return false,
-                };
-                *line == format!("  call void @{check}(ptr %a.{q}.a, i64 %a.{q}.n)")
+                *line == format!("  call void @pruv_check_bool(ptr %a.{q}.a, i64 %a.{q}.n)")
             })
         })
         .collect();
@@ -2410,7 +2423,8 @@ mod tests {
             assert!(raw.contains(call), "{call}");
             assert!(!typed.contains(call), "{call}");
         }
-        assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(raw.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(!typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
     }
 
     #[test]
@@ -2470,7 +2484,8 @@ mod tests {
             assert!(!typed.contains(call));
         }
         assert!(!typed.contains("elemchk."));
-        assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(raw.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(!typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
         let region = |body: &str| body.split_once("  %regions = alloca").unwrap().1
             .split_once("call i32 @pruv_region_check_v1(ptr %regions)").unwrap().0.to_owned();
         // RGN: the raw entry keeps the region list; `__typed` (safe Rust caller) has no overlap block and no marker
@@ -2482,8 +2497,8 @@ mod tests {
 
         let read = emit(&prog.functions[1]);
         let (raw, typed) = read.split_once("define i64 @pruv_abi_read__typed").unwrap();
-        // PERFDEBT-2: a `&pe::Row` root keeps only the UTF-8 of its own String fields in `__typed`
-        assert!(typed.contains("@pruv_check_utf8"));
+        assert!(raw.contains("@pruv_check_utf8"));
+        assert!(!typed.contains("@pruv_check_utf8"));
         for call in ["@pruv_owned_check_v1(ptr %record.", "@pruv_panic_repr", ";pruv.typed"] {
             assert!(!typed.contains(call), "{call}");
         }
@@ -2510,7 +2525,8 @@ mod tests {
             assert!(raw.contains(call), "{call}");
             assert!(!typed.contains(call), "{call}");
         }
-        assert!(typed.contains("@pruv_check_utf8"));
+        assert!(raw.contains("@pruv_check_utf8"));
+        assert!(!typed.contains("@pruv_check_utf8"));
         let lines: Vec<&str> = typed.lines().collect();
         for pair in lines.windows(2) {
             assert!(!(ir_label(pair[0]).is_some() && ir_label(pair[1]).is_some()), "{pair:?}");

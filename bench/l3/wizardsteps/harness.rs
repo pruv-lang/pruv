@@ -8,19 +8,19 @@ mod api;
 
 use api::*;
 #[cfg(pruv_llvm)]
+use api::pruv_owned::PruvElement;
+#[cfg(not(pruv_llvm))]
+trait PruvElement {}
+#[cfg(not(pruv_llvm))]
+impl<T> PruvElement for T {}
+
+#[cfg(pruv_llvm)]
 use api::{pruv_elements::{PairFacts, PairState, NetKind, NetRow, StepId, StepOut, StepRow, StepState, Tunnel, TunnelRow},
     pruv_owned::PruvOwned as Native};
 #[cfg(not(pruv_llvm))]
 type Native<T> = Vec<T>;
-// The llvm back end bounds `PruvOwned::push` by `PruvElement`; the rust lane has no such bound.
 #[cfg(pruv_llvm)]
-use api::pruv_owned::PruvElement as Elem;
-#[cfg(not(pruv_llvm))]
-trait Elem {}
-#[cfg(not(pruv_llvm))]
-impl<T> Elem for T {}
-#[cfg(pruv_llvm)]
-type Text = Native<u8>;
+type Text = api::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
 type Text = String;
 
@@ -106,7 +106,7 @@ impl<'a> Tokens<'a> {
         let count: usize = self.next().parse().unwrap();
         (0..count).map(|_| item(self)).collect()
     }
-    fn native<T: Elem>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
+    fn native<T: PruvElement>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
         let count: usize = self.next().parse().unwrap();
         let mut result = Native::with_capacity(count.max(1));
         for _ in 0..count { result.push(item(self)); }

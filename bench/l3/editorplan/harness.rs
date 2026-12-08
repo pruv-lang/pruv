@@ -12,7 +12,7 @@ fn hex(bytes: &[u8]) -> String {
     if bytes.is_empty() { return "-".to_string(); }
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
-// A String result is a String on rs/rust and PruvOwned<u8> on rs/llvm (Vec<String> is read through `as_slice()`).
+// A String result is a String on rs/rust and PruvText on rs/llvm (Vec<String> is read through `as_slice()`).
 trait Text { fn bytes(&self) -> &[u8]; }
 impl Text for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

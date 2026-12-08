@@ -187,7 +187,7 @@ def rustc_path():
 
 def harness(directory, sol=None, llvm=False, extra=()):
     src = (HERE / 'harness.rs').read_text(encoding='utf-8')
-    borrow = ('impl Bytes for sol::pruv_owned::PruvOwned<u8> {'
+    borrow = ('impl Bytes for sol::pruv_owned::PruvText {'
               ' fn bytes(&self) -> &[u8] { self.as_slice() } }') if llvm else ''
     main = directory / 'main.rs'
     main.write_text(src.replace('@HAND@', json.dumps(str(HAND), ensure_ascii=False)[1:-1])

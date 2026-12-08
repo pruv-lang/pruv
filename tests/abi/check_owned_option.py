@@ -35,33 +35,17 @@ def check(work, compiler):
 fn event() -> sol::pruv_elements::Event {
     use sol::{pruv_elements::*, pruv_owned::PruvOwned};
     Event {
-        kind: EventKind::Text(PruvOwned::from_slice(b"tag")), status: Status::Seen,
-        at_ms: PruvOption::Some(5), key: PruvOwned::from_slice(b"key"),
+        kind: EventKind::Text(PruvOwned::from_str("tag")), status: Status::Seen,
+        at_ms: PruvOption::Some(5), key: PruvOwned::from_str("key"),
         ids: PruvOwned::from_slice(&[1, 2]),
         latest: PruvOption::Some(Inner { ids: PruvOwned::from_slice(&[7]) }),
-        note: PruvOption::Some(PruvOwned::from_slice(b"note")), flag: PruvOption::Some(true),
+        note: PruvOption::Some(PruvOwned::from_str("note")), flag: PruvOption::Some(true),
         bits: PruvOwned::with_capacity(0), labels: PruvOwned::with_capacity(0),
         items: PruvOwned::with_capacity(0),
     }
 }
 fn main() {
     use sol::pruv_owned::PruvOwned;
-    if let Some(mode) = std::env::args().nth(1) {
-        let mut row = event();
-        let bad = PruvOwned::from_slice(&[b'a', 0xff]);
-        match mode.as_str() {
-            "string" => {
-                row.labels = PruvOwned::with_capacity(1);
-                row.labels.push(bad);
-            }
-            "record" => {
-                row.key = bad;
-                PruvOwned::with_capacity(1).push(row);
-            }
-            _ => unreachable!(),
-        }
-        return;
-    }
     let item = sol::keep(event());
     assert_eq!(sol::read(&item), 2);
     let mut rows = sol::pruv_owned::PruvOwned::with_capacity(2);
@@ -75,10 +59,13 @@ fn main() {
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={obj}", "-C", f"link-arg={runtime}"], check=True)
     check_process([exe], 0, "", "6 6")
-    for mode in ("record", "string"):
-        child = subprocess.run([exe, mode], text=True, capture_output=True)
-        assert child.returncode == 101, child
-        assert "pruv: invalid representation: 1 (str UTF-8, byte offset)" in child.stderr, child
+    # Safe byte buffers cannot enter a String field or a vector of Strings.
+    for assignment in ("row.key = bytes", "row.labels.push(bytes)"):
+        main.write_text(main.read_text().split("fn main()")[0] + "fn main() { let mut row = event(); "
+                        + "let bytes = sol::pruv_owned::PruvOwned::from_slice(&[0xff]); " + assignment + "; }")
+        result = subprocess.run([RUSTC, "--edition=2021", "--emit=metadata", main, "-o", work / "bad.rmeta"],
+                                capture_output=True, text=True)
+        assert result.returncode and "E0308" in result.stderr and "PruvText" in result.stderr, result
 
 
 NESTED = """pub struct S { flag: Option<bool> }
@@ -131,7 +118,7 @@ pub fn cp(inout d: [u8], s: [u8]) -> i64 { return len(s); }
 
 ALIAS_OK = """mod sol;
 use sol::{pruv_elements::Row, pruv_owned::PruvOwned};
-fn row() -> Row { Row { ids: PruvOwned::from_slice(&[1, 2]), name: PruvOwned::from_slice(b"ab") } }
+fn row() -> Row { Row { ids: PruvOwned::from_slice(&[1, 2]), name: PruvOwned::from_str("ab") } }
 fn main() {
     let r = row();
     assert_eq!(sol::pair(&r, &r), 4);

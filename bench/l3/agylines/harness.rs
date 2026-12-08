@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AV harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes> <chunk> <entries>` times
 // both lanes. The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv `String` result is a std String on rs/rust
-// and a PruvOwned<u8> on rs/llvm, read through the `Bytes` trait (run.py fills @OUTIMPL@ with the llvm impl). Vec<String>
+// and a PruvText on rs/llvm, read through the `Bytes` trait (run.py fills @OUTIMPL@ with the llvm impl). Vec<String>
 // params are `&Vec<String>` and Vec<String> / Option<String> results std types on both backends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

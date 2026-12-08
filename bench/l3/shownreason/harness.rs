@@ -39,7 +39,7 @@ impl Text for String {
 }
 
 #[cfg(llvm)]
-impl Text for pruv::pruv_owned::PruvOwned<u8> {
+impl Text for pruv::pruv_owned::PruvText {
     fn bytes(&self) -> &[u8] { self.as_slice() }
 }
 

@@ -41,7 +41,7 @@ macro_rules! list {
     }};
 }
 
-// An owned String result is PruvOwned<u8> on the rs/llvm Pruv entry.
+// An owned String result is PruvText on the rs/llvm Pruv entry.
 macro_rules! owned_text {
     (hand, $value:expr) => { encode($value.as_bytes()) };
     (pruv, $value:expr) => {{

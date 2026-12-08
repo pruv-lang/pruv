@@ -8,6 +8,13 @@ use std::io::{self, Read};
 use std::time::Instant;
 
 #[cfg(pruv_llvm)]
+use sol::pruv_owned::PruvElement;
+#[cfg(not(pruv_llvm))]
+trait PruvElement {}
+#[cfg(not(pruv_llvm))]
+impl<T> PruvElement for T {}
+
+#[cfg(pruv_llvm)]
 use sol::pruv_elements as abi;
 #[cfg(not(pruv_llvm))]
 use sol as abi;
@@ -17,15 +24,7 @@ type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
 #[cfg(not(pruv_llvm))]
 type PortVec<T> = Vec<T>;
 
-// The llvm back end bounds `PruvOwned::push` by `PruvElement`; the rust lane has no such bound.
-#[cfg(pruv_llvm)]
-use sol::pruv_owned::PruvElement as Elem;
-#[cfg(not(pruv_llvm))]
-trait Elem {}
-#[cfg(not(pruv_llvm))]
-impl<T> Elem for T {}
-
-fn port_vec<T: Elem>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+fn port_vec<T: PruvElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut out = PortVec::with_capacity(values.len());
     for value in values {
         out.push(value);
@@ -34,7 +33,7 @@ fn port_vec<T: Elem>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
 }
 
 #[cfg(pruv_llvm)]
-fn port_input(text: &str) -> PortVec<u8> {
+fn port_input(text: &str) -> sol::pruv_owned::PruvText {
     PortVec::from_str(text)
 }
 #[cfg(not(pruv_llvm))]
@@ -43,7 +42,7 @@ fn port_input(text: &str) -> String {
 }
 
 #[cfg(pruv_llvm)]
-fn port_optional(origin: &Option<String>) -> abi::PruvOption<PortVec<u8>> {
+fn port_optional(origin: &Option<String>) -> abi::PruvOption<sol::pruv_owned::PruvText> {
     match origin {
         Some(value) => abi::PruvOption::Some(port_input(value)),
         None => abi::PruvOption::None,
@@ -55,8 +54,8 @@ fn port_optional(origin: &Option<String>) -> Option<String> {
 }
 
 #[cfg(pruv_llvm)]
-fn port_output(text: PortVec<u8>) -> String {
-    text.into_string().unwrap()
+fn port_output(text: sol::pruv_owned::PruvText) -> String {
+    text.into_string()
 }
 #[cfg(not(pruv_llvm))]
 fn port_output(text: String) -> String {

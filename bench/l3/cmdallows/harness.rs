@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AM harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `Vec<CommandAllow>` is `Vec<sol::CommandAllow>` on
-// rs/rust and `PruvOwned<sol::pruv_elements::CommandAllow>` (String fields as `PruvOwned<u8>`) on rs/llvm, so run.py
+// rs/rust and `PruvOwned<sol::pruv_elements::CommandAllow>` (String fields as `PruvText`) on rs/llvm, so run.py
 // fills the glue placeholder below with the `SolList` type and its AllowList impl.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

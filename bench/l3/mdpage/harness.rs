@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AR harness: `cases <texts> <cases>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes>` times both
 // lanes. The compiled Pruv module and the hand Rust are the two `#[path]` mods; every entry takes `str` and plain
-// params and returns String / bool, so one glue fits rs/rust and rs/llvm (`String` on rust, `PruvOwned<u8>` on llvm,
+// params and returns String / bool, so one glue fits rs/rust and rs/llvm (`String` on rust, `PruvText` on llvm,
 // read through `as_bytes` below).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -19,7 +19,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvOwned<u8>` (rs/llvm, impl in the glue slot below).
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm, impl in the glue slot below).
 trait Text { fn text(&self) -> &[u8]; }
 impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
 fn bytes_of<T: Text>(x: &T) -> &[u8] { x.text() }

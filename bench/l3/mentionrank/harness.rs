@@ -12,7 +12,7 @@ use std::time::Instant;
 #[cfg(lane_llvm)]
 use sol::{
     pruv_elements::{Auth, ItemFacts, Kind, MTab, PruvOption, Sess, Srv},
-    pruv_owned::PruvOwned,
+    pruv_owned::{PruvOwned, PruvText},
 };
 #[cfg(not(lane_llvm))]
 use sol::{Auth, ItemFacts, Kind, MTab, Sess, Srv};
@@ -24,7 +24,7 @@ type Rows<T> = PruvOwned<T>;
 type Rows<T> = Vec<T>;
 
 #[cfg(lane_llvm)]
-fn text_arg(s: String) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
+fn text_arg(s: String) -> PruvText { PruvOwned::from_str(&s) }
 #[cfg(not(lane_llvm))]
 fn text_arg(s: String) -> String { s }
 
@@ -45,7 +45,7 @@ impl TextBytes for String {
     fn text_bytes(&self) -> &[u8] { self.as_bytes() }
 }
 #[cfg(lane_llvm)]
-impl TextBytes for PruvOwned<u8> {
+impl TextBytes for PruvText {
     fn text_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

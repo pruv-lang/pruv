@@ -19,7 +19,7 @@ NAME = 'localmodelin'
 ROOT = HERE / 'root.pruv'
 HAND = HERE / 'hand' / f'{NAME}.rs'
 BACKENDS = ('rust', 'llvm')
-OUTIMPL = 'impl Bytes for pruv::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Bytes for pruv::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 MUTANTS = (
     ('dedupe_flag', 'lines[start] == 49', 'lines[start] == 48'),
     ('dedupe_no_seen', 'if !seen(lines, ks, ke, lo, k) {', 'if true {'),

@@ -220,7 +220,7 @@ def manifest(root):
     return m
 
 
-OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes_of(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes_of(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):

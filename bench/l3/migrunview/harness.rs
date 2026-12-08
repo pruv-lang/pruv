@@ -18,7 +18,7 @@ type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
 type PortVec<T> = Vec<T>;
 
 #[cfg(pruv_llvm)]
-fn port_input(text: &str) -> PortVec<u8> {
+fn port_input(text: &str) -> sol::pruv_owned::PruvText {
     PortVec::from_str(text)
 }
 #[cfg(not(pruv_llvm))]
@@ -27,7 +27,7 @@ fn port_input(text: &str) -> String {
 }
 
 #[cfg(pruv_llvm)]
-fn port_origin(origin: &Option<String>) -> abi::PruvOption<PortVec<u8>> {
+fn port_origin(origin: &Option<String>) -> abi::PruvOption<sol::pruv_owned::PruvText> {
     match origin {
         Some(value) => abi::PruvOption::Some(port_input(value)),
         None => abi::PruvOption::None,
@@ -51,8 +51,8 @@ fn port_opt<T>(value: Option<T>) -> Option<T> {
 }
 
 #[cfg(pruv_llvm)]
-fn port_output(text: PortVec<u8>) -> String {
-    text.into_string().unwrap()
+fn port_output(text: sol::pruv_owned::PruvText) -> String {
+    text.into_string()
 }
 #[cfg(not(pruv_llvm))]
 fn port_output(text: String) -> String {

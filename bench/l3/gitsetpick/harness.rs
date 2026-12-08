@@ -185,8 +185,8 @@ struct SolLane;
 #[cfg(llvm)]
 mod llvm_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
     fn lx(c: hand::LinuxCmd) -> sol::LinuxCmd { conv!(c, hand, sol, LinuxCmd, Apt, Dnf, Pacman, Zypper) }
     impl Lane for SolLane {
         type Oks = PruvOwned<bool>; type Accts = PruvOwned<pe::AccountIn>;

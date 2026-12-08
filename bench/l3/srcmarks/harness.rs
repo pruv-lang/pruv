@@ -107,9 +107,9 @@ mod lane {
 mod lane {
     use super::*;
     use sol::pruv_elements as el;
-    use sol::pruv_owned::PruvOwned;
+    use sol::pruv_owned::{PruvOwned, PruvText};
     pub type S = el::Sources;
-    pub type Live = PruvOwned<PruvOwned<u8>>;
+    pub type Live = PruvOwned<PruvText>;
     pub fn empty() -> S {
         el::Sources { rows: PruvOwned::with_capacity(0) }
     }
@@ -132,10 +132,10 @@ mod lane {
         (el::Sources { rows: out.rows }, out.changed)
     }
     pub fn key(s: &S, session: &str, attachment: &str) -> String {
-        sol::source_key(s, session, attachment).into_string().unwrap()
+        sol::source_key(s, session, attachment).into_string()
     }
     pub fn rows(s: &S) -> Vec<(String, String)> {
-        let text = |b: &PruvOwned<u8>| String::from_utf8(b.as_slice().to_vec()).unwrap();
+        let text = |b: &PruvText| String::from_utf8(b.as_slice().to_vec()).unwrap();
         s.rows.as_slice().iter().map(|r| (text(&r.session), text(&r.attachment))).collect()
     }
 }

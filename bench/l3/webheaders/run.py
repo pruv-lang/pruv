@@ -99,7 +99,7 @@ def main():
 
         def build(backend, source, dest, extra=()):
             text_impl = (
-                "impl CookieText for sol::pruv_owned::PruvOwned<u8> { "
+                "impl CookieText for sol::pruv_owned::PruvText { "
                 "fn text_bytes(&self) -> &[u8] { self.as_slice() } }"
                 if backend == "llvm" else ""
             )

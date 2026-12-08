@@ -2,7 +2,7 @@
 // LMAP-AO harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M bytes> <L bytes>` times
 // both lanes. The compiled Pruv module is @SOL@, the hand Rust @HAND@. Texts are hex UTF-8 (`-` is the empty text); a
 // list is `-` (none) or `k<hex>` items joined by `,`. A Pruv String result is read through @SB@: `.as_bytes()` on
-// rs/rust, `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns; a Vec<i64> result through `.as_slice()` on
+// rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns; a Vec<i64> result through `.as_slice()` on
 // both. with_patch_paths takes `&[String]` params and returns a `Vec<String>` on both back ends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

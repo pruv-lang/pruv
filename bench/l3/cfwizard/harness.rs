@@ -41,7 +41,7 @@ fn hex(bytes: &[u8]) -> String {
 }
 
 #[cfg(pruv_llvm)]
-fn port_hex(value: sol::pruv_owned::PruvOwned<u8>) -> String { hex(value.as_slice()) }
+fn port_hex(value: sol::pruv_owned::PruvText) -> String { hex(value.as_slice()) }
 #[cfg(not(pruv_llvm))]
 fn port_hex(value: String) -> String { hex(value.as_bytes()) }
 

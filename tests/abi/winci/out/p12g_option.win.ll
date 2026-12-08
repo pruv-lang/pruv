@@ -1069,90 +1069,11 @@ record.443.ok:
 
 define i64 @pruv_abi_read__typed(ptr %a.e) alwaysinline {
 entry:
-  %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
-  %record.274 = load i64, ptr %record.273
-  %record.276 = icmp eq i64 %record.274, 1
-  br i1 %record.276, label %record.275.active, label %record.275.done
-record.275.active:
-  %record.277 = getelementptr %pruv_v_EventKind__Text, ptr %record.273, i32 0, i32 1
-  %record.278 = load ptr, ptr %record.277
-  %record.279 = getelementptr i64, ptr %record.277, i64 1
-  %record.280 = load i64, ptr %record.279
-  call void @pruv_check_utf8(ptr %record.278, i64 %record.280)
-  br label %record.275.done
-record.275.done:
-  %record.281 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 1
-  %record.282 = load i64, ptr %record.281
-  %record.283 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 2
-  %record.284 = load i8, ptr %record.283
-  %record.285 = zext i8 %record.284 to i64
-  %record.287 = icmp eq i64 %record.285, 1
-  br i1 %record.287, label %record.286.active, label %record.286.done
-record.286.active:
-  %record.288 = getelementptr i8, ptr %record.283, i64 8
-  br label %record.286.done
-record.286.done:
-  %record.289 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 3
-  %record.290 = load ptr, ptr %record.289
-  %record.291 = getelementptr i64, ptr %record.289, i64 1
-  %record.292 = load i64, ptr %record.291
-  call void @pruv_check_utf8(ptr %record.290, i64 %record.292)
-  %record.293 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 4
-  %record.294 = load ptr, ptr %record.293
-  %record.295 = getelementptr i64, ptr %record.293, i64 1
-  %record.296 = load i64, ptr %record.295
-  %record.297 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 5
-  %record.298 = load i8, ptr %record.297
-  %record.299 = zext i8 %record.298 to i64
-  %record.301 = icmp eq i64 %record.299, 1
-  br i1 %record.301, label %record.300.active, label %record.300.done
-record.300.active:
-  %record.302 = getelementptr i8, ptr %record.297, i64 8
-  %record.303 = getelementptr %pruv_t_Inner, ptr %record.302, i32 0, i32 0
-  %record.304 = load ptr, ptr %record.303
-  %record.305 = getelementptr i64, ptr %record.303, i64 1
-  %record.306 = load i64, ptr %record.305
-  br label %record.300.done
-record.300.done:
-  %record.307 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 6
-  %record.308 = load i8, ptr %record.307
-  %record.309 = zext i8 %record.308 to i64
-  %record.311 = icmp eq i64 %record.309, 1
-  br i1 %record.311, label %record.310.active, label %record.310.done
-record.310.active:
-  %record.312 = getelementptr i8, ptr %record.307, i64 8
-  %record.313 = load ptr, ptr %record.312
-  %record.314 = getelementptr i64, ptr %record.312, i64 1
-  %record.315 = load i64, ptr %record.314
-  call void @pruv_check_utf8(ptr %record.313, i64 %record.315)
-  br label %record.310.done
-record.310.done:
-  %record.316 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 7
-  %record.317 = load i8, ptr %record.316
-  %record.318 = zext i8 %record.317 to i64
-  %record.320 = icmp eq i64 %record.318, 1
-  br i1 %record.320, label %record.319.active, label %record.319.done
-record.319.active:
-  %record.321 = getelementptr i8, ptr %record.316, i64 1
-  br label %record.319.done
-record.319.done:
-  %record.322 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 8
-  %record.323 = load ptr, ptr %record.322
-  %record.324 = getelementptr i64, ptr %record.322, i64 1
-  %record.325 = load i64, ptr %record.324
-  %record.326 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 9
-  %record.327 = load ptr, ptr %record.326
-  %record.328 = getelementptr i64, ptr %record.326, i64 1
-  %record.329 = load i64, ptr %record.328
-  %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
-  %record.337 = load ptr, ptr %record.336
-  %record.338 = getelementptr i64, ptr %record.336, i64 1
-  %record.339 = load i64, ptr %record.338
   %r = call i64 @read__pruv_body(ptr %a.e)
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr %p.e) alwaysinline {
+define internal void @keep__pruv_body(ptr %out, ptr noalias %p.e) alwaysinline {
 entry:
   br label %start
 start:
@@ -1848,7 +1769,10 @@ record.443.bad:
   unreachable
 record.443.ok:
   %result.buf = alloca %pruv_t_Event
-  call void @keep__pruv_body(ptr %result.buf, ptr %a.e)
+  %take.slot.e = alloca %pruv_t_Event
+  %take.value.e = load %pruv_t_Event, ptr %a.e
+  store %pruv_t_Event %take.value.e, ptr %take.slot.e
+  call void @keep__pruv_body(ptr %result.buf, ptr %take.slot.e)
   %result.value = load %pruv_t_Event, ptr %result.buf
   store %pruv_t_Event %result.value, ptr %out
   ret void
@@ -1856,85 +1780,6 @@ record.443.ok:
 
 define void @pruv_abi_keep__typed(ptr %a.e, ptr %out) alwaysinline {
 entry:
-  %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
-  %record.274 = load i64, ptr %record.273
-  %record.276 = icmp eq i64 %record.274, 1
-  br i1 %record.276, label %record.275.active, label %record.275.done
-record.275.active:
-  %record.277 = getelementptr %pruv_v_EventKind__Text, ptr %record.273, i32 0, i32 1
-  %record.278 = load ptr, ptr %record.277
-  %record.279 = getelementptr i64, ptr %record.277, i64 1
-  %record.280 = load i64, ptr %record.279
-  call void @pruv_check_utf8(ptr %record.278, i64 %record.280)
-  br label %record.275.done
-record.275.done:
-  %record.281 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 1
-  %record.282 = load i64, ptr %record.281
-  %record.283 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 2
-  %record.284 = load i8, ptr %record.283
-  %record.285 = zext i8 %record.284 to i64
-  %record.287 = icmp eq i64 %record.285, 1
-  br i1 %record.287, label %record.286.active, label %record.286.done
-record.286.active:
-  %record.288 = getelementptr i8, ptr %record.283, i64 8
-  br label %record.286.done
-record.286.done:
-  %record.289 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 3
-  %record.290 = load ptr, ptr %record.289
-  %record.291 = getelementptr i64, ptr %record.289, i64 1
-  %record.292 = load i64, ptr %record.291
-  call void @pruv_check_utf8(ptr %record.290, i64 %record.292)
-  %record.293 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 4
-  %record.294 = load ptr, ptr %record.293
-  %record.295 = getelementptr i64, ptr %record.293, i64 1
-  %record.296 = load i64, ptr %record.295
-  %record.297 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 5
-  %record.298 = load i8, ptr %record.297
-  %record.299 = zext i8 %record.298 to i64
-  %record.301 = icmp eq i64 %record.299, 1
-  br i1 %record.301, label %record.300.active, label %record.300.done
-record.300.active:
-  %record.302 = getelementptr i8, ptr %record.297, i64 8
-  %record.303 = getelementptr %pruv_t_Inner, ptr %record.302, i32 0, i32 0
-  %record.304 = load ptr, ptr %record.303
-  %record.305 = getelementptr i64, ptr %record.303, i64 1
-  %record.306 = load i64, ptr %record.305
-  br label %record.300.done
-record.300.done:
-  %record.307 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 6
-  %record.308 = load i8, ptr %record.307
-  %record.309 = zext i8 %record.308 to i64
-  %record.311 = icmp eq i64 %record.309, 1
-  br i1 %record.311, label %record.310.active, label %record.310.done
-record.310.active:
-  %record.312 = getelementptr i8, ptr %record.307, i64 8
-  %record.313 = load ptr, ptr %record.312
-  %record.314 = getelementptr i64, ptr %record.312, i64 1
-  %record.315 = load i64, ptr %record.314
-  call void @pruv_check_utf8(ptr %record.313, i64 %record.315)
-  br label %record.310.done
-record.310.done:
-  %record.316 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 7
-  %record.317 = load i8, ptr %record.316
-  %record.318 = zext i8 %record.317 to i64
-  %record.320 = icmp eq i64 %record.318, 1
-  br i1 %record.320, label %record.319.active, label %record.319.done
-record.319.active:
-  %record.321 = getelementptr i8, ptr %record.316, i64 1
-  br label %record.319.done
-record.319.done:
-  %record.322 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 8
-  %record.323 = load ptr, ptr %record.322
-  %record.324 = getelementptr i64, ptr %record.322, i64 1
-  %record.325 = load i64, ptr %record.324
-  %record.326 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 9
-  %record.327 = load ptr, ptr %record.326
-  %record.328 = getelementptr i64, ptr %record.326, i64 1
-  %record.329 = load i64, ptr %record.328
-  %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
-  %record.337 = load ptr, ptr %record.336
-  %record.338 = getelementptr i64, ptr %record.336, i64 1
-  %record.339 = load i64, ptr %record.338
   %result.buf = alloca %pruv_t_Event
   call void @keep__pruv_body(ptr %result.buf, ptr %a.e)
   %result.value = load %pruv_t_Event, ptr %result.buf
@@ -1942,7 +1787,7 @@ record.319.done:
   ret void
 }
 
-define internal i64 @discard__pruv_body(ptr %p.e) alwaysinline {
+define internal i64 @discard__pruv_body(ptr noalias %p.e) alwaysinline {
 entry:
   br label %start
 start:
@@ -2637,91 +2482,15 @@ record.443.bad:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.2)
   unreachable
 record.443.ok:
-  %r = call i64 @discard__pruv_body(ptr %a.e)
+  %take.slot.e = alloca %pruv_t_Event
+  %take.value.e = load %pruv_t_Event, ptr %a.e
+  store %pruv_t_Event %take.value.e, ptr %take.slot.e
+  %r = call i64 @discard__pruv_body(ptr %take.slot.e)
   ret i64 %r
 }
 
 define i64 @pruv_abi_discard__typed(ptr %a.e) alwaysinline {
 entry:
-  %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
-  %record.274 = load i64, ptr %record.273
-  %record.276 = icmp eq i64 %record.274, 1
-  br i1 %record.276, label %record.275.active, label %record.275.done
-record.275.active:
-  %record.277 = getelementptr %pruv_v_EventKind__Text, ptr %record.273, i32 0, i32 1
-  %record.278 = load ptr, ptr %record.277
-  %record.279 = getelementptr i64, ptr %record.277, i64 1
-  %record.280 = load i64, ptr %record.279
-  call void @pruv_check_utf8(ptr %record.278, i64 %record.280)
-  br label %record.275.done
-record.275.done:
-  %record.281 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 1
-  %record.282 = load i64, ptr %record.281
-  %record.283 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 2
-  %record.284 = load i8, ptr %record.283
-  %record.285 = zext i8 %record.284 to i64
-  %record.287 = icmp eq i64 %record.285, 1
-  br i1 %record.287, label %record.286.active, label %record.286.done
-record.286.active:
-  %record.288 = getelementptr i8, ptr %record.283, i64 8
-  br label %record.286.done
-record.286.done:
-  %record.289 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 3
-  %record.290 = load ptr, ptr %record.289
-  %record.291 = getelementptr i64, ptr %record.289, i64 1
-  %record.292 = load i64, ptr %record.291
-  call void @pruv_check_utf8(ptr %record.290, i64 %record.292)
-  %record.293 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 4
-  %record.294 = load ptr, ptr %record.293
-  %record.295 = getelementptr i64, ptr %record.293, i64 1
-  %record.296 = load i64, ptr %record.295
-  %record.297 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 5
-  %record.298 = load i8, ptr %record.297
-  %record.299 = zext i8 %record.298 to i64
-  %record.301 = icmp eq i64 %record.299, 1
-  br i1 %record.301, label %record.300.active, label %record.300.done
-record.300.active:
-  %record.302 = getelementptr i8, ptr %record.297, i64 8
-  %record.303 = getelementptr %pruv_t_Inner, ptr %record.302, i32 0, i32 0
-  %record.304 = load ptr, ptr %record.303
-  %record.305 = getelementptr i64, ptr %record.303, i64 1
-  %record.306 = load i64, ptr %record.305
-  br label %record.300.done
-record.300.done:
-  %record.307 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 6
-  %record.308 = load i8, ptr %record.307
-  %record.309 = zext i8 %record.308 to i64
-  %record.311 = icmp eq i64 %record.309, 1
-  br i1 %record.311, label %record.310.active, label %record.310.done
-record.310.active:
-  %record.312 = getelementptr i8, ptr %record.307, i64 8
-  %record.313 = load ptr, ptr %record.312
-  %record.314 = getelementptr i64, ptr %record.312, i64 1
-  %record.315 = load i64, ptr %record.314
-  call void @pruv_check_utf8(ptr %record.313, i64 %record.315)
-  br label %record.310.done
-record.310.done:
-  %record.316 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 7
-  %record.317 = load i8, ptr %record.316
-  %record.318 = zext i8 %record.317 to i64
-  %record.320 = icmp eq i64 %record.318, 1
-  br i1 %record.320, label %record.319.active, label %record.319.done
-record.319.active:
-  %record.321 = getelementptr i8, ptr %record.316, i64 1
-  br label %record.319.done
-record.319.done:
-  %record.322 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 8
-  %record.323 = load ptr, ptr %record.322
-  %record.324 = getelementptr i64, ptr %record.322, i64 1
-  %record.325 = load i64, ptr %record.324
-  %record.326 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 9
-  %record.327 = load ptr, ptr %record.326
-  %record.328 = getelementptr i64, ptr %record.326, i64 1
-  %record.329 = load i64, ptr %record.328
-  %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
-  %record.337 = load ptr, ptr %record.336
-  %record.338 = getelementptr i64, ptr %record.336, i64 1
-  %record.339 = load i64, ptr %record.338
   %r = call i64 @discard__pruv_body(ptr %a.e)
   ret i64 %r
 }
@@ -3490,25 +3259,20 @@ record.466.ok:
 
 define i64 @pruv_abi_read_rows__typed(ptr %a.v) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 248, i64 8)
   %record.1 = load ptr, ptr %a.v
   %record.2 = getelementptr i64, ptr %a.v, i64 1
   %record.3 = load i64, ptr %record.2
   %record.4 = load ptr, ptr %a.v
   %record.5 = getelementptr i64, ptr %a.v, i64 1
   %record.6 = load i64, ptr %record.5
-  call void @pruv_owned_check_v1(ptr %a.v, i64 248, i64 8)
   %record.202 = load ptr, ptr %a.v
   %record.203 = getelementptr i64, ptr %a.v, i64 1
   %record.204 = load i64, ptr %record.203
-  %record.282 = load ptr, ptr %a.v
-  %record.283 = getelementptr i64, ptr %a.v, i64 1
-  %record.284 = load i64, ptr %record.283
   %r = call i64 @read_rows__pruv_body(ptr %a.v)
   ret i64 %r
 }
 
-define internal void @rows__pruv_body(ptr %out, ptr %p.v) alwaysinline {
+define internal void @rows__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -4273,7 +4037,10 @@ record.466.ok:
   %handoff.slot.v = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.v, ptr %a.v, i64 248, ptr @pruv_vdrop__Event)
   %result.buf = alloca { ptr, i64, i64 }
-  call void @rows__pruv_body(ptr %result.buf, ptr %a.v)
+  %take.slot.v = alloca { ptr, i64, i64 }
+  %take.value.v = load { ptr, i64, i64 }, ptr %a.v
+  store { ptr, i64, i64 } %take.value.v, ptr %take.slot.v
+  call void @rows__pruv_body(ptr %result.buf, ptr %take.slot.v)
   %result.value = load { ptr, i64, i64 }, ptr %result.buf
   store { ptr, i64, i64 } %result.value, ptr %out
   store ptr %handoff.prev, ptr @pruv_handoffs
@@ -4293,9 +4060,6 @@ entry:
   %record.202 = load ptr, ptr %a.v
   %record.203 = getelementptr i64, ptr %a.v, i64 1
   %record.204 = load i64, ptr %record.203
-  %record.282 = load ptr, ptr %a.v
-  %record.283 = getelementptr i64, ptr %a.v, i64 1
-  %record.284 = load i64, ptr %record.283
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.v = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.v, ptr %a.v, i64 248, ptr @pruv_vdrop__Event)
@@ -5026,85 +4790,6 @@ len.bad.0:
   call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
   unreachable
 len.ok.0:
-  %record.273 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
-  %record.274 = load i64, ptr %record.273
-  %record.276 = icmp eq i64 %record.274, 1
-  br i1 %record.276, label %record.275.active, label %record.275.done
-record.275.active:
-  %record.277 = getelementptr %pruv_v_EventKind__Text, ptr %record.273, i32 0, i32 1
-  %record.278 = load ptr, ptr %record.277
-  %record.279 = getelementptr i64, ptr %record.277, i64 1
-  %record.280 = load i64, ptr %record.279
-  call void @pruv_check_utf8(ptr %record.278, i64 %record.280)
-  br label %record.275.done
-record.275.done:
-  %record.281 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 1
-  %record.282 = load i64, ptr %record.281
-  %record.283 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 2
-  %record.284 = load i8, ptr %record.283
-  %record.285 = zext i8 %record.284 to i64
-  %record.287 = icmp eq i64 %record.285, 1
-  br i1 %record.287, label %record.286.active, label %record.286.done
-record.286.active:
-  %record.288 = getelementptr i8, ptr %record.283, i64 8
-  br label %record.286.done
-record.286.done:
-  %record.289 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 3
-  %record.290 = load ptr, ptr %record.289
-  %record.291 = getelementptr i64, ptr %record.289, i64 1
-  %record.292 = load i64, ptr %record.291
-  call void @pruv_check_utf8(ptr %record.290, i64 %record.292)
-  %record.293 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 4
-  %record.294 = load ptr, ptr %record.293
-  %record.295 = getelementptr i64, ptr %record.293, i64 1
-  %record.296 = load i64, ptr %record.295
-  %record.297 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 5
-  %record.298 = load i8, ptr %record.297
-  %record.299 = zext i8 %record.298 to i64
-  %record.301 = icmp eq i64 %record.299, 1
-  br i1 %record.301, label %record.300.active, label %record.300.done
-record.300.active:
-  %record.302 = getelementptr i8, ptr %record.297, i64 8
-  %record.303 = getelementptr %pruv_t_Inner, ptr %record.302, i32 0, i32 0
-  %record.304 = load ptr, ptr %record.303
-  %record.305 = getelementptr i64, ptr %record.303, i64 1
-  %record.306 = load i64, ptr %record.305
-  br label %record.300.done
-record.300.done:
-  %record.307 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 6
-  %record.308 = load i8, ptr %record.307
-  %record.309 = zext i8 %record.308 to i64
-  %record.311 = icmp eq i64 %record.309, 1
-  br i1 %record.311, label %record.310.active, label %record.310.done
-record.310.active:
-  %record.312 = getelementptr i8, ptr %record.307, i64 8
-  %record.313 = load ptr, ptr %record.312
-  %record.314 = getelementptr i64, ptr %record.312, i64 1
-  %record.315 = load i64, ptr %record.314
-  call void @pruv_check_utf8(ptr %record.313, i64 %record.315)
-  br label %record.310.done
-record.310.done:
-  %record.316 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 7
-  %record.317 = load i8, ptr %record.316
-  %record.318 = zext i8 %record.317 to i64
-  %record.320 = icmp eq i64 %record.318, 1
-  br i1 %record.320, label %record.319.active, label %record.319.done
-record.319.active:
-  %record.321 = getelementptr i8, ptr %record.316, i64 1
-  br label %record.319.done
-record.319.done:
-  %record.322 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 8
-  %record.323 = load ptr, ptr %record.322
-  %record.324 = getelementptr i64, ptr %record.322, i64 1
-  %record.325 = load i64, ptr %record.324
-  %record.326 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 9
-  %record.327 = load ptr, ptr %record.326
-  %record.328 = getelementptr i64, ptr %record.326, i64 1
-  %record.329 = load i64, ptr %record.328
-  %record.336 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 10
-  %record.337 = load ptr, ptr %record.336
-  %record.338 = getelementptr i64, ptr %record.336, i64 1
-  %record.339 = load i64, ptr %record.338
   %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %a.e)
   ret i64 %r
 }
@@ -5574,15 +5259,17 @@ ok.1:
 vgrow.3:
   %t7 = icmp eq i64 %t4, 0
   %t8 = mul i64 %t4, 2
-  %t9 = select i1 %t7, i64 4, i64 %t8
-  %t10 = getelementptr %pruv_t_Inner, ptr null, i32 1
-  %t11 = ptrtoint ptr %t10 to i64
-  %t12 = getelementptr { i8, %pruv_t_Inner }, ptr null, i32 0, i32 1
+  %t9 = icmp ugt i64 %t8, 1099511627776
+  %t10 = select i1 %t9, i64 1099511627776, i64 %t8
+  %t11 = select i1 %t7, i64 4, i64 %t10
+  %t12 = getelementptr %pruv_t_Inner, ptr null, i32 1
   %t13 = ptrtoint ptr %t12 to i64
-  %t14 = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %t9, i64 %t11)
-  %t15 = extractvalue { i64, i1 } %t14, 0
-  %t16 = extractvalue { i64, i1 } %t14, 1
-  br i1 %t16, label %fail.6, label %ok.5
+  %t14 = getelementptr { i8, %pruv_t_Inner }, ptr null, i32 0, i32 1
+  %t15 = ptrtoint ptr %t14 to i64
+  %t16 = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %t11, i64 %t13)
+  %t17 = extractvalue { i64, i1 } %t16, 0
+  %t18 = extractvalue { i64, i1 } %t16, 1
+  br i1 %t18, label %fail.6, label %ok.5
 fail.6:
   call void @pruv_vdrop__Inner(ptr %v)
   call void @pruv_drop__Inner(ptr %x)
@@ -5590,20 +5277,20 @@ fail.6:
   call void @pruv_panic_arith(ptr @pruv_alloc_failed_msg)
   unreachable
 ok.5:
-  %t17 = mul i64 %t4, %t11
-  %t18 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t17, i64 %t15, i64 %t13)
-  store ptr %t18, ptr %v
-  %t19 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
-  store i64 %t9, ptr %t19
+  %t19 = mul i64 %t4, %t13
+  %t20 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
+  store ptr %t20, ptr %v
+  %t21 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
+  store i64 %t11, ptr %t21
   br label %vpush.4
 vpush.4:
-  %t20 = phi ptr [ %t2, %ok.1 ], [ %t18, %ok.5 ]
-  %t21 = getelementptr inbounds %pruv_t_Inner, ptr %t20, i64 %t3
-  %t22 = load %pruv_t_Inner, ptr %x
-  store %pruv_t_Inner %t22, ptr %t21
-  %t23 = add i64 %t3, 1
-  %t24 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
-  store i64 %t23, ptr %t24
+  %t22 = phi ptr [ %t2, %ok.1 ], [ %t20, %ok.5 ]
+  %t23 = getelementptr inbounds %pruv_t_Inner, ptr %t22, i64 %t3
+  %t24 = load %pruv_t_Inner, ptr %x
+  store %pruv_t_Inner %t24, ptr %t23
+  %t25 = add i64 %t3, 1
+  %t26 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
+  store i64 %t25, ptr %t26
   ret void
 }
 
@@ -5933,15 +5620,17 @@ ok.1:
 vgrow.3:
   %t7 = icmp eq i64 %t4, 0
   %t8 = mul i64 %t4, 2
-  %t9 = select i1 %t7, i64 4, i64 %t8
-  %t10 = getelementptr { ptr, i64, i64 }, ptr null, i32 1
-  %t11 = ptrtoint ptr %t10 to i64
-  %t12 = getelementptr { i8, { ptr, i64, i64 } }, ptr null, i32 0, i32 1
+  %t9 = icmp ugt i64 %t8, 1099511627776
+  %t10 = select i1 %t9, i64 1099511627776, i64 %t8
+  %t11 = select i1 %t7, i64 4, i64 %t10
+  %t12 = getelementptr { ptr, i64, i64 }, ptr null, i32 1
   %t13 = ptrtoint ptr %t12 to i64
-  %t14 = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %t9, i64 %t11)
-  %t15 = extractvalue { i64, i1 } %t14, 0
-  %t16 = extractvalue { i64, i1 } %t14, 1
-  br i1 %t16, label %fail.6, label %ok.5
+  %t14 = getelementptr { i8, { ptr, i64, i64 } }, ptr null, i32 0, i32 1
+  %t15 = ptrtoint ptr %t14 to i64
+  %t16 = call { i64, i1 } @llvm.umul.with.overflow.i64(i64 %t11, i64 %t13)
+  %t17 = extractvalue { i64, i1 } %t16, 0
+  %t18 = extractvalue { i64, i1 } %t16, 1
+  br i1 %t18, label %fail.6, label %ok.5
 fail.6:
   call void @pruv_vdrop__string(ptr %v)
   call void @pruv_vdrop__u8(ptr %x)
@@ -5949,20 +5638,20 @@ fail.6:
   call void @pruv_panic_arith(ptr @pruv_alloc_failed_msg)
   unreachable
 ok.5:
-  %t17 = mul i64 %t4, %t11
-  %t18 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t17, i64 %t15, i64 %t13)
-  store ptr %t18, ptr %v
-  %t19 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
-  store i64 %t9, ptr %t19
+  %t19 = mul i64 %t4, %t13
+  %t20 = call ptr @pruv_node_realloc_v1(ptr %t2, i64 %t19, i64 %t17, i64 %t15)
+  store ptr %t20, ptr %v
+  %t21 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 2
+  store i64 %t11, ptr %t21
   br label %vpush.4
 vpush.4:
-  %t20 = phi ptr [ %t2, %ok.1 ], [ %t18, %ok.5 ]
-  %t21 = getelementptr inbounds { ptr, i64, i64 }, ptr %t20, i64 %t3
-  %t22 = load { ptr, i64, i64 }, ptr %x
-  store { ptr, i64, i64 } %t22, ptr %t21
-  %t23 = add i64 %t3, 1
-  %t24 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
-  store i64 %t23, ptr %t24
+  %t22 = phi ptr [ %t2, %ok.1 ], [ %t20, %ok.5 ]
+  %t23 = getelementptr inbounds { ptr, i64, i64 }, ptr %t22, i64 %t3
+  %t24 = load { ptr, i64, i64 }, ptr %x
+  store { ptr, i64, i64 } %t24, ptr %t23
+  %t25 = add i64 %t3, 1
+  %t26 = getelementptr inbounds { ptr, i64, i64 }, ptr %v, i32 0, i32 1
+  store i64 %t25, ptr %t26
   ret void
 }
 

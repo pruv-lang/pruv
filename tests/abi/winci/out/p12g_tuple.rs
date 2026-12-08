@@ -36,33 +36,31 @@ pub mod pruv_elements {
 #[repr(C)]
 pub struct Row {
     pub valid: bool,
-    pub label: super::pruv_owned::PruvOwned<u8>,
+    pub label: super::pruv_owned::PruvText,
 }
 impl super::pruv_owned::PruvElement for Row {
     fn pruv_check(&self) {
-        super::pruv_owned::pruv_check_str(&self.label);
     }
 }
 impl Row { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 #[repr(C)]
 pub struct State {
-    pub text: super::pruv_owned::PruvOwned<u8>,
+    pub text: super::pruv_owned::PruvText,
 }
 impl super::pruv_owned::PruvElement for State {
     fn pruv_check(&self) {
-        super::pruv_owned::pruv_check_str(&self.text);
     }
 }
 impl State { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 #[repr(C, i64)]
 pub enum Payload {
     Empty,
-    Text(super::pruv_owned::PruvOwned<u8>),
+    Text(super::pruv_owned::PruvText),
 }
 impl super::pruv_owned::PruvElement for Payload {
     fn pruv_check(&self) { match self {
         Self::Empty => {  }
-        Self::Text(f0) => { super::pruv_owned::pruv_check_str(f0); }
+        Self::Text(_) => {  }
     } }
 }
 const _: () = assert!(core::mem::size_of::<Payload>() == 32 && core::mem::align_of::<Payload>() == 8);
@@ -151,10 +149,59 @@ pub mod pruv_owned {
         }
     }
 
-    // Host vector elements admit String but not [u8], so an element with this layout is a String.
-    // A [u8] record field has the same layout and accepts arbitrary bytes.
+    // Preserve the existing checked insertion path for hosts using byte-buffer elements.
     impl PruvElement for PruvOwned<u8> {
         fn pruv_check(&self) { pruv_check_str(self); }
+    }
+    impl PruvElement for PruvText {}
+
+    /// An owned ABI String. Its initialized bytes are always UTF-8.
+    #[repr(transparent)]
+    pub struct PruvText(PruvOwned<u8>);
+
+    impl From<&str> for PruvText {
+        fn from(s: &str) -> Self { Self(PruvOwned::from_slice(s.as_bytes())) }
+    }
+
+    impl From<String> for PruvText {
+        fn from(s: String) -> Self {
+            if s.capacity() == 0 || s.capacity() as u64 > 1u64 << 40 {
+                return Self::from(s.as_str());
+            }
+            // This marker is only defined when the runtime uses the Rust allocator.
+            extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+            let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+            let mut bytes = ::std::mem::ManuallyDrop::new(s.into_bytes());
+            let raw = PruvOwnedRaw { data: bytes.as_mut_ptr(), len: bytes.len() as i64, cap: bytes.capacity() as i64 };
+            Self(PruvOwned { raw, element: ::std::marker::PhantomData })
+        }
+    }
+
+    impl PruvText {
+        pub fn from_utf8(bytes: &[u8]) -> Result<Self, ::std::str::Utf8Error> {
+            ::std::str::from_utf8(bytes).map(Self::from)
+        }
+        /// # Safety
+        /// The caller transfers an exclusively owned, valid Pruv String result or field.
+        pub unsafe fn from_pruv(raw: PruvOwnedRaw) -> Self { Self(unsafe { PruvOwned::from_pruv(raw) }) }
+        pub fn as_str(&self) -> &str { unsafe { ::std::str::from_utf8_unchecked(self.0.as_slice()) } }
+        pub fn as_slice(&self) -> &[u8] { self.0.as_slice() }
+        pub fn len(&self) -> usize { self.0.len() }
+        pub fn into_string(self) -> String {
+            let raw = self.into_raw();
+            unsafe { String::from_utf8_unchecked(super::pruv__adopt_vec(raw.data, raw.len, raw.cap)) }
+        }
+        pub fn as_raw(&self) -> &PruvOwnedRaw { &self.0.raw }
+        pub fn into_raw(self) -> PruvOwnedRaw { self.0.into_raw() }
+    }
+
+    impl ::std::ops::Deref for PruvText {
+        type Target = str;
+        fn deref(&self) -> &str { self.as_str() }
+    }
+
+    impl PruvOwned<u8> {
+        pub fn from_str(s: &str) -> PruvText { PruvText::from(s) }
     }
 
     #[repr(C)]
@@ -229,8 +276,8 @@ pub mod pruv_owned {
 
         /// # Safety
         /// `raw` is a descriptor the linked Pruv code hands over (a result or result field). LG-LLVM-DEBT-3: the Pruv
-        /// runtime allocated it (cap <= 2^40, byte size checked) or it is a taken input that passed
-        /// pruv_owned_check_v1 on entry; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
+        /// runtime checks allocation sizes and clamps growth to cap <= 2^40 for every vector element kind
+        /// and for [u8]/String blocks. A transferred input already satisfies the descriptor bounds; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
         /// ownership fact stays checked inline: a cap 0 descriptor owns nothing, so its data must be null (Drop frees
         /// a non-null data).
         #[doc(hidden)]
@@ -248,7 +295,6 @@ pub mod pruv_owned {
     }
 }
 impl pruv_owned::PruvOwned<u8> {
-    pub fn from_str(s: &str) -> Self { Self::from_slice(s.as_bytes()) }
     // PERFRM4-E3: the owned bytes become the String's buffer (same Rust layout cap / 1); only the UTF-8 check remains
     pub fn into_string(self) -> ::std::result::Result<::std::string::String, ::std::string::FromUtf8Error> {
         let raw = self.into_raw();
@@ -266,7 +312,6 @@ unsafe fn pruv__adopt_vec<T: Copy>(data: *mut T, len: i64, cap: i64) -> ::std::v
         unsafe { ::std::vec::Vec::from_raw_parts(data, len as usize, cap as usize) }
     }
 }
-
 #[allow(dead_code, non_snake_case, unused)]
 unsafe fn pruv__adopt_string(data: *mut u8, len: i64, cap: i64) -> ::std::string::String {
     unsafe { ::std::string::String::from_utf8_unchecked(pruv__adopt_vec(data, len, cap)) }
@@ -351,7 +396,7 @@ pub fn read_rows(p: &(pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::Pru
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn read_text(p: &(pruv_owned::PruvOwned<u8>, i64)) -> i64 {
+pub fn read_text(p: &(pruv_owned::PruvText, i64)) -> i64 {
     unsafe {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
@@ -361,7 +406,7 @@ pub fn read_text(p: &(pruv_owned::PruvOwned<u8>, i64)) -> i64 {
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn keep_text(p: (pruv_owned::PruvOwned<u8>, i64)) -> (pruv_owned::PruvOwned<u8>, i64) {
+pub fn keep_text(p: (pruv_owned::PruvText, i64)) -> (pruv_owned::PruvText, i64) {
     unsafe {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
@@ -369,16 +414,16 @@ pub fn keep_text(p: (pruv_owned::PruvOwned<u8>, i64)) -> (pruv_owned::PruvOwned<
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 4];
         pruv_abi_keep_text__typed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
-        (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
+        (pruv_owned::PruvText::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn make_text() -> (pruv_owned::PruvOwned<u8>, i64) {
+pub fn make_text() -> (pruv_owned::PruvText, i64) {
     unsafe {
         let mut pruv__out = [0i64; 4];
         pruv_abi_make_text__typed(pruv__out.as_mut_ptr());
-        (pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
+        (pruv_owned::PruvText::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[0] as *mut _, len: pruv__out[0+1], cap: pruv__out[0+2] }), pruv__out[3])
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
@@ -416,7 +461,7 @@ pub fn overlap(b: &mut [u8], p: &(pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwn
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn read_flag(p: &(pruv_owned::PruvOwned<u8>, bool)) -> bool {
+pub fn read_flag(p: &(pruv_owned::PruvText, bool)) -> bool {
     unsafe {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
@@ -426,7 +471,7 @@ pub fn read_flag(p: &(pruv_owned::PruvOwned<u8>, bool)) -> bool {
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn inspect(p: &(Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> i64 {
+pub fn inspect(p: &(Coords, (i64, bool), pruv_owned::PruvText)) -> i64 {
     unsafe {
         let mut pruv__w_p = [0i64; 7];
         pruv__w_p[0] = p.0.x;
@@ -439,16 +484,16 @@ pub fn inspect(p: &(Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> i64 {
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn make_mixed() -> (Coords, (i64, bool), pruv_owned::PruvOwned<u8>) {
+pub fn make_mixed() -> (Coords, (i64, bool), pruv_owned::PruvText) {
     unsafe {
         let mut pruv__out = [0i64; 7];
         pruv_abi_make_mixed__typed(pruv__out.as_mut_ptr());
-        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
+        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvText::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn cross(p: (pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwned<i64>), other: &pruv_owned::PruvOwned<u8>) -> i64 {
+pub fn cross(p: (pruv_owned::PruvOwned<u8>, pruv_owned::PruvOwned<i64>), other: &pruv_owned::PruvText) -> i64 {
     unsafe {
         let mut pruv__w_p = [0i64; 6];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
@@ -470,7 +515,7 @@ pub fn two_rows(p: (pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::PruvO
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn state_alias(s: &mut pruv_elements::State, p: &(pruv_owned::PruvOwned<u8>, i64)) -> i64 {
+pub fn state_alias(s: &mut pruv_elements::State, p: &(pruv_owned::PruvText, i64)) -> i64 {
     unsafe {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
@@ -480,7 +525,7 @@ pub fn state_alias(s: &mut pruv_elements::State, p: &(pruv_owned::PruvOwned<u8>,
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn enum_alias(e: &pruv_elements::Payload, p: (pruv_owned::PruvOwned<u8>, i64)) -> i64 {
+pub fn enum_alias(e: &pruv_elements::Payload, p: (pruv_owned::PruvText, i64)) -> i64 {
     unsafe {
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
@@ -491,7 +536,7 @@ pub fn enum_alias(e: &pruv_elements::Payload, p: (pruv_owned::PruvOwned<u8>, i64
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> (Coords, (i64, bool), pruv_owned::PruvOwned<u8>) {
+pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvText)) -> (Coords, (i64, bool), pruv_owned::PruvText) {
     unsafe {
         let mut pruv__w_p = [0i64; 7];
         pruv__w_p[0] = p.0.x;
@@ -502,12 +547,12 @@ pub fn keep_mixed(p: (Coords, (i64, bool), pruv_owned::PruvOwned<u8>)) -> (Coord
         ::std::mem::forget(p);
         let mut pruv__out = [0i64; 7];
         pruv_abi_keep_mixed__typed(pruv__w_p.as_mut_ptr(), pruv__out.as_mut_ptr());
-        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvOwned::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
+        (Coords { x: pruv__out[0], y: pruv__out[1] }, (pruv__out[2], (pruv__out[3] != 0)), pruv_owned::PruvText::from_pruv(pruv_owned::PruvOwnedRaw { data: pruv__out[4] as *mut _, len: pruv__out[4+1], cap: pruv__out[4+2] }))
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn separate(a: pruv_owned::PruvOwned<u8>, b: pruv_owned::PruvOwned<u8>) -> i64 {
+pub fn separate(a: pruv_owned::PruvText, b: pruv_owned::PruvText) -> i64 {
     unsafe {
         pruv_abi_separate__typed(&mut a.into_raw(), &mut b.into_raw())
     }

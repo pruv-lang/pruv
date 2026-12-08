@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports, unused_assignments)]
 // LMAP-AX harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv String result is read through @SB@ (`.as_bytes()` on
-// rs/rust, `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns). A `Vec<String>` param is `&Vec<String>` on both
+// rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns). A `Vec<String>` param is `&Vec<String>` on both
 // backends (LG-LLVM-4); the `Vec<bool>` has_parent param goes through bv() (a Vec on rs/rust, a PruvOwned<bool> on
 // rs/llvm, `--cfg llvm`).
 // Line formats (every text is `x<hex>`, so the empty text is `x`):

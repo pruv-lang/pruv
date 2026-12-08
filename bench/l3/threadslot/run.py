@@ -232,7 +232,7 @@ def manifest(root):
     return mf
 
 
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn utf8(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):

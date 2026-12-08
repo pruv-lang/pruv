@@ -73,8 +73,8 @@ mod native {
 }
 #[cfg(llvm)]
 mod abi {
-    use crate::sol::pruv_owned::{PruvOwned, PruvElement};
-    pub fn text(s: String) -> PruvOwned<u8> { PruvOwned::from_str(&s) }
+    use crate::sol::pruv_owned::{PruvOwned, PruvElement, PruvText};
+    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
     pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
         let mut out = PruvOwned::with_capacity(s.len());
         for row in s { out.push(row); }

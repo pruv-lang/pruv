@@ -1,12 +1,12 @@
 use super::*;
 use sol::pruv_elements as pe;
-use sol::pruv_owned::PruvOwned;
+use sol::pruv_owned::{PruvOwned, PruvText};
 
-fn owned(text: &str) -> PruvOwned<u8> {
-    PruvOwned::from_slice(text.as_bytes())
+fn owned(text: &str) -> PruvText {
+    PruvOwned::from_str(&text)
 }
 
-fn back(text: &PruvOwned<u8>) -> String {
+fn back(text: &PruvText) -> String {
     String::from_utf8(text.as_slice().to_vec()).unwrap()
 }
 

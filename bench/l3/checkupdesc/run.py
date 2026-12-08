@@ -18,7 +18,7 @@ sys.path.insert(0, str(REPO / "tests"))
 import llvm_lto
 
 PIN = HERE / "lair-lines.json"
-OUTIMPL = "impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }"
+OUTIMPL = "impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }"
 MUTANTS = (
     ("fd_broken_link", "kind: DescKind::Broken, extra: false, link: false", "kind: DescKind::Broken, extra: false, link: link"),
     ("fd_toolarge_link", "kind: DescKind::TooLarge, extra: false, link: linked", "kind: DescKind::TooLarge, extra: false, link: false"),

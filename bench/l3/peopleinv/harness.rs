@@ -33,7 +33,7 @@ unsafe impl GlobalAlloc for Counting {
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(llvm)]
-impl Bytes for sol::pruv_owned::PruvOwned<u8> {
+impl Bytes for sol::pruv_owned::PruvText {
     fn bytes(&self) -> &[u8] { self.as_slice() }
 }
 fn text(s: &impl Bytes) -> String {
@@ -84,9 +84,9 @@ mod standard {
 }
 #[cfg(llvm)]
 mod native {
-    use super::sol::{pruv_elements::PruvOption, pruv_owned::PruvOwned};
+    use super::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvText}};
     pub type Vector<T> = PruvOwned<T>;
-    pub type Text = PruvOwned<u8>;
+    pub type Text = PruvText;
     pub type OptionalField = PruvOption<Text>;
     pub fn vector<T: super::sol::pruv_owned::PruvElement>(values: Vec<T>) -> Vector<T> {
         let mut out = PruvOwned::with_capacity(values.len().max(1));

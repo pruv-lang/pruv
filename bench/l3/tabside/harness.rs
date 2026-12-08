@@ -32,7 +32,7 @@ fn encode(bytes: &[u8]) -> String {
 }
 
 #[cfg(llvm_backend)]
-fn encode_pruv(value: pruv::pruv_owned::PruvOwned<u8>) -> String {
+fn encode_pruv(value: pruv::pruv_owned::PruvText) -> String {
     encode(value.as_slice())
 }
 

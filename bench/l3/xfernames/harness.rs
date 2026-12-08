@@ -24,7 +24,7 @@ fn units(s: &str) -> Vec<u16> {
 }
 fn text(s: &str) -> String { String::from_utf16(&units(s)).unwrap() }
 fn hex(s: &str) -> String { s.encode_utf16().map(|u| format!("{u:04x}")).collect() }
-// An owned Pruv string result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl, as bench/l3/paths).
+// An owned Pruv string result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl, as bench/l3/paths).
 trait Out { fn text(self) -> String; }
 impl Out for String { fn text(self) -> String { self } }
 @OUTIMPL@

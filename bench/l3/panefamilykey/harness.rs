@@ -26,7 +26,7 @@ impl TextResult for String {
 }
 
 #[cfg(pruv_llvm)]
-impl TextResult for solution::pruv_owned::PruvOwned<u8> {
+impl TextResult for solution::pruv_owned::PruvText {
     fn as_utf8(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
 }
 

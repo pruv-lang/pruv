@@ -18,7 +18,7 @@ fn ints(value: &str) -> Vec<i64> {
     value.split(',').map(|x| x.parse().unwrap()).collect()
 }
 fn hexed(text: &[u8]) -> String { text.iter().map(|b| format!("{b:02x}")).collect() }
-// The name result is a String on rs/rust and PruvOwned<u8> on rs/llvm; both are read as bytes.
+// The name result is a String on rs/rust and PruvText on rs/llvm; both are read as bytes.
 trait Text { fn bytes(&self) -> &[u8]; }
 impl Text for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-CC harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (cell M or L). The compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL holds the llvm text impl (the results
-// are bool / i64 / String / Option<String> / Vec<String>; a bare `String` result is a PruvOwned<u8> on rs/llvm, read
+// are bool / i64 / String / Option<String> / Vec<String>; a bare `String` result is a PruvText on rs/llvm, read
 // through the `Bytes` trait, run.py fills OUTIMPL with that impl). Encodings as
 // judge.mjs: a text is the hex of its UTF-8 bytes (`-` empty); the value kind `s` is a string, any other kind is a
 // non-string and the port gets (false, "").

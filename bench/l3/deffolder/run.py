@@ -41,7 +41,7 @@ Q_MUTANTS = (
     ("pick-real-kind", "return r * 4 + 2;", "return r * 4 + 1;"),
 )
 
-OUTIMPL = "impl Text for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }"
+OUTIMPL = "impl Text for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }"
 
 
 def command(args, check=True):

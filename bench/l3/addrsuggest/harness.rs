@@ -11,7 +11,7 @@ mod sol {
 }
 
 #[cfg(pruv_llvm)]
-use generated::pruv_owned::PruvOwned;
+use generated::pruv_owned::{PruvOwned, PruvText};
 
 #[cfg(pruv_llvm)]
 fn sol_input<T: generated::pruv_owned::PruvElement>(items: impl Iterator<Item = T>) -> PruvOwned<T> {
@@ -24,7 +24,7 @@ fn sol_input<T: generated::pruv_owned::PruvElement>(items: impl Iterator<Item = 
 fn sol_input<T>(items: impl Iterator<Item = T>) -> Vec<T> { items.collect() }
 
 #[cfg(pruv_llvm)]
-fn sol_text(text: String) -> PruvOwned<u8> { PruvOwned::from_slice(text.as_bytes()) }
+fn sol_text(text: String) -> PruvText { PruvOwned::from_str(&text) }
 
 #[cfg(not(pruv_llvm))]
 fn sol_text(text: String) -> String { text }
@@ -42,7 +42,7 @@ macro_rules! input_text {
 trait UrlText { fn text(&self) -> &str; }
 impl UrlText for String { fn text(&self) -> &str { self } }
 #[cfg(pruv_llvm)]
-impl UrlText for PruvOwned<u8> {
+impl UrlText for PruvText {
     fn text(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
 }
 

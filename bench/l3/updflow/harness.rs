@@ -76,9 +76,9 @@ mod native {
 }
 #[cfg(llvm)]
 mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement}};
-    pub fn text(s: String) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
-    pub fn text_of(s: &PruvOwned<u8>) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
+    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
+    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
+    pub fn text_of(s: &PruvText) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
     pub fn option<T>(s: Option<T>) -> PruvOption<T> {
         match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
     }

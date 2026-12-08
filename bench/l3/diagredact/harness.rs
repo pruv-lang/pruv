@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AZ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes>` times both lanes.
 // The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `String` result is a `String` on rs/rust
-// and a `PruvOwned<u8>` on rs/llvm; both are read through `Bytes` (run.py fills the OUTIMPL slot on rs/llvm).
+// and a `PruvText` on rs/llvm; both are read through `Bytes` (run.py fills the OUTIMPL slot on rs/llvm).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

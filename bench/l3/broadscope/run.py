@@ -241,8 +241,8 @@ def build(backend, src, tag, manifest):
         extra, err = g.build_llvm_objects(built['ll'], 'broadscope', str(out))
         if err:
             raise RuntimeError(err)
-    # rs/llvm hands a String result back as PruvOwned<u8> (the bindings), rs/rust as String.
-    folded = 'sol::folded(p, plat).into_string().unwrap()' if backend == 'llvm' else 'sol::folded(p, plat)'
+    # rs/llvm hands a String result back as PruvText (the bindings), rs/rust as String.
+    folded = 'sol::folded(p, plat).into_string()' if backend == 'llvm' else 'sol::folded(p, plat)'
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs'])
                        .replace('@HAND@', str(HERE / 'hand')).replace('@FOLDED@', folded))

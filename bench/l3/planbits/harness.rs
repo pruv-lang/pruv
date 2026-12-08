@@ -5,7 +5,7 @@ use sol::{PlanCounts, PlanState};
 #[cfg(lane_llvm)]
 use sol::{
     pruv_elements::{Drafts, Form, FormMode, PartKind, PasswordForm, PruvOption, SessionRow, StatusPart, Step, StepStatus},
-    pruv_owned::PruvOwned,
+    pruv_owned::{PruvOwned, PruvText},
 };
 #[cfg(not(lane_llvm))]
 use sol::{Drafts, Form, FormMode, PartKind, PasswordForm, SessionRow, StatusPart, Step, StepStatus};
@@ -23,12 +23,12 @@ type Rows<T> = PruvOwned<T>;
 type Rows<T> = Vec<T>;
 
 #[cfg(lane_llvm)]
-type Text = PruvOwned<u8>;
+type Text = PruvText;
 #[cfg(not(lane_llvm))]
 type Text = String;
 
 #[cfg(lane_llvm)]
-fn text_arg(s: String) -> Text { PruvOwned::from_slice(s.as_bytes()) }
+fn text_arg(s: String) -> Text { PruvOwned::from_str(&s) }
 #[cfg(not(lane_llvm))]
 fn text_arg(s: String) -> Text { s }
 

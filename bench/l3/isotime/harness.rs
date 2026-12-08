@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LG-TIME-F harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <calls>` times both lanes.
 // The compiled Pruv module and the hand Rust are the two `#[path]` mods. The `String` result of iso_text is a `String` on
-// rs/rust and a `PruvOwned<u8>` (UTF-8 bytes) on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impl.
+// rs/rust and a `PruvText` (UTF-8 bytes) on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impl.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

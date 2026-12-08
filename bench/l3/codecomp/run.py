@@ -185,7 +185,7 @@ def gen_cases():
     return cases
 
 
-OWNED = ('impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { self.into_string().unwrap() } }')
+OWNED = ('impl Text for sol::pruv_owned::PruvText { fn text(self) -> String { self.into_string() } }')
 
 
 def build(backend, src, tag, manifest):

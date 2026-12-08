@@ -238,7 +238,7 @@ def gen_cases():
 
 
 OUT_LLVM = ('impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }\n'
-            'impl Text for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }\n'
+            'impl Text for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }\n'
             'type SolInts = sol::pruv_owned::PruvOwned<i64>;\n'
             'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }\n'
             'type SolBools = sol::pruv_owned::PruvOwned<bool>;\n'

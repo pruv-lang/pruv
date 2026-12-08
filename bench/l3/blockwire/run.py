@@ -55,7 +55,7 @@ def run(cmd, env, payload=None, check=True, cwd=HERE):
 
 INTS_RUST = 'fn sol_ints(v: &Vec<i64>) -> Vec<i64> { v.clone() }'
 INTS_LLVM = 'fn sol_ints(v: &Vec<i64>) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }'
-OUTIMPL = 'impl IntoText for sol::pruv_owned::PruvOwned<u8> { fn into_text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'
+OUTIMPL = 'impl IntoText for sol::pruv_owned::PruvText { fn into_text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'
 
 
 def build(compiler, backend, source, out, env, verify=True):

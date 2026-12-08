@@ -96,7 +96,7 @@ def main():
         g2, command = common.configure(work)
 
         def build(backend, source, output):
-            glue = ("impl Text for pruv::pruv_owned::PruvOwned<u8> { "
+            glue = ("impl Text for pruv::pruv_owned::PruvText { "
                     "fn bytes(&self) -> &[u8] { self.as_slice() } }") if backend == "llvm" else ""
             return common.build(g2, command, "rs", backend, source, output,
                                 harness.replace("@OUTIMPL@", glue), "mdlinks",

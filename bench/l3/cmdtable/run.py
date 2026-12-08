@@ -134,7 +134,7 @@ def manifest(root):
     return m
 
 
-OUTIMPL = ('impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(&self) -> &[u8] { self.as_slice() } }\n'
+OUTIMPL = ('impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }\n'
            'impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }')
 
 

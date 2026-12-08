@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AC harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // @SOL@ is the compiled Pruv module, @HAND@ the hand Rust. String results are String on rs/rust and
-// pruv_owned::PruvOwned<u8> on rs/llvm (@LLVMSTR@ adds that impl); Option<String> results are std on both.
+// pruv_owned::PruvText on rs/llvm (@LLVMSTR@ adds that impl); Option<String> results are std on both.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

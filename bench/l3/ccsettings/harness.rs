@@ -28,13 +28,13 @@ mod pruv_lane {
         load_disabled, model_list, provider_list, status_pick, usable_accounts, Format,
     };
     pub use super::sol::pruv_elements::{Account, DirtyIn, Engine, ModelsIn};
-    use super::sol::{pruv_elements::PruvOption, pruv_owned::PruvOwned};
+    use super::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvText}};
 
-    pub fn text(value: String) -> PruvOwned<u8> {
+    pub fn text(value: String) -> PruvText {
         PruvOwned::from_str(&value)
     }
 
-    pub fn optional(value: Option<String>) -> PruvOption<PruvOwned<u8>> {
+    pub fn optional(value: Option<String>) -> PruvOption<PruvText> {
         match value {
             Some(value) => PruvOption::Some(text(value)),
             None => PruvOption::None,
@@ -118,7 +118,7 @@ impl Text for String {
     fn as_text(&self) -> &str { self }
 }
 #[cfg(llvm)]
-impl Text for sol::pruv_owned::PruvOwned<u8> {
+impl Text for sol::pruv_owned::PruvText {
     // Timed code must not pay a UTF-8 scan on this lane only; the hand lane's String is not scanned and cases compare against hand output.
     fn as_text(&self) -> &str { unsafe { std::str::from_utf8_unchecked(self.as_slice()) } }
 }
@@ -152,7 +152,7 @@ impl Output for Option<String> {
     fn digest(&self) -> u64 { digest(self) }
 }
 #[cfg(llvm)]
-impl Output for sol::pruv_owned::PruvOwned<u8> {
+impl Output for sol::pruv_owned::PruvText {
     fn encode(&self) -> String { hex(self.as_text()) }
     fn digest(&self) -> u64 { digest(self.as_text()) }
 }
@@ -169,7 +169,7 @@ macro_rules! text_option {
 #[cfg(llvm)]
 use sol::pruv_elements::PruvOption;
 #[cfg(llvm)]
-impl Output for PruvOption<sol::pruv_owned::PruvOwned<u8>> {
+impl Output for PruvOption<sol::pruv_owned::PruvText> {
     fn encode(&self) -> String { text_option!(self, PruvOption).map_or_else(|| "-".into(), hex) }
     fn digest(&self) -> u64 { digest(text_option!(self, PruvOption)) }
 }

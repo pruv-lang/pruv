@@ -238,8 +238,8 @@ def build(backend, src, tag, manifest):
         extra, err = g.build_llvm_objects(built['ll'], 'replypaths', str(out))
         if err:
             raise RuntimeError(err)
-    # rs/llvm hands a String result back as PruvOwned<u8> (the bindings), rs/rust as String.
-    enc_pruv = 'sol::encode_uri(v).into_string().unwrap()' if backend == 'llvm' else 'sol::encode_uri(v)'
+    # rs/llvm hands a String result back as PruvText (the bindings), rs/rust as String.
+    enc_pruv = 'sol::encode_uri(v).into_string()' if backend == 'llvm' else 'sol::encode_uri(v)'
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs'])
                        .replace('@HAND@', str(HERE / 'hand' / 'replypaths.rs')).replace('@ENC@', enc_pruv))

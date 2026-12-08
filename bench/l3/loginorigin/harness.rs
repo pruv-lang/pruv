@@ -26,14 +26,14 @@ fn read_raws<'a>(fields: &mut impl Iterator<Item = &'a str>, n: usize) -> Vec<Ra
         .collect()
 }
 
-// rs/rust returns String; rs/llvm returns PruvOwned<u8>.
+// rs/rust returns String; rs/llvm returns PruvText.
 #[cfg(not(pruv_llvm))]
 fn sol_text(s: String) -> String {
     s
 }
 #[cfg(pruv_llvm)]
-fn sol_text(s: sol::pruv_owned::PruvOwned<u8>) -> String {
-    s.into_string().unwrap()
+fn sol_text(s: sol::pruv_owned::PruvText) -> String {
+    s.into_string()
 }
 
 fn hand_list(raws: &[Raw]) -> Vec<String> {

@@ -16,7 +16,7 @@ mod ty {
         Engine as EngineEl, Folder, InfoState, Matcher, PruvOption, Ready, ReadyIn, RootKey, Slot, TEntry, TKey,
         TVal, TVerdict, TargetParse,
     };
-    pub use super::sol::pruv_owned::PruvOwned;
+    pub use super::sol::pruv_owned::{PruvOwned, PruvText};
 }
 #[cfg(not(lane_llvm))]
 mod ty {
@@ -34,12 +34,12 @@ type Rows<T> = PruvOwned<T>;
 type Rows<T> = Vec<T>;
 
 #[cfg(lane_llvm)]
-fn text_arg(s: String) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
+fn text_arg(s: String) -> PruvText { PruvOwned::from_str(&s) }
 #[cfg(not(lane_llvm))]
 fn text_arg(s: String) -> String { s }
 
 #[cfg(lane_llvm)]
-fn option_arg(o: Option<String>) -> PruvOption<PruvOwned<u8>> {
+fn option_arg(o: Option<String>) -> PruvOption<PruvText> {
     match o {
         Some(x) => PruvOption::Some(text_arg(x)),
         None => PruvOption::None,
@@ -55,7 +55,7 @@ impl TextBytes for String {
     fn text_bytes(&self) -> &[u8] { self.as_bytes() }
 }
 #[cfg(lane_llvm)]
-impl TextBytes for PruvOwned<u8> {
+impl TextBytes for PruvText {
     fn text_bytes(&self) -> &[u8] { self.as_slice() }
 }
 
@@ -66,7 +66,7 @@ impl OptText for Option<String> {
     fn opt_hex(&self) -> String { match self { Some(s) => hex(s), None => "~".to_owned() } }
 }
 #[cfg(lane_llvm)]
-impl OptText for PruvOption<PruvOwned<u8>> {
+impl OptText for PruvOption<PruvText> {
     fn opt_hex(&self) -> String { match self { PruvOption::Some(s) => hex(s), PruvOption::None => "~".to_owned() } }
 }
 

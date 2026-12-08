@@ -430,7 +430,7 @@ def manifest(root):
 
 OUTIMPL = '''impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(self) -> Vec<i64> { self.as_slice().to_vec() } }
 impl Bools for sol::pruv_owned::PruvOwned<bool> { fn bools(self) -> Vec<bool> { self.as_slice().to_vec() } }
-impl Text for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { self.into_string().unwrap() } }'''
+impl Text for sol::pruv_owned::PruvText { fn text(self) -> String { self.into_string() } }'''
 
 
 def build(backend, tag, root=None):

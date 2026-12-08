@@ -315,7 +315,7 @@ def manifest(root):
     return m
 
 
-OUT_LLVM = '''impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }
+OUT_LLVM = '''impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }
 type SolInts = sol::pruv_owned::PruvOwned<i64>;
 fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }'''
 OUT_RUST = '''type SolInts = Vec<i64>;

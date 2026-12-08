@@ -131,7 +131,7 @@ fn sol_ints(values: &[i64]) -> sol::pruv_owned::PruvOwned<i64> {
     sol::pruv_owned::PruvOwned::from_slice(values)
 }""")
         source = source.replace("// @LLVM_TEXT_BYTES@", """
-impl TextBytes for sol::pruv_owned::PruvOwned<u8> {
+impl TextBytes for sol::pruv_owned::PruvText {
     fn text_bytes(&self) -> &[u8] { self.as_slice() }
 }""")
     else:

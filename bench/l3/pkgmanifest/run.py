@@ -40,7 +40,7 @@ OUT_LLVM = '''
 type SolInts = sol::pruv_owned::PruvOwned<i64>;
 fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }
 impl Codes for SolInts { fn codes(&self) -> &[i64] { self.as_slice() } }
-impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }
+impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }
 '''
 
 MUTANTS = [

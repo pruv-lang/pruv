@@ -16,7 +16,7 @@ impl TextOutput for String {
     fn bytes(&self) -> &[u8] { self.as_bytes() }
 }
 #[cfg(llvm)]
-impl TextOutput for sol::pruv_owned::PruvOwned<u8> {
+impl TextOutput for sol::pruv_owned::PruvText {
     fn bytes(&self) -> &[u8] { self.as_slice() }
 }
 

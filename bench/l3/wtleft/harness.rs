@@ -155,11 +155,11 @@ std_lane!(SolLane, sol);
 #[cfg(llvm)]
 mod sol_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
-    fn oown(o: &pe::PruvOption<PruvOwned<u8>>) -> Option<String> { match o { pe::PruvOption::Some(s) => Some(own(s)), pe::PruvOption::None => None } }
-    fn olen(o: &pe::PruvOption<PruvOwned<u8>>) -> usize { match o { pe::PruvOption::Some(s) => s.len(), pe::PruvOption::None => 0 } }
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
+    fn oown(o: &pe::PruvOption<PruvText>) -> Option<String> { match o { pe::PruvOption::Some(s) => Some(own(s)), pe::PruvOption::None => None } }
+    fn olen(o: &pe::PruvOption<PruvText>) -> usize { match o { pe::PruvOption::Some(s) => s.len(), pe::PruvOption::None => 0 } }
     fn counts(c: Option<(usize, usize)>) -> Option<sol::CopyCounts> { c.map(|(i, e)| sol::CopyCounts { included: i, excluded: e }) }
     impl Lane for SolLane {
         type Used = PruvOwned<pe::Used>;

@@ -326,7 +326,6 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %r = call i64 @length__pruv_body(ptr %a.s)
   ret i64 %r
 }
@@ -368,13 +367,12 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %r = call i1 @matches_text__pruv_body(ptr %a.s)
   %rz = zext i1 %r to i64
   ret i64 %rz
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr %p.s) alwaysinline {
+define internal void @keep__pruv_body(ptr %out, ptr noalias %p.s) alwaysinline {
 entry:
   br label %start
 start:
@@ -396,7 +394,10 @@ entry:
   %handoff.slot.s = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.s, ptr %a.s, i64 1)
   %result.buf = alloca { ptr, i64, i64 }
-  call void @keep__pruv_body(ptr %result.buf, ptr %a.s)
+  %take.slot.s = alloca { ptr, i64, i64 }
+  %take.value.s = load { ptr, i64, i64 }, ptr %a.s
+  store { ptr, i64, i64 } %take.value.s, ptr %take.slot.s
+  call void @keep__pruv_body(ptr %result.buf, ptr %take.slot.s)
   %result.value = load { ptr, i64, i64 }, ptr %result.buf
   store { ptr, i64, i64 } %result.value, ptr %out
   store ptr %handoff.prev, ptr @pruv_handoffs
@@ -409,7 +410,6 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.s = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.s, ptr %a.s, i64 1)
@@ -482,7 +482,7 @@ entry:
   ret void
 }
 
-define internal i64 @checked__pruv_body(ptr %p.s, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noalias %p.s, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
 start:
@@ -492,7 +492,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr %p.s, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noalias %p.s, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -536,7 +536,10 @@ entry:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.s = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.s, ptr %a.s, i64 1)
-  %r = call i64 @checked__pruv_entry(ptr %a.s, ptr %a.other)
+  %take.slot.s = alloca { ptr, i64, i64 }
+  %take.value.s = load { ptr, i64, i64 }, ptr %a.s
+  store { ptr, i64, i64 } %take.value.s, ptr %take.slot.s
+  %r = call i64 @checked__pruv_entry(ptr %take.slot.s, ptr %a.other)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }
@@ -548,11 +551,9 @@ entry:
   %v.s = load { ptr, i64, i64 }, ptr %a.s
   %d.s = extractvalue { ptr, i64, i64 } %v.s, 0
   %n.s = extractvalue { ptr, i64, i64 } %v.s, 1
-  call void @pruv_check_utf8(ptr %d.s, i64 %n.s)
   %v.other = load { ptr, i64, i64 }, ptr %a.other
   %d.other = extractvalue { ptr, i64, i64 } %v.other, 0
   %n.other = extractvalue { ptr, i64, i64 } %v.other, 1
-  call void @pruv_check_utf8(ptr %d.other, i64 %n.other)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.s = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.s, ptr %a.s, i64 1)

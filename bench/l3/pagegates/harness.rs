@@ -151,7 +151,7 @@ macro_rules! push {
 trait OwnerBytes { fn as_slice_or_bytes(&self) -> &[u8]; }
 impl OwnerBytes for String { fn as_slice_or_bytes(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(llvm)]
-impl OwnerBytes for solution::pruv_owned::PruvOwned<u8> {
+impl OwnerBytes for solution::pruv_owned::PruvText {
     fn as_slice_or_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

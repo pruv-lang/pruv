@@ -26,7 +26,7 @@ fn hex(s: &str) -> String {
     if s.is_empty() { return "-".to_string(); }
     s.bytes().map(|b| format!("{b:02x}")).collect()
 }
-// The owned text result on a lane as bytes (`String` on rs/rust and hand, `PruvOwned<u8>` on rs/llvm; @OUTIMPL@ adds it).
+// The owned text result on a lane as bytes (`String` on rs/rust and hand, `PruvText` on rs/llvm; @OUTIMPL@ adds it).
 trait Bytes { fn bytes_of(&self) -> &[u8]; }
 impl Bytes for String { fn bytes_of(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

@@ -67,9 +67,9 @@ mod native {
 }
 #[cfg(llvm)]
 mod abi {
-    use crate::sol::pruv_owned::{PruvOwned, PruvElement};
-    pub fn text(s: String) -> PruvOwned<u8> { PruvOwned::from_str(&s) }
-    pub fn texts(s: Vec<String>) -> PruvOwned<PruvOwned<u8>> {
+    use crate::sol::pruv_owned::{PruvOwned, PruvElement, PruvText};
+    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
+    pub fn texts(s: Vec<String>) -> PruvOwned<PruvText> {
         let mut out = PruvOwned::with_capacity(s.len());
         for t in s { out.push(PruvOwned::from_str(&t)); }
         out
@@ -87,7 +87,7 @@ use native as abi;
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }
 #[cfg(llvm)]
-impl Txt for crate::sol::pruv_owned::PruvOwned<u8> {
+impl Txt for crate::sol::pruv_owned::PruvText {
     fn txt(&self) -> String { String::from_utf8_lossy(self.as_slice()).into_owned() }
 }
 fn texts<T: Txt>(v: &[T]) -> Vec<String> { v.iter().map(|t| t.txt()).collect() }

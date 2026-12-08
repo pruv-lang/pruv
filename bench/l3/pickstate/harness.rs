@@ -115,7 +115,7 @@ lane!(run_hand, hand, (|s: String| hex(s.as_bytes())), false);
 #[cfg(not(llvm))]
 lane!(run_sol, sol, (|s: String| hex(s.as_bytes())), false);
 #[cfg(llvm)]
-lane!(run_sol, sol, (|s: sol::pruv_owned::PruvOwned<u8>| hex(s.as_slice())), true);
+lane!(run_sol, sol, (|s: sol::pruv_owned::PruvText| hex(s.as_slice())), true);
 
 macro_rules! bench_lane {
     ($name:ident, $m:ident) => {

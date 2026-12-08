@@ -59,7 +59,7 @@ fn sol_text(value: &str) -> String {
 }
 
 #[cfg(pruv_llvm)]
-fn sol_text(value: &str) -> SolVec<u8> {
+fn sol_text(value: &str) -> sol::pruv_owned::PruvText {
     SolVec::from_str(value)
 }
 
@@ -96,8 +96,8 @@ fn output(value: String) -> String {
 }
 
 #[cfg(pruv_llvm)]
-fn output(value: SolVec<u8>) -> String {
-    value.into_string().unwrap()
+fn output(value: sol::pruv_owned::PruvText) -> String {
+    value.into_string()
 }
 
 fn indices(values: impl Iterator<Item = u32>) -> String {

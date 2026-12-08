@@ -55,7 +55,7 @@ def run(cmd, env, payload=None, check=True, cwd=HERE):
     return result
 
 
-OUTIMPL = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(compiler, backend, source, out, env, verify=True):

@@ -2249,9 +2249,10 @@ fn tree_count(t: Tree) -> i64
   `let mut P: Vec<T> = vec_new::<T>();` the pair is one `Vec::with_capacity((n) as usize)` (LMAPFM-P1), so a writer can then `vec_push` or
   `vec_extend_from_slice` without filling the tail first. Both backends support reserving a local
   `Vec<i64>` or `Vec<bool>`, and (LLVM since LG-29) a vector of records or enums, whose element size and
-  alignment come from the element layout. Tests:
+  alignment come from the element layout. For every native vector element kind, LLVM reserves up to
+  `min(len(P) + n, 2^40)` elements when growth is needed and caps push/insert doubling at 2^40. Tests:
   [accept](tests/spec/r6e_19_vec_reserve.pruv), [reject](tests/spec/r6e_19_reserve_unbounded.pruv),
-  [records and enums on both backends](tests/spec/r6e_19_reserve_record_llvm.pruv).
+  [records and enums on both backends](tests/spec/r6e_19_reserve_record_llvm.pruv), [capacity and take-slot IR](tests/abi/perfdebt5/check_perfdebt5.py).
 - R-6e-20 **Recursion through a vector (LB1).** A field of a non-generic struct, or a payload field of a
   non-generic enum variant, may have type `Vec<S>` where `S` is a non-generic struct or enum in the same recursive
   group, e.g. `enum Value { Null, Num(n: i64), Arr(items: Vec<Value>), Obj(fields: Vec<Field>) }` with
@@ -2560,7 +2561,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   When these forms do not cover a read or taken `Vec<String>` beside an R-6p-14 record vector, an R-6p-21
   record, an inout state, or another R-6p-11 owned descriptor, LLVM passes the R-6p-21 field layout directly.
   The outer descriptor holds String descriptors of size 24 and alignment 8. The Rust binding borrows
-  `&PruvOwned<PruvOwned<u8>>` or consumes `PruvOwned<PruvOwned<u8>>` by value, transferring both allocation
+  `&PruvOwned<PruvText>` or consumes `PruvOwned<PruvText>` by value, transferring both allocation
   levels without copying. A signature already covered by LG-13 or GAPFIX-1b keeps its binding and entry symbols.
   The raw mixed entry supports native descriptors, native record parameters, inout arrays or state and plain
   bool/integer arguments with a unit, bool/integer, descriptor or native record result. Additional ABI forms
@@ -2637,7 +2638,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (LG-LLVM-2) returns the result through the out descriptor `{data,len,cap}` of `{ptr,len,cap}` string descriptors, and
   its `--rust-bindings` entry returns `::std::vec::Vec<::std::string::String>` by adopting the runtime's buffers
   (`Vec::from_raw_parts`, the runtime allocates them through the Rust allocator with the same layouts; no copy and no
-  UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `PruvOwned::into_string`).
+  UTF-8 re-check). The same adoption replaces the copy of an owned String result (R-6f-8, `pruv__adopt_string`).
   Rust `raw_entries` "c" still rejects the entry with `codegen/unsupported_type` (no C ABI).
   Tests: [runtime](tests/spec/r6f_12_vec_string_result.pruv) (both backends), [raw C](tests/spec/r6f_12_raw_c.pruv).
 - R-6f-13 **Entry `requires` implied by the typed inputs (LGAP-VECRES LMAPI-N2, 2026-12-04).** The Rust compiler
@@ -3090,19 +3091,19 @@ borrowed value is live.
   `! alloc`. The destination is a `let mut` local array or a resizable `inout` array parameter of type
   `[i64]`, `[u8]`, or `[bool]`. The verifier requires `0 <= n <= 2^40` (`call_requires`) and preserves the
   length and every element. Capacity is not modeled. If capacity is below `len(a) + n`, the Rust backend
-  calls `Vec::reserve_exact` with the additional count and LLVM grows the block to `len(a) + n` with
-  `pruv_regrow_v2`. Neither writes elements. The name `arr_reserve` is reserved.
+  calls `Vec::reserve_exact` with the additional count and LLVM reserves through `min(len(a) + n, 2^40)` with
+  `pruv_regrow_v2`. Every legal subsequent array length fits within the 2^40 bound. Neither writes elements. The name `arr_reserve` is reserved.
   Tests: [reserve and append](tests/spec/r6g4_1_reserve_push.pruv), [count limit](tests/spec/r6g4_1_reserve_limit.pruv),
   [unreadable tail](tests/spec/r6g4_1_reserve_tail.pruv), [read-only parameter](tests/spec/r6g4_1_reserve_readonly.pruv),
   [live view](tests/spec/r6g4_1_reserve_borrow.pruv), [missing effect](tests/spec/r6g4_1_reserve_effect.pruv),
   [nested call](tests/spec/r6g4_1_reserve_statement.pruv), [reserved name](tests/spec/r6g4_1_reserve_reserved.pruv),
-  [resizable small result](tests/spec/r6g4_1_reserve_small.pruv).
+  [resizable small result](tests/spec/r6g4_1_reserve_small.pruv), [bounded growth](tests/spec/r6g4_1_bounded_growth.pruv).
 - R-6g4-2 **Append an array element.** `arr_push(inout a, v) -> ()` is a whole statement, accepts the
   same destinations as R-6g4-1, and requires `! alloc`. The verifier requires, for `[u8]`, `0 <= v <= 255`
   (`elem_range`); the length bound is a run-time stop (R-6g4-2a). The new length is the old length
   plus one. The old prefix is preserved and the new last element is `v`. The operation assigns to `a` for
   loop framing and conflicts with live views under R-6g-11. Rust calls `Vec::push`. If the buffer is full,
-  LLVM grows its capacity to `max(2 * cap, len(a) + 1, 4)` with `pruv_regrow_v2`, then writes the new element.
+  LLVM grows its capacity to `min(2^40, max(2 * cap, len(a) + 1, 4))` with `pruv_regrow_v2`, then writes the new element.
   Spare capacity is never zero-filled. The name `arr_push` is reserved.
   Tests: [reserve and append](tests/spec/r6g4_1_reserve_push.pruv),
   [byte range](tests/spec/r6g4_2_push_byte_range.pruv), [loop framing](tests/spec/r6g4_2_push_loop_frame.pruv),
@@ -3164,7 +3165,7 @@ borrowed value is live.
   and `a[old_len + k] == src[s + k]` for `0 <= k < n`. The operation assigns to `a` for loop
   framing and conflicts with live views under R-6g-11. Rust calls `Vec::extend_from_slice` or
   `Vec::extend` over a widening iterator. If the new length exceeds capacity, LLVM grows the
-  buffer to `max(2 * cap, len(a) + n, 4)` with `pruv_regrow_v2`, then copies the range with
+  buffer to `min(2^40, max(2 * cap, len(a) + n, 4))` with `pruv_regrow_v2`, then copies the range with
   `memcpy` or a widening loop. The name `arr_append` is reserved.
   Tests: [bulk append](tests/spec/r6g4_6_append_bulk.pruv), [start](tests/spec/r6g4_6_append_start.pruv),
   [count](tests/spec/r6g4_6_append_count.pruv), [length limit](tests/spec/r6g4_6_append_limit.pruv),
@@ -5147,23 +5148,23 @@ read by the checker, the verifier and both backends.
   `atexit` handlers (such as an allocation counter) see them as live. The C entry keeps the checks, the handoff and
   the stop cleanup (tests/abi/check_owned_vec.py balances). LG-LLVM-DEBT-3 (2026-12-05): a `PruvOwned<T>` result (or result field) is taken
   over with the hidden unsafe `from_pruv`, which skips `pruv_owned_check_v1`: the Pruv runtime allocated it
-  (`cap <= 2^40`, byte size checked) or it is a taken input that passed that check on entry, Pruv pushes keep
+  (byte size checked, growth clamped to `cap <= 2^40` for every vector element kind and for
+  byte arrays and String blocks) or it is a taken input with a valid descriptor. Pruv pushes keep
   `len <= cap`, and its typing keeps valid `T` values; only the O(1) fact that a `cap == 0` descriptor has null data
-  stays checked inline (`pruv: invalid representation`). Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
+  stays checked inline (`pruv: invalid representation`). `PruvText::from_pruv` applies the same inline check to an owned String result. Pruv typing guarantees its UTF-8. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
   [WinX64](tests/abi/winci/c_caller_p12g.c), [inout option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
-  [inout](tests/must_reject/r6p_8_vec_inout.pruv).
+  [inout](tests/must_reject/r6p_8_vec_inout.pruv), [legacy take slot](tests/spec/r6p_12_legacy_take_slot.pruv).
 
 - R-6p-13 **String entries on LLVM.** A root host entry reads a String through a borrowed
   `const pruv_owned_v1 *`, takes it through `pruv_owned_v1 *`, and returns it through a final
-  `pruv_owned_v1 *out` with void return. Byte size and alignment are (1,1). Every descriptor
+  `pruv_owned_v1 *out` with void return. Byte size and alignment are (1,1). At the raw entry every descriptor
   passes R-6p-11 before UTF-8 validation, including under `--trust-callers`. Invalid UTF-8
   stops with exit 101 and the failing byte offset. Only after validation do all taken inputs
   transfer, before requires. A subsequent failure releases each taken input once. Only a normal
   return writes the output, which the host frees once. Descriptor validation and handoff cost
-  O(1) with zero bytes copied. UTF-8 validation costs O(len). Bindings borrow or consume a
-  `PruvOwned<u8>`. Tests: [entries](tests/spec/r6f_4_take_string_llvm.pruv),
+  O(1) with zero buffer bytes copied. UTF-8 validation costs O(len). The Rust binding borrows, consumes or returns `PruvText`. Its constructors accept Rust text or validate a byte slice once. The typed entry relies on this UTF-8 invariant. Tests: [entries](tests/spec/r6f_4_take_string_llvm.pruv),
   [inout rejection](tests/spec/r6p_13_string_inout.pruv),
   [`Result<i64, String>` result rejection](tests/must_reject/r6p_13_result_string.pruv), [C caller](tests/abi/winci/c_caller_p12g_str.c),
   [allocation counts and Rust bindings](tests/abi/check_owned_string.py).
@@ -5174,21 +5175,23 @@ read by the checker, the verifier and both backends.
   struct layout in declaration order, including alignment padding and trailing padding.
   S is a nonempty public non-generic record without effective invariants. R-6p-16 also admits S inline and as a vector element in enum payloads. Supported fields are integer
   scalars, one-byte booleans, String or [u8] descriptors, and the fields specified in R-6p-21. For the flat fields covered here, under all trust modes the raw C entry
-  checks all outer descriptors, then each initialized element's bool bytes, nested descriptors
-  and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) keeps the outer descriptor checks
-  and skips this per-element validation and (RGN) every overlap check below, here and in the R-6p-21 record scan. The safe binding checks String positions at `PruvOwned::push`; ill-formed UTF-8 panics before insertion.
+  checks all outer descriptors (the mixed form of R-6f-9 checks argument by argument, in parameter order), then each
+  initialized element's bool bytes, nested descriptors
+  and UTF-8 strings. The typed entry used by `--rust-bindings` (GAPFIX-5c) skips the outer descriptor check for a read `Vec<S>`. For both read and take it skips
+  this per-element validation and (RGN) every overlap check below, here and in the R-6p-21 record scan. String elements and fields carry their UTF-8 invariant in `PruvText`. Byte fields retain `PruvOwned<u8>`.
   PERFDEBT-2 (LLVMSLOW-C1, 2026-12-08): in the R-6p-21 record scan (record, state, wide Option and enum roots outside
   the mixed form of R-6f-9) the typed entry also skips the root pointer's null and alignment check, the root's enum and
   Option tag checks, its descriptor checks and its bool bytes: the binding passes a Rust reference (non-null, aligned) to a
-  `pruv_elements` record, Rust enum or `PruvOption` value, whose tags and bools Rust typing keeps valid, and whose `PruvOwned` fields hold the descriptor facts above. It keeps the UTF-8 check of the root's
-  own String fields, since a `PruvOwned<u8>` field also stands for `[u8]` and `PruvOwned::from_slice` takes any bytes. The
+  `pruv_elements` record, Rust enum or `PruvOption` value, whose tags and bools Rust typing keeps valid, and whose `PruvOwned` fields hold the descriptor facts above. It also skips UTF-8 checks for String fields, including active Option and enum payloads. The
   raw C entry keeps every check (pruv-core `abi` tests `typed_record_roots_drop_value_checks`,
   `typed_record_scan_keeps_root_checks_and_drops_region_walk`).
   With an `inout` array or record in the same signature, each element's String
   and [u8] buffer (data through capacity) must not overlap any inout region either; an overlap is a
   requires stop (`inout argument overlaps another argument`). Failure exits 101 before ownership
   transfers. Take transfers before requires. The overlap scan is O(elements × inout arguments).
-  Descriptor checks and handoff are O(1) and copy zero bytes. Nested checks are linear in elements
+  After validation the raw wrapper copies each taken slot into distinct local storage for the LLVM body.
+  LLVM marks each take-slot pointer `noalias`. A taken `[u8]` passes its buffer address, length and capacity by value.
+  The typed wrapper receives distinct moved values from Rust. Descriptor checks and handoff are O(1) and copy zero buffer bytes. Nested checks are linear in elements
   and String bytes. Inout state follows R-6p-15. Bindings borrow or consume `PruvOwned<pruv_elements::S>`. Drop releases nested
   buffers then the outer allocation. C callers free each initialized owned field with layout (1,1)
   and then the outer buffer with S's size and alignment, using capacity in each call.
@@ -5201,7 +5204,8 @@ read by the checker, the verifier and both backends.
   [Rust caller, failure order and allocation counts](tests/abi/check_owned_struct_vec.py),
   [nested record vector](tests/spec/r6p_9_owned_vec.pruv), [invariant element](tests/must_reject/r6p_8_vec_invariant.pruv),
   [inout vector](tests/must_reject/r6p_8_vec_inout.pruv), [inout record vector](tests/must_reject/r6p_14_struct_vec_inout.pruv),
-  [nested buffer overlap, trailing padding and spare capacity](tests/abi/check_owned_struct_vec.py).
+  [nested buffer overlap, trailing padding and spare capacity](tests/abi/check_owned_struct_vec.py),
+  [take slots alongside read and inout arguments](tests/spec/r6p_14_take_storage.pruv).
 
 - R-6p-15 **Mutable state entries on LLVM.** A root host entry accepts a first `inout st: State`
   by pointer to the native R-6p-14 record layout. The nonempty public non-generic record has no effective
@@ -5215,7 +5219,7 @@ read by the checker, the verifier and both backends.
   Updates write directly into the caller's record. Replacement releases the old allocation with its
   capacity. After body execution begins, a stop may leave any valid state. The generated `pruv_element_State_free_fields` helper frees each
   remaining owned state field once using its current data and capacity and byte layout (1,1).
-  Descriptor checks and handoff cost O(1) per descriptor with zero copied bytes. Nested validation
+  The raw wrapper copies taken slots after overlap validation as in R-6p-14. Descriptor checks and handoff cost O(1) per descriptor with zero buffer bytes copied. Nested validation
   costs O(n) in the elements and bytes checked. Rust bindings borrow `&mut pruv_elements::State`.
   Tests: [scalar state](tests/spec/r6f_2_llvm_entry.pruv), [vector field rejection](tests/spec/r6p_15_state_vec.pruv), [C and Rust ownership checks](tests/abi/check_owned_state.py),
   [C layout and overlap](tests/abi/winci/c_caller_p12g_state.c).
@@ -5249,11 +5253,11 @@ read by the checker, the verifier and both backends.
   of `(String, i64)` are 0 and 3, and `([u8], Vec<i64>)` uses six words.
   Read takes `const int64_t *words`, take uses `int64_t *words`, and a result uses a final
   `int64_t *out_words` and void return. Rust bindings borrow or consume a native tuple of
-  scalars and `PruvOwned<T>` values. String uses the R-6p-13 UTF-8 conversions.
-  In every trust mode the wrapper validates descriptors, then representations (including bool
+  scalars, `PruvOwned<T>` buffers and `PruvText` strings. The typed entry relies on the R-6p-13 UTF-8 invariant.
+  In every trust mode the raw wrapper validates descriptors, then representations (including bool
   words, bool elements and UTF-8), then checks overlapping argument regions (using capacity for
   owned buffers) when at least one region is taken or inout (the raw C entry only; the `--rust-bindings` typed entry checks no overlap, R-6p-21 RGN). Read-only regions may overlap. In an entry with a tuple input an
-  overlap stops with `overlapping argument storage` (also when one side is an inout state, instead of the R-6p-15 message). Separate taken buffers also undergo the overlap check before handoff. Failure before handoff exits 101 with no frees. After handoff a false
+  overlap stops with `overlapping argument storage` (also when one side is an inout state, instead of the R-6p-15 message). Each taken tuple passed by slot uses distinct wrapper-local storage. Separate taken buffers also undergo the overlap check before handoff. Failure before handoff exits 101 with no frees. After handoff a false
   requires releases each taken component once. Results are serialized after the body returns;
   partial construction follows R-6p-11. The generated C free helper releases each descriptor,
   including initialized record elements, and clears it. Descriptor checks cost O(1) each.
@@ -5374,9 +5378,12 @@ read by the checker, the verifier and both backends.
   R-6p-11 descriptors. Vector element size and alignment follow the element's native layout.
   Under every trust mode the raw C entry validates tags before inspecting active payloads, then descriptors in
   field order and initialized vector elements (including their tags and descriptors), then bool bytes before String UTF-8.
-  The `--rust-bindings` typed entry checks top-level records, their by-value fields and active payloads, and outer vector descriptors.
-  Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and pushing an element with ill-formed UTF-8
-  in a String position panics with the byte offset before insertion. The raw C entry checks a region list through each active allocation's full capacity in bytes,
+  The `--rust-bindings` typed entry skips the root value checks listed in R-6p-14 (PERFDEBT-2: root null/alignment, tags,
+  descriptors, bools), the outer descriptor of a read `Vec<S>` (PERFDEBT-5 S1) and the UTF-8 of String positions (typed
+  `PruvText`, PERFDEBT-5 S2).
+  Its record scan omits per-element loops: safe Rust supplies valid tags and bools, and a String position only accepts a
+  `PruvText`, which is built from `&str`/`String` or through `PruvText::from_utf8` (an `Err` for ill-formed UTF-8); a byte
+  buffer in a String position is a Rust type error. The raw C entry checks a region list through each active allocation's full capacity in bytes,
   including spare capacity, against inout regions and other active owned buffers. For the mixed descriptor
   form of R-6f-9 the same sweep covers every outer buffer, every active String buffer, the argument slots,
   inout regions and the result slot. Any overlap exits 101 with `pruv: requires violated: <entry>: overlapping argument storage`

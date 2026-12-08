@@ -265,7 +265,7 @@ mod lane {
         sol::auto_read(items).as_slice().to_vec()
     }
     pub fn display(text: &str) -> String {
-        sol::display_target(text).into_string().unwrap()
+        sol::display_target(text).into_string()
     }
     pub fn acts(acts: &[Act]) -> Acts {
         let mut list = PruvOwned::with_capacity(acts.len());

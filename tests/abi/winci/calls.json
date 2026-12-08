@@ -2,7 +2,7 @@
   "p12g_tuple.pruv": ["read_text(&sol::make_text())", "read_text(&sol::keep_text(sol::make_text()))"],
   "p12g_option.pruv": ["read(&sol::make())"],
   "p12g_enum.pruv": ["read(&sol::make(5))", "read(&sol::make(6))"],
-  "p12g_state.pruv": ["update(&mut sol::pruv_elements::State { tag: 1, delta: 2, count: 3, n: 0, ready: true, title: sol::pruv_owned::PruvOwned::from_slice(b\"x\"), bytes: sol::pruv_owned::PruvOwned::from_slice(&[]) })"],
+  "p12g_state.pruv": ["update(&mut sol::pruv_elements::State { tag: 1, delta: 2, count: 3, n: 0, ready: true, title: sol::pruv_owned::PruvOwned::from_str(\"x\"), bytes: sol::pruv_owned::PruvOwned::from_slice(&[]) })"],
   "p12g_svec.pruv": ["length(&sol::made())"],
   "p12g_str.pruv": ["length(&sol::pruv_owned::PruvOwned::from_str(\"text\"))"],
   "p12g_vec.pruv": ["fold(&sol::pruv_owned::PruvOwned::from_slice(&[1, 2, 3]))", "bits(&sol::pruv_owned::PruvOwned::from_slice(&[true, false]))"],

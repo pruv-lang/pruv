@@ -222,7 +222,7 @@ def manifest(root):
     return m
 
 
-OUT_LLVM = 'impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+OUT_LLVM = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 OUT_RUST = ''
 
 

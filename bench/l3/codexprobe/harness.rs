@@ -70,7 +70,7 @@ impl OutputText for String {
 }
 
 #[cfg(llvm)]
-impl OutputText for solution::pruv_owned::PruvOwned<u8> {
+impl OutputText for solution::pruv_owned::PruvText {
     fn as_text(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
 }
 

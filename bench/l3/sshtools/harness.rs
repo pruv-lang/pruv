@@ -13,7 +13,7 @@ use std::time::Instant;
 trait Out { fn out(&self) -> &[u8]; }
 impl Out for String { fn out(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(llvm)]
-impl Out for sol::pruv_owned::PruvOwned<u8> { fn out(&self) -> &[u8] { self.as_slice() } }
+impl Out for sol::pruv_owned::PruvText { fn out(&self) -> &[u8] { self.as_slice() } }
 
 struct Counting;
 static ALLOCS: AtomicUsize = AtomicUsize::new(0);

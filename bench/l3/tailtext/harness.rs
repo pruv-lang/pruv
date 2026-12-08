@@ -3,7 +3,7 @@
 // (cell M = 10,000 calls, L = 1,000,000 calls; one_line on 200-byte / 4,096-byte titles of mixed spaces and Hangul at
 // max 120; clip_bytes at max 64 on 200-byte texts / max 4,000 on 4,096-byte texts with a 3-byte or a 4-byte char at the
 // cut). The compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL adds the rs/llvm text result type
-// (`PruvOwned<u8>`). Encodings as judge.mjs. The host part (`str`, l110) is here: the texts are already strings.
+// (`PruvText`). Encodings as judge.mjs. The host part (`str`, l110) is here: the texts are already strings.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -23,7 +23,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvOwned<u8>` (rs/llvm).
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

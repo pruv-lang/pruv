@@ -321,7 +321,7 @@ def run_cases(cases, expect):
 
 
 # ---------------------------------------------------------------- mutants (q_mutants style: string edits of root.pruv)
-OUTIMPL = 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'
+OUTIMPL = 'impl Out for sol::pruv_owned::PruvText { fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'
 
 MUTANTS = [
     ('port_65535', 'return value >= 1 && value <= 65535;', 'return value >= 1 && value < 65535;'),

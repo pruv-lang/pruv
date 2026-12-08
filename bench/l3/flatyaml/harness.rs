@@ -2,7 +2,7 @@
 // LMAP-BF harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
 // The compiled Pruv module and the hand Rust are the two `#[path]` mods. `Vec<String>` params and results are
 // `&Vec<String>` / `Vec<String>` on both back ends; a `Vec<i64>` result is `PruvOwned<i64>` and a `String` result is
-// `PruvOwned<u8>` on rs/llvm, so run.py fills the OUTIMPL slot with their impls.
+// `PruvText` on rs/llvm, so run.py fills the OUTIMPL slot with their impls.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

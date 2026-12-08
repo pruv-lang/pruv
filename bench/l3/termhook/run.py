@@ -231,7 +231,7 @@ def main():
         compiler, compiler_run = common.configure(work)
 
         def build(backend, root, directory):
-            glue = ("impl Text for pruv::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }"
+            glue = ("impl Text for pruv::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }"
                     if backend == "llvm" else "")
             return common.build(compiler, compiler_run, "rs", backend, root, directory,
                                 harness.replace("@OUTIMPL@", glue), "termhook",

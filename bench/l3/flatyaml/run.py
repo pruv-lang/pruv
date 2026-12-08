@@ -517,7 +517,7 @@ def manifest(root):
 
 
 OUTIMPL = ('impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(self) -> Vec<i64> { self.as_slice().to_vec() } }\n'
-           'impl Str for sol::pruv_owned::PruvOwned<u8> { fn s(self) -> String { self.into_string().unwrap() } }')
+           'impl Str for sol::pruv_owned::PruvText { fn s(self) -> String { self.into_string() } }')
 
 
 def build(backend, tag, root=None):

@@ -176,7 +176,7 @@ mod compiled {
     #[cfg(not(llvm))]
     pub type Native<T> = Vec<T>;
     #[cfg(llvm)]
-    type NativeText = Native<u8>;
+    type NativeText = sol::pruv_owned::PruvText;
     #[cfg(not(llvm))]
     type NativeText = String;
 

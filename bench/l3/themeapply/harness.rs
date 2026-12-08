@@ -33,7 +33,7 @@ impl ResultBytes for String {
 }
 
 #[cfg(llvm)]
-impl ResultBytes for sol::pruv_owned::PruvOwned<u8> {
+impl ResultBytes for sol::pruv_owned::PruvText {
     fn result_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

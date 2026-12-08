@@ -131,7 +131,7 @@ def harness(backend="rust"):
     )
     if backend == "llvm":
         source = source.replace("// @LLVM_TEXT_BYTES@", """
-impl TextBytes for sol::pruv_owned::PruvOwned<u8> {
+impl TextBytes for sol::pruv_owned::PruvText {
     fn text_bytes(&self) -> &[u8] { self.as_slice() }
 }""")
     return source

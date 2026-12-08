@@ -21,7 +21,7 @@ use sol as abi;
 type PortVec<T> = Vec<T>;
 
 #[cfg(pruv_llvm)]
-type PortText = PortVec<u8>;
+type PortText = sol::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
 type PortText = String;
 #[cfg(pruv_llvm)]
@@ -37,7 +37,7 @@ fn port_vec<T: SolElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<
 
 fn port_text(text: &str) -> PortText {
     #[cfg(pruv_llvm)]
-    return PortText::from_str(text);
+    return PortText::from(text);
     #[cfg(not(pruv_llvm))]
     return text.to_owned();
 }

@@ -103,17 +103,17 @@ macro_rules! text_of {
     };
 }
 
-fn show_fold(kinds: &[i64], msgs: &[i64], counts: &[i64], texts: &[String], model: i64) -> String {
+fn show_fold(kinds: &[i64], msgs: &[i64], counts: &[i64], texts: &[impl Bytes], model: i64) -> String {
     assert_eq!((kinds.len(), msgs.len(), counts.len()), (texts.len(), texts.len(), texts.len()));
     let mut encoded = model.to_string();
     for i in 0..kinds.len() {
-        write!(encoded, ",{}:{}:{}:{}", kinds[i], msgs[i], counts[i], hex(texts[i].as_bytes())).unwrap();
+        write!(encoded, ",{}:{}:{}:{}", kinds[i], msgs[i], counts[i], hex(texts[i].bytes())).unwrap();
     }
     encoded
 }
 
 macro_rules! encode_fold {
-    ($out:ident) => { show_fold(&$out.kinds, &$out.msgs, &$out.counts, &$out.texts, $out.model) };
+    ($out:ident) => { show_fold($out.kinds.as_slice(), $out.msgs.as_slice(), $out.counts.as_slice(), $out.texts.as_slice(), $out.model) };
 }
 
 fn case(line: &str) -> String {

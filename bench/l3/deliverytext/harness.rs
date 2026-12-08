@@ -20,12 +20,12 @@ fn encode(s: &str) -> String {
 }
 
 // rs/rust returns String. The LLVM bindings expose the same owned bytes
-// through PruvOwned::into_string.
+// through PruvText::into_string.
 trait IntoString {
-    fn into_string(self) -> Result<String, std::string::FromUtf8Error>;
+    fn into_string(self) -> String;
 }
 impl IntoString for String {
-    fn into_string(self) -> Result<String, std::string::FromUtf8Error> { Ok(self) }
+    fn into_string(self) -> String { self }
 }
 
 macro_rules! cases {
@@ -79,7 +79,7 @@ macro_rules! cases {
                     &vec![id[..id_end(&id) as usize].to_owned(),
                           if is_command { "shell".into() } else { target },
                           format!("mode{mode}"), format!("status{status}"), turn],
-                ).into_string().unwrap();
+                ).into_string();
                 let (task, body) = if is_command {
                     let exit = match exit_kind(status, !exit.is_empty()) {
                         1 => format!("timeout({timeout})"),
@@ -96,7 +96,7 @@ macro_rules! cases {
                         format!("tail({})", if no_output(&result) { "no-output" } else { &result }),
                     ];
                     (String::new(), join_sections(&parts, "\n", false,
-                        section_mask(!file.is_empty(), !file_error.is_empty(), !error.is_empty(), status)).into_string().unwrap())
+                        section_mask(!file.is_empty(), !file_error.is_empty(), !error.is_empty(), status)).into_string())
                 } else {
                     let total = utf16_units(&result);
                     let high = total > 8000 && utf16_units(&result[..cut_byte(&result, 6000) as usize]) == 5999;
@@ -114,15 +114,15 @@ macro_rules! cases {
                         _ => format!("failed({error})"),
                     };
                     let partial = if has_partial(status == 1, &partial) { format!("partial({partial})") } else { String::new() };
-                    let failures = failures_text(&tools, &stages, &kinds, &messages).into_string().unwrap();
+                    let failures = failures_text(&tools, &stages, &kinds, &messages).into_string();
                     let failures = if messages.is_empty() { String::new() } else { format!("failures({failures})") };
-                    let body = join_sections(&vec![base, partial, activity, failures], "\n", true, 15).into_string().unwrap();
+                    let body = join_sections(&vec![base, partial, activity, failures], "\n", true, 15).into_string();
                     (format!("task({})", &task[..task_end(&task) as usize]),
-                     join_sections(&vec![report, body], "\n", true, 3).into_string().unwrap())
+                     join_sections(&vec![report, body], "\n", true, 3).into_string())
                 };
-                let safe = escape_close_tag(&body, tag).into_string().unwrap();
-                let block = wrap_block(tag, &attrs, &task, &safe, is_command).into_string().unwrap();
-                encode(&delivery_text("head", &vec![block, tail], bit(16), "steer-tail").into_string().unwrap())
+                let safe = escape_close_tag(&body, tag).into_string();
+                let block = wrap_block(tag, &attrs, &task, &safe, is_command).into_string();
+                encode(&delivery_text("head", &vec![block, tail], bit(16), "steer-tail").into_string())
             }
             "S" => {
                 let mut b = || read() == "1";
@@ -161,7 +161,7 @@ macro_rules! cases {
                 let (b, bp, bf) = take();
                 (same_request(&a, &b, &af, &bf, ap, bp) as i64).to_string()
             }
-            "E" => encode(&escape_close_tag(&decode(read()), &decode(read())).into_string().unwrap()),
+            "E" => encode(&escape_close_tag(&decode(read()), &decode(read())).into_string()),
             "C" => {
                 let limit = read().parse().unwrap();
                 let text = decode(read());
@@ -170,7 +170,7 @@ macro_rules! cases {
             "A" => {
                 let steer = read() == "1";
                 let blocks: Vec<_> = words.map(decode).collect();
-                encode(&delivery_text("head", &blocks, steer, "steer-tail").into_string().unwrap())
+                encode(&delivery_text("head", &blocks, steer, "steer-tail").into_string())
             }
             _ => panic!("unexpected fixture: {}", $kind),
         }

@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports, unused_assignments)]
 // LMAP-DE harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv String result is read through @SB@ (`.as_bytes()` on
-// rs/rust, `.as_slice()` of the PruvOwned<u8> an rs/llvm entry returns). The `Vec<bool>` turn_has_version param goes
+// rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns). The `Vec<bool>` turn_has_version param goes
 // through bv() (a Vec on rs/rust, a PruvOwned<bool> on rs/llvm, `--cfg llvm`).
 // Line formats (text `x<hex>`, so the empty text is `x`; an optional text is `-` or a text):
 //   L <has_binding> <last_turn_id> <turns>

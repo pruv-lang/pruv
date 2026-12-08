@@ -57,7 +57,7 @@ impl ByteView for String {
 }
 
 #[cfg(pruv_llvm)]
-impl ByteView for sol::pruv_owned::PruvOwned<u8> {
+impl ByteView for sol::pruv_owned::PruvText {
     fn byte_view(&self) -> &[u8] { self.as_slice() }
 }
 

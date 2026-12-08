@@ -52,7 +52,7 @@ unsafe impl GlobalAlloc for Counting {
 static ALLOCATOR: Counting = Counting;
 
 #[cfg(llvm)]
-type SolString = sol::pruv_owned::PruvOwned<u8>;
+type SolString = sol::pruv_owned::PruvText;
 #[cfg(not(llvm))]
 type SolString = String;
 

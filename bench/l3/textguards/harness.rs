@@ -3,7 +3,7 @@
 // @SOL@ is the compiled Pruv module, @HAND@ the hand Rust. Text arrives as `x` + hex of its UTF-8 bytes, the
 // sentenceBefore text as `x` + hex of UTF-16 units (4 hex digits per unit, lone surrogates included). Output is the
 // judge's: string results as hex of their UTF-8 bytes, `null`, `true`/`false`. String results are String on rs/rust
-// and pruv_owned::PruvOwned<u8> on rs/llvm (@OUTIMPL@ adds that impl); Option<String> is std on both.
+// and pruv_owned::PruvText on rs/llvm (@OUTIMPL@ adds that impl); Option<String> is std on both.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

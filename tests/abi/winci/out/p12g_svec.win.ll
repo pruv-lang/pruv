@@ -425,7 +425,6 @@ entry:
 
 define i64 @pruv_abi_length__typed(ptr %a.v) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v
@@ -524,7 +523,6 @@ entry:
 
 define i64 @pruv_abi_number__typed(ptr %a.v, i64 %a.i) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v
@@ -624,7 +622,6 @@ entry:
 
 define i64 @pruv_abi_flagged__typed(ptr %a.v, i64 %a.i) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v
@@ -737,7 +734,6 @@ entry:
 
 define i64 @pruv_abi_first_title__typed(ptr %a.v, i64 %a.i) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v
@@ -856,7 +852,6 @@ entry:
 
 define i64 @pruv_abi_byte_at__typed(ptr %a.v, i64 %a.i) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v
@@ -881,7 +876,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr %p.v) alwaysinline {
+define internal void @keep__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -923,7 +918,10 @@ entry:
   %handoff.slot.v = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.v, ptr %a.v, i64 64, ptr @pruv_vdrop__Item)
   %result.buf = alloca { ptr, i64, i64 }
-  call void @keep__pruv_body(ptr %result.buf, ptr %a.v)
+  %take.slot.v = alloca { ptr, i64, i64 }
+  %take.value.v = load { ptr, i64, i64 }, ptr %a.v
+  store { ptr, i64, i64 } %take.value.v, ptr %take.slot.v
+  call void @keep__pruv_body(ptr %result.buf, ptr %take.slot.v)
   %result.value = load { ptr, i64, i64 }, ptr %result.buf
   store { ptr, i64, i64 } %result.value, ptr %out
   store ptr %handoff.prev, ptr @pruv_handoffs
@@ -964,7 +962,7 @@ entry:
   ret void
 }
 
-define internal i64 @checked__pruv_body(ptr %p.v, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noalias %p.v, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
 start:
@@ -974,7 +972,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr %p.v, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noalias %p.v, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -1058,7 +1056,10 @@ entry:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.v = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.v, ptr %a.v, i64 64, ptr @pruv_vdrop__Item)
-  %r = call i64 @checked__pruv_entry(ptr %a.v, ptr %a.other)
+  %take.slot.v = alloca { ptr, i64, i64 }
+  %take.value.v = load { ptr, i64, i64 }, ptr %a.v
+  store { ptr, i64, i64 } %take.value.v, ptr %take.slot.v
+  %r = call i64 @checked__pruv_entry(ptr %take.slot.v, ptr %a.other)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }
@@ -1066,7 +1067,6 @@ entry:
 define i64 @pruv_abi_checked__typed(ptr %a.v, ptr %a.other) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.v, i64 64, i64 8)
-  call void @pruv_owned_check_v1(ptr %a.other, i64 64, i64 8)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v

@@ -10,7 +10,7 @@ use api::*;
 use std::{fmt::Write, hint::black_box, io::{self, BufRead, Write as _}, time::Instant};
 
 #[cfg(pruv_llvm)]
-type Text = api::pruv_owned::PruvOwned<u8>;
+type Text = api::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
 type Text = String;
 

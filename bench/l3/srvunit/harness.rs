@@ -139,12 +139,12 @@ struct SolLane;
 #[cfg(llvm)]
 mod llvm_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn pown(o: &pe::PruvOption<PruvOwned<u8>>) -> Option<String> { match o { pe::PruvOption::None => None, pe::PruvOption::Some(t) => Some(own(t)) } }
-    fn into_opt(o: &Option<String>) -> pe::PruvOption<PruvOwned<u8>> { match o { None => pe::PruvOption::None, Some(t) => pe::PruvOption::Some(PruvOwned::from_str(t)) } }
-    fn words(w: &PruvOwned<PruvOwned<u8>>) -> Vec<String> { w.as_slice().iter().map(own).collect() }
-    fn text(t: PruvOwned<u8>) -> String { t.into_string().unwrap() }
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    fn pown(o: &pe::PruvOption<PruvText>) -> Option<String> { match o { pe::PruvOption::None => None, pe::PruvOption::Some(t) => Some(own(t)) } }
+    fn into_opt(o: &Option<String>) -> pe::PruvOption<PruvText> { match o { None => pe::PruvOption::None, Some(t) => pe::PruvOption::Some(PruvOwned::from_str(t)) } }
+    fn words(w: &PruvOwned<PruvText>) -> Vec<String> { w.as_slice().iter().map(own).collect() }
+    fn text(t: PruvText) -> String { t.into_string() }
     impl Lane for SolLane {
         fn parse(v: &str) -> (bool, Vec<String>) { match sol::parse_exec_start(v) { Some(w) => (true, w), None => (false, Vec::new()) } }
         fn env(n: &str, v: &str) -> Option<String> { sol::serialize_environment(n, v) }

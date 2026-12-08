@@ -22,9 +22,9 @@ use sol::{pruv_elements::State, pruv_owned::{PruvOwned, PruvOwnedRaw}};
 extern "C" { fn watch_failure(st: *const State, taken: *const PruvOwnedRaw); }
 fn main() {
     let mut st = State { tag: 1, delta: 2, count: 3, n: 3, ready: true,
-        title: PruvOwned::from_slice(b"x"), bytes: PruvOwned::from_slice(&[173]) };
+        title: PruvOwned::from_str("x"), bytes: PruvOwned::from_slice(&[173]) };
     if std::env::args().nth(1).is_some() {
-        let taken = PruvOwned::from_slice(b"z");
+        let taken = PruvOwned::from_str("z");
         unsafe { watch_failure(&st, taken.as_raw()); }
         sol::checked(&mut st, taken, &[]);
         panic!("expected requires failure");

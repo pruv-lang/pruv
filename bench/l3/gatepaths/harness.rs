@@ -140,10 +140,10 @@ std_lane!(SolLane, sol);
 #[cfg(llvm)]
 mod sol_lane {
     use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::PruvOwned};
-    fn own(t: &PruvOwned<u8>) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
-    fn oopt(o: &Option<String>) -> pe::PruvOption<PruvOwned<u8>> { match o { Some(s) => pe::PruvOption::Some(ostr(s)), None => pe::PruvOption::None } }
+    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
+    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
+    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
+    fn oopt(o: &Option<String>) -> pe::PruvOption<PruvText> { match o { Some(s) => pe::PruvOption::Some(ostr(s)), None => pe::PruvOption::None } }
     fn args(a: &NArgs) -> pe::Args {
         pe::Args { kind: oopt(&a.kind), action: oopt(&a.action), mode: oopt(&a.mode), raised: a.raised, changes_raised: a.changes_raised,
             prevent_sleep_set: a.psleep, browser_view: a.bview }

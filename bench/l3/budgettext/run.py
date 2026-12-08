@@ -216,7 +216,7 @@ def manifest(root):
     return m
 
 
-OUTIMPL = 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } fn tlen(&self) -> usize { self.as_slice().len() } }'
+OUTIMPL = 'impl Out for sol::pruv_owned::PruvText { fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } fn tlen(&self) -> usize { self.as_slice().len() } }'
 
 
 def build(backend, tag, root=None):

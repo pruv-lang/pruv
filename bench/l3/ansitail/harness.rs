@@ -37,7 +37,7 @@ impl OutputBytes for String {
 }
 
 #[cfg(pruv_llvm)]
-impl OutputBytes for pruv::pruv_owned::PruvOwned<u8> {
+impl OutputBytes for pruv::pruv_owned::PruvText {
     fn output_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

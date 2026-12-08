@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-T harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. `sol_join` is @SOLJOIN@: on rs/rust it calls the entry
-// `join_range_parts` (a `&[String]` entry with a `PruvOwned<u8>` result on rs/llvm, handled by `sol_text` in run.py).
+// `join_range_parts` (a `&[String]` entry with a `PruvText` result on rs/llvm, handled by `sol_text` in run.py).
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -20,7 +20,7 @@ unsafe impl GlobalAlloc for Counting {
 static A: Counting = Counting;
 
 fn sol_join(parts: &Vec<String>) -> Option<String> { @SOLJOIN@ }
-// The `String` result of `split_text_test`: a Rust `String` on rs/rust, `PruvOwned<u8>` (C ABI buffer) on rs/llvm.
+// The `String` result of `split_text_test`: a Rust `String` on rs/rust, `PruvText` (C ABI buffer) on rs/llvm.
 @SOLTEXT@
 
 fn unhex(w: &str) -> String {

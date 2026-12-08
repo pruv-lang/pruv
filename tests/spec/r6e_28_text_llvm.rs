@@ -1,1 +1,1 @@
-fn main() { println!("{}", sol::report().into_string().unwrap()); }
+fn main() { println!("{}", sol::report().into_string()); }

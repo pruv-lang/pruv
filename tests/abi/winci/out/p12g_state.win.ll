@@ -444,7 +444,6 @@ null.st.ok:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %r = call i64 @update__pruv_body(ptr %a.st)
   ret i64 %r
 }
@@ -535,7 +534,6 @@ len.ok.0:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %r = call i64 @read__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
   ret i64 %r
 }
@@ -626,12 +624,11 @@ len.ok.0:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %r = call i64 @other__pruv_body(ptr %a.st, ptr %a.b.a, i64 %a.b.n)
   ret i64 %r
 }
 
-define internal i64 @checked__pruv_body(ptr noalias nocapture %p.st, ptr %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noalias nocapture %p.st, ptr noalias %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -643,7 +640,7 @@ start:
   ret i64 %t3
 }
 
-define internal i64 @checked__pruv_entry(ptr noalias nocapture %p.st, ptr %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noalias nocapture %p.st, ptr noalias %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -741,7 +738,10 @@ ovl.ok:
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.v = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 1)
-  %r = call i64 @checked__pruv_entry(ptr %a.st, ptr %a.v, ptr %a.b.a, i64 %a.b.n)
+  %take.slot.v = alloca { ptr, i64, i64 }
+  %take.value.v = load { ptr, i64, i64 }, ptr %a.v
+  store { ptr, i64, i64 } %take.value.v, ptr %take.slot.v
+  %r = call i64 @checked__pruv_entry(ptr %a.st, ptr %take.slot.v, ptr %a.b.a, i64 %a.b.n)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }
@@ -776,11 +776,9 @@ len.ok.0:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %v.v = load { ptr, i64, i64 }, ptr %a.v
   %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
   %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
-  call void @pruv_check_utf8(ptr %d.v, i64 %n.v)
   %buf.v = load ptr, ptr %a.v
   %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
   %cap.v = load i64, ptr %cap.ptr.v
@@ -932,12 +930,10 @@ null.st.ok:
   %state.st.6.buf = load ptr, ptr %state.st.6
   %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
   %state.st.6.cap = load i64, ptr %state.st.6.cp
-  call void @pruv_owned_check_v1(ptr %a.v, i64 24, i64 8)
   call void @pruv_check_bool(ptr %state.st.3, i64 1)
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  call void @pruv_check_utf8(ptr %state.st.5.d, i64 %state.st.5.n)
   %d.v = load ptr, ptr %a.v
   %np.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 1
   %n.v = load i64, ptr %np.v

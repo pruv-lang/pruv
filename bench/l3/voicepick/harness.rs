@@ -94,9 +94,9 @@ fn port_voices(voices: &[hand::Voice]) -> PortVoices {
     let mut result = PruvOwned::with_capacity(voices.len());
     for voice in voices {
         result.push(port::pruv_elements::Voice {
-            uri: PruvOwned::from_slice(voice.uri.as_bytes()),
-            name: PruvOwned::from_slice(voice.name.as_bytes()),
-            lang: PruvOwned::from_slice(voice.lang.as_bytes()),
+            uri: PruvOwned::from_str(&voice.uri),
+            name: PruvOwned::from_str(&voice.name),
+            lang: PruvOwned::from_str(&voice.lang),
             default: voice.default,
         });
     }

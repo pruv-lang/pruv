@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 #[cfg(lane_llvm)]
-use sol::{pruv_elements::{DocState, Marker, PruvOption, TabIn}, pruv_owned::PruvOwned};
+use sol::{pruv_elements::{DocState, Marker, PruvOption, TabIn}, pruv_owned::{PruvOwned, PruvText}};
 #[cfg(not(lane_llvm))]
 use sol::{DocState, Marker, TabIn};
 
@@ -19,7 +19,7 @@ type Tabs = PruvOwned<TabIn>;
 type Tabs = Vec<TabIn>;
 
 #[cfg(lane_llvm)]
-fn text_arg(s: String) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
+fn text_arg(s: String) -> PruvText { PruvOwned::from_str(&s) }
 #[cfg(not(lane_llvm))]
 fn text_arg(s: String) -> String { s }
 
@@ -40,7 +40,7 @@ impl TextBytes for String {
     fn text_bytes(&self) -> &[u8] { self.as_bytes() }
 }
 #[cfg(lane_llvm)]
-impl TextBytes for PruvOwned<u8> {
+impl TextBytes for PruvText {
     fn text_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

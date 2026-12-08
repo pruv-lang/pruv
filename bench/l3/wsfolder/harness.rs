@@ -28,7 +28,7 @@ fn unhex(h: &str) -> String {
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();
     String::from_utf8(b).unwrap()
 }
-// both lanes' owned texts as bytes (hand: String, Pruv: PruvOwned<u8>)
+// both lanes' owned texts as bytes (hand: String, Pruv: PruvText)
 trait Bytes { fn bytes_of(&self) -> &[u8]; }
 impl Bytes for String { fn bytes_of(&self) -> &[u8] { self.as_bytes() } }
 @OWNED@

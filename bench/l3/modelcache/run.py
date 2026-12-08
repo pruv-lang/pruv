@@ -182,7 +182,7 @@ def build(backend, tag, root=None):
         extra, err = g.build_llvm_objects(sol['ll'], 'modelcache', str(out))
         if err:
             raise RuntimeError(err)
-    outimpl = 'impl Text for sol::pruv_owned::PruvOwned<u8> { fn utf8(&self) -> &[u8] { self.as_slice() } }' if sol['ll'] else ''
+    outimpl = 'impl Text for sol::pruv_owned::PruvText { fn utf8(&self) -> &[u8] { self.as_slice() } }' if sol['ll'] else ''
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs'])
                        .replace('@HAND@', str(HERE / 'hand/modelcache.rs')).replace('@OUTIMPL@', outimpl))

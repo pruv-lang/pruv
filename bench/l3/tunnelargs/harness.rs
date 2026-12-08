@@ -29,7 +29,7 @@ fn unhex(h: &str) -> String {
 fn hx(s: &str) -> String { s.bytes().map(|b| format!("{b:02x}")).collect() }
 fn opt(r: Option<String>) -> String { match r { Some(s) => format!("S{}", hx(&s)), None => "N".into() } }
 fn b(x: bool) -> u8 { x as u8 }
-// An owned Pruv text result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl).
+// An owned Pruv text result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl).
 trait Out { fn text(self) -> String; }
 impl Out for String { fn text(self) -> String { self } }
 @OUTIMPL@

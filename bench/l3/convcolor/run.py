@@ -132,7 +132,7 @@ def gen_cases():
     return cases
 
 
-GLUE_LLVM = 'impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes(&self) -> &[u8] { self.as_slice() } }'
+GLUE_LLVM = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 GLUE_RUST = ''
 
 

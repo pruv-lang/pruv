@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-FI harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust hand/crsession.rs. A Pruv `String` result is a std String on rs/rust
-// and a PruvOwned<u8> on rs/llvm, read through `Bytes`; Vec<i64> results through `Ints`, Vec<i64> arguments built with
+// and a PruvText on rs/llvm, read through `Bytes`; Vec<i64> results through `Ints`, Vec<i64> arguments built with
 // `ints_in` (run.py fills the OUTIMPL slot below with the llvm impls).
 // The host steps (reading args fields, the deps answers, the wire keys, the step runner) run here on the case, the same
 // case judge.mjs gives the TS; the decisions are the module's.

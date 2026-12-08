@@ -57,7 +57,7 @@ impl TextOutput for String {
     fn as_text(&self) -> &str { self }
 }
 #[cfg(llvm_lane)]
-impl TextOutput for sol::pruv_owned::PruvOwned<u8> {
+impl TextOutput for sol::pruv_owned::PruvText {
     fn as_text(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
 }
 

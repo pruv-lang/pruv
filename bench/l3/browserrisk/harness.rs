@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AK harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is the SOL path, the hand Rust the HAND path. The OUTIMPL slot below adds the rs/llvm types:
-// results (`PruvOwned<i64>`, `PruvOwned<u8>`) and `SolInts`, the `Vec<i64>` input form of `grants_cover` (`Vec<i64>` on
+// results (`PruvOwned<i64>`, `PruvText`) and `SolInts`, the `Vec<i64>` input form of `grants_cover` (`Vec<i64>` on
 // rs/rust, `PruvOwned<i64>` on rs/llvm), built once per case / before the timed loop.
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`); f64 values are `f` + 16 hex digits of the bits.
 #[path = "@SOL@"] mod sol;
@@ -23,7 +23,7 @@ static A: Counting = Counting;
 /// A risk code list: `Vec<i64>` (hand, rs/rust) or `PruvOwned<i64>` (rs/llvm).
 trait Codes { fn codes(&self) -> &[i64]; }
 impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self } }
-/// A text result: `String` (hand, rs/rust) or `PruvOwned<u8>` (rs/llvm).
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
 trait Text { fn text(&self) -> &[u8]; }
 impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

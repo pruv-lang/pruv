@@ -9,7 +9,7 @@ mod api;
 #[cfg(pruv_llvm)]
 use api::pruv_elements::{Approval, PruvOption, TurnFacts, TurnStatus, WatchFacts, WatchLists};
 #[cfg(pruv_llvm)]
-use api::{pruv_owned::PruvOwned, Block, MicState, Phase, TapAction, WatchStep};
+use api::{pruv_owned::{PruvOwned, PruvText}, Block, MicState, Phase, TapAction, WatchStep};
 #[cfg(not(pruv_llvm))]
 use api::*;
 
@@ -47,7 +47,7 @@ mod allocation {
 }
 
 #[cfg(pruv_llvm)]
-fn native_text(text: String) -> PruvOwned<u8> { PruvOwned::from_str(&text) }
+fn native_text(text: String) -> PruvText { PruvOwned::from_str(&text) }
 #[cfg(not(pruv_llvm))]
 fn native_text(text: String) -> String { text }
 

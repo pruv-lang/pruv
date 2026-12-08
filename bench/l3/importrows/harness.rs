@@ -17,7 +17,7 @@ fn unhex(token: &str) -> String {
 }
 
 
-// A String result is a String on rs/rust and a PruvOwned<u8> on rs/llvm; both are read as bytes.
+// A String result is a String on rs/rust and a PruvText on rs/llvm; both are read as bytes.
 trait Text { fn bytes(&self) -> &[u8]; }
 impl Text for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@

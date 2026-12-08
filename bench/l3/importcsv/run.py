@@ -384,7 +384,7 @@ def manifest(root):
     return m
 
 
-OUTIMPL = ('impl Out for sol::pruv_owned::PruvOwned<u8> { fn bytes(self) -> Vec<u8> { self.as_slice().to_vec() } '
+OUTIMPL = ('impl Out for sol::pruv_owned::PruvText { fn bytes(self) -> Vec<u8> { self.as_slice().to_vec() } '
            'fn n(&self) -> usize { self.as_slice().len() } }')
 TXT_STUB = '''pub struct Csv { pub cells: Vec<String>, pub ends: Vec<i64> }
 pub struct Logins { pub found: bool, pub url: Vec<String>, pub username: Vec<String>, pub password: Vec<String>,
@@ -403,10 +403,10 @@ def build(backend, tag, root=None):
     out.mkdir(exist_ok=True)
     full = g.compile_pruv('rs', str(root), str(out), backend, ['--manifest', str(manifest(root))])
     waits = False
-    if backend == 'llvm':
+    if backend == 'llvm' and full['rc']:
         errs = full['errors']
         e0 = json.dumps(errs[0], ensure_ascii=False) if errs else ''
-        if full['rc'] == 0 or errs[0].get('code') != LLVM_WAIT[0] or errs[0].get('message') != LLVM_WAIT[1]:
+        if not errs or errs[0].get('code') != LLVM_WAIT[0] or errs[0].get('message') != LLVM_WAIT[1]:
             return None, f'rs/llvm: expected the {LLVM_WAIT} refusal, got rc={full["rc"]} {errs or full["stderr"]}', False
         print(f'rs/llvm: entries wait as expected: {e0}')
         waits = True
@@ -425,10 +425,11 @@ def build(backend, tag, root=None):
         extra, err = g.build_llvm_objects(sol['ll'], 'importcsv', str(out))
         if err:
             raise RuntimeError(err)
-    txt = Path(sol['rs'])
+    txt = out / "txt.rs"
     if waits:
-        txt = out / 'txt_wait.rs'
         txt.write_text(TXT_STUB)
+    else:
+        txt.write_text('pub use super::sol::*;\n')
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@TXT@', str(txt))
                        .replace('@HAND@', str(HAND)).replace('@TXTWAIT@', 'true' if waits else 'false')

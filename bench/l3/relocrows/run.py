@@ -273,7 +273,7 @@ def manifest(root):
     return m
 
 
-OUTIMPL = 'impl Out for sol::pruv_owned::PruvOwned<u8> { fn bytes(self) -> Vec<u8> { self.as_slice().to_vec() } fn size(&self) -> usize { self.as_slice().len() } }'
+OUTIMPL = 'impl Out for sol::pruv_owned::PruvText { fn bytes(self) -> Vec<u8> { self.as_slice().to_vec() } fn size(&self) -> usize { self.as_slice().len() } }'
 
 
 def build(backend, tag, root=None):

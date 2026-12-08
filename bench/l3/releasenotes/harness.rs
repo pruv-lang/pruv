@@ -67,7 +67,7 @@ impl TextBytes for String {
 }
 
 #[cfg(pruv_llvm)]
-impl TextBytes for solution::pruv_owned::PruvOwned<u8> {
+impl TextBytes for solution::pruv_owned::PruvText {
     fn text_bytes(&self) -> &[u8] { self.as_slice() }
 }
 

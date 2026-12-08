@@ -19,7 +19,7 @@ static A: Counting = Counting;
 
 fn hx(s: &str) -> String { s.bytes().map(|b| format!("{b:02x}")).collect() }
 fn b(x: bool) -> u8 { x as u8 }
-// An owned Pruv text result: String on rs/rust, PruvOwned<u8> on rs/llvm (run.py adds that impl). Perf reads tlen in
+// An owned Pruv text result: String on rs/rust, PruvText on rs/llvm (run.py adds that impl). Perf reads tlen in
 // place, so the copy in text() is not timed.
 trait Out { fn text(self) -> String; fn tlen(&self) -> usize; }
 impl Out for String { fn text(self) -> String { self } fn tlen(&self) -> usize { self.len() } }

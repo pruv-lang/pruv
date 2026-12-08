@@ -16,7 +16,7 @@ impl MessageBytes for String {
 }
 
 #[cfg(llvm)]
-impl MessageBytes for implementation::pruv_owned::PruvOwned<u8> {
+impl MessageBytes for implementation::pruv_owned::PruvText {
     fn message_bytes(&self) -> &[u8] {
         self.as_slice()
     }

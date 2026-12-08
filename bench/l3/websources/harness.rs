@@ -13,14 +13,14 @@ use sol::pruv_elements as port;
 use sol as port;
 
 #[cfg(llvm)]
-fn owned(value: String) -> sol::pruv_owned::PruvOwned<u8> {
+fn owned(value: String) -> sol::pruv_owned::PruvText {
     sol::pruv_owned::PruvOwned::from_str(&value)
 }
 #[cfg(not(llvm))]
 fn owned(value: String) -> String { value }
 
 #[cfg(llvm)]
-fn optional(value: Option<String>) -> port::PruvOption<sol::pruv_owned::PruvOwned<u8>> {
+fn optional(value: Option<String>) -> port::PruvOption<sol::pruv_owned::PruvText> {
     match value {
         Some(value) => port::PruvOption::Some(owned(value)),
         None => port::PruvOption::None,

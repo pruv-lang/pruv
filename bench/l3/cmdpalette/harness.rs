@@ -53,7 +53,7 @@ mod pruv_lane {
         Cmd, Count, Group, GroupCount, PState, RawCount, RawRecent, RenderIn, Scored, Section, Sess,
         SetRow, TopIn, TopRow,
     };
-    use super::sol::{pruv_elements::PruvOption, pruv_owned::{PruvElement, PruvOwned}};
+    use super::sol::{pruv_elements::PruvOption, pruv_owned::{PruvElement, PruvOwned, PruvText}};
 
     pub fn select(back: &PruvOwned<bool>, query: bool, state: &PState) -> Sel {
         use super::sol::PState as EntryState;
@@ -64,7 +64,7 @@ mod pruv_lane {
         };
         super::sol::first_select(back, query, state)
     }
-    pub fn text(value: String) -> PruvOwned<u8> { PruvOwned::from_str(&value) }
+    pub fn text(value: String) -> PruvText { PruvOwned::from_str(&value) }
     pub fn vector<T: PruvElement>(values: Vec<T>) -> PruvOwned<T> {
         let mut out = PruvOwned::with_capacity(values.len());
         for value in values { out.push(value); }
@@ -152,7 +152,7 @@ impl Text for String {
     fn as_text(&self) -> &str { self }
 }
 #[cfg(llvm)]
-impl Text for sol::pruv_owned::PruvOwned<u8> {
+impl Text for sol::pruv_owned::PruvText {
     // Timed code must not pay a UTF-8 scan on this lane only; the hand lane's String is not scanned and cases compare against hand output.
     fn as_text(&self) -> &str { unsafe { std::str::from_utf8_unchecked(self.as_slice()) } }
 }

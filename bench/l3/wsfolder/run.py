@@ -371,8 +371,8 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    # rs/llvm returns owned texts as PruvOwned<u8>, rs/rust as String
-    owned = ('impl Bytes for sol::pruv_owned::PruvOwned<u8> { fn bytes_of(&self) -> &[u8] { self.as_slice() } }'
+    # rs/llvm returns owned texts as PruvText, rs/rust as String
+    owned = ('impl Bytes for sol::pruv_owned::PruvText { fn bytes_of(&self) -> &[u8] { self.as_slice() } }'
              if 'pub mod pruv_owned' in Path(sol['rs']).read_text() else '')
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HERE / 'hand'))
                        .replace('@OWNED@', owned))

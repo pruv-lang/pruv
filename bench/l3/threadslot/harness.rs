@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-DF harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <calls>` times both lanes, hand
 // and Pruv alternating round by round. The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `String`
-// result is a `String` on rs/rust and a `PruvOwned<u8>` on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impl.
+// result is a `String` on rs/rust and a `PruvText` on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impl.
 // Line formats (texts hex UTF-8, `-` the empty text, `~` an absent option); outputs as judge.mjs:
 //   C                               tables                -> ids | retired ids | labels | 14 mode block keys
 //   T <copied 0|1> <imported 0|1>   copied_turn           -> 0|1

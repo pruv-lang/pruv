@@ -1,5 +1,5 @@
 """LMAP-T runner: generated cases (boundaries + random) judged by Node on the Lair sources at 657ef63e, hand Rust and
-Pruv compared on rs/rust and rs/llvm (`join_range_parts` takes a `&[String]` and returns `PruvOwned<u8>` on both
+Pruv compared on rs/rust and rs/llvm (`join_range_parts` takes a `&[String]` and returns `PruvText` on both
 back ends since L-LG13 closed, so the J and T cells run on both). Mutants of root.pruv; a small perf cell (M/L) against hand.
 usage: run.py [--only cases|mutants|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
@@ -29,7 +29,7 @@ SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
 # The exact rs/llvm refusal: an entry with a `Vec<String>` param has no C ABI (L-LG13).
 LLVM_WAIT = 'host entry crate::join_range_parts has owned collections in its signature, which have no C ABI'
 TEXT_RUST = 'fn sol_text(s: String) -> String { s }'
-TEXT_LLVM = 'fn sol_text(s: sol::pruv_owned::PruvOwned<u8>) -> String { s.into_string().unwrap() }'
+TEXT_LLVM = 'fn sol_text(s: sol::pruv_owned::PruvText) -> String { s.into_string() }'
 JOIN_PUB = 'pub fn join_range_parts(parts: Vec<String>) -> String ! alloc'
 
 # The exact source lines judged (asserted once each).

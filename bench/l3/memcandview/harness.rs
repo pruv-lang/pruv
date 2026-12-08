@@ -12,7 +12,7 @@ use api::pruv_elements::{
     PruvOption as FieldOption, SkipFacts, SkipReason, TimeValue, ViewFacts,
 };
 #[cfg(pruv_llvm)]
-use api::{pruv_owned::PruvOwned, Scope};
+use api::{pruv_owned::{PruvOwned, PruvText}, Scope};
 #[cfg(not(pruv_llvm))]
 use api::*;
 #[cfg(not(pruv_llvm))]
@@ -38,7 +38,7 @@ fn optional<T>(value: FieldOption<T>) -> Option<T> {
 fn optional<T>(value: FieldOption<T>) -> Option<T> { value }
 
 #[cfg(pruv_llvm)]
-fn native_text(value: String) -> PruvOwned<u8> { PruvOwned::from_str(&value) }
+fn native_text(value: String) -> PruvText { PruvOwned::from_str(&value) }
 #[cfg(not(pruv_llvm))]
 fn native_text(value: String) -> String { value }
 
@@ -113,14 +113,14 @@ fn view_out(view: CandidateView) -> String {
 }
 
 #[cfg(pruv_llvm)]
-fn text_out(value: &PruvOwned<u8>) -> String {
+fn text_out(value: &PruvText) -> String {
     str_out(std::str::from_utf8(value.as_slice()).unwrap())
 }
 #[cfg(not(pruv_llvm))]
 fn text_out(value: &str) -> String { str_out(value) }
 
 #[cfg(pruv_llvm)]
-fn text_result(value: PruvOwned<u8>) -> String { text_out(&value) }
+fn text_result(value: PruvText) -> String { text_out(&value) }
 #[cfg(not(pruv_llvm))]
 fn text_result(value: String) -> String { text_out(&value) }
 
