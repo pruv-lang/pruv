@@ -1,0 +1,514 @@
+// LMAP-UZ: Lair src/backend/git-changes.ts (eaaf5fab3): pull blockers, incoming count, ancestor verdict, ff-merge failure text,
+// pulled head, push target gates, index write gates, hash check, stage / unstage / revert path picks and the stageAll stale pick.
+// Hand Rust is hand/gitpull.rs, same functions in the same order. The host runs every git command and passes its code / output.
+// Copied unchanged from bench/l3/gitfail (UH): is_upper, lower, lower_is, eq_ci, has_ci (ASCII `/i`) and the JS trim block.
+
+pub enum PullFail { Detached, NoUpstream, Conflict, Dirty, TargetChanged, Diverged, OverwriteUntracked, Other }
+pub enum Probe { Ancestor, Diverged, Problem }
+pub struct Entry { stage: u64, mode: String, sha: String }
+pub enum IndexGate { Missing, Kind, Filter, Conflict, Write }
+pub enum Hashed { Problem, Same, Update }
+pub enum StageGate { Conflict, Stale, Go }
+pub enum Revert { Conflict, TrackedInside, Gone, Trash, Checkout }
+
+// ---------------------------------------------------------------- copied from bench/l3/gitfail (UH), unchanged
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+
+// ASCII toLowerCase of one byte (KD-1)
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90 && result == b + 32) || (!(b >= 65 && b <= 90) && result == b)
+{
+  if is_upper(b) {
+    return b + 32;
+  }
+  return b;
+}
+
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+
+// t[i..i + len(lit)] equals lit after ASCII lowering (`/i` on a lower-case literal)
+fn eq_ci(t: str, i: i64, lit: str) -> bool
+  requires 0 <= i && i <= len(t)
+  ensures result == (i + len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[i + q], lit[q])))
+{
+  let m: i64 = len(lit);
+  if i + m > len(t) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < m
+    invariant 0 <= k && k <= m
+    invariant forall q in 0..k: lower_is(t[i + q], lit[q])
+    decreases m - k
+  {
+    if lower(t[i + k]) != lit[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// lit occurs in t (ASCII case-insensitive): true when it starts t, false when t is shorter
+fn has_ci(t: str, lit: str) -> bool
+  ensures !result || len(lit) <= len(t)
+  ensures !(len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[q], lit[q]))) || result
+{
+  let mut i: i64 = 0;
+  while i + len(lit) <= len(t)
+    invariant 0 <= i && i <= len(t)
+    invariant i == 0 || !(len(lit) <= len(t) && (forall q in 0..len(lit): lower_is(t[q], lit[q])))
+    decreases len(t) - i
+  {
+    if eq_ci(t, i, lit) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- JS trim: copied from bench/l3/ccsettings (unchanged)
+// JS trim byte table from acctname (LMAPRB-P2).
+fn space_at(t: str, k: i64, hi: i64) -> i64
+  requires 0 <= k && k < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && k + result <= hi
+  ensures (t[k] >= 33 && t[k] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[k] == 32 || (t[k] >= 9 && t[k] <= 13))
+  ensures result == 2 ==> t[k] == 194
+  ensures result == 3 ==> (t[k] == 225 || t[k] == 226 || t[k] == 227 || t[k] == 239)
+{
+  let c: i64 = t[k];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if c == 194 && k + 1 < hi && t[k + 1] == 160 {
+    return 2;
+  }
+  if k + 2 < hi {
+    let d: i64 = t[k + 1];
+    let e: i64 = t[k + 2];
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi within t[lo..hi), 0 if none.
+fn space_before(t: str, lo: i64, hi: i64) -> i64
+  requires 0 <= lo && lo < hi && hi <= len(t)
+  ensures 0 <= result && result <= 3 && lo <= hi - result
+  ensures (t[hi - 1] >= 33 && t[hi - 1] <= 126) ==> result == 0
+  ensures result == 1 ==> (t[hi - 1] == 32 || (t[hi - 1] >= 9 && t[hi - 1] <= 13))
+  ensures result == 2 ==> t[hi - 2] == 194
+  ensures result == 3 ==> (t[hi - 3] == 225 || t[hi - 3] == 226 || t[hi - 3] == 227 || t[hi - 3] == 239)
+{
+  let c: i64 = t[hi - 1];
+  if c == 32 || (c >= 9 && c <= 13) {
+    return 1;
+  }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 {
+    return 2;
+  }
+  if hi - lo >= 3 {
+    let a: i64 = t[hi - 3];
+    let d: i64 = t[hi - 2];
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    {
+      return 3;
+    }
+  }
+  return 0;
+}
+
+fn trimmed(text: str) -> ref str from(text)
+  ensures len(result) <= len(text)
+{
+  let n: i64 = len(text);
+  let mut lo: i64 = 0;
+  while lo < n
+    invariant 0 <= lo && lo <= n && is_char_boundary(text, lo)
+    decreases n - lo
+  {
+    let width: i64 = space_at(text, lo, n);
+    if width == 0 { break; }
+    lo = lo + width;
+  }
+  let mut hi: i64 = n;
+  while lo < hi
+    invariant lo <= hi && hi <= n && is_char_boundary(text, hi)
+    decreases hi - lo
+  {
+    let width: i64 = space_before(text, lo, hi);
+    if width == 0 { break; }
+    hi = hi - width;
+  }
+  return subview(text, lo, hi);
+}
+
+
+// ---------------------------------------------------------------- pull (git-changes.ts:860-900)
+// status line kind: `u ` conflict, `1 ` / `2 ` dirty
+fn line_mark(line: str) -> i64
+  ensures result == 0 || (len(line) >= 2 && line[1] == 32 && result == line[0])
+{
+  if len(line) < 2 || line[1] != 32 {
+    return 0;
+  }
+  return line[0];
+}
+
+// detached, no upstream, conflict (MERGE_HEAD or a `u ` line), dirty (a `1 ` / `2 ` line), then target changed
+pub fn pull_blocker(attached: bool, lines: Vec<String>, merging: bool, head_out: str, upstream: str, expect_head: str, expect_upstream: str) -> Option<PullFail>
+  ensures !attached ==> is_some(result)
+  ensures (attached && len(upstream) == 0) ==> is_some(result)
+  ensures (attached && merging) ==> is_some(result)
+{
+  if !attached {
+    return Some(PullFail::Detached);
+  }
+  if len(upstream) == 0 {
+    return Some(PullFail::NoUpstream);
+  }
+  if merging {
+    return Some(PullFail::Conflict);
+  }
+  let mut dirty: bool = false;
+  let mut i: usize = 0;
+  while i < len(lines)
+    invariant i <= len(lines)
+    decreases len(lines) - i
+  {
+    let mark: i64 = line_mark(vec_get::<String>(lines, i));
+    if mark == 117 {
+      return Some(PullFail::Conflict);
+    }
+    if mark == 49 || mark == 50 {
+      dirty = true;
+    }
+    i = i + 1;
+  }
+  if dirty {
+    return Some(PullFail::Dirty);
+  }
+  if !string_eq(trimmed(head_out), expect_head) || !string_eq(upstream, expect_upstream) {
+    return Some(PullFail::TargetChanged);
+  }
+  return None;
+}
+
+// `rev-list --count`: exit 0 and an integer after the trim (empty is 0, as `Number('')`); None is the gitProblem throw (KD-N)
+pub fn incoming_count(code: i64, out: str) -> Option<u64>
+  ensures code != 0 ==> !is_some(result)
+{
+  if code != 0 {
+    return None;
+  }
+  let t: ref str = trimmed(out);
+  let mut n: u64 = 0;
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t) && n <= 999999999999999
+    decreases len(t) - i
+  {
+    let c: i64 = t[i];
+    if c < 48 || c > 57 || n > 99999999999999 {
+      return None;
+    }
+    n = n * 10 + u64(c - 48);
+    i = i + 1;
+  }
+  return Some(n);
+}
+
+// `merge-base --is-ancestor`: 1 diverged, 0 ancestor, else a problem
+pub fn ancestor_verdict(code: i64) -> Probe
+  ensures code == 1 ==> result == Probe::Diverged
+  ensures code == 0 ==> result == Probe::Ancestor
+  ensures (code != 0 && code != 1) ==> result == Probe::Problem
+{
+  if code == 1 {
+    return Probe::Diverged;
+  }
+  if code != 0 {
+    return Probe::Problem;
+  }
+  return Probe::Ancestor;
+}
+
+// ff-only merge stderr, regexes in Lair order
+pub fn merge_failure(stderr: str) -> PullFail
+{
+  if has_ci(stderr, "untracked working tree files would be overwritten") {
+    return PullFail::OverwriteUntracked;
+  }
+  if has_ci(stderr, "local changes to the following files would be overwritten") {
+    return PullFail::Dirty;
+  }
+  if has_ci(stderr, "not possible to fast-forward") || has_ci(stderr, "diverging") {
+    return PullFail::Diverged;
+  }
+  if has_ci(stderr, "unmerged") || has_ci(stderr, "conflict") {
+    return PullFail::Conflict;
+  }
+  return PullFail::Other;
+}
+
+// `after || upstream.oid` on the trimmed `rev-parse HEAD` output
+pub fn pulled_head(after_out: str, oid: str) -> ref str from(after_out, oid)
+{
+  let after: ref str = trimmed(after_out);
+  if len(after) == 0 {
+    return oid;
+  }
+  return after;
+}
+
+// ---------------------------------------------------------------- pushTarget gates (git-changes.ts:901-912)
+fn listed(names: Vec<String>, remote: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(names)
+    invariant i <= len(names)
+    decreases len(names) - i
+  {
+    if string_eq(vec_get::<String>(names, i), remote) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn same_list(a: Vec<String>, b: Vec<String>) -> bool
+  ensures result ==> len(a) == len(b)
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut i: usize = 0;
+  while i < len(a)
+    invariant i <= len(a) && len(a) == len(b)
+    decreases len(a) - i
+  {
+    if !string_eq(vec_get::<String>(a, i), vec_get::<String>(b, i)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+pub fn push_target_gate(attached: bool, remote: str, names: Vec<String>, named_code: i64, named_out: str, branch: str, head_out: str, oid: str,
+                        urls: Vec<String>, shown: Vec<String>) -> Option<PullFail>
+  ensures !attached ==> is_some(result)
+  ensures (attached && len(remote) > 0 && remote[0] == 45) ==> is_some(result)
+  ensures (attached && named_code != 0) ==> is_some(result)
+  ensures (attached && len(urls) != len(shown)) ==> is_some(result)
+{
+  if !attached {
+    return Some(PullFail::Detached);
+  }
+  if (len(remote) > 0 && remote[0] == 45) || !listed(names, remote) {
+    return Some(PullFail::TargetChanged);
+  }
+  if named_code != 0 || !string_eq(trimmed(named_out), branch) {
+    return Some(PullFail::Other);
+  }
+  if !string_eq(trimmed(head_out), oid) {
+    return Some(PullFail::TargetChanged);
+  }
+  if !same_list(urls, shown) {
+    return Some(PullFail::TargetChanged);
+  }
+  return None;
+}
+
+// ---------------------------------------------------------------- writeIndex gates (git-changes.ts:1090-1106)
+pub fn write_index_gate(entries: Vec<Entry>, blocked: bool, version: str) -> IndexGate
+  ensures len(entries) != 1 ==> result == IndexGate::Missing
+  ensures (len(entries) == 1 && entries[0].stage != 0) ==> result == IndexGate::Missing
+{
+  if len(entries) != 1 || vec_get::<Entry>(entries, 0).stage != 0 {
+    return IndexGate::Missing;
+  }
+  if !string_eq(vec_get::<Entry>(entries, 0).mode, "100644") && !string_eq(vec_get::<Entry>(entries, 0).mode, "100755") {
+    return IndexGate::Kind;
+  }
+  if blocked {
+    return IndexGate::Filter;
+  }
+  if !string_eq(vec_get::<Entry>(entries, 0).sha, version) {
+    return IndexGate::Conflict;
+  }
+  return IndexGate::Write;
+}
+
+// /^[0-9a-f]{40,64}$/
+fn is_hash(t: str) -> bool
+  ensures result ==> (len(t) >= 40 && len(t) <= 64)
+{
+  if len(t) < 40 || len(t) > 64 {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < len(t)
+    invariant 0 <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    let c: i64 = t[i];
+    if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// `hash-object` result: exit 0 and /^[0-9a-f]{40,64}$/ after the trim, then same sha -> no update
+pub fn hash_gate(code: i64, out: str, old_sha: str) -> Hashed
+  ensures code != 0 ==> result == Hashed::Problem
+{
+  let sha: ref str = trimmed(out);
+  if code != 0 || !is_hash(sha) {
+    return Hashed::Problem;
+  }
+  if string_eq(sha, old_sha) {
+    return Hashed::Same;
+  }
+  return Hashed::Update;
+}
+
+// ---------------------------------------------------------------- stageFile / unstageFile (git-changes.ts:1206-1232)
+fn has_conflict(entries: Vec<Entry>) -> bool
+  ensures result ==> len(entries) > 0
+{
+  let mut i: usize = 0;
+  while i < len(entries)
+    invariant i <= len(entries)
+    decreases len(entries) - i
+  {
+    if vec_get::<Entry>(entries, i).stage != 0 {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// conflict from the stage list, then the version the diff showed against the host's current file version
+pub fn stage_gate(entries: Vec<Entry>, version: Option<String>, current: str) -> StageGate
+  ensures (len(entries) == 0 && !is_some(version)) ==> result == StageGate::Go
+{
+  if has_conflict(entries) {
+    return StageGate::Conflict;
+  }
+  match version {
+    Some(v) => {
+      if !string_eq(current, v) {
+        return StageGate::Stale;
+      }
+    },
+    None => {}
+  }
+  return StageGate::Go;
+}
+
+// `add -A -- path [old]`: the rename old path joins only when it is indexed and absent on disk
+pub fn stage_paths(path: str, old: Option<String>, old_indexed: bool, old_on_disk: bool) -> Vec<String> ! alloc
+  ensures len(result) == 1 || len(result) == 2
+  ensures len(result) == 2 ==> (old_indexed && !old_on_disk)
+  ensures (!old_indexed || old_on_disk || !is_some(old)) ==> len(result) == 1
+{
+  let mut paths: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout paths, 2);
+  paths = vec_push::<String>(move paths, string_from(path));
+  match old {
+    Some(o) => {
+      if len(o) > 0 && old_indexed && !old_on_disk {
+        paths = vec_push::<String>(move paths, string_from(o));
+      }
+    },
+    None => {}
+  }
+  return move paths;
+}
+
+// `reset -q HEAD -- path [old]` with a HEAD, else `rm --cached -q -r -- path`
+pub fn unstage_paths(path: str, old: Option<String>, has_head: bool) -> Vec<String> ! alloc
+  ensures len(result) == 1 || len(result) == 2
+  ensures len(result) == 2 ==> has_head
+  ensures (!has_head || !is_some(old)) ==> len(result) == 1
+{
+  let mut paths: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout paths, 2);
+  paths = vec_push::<String>(move paths, string_from(path));
+  if has_head {
+    match old {
+      Some(o) => {
+        if len(o) > 0 {
+          paths = vec_push::<String>(move paths, string_from(o));
+        }
+      },
+      None => {}
+    }
+  }
+  return move paths;
+}
+
+// ---------------------------------------------------------------- revertFile (git-changes.ts:1235-1249)
+pub fn revert_gate(entries: Vec<Entry>, tracked_inside: bool, on_disk: bool) -> Revert
+  ensures (len(entries) == 0 && tracked_inside) ==> result == Revert::TrackedInside
+  ensures (len(entries) == 0 && !tracked_inside && !on_disk) ==> result == Revert::Gone
+  ensures (len(entries) == 0 && !tracked_inside && on_disk) ==> result == Revert::Trash
+{
+  if has_conflict(entries) {
+    return Revert::Conflict;
+  }
+  if len(entries) == 0 {
+    if tracked_inside {
+      return Revert::TrackedInside;
+    }
+    if !on_disk {
+      return Revert::Gone;
+    }
+    return Revert::Trash;
+  }
+  return Revert::Checkout;
+}
+
+// ---------------------------------------------------------------- stageAll stale pick (git-changes.ts:1136-1140)
+// the first versions entry (Object.entries order) whose current host version differs
+pub fn first_stale(versions: Vec<String>, current: Vec<String>) -> Option<usize>
+{
+  let mut i: usize = 0;
+  while i < len(versions) && i < len(current)
+    invariant i <= len(versions)
+    decreases len(versions) - i
+  {
+    if !string_eq(vec_get::<String>(versions, i), vec_get::<String>(current, i)) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
