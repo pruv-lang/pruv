@@ -1,0 +1,415 @@
+// LMAP-UY: Lair src/backend/sync-engine.ts (8abc683d7): push row plan (owner stamp, reconciling hold, absent / same hash / bump), vv bump,
+// manifest rewrite need, pull candidate order and kind / id filter, folder name dedupe. Hand Rust is hand/syncpush.rs, same functions in the
+// same order. Ver / own / copy_ver / vv_bump are copied from bench/l3/syncpick (UT, vv_bump made pub); trim_end / js_space from bench/l3/gitstatus.
+// KD-2 ids / keys compare in byte order (JS: UTF-16 units), KD-4 ASCII white space only, KD-8 astral char at the 60-unit cut is dropped,
+// KD-9 a key without ':' is dropped, KD-10 folder names are lowered by ASCII only.
+
+pub struct Ver { device: String, n: u64 }
+pub enum Kind { Setting, Folder, Session }
+pub enum Act { Skip, Done, Same, Bump }
+pub struct Row { kind: Kind, reconciling: bool, vault_has: bool, present: bool, current: Option<String>, hash: Option<String> }
+pub struct Key { kind: Kind, id: String }
+pub struct Cand { device: String, name: String }
+pub struct Folder { id: String, name: String, auto: bool }
+pub struct Rename { id: String, name: String }
+struct Item { g: i64, id: String, name: String }
+
+fn own(text: str) -> String ! alloc {
+  return string_from(text);
+}
+
+fn copy_ver(v: Ver) -> Ver ! alloc {
+  return Ver { device: own(v.device), n: v.n };
+}
+
+// ---------------------------------------------------------------- copied from bench/l3/gitstatus
+fn js_space(c: i64) -> bool
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+fn trim_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, to)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+{
+  let mut i: i64 = to;
+  while i > from && js_space(raw[i - 1])
+    invariant from <= i && i <= to && is_char_boundary(raw, i)
+    decreases i - from
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+// ---------------------------------------------------------------- UTF-16 unit cut (as bench/l3/wtmerge)
+fn unit_of(c: i64) -> i64
+{
+  if c >= 240 { return 2; }
+  if c >= 128 && c < 192 { return 0; }
+  return 1;
+}
+
+// the largest char boundary r in from..to with units(t[from..r]) <= max (KD-8)
+fn cut_units(t: str, from: i64, to: i64, max: i64) -> i64
+  requires 0 <= max && max <= 100000 && 0 <= from && from <= to && to <= len(t) && len(t) <= 1073741824 && is_char_boundary(t, from) && is_char_boundary(t, to)
+  ensures from <= result && result <= to && is_char_boundary(t, result)
+{
+  if to - from <= max {
+    return to;
+  }
+  let mut cut: i64 = from;
+  let mut units: i64 = 0;
+  let mut i: i64 = from;
+  while i < to
+    invariant from <= cut && cut <= i && i <= to && is_char_boundary(t, cut) && 0 <= units && units <= max + 2 && units <= 2 * (i - from)
+    decreases to - i
+  {
+    if is_char_boundary(t, i) {
+      if units > max {
+        return cut;
+      }
+      cut = i;
+    }
+    units = units + unit_of(t[i]);
+    i = i + 1;
+  }
+  if units <= max {
+    return to;
+  }
+  return cut;
+}
+
+// ---------------------------------------------------------------- push (sync-engine.ts 464-505)
+// `wanted` 362-364
+pub fn wanted(kind: Kind, settings: bool, records: bool) -> bool
+{
+  return match kind { Kind::Setting => settings, _ => records };
+}
+
+// 469: a session row of a wanted kind whose live session has no sync stamp gets the owner stamp first
+pub fn needs_stamp(kind: Kind, records: bool, live: bool, synced: bool) -> bool
+{
+  return kind == Kind::Session && wanted(kind, false, records) && live && !synced;
+}
+
+// 479: reconciling hold (no item yet and another device's manifest has the key), absent -> done, same hash -> same, else bump
+pub fn push_act(row: ref Row) -> Act
+{
+  if row.reconciling && row.vault_has {
+    match row.current {
+      None => { return Act::Skip; },
+      Some(_) => {}
+    }
+  }
+  if !row.present {
+    return Act::Done;
+  }
+  match row.current {
+    Some(c) => {
+      match row.hash {
+        Some(h) => {
+          if string_eq(c, h) {
+            return Act::Same;
+          }
+        },
+        None => {}
+      }
+    },
+    None => {}
+  }
+  return Act::Bump;
+}
+
+// 481 / 490: a session row with attachments on and a live session pushes the blobs
+pub fn push_blobs(kind: Kind, attachments: bool, live: bool) -> bool
+{
+  return kind == Kind::Session && attachments && live;
+}
+
+// 487-488: `{ ...current.vv }; vv[me] = (vv[me] ?? 0) + 1` (a counter at 2^53-1 stays there)
+pub fn vv_bump(l: Vec<Ver>, me: str) -> Vec<Ver> ! alloc {
+  let mut out: Vec<Ver> = vec_new::<Ver>();
+  if len(l) < 1000000 { vec_reserve::<Ver>(inout out, i64(len(l)) + 1); }
+  let mut found: bool = false;
+  let mut i: usize = 0;
+  while i < len(l)
+    invariant i <= len(l) && len(out) <= i
+    decreases len(l) - i
+  {
+    let e: ref Ver = vec_get::<Ver>(l, i);
+    if len(out) < 1099511627775 {
+      if string_eq(e.device, me) {
+        found = true;
+        let mut n: u64 = e.n;
+        if n < 9007199254740991 { n = n + 1; }
+        out = vec_push::<Ver>(move out, Ver { device: own(e.device), n: n });
+      } else {
+        out = vec_push::<Ver>(move out, copy_ver(vec_get::<Ver>(l, i)));
+      }
+    }
+    i = i + 1;
+  }
+  if !found {
+    if len(out) < 1099511627775 {
+      out = vec_push::<Ver>(move out, Ver { device: own(me), n: 1 });
+    }
+  }
+  return move out;
+}
+
+// 502: `canonical(mine.excluded) !== canonical(config.excluded ?? [])` over two lists of texts (same length, same texts in order)
+pub fn excluded_same(mine: Vec<String>, config: Vec<String>) -> bool
+{
+  if len(mine) != len(config) {
+    return false;
+  }
+  let mut i: usize = 0;
+  while i < len(mine)
+    invariant i <= len(mine) && len(mine) == len(config)
+    decreases len(mine) - i
+  {
+    if !string_eq(vec_get::<String>(mine, i), vec_get::<String>(config, i)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// 502: the manifest is rewritten when something was bumped, it is stale, missing, or has another device name / excluded list
+pub fn manifest_due(bumped: usize, stale: bool, has_mine: bool, name_same: bool, excluded_ok: bool) -> bool
+{
+  return bumped > 0 || stale || !has_mine || !name_same || !excluded_ok;
+}
+
+// 502: `lastPushAt` is patched when something was bumped or done
+pub fn last_push_due(bumped: usize, done: usize) -> bool
+{
+  return bumped > 0 || done > 0;
+}
+
+// ---------------------------------------------------------------- pull (sync-engine.ts 525-551)
+fn rank(kind: Kind) -> i64
+{
+  return match kind { Kind::Setting => 0, Kind::Folder => 1, Kind::Session => 2 };
+}
+
+fn word_is(t: str, n: i64, w: str) -> bool
+  requires 0 <= n && n <= len(t)
+{
+  if n != len(w) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= i && i <= n && n == len(w) && n <= len(t)
+    decreases n - i
+  {
+    if t[i] != w[i] {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn kind_at(t: str, n: i64) -> Option<Kind>
+  requires 0 <= n && n <= len(t)
+{
+  if word_is(t, n, "setting") { return Some(Kind::Setting); }
+  if word_is(t, n, "folder") { return Some(Kind::Folder); }
+  if word_is(t, n, "session") { return Some(Kind::Session); }
+  return None;
+}
+
+fn id_byte(c: i64) -> bool
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45;
+}
+
+// 547: `[A-Za-z0-9_-]{1,64}` (SAFE_ID, a 36-char uuid text, is inside it)
+fn session_id_ok(t: str, from: i64) -> bool
+  requires 0 <= from && from <= len(t)
+{
+  let n: i64 = len(t) - from;
+  if n < 1 || n > 64 {
+    return false;
+  }
+  let mut i: i64 = from;
+  while i < len(t)
+    invariant from <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    if !id_byte(t[i]) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn by_key(a: Key, b: Key) -> i64
+{
+  let ra: i64 = rank(a.kind);
+  let rb: i64 = rank(b.kind);
+  if ra < rb { return -1; }
+  if ra > rb { return 1; }
+  return str_cmp(a.id, b.id);
+}
+
+// 541-548: the keys that are pulled, in order: setting < folder < session, then by id (KD-2); kind / wanted / session id filter (KD-9)
+pub fn pull_order(keys: Vec<String>, settings: bool, records: bool) -> Vec<Key> ! alloc
+  requires len(keys) <= 1000000
+{
+  let mut out: Vec<Key> = vec_new::<Key>();
+  let mut i: usize = 0;
+  while i < len(keys)
+    invariant i <= len(keys) && len(out) <= i
+    decreases len(keys) - i
+  {
+    let e: ref str = vec_get::<String>(keys, i);
+    let n: i64 = len(e);
+    let at: i64 = find_byte(e, 58, 0, n);
+    if at < n && is_char_boundary(e, at + 1) {
+      match kind_at(e, at) {
+        Some(k) => {
+          if wanted(k, settings, records) && (k != Kind::Session || session_id_ok(e, at + 1)) {
+            out = vec_push::<Key>(move out, Key { kind: k, id: own(subview(e, at + 1, n)) });
+          }
+        },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<Key>(inout out, by_key);
+  return move out;
+}
+
+fn by_device(a: Cand, b: Cand) -> i64
+{
+  return str_cmp(a.device, b.device);
+}
+
+// 549: `candidates.sort((a, b) => a.deviceId < b.deviceId ? -1 : 1)` (KD-2)
+pub fn sort_devices(take c: Vec<Cand>) -> Vec<Cand> ! alloc
+{
+  let mut out: Vec<Cand> = move c;
+  vec_sort_by::<Cand>(inout out, by_device);
+  return move out;
+}
+
+// ---------------------------------------------------------------- fixFolderNames (sync-engine.ts 563-581)
+// `s.toLowerCase()` on ASCII letters only (KD-10)
+fn lower(s: str) -> String ! alloc
+  requires len(s) <= 1000000000000
+{
+  let n: i64 = len(s);
+  let mut out: String = string_new();
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < n
+    invariant 0 <= start && start <= i && i <= n && is_char_boundary(s, start) && len(out) == start
+    decreases n - i
+  {
+    if is_char_boundary(s, i) && s[i] >= 65 && s[i] <= 90 {
+      out = string_push_str(move out, subview(s, start, i));
+      out = string_push_char(move out, s[i] + 32);
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(s, start, n));
+  return move out;
+}
+
+fn by_item(a: Item, b: Item) -> i64
+{
+  if a.g < b.g { return -1; }
+  if a.g > b.g { return 1; }
+  return str_cmp(a.id, b.id);
+}
+
+// `${name.slice(0, 60 - suffix.length).trimEnd()}${suffix}` for the first suffix ` n` (n >= 2) whose lowered name is not taken
+fn fresh_name(name: str, taken: HashSet<String>) -> String ! alloc
+  requires len(name) <= 1073741824
+  ensures len(result) <= len(name) + 32
+{
+  let mut n: i64 = 2;
+  let mut out: String = string_new();
+  while n < 4000000
+    invariant 2 <= n && n <= 4000000 && len(out) <= len(name) + 32
+    decreases 4000000 - n
+  {
+    let width: i64 = if n < 10 { 2 } else { if n < 100 { 3 } else { if n < 1000 { 4 } else { if n < 10000 { 5 } else { if n < 100000 { 6 } else { if n < 1000000 { 7 } else { 8 } } } } } };
+    let cut: i64 = cut_units(name, 0, len(name), 60 - width);
+    let end: i64 = trim_end(name, 0, cut);
+    out = string_new();
+    out = string_push_str(move out, subview(name, 0, end));
+    out = string_push_char(move out, 32);
+    out = string_push_int(move out, n);
+    n = n + 1;
+    let low: String = lower(string_to_str(out));
+    if !set_contains::<String>(taken, string_to_str(low)) {
+      return move out;
+    }
+  }
+  return move out;
+}
+
+// 563-581: non-auto folders grouped by lowered name; in each group of two or more the first id (KD-2) keeps its name, the others are renamed
+pub fn fix_folder_names(folders: Vec<Folder>) -> Vec<Rename> ! alloc
+  requires len(folders) <= 1000000
+{
+  let mut groups: HashMap<String, i64> = map_new::<String, i64>();
+  let mut taken: HashSet<String> = set_new::<String>();
+  let mut items: Vec<Item> = vec_new::<Item>();
+  let mut next: i64 = 0;
+  let mut i: usize = 0;
+  while i < len(folders)
+    invariant i <= len(folders) && len(items) <= i && 0 <= next && next <= i64(i) && len(taken) <= i && len(groups) <= i
+    decreases len(folders) - i
+  {
+    let f: ref Folder = vec_get::<Folder>(folders, i);
+    if !f.auto && len(f.name) <= 1073741824 {
+      let low: String = lower(f.name);
+      let mut g: i64 = next;
+      match map_get::<String, i64>(groups, string_to_str(low)) {
+        Some(x) => { g = x; },
+        None => {
+          groups = map_insert::<String, i64>(move groups, own(string_to_str(low)), next);
+          next = next + 1;
+        }
+      }
+      let _fresh: bool = set_insert::<String>(inout taken, move low);
+      items = vec_push::<Item>(move items, Item { g: g, id: own(f.id), name: own(f.name) });
+    }
+    i = i + 1;
+  }
+  vec_sort_by::<Item>(inout items, by_item);
+  let mut out: Vec<Rename> = vec_new::<Rename>();
+  let mut k: usize = 0;
+  while k < len(items)
+    invariant k <= len(items) && len(out) <= k && len(taken) <= len(folders) + len(out) && len(items) <= len(folders)
+    decreases len(items) - k
+  {
+    let g: i64 = vec_get::<Item>(items, k).g;
+    let mut e: usize = k + 1;
+    while e < len(items) && vec_get::<Item>(items, e).g == g
+      invariant k < e && e <= len(items) && len(out) <= e && len(taken) <= len(folders) + len(out) && len(items) <= len(folders)
+      decreases len(items) - e
+    {
+      let it: ref Item = vec_get::<Item>(items, e);
+      if len(it.name) <= 1073741824 {
+        let name: String = fresh_name(it.name, taken);
+        let _fresh: bool = set_insert::<String>(inout taken, own(string_to_str(lower(string_to_str(name)))));
+        out = vec_push::<Rename>(move out, Rename { id: own(it.id), name: move name });
+      }
+      e = e + 1;
+    }
+    k = e;
+  }
+  return move out;
+}
