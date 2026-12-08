@@ -70,9 +70,9 @@ fails on any difference not explained below.
 
 Hand Rust is not reshaped. Records, enum fields, `Option` fields and `Vec` fields are the hand shape (R-6p-21, GAPFIX-3):
 `Event { kind: EventKind, at_ms: Option<i64>, .. }`, `State { latest: Option<Event>, pending: Vec<Event>, .. }`,
-`SkipLine { event: Option<Event>, .. }`. What is still different (`work/lgapplan/GAPS.md`):
+`SkipLine { event: Option<Event>, .. }`. `sort_by` is `vec_sort_by` with the `by_time` comparator on rs/rust and rs/llvm (R-6z2-5, GAPFIX-5 / GAPFIX-5L;
+LMAPQL-G4 closed, rs/llvm build checked in REPORT-2). What is still different (`work/lgapplan/GAPS.md`):
 
-- `sort_by` -> insertion sort over an index `Vec<i64>` (no comparator sort; LMAPQL-G7 / GAPFIX-5).
 - `match_events` returns `MatchOutput` and `merge_seen` returns `MergedSeen`, one entry each as in hand Rust (R-6f-21, GAPFIX-4).
 - the accumulator `Acc` is an `inout` record (an `inout Vec<T>` parameter cannot be grown: `immutable`, no whole reassignment), hand pushes into `&mut Vec`.
 - the entries take `take state: State`: `match state.latest { Some(e) => .. }` on a read param is `type/foreign_borrow`

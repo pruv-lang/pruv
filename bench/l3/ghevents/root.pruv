@@ -1,7 +1,7 @@
 // LMAP-QL: pure parts of Lair src/backend/github-events.ts (Lair commit 5f14b25b), ported from hand/ghevents.rs.
 // README.md has the structure table. Enums, Option fields and Vec fields are real record fields (R-6p-21), the same
-// shapes as the hand Rust (match_events -> MatchOutput, merge_seen -> MergedSeen, one entry each since GAPFIX-4). What still differs has a row
-// in work/lgapplan/GAPS.md: an inout Vec parameter cannot grow (the accumulator is an inout `Acc` record), sort_by -> vec_sort_by (R-6z2-5), Vec of refs -> index Vecs and copies.
+// shapes as the hand Rust (sort_by is vec_sort_by, R-6z2-5; match_events -> MatchOutput, merge_seen -> MergedSeen, one entry each since GAPFIX-4). What still differs has a row
+// in work/lgapplan/GAPS.md: an inout Vec parameter cannot grow (the accumulator is an inout `Acc` record), Vec of refs -> index Vecs and copies.
 // Text is UTF-8; `===` is byte equality; lower() folds ASCII only (KD-1).
 
 pub const EVENT_OLD_MS: i64 = 604800000;
