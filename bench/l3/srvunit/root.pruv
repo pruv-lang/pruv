@@ -1,0 +1,717 @@
+// LMAP-UC: src/server/service-unit.ts at Lair 5144fa1c7 (the pure parts), ported from hand/srvunit.rs with the same shape.
+// has_control / push_escaped / serialize_exec_start are bench/l3/textout's unit.pruv, copied unchanged (its README).
+// Bounded pushes: a word or text past 1e9 bytes sets `bad` and is left alone (README KD-2).
+
+pub enum UnitError { Control, TooLong }
+
+const MAX_EXEC_START: i64 = 536870888;
+
+fn is_control(b: i64) -> bool
+  ensures result == (b < 32 || b == 127)
+{
+  return b < 32 || b == 127;
+}
+
+fn has_control(v: str) -> bool
+  ensures result == (exists k in 0..len(v): is_control(v[k]))
+{
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= i && i <= len(v)
+    invariant forall k in 0..i: !is_control(v[k])
+    decreases len(v) - i
+  {
+    if is_control(v[i]) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn is_special(b: i64) -> bool
+  ensures result == (b == 92 || b == 34 || b == 37 || b == 36)
+{
+  return b == 92 || b == 34 || b == 37 || b == 36;
+}
+
+fn push_escaped(take base: String, v: str) -> String ! alloc
+  requires len(base) <= 2 * MAX_EXEC_START && len(v) <= MAX_EXEC_START
+  ensures len(base) + len(v) <= len(result) && len(result) <= len(base) + 2 * len(v)
+  ensures (forall k in 0..len(v): !is_special(v[k])) ==> len(result) == len(base) + len(v)
+{
+  let start_len: i64 = len(base);
+  let mut out: String = move base;
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= start && start <= i && i <= len(v)
+    invariant is_char_boundary(v, start)
+    invariant start_len + start <= len(out) && len(out) <= start_len + 2 * start
+    invariant (forall k in 0..i: !is_special(v[k])) ==> start == 0 && len(out) == start_len
+    decreases len(v) - i
+  {
+    let c: i64 = v[i];
+    if is_special(c) && is_char_boundary(v, i) && is_char_boundary(v, i + 1) {
+      out = string_push_str(move out, subview(v, start, i));
+      if c == 92 {
+        out = string_push_str(move out, "\\\\");
+      } else if c == 34 {
+        out = string_push_str(move out, "\\\"");
+      } else if c == 37 {
+        out = string_push_str(move out, "%%");
+      } else {
+        out = string_push_str(move out, "$$");
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(v, start, len(v)));
+  return move out;
+}
+
+fn serialize_exec_start(words: Vec<String>) -> Result<String, UnitError> ! alloc
+  ensures len(words) == 0 ==> is_ok(result) && len(ok_val(result)) == 0
+  ensures len(words) > 0 && is_ok(result) ==> 3 * len(words) - 1 <= len(ok_val(result))
+  ensures is_ok(result) ==> len(ok_val(result)) <= 2 * MAX_EXEC_START
+{
+  let mut cap: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words)
+    invariant 0 <= cap && cap <= MAX_EXEC_START
+    decreases len(words) - k
+  {
+    let w: i64 = len(vec_get::<String>(words, k)) + 3;
+    if w > MAX_EXEC_START - cap {
+      cap = MAX_EXEC_START;
+    } else {
+      cap = cap + w;
+    }
+    k = k + 1;
+  }
+  let mut out: String = string_with_capacity(cap);
+  let mut done: i64 = 0;
+  k = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words)
+    invariant 3 * k <= done && done <= MAX_EXEC_START
+    invariant k == 0 ==> len(out) == 0
+    invariant k > 0 ==> 3 * k - 1 <= len(out)
+    invariant len(out) <= 2 * done
+    decreases len(words) - k
+  {
+    let w: i64 = len(vec_get::<String>(words, k)) + 3;
+    if w > MAX_EXEC_START - done {
+      return Err(UnitError::TooLong);
+    }
+    done = done + w;
+    if has_control(vec_get::<String>(words, k)) {
+      return Err(UnitError::Control);
+    }
+    if k > 0 {
+      out = string_push_char(move out, ' ');
+    }
+    out = string_push_char(move out, '"');
+    out = push_escaped(move out, vec_get::<String>(words, k));
+    out = string_push_char(move out, '"');
+    k = k + 1;
+  }
+  return Ok(move out);
+}
+
+// ------------------------------------------------------------------ JS whitespace (`\s` and String.prototype.trim)
+fn js_space(c: i64) -> bool
+{
+  return (9 <= c && c <= 13) || c == 32 || c == 160 || c == 5760 || (8192 <= c && c <= 8202)
+    || c == 8232 || c == 8233 || c == 8239 || c == 8287 || c == 12288 || c == 65279;
+}
+
+// ------------------------------------------------------------------ parseExecStart
+pub struct Parsed { ok: bool, words: Vec<String> }
+
+// Appended char; past 1e9 bytes the text is left alone and `bad` is set.
+fn push_ch(take out: String, c: char, inout bad: bool) -> String ! alloc {
+  if len(out) > 1000000000 {
+    bad = true;
+    return move out;
+  }
+  return string_push_char(move out, c);
+}
+
+// The word list grows by one; a list at 2^40 - 1 words (vec_push's bound) is left alone and `bad` is set.
+fn push_word(take words: Vec<String>, take word: String, inout bad: bool) -> Vec<String> ! alloc {
+  if len(words) >= 1099511627775 {
+    bad = true;
+    return move words;
+  }
+  return vec_push::<String>(move words, move word);
+}
+
+fn scan_words(value: str, inout ok: bool) -> Vec<String> ! alloc {
+  let mut words: Vec<String> = vec_new::<String>();
+  let mut word: String = string_new();
+  let mut in_word: bool = false;
+  let mut in_quote: bool = false;
+  let mut escaped: bool = false;
+  let mut skip: i64 = -1;
+  let mut bad: bool = false;
+  for c in value.chars() {
+    let u: i64 = i64(c);
+    if escaped {
+      word = push_ch(move word, c, inout bad);
+      escaped = false;
+    } else if skip == u {
+      skip = -1;
+    } else {
+      skip = -1;
+      if !in_quote && js_space(u) {
+        if in_word {
+          words = push_word(move words, move word, inout bad);
+          word = string_new();
+          in_word = false;
+        }
+      } else {
+        in_word = true;
+        if u == 34 {
+          in_quote = !in_quote;
+        } else if u == 92 && in_quote {
+          escaped = true;
+        } else {
+          word = push_ch(move word, c, inout bad);
+          if u == 37 || u == 36 {
+            skip = u;
+          }
+        }
+      }
+    }
+  }
+  if in_word {
+    words = push_word(move words, move word, inout bad);
+  }
+  ok = !in_quote && !bad;
+  if !ok {
+    return vec_new::<String>();
+  }
+  return move words;
+}
+
+pub fn parse_exec_start(value: str) -> Parsed ! alloc {
+  let mut ok: bool = false;
+  let words: Vec<String> = scan_words(value, inout ok);
+  return Parsed { ok: ok, words: move words };
+}
+
+// ------------------------------------------------------------------ serializeEnvironment
+// Appended text; past 1e9 bytes (or a piece over 1 MiB) the output is left alone and `bad` is set.
+fn push_s(take out: String, s: str, inout bad: bool) -> String ! alloc {
+  if len(s) > 1000000000 || len(out) > 1000000000 {
+    bad = true;
+    return move out;
+  }
+  return string_push_str(move out, s);
+}
+
+// v with \ -> \\, " -> \", % -> %% (the `$` stays).
+fn push_plain_escaped(take base: String, v: str, inout bad: bool) -> String ! alloc {
+  let mut out: String = move base;
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v)
+    invariant 0 <= start && start <= i && i <= len(v)
+    invariant is_char_boundary(v, start)
+    decreases len(v) - i
+  {
+    let c: i64 = v[i];
+    if (c == 92 || c == 34 || c == 37) && is_char_boundary(v, i) && is_char_boundary(v, i + 1) {
+      out = push_s(move out, subview(v, start, i), inout bad);
+      if c == 92 {
+        out = push_s(move out, "\\\\", inout bad);
+      } else if c == 34 {
+        out = push_s(move out, "\\\"", inout bad);
+      } else {
+        out = push_s(move out, "%%", inout bad);
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  out = push_s(move out, subview(v, start, len(v)), inout bad);
+  return move out;
+}
+
+// `Environment="name=value"`; a control character gives None (the TS throws), as does a text past the bound.
+fn environment_line(name: str, value: str) -> Option<String> ! alloc {
+  if has_control(name) || has_control(value) {
+    return None;
+  }
+  let mut bad: bool = false;
+  let mut out: String = string_new();
+  out = push_s(move out, "Environment=\"", inout bad);
+  out = push_plain_escaped(move out, name, inout bad);
+  out = push_s(move out, "=", inout bad);
+  out = push_plain_escaped(move out, value, inout bad);
+  out = push_s(move out, "\"", inout bad);
+  if bad {
+    return None;
+  }
+  return Some(move out);
+}
+
+pub fn serialize_environment(name: str, value: str) -> Option<String> ! alloc {
+  return environment_line(name, value);
+}
+
+// ------------------------------------------------------------------ servicePathValue
+// First-seen absolute items of the PATH split on ':' then the fallback folders, joined by ':' (posix: the service is Linux only).
+struct PathAcc { seen: Vec<String>, out: String, bad: bool }
+
+fn str_same(a: str, b: str) -> bool {
+  return string_eq(a, b);
+}
+
+fn seen_has(seen: Vec<String>, item: str) -> bool {
+  let mut k: i64 = 0;
+  while k < len(seen)
+    invariant 0 <= k && k <= len(seen)
+    decreases len(seen) - k
+  {
+    if str_same(vec_get::<String>(seen, k), item) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn add_path(inout acc: PathAcc, item: str) -> () ! alloc {
+  if len(item) == 0 || item[0] != 47 || seen_has(acc.seen, item) {
+    return;
+  }
+  if len(acc.seen) >= 1099511627775 || len(item) > 1048576 || len(acc.out) > 1000000000 {
+    acc.bad = true;
+    return;
+  }
+  if len(acc.out) > 0 {
+    acc.out = string_push_char(move acc.out, ':');
+  }
+  acc.out = string_push_str(move acc.out, item);
+  acc.seen = vec_push::<String>(move acc.seen, string_from(item));
+}
+
+pub fn service_path_value(path_env: str) -> String ! alloc {
+  let mut acc: PathAcc = PathAcc { seen: vec_new::<String>(), out: string_new(), bad: false };
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(path_env)
+    invariant 0 <= start && start <= i && i <= len(path_env)
+    invariant is_char_boundary(path_env, start)
+    decreases len(path_env) - i
+  {
+    if path_env[i] == 58 && is_char_boundary(path_env, i) && is_char_boundary(path_env, i + 1) {
+      add_path(inout acc, subview(path_env, start, i));
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  add_path(inout acc, subview(path_env, start, len(path_env)));
+  add_path(inout acc, "/usr/local/bin");
+  add_path(inout acc, "/usr/bin");
+  add_path(inout acc, "/bin");
+  if acc.bad {
+    return string_new();
+  }
+  return move acc.out;
+}
+
+// ------------------------------------------------------------------ renderUnit
+fn data_dir_word(dir: str, inout bad: bool) -> String ! alloc {
+  let mut w: String = string_new();
+  w = push_s(move w, "--data-dir=", inout bad);
+  w = push_s(move w, dir, inout bad);
+  return move w;
+}
+
+// The fixed lines, ExecStart from the serializer (the words, then `host serve --data-dir=<dir>`), the PATH line.
+// None when a text has a control character (the TS throws), or past the bound.
+pub fn render_unit(take exec_words: Vec<String>, data_dir: str, path_value: str) -> Option<String> ! alloc {
+  let mut words: Vec<String> = move exec_words;
+  let mut bad: bool = false;
+  if len(words) >= 1099511627000 {
+    return None;
+  }
+  words = vec_push::<String>(move words, string_from("host"));
+  words = vec_push::<String>(move words, string_from("serve"));
+  let dir_word: String = data_dir_word(data_dir, inout bad);
+  words = vec_push::<String>(move words, move dir_word);
+  if bad {
+    return None;
+  }
+  match serialize_exec_start(words) {
+    Ok(exec) => { return assemble(string_to_str(exec), path_value); }
+    Err(e) => { return None; }
+  }
+}
+
+fn assemble(exec: str, path_value: str) -> Option<String> ! alloc {
+  let mut bad: bool = false;
+  let mut path_line: String = string_new();
+  match environment_line("PATH", path_value) {
+    Some(l) => { path_line = string_from(string_to_str(l)); }
+    None => { return None; }
+  }
+  let mut out: String = string_new();
+  out = push_s(move out, "# lair host service install 이 만든 파일이야. 손으로 고치지 말고 다시 install --replace 해 줘.\n", inout bad);
+  out = push_s(move out, "[Unit]\nDescription=Lair host (사용자 서비스)\nAfter=network-online.target\nWants=network-online.target\n", inout bad);
+  out = push_s(move out, "StartLimitIntervalSec=300\nStartLimitBurst=5\n\n[Service]\nType=simple\nExecStart=", inout bad);
+  out = push_s(move out, exec, inout bad);
+  out = push_s(move out, "\nRestart=on-failure\nRestartSec=5\nRestartForceExitStatus=75\nRestartPreventExitStatus=78\nKillMode=mixed\nTimeoutStopSec=180\n", inout bad);
+  out = push_s(move out, string_to_str(path_line), inout bad);
+  out = push_s(move out, "\nEnvironment=LAIR_SERVICE=systemd\n\n[Install]\nWantedBy=default.target\n", inout bad);
+  if bad {
+    return None;
+  }
+  return Some(move out);
+}
+
+// ------------------------------------------------------------------ readUnitFile (text part)
+pub struct UnitFile { present: bool, data_dir: Option<String>, ok: bool, words: Vec<String> }
+
+// The text after `--data-dir=` when the word starts with it.
+fn data_dir_of(w: str) -> Option<String> ! alloc {
+  if len(w) >= 11 && eq_range(w, 0, "--data-dir=", 0, 11) {
+    return Some(string_from(subview(w, 11, len(w))));
+  }
+  return None;
+}
+
+fn first_data_dir(words: Vec<String>) -> Option<String> ! alloc {
+  let mut k: i64 = 0;
+  while k < len(words)
+    invariant 0 <= k && k <= len(words)
+    decreases len(words) - k
+  {
+    match data_dir_of(vec_get::<String>(words, k)) {
+      Some(d) => { return Some(move d); }
+      None => { }
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+// The first `ExecStart=` line (lines end at \n), its words and the first `--data-dir=` word.
+fn unit_line(line: str) -> UnitFile ! alloc {
+  let mut ok: bool = false;
+  if len(line) < 10 || !is_char_boundary(line, 10) {
+    return UnitFile { present: true, data_dir: None, ok: false, words: vec_new::<String>() };
+  }
+  let words: Vec<String> = scan_words(subview(line, 10, len(line)), inout ok);
+  let dir: Option<String> = first_data_dir(words);
+  return UnitFile { present: true, data_dir: move dir, ok: ok, words: move words };
+}
+
+pub fn read_unit_text(text: str) -> UnitFile ! alloc {
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(text)
+    invariant 0 <= start && start <= i && i <= len(text)
+    invariant is_char_boundary(text, start)
+    decreases len(text) - i
+  {
+    if text[i] == 10 && is_char_boundary(text, i) && is_char_boundary(text, i + 1) {
+      if i - start >= 10 && eq_range(text, start, "ExecStart=", 0, 10) {
+        return unit_line(subview(text, start, i));
+      }
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  if len(text) - start >= 10 && eq_range(text, start, "ExecStart=", 0, 10) {
+    return unit_line(subview(text, start, len(text)));
+  }
+  return UnitFile { present: true, data_dir: None, ok: false, words: vec_new::<String>() };
+}
+
+// ------------------------------------------------------------------ readLinger / readServiceStatus
+pub enum Linger { Yes, No, Unknown }
+
+fn linger_line(text: str, a: i64, b: i64) -> Linger
+  requires 0 <= a && a <= b && b <= len(text)
+{
+  if b - a == 10 && eq_range(text, a, "Linger=yes", 0, 10) {
+    return Linger::Yes;
+  }
+  if b - a == 9 && eq_range(text, a, "Linger=no", 0, 9) {
+    return Linger::No;
+  }
+  return Linger::Unknown;
+}
+
+// A failed run is unknown; else the first line that is exactly `Linger=yes` or `Linger=no`
+// (JS `m` flag: lines end at \n, \r, U+2028, U+2029).
+pub fn read_linger(code: i64, stdout: str) -> Linger {
+  if code != 0 {
+    return Linger::Unknown;
+  }
+  let mut start: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(stdout)
+    invariant 0 <= start && start <= i && i <= len(stdout)
+    decreases len(stdout) - i
+  {
+    let b: i64 = stdout[i];
+    let mut w: i64 = 0;
+    if b == 10 || b == 13 {
+      w = 1;
+    } else if b == 226 && i + 2 < len(stdout) && stdout[i + 1] == 128 && (stdout[i + 2] == 168 || stdout[i + 2] == 169) {
+      w = 3;
+    }
+    if w > 0 {
+      match linger_line(stdout, start, i) {
+        Linger::Yes => { return Linger::Yes; }
+        Linger::No => { return Linger::No; }
+        Linger::Unknown => { }
+      }
+      start = i + w;
+      i = i + w;
+    } else {
+      i = i + 1;
+    }
+  }
+  return linger_line(stdout, start, len(stdout));
+}
+
+// `Number.parseInt(stdout.trim(), 10)` kept when it is an integer; None past 2^53 - 1 (a double in the TS, README KD-1).
+pub fn restarts(stdout: str) -> Option<i64> {
+  let mut started: bool = false;
+  let mut negative: bool = false;
+  let mut seen: bool = false;
+  let mut done: bool = false;
+  let mut n: i64 = 0;
+  for c in stdout.chars()
+    invariant 0 <= n && n <= 9007199254740991
+  {
+    let u: i64 = i64(c);
+    if !done {
+      if !started && js_space(u) {
+        started = false;
+      } else if !started && (u == 43 || u == 45) {
+        started = true;
+        negative = u == 45;
+      } else if 48 <= u && u <= 57 {
+        started = true;
+        seen = true;
+        if n > 900719925474099 {
+          return None;
+        }
+        n = n * 10 + (u - 48);
+        if n > 9007199254740991 {
+          return None;
+        }
+      } else {
+        done = true;
+      }
+    }
+  }
+  if !seen {
+    return None;
+  }
+  if negative {
+    return Some(0 - n);
+  }
+  return Some(n);
+}
+
+// `stdout.trim() || 'unknown'`: the text between the first and last non-space char; a bounded result.
+pub fn trimmed_or_unknown(stdout: str) -> String ! alloc {
+  let mut out: String = string_new();
+  let mut pending: String = string_new();
+  let mut started: bool = false;
+  let mut bad: bool = false;
+  for c in stdout.chars() {
+    if js_space(i64(c)) {
+      if started {
+        pending = push_ch(move pending, c, inout bad);
+      }
+    } else {
+      if started && len(pending) > 0 {
+        out = push_s(move out, string_to_str(pending), inout bad);
+        pending = string_new();
+      }
+      started = true;
+      out = push_ch(move out, c, inout bad);
+    }
+  }
+  if bad || len(out) == 0 {
+    return string_from("unknown");
+  }
+  return move out;
+}
+
+pub fn linger_command(user: str) -> String ! alloc {
+  let mut bad: bool = false;
+  let mut out: String = string_new();
+  out = push_s(move out, "sudo loginctl enable-linger ", inout bad);
+  out = push_s(move out, user, inout bad);
+  if bad {
+    return string_new();
+  }
+  return move out;
+}
+
+// ------------------------------------------------------------------ describeSetupSteps
+pub enum Step { Install, Service, Linger }
+pub enum StepState { Done, Todo, Unknown, Na }
+pub enum StepWhy { Repo, Package, OtherCurrent, Installed, NoSystemd, NoUnit, OtherFolder, NotEnabled, Running, LingerOff, LingerUnknown, LingerOn }
+pub struct StepRow { step: Step, state: StepState, why: StepWhy }
+pub struct InstallView { has_info: bool, installed: bool, current: Option<String>, running: String }
+pub struct SvcView { supported: bool, present: bool, pointed: Option<String>, enabled: String, linger: Linger }
+
+// Some(text) equals `want`.
+fn option_is(o: Option<String>, want: str) -> bool {
+  match o {
+    Some(t) => { return str_same(t, want); }
+    None => { return false; }
+  }
+}
+
+pub fn setup_steps(install: InstallView, svc: SvcView, data_dir: str) -> Vec<StepRow> ! alloc {
+  let mut rows: Vec<StepRow> = vec_new::<StepRow>();
+  if !install.has_info {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Install, state: StepState::Na, why: StepWhy::Repo });
+  } else if !install.installed {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Install, state: StepState::Todo, why: StepWhy::Package });
+  } else if !option_is(install.current, install.running) {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Install, state: StepState::Todo, why: StepWhy::OtherCurrent });
+  } else {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Install, state: StepState::Done, why: StepWhy::Installed });
+  }
+  if !svc.supported {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Service, state: StepState::Na, why: StepWhy::NoSystemd });
+    return move rows;
+  }
+  if !svc.present {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Service, state: StepState::Todo, why: StepWhy::NoUnit });
+  } else if !option_is(svc.pointed, data_dir) {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Service, state: StepState::Todo, why: StepWhy::OtherFolder });
+  } else if !str_same(svc.enabled, "enabled") {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Service, state: StepState::Todo, why: StepWhy::NotEnabled });
+  } else {
+    rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Service, state: StepState::Done, why: StepWhy::Running });
+  }
+  match svc.linger {
+    Linger::No => { rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Linger, state: StepState::Todo, why: StepWhy::LingerOff }); }
+    Linger::Unknown => { rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Linger, state: StepState::Unknown, why: StepWhy::LingerUnknown }); }
+    Linger::Yes => { rows = vec_push::<StepRow>(move rows, StepRow { step: Step::Linger, state: StepState::Done, why: StepWhy::LingerOn }); }
+  }
+  return move rows;
+}
+
+// ------------------------------------------------------------------ installService / uninstallService / cmdService
+pub enum InstallStop { Root, NotInstalled, NoSystemd, LiveOutside, OtherUnit, NoStartWhileActive, Go }
+pub struct InstallPlan { stop: InstallStop, stop_old: bool, replaced: bool }
+
+fn plan_stop(stop: InstallStop) -> InstallPlan {
+  return InstallPlan { stop: stop, stop_old: false, replaced: false };
+}
+
+// `systemctl is-active` output trimmed: active or activating.
+fn is_active_text(text: str) -> bool ! alloc {
+  let t: String = trimmed_or_unknown(text);
+  return str_same(t, "active") || str_same(t, "activating");
+}
+
+pub fn install_plan(root: bool, replace: bool, no_start: bool, installed: bool, supported: bool, live_running: bool,
+                    live_service: Option<String>, present: bool, same_folder: bool, active: str) -> InstallPlan ! alloc {
+  if root {
+    return plan_stop(InstallStop::Root);
+  }
+  if !installed {
+    return plan_stop(InstallStop::NotInstalled);
+  }
+  if !supported {
+    return plan_stop(InstallStop::NoSystemd);
+  }
+  if live_running && !option_is(live_service, "systemd") {
+    return plan_stop(InstallStop::LiveOutside);
+  }
+  let replaced: bool = present && !same_folder;
+  let mut stop_old: bool = false;
+  if replaced {
+    if !replace {
+      return plan_stop(InstallStop::OtherUnit);
+    }
+    if is_active_text(active) {
+      if no_start {
+        return plan_stop(InstallStop::NoStartWhileActive);
+      }
+      stop_old = true;
+    }
+  }
+  return InstallPlan { stop: InstallStop::Go, stop_old: stop_old, replaced: replaced };
+}
+
+pub enum InstallStep { StopFailed, ReloadFailed, EnableFailed, Done }
+
+pub fn install_steps(stop_old: bool, stop_code: i64, reload_code: i64, enable_code: i64) -> InstallStep {
+  if stop_old && stop_code != 0 {
+    return InstallStep::StopFailed;
+  }
+  if reload_code != 0 {
+    return InstallStep::ReloadFailed;
+  }
+  if enable_code != 0 {
+    return InstallStep::EnableFailed;
+  }
+  return InstallStep::Done;
+}
+
+pub fn confirm_poll(running: bool, pid: Option<i64>, main_pid: Option<i64>) -> bool {
+  match pid {
+    Some(p) => {
+      match main_pid {
+        Some(m) => { return running && p == m; }
+        None => { return false; }
+      }
+    }
+    None => { return false; }
+  }
+}
+
+pub enum UninstallPlan { NoSystemd, NoUnit, DisableFailed, ReloadFailed, Removed }
+
+pub fn uninstall_plan(supported: bool, present: bool, disable_code: i64, reload_code: i64) -> UninstallPlan {
+  if !supported {
+    return UninstallPlan::NoSystemd;
+  }
+  if !present {
+    return UninstallPlan::NoUnit;
+  }
+  if disable_code != 0 {
+    return UninstallPlan::DisableFailed;
+  }
+  if reload_code != 0 {
+    return UninstallPlan::ReloadFailed;
+  }
+  return UninstallPlan::Removed;
+}
+
+pub enum Sub { Print, Install, Status, Uninstall, Usage }
+
+pub fn service_sub(print: bool, sub: Option<String>) -> Sub {
+  if print {
+    return Sub::Print;
+  }
+  if option_is(sub, "install") {
+    return Sub::Install;
+  }
+  if option_is(sub, "status") {
+    return Sub::Status;
+  }
+  if option_is(sub, "uninstall") {
+    return Sub::Uninstall;
+  }
+  return Sub::Usage;
+}
