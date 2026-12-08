@@ -194,7 +194,7 @@ def fcase(path, code=0, o='M\0', bsrc='-', asrc='-'):
 
 
 def gen_file(r, out):
-    paths = ['a', 'a/b', 'dir/sub/file.txt', '.gitignore', '.git2', '.gitx/y', 'a/.git', 'a/.git/b', '.git', '.GIT', '.Git', '.gIt', '.gIT', '.git/x', '.GIT/config', '.GİT', '.gıt', '.gİt', '.gi', '.gitt', '.git', '.hidden/x', 'a.', 'a/b.', '. ', ' .', '...', '..a', 'a..',
+    paths = ['.github/abcd', '.gitx/abcd', '.GITHUB/abcd', '.gitignore/abcd', '.git2/abcd', '.GIT2/abcd', '.gitx/.git', 'a', 'a/b', 'dir/sub/file.txt', '.gitignore', '.git2', '.gitx/y', 'a/.git', 'a/.git/b', '.git', '.GIT', '.Git', '.gIt', '.gIT', '.git/x', '.GIT/config', '.GİT', '.gıt', '.gİt', '.gi', '.gitt', '.git', '.hidden/x', 'a.', 'a/b.', '. ', ' .', '...', '..a', 'a..',
              '', '.', '..', '/', '/a', 'a/', 'a//b', '//', 'a/./b', 'a/../b', './a', '../a', 'a/.', 'a/..', 'a\\b', '\\', 'a\0b', '\0', 'a/\0', 'a b', '한글/경로', '😀/𐀀', 'é/ü']
     for p in paths:
         out.append(fcase(p))
@@ -473,10 +473,8 @@ MUTANTS = [
 ]
 
 
-# mutants no input can tell apart: `path_empty_early_ok` - an empty path has one empty part, the part loop rejects it the same;
-# `path_git_first_bytes_only` - the `.git` test still reads the first part's bytes (b[0..3]), so a later part can only match when the
-# first part is `.git` too, which the first pass already rejected
-EQUIVALENT = {'path_empty_early_ok', 'path_git_first_bytes_only'}
+# a mutant no input can tell apart: `path_empty_early_ok` - an empty path has one empty part, the part loop rejects it the same
+EQUIVALENT = {'path_empty_early_ok'}
 
 
 def run_mutants(cases, expect):
