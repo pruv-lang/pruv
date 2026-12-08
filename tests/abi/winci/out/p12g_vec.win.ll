@@ -439,15 +439,10 @@ entry:
 
 define void @pruv_abi_keep__typed(ptr %a.v, ptr %out) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 8, i64 8)
-  %handoff.prev = load ptr, ptr @pruv_handoffs
-  %handoff.slot.v = alloca %pruv.handoff
-  call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 8)
   %result.buf = alloca { ptr, i64, i64 }
   call void @keep__pruv_body(ptr %result.buf, ptr %a.v)
   %result.value = load { ptr, i64, i64 }, ptr %result.buf
   store { ptr, i64, i64 } %result.value, ptr %out
-  store ptr %handoff.prev, ptr @pruv_handoffs
   ret void
 }
 
@@ -524,8 +519,6 @@ ovl.ok:
 
 define i64 @pruv_abi_checked__typed(ptr %a.a, ptr %a.b) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.a, i64 8, i64 8)
-  call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
   %buf.a = load ptr, ptr %a.a
   %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
   %cap.a = load i64, ptr %cap.ptr.a
@@ -535,14 +528,7 @@ entry:
   %v.b = load { ptr, i64, i64 }, ptr %a.b
   %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
   %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
-  call void @pruv_check_bool(ptr %d.b, i64 %n.b)
-  %handoff.prev = load ptr, ptr @pruv_handoffs
-  %handoff.slot.a = alloca %pruv.handoff
-  call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 8)
-  %handoff.slot.b = alloca %pruv.handoff
-  call void @pruv_handoff_begin(ptr %handoff.slot.b, ptr %a.b, i64 1)
   %r = call i64 @checked__pruv_entry(ptr %a.a, ptr %a.b)
-  store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }
 
@@ -666,19 +652,13 @@ entry:
 
 define void @pruv_abi_keep_bits__typed(ptr %a.v, ptr %out) alwaysinline {
 entry:
-  call void @pruv_owned_check_v1(ptr %a.v, i64 1, i64 1)
   %v.v = load { ptr, i64, i64 }, ptr %a.v
   %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
   %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
-  call void @pruv_check_bool(ptr %d.v, i64 %n.v)
-  %handoff.prev = load ptr, ptr @pruv_handoffs
-  %handoff.slot.v = alloca %pruv.handoff
-  call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 1)
   %result.buf = alloca { ptr, i64, i64 }
   call void @keep_bits__pruv_body(ptr %result.buf, ptr %a.v)
   %result.value = load { ptr, i64, i64 }, ptr %result.buf
   store { ptr, i64, i64 } %result.value, ptr %out
-  store ptr %handoff.prev, ptr @pruv_handoffs
   ret void
 }
 
