@@ -11313,7 +11313,9 @@ impl<'a> FnGen<'a> {
                 let index = self.cev(&x.index)?;
                 let len = self.op(format!("zext i64 {} to i128", vec.len))?;
                 let ok = self.op(format!("icmp ult i128 {}, {len}", index.a))?;
-                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", "vector index out of range".into()), false)?;
+                // GAPFIX14B-C1: a String byte read says "array" as rs/rust's pruv_cidx_str does
+                let what = if ty == "string" { "array index out of range" } else { "vector index out of range" };
+                self.guard(&ok, Fail::Panic1("pruv_panic_undefined", what.into()), false)?;
                 let i = self.op(format!("trunc i128 {} to i64", index.a))?;
                 vec.slot(self, &if elem == "u8" { "i8".into() } else { lty(elem) }, &i)
             }

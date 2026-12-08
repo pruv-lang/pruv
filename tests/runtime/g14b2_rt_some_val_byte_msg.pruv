@@ -1,0 +1,8 @@
+// GAPFIX14B-C1: a byte read of a some_val String payload out of range fails with the same message on both back ends
+fn head(o: Option<String>) -> i64 requires is_some(o) && i64(some_val(o)[0]) == 104 {
+  return 1;
+}
+pub fn run(x: i64) -> i64 ! alloc {
+  if x > 0 { return head(Some(string_from("hi"))); }
+  return head(Some(string_from("")));
+}
