@@ -129,8 +129,6 @@ fn js_space(c: i64) -> bool
 }
 
 // ------------------------------------------------------------------ parseExecStart
-pub struct Parsed { ok: bool, words: Vec<String> }
-
 // Appended char; past 1e9 bytes the text is left alone and `bad` is set.
 fn push_ch(take out: String, c: char, inout bad: bool) -> String ! alloc {
   if len(out) > 1000000000 {
@@ -197,10 +195,13 @@ fn scan_words(value: str, inout ok: bool) -> Vec<String> ! alloc {
   return move words;
 }
 
-pub fn parse_exec_start(value: str) -> Parsed ! alloc {
+pub fn parse_exec_start(value: str) -> Option<Vec<String>> ! alloc {
   let mut ok: bool = false;
   let words: Vec<String> = scan_words(value, inout ok);
-  return Parsed { ok: ok, words: move words };
+  if !ok {
+    return None;
+  }
+  return Some(move words);
 }
 
 // ------------------------------------------------------------------ serializeEnvironment

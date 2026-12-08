@@ -89,14 +89,9 @@ fn js_space(c: char) -> bool {
 }
 
 // ------------------------------------------------------------------ parseExecStart / serializeEnvironment
-pub struct Parsed {
-    pub ok: bool,
-    pub words: Vec<String>,
-}
-
 /// parseExecStart: whitespace splits words, a double quote toggles quoting, inside quotes `\` takes the next character
 /// literally, `%%` and `$$` collapse to one; an unterminated quote or a `\` at the end is not a valid text.
-pub fn parse_exec_start(value: &str) -> Parsed {
+pub fn parse_exec_start(value: &str) -> Option<Vec<String>> {
     let mut words: Vec<String> = Vec::new();
     let mut word = String::new();
     let mut in_word = false;
@@ -134,12 +129,12 @@ pub fn parse_exec_start(value: &str) -> Parsed {
         }
     }
     if in_quote {
-        return Parsed { ok: false, words: Vec::new() };
+        return None;
     }
     if in_word {
         words.push(word);
     }
-    Parsed { ok: true, words }
+    Some(words)
 }
 
 /// Append v with \ -> \\, " -> \", % -> %% (the `$` stays: Environment= values are not expanded the way ExecStart= is).
@@ -225,13 +220,13 @@ pub struct UnitFile {
 pub fn read_unit_text(text: &str) -> UnitFile {
     for line in text.split('\n') {
         if let Some(rest) = line.strip_prefix("ExecStart=") {
-            let parsed = parse_exec_start(rest);
-            let data_dir = if parsed.ok {
-                parsed.words.iter().find_map(|w| w.strip_prefix("--data-dir=")).map(String::from)
-            } else {
-                None
+            return match parse_exec_start(rest) {
+                Some(words) => {
+                    let data_dir = words.iter().find_map(|w| w.strip_prefix("--data-dir=")).map(String::from);
+                    UnitFile { present: true, data_dir, ok: true, words }
+                }
+                None => UnitFile { present: true, data_dir: None, ok: false, words: Vec::new() },
             };
-            return UnitFile { present: true, data_dir, ok: parsed.ok, words: parsed.words };
         }
     }
     UnitFile { present: true, data_dir: None, ok: false, words: Vec::new() }
