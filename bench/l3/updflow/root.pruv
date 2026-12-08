@@ -1,0 +1,412 @@
+// LMAP-TW: Lair 813f560de src/server/update.ts (package listing / root / build checks, health problems, version
+// folder prune picks, rollback / apply / recover branch picks), ported from hand/updflow.rs with the same structure.
+// The host keeps tar / fs / ps / systemctl / SQLite / timers, every Korean text and the `Number()` parse (README.md).
+// Strings are UTF-8 `str` read as bytes (i64 reads as in bench/l3/updcheck). The JS white space tables are copied from
+// bench/l3/updcheck (phonetext).
+pub enum Special { Unparsed, NotPlain, ModeBits, HardLink }
+pub struct SpRow { line: usize, kind: Special }
+pub enum Plat { LinuxX64, LinuxArm64, DarwinArm64 }
+pub struct Root { release: i64, plat: Plat }
+pub struct Info { platform: String, release: i64, build: String, version: String, store_version: i64 }
+pub struct Expect { has_asset: bool, asset_build: String, has_feed: bool, release: i64, version: String, store_version: i64 }
+pub enum StageBad { NameMismatch, BuildName, AssetBuild, FeedMismatch }
+pub enum JVal { Absent, Null, Text(text: String), Num(n: i64), NumOther, BoolT, BoolF, Obj, Other }
+pub struct Status { running: bool, boot_nonce: JVal, backend_ready: bool, build: JVal, release: JVal, remote_state: JVal, web_ready: bool }
+pub struct Want { build: String, release: i64, not_boot: Option<String>, remote_on: bool }
+pub struct Health { not_running: bool, same_boot: bool, backend: bool, version: bool, remote: bool, web: bool }
+pub struct VName { name: String, dir: bool }
+pub enum PruneAct { Keep, Remove }
+pub struct PRow { idx: usize, act: PruneAct }
+pub enum RollbackPick { TooNew, Settle, StartService }
+pub enum ApplyBad { StoreLower, NotNewer, Failed, SameFolder }
+pub enum Jr { Absent, Settled, Open }
+pub enum Phase { Prepared, Draining, BackedUp, Switched, Restarting, Healthy, RolledBack, Stuck, Aborted }
+pub enum HState { Running, Stopped, Unknown }
+pub enum RecoverPick { NoJournal, SettledJournal, DataDirMismatch, StuckRollback, StuckStay, Abort, StateUnknown, CheckHealth, Unwind, RollbackStopped, SettleSwitched }
+
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+// ------------------------------------------------------------------ JS white space (bench/l3/updcheck, phonetext)
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// `!line.trim()`: every char is JS white space.
+fn blank(t: str) -> bool
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { return false; }
+    i = i + w;
+  }
+  return true;
+}
+
+// ------------------------------------------------------------------ package listing
+fn type_char(c: i64) -> bool
+{
+  return c == 45 || c == 100 || c == 108 || c == 104 || c == 99 || c == 98 || c == 112 || c == 115;
+}
+
+// `-rwxsStT`
+fn mode_char(c: i64) -> bool
+{
+  return c == 45 || c == 114 || c == 119 || c == 120 || c == 115 || c == 83 || c == 116 || c == 84;
+}
+
+// `/^([-dlhcbps])([-rwxsStT]{9})[@+.]?\s/` matches the head of t.
+fn head_ok(t: str) -> bool
+  ensures result ==> len(t) >= 11
+{
+  if len(t) < 11 || !type_char(i64(t[0])) { return false; }
+  let mut i: usize = 1;
+  while i < 10
+    invariant i <= 10 && len(t) >= 11
+    decreases 10 - i
+  {
+    if !mode_char(i64(t[i])) { return false; }
+    i = i + 1;
+  }
+  let o: i64 = i64(t[10]);
+  if (o == 64 || o == 43 || o == 46) && 11 < len(t) && space_at(t, 11) > 0 { return true; }
+  return space_at(t, 10) > 0;
+}
+
+// The first byte of the needle starts a window equal to it: an `includes` byte-window search (non-empty needle).
+fn contains(hay: str, needle: str) -> bool
+  requires len(needle) > 0
+{
+  let n: usize = len(needle);
+  if len(hay) < n { return false; }
+  let last: usize = len(hay) - n;
+  let first: i64 = i64(needle[0]);
+  let mut i: usize = 0;
+  while i <= last
+    invariant i <= last + 1 && last + n == len(hay)
+    decreases last + 1 - i
+  {
+    if i64(hay[i]) == first {
+      let mut j: usize = 1;
+      while j < n && hay[i + j] == needle[j]
+        invariant 1 <= j && j <= n && i <= last && last + n == len(hay)
+        decreases n - j
+      { j = j + 1; }
+      if j == n { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// extractAndVerify listing loop: lines that are blank are skipped; at most 10 rows are returned.
+pub fn listing_specials(lines: Vec<String>) -> Vec<SpRow> ! alloc
+  requires len(lines) <= 1000000
+{
+  let mut out: Vec<SpRow> = vec_new::<SpRow>();
+  let mut i: usize = 0;
+  while i < len(lines)
+    invariant i <= len(lines) && len(out) <= i
+    decreases len(lines) - i
+  {
+    let t: ref str = vec_get::<String>(lines, i);
+    if !blank(t) {
+      if !head_ok(t) {
+        out = vec_push::<SpRow>(move out, SpRow { line: i, kind: Special::Unparsed });
+      } else {
+        if t[0] != 45 && t[0] != 100 {
+          out = vec_push::<SpRow>(move out, SpRow { line: i, kind: Special::NotPlain });
+        } else {
+          let mut mode: bool = false;
+          let mut k: usize = 1;
+          while k < 10
+            invariant k <= 10 && len(t) >= 11
+            decreases 10 - k
+          {
+            let c: i64 = i64(t[k]);
+            if c == 115 || c == 83 || c == 116 || c == 84 { mode = true; }
+            k = k + 1;
+          }
+          if mode { out = vec_push::<SpRow>(move out, SpRow { line: i, kind: Special::ModeBits }); }
+          else if contains(t, " link to ") { out = vec_push::<SpRow>(move out, SpRow { line: i, kind: Special::HardLink }); }
+        }
+        if len(out) >= 10 { break; }
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `names.length === 1` and the root folder name regex; release digits above 15 are out of range (KD-TW1).
+pub fn root_name(names: Vec<String>) -> Option<Root> ! alloc
+  requires len(names) <= 1000000
+{
+  if len(names) != 1 { return None; }
+  let t: ref str = vec_get::<String>(names, 0);
+  if len(t) < 12 || !eq_at(t, 0, "lair-server-") { return None; }
+  let mut i: usize = 12;
+  let mut release: i64 = 0;
+  let mut digits: usize = 0;
+  while i < len(t) && t[i] >= 48 && t[i] <= 57
+    invariant 12 <= i && i <= len(t) && digits <= i && release >= 0 && release < 1000000000000000
+    decreases len(t) - i
+  {
+    if release < 100000000000000 { release = release * 10 + (i64(t[i]) - 48); }
+    digits = digits + 1;
+    i = i + 1;
+  }
+  if digits == 0 || digits > 15 || i >= len(t) || t[i] != 45 { return None; }
+  let rest: usize = len(t) - (i + 1);
+  if rest == 9 && eq_at(t, i + 1, "linux-x64") { return Some(Root { release: release, plat: Plat::LinuxX64 }); }
+  if rest == 11 && eq_at(t, i + 1, "linux-arm64") { return Some(Root { release: release, plat: Plat::LinuxArm64 }); }
+  if rest == 12 && eq_at(t, i + 1, "darwin-arm64") { return Some(Root { release: release, plat: Plat::DarwinArm64 }); }
+  return None;
+}
+
+// t[at..at + len(lit)] equals lit (the caller checked the room).
+fn eq_at(t: str, at: usize, lit: str) -> bool
+  requires at + len(lit) <= len(t)
+{
+  let mut k: usize = 0;
+  while k < len(lit)
+    invariant k <= len(lit) && at + len(lit) <= len(t)
+    decreases len(lit) - k
+  {
+    if t[at + k] != lit[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `FOLDER_PART = /^[A-Za-z0-9._+-]{1,80}$/`.
+pub fn folder_part(build: str) -> bool
+{
+  if len(build) == 0 || len(build) > 80 { return false; }
+  let mut i: usize = 0;
+  while i < len(build)
+    invariant i <= len(build)
+    decreases len(build) - i
+  {
+    let c: i64 = i64(build[i]);
+    let ok: bool = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 46 || c == 95 || c == 43 || c == 45;
+    if !ok { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+// `info.platform !== machine` is false.
+pub fn stage_machine(platform: str, machine: str) -> bool
+{
+  return string_eq(platform, machine);
+}
+
+// extractAndVerify verdicts after the layout check, in Lair order.
+pub fn stage_check(info: Info, root_release: i64, root_plat: str, expect: Expect) -> Option<StageBad>
+{
+  if info.release != root_release || !string_eq(info.platform, root_plat) { return Some(StageBad::NameMismatch); }
+  if !folder_part(view(info.build)) { return Some(StageBad::BuildName); }
+  if expect.has_asset && !string_eq(info.build, view(expect.asset_build)) { return Some(StageBad::AssetBuild); }
+  if expect.has_feed
+    && (info.release != expect.release || !string_eq(info.version, view(expect.version)) || info.store_version != expect.store_version)
+  { return Some(StageBad::FeedMismatch); }
+  return None;
+}
+
+// ------------------------------------------------------------------ health
+fn text_is(v: JVal, s: str) -> bool
+{
+  match v {
+    JVal::Text(t) => { return string_eq(t, s); },
+    JVal::Absent => { return false; },
+    JVal::Null => { return false; },
+    JVal::Num(n) => { return false; },
+    JVal::NumOther => { return false; },
+    JVal::BoolT => { return false; },
+    JVal::BoolF => { return false; },
+    JVal::Obj => { return false; },
+    JVal::Other => { return false; },
+  }
+}
+
+fn num_is(v: JVal, x: i64) -> bool
+{
+  match v {
+    JVal::Num(n) => { return n == x; },
+    JVal::Absent => { return false; },
+    JVal::Null => { return false; },
+    JVal::Text(t) => { return false; },
+    JVal::NumOther => { return false; },
+    JVal::BoolT => { return false; },
+    JVal::BoolF => { return false; },
+    JVal::Obj => { return false; },
+    JVal::Other => { return false; },
+  }
+}
+
+// waitHealthy problem flags for one status reply.
+pub fn health(s: Status, w: Want) -> Health ! alloc
+{
+  let mut same_boot: bool = false;
+  match w.not_boot {
+    Some(nb) => { same_boot = len(view(nb)) > 0 && text_is(s.boot_nonce, view(nb)); },
+    None => {},
+  }
+  return Health {
+    not_running: !s.running,
+    same_boot: same_boot,
+    backend: !s.backend_ready,
+    version: !text_is(s.build, view(w.build)) || !num_is(s.release, w.release),
+    remote: w.remote_on && !text_is(s.remote_state, "on"),
+    web: !s.web_ready,
+  };
+}
+
+// ------------------------------------------------------------------ prune / rollback / apply / recover
+// A needle of "/versions/" + name + "/" or versions + "/" + name is found in one ps line.
+fn line_uses(line: str, sub: str, path: str) -> bool
+  requires len(sub) > 0 && len(path) > 0
+{
+  return contains(line, sub) || contains(line, path);
+}
+
+// One names row: None for a hidden name or a non-directory outside `keep`; else keep or remove.
+// A name over 1,000,000 bytes (no file system gives one) is skipped: KD-TW2, the proof's length range.
+fn prune_one(n: VName, keep: Vec<String>, ps: Vec<String>, versions: str) -> Option<PruneAct> ! alloc
+  requires len(keep) <= 1000000 && len(ps) <= 1000000 && len(versions) <= 1000000
+{
+  if len(view(n.name)) > 1000000 { return None; }
+  if len(view(n.name)) > 0 && view(n.name)[0] == 46 { return None; }
+  let mut k: usize = 0;
+  while k < len(keep)
+    invariant k <= len(keep)
+    decreases len(keep) - k
+  {
+    if string_eq(vec_get::<String>(keep, k), view(n.name)) { return Some(PruneAct::Keep); }
+    k = k + 1;
+  }
+  if !n.dir { return None; }
+  let mut sub: String = string_from("/versions/");
+  sub = string_push_str(move sub, view(n.name));
+  sub = string_push_str(move sub, "/");
+  let mut path: String = string_from(versions);
+  path = string_push_str(move path, "/");
+  path = string_push_str(move path, view(n.name));
+  let mut p: usize = 0;
+  while p < len(ps)
+    invariant p <= len(ps)
+    decreases len(ps) - p
+  {
+    if line_uses(vec_get::<String>(ps, p), view(sub), view(path)) { return Some(PruneAct::Keep); }
+    p = p + 1;
+  }
+  return Some(PruneAct::Remove);
+}
+
+// pruneVersions loop. Names starting with '.', and non-directory names not in `keep`, have no row.
+pub fn prune_rows(names: Vec<VName>, keep: Vec<String>, ps: Vec<String>, versions: str) -> Vec<PRow> ! alloc
+  requires len(names) <= 1000000 && len(keep) <= 1000000 && len(ps) <= 1000000 && len(versions) <= 1000000
+{
+  let mut out: Vec<PRow> = vec_new::<PRow>();
+  let mut i: usize = 0;
+  while i < len(names)
+    invariant i <= len(names) && len(out) <= i
+    decreases len(names) - i
+  {
+    match prune_one(vec_get::<VName>(names, i), keep, ps, versions) {
+      Some(act) => { out = vec_push::<PRow>(move out, PRow { idx: i, act: act }); },
+      None => {},
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// rollback: the data format read back vs the old version, then the service branch.
+pub fn rollback_pick(format: i64, from_store: i64, via_service: bool) -> RollbackPick
+{
+  if format > from_store { return RollbackPick::TooNew; }
+  if via_service { return RollbackPick::StartService; }
+  return RollbackPick::Settle;
+}
+
+// `!Number.isFinite(m) || m <= 0 || m > 24 * 60`.
+pub fn wait_bad(minutes: f64) -> bool
+{
+  return !f64_is_finite(minutes) || minutes <= 0.0 || minutes > 1440.0;
+}
+
+// cmdApply checks after the package is staged, in Lair order.
+pub fn apply_check(to_store: i64, cur_store: i64, to_release: i64, cur_release: i64, force: bool, failed: bool, to_folder: str, from_folder: str) -> Option<ApplyBad>
+{
+  if to_store < cur_store { return Some(ApplyBad::StoreLower); }
+  if !force && to_release <= cur_release { return Some(ApplyBad::NotNewer); }
+  if !force && failed { return Some(ApplyBad::Failed); }
+  if string_eq(to_folder, from_folder) { return Some(ApplyBad::SameFolder); }
+  return None;
+}
+
+// cmdRecover branch pick. `systemd` is the host answer of `journal.service === 'systemd' && systemdTarget(..)`.
+pub fn recover_pick(jr: Jr, same_dir: bool, phase: Phase, switched: bool, format: Option<i64>, from_store: i64, state: HState, run_matches: bool, systemd: bool) -> RecoverPick
+{
+  match jr {
+    Jr::Absent => { return RecoverPick::NoJournal; },
+    Jr::Settled => { return RecoverPick::SettledJournal; },
+    Jr::Open => {},
+  }
+  if !same_dir { return RecoverPick::DataDirMismatch; }
+  match phase {
+    Phase::Stuck => {
+      match format {
+        Some(f) => {
+          if f > 0 && f <= from_store { return RecoverPick::StuckRollback; }
+          return RecoverPick::StuckStay;
+        },
+        None => { return RecoverPick::StuckStay; },
+      }
+    },
+    Phase::Prepared => { return RecoverPick::Abort; },
+    Phase::Draining => { if !switched { return RecoverPick::Abort; } },
+    Phase::BackedUp => { if !switched { return RecoverPick::Abort; } },
+    Phase::Switched => {},
+    Phase::Restarting => {},
+    Phase::Healthy => {},
+    Phase::RolledBack => {},
+    Phase::Aborted => {},
+  }
+  match state {
+    HState::Unknown => { return RecoverPick::StateUnknown; },
+    HState::Running => {
+      if run_matches { return RecoverPick::CheckHealth; }
+      return RecoverPick::Unwind;
+    },
+    HState::Stopped => {
+      if systemd { return RecoverPick::RollbackStopped; }
+      return RecoverPick::SettleSwitched;
+    },
+  }
+}

@@ -1,0 +1,545 @@
+// LMAP-TV: Lair 813f560de src/server/update.ts (history merge, failed-release lookup, flag verdicts, check message,
+// supplement test, settle / stuck picks), ported from hand/updcheck.rs with the same structure. The host keeps file IO,
+// JSON, `Date`, every Korean text and the f64 `Number()` parse (README.md). Strings are UTF-8 `str` read as bytes.
+// Copied unchanged: `resolve_abs` and its helpers (bench/l3/relocrows; `is_sep` is private here), the JS `trim()` space
+// tables and `width` (bench/l3/phonetext, the same set TQ uses).
+pub enum Res { Healthy, Switched, RolledBack, Stuck, Aborted }
+pub enum Phase { Prepared, Draining, BackedUp, Switched, Restarting, Healthy, RolledBack, Stuck, Aborted }
+pub struct HEntry { id: Option<String>, at: String, to_release: i64, to_build: String }
+pub struct Failed { release: i64, build: String }
+pub struct HistPlan { keep: Vec<usize>, add_failed: bool }
+pub enum HistSource { Read, Fresh }
+pub enum Supplement { Skip, Add, AddFailed }
+pub enum FlagVal { Absent, True, Text(text: String) }
+pub enum FlagOut { Absent, Given(value: String), Bad }
+pub enum CheckMsg { Latest, NoAsset, Skipped, Newer }
+pub enum Prune { Skip, ToAndFrom, FromOnly }
+pub struct SettlePick { phase: Phase, prune: Prune }
+pub enum Backup { Recorded, Missing }
+pub enum Service { Left, Stopped }
+pub struct StuckPick { backup: Backup, service: Service, failed_reason: String }
+pub enum JState { Absent, Open, Settled }
+pub struct Describe { last: Option<usize>, unfinished: bool }
+pub enum Sub { Check, Apply, Recover, Usage }
+
+// HISTORY_KEEP: the new entry is appended after the kept rows, so at most this many old rows stay.
+fn keep_old() -> usize
+  ensures result == 49
+{
+  return 49;
+}
+
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+// ------------------------------------------------------------------ JS trim() (bench/l3/phonetext)
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// ------------------------------------------------------------------ node:path posix resolve (bench/l3/relocrows)
+fn is_sep(windows: bool, b: i64) -> bool
+  ensures result == (b == 47 || (windows && b == 92))
+{
+  return b == 47 || (windows && b == 92);
+}
+
+// End of the segment that starts at i: the next separator or the end.
+fn seg_end(p: str, windows: bool, i: i64) -> i64
+  requires 0 <= i && i <= len(p)
+  ensures i <= result && result <= len(p)
+  ensures result == len(p) || is_sep(windows, p[result])
+{
+  let mut j: i64 = i;
+  while j < len(p) && !is_sep(windows, p[j])
+    invariant i <= j && j <= len(p)
+    decreases len(p) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+// ------------------------------------------------------------------ node:path posix, the parts map.ts uses
+fn is_dotdot(p: str, a: i64, b: i64) -> bool
+  requires 0 <= a && a <= b && b <= len(p)
+{
+  return b - a == 2 && p[a] == 46 && p[a + 1] == 46;
+}
+
+// normalizeString: the kept segments of p as [lo, hi) spans. '.' and empty segments drop; '..' pops the last kept
+// segment unless there is none or it is '..' itself, and then stays only when above_root.
+fn norm_spans(p: str, above_root: bool, inout lo: [i64], inout hi: [i64]) -> () ! alloc
+  requires len(lo) == 0 && len(hi) == 0 && len(p) <= 4000000
+  ensures len(lo) == len(hi) && len(lo) <= len(p) + 1
+  ensures forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  ensures forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+{
+  let mut i: i64 = 0;
+  while i <= len(p)
+    invariant 0 <= i && i <= len(p) + 1 && len(lo) == len(hi) && len(lo) <= i
+    invariant forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] < i && hi[m] <= len(p)
+    invariant forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+    decreases len(p) + 1 - i
+  {
+    let e: i64 = seg_end(p, false, i);
+    if is_dotdot(p, i, e) {
+      let k: i64 = len(lo);
+      if k > 0 && !is_dotdot(p, lo[k - 1], hi[k - 1]) {
+        lo = truncate(lo, k - 1);
+        hi = truncate(hi, k - 1);
+      } else if above_root {
+        arr_push(inout lo, i);
+        arr_push(inout hi, e);
+      }
+    } else if e > i && !(e - i == 1 && p[i] == 46) {
+      arr_push(inout lo, i);
+      arr_push(inout hi, e);
+    }
+    i = e + 1;
+  }
+}
+
+// The spans joined by '/', appended to out.
+fn push_spans(take base: String, p: str, lo: [i64], hi: [i64]) -> String ! alloc
+  requires len(base) <= 1 && len(p) <= 4000000 && len(lo) == len(hi)
+  requires forall m in 0..len(lo): 0 <= lo[m] && lo[m] <= hi[m] && hi[m] <= len(p)
+  requires forall m in 0..len(lo) - 1: hi[m] < lo[m + 1]
+  ensures len(result) <= len(p) + 1
+{
+  let mut out: String = move base;
+  let mut k: i64 = 0;
+  while k < len(lo)
+    invariant 0 <= k && k <= len(lo)
+    invariant k == 0 ==> len(out) <= 1
+    invariant k > 0 ==> len(out) <= hi[k - 1] + 1
+    decreases len(lo) - k
+  {
+    if k > 0 {
+      out = string_push_str(move out, "/");
+    }
+    let a: i64 = lo[k];
+    let b: i64 = hi[k];
+    if is_char_boundary(p, a) && is_char_boundary(p, b) {
+      out = string_push_str(move out, subview(p, a, b));
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// posix.resolve of an absolute path: '/' and the normalized segments, no trailing '/'.
+fn resolve_abs(p: str) -> String ! alloc
+  requires len(p) <= 4000000
+  ensures len(result) <= len(p) + 1
+{
+  let mut lo: [i64] = alloc(0, 0);
+  let mut hi: [i64] = alloc(0, 0);
+  norm_spans(p, false, inout lo, inout hi);
+  let out: String = string_from("/");
+  return push_spans(move out, p, lo, hi);
+}
+
+
+// ------------------------------------------------------------------ readHistory / recordHistory / isFailedRelease
+// readHistory: the file value is used only when `entries` and `failed` are both arrays.
+pub fn history_source(has_value: bool, entries_array: bool, failed_array: bool) -> HistSource
+  ensures result == HistSource::Read ==> has_value && entries_array && failed_array
+{
+  if has_value && entries_array && failed_array { return HistSource::Read; }
+  return HistSource::Fresh;
+}
+
+// recordHistory filter: the new entry replaces an old row of the same id (a new entry without an id replaces none).
+// An empty new id counts as absent (`!entry.id`).
+fn replaced(entries: Vec<HEntry>, i: usize, entry_id: Option<String>) -> bool
+  requires i < len(entries)
+{
+  match entry_id {
+    Some(id) => {
+      if len(view(id)) == 0 { return false; }
+      match vec_get::<HEntry>(entries, i).id {
+        Some(x) => { return string_eq(x, view(id)); },
+        None => { return false; },
+      }
+    },
+    None => { return false; },
+  }
+}
+
+// recordHistory: old rows to keep (same id as the new entry dropped, last HISTORY_KEEP - 1 rows) and whether the
+// failed row (0 or 1 rows in `new_failed`) is added (no row with the same release and build yet).
+pub fn history_plan(entries: Vec<HEntry>, entry_id: Option<String>, failed: Vec<Failed>, new_failed: Vec<Failed>) -> HistPlan ! alloc
+  requires len(entries) <= 1000000 && len(failed) <= 1000000 && len(new_failed) <= 1
+{
+  let mut kept: usize = 0;
+  let mut i: usize = 0;
+  while i < len(entries)
+    invariant i <= len(entries) && kept <= i
+    decreases len(entries) - i
+  {
+    if !replaced(entries, i, entry_id) { kept = kept + 1; }
+    i = i + 1;
+  }
+  let mut skip: usize = 0;
+  if kept > keep_old() { skip = kept - keep_old(); }
+  let mut keep: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout keep, i64(kept - skip));
+  let mut seen: usize = 0;
+  i = 0;
+  while i < len(entries)
+    invariant i <= len(entries) && seen <= i && len(keep) <= i
+    decreases len(entries) - i
+  {
+    if !replaced(entries, i, entry_id) {
+      if seen >= skip { keep = vec_push::<usize>(move keep, i); }
+      seen = seen + 1;
+    }
+    i = i + 1;
+  }
+  let mut add_failed: bool = false;
+  if len(new_failed) == 1 {
+    let mut dup: bool = false;
+    let mut k: usize = 0;
+    while k < len(failed)
+      invariant k <= len(failed)
+      decreases len(failed) - k
+    {
+      if vec_get::<Failed>(failed, k).release == vec_get::<Failed>(new_failed, 0).release
+        && string_eq(vec_get::<Failed>(failed, k).build, vec_get::<Failed>(new_failed, 0).build)
+      { dup = true; break; }
+      k = k + 1;
+    }
+    add_failed = !dup;
+  }
+  return HistPlan { keep: move keep, add_failed: add_failed };
+}
+
+// isFailedRelease: first failed row of that release (and build, when given).
+pub fn failed_release(failed: Vec<Failed>, release: i64, build: Option<String>) -> Option<usize>
+  requires len(failed) <= 1000000
+{
+  let mut i: usize = 0;
+  while i < len(failed)
+    invariant i <= len(failed)
+    decreases len(failed) - i
+  {
+    if vec_get::<Failed>(failed, i).release == release {
+      match build {
+        Some(b) => { if string_eq(vec_get::<Failed>(failed, i).build, view(b)) { return Some(i); } },
+        None => { return Some(i); },
+      }
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// describeUpdateState: last history row and whether a journal is still open.
+pub fn describe_pick(entries: usize, journal: JState) -> Describe
+{
+  let mut last: Option<usize> = None;
+  if entries > 0 { last = Some(entries - 1); }
+  match journal {
+    JState::Open => { return Describe { last: last, unfinished: true }; },
+    JState::Absent => { return Describe { last: last, unfinished: false }; },
+    JState::Settled => { return Describe { last: last, unfinished: false }; },
+  }
+}
+
+// shq: single-quoted for a shell; an inner `'` becomes `'\''` (runs between quotes are copied whole).
+pub fn shq(s: str) -> String ! alloc
+  requires len(s) <= 1000000
+  ensures len(result) <= 4 * len(s) + 2
+{
+  let mut out: String = string_from("'");
+  let mut run: usize = 0;
+  let mut i: usize = 0;
+  while i < len(s)
+    invariant i <= len(s) && run <= i && len(out) + (i - run) <= 1 + 4 * i
+    decreases len(s) - i
+  {
+    if s[i] == 39 {
+      if is_char_boundary(s, i64(run)) && is_char_boundary(s, i64(i)) { out = string_push_str(move out, subview(s, i64(run), i64(i))); }
+      out = string_push_str(move out, "'\\''");
+      run = i + 1;
+    }
+    i = i + 1;
+  }
+  if is_char_boundary(s, i64(run)) { out = string_push_str(move out, subview(s, i64(run), i64(len(s)))); }
+  out = string_push_str(move out, "'");
+  return move out;
+}
+
+// The recover command text of an open journal.
+pub fn recover_text(data_dir: str) -> String ! alloc
+  requires len(data_dir) <= 1000000
+{
+  let mut out: String = string_from("lair host update recover --data-dir=");
+  let q: String = shq(data_dir);
+  out = string_push_str(move out, view(q));
+  return move out;
+}
+
+// ------------------------------------------------------------------ flags
+fn is_absolute(t: str) -> bool
+{
+  return len(t) > 0 && t[0] == 47;
+}
+
+// requireDataDir: a non-blank absolute path, trimmed. No flag, `true` or blank text is refused.
+pub fn data_dir_flag(v: FlagVal) -> FlagOut ! alloc
+{
+  match v {
+    FlagVal::Text(t) => {
+      let tr: ref str = trimmed(view(t));
+      if len(tr) == 0 || !is_absolute(view(t)) { return FlagOut::Bad; }
+      return FlagOut::Given(string_from(tr));
+    },
+    FlagVal::Absent => { return FlagOut::Bad; },
+    FlagVal::True => { return FlagOut::Bad; },
+  }
+}
+
+// feedFlag: absent stays absent; `true` or blank text is refused; else the trimmed text.
+pub fn feed_flag(v: FlagVal) -> FlagOut ! alloc
+{
+  match v {
+    FlagVal::Absent => { return FlagOut::Absent; },
+    FlagVal::True => { return FlagOut::Bad; },
+    FlagVal::Text(t) => {
+      let tr: ref str = trimmed(view(t));
+      if len(tr) == 0 { return FlagOut::Bad; }
+      return FlagOut::Given(string_from(tr));
+    },
+  }
+}
+
+// absoluteFlag: absent stays absent; `true` or a relative path is refused; else the resolved path.
+// A path longer than 4,000,000 bytes is refused (KD-TV3: far above any argv limit).
+pub fn absolute_flag(v: FlagVal) -> FlagOut ! alloc
+{
+  match v {
+    FlagVal::Absent => { return FlagOut::Absent; },
+    FlagVal::True => { return FlagOut::Bad; },
+    FlagVal::Text(t) => {
+      if len(t) > 4000000 || !is_absolute(view(t)) { return FlagOut::Bad; }
+      return FlagOut::Given(resolve_abs(view(t)));
+    },
+  }
+}
+
+// ------------------------------------------------------------------ check / settle / stuck / supplement / dispatch
+// cmdCheck message pick.
+pub fn check_message(has_asset: bool, key_listed: bool, failed: bool) -> CheckMsg
+{
+  if !has_asset {
+    if key_listed { return CheckMsg::Latest; }
+    return CheckMsg::NoAsset;
+  }
+  if failed { return CheckMsg::Skipped; }
+  return CheckMsg::Newer;
+}
+
+// settle: the journal phase of a result and which release folders the prune keeps.
+pub fn settle_pick(result: Res) -> SettlePick
+{
+  match result {
+    Res::Healthy => { return SettlePick { phase: Phase::Healthy, prune: Prune::ToAndFrom }; },
+    Res::Switched => { return SettlePick { phase: Phase::Switched, prune: Prune::Skip }; },
+    Res::RolledBack => { return SettlePick { phase: Phase::RolledBack, prune: Prune::FromOnly }; },
+    Res::Stuck => { return SettlePick { phase: Phase::Stuck, prune: Prune::Skip }; },
+    Res::Aborted => { return SettlePick { phase: Phase::Aborted, prune: Prune::Skip }; },
+  }
+}
+
+// reason.slice(0, 200) in UTF-16 units. A cut inside a surrogate pair gives U+FFFD (KD-TV2).
+fn slice_200(text: str) -> String ! alloc
+  requires len(text) <= 1000000
+  ensures len(result) <= len(text) + 3
+{
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off + 1
+    decreases len(text) - off
+  {
+    if used == 200 { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == 200 { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  return move out;
+}
+
+// stuck: whether the journal has a backup, whether the service was left running, and the failed-row reason.
+pub fn stuck_pick(has_backup: bool, left: bool, reason: str) -> StuckPick ! alloc
+  requires len(reason) <= 1000000
+{
+  let mut backup: Backup = Backup::Missing;
+  if has_backup { backup = Backup::Recorded; }
+  let mut service: Service = Service::Stopped;
+  if left { service = Service::Left; }
+  return StuckPick { backup: backup, service: service, failed_reason: slice_200(reason) };
+}
+
+// supplementHistory test: a settled journal phase with no history row of that id (or an id-less legacy row of the
+// same release and build from `started_at` on) is added; only a rolled-back one also adds the failed row.
+pub fn supplement(phase: Phase, id: str, to_release: i64, to_build: str, started_at: str, entries: Vec<HEntry>) -> Supplement
+  requires len(entries) <= 1000000
+{
+  let mut settled: bool = false;
+  match phase {
+    Phase::Healthy => { settled = true; },
+    Phase::Switched => { settled = true; },
+    Phase::RolledBack => { settled = true; },
+    Phase::Aborted => { settled = true; },
+    Phase::Prepared => {},
+    Phase::Draining => {},
+    Phase::BackedUp => {},
+    Phase::Restarting => {},
+    Phase::Stuck => {},
+  }
+  if !settled { return Supplement::Skip; }
+  let mut i: usize = 0;
+  while i < len(entries)
+    invariant i <= len(entries)
+    decreases len(entries) - i
+  {
+    let mut same: bool = false;
+    match vec_get::<HEntry>(entries, i).id {
+      Some(x) => { same = string_eq(x, id); },
+      None => {
+        same = vec_get::<HEntry>(entries, i).to_release == to_release
+          && string_eq(vec_get::<HEntry>(entries, i).to_build, to_build)
+          && str_cmp(vec_get::<HEntry>(entries, i).at, started_at) >= 0;
+      },
+    }
+    if same { return Supplement::Skip; }
+    i = i + 1;
+  }
+  match phase {
+    Phase::RolledBack => { return Supplement::AddFailed; },
+    Phase::Healthy => { return Supplement::Add; },
+    Phase::Switched => { return Supplement::Add; },
+    Phase::Aborted => { return Supplement::Add; },
+    Phase::Prepared => { return Supplement::Skip; },
+    Phase::Draining => { return Supplement::Skip; },
+    Phase::BackedUp => { return Supplement::Skip; },
+    Phase::Restarting => { return Supplement::Skip; },
+    Phase::Stuck => { return Supplement::Skip; },
+  }
+}
+
+// cmdUpdate subcommand pick.
+pub fn subcommand(s: Option<String>) -> Sub
+{
+  match s {
+    Some(x) => {
+      if string_eq(x, "check") { return Sub::Check; }
+      if string_eq(x, "apply") { return Sub::Apply; }
+      if string_eq(x, "recover") { return Sub::Recover; }
+      return Sub::Usage;
+    },
+    None => { return Sub::Usage; },
+  }
+}
