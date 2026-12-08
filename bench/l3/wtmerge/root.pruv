@@ -1,0 +1,305 @@
+// LMAP-UX: Lair src/backend/worktrees.ts (8abc683d7): merge entry gates, merge result, merged list cut, step planned cut,
+// recovery text cut, reconcile stage table, settleMerging and recheck verdicts. Hand Rust is hand/wtmerge.rs, same functions in
+// the same order. trim_start / trim_end / js_space are copied from bench/l3/gitstatus (UH / US), KD-4 (ASCII white space only).
+
+pub enum Gate { Go(message: String), Changed, Unresolved, NoChange, MessageNeeded }
+pub enum Finish { Recovery, Conflict(count: usize), Failed, NoChange, Merged }
+pub struct Merged { source_oid: String, result_oid: String, squash: bool, at: String }
+pub enum Kind { Worktree, Copy }
+pub enum Stage { Creating, Ready, Preparing, Merging, Removed, Broken, SetupFailed, RecoveryNeeded }
+pub struct Rec { kind: Kind, stage: Stage, dir_present: bool, registered: Option<bool>, link_lost: bool, port_overlaps: bool }
+pub enum Why { CopyInterrupted, FolderMissing, CreateUnverified, CreateNotMade, CreateInterrupted }
+pub enum Next { Keep, Revive(drop_port: bool), Ready, Broken(why: Why), SetupFailed, Settle }
+pub enum Settle { NoStep, Leftover, CheckFailed, Ready, Landed, Moved }
+pub enum Recheck { NoRecord, Leftover, Before, Landed, SquashLanded, Moved }
+
+fn own(w: str) -> String ! alloc
+  ensures len(result) == len(w)
+{ return string_from(w); }
+
+// ---------------------------------------------------------------- copied from bench/l3/gitstatus
+fn js_space(c: i64) -> bool
+{
+  return c == 32 || (c >= 9 && c <= 13);
+}
+
+fn trim_start(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, from)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+{
+  let mut i: i64 = from;
+  while i < to && js_space(raw[i])
+    invariant from <= i && i <= to && is_char_boundary(raw, i)
+    decreases to - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+fn trim_end(raw: str, from: i64, to: i64) -> i64
+  requires 0 <= from && from <= to && to <= len(raw) && is_char_boundary(raw, to)
+  ensures from <= result && result <= to
+  ensures is_char_boundary(raw, result)
+{
+  let mut i: i64 = to;
+  while i > from && js_space(raw[i - 1])
+    invariant from <= i && i <= to && is_char_boundary(raw, i)
+    decreases i - from
+  {
+    i = i - 1;
+  }
+  return i;
+}
+
+// ---------------------------------------------------------------- UTF-16 unit cut
+// UTF-16 units a char whose first byte is c adds (continuation bytes add none)
+fn unit_of(c: i64) -> i64
+{
+  if c >= 240 { return 2; }
+  if c >= 128 && c < 192 { return 0; }
+  return 1;
+}
+
+// the largest char boundary r in from..to with units(t[from..r]) <= max; units never exceed bytes, so a short range is whole (KD-8: an astral char that would straddle the cut is dropped, Lair keeps a lone surrogate)
+fn cut_units(t: str, from: i64, to: i64, max: i64) -> i64
+  requires 0 <= max && max <= 100000 && 0 <= from && from <= to && to <= len(t) && len(t) <= 1073741824 && is_char_boundary(t, from) && is_char_boundary(t, to)
+  ensures from <= result && result <= to && is_char_boundary(t, result)
+{
+  if to - from <= max {
+    return to;
+  }
+  let mut cut: i64 = from;
+  let mut units: i64 = 0;
+  let mut i: i64 = from;
+  while i < to
+    invariant from <= cut && cut <= i && i <= to && is_char_boundary(t, cut) && 0 <= units && units <= max + 2 && units <= 2 * (i - from)
+    decreases to - i
+  {
+    if is_char_boundary(t, i) {
+      if units > max {
+        return cut;
+      }
+      cut = i;
+    }
+    units = units + unit_of(t[i]);
+    i = i + 1;
+  }
+  if units <= max {
+    return to;
+  }
+  return cut;
+}
+
+// ---------------------------------------------------------------- merge gates
+// worktrees.ts:656-665: trimmed message (empty, over 4000 units or with a NUL needs a message), then head / unresolved / nothing-to-merge.
+pub fn merge_gate(message: str, head_same: bool, unresolved: bool, dirty: usize, ancestor: bool) -> Gate ! alloc
+  requires len(message) <= 1073741824
+{
+  let n: i64 = len(message);
+  let a: i64 = trim_start(message, 0, n);
+  let b: i64 = trim_end(message, a, n);
+  if b == a || cut_units(message, a, b, 4000) != b || find_byte(message, 0, a, b) != b {
+    return Gate::MessageNeeded;
+  }
+  if !head_same {
+    return Gate::Changed;
+  }
+  if unresolved {
+    return Gate::Unresolved;
+  }
+  if dirty == 0 && ancestor {
+    return Gate::NoChange;
+  }
+  return Gate::Go(own(subview(message, a, b)));
+}
+
+// worktrees.ts:700-735: failure -> recovery / conflict / failed; success with no new HEAD -> no change; else merged
+pub fn merge_finish(failed: bool, conflicts: usize, undone: bool, result_oid: Option<String>, source_head: str) -> Finish
+{
+  if failed {
+    if !undone {
+      return Finish::Recovery;
+    }
+    if conflicts > 0 {
+      return Finish::Conflict(conflicts);
+    }
+    return Finish::Failed;
+  }
+  match result_oid {
+    Some(oid) => {
+      if string_eq(oid, source_head) {
+        return Finish::NoChange;
+      }
+      return Finish::Merged;
+    },
+    None => { return Finish::NoChange; }
+  }
+}
+
+// `oid.slice(0, 7)` (worktrees.ts:732 / 742 and recheck)
+pub fn oid7(oid: str) -> String ! alloc
+  requires len(oid) <= 1073741824
+{
+  return own(subview(oid, 0, cut_units(oid, 0, len(oid), 7)));
+}
+
+// worktrees.ts:731 / 757 / 783-790: `[...merged, add].slice(-100)`
+pub fn merged_list(take prev: Vec<Merged>, take add: Merged) -> Vec<Merged> ! alloc
+  requires len(prev) <= 1000000
+{
+  let mut out: Vec<Merged> = move prev;
+  out = vec_push::<Merged>(move out, move add);
+  let total: i64 = len(out);
+  if total > 100 {
+    vec_drain::<Merged>(inout out, 0, total - 100);
+  }
+  return move out;
+}
+
+// worktrees.ts:693: planned paths are kept in the step record only when there are at most 500
+pub fn step_planned(take planned: Vec<String>) -> Option<Vec<String>> ! alloc
+{
+  if len(planned) <= 500 {
+    return Some(move planned);
+  }
+  return None;
+}
+
+// worktrees.ts:741-744: `${why.trim()} ${hint}`.slice(0, 1900)
+pub fn recovery_text(why: str, hint: str) -> String ! alloc
+  requires len(why) <= 1048576 && len(hint) <= 1048576
+{
+  let n: i64 = len(why);
+  let a: i64 = trim_start(why, 0, n);
+  let b: i64 = trim_end(why, a, n);
+  let mut out: String = string_new();
+  out = string_push_str(move out, subview(why, a, b));
+  out = string_push_char(move out, 32);
+  out = string_push_str(move out, hint);
+  let at: i64 = cut_units(string_to_str(out), 0, len(out), 1900);
+  return string_truncate(move out, at);
+}
+
+// ---------------------------------------------------------------- reconcile / settle / recheck
+fn is_removed(s: Stage) -> bool
+{
+  return match s { Stage::Removed => true, _ => false };
+}
+
+fn live(s: Stage) -> bool
+{
+  return match s { Stage::Creating => true, Stage::Ready => true, Stage::Preparing => true, Stage::Merging => true, _ => false };
+}
+
+// worktrees.ts:535-582: the verdict for one record (facts the host read: folder, registration, port overlap, linked sessions)
+pub fn reconcile_step(rec: ref Rec) -> Next
+{
+  if rec.kind == Kind::Worktree && is_removed(rec.stage) {
+    if !rec.dir_present {
+      return Next::Keep;
+    }
+    match rec.registered {
+      Some(r) => {
+        if r {
+          return Next::Revive(rec.port_overlaps);
+        }
+      },
+      None => {}
+    }
+    return Next::Keep;
+  }
+  if !live(rec.stage) {
+    return Next::Keep;
+  }
+  if rec.kind == Kind::Copy {
+    if rec.stage == Stage::Creating {
+      return Next::Broken(Why::CopyInterrupted);
+    }
+    if rec.stage == Stage::Ready && !rec.dir_present {
+      return Next::Broken(Why::FolderMissing);
+    }
+    return Next::Keep;
+  }
+  if rec.stage == Stage::Merging {
+    return Next::Settle;
+  }
+  if rec.stage == Stage::Preparing {
+    return Next::SetupFailed;
+  }
+  if rec.stage == Stage::Ready {
+    if !rec.dir_present {
+      return Next::Broken(Why::FolderMissing);
+    }
+    return Next::Keep;
+  }
+  match rec.registered {
+    None => { return Next::Broken(Why::CreateUnverified); },
+    Some(r) => {
+      if !r {
+        return Next::Broken(Why::CreateNotMade);
+      }
+    }
+  }
+  if rec.link_lost {
+    return Next::Broken(Why::CreateInterrupted);
+  }
+  return Next::Ready;
+}
+
+// worktrees.ts:747-765 settleMerging: a `None` fact means the host call threw (Lair's catch)
+pub fn settle_step(has_step: bool, leftover: Option<bool>, head_same: Option<bool>, has_head: bool, landed: Option<bool>) -> Settle
+{
+  if !has_step {
+    return Settle::NoStep;
+  }
+  match leftover {
+    None => { return Settle::CheckFailed; },
+    Some(l) => {
+      if l {
+        return Settle::Leftover;
+      }
+    }
+  }
+  match head_same {
+    None => { return Settle::CheckFailed; },
+    Some(s) => {
+      if s {
+        return Settle::Ready;
+      }
+    }
+  }
+  if has_head {
+    match landed {
+      None => { return Settle::CheckFailed; },
+      Some(l) => {
+        if l {
+          return Settle::Landed;
+        }
+      }
+    }
+  }
+  return Settle::Moved;
+}
+
+// worktrees.ts:767-795 recheck
+pub fn recheck_step(has_step: bool, leftover: bool, head_same: bool, has_head: bool, ancestor: bool, squash_landed: bool) -> Recheck
+{
+  if !has_step {
+    return Recheck::NoRecord;
+  }
+  if leftover {
+    return Recheck::Leftover;
+  }
+  if head_same {
+    return Recheck::Before;
+  }
+  if has_head && ancestor {
+    return Recheck::Landed;
+  }
+  if has_head && squash_landed {
+    return Recheck::SquashLanded;
+  }
+  return Recheck::Moved;
+}
