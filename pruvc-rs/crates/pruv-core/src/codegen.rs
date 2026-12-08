@@ -6295,7 +6295,9 @@ pruv_hi <= (pruv_b.len() as i128) && \
                     Expr::StrLit(l) if l.empty => "&[]".to_string(),
                     Expr::StrLit(l) => lit_str(&l.value),
                     // a `str` parameter or a view local is already `&str` (an `inout` `str` is rejected earlier)
-                    Expr::Var(v) if self.refs.contains(&v.name) || self.params.contains(&v.name) => v.name.clone(),
+                    // GAPFIX-14a: a `take` String parameter is owned, so it is borrowed like a local (`l.push(&t)`)
+                    Expr::Var(v) if self.refs.contains(&v.name) || (self.params.contains(&v.name)
+                        && !(self.take_params.contains(&v.name) && self.vars.get(&v.name).is_some_and(|t| t == "string"))) => v.name.clone(),
                     // an owned `String` local or field is borrowed, as hand `parts.push(&head)`
                     a @ Expr::Var(_) => format!("&{}", self.e(a)?),
                     a @ Expr::FieldAccess(_) if !self.is_ref_value(a) => format!("&{}", self.e(a)?),

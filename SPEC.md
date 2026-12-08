@@ -960,7 +960,8 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   [element field view while the Vec grows](tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv) and a
   [moved field read by its own append](tests/must_reject/g14a_mr3_push_self_field.pruv). Other view positions (such as an
   `Option<ref str>` payload) still ask for a `str` (`type/type_mismatch`, [Option payload](tests/spec/g14a_s1_option_payload.pruv)); a `take` String parameter is
-  read as `&a` ([runtime](tests/runtime/g14a_1c_audit_views.pruv)).
+  read as `&a` ([runtime](tests/runtime/g14a_1c_audit_views.pruv)), also when pushed to a `Vec<ref str>` (hand `l.push(&t)`,
+  [runtime](tests/runtime/g14a_2d_audit2.pruv)).
 - R-6d-4 **Host records (LG1-2 G3).** A top-level item `trusted rust struct Name { f: T, .. } = "::crate::Path";`
   declares a record whose Rust type is owned by a `--rust-extern` crate (or `::std`, as for fn paths). Field types are limited to `bool`,
   `i8`..`i64`, `u8`..`u64`, `f64` (P18a-2), `Option<f64>` (P18a-3, R-6z1-7), `String` and `Vec<i64>`; type parameters and invariants are rejected
@@ -2336,7 +2337,8 @@ fn tree_count(t: Tree) -> i64
   owned collections must name the allocator in the symbol version (as `_v1` does) and give the free function with
   the value. Borrowed views lower to `{ ptr, i64 }` on LLVM (R-6g9-1) and borrowing structs (R-6g-11) to an
   aggregate whose `ref` fields are that pair (R-6g9-2); neither crosses a host entry (`type/borrow_signature`),
-  except the `ref str` / `ref [u8]` entry result of R-6f-7 (Rust and LLVM).
+  except the `ref str` / `ref [u8]` / `ref [u16]` entry result of R-6f-7 (Rust and LLVM) and the read `ref S` entry
+  parameter of R-6g9-21 (Rust `&S`; LLVM bindings `&S` in the element layout; raw "c" `codegen/unsupported_type`).
   Tests: [accept LLVM tree](tests/spec/r6e_21_llvm_tree.pruv),
   [reject host entry](tests/spec/r6e_21_host_entry.pruv); measurements and the test table in
   [L3_LB3](docs/L3_LB3.md).
@@ -3056,8 +3058,8 @@ borrowed value is live.
     struct, and (borrowing struct only) a read parameter, a `let mut` local, an `inout` parameter (R-6g9-6) or a
     variant field of a borrowing enum (R-6g9-17).
     Anywhere else (`let mut` of a `ref` type, a parameter declared `ref`, `inout` of a `ref` type, `take`,
-    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the Rust
-    `ref str` / `ref [u8]` result of R-6f-7) or `par` argument) is `type/borrow_signature`.
+    an enum payload except under R-6g9-17, a `Vec`/`Option`/map element or generic argument except the `Vec<B>` positions of R-6g9-18, a generic function, a host entry (except the
+    `ref str` / `ref [u8]` / `ref [u16]` result of R-6f-7 and the read `ref S` parameter of R-6g9-21) or `par` argument) is `type/borrow_signature`.
   - *Results.* A function whose result is `ref T` or a borrowing struct writes `-> T from(p1, .., pn)` (`from` is
     contextual), naming at least one parameter, each at most once; each `pi` is a `[u8]` / `str` parameter (read or `inout`) or a
     borrowing-struct read parameter. A missing or bad `from` list is `type/borrow_signature`, and so is an `ensures`
@@ -3961,11 +3963,13 @@ borrowed value is live.
   [buffer push](tests/must_reject/sdl17_ref_local_buf_push.pruv), [runtime](tests/runtime/sdl17_ref_local_buf.pruv)).
   GAPFIX-14a S4a (2026-12-08): a root `pub` non-generic host entry may take a read `ref S` parameter too, plain or
   owned record (hand `pub fn plan(facts: &SlotFacts, n: i64) -> i64`): Rust body, wrapper and the `--rust-bindings`
-  LLVM wrapper take `&S` (`&pruv_elements::S` in the bindings); the LLVM raw ABI passes the record as for `c: S`.
+  LLVM wrapper take `&S` (`&pruv_elements::S` in the bindings for a record with owned fields, `&S` for a record of
+  scalars, f64 included); the LLVM raw ABI passes the record as for `c: S`.
   `inout` / `take` stay `type/borrow_signature`, and `raw_entries` "c" has no borrowed record form
   (`codegen/unsupported_type`). Tests: [entry accept](tests/spec/g14a_s2c_entry_ref_plain.pruv),
   [runtime, plain and owned records, both backends](tests/runtime/g14a_2c_entry_ref_record.pruv),
-  [entry inout](tests/spec/g14a_s2c_entry_ref_inout.pruv), [raw "c"](tests/spec/g14a_s2c_entry_ref_raw_c.pruv).
+  [entry inout](tests/spec/g14a_s2c_entry_ref_inout.pruv), [raw "c"](tests/spec/g14a_s2c_entry_ref_raw_c.pruv),
+  [scalar and f64 records, both backends](tests/runtime/g14a_2d_audit2.pruv).
 - R-6g9-22 **Borrowed text keys.** A non-generic function may declare a local
   `HashMap<ref str, V>` with scalar values or a `HashSet<ref str>`.
   - **Operations.** Construct an empty table, reassign a map with
@@ -6402,7 +6406,8 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   is not a bare literal fixes the type and the other arm is checked against it (`type/type_mismatch`). The result
   type is an integer, `bool`, `char`, a non-borrowing struct or enum, an `Option`/`Result` of these, a tuple, an array,
   a `String`/`str`, a collection, an extended struct or a type parameter (P9a-8: every type argument is a value,
-  R-6p, and each application is proved and compiled with its own type). A fixed array, a view, a borrowing struct,
+  R-6p, and each application is proved and compiled with its own type). A fixed array, a view (except the `ref str` /
+  `ref [u8]` / `ref [u16]` view `if` of R-6w-9), a borrowing struct,
   a handle and a `Result` with a `String` error are `type/value_branch_type` (a `unit` value `if` is `type/unit_let` or
   `type/return_type` earlier) (R-6r-5: a `Result<(), E>` is a value). For an owned type (arrays,
   strings, collections, extended structs and tuples with an owned component) every arm is a new value: a call (not one whose
@@ -6511,8 +6516,11 @@ return match s { Shape::Circle(r) => { 3 * r * r }, Shape::Empty => 0 };
   [root write while live](tests/spec/g14a_s2a_view_if_write_live.pruv),
   [temporary arm](tests/spec/g14a_s2a_view_if_temp_arm.pruv), [temporary arm, must_reject](tests/must_reject/g14a_mr10_value_if_temp_arm.pruv),
   [`ref S` arms](tests/spec/g14a_s2a_view_if_ref_struct.pruv), [argument position](tests/spec/g14a_s2a_view_if_param_pos.pruv).
-  An arm that does not type-check keeps its own code ([unknown function](tests/spec/g14a_s2a_view_if_unknown_fn.pruv));
-  arms of a `vec_get::<String>` element view and a literal join ([runtime](tests/runtime/g14a_1c_audit_views.pruv)).
+  An arm that does not type-check keeps its own code ([unknown function](tests/spec/g14a_s2a_view_if_unknown_fn.pruv),
+  [`string_from(false)`, `type/type_mismatch`](tests/spec/g14a_s2a_view_if_bad_arg.pruv));
+  arms of a `vec_get::<String>` element view and a literal join ([runtime](tests/runtime/g14a_1c_audit_views.pruv));
+  a `[u8]` view `if` of a `vec_get::<ref [u8]>` element and a parameter, an arm condition that allocates, and a local
+  named `vif` ([runtime, both backends](tests/runtime/g14a_2d_audit2.pruv)).
 
 ## 6x. Methods (P9b)
 ```

@@ -1687,6 +1687,9 @@ unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: im
                 } else if f.borrowed_result && f.borrow_from.as_ref().is_some_and(|from| from.contains(&p.name)) && rust_ty(&p.ty, true).starts_with('&') {
                     // GAPFIX-2 (R-6f-7): a `from` parameter of a borrowed view result keeps the result's lifetime
                     format!("{}: &'a {}", p.name, &rust_ty(&p.ty, true)[1..])
+                } else if p.by_ref && !rust_ty(&p.ty, true).starts_with('&') {
+                    // GAPFIX-14a S4a: a read `ref S` entry parameter of a scalar record is `&S` (the body reads fields)
+                    format!("{}: &{}", p.name, rust_ty(&p.ty, true))
                 } else {
                     format!("{}: {}", p.name, rust_ty(&p.ty, true))
                 }

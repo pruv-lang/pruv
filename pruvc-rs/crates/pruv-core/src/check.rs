@@ -7484,6 +7484,9 @@ impl Checker {
             // only a well-typed temporary is reported as one (an unknown function, a bad argument keeps its own code)
             if r.as_ref().is_err_and(|err| matches!(err.code.as_str(), "borrow_signature" | "type_mismatch"))
                 && matches!(arm, Expr::Call(x) if x.name != "subview" && !ValueIf::matches(x)) && self.fresh_arm(arm) {
+                // a call whose own arguments do not type-check (`string_from(false)`) keeps that error
+                let mut alone = arm.clone();
+                self.expr(&mut alone, scope, false)?;
                 return Err(terr(arm.line(), arm.col(), "borrow_signature",
                     "an arm of a view value `if` is a temporary with no place to borrow",
                     "bind the value to a local first and borrow the local"));

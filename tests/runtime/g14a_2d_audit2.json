@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "alloc_balance": true, "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["13313", "6 2.5"], "gen_contains": ["pub fn read(p: &P) -> i64"], "gen_absent": ["l.push(t)", "pruv_v: &str = t;"]}

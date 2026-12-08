@@ -7785,7 +7785,8 @@ impl<'a> FnGen<'a> {
         let end = self.label("vend");
         self.condbr(&cond.a, &then, &els)?;
         let scalar = matches!(kind, Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1);
-        let slot = if scalar { None } else { Some(self.new_slot("vif", &ty)?) };
+        // `vif.value` is no user name (a user array `vif` would pick its resizable slot shape)
+        let slot = if scalar { None } else { Some(self.new_slot("vif.value", &ty)?) };
         let mut incoming = Vec::new();
         let mut arms = Vec::new();
         for (label, arm) in [(&then, &x.args[1]), (&els, &x.args[2])] {
@@ -10629,22 +10630,28 @@ impl<'a> FnGen<'a> {
         let els = self.label("velse");
         let end = self.label("vend");
         self.condbr(&cond.a, &then, &els)?;
-        let slot = self.new_slot("vif", &ty)?;
+        // `vif.view` is no user name (a user array `vif` would pick its resizable slot shape)
+        let slot = self.new_slot("vif.view", &ty)?;
         let mut arms = Vec::new();
         for (label, arm) in [(&then, &x.args[1]), (&els, &x.args[2])] {
             self.place(label);
+            // temporaries of a nested arm condition are released inside the arm, before the join
+            self.begin_temps();
             let v = self.ev_view_if(arm)?;
             self.store(&slot, &v)?;
+            self.end_temps()?;
             arms.push(v);
             self.br(&end)?;
         }
         self.place(&end);
         let mut v = self.load(&slot)?;
-        // a `str` view is bytes whatever layout tag its arm carried (a literal, a String place, a `vec_get` element)
-        if ty != STR && arms[0].layout != arms[1].layout {
+        // a `str` / `[u8]` / `[u16]` view has a declared element size whatever layout tag its arm carried (a
+        // literal, a parameter, a String place, a `vec_get` element)
+        let declared = declared_buffer_size(&Some(ty.to_string())).is_some();
+        if !declared && arms[0].layout != arms[1].layout {
             return Err("llvmgen: view if arms with different array layouts".into());
         }
-        v.layout = if ty == STR { "i8" } else { arms[0].layout };
+        v.layout = if declared && ty != ARRAY_U16 { "i8" } else { arms[0].layout };
         v.rng = arms[0].rng.zip(arms[1].rng).map(|(a, b)| (a.0.min(b.0), a.1.max(b.1)));
         if v.ty.is_none() {
             v.ty = arms[0].ty.clone();
@@ -14610,6 +14617,7 @@ pub(crate) fn float_param_type(p: &Param) -> String {
         return format!("&{mode}[{elem}]");
     }
     if p.mode_pos.is_some() { return format!("&mut {}", p.ty); }
+    if p.by_ref { return format!("&{}", p.ty); } // GAPFIX-14a S4a: a read `ref S` record parameter
     match p.ty.as_str() {
         ARRAY_F64 => "&[f64]".into(),
         "str" => "&str".into(),
@@ -14651,7 +14659,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
                 internal.push(format!("ptr %a{i}"));
             } else {
                 rust_params.push(format!("a{i}: *const {ty}"));
-                args.push(format!("&a{i}"));
+                args.push(if p.by_ref { format!("a{i}") } else { format!("&a{i}") });
                 body.push_str(&format!("  %record{i} = load {lt}, ptr %a{i}\n"));
                 internal.push(format!("{lt} %record{i}"));
             }
