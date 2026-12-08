@@ -199,11 +199,18 @@ fn show_apply(r: &ApplyRes) -> String {
     format!("{}|#{},{},{},{}|{}|{}|{}", items.join(";"), r.counts[0], r.counts[1], r.counts[2], r.counts[3], r.undo as u8,
         lst(r.changed.iter().map(|x| hex(x)).collect()), lst(r.calls.iter().map(|x| hex(x)).collect()))
 }
-fn cut_text(name: &str, c_start: usize, c_end: usize, split: bool) -> String {
-    let mut t = name[c_start..c_end].to_string();
-    if split { t.push('\u{fffd}'); }
-    t
+// The cut as raw UTF-16 code units: a split pair keeps its high surrogate as the last unit (compared as units, not as text).
+fn cut_units(name: &str, c_start: usize, c_end: usize, split: bool) -> Vec<u16> {
+    let mut u: Vec<u16> = name[c_start..c_end].encode_utf16().collect();
+    if split {
+        let ch = name[c_end..].chars().next().unwrap();
+        let mut b = [0u16; 2];
+        ch.encode_utf16(&mut b);
+        u.push(b[0]);
+    }
+    u
 }
+fn units_hex(u: &[u16]) -> String { format!("x{}", u.iter().map(|x| format!("{x:04x}")).collect::<String>()) }
 
 macro_rules! run {
     ($n:expr, $call:expr, |$v:ident $(: $ty:ty)?| $format:expr) => {{
@@ -234,20 +241,23 @@ macro_rules! lane {
                 let picked = $conv::vec(pt.to_vec());
                 let maps = $api::turn_maps(bb(&ids), bb(&refs), bb(&picked));
                 let look = |o: Option<usize>| o.map_or("-".to_string(), |i| hex(&derived(local, "turn", &ids[i])));
+                // the index must be the FIRST source turn / delegation with that id (duplicates share one string, so the text alone cannot show it)
+                let first_in = |all: &[String], o: Option<usize>, id: &Option<String>| match o { None => true, Some(i) => id.as_ref().map_or(false, |x| all.iter().position(|y| y == x) == Some(i)) };
+                let mark = |s: String, ok: bool| if ok { s } else { format!("{s}!") };
                 let mut out_t: Vec<String> = Vec::new();
                 for (k, m) in maps.as_slice().iter().enumerate() {
                     let t = &turns[pt[k]];
-                    let mut auto = look(m.auto_of.ou());
+                    let mut auto = mark(look(m.auto_of.ou()), first_in(&ids, m.auto_of.ou(), &t.auto));
                     if m.drop_auto != (t.auto.is_some() && m.auto_of.ou().is_none()) { auto.push('!'); }
                     let list = |l: &Option<Vec<String>>| match l {
                         None => "-".to_string(),
                         Some(v) => {
                             let vv: Vec<String> = v.clone();
                             let r = $api::id_refs(bb(&del_ids), bb(&vv));
-                            lst(vv.iter().zip(r.as_slice().iter()).map(|(x, q)| hex(&if q.known { derived(local, "delegation", x) } else { x.clone() })).collect())
+                            lst(vv.iter().zip(r.as_slice().iter()).map(|(x, q)| hex(&if q.known { derived(local, "delegation", &del_ids[q.at]) } else { x.clone() })).collect())
                         }
                     };
-                    out_t.push([hex(&derived(local, "turn", &t.id)), look(m.plan_of.ou()), look(m.revise_of.ou()), auto, list(&t.deliv), list(&t.child)].join("^"));
+                    out_t.push([hex(&derived(local, "turn", &t.id)), mark(look(m.plan_of.ou()), first_in(&ids, m.plan_of.ou(), &t.plan)), mark(look(m.revise_of.ou()), first_in(&ids, m.revise_of.ou(), &t.revise)), auto, list(&t.deliv), list(&t.child)].join("^"));
                 }
                 let drefs = $conv::vec(dels.iter().map(|d| dref(d)).collect());
                 let picked_d = $conv::vec(pd.to_vec());
@@ -257,8 +267,9 @@ macro_rules! lane {
                     let d = &dels[m.at];
                     let tl = |o: Option<usize>| o.map_or("-".to_string(), |i| hex(&derived(local, "turn", &ids[i])));
                     let dl = |o: Option<usize>| o.map_or("-".to_string(), |i| hex(&derived(local, "delegation", &del_ids[i])));
-                    out_d.push([hex(&derived(local, "delegation", &d.id)), hex(&derived(local, "turn", &d.turn)), tl(m.delivered.ou()), tl(m.corrected.ou()),
-                        dl(m.retry_of.ou()), dl(m.followup_of.ou())].join("^"));
+                    out_d.push([hex(&derived(local, "delegation", &d.id)), hex(&derived(local, "turn", &d.turn)), mark(tl(m.delivered.ou()), first_in(&ids, m.delivered.ou(), &d.delivered)),
+                        mark(tl(m.corrected.ou()), first_in(&ids, m.corrected.ou(), &d.corrected)),
+                        mark(dl(m.retry_of.ou()), first_in(&del_ids, m.retry_of.ou(), &d.retry)), mark(dl(m.followup_of.ou()), first_in(&del_ids, m.followup_of.ou(), &d.followup))].join("^"));
                 }
                 format!("{}|{}", out_t.join(";"), out_d.join(";"))
             };
@@ -326,7 +337,7 @@ macro_rules! lane {
             // remapped (pane-sets.ts l81-93): name cut and layout text
             let remap = |set: &HSet, uniq: &[String], locals: &[Option<String>]| -> (String, String) {
                 let c = $api::name_cut(&set.name, NAME_MAX);
-                let name = cut_text(&set.name, c.start, c.end, c.split);
+                let name = units_hex(&cut_units(&set.name, c.start, c.end, c.split));
                 if !set.flat { return (name, "{\"panes\":5}".to_string()); }
                 let pv = $conv::vec(set.panes.iter().map(|q| rec::Pane { kind: pkind(q.0), session_id: $conv::option(q.1.clone().map(|x| $conv::text(x))) }).collect());
                 let srcs: Vec<String> = uniq.to_vec();
@@ -367,7 +378,10 @@ macro_rules! lane {
                         let c = $api::tag_name(&name, TAG_MAX);
                         if c.none || throws { "-".to_string() } else {
                             let col = if $disc!($api::tag_color(bb(&color))) == 0 { color.clone().unwrap() } else { "blue".to_string() };
-                            hex(&format!("T|{}|{}", cut_text(&name, c.start, c.end, c.split), col))
+                            let mut u: Vec<u16> = "T|".encode_utf16().collect();
+                            u.extend(cut_units(&name, c.start, c.end, c.split));
+                            u.extend(format!("|{col}").encode_utf16());
+                            units_hex(&u)
                         }
                     };
                     (out, 0, 0, 0)
@@ -448,10 +462,14 @@ macro_rules! lane {
                 "R" => {
                     let set = read_set(&mut p);
                     let locals = rows(&mut p, |p| (s(p), opt(p)));
-                    let uniq: Vec<String> = locals.iter().map(|l| l.0.clone()).collect();
-                    let vals: Vec<Option<String>> = locals.iter().map(|l| l.1.clone()).collect();
+                    // new Map(c.locals): first position of an id, last value (the host hands the distinct ids)
+                    let mut uniq: Vec<String> = Vec::new();
+                    let mut vals: Vec<Option<String>> = Vec::new();
+                    for l in &locals {
+                        match uniq.iter().position(|x| *x == l.0) { Some(i) => vals[i] = l.1.clone(), None => { uniq.push(l.0.clone()); vals.push(l.1.clone()); } }
+                    }
                     let (name, layout) = remap(&set, &uniq, &vals);
-                    (format!("{}|{}", hex(&name), hex(&layout)), 0, 0, 0)
+                    (format!("{}|{}", name, hex(&layout)), 0, 0, 0)
                 }
                 "L" => {
                     let a = read_apply(&mut p);
@@ -507,7 +525,7 @@ macro_rules! lane {
                             r.counts[2] += 1;
                             r.items.push(ItemRes { key: m.0.clone(), choice: "create".into(), local: Some(m.1.clone()), err: None });
                         }
-                        let imported: Vec<String> = if fail_import { Vec::new() } else { made.iter().map(|m| format!("{}/{}/{}", hex(&m.1), hex(&m.2), hex(&m.3))).collect() };
+                        let imported: Vec<String> = if fail_import { Vec::new() } else { made.iter().map(|m| format!("{}/{}/{}", hex(&m.1), m.2, hex(&m.3))).collect() };
                         format!("{}|{}", show_apply(&r), imported.join(";"))
                     })();
                     (out, 0, 0, 0)

@@ -297,6 +297,8 @@ def set_tokens(source, name, panes):
 def gen_panes(r):
     panes = None if r.random() < 0.1 else [pane_spec(r) for _ in range(r.choice([0, 1, 2, 4, 6]))]
     locs = [[s, r.choice(['L1', 'é', 'q"r', None])] for s in r.sample(['a', 'b', 'c', 'é'], r.choice([0, 1, 2, 3, 4]))]
+    if locs and r.random() < 0.25:
+        locs.append([r.choice(locs)[0], r.choice(['L1', 'é', 'q"r', None])])
     return {'k': 'R', 'name': r.choice(NAME_POOL), 'panes': panes, 'auto': r.random() < 0.3, 'locals': locs}
 
 
@@ -522,6 +524,7 @@ MUTANTS = {
     'del_retry_followup': ('fn del_retry(dels: HashMap<ref str, usize>, r: ref DelRef) -> Option<usize> {\n  match r.retry_of {', 'fn del_retry(dels: HashMap<ref str, usize>, r: ref DelRef) -> Option<usize> {\n  match r.followup_of {'),
     'del_followup_none': ('match r.followup_of {\n    Some(x) => { return map_get::<ref str, usize>(dels, x); },', 'match r.followup_of {\n    Some(_x) => { return None; },'),
     'del_delivered_none': ('match r.delivered {\n    Some(x) => { return map_get::<ref str, usize>(turns, x); },', 'match r.delivered {\n    Some(_x) => { return None; },'),
+    'id_ref_at': ('Some(at) => { out = vec_push::<IdRef>(move out, IdRef { known: true, at: at }); },', 'Some(at) => { out = vec_push::<IdRef>(move out, IdRef { known: true, at: at / 2 }); },'),
     'id_ref_unknown': ('IdRef { known: true, at: at }', 'IdRef { known: false, at: at }'),
     'text_record_and': ('has_result || vec_get::<TextRef>(rows, i).has_partial }', 'has_result && vec_get::<TextRef>(rows, i).has_partial }'),
     'text_record_partial': ('record: vec_get::<TextRef>(rows, i).has_result || vec_get::<TextRef>(rows, i).has_partial', 'record: vec_get::<TextRef>(rows, i).has_result'),

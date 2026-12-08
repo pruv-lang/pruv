@@ -24,6 +24,7 @@ const pn = await load('panes_ts.ts');
 const cases = JSON.parse(readFileSync(casesPath, 'utf8'));
 
 const hx = s => 'x' + Buffer.from(s, 'utf8').toString('hex');
+const hu = s => 'x' + Array.from({ length: s.length }, (_, i) => s.charCodeAt(i).toString(16).padStart(4, '0')).join('');
 const lst = xs => (xs.length ? xs.join(',') : '_');
 const opt = v => (v === undefined || v === null ? '-' : hx(String(v)));
 
@@ -70,7 +71,7 @@ function textsCase(c) {
 function tagCase(c) {
   const deps = { tagIdFor: (n, col) => { if (c.throws) throw new Error('x'); return `T|${n}|${col}`; } };
   const r = sx.tagFor(deps, c.tag === null ? undefined : { name: c.tag.name, ...(c.tag.color !== null ? { color: c.tag.color } : {}) });
-  return r === undefined ? '-' : hx(r);
+  return r === undefined ? '-' : hu(r);
 }
 
 function applyInput(c) {
@@ -142,7 +143,7 @@ const showLayout = rec => JSON.stringify(rec.layout);
 
 function remapCase(c) {
   const rec = pn.remapped({ name: c.name, layout: layoutOf(c.panes), ...(c.auto ? { auto: true } : {}) }, new Map(c.locals));
-  return hx(rec.name) + '|' + hx(showLayout(rec));
+  return hu(rec.name) + '|' + hx(showLayout(rec));
 }
 
 function setsCase(c) {
@@ -166,7 +167,7 @@ function setsCase(c) {
   input.manifest.paneSets = c.paneSets.map(s => ({ sourceId: s.sourceId, name: s.name, layout: layoutOf(s.panes), ...(s.auto ? { auto: true } : {}) }));
   ap.setPlan(c.outcomes);
   try { pn.applyPaneSets(input); } catch (e) { return 'ERR:' + e.message; }
-  return showApply(result, changed, ap.calls()) + '|' + imported.map(r => hx(r.id) + '/' + hx(r.name) + '/' + hx(showLayout(r))).join(';');
+  return showApply(result, changed, ap.calls()) + '|' + imported.map(r => hx(r.id) + '/' + hu(r.name) + '/' + hx(showLayout(r))).join(';');
 }
 
 function undoSetsCase(c) {

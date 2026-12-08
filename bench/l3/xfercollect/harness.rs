@@ -160,6 +160,14 @@ fn read_sessions(p: &mut Words) -> Vec<HSess> {
         HSess { id, parent, temp, busy, turns, dels, texts }
     })
 }
+// new Map(rows.map(s => [s.id, s])): first position of an id, last row
+fn dedupe_sessions(v: Vec<HSess>) -> Vec<HSess> {
+    let mut out: Vec<HSess> = Vec::new();
+    for x in v {
+        match out.iter().position(|y| y.id == x.id) { Some(i) => out[i] = x, None => out.push(x) }
+    }
+    out
+}
 fn utf16(s: &str) -> usize { s.encode_utf16().count() }
 fn join_hex(v: Vec<String>) -> String { lst(v.iter().map(|t| hex(t)).collect()) }
 
@@ -193,7 +201,7 @@ macro_rules! lane {
             match word(&mut p) {
                 "C" => {
                     let with_children = flag(&mut p);
-                    let sessions = read_sessions(&mut p);
+                    let sessions = dedupe_sessions(read_sessions(&mut p));
                     let picks = rows(&mut p, |p| s(p));
                     let out = (|| -> String {
                         let at: std::collections::HashMap<&str, usize> = sessions.iter().enumerate().map(|(i, x)| (x.id.as_str(), i)).collect();
@@ -212,7 +220,7 @@ macro_rules! lane {
                         let mut blobs: Vec<String> = Vec::new();
                         for (k, q) in placed.iter().enumerate() {
                             let x = &sessions[q.row];
-                            let parent = match (&x.parent, q.parent_at.ou()) { (Some(pid), Some(_)) => hex(pid), _ => "-".to_string() };
+                            let parent = match (&x.parent, q.parent_at.ou()) { (Some(_), Some(a)) => hex(&sessions[placed[a].row].id), _ => "-".to_string() };
                             let turns = $conv::vec(x.turns.iter().map(|t| rec::TurnS { id: $conv::text(t.id.clone()), status: tstatus(&t.status) }).collect());
                             let dels = $conv::vec(x.dels.iter().map(|d| rec::DelS { turn_id: $conv::text(d.turn_id.clone()), running: d.status == "running" }).collect());
                             let kept = $api::session_content(x.busy, bb(&turns), bb(&dels));
@@ -266,7 +274,7 @@ macro_rules! lane {
                         for src in &sources {
                             let mut uniq: Vec<&String> = Vec::new();
                             for f in &src.files { if !uniq.contains(&f) { uniq.push(f); } }
-                            let bytes: usize = uniq.iter().map(|f| blobs.iter().find(|b| &b.0 == *f).map_or(0, |b| b.1)).sum::<usize>() + src.json;
+                            let bytes: usize = uniq.iter().map(|f| blobs.iter().rev().find(|b| &b.0 == *f).map_or(0, |b| b.1)).sum::<usize>() + src.json;
                             let key = format!("session:{}", hex(&src.id));
                             let parent_key = src.parent.as_ref().map_or("-".to_string(), |x| hex(&format!("session:{x}")));
                             let head = format!("{}|{}|{}|{}|{}", key, bytes, src.turns.len(), parent_key, src.updated);
@@ -308,10 +316,10 @@ macro_rules! lane {
                         let mut picked: Vec<&(String, Vec<HPane>)> = Vec::new();
                         for id in &sel {
                             if !$api::safe_id(id) { return "ERR".to_string(); }
-                            match sets.iter().find(|x| &x.0 == id) { Some(x) => { if !picked.iter().any(|y| y.0 == x.0) { picked.push(x); } } None => return "ERR".to_string() }
+                            match sets.iter().rev().find(|x| &x.0 == id) { Some(x) => { if !picked.iter().any(|y| y.0 == x.0) { picked.push(x); } } None => return "ERR".to_string() }
                         }
                         let flat: Vec<&HPane> = picked.iter().flat_map(|x| x.1.iter()).collect();
-                        let known = |id: &str| known_ids.iter().any(|k| k.0 == id && !k.1);
+                        let known = |id: &str| known_ids.iter().rev().find(|k| k.0 == id).map_or(false, |k| !k.1);
                         let v: Vec<rec::Pane> = flat.iter().map(|q| rec::Pane { kind: pkind(q.kind), session_id: $conv::option(q.sid.clone().map(|x| $conv::text(x))),
                             known: q.sid.as_deref().map_or(false, |x| known(x)) }).collect();
                         let v = $conv::vec(v);

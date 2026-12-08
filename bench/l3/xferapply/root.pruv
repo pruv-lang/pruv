@@ -338,6 +338,7 @@ fn lead_len(b: i64) -> i64
 fn cut_run(text: str, start: i64, stop: i64, max_units: i64) -> Cut
   requires 0 <= start && start <= stop && stop <= len(text) && 0 <= max_units && max_units <= 1099511627775
   ensures result.start == start || result.none
+  ensures result.none || (start <= result.end && result.end <= stop)
 {
   let mut units: i64 = 0;
   let mut i: i64 = start;
@@ -368,7 +369,7 @@ fn cut_run(text: str, start: i64, stop: i64, max_units: i64) -> Cut
 
 // tagFor's name: trim, then the first max_units UTF-16 units; empty -> none.
 pub fn tag_name(name: str, max_units: usize) -> Cut
-  requires max_units <= 1000000
+  requires max_units <= 1099511627775
 {
   let n: i64 = len(name);
   let mut start: i64 = 0;
@@ -405,7 +406,7 @@ pub fn tag_name(name: str, max_units: usize) -> Cut
 
 // remapped's name cut: slice(0, max_units).
 pub fn name_cut(name: str, max_units: usize) -> Cut
-  requires max_units <= 1000000
+  requires max_units <= 1099511627775
 {
   return cut_run(name, 0, len(name), i64(max_units));
 }
@@ -707,7 +708,7 @@ fn source_get(m: HashMap<ref str, usize>, key: str) -> Option<usize>
 }
 
 pub fn link_local(sources: Vec<String>, keys: Vec<String>, has_local: Vec<bool>, skipped: Vec<bool>, has_existing: Vec<bool>) -> Vec<Link> ! alloc
-  requires len(sources) <= 1000000
+  requires len(sources) <= 1099511627775
 {
   let mut at: HashMap<ref str, usize> = map_new::<ref str, usize>();
   let mut count: usize = 0;

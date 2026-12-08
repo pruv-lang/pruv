@@ -171,6 +171,11 @@ def gen_collect(r):
     if ns > 1 and r.random() < 0.2:
         for k in range(ns):
             sess[k]['parent'] = ids[(k + 1) % ns]
+    if r.random() < 0.2:
+        # a later row with an id seen before: new Map(rows) keeps the first position and the LAST row
+        base = r.choice(sess)
+        sess.insert(r.randrange(len(sess) + 1), dict(base, parent=r.choice([None, 'ghost'] + ids), temporary=not base['temporary'], busy=r.random() < 0.2,
+                                                     turns=base['turns'][:r.choice([0, 1, 2])]))
     sel = [r.choice(ids) for _ in range(r.choice([1, 1, 2, 3]))]
     if r.random() < 0.08:
         sel.append('missing')
@@ -224,6 +229,9 @@ def gen_view(r):
             pool += [f'D|{l["id"]}|turn|{t}' for t in src['turns']]
         l['turns'] = [t for t in pool if r.random() < 0.35]
     blobs = [{'name': n, 'bytes': r.choice([0, 7, 1000])} for n in blobs_pool if r.random() < 0.8]
+    if blobs and r.random() < 0.25:
+        # manifest.blobs read into a Map: the LAST size of a repeated name
+        blobs.insert(r.randrange(len(blobs) + 1), {'name': r.choice(blobs)['name'], 'bytes': r.choice([0, 7, 1000, 31])})
     projects = [{'id': f'pr{i}', 'name': n, 'path': '/p'} for i, n in enumerate(r.sample(['P1', 'P2', 'P1', ''], r.choice([0, 1, 2, 4])))]
     return {'k': 'V', 'sessions': sources, 'origins': origins, 'received': received, 'locals': locals_, 'blobs': blobs, 'projects': projects}
 
@@ -248,6 +256,19 @@ def view_line(cs, aux):
             toks += [hx(o['local_id']), str(o['source_updated_at'])]
         toks.append(lx(cs['received'][s['sourceId']]))
     return ' '.join(toks)
+
+
+PANE_KEYS = ['10', '2', '1', '0', 'p0', 'p1', 'b', '01', '-1', '4294967295', '4294967294']
+
+
+def pane_dict(r, n):
+    return {k: pane_entry(r) for k in r.sample(PANE_KEYS, n)}
+
+
+def js_entries(d):
+    # Object.entries order: canonical array-index keys ascending, then the other keys in insertion order
+    idx = sorted((k for k in d if k.isdigit() and (k == '0' or not k.startswith('0')) and int(k) < 4294967295), key=int)
+    return [d[k] for k in idx] + [d[k] for k in d if k not in idx]
 
 
 def pane_entry(r):
@@ -278,8 +299,14 @@ def pane_tokens(entry):
 def gen_panes(r):
     sets = []
     for sid in r.sample(['s1', 's2', 's3', 'bad id'], r.choice([0, 1, 2, 3, 4])):
-        sets.append({'id': sid, 'panes': {f'p{i}': pane_entry(r) for i in range(r.choice([0, 1, 2, 4, 5]))}})
+        sets.append({'id': sid, 'panes': pane_dict(r, r.choice([0, 1, 2, 4, 5]))})
+    if sets and r.random() < 0.25:
+        # a repeated set id: the LAST set is the one found
+        sets.insert(r.randrange(len(sets) + 1), {'id': r.choice(sets)['id'], 'panes': pane_dict(r, r.choice([1, 2, 4]))})
     sess = [{'id': i, 'temporary': r.random() < 0.3} for i in r.sample(['a', 'b', 'c', 'x y', 'é'], r.choice([0, 2, 3, 5]))]
+    if sess and r.random() < 0.25:
+        # a repeated session id: the LAST row decides temporary
+        sess.insert(r.randrange(len(sess) + 1), {'id': r.choice(sess)['id'], 'temporary': r.random() < 0.5})
     ids = [r.choice([s['id'] for s in sets] + ['missing']) if sets or True else 'missing' for _ in range(r.choice([0, 1, 2, 3]))]
     return {'k': 'P', 'sets': sets, 'sessions': sess, 'ids': ids}
 
@@ -288,7 +315,7 @@ def pane_line(cs):
     toks = ['P', str(len(cs['sets']))]
     for s in cs['sets']:
         toks += [hx(s['id']), str(len(s['panes']))]
-        for e in s['panes'].values():
+        for e in js_entries(s['panes']):
             toks += pane_tokens(e)
     toks.append(lx(cs['ids']))
     toks.append(str(len(cs['sessions'])))
@@ -298,7 +325,7 @@ def pane_line(cs):
 
 
 def gen_items(r):
-    sets = [{'id': f's{i}', 'panes': {f'p{j}': pane_entry(r) for j in range(r.choice([0, 1, 3, 6]))}} for i in range(r.choice([0, 1, 3, 9, 10, 12]))]
+    sets = [{'id': f's{i}', 'panes': pane_dict(r, r.choice([0, 1, 3, 6]))} for i in range(r.choice([0, 1, 3, 9, 10, 12]))]
     return {'k': 'W', 'current': r.choice([0, 1, 5, 8, 9, 10, 15]), 'sets': sets, 'carried': r.sample(['a', 'b', 'c', 'é'], r.choice([0, 1, 2, 4]))}
 
 
@@ -306,7 +333,7 @@ def items_line(cs):
     toks = ['W', str(cs['current']), str(len(cs['sets']))]
     for s in cs['sets']:
         toks.append(str(len(s['panes'])))
-        for e in s['panes'].values():
+        for e in js_entries(s['panes']):
             toks += pane_tokens(e)
     return ' '.join(toks + [lx(cs['carried'])])
 
@@ -411,6 +438,7 @@ MUTANTS = {
     'kids_temp': ('if q < n && !vec_get::<SRow>(sessions, q).temporary {\n      match vec_get::<SRow>(sessions, q).parent {\n        Some(p) => {\n          if p < n && vec_get::<usize>(start', 'if q < n {\n      match vec_get::<SRow>(sessions, q).parent {\n        Some(p) => {\n          if p < n && vec_get::<usize>(start'),
     'walk_seen_late': ('if x < n && !vec_get::<bool>(seen, x) {', 'if x < n {'),
     'place_all_roots': ('if p < n && vec_get::<bool>(in_picked, p) {\n            root = false;', 'if false {\n            root = false;'),
+    'parent_at_pos': ('parent_at = Some(vec_get::<usize>(pos, p));', 'parent_at = Some(vec_get::<usize>(pos, p) / 2);'),
     'parent_at_any': ('&& vec_get::<usize>(pos, p) < index {', '{'),
     'finished_failed': ('TStatus::Failed => { return true; }', 'TStatus::Failed => { return false; }'),
     'finished_unknown': ('TStatus::Unknown => { return true; }', 'TStatus::Unknown => { return false; }'),

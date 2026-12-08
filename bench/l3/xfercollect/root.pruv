@@ -16,6 +16,7 @@ fn id_byte(b: i64) -> bool
 // `ID.test(id)` with ID = /^[a-zA-Z0-9_-]{1,200}$/
 pub fn safe_id(id: str) -> bool
   ensures (len(id) < 1 || len(id) > 200) ==> !result
+  ensures (len(id) >= 1 && len(id) <= 200 && forall k in 0..len(id): ((id[k] >= 97 && id[k] <= 122) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 48 && id[k] <= 57) || id[k] == 95 || id[k] == 45)) ==> result
   ensures result ==> forall k in 0..len(id): ((id[k] >= 97 && id[k] <= 122) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 48 && id[k] <= 57) || id[k] == 95 || id[k] == 45)
 {
   let n: i64 = len(id);
