@@ -516,10 +516,10 @@ pub fn kept_addresses(addresses_arr: bool, rows: Vec<JRow>) -> Vec<usize> ! allo
   if !addresses_arr { return move kept; }
   let mut i: usize = 0;
   while i < len(rows)
-    invariant i <= len(rows)
+    invariant i <= len(rows) && len(kept) <= i
     decreases len(rows) - i
   {
-    if row_is_text(vec_get::<JRow>(rows, i)) && len(kept) < 1099511627775 {
+    if row_is_text(vec_get::<JRow>(rows, i)) {
       kept = vec_push::<usize>(move kept, i);
     }
     i = i + 1;
