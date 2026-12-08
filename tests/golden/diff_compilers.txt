@@ -664,6 +664,7 @@ must_reject|must_reject/g14a_mr10_value_if_temp_arm.pruv	2 cases: exit 2	llvm=b0
 must_reject|must_reject/g14a_mr1_field_view_write_live.pruv	2 cases: exit 2	llvm=8becdcd97595	rust=8becdcd97595
 must_reject|must_reject/g14a_mr2_elem_field_view_push_live.pruv	2 cases: exit 2	llvm=fddb8e965df1	rust=fddb8e965df1
 must_reject|must_reject/g14a_mr3_push_self_field.pruv	2 cases: exit 2	llvm=e6cfbb190329	rust=e6cfbb190329
+must_reject|must_reject/g14b2_1d_enum_ctor_size.pruv	2 cases: exit 2	llvm=b524a3ca1d1c	rust=b524a3ca1d1c
 must_reject|must_reject/g14b_1f_cast_unbounded.pruv	2 cases: exit 2	llvm=f7f436c3fb5d	rust=f7f436c3fb5d
 must_reject|must_reject/g14b_a2_unused_arg_domain.pruv	2 cases: exit 2	llvm=53280b3be9c4	rust=53280b3be9c4
 must_reject|must_reject/g14b_a2_unused_index.pruv	2 cases: exit 2	llvm=6299cf6b015f	rust=6299cf6b015f

@@ -1,0 +1,4 @@
+// spec: R-6-2e reject
+// GAPFIX-14b2 audit B3: a code call still proves a quantified requires before the body fact
+fn id(x: i64) -> i64 requires forall i in 0..1: x > i { return x; }
+pub fn bad() -> i64 { return id(0); }

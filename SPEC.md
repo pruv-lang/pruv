@@ -361,15 +361,18 @@ Allowed only in `requires`, `ensures`, `invariant`, `assert` (and, for `old`, gh
     [requires once](tests/runtime/g14b_rt_guard_budget.pruv), [rem by -1](tests/runtime/g14b_rt_rem_euclid_min.pruv).
     The code-call fact is the body without the `if R` choice (the call proved `R`), so a quantifier in `R` does not
     withhold it (GAPFIX-14b audit A-04; [quantified requires](tests/spec/g14b_a04_quant_requires_fact.pruv),
-    [body only](tests/spec/g14b_a04_quant_requires_wrong.pruv)).
+    [body only](tests/spec/g14b_a04_quant_requires_wrong.pruv), [call proves R](tests/spec/g14b2_a04_quant_requires_call.pruv)).
+    Only the callee's own `requires` choice is dropped: an opaque body, or a body without `requires`, keeps the choice
+    an inner call's `requires` puts there ([opaque inner guard](tests/spec/g14b2_a04_opaque_inner_guard.pruv)).
   - R-6-2g **Enum and `Vec<String>` parameters in expanded bodies** (GAPFIX-14b S1d/S1e, 2026-12-09; LMAPSN-G1 a,
     LMAPLM-G1, LMAPSD-G2). A function (or pred) expanded in a contract may take a non-generic user enum parameter and
     a `Vec<String>` parameter. Its body may end in a `match` on a user enum (plain variant arms, each naming every
-    field binder or `_`, no guard, nested or literal pattern; every arm ends in `return`); the match folds into
+    field with a binder, no `_` binder, guard, nested or literal pattern; every arm ends in `return`); the match folds into
     `if is_variant(e, E::V) { arm } else { .. }` choices in arm order (the last arm is the final else; a `bool`
     function folds into `&&`/`||`), and a binder is `variant_field(e, E::V, f)` read under its own arm's tag. A
     `Vec<String>` parameter reads as in a `requires` (`len(v)`, `v[i]`, `len(v[i])`, `string_eq(v[i], s)`). The code
-    fact of R-6-1 follows the same expansion. Run-time requires evaluate the folded tests on both back ends. Tests:
+    fact of R-6-1 follows the same expansion. A constructor argument counts once per copy toward the expansion
+    size limit ([size](tests/must_reject/g14b2_1d_enum_ctor_size.pruv)). Run-time requires evaluate the folded tests on both back ends. Tests:
     [enum param](tests/spec/g14b_1d_enum_param.pruv), [payloads](tests/spec/g14b_1d_enum_payload.pruv),
     [wrong field](tests/spec/g14b_1d_enum_wrong.pruv), [Vec<String> pred](tests/spec/g14b_1e_pred_vec_string.pruv),
     [contents](tests/spec/g14b_1e_vec_string_distinct.pruv), [contents wrong](tests/spec/g14b_1e_vec_string_wrong.pruv),
@@ -6358,7 +6361,8 @@ variants (R-6u-5).
   `is_some(p) && some_val(p) == 0`); a part it cannot state (a nested constructor) leaves the variant test alone,
   which still only weakens obligations on edges that end the loop (GAPFIX-14b audit B-03). The same guard applies to
   `while true { match e { .. } }` whose failed arms are a lone `break;`. Tests:
-  [nested](tests/spec/g14b_4_while_let_nested.pruv), [nested not decreasing](tests/spec/g14b_4_while_let_nested_spin.pruv).
+  [nested](tests/spec/g14b_4_while_let_nested.pruv), [nested not decreasing](tests/spec/g14b_4_while_let_nested_spin.pruv),
+  [hand-written while true match](tests/spec/g14b2_4_while_true_match.pruv), [hand-written not decreasing](tests/spec/g14b2_4_while_true_match_spin.pruv).
 
 - R-6u-6 **Wildcard, literal and nested patterns (P9a-6).** In a `match` statement and a value `match` (R-6w-5) an
   arm may be `_ =>` (every value), and a payload position may hold, besides a binder or a tuple pattern (R-6u-1), `_`,

@@ -584,6 +584,7 @@ must_reject|tests/must_reject/g14a_mr10_value_if_temp_arm.pruv	1 case: obl=0 1	d
 must_reject|tests/must_reject/g14a_mr1_field_view_write_live.pruv	1 case: obl=0 1	default=ad6ad8c08630
 must_reject|tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv	1 case: obl=0 1	default=d57b16ff6f3e
 must_reject|tests/must_reject/g14a_mr3_push_self_field.pruv	1 case: obl=0 1	default=5df563229afd
+must_reject|tests/must_reject/g14b2_1d_enum_ctor_size.pruv	1 case: obl=0 1	default=e2c085491a2b
 must_reject|tests/must_reject/g14b_1f_cast_unbounded.pruv	1 case: obl=2 1	default=80bd41fb2d77
 must_reject|tests/must_reject/g14b_a2_unused_arg_domain.pruv	1 case: obl=1 1	default=a9e69c904594
 must_reject|tests/must_reject/g14b_a2_unused_index.pruv	1 case: obl=1 1	default=68ab8d0584ba

@@ -2069,9 +2069,12 @@ impl Checker {
                 match self.x_template(f.line, f.col, &f.name, &fi) {
                     Ok(xa) => {
                         // GAPFIX-14b audit A-04: a code call proves the callee's `requires` first, so its fact is the
-                        // body without the x_guarded choice (a quantified `requires` no longer hides the body fact)
+                        // body without the x_guarded choice (a quantified `requires` no longer hides the body fact).
+                        // Only the callee's own guard goes: an opaque body (its totality check, reveal) and a body
+                        // without `requires` keep a guard that comes from an inner call's `requires`.
+                        let own_guard = !f.requires.is_empty() && !f.opaque;
                         let xa = match xa {
-                            Expr::Call(c) if ValueIf::matches(&c) && c.args.len() == 3 && x_is_undef(&c.args[2]) => {
+                            Expr::Call(c) if own_guard && ValueIf::matches(&c) && c.args.len() == 3 && x_is_undef(&c.args[2]) => {
                                 c.args.into_iter().nth(1).expect("value if arm")
                             }
                             xa => xa,
@@ -11928,6 +11931,9 @@ fn x_size(e: &Expr) -> usize {
         Expr::FieldAccess(x) => 1 + x_size(&x.base),
         Expr::IsVariant(x) => 1 + x_size(&x.value),
         Expr::VariantField(x) => 1 + x_size(&x.value),
+        // GAPFIX-14b2 audit A1: a constructor argument is copied into every arm's tag test and field read
+        Expr::EnumCtor(x) => 1 + x.args.iter().map(x_size).sum::<usize>(),
+        Expr::StructLit(x) => 1 + x.fields.iter().map(|f| x_size(&f.value)).sum::<usize>(),
         Expr::Quant(x) => 1 + x_size(&x.lo) + x_size(&x.hi) + x_size(&x.body) + x.triggers.iter().map(x_size).sum::<usize>(),
         _ => 1,
     }
