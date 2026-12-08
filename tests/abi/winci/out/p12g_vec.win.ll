@@ -412,7 +412,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr %p.v) alwaysinline {
+define internal void @keep__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -430,7 +430,10 @@ entry:
   %handoff.slot.v = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 8)
   %result.buf = alloca { ptr, i64, i64 }
-  call void @keep__pruv_body(ptr %result.buf, ptr %a.v)
+  %take.slot.v = alloca { ptr, i64, i64 }
+  %take.value.v = load { ptr, i64, i64 }, ptr %a.v
+  store { ptr, i64, i64 } %take.value.v, ptr %take.slot.v
+  call void @keep__pruv_body(ptr %result.buf, ptr %take.slot.v)
   %result.value = load { ptr, i64, i64 }, ptr %result.buf
   store { ptr, i64, i64 } %result.value, ptr %out
   store ptr %handoff.prev, ptr @pruv_handoffs
@@ -446,7 +449,7 @@ entry:
   ret void
 }
 
-define internal i64 @checked__pruv_body(ptr %p.a, ptr %p.b) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noalias %p.a, ptr noalias %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -457,7 +460,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr %p.a, ptr %p.b) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noalias %p.a, ptr noalias %p.b) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -512,7 +515,13 @@ ovl.ok:
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 8)
   %handoff.slot.b = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.b, ptr %a.b, i64 1)
-  %r = call i64 @checked__pruv_entry(ptr %a.a, ptr %a.b)
+  %take.slot.a = alloca { ptr, i64, i64 }
+  %take.value.a = load { ptr, i64, i64 }, ptr %a.a
+  store { ptr, i64, i64 } %take.value.a, ptr %take.slot.a
+  %take.slot.b = alloca { ptr, i64, i64 }
+  %take.value.b = load { ptr, i64, i64 }, ptr %a.b
+  store { ptr, i64, i64 } %take.value.b, ptr %take.slot.b
+  %r = call i64 @checked__pruv_entry(ptr %take.slot.a, ptr %take.slot.b)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }
@@ -621,7 +630,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep_bits__pruv_body(ptr %out, ptr %p.v) alwaysinline {
+define internal void @keep_bits__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -643,7 +652,10 @@ entry:
   %handoff.slot.v = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 1)
   %result.buf = alloca { ptr, i64, i64 }
-  call void @keep_bits__pruv_body(ptr %result.buf, ptr %a.v)
+  %take.slot.v = alloca { ptr, i64, i64 }
+  %take.value.v = load { ptr, i64, i64 }, ptr %a.v
+  store { ptr, i64, i64 } %take.value.v, ptr %take.slot.v
+  call void @keep_bits__pruv_body(ptr %result.buf, ptr %take.slot.v)
   %result.value = load { ptr, i64, i64 }, ptr %result.buf
   store { ptr, i64, i64 } %result.value, ptr %out
   store ptr %handoff.prev, ptr @pruv_handoffs

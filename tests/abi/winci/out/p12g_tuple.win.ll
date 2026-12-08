@@ -447,7 +447,7 @@ c2:
   ret i128 %rr
 }
 
-define internal void @keep_arrays__pruv_body(ptr %out, ptr %p.p) alwaysinline {
+define internal void @keep_arrays__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -476,8 +476,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_5_array_10_array__u16 %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_5_array_10_array__u16
-  store %pruv_t_Pruv__tup_5_array_10_array__u16 %w.6, ptr %tuple.p
   %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8)
   %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 2)
   %ov.2 = call i1 @pruv_overlap(ptr %out, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 8)
@@ -492,6 +490,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_5_array_10_array__u16
+  store %pruv_t_Pruv__tup_5_array_10_array__u16 %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 8)
@@ -548,7 +548,7 @@ entry:
   ret void
 }
 
-define internal void @keep_rows__pruv_body(ptr %out, ptr %p.p) alwaysinline {
+define internal void @keep_rows__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -594,8 +594,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
-  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
   %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
   %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
@@ -668,6 +666,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.6, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
@@ -721,8 +721,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
-  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
   %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
   %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
@@ -748,6 +746,8 @@ entry:
   %d.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 0
   %n.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 1
   call void @pruv_check_bool(ptr %d.tuple$002ep$002e3, i64 %n.tuple$002ep$002e3)
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
@@ -812,8 +812,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
-  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
   %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
   %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
@@ -839,6 +837,8 @@ entry:
   %d.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 0
   %n.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 1
   call void @pruv_check_bool(ptr %d.tuple$002ep$002e3, i64 %n.tuple$002ep$002e3)
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %r = call i64 @read_rows__pruv_body(ptr %tuple.p)
   ret i64 %r
 }
@@ -878,8 +878,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
-  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
   %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
   %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
@@ -905,6 +903,8 @@ entry:
   %d.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 0
   %n.tuple$002ep$002e3 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e3, 1
   call void @pruv_check_bool(ptr %d.tuple$002ep$002e3, i64 %n.tuple$002ep$002e3)
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_11_vec_lbool_r %w.6, ptr %tuple.p
   %r = call i64 @read_rows__pruv_body(ptr %tuple.p)
   ret i64 %r
 }
@@ -933,12 +933,12 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %r = call i64 @read_text__pruv_body(ptr %tuple.p)
   ret i64 %r
 }
@@ -956,17 +956,17 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %r = call i64 @read_text__pruv_body(ptr %tuple.p)
   ret i64 %r
 }
 
-define internal void @keep_text__pruv_body(ptr %out, ptr %p.p) alwaysinline {
+define internal void @keep_text__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -990,8 +990,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
@@ -1004,6 +1002,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.7, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1033,12 +1033,12 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1163,7 +1163,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep_pair__pruv_body(ptr %out, ptr %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep_pair__pruv_body(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
 entry:
   br label %start
 start:
@@ -1174,7 +1174,7 @@ start:
   ret void
 }
 
-define internal void @keep_pair__pruv_entry(ptr %out, ptr %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep_pair__pruv_entry(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -1208,8 +1208,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
-  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %c.ok = icmp ne i64 %a.ok, 0
   %ov.0 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
   %ov.1 = call i1 @pruv_overlap(ptr %a.p, i64 48, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
@@ -1225,6 +1223,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.10, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1261,9 +1261,9 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
+  %c.ok = icmp ne i64 %a.ok, 0
   %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
   store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
-  %c.ok = icmp ne i64 %a.ok, 0
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1315,8 +1315,6 @@ len.ok.0:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
-  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.p, i64 48, i64 1)
   %ov.1 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %owned.tuple$002ep$002e0.data, i64 %owned.tuple$002ep$002e0.cap, i64 1)
   %ov.2 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %owned.tuple$002ep$002e3.data, i64 %owned.tuple$002ep$002e3.cap, i64 8)
@@ -1327,6 +1325,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.12, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %tuple.p)
   ret i64 %r
 }
@@ -1385,8 +1385,6 @@ entry:
   %w.6 = icmp ule i64 %w.5, 1
   %w.7 = icmp ne i64 %w.5, 0
   %w.8 = insertvalue %pruv_t_Pruv__tup_6_string_4_bool %w.3, i1 %w.7, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_4_bool
-  store %pruv_t_Pruv__tup_6_string_4_bool %w.8, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
@@ -1396,6 +1394,8 @@ enum.bad0:
   call void @pruv_panic_repr(i64 %w.5, ptr @.str.14)
   unreachable
 enum.ok0:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_4_bool
+  store %pruv_t_Pruv__tup_6_string_4_bool %w.8, ptr %tuple.p
   %r = call i1 @read_flag__pruv_body(ptr %tuple.p)
   %rz = zext i1 %r to i64
   ret i64 %rz
@@ -1416,8 +1416,6 @@ entry:
   %w.6 = icmp ule i64 %w.5, 1
   %w.7 = icmp ne i64 %w.5, 0
   %w.8 = insertvalue %pruv_t_Pruv__tup_6_string_4_bool %w.3, i1 %w.7, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_4_bool
-  store %pruv_t_Pruv__tup_6_string_4_bool %w.8, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
@@ -1427,6 +1425,8 @@ enum.bad0:
   call void @pruv_panic_repr(i64 %w.5, ptr @.str.14)
   unreachable
 enum.ok0:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_4_bool
+  store %pruv_t_Pruv__tup_6_string_4_bool %w.8, ptr %tuple.p
   %r = call i1 @read_flag__pruv_body(ptr %tuple.p)
   %rz = zext i1 %r to i64
   ret i64 %rz
@@ -1499,8 +1499,6 @@ entry:
   %w.17 = getelementptr inbounds i64, ptr %a.p, i64 4
   %w.18 = load { ptr, i64, i64 }, ptr %w.17
   %w.19 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.16, { ptr, i64, i64 } %w.18, 2
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
-  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
   %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
   %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
@@ -1510,6 +1508,8 @@ enum.bad0:
   call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
   unreachable
 enum.ok0:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %r = call i64 @inspect__pruv_body(ptr %tuple.p)
   ret i64 %r
 }
@@ -1540,8 +1540,6 @@ entry:
   %w.17 = getelementptr inbounds i64, ptr %a.p, i64 4
   %w.18 = load { ptr, i64, i64 }, ptr %w.17
   %w.19 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.16, { ptr, i64, i64 } %w.18, 2
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
-  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
   %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
   %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
@@ -1551,6 +1549,8 @@ enum.bad0:
   call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
   unreachable
 enum.ok0:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %r = call i64 @inspect__pruv_body(ptr %tuple.p)
   ret i64 %r
 }
@@ -1633,7 +1633,7 @@ entry:
   ret void
 }
 
-define internal i64 @cross__pruv_body(ptr %p.p, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @cross__pruv_body(ptr noalias %p.p, ptr nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
 start:
@@ -1665,8 +1665,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
-  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %v.other = load { ptr, i64, i64 }, ptr %a.other
   %d.other = extractvalue { ptr, i64, i64 } %v.other, 0
   %n.other = extractvalue { ptr, i64, i64 } %v.other, 1
@@ -1689,6 +1687,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.16, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1721,12 +1721,12 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
-  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %v.other = load { ptr, i64, i64 }, ptr %a.other
   %d.other = extractvalue { ptr, i64, i64 } %v.other, 0
   %n.other = extractvalue { ptr, i64, i64 } %v.other, 1
   call void @pruv_check_utf8(ptr %d.other, i64 %n.other)
+  %tuple.p = alloca %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r
+  store %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -1737,7 +1737,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @two_rows__pruv_body(ptr %p.p) alwaysinline {
+define internal i64 @two_rows__pruv_body(ptr noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1801,8 +1801,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r
-  store %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.6, ptr %tuple.p
   %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
   %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
   %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
@@ -1965,6 +1963,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.17, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
@@ -2027,8 +2027,6 @@ entry:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load { ptr, i64, i64 }, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.3, { ptr, i64, i64 } %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r
-  store %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.6, ptr %tuple.p
   %d.tuple$002ep$002e0 = load ptr, ptr %a.tuple$002ep$002e0
   %np.tuple$002ep$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0, i32 0, i32 1
   %n.tuple$002ep$002e0 = load i64, ptr %np.tuple$002ep$002e0
@@ -2071,6 +2069,8 @@ entry:
   %next.tuple$002ep$002e3 = add i64 %i.tuple$002ep$002e3, 1
   br label %scan.tuple$002ep$002e3
   done.tuple$002ep$002e3:
+  %tuple.p = alloca %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r
+  store %pruv_t_Pruv__tup_10_vec_lRow_r_10_vec_lRow_r %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.record
   call void @pruv_record_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 32, ptr @pruv_vdrop__Row)
@@ -2120,8 +2120,6 @@ null.s.ok:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
@@ -2140,6 +2138,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.19, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %r = call i64 @state_alias__pruv_body(ptr %a.s, ptr %tuple.p)
   ret i64 %r
 }
@@ -2172,17 +2172,17 @@ null.s.ok:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %r = call i64 @state_alias__pruv_body(ptr %a.s, ptr %tuple.p)
   ret i64 %r
 }
 
-define internal i64 @enum_alias__pruv_body(ptr noalias nocapture readonly %p.e, ptr %p.p) alwaysinline {
+define internal i64 @enum_alias__pruv_body(ptr noalias nocapture readonly %p.e, ptr noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -2228,8 +2228,6 @@ valid.e.ok:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
@@ -2244,6 +2242,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.21, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -2285,12 +2285,12 @@ valid.e.ok:
   %w.4 = getelementptr inbounds i64, ptr %a.p, i64 3
   %w.5 = load i64, ptr %w.4
   %w.6 = insertvalue %pruv_t_Pruv__tup_6_string_3_i64 %w.3, i64 %w.5, 1
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
-  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %v.tuple$002ep$002e0 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e0
   %d.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 0
   %n.tuple$002ep$002e0 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e0, 1
   call void @pruv_check_utf8(ptr %d.tuple$002ep$002e0, i64 %n.tuple$002ep$002e0)
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_string_3_i64
+  store %pruv_t_Pruv__tup_6_string_3_i64 %w.6, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e0 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e0, ptr %a.tuple$002ep$002e0, i64 1)
@@ -2299,7 +2299,7 @@ valid.e.ok:
   ret i64 %r
 }
 
-define internal void @keep_mixed__pruv_body(ptr %out, ptr %p.p) alwaysinline {
+define internal void @keep_mixed__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -2336,8 +2336,6 @@ entry:
   %w.17 = getelementptr inbounds i64, ptr %a.p, i64 4
   %w.18 = load { ptr, i64, i64 }, ptr %w.17
   %w.19 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.16, { ptr, i64, i64 } %w.18, 2
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
-  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
   %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
   %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
@@ -2355,6 +2353,8 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.22, ptr @.str.5)
   unreachable
 ovl.ok:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e4 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e4, ptr %a.tuple$002ep$002e4, i64 1)
@@ -2409,8 +2409,6 @@ entry:
   %w.17 = getelementptr inbounds i64, ptr %a.p, i64 4
   %w.18 = load { ptr, i64, i64 }, ptr %w.17
   %w.19 = insertvalue %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.16, { ptr, i64, i64 } %w.18, 2
-  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
-  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %v.tuple$002ep$002e4 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e4
   %d.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 0
   %n.tuple$002ep$002e4 = extractvalue { ptr, i64, i64 } %v.tuple$002ep$002e4, 1
@@ -2420,6 +2418,8 @@ enum.bad0:
   call void @pruv_panic_repr(i64 %w.12, ptr @.str.14)
   unreachable
 enum.ok0:
+  %tuple.p = alloca %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string
+  store %pruv_t_Pruv__tup_6_Coords_28_Pruv____tup__3__i64__4__bool_6_string %w.19, ptr %tuple.p
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.tuple$002ep$002e4 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.tuple$002ep$002e4, ptr %a.tuple$002ep$002e4, i64 1)
@@ -2448,7 +2448,7 @@ enum.ok0:
   ret void
 }
 
-define internal i64 @separate__pruv_body(ptr %p.a, ptr %p.b) alwaysinline {
+define internal i64 @separate__pruv_body(ptr noalias %p.a, ptr noalias %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -2491,7 +2491,13 @@ ovl.ok:
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 1)
   %handoff.slot.b = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.b, ptr %a.b, i64 1)
-  %r = call i64 @separate__pruv_body(ptr %a.a, ptr %a.b)
+  %take.slot.a = alloca { ptr, i64, i64 }
+  %take.value.a = load { ptr, i64, i64 }, ptr %a.a
+  store { ptr, i64, i64 } %take.value.a, ptr %take.slot.a
+  %take.slot.b = alloca { ptr, i64, i64 }
+  %take.value.b = load { ptr, i64, i64 }, ptr %a.b
+  store { ptr, i64, i64 } %take.value.b, ptr %take.slot.b
+  %r = call i64 @separate__pruv_body(ptr %take.slot.a, ptr %take.slot.b)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }

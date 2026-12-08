@@ -257,8 +257,8 @@ pub mod pruv_owned {
 
         /// # Safety
         /// `raw` is a descriptor the linked Pruv code hands over (a result or result field). LG-LLVM-DEBT-3: the Pruv
-        /// runtime allocated it (cap <= 2^40, byte size checked) or it is a taken input that passed
-        /// pruv_owned_check_v1 on entry; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
+        /// runtime checks allocation sizes and clamps growth to cap <= 2^40 for every vector element kind
+        /// and for [u8]/String blocks. A transferred input already satisfies the descriptor bounds; pushes keep len <= cap and Pruv typing keeps valid T values. Only the O(1)
         /// ownership fact stays checked inline: a cap 0 descriptor owns nothing, so its data must be null (Drop frees
         /// a non-null data).
         #[doc(hidden)]

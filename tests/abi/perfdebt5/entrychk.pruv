@@ -1,0 +1,30 @@
+// PERFDEBT-5 S1-S3 raw C entry checks that must stay after the typed entry drops them (raw entry = trust boundary).
+pub struct Row { a: i64, b: i64 }
+pub struct Named { name: String, n: i64 }
+pub struct Got { error: Option<String> }
+// S1: a bad owned descriptor is still refused at the raw entry
+pub fn rows(v: Vec<Row>) -> i64 { return len(v); }
+// S2: ill-formed UTF-8 is still refused at the raw entry (root String field, Option<String> field, direct String)
+pub fn name_len(r: Named) -> i64 { return len(r.name); }
+pub fn got_len(g: Got) -> i64 {
+  match g.error { Some(e) => { return len(e); } None => { return 0 - 1; } }
+}
+pub fn text_len(s: String) -> i64 { return len(s); }
+// S3: two take String slots; the raw C caller may pass the same (empty) descriptor address for both
+pub fn two_takes(take a: String, take b: String) -> i64 ! alloc requires len(a) < 100 {
+  let x: String = string_push_str(move a, "ab");
+  return len(x) * 10 + len(b);
+}
+// S1 review R1: a [u8] reserved past 2^40 becomes a String (str_from_utf8 keeps the block and cap) in a record field
+pub struct Tag { name: String }
+pub fn tagged() -> Vec<Tag> ! alloc {
+  let mut b: [u8] = alloc(0, 0);
+  arr_push(inout b, 97);
+  arr_reserve(inout b, 1099511627776);
+  let t: str = str_from_utf8(b);
+  let s: String = str_into_string(move t);
+  let mut v: Vec<Tag> = vec_new::<Tag>();
+  v = vec_push::<Tag>(move v, Tag { name: move s });
+  return move v;
+}
+pub fn tag_count(v: Vec<Tag>) -> i64 { return len(v); }

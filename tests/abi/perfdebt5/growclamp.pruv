@@ -1,0 +1,23 @@
+// PERFDEBT-5 S1 (C11): every vector growth path keeps capacity <= 2^40 for every element kind, so a vector the
+// Pruv runtime hands to the host always passes pruv_owned_check_v1 (cap <= 2^40). The C caller (caller.c) reads
+// the returned capacity and hands the vector back through a raw C entry, which keeps its descriptor check.
+pub struct Pair { a: i64, b: i64 }
+// The IR checks cover enum growth separately (enumclamp.pruv).
+
+// vec_reserve: want = len + n = 2^40 + 1 before clamping
+pub fn rec_reserve() -> Vec<Pair> ! alloc {
+  let mut v: Vec<Pair> = vec_new::<Pair>();
+  v = vec_push::<Pair>(move v, Pair { a: 1, b: 2 });
+  vec_reserve::<Pair>(inout v, 1099511627776);
+  return move v;
+}
+pub fn str_reserve() -> Vec<String> ! alloc {
+  let mut v: Vec<String> = vec_new::<String>();
+  v = vec_push::<String>(move v, string_push_str(string_new(), "a"));
+  vec_reserve::<String>(inout v, 1099511627776);
+  return move v;
+}
+
+// raw C entries that read the vectors back (pruv_owned_check_v1 on the outer descriptor)
+pub fn rec_count(v: Vec<Pair>) -> i64 { return len(v); }
+pub fn str_count(v: Vec<String>) -> i64 { return len(v); }

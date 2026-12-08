@@ -1,0 +1,10 @@
+// spec: R-6g4-1 R-6g4-2 R-6g4-6 accept
+pub fn bounded() -> i64 ! alloc {
+  let mut a: [u8] = alloc(1, 7);
+  arr_reserve(inout a, 1099511627776);
+  arr_push(inout a, 8);
+  let b: [u8] = alloc(1, 9);
+  arr_append(inout a, b, 0, 1);
+  assert len(a) == 3 && a[0] == 7 && a[1] == 8 && a[2] == 9;
+  return len(a);
+}

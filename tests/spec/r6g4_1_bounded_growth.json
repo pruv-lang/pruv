@@ -1,0 +1,1 @@
+{"backend":"llvm","gen_regex":["(?s)(?:select i1 %[\\w.]+, i64 1099511627776, i64 %[\\w.]+.*?call ptr @pruv_regrow_v2.*?){3}"]}

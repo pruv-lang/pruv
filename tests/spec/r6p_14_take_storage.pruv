@@ -1,0 +1,11 @@
+// spec: R-6p-12 R-6p-14 R-6p-15 R-6p-17 accept
+pub struct Row { id: i64, name: String }
+pub struct State { count: i64 }
+pub enum Event { Empty, Text(name: String) }
+pub fn update(inout st: State, rows: Vec<Row>, take extra: Vec<i64>) -> i64 {
+  st.count = wrapping_add(len(rows), len(extra));
+  return st.count;
+}
+pub fn row(take r: Row) -> Row { return move r; }
+pub fn event(take e: Event) -> Event { return move e; }
+pub fn tuple(take t: (String, i64)) -> (String, i64) { return move t; }

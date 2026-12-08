@@ -1,6 +1,6 @@
 // spec: R-6e-19 accept
-// LG-29 audit: on LLVM a record element has no small size bound, so vec_reserve checks len + n against
-// isize::MAX / size before it multiplies (a wrapped byte count would under-allocate); scalars keep the 2^40 cap
+// LG-29 audit: on LLVM a record element has no small size bound, so vec_reserve checks the clamped capacity against
+// isize::MAX / size before it multiplies (a wrapped byte count would under-allocate)
 pub struct Big { a: i64, b: i64, c: i64, d: i64 }
 pub fn room(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 {
   let mut v: Vec<Big> = vec_new::<Big>();

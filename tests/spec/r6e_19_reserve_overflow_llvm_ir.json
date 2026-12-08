@@ -1,1 +1,1 @@
-{"backend": "llvm", "gen_contains": ["vec_reserve capacity overflow", "udiv i64 9223372036854775807"]}
+{"backend": "llvm", "gen_contains": ["vec_reserve capacity overflow", "udiv i64 9223372036854775807"], "gen_regex": ["select i1 %[^,]+, i64 1099511627776, i64 %"]}

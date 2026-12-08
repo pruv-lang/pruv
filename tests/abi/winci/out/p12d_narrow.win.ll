@@ -567,28 +567,30 @@ start:
   %t5 = load i64, ptr %t2
   %t6 = load i64, ptr %t3
   %t7 = add i64 %t5, 4
-  %t8 = icmp ult i64 %t6, %t7
-  br i1 %t8, label %regrow.1, label %grown.2
+  %t8 = icmp ugt i64 %t7, 1099511627776
+  %t9 = select i1 %t8, i64 1099511627776, i64 %t7
+  %t10 = icmp ult i64 %t6, %t9
+  br i1 %t10, label %regrow.1, label %grown.2
 regrow.1:
-  %t9 = call ptr @pruv_regrow_v2(ptr %t4, i64 %t6, i64 %t7, i64 2, i64 2)
-  store ptr %t9, ptr %l0.result_buf.a
-  store i64 %t7, ptr %t3
+  %t11 = call ptr @pruv_regrow_v2(ptr %t4, i64 %t6, i64 %t9, i64 2, i64 2)
+  store ptr %t11, ptr %l0.result_buf.a
+  store i64 %t9, ptr %t3
   br label %grown.2
 grown.2:
-  %t10 = load ptr, ptr %l0.result_buf.a
-  %t11 = load i64, ptr %t2
-  %t12 = load i64, ptr %t3
+  %t12 = load ptr, ptr %l0.result_buf.a
+  %t13 = load i64, ptr %t2
+  %t14 = load i64, ptr %t3
   store ptr null, ptr %l0.result_buf.a
   store i64 0, ptr %t2
   store i64 0, ptr %t3
-  %t13 = load ptr, ptr %l0.result_buf.a
-  %t14 = load i64, ptr %t2
-  %t15 = load i64, ptr %t3
-  call void @pruv_free_v2_nn(ptr %t13, i64 %t15, i64 2, i64 2)
-  %t16 = insertvalue { ptr, i64, i64 } undef, ptr %t10, 0
-  %t17 = insertvalue { ptr, i64, i64 } %t16, i64 %t11, 1
-  %t18 = insertvalue { ptr, i64, i64 } %t17, i64 %t12, 2
-  ret { ptr, i64, i64 } %t18
+  %t15 = load ptr, ptr %l0.result_buf.a
+  %t16 = load i64, ptr %t2
+  %t17 = load i64, ptr %t3
+  call void @pruv_free_v2_nn(ptr %t15, i64 %t17, i64 2, i64 2)
+  %t18 = insertvalue { ptr, i64, i64 } undef, ptr %t12, 0
+  %t19 = insertvalue { ptr, i64, i64 } %t18, i64 %t13, 1
+  %t20 = insertvalue { ptr, i64, i64 } %t19, i64 %t14, 2
+  ret { ptr, i64, i64 } %t20
 }
 
 define void @pruv_abi_units(i8 %a.a, i16 %a.b, i64 %a.c, ptr %a.sid.a, i64 %a.sid.n, ptr %out) {

@@ -2516,10 +2516,13 @@ pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
             [format!("{base}.a"), base]
         })
         .collect();
-    let take_names: Vec<_> = f.into_iter().flat_map(|f| &f.params)
-        .filter(|p| p.take && (is_array_name(&p.ty) || is_agg(&p.ty) || native_vec_elem(&p.ty).is_some()))
-        // LG9: a take record parameter is owned record storage
-        .map(|p| if is_array_name(&p.ty) { format!("%p.{}.a", mangle(&p.name)) } else { format!("%p.{}", mangle(&p.name)) })
+    let take_slots: Vec<_> = f.into_iter().flat_map(|f| &f.params)
+        .filter(|p| p.take && is_agg(&p.ty))
+        .map(|p| format!("%p.{}", mangle(&p.name)))
+        .collect();
+    let taken_buffers: Vec<_> = f.into_iter().flat_map(|f| &f.params)
+        .filter(|p| p.take && is_array_name(&p.ty))
+        .map(|p| format!("%p.{}.a", mangle(&p.name)))
         .collect();
     let read_vec_names: Vec<_> = f.into_iter().flat_map(|f| &f.params)
         .filter(|p| native_vec_elem(&p.ty).is_some())
@@ -2538,7 +2541,10 @@ pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
         .map(|(t, n)| {
             format!(
                 "{} {}",
-                if t == "ptr" && n != "%out" && !n.ends_with(".h") && !take_names.contains(n) {
+                if t == "ptr" && take_slots.contains(n) {
+                    // Moves provide distinct storage; raw ABI wrappers copy each taken slot before calling.
+                    "ptr noalias"
+                } else if t == "ptr" && n != "%out" && !n.ends_with(".h") && !taken_buffers.contains(n) {
                     let esc = escapes.contains(n);
                     if mut_names.contains(n) {
                         if esc { "ptr noalias" } else { "ptr noalias nocapture" }
@@ -3970,6 +3976,11 @@ impl<'a> FnGen<'a> {
         Ok(view)
     }
 
+    fn bounded_capacity(&mut self, capacity: &str) -> R<String> {
+        let exceeds = self.op(format!("icmp ugt i64 {capacity}, {}", 1u64 << 40))?;
+        self.op(format!("select i1 {exceeds}, i64 {}, i64 {capacity}", 1u64 << 40))
+    }
+
     fn vec_grow(&mut self, vec: &NativeVec, ptr: &str, elem: &str, lt: &str, failure: Fail, deque: bool) -> R<NativeVec> {
         let header = native_vec_header(deque);
         let (data, len, cap) = (&vec.data, &vec.len, &vec.cap);
@@ -3981,10 +3992,7 @@ impl<'a> FnGen<'a> {
         self.place(&grow);
         let empty = self.op(format!("icmp eq i64 {cap}, 0"))?;
         let double = self.op(format!("mul i64 {cap}, 2"))?;
-        let double = if vec_scalar(elem) || self.m.record_handoffs.contains(elem) {
-            let exceeds = self.op(format!("icmp ugt i64 {double}, {}", 1u64 << 40))?;
-            self.op(format!("select i1 {exceeds}, i64 {}, i64 {double}", 1u64 << 40))?
-        } else { double };
+        let double = self.bounded_capacity(&double)?;
         let ncap = self.op(format!("select i1 {empty}, i64 4, i64 {double}"))?;
         let (size, align) = g9_node_layout(self, lt)?;
         let prod = self.op(format!("call {{ i64, i1 }} @llvm.umul.with.overflow.i64(i64 {ncap}, i64 {size})"))?;
@@ -5993,6 +6001,9 @@ impl<'a> FnGen<'a> {
         let pushed = values.len().to_string();
         let added = if push { &pushed } else if let Some((_, count)) = &append { count } else { &value.a };
         let need = self.op(format!("add i64 {}, {added}", src.b))?;
+        // Reserve permits len + n > 2^40. Reserving through the limit still leaves
+        // room for every length reachable by a subsequent push or append.
+        let need = if push || append.is_some() { need } else { self.bounded_capacity(&need)? };
         let cap = capof(&src);
         let grow = self.op(format!("icmp ult i64 {cap}, {need}"))?;
         let before = self.cur.clone();
@@ -6002,6 +6013,7 @@ impl<'a> FnGen<'a> {
         self.place(&regrow);
         let newcap = if push || append.is_some() {
             let double = self.op(format!("mul i64 {cap}, 2"))?;
+            let double = self.bounded_capacity(&double)?;
             let enough = self.op(format!("icmp uge i64 {double}, {need}"))?;
             let target = self.op(format!("select i1 {enough}, i64 {double}, i64 {need}"))?;
             let enough = self.op(format!("icmp uge i64 {target}, 4"))?;
@@ -10308,32 +10320,27 @@ impl<'a> FnGen<'a> {
                 let data = self.op(format!("extractvalue {ARR} {value}, 0"))?;
                 let len = self.op(format!("extractvalue {ARR} {value}, 1"))?;
                 let cap = self.op(format!("extractvalue {ARR} {value}, 2"))?;
-                let room = self.op(format!("sub i64 {cap}, {len}"))?;
-                let short = self.op(format!("icmp slt i64 {room}, {}", n.a))?;
+                // Both lengths are <= 2^40, so the sum fits before clamping.
+                let want = self.op(format!("add i64 {len}, {}", n.a))?;
+                let want = self.bounded_capacity(&want)?;
+                let short = self.op(format!("icmp ult i64 {cap}, {want}"))?;
                 let grow = self.label("vgrow");
                 let done = self.label("vgrown");
                 self.condbr(&short, &grow, &done)?;
                 self.place(&grow);
-                // len + n <= 2^40 + n stays far below 2^63 / 24 under the reserve contract
-                let want = self.op(format!("add i64 {len}, {}", n.a))?;
                 let (size, align) = match elem {
                     "bool" => ("1".to_string(), "1".to_string()),
                     "i64" | "f64" => ("8".to_string(), "8".to_string()),
                     "string" | VIEW_ELEM => ("24".to_string(), "8".to_string()),
                     _ => g9_node_layout(self, &lty(elem))?,
                 };
-                let laid_out = !matches!(elem, "bool" | "i64" | "f64" | "string" | VIEW_ELEM);
-                let want = if vec_scalar(elem) {
-                    let exceeds = self.op(format!("icmp ugt i64 {want}, {}", 1u64 << 40))?;
-                    self.op(format!("select i1 {exceeds}, i64 {}, i64 {want}", 1u64 << 40))?
-                } else if laid_out {
+                if !vec_scalar(elem) && !matches!(elem, "string" | VIEW_ELEM) {
                     // records / enums have no small size bound: want * size must stay within isize::MAX bytes
                     // (Rust's reserve panics with "capacity overflow"); a wrapped product would under-allocate
                     let limit = self.op(format!("udiv i64 {}, {size}", i64::MAX))?;
                     let ok = self.op(format!("icmp ule i64 {want}, {limit}"))?;
                     self.guard(&ok, Fail::Panic1("pruv_panic_arith", "vec_reserve capacity overflow".into()), false)?;
-                    want
-                } else { want };
+                }
                 let old = self.op(format!("mul i64 {cap}, {size}"))?;
                 let bytes = self.op(format!("mul i64 {want}, {size}"))?;
                 let fresh = self.op(format!("call ptr @pruv_node_realloc_v1(ptr {data}, i64 {old}, i64 {bytes}, i64 {align})"))?;
@@ -14567,6 +14574,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
     let mut rust_params = Vec::new();
     let mut args = Vec::new();
     let mut body = String::new();
+    let mut take_copies = String::new();
     let mut prelude = String::new();
     let takes_vec = f.params.iter().any(|p| p.take && p.ty == "vec<f64>");
     if takes_vec {
@@ -14607,7 +14615,12 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             external.push(format!("ptr %v{i}"));
             rust_params.push(format!("v{i}: *mut pruv_owned::PruvOwnedRaw"));
             args.push(format!("&mut v{i}"));
-            internal.push(format!("ptr %v{i}"));
+            if p.take {
+                take_copies.push_str(&format!("  %take{i} = alloca {ARR}\n  %value{i} = load {ARR}, ptr %v{i}\n  store {ARR} %value{i}, ptr %take{i}\n"));
+                internal.push(format!("ptr %take{i}"));
+            } else {
+                internal.push(format!("ptr %v{i}"));
+            }
             body.push_str(&format!("  call void @pruv_owned_check_v1(ptr %v{i}, i64 8, i64 8)\n"));
             if p.take {
                 body.push_str(&format!("  %handoff{i} = alloca %pruv.handoff\n  call void @pruv_handoff_begin(ptr %handoff{i}, ptr %v{i}, i64 8)\n"));
@@ -14670,6 +14683,7 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
         args.push("out.as_mut_ptr()".into());
         if result_vec { internal.insert(0, "ptr %out".into()); }
     }
+    body.push_str(&take_copies);
     let call = format!("call {t} @{}__pruv_{callee}({})", mangle(&f.name), internal.join(", "));
     if t == "void" { body.push_str(&format!("  {call}\n")); }
     else { body.push_str(&format!("  %r = {call}\n")); }

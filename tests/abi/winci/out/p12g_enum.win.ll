@@ -1124,7 +1124,7 @@ entry:
   ret void
 }
 
-define internal i64 @discard__pruv_body(ptr %p.p) alwaysinline {
+define internal i64 @discard__pruv_body(ptr noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1227,7 +1227,10 @@ valid.p.ok:
   call void @pruv_record_begin(ptr %handoff.slot.$0025field$002ep$002e5$002e0, ptr %a.$0025field$002ep$002e5$002e0, i64 40, ptr @pruv_vdrop__Item)
   %handoff.slot.$0025field$002ep$002e6$002e0$002e1 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e6$002e0$002e1, ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1)
-  %r = call i64 @discard__pruv_body(ptr %a.p)
+  %take.slot.p = alloca %pruv_t_Packet
+  %take.value.p = load %pruv_t_Packet, ptr %a.p
+  store %pruv_t_Packet %take.value.p, ptr %take.slot.p
+  %r = call i64 @discard__pruv_body(ptr %take.slot.p)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }
@@ -1331,7 +1334,7 @@ valid.p.ok:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep__pruv_body(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
 entry:
   br label %start
 start:
@@ -1342,7 +1345,7 @@ start:
   ret void
 }
 
-define internal void @keep__pruv_entry(ptr %out, ptr %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep__pruv_entry(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -1454,7 +1457,10 @@ valid.p.ok:
   %handoff.slot.$0025field$002ep$002e6$002e0$002e1 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002ep$002e6$002e0$002e1, ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1)
   %result.buf = alloca %pruv_t_Packet
-  call void @keep__pruv_entry(ptr %result.buf, ptr %a.p, i1 %c.ok)
+  %take.slot.p = alloca %pruv_t_Packet
+  %take.value.p = load %pruv_t_Packet, ptr %a.p
+  store %pruv_t_Packet %take.value.p, ptr %take.slot.p
+  call void @keep__pruv_entry(ptr %result.buf, ptr %take.slot.p, i1 %c.ok)
   %result.value = load %pruv_t_Packet, ptr %result.buf
   store %pruv_t_Packet %result.value, ptr %out
   store ptr %handoff.prev, ptr @pruv_handoffs
@@ -1564,7 +1570,7 @@ valid.p.ok:
   ret void
 }
 
-define internal i64 @take_pair__pruv_body(ptr %p.first, ptr %p.second, i1 %p.ok) alwaysinline {
+define internal i64 @take_pair__pruv_body(ptr noalias %p.first, ptr noalias %p.second, i1 %p.ok) alwaysinline {
 entry:
   br label %start
 start:
@@ -1574,7 +1580,7 @@ start:
   ret i64 %t1
 }
 
-define internal i64 @take_pair__pruv_entry(ptr %p.first, ptr %p.second, i1 %p.ok) alwaysinline {
+define internal i64 @take_pair__pruv_entry(ptr noalias %p.first, ptr noalias %p.second, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -1776,7 +1782,13 @@ valid.second.ok:
   call void @pruv_record_begin(ptr %handoff.slot.$0025field$002esecond$002e5$002e0, ptr %a.$0025field$002esecond$002e5$002e0, i64 40, ptr @pruv_vdrop__Item)
   %handoff.slot.$0025field$002esecond$002e6$002e0$002e1 = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.$0025field$002esecond$002e6$002e0$002e1, ptr %a.$0025field$002esecond$002e6$002e0$002e1, i64 1)
-  %r = call i64 @take_pair__pruv_entry(ptr %a.first, ptr %a.second, i1 %c.ok)
+  %take.slot.first = alloca %pruv_t_Packet
+  %take.value.first = load %pruv_t_Packet, ptr %a.first
+  store %pruv_t_Packet %take.value.first, ptr %take.slot.first
+  %take.slot.second = alloca %pruv_t_Packet
+  %take.value.second = load %pruv_t_Packet, ptr %a.second
+  store %pruv_t_Packet %take.value.second, ptr %take.slot.second
+  %r = call i64 @take_pair__pruv_entry(ptr %take.slot.first, ptr %take.slot.second, i1 %c.ok)
   store ptr %handoff.prev, ptr @pruv_handoffs
   ret i64 %r
 }

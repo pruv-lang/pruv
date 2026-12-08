@@ -1113,6 +1113,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut ext: Vec<String> = Vec::new();
     let mut pre: Vec<String> = Vec::new();
     let mut args: Vec<String> = Vec::new();
+    let mut tuple_slots = Vec::new();
     let mut w = Words::new(tt);
     let mut descriptors = Vec::new();
     let mut nested_descriptors = Vec::new();
@@ -1226,8 +1227,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let value = w.de(&p.ty, &format!("%a.{q}"), 0, None, false)?;
             pre.append(&mut w.lines);
             if crate::llvmgen::is_ext_t(tt,&p.ty) {
-                pre.push(format!("%tuple.{q} = alloca {ty}"));
-                pre.push(format!("store {ty} {value}, ptr %tuple.{q}"));
+                tuple_slots.push(format!("  %tuple.{q} = alloca {ty}"));
+                tuple_slots.push(format!("  store {ty} {value}, ptr %tuple.{q}"));
                 args.push(format!("ptr %tuple.{q}"));
             } else {
                 args.push(format!("{ty} {value}"));
@@ -1841,6 +1842,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
     body.extend(record_overlap);
+    body.extend(tuple_slots);
     let takes: Vec<_> = inputs.iter().filter(|(p,field)| p.take && (*field || crate::llvmgen::host_descriptor(tt, &p.ty) || take_bytes(p) || crate::llvmgen::host_vec_string(f, p) || crate::llvmgen::mixed_vec_string(tt, f, p))).map(|(p,_)| p).collect();
     if !takes.is_empty() {
         body.push("  %handoff.prev = load ptr, ptr @pruv_handoffs".into());
@@ -2138,6 +2140,26 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     }
     debug_assert_eq!(depth, 0, "unbalanced overlap markers in {}", f.name);
     body.retain(|x| !matches!(x.trim(), OVL_BEGIN | OVL_END | TYPED_BEGIN | TYPED_END));
+    // Only arguments passed by caller slot need storage. Tuple decoding already
+    // builds a local slot, and taken byte arrays pass their data, length and capacity.
+    let typed_call = format!("{entry}({})", args.join(", "));
+    let mut copies = Vec::new();
+    for p in f.params.iter().filter(|p| p.take) {
+        let q = mangle(&p.name);
+        let caller = format!("ptr %a.{q}");
+        if let Some(arg) = args.iter_mut().find(|arg| **arg == caller) {
+            let ty = lty(&p.ty);
+            copies.push(format!("  %take.slot.{q} = alloca {ty}"));
+            copies.push(format!("  %take.value.{q} = load {ty}, {caller}"));
+            copies.push(format!("  store {ty} %take.value.{q}, ptr %take.slot.{q}"));
+            *arg = format!("ptr %take.slot.{q}");
+        }
+    }
+    if !copies.is_empty() {
+        let i = body.iter().position(|line| line.ends_with(&typed_call)).expect("ABI body call");
+        body[i] = body[i].replace(&typed_call, &format!("{entry}({})", args.join(", ")));
+        body.splice(i..i, copies);
+    }
     let mut out = format!("define {} @pruv_abi_{}({}) {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), body.join("\n"));
     // G2 A5: the typed Rust binding passes a type-valid &[bool] through this entry, which has no byte check
     // G2 B2: the same for &str (the valid-UTF-8 check line is omitted)
@@ -2160,6 +2182,12 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         let (size, align) = owned_layout(&p.ty, tt);
         [format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})"),
          format!("  call void @pruv_check_bool(ptr %d.{q}, i64 %n.{q})")]
+    })).chain(f.params.iter().filter(|p| !p.take && crate::llvmgen::host_vec_struct(tt, &p.ty).is_some()).map(|p| {
+        // with_capacity/from_slice allocate checked storage, push preserves its bounds,
+        // from_raw checks the descriptor, and the growth clamp bounds from_pruv results.
+        let q = mangle(&p.name);
+        let (size, align) = owned_layout(&p.ty, tt);
+        format!("  call void @pruv_owned_check_v1(ptr %a.{q}, i64 {size}, i64 {align})")
     })).chain(f.params.iter().filter_map(|p| crate::llvmgen::host_vec_struct(tt, &p.ty).map(|s| (p, s))).flat_map(|(p, s)| {
         // GAPFIX-5c: the flat R-6p-14 element scan (a Vec<record> param outside the R-6p-21 record scan). The binding
         // built every element through PruvOwned::push (PruvElement: UTF-8 of String fields), nested descriptors come
@@ -2410,7 +2438,8 @@ mod tests {
             assert!(raw.contains(call), "{call}");
             assert!(!typed.contains(call), "{call}");
         }
-        assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(raw.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(!typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
     }
 
     #[test]
@@ -2470,7 +2499,8 @@ mod tests {
             assert!(!typed.contains(call));
         }
         assert!(!typed.contains("elemchk."));
-        assert!(typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(raw.contains("@pruv_owned_check_v1(ptr %a.rows"));
+        assert!(!typed.contains("@pruv_owned_check_v1(ptr %a.rows"));
         let region = |body: &str| body.split_once("  %regions = alloca").unwrap().1
             .split_once("call i32 @pruv_region_check_v1(ptr %regions)").unwrap().0.to_owned();
         // RGN: the raw entry keeps the region list; `__typed` (safe Rust caller) has no overlap block and no marker

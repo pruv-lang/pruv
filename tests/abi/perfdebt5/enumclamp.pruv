@@ -1,0 +1,36 @@
+// PERFDEBT-5 S1: the IR checks exercise enum growth through an internal function: the
+// push helper and vec_reserve for Vec<Opt> must select the 2^40 bound, as they do for Vec<i64>.
+pub enum Opt { Flag, Num(n: i64) }
+fn grow(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 {
+  let mut v: Vec<Opt> = vec_new::<Opt>();
+  vec_reserve::<Opt>(inout v, n);
+  v = vec_push::<Opt>(move v, Opt::Num(n));
+  v = vec_push::<Opt>(move v, Opt::Flag);
+  return len(v);
+}
+pub fn run(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 { return grow(n); }
+// the push doubling path for a record vector that is not a take handoff (Pair) and for String elements
+pub struct Pair { a: i64, b: i64 }
+fn pairs(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 {
+  let mut v: Vec<Pair> = vec_new::<Pair>();
+  vec_reserve::<Pair>(inout v, n);
+  v = vec_push::<Pair>(move v, Pair { a: n, b: 1 });
+  let mut w: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout w, n);
+  w = vec_push::<String>(move w, string_new());
+  return len(v) + len(w);
+}
+pub fn run2(n: i64) -> i64 ! alloc requires 0 <= n && n <= 100 { return pairs(n); }
+
+pub fn views() -> i64 ! alloc {
+  let mut v: Vec<ref str> = vec_new::<ref str>();
+  vec_reserve::<ref str>(inout v, 3);
+  vec_push::<ref str>(inout v, "view");
+  return len(v);
+}
+pub fn deque() -> i64 ! alloc {
+  let mut q: VecDeque<Pair> = vec_new::<Pair>();
+  q = vec_push::<Pair>(move q, Pair { a: 1, b: 2 });
+  let v: Vec<Pair> = vec_from_deque::<Pair>(move q);
+  return len(v);
+}
