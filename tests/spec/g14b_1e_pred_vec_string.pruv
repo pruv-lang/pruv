@@ -1,0 +1,10 @@
+// spec: R-6-2g accept
+// GAPFIX-14b S1e (LMAPLM-G1): pred over Vec<String>
+pred fn all_short(v: Vec<String>) -> bool {
+  return forall i in 0..len(v): len(v[i]) <= 64;
+}
+fn count(v: Vec<String>) -> i64
+  requires all_short(v)
+{
+  return len(v);
+}

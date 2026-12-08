@@ -1,0 +1,15 @@
+// spec: R-6-2g reject
+// GAPFIX-14b S1d: the expansion keeps the meaning; a Rect's width is its first field, not its second
+pub enum Shape { Dot, Seg(len: i64), Rect(w: i64, h: i64) }
+pub fn width(s: Shape) -> i64 {
+  match s {
+    Shape::Dot => { return 0; }
+    Shape::Seg(n) => { return n; }
+    Shape::Rect(a, b) => { return a; }
+  }
+}
+pub fn rect(a: i64, b: i64) -> i64
+  ensures result == width(Shape::Rect(a, b))
+{
+  return b;
+}

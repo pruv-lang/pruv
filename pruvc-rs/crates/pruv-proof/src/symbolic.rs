@@ -7791,6 +7791,81 @@ impl<'a> FnVerifier<'a> {
         Ok(Some(cond))
     }
 
+    /// R-6u-5a (GAPFIX-14b S4, audit B-03): the head-match guard of a `while` loop's measure. A `while let` head is
+    /// its arm 0 (`while_head_match`). A `while let` with a nested or literal pattern is lowered to `while true`
+    /// whose first statement is a `match` on the pure scrutinee: its failed heads are `break`-only arms, and a
+    /// nested test is an `if c { .. } else { break; }` chain at the start of the arm. An iteration that fails the
+    /// head leaves the loop without a back edge, so the guard is the disjunction over the other arms of the tag and
+    /// the chain's tests on the arm's payload. Any other loop has no guard.
+    fn while_guard(&mut self, w: &ast::While, st: &mut State) -> R<Option<Ast>> {
+        if let Some(m) = w.let_head() {
+            return self.while_head_match(m, st);
+        }
+        let (Expr::BoolLit(t), Some(Stmt::Match(m))) = (&w.cond, w.body.first()) else { return Ok(None) };
+        let only_break = |b: &[Stmt]| matches!(b, [Stmt::Break(j)] if j.label.is_none());
+        let pure = |e: &Expr| {
+            let mut e = e;
+            while let Expr::FieldAccess(f) = e {
+                e = &f.base;
+            }
+            matches!(e, Expr::Var(_))
+        };
+        if !t.value || m.form != ast::MatchForm::Match || !m.els.is_empty() || !pure(&m.scrutinee)
+            || !m.arms.iter().any(|a| only_break(&a.body)) || m.arms.iter().all(|a| only_break(&a.body))
+            || m.arms.iter().any(|a| !ast::SubPat::is_plain(&a.ctor) || a.ctor == "()" || a.ctor.starts_with('['))
+        {
+            return Ok(None);
+        }
+        let sv = self.ev0(&m.scrutinee, st, &[], false)?;
+        let sty: Option<Ty> = match &sv {
+            Val::Dt(_, t) => Some(t.clone()),
+            _ => None,
+        };
+        let v = sv.try_ast()?.clone();
+        let mut tags = Vec::new();
+        for a in m.arms.iter().filter(|a| !only_break(&a.body)) {
+            let (cond, vals, ftys) = self.arm_test(a.enum_name.as_deref(), &a.ctor, &v, sty.as_ref())?;
+            let mut parts = vec![cond];
+            let mut saved: Vec<(String, Option<Val>)> = Vec::new();
+            for ((name, val), fty) in a.binders.iter().zip(vals.iter()).zip(ftys.iter()) {
+                let vv = self.field_val(fty, val.clone(), name)?;
+                saved.push((name.clone(), st.env.try_get(name).cloned()));
+                st.env.set(name, vv);
+            }
+            let mut body: &[Stmt] = &a.body;
+            let mut r = Ok(());
+            fn calls(e: &Expr) -> bool {
+                match e {
+                    Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) => false,
+                    Expr::Unary(u) => calls(&u.operand),
+                    Expr::Binary(b) => calls(&b.left) || calls(&b.right),
+                    Expr::FieldAccess(f) => calls(&f.base),
+                    _ => true,
+                }
+            }
+            while let [Stmt::If(x)] = body {
+                // only a test over names, literals and operators joins the guard (no call, index or partial read)
+                if !only_break(&x.els) || calls(&x.cond) {
+                    break;
+                }
+                match self.ev0_ast(&x.cond, st, &[], false) {
+                    Ok(c) => parts.push(c),
+                    Err(e) => { r = Err(e); break; }
+                }
+                body = &x.then;
+            }
+            for (name, old) in saved.into_iter().rev() {
+                match old {
+                    Some(v) => st.env.set(&name, v),
+                    None => st.env.remove(&name),
+                }
+            }
+            r?;
+            tags.push(if parts.len() == 1 { parts.pop().expect("one part") } else { self.z.and(&parts) });
+        }
+        Ok(Some(if tags.len() == 1 { tags.pop().expect("one tag") } else { self.z.or(&tags) }))
+    }
+
     fn arm_test(&self, enum_name: Option<&str>, ctor: &str, v: &Ast, sty: Option<&Ty>) -> R<(Ast, Vec<Ast>, Vec<Ty>)> {
         let model: &'a Model = self.model;
         if let Some(en) = enum_name {
@@ -8674,10 +8749,7 @@ impl<'a> FnVerifier<'a> {
                 b.pc.push(c);
                 let dpos = pos(&w.decreases);
                 // R-6u-5a (GAPFIX-14b S4): with a pure head, the measure's domain is needed only when the head matches
-                let hm: Vec<Ast> = match w.let_head() {
-                    Some(m) => self.while_head_match(m, &mut b)?.into_iter().collect(),
-                    None => Vec::new(),
-                };
+                let hm: Vec<Ast> = self.while_guard(w, &mut b)?.into_iter().collect();
                 self.check_dom_e(&mut b, &hm, &w.decreases, dpos, "variant_field lookups in decreases are defined", None)?;
                 let d0 = self.ev0_ast(&w.decreases, &mut b, &[], false)?;
                 if let Some(m) = w.let_head() {
@@ -8685,7 +8757,11 @@ impl<'a> FnVerifier<'a> {
                     // not be >= 0 there and the iteration is not charged; the head match checks both on arm 0
                     self.while_heads.insert(m as *const ast::Match as usize, (d0.clone(), dpos));
                 } else {
-                    let ob = d0.ge_i(0);
+                    // GAPFIX-14b audit B-03: a lowered nested `while let` needs D >= 0 only when its head matches
+                    let ob = match hm.first() {
+                        Some(h) => h.implies(&d0.ge_i(0)),
+                        None => d0.ge_i(0),
+                    };
                     self.prove_core(&b, &[], &ob, dpos, "decreases_nonneg", "decreases >= 0", None);
                 }
                 Some((&w.decreases, d0))
@@ -8739,8 +8815,8 @@ impl<'a> FnVerifier<'a> {
             let dpos = pos(decreases);
             // R-6u-5a (GAPFIX-14b S4): a back edge whose next head fails ends the loop, so the measure (its domain
             // and its decrease) is needed only when the head matches on the back-edge state
-            let hm_end: Option<Ast> = match label.and_then(ast::While::let_head) {
-                Some(m) => self.while_head_match(m, &mut end)?,
+            let hm_end: Option<Ast> = match label {
+                Some(w) => self.while_guard(w, &mut end)?,
                 None => None,
             };
             if has_vf(decreases, PKind::All) {

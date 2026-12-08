@@ -1,0 +1,42 @@
+// spec: R-6-2g accept
+// GAPFIX-14b S1d: payload variants with fields at different positions and a payload-less variant; each binder
+// reads its own variant's field under the arm's tag
+pub enum Shape { Dot, Seg(len: i64), Rect(w: i64, h: i64), Tag(k: bool, w: i64) }
+pub fn width(s: Shape) -> i64 {
+  match s {
+    Shape::Dot => { return 0; }
+    Shape::Seg(n) => { return n; }
+    Shape::Rect(a, b) => { return a; }
+    Shape::Tag(on, ww) => {
+      if on { return ww; }
+      return -1;
+    }
+  }
+}
+pub fn flat(s: Shape) -> bool {
+  match s {
+    Shape::Dot => { return true; }
+    Shape::Seg(n) => { return n == 0; }
+    Shape::Rect(a, b) => { return b == 0; }
+    Shape::Tag(on, ww) => { return !on; }
+  }
+}
+pub fn rect(a: i64, b: i64) -> i64
+  requires 0 <= a && a <= 1000 && 0 <= b && b <= 1000
+  ensures result == width(Shape::Rect(a, b))
+{
+  return a;
+}
+pub fn tagged(w: i64) -> i64
+  requires 0 <= w && w <= 1000
+  ensures result == width(Shape::Tag(false, w)) && flat(Shape::Tag(false, w))
+{
+  return -1;
+}
+pub fn code_call(s: Shape) -> i64
+  requires is_variant(s, Shape::Seg) && 0 <= variant_field(s, Shape::Seg, len) && variant_field(s, Shape::Seg, len) <= 1000
+{
+  let w: i64 = width(s);
+  assert w == variant_field(s, Shape::Seg, len);
+  return w;
+}

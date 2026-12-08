@@ -1,0 +1,14 @@
+// spec: R-6-2g reject
+// GAPFIX-14b2 audit A1: nested enum constructor arguments count toward the expansion size limit
+pub enum S { A(x: i64), B(x: i64), C(x: i64), D(x: i64) }
+pub fn w(s: S) -> i64 {
+  match s {
+    S::A(p) => { return p; }
+    S::B(p) => { return p; }
+    S::C(p) => { return p; }
+    S::D(p) => { return p; }
+  }
+}
+pub fn g(a: i64) -> i64
+  requires a == w(S::A(w(S::A(w(S::A(w(S::A(w(S::A(w(S::A(a))))))))))))
+{ return a; }

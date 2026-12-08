@@ -1,0 +1,14 @@
+// spec: R-6-2e accept
+// GAPFIX-14b audit A-04: a code call of a callee whose requires has a quantifier knows its body
+fn first(a: [i64]) -> i64
+  requires len(a) > 0 && forall i in 0..len(a): a[i] >= 0 && a[i] < 1000
+{
+  return a[0] + 1;
+}
+fn use_it(a: [i64]) -> i64
+  requires len(a) > 0 && len(a) < 100 && forall i in 0..len(a): a[i] >= 0 && a[i] < 1000
+{
+  let x: i64 = first(a);
+  assert x == a[0] + 1;
+  return x;
+}

@@ -1,0 +1,14 @@
+// GAPFIX-14b S1d: an enum helper in a host entry requires is evaluated at run time on both back ends
+pub enum Shape { Dot, Seg(len: i64), Rect(w: i64, h: i64) }
+pub fn width(s: Shape) -> i64 {
+  match s {
+    Shape::Dot => { return 0; }
+    Shape::Seg(n) => { return n; }
+    Shape::Rect(a, b) => { return a; }
+  }
+}
+pub fn area(a: i64, b: i64) -> i64
+  requires width(Shape::Rect(a, b)) > 0 && 0 <= b && a <= 1000 && b <= 1000
+{
+  return a * b;
+}

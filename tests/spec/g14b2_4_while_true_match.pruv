@@ -1,0 +1,17 @@
+// spec: R-6u-5a accept
+// GAPFIX-14b2 audit C: a hand-written `while true { match }` with break arms gets the head guard
+pub fn walk(p0: Option<i64>) -> i64 {
+  let mut p: Option<i64> = p0;
+  let mut n: i64 = 0;
+  while true
+    invariant n >= 0 && n <= 1
+    invariant is_some(p) ==> n == 0
+    decreases some_val(p) + 1
+  {
+    match p {
+      Some(x) => { if x == 0 { p = None; n = n + 1; } else { break; } }
+      None => { break; }
+    }
+  }
+  return n;
+}

@@ -1,0 +1,19 @@
+// spec: R-6-2g accept
+// GAPFIX-14b S1d (LMAPSN-G1 a): a pub helper over an enum param in a pub contract
+pub enum Mode { Login, Rename, Idle }
+pub fn needs_name(m: Mode) -> bool {
+  match m {
+    Mode::Login => { return true; }
+    Mode::Rename => { return true; }
+    Mode::Idle => { return false; }
+  }
+}
+pub fn code(m: Mode) -> i64
+  ensures needs_name(m) ==> result > 0
+{
+  match m {
+    Mode::Login => { return 1; }
+    Mode::Rename => { return 2; }
+    Mode::Idle => { return 0; }
+  }
+}

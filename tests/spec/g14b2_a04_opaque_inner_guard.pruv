@@ -1,0 +1,5 @@
+// spec: R-6-2e reject
+// GAPFIX-14b2 audit B1: an opaque body keeps the guard of an inner call's requires (p(0) is undefined)
+fn pos(x: i64) -> bool requires x > 0 { return true; }
+pub opaque pred fn p(x: i64) -> bool { return pos(x); }
+pub fn bad() -> bool ensures p(0) { reveal p; return true; }

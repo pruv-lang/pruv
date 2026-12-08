@@ -1,0 +1,11 @@
+// spec: R-6u-5a reject
+// GAPFIX-14b audit B-03: the nested head guard does not excuse a measure that stays the same
+fn spin(p0: Option<i64>) -> i64 {
+  let mut p: Option<i64> = p0;
+  while let Some(0) = p
+    decreases i64(some_val(p)) + 1
+  {
+    p = Some(0);
+  }
+  return 0;
+}

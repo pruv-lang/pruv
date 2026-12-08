@@ -1,0 +1,14 @@
+// spec: R-6-2g reject
+// GAPFIX-14b S1e: same-length different contents are different ("ab" in v and v[0] == "ac" do not give len(v) >= 3)
+pred fn has(v: Vec<String>, k: str) -> bool {
+  return exists i in 0..len(v): string_eq(v[i], k);
+}
+pred fn first_is(v: Vec<String>, k: str) -> bool {
+  return len(v) > 0 && string_eq(v[0], k);
+}
+fn pick(v: Vec<String>) -> i64
+  requires has(v, "ab") && first_is(v, "ac")
+  ensures result >= 3
+{
+  return len(v);
+}
