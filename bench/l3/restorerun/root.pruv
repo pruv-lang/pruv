@@ -1,0 +1,536 @@
+// LMAP-VA: Lair src/backend/file-restore.ts (eaaf5fab3): run request-id reuse, plan gate and work filter, write action pick, pending rows
+// and outside-path skip, settle and late trash-result mapping, late path union, view counts, finish resolve marks, mark row picks
+// (after turn, title cut, last MARKS rows) and the recover stage. Hand Rust is hand/restorerun.rs, same functions in the same order.
+// The host does every store read / save, snapshot, claim, file IO and the relative path math (it passes one rel per result).
+// unit_of / cut_units are copied unchanged from bench/l3/wtmerge (LMAP-UX).
+
+pub enum Kind { Rewind, Undo, Apply }
+pub enum Group { Restore, Trash, Protect }
+pub enum Action { Write, Trash }
+pub struct Item { path: String, group: Group, would_do: Option<Action> }
+pub enum Outcome { Written, Trashed, Skipped, Pending, Unknown }
+pub struct FileResult { path: String, action: Action, outcome: Outcome, reason: Option<String> }
+pub struct Got { path: String, trashed: bool, unknown: bool, reason: Option<String> }
+pub struct Late { results: Vec<FileResult>, moved: bool, touched: bool, confirmed: Vec<String> }
+pub struct Counts { wrote: usize, trashed: usize, skipped: usize, unknown: usize }
+pub enum Stage { Planned, Writing, Done, Failed, Interrupted }
+pub enum Resolve { Keep, Undone, Redone }
+pub struct Mark { id: String, kind: Kind, stage: Stage, target_turn: Option<String> }
+pub enum PlanGate { Refused, Changed, Go }
+
+// ---------------------------------------------------------------- copied from bench/l3/wtmerge (UX), unchanged
+// UTF-16 units a char whose first byte is c adds (continuation bytes add none)
+fn unit_of(c: i64) -> i64
+{
+  if c >= 240 { return 2; }
+  if c >= 128 && c < 192 { return 0; }
+  return 1;
+}
+
+// the largest char boundary r in from..to with units(t[from..r]) <= max; units never exceed bytes, so a short range is whole (KD-8: an astral char that would straddle the cut is dropped, Lair keeps a lone surrogate)
+fn cut_units(t: str, from: i64, to: i64, max: i64) -> i64
+  requires 0 <= max && max <= 100000 && 0 <= from && from <= to && to <= len(t) && len(t) <= 1073741824 && is_char_boundary(t, from) && is_char_boundary(t, to)
+  ensures from <= result && result <= to && is_char_boundary(t, result)
+{
+  if to - from <= max {
+    return to;
+  }
+  let mut cut: i64 = from;
+  let mut units: i64 = 0;
+  let mut i: i64 = from;
+  while i < to
+    invariant from <= cut && cut <= i && i <= to && is_char_boundary(t, cut) && 0 <= units && units <= max + 2 && units <= 2 * (i - from)
+    decreases to - i
+  {
+    if is_char_boundary(t, i) {
+      if units > max {
+        return cut;
+      }
+      cut = i;
+    }
+    units = units + unit_of(t[i]);
+    i = i + 1;
+  }
+  if units <= max {
+    return to;
+  }
+  return cut;
+}
+
+// ---------------------------------------------------------------- run (file-restore.ts:749-792)
+// requestId reuse: the same session and kind get the stored op's view, anything else is refused
+pub fn reuse_ok(existing_session: str, existing_kind: Kind, session: str, kind: Kind) -> bool
+  ensures result == (string_eq(existing_session, session) && existing_kind == kind)
+{
+  return string_eq(existing_session, session) && existing_kind == kind;
+}
+
+// re-judged plan: not ok -> its reason, another hash -> "changed in the meantime"
+pub fn plan_gate(ok: bool, hash: str, plan_hash: str) -> PlanGate
+  ensures !ok ==> result == PlanGate::Refused
+  ensures (ok && string_eq(hash, plan_hash)) ==> result == PlanGate::Go
+  ensures (ok && !string_eq(hash, plan_hash)) ==> result == PlanGate::Changed
+{
+  if !ok {
+    return PlanGate::Refused;
+  }
+  if !string_eq(hash, plan_hash) {
+    return PlanGate::Changed;
+  }
+  return PlanGate::Go;
+}
+
+fn has_action(a: Option<Action>) -> bool
+  ensures result == is_some(a)
+{
+  match a {
+    Some(x) => { return true; },
+    None => { return false; },
+  }
+}
+
+fn copy_action(a: Option<Action>) -> Option<Action>
+{
+  match a {
+    Some(x) => { return Some(x); },
+    None => { return None; },
+  }
+}
+
+// protect items go only when overwrite holds the path and (not a kept restore, or it has a wouldDo)
+pub fn run_work(items: Vec<Item>, kept: bool, overwrite: Vec<String>) -> Vec<Item> ! alloc
+  ensures len(result) <= len(items)
+{
+  let mut set: HashSet<ref str> = set_new::<ref str>();
+  let mut j: usize = 0;
+  while j < len(overwrite)
+    invariant j <= len(overwrite) && len(set) <= j
+    decreases len(overwrite) - j
+  {
+    let _fresh: bool = set_insert::<ref str>(inout set, vec_get::<String>(overwrite, j));
+    j = j + 1;
+  }
+  let mut out: Vec<Item> = vec_new::<Item>();
+  vec_reserve::<Item>(inout out, len(items));
+  let mut i: usize = 0;
+  while i < len(items)
+    invariant i <= len(items) && len(out) <= i
+    decreases len(items) - i
+  {
+    let item: ref Item = vec_get::<Item>(items, i);
+    let go: bool = item.group != Group::Protect || ((!kept || has_action(item.would_do)) && set_contains::<ref str>(set, item.path));
+    if go {
+      out = vec_push::<Item>(move out, Item { path: string_from(item.path), group: item.group, would_do: copy_action(item.would_do) });
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- write (file-restore.ts:832-860)
+pub fn action_of(item: ref Item) -> Action
+  ensures item.group == Group::Trash ==> result == Action::Trash
+{
+  if item.group == Group::Trash {
+    return Action::Trash;
+  }
+  match item.would_do {
+    Some(a) => {
+      if a == Action::Trash {
+        return Action::Trash;
+      }
+    },
+    None => {}
+  }
+  return Action::Write;
+}
+
+// the batch rows saved as pending before any of them is written
+pub fn pending_rows(batch: Vec<Item>) -> Vec<FileResult> ! alloc
+  ensures len(result) == len(batch)
+{
+  let mut out: Vec<FileResult> = vec_new::<FileResult>();
+  vec_reserve::<FileResult>(inout out, len(batch));
+  let mut i: usize = 0;
+  while i < len(batch)
+    invariant i <= len(batch) && len(out) == i
+    decreases len(batch) - i
+  {
+    let item: ref Item = vec_get::<Item>(batch, i);
+    out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: action_of(item), outcome: Outcome::Pending, reason: None });
+    i = i + 1;
+  }
+  return move out;
+}
+
+// `!rel || rel.split('/')[0] === '..' || isAbsolute(rel)` (POSIX isAbsolute)
+pub fn rel_outside(rel: str) -> bool
+  ensures len(rel) == 0 ==> result
+  ensures (len(rel) > 0 && rel[0] == 47) ==> result
+{
+  let n: i64 = len(rel);
+  if n == 0 || rel[0] == 47 {
+    return true;
+  }
+  return n >= 2 && rel[0] == 46 && rel[1] == 46 && (n == 2 || rel[2] == 47);
+}
+
+pub fn outside_skip(path: str, action: Action) -> FileResult ! alloc
+{
+  return FileResult { path: string_from(path), action: action, outcome: Outcome::Skipped, reason: Some(string_from("작업 폴더 밖 경로라 휴지통으로 옮기지 못했어.")) };
+}
+
+// ---------------------------------------------------------------- settle / late (file-restore.ts:933-1004)
+// `got.reason ? `${base} ${reason}` : base`
+fn with_reason(base: str, reason: Option<String>) -> String ! alloc
+  requires len(base) <= 200
+{
+  match reason {
+    Some(r) => {
+      // the bound is the String cap (2^40 bytes), not reachable by a real reason text
+      if len(r) > 0 && len(r) <= 1099511627000 {
+        let mut s: String = string_with_capacity(len(base) + 1 + len(r));
+        s = string_push_str(move s, base);
+        s = string_push_char(move s, 32);
+        s = string_push_str(move s, r);
+        return move s;
+      }
+    },
+    None => {}
+  }
+  return string_from(base);
+}
+
+fn copy_reason(r: Option<String>) -> Option<String> ! alloc
+{
+  match r {
+    Some(x) => { return Some(string_from(x)); },
+    None => { return None; },
+  }
+}
+
+fn same_row(item: ref FileResult) -> FileResult ! alloc
+{
+  return FileResult { path: string_from(item.path), action: item.action, outcome: item.outcome, reason: copy_reason(item.reason) };
+}
+
+// each pending result (looked up by the host-computed rel) becomes trashed / unknown / skipped / unknown-by-silence
+pub fn settle(results: Vec<FileResult>, rels: Vec<String>, got: Vec<Got>, changed: Vec<String>, timed_out: bool) -> Vec<FileResult> ! alloc
+  requires len(rels) == len(results)
+  ensures len(result) == len(results)
+{
+  // `new Map(results.map(item => [item.path, item]))`: the last report of a path wins
+  let mut found: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut g_at: i64 = 0;
+  while g_at < len(got)
+    invariant 0 <= g_at && g_at <= len(got) && len(found) <= g_at
+    decreases len(got) - g_at
+  {
+    found = map_insert::<ref str, i64>(move found, vec_get::<Got>(got, g_at).path, g_at);
+    g_at = g_at + 1;
+  }
+  let mut moved_away: HashSet<ref str> = set_new::<ref str>();
+  let mut j: usize = 0;
+  while j < len(changed)
+    invariant j <= len(changed) && len(moved_away) <= j
+    decreases len(changed) - j
+  {
+    let _fresh: bool = set_insert::<ref str>(inout moved_away, vec_get::<String>(changed, j));
+    j = j + 1;
+  }
+  let mut out: Vec<FileResult> = vec_new::<FileResult>();
+  vec_reserve::<FileResult>(inout out, len(results));
+  let mut i: usize = 0;
+  while i < len(results)
+    invariant i <= len(results) && len(out) == i
+    decreases len(results) - i
+  {
+    let item: ref FileResult = vec_get::<FileResult>(results, i);
+    if item.outcome != Outcome::Pending {
+      out = vec_push::<FileResult>(move out, same_row(item));
+    } else {
+      let rel: ref str = vec_get::<String>(rels, i);
+      match map_get::<ref str, i64>(found, rel) {
+        Some(k) => {
+          if 0 <= k && k < len(got) {
+            let g: ref Got = vec_get::<Got>(got, k);
+            if g.trashed {
+              out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Trashed, reason: None });
+            } else if g.unknown {
+              out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Unknown,
+                reason: Some(with_reason("휴지통 이동 결과를 받지 못해 옮겼는지 알 수 없어.", g.reason)) });
+            } else if set_contains::<ref str>(moved_away, rel) {
+              out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Skipped,
+                reason: Some(string_from("그사이 바뀌어 옮기지 않았어.")) });
+            } else {
+              out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Skipped,
+                reason: Some(with_reason("휴지통으로 옮기지 못했어.", g.reason)) });
+            }
+          } else {
+            out = vec_push::<FileResult>(move out, same_row(item));
+          }
+        },
+        None => {
+          if timed_out {
+            out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Unknown,
+              reason: Some(string_from("화면이 휴지통 결과를 알리지 않아 옮겼는지 알 수 없어.")) });
+          } else {
+            out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Unknown,
+              reason: Some(string_from("휴지통 결과에 이 파일이 없어 옮겼는지 알 수 없어.")) });
+          }
+        },
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// a late report settles unknown results only; an unknown or missing report leaves the result as it is
+pub fn late(results: Vec<FileResult>, rels: Vec<String>, got: Vec<Got>) -> Late ! alloc
+  requires len(rels) == len(results)
+  ensures len(result.results) == len(results)
+  ensures result.moved ==> result.touched
+{
+  // `new Map(results.map(item => [item.path, item]))`: the last report of a path wins
+  let mut found: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut g_at: i64 = 0;
+  while g_at < len(got)
+    invariant 0 <= g_at && g_at <= len(got) && len(found) <= g_at
+    decreases len(got) - g_at
+  {
+    found = map_insert::<ref str, i64>(move found, vec_get::<Got>(got, g_at).path, g_at);
+    g_at = g_at + 1;
+  }
+  let mut out: Vec<FileResult> = vec_new::<FileResult>();
+  vec_reserve::<FileResult>(inout out, len(results));
+  let mut confirmed: Vec<String> = vec_new::<String>();
+  let mut moved: bool = false;
+  let mut touched: bool = false;
+  let mut i: usize = 0;
+  while i < len(results)
+    invariant i <= len(results) && len(out) == i && len(confirmed) <= i && (!moved || touched)
+    decreases len(results) - i
+  {
+    let item: ref FileResult = vec_get::<FileResult>(results, i);
+    let mut done: bool = false;
+    if item.outcome == Outcome::Unknown {
+      match map_get::<ref str, i64>(found, vec_get::<String>(rels, i)) {
+        Some(k) => {
+          if 0 <= k && k < len(got) {
+            let g: ref Got = vec_get::<Got>(got, k);
+            if !g.unknown {
+              touched = true;
+              done = true;
+              if g.trashed {
+                moved = true;
+                confirmed = vec_push::<String>(move confirmed, string_from(item.path));
+                out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Trashed, reason: None });
+              } else {
+                out = vec_push::<FileResult>(move out, FileResult { path: string_from(item.path), action: item.action, outcome: Outcome::Skipped,
+                  reason: Some(with_reason("휴지통으로 옮기지 못했어.", g.reason)) });
+              }
+            }
+          }
+        },
+        None => {}
+      }
+    }
+    if !done {
+      out = vec_push::<FileResult>(move out, same_row(item));
+    }
+    i = i + 1;
+  }
+  return Late { results: move out, moved: moved, touched: touched, confirmed: move confirmed };
+}
+
+// `[...new Set([...old, ...paths])]` with paths = the confirmed paths the host saw deleted in the late snapshot and gone from disk
+pub fn late_paths(old: Vec<String>, confirmed: Vec<String>, deleted: Vec<bool>) -> Vec<String> ! alloc
+  requires len(deleted) == len(confirmed) && len(old) <= 1000000000 && len(confirmed) <= 1000000000
+  ensures len(result) <= len(old) + len(confirmed)
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut out: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout out, len(old) + len(confirmed));
+  let mut i: usize = 0;
+  while i < len(old)
+    invariant i <= len(old) && len(out) <= i && len(seen) <= i
+    decreases len(old) - i
+  {
+    let o: ref str = vec_get::<String>(old, i);
+    if set_insert::<ref str>(inout seen, o) {
+      out = vec_push::<String>(move out, string_from(o));
+    }
+    i = i + 1;
+  }
+  let mut j: usize = 0;
+  while j < len(confirmed)
+    invariant j <= len(confirmed) && len(out) <= len(old) + j && len(seen) <= len(old) + j
+    decreases len(confirmed) - j
+  {
+    let c: ref str = vec_get::<String>(confirmed, j);
+    if vec_get::<bool>(deleted, j) {
+      if set_insert::<ref str>(inout seen, c) {
+        out = vec_push::<String>(move out, string_from(c));
+      }
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- view / finish (file-restore.ts:1020-1034)
+pub fn view_counts(results: Vec<FileResult>) -> Counts
+  ensures result.wrote + result.trashed + result.skipped + result.unknown <= len(results)
+{
+  let mut wrote: usize = 0;
+  let mut trashed: usize = 0;
+  let mut skipped: usize = 0;
+  let mut unknown: usize = 0;
+  let mut i: usize = 0;
+  while i < len(results)
+    invariant i <= len(results) && wrote + trashed + skipped + unknown <= i
+    decreases len(results) - i
+  {
+    let o: Outcome = vec_get::<FileResult>(results, i).outcome;
+    if o == Outcome::Written {
+      wrote = wrote + 1;
+    } else if o == Outcome::Trashed {
+      trashed = trashed + 1;
+    } else if o == Outcome::Skipped {
+      skipped = skipped + 1;
+    } else if o == Outcome::Unknown {
+      unknown = unknown + 1;
+    }
+    i = i + 1;
+  }
+  return Counts { wrote: wrote, trashed: trashed, skipped: skipped, unknown: unknown };
+}
+
+fn opt_same(a: Option<String>, b: Option<String>) -> bool
+{
+  match a {
+    Some(x) => {
+      match b {
+        Some(y) => { return string_eq(x, y); },
+        None => { return false; },
+      }
+    },
+    None => {
+      match b {
+        Some(y) => { return false; },
+        None => { return true; },
+      }
+    },
+  }
+}
+
+// a done op closes the row it undid (undone) and an interrupted rewind of the same target (redone, wins over undone)
+pub fn resolve_marks(marks: Vec<Mark>, stage: Stage, undo_of: Option<String>, kind: Kind, target_turn: Option<String>, op_id: str) -> Vec<Resolve> ! alloc
+  ensures len(result) == len(marks)
+{
+  let mut out: Vec<Resolve> = vec_new::<Resolve>();
+  vec_reserve::<Resolve>(inout out, len(marks));
+  let mut i: usize = 0;
+  while i < len(marks)
+    invariant i <= len(marks) && len(out) == i
+    decreases len(marks) - i
+  {
+    let m: ref Mark = vec_get::<Mark>(marks, i);
+    let mut r: Resolve = Resolve::Keep;
+    if stage == Stage::Done {
+      if kind == Kind::Rewind && m.kind == Kind::Rewind && m.stage == Stage::Interrupted && opt_same(m.target_turn, target_turn) && !string_eq(m.id, op_id) {
+        r = Resolve::Redone;
+      } else {
+        match undo_of {
+          Some(u) => {
+            if len(u) > 0 && string_eq(m.id, u) {
+              r = Resolve::Undone;
+            }
+          },
+          None => {}
+        }
+      }
+    }
+    out = vec_push::<Resolve>(move out, r);
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- mark / recover (file-restore.ts:1045-1094)
+pub fn find_mark(marks: Vec<Mark>, op_id: str) -> Option<usize>
+{
+  let mut i: usize = 0;
+  while i < len(marks)
+    invariant i <= len(marks)
+    decreases len(marks) - i
+  {
+    if string_eq(vec_get::<Mark>(marks, i).id, op_id) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// an apply row goes right after the branch answer (else the last turn), any other row after the last turn
+pub fn after_turn(turn_ids: Vec<String>, branch_turn: Option<String>) -> Option<usize>
+  ensures len(turn_ids) == 0 ==> !is_some(result)
+  ensures (len(turn_ids) > 0 && !is_some(branch_turn)) ==> is_some(result)
+{
+  match branch_turn {
+    Some(b) => {
+      let mut i: usize = 0;
+      while i < len(turn_ids)
+        invariant i <= len(turn_ids)
+        decreases len(turn_ids) - i
+      {
+        if string_eq(vec_get::<String>(turn_ids, i), b) {
+          return Some(i);
+        }
+        i = i + 1;
+      }
+    },
+    None => {}
+  }
+  if len(turn_ids) == 0 {
+    return None;
+  }
+  return Some(usize(len(turn_ids) - 1));
+}
+
+// `title.slice(0, 500)` in UTF-16 units (KD-8: an astral char that would straddle the cut is dropped)
+pub fn mark_title(title: str) -> ref str from(title)
+  requires len(title) <= 1073741824
+  ensures len(result) <= len(title)
+{
+  return subview(title, 0, cut_units(title, 0, len(title), 500));
+}
+
+// `list.slice(-MARKS)`
+pub fn keep_marks(take marks: Vec<Mark>) -> Vec<Mark> ! alloc
+  ensures len(result) <= 20
+{
+  let mut out: Vec<Mark> = move marks;
+  let total: i64 = len(out);
+  if total > 20 {
+    vec_drain::<Mark>(inout out, 0, total - 20);
+  }
+  return move out;
+}
+
+// app start: planned -> failed, writing -> interrupted
+pub fn recover_stage(stage: Stage) -> Stage
+  ensures stage == Stage::Planned ==> result == Stage::Failed
+  ensures stage == Stage::Writing ==> result == Stage::Interrupted
+  ensures (stage != Stage::Planned && stage != Stage::Writing) ==> result == stage
+{
+  if stage == Stage::Planned {
+    return Stage::Failed;
+  }
+  if stage == Stage::Writing {
+    return Stage::Interrupted;
+  }
+  return stage;
+}
