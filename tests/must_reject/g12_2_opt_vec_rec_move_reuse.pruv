@@ -1,0 +1,7 @@
+pub struct P { name: String, n: i64 }
+pub fn pick(k: i64) -> Option<Vec<P>> ! alloc {
+  let v: Vec<P> = vec_new::<P>();
+  let r: Option<Vec<P>> = Some(move v);
+  if k > 0 { return move r; }
+  return Some(move v);
+}

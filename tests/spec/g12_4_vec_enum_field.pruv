@@ -1,0 +1,37 @@
+// spec: R-6p-21 accept
+// GAPFIX11-D3 accept (GAPFIX-12 item 4, tx4b / tn2 / q1): Vec<E> record field and Vec<E> entry param / result
+pub enum Choice { Keep, Drop, Ask }
+pub struct Pick { label: String, choices: Vec<Choice> }
+pub fn asks(p: Pick) -> i64
+  requires len(p.choices) <= 1000
+  ensures 0 <= result && result <= len(p.choices)
+{
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(p.choices) invariant 0 <= i && i <= len(p.choices) && 0 <= n && n <= i decreases len(p.choices) - i {
+    match vec_get::<Choice>(p.choices, i) { Choice::Ask => { n = n + 1; }, Choice::Keep => {}, Choice::Drop => {} }
+    i = i + 1;
+  }
+  return n;
+}
+pub fn flip(cs: Vec<Choice>) -> Vec<Choice> ! alloc
+  requires len(cs) <= 1000
+{
+  let mut out: Vec<Choice> = vec_new::<Choice>();
+  let mut i: i64 = 0;
+  while i < len(cs) invariant 0 <= i && i <= len(cs) && len(out) == i decreases len(cs) - i {
+    match vec_get::<Choice>(cs, i) {
+      Choice::Keep => { out = vec_push::<Choice>(move out, Choice::Drop); },
+      Choice::Drop => { out = vec_push::<Choice>(move out, Choice::Keep); },
+      Choice::Ask => { out = vec_push::<Choice>(move out, Choice::Ask); }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+pub fn make(label: str) -> Pick ! alloc {
+  let mut v: Vec<Choice> = vec_new::<Choice>();
+  v = vec_push::<Choice>(move v, Choice::Ask);
+  v = vec_push::<Choice>(move v, Choice::Keep);
+  return Pick { label: string_from(label), choices: move v };
+}

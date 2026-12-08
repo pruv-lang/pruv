@@ -1,0 +1,1 @@
+{"backend": "llvm", "run": {"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "stdout_lines": ["2 -1"]}}

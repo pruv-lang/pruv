@@ -27,3 +27,7 @@ pub fn ids_head(r: Ids) -> Option<Vec<i64>> ! alloc {
   v = vec_push::<i64>(move v, vec_get::<i64>(r.ids, 0));
   return Some(move v);
 }
+
+pub fn inspect(names: Option<Vec<String>>) -> Option<Vec<i64>> {
+  return None;
+}

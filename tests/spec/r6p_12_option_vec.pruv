@@ -1,3 +1,2 @@
-// spec: R-6p-12 reject
-// Option<Vec<i64>> is a type since R-6e-31; a root host entry may return it since R-6f-23 but still cannot take it
-pub fn first(o: Option<Vec<i64>>) -> i64 { return 0; }
+// spec: R-6p-12 R-6e-31m reject
+pub fn count(inout xs: Option<Vec<i64>>) -> i64 { return 0; }

@@ -1764,7 +1764,7 @@ fn tree_count(t: Tree) -> i64
   verifier leaves to the runtime) reads the payload through a shared borrow: the option mirrors to `Option<&[T]>`
   (`o.as_deref()`) for an array payload and `Option<&Vec<T>>` (`o.as_ref()`) for a `Vec` payload, and `some_val` of
   `None` stops with "some_val of None", so the contract never moves or copies the buffer. A root host entry cannot take
-  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, a read `Option<String>` parameter, R-6f-15, and an `Option<Vec<T>>` result, R-6f-23) (`type/entry_signature`, as `Option<Vec<i64>>` already was;
+  or return such an option as a parameter or result type (except a read `Option<[u16]>` parameter, R-6f-11, a read `Option<String>` parameter, R-6f-15, and the direct vector options in R-6f-23 and R-6e-31m) (`type/entry_signature`;
   since SD-LANG-8 the walk descends into type arguments, tuple components and struct fields, so a parameter
   `(i64, Option<[i64]>)` or a struct holding an R-6e-29 / R-6e-31 option field is `type/entry_signature` too; an
   explicit first `inout` state struct is exempt as before). A constructor in a contract
@@ -2141,9 +2141,12 @@ fn tree_count(t: Tree) -> i64
   The same full-word reading holds for the `u64` / `usize` fields of a record that is the payload of an `Option<S>` entry
   result on LLVM (GAPFIX-12 item 5, GAPFIX11-D5: `-> Option<AB{ahead: u64, behind: u64}>` takes the `Option<AB{i64, i64}>`
   word layout and the binding converts with `as`); any other narrow field still stops with `codegen/small_int_unsupported`.
-  The record as an `Option<S>` *parameter* is not covered and keeps the stop (audit M3).
+  GAPFIX-13 (LMAPUQ-G1): the same holds for the record as a read `Option<S>` entry *parameter* (hand Rust
+  `copy: Option<CopyCounts>`, `CopyCounts { included: usize, excluded: usize }`): the binding writes the fields as
+  words with `as`, every bit pattern is a valid `u64` / `usize`, so the raw entry adds no field check; the verifier
+  models the fields with the range `0 ..= 2^64-1` as everywhere else. A `u32` / `i32` field still stops.
   Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv),
-  [Option<AB> parameter, llvm](tests/spec/g12_5_opt_record_param_reject.pruv).
+  [Option<S> parameter, usize::MAX and u64 top bit](tests/spec/g13_3_opt_wide_record_param.pruv), [u32 field parameter, llvm](tests/spec/g13_3_opt_u32_record_param_reject.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
@@ -2316,7 +2319,7 @@ fn tree_count(t: Tree) -> i64
   admits as a vector element (a plain value, or an owned aggregate with `[u8]`, `[u16]` or `[i64]` buffers or `Vec<i64>` / `Vec<bool>`
   handles); each element is dropped with its owned fields when the vector
   is dropped or replaced, and a field assignment through `vec_at_mut` drops the old field value. Output and the
-  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element is restricted to R-6p-14 and R-6p-21 records; `Vec<Vec<i64>>` stays `type/foreign_owned_type` ([reject](tests/spec/r6e_22_reject_nested_vec_result.pruv), [accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
+  allocation balance match the Rust backend. An internal vector element can own a native String field. A root host entry with a nominal vector element accepts R-6p-14 and R-6p-21 records and the value enums specified in R-6p-21; `Vec<Vec<i64>>` stays `type/foreign_owned_type` ([reject](tests/spec/r6e_22_reject_nested_vec_result.pruv), [accept owned vector of aggregates](tests/spec/r6p_9_owned_vec.pruv)). Tests: [accept field, inout and vec_at_mut](tests/spec/r6e_22_vl_struct.pruv),
   [accept handle field, plain enum and copy struct](tests/spec/r6e_22_vl_plain.pruv),
   [accept String element field](tests/spec/r6e_22_vl_string.pruv),
   [accept read-only parameter and result in legacy mode, both backends](tests/spec/lg3_vec_struct.pruv).
@@ -2432,7 +2435,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   end of the file, and any `#[` inside a body, is `parse/attribute_position`.
 - **Host entries.** In explicit mode only root `pub` non-generic functions are host entries. A parameter of
   collection, recursive or buffer-field type, or an `inout` parameter (section 6g, Host limits), is
-  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9, R-6f-11 and R-6f-15. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8, R-6f-12 and R-6f-23. Ordinary entries can be
+  `type/entry_signature`, subject to R-6p-8, R-6e-5, R-6e-6, R-6f-2, R-6f-4, R-6f-6, R-6f-9, R-6f-11, R-6f-15 and R-6e-31m. The same restriction applies to results, subject to R-6p-8, R-6f-1, R-6f-3, R-6f-7, R-6f-8, R-6f-12 and R-6f-23. Ordinary entries can be
   exported through `--rust-bindings` and the LLVM
   `pruv_abi_<name>` interface. Child `pub` functions are for Pruv callers only. An optional root `main`
   must be `pub fn main() -> ()`. A child `main` is an ordinary function.
@@ -2622,7 +2625,7 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view
   (R-6e-31h). Before the body the entry checks the `Some` array length against 2^40 (`pruv: invalid representation`,
-  as R-6p-8). With R-6f-15 and R-6f-23 (`Option<Vec<T>>` results) these are the exceptions to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
+  as R-6p-8). With R-6f-15, R-6f-23 and R-6e-31m these are the exceptions to the R-6e-31a host option ban. A `take` parameter and an `Option<[u16]>` result stay `type/entry_signature`; LLVM keeps
   `codegen/small_int_unsupported` (R-6p-9). Tests: [runtime](tests/spec/r6f_11_u16_option_param.pruv),
   [take](tests/spec/r6f_11_take.pruv), [LLVM](tests/spec/r6f_11_llvm.pruv).
 - R-6f-12 **`Vec<String>` entry results (LGAP-VECRES LG-27, 2026-12-04).** In explicit mode a Rust host entry may
@@ -2703,6 +2706,13 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   [sum](tests/spec/lg_ownout_record_sum.pruv), reject [second match](tests/must_reject/lg_ownout_result_match_twice.pruv),
   [owned option field](tests/must_reject/r6f_16_option_vec_field.pruv), reject
   [`Option<[i64]>` field](tests/spec/r6f_16_option_array_field.pruv), [tuple](tests/spec/r6f_16_tuple_result.pruv).
+  GAPFIX-13 (LMAPPLAN104-G1, LMAPUN-G1, 2026-12-08): the error of such a `Result<R, E>` may also be a non-generic
+  fieldless enum (hand Rust `-> Result<Config, Refusal>`, `Config` with `String`, `Option<String>`, `Vec<String>` and
+  enum fields); everything above holds as for `i64` (the error is a plain value, the payload moves as before). Rust backend:
+  the entry returns `::std::result::Result<R, E>` by value. LLVM keeps the i64-error word ABI only and refuses an enum
+  error with `codegen/unsupported_type` for now. An error enum with a payload keeps `type/type_argument`.
+  Tests: [accept, Rust](tests/spec/g13_2_result_record_enum_err.pruv), [LLVM refusal](tests/spec/g13_2_result_record_enum_err_llvm.pruv),
+  reject [second match](tests/must_reject/g13_2_result_enum_err_match_twice.pruv), [payload error enum](tests/must_reject/g13_2_result_payload_enum_err.pruv).
 - R-6f-17 **`HashMap<String, V>` at the entry boundary (LG-16, 2026-12-05).** A Rust host entry may take a read
   `HashMap<String, V>` parameter and return an owned `HashMap<String, V>` result, where `V` is `i64`, `bool` or a plain
   non-generic struct without an invariant that is either a plain host value or an R-6f-3 / R-6f-16 result record (so
@@ -2733,9 +2743,8 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   entry parameter is not part of this rule and stays `type/entry_signature` (an inout Vec parameter cannot be reassigned as a whole,
   so `vec_push` cannot grow it). Tests: [accept](tests/spec/r6f_21_vec_result_record.pruv), [reject](tests/spec/r6f_21_inout_vec_param.pruv).
 - R-6f-23 **`Option<Vec<T>>` entry results (GAPFIX-11, 2026-12-08).** A root entry may return `Option<Vec<T>>` for `T` in
-  `String`, `i64`, `bool`, `u64`, `usize`, `u32`, `i32` (hand Rust `pub fn e(..) -> Option<Vec<String>>`). This is the only
-  exception to the R-6e-31a host option ban for a `Vec` payload, and only for the direct result: an `Option<Vec<T>>`
-  parameter stays `type/entry_signature`, `Option<Vec<S>>` for a record `S`, `Result<Vec<T>, E>` other than the R-6f-18 `Result<Vec<i64>, i64>`, `Option<Option<Vec<w>>>`
+  `String`, `i64`, `bool`, `u64`, `usize`, `u32`, `i32` (hand Rust `pub fn e(..) -> Option<Vec<String>>`). R-6e-31m extends this rule to read parameters and record-vector results.
+  `Result<Vec<T>, E>` other than the R-6f-18 `Result<Vec<i64>, i64>`, `Option<Option<Vec<w>>>`
   and `Vec<Option<Vec<w>>>` stay rejected (`type/foreign_owned_type` / `type/small_int_unsupported`). Inside Pruv the type is an
   ordinary owned option (R-6e-31): `Some(move v)` moves `v`, a `match` moves the option and its payload binder, and a use after
   either move is `type/foreign_move`; R-6p-23 admits `Option<Vec<w>>` as the one two-level wide shape. No new proof facts.
@@ -2747,8 +2756,22 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   (LG-27 `Vec<String>` adoption, `Vec::from_raw_parts` for scalar vectors). Tests: [accept](tests/spec/r6f_23_opt_vec_result.pruv),
   [runtime](tests/runtime/r6f_23_opt_vec_result.pruv), [param reject](tests/spec/r6f_23_param_reject.pruv), C and Rust callers (`tests/abi/check_opt_vec_result.py`), rejected:
   [move reuse](tests/must_reject/r6f_23_move_reuse.pruv), [second match](tests/must_reject/r6f_23_rematch.pruv),
-  [read param](tests/must_reject/r6f_23_read_param.pruv), [nested option](tests/must_reject/r6f_23_nested_option.pruv),
+  [take param](tests/must_reject/r6f_23_read_param.pruv), [nested option](tests/must_reject/r6f_23_nested_option.pruv),
   [Vec of Option<Vec>](tests/must_reject/r6f_23_vec_option_vec.pruv).
+- R-6e-31m **Optional record-vector results and borrowed vector parameters (GAPFIX-13).**
+  An R-6p-21 element record `S` may occur in a direct `Option<Vec<S>>`. Construction moves the vector,
+  and matching an owned option transfers its active payload. A root entry may return it by value.
+  LLVM uses the R-6f-23 32-byte result slot, zeroes the inactive descriptor and adds no result checks.
+  The Rust binding moves the initialized elements and their owned fields into the returned `Vec<S>`, whose drop releases them.
+  For the scalar and String elements of R-6f-23, a read parameter is `&Option<Vec<T>>`. The LLVM entry takes an i64
+  presence word and a descriptor pointer. Tag 0 ignores the pointer. Tag 1 checks the descriptor, then String
+  descriptors and UTF-8 or bool bytes as applicable. Any other tag stops with `pruv: invalid representation: n (option tag)`.
+  Raw output storage must be disjoint from the active descriptor and its buffers. A take or inout neighbour requires
+  a typed-only entry or a refusal. At entry the option model implies `is_some(xs) ==> len(some_val(xs)) <= 2^40`.
+  Tests: [result](tests/spec/g12_2_opt_vec_rec_result.pruv), [read parameters](tests/spec/g12_2_opt_vec_param.pruv),
+  [move reuse](tests/must_reject/g12_2_opt_vec_rec_move_reuse.pruv), [nested option](tests/must_reject/g12_2_opt_opt_vec_rec.pruv),
+  [inout](tests/must_reject/g12_2_opt_vec_inout_param.pruv), [nested vector](tests/must_reject/g12_2_opt_vec_nested_element.pruv),
+  [inout String](tests/spec/r6f_23_param_reject.pruv), [inout scalar](tests/spec/r6p_12_option_vec.pruv), [C caller](tests/abi/r6f_23_caller.c), [raw entry checks](tests/spec/g12_2_opt_vec_param_llvm.rs).
 - R-6f-20 **Sealed records.** `sealed struct S` (optionally preceded by `pub`) is a non-generic LG16 struct.
   Its fields may be plain scalars, `String`, `Option<String>`, arrays of i64, u8 or bool, or vectors of i64, bool or String.
   Only Pruv constructs values. Both Rust host interfaces expose private fields and derive only Clone and Debug.
@@ -5129,7 +5152,7 @@ read by the checker, the verifier and both backends.
   stays checked inline (`pruv: invalid representation`). Direct String follows R-6p-13. Eligible nominal vector elements follow R-6p-14 and eligible flat state follows R-6p-15. Other nested owned values
   and inout vector positions retain their previous restrictions.
   Tests: [entries](tests/spec/r6p_12_scalar_vec.pruv), [C and Rust callers](tests/abi/check_owned_vec.py),
-  [WinX64](tests/abi/winci/c_caller_p12g.c), [option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
+  [WinX64](tests/abi/winci/c_caller_p12g.c), [inout option parameter](tests/spec/r6p_12_option_vec.pruv) (an `Option<Vec<T>>` result is R-6f-23),
   [inout](tests/must_reject/r6p_8_vec_inout.pruv).
 
 - R-6p-13 **String entries on LLVM.** A root host entry reads a String through a borrowed
@@ -5368,7 +5391,27 @@ read by the checker, the verifier and both backends.
   C11 emits layouts and cleanup helpers. LLVM Rust bindings use `#[repr(C, i64)]` for tagged
   enum payloads and `#[repr(C, u8)]` for options, and drop only the active fields. Rust backend entries expose ordinary Rust types.
   An entry record made only of integers, bools and `Option<i64|bool>` fields keeps its word ABI
-  (R-6p-3); the same record reached as a field, vector element or enum payload uses this layout.
+  (R-6p-3); the same record reached as a field, vector element or enum payload uses this layout. GAPFIX-13
+  (LMAPUI-G1): this includes the element of a top-level `Vec<K>` entry parameter or result (hand Rust `rows: &[K]`,
+  `-> Vec<K>`, K with `Option<i64>` / `Option<bool>` fields), which was `codegen/unsupported_type` before; the raw
+  entry checks each element's option tags and bool bytes as for any R-6p-21 element. Test:
+  [Vec of a scalar-option record](tests/spec/g13_3_vec_scalar_option_record.pruv).
+  A record field, entry parameter or result of type `Vec<E>` also admits a fieldless enum or an enum whose
+  fields are all i64, bool, u64 or usize. The vector proof model retains the length, element tag and active
+  payload facts used by indexed matches. LLVM uses the R-6p-11 descriptor and adopts an owned result. Each
+  element has an i64 tag and, for payload variants, an eight-aligned union. The raw entry checks each initialized
+  tag against the variant count and each active bool byte against 1. The typed binding accepts valid Rust enums.
+  A value-payload enum beside an owning enum uses the same native layout. A record of scalars and value-payload
+  enums alone retains the word ABI. Only an explicit host entry exports a `Vec<E>` parameter or result; in a
+  program without entry marks such a function stays internal, as before. Tests cover [fieldless elements](tests/spec/g12_4_vec_enum_field.pruv),
+  [value payloads](tests/spec/g12_4_vec_value_enum.pruv), [mixed enums](tests/spec/g12_4_mixed_payload_enums.pruv)
+  and [unsupported u32 payload](tests/must_reject/g12_4_vec_enum_u32_payload.pruv).
+  A read entry can borrow an `Option<S>` containing an owning record eligible as an option payload.
+  Rust exposes `&Option<S>`. The LLVM entry takes a pointer to an i64 tag followed by the native record.
+  A raw tag outside 0..=1 fails with `pruv: invalid representation: n (option tag)`. Only Some activates
+  the record checks, including string lengths. Matching Some exposes the record's usual field facts.
+  Tests cover [read Some and None](tests/spec/g12_4_opt_record_param.pruv) and
+  [refused inout](tests/must_reject/g12_4_opt_record_inout.pruv).
   A path back to the same record, including through Option, Vec or enum payloads, is rejected
   with `codegen/unsupported_type` or the existing recursive-type diagnostic. Generic record fields,
   fixed arrays and f64 payloads remain outside this ABI. R-6p-15 inout state still admits only

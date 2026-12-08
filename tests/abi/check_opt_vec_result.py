@@ -20,6 +20,9 @@ def check(compiler, work):
     # the record argument's buffer is the 32-byte result slot: the overlap scan rejects the call before the body
     check_process([exe, "overlap"], 101, "pruv: requires violated: ids_head: overlapping argument storage\n", "0 0")
 
+    check_process([exe, "tag"], 101, "pruv: invalid representation: 2 (option tag)\n", "0 0")
+    check_process([exe, "text_overlap"], 101, "pruv: requires violated: inspect: overlapping argument storage\n", "0 0")
+
     obj, runtime = work / "optvec.o", work / "runtime.o"
     subprocess.run(["clang", "-O2", "-c", ll, "-o", obj], check=True)
     subprocess.run(["clang", "-O2", "-DPRUV_RUST_ALLOCATOR", "-DPRUV_COUNT_ALLOCS",

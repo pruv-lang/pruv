@@ -1,3 +1,2 @@
-// spec: R-6f-23 reject
-// only the direct entry result is admitted: an Option<Vec<String>> parameter stays type/entry_signature
-pub fn count(xs: Option<Vec<String>>) -> i64 { return 0; }
+// spec: R-6f-23 R-6e-31m reject
+pub fn count(inout xs: Option<Vec<String>>) -> i64 { return 0; }

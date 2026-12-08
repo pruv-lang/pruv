@@ -2800,7 +2800,9 @@ impl Checker {
         if ty.name == "option" || ty.name == "result" {
             if let Some(a) = ty.args.first() {
                 // LB8 R-6g7-1: Result<(), E>
-                if ty.has_owned_value() || self.entry_owned_sum && ty == &self.cur_ret {
+                let owned = ty.has_owned_value() && (crate::llvmgen::option_record_vec_element(&ty.to_key()).is_none()
+                    || crate::llvmgen::host_vec_struct(&self.tt, &a.to_key()).is_some());
+                if owned || self.entry_owned_sum && ty == &self.cur_ret {
                     // R-6e-29: an owned String (or, for Result, Option<String>) in the Some / Ok position;
                     // R-6e-31: an owned `[T]` / `Vec<T>` in the Some position
                     self.check_type(line, col, a)?;
@@ -2869,7 +2871,7 @@ impl Checker {
                             && d.fields.iter().any(|f| crate::gtype::key_is_collection(&f.ty) || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16"))
                             && d.fields.iter().all(|f| {
                                 let ft = GType::from_key(&f.ty);
-                                crate::gtype::key_is_owned_field(&f.ty)
+                                crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                                     || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                                     || self.record_map_field(&ft)
                                     || is_value(&ft, &|n| self.value_decl(n))
@@ -3259,7 +3261,8 @@ impl Checker {
                             "use a struct field or a String payload"));
                     }
                     if ft.contains_collection()
-                        && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty)
+                        && !(d.tparams().is_empty() && ((crate::gtype::key_is_owned_field(&f.ty, &self.tt)
+                            && (matches!(d, TypeDecl::Struct(_)) || crate::llvmgen::host_vec_enum(&self.tt, &f.ty).is_none())
                             && !crate::gtype::key_is_nested_collection_field(&f.ty) || nested_field)
                             || (crate::llvmgen::host_enum(&self.tt, d.name()).is_some() || crate::llvmgen::host_tuple(&self.tt, d.name()).is_some()) && crate::llvmgen::host_vec_struct(&self.tt, &f.ty).is_some()
                             || crate::llvmgen::host_record(&self.tt, d.name()).is_some()
@@ -3576,7 +3579,7 @@ impl Checker {
                 if d.tparams.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
                     && d.fields.iter().all(|f| {
                         let t = GType::from_key(&f.ty);
-                        crate::gtype::key_is_owned_field(&f.ty)
+                        crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                             || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                             || self.collection_records.borrow().contains(&ty.name) && self.record_map_field(&t)
                             || (!t.contains_collection() && !t.is_array() && t != strt()
@@ -3593,7 +3596,7 @@ impl Checker {
             && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d)) if d.tparams.is_empty() && d.host.is_none()
                 && d.fields.iter().all(|f| {
                     let t = GType::from_key(&f.ty);
-                    crate::gtype::key_is_owned_field(&f.ty)
+                    crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                         || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                         || (!t.contains_collection() && !t.is_array() && t != strt()
                             && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
@@ -3628,7 +3631,7 @@ impl Checker {
                 && d.fields.iter().all(|f| {
                     let ty = GType::from_key(&f.ty);
                     self.nested_child_type(&ty)
-                        || crate::gtype::key_is_owned_field(&f.ty)
+                        || crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                         || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                         || is_value(&ty, &|n| self.value_decl(n))
                 })).then(|| name.clone())
@@ -3641,7 +3644,7 @@ impl Checker {
             && matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d))
                 if d.tparams.is_empty() && d.fields.iter().all(|f| {
                     let ft = GType::from_key(&f.ty);
-                    crate::gtype::key_is_owned_field(&f.ty)
+                    crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                         || matches!(f.ty.as_str(), "array" | "array_u8" | "array_u16")
                         || self.collection_records.borrow().contains(&ty.name) && self.record_map_field(&ft)
                         || is_value(&ft, &|n| self.value_decl(n))
@@ -3774,7 +3777,7 @@ impl Checker {
                 }
                 if matches!(d, TypeDecl::Struct(_)) && ft.is_collection()
                     && crate::llvmgen::host_record(&self.tt, d.name()).is_none()
-                    && !crate::gtype::key_is_owned_field(&fd.ty) && !self.state_collection(&ft)
+                    && !crate::gtype::key_is_owned_field(&fd.ty, &self.tt) && !self.state_collection(&ft)
                 {
                     return Err(terr(fd.line, fd.col, "foreign_owned_type", format!("field {} cannot have the collection type {}", fd.name, tn(&ft)), ""));
                 }
@@ -3836,7 +3839,12 @@ impl Checker {
 
     fn entry_record_payload<'a>(&self, ty: &'a GType) -> Option<&'a GType> {
         let payload = ty.args.first()?;
-        ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none())
+        // GAPFIX-13 (LMAPPLAN104-G1): the error of an entry `Result<R, E>` may also be a fieldless enum (one tag
+        // word, like the `i64` error)
+        let fieldless_error = |e: &GType| e.owner.is_none() && e.args.is_empty()
+            && matches!(self.decls.get(&e.name), Some(TypeDecl::Enum(d)) if d.tparams.is_empty()
+                && d.variants.iter().all(|v| v.fields.is_empty()));
+        ((ty.name == "option" || ty.name == "result" && ty.result_error().is_none_or(fieldless_error))
             && !crate::gtype::is_tuple_name(&payload.name) && self.is_result_record(payload)
             && !crate::llvmgen::nested_owning_record(&self.tt, &payload.name)).then_some(payload)
     }
@@ -3870,7 +3878,7 @@ impl Checker {
                             && matches!(self.decls.get(&element.name), Some(TypeDecl::Struct(d))
                                 if d.fields.iter().all(|f| {
                                     !crate::gtype::key_is_nested_collection_field(&f.ty)
-                                        && (crate::gtype::key_is_owned_field(&f.ty)
+                                        && (crate::gtype::key_is_owned_field(&f.ty, &self.tt)
                                             || is_value(&GType::from_key(&f.ty), &|n| self.value_decl(n)))
                                 }));
                     }
@@ -3933,7 +3941,9 @@ impl Checker {
         let resizes = resize_params(prog);
         let read_option_param = |key: &str| {
             let ty = GType::from_key(key);
-            ty == GType::new("option", vec![GType::array_u16()]) || ty.to_key() == "option<string>"
+            ty == GType::new("option", vec![GType::array_u16()]) || key == "option<string>"
+                || crate::llvmgen::host_opt_vec_ret(key)
+                || crate::llvmgen::owning_record_option(&self.tt, key)
         };
         for (i, f) in prog.functions.iter().enumerate() {
             if !self.host_entry.get(i).copied().unwrap_or(false) {
@@ -3961,7 +3971,7 @@ impl Checker {
             let host_vector = |key: &str| {
                 let ty = GType::from_key(key);
                 matches!((ty.name.as_str(), ty.args.as_slice()), ("vec", [elem])
-                    if (crate::gtype::key_is_scalar_vec(key) || is_f64(elem)
+                    if (crate::gtype::key_is_scalar_vec(key) || is_f64(elem) || crate::llvmgen::host_vec_enum(&self.tt, key).is_some()
                         || crate::llvmgen::host_vec_struct(&self.tt, key).is_some()
                         || !crate::gtype::is_tuple_name(&elem.name) && self.owned_aggregate(elem))
                         && self.invariant_owner(&elem.to_key()).is_none())
@@ -4020,7 +4030,8 @@ impl Checker {
             let record = self.entry_record_payload(&ret).unwrap_or(&ret);
             let string_result = ret.has_string_value() && !ret.has_string_error()
                 // R-6f-23 (GAPFIX-11): an owned `Option<Vec<String|i64|bool|wide>>` result (Rust `-> Option<Vec<T>>`)
-                || crate::llvmgen::host_opt_vec_ret(&f.ret);
+                || crate::llvmgen::host_opt_vec_ret(&f.ret)
+                || crate::llvmgen::host_option_payload(&f.ret).is_some_and(|v| crate::llvmgen::host_vec_struct(&self.tt, v).is_some());
             let mut seen = HashSet::new();
             // R-6f-11 (LG-10): a read `Option<[u16]>` parameter is lent as is (Rust `&Option<Vec<u16>>`, R-6e-31d).
             // R-6f-15 (LMAPAS-G1): a read `Option<String>` parameter is lent the same way (Rust `&Option<String>`).
@@ -5725,7 +5736,7 @@ impl Checker {
                 }
                 let saved = std::mem::replace(&mut self.field_move, moved);
                 if matches!(v.kind, "local" | "inout" | "map_inout")
-                    && (crate::gtype::key_is_owned_field(&cur.to_key()) || self.state_collection(&cur))
+                    && (crate::gtype::key_is_owned_field(&cur.to_key(), &self.tt) || self.state_collection(&cur))
                 {
                     if let Expr::Call(call) = &s.value {
                         self.field_move = call.args.iter().enumerate().find_map(|(i, arg)| {

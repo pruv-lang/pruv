@@ -1,0 +1,34 @@
+// spec: R-6e-31m accept
+pub fn total(xs: Option<Vec<i64>>, names: Option<Vec<String>>) -> i64
+  requires is_some(xs) ==> len(some_val(xs)) <= 1000
+  requires is_some(xs) ==> forall k in 0..len(some_val(xs)): (0 <= some_val(xs)[k] && some_val(xs)[k] <= 1000)
+{
+  let mut t: i64 = 0;
+  match xs {
+    Some(v) => {
+      let mut i: i64 = 0;
+      while i < len(v) invariant 0 <= i && i <= len(v) && 0 <= t && t <= i * 1000 decreases len(v) - i {
+        t = t + vec_get::<i64>(v, i);
+        i = i + 1;
+      }
+    },
+    None => { t = 0 - 1; }
+  }
+  match names {
+    Some(w) => { if len(w) > 0 { return t + len(vec_get::<String>(w, 0)); } return t; },
+    None => { return t; }
+  }
+}
+
+// The host representation check supplies this fact even without a user precondition.
+pub fn bounded(xs: Option<Vec<i64>>) -> bool
+  ensures is_some(xs) ==> len(some_val(xs)) <= 1099511627776
+{ return true; }
+
+pub fn inspect(names: Option<Vec<String>>, bits: Option<Vec<bool>>) -> Option<Vec<i64>> {
+  return None;
+}
+
+pub fn mixed(xs: Option<Vec<i64>>, take s: String) -> i64 {
+  return len(s);
+}

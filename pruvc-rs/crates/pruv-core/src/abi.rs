@@ -124,9 +124,62 @@ impl<'a> Words<'a> {
         if crate::llvmgen::sum_tag_ty(ty, false) == "i64" { self.op(format!("icmp ne i64 {raw}, 0")) } else { raw }
     }
 
+    // A value enum can occur in both a word entry and a native vector in one module.
+    // Convert the legacy variant slots at that boundary to the shared internal union layout.
+    fn read_value_union(&mut self, e: &EnumDecl, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        let lt = lty(&e.name);
+        let tag = self.rd(ptr, off);
+        let mut valid = self.op(format!("icmp ult i64 {tag}, {}", e.variants.len()));
+        if let Some(outer) = act {
+            valid = self.op(format!("select i1 {outer}, i1 {valid}, i1 true"));
+        }
+        self.checks.push((valid, tag.clone(), format!("enum {}", crate::emit_common::type_disp(&e.name))));
+        let tagged = self.op(format!("insertvalue {lt} zeroinitializer, i64 {tag}, 0"));
+        let slot = self.op(format!("alloca {lt}"));
+        let mut value = tagged.clone();
+        let mut offset = off + 1;
+        for (k, variant) in e.variants.iter().enumerate().filter(|(_, v)| !v.fields.is_empty()) {
+            let mut active = self.op(format!("icmp eq i64 {tag}, {k}"));
+            if let Some(outer) = act { active = self.op(format!("and i1 {active}, {outer}")); }
+            self.lines.push(format!("store {lt} {tagged}, ptr {slot}"));
+            for (i, field) in variant.fields.iter().enumerate() {
+                let field_value = self.de_new(&field.ty, ptr, offset, Some(&active), in_tuple)?;
+                let dest = self.op(format!("getelementptr %pruv_v_{}__{}, ptr {slot}, i32 0, i32 {}", e.name, variant.name, i + 1));
+                self.lines.push(format!("store {} {field_value}, ptr {dest}", lty(&field.ty)));
+                offset += 1;
+            }
+            let candidate = self.op(format!("load {lt}, ptr {slot}"));
+            value = self.op(format!("select i1 {active}, {lt} {candidate}, {lt} {value}"));
+        }
+        Ok(value)
+    }
+
+    fn write_value_union(&mut self, e: &EnumDecl, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        let lt = lty(&e.name);
+        let slot = self.op(format!("alloca {lt}"));
+        self.lines.push(format!("store {lt} {x}, ptr {slot}"));
+        let tag = self.op(format!("extractvalue {lt} {x}, 0"));
+        self.ser_new("i64", &tag, ptr, off, act)?;
+        let mut offset = off + 1;
+        for (k, variant) in e.variants.iter().enumerate().filter(|(_, v)| !v.fields.is_empty()) {
+            let mut active = self.op(format!("icmp eq i64 {tag}, {k}"));
+            if let Some(outer) = act { active = self.op(format!("and i1 {active}, {outer}")); }
+            for (i, field) in variant.fields.iter().enumerate() {
+                let src = self.op(format!("getelementptr %pruv_v_{}__{}, ptr {slot}, i32 0, i32 {}", e.name, variant.name, i + 1));
+                let val = self.op(format!("load {}, ptr {src}", lty(&field.ty)));
+                self.ser_new(&field.ty, &val, ptr, offset, Some(&active))?;
+                offset += 1;
+            }
+        }
+        Ok(())
+    }
+
     /// Reads a value of type ty from the words at ptr[off..]; returns the SSA name of type st(ty).
     /// `act` gates representation checks in inactive payloads. `in_tuple` enables strict bool words.
     pub fn de(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
+            return self.read_value_union(e, ptr, off, act, in_tuple);
+        }
         if crate::llvmgen::tuple_descriptor(self.tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
             let slot = self.gep(ptr, off);
             return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
@@ -201,6 +254,9 @@ impl<'a> Words<'a> {
     /// nonzero-to-true, and the ordinal of every active nominal enum must be < the variant count (recorded in
     /// `checks`; the wrapper rejects before requires/body).
     pub fn de_new(&mut self, ty: &str, ptr: &str, off: usize, act: Option<&str>, in_tuple: bool) -> R<String> {
+        if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
+            return self.read_value_union(e, ptr, off, act, in_tuple);
+        }
         if crate::llvmgen::tuple_descriptor(self.tt, ty) {
             let slot = self.gep(ptr, off);
             return Ok(self.op(format!("load {}, ptr {slot}", lty(ty))));
@@ -349,6 +405,9 @@ impl<'a> Words<'a> {
     /// value may carry dirty inactive storage), propagating the activity recursively: an Option payload is active when
     /// the tag is set, a Result error word when it is not, an enum payload when the tag selects its variant.
     pub fn ser_new(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
+            return self.write_value_union(e, x, ptr, off, act);
+        }
         if crate::llvmgen::tuple_descriptor(self.tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
             let dtype = lty(ty);
             let descriptor = match act {
@@ -479,6 +538,9 @@ impl<'a> Words<'a> {
     /// legacy ABI output stays byte-identical); a G3 application and everything nested in it goes through ser_new,
     /// also when it hangs below a legacy struct/enum (`act`: whether that legacy value is active).
     pub fn ser(&mut self, ty: &str, x: &str, ptr: &str, off: usize, act: Option<&str>) -> R<()> {
+        if let Some(e) = crate::llvmgen::value_enum(self.tt, ty).filter(|_| self.tt.union_words.contains_key(ty)) {
+            return self.write_value_union(e, x, ptr, off, act);
+        }
         if crate::llvmgen::tuple_descriptor(self.tt, ty) || matches!(ty, "vec<string>" | "array_bool") {
             let slot = self.gep(ptr, off);
             self.lines.push(format!("store {} {x}, ptr {slot}", lty(ty)));
@@ -640,19 +702,43 @@ enum RecordCheck {
     Argument,
 }
 
+/// Storage written by the raw entry, including the hidden Windows return slot.
+fn output_region(tt: &TypeTable, f: &Function, target: AbiTarget) -> R<Option<(&'static str, usize)>> {
+    let rt = f.ret.as_str();
+    let bytes = if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
+        enum_size(tt, e)
+    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() {
+        field_layout(tt, rt).0
+    } else if let Some(size) = crate::llvmgen::host_string_sum(rt) {
+        size
+    } else if is_array_name(rt) || rt == "str" {
+        16
+    } else if crate::llvmgen::host_descriptor(tt, rt) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() {
+        24
+    } else if is_agg(rt) {
+        words(tt, rt)? * 8
+    } else if matches!(rt, "option" | "result") && target == AbiTarget::WinX64 {
+        return Ok(Some(("%sret", 16)));
+    } else {
+        return Ok(None);
+    };
+    Ok(Some(("%out", bytes)))
+}
+
 type Region = (String, String, usize);
 
 struct RecordScan<'a> {
     tt: &'a TypeTable,
     lines: Vec<String>,
     next: usize,
+    prefix: &'a str,
     repr: String,
 }
 
 impl<'a> RecordScan<'a> {
     fn name(&mut self) -> String {
         self.next += 1;
-        format!("record.{}", self.next)
+        format!("{}.{}", self.prefix, self.next)
     }
 
     fn line(&mut self, line: String) { self.lines.push(format!("  {line}")); }
@@ -759,9 +845,10 @@ impl<'a> RecordScan<'a> {
                 self.line(format!("call void @pruv_check_bool(ptr {data}, i64 {len})"));
             }
             if check == RecordCheck::Descriptors { return; }
-            if let Some(elem) = native_vec_elem(ty).filter(|t| *t == "string" || host_record_any(self.tt, t).is_some()) {
+            if let Some(elem) = native_vec_elem(ty).filter(|t| *t == "string" || host_record_any(self.tt, t).is_some()
+                || crate::llvmgen::value_enum(self.tt, t).is_some() && matches!(check, RecordCheck::Elements | RecordCheck::Argument)) {
                 let id = self.name();
-                let id = if check == RecordCheck::Regions { id } else { format!("elemchk.{id}") };
+                let id = if check == RecordCheck::Regions || self.prefix != "record" { id } else { format!("elemchk.{id}") };
                 self.line(format!("br label %{id}.start"));
                 self.lines.push(format!("{id}.start:"));
                 self.line(format!("br label %{id}.loop"));
@@ -773,7 +860,11 @@ impl<'a> RecordScan<'a> {
                 let slot = self.op(format!("getelementptr {}, ptr {data}, i64 %{id}.i", lty(elem)));
                 if check == RecordCheck::Elements {
                     self.walk(elem, &slot, RecordCheck::Tags, region);
-                    self.walk(elem, &slot, RecordCheck::Descriptors, region);
+                    if crate::llvmgen::value_enum(self.tt, elem).is_some() {
+                        self.walk(elem, &slot, RecordCheck::Bool, region);
+                    } else {
+                        self.walk(elem, &slot, RecordCheck::Descriptors, region);
+                    }
                 }
                 self.walk(elem, &slot, check, region);
                 self.line(format!("br label %{id}.latch"));
@@ -813,8 +904,8 @@ fn mixed_raw_signature(tt: &TypeTable, f: &Function) -> bool {
 
 fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) -> R<(Vec<String>, Vec<String>, Vec<String>)> {
     use crate::llvmgen::{host_record_param, host_vec_struct, host_state, host_descriptor, expanded_host_record};
-    let expanded_vector = |ty: &str| host_vec_struct(tt, ty).is_some_and(expanded_host_record);
-    let needed = mixed || f.params.iter().any(|p| host_record_param(tt, p).is_some()
+    let expanded_vector = |ty: &str| host_vec_struct(tt, ty).is_some_and(expanded_host_record) || crate::llvmgen::host_vec_enum(tt, ty).is_some();
+    let needed = mixed || f.params.iter().any(|p| crate::llvmgen::owning_record_option(tt, &p.ty) || host_record_param(tt, p).is_some()
         || crate::llvmgen::enum_with_expanded_records(tt, &p.ty)
         || expanded_vector(&p.ty)
         || crate::llvmgen::host_tuple(tt, &p.ty).is_some_and(|tuple|
@@ -827,7 +918,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
     let name = m.string(&crate::emit_common::type_disp(&f.name));
     let msg = m.string("overlapping argument storage");
     let failure = format!("call void @pruv_panic_requires(ptr {name}, ptr {msg})");
-    let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, repr };
+    let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: "record", repr };
     let mut roots = Vec::new();
     // PERFDEBT-2: roots the safe binding passes as a typed Rust value (`&pe::R`, `&mut pe::R`, `&pe::E`,
     // `&pe::PruvOption<T>`); their non-UTF-8 checks sit between TYPED_BEGIN / TYPED_END and `__typed` drops them
@@ -847,6 +938,33 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
                 }
                 offset += words(tt, &field.ty).expect("eligible tuple field has a word layout");
             }
+        } else if crate::llvmgen::owning_record_option(tt, &p.ty) {
+            // Convert the entry's full-word tag to the internal Option. Copy only active payload bytes,
+            // preserving their raw representation for the subsequent record checks.
+            let lt = lty(&p.ty);
+            let size = field_layout(tt, g_arg(&p.ty)).0;
+            let slot = format!("%option.{}", mangle(&p.name));
+            scan.line(format!("{slot} = alloca {lt}"));
+            scan.line(format!("store {lt} zeroinitializer, ptr {slot}"));
+            if !mixed { scan.lines.push(TYPED_BEGIN.into()); }
+            scan.aligned_pointer(&ptr, 8);
+            if !mixed { scan.lines.push(TYPED_END.into()); }
+            let tag = scan.op(format!("load i64, ptr {ptr}"));
+            if !mixed { scan.lines.push(TYPED_BEGIN.into()); }
+            let valid = scan.op(format!("icmp ult i64 {tag}, 2"));
+            let msg = m.string("option tag");
+            scan.require(&valid, format!("call void @pruv_panic_repr(i64 {tag}, ptr {msg})"));
+            if !mixed { scan.lines.push(TYPED_END.into()); }
+            scan.active(&tag, 1, |scan| {
+                let src = scan.op(format!("getelementptr i8, ptr {ptr}, i64 8"));
+                let dest = scan.op(format!("getelementptr {lt}, ptr {slot}, i32 0, i32 1"));
+                let bytes = scan.op(format!("load [{size} x i8], ptr {src}"));
+                scan.line(format!("store [{size} x i8] {bytes}, ptr {dest}"));
+                scan.line(format!("store i1 true, ptr {slot}"));
+            });
+            roots.push((p.ty.as_str(), slot));
+            typed_roots.push(false);
+            if mixed { inouts.push((ptr, (size + 8).to_string(), 1)); }
         } else if wide_option(&p.ty) || crate::llvmgen::host_enum(tt, &p.ty).is_some() {
             if !mixed { scan.lines.push(TYPED_BEGIN.into()); }
             scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
@@ -873,7 +991,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
                 inouts.push((ptr.clone(), "24".into(), 1));
             }
             roots.push((p.ty.as_str(), ptr));
-            typed_roots.push(false);
+            typed_roots.push(crate::llvmgen::host_vec_enum(tt, &p.ty).is_some());
         } else if p.mode_pos.is_some() && is_array_name(&p.ty) {
             let size = match p.ty.as_str() { "array" => 8, "array_u16" => 2, _ => 1 };
             if mixed {
@@ -1011,7 +1129,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // The record walker already checks these roots when it scans a compound entry.
     if record_descriptors.is_empty() && f.params.iter().any(|p| wide_option(&p.ty)) {
         m.uses_repr = true;
-        let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, repr: m.string("record tag or pointer") };
+        let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: "record", repr: m.string("record tag or pointer") };
         for p in f.params.iter().filter(|p| wide_option(&p.ty)) {
             let ptr = format!("%a.{}", mangle(&p.name));
             scan.aligned_pointer(&ptr, field_layout(tt, &p.ty).1);
@@ -1114,6 +1232,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             } else {
                 args.push(format!("{ty} {value}"));
             }
+        } else if crate::llvmgen::owning_record_option(tt, &p.ty) {
+            ext.push(format!("ptr %a.{q}"));
+            let lt = lty(&p.ty);
+            pre.push(format!("%record.arg.{q} = load {lt}, ptr %option.{q}"));
+            args.push(format!("{lt} %record.arg.{q}"));
         } else if wide_option(&p.ty) || crate::llvmgen::host_enum(tt, &p.ty).is_some() || crate::llvmgen::host_record_param(tt, p).is_some() {
             ext.push(format!("ptr %a.{q}"));
             if crate::llvmgen::is_ext_t(tt, &p.ty) {
@@ -1259,6 +1382,42 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ]);
             }
             pre.extend([format!("%next.{q} = add i64 %i.{q}, 1"), format!("br label %scan.{q}"), format!("done.{q}:")]);
+        } else if !field && crate::llvmgen::host_opt_vec_param(p) {
+            let tag = format!("%a.{q}.tag");
+            let ptr = format!("%a.{q}");
+            ext.extend([format!("i64 {tag}"), format!("ptr {ptr}")]);
+            let ty = st(&p.ty, false);
+            let vec_ty = g_arg(&p.ty);
+            let prefix = format!("optvec.{q}");
+            let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: &prefix, repr: m.string("descriptor pointer") };
+            m.uses_repr = true;
+            m.record_checks = true;
+            let valid = scan.op(format!("icmp ult i64 {tag}, 2"));
+            scan.require(&valid, format!("call void @pruv_panic_repr(i64 {tag}, ptr {})", m.string("option tag")));
+            let slot = scan.op(format!("alloca {ty}"));
+            scan.line(format!("store {ty} zeroinitializer, ptr {slot}"));
+            let out = output_region(tt, f, target)?;
+            scan.active(&tag, 1, |scan| {
+                scan.aligned_pointer(&ptr, 8);
+                scan.walk(vec_ty, &ptr, RecordCheck::Argument, &mut |_, _, _| {});
+                if let Some((out, bytes)) = out {
+                    m.overlap = true;
+                    let output = (out.into(), bytes.to_string(), 1);
+                    let failure = format!("call void @pruv_panic_requires(ptr {}, ptr {})",
+                        m.string(&crate::emit_common::type_disp(&f.name)), m.string("overlapping argument storage"));
+                    scan.lines.push(OVL_BEGIN.into());
+                    scan.overlap(&(ptr.clone(), "24".into(), 1), &output, None, &failure);
+                    scan.walk(vec_ty, &ptr, RecordCheck::Regions, &mut |s, _, r| s.overlap(&r, &output, None, &failure));
+                    scan.lines.push(OVL_END.into());
+                }
+                let desc = lty(vec_ty);
+                let payload = scan.op(format!("load {desc}, ptr {ptr}"));
+                let some = scan.op(format!("insertvalue {ty} zeroinitializer, i1 true, 0"));
+                let some = scan.op(format!("insertvalue {ty} {some}, {desc} {payload}, 1"));
+                scan.line(format!("store {ty} {some}, ptr {slot}"));
+            });
+            tags.extend(scan.lines);
+            args.push(format!("ptr {slot}"));
         } else if !field && crate::llvmgen::host_opt_string(f, p) {
             // LGOPTSTR-L1: (present flag, ptr, len) -> internal { i1, { ptr, i64, i64 } } (a read view: cap = len); an
             // absent value ignores ptr / len. The raw entry checks the Some bytes' UTF-8 (the `__typed` one drops it)
@@ -1569,10 +1728,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             } else if crate::llvmgen::host_vec_string(f, p) {
                 // L-LG13: the outer descriptor itself (its element buffers are covered by the sole-owner rule)
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
-            } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) {
+            } else if is_agg(&p.ty) && !crate::llvmgen::host_descriptor(tt, &p.ty) && !crate::llvmgen::host_opt_vec_param(p) {
                 let size = match crate::llvmgen::host_enum(tt, &p.ty) {
                     Some(e) => enum_size(tt,e),
-                    None if wide_option(&p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() => field_layout(tt, &p.ty).0,
+                    None if wide_option(&p.ty) || crate::llvmgen::owning_record_option(tt, &p.ty) || crate::llvmgen::host_record_param(tt, p).is_some() => field_layout(tt, &p.ty).0,
                     None => words(tt, &p.ty)? * 8,
                 };
                 ptrs.push((format!("%a.{}", q), size.to_string(), 1, io));
@@ -1585,22 +1744,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 body.push(format!("  %cap.{q} = load i64, ptr %cp.{q}"));
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), *size, false));
             }
-            if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
-                ptrs.push(("%out".into(), enum_size(tt,e).to_string(), 1, false));
-            } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() {
-                ptrs.push(("%out".into(), field_layout(tt, rt).0.to_string(), 1, false));
-            } else if let Some(size) = crate::llvmgen::host_string_sum(rt) {
-                ptrs.push(("%out".into(), size.to_string(), 1, false));
-            } else if is_array_name(rt) || rt == "str" {
-                ptrs.push(("%out".to_string(), "16".to_string(), 1, false));
-            } else if crate::llvmgen::host_descriptor(tt, rt) || crate::llvmgen::host_vec_string_ret(f) {
-                ptrs.push(("%out".into(), "24".into(), 1, false));
-            } else if is_agg(rt) {
-                ptrs.push(("%out".to_string(), (words(tt, rt)? * 8).to_string(), 1, false));
-            } else if (rt == "option" || rt == "result") && target == AbiTarget::WinX64 {
-                // Windows x64 only: the 16-byte option/result is returned through the hidden `%sret` pointer, which is
-                // result storage just like `%out` (the two are mutually exclusive); Python has no Windows target
-                ptrs.push(("%sret".to_string(), "16".to_string(), 1, false));
+            if let Some((out, bytes)) = output_region(tt, f, target)? {
+                ptrs.push((out.into(), bytes.to_string(), 1, false));
             }
             if ptrs.len() == 1 {
                 // a lone inout region has no partner, but @pruv_overlap also rejects a negative length / size overflow of
@@ -1708,10 +1853,11 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 continue;
             }
             let size = owned_layout(&p.ty, tt).0;
-            if let Some(s) = crate::llvmgen::host_vec_struct(tt, &p.ty) {
+            if let Some(elem) = crate::llvmgen::host_vec_struct(tt, &p.ty).map(|s| &s.name)
+                .or_else(|| crate::llvmgen::host_vec_enum(tt, &p.ty).map(|e| &e.name)) {
                 body.push(format!("  %handoff.slot.{q} = alloca %pruv.record"));
-                body.push(format!("  call void @pruv_record_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 {size}, ptr @pruv_vdrop__{})", s.name));
-                m.vec_elems.insert((s.name.clone(), false));
+                body.push(format!("  call void @pruv_record_begin(ptr %handoff.slot.{q}, ptr %a.{q}, i64 {size}, ptr @pruv_vdrop__{elem})"));
+                m.vec_elems.insert((elem.clone(), false));
                 continue;
             }
             body.push(format!("  %handoff.slot.{q} = alloca %pruv.handoff"));

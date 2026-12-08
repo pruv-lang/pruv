@@ -1,0 +1,12 @@
+// spec: R-6f-16 reject
+// GAPFIX-13 stage 2: a matched entry Result<R, E> local (E a fieldless enum) moves its record payload; a second
+// match is a use after move.
+pub enum Refusal { Shape, Models }
+pub struct Item { name: String, n: i64 }
+pub fn twice(yes: bool) -> Result<Item, Refusal> ! alloc
+{
+  let r: Result<Item, Refusal> = Ok(Item { name: string_from("a"), n: 1 });
+  match r { Ok(it) => { let a: Item = it; } Err(e) => { } }
+  match r { Ok(it) => { let b: Item = it; } Err(e) => { } }
+  return Err(Refusal::Shape);
+}

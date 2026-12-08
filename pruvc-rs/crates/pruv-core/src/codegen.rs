@@ -8866,9 +8866,9 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     let owned_boundary = |key: &str| key == "string" || key.starts_with("vec<") || key.starts_with("hashmap<string,");
     // R-6f-11: a read `Option<[u16]>` entry parameter checks the `Some` array length too;
     // R-6f-15 (LMAPAS-G1): a read `Option<String>` one the `Some` string length.
-    let u16_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
-        || key == "option<string>";
-    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || u16_option(&p.ty)
+    let read_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
+        || key == "option<string>" || crate::llvmgen::host_opt_vec_ret(key) || crate::llvmgen::owning_record_option(&g.table, key);
+    if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || read_option(&p.ty)
         || p.mode_pos.is_some() && g.table.decl(&p.ty).is_some()) {
         return Vec::new();
     }
@@ -8876,7 +8876,7 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     // Other public entries already check direct String parameters in len_guard.
     let mut lines: Vec<_> = f.params.iter().filter(|p| p.ty.starts_with("vec<") || p.ty.starts_with("hashmap<string,")
         || p.ty == "string" && g.raw.as_deref() == Some("crate")
-        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || u16_option(&p.ty))
+        || g.table.decl(&p.ty).is_some() || GType::from_key(&p.ty).owns_string() || read_option(&p.ty))
         .flat_map(|p| {
             if matches!(g.table.decl(&p.ty), Some(TypeDecl::Struct(s)) if s.sealed) { return Vec::new(); }
             if g.lazy_elems.contains(&(f.name.clone(), p.name.clone())) {

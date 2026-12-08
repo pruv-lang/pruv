@@ -1,0 +1,17 @@
+// spec: R-6e-31m accept
+// GAPFIX-13 audit: an `Option<Vec<S>>` result whose element record has a `Vec<E>` field (E a value enum).
+pub enum Choice { Keep, Skip, Ask }
+pub enum Item { Pair(b: bool, n: u64), Count(c: usize) }
+pub struct Pick { label: String, choices: Vec<Choice>, items: Vec<Item> }
+pub fn rows(k: i64) -> Option<Vec<Pick>> ! alloc {
+  if k < 0 { return None; }
+  let mut c: Vec<Choice> = vec_new::<Choice>();
+  c = vec_push::<Choice>(move c, Choice::Skip);
+  c = vec_push::<Choice>(move c, Choice::Ask);
+  let mut it: Vec<Item> = vec_new::<Item>();
+  it = vec_push::<Item>(move it, Item::Pair(true, 18446744073709551615));
+  it = vec_push::<Item>(move it, Item::Count(7));
+  let mut v: Vec<Pick> = vec_new::<Pick>();
+  v = vec_push::<Pick>(move v, Pick { label: string_from("p"), choices: move c, items: move it });
+  return Some(move v);
+}
