@@ -1,0 +1,656 @@
+// LMAP-VB: PR record change test, watch cadence and note, rate-limit stamp, create-input checks, check-event text,
+// branch title, regex escape, latest stamp, registered-secret line mask and review cut from Lair eaaf5fab3
+// src/backend/github.ts. Hand Rust first (hand/ghwatch.rs), same shape.
+pub enum State { Open, Closed, Merged }
+// GITHUB_CHECKS_SUMMARIES; `none` is Empty (None is reserved).
+pub enum Summary { Unknown, Empty, Fail, Pending, Cancel, Pass, SkipOnly }
+pub enum Bucket { Pass, Fail, Pending, Cancel, Skip, Unknown }
+pub struct Snap { state: State, summary: Summary, head_oid: String, is_draft: bool, review: String }
+pub struct Check { name: String, run_id: Option<String>, job_id: Option<String>, bucket: Bucket }
+pub struct Entry { retry_at: Option<i64>, watch_until: Option<i64>, once: Option<i64> }
+pub enum Note { Drop, Arm(until: i64), Clear, Keep }
+pub enum CreateBad { Title, Body, Request, Session }
+pub struct Cut { body: String, truncated: bool }
+pub struct Line { masked: String, whole: bool }
+pub struct Masked { text: String, count: usize }
+
+// Millisecond stamps stay within the JS Date range (|t| <= 8.64e15), so every sum below is exact.
+
+// ---- prDiffers (:564-567). K07: the hand takes Option<&Snap>; the entry takes the record by value.
+pub fn pr_differs(before: Option<Snap>, after: ref Snap) -> bool {
+  match before {
+    None => { return true; },
+    Some(b) => {
+      return b.state != after.state || b.summary != after.summary || !string_eq(b.head_oid, after.head_oid)
+        || b.is_draft != after.is_draft || !string_eq(b.review, after.review);
+    }
+  }
+}
+
+// ---- isPending / jobIds (:531-532)
+pub fn is_pending(checks: Vec<Check>) -> bool {
+  let n: usize = usize(len(checks));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(checks))
+    decreases n - i
+  {
+    if vec_get::<Check>(checks, i).bucket == Bucket::Pending { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// watchNote's "new head OID or a job id the stored record did not have" (:670).
+pub fn new_work(before: ref Snap, after: ref Snap, before_checks: Vec<Check>, after_checks: Vec<Check>) -> bool ! alloc
+  requires len(before_checks) <= 1000000
+{
+  if !string_eq(before.head_oid, after.head_oid) { return true; }
+  // GAP (LMAPVB-G1): a match binding of a Vec element's Option<String> field cannot go into HashSet<ref str>
+  // (borrow_escape); hand Rust keeps HashSet<&str>, Pruv copies each job id.
+  let mut seen: HashSet<String> = set_new::<String>();
+  let n: usize = usize(len(before_checks));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(before_checks)) && len(seen) <= i64(i)
+    decreases n - i
+  {
+    match vec_get::<Check>(before_checks, i).job_id {
+      Some(job) => {
+        if len(job) > 0 { let added: bool = set_insert::<String>(inout seen, string_from(job)); }
+      },
+      None => {}
+    }
+    i = i + 1;
+  }
+  let m: usize = usize(len(after_checks));
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == usize(len(after_checks))
+    decreases m - k
+  {
+    let c: ref Check = vec_get::<Check>(after_checks, k);
+    match c.job_id {
+      Some(job) => {
+        if len(job) > 0 && !set_contains::<String>(seen, job) { return true; }
+      },
+      None => {}
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// ---- nextCheck (:650-662). `last` is Date.parse(lastCheckedAt) || 0, `viewed_at` the viewedAt entry of a non-empty folder.
+pub fn next_check(state: State, checks: Vec<Check>, last: i64, entry: ref Entry, viewed_at: Option<i64>, now: i64, paused: i64) -> Option<i64>
+  requires -8640000000000000 <= last && last <= 8640000000000000 && -8640000000000000 <= now && now <= 8640000000000000
+{
+  if state != State::Open { return None; }
+  let mut at: Option<i64> = None;
+  match entry.retry_at {
+    Some(retry) => { at = Some(retry); },
+    None => {
+      let mut cadence: Option<i64> = None;
+      let mut watching: bool = false;
+      match entry.watch_until {
+        Some(until) => { watching = now < until; },
+        None => {}
+      }
+      if is_pending(checks) || watching {
+        cadence = Some(last + 60000);
+      } else {
+        match viewed_at {
+          Some(viewed) => {
+            if viewed > now - 300000 { cadence = Some(last + 180000); }
+          },
+          None => {}
+        }
+      }
+      match cadence {
+        Some(c) => {
+          match entry.once {
+            Some(o) => { if o < c { at = Some(o); } else { at = Some(c); } },
+            None => { at = Some(c); }
+          }
+        },
+        None => { at = entry.once; }
+      }
+    }
+  }
+  match at {
+    Some(a) => { if a > paused { return Some(a); } return Some(paused); },
+    None => { return None; }
+  }
+}
+
+// ---- watchNote decisions (:665-673). `new_work` is false when there is no stored record.
+pub fn watch_note(state: State, checks: Vec<Check>, new_work: bool, watch_until: Option<i64>, now: i64) -> Note
+  requires -8640000000000000 <= now && now <= 8640000000000000
+{
+  if state != State::Open { return Note::Drop; }
+  if new_work { return Note::Arm(now + 300000); }
+  let mut watching: bool = false;
+  match watch_until { Some(u) => { watching = true; }, None => {} }
+  if watching && !is_pending(checks) && len(checks) > 0 { return Note::Clear; }
+  return Note::Keep;
+}
+
+// ---- rateLimitPause (:710-714): /\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/ , first match.
+fn digit(t: str, i: usize) -> bool
+  ensures result ==> i < usize(len(t))
+{
+  let b: ref [u8] = str_bytes(t);
+  if i >= usize(len(b)) { return false; }
+  let c: u8 = b[i];
+  return 48 <= c && c <= 57;
+}
+
+// End of a stamp that starts at i, or None.
+fn stamp_at(t: str, i: usize) -> Option<usize>
+  requires i < usize(len(t))
+  ensures is_some(result) ==> i < some_val(result) && some_val(result) <= usize(len(t))
+{
+  let b: ref [u8] = str_bytes(t);
+  let n: usize = usize(len(b));
+  if n - i < 12 { return None; }
+  if !(digit(t, i) && digit(t, i + 1) && digit(t, i + 2) && digit(t, i + 3) && b[i + 4] == 45 && digit(t, i + 5) && digit(t, i + 6)
+    && b[i + 7] == 45 && digit(t, i + 8) && digit(t, i + 9) && b[i + 10] == 84) { return None; }
+  let mut j: usize = i + 11;
+  while j < n
+    invariant i + 11 <= j && j <= n && n == usize(len(b))
+    decreases n - j
+  {
+    let c: u8 = b[j];
+    if !((48 <= c && c <= 57) || c == 58 || c == 46) { break; }
+    j = j + 1;
+  }
+  if j == i + 11 { return None; }
+  if j < n && b[j] == 90 { return Some(j + 1); }
+  if j < n && (b[j] == 43 || b[j] == 45) && digit(t, j + 1) && digit(t, j + 2) {
+    if digit(t, j + 3) && digit(t, j + 4) { return Some(j + 5); }
+    if j + 3 < n && b[j + 3] == 58 && digit(t, j + 4) && digit(t, j + 5) { return Some(j + 6); }
+  }
+  return Some(j);
+}
+
+// K07: the hand returns the owned stamp too (a borrowed Option<&str> result is GAPFIX-14 stage 3).
+pub fn pause_stamp(reason: str) -> Option<String> ! alloc {
+  let b: ref [u8] = str_bytes(reason);
+  let n: usize = usize(len(b));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    match stamp_at(reason, i) {
+      Some(end) => {
+        // The stamp is ASCII, so both ends are character boundaries; the check states it for the prover.
+        if is_char_boundary(reason, i64(i)) && is_char_boundary(reason, i64(end)) {
+          return Some(string_from(subview(reason, i64(i), i64(end))));
+        }
+      },
+      None => {}
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// `at` is Date.parse of the stamp when it is finite.
+pub fn rate_limit_pause(at: Option<i64>, now: i64) -> i64
+  requires -8640000000000000 <= now && now <= 8640000000000000
+{
+  match at {
+    Some(a) => { if a > now { return a; } },
+    None => {}
+  }
+  return now + 600000;
+}
+
+// ---- checkCreateInput (:1097-1104). `title` / `body` are None when not strings, `session_exists` None when no sessionId.
+// K07: the hand takes Option<&str>; the entry takes Option<String>.
+pub fn check_create(title: Option<String>, body: Option<String>, draft_ok: bool, session_exists: Option<bool>) -> Result<String, CreateBad> ! alloc
+{
+  let mut lo: usize = 0;
+  let mut hi: usize = 0;
+  match title {
+    Some(t) => {
+      lo = trim_start(t, 0, usize(len(t)));
+      hi = trim_end(t, lo, usize(len(t)));
+      if lo == hi || units_over(t, lo, hi, 256) || has_line_break(t, lo, hi) { return Err(CreateBad::Title); }
+    },
+    None => { return Err(CreateBad::Title); }
+  }
+  match body {
+    Some(text) => {
+      if units_over(text, 0, usize(len(text)), 65536) || has_nul(text) { return Err(CreateBad::Body); }
+    },
+    None => { return Err(CreateBad::Body); }
+  }
+  if !draft_ok { return Err(CreateBad::Request); }
+  match session_exists {
+    Some(e) => { if !e { return Err(CreateBad::Session); } },
+    None => {}
+  }
+  match title {
+    Some(t) => {
+      if lo <= hi && hi <= usize(len(t)) { return Ok(string_from(subview(t, i64(lo), i64(hi)))); }
+      return Err(CreateBad::Title);
+    },
+    None => { return Err(CreateBad::Title); }
+  }
+}
+
+fn has_line_break(t: str, lo: usize, hi: usize) -> bool
+  requires lo <= hi && hi <= usize(len(t))
+{
+  let b: ref [u8] = str_bytes(t);
+  let mut i: usize = lo;
+  while i < hi
+    invariant lo <= i && i <= hi && hi <= usize(len(b))
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c == 13 || c == 10 || c == 0 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn has_nul(t: str) -> bool {
+  let b: ref [u8] = str_bytes(t);
+  let n: usize = usize(len(b));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    if b[i] == 0 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---- checkEventKey parts (:536-537): "name|runId|jobId|bucket" rows, sorted (bytes; KD: UTF-16 order), joined by '\n'.
+fn bucket_len(b: Bucket) -> i64
+  ensures 4 <= result && result <= 7
+{
+  return match b { Bucket::Pass => 4, Bucket::Fail => 4, Bucket::Pending => 7, Bucket::Cancel => 6, Bucket::Skip => 4, Bucket::Unknown => 7 };
+}
+
+fn run_len(c: ref Check) -> i64
+  ensures result >= 0
+{
+  match c.run_id { Some(s) => { return len(s); }, None => { return 0; } }
+}
+fn job_len(c: ref Check) -> i64
+  ensures result >= 0
+{
+  match c.job_id { Some(s) => { return len(s); }, None => { return 0; } }
+}
+
+// `cap` is the row length the caller counted (name + run + job + bucket + 3).
+fn event_row(c: ref Check, cap: i64) -> String ! alloc
+  requires len(c.name) <= 100000000 && 0 <= cap && cap <= 400000000
+{
+  let mut row: String = string_with_capacity(cap);
+  row = string_push_str(move row, c.name);
+  row = string_push_char(move row, 124);
+  match c.run_id { Some(r) => { if len(r) <= 100000000 { row = string_push_str(move row, r); } }, None => {} }
+  row = string_push_char(move row, 124);
+  match c.job_id { Some(j) => { if len(j) <= 100000000 { row = string_push_str(move row, j); } }, None => {} }
+  row = string_push_char(move row, 124);
+  match c.bucket {
+    Bucket::Pass => { row = string_push_str(move row, "pass"); },
+    Bucket::Fail => { row = string_push_str(move row, "fail"); },
+    Bucket::Pending => { row = string_push_str(move row, "pending"); },
+    Bucket::Cancel => { row = string_push_str(move row, "cancel"); },
+    Bucket::Skip => { row = string_push_str(move row, "skip"); },
+    Bucket::Unknown => { row = string_push_str(move row, "unknown"); }
+  }
+  return move row;
+}
+
+fn by_row(a: String, b: String) -> i64 {
+  return str_cmp(a, b);
+}
+
+pub fn event_parts(checks: Vec<Check>) -> String ! alloc
+  requires len(checks) <= 1000000
+{
+  let n: usize = usize(len(checks));
+  let mut rows: Vec<String> = vec_new::<String>();
+  vec_reserve::<String>(inout rows, i64(n));
+  let mut total: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(checks)) && usize(len(rows)) == i && total <= 1001000000001
+    decreases n - i
+  {
+    let c: ref Check = vec_get::<Check>(checks, i);
+    let rl: i64 = run_len(c);
+    let jl: i64 = job_len(c);
+    if len(c.name) > 100000000 || rl > 100000000 || jl > 100000000 { return string_new(); }
+    let row: String = event_row(c, len(c.name) + rl + jl + bucket_len(c.bucket) + 3);
+    if len(row) <= 1000000000 && total <= 1000000000000 { total = total + usize(len(row)) + 1; }
+    rows = vec_push::<String>(move rows, move row);
+    i = i + 1;
+  }
+  vec_sort_by::<String>(inout rows, by_row);
+  let mut out: String = string_with_capacity(i64(total));
+  let m: usize = usize(len(rows));
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == usize(len(rows))
+    decreases m - k
+  {
+    if len(out) >= 500000000000 || len(vec_get::<String>(rows, k)) > 500000000000 { return move out; }
+    if k > 0 { out = string_push_char(move out, 10); }
+    out = append(move out, vec_get::<String>(rows, k));
+    k = k + 1;
+  }
+  return move out;
+}
+
+fn append(take out: String, row: str) -> String ! alloc
+  requires len(out) <= 500000000000 && len(row) <= 500000000000
+{
+  return string_push_str(move out, row);
+}
+
+// ---- branchTitle (:1028): last '/' part, [-_]+ runs to one space, JS trim.
+fn dash(c: u8) -> bool { return c == 45 || c == 95; }
+
+pub fn branch_title(branch: str) -> String ! alloc
+  requires len(branch) <= 100000000
+{
+  let b: ref [u8] = str_bytes(branch);
+  let n: usize = usize(len(b));
+  let mut lo: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && lo <= i && n == usize(len(b)) && is_char_boundary(branch, i64(lo))
+    decreases n - i
+  {
+    if b[i] == 47 { lo = i + 1; }
+    i = i + 1;
+  }
+  // Trim the replaced text: a [-_] run becomes a space, so both ends skip spaces and dashes.
+  while lo < n
+    invariant lo <= n && n == usize(len(b)) && is_char_boundary(branch, i64(lo))
+    decreases n - lo
+  {
+    let c: u8 = b[lo];
+    if dash(c) { lo = lo + 1; } else {
+      let w: usize = space_width(branch, lo);
+      if w == 0 { break; }
+      lo = lo + w;
+    }
+  }
+  let mut hi: usize = n;
+  while hi > lo
+    invariant lo <= hi && hi <= n && n == usize(len(b)) && is_char_boundary(branch, i64(hi))
+    decreases hi - lo
+  {
+    let c: u8 = b[hi - 1];
+    if dash(c) { hi = hi - 1; } else {
+      let w: usize = space_before(branch, lo, hi);
+      if w == 0 { break; }
+      hi = hi - w;
+    }
+  }
+  let mut out: String = string_with_capacity(i64(hi - lo));
+  let mut start: usize = lo;
+  let mut j: usize = lo;
+  while j < hi
+    invariant lo <= start && start <= j && j <= hi && hi <= n && n == usize(len(b)) && len(out) <= i64(start) - i64(lo)
+      && is_char_boundary(branch, i64(start)) && is_char_boundary(branch, i64(hi))
+    decreases hi - j
+  {
+    let c: u8 = b[j];
+    if dash(c) {
+      out = string_push_str(move out, subview(branch, i64(start), i64(j)));
+      out = string_push_char(move out, 32);
+      let at: usize = j;
+      j = j + 1;
+      while j < hi
+        invariant lo <= start && start <= at && at < j && j <= hi && hi <= n && n == usize(len(b)) && len(out) <= i64(j) - i64(lo)
+        decreases hi - j
+      {
+        let d: u8 = b[j];
+        if !dash(d) { break; }
+        j = j + 1;
+      }
+      // A valid str has a boundary after an ASCII dash; the check states it for the prover (never taken).
+      if !is_char_boundary(branch, i64(j)) { return move out; }
+      start = j;
+    } else {
+      j = j + 1;
+    }
+  }
+  out = string_push_str(move out, subview(branch, i64(start), i64(hi)));
+  return move out;
+}
+
+// ---- escapeRe (:1106): a backslash before each of .*+?^${}()|[]\
+fn special(c: u8) -> bool {
+  return c == 46 || c == 42 || c == 43 || c == 63 || c == 94 || c == 36 || c == 123 || c == 125 || c == 40 || c == 41
+    || c == 124 || c == 91 || c == 93 || c == 92;
+}
+
+pub fn escape_re(value: str) -> String ! alloc
+  requires len(value) <= 100000000
+{
+  let b: ref [u8] = str_bytes(value);
+  let n: usize = usize(len(b));
+  let mut out: String = string_with_capacity(i64(n) + 8);
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant start <= i && i <= n && n == usize(len(b)) && len(out) <= i64(start) + i64(i) && is_char_boundary(value, i64(start))
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if special(c) {
+      out = string_push_str(move out, subview(value, i64(start), i64(i)));
+      out = string_push_char(move out, 92);
+      start = i;
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(value, i64(start), i64(n)));
+  return move out;
+}
+
+// ---- latest (:812): the greatest non-empty stamp (bytes; KD: UTF-16 order).
+pub fn latest(stamps: Vec<String>) -> Option<String> ! alloc
+  requires len(stamps) <= 1000000
+{
+  let n: usize = usize(len(stamps));
+  let mut best: Option<usize> = None;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(stamps)) && (is_some(best) ==> some_val(best) < n)
+    decreases n - i
+  {
+    if len(vec_get::<String>(stamps, i)) > 0 {
+      match best {
+        Some(x) => {
+          if str_cmp(vec_get::<String>(stamps, i), vec_get::<String>(stamps, x)) > 0 { best = Some(i); }
+        },
+        None => { best = Some(i); }
+      }
+    }
+    i = i + 1;
+  }
+  match best {
+    Some(x) => { return Some(copy_of(vec_get::<String>(stamps, x))); },
+    None => { return None; }
+  }
+}
+
+fn copy_of(s: str) -> String ! alloc {
+  return string_from(s);
+}
+
+// ---- maskRegistered line pick (:1349-1360). `changed` is redactProviderKeys(text) !== text; lines[k] is the host's
+// redactProviderKeys answer for line k and whether redact() found a secret or an email in it.
+pub fn mask_lines(text: str, changed: bool, lines: Vec<Line>) -> Masked ! alloc
+  requires len(text) <= 100000000 && len(lines) <= 100000000
+{
+  if !changed { return Masked { text: string_from(text), count: 0 }; }
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(b));
+  let mut out: String = string_with_capacity(i64(n));
+  let mut count: usize = 0;
+  let mut k: usize = 0;
+  let mut start: usize = 0;
+  let mut i: usize = 0;
+  while i <= n
+    invariant start <= i && i <= n + 1 && n == usize(len(b)) && count <= k && k <= i && (i <= n ==> is_char_boundary(text, i64(start)))
+    decreases n + 1 - i
+  {
+    if i == n || b[i] == 10 {
+      if len(out) >= 500000000000 { return Masked { text: move out, count: count }; }
+      if k > 0 { out = string_push_char(move out, 10); }
+      let line: ref str = subview(text, i64(start), i64(i));
+      let mut kept: bool = true;
+      if k < usize(len(lines)) {
+        let row: ref Line = vec_get::<Line>(lines, k);
+        if !string_eq(row.masked, line) {
+          kept = false;
+          count = count + 1;
+          if row.whole { out = string_push_str(move out, "<redacted>"); }
+          else {
+            if len(row.masked) > 500000000000 { return Masked { text: move out, count: count }; }
+            out = string_push_str(move out, row.masked);
+          }
+        }
+      }
+      if kept { out = string_push_str(move out, line); }
+      k = k + 1;
+      start = i + 1;
+    }
+    i = i + 1;
+  }
+  return Masked { text: move out, count: count };
+}
+
+// ---- cut (:1401-1404): the first REVIEW_TEXT_CHARS (4000) UTF-16 units and whether more were there.
+// LMAPPLAN107-G1 (K04): a usize `max` param with this record result is refused on rs/llvm; the constant is inside, as in the TS.
+pub fn cut_review(value: str) -> Cut ! alloc
+  requires len(value) <= 100000000
+{
+  let n: usize = usize(len(value));
+  if !units_over(value, 0, n, 4000) { return Cut { body: string_from(value), truncated: false }; }
+  let p: usize = units_prefix(value, 4000);
+  return Cut { body: string_from(subview(value, 0, i64(p))), truncated: true };
+}
+
+// ---- JS whitespace (String.prototype.trim), copied from bench/l3/actionpick (schedtext) with wide = false.
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+fn space_before(text: str, lo: usize, hi: usize) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3) == 3 { return 3; }
+    return 0;
+}
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+fn trim_end(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+// UTF-16 units of text[lo..hi] above cap (copied from bench/l3/actionpick).
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+// Byte length of the longest whole-char prefix of at most cap UTF-16 units (copied from bench/l3/actionpick).
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}

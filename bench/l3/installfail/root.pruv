@@ -1,0 +1,568 @@
+// LMAP-VC installfail: decision core of Lair src/backend/engine-install.ts at eaaf5fab3 (README lists the line ranges).
+// Hosts keep child processes, timers, stage-file reads, the stream rows (ansitail covers their text), the engine tables
+// (ENGINE_COMMANDS / ENGINE_LABELS / SOURCES / NPM_INSTALL) and the wire objects: Pruv returns the key enum and its args.
+
+pub enum Kind { Fine, Download, Execute, Timeout, Cancel }
+pub enum Key { Plain, Cancel, CancelPolicy, Execute, ExecutePolicy, Timeout, TimeoutPolicy, DownloadCurl, DownloadCurlPolicy, Download, DownloadPolicy }
+pub struct Detail { detail: String, key: Key, lines: String, command: Option<String> }
+pub enum Manual { Unix, Windows, UseNpm }
+pub enum Phase { Receiving, Installing }
+pub enum End { Fine, Cancel, Timeout, Error }
+pub struct Ended { why: End, code: Option<i64>, tail: String }
+pub struct InstallOut { ok: bool, kind: Kind, detail: String, lines: String, raw: bool }
+pub enum Why { Same, Busy, Permission }
+pub struct Pair { key: String, value: String }
+pub struct NotFound { detail: String, line: String }
+
+// ---- manualInstallCommand (:194-198). `npm` is NPM_INSTALL[engine] set, `sourced` is `engine in SOURCES`;
+// UseNpm is the installerSource throw (wireEngine.install.useNpm). The host reads the picked command from its table.
+pub fn manual_pick(npm: bool, sourced: bool, windows: bool) -> Manual {
+  if !npm && !sourced { return Manual::UseNpm; }
+  if windows { return Manual::Windows; }
+  return Manual::Unix;
+}
+
+// ---- buildSnap omission note (:486-494). `tail` is output.tail(); the raw tails stay with the host.
+pub fn snap_tail(tail: str, omission: bool) -> String ! alloc
+  requires len(tail) <= 100000000
+{
+  if !omission { return string_from(tail); }
+  let mut merged: String = string_with_capacity(len(tail) + 32);
+  merged = string_push_str(move merged, tail);
+  merged = string_push_str(move merged, "\n…(일부 출력 생략)");
+  if utf16_units(merged) <= display_utf16_max() { return move merged; }
+  return trim_utf16_tail(merged);
+}
+
+// ---- POLICY / EXEC_POLICY / BUSY_OUTPUT / PERMISSION_OUTPUT (:32, :34, :1181-1182): `/i` alternations of ASCII
+// literals, so an ASCII-folded substring scan is the same test (JS non-unicode `/i` never folds a non-ASCII
+// character to ASCII). Needles are written lower case.
+fn fold(c: u8) -> u8 {
+  if c >= 65 && c <= 90 { return c + 32; }
+  return c;
+}
+
+fn has_ci(t: str, lit: str) -> bool {
+  let b: ref [u8] = str_bytes(t);
+  let w: ref [u8] = str_bytes(lit);
+  let n: usize = usize(len(b));
+  let m: usize = usize(len(w));
+  if m > n { return false; }
+  let mut i: usize = 0;
+  while i + m <= n
+    invariant i <= n && m <= n && n == usize(len(b)) && m == usize(len(w))
+    decreases n - i
+  {
+    let mut k: usize = 0;
+    while k < m
+      invariant k <= m && i + m <= n && n == usize(len(b)) && m == usize(len(w))
+      decreases m - k
+    {
+      let c: u8 = b[i + k];
+      let d: u8 = w[k];
+      if fold(c) != d { break; }
+      k = k + 1;
+    }
+    if k == m { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn policy_text(t: str) -> bool {
+  return has_ci(t, "executionpolicy") || has_ci(t, "running scripts is disabled") || has_ci(t, "pssecurityexception")
+    || has_ci(t, "applocker") || has_ci(t, "application control") || has_ci(t, "wdac") || has_ci(t, "0x800704ec")
+    || has_ci(t, "blocked by your organization") || has_ci(t, "schannel") || has_ci(t, "ssl certificate problem")
+    || has_ci(t, "curl: (60)") || has_ci(t, "curl: (35)") || has_ci(t, "proxy authentication") || has_ci(t, "407 proxy")
+    || has_ci(t, "access is denied");
+}
+
+fn exec_policy_text(t: str) -> bool {
+  return has_ci(t, "executionpolicy") || has_ci(t, "running scripts is disabled") || has_ci(t, "pssecurityexception")
+    || has_ci(t, "cannot be loaded because running scripts") || has_ci(t, "unauthorizedaccess");
+}
+
+fn busy_text(t: str) -> bool {
+  return has_ci(t, "ebusy") || has_ci(t, "being used by another process") || has_ci(t, "sharing violation");
+}
+
+fn permission_text(t: str) -> bool {
+  return has_ci(t, "eacces") || has_ci(t, "eperm") || has_ci(t, "permission denied");
+}
+
+// ---- policySuffix / policyCommand (:501-512): one test over the raw tails (both functions loop the same way).
+pub fn policy_hit(raw_tails: Vec<String>) -> bool {
+  let n: usize = usize(len(raw_tails));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(raw_tails))
+    decreases n - i
+  {
+    if policy_text(vec_get::<String>(raw_tails, i)) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---- execPolicyHit (:514-517).
+pub fn exec_policy_hit(raw_tails: Vec<String>) -> bool {
+  let n: usize = usize(len(raw_tails));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(raw_tails))
+    decreases n - i
+  {
+    if exec_policy_text(vec_get::<String>(raw_tails, i)) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---- detailOf (:519-548). `manual` is manualInstallCommand(engine) (read only on a policy hit, as in Lair);
+// `fallback` is fallbackLine (K07: the hand takes Option<&str>). `lines` is the wire arg (`lines` for execute,
+// `line` for timeout / download, empty otherwise); `command` is the policy command for the wire args.
+fn joined(sep: i64, s: str) -> String ! alloc
+  requires (sep == 10 || sep == 32) && len(s) <= 100000000
+  ensures len(result) == len(s) + 1
+{
+  let mut out: String = string_with_capacity(len(s) + 1);
+  out = string_push_char(move out, sep);
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+fn push_head(take out: String, kind: Kind) -> String ! alloc
+  requires len(out) <= 100
+  ensures len(result) <= len(out) + 40
+{
+  match kind {
+    Kind::Download => { return string_push_str(move out, "받기 실패."); },
+    Kind::Execute => { return string_push_str(move out, "실행 실패."); },
+    Kind::Timeout => { return string_push_str(move out, "설치가 10분을 넘겼어."); },
+    Kind::Cancel => { return string_push_str(move out, "설치를 취소했어."); },
+    Kind::Fine => { return move out; },
+  }
+}
+
+fn key_of(kind: Kind, hit: bool, curl: bool) -> Key {
+  match kind {
+    Kind::Fine => { return Key::Plain; },
+    Kind::Cancel => { if hit { return Key::CancelPolicy; } return Key::Cancel; },
+    Kind::Execute => { if hit { return Key::ExecutePolicy; } return Key::Execute; },
+    Kind::Timeout => { if hit { return Key::TimeoutPolicy; } return Key::Timeout; },
+    Kind::Download => {
+      if curl { if hit { return Key::DownloadCurlPolicy; } return Key::DownloadCurl; }
+      if hit { return Key::DownloadPolicy; }
+      return Key::Download;
+    },
+  }
+}
+
+pub fn detail_of(kind: Kind, tail: str, raw_tails: Vec<String>, fallback: Option<String>, manual: str) -> Detail ! alloc
+  requires len(tail) <= 100000000 && len(manual) <= 100000000
+{
+  let hit: bool = policy_hit(raw_tails);
+  let mut lines: String = string_new();
+  let mut curl: bool = false;
+  if kind == Kind::Execute {
+    let extra: String = last_lines(tail, 3);
+    if len(extra) > 0 { lines = joined(10, extra); }
+  } else {
+    if kind == Kind::Download || kind == Kind::Timeout {
+      let extra: String = last_lines(tail, 1);
+      if len(extra) > 0 {
+        lines = joined(32, extra);
+      } else {
+        match fallback {
+          Some(f) => {
+            if len(f) > 0 && len(f) <= 100000000 {
+              lines = joined(32, f);
+              curl = kind == Kind::Download;
+            }
+          },
+          None => {},
+        }
+      }
+    }
+  }
+  let mut detail: String = string_with_capacity(len(lines) + 40);
+  detail = push_head(move detail, kind);
+  detail = string_push_str(move detail, lines);
+  let mut command: Option<String> = None;
+  if hit {
+    detail = string_push_str(move detail, " 회사 컴퓨터면 관리자가 허용한 설치 방법을 써 줘. 직접 설치: ");
+    detail = string_push_str(move detail, manual);
+    if kind != Kind::Fine && len(manual) > 0 { command = Some(string_from(manual)); }
+  }
+  if curl { lines = string_new(); }
+  // Lair picks the policy key on `command ?`, so an empty install command keeps the plain key (the suffix stays).
+  return Detail { detail: move detail, key: key_of(kind, hit && len(manual) > 0, curl), lines: move lines, command: move command };
+}
+
+// ---- quoteWinArg (:889-900). JS `\s` is the String.prototype.trim set (space_width). A backslash run is copied as is
+// and doubled (plus one) only before a quote or at the end, so the copy walks spans that start at a quote byte.
+pub fn quote_win_arg(arg: str) -> String ! alloc
+  requires len(arg) <= 100000000
+{
+  if len(arg) > 0 && !needs_quote(arg) { return string_from(arg); }
+  let b: ref [u8] = str_bytes(arg);
+  let n: usize = usize(len(b));
+  let mut out: String = string_with_capacity(i64(n) * 2 + 2);
+  out = string_push_char(move out, 34);
+  let mut start: usize = 0;
+  let mut slashes: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant start <= i && i <= n && n == usize(len(b)) && slashes <= i && is_char_boundary(arg, i64(start))
+    invariant len(out) + (i64(i) - i64(start)) + i64(slashes) <= 1 + 2 * i64(i)
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c == 34 {
+      out = string_push_str(move out, subview(arg, i64(start), i64(i)));
+      out = push_slashes(move out, slashes + 1);
+      start = i;
+      slashes = 0;
+    } else {
+      if c == 92 { slashes = slashes + 1; } else { slashes = 0; }
+    }
+    i = i + 1;
+  }
+  out = string_push_str(move out, subview(arg, i64(start), i64(n)));
+  out = push_slashes(move out, slashes);
+  out = string_push_char(move out, 34);
+  return move out;
+}
+
+fn push_slashes(take out: String, count: usize) -> String ! alloc
+  requires len(out) <= 300000001 && count <= 100000001
+  ensures len(result) == len(out) + i64(count)
+{
+  let mut o: String = move out;
+  let mut k: usize = 0;
+  while k < count
+    invariant k <= count && len(o) == len(out) + i64(k)
+    decreases count - k
+  {
+    o = string_push_char(move o, 92);
+    k = k + 1;
+  }
+  return move o;
+}
+
+fn needs_quote(arg: str) -> bool {
+  let b: ref [u8] = str_bytes(arg);
+  let n: usize = usize(len(b));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c == 34 { return true; }
+    if space_width(arg, i) > 0 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---- fileReplaced (:997-1001). size / pos from the new stat and the track; dev / ino of both.
+pub fn file_replaced(size: u64, pos: u64, dev: u64, ino: u64, track_dev: u64, track_ino: u64) -> bool {
+  if size < pos { return true; }
+  if dev != track_dev || ino != track_ino { return true; }
+  return false;
+}
+
+// ---- phaseOfStage (:1085-1087).
+pub fn phase_of_stage(stage: str) -> Phase {
+  if string_eq(stage, "execute") { return Phase::Installing; }
+  return Phase::Receiving;
+}
+
+// ---- mapWindows (:1163-1169) without the plan branch (the host calls plan_result) and without detailOf
+// (the host calls detail_of with the kind returned here). `code` is null when the child had no exit code.
+pub fn map_windows_kind(why: End, code: Option<i64>, stage: str) -> Kind {
+  if why == End::Cancel { return Kind::Cancel; }
+  if why == End::Timeout { return Kind::Timeout; }
+  if why == End::Fine {
+    match code { Some(c) => { if c == 0 { return Kind::Fine; } }, None => {} }
+  }
+  if string_eq(stage, "download") || len(stage) == 0 { return Kind::Download; }
+  return Kind::Execute;
+}
+
+// ---- planResult (:1172-1180). The tail is the host's; `raw` says the result carries rawOf(snap); `lines` is the
+// wireEngine.update.failed arg. The wire key follows the kind (cancel / timeout / failed; none for ok).
+pub fn plan_result(ended: ref Ended) -> InstallOut ! alloc
+  requires len(ended.tail) <= 100000000
+{
+  if ended.why == End::Cancel {
+    return InstallOut { ok: false, kind: Kind::Cancel, detail: string_from("업데이트를 취소했어."), lines: string_new(), raw: false };
+  }
+  if ended.why == End::Timeout {
+    return InstallOut { ok: false, kind: Kind::Timeout, detail: string_from("업데이트가 10분을 넘겼어."), lines: string_new(), raw: false };
+  }
+  if ended.why == End::Fine {
+    match ended.code {
+      Some(c) => { if c == 0 { return InstallOut { ok: true, kind: Kind::Fine, detail: string_new(), lines: string_new(), raw: false }; } },
+      None => {},
+    }
+  }
+  let extra: String = last_lines(ended.tail, 3);
+  let mut lines: String = string_new();
+  if len(extra) > 0 { lines = joined(10, extra); }
+  let mut detail: String = string_with_capacity(len(lines) + 16);
+  detail = string_push_str(move detail, "실행 실패.");
+  detail = string_push_str(move detail, lines);
+  return InstallOut { ok: false, kind: Kind::Execute, detail: move detail, lines: move lines, raw: true };
+}
+
+// ---- classifyUpdateFailure (:1185-1192). The joined text `${raw ?? ''}\n${tail}\n${detail}` is scanned part by
+// part (no needle holds a newline, so no match spans a join). The host keeps detail / detailI18n for Same and attaches
+// the command for Permission (LMAPPLAN106-G1: an Option<String> payload in the enum is refused). K07: raw is
+// Option<String> where the hand takes Option<&str>.
+pub fn classify_update(ok: bool, kind: Kind, raw: Option<String>, tail: str, detail: str) -> Why {
+  if ok || kind == Kind::Cancel || kind == Kind::Timeout { return Why::Same; }
+  let mut busy: bool = false;
+  let mut permission: bool = false;
+  match raw {
+    Some(r) => { busy = busy_text(r); permission = permission_text(r); },
+    None => {},
+  }
+  if busy || busy_text(tail) || busy_text(detail) { return Why::Busy; }
+  if permission || permission_text(tail) || permission_text(detail) { return Why::Permission; }
+  return Why::Same;
+}
+
+// ---- mergePlanEnv key rule (:1195-1204). `base` is process.env in its key order, `extra` the plan env in order.
+// Lair deletes, for each extra key on Windows, every other key equal ignoring case, then sets the key (in place when
+// it is still there, else appended). Closed form of that loop: a key is "shadowed" from position j on when an extra
+// key at or after j differs from it but is equal ignoring ASCII case (KD: JS toUpperCase also folds non-ASCII).
+fn ci_eq(a: str, b: str) -> bool {
+  let x: ref [u8] = str_bytes(a);
+  let y: ref [u8] = str_bytes(b);
+  let n: usize = usize(len(x));
+  if n != usize(len(y)) { return false; }
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(x)) && n == usize(len(y))
+    decreases n - i
+  {
+    let c: u8 = x[i];
+    let d: u8 = y[i];
+    if fold(c) != fold(d) { return false; }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn shadowed(extra: Vec<Pair>, key: str, from: usize) -> bool {
+  let n: usize = usize(len(extra));
+  let mut j: usize = from;
+  while j < n
+    invariant n == usize(len(extra))
+    decreases n - j
+  {
+    let other: ref str = vec_get::<Pair>(extra, j).key;
+    if !string_eq(other, key) && ci_eq(other, key) { return true; }
+    j = j + 1;
+  }
+  return false;
+}
+
+fn find_key(list: Vec<Pair>, key: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < usize(len(list))
+{
+  let n: usize = usize(len(list));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(list))
+    decreases n - i
+  {
+    if string_eq(vec_get::<Pair>(list, i).key, key) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+
+fn pair_of(key: str, value: str) -> Pair ! alloc {
+  return Pair { key: string_from(key), value: string_from(value) };
+}
+
+pub fn merge_env(base: Vec<Pair>, extra: Vec<Pair>, windows: bool) -> Vec<Pair> ! alloc
+  requires len(base) <= 100000000 && len(extra) <= 100000000
+{
+  let nb: usize = usize(len(base));
+  let ne: usize = usize(len(extra));
+  let mut out: Vec<Pair> = vec_new::<Pair>();
+  vec_reserve::<Pair>(inout out, i64(nb + ne));
+  let mut i: usize = 0;
+  while i < nb
+    invariant i <= nb && nb == usize(len(base)) && ne == usize(len(extra)) && len(out) <= i64(i)
+    decreases nb - i
+  {
+    let key: ref str = vec_get::<Pair>(base, i).key;
+    if !(windows && shadowed(extra, key, 0)) {
+      match find_key(extra, key) {
+        Some(j) => { out = vec_push::<Pair>(move out, pair_of(key, vec_get::<Pair>(extra, j).value)); },
+        None => { out = vec_push::<Pair>(move out, pair_of(key, vec_get::<Pair>(base, i).value)); },
+      }
+    }
+    i = i + 1;
+  }
+  let mut j: usize = 0;
+  while j < ne
+    invariant j <= ne && nb == usize(len(base)) && ne == usize(len(extra)) && len(out) <= i64(nb) + i64(j)
+    decreases ne - j
+  {
+    let key: ref str = vec_get::<Pair>(extra, j).key;
+    if !(windows && shadowed(extra, key, j + 1)) {
+      let mut placed: bool = false;
+      match find_key(base, key) {
+        Some(_) => { placed = !(windows && shadowed(extra, key, 0)); },
+        None => {},
+      }
+      if !placed { out = vec_push::<Pair>(move out, pair_of(key, vec_get::<Pair>(extra, j).value)); }
+    }
+    j = j + 1;
+  }
+  return move out;
+}
+
+// ---- notFoundWire / notFoundDetail (:1295-1302). `label` is ENGINE_LABELS[engine]; `line` is the wire arg.
+pub fn not_found(tail: str, label: str) -> NotFound ! alloc
+  requires len(tail) <= 100000000 && len(label) <= 100000000
+{
+  let one: String = last_lines(tail, 1);
+  let mut line: String = string_new();
+  if len(one) > 0 { line = joined(32, one); }
+  let mut detail: String = string_with_capacity(len(label) + len(line) + 80);
+  detail = string_push_str(move detail, label);
+  detail = string_push_str(move detail, " 설치기는 끝났지만 실행 파일을 찾지 못했어.");
+  detail = string_push_str(move detail, line);
+  return NotFound { detail: move detail, line: move line };
+}
+
+// ---- JS whitespace (the `\s` set), copied from bench/l3/ghwatch (schedtext) with wide = false.
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+// ---- Copied unchanged from bench/l3/ansitail/root.pruv (next, display_utf16_max, tail_start, utf16_units, trim_utf16_tail, last_lines).
+// End of the character starting at boundary i.
+fn next(s: str, i: i64) -> i64
+  requires 0 <= i && i < len(s)
+  ensures i < result && result <= len(s)
+  ensures is_char_boundary(s, result)
+{
+  let mut j: i64 = i + 1;
+  while j < len(s) && !is_char_boundary(s, j)
+    invariant i < j && j <= len(s)
+    decreases len(s) - j
+  {
+    j = j + 1;
+  }
+  return j;
+}
+
+pub fn display_utf16_max() -> i64 { return 8000; }
+
+fn tail_start(text: str, budget: i64) -> usize
+  requires 0 <= budget
+  ensures 0 <= result && result <= len(text)
+  ensures is_char_boundary(text, i64(result))
+  ensures len(text) <= budget ==> result == 0
+{
+  if len(text) <= budget { return 0; }
+  let mut end: usize = len(text);
+  let mut left: i64 = budget;
+  while end > 0 && left > 0
+    invariant 0 <= end && end <= len(text)
+    invariant is_char_boundary(text, i64(end))
+    invariant 0 <= left && left <= budget
+    decreases end
+  {
+    let mut start: usize = end - 1;
+    while start > 0 && !is_char_boundary(text, i64(start))
+      invariant 0 <= start && start < end
+      decreases start
+    { start = start - 1; }
+    let mut units: i64 = 1;
+    if end - start == 4 { units = 2; }
+    if units > left { break; }
+    left = left - units;
+    end = start;
+  }
+  return end;
+}
+
+fn utf16_units(text: str) -> i64
+  ensures 0 <= result && result <= len(text)
+{
+  let mut i: usize = 0;
+  let mut units: i64 = 0;
+  while i < len(text)
+    invariant 0 <= units && units <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    let j: usize = usize(next(text, i64(i)));
+    units = units + 1;
+    if j - i == 4 { units = units + 1; }
+    i = j;
+  }
+  return units;
+}
+
+pub fn trim_utf16_tail(text: str) -> String ! alloc
+  ensures len(result) <= len(text)
+  ensures len(text) <= display_utf16_max() ==> string_eq(result, text)
+{
+  let start: usize = tail_start(text, display_utf16_max());
+  return string_from(subview(text, start, len(text)));
+}
+
+pub fn last_lines(text: str, count: i64) -> String ! alloc
+  requires count >= 0
+  ensures len(result) <= len(text)
+  ensures count == 0 ==> len(result) == 0
+  ensures count > 0 && len(text) == 1 && text[0] != 10 ==> len(result) == 1
+{
+  if count == 0 { return string_new(); }
+  let mut end: usize = len(text);
+  while end > 0 && text[end - 1] == 10 && is_char_boundary(text, i64(end - 1))
+    invariant 0 <= end && end <= len(text)
+    invariant is_char_boundary(text, i64(end))
+    invariant len(text) == 1 && text[0] != 10 ==> end == 1
+    decreases end
+  { end = end - 1; }
+  let mut start: usize = end;
+  let mut left: i64 = count;
+  while start > 0
+    invariant 0 <= start && start <= end
+    invariant 1 <= left
+    decreases start
+  {
+    if text[start - 1] == 10 && is_char_boundary(text, i64(start)) {
+      if left == 1 { return string_from(subview(text, start, end)); }
+      left = left - 1;
+    }
+    start = start - 1;
+  }
+  return string_from(subview(text, 0, end));
+}
