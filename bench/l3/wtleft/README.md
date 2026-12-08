@@ -18,8 +18,8 @@ record store and Promises, `basename`, `realFolderName` (wsfolder; the judge use
   `copy_wire`, `copy_notice(name, Option<CopyCounts>)`, `start_note`, `include_key`, `include_note`, `failed_note`, `setup_note`,
   `first_line`, `base_name`, `notice_key -> NoticeKey`, `notice`, `env_port`, `tail_lines`, `port_pick(claims, used, free)`.
 - Redesigns: UTF-16 `.length` / `.slice` are counted from UTF-8 bytes; the `Result<&str, NameErr>` check is `Option<NameErr>`
-  plus the host taking the trimmed text; `CopyCounts` fields are `i64` (`Option<{usize, usize}>` params are rs/llvm
-  small_int_unsupported on this base, GAPFIX-12 is not merged here); `portFree` answers arrive as `Vec<bool>` per group.
+  plus the host taking the trimmed text; `CopyCounts` fields are `usize` as in hand Rust (GAPFIX-13 admits
+  `Option<{usize, usize}>` params on rs/llvm); `portFree` answers arrive as `Vec<bool>` per group.
 - Known difference KD-1: a JS slice can leave a lone high surrogate at a cut; hand and Pruv drop the whole char (the judge strips
   it and counts it).
 

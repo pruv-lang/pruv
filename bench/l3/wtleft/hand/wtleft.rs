@@ -399,7 +399,7 @@ pub fn group_digits(n: usize) -> String {
 }
 
 #[derive(Clone, Copy)]
-pub struct CopyCounts { pub included: i64, pub excluded: i64 }
+pub struct CopyCounts { pub included: usize, pub excluded: usize }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum CopyWire { Started, StartedCounts }
@@ -419,9 +419,9 @@ pub fn copy_notice(name: &str, copy: Option<CopyCounts>) -> String {
     out.push_str(name);
     if let Some(c) = copy {
         out.push_str("(파일 ");
-        out.push_str(&group_digits(c.included.max(0) as usize));
+        out.push_str(&group_digits(c.included));
         out.push_str("개 복사, ");
-        out.push_str(&group_digits(c.excluded.max(0) as usize));
+        out.push_str(&group_digits(c.excluded));
         out.push_str("개 뺌)");
     }
     out.push_str(". 복사본은 파일 작업을 나누는 것이지 보안 경계가 아니야. 원래 폴더에는 반영을 눌러야 들어가.");

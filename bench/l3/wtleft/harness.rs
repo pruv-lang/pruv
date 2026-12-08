@@ -73,8 +73,8 @@ trait Lane {
     fn used(u: &[(String, String)]) -> Self::Used;
     fn branches(out: &str, head: &Option<String>, used: &Self::Used) -> Vec<Br>;
     fn digits(n: usize) -> String;
-    fn cwire(c: Option<(i64, i64)>) -> u8;
-    fn cnote(name: &str, c: Option<(i64, i64)>) -> String;
+    fn cwire(c: Option<(usize, usize)>) -> u8;
+    fn cnote(name: &str, c: Option<(usize, usize)>) -> String;
     fn snote(w: usize, d: usize, compare: bool) -> String;
     fn ikey(existing: usize, skipped: usize) -> u8;
     fn inote(copied: usize, existing: usize, skipped: usize) -> String;
@@ -114,8 +114,8 @@ macro_rules! std_lane {
                 $m::parse_branches(out, head, used).into_iter().map(|b| (b.name, b.current, b.used_by, b.time, b.subject)).collect()
             }
             fn digits(n: usize) -> String { $m::group_digits(n) }
-            fn cwire(c: Option<(i64, i64)>) -> u8 { match $m::copy_wire(c.map(|(i, e)| $m::CopyCounts { included: i, excluded: e })) { $m::CopyWire::Started => 0, $m::CopyWire::StartedCounts => 1 } }
-            fn cnote(name: &str, c: Option<(i64, i64)>) -> String { $m::copy_notice(name, c.map(|(i, e)| $m::CopyCounts { included: i, excluded: e })) }
+            fn cwire(c: Option<(usize, usize)>) -> u8 { match $m::copy_wire(c.map(|(i, e)| $m::CopyCounts { included: i, excluded: e })) { $m::CopyWire::Started => 0, $m::CopyWire::StartedCounts => 1 } }
+            fn cnote(name: &str, c: Option<(usize, usize)>) -> String { $m::copy_notice(name, c.map(|(i, e)| $m::CopyCounts { included: i, excluded: e })) }
             fn snote(w: usize, d: usize, compare: bool) -> String { $m::start_note(w, d, compare) }
             fn ikey(e: usize, s: usize) -> u8 {
                 match $m::include_key(e, s) { $m::IncludeKey::Copied => 0, $m::IncludeKey::CopiedExisting => 1, $m::IncludeKey::CopiedSkipped => 2, $m::IncludeKey::CopiedDetail => 3 }
@@ -141,7 +141,7 @@ macro_rules! std_lane {
                     + b.time.as_ref().map_or(0, |s| s.len()) + b.subject.as_ref().map_or(0, |s| s.len())).sum()
             }
             fn p_notices(branch: &str, r: &str, o: &str, t: &Option<String>, n: usize) -> usize {
-                let c = if n & 1 == 0 { None } else { Some($m::CopyCounts { included: (n % 5000) as i64, excluded: (n % 70) as i64 }) };
+                let c = if n & 1 == 0 { None } else { Some($m::CopyCounts { included: n % 5000, excluded: n % 70 }) };
                 $m::copy_notice("worktree-name", c).len() + $m::notice(branch, r, o, t).len() + $m::start_note(n % 9, n % 4, n & 2 == 0).len() + $m::include_note(n % 40, n % 3, n % 5).len()
             }
             fn p_tail(t: &str, max: usize) -> usize { $m::tail_lines(t, max).len() }
@@ -160,7 +160,7 @@ mod sol_lane {
     fn ostr(s: &str) -> PruvOwned<u8> { PruvOwned::from_slice(s.as_bytes()) }
     fn oown(o: &pe::PruvOption<PruvOwned<u8>>) -> Option<String> { match o { pe::PruvOption::Some(s) => Some(own(s)), pe::PruvOption::None => None } }
     fn olen(o: &pe::PruvOption<PruvOwned<u8>>) -> usize { match o { pe::PruvOption::Some(s) => s.len(), pe::PruvOption::None => 0 } }
-    fn counts(c: Option<(i64, i64)>) -> Option<sol::CopyCounts> { c.map(|(i, e)| sol::CopyCounts { included: i, excluded: e }) }
+    fn counts(c: Option<(usize, usize)>) -> Option<sol::CopyCounts> { c.map(|(i, e)| sol::CopyCounts { included: i, excluded: e }) }
     impl Lane for SolLane {
         type Used = PruvOwned<pe::Used>;
         fn cut(name: &str) -> String { own(&sol::cut_name(name)) }
@@ -180,8 +180,8 @@ mod sol_lane {
             sol::parse_branches(out, head, used).as_slice().iter().map(|b| (own(&b.name), b.current, oown(&b.used_by), oown(&b.time), oown(&b.subject))).collect()
         }
         fn digits(n: usize) -> String { own(&sol::group_digits(n)) }
-        fn cwire(c: Option<(i64, i64)>) -> u8 { match sol::copy_wire(counts(c)) { sol::CopyWire::Started => 0, sol::CopyWire::StartedCounts => 1 } }
-        fn cnote(name: &str, c: Option<(i64, i64)>) -> String { own(&sol::copy_notice(name, counts(c))) }
+        fn cwire(c: Option<(usize, usize)>) -> u8 { match sol::copy_wire(counts(c)) { sol::CopyWire::Started => 0, sol::CopyWire::StartedCounts => 1 } }
+        fn cnote(name: &str, c: Option<(usize, usize)>) -> String { own(&sol::copy_notice(name, counts(c))) }
         fn snote(w: usize, d: usize, compare: bool) -> String { own(&sol::start_note(w, d, compare)) }
         fn ikey(e: usize, s: usize) -> u8 {
             match sol::include_key(e, s) { sol::IncludeKey::Copied => 0, sol::IncludeKey::CopiedExisting => 1, sol::IncludeKey::CopiedSkipped => 2, sol::IncludeKey::CopiedDetail => 3 }
@@ -208,8 +208,8 @@ mod sol_lane {
             sol::parse_branches(out, head, used).as_slice().iter().map(|b| b.name.len() + b.current as usize + olen(&b.used_by) + olen(&b.time) + olen(&b.subject)).sum()
         }
         fn p_notices(branch: &str, r: &str, o: &str, t: &Option<String>, n: usize) -> usize {
-            let c = if n & 1 == 0 { None } else { Some((n % 5000) as i64) };
-            let c = c.map(|i| (i, (n % 70) as i64));
+            let c = if n & 1 == 0 { None } else { Some(n % 5000) };
+            let c = c.map(|i| (i, n % 70));
             sol::copy_notice("worktree-name", counts(c)).len() + sol::notice(branch, r, o, t).len() + sol::start_note(n % 9, n % 4, n & 2 == 0).len() + sol::include_note(n % 40, n % 3, n % 5).len()
         }
         fn p_tail(t: &str, max: usize) -> usize { sol::tail_lines(t, max).len() }
@@ -223,7 +223,7 @@ impl<'a> Tok<'a> {
     fn next(&mut self) -> &'a str { let t = self.w[self.i]; self.i += 1; t }
     fn flag(&mut self) -> bool { self.next() == "1" }
     fn num<T: std::str::FromStr>(&mut self) -> T where T::Err: std::fmt::Debug { self.next().parse().unwrap() }
-    fn onum(&mut self) -> Option<i64> { let t = self.next(); if t == "-" { None } else { Some(t.parse().unwrap()) } }
+    fn onum(&mut self) -> Option<usize> { let t = self.next(); if t == "-" { None } else { Some(t.parse().unwrap()) } }
     fn text(&mut self) -> String { unhex(self.next()) }
     fn opt(&mut self) -> Option<String> { opt(self.next()) }
 }

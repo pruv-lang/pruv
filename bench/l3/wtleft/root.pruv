@@ -539,7 +539,7 @@ pub fn group_digits(n: usize) -> String ! alloc {
   return move out;
 }
 
-pub struct CopyCounts { included: i64, excluded: i64 }
+pub struct CopyCounts { included: usize, excluded: usize }
 pub enum CopyWire { Started, StartedCounts }
 
 // copyNoticeWire: the key (`copy` present or not)
@@ -560,18 +560,10 @@ pub fn copy_notice(name: str, copy: Option<CopyCounts>) -> String ! alloc {
   match copy {
     Some(c) => {
       out = add(move out, "(파일 ");
-      let mut a: usize = 0;
-      if c.included > 0 {
-        a = usize(c.included);
-      }
-      let mut z: usize = 0;
-      if c.excluded > 0 {
-        z = usize(c.excluded);
-      }
-      let inc: String = group_digits(a);
+      let inc: String = group_digits(c.included);
       out = add(move out, inc);
       out = add(move out, "개 복사, ");
-      let exc: String = group_digits(z);
+      let exc: String = group_digits(c.excluded);
       out = add(move out, exc);
       out = add(move out, "개 뺌)");
     },
