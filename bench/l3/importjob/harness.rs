@@ -113,7 +113,7 @@ macro_rules! lane {
                     let [password, origin, otp, valid] = &columns;
                     let r = $module::login_batch(password, origin, otp, valid);
                     let mut text = format!("{} {} {}", r.no_password, r.unsupported_origin, r.bad_otp);
-                    for code in r.codes { write!(text, " {code}").unwrap(); }
+                    for code in r.codes.as_slice() { write!(text, " {code}").unwrap(); }
                     text
                 }
                 op => panic!("unknown entry {op}"),
