@@ -91,6 +91,11 @@ pub(crate) fn has_llvm_unsupported_int_sig(f: &Function, tt: &TypeTable) -> bool
             return e.variants.iter().flat_map(|v| &v.fields)
                 .any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
         }
+        // GAPFIX-12 item 5 (GAPFIX11-D5): u64 / usize fields of an `Option<S>` record payload are full words, like
+        // the enum payloads above; any other narrow field still needs P11
+        if let Some(TypeDecl::Struct(s)) = ty.strip_prefix("option<").and_then(|r| r.strip_suffix('>')).and_then(|p| tt.decl(p)) {
+            return s.fields.iter().any(|field| !matches!(field.ty.as_str(), "u64" | "usize") && has_narrow(tt, &field.ty, &mut Default::default(), true));
+        }
         has_narrow(tt, ty, &mut Default::default(), true)
     }
     let mut seen = Default::default();

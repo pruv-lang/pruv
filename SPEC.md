@@ -2138,6 +2138,10 @@ fn tree_count(t: Tree) -> i64
   [i64 value](tests/spec/r6e_33_u64_payload_i64.pruv), [runtime](tests/runtime/m12_09_u64_enum.pruv), rejected:
   [i64 value](tests/must_reject/m12_09_mixed.pruv), [unguarded variant_field](tests/must_reject/m12_09_unguarded.pruv),
   [cast above i64::MAX](tests/must_reject/m12_09_cast.pruv), [u8 payload](tests/must_reject/m12_09_u8_payload.pruv).
+  The same full-word reading holds for the `u64` / `usize` fields of a record that is the payload of an `Option<S>` entry
+  result on LLVM (GAPFIX-12 item 5, GAPFIX11-D5: `-> Option<AB{ahead: u64, behind: u64}>` takes the `Option<AB{i64, i64}>`
+  word layout and the binding converts with `as`); any other narrow field still stops with `codegen/small_int_unsupported`.
+  Tests: [accept, u64 top bit](tests/spec/g12_5_opt_wide_record_result.pruv), [u32 field, llvm](tests/spec/g12_5_opt_u32_record_reject.pruv).
 - R-6e-15 **Owned text from a borrow.** `string_from(t) -> String` needs `! alloc` and takes
   the same `str` argument as the text parameter of `string_push_str`. The verifier checks
   `len(t) <= 2^40` and establishes that the fresh result has length `len(t)` and matches every byte
