@@ -43,7 +43,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -76,7 +76,6 @@ fn start__pruv_body(s: &str) -> i64 {
 pub fn start(s: &str) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 4096i128)) { panic!("{}", "pruv: requires violated: start: (len(s) <= 4096)"); }
     start__pruv_body(s)
 }
@@ -99,7 +98,6 @@ fn end__pruv_body(s: &str) -> i64 {
 pub fn end(s: &str) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 4096i128)) { panic!("{}", "pruv: requires violated: end: (len(s) <= 4096)"); }
     end__pruv_body(s)
 }
@@ -122,8 +120,7 @@ fn digits__pruv_body(s: &str, lo: i64, hi: i64) -> i64 {
 pub fn digits(s: &str, lo: i64, hi: i64) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((((0i128 <= (lo as i128)) && ((lo as i128) <= (hi as i128))) && ((hi as i128) <= (s.len() as i128))) && ((s.len() as i128) <= 4096i128))) { panic!("{}", "pruv: requires violated: digits: ((((0 <= lo) && (lo <= hi)) && (hi <= len(s))) && (len(s) <= 4096))"); }
+    if !(((((0i64 <= lo) && (lo <= hi)) && ((hi as i128) <= (s.len() as i128))) && ((s.len() as i128) <= 4096i128))) { panic!("{}", "pruv: requires violated: digits: ((((0 <= lo) && (lo <= hi)) && (hi <= len(s))) && (len(s) <= 4096))"); }
     digits__pruv_body(s, lo, hi)
 }
 
@@ -161,7 +158,6 @@ fn valid__pruv_body(s: &str) -> bool {
 pub fn valid(s: &str) -> bool {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 4096i128)) { panic!("{}", "pruv: requires violated: valid: (len(s) <= 4096)"); }
     valid__pruv_body(s)
 }
@@ -184,8 +180,7 @@ fn significant__pruv_body(s: &str, lo: i64, hi: i64) -> i64 {
 pub fn significant(s: &str, lo: i64, hi: i64) -> i64 {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((((0i128 <= (lo as i128)) && ((lo as i128) <= (hi as i128))) && ((hi as i128) <= (s.len() as i128))) && ((s.len() as i128) <= 4096i128))) { panic!("{}", "pruv: requires violated: significant: ((((0 <= lo) && (lo <= hi)) && (hi <= len(s))) && (len(s) <= 4096))"); }
+    if !(((((0i64 <= lo) && (lo <= hi)) && ((hi as i128) <= (s.len() as i128))) && ((s.len() as i128) <= 4096i128))) { panic!("{}", "pruv: requires violated: significant: ((((0 <= lo) && (lo <= hi)) && (hi <= len(s))) && (len(s) <= 4096))"); }
     significant__pruv_body(s, lo, hi)
 }
 
@@ -229,7 +224,6 @@ fn version_at_least__pruv_body(a: &str, b: &str) -> bool {
 pub fn version_at_least(a: &str, b: &str) -> bool {
     #[cold] #[inline(never)] fn pruv_len_slow(a: usize, b: usize) -> ! { if (a as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", a) } if (b as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", b) } unreachable!() }
     if ((a.len() as u64) > (1u64 << 40)) | ((b.len() as u64) > (1u64 << 40)) { pruv_len_slow(a.len(), b.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !((((a.len() as i128) <= 4096i128) && ((b.len() as i128) <= 4096i128))) { panic!("{}", "pruv: requires violated: version_at_least: ((len(a) <= 4096) && (len(b) <= 4096))"); }
     version_at_least__pruv_body(a, b)
 }

@@ -1,3 +1,4 @@
-// call_in_contract: a user function with requires cannot be expanded in a contract (P06)
-fn g(x: i64) -> i64 requires x > 0 { return x; }
+// call_in_contract: a user function with a mutable local cannot be expanded in a contract (P06; a requires alone
+// expands since GAPFIX-14b, R-6-2e)
+fn g(x: i64) -> i64 requires x > 0 { let mut y: i64 = x; y = y + 0; return y; }
 fn f(x: i64) -> i64 requires g(x) > 0 { return x; }

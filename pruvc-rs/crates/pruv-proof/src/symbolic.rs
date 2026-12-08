@@ -324,11 +324,20 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::Binary(b) => b.op == "/" || b.op == "%" || bit_operator(&b.op),
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
-                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp")
+                || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range")
+                || contract_narrowing(c).is_some()
         }
         Expr::Quant(q) => q.kind == "max" || q.kind == "min",
         _ => false,
     }
+}
+
+/// R-6p-5f (GAPFIX-14b S1f): the target of a narrowing integer cast in a contract (the 64-bit pairs keep the value,
+/// R-6p-5), whose domain is the target range.
+fn contract_narrowing(c: &pruv_core::ast::Call) -> Option<&'static IntWidth> {
+    let target = intwidth::of(&c.name)?;
+    let source = expr_int_width(crate::infer::expr_ty(c.args.first()?).map(String::as_str));
+    (!source.fits_in(target) && !(source.bits == 64 && target.bits == 64)).then_some(target)
 }
 
 /// verify.py `_kids` (line 103).
@@ -4505,13 +4514,19 @@ impl<'a> FnVerifier<'a> {
                         self.prove_core(&st, g, &ob, pos(e), "index_oob", &msg, None);
                     }
                 }
-                let r = self.fresh("eq_range", &Ty::Bool);
-                let r_ast = r.ast().clone();
                 self.k += 1;
-                let k = self.z.int_const(&format!("eq_range!q{}", self.k));
+                // `!b`: a user binder named `eq_range` becomes `eq_range!qN` and must not be captured (R-6-2f)
+                let k = self.z.int_const(&format!("eq_range!b{}", self.k));
                 let rng = self.z.and(&[k.ge_i(0), k.lt(&cnt)]);
                 let body = av.a.select(&i.add(&k)).eq(&bv.a.select(&j.add(&k)));
                 let fa = self.z.forall(std::slice::from_ref(&k), &rng.implies(&body), &[]);
+                if !code {
+                    // R-6-2f (GAPFIX-14b S3): in a contract the call is its meaning (no fresh symbol, so it may sit
+                    // under a quantifier or a negation); its bounds are the contract domain (dom)
+                    return Ok(Val::Bool(fa));
+                }
+                let r = self.fresh("eq_range", &Ty::Bool);
+                let r_ast = r.ast().clone();
                 self.assume(st, g, r_ast.eq(&fa));
                 return Ok(r);
             }
@@ -7449,10 +7464,42 @@ impl<'a> FnVerifier<'a> {
                 Some(a) => self.dom(a, st, g, env, kind),
                 None => Ok(None),
             },
+            Expr::Call(x) if ast::ValueIf::matches(x) => {
+                // R-6w-3 (GAPFIX-14b S1b): an arm's domain is needed only on its own path, like `&&`/`||`/`==>`
+                let [cond, then, els] = x.args.as_slice() else { unreachable!("value if") };
+                let dc = self.dom(cond, st, g, env, kind)?;
+                let c = self.ev_ast(cond, st, g, false, env)?;
+                let mut g1 = g.to_vec();
+                g1.push(c.clone());
+                let dt = self.dom(then, st, &g1, env, kind)?;
+                let mut g2 = g.to_vec();
+                g2.push(c.not());
+                let de = self.dom(els, st, &g2, env, kind)?;
+                Ok(conj(&self.z, vec![dc, imp(&c, dt), imp(&c.not(), de)]))
+            }
             Expr::Call(x) => {
                 let mut parts: Vec<Option<Ast>> = Vec::new();
                 for a in &x.args {
                     parts.push(self.dom(a, st, g, env, kind)?);
+                }
+                if let (true, Some(target)) = (wo, contract_narrowing(x)) {
+                    let v = self.ev_ast(&x.args[0], st, g, false, env)?;
+                    parts.push(Some(in_int_range(&self.z, &v, target)));
+                }
+                if wo && matches!(x.name.as_str(), "div_euclid" | "rem_euclid") && x.args.len() == 2 {
+                    // R-6-2e (GAPFIX-14b S1c): a contract Euclidean operation is exact, its one domain is divisor != 0
+                    let r = self.ev_ast(&x.args[1], st, g, false, env)?;
+                    parts.push(Some(r.ne_i(0)));
+                }
+                if wo && x.name == "eq_range" && x.args.len() == 5 {
+                    // R-6-2f (GAPFIX-14b S3): the code obligations of eq_range, as contract domain, left to right
+                    let av = self.ev(&x.args[0], st, g, false, env)?;
+                    let i = self.ev_ast(&x.args[1], st, g, false, env)?;
+                    let bv = self.ev(&x.args[2], st, g, false, env)?;
+                    let j = self.ev_ast(&x.args[3], st, g, false, env)?;
+                    let n = self.ev_ast(&x.args[4], st, g, false, env)?;
+                    let (an, bn) = (av.try_arr()?.n.clone(), bv.try_arr()?.n.clone());
+                    parts.push(Some(self.z.and(&[i.ge_i(0), j.ge_i(0), n.ge_i(0), i.add(&n).le(&an), j.add(&n).le(&bn)])));
                 }
                 if wo && x.name == "file_byte" {
                     let f = self.ev(&x.args[0], st, g, false, env)?;
@@ -7719,6 +7766,31 @@ impl<'a> FnVerifier<'a> {
     }
 
     /// The test of a match arm on the scrutinee term `v` of type `sty`, with the payload terms and their types.
+    /// R-6u-5a (GAPFIX-14b S4): "the `while let` head matches" in state `st`, when the head expression is pure (a name
+    /// or a field path of one, so it can be read again on the back-edge state); None for any other head (`vec_pop`),
+    /// which keeps the unguarded measure rule.
+    fn while_head_match(&mut self, m: &ast::Match, st: &mut State) -> R<Option<Ast>> {
+        fn pure(e: &Expr) -> bool {
+            match e {
+                Expr::Var(_) => true,
+                Expr::FieldAccess(f) => pure(&f.base),
+                _ => false,
+            }
+        }
+        let Some(a) = m.arms.first() else { return Ok(None) };
+        if !pure(&m.scrutinee) {
+            return Ok(None);
+        }
+        let sv = self.ev0(&m.scrutinee, st, &[], false)?;
+        let sty: Option<Ty> = match &sv {
+            Val::Dt(_, t) => Some(t.clone()),
+            _ => None,
+        };
+        let v = sv.try_ast()?.clone();
+        let (cond, _, _) = self.arm_test(a.enum_name.as_deref(), &a.ctor, &v, sty.as_ref())?;
+        Ok(Some(cond))
+    }
+
     fn arm_test(&self, enum_name: Option<&str>, ctor: &str, v: &Ast, sty: Option<&Ty>) -> R<(Ast, Vec<Ast>, Vec<Ty>)> {
         let model: &'a Model = self.model;
         if let Some(en) = enum_name {
@@ -8601,7 +8673,12 @@ impl<'a> FnVerifier<'a> {
                 let c = self.ev0_ast(&w.cond, &mut b, &[], true)?;
                 b.pc.push(c);
                 let dpos = pos(&w.decreases);
-                self.check_dom_e(&mut b, &[], &w.decreases, dpos, "variant_field lookups in decreases are defined", None)?;
+                // R-6u-5a (GAPFIX-14b S4): with a pure head, the measure's domain is needed only when the head matches
+                let hm: Vec<Ast> = match w.let_head() {
+                    Some(m) => self.while_head_match(m, &mut b)?.into_iter().collect(),
+                    None => Vec::new(),
+                };
+                self.check_dom_e(&mut b, &hm, &w.decreases, dpos, "variant_field lookups in decreases are defined", None)?;
                 let d0 = self.ev0_ast(&w.decreases, &mut b, &[], false)?;
                 if let Some(m) = w.let_head() {
                     // P8b: a failed `while let` head leaves the loop like a false condition, so the measure need
@@ -8660,9 +8737,15 @@ impl<'a> FnVerifier<'a> {
             }
             let Some((decreases, d0)) = &measure else { continue };
             let dpos = pos(decreases);
+            // R-6u-5a (GAPFIX-14b S4): a back edge whose next head fails ends the loop, so the measure (its domain
+            // and its decrease) is needed only when the head matches on the back-edge state
+            let hm_end: Option<Ast> = match label.and_then(ast::While::let_head) {
+                Some(m) => self.while_head_match(m, &mut end)?,
+                None => None,
+            };
             if has_vf(decreases, PKind::All) {
                 // decreases is read at the end of the body: the invariants just proved can justify that lookup
-                let mut extra: Vec<Ast> = Vec::new();
+                let mut extra: Vec<Ast> = hm_end.iter().cloned().collect();
                 for &(_cid, inv, _text) in &invs {
                     let envp = end.env.clone();
                     if let Some(d) = self.dom(inv, &mut end, &[], &envp, PKind::All)? {
@@ -8681,7 +8764,10 @@ impl<'a> FnVerifier<'a> {
                 )?;
             }
             let dv = self.ev0_ast(decreases, &mut end, &[], false)?;
-            let ob = dv.lt(d0);
+            let ob = match &hm_end {
+                Some(h) => h.implies(&dv.lt(d0)),
+                None => dv.lt(d0),
+            };
             self.prove_core(&end, &[], &ob, dpos, "decreases_decrease", "decreases strictly decreases", None);
         }
         // After the loop

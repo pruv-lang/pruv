@@ -52,7 +52,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -308,7 +308,6 @@ fn sha256_hex__pruv_body(s: &str) -> ::std::string::String {
 pub fn sha256_hex(s: &str) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((s.len() as i128) <= 536870912i128)) { panic!("{}", "pruv: requires violated: crate::sha256_hex: (len(s) <= 536870912)"); }
     sha256_hex__pruv_body(s)
 }
@@ -332,7 +331,6 @@ fn extract_version_of__pruv_body(source: &str, kind: &str, variant: &str) -> ::s
 pub fn extract_version_of(source: &str, kind: &str, variant: &str) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(source: usize, kind: usize, variant: usize) -> ! { if (source as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", source) } if (kind as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", kind) } if (variant as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", variant) } unreachable!() }
     if ((source.len() as u64) > (1u64 << 40)) | ((kind.len() as u64) > (1u64 << 40)) | ((variant.len() as u64) > (1u64 << 40)) { pruv_len_slow(source.len(), kind.len(), variant.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
     if !(((((source.len() as i128) <= 134217728i128) && ((kind.len() as i128) <= 134217728i128)) && ((variant.len() as i128) <= 134217728i128))) { panic!("{}", "pruv: requires violated: crate::extract_version_of: (((len(source) <= 134217728) && (len(kind) <= 134217728)) && (len(variant) <= 134217728))"); }
     extract_version_of__pruv_body(source, kind, variant)
 }

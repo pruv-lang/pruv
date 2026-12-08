@@ -43,7 +43,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -70,8 +70,7 @@ fn clip_bytes__pruv_body(s: &str, max: i64) -> ::std::string::String {
 pub fn clip_bytes(s: &str, max: i64) -> ::std::string::String {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((0i128 <= (max as i128)) && ((max as i128) <= 1000000i128))) { panic!("{}", "pruv: requires violated: clip_bytes: ((0 <= max) && (max <= 1000000))"); }
+    if !(((0i64 <= max) && (max <= 1000000i64))) { panic!("{}", "pruv: requires violated: clip_bytes: ((0 <= max) && (max <= 1000000))"); }
     if !(((s.len() as i128) <= 1000000i128)) { panic!("{}", "pruv: requires violated: clip_bytes: (len(s) <= 1000000)"); }
     clip_bytes__pruv_body(s, max)
 }

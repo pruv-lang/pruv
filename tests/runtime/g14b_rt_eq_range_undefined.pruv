@@ -1,0 +1,6 @@
+// GAPFIX-14b S3: eq_range outside its operands in a run-time requires is undefined (reached with --no-verify)
+pub fn starts(a: [i64], p: [i64]) -> i64
+  requires eq_range(a, 0, p, 0, len(p))
+{
+  return len(p);
+}

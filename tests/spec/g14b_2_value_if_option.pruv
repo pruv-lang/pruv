@@ -1,0 +1,7 @@
+// spec: R-6w-10 reject
+// GAPFIX-14b (review A10): a value `if` of an Option type stays out of contracts
+pub fn f(b: bool) -> i64
+  requires is_some(if b { Some::<i64>(7) } else { None::<i64> })
+{
+  return 7;
+}

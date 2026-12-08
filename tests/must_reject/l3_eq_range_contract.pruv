@@ -1,4 +1,4 @@
-// eq_range is code only
+// eq_range in a contract must have its bounds proved (R-6-2f)
 fn f(a: [i64], b: [i64]) -> bool
-  requires eq_range(a, 0, b, 0, 0)
+  requires eq_range(a, 0, b, 0, 1)
 { return true; }

@@ -1,0 +1,20 @@
+// spec: R-6u-5a accept
+// GAPFIX-14b S4 (REPORT2-G1): while-let decreases on the Option payload, needed only when the head matches
+pub struct Node { parent: Option<usize>, depth: i64 }
+pub fn depth_of(nodes: Vec<Node>, start: usize) -> i64
+  requires i64(start) < len(nodes) && len(nodes) <= 100000
+  requires forall i in 0..len(nodes): is_some(nodes[i].parent) ==> i64(some_val(nodes[i].parent)) < i
+{
+  let mut parent: Option<usize> = Some::<usize>(start);
+  let mut d: i64 = 0;
+  while let Some(index) = parent
+    invariant 0 <= d && d <= 100000
+    invariant is_some(parent) ==> i64(some_val(parent)) < len(nodes)
+    invariant is_some(parent) ==> d + i64(some_val(parent)) < 100000
+    decreases i64(some_val(parent))
+  {
+    d = d + 1;
+    parent = vec_get::<Node>(nodes, index).parent;
+  }
+  return d;
+}

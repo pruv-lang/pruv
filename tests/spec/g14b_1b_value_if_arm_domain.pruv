@@ -1,0 +1,12 @@
+// spec: R-6w-10 accept
+// GAPFIX-14b (LGCF-F1): an i64 fn's untaken arm needs no domain
+fn at(a: [i64], i: i64) -> i64 {
+  if 0 <= i && i < len(a) { return a[i]; }
+  return 0;
+}
+fn get(a: [i64], i: i64) -> i64
+  ensures result == at(a, i)
+{
+  if 0 <= i && i < len(a) { return a[i]; }
+  return 0;
+}

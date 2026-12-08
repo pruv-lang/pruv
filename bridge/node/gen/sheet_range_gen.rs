@@ -39,7 +39,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
@@ -72,8 +72,7 @@ fn window_start__pruv_body(v: i64, present: i64) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn window_start(v: i64, present: i64) -> i64 {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !((((-9007199254740991i128) <= (v as i128)) && ((v as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::window_start: ((-9007199254740991 <= v) && (v <= 9007199254740991))"); }
+    if !((((-9007199254740991i64) <= v) && (v <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::window_start: ((-9007199254740991 <= v) && (v <= 9007199254740991))"); }
     window_start__pruv_body(v, present)
 }
 
@@ -104,11 +103,10 @@ fn window_count__pruv_body(total: i64, start: i64, want: i64, present: i64, cap:
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
 pub fn window_count(total: i64, start: i64, want: i64, present: i64, cap: i64, def: i64) -> i64 {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((0i128 <= (total as i128)) && ((total as i128) <= 1000000000000i128))) { panic!("{}", "pruv: requires violated: crate::window_count: ((0 <= total) && (total <= 1000000000000))"); }
-    if !(((1i128 <= (start as i128)) && ((start as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::window_count: ((1 <= start) && (start <= 9007199254740991))"); }
-    if !((((-9007199254740991i128) <= (want as i128)) && ((want as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::window_count: ((-9007199254740991 <= want) && (want <= 9007199254740991))"); }
-    if !((((1i128 <= (def as i128)) && ((def as i128) <= (cap as i128))) && ((cap as i128) <= 1000000i128))) { panic!("{}", "pruv: requires violated: crate::window_count: (((1 <= def) && (def <= cap)) && (cap <= 1000000))"); }
+    if !(((0i64 <= total) && (total <= 1000000000000i64))) { panic!("{}", "pruv: requires violated: crate::window_count: ((0 <= total) && (total <= 1000000000000))"); }
+    if !(((1i64 <= start) && (start <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::window_count: ((1 <= start) && (start <= 9007199254740991))"); }
+    if !((((-9007199254740991i64) <= want) && (want <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::window_count: ((-9007199254740991 <= want) && (want <= 9007199254740991))"); }
+    if !((((1i64 <= def) && (def <= cap)) && (cap <= 1000000i64))) { panic!("{}", "pruv: requires violated: crate::window_count: (((1 <= def) && (def <= cap)) && (cap <= 1000000))"); }
     window_count__pruv_body(total, start, want, present, cap, def)
 }
 
@@ -128,14 +126,13 @@ fn sheet_range__pruv_body(total_rows: i64, total_cols: i64, row: i64, col: i64, 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
 pub fn sheet_range(total_rows: i64, total_cols: i64, row: i64, col: i64, rows: i64, cols: i64, given: i64) -> ::std::vec::Vec<i64> {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((0i128 <= (total_rows as i128)) && ((total_rows as i128) <= 1000000000000i128))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((0 <= total_rows) && (total_rows <= 1000000000000))"); }
-    if !(((0i128 <= (total_cols as i128)) && ((total_cols as i128) <= 1000000000000i128))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((0 <= total_cols) && (total_cols <= 1000000000000))"); }
-    if !((((-9007199254740991i128) <= (row as i128)) && ((row as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= row) && (row <= 9007199254740991))"); }
-    if !((((-9007199254740991i128) <= (col as i128)) && ((col as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= col) && (col <= 9007199254740991))"); }
-    if !((((-9007199254740991i128) <= (rows as i128)) && ((rows as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= rows) && (rows <= 9007199254740991))"); }
-    if !((((-9007199254740991i128) <= (cols as i128)) && ((cols as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= cols) && (cols <= 9007199254740991))"); }
-    if !(((0i128 <= (given as i128)) && ((given as i128) <= 15i128))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((0 <= given) && (given <= 15))"); }
+    if !(((0i64 <= total_rows) && (total_rows <= 1000000000000i64))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((0 <= total_rows) && (total_rows <= 1000000000000))"); }
+    if !(((0i64 <= total_cols) && (total_cols <= 1000000000000i64))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((0 <= total_cols) && (total_cols <= 1000000000000))"); }
+    if !((((-9007199254740991i64) <= row) && (row <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= row) && (row <= 9007199254740991))"); }
+    if !((((-9007199254740991i64) <= col) && (col <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= col) && (col <= 9007199254740991))"); }
+    if !((((-9007199254740991i64) <= rows) && (rows <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= rows) && (rows <= 9007199254740991))"); }
+    if !((((-9007199254740991i64) <= cols) && (cols <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((-9007199254740991 <= cols) && (cols <= 9007199254740991))"); }
+    if !(((0i64 <= given) && (given <= 15i64))) { panic!("{}", "pruv: requires violated: crate::sheet_range: ((0 <= given) && (given <= 15))"); }
     sheet_range__pruv_body(total_rows, total_cols, row, col, rows, cols, given)
 }
 

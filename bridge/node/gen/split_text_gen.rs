@@ -43,7 +43,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -238,8 +238,7 @@ fn split_bounds__pruv_body(s: &str, max: i64) -> ::std::vec::Vec<i64> {
 pub fn split_bounds(s: &str, max: i64) -> ::std::vec::Vec<i64> {
     #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((2i128 <= (max as i128)) && ((max as i128) <= 1099511627776i128))) { panic!("{}", "pruv: requires violated: crate::split_bounds: ((2 <= max) && (max <= 1099511627776))"); }
+    if !(((2i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::split_bounds: ((2 <= max) && (max <= 1099511627776))"); }
     if !(((s.len() as i128) <= 500000000000i128)) { panic!("{}", "pruv: requires violated: crate::split_bounds: (len(s) <= 500000000000)"); }
     split_bounds__pruv_body(s, max)
 }

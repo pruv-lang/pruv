@@ -1,0 +1,8 @@
+// GAPFIX-14b S1c: div_euclid/rem_euclid in a host entry requires are the Euclidean values; a zero divisor is undefined (reached with --no-verify; a checked build proves the domain)
+pub fn split(a: i64, b: i64) -> i64
+  requires div_euclid(a, b) * b + rem_euclid(a, b) == a
+  requires rem_euclid(a, b) >= 0
+  requires div_euclid(a, b) != 3
+{
+  return a;
+}

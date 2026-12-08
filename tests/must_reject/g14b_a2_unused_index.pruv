@@ -1,0 +1,3 @@
+// GAPFIX-14b audit A-02 (R-6-2e): an unread index argument keeps its contract domain
+pub fn keep(y: i64) -> i64 { return 7; }
+pub fn f(a: [i64]) -> i64 requires keep(a[3]) == 7 { return 1; }

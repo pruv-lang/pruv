@@ -1,0 +1,7 @@
+// spec: R-6w-10 reject
+// GAPFIX-14b: some_val in the else arm is not guarded by the condition
+fn f(o: Option<i64>, d: i64) -> i64
+  ensures result == if d > 0 { d } else { some_val(o) }
+{
+  return d;
+}

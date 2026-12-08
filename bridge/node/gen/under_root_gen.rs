@@ -43,7 +43,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -80,8 +80,7 @@ fn under__pruv_body(path: &str, root: &str, sep: i64) -> bool {
 pub fn under(path: &str, root: &str, sep: i64) -> bool {
     #[cold] #[inline(never)] fn pruv_len_slow(path: usize, root: usize) -> ! { if (path as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", path) } if (root as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", root) } unreachable!() }
     if ((path.len() as u64) > (1u64 << 40)) | ((root.len() as u64) > (1u64 << 40)) { pruv_len_slow(path.len(), root.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !((((((path.len() as i128) <= 1000000000000i128) && ((root.len() as i128) <= 1000000000000i128)) && (0i128 <= (sep as i128))) && ((sep as i128) <= 127i128))) { panic!("{}", "pruv: requires violated: crate::under: ((((len(path) <= 1000000000000) && (len(root) <= 1000000000000)) && (0 <= sep)) && (sep <= 127))"); }
+    if !((((((path.len() as i128) <= 1000000000000i128) && ((root.len() as i128) <= 1000000000000i128)) && (0i64 <= sep)) && (sep <= 127i64))) { panic!("{}", "pruv: requires violated: crate::under: ((((len(path) <= 1000000000000) && (len(root) <= 1000000000000)) && (0 <= sep)) && (sep <= 127))"); }
     under__pruv_body(path, root, sep)
 }
 

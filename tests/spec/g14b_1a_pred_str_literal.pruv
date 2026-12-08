@@ -1,0 +1,10 @@
+// spec: R-6-2e accept
+// GAPFIX-14b S1a (LGCF-F3): a string literal inside an expanded pred body
+pred fn is_a(s: str) -> bool {
+  return string_eq(s, "a");
+}
+fn check(s: str) -> bool
+  ensures result == is_a(s)
+{
+  return string_eq(s, "a");
+}

@@ -39,7 +39,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -183,8 +183,7 @@ fn shrink_width__pruv_body(width: i64, height: i64) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
 pub fn shrink_width(width: i64, height: i64) -> i64 {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((((1i128 <= (width as i128)) && ((width as i128) <= 65535i128)) && (1i128 <= (height as i128))) && ((height as i128) <= 65535i128))) { panic!("{}", "pruv: requires violated: crate::shrink_width: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
+    if !(((((1i64 <= width) && (width <= 65535i64)) && (1i64 <= height)) && (height <= 65535i64))) { panic!("{}", "pruv: requires violated: crate::shrink_width: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
     shrink_width__pruv_body(width, height)
 }
 
@@ -197,8 +196,7 @@ fn shrink_height__pruv_body(width: i64, height: i64) -> i64 {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
 pub fn shrink_height(width: i64, height: i64) -> i64 {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((((1i128 <= (width as i128)) && ((width as i128) <= 65535i128)) && (1i128 <= (height as i128))) && ((height as i128) <= 65535i128))) { panic!("{}", "pruv: requires violated: crate::shrink_height: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
+    if !(((((1i64 <= width) && (width <= 65535i64)) && (1i64 <= height)) && (height <= 65535i64))) { panic!("{}", "pruv: requires violated: crate::shrink_height: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
     shrink_height__pruv_body(width, height)
 }
 
@@ -366,9 +364,8 @@ fn shrink_pixels__pruv_body(data: &[u8], width: i64, height: i64, orientation: i
 pub fn shrink_pixels(data: &[u8], width: i64, height: i64, orientation: i64) -> ::std::vec::Vec<u8> {
     #[cold] #[inline(never)] fn pruv_len_slow(data: usize) -> ! { if (data as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", data) } unreachable!() }
     if ((data.len() as u64) > (1u64 << 40)) { pruv_len_slow(data.len()) }
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((((1i128 <= (width as i128)) && ((width as i128) <= 65535i128)) && (1i128 <= (height as i128))) && ((height as i128) <= 65535i128))) { panic!("{}", "pruv: requires violated: crate::shrink_pixels: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
-    if !(((1i128 <= (orientation as i128)) && ((orientation as i128) <= 8i128))) { panic!("{}", "pruv: requires violated: crate::shrink_pixels: ((1 <= orientation) && (orientation <= 8))"); }
+    if !(((((1i64 <= width) && (width <= 65535i64)) && (1i64 <= height)) && (height <= 65535i64))) { panic!("{}", "pruv: requires violated: crate::shrink_pixels: ((((1 <= width) && (width <= 65535)) && (1 <= height)) && (height <= 65535))"); }
+    if !(((1i64 <= orientation) && (orientation <= 8i64))) { panic!("{}", "pruv: requires violated: crate::shrink_pixels: ((1 <= orientation) && (orientation <= 8))"); }
     shrink_pixels__pruv_body(data, width, height, orientation)
 }
 

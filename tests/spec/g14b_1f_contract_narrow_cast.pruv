@@ -1,0 +1,29 @@
+// spec: R-6p-5f accept
+// GAPFIX-14b S1f (LMAPSD-G1, LMAPPZ-S1): an explicit u8() of a str byte in a contract calls the u8
+// helper the code uses (no i64 twin); the cast's range is a contract_domain obligation (bytes are in 0..=255)
+fn sep(b: u8) -> bool {
+  return b == 47;
+}
+fn space(b: u8) -> bool {
+  return b == 32 || b == 9;
+}
+fn ends_sep(s: str) -> bool
+  ensures result == (len(s) > 0 && sep(u8(s[len(s) - 1])))
+{
+  if len(s) == 0 { return false; }
+  return sep(u8(s[len(s) - 1]));
+}
+fn trim_start(s: str) -> usize
+  ensures result <= len(s)
+  ensures forall k in 0..i64(result): space(u8(s[k]))
+{
+  let mut i: usize = 0;
+  while i < len(s) && space(s[i])
+    invariant i <= len(s)
+    invariant forall k in 0..i64(i): space(u8(s[k]))
+    decreases len(s) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}

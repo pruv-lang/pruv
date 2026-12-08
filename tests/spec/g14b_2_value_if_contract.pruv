@@ -1,0 +1,24 @@
+// spec: R-6w-10 accept
+// GAPFIX-14b (LG-8, LMAPSN-G1b): value `if` in ensures and in a pred body; each arm's domain is
+// needed only under its condition (some_val under is_some)
+fn pick(flag: bool, a: i64, b: i64) -> i64
+  ensures result == if flag { a } else { b }
+{
+  if flag { return a; }
+  return b;
+}
+pred fn cap_ok(engine: i64, n: i64) -> bool {
+  return n <= if engine == 1 { 100 } else { 200 };
+}
+fn take(engine: i64, n: i64) -> i64
+  requires 0 <= n && n <= 50
+  ensures cap_ok(engine, result)
+{
+  return n;
+}
+fn or_default(o: Option<i64>, d: i64) -> i64
+  ensures result == if is_some(o) { some_val(o) } else { d }
+{
+  if let Some(v) = o { return v; }
+  return d;
+}

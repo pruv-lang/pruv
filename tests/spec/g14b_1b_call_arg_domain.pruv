@@ -1,0 +1,12 @@
+// spec: R-6w-10 reject
+// GAPFIX-14b (review A2): an unguarded call argument a[k] keeps its domain
+fn at(a: [i64], k: i64) -> i64 {
+  if k < 0 { return 0; }
+  if k < len(a) { return a[k]; }
+  return 0;
+}
+fn f(a: [i64]) -> bool
+  ensures forall k in 0..2: at(a, a[k]) >= 0 || true
+{
+  return true;
+}

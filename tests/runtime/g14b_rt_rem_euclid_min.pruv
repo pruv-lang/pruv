@@ -1,0 +1,3 @@
+// GAPFIX-14b audit A-03 (R-6-2e): rem_euclid by -1 of a value at the i128 edge is 0; the quotient leaves i128
+pub fn f(x: i64) -> i64 requires rem_euclid(x * x * (-2), -1) == 0 { return 7; }
+pub fn g(x: i64) -> i64 requires div_euclid(x * x * (-2), -1) > 0 { return 8; }

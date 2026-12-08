@@ -52,7 +52,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -137,8 +137,7 @@ fn cell_int__pruv_body(n: i64) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline]
 pub fn cell_int(n: i64) -> ::std::string::String {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !((((-9007199254740991i128) <= (n as i128)) && ((n as i128) <= 9007199254740991i128))) { panic!("{}", "pruv: requires violated: crate::cell_int: ((-9007199254740991 <= n) && (n <= 9007199254740991))"); }
+    if !((((-9007199254740991i64) <= n) && (n <= 9007199254740991i64))) { panic!("{}", "pruv: requires violated: crate::cell_int: ((-9007199254740991 <= n) && (n <= 9007199254740991))"); }
     cell_int__pruv_body(n)
 }
 

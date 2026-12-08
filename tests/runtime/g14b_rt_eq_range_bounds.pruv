@@ -1,0 +1,2 @@
+// GAPFIX-14b audit B-01 (R-6-2f): eq_range bounds whose sum leaves i128 are outside the operands, not an empty range
+pub fn f(a: [u8], x: i64) -> i64 requires eq_range(a, x * x, a, x * x, x * x) { return 7; }

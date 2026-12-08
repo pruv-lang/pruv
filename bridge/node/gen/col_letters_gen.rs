@@ -52,7 +52,7 @@ fn pruv_cneg(a: i128) -> i128 { a.checked_neg().unwrap_or_else(|| pruv_ud("i128 
 fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in /") } a.checked_div_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in /")) }
 #[allow(dead_code)]
 #[inline(always)]
-fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
+fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
 #[allow(dead_code)]
 #[inline(always)]
@@ -110,8 +110,7 @@ fn col_letters__pruv_body(col: i64) -> ::std::string::String {
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow, unused_assignments, unused_comparisons)]
 #[inline(always)]
 pub fn col_letters(col: i64) -> ::std::string::String {
-    let mut pruv_budget: i64 = 1_073_741_824;
-    if !(((0i128 <= (col as i128)) && ((col as i128) <= 1000000000000000i128))) { panic!("{}", "pruv: requires violated: col_letters: ((0 <= col) && (col <= 1000000000000000))"); }
+    if !(((0i64 <= col) && (col <= 1000000000000000i64))) { panic!("{}", "pruv: requires violated: col_letters: ((0 <= col) && (col <= 1000000000000000))"); }
     col_letters__pruv_body(col)
 }
 

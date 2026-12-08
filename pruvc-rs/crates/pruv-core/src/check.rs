@@ -2058,51 +2058,55 @@ impl Checker {
         let borrows = crate::borrowed::first_borrow(prog).is_some();
         for f in prog.functions.iter_mut() {
             f.x_auto = None;
-            if !matches!(self.x_raw.get(&f.name), Some(Ok(_))) {
-                // A read observer of a slice can supply its exact scalar result after the caller
-                // has proved its requires. This template is for the verifier only.
-                if borrows && f.ret == "i64" && f.tparams.is_empty() && f.effects.is_empty()
-                    && f.decreases.is_none() && f.params.iter().all(|p| p.mode_pos.is_none() && !p.take)
-                    && f.params.iter().any(|p| p.ty == "str"
-                        || self.decls.get(&p.ty).is_some_and(crate::borrowed::borrowing_struct))
-                {
-                    if let [Stmt::Return(Return { value: Some(value), .. })] = f.body.as_slice() {
-                        let observed = match value {
-                            Expr::Call(c) if c.name == "len" => c.args.first(),
-                            Expr::Index(x) if matches!(&*x.index, Expr::IntLit(_) | Expr::Var(_)) => Some(&*x.array),
-                            _ => None,
-                        };
-                        if observed.and_then(place_root).is_some_and(|name| f.params.iter().any(|p| p.name == name)) {
-                            f.x_auto = Some(value.clone());
+            if matches!(self.x_raw.get(&f.name), Some(Ok(_))) {
+                let fi = match self.funcs.get(&f.name) {
+                    Some(fi) => fi.clone(),
+                    None => continue,
+                };
+                self.cur_name = f.name.clone();
+                self.enter(&fn_owner(&f.name), &f.tparams);
+                self.ckind = "ensures";
+                match self.x_template(f.line, f.col, &f.name, &fi) {
+                    Ok(xa) => {
+                        if (!f.pred || f.opaque) && (fi.ret == boolt() || !x_has_bit(&xa))
+                            && (f.opaque || !(x_has_quant(&xa) || fi.params.iter().any(|p| x_record(p, &self.decls))))
+                        {
+                            f.x_auto = Some(xa);
+                        }
+                    }
+                    Err(err) => {
+                        self.x_busy.clear();
+                        if f.opaque {
+                            // P13o: an opaque body is its definition, so it must build
+                            return Err(err);
                         }
                     }
                 }
-                continue;
-            }
-            let fi = match self.funcs.get(&f.name) {
-                Some(fi) => fi.clone(),
-                None => continue,
-            };
-            self.cur_name = f.name.clone();
-            self.enter(&fn_owner(&f.name), &f.tparams);
-            self.ckind = "ensures";
-            match self.x_template(f.line, f.col, &f.name, &fi) {
-                Ok(xa) => {
-                    if (!f.pred || f.opaque) && (fi.ret == boolt() || !x_has_bit(&xa))
-                        && (f.opaque || !(x_has_quant(&xa) || fi.params.iter().any(|p| x_record(p, &self.decls))))
-                    {
-                        f.x_auto = Some(xa);
-                    }
-                }
-                Err(err) => {
-                    self.x_busy.clear();
-                    if f.opaque {
-                        // P13o: an opaque body is its definition, so it must build
-                        return Err(err);
-                    }
+                self.ckind = "code";
+                // R-6-2e (GAPFIX-14b S1c): a function with `requires` expands now; when its template gives no code
+                // fact, it keeps the read-observer fact it had before (below)
+                if f.x_auto.is_some() || f.requires.is_empty() {
+                    continue;
                 }
             }
-            self.ckind = "code";
+            // A read observer of a slice can supply its exact scalar result after the caller
+            // has proved its requires. This template is for the verifier only.
+            if borrows && f.ret == "i64" && f.tparams.is_empty() && f.effects.is_empty()
+                && f.decreases.is_none() && f.params.iter().all(|p| p.mode_pos.is_none() && !p.take)
+                && f.params.iter().any(|p| p.ty == "str"
+                    || self.decls.get(&p.ty).is_some_and(crate::borrowed::borrowing_struct))
+            {
+                if let [Stmt::Return(Return { value: Some(value), .. })] = f.body.as_slice() {
+                    let observed = match value {
+                        Expr::Call(c) if c.name == "len" => c.args.first(),
+                        Expr::Index(x) if matches!(&*x.index, Expr::IntLit(_) | Expr::Var(_)) => Some(&*x.array),
+                        _ => None,
+                    };
+                    if observed.and_then(place_root).is_some_and(|name| f.params.iter().any(|p| p.name == name)) {
+                        f.x_auto = Some(value.clone());
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -8574,10 +8578,6 @@ impl Checker {
     fn value_if(&mut self, e: &mut Expr, want: Option<&GType>, scope: &Scope, c: bool) -> Res<GType> {
         let Expr::Call(call) = e else { unreachable!("value if") };
         let (line, col) = (call.line, call.col);
-        if c {
-            return Err(terr(line, col, "value_branch_context", "a value `if` is not allowed in a contract",
-                "write the cases with `==>`, or `&&` and `||`"));
-        }
         self.static_lit = false;
         let [cond, then, els] = call.args.as_mut_slice() else { unreachable!("value if arity") };
         self.expect(cond, &boolt(), scope, c, None)?;
@@ -8590,6 +8590,13 @@ impl Checker {
             self.static_lit = false;
             self.want_alloc(arm, &t); // `alloc` takes the arm type, as in a `let`
             self.expect(arm, &t, scope, c, None)?;
+        }
+        // R-6w-3 (GAPFIX-14b S2): in a contract a value `if` is a z3 `ite` of an integer, bool or f64 value (the
+        // types both run-time `requires` back ends join)
+        if c && !(t.int_width().is_some() || t == boolt() || t.name == "f64") {
+            return Err(terr(line, col, "value_branch_context",
+                format!("a value `if` of type {} is not allowed in a contract", tn(&t)),
+                "write the cases with `==>`, or `&&` and `||`"));
         }
         let owned = self.value_branch_kind(&t).ok_or_else(|| terr(line, col, "value_branch_type",
             format!("a value `if` of type {} is not supported yet", tn(&t)),
@@ -10213,7 +10220,8 @@ impl Checker {
     /// statements allow it (checked before any body is typed, so every template starts from source).
     fn x_prepare(&mut self, prog: &Program) -> Res<()> {
         for f in &prog.functions {
-            let r = x_sig_reason(f, &self.decls).or_else(|| x_scan_block(f, &f.body, self));
+            let r = x_sig_reason(f, &self.decls).or_else(|| x_scan_block(f, &f.body, self))
+                .or_else(|| f.requires.iter().find_map(|q| x_scan_expr(q, self)));
             if f.pred {
                 // G-LG13-5: a `?` in a pred return is try_position, as in Python (checked before pred_signature)
                 for st in &f.body {
@@ -10229,6 +10237,8 @@ impl Checker {
                 }
             }
             let not_bool = GType::from_key(&f.ret) != boolt();
+            // an opaque application is an uninterpreted symbol, so its requires would not be checked
+            let r = if f.opaque && r.is_none() && !f.requires.is_empty() { Some("it has requires".to_string()) } else { r };
             if f.opaque && (r.is_some() || not_bool) {
                 // P13o: an opaque function is an expandable predicate
                 let why = match &r {
@@ -10245,7 +10255,7 @@ impl Checker {
             }
             self.x_raw.insert(f.name.clone(), match r {
                 Some(r) => Err(r),
-                None => Ok(f.body.clone()),
+                None => Ok(x_guarded(f)),
             });
         }
         Ok(())
@@ -10317,7 +10327,10 @@ impl Checker {
                     } else {
                         self.x_walk(sl, sc, n, f, rest, scope.clone(), env.clone())?
                     };
-                    let j = if f.ret == boolt() {
+                    // GAPFIX-14b audit A-05: the requires guard of x_guarded (an else that only returns U) is a
+                    // choice for bool too, so the run-time check evaluates R once
+                    let guard_if = matches!(st.els.as_slice(), [Stmt::Return(r)] if r.value.as_ref().is_some_and(x_is_undef));
+                    let j = if f.ret == boolt() && !guard_if {
                         x_join(st.line, st.col, cond, t, el)
                     } else {
                         // LMAPEI-C1: the i64 result of a branching body is the guarded choice of the two arms
@@ -10549,7 +10562,10 @@ impl Checker {
             }
             // P3: 64-bit pairs (i64/isize/u64/usize) have no common wider type, so a contract may convert between them;
             // contracts compute on unbounded integers, so the cast keeps the value (SPEC R-6p-5).
-            if c && !width.fits_in(target) && !(width.bits == 64 && target.bits == 64) {
+            // R-6p-5f (GAPFIX-14b S1f): a narrowing cast in a contract keeps the value too; its domain is the target
+            // range (verify/contract_domain), so `sep(u8(s[k]))` reaches a u8 helper without an i64 twin. A `char`
+            // target has a hole (the surrogates), not a range, so it stays refused.
+            if c && target.is_char() && !width.fits_in(target) {
                 return Err(terr(line, col, "cast_range", format!("narrowing from {} to {} is unsupported in contracts", width.name, target.name),
                     "widen the other value or do the conversion before the contract expression"));
             }
@@ -10754,11 +10770,8 @@ impl Checker {
                 return Ok(i64t());
             }
             // R-6p-5c (SD-LANG-1): Euclidean division of i64 values, code only, needs divisor != 0 and not i64::MIN / -1
+            // R-6-2e (GAPFIX-14b S1c): in a contract they are exact Euclidean integer operations, domain divisor != 0
             "div_euclid" | "rem_euclid" => {
-                if c {
-                    return Err(terr(line, col, "effect_in_contract", format!("{} is not allowed in contracts", n),
-                        "state the property with / and % over non-negative operands"));
-                }
                 arity(2)?;
                 self.expect(&mut e.args[0], &i64t(), scope, c, None)?;
                 self.expect(&mut e.args[1], &i64t(), scope, c, None)?;
@@ -10797,9 +10810,7 @@ impl Checker {
             }
             // L3-10: eq_range(a: [T], i, b: [T], j, n) -> bool, code only, T an integer element type
             "eq_range" => {
-                if c {
-                    return Err(terr(line, col, "effect_in_contract", "eq_range is not allowed in contracts", ""));
-                }
+                // R-6-2f (GAPFIX-14b S3): in a contract it means forall k in 0..n: a[i+k] == b[j+k]
                 arity(5)?;
                 // 4.3f-S (R-6b-4): byte operands, each `[u8]` or `str` (UTF-8 bytes, hand Rust `as_bytes()`),
                 // may mix; a string literal is borrowed as its static bytes (no alloc), as in find_byte.
@@ -11448,7 +11459,28 @@ impl Checker {
                         format!("rename {} in the argument or in the body of {}", q.var, n)));
                 }
             }
-            let x = x_instantiate(&tpl, &f.pnames, &e.args, line, col);
+            let mut x = x_instantiate(&tpl, &f.pnames, &e.args, line, col);
+            // GAPFIX-14b audit A-02: an argument the body does not read still has its contract domain (R-6-2e):
+            // it is evaluated first, as the choice `if a == a { X } else { X }`; one of another type is refused
+            let mut used = HashSet::new();
+            x_names(&tpl, &mut used);
+            for (pn, a) in f.pnames.iter().zip(&e.args) {
+                if used.contains(pn) || matches!(a, Expr::Var(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_)) {
+                    continue;
+                }
+                let at = expr_ty(a).as_deref().map(GType::from_key);
+                if !at.as_ref().is_some_and(|t| *t == boolt() || crate::intwidth::of(&t.name).is_some() && t.args.is_empty()) {
+                    return Err(terr(line, col, "call_in_contract",
+                        format!("function {} cannot be expanded in a contract: its body does not read the parameter {}, whose argument is not a plain value", n, pn),
+                        format!("bind the argument to a name first, or drop the parameter {}", pn)));
+                }
+                let cond = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(a.clone()), right: Box::new(a.clone()), ty: Some("bool".into()) });
+                let ty = Some(f.ret.to_key());
+                x = crate::ast::ValueIf::expr(line, col, cond, x.clone(), x);
+                if let Expr::Call(c) = &mut x {
+                    c.ty = ty;
+                }
+            }
             x_sized(line, col, &n, &x)?;
             self.x_pending = Some(x);
             return Ok(substitute(&f.ret, &m));
@@ -11674,7 +11706,8 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
     let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(), GType::array_bool(), strt()];
     if f.params.iter().any(|p| {
         let ty = GType::from_key(&p.ty);
-        !ok.contains(&ty) && !x_record(&ty, decls)
+        // R-6p-5f (GAPFIX-14b S1f): a scalar integer parameter of any width expands too (`fn sep(b: u8)`)
+        !ok.contains(&ty) && !x_record(&ty, decls) && !ty.int_width().is_some_and(|w| !w.is_char())
     }) {
         return Some("its parameters are not all i64, usize, bool, arrays of i64, u8 or bool, or structs".into());
     }
@@ -11682,9 +11715,7 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
     if ret != i64t() && ret != boolt() {
         return Some("it does not return bool or i64".into());
     }
-    if !f.requires.is_empty() {
-        return Some("it has requires".into());
-    }
+    // R-6-2e (GAPFIX-14b S1c): a function with `requires` expands; x_guarded keeps each requires as a domain
     if f.decreases.is_some() {
         return Some("it has decreases".into());
     }
@@ -11692,6 +11723,34 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
         return Some("it has a cost clause".into());
     }
     None
+}
+
+/// R-6-2e (GAPFIX-14b S1c): the body of a function with `requires` R expands as `if R { body } else { return U; }`,
+/// U an expression whose domain is false (`1 / 0`), so every application proves R on its own path
+/// (`verify/contract_domain`) and a run-time `requires` that reaches it with R false stops as undefined. A
+/// callee's `requires` stays an obligation even when the folded body no longer names the parameter it constrains.
+/// the undefined value U of x_guarded: `1 / 0`, or `1 / 0 == 0` for a bool result
+fn x_is_undef(e: &Expr) -> bool {
+    let lit = |e: &Expr, v: &str| matches!(e, Expr::IntLit(x) if x.value == v);
+    match e {
+        Expr::Binary(b) if b.op == "/" => lit(&b.left, "1") && lit(&b.right, "0"),
+        Expr::Binary(b) if b.op == "==" => x_is_undef(&b.left) && lit(&b.right, "0"),
+        _ => false,
+    }
+}
+
+fn x_guarded(f: &Function) -> Vec<Stmt> {
+    let Some(first) = f.requires.first() else { return f.body.clone() };
+    let (line, col) = (first.line(), first.col());
+    let cond = f.requires[1..].iter().fold(first.clone(), |a, b| Expr::Binary(Binary {
+        line, col, op: "&&".into(), left: Box::new(a), right: Box::new(b.clone()), ty: None,
+    }));
+    let int = |v: &str| Expr::IntLit(crate::ast::IntLit { line, col, value: v.into(), ty: None, kind: Default::default() });
+    let mut undef = Expr::Binary(Binary { line, col, op: "/".into(), left: Box::new(int("1")), right: Box::new(int("0")), ty: None });
+    if GType::from_key(&f.ret) == boolt() {
+        undef = Expr::Binary(Binary { line, col, op: "==".into(), left: Box::new(undef), right: Box::new(int("0")), ty: None });
+    }
+    vec![Stmt::If(If { line, col, cond, then: f.body.clone(), els: vec![Stmt::Return(Return { line, col, value: Some(undef) })] })]
 }
 
 fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<String> {
@@ -11730,6 +11789,8 @@ fn x_scan_block(f: &Function, stmts: &[Stmt], checker: &Checker) -> Option<Strin
 fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
     match e {
         Expr::IntLit(_) | Expr::BoolLit(_) | Expr::Var(_) => None,
+        // R-6-2e (GAPFIX-14b S1a): a string literal is the constant byte term a contract literal already is
+        Expr::StrLit(_) => None,
         Expr::Unary(u) if u.op != "?" => x_scan_expr(&u.operand, checker),
         Expr::Binary(b) => x_scan_expr(&b.left, checker).or_else(|| x_scan_expr(&b.right, checker)),
         Expr::Index(x) => x_scan_expr(&x.array, checker).or_else(|| x_scan_expr(&x.index, checker)),
@@ -11737,12 +11798,14 @@ fn x_scan_expr(e: &Expr, checker: &Checker) -> Option<String> {
             crate::refine::kids(e).into_iter().find_map(|child| x_scan_expr(child, checker))
         }
         // R-6w-2: a value `if` is not a contract expression, so a body using one is not expanded
-        Expr::Call(c) if ValueIf::matches(c) => Some("it uses a value `if`".into()),
+        // R-6w-3 (GAPFIX-14b S2): a value `if` expands like the contract `ite` it is
+        Expr::Call(c) if ValueIf::matches(c) => c.args.iter().find_map(|a| x_scan_expr(a, checker)),
         Expr::Call(c) if crate::ast::ValueMatch::matches(c) => Some("it uses a value `match`".into()),
         Expr::Call(c) => {
             // R-6-2a (SD-LANG-16, gap 56): the contract-only option observers expand like the contract that holds them
             if checker.funcs.contains_key(&c.name) || c.name == "len" || is_bit_builtin(&c.name)
-                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq" | "str_cmp") {
+                || matches!(c.name.as_str(), "load_be" | "load_le" | "utf8_valid" | "utf8_valid_span" | "is_some" | "some_val" | "string_eq" | "str_cmp" | "div_euclid" | "rem_euclid" | "eq_range")
+                || crate::intwidth::of(&c.name).is_some_and(|w| !w.is_char()) {
                 c.args.iter().enumerate().find_map(|(i, a)| {
                     let literal_bytes = matches!(a, Expr::StrLit(_)) && checker.funcs.get(&c.name).is_some_and(|f| {
                         !f.foreign && f.params.get(i).is_some_and(|p| *p == GType::array_u8() || *p == strt())
@@ -12872,11 +12935,12 @@ mod tests {
 
     // L3-10: eq_range
     #[test]
-    fn eq_range_rejected_in_contracts() {
-        let e = run("fn f(a: [u8], b: [u8]) -> bool requires eq_range(a, 0, b, 0, 1) { return true; }").unwrap_err();
-        assert_eq!(e.message, "eq_range is not allowed in contracts");
-        let e = run("fn f(a: [u8], b: [u8]) -> bool ensures eq_range(a, 0, b, 0, 1) { return true; }").unwrap_err();
-        assert_eq!(e.message, "eq_range is not allowed in contracts");
+    fn eq_range_typed_in_contracts() {
+        // R-6-2f (GAPFIX-14b S3): eq_range types in contracts; its bounds are verify/contract_domain
+        assert!(run("fn f(a: [u8], b: [u8]) -> bool requires eq_range(a, 0, b, 0, 1) { return true; }").is_ok());
+        assert!(run("fn f(a: [u8], b: [u8]) -> bool ensures eq_range(a, 0, b, 0, 1) { return true; }").is_ok());
+        let e = run("fn f(a: [u8], b: [i64]) -> bool requires eq_range(a, 0, b, 0, 1) { return true; }").unwrap_err();
+        assert_eq!(e.code, "type_mismatch");
     }
 
     // L3-10: eq_range

@@ -1,0 +1,6 @@
+// GAPFIX-14b S3: eq_range in a host entry requires compares the two byte ranges at run time on both back ends
+pub fn tail_len(a: [u8], p: [u8]) -> i64
+  requires len(p) <= len(a) && eq_range(a, 0, p, 0, len(p))
+{
+  return len(a) - len(p);
+}

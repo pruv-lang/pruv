@@ -11823,7 +11823,8 @@ impl<'a> FnGen<'a> {
                     let mut arms = Vec::new();
                     for (label, arm) in [(&then, arg(a, 1)?), (&els, arg(a, 2)?)] {
                         self.place(label);
-                        let v = self.cev(arm)?;
+                        // GAPFIX-14b audit A-01: an arm's temporaries are dropped inside that arm
+                        let v = self.cregion(&|g| g.cev(arm))?;
                         arms.push((v, self.cur.clone()));
                         self.br(&end)?;
                     }
@@ -11841,6 +11842,56 @@ impl<'a> FnGen<'a> {
                     let cmp = self.str_cmp(&pa, &na, &pb, &nb)?;
                     return Ok(V::new(Kind::I128, self.op(format!("sext i64 {cmp} to i128"))?));
                 }
+                if n == "eq_range" {
+                    // R-6-2f (GAPFIX-14b S3): a[i..i+n] == b[j..j+n] in a run-time requires; outside the operands it is
+                    // undefined, as the contract domain says
+                    let size = |e: &Expr| match expr_ty(e).as_deref() {
+                        Some("array_u8" | "str" | "string") | None => Some(1usize),
+                        Some("array_u16") => Some(2),
+                        Some("array" | "array_i64") => Some(8),
+                        _ => None,
+                    };
+                    let sb = size(arg(a, 2)?);
+                    let sz = size(arg(a, 0)?).filter(|z| Some(*z) == sb)
+                        .ok_or_else(|| format!("llvmgen: unsupported expression in requires: {:?}", e))?;
+                    let (pa, la) = self.ctext(arg(a, 0)?)?;
+                    let iv = self.cev(arg(a, 1)?)?;
+                    let (pb, lb) = self.ctext(arg(a, 2)?)?;
+                    let jv = self.cev(arg(a, 3)?)?;
+                    let nv = self.cev(arg(a, 4)?)?;
+                    let la = self.op(format!("sext i64 {la} to i128"))?;
+                    let lb = self.op(format!("sext i64 {lb} to i128"))?;
+                    // GAPFIX-14b audit B-01: i <= len(a) - n (no i + n, which can leave i128); with n >= 0 and
+                    // 0 <= len the difference stays inside i128, and a negative n already fails the conjunction
+                    let ia = self.op(format!("sub i128 {la}, {}", nv.a))?;
+                    let jb = self.op(format!("sub i128 {lb}, {}", nv.a))?;
+                    let mut ok = self.op(format!("icmp sge i128 {}, 0", iv.a))?;
+                    for c in [format!("icmp sge i128 {}, 0", jv.a), format!("icmp sge i128 {}, 0", nv.a),
+                              format!("icmp sle i128 {}, {ia}", iv.a), format!("icmp sle i128 {}, {jb}", jv.a)] {
+                        let t = self.op(c)?;
+                        ok = self.op(format!("and i1 {ok}, {t}"))?;
+                    }
+                    self.guard(&ok, und("eq_range outside its operands".to_string()), false)?;
+                    let i64v = self.op(format!("trunc i128 {} to i64", iv.a))?;
+                    let j64v = self.op(format!("trunc i128 {} to i64", jv.a))?;
+                    let n64v = self.op(format!("trunc i128 {} to i64", nv.a))?;
+                    let ty = match sz { 1 => "i8", 2 => "i16", _ => "i64" };
+                    let qa = self.op(format!("getelementptr inbounds {ty}, ptr {pa}, i64 {i64v}"))?;
+                    let qb = self.op(format!("getelementptr inbounds {ty}, ptr {pb}, i64 {j64v}"))?;
+                    // an empty range is equal; an empty buffer may have a null data pointer (memcmp(null, null, 0) is UB)
+                    let pre = self.cur.clone();
+                    let lmem = self.label("ceqr.mem");
+                    let ljoin = self.label("ceqr.join");
+                    let empty = self.op(format!("icmp eq i64 {n64v}, 0"))?;
+                    self.condbr(&empty, &ljoin, &lmem)?;
+                    self.place(&lmem);
+                    let r = self.eqr_mem(&qa, &qb, &n64v, sz)?;
+                    let lend = self.cur.clone();
+                    self.br(&ljoin)?;
+                    self.place(&ljoin);
+                    let v = self.op(format!("phi i1 [ true, %{pre} ], [ {r}, %{lend} ]"))?;
+                    return Ok(V::new(Kind::I1, v));
+                }
                 if n == "string_eq" {
                     // LGCF-L2 (R-6-2c): byte equality of two texts, as the body's string_eq
                     let (pa, la) = self.ctext(arg(a, 0)?)?;
@@ -11849,9 +11900,27 @@ impl<'a> FnGen<'a> {
                     return Ok(V::new(Kind::I1, r));
                 }
                 if let Some(v) = self.float_call(x, true)? { return Ok(v); }
-                if crate::intwidth::of(n).is_some() {
+                if let Some(target) = crate::intwidth::of(n) {
                     // Widening casts preserve the mathematical integer used in contracts.
-                    return self.cev(arg(a, 0)?);
+                    let a0 = arg(a, 0)?;
+                    let v = self.cev(a0)?;
+                    let source = expr_ty(a0).as_deref().and_then(crate::intwidth::of).unwrap_or(&crate::intwidth::I64);
+                    if v.k == Kind::I128 && !source.fits_in(target) && !(source.bits == 64 && target.bits == 64) {
+                        // R-6p-5f (GAPFIX-14b S1f): a narrowing cast keeps the value and is undefined outside the target
+                        let lo = self.op(format!("icmp sge i128 {}, {}", v.a, target.min))?;
+                        let hi = self.op(format!("icmp sle i128 {}, {}", v.a, target.max))?;
+                        let ok = self.op(format!("and i1 {}, {}", lo, hi))?;
+                        self.guard(&ok, und(format!("{} cast outside its range", target.name)), false)?;
+                    }
+                    return Ok(v);
+                }
+                if n == "div_euclid" || n == "rem_euclid" {
+                    // R-6-2e (GAPFIX-14b S1c): contract `/` and `%` are already the Euclidean operations
+                    let l = self.cev(arg(a, 0)?)?;
+                    let r = self.cev(arg(a, 1)?)?;
+                    let func = if n == "div_euclid" { "pruv_cdiv" } else { "pruv_crem" };
+                    let v = self.op(format!("call i128 @{}(i128 {}, i128 {})", func, l.a, r.a))?;
+                    return Ok(V::new(Kind::I128, v));
                 }
                 if crate::foreign::FILE_OBSERVERS.contains(&n) {
                     let v = self.cev(arg(a, 0)?)?;
@@ -13686,8 +13755,7 @@ c1:\n\
 \x20 %ov = and i1 %am, %bm\n\
 \x20 br i1 %ov, label %of, label %c2\n\
 of:\n\
-\x20 call void @pruv_panic_undefined(ptr {o})\n\
-\x20 unreachable\n\
+{ofb}\
 c2:\n\
 \x20 %q = sdiv i128 %a, %b\n\
 \x20 %r = srem i128 %a, %b\n\
@@ -13703,9 +13771,10 @@ c2:\n\
 \x20 ret i128 {res}\n\
 }}\n",
         nm = nm,
+        // GAPFIX-14b audit A-03: i128::MIN rem -1 is 0 (only the quotient leaves i128)
+        ofb = if is_div { format!("  call void @pruv_panic_undefined(ptr {o})\n  unreachable\n") } else { "  ret i128 0\n".to_string() },
         z = z,
         min = SIGNED_MIN128,
-        o = o,
         res = res
     )
 }

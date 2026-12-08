@@ -1,0 +1,7 @@
+// spec: R-6-2f accept
+// GAPFIX-14b S3 (review A11): zero-length eq_range at the end is true
+fn f(a: str) -> bool
+  ensures eq_range(a, len(a), a, len(a), 0)
+{
+  return true;
+}
