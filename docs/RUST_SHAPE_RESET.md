@@ -765,3 +765,4 @@ The reset applies to every later migration step (BLUEPRINT L track). L3 backend 
 - e123 (2026-12-08): GAPFIX-13 (Option<Vec<S>> entries, Result<R, fieldless enum> on rs/rust, Option<S{usize}> params, Vec<E> value enums).
 - e124 (2026-12-08): PERFDEBT-5 (2^40 capacity clamp on every growth path, typed Vec<record> owned check dropped, PruvText for String binding positions, take-slot copy + noalias) and REMEAS-19c harness fixes.
 - e125 (2026-12-09): GAPFIX-14a stages 1 and 2a-2c (borrow views: ref record/field/key views, view if, ref S entry params on both back ends), LMAP-UT syncpick, LMAP-UU wtinclude.
+- e126 (2026-12-09): LMAP-UR applyjudge, LMAP-US gitstatus.
