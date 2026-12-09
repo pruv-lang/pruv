@@ -147,7 +147,8 @@ Optional runtime json field "ll_contains": [strings] (llvm backend only) must ea
 the WHOLE generated .ll text (not just __pruv_body functions); "ll_absent" [strings] (G5 A3) must each be absent from it.
 G4 A3 spec.json fields (llvm backend only unless stated): "llvm_exports" [symbols] (required for every G4 project, expanded
 with typed variants for the Rust compiler), "bindings_contains" / "bindings_absent" [strings] (the generated Rust bindings),
-"abi_manifest_contains" [strings] (GAPFIX-14c G: the --abi-manifest JSON of the llvm row), "llvm"
+"abi_manifest_contains" [strings] (GAPFIX-14c G: the --abi-manifest JSON of the llvm row), "sig_equal": true (GAPFIX-14c4
+A: every `pub fn` line of the llvm bindings equals the one the rust backend emits for the same flags), "llvm"
 {fields} (overrides top-level fields of the llvm rows), "lto_symbols_absent" [exact symbol names] (LG4b: under the
 ThinLTO host link only, `nm` of the binary must not list them, i.e. the entries were inlined), and an optional main_llvm.rs next to main.rs (the llvm host driver; flat samples: T_llvm.rs next to T.rs).
 tests/llvm_pending.txt (one repo-relative sample path per line, # comments): the llvm rows of the listed examples and
@@ -1648,6 +1649,28 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                 for s in spec.get("bindings_absent") or []:
                     if s in bind_text:
                         problems.append("bindings contain forbidden %r" % s)
+            if spec.get("sig_equal"):   # GAPFIX-14c4 A: every `pub fn` line of the llvm bindings equals the rs/rust one
+                rs_out = os.path.join(work, key + "_sig.rs")
+                # the rust backend takes the same flags minus the llvm-only --abi-manifest pair
+                rflags = [x for k, x in enumerate(xflags) if x != "--abi-manifest" and (k == 0 or xflags[k - 1] != "--abi-manifest")]
+                rc = pruvc(src, rs_out, list(flags) + rflags, "rust")
+                if rc.returncode != 0:
+                    problems.append("sig_equal: rust backend: %s" % (rc.stdout + rc.stderr)[-300:])
+                else:
+                    # every top-level `pub fn` line and the `pub fn` methods of top-level `impl` blocks (the helper
+                    # modules' own impls are nested, so they stay out)
+                    def sigs(text):
+                        out, top_impl = [], False
+                        for l in text.splitlines():
+                            if l[:1] not in ("", " ", "\t", "}"):
+                                top_impl = l.startswith("impl")
+                            if l.startswith("pub fn ") or (top_impl and l.lstrip().startswith("pub fn ")):
+                                out.append(re.sub(r"\s*\{.*$", "", l.strip()))
+                        return sorted(out)
+                    want, got = sigs(open(rs_out).read()), sigs(open(gen).read())
+                    if want != got:
+                        diff = [x for x in got if x not in want] + [x for x in want if x not in got]
+                        problems.append("sig_equal: llvm bindings differ from rs/rust: %r" % (diff[:2] or "order"))
             if spec.get("lto_symbols_absent") and "linker-plugin-lto" in link:
                 # LG4b: under the ThinLTO host link (tests/llvm_lto.py) an inlined entry leaves no symbol in the binary;
                 # the object path (PRUV_LTO=off, Windows) keeps the call, so the check runs only here
