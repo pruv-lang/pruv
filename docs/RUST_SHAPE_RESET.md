@@ -801,3 +801,4 @@ e131 gate: GAPFIX-14b part 1
 - e157 (2026-12-10): LMAP-WJ/WK (delegview cb1f4227: 4762 cases, mutants 65/65; memresult f93eaba6: 6764 cases, 75/75; structure diff 0; perf smoke rows LMAPWJ-*/LMAPWK-* in GAPS).
 - e158 (2026-12-10): K14-G2 (15384b5f/8f04ef3f/b3e4eb77: llvm --rust-bindings top-level Vec<scalar> params/results as std Vec; bench/l3 harnesses drop PruvOwned<scalar> cfg splits; runtime k14g2_rt_vec_scalar).
 - e159 (2026-12-10): LMAP-WH/WI (ghissues 9f8a44ef: 11687 cases, mutants 26/26; actshape bf24645f: 11069 cases, 39/39; structure diff 0; smoke max WI compact_params M llvm 1.561x, rows LMAPWH-*/LMAPWI-* in GAPS).
+- e160 (2026-12-10): GAPFIX-19 (e4d26ec6/890f8d9b) + LMAP-WL/WM (ca4b9d2e/15ab61f7) + LMAP-WN/WO (15ce090c/0b2e00fc).
