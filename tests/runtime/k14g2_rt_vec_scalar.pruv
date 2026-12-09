@@ -1,6 +1,6 @@
 // K14-G2: a top-level Vec<scalar> param / result is the std Vec on both back ends: read = a view of the host buffer,
 // take = the Vec's own block moves in with its real capacity (spare room, empty, growth past it), result = the Pruv
-// block becomes the Vec. bool, usize, i64 and i32 elements.
+// block becomes the Vec. bool, usize, i64, u64, i32 and u32 elements; a take the body drops is freed by the runtime.
 pub fn count_on(v: Vec<bool>) -> i64 {
     let mut n: i64 = 0;
     let mut i: usize = 0;
@@ -47,3 +47,26 @@ pub fn add_on(take v: Vec<bool>, x: bool) -> Vec<bool> ! alloc requires len(v) <
 pub fn add_idx(take v: Vec<usize>, x: usize) -> Vec<usize> ! alloc requires len(v) <= 1000 { return vec_push::<usize>(move v, x); }
 pub fn back32(take v: Vec<i32>) -> Vec<i32> { return move v; }
 pub fn n32(v: Vec<i32>) -> i64 { return len(v); }
+pub fn evens(v: Vec<i64>) -> Vec<i64> ! alloc requires len(v) <= 100 {
+    let mut o: Vec<i64> = vec_new::<i64>();
+    let mut i: usize = 0;
+    while i < usize(len(v)) invariant i <= usize(len(v)) && len(o) <= i64(i) decreases usize(len(v)) - i {
+        let x: i64 = vec_get::<i64>(v, i);
+        if x >= 0 { if x % 2 == 0 { o = vec_push::<i64>(move o, x); } }
+        i = i + 1;
+    }
+    return move o;
+}
+pub fn drop_sum(take v: Vec<i64>) -> i64 requires len(v) <= 100 { return total(v); }
+pub fn drop_on(take v: Vec<bool>) -> i64 { return count_on(v); }
+pub fn top64(v: Vec<u64>) -> u64 {
+    if len(v) == 0 { return 0; }
+    return vec_get::<u64>(v, usize(len(v) - 1));
+}
+pub fn back64(take v: Vec<u64>) -> Vec<u64> { return move v; }
+pub fn n32u(v: Vec<u32>) -> i64 { return len(v); }
+pub fn add_u32(take v: Vec<u32>, x: u32) -> Vec<u32> ! alloc requires len(v) <= 1000 { return vec_push::<u32>(move v, x); }
+pub fn numbers(yes: bool) -> Result<Vec<i64>, i64> ! alloc {
+    if yes { return Ok(vec_push::<i64>(vec_push::<i64>(vec_new::<i64>(), 4), 5)); }
+    return Err(7);
+}

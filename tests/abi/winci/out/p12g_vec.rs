@@ -295,11 +295,11 @@ pub fn checked(a: ::std::vec::Vec<i64>, b: ::std::vec::Vec<bool>) -> i64 {
     unsafe {
         let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
         if (a.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", a.len()); }
+        if (b.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", b.len()); }
         let mut pruv__w_a = ::std::mem::ManuallyDrop::new(a);
         if pruv__w_a.capacity() > 1 << 40 { pruv__w_a.shrink_to_fit(); }
         if pruv__w_a.capacity() == 0 { pruv__w_a.reserve_exact(1); }
         let mut pruv__w_a = pruv_owned::PruvOwnedRaw { data: pruv__w_a.as_mut_ptr() as *mut u8, len: pruv__w_a.len() as i64, cap: pruv__w_a.capacity() as i64 };
-        if (b.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", b.len()); }
         let mut pruv__w_b = ::std::mem::ManuallyDrop::new(b);
         if pruv__w_b.capacity() > 1 << 40 { pruv__w_b.shrink_to_fit(); }
         if pruv__w_b.capacity() == 0 { pruv__w_b.reserve_exact(1); }

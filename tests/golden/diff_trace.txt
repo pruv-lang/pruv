@@ -2765,7 +2765,7 @@ runtime|tests/runtime/gapfix5b_remove_stop.pruv	1 case: obl=3 1	default=d3ce875e
 runtime|tests/runtime/gf3b_some_move_field.pruv	1 case: obl=1 1	default=079c3e3f497d
 runtime|tests/runtime/hc2_rt_sorted_fixed.pruv	1 case: obl=8 1	default=96991fc1a587
 runtime|tests/runtime/hc3_rt_param_shadow.pruv	1 case: obl=2 1	default=ef0a48a95990
-runtime|tests/runtime/k14g2_rt_vec_scalar.pruv	1 case: obl=39 1	default=d7710c5b630a
+runtime|tests/runtime/k14g2_rt_vec_scalar.pruv	1 case: obl=60 1	default=6c35c0ee540d
 runtime|tests/runtime/kd_m6_small_result.pruv	1 case: obl=103 1	default=9d301f2c26dd
 runtime|tests/runtime/kd_m6_small_result_foreign.pruv	1 case: obl=21 1	default=e191d28a5326
 runtime|tests/runtime/kd_m6_small_result_u8.pruv	1 case: obl=56 1	default=b8dff4c4f5a5

@@ -1882,6 +1882,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
         } else { format!(" -> {}", rust_ty(&f.ret, false)) };
         let mut pre: Vec<String> = Vec::new();
+        let mut len_checks = 0; // K14-G2 length checks lead `pre`, in parameter order
         let mut args: Vec<String> = Vec::new();
         let mut post: Vec<String> = Vec::new();
         let mut uses_keep = false;
@@ -1969,11 +1970,14 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 }
             } else if crate::gtype::key_is_scalar_vec(&p.ty) {
                 // K14-G2: read -> a view {ptr or null, len, len} of the host buffer; take -> the Vec's own block moves
-                // (Rust allocator marker; capacity >= 1: the take handoff finds its buffer by address)
+                // (Rust allocator marker; capacity >= 1, so each taken block has its own address for a handoff record
+                // that a signature with other owned takes registers)
                 // The `__typed` entry skips the descriptor check, so the length bound (SPEC section 7 item 6) is
-                // checked here with rs/rust's message; a taken block above 2^40 capacity is shrunk to its length.
+                // checked here with rs/rust's message, ahead of every conversion (a later stop leaves no taken block
+                // behind); a taken block above 2^40 capacity is shrunk to its length.
                 let w = format!("pruv__w_{}", p.name);
-                pre.push(format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name));
+                pre.insert(len_checks, format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name));
+                len_checks += 1;
                 if p.take {
                     pre.push(format!("let mut {w} = ::std::mem::ManuallyDrop::new({});", p.name));
                     pre.push(format!("if {w}.capacity() > 1 << 40 {{ {w}.shrink_to_fit(); }}"));
@@ -3175,6 +3179,21 @@ mod tests {
         assert!(!gen_bindings(&prog).unwrap().contains("pub mod pruv_c"));
         prog.raw_entries = None;
         assert!(!gen_bindings(&prog).unwrap().contains("pub mod pruv_c"));
+    }
+
+    #[test]
+    fn scalar_vec_std_types_and_check_order() {
+        // K14-G2: top-level Vec<scalar> params are std Vec; every length check runs before the first taken block moves
+        let mut f = func("f", vec![("a", "vec<i64>"), ("b", "vec<bool>"), ("c", "vec<u32>")], "i64");
+        f.params[0].take = true;
+        f.params[1].take = true;
+        let prog = Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() };
+        let s = gen_bindings(&prog).unwrap();
+        assert!(s.contains("pub fn f(a: ::std::vec::Vec<i64>, b: ::std::vec::Vec<bool>, c: &::std::vec::Vec<u32>) -> i64 {"), "{s}");
+        let check = |n: &str| s.find(&format!("if ({n}.len() as u64) > (1u64 << 40)")).unwrap();
+        let first_move = s.find("::std::mem::ManuallyDrop::new(a)").unwrap();
+        assert!(check("a") < check("b") && check("b") < check("c") && check("c") < first_move, "{s}");
+        assert!(s.contains("pruv_runtime_rust_allocator_v2"), "{s}");
     }
 
     #[test]

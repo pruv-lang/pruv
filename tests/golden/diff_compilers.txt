@@ -2841,8 +2841,8 @@ runtime|runtime/g14c4_rt_bool_place_if_mixed [--no-verify]	2 cases: exit 2	llvm=
 runtime|runtime/g14c4_rt_bool_place_if_mixed [default]	2 cases: exit 2	llvm=c73ee26f923d	rust=88b7a4db26b4
 runtime|runtime/g14c4_rt_check_order_optstr [--no-verify]	2 cases: exit 2	llvm=0040800ebf66	rust=b83fc619df9a
 runtime|runtime/g14c4_rt_check_order_optstr [default]	2 cases: exit 2	llvm=1da07ab981a5	rust=08db8e8b3a8e
-runtime|runtime/g14c4_rt_check_order_optvec_vec [--no-verify]	2 cases: exit 2	llvm=2f3c7e5dcc4a	rust=a147cdd8a303
-runtime|runtime/g14c4_rt_check_order_optvec_vec [default]	2 cases: exit 2	llvm=c1cff3250efc	rust=a1cc8a5b380e
+runtime|runtime/g14c4_rt_check_order_optvec_vec [--no-verify]	2 cases: exit 2	llvm=0416b44b33d7	rust=a147cdd8a303
+runtime|runtime/g14c4_rt_check_order_optvec_vec [default]	2 cases: exit 2	llvm=e76f47becb8c	rust=a1cc8a5b380e
 runtime|runtime/g14c4_rt_check_order_u16_overlap [--no-verify]	2 cases: exit 2	llvm=1473795979ae	rust=f49d2c2e810e
 runtime|runtime/g14c4_rt_check_order_u16_overlap [default]	2 cases: exit 2	llvm=29c102e68f51	rust=b78ce8d5365a
 runtime|runtime/g14c4_rt_check_order_vec_arr [--no-verify]	2 cases: exit 2	llvm=0f464d915932	rust=ce2840331443
@@ -3267,12 +3267,12 @@ runtime|runtime/g6_o03_early_return [--no-verify --foreign-checks all]	2 cases: 
 runtime|runtime/g6_o03_early_return [--no-verify]	2 cases: exit 2	llvm=220e7e21dd21	rust=d8dcc343357f
 runtime|runtime/g6_o03_early_return [--trust-callers]	2 cases: exit 2	llvm=5e7c1b7304a1	rust=f03e111a8396
 runtime|runtime/g6_o03_early_return [default]	2 cases: exit 2	llvm=f049be701931	rust=e50a8fa20af3
-runtime|runtime/g6_o04_eval_order [--foreign-checks all]	2 cases: exit 2	llvm=ef3706f57adc	rust=26c51cff9164
-runtime|runtime/g6_o04_eval_order [--foreign-checks off]	2 cases: exit 2	llvm=c1518128a973	rust=05aa266753c9
-runtime|runtime/g6_o04_eval_order [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=b11393d81214	rust=92d3c2224085
-runtime|runtime/g6_o04_eval_order [--no-verify]	2 cases: exit 2	llvm=eff4d1bc0787	rust=34f5878598fa
-runtime|runtime/g6_o04_eval_order [--trust-callers]	2 cases: exit 2	llvm=45f6da3dfddb	rust=fe3fdb182bfb
-runtime|runtime/g6_o04_eval_order [default]	2 cases: exit 2	llvm=c1518128a973	rust=05aa266753c9
+runtime|runtime/g6_o04_eval_order [--foreign-checks all]	2 cases: exit 2	llvm=4324b6f7cf67	rust=26c51cff9164
+runtime|runtime/g6_o04_eval_order [--foreign-checks off]	2 cases: exit 2	llvm=5601e2e0b78e	rust=05aa266753c9
+runtime|runtime/g6_o04_eval_order [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=e5c1f10f7a92	rust=92d3c2224085
+runtime|runtime/g6_o04_eval_order [--no-verify]	2 cases: exit 2	llvm=cfd432e6b1ef	rust=34f5878598fa
+runtime|runtime/g6_o04_eval_order [--trust-callers]	2 cases: exit 2	llvm=a87c0807a028	rust=fe3fdb182bfb
+runtime|runtime/g6_o04_eval_order [default]	2 cases: exit 2	llvm=5601e2e0b78e	rust=05aa266753c9
 runtime|runtime/g6_s01_ascii_build [--foreign-checks all]	2 cases: exit 2	llvm=8c334a31fa80	rust=c64ccc647396
 runtime|runtime/g6_s01_ascii_build [--foreign-checks off]	2 cases: exit 2	llvm=e3ad3517a4a4	rust=48369adb81e3
 runtime|runtime/g6_s01_ascii_build [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=6104b88d1f3c	rust=0493384e9767
@@ -3327,12 +3327,12 @@ runtime|runtime/g6_v05_option_elems [--no-verify --foreign-checks all]	2 cases: 
 runtime|runtime/g6_v05_option_elems [--no-verify]	2 cases: exit 2	llvm=9f36b23c988e	rust=5ffaa111ff79
 runtime|runtime/g6_v05_option_elems [--trust-callers]	2 cases: exit 2	llvm=9f36b23c988e	rust=ff083f27d8fe
 runtime|runtime/g6_v05_option_elems [default]	2 cases: exit 2	llvm=9f36b23c988e	rust=105854d4d5f8
-runtime|runtime/g6_v06_fresh_borrow [--foreign-checks all]	2 cases: exit 2	llvm=21feb6e2d7a3	rust=6991f06ea7e3
-runtime|runtime/g6_v06_fresh_borrow [--foreign-checks off]	2 cases: exit 2	llvm=91393298981f	rust=cb7ca0e254fa
-runtime|runtime/g6_v06_fresh_borrow [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=7f5189d2024e	rust=2ca40e83cc88
-runtime|runtime/g6_v06_fresh_borrow [--no-verify]	2 cases: exit 2	llvm=bf233e397dbb	rust=65e239738ade
-runtime|runtime/g6_v06_fresh_borrow [--trust-callers]	2 cases: exit 2	llvm=b32fa2eddff3	rust=a16aa808f940
-runtime|runtime/g6_v06_fresh_borrow [default]	2 cases: exit 2	llvm=91393298981f	rust=cb7ca0e254fa
+runtime|runtime/g6_v06_fresh_borrow [--foreign-checks all]	2 cases: exit 2	llvm=a49d2c1effca	rust=6991f06ea7e3
+runtime|runtime/g6_v06_fresh_borrow [--foreign-checks off]	2 cases: exit 2	llvm=9c0e9f2fbe4b	rust=cb7ca0e254fa
+runtime|runtime/g6_v06_fresh_borrow [--no-verify --foreign-checks all]	2 cases: exit 2	llvm=bb7f86541ca2	rust=2ca40e83cc88
+runtime|runtime/g6_v06_fresh_borrow [--no-verify]	2 cases: exit 2	llvm=6cffdb4075cc	rust=65e239738ade
+runtime|runtime/g6_v06_fresh_borrow [--trust-callers]	2 cases: exit 2	llvm=73c42f4dafb5	rust=a16aa808f940
+runtime|runtime/g6_v06_fresh_borrow [default]	2 cases: exit 2	llvm=9c0e9f2fbe4b	rust=cb7ca0e254fa
 runtime|runtime/g6_x01_string_requires [--foreign-checks all]	2 cases: exit 2	llvm=440749818b6d	rust=aa0a8eadfe43
 runtime|runtime/g6_x01_string_requires [default]	2 cases: exit 2	llvm=4dcddc3f4f71	rust=202870b530f5
 runtime|runtime/g6_x02_budget [--foreign-checks all]	2 cases: exit 2	llvm=276062e760ba	rust=8969d95a3ee1
@@ -3484,8 +3484,8 @@ runtime|runtime/gf3b_some_move_field [--no-verify]	2 cases: exit 2	llvm=83855d80
 runtime|runtime/gf3b_some_move_field [default]	2 cases: exit 2	llvm=83855d80b935	rust=9629fc7d5693
 runtime|runtime/hc2_rt_sorted_fixed [--no-verify]	2 cases: exit 2	llvm=c9b686531872	rust=f27ad1dec9be
 runtime|runtime/hc3_rt_param_shadow	2 cases: exit 2	llvm=fd061912570c	rust=bb914637258f
-runtime|runtime/k14g2_rt_vec_scalar [--no-verify]	2 cases: exit 2	llvm=f0e4528fa7a7	rust=e78d198d9bfa
-runtime|runtime/k14g2_rt_vec_scalar [default]	2 cases: exit 2	llvm=3f51af03c0e9	rust=d43bf14cb078
+runtime|runtime/k14g2_rt_vec_scalar [--no-verify]	2 cases: exit 2	llvm=121797bf9c14	rust=411569726a74
+runtime|runtime/k14g2_rt_vec_scalar [default]	2 cases: exit 2	llvm=eea8dbc73483	rust=889282da390f
 runtime|runtime/kd_m6_small_result [default]	2 cases: exit 2	llvm=3048062206a1	rust=ed15978d9e4e
 runtime|runtime/kd_m6_small_result_foreign [default]	2 cases: exit 2	llvm=2d426d7c986b	rust=5c74191783c0
 runtime|runtime/kd_m6_small_result_u8 [default]	2 cases: exit 2	llvm=6dc6883b4875	rust=ac0ce6a33fd7
