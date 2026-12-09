@@ -1,0 +1,904 @@
+// LMAP-WL: Lair 473016308 src/remote/phone-shapes.ts scheduleRunOf (1546-1571), scheduleOf (1574-1621), cut (37), put (44-46),
+// putI18n (49-52) and src/shared/i18n/wire.ts isWireText (39-46). Hand Rust (hand/schedview.rs) has the same types, fns and
+// loops. `schedule_of` / `schedule_run_of` write the `JSON.stringify` text of the Lair `Json` object in one pass into one
+// reserved `String` (keys in insertion order). `cut` is written straight into the builder (`cut_val`): no intermediate String.
+// Copied read-only from bench/l3/delegview (LMAP-WJ): `width`, `units`, the clip walk of `cut`, `hex_digit`, `push_escaped`,
+// `lit`, `text_val`, `uint_val`, `put`, `put_uint`, `put_bool`, `finite`, `is_wire_text`, `push_arg`, `put_i18n`, `pre`, `pick_*`.
+// Host scope: `scheduleRunEvent` / `scheduleFailureUnseen` answers (`picked`, `failure_unseen`), `start_json`, `engineAny.tier`
+// and the four `wireLocal` texts (`PrecheckText`) are passed in by the host (README).
+// A WireText arg value: the host tags `typeof` and writes a number as JS `String(n)` (GAPFIX16-S4: no f64 payload enum).
+pub enum ArgVal { Str(text: String), Num(text: String), Other }
+
+pub struct WireArg { name: String, value: ArgVal }
+
+// `args` would be `Option<Vec<WireArg>>`; an Option<Vec<_>> field in an entry record is refused (GAPFIX11-D1).
+pub struct WireText { key: String, has_args: bool, args: Vec<WireArg> }
+
+pub enum GhEvent { PrOpened, ChecksFailed, IssueLabeled }
+
+pub enum Phase { Starting, Started, Skipped, Failed }
+
+pub enum Trigger { Time, CatchUp, Manual, Event }
+
+pub enum Skip { AppOff, NotChecked, TooOld, PreviousRunning, OtherSchedules, TooMany, Changed, NoPermission, Partial, PrecheckEmpty }
+
+pub enum PreFail { Exit, Signal, Timeout, Spawn, NoFolder }
+
+pub enum GhError { NotGithub, NoGit, Detached, GhMissing, GhOld, LoggedOut, NoAccess }
+
+// `ready?: true` is a bool (false is absent); `label` is written only for an issue-labeled event.
+pub struct EventInfo { kind: GhEvent, number: usize, title: String, ready: bool, label: Option<String> }
+
+// The four `wireLocal` texts of the precheck failure branch, rendered by the host (ko / en reason, ko / en tail).
+pub struct PrecheckText { err_ko: String, err_en: String, tail_ko: String, tail_en: String }
+
+// `start_json` is the host's `JSON.stringify(run.start)` (ScheduleStart is copied verbatim, never edited).
+pub struct Run {
+  phase: Phase, at: String, start_json: Option<String>, trigger: Trigger, skip: Option<Skip>, session_id: Option<String>,
+  turn_id: Option<String>, count: Option<usize>, event: Option<EventInfo>, error_code: Option<GhError>, precheck_fail: Option<PreFail>,
+  error: Option<String>, error_tail: Option<String>, error_i18n: Option<WireText>, precheck_text: Option<PrecheckText>,
+}
+
+// `Auto` is Lair's `ok`; `Ok` is reserved here.
+pub enum AutoResult { Fine, Empty, Fail, Timeout }
+
+pub enum GapCause { Sleep, AppOff, Stall, Busy }
+
+pub struct Gap { from: String, to: String, cause: GapCause }
+
+pub struct LocalState { running: bool, last_at: Option<String>, last_result: Option<AutoResult>, gap_count: usize, last_gap: Option<Gap> }
+
+pub struct Stop { max_runs: Option<usize>, until: Option<String>, when: Option<String> }
+
+// scheduleRunEvent's answer: the event picked for "run now" and whether it is still pending.
+pub struct Picked { key: String, number: usize, title: String, at: String, pending: bool }
+
+pub struct Local { timeout_seconds: usize }
+
+pub struct Script { waiting: bool }
+
+pub enum DoneReason { Once, Count, Until, Condition }
+
+// `Repeat::Github` carries only the event: Option<String> / Vec<String> in an enum payload are refused (LMAPPLAN106-G1 / G2),
+// so the GitHub filter is flattened into `View` (`gh_*`; a direct record field holding a Vec<String> is refused: LMAPPLAN117-G1).
+pub enum Repeat { Once(at: String), Hourly(minute: usize), Daily(time: String), Weekdays(time: String), Weekly(day: usize, time: String), Github(event: GhEvent), Every(seconds: usize) }
+
+pub struct View {
+  id: String, name: String, prompt: String, repeat: Repeat, gh_branch: Option<String>, gh_has_labels: bool, gh_labels: Vec<String>,
+  engine: String, model: String, project_path: String, paused: bool, done: bool, started_runs: Option<usize>, running: bool,
+  runs: Vec<Run>, failure_unseen: bool, picked: Option<Picked>, engine_any_tier: Option<String>, account: Option<String>,
+  start_fallback: Option<bool>, done_reason: Option<DoneReason>, done_at: Option<String>, done_note: Option<String>, next_at: Option<String>,
+  local: Option<Local>, script: Option<Script>, local_state: Option<LocalState>, stop: Option<Stop>,
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+
+// JSON.stringify(cut(text, max)): `text.length > max ? `${text.slice(0, max - 1)}…` : text`, written straight into the builder.
+// A cut inside a surrogate pair gives U+FFFD (KD-TN1). A text past 1e6 bytes (the domain of `cut`) is written uncut (out of the judged range).
+fn cut_val(take out: String, text: str, max: usize) -> String ! alloc
+  requires len(out) <= 549755813888 && 1 <= max && max <= 1000000
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(text) > 1000000 || units(text) <= max { return text_val(move o, text); }
+  let end: usize = max - 1;
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    if used == end { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == end { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  if is_char_boundary(text, i64(off)) && len(o) + 6 * off + 16 <= 549755813888 {
+    o = lit(move o, "\"");
+    o = push_escaped(move o, subview(text, 0, i64(off)));
+    if split { o = lit(move o, "�"); }
+    o = lit(move o, "…");
+    o = lit(move o, "\"");
+  }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+fn put_uint(take out: String, key: str, v: Option<usize>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(n) = v {
+    o = lit(move o, key);
+    o = uint_val(move o, n);
+  }
+  return move o;
+}
+
+fn put_bool(take out: String, key: str, v: Option<bool>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(b) = v {
+    o = lit(move o, key);
+    if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  }
+  return move o;
+}
+
+// `key` + a JS boolean (`paused === true` and the like are plain bools here).
+fn bool_val(take out: String, key: str, b: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, key);
+  if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  return move o;
+}
+
+// Number.isFinite on the host's `String(n)` text.
+fn finite(t: str) -> bool
+{
+  return !string_eq(t, "NaN") && !string_eq(t, "Infinity") && !string_eq(t, "-Infinity");
+}
+
+// isWireText after the host's typeof reads: a non-empty key of at most 200 UTF-16 units, every arg a string or a finite number.
+fn is_wire_text(w: WireText) -> bool
+{
+  if len(w.key) == 0 || units(w.key) > 200 { return false; }
+  if !w.has_args { return true; }
+  for i in 0..len(w.args)
+  {
+    match vec_get::<WireArg>(w.args, i).value {
+      ArgVal::Str(t) => {},
+      ArgVal::Num(t) => { if !finite(t) { return false; } },
+      ArgVal::Other => { return false; },
+    }
+  }
+  return true;
+}
+
+// One arg (scrubArgs is off for the schedule shapers).
+fn push_arg(take out: String, a: WireArg) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = text_val(move o, a.name);
+  o = lit(move o, ":");
+  match a.value {
+    ArgVal::Str(t) => { o = text_val(move o, t); },
+    ArgVal::Num(t) => { o = lit(move o, t); },
+    ArgVal::Other => {},
+  }
+  return move o;
+}
+
+// putI18n(target, outKey, source, field): `key` is `,"<outKey>I18n":`.
+fn put_i18n(take out: String, key: str, v: Option<WireText>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let Some(w) = v else { return move o; };
+  if !is_wire_text(w) { return move o; }
+  o = lit(move o, key);
+  o = lit(move o, "{\"key\":");
+  o = text_val(move o, w.key);
+  if w.has_args {
+    o = lit(move o, ",\"args\":{");
+    for i in 0..len(w.args)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_arg(move o, vec_get::<WireArg>(w.args, i));
+    }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// The opener of a pickSet object member: `{` for the first present key, `,` after it.
+fn pre(take out: String, first: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if first { o = lit(move o, "{"); } else { o = lit(move o, ","); }
+  return move o;
+}
+
+fn pick_str(take out: String, first: bool, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = pre(move o, first);
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+fn pick_uint(take out: String, first: bool, key: str, v: Option<usize>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(n) = v {
+    o = pre(move o, first);
+    o = lit(move o, key);
+    o = uint_val(move o, n);
+  }
+  return move o;
+}
+
+// The closer of a pickSet object: `{}` when no key was present.
+fn pick_end(take out: String, first: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if first { o = lit(move o, "{}"); } else { o = lit(move o, "}"); }
+  return move o;
+}
+
+// `Option` presence as a value (`is_some` is only allowed in contracts).
+fn some_str(v: Option<String>) -> bool
+{
+  if let Some(t) = v { return true; }
+  return false;
+}
+
+fn some_uint(v: Option<usize>) -> bool
+{
+  if let Some(n) = v { return true; }
+  return false;
+}
+
+// JS truthiness of a string: `''` is absent.
+fn has_text(v: Option<String>) -> bool
+{
+  if let Some(t) = v { return len(t) > 0; }
+  return false;
+}
+
+fn is_started(p: Phase) -> bool
+{
+  match p {
+    Phase::Started => { return true; },
+    Phase::Starting => {},
+    Phase::Skipped => {},
+    Phase::Failed => {},
+  }
+  return false;
+}
+
+fn is_failed(p: Phase) -> bool
+{
+  match p {
+    Phase::Failed => { return true; },
+    Phase::Starting => {},
+    Phase::Started => {},
+    Phase::Skipped => {},
+  }
+  return false;
+}
+
+fn is_issue_labeled(e: GhEvent) -> bool
+{
+  match e {
+    GhEvent::IssueLabeled => { return true; },
+    GhEvent::PrOpened => {},
+    GhEvent::ChecksFailed => {},
+  }
+  return false;
+}
+
+fn push_gh_event(take out: String, e: GhEvent) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match e {
+    GhEvent::PrOpened => { o = lit(move o, "\"pr-opened\""); },
+    GhEvent::ChecksFailed => { o = lit(move o, "\"checks-failed\""); },
+    GhEvent::IssueLabeled => { o = lit(move o, "\"issue-labeled\""); },
+  }
+  return move o;
+}
+
+fn push_phase(take out: String, p: Phase) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match p {
+    Phase::Starting => { o = lit(move o, "\"starting\""); },
+    Phase::Started => { o = lit(move o, "\"started\""); },
+    Phase::Skipped => { o = lit(move o, "\"skipped\""); },
+    Phase::Failed => { o = lit(move o, "\"failed\""); },
+  }
+  return move o;
+}
+
+fn push_trigger(take out: String, t: Trigger) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match t {
+    Trigger::Time => { o = lit(move o, "\"time\""); },
+    Trigger::CatchUp => { o = lit(move o, "\"catch-up\""); },
+    Trigger::Manual => { o = lit(move o, "\"manual\""); },
+    Trigger::Event => { o = lit(move o, "\"event\""); },
+  }
+  return move o;
+}
+
+fn push_skip(take out: String, s: Skip) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match s {
+    Skip::AppOff => { o = lit(move o, "\"app-off\""); },
+    Skip::NotChecked => { o = lit(move o, "\"not-checked\""); },
+    Skip::TooOld => { o = lit(move o, "\"too-old\""); },
+    Skip::PreviousRunning => { o = lit(move o, "\"previous-running\""); },
+    Skip::OtherSchedules => { o = lit(move o, "\"other-schedules\""); },
+    Skip::TooMany => { o = lit(move o, "\"too-many\""); },
+    Skip::Changed => { o = lit(move o, "\"changed\""); },
+    Skip::NoPermission => { o = lit(move o, "\"no-permission\""); },
+    Skip::Partial => { o = lit(move o, "\"partial\""); },
+    Skip::PrecheckEmpty => { o = lit(move o, "\"precheck-empty\""); },
+  }
+  return move o;
+}
+
+fn push_pre_fail(take out: String, f: PreFail) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match f {
+    PreFail::Exit => { o = lit(move o, "\"exit\""); },
+    PreFail::Signal => { o = lit(move o, "\"signal\""); },
+    PreFail::Timeout => { o = lit(move o, "\"timeout\""); },
+    PreFail::Spawn => { o = lit(move o, "\"spawn\""); },
+    PreFail::NoFolder => { o = lit(move o, "\"no-folder\""); },
+  }
+  return move o;
+}
+
+fn push_gh_error(take out: String, e: GhError) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match e {
+    GhError::NotGithub => { o = lit(move o, "\"not-github\""); },
+    GhError::NoGit => { o = lit(move o, "\"no-git\""); },
+    GhError::Detached => { o = lit(move o, "\"detached\""); },
+    GhError::GhMissing => { o = lit(move o, "\"gh-missing\""); },
+    GhError::GhOld => { o = lit(move o, "\"gh-old\""); },
+    GhError::LoggedOut => { o = lit(move o, "\"logged-out\""); },
+    GhError::NoAccess => { o = lit(move o, "\"no-access\""); },
+  }
+  return move o;
+}
+
+fn push_auto_result(take out: String, r: AutoResult) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match r {
+    AutoResult::Fine => { o = lit(move o, "\"ok\""); },
+    AutoResult::Empty => { o = lit(move o, "\"empty\""); },
+    AutoResult::Fail => { o = lit(move o, "\"fail\""); },
+    AutoResult::Timeout => { o = lit(move o, "\"timeout\""); },
+  }
+  return move o;
+}
+
+fn push_gap_cause(take out: String, c: GapCause) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match c {
+    GapCause::Sleep => { o = lit(move o, "\"sleep\""); },
+    GapCause::AppOff => { o = lit(move o, "\"app-off\""); },
+    GapCause::Stall => { o = lit(move o, "\"stall\""); },
+    GapCause::Busy => { o = lit(move o, "\"busy\""); },
+  }
+  return move o;
+}
+
+fn push_done_reason(take out: String, r: DoneReason) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match r {
+    DoneReason::Once => { o = lit(move o, "\"once\""); },
+    DoneReason::Count => { o = lit(move o, "\"count\""); },
+    DoneReason::Until => { o = lit(move o, "\"until\""); },
+    DoneReason::Condition => { o = lit(move o, "\"condition\""); },
+  }
+  return move o;
+}
+
+// run.event: `{ kind, number, title: cut(title) }`, then `ready` and (issue-labeled only) `label`.
+fn push_event(take out: String, e: EventInfo) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"kind\":");
+  o = push_gh_event(move o, e.kind);
+  o = lit(move o, ",\"number\":");
+  o = uint_val(move o, e.number);
+  o = lit(move o, ",\"title\":");
+  o = cut_val(move o, e.title, 200);
+  if e.ready { o = lit(move o, ",\"ready\":true"); }
+  if is_issue_labeled(e.kind) { o = put(move o, ",\"label\":", e.label); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// Failed precheck: the reason and its english twin are the host's ko / en reason + one space + tail, each cut to 200 units.
+fn push_precheck_i18n(take out: String, t: PrecheckText) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // A text past 400000 bytes writes nothing (out of the judged range).
+  if len(t.err_ko) > 400000 || len(t.tail_ko) > 400000 || len(t.err_en) > 400000 || len(t.tail_en) > 400000 { return move o; }
+  o = lit(move o, ",\"errorI18n\":{\"key\":\"wireWork.schedule.failureDetail\",\"args\":{\"reason\":");
+  let mut ko: String = string_with_capacity(len(t.err_ko) + 1 + len(t.tail_ko));
+  ko = string_push_str(move ko, t.err_ko);
+  ko = string_push_str(move ko, " ");
+  ko = string_push_str(move ko, t.tail_ko);
+  o = cut_val(move o, ko, 200);
+  o = lit(move o, ",\"reasonEn\":");
+  let mut en: String = string_with_capacity(len(t.err_en) + 1 + len(t.tail_en));
+  en = string_push_str(move en, t.err_en);
+  en = string_push_str(move en, " ");
+  en = string_push_str(move en, t.tail_en);
+  o = cut_val(move o, en, 200);
+  o = lit(move o, "}}");
+  return move o;
+}
+
+// The failed-run members after `errorCode`: precheckFail, error, and the error i18n (plain, or the precheck two-language text).
+fn push_run_failed(take out: String, run: Run) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(f) = run.precheck_fail {
+    o = lit(move o, ",\"precheckFail\":");
+    o = push_pre_fail(move o, f);
+  }
+  if let Some(e) = run.error {
+    if len(e) > 0 {
+      o = lit(move o, ",\"error\":");
+      o = cut_val(move o, e, 200);
+    }
+  }
+  let mut done: bool = false;
+  if let Some(f) = run.precheck_fail {
+    if has_text(run.error_tail) {
+      if let Some(w) = run.error_i18n {
+        if is_wire_text(w) {
+          if let Some(t) = run.precheck_text { o = push_precheck_i18n(move o, t); done = true; }
+        }
+      }
+    }
+  }
+  if !done { o = put_i18n(move o, ",\"errorI18n\":", run.error_i18n); }
+  return move o;
+}
+
+// scheduleRunOf: one run line.
+fn push_run(take out: String, run: Run) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"phase\":");
+  o = push_phase(move o, run.phase);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, run.at);
+  if let Some(s) = run.start_json {
+    o = lit(move o, ",\"start\":");
+    o = lit(move o, s);
+  }
+  o = lit(move o, ",\"trigger\":");
+  o = push_trigger(move o, run.trigger);
+  if let Some(s) = run.skip {
+    o = lit(move o, ",\"skip\":");
+    o = push_skip(move o, s);
+  }
+  o = put(move o, ",\"sessionId\":", run.session_id);
+  if has_text(run.session_id) && is_started(run.phase) { o = put(move o, ",\"turnId\":", run.turn_id); }
+  o = put_uint(move o, ",\"count\":", run.count);
+  if let Some(e) = run.event {
+    o = lit(move o, ",\"event\":");
+    o = push_event(move o, e);
+  }
+  if let Some(c) = run.error_code {
+    o = lit(move o, ",\"errorCode\":");
+    o = push_gh_error(move o, c);
+  }
+  if is_failed(run.phase) { o = push_run_failed(move o, run); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// view.repeat: kind first, then the members of that kind (github: event, branch, labels).
+fn push_repeat(take out: String, view: View) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match view.repeat {
+    Repeat::Once(at) => {
+      o = lit(move o, "{\"kind\":\"once\",\"at\":");
+      o = text_val(move o, at);
+    },
+    Repeat::Hourly(minute) => {
+      o = lit(move o, "{\"kind\":\"hourly\",\"minute\":");
+      o = uint_val(move o, minute);
+    },
+    Repeat::Daily(time) => {
+      o = lit(move o, "{\"kind\":\"daily\",\"time\":");
+      o = text_val(move o, time);
+    },
+    Repeat::Weekdays(time) => {
+      o = lit(move o, "{\"kind\":\"weekdays\",\"time\":");
+      o = text_val(move o, time);
+    },
+    Repeat::Weekly(day, time) => {
+      o = lit(move o, "{\"kind\":\"weekly\",\"day\":");
+      o = uint_val(move o, day);
+      o = lit(move o, ",\"time\":");
+      o = text_val(move o, time);
+    },
+    Repeat::Github(event) => {
+      o = lit(move o, "{\"kind\":\"github\",\"event\":");
+      o = push_gh_event(move o, event);
+      o = put(move o, ",\"branch\":", view.gh_branch);
+      if view.gh_has_labels {
+        o = lit(move o, ",\"labels\":[");
+        for i in 0..len(view.gh_labels)
+          invariant len(o) >= len(out) && len(o) <= 549755813888
+        {
+          if i > 0 { o = lit(move o, ","); }
+          o = text_val(move o, vec_get::<String>(view.gh_labels, i));
+        }
+        o = lit(move o, "]");
+      }
+    },
+    Repeat::Every(seconds) => {
+      o = lit(move o, "{\"kind\":\"every\",\"seconds\":");
+      o = uint_val(move o, seconds);
+    },
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// runs: `view.runs.map(scheduleRunOf)`.
+fn push_runs(take out: String, runs: Vec<Run>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "[");
+  for i in 0..len(runs)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_run(move o, vec_get::<Run>(runs, i));
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// name .. matchesFailureFilter (the entry writes `{"id":` and the id)
+fn view_a(take out: String, view: View) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"name\":");
+  o = text_val(move o, view.name);
+  o = lit(move o, ",\"prompt\":");
+  o = cut_val(move o, view.prompt, 200);
+  o = lit(move o, ",\"repeat\":");
+  o = push_repeat(move o, view);
+  o = lit(move o, ",\"engine\":");
+  o = text_val(move o, view.engine);
+  o = lit(move o, ",\"model\":");
+  o = text_val(move o, view.model);
+  o = lit(move o, ",\"projectPath\":");
+  o = text_val(move o, view.project_path);
+  o = bool_val(move o, ",\"paused\":", view.paused);
+  o = bool_val(move o, ",\"done\":", view.done);
+  o = lit(move o, ",\"startedRuns\":");
+  match view.started_runs {
+    Some(n) => { o = uint_val(move o, n); },
+    None => { o = lit(move o, "0"); },
+  }
+  o = bool_val(move o, ",\"running\":", view.running);
+  o = lit(move o, ",\"runs\":");
+  o = push_runs(move o, view.runs);
+  o = lit(move o, ",\"summary\":");
+  o = cut_val(move o, view.name, 200);
+  o = bool_val(move o, ",\"matchesFailureFilter\":", view.failure_unseen);
+  return move o;
+}
+
+// runEvent .. nextAt
+fn view_b(take out: String, view: View) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(p) = view.picked {
+    o = lit(move o, ",\"runEvent\":{\"key\":");
+    o = text_val(move o, p.key);
+    o = lit(move o, ",\"number\":");
+    o = uint_val(move o, p.number);
+    o = lit(move o, ",\"title\":");
+    o = cut_val(move o, p.title, 200);
+    o = lit(move o, ",\"at\":");
+    o = text_val(move o, p.at);
+    o = bool_val(move o, ",\"pending\":", p.pending);
+    o = lit(move o, "}");
+  }
+  if let Some(t) = view.engine_any_tier {
+    o = lit(move o, ",\"engineAny\":{\"tier\":");
+    o = text_val(move o, t);
+    o = lit(move o, "}");
+  }
+  o = put(move o, ",\"account\":", view.account);
+  o = put_bool(move o, ",\"startFallback\":", view.start_fallback);
+  if let Some(r) = view.done_reason {
+    o = lit(move o, ",\"doneReason\":");
+    o = push_done_reason(move o, r);
+  }
+  o = put(move o, ",\"doneAt\":", view.done_at);
+  o = put(move o, ",\"doneNote\":", view.done_note);
+  o = put(move o, ",\"nextAt\":", view.next_at);
+  return move o;
+}
+
+// localState: running, gapCount, then lastAt / lastResult (truthy only) and lastGap.
+fn push_local_state(take out: String, s: LocalState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"running\":");
+  if s.running { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+  o = lit(move o, ",\"gapCount\":");
+  o = uint_val(move o, s.gap_count);
+  if has_text(s.last_at) { o = put(move o, ",\"lastAt\":", s.last_at); }
+  if let Some(r) = s.last_result {
+    o = lit(move o, ",\"lastResult\":");
+    o = push_auto_result(move o, r);
+  }
+  if let Some(g) = s.last_gap {
+    o = lit(move o, ",\"lastGap\":{\"from\":");
+    o = text_val(move o, g.from);
+    o = lit(move o, ",\"to\":");
+    o = text_val(move o, g.to);
+    o = lit(move o, ",\"cause\":");
+    o = push_gap_cause(move o, g.cause);
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// stop: maxRuns, until, when through `put` (an empty text stays).
+fn push_stop(take out: String, s: Stop) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let mut first: bool = true;
+  o = pick_uint(move o, first, "\"maxRuns\":", s.max_runs);
+  first = first && !some_uint(s.max_runs);
+  o = pick_str(move o, first, "\"until\":", s.until);
+  first = first && !some_str(s.until);
+  o = pick_str(move o, first, "\"when\":", s.when);
+  first = first && !some_str(s.when);
+  o = pick_end(move o, first);
+  return move o;
+}
+
+// local, script, localState, stop
+fn view_c(take out: String, view: View) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(l) = view.local {
+    o = lit(move o, ",\"local\":{\"timeoutSeconds\":");
+    o = uint_val(move o, l.timeout_seconds);
+    o = lit(move o, "}");
+  }
+  if let Some(s) = view.script {
+    if s.waiting { o = lit(move o, ",\"script\":{\"waiting\":true}"); } else { o = lit(move o, ",\"script\":{}"); }
+  }
+  if let Some(s) = view.local_state {
+    o = lit(move o, ",\"localState\":");
+    o = push_local_state(move o, s);
+  }
+  if let Some(s) = view.stop {
+    o = lit(move o, ",\"stop\":");
+    o = push_stop(move o, s);
+  }
+  return move o;
+}
+
+// scheduleRunOf(run): one run line as its own JSON text.
+pub fn schedule_run_of(run: Run) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(256);
+  o = push_run(move o, run);
+  return move o;
+}
+
+// scheduleOf(view): one schedule line with its runs.
+pub fn schedule_of(view: View) -> String ! alloc
+  requires len(view.id) <= 1000000 && len(view.name) <= 1000000 && len(view.prompt) <= 1000000 && len(view.engine) <= 1000000
+  requires len(view.model) <= 1000000 && len(view.project_path) <= 1000000 && len(view.runs) <= 1000000
+  ensures len(result) >= len(view.id) + 8
+{
+  let mut pl: i64 = len(view.prompt);
+  if pl > 200 { pl = 200; }
+  let mut o: String = string_with_capacity(1024 + len(view.id) + len(view.name) + pl + len(view.engine) + len(view.model) + len(view.project_path) + 512 * len(view.runs));
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, view.id);
+  o = view_a(move o, view);
+  o = view_b(move o, view);
+  o = view_c(move o, view);
+  o = lit(move o, "}");
+  return move o;
+}
