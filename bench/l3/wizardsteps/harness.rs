@@ -7,17 +7,9 @@ mod api;
 mod api;
 
 use api::*;
-#[cfg(pruv_llvm)]
-use api::pruv_owned::PruvElement;
-#[cfg(not(pruv_llvm))]
 trait PruvElement {}
-#[cfg(not(pruv_llvm))]
 impl<T> PruvElement for T {}
 
-#[cfg(pruv_llvm)]
-use api::{pruv_elements::{PairFacts, PairState, NetKind, NetRow, StepId, StepOut, StepRow, StepState, Tunnel, TunnelRow},
-    pruv_owned::PruvOwned as Native};
-#[cfg(not(pruv_llvm))]
 type Native<T> = Vec<T>;
 #[cfg(pruv_llvm)]
 type Text = api::pruv_owned::PruvText;
@@ -65,13 +57,6 @@ tokens!(step_id, step_name, StepId, {
 });
 tokens!(step_state, state_name, StepState, {"done" => Done, "now" => Now, "blocked" => Blocked, "todo" => Todo});
 
-#[cfg(pruv_llvm)]
-tokens!(abi_step_id, abi_step_name, api::StepId, {
-    "server" => Server, "door" => Door, "link" => Link, "ts-on" => TsOn, "ts-open" => TsOpen,
-    "cf-bin" => CfBin, "cf-login" => CfLogin, "cf-create" => CfCreate, "cf-token" => CfToken,
-    "cf-door" => CfDoor, "cf-run" => CfRun, "cf-check" => CfCheck,
-});
-#[cfg(not(pruv_llvm))]
 use step_id as abi_step_id;
 
 fn hex(bytes: &[u8]) -> String {
@@ -162,7 +147,6 @@ impl Input {
     fn call(&self) -> Output {
         match self {
             Self::Pair(facts, usable) => {
-                #[cfg(not(pruv_llvm))]
                 let facts = *facts;
                 Output::Flag(auto_pair_needed(facts, *usable))
             }

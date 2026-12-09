@@ -98,43 +98,45 @@ struct HandLane;
 struct SolLane;
 
 macro_rules! std_lane {
-    ($lane:ty, $m:ident) => {
+    ($lane:ty, $m:ident, $text:path, $indices:expr) => {
         impl Lane for $lane {
             type Used = Vec<$m::Used>;
-            fn cut(name: &str) -> String { $m::cut_name(name) }
-            fn dir(name: &str, id: &str) -> String { $m::dir_name(name, id) }
+            fn cut(name: &str) -> String { $text($m::cut_name(name)) }
+            fn dir(name: &str, id: &str) -> String { $text($m::dir_name(name, id)) }
             fn wts(out: &str) -> Vec<Wt> { $m::parse_worktrees(out).into_iter().map(|l| (l.path, l.head, l.branch)).collect() }
             fn nerr(raw: &str) -> u8 {
                 match $m::branch_name_err(raw) { None => 0, Some($m::NameErr::Empty) => 1, Some($m::NameErr::Bad) => 2, Some($m::NameErr::Dash) => 3, Some($m::NameErr::At) => 4 }
             }
             fn rejects(ok: bool, out: &str, raw: &str) -> bool { $m::check_rejects(ok, out, raw) }
-            fn narg(raw: &str) -> String { $m::name_arg(raw) }
+            fn narg(raw: &str) -> String { $text($m::name_arg(raw)) }
             fn used(u: &[(String, String)]) -> Vec<$m::Used> { u.iter().map(|(b, d)| $m::Used { branch: b.clone(), dir: d.clone() }).collect() }
             fn branches(out: &str, head: &Option<String>, used: &Vec<$m::Used>) -> Vec<Br> {
                 $m::parse_branches(out, head, used).into_iter().map(|b| (b.name, b.current, b.used_by, b.time, b.subject)).collect()
             }
-            fn digits(n: usize) -> String { $m::group_digits(n) }
+            fn digits(n: usize) -> String { $text($m::group_digits(n)) }
             fn cwire(c: Option<(usize, usize)>) -> u8 { match $m::copy_wire(c.map(|(i, e)| $m::CopyCounts { included: i, excluded: e })) { $m::CopyWire::Started => 0, $m::CopyWire::StartedCounts => 1 } }
-            fn cnote(name: &str, c: Option<(usize, usize)>) -> String { $m::copy_notice(name, c.map(|(i, e)| $m::CopyCounts { included: i, excluded: e })) }
-            fn snote(w: usize, d: usize, compare: bool) -> String { $m::start_note(w, d, compare) }
+            fn cnote(name: &str, c: Option<(usize, usize)>) -> String { $text($m::copy_notice(name, c.map(|(i, e)| $m::CopyCounts { included: i, excluded: e }))) }
+            fn snote(w: usize, d: usize, compare: bool) -> String { $text($m::start_note(w, d, compare)) }
             fn ikey(e: usize, s: usize) -> u8 {
                 match $m::include_key(e, s) { $m::IncludeKey::Copied => 0, $m::IncludeKey::CopiedExisting => 1, $m::IncludeKey::CopiedSkipped => 2, $m::IncludeKey::CopiedDetail => 3 }
             }
-            fn inote(c: usize, e: usize, s: usize) -> String { $m::include_note(c, e, s) }
-            fn fnote(r: &str) -> String { $m::failed_note(r) }
-            fn qnote(started: bool, r: &str) -> String { $m::setup_note(started, r) }
-            fn first(t: &str) -> String { $m::first_line(t) }
-            fn bname(r: &str, o: &str) -> String { $m::base_name(r, o) }
+            fn inote(c: usize, e: usize, s: usize) -> String { $text($m::include_note(c, e, s)) }
+            fn fnote(r: &str) -> String { $text($m::failed_note(r)) }
+            fn qnote(started: bool, r: &str) -> String { $text($m::setup_note(started, r)) }
+            fn first(t: &str) -> String { $text($m::first_line(t)) }
+            fn bname(r: &str, o: &str) -> String { $text($m::base_name(r, o)) }
             fn nkey(t: &Option<String>, extras: usize) -> u8 {
                 match $m::notice_key(t, extras) {
                     $m::NoticeKey::Started => 0, $m::NoticeKey::StartedWithNotes => 1, $m::NoticeKey::StartedAuto => 2,
                     $m::NoticeKey::StartedAutoWithNotes => 3, $m::NoticeKey::StartedAutoUntitled => 4, $m::NoticeKey::StartedAutoUntitledWithNotes => 5,
                 }
             }
-            fn notice(b: &str, r: &str, o: &str, t: &Option<String>) -> String { $m::notice(b, r, o, t) }
+            fn notice(b: &str, r: &str, o: &str, t: &Option<String>) -> String { $text($m::notice(b, r, o, t)) }
             fn eport(p: Option<usize>) -> Option<String> { $m::env_port(p) }
-            fn tail(t: &str, max: usize) -> String { $m::tail_lines(t, max) }
-            fn pick(c: &[usize], u: &[usize], f: &[bool]) -> Option<usize> { $m::port_pick(&c.to_vec(), &u.to_vec(), &f.to_vec()) }
+            fn tail(t: &str, max: usize) -> String { $text($m::tail_lines(t, max)) }
+            fn pick(c: &[usize], u: &[usize], f: &[bool]) -> Option<usize> {
+                $m::port_pick(&($indices)(c), &($indices)(u), &f.to_vec())
+            }
             fn p_wts(out: &str) -> usize { $m::parse_worktrees(out).iter().map(|l| l.path.len() + l.head.as_ref().map_or(0, |s| s.len()) + l.branch.as_ref().map_or(0, |s| s.len())).sum() }
             fn p_branches(out: &str, head: &Option<String>, used: &Vec<$m::Used>) -> usize {
                 $m::parse_branches(out, head, used).iter().map(|b| b.name.len() + b.current as usize + b.used_by.as_ref().map_or(0, |s| s.len())
@@ -148,73 +150,12 @@ macro_rules! std_lane {
         }
     };
 }
-std_lane!(HandLane, hand);
+std_lane!(HandLane, hand, std::convert::identity, <[usize]>::to_vec);
 #[cfg(not(llvm))]
-std_lane!(SolLane, sol);
-
+std_lane!(SolLane, sol, std::convert::identity, <[usize]>::to_vec);
 #[cfg(llvm)]
-mod sol_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-    fn oown(o: &pe::PruvOption<PruvText>) -> Option<String> { match o { pe::PruvOption::Some(s) => Some(own(s)), pe::PruvOption::None => None } }
-    fn olen(o: &pe::PruvOption<PruvText>) -> usize { match o { pe::PruvOption::Some(s) => s.len(), pe::PruvOption::None => 0 } }
-    fn counts(c: Option<(usize, usize)>) -> Option<sol::CopyCounts> { c.map(|(i, e)| sol::CopyCounts { included: i, excluded: e }) }
-    impl Lane for SolLane {
-        type Used = PruvOwned<pe::Used>;
-        fn cut(name: &str) -> String { own(&sol::cut_name(name)) }
-        fn dir(name: &str, id: &str) -> String { own(&sol::dir_name(name, id)) }
-        fn wts(out: &str) -> Vec<Wt> { sol::parse_worktrees(out).as_slice().iter().map(|l| (own(&l.path), oown(&l.head), oown(&l.branch))).collect() }
-        fn nerr(raw: &str) -> u8 {
-            match sol::branch_name_err(raw) { None => 0, Some(sol::NameErr::Empty) => 1, Some(sol::NameErr::Bad) => 2, Some(sol::NameErr::Dash) => 3, Some(sol::NameErr::At) => 4 }
-        }
-        fn rejects(ok: bool, out: &str, raw: &str) -> bool { sol::check_rejects(ok, out, raw) }
-        fn narg(raw: &str) -> String { own(&sol::name_arg(raw)) }
-        fn used(u: &[(String, String)]) -> PruvOwned<pe::Used> {
-            let mut o = PruvOwned::with_capacity(u.len());
-            for (b, d) in u { o.push(pe::Used { branch: ostr(b), dir: ostr(d) }); }
-            o
-        }
-        fn branches(out: &str, head: &Option<String>, used: &PruvOwned<pe::Used>) -> Vec<Br> {
-            sol::parse_branches(out, head, used).as_slice().iter().map(|b| (own(&b.name), b.current, oown(&b.used_by), oown(&b.time), oown(&b.subject))).collect()
-        }
-        fn digits(n: usize) -> String { own(&sol::group_digits(n)) }
-        fn cwire(c: Option<(usize, usize)>) -> u8 { match sol::copy_wire(counts(c)) { sol::CopyWire::Started => 0, sol::CopyWire::StartedCounts => 1 } }
-        fn cnote(name: &str, c: Option<(usize, usize)>) -> String { own(&sol::copy_notice(name, counts(c))) }
-        fn snote(w: usize, d: usize, compare: bool) -> String { own(&sol::start_note(w, d, compare)) }
-        fn ikey(e: usize, s: usize) -> u8 {
-            match sol::include_key(e, s) { sol::IncludeKey::Copied => 0, sol::IncludeKey::CopiedExisting => 1, sol::IncludeKey::CopiedSkipped => 2, sol::IncludeKey::CopiedDetail => 3 }
-        }
-        fn inote(c: usize, e: usize, s: usize) -> String { own(&sol::include_note(c, e, s)) }
-        fn fnote(r: &str) -> String { own(&sol::failed_note(r)) }
-        fn qnote(started: bool, r: &str) -> String { own(&sol::setup_note(started, r)) }
-        fn first(t: &str) -> String { own(&sol::first_line(t)) }
-        fn bname(r: &str, o: &str) -> String { own(&sol::base_name(r, o)) }
-        fn nkey(t: &Option<String>, extras: usize) -> u8 {
-            match sol::notice_key(t, extras) {
-                sol::NoticeKey::Started => 0, sol::NoticeKey::StartedWithNotes => 1, sol::NoticeKey::StartedAuto => 2,
-                sol::NoticeKey::StartedAutoWithNotes => 3, sol::NoticeKey::StartedAutoUntitled => 4, sol::NoticeKey::StartedAutoUntitledWithNotes => 5,
-            }
-        }
-        fn notice(b: &str, r: &str, o: &str, t: &Option<String>) -> String { own(&sol::notice(b, r, o, t)) }
-        fn eport(p: Option<usize>) -> Option<String> { sol::env_port(&match p { Some(n) => pe::PruvOption::Some(n), None => pe::PruvOption::None }) }
-        fn tail(t: &str, max: usize) -> String { own(&sol::tail_lines(t, max)) }
-        fn pick(c: &[usize], u: &[usize], f: &[bool]) -> Option<usize> {
-            match sol::port_pick(&PruvOwned::from_slice(c), &PruvOwned::from_slice(u), &PruvOwned::from_slice(f)) { pe::PruvOption::Some(n) => Some(n), pe::PruvOption::None => None }
-        }
-        fn p_wts(out: &str) -> usize { sol::parse_worktrees(out).as_slice().iter().map(|l| l.path.len() + olen(&l.head) + olen(&l.branch)).sum() }
-        fn p_branches(out: &str, head: &Option<String>, used: &PruvOwned<pe::Used>) -> usize {
-            sol::parse_branches(out, head, used).as_slice().iter().map(|b| b.name.len() + b.current as usize + olen(&b.used_by) + olen(&b.time) + olen(&b.subject)).sum()
-        }
-        fn p_notices(branch: &str, r: &str, o: &str, t: &Option<String>, n: usize) -> usize {
-            let c = if n & 1 == 0 { None } else { Some(n % 5000) };
-            let c = c.map(|i| (i, n % 70));
-            sol::copy_notice("worktree-name", counts(c)).len() + sol::notice(branch, r, o, t).len() + sol::start_note(n % 9, n % 4, n & 2 == 0).len() + sol::include_note(n % 40, n % 3, n % 5).len()
-        }
-        fn p_tail(t: &str, max: usize) -> usize { sol::tail_lines(t, max).len() }
-    }
-}
+std_lane!(SolLane, sol, sol::pruv_owned::PruvText::into_string, sol::pruv_owned::PruvOwned::from_slice);
+
 
 // ---- parsing
 struct Tok<'a> { w: Vec<&'a str>, i: usize }

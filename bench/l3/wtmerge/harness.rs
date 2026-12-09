@@ -175,67 +175,8 @@ macro_rules! adapter_rs {
 }
 
 adapter_rs!(ad_hand, hand);
-#[cfg(not(llvm))]
 adapter_rs!(ad_sol, sol);
 
-#[cfg(llvm)]
-mod ad_ll {
-    use super::*;
-    use super::sol as m;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-
-    fn txt(s: &PruvText) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
-    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn ob(x: Option<bool>) -> O<bool> { match x { Some(b) => O::Some(b), None => O::None } }
-    fn mk(r: &Row) -> e::Merged { e::Merged { source_oid: s(&r.source), result_oid: s(&r.result), squash: r.squash, at: s(&r.at) } }
-
-    pub fn gate(message: &str, head_same: bool, unresolved: bool, dirty: usize, ancestor: bool, render: bool) -> String {
-        let v = m::merge_gate(message, head_same, unresolved, dirty, ancestor);
-        done(render, v, |v| match v { e::Gate::Go(t) => format!("go {}", encode(txt(t))), e::Gate::Changed => "changed".into(), e::Gate::Unresolved => "unresolved".into(),
-            e::Gate::NoChange => "nochange".into(), e::Gate::MessageNeeded => "message".into() })
-    }
-    pub fn finish(failed: bool, conflicts: usize, undone: bool, oid: &Option<String>, head: &str, render: bool) -> String {
-        let v = m::merge_finish(failed, conflicts, undone, oid, head);
-        done(render, v, |v| match v { m::Finish::Recovery => "recovery".into(), m::Finish::Conflict(n) => format!("conflict {n}"), m::Finish::Failed => "failed".into(),
-            m::Finish::NoChange => "nochange".into(), m::Finish::Merged => "merged".into() })
-    }
-    pub fn oid7(oid: &str, render: bool) -> String { let v = m::oid7(oid); done(render, v, |v| encode(txt(v))) }
-    pub fn merged(prev: &Vec<Row>, add: &Row, render: bool) -> String {
-        let mut p = PruvOwned::with_capacity(prev.len().max(1));
-        for r in prev { p.push(mk(r)); }
-        let v = m::merged_list(p, mk(add));
-        done(render, v, |v| v.as_slice().iter().map(|r| mrow(txt(&r.source_oid), txt(&r.result_oid), r.squash, txt(&r.at))).collect::<Vec<_>>().join("\n"))
-    }
-    pub fn planned(paths: &Vec<String>, render: bool) -> String {
-        let v = m::step_planned(paths.clone());
-        done(render, v, |v| match v { None => "none".into(), Some(p) => format!("some {}", p.iter().map(|x| encode(x)).collect::<Vec<_>>().join(" ")) })
-    }
-    pub fn recover(why: &str, hint: &str, render: bool) -> String { let v = m::recovery_text(why, hint); done(render, v, |v| encode(txt(v))) }
-    pub fn reconcile(kind: usize, stage: usize, dir: bool, reg: Option<bool>, link: bool, overlap: bool, render: bool) -> String {
-        let k = [e::Kind::Worktree, e::Kind::Copy].into_iter().nth(kind).unwrap();
-        let st = [e::Stage::Creating, e::Stage::Ready, e::Stage::Preparing, e::Stage::Merging, e::Stage::Removed, e::Stage::Broken, e::Stage::SetupFailed, e::Stage::RecoveryNeeded]
-            .into_iter().nth(stage).unwrap();
-        let rec = e::Rec { kind: k, stage: st, dir_present: dir, registered: ob(reg), link_lost: link, port_overlaps: overlap };
-        let v = m::reconcile_step(&rec);
-        done(render, v, |v| match v {
-            m::Next::Keep => "keep".into(), m::Next::Revive(d) => format!("revive {}", *d as u8), m::Next::Ready => "ready".into(),
-            m::Next::Broken(w) => format!("broken {}", match w { m::Why::CopyInterrupted => "copy-interrupted", m::Why::FolderMissing => "folder-missing",
-                m::Why::CreateUnverified => "create-unverified", m::Why::CreateNotMade => "create-not-made", m::Why::CreateInterrupted => "create-interrupted" }),
-            m::Next::SetupFailed => "setup-failed".into(), m::Next::Settle => "settle".into() })
-    }
-    pub fn settle(has_step: bool, leftover: Option<bool>, same: Option<bool>, has_head: bool, landed: Option<bool>, render: bool) -> String {
-        let v = m::settle_step(has_step, leftover, same, has_head, landed);
-        done(render, v, |v| match v { m::Settle::NoStep => "nostep", m::Settle::Leftover => "leftover", m::Settle::CheckFailed => "checkfailed",
-            m::Settle::Ready => "ready", m::Settle::Landed => "landed", m::Settle::Moved => "moved" }.to_string())
-    }
-    pub fn recheck(has_step: bool, leftover: bool, same: bool, has_head: bool, ancestor: bool, squash: bool, render: bool) -> String {
-        let v = m::recheck_step(has_step, leftover, same, has_head, ancestor, squash);
-        done(render, v, |v| match v { m::Recheck::NoRecord => "norecord", m::Recheck::Leftover => "leftover", m::Recheck::Before => "before",
-            m::Recheck::Landed => "landed", m::Recheck::SquashLanded => "squashlanded", m::Recheck::Moved => "moved" }.to_string())
-    }
-}
 
 // ---------------------------------------------------------------- glue, one copy per lane
 macro_rules! lane {
@@ -262,10 +203,7 @@ macro_rules! lane {
 }
 
 lane!(hand_lane, ad_hand);
-#[cfg(not(llvm))]
 lane!(sol_lane, ad_sol);
-#[cfg(llvm)]
-lane!(sol_lane, ad_ll);
 
 // ---------------------------------------------------------------- perf cells (smoke)
 fn hash(i: usize) -> String { let a = (i as u64).wrapping_mul(0x9e3779b97f4a7c15); format!("{a:016x}{:016x}{:08x}", a.rotate_left(17), (a >> 7) as u32) }

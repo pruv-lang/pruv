@@ -74,27 +74,13 @@ mod native {
     pub fn index(s: &Option<usize>) -> Option<usize> { *s }
     pub fn index_out(s: Option<usize>) -> Option<usize> { s }
 }
-#[cfg(llvm)]
 mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn text_of(s: &PruvText) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-    pub fn output(s: PruvText) -> String { s.into_string() }
-    pub fn index(s: &PruvOption<usize>) -> &PruvOption<usize> { s }
-    pub fn index_out(s: PruvOption<usize>) -> Option<usize> {
-        match s { PruvOption::None => None, PruvOption::Some(v) => Some(v) }
-    }
+    pub use super::native::{index, index_out, option, text, text_of, vec};
+    #[cfg(not(llvm))]
+    pub use super::native::output;
+    #[cfg(llvm)]
+    pub fn output(s: crate::sol::pruv_owned::PruvText) -> String { s.into_string() }
 }
-#[cfg(not(llvm))]
-use native as abi;
 
 macro_rules! run {
     ($n:expr, $call:expr, |$v:ident $(: $ty:ty)?| $format:expr) => {{
@@ -228,10 +214,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

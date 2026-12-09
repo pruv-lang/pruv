@@ -7,35 +7,12 @@ use std::fmt::Write;
 use std::hint::black_box;
 use std::time::Instant;
 
-#[cfg(llvm)]
-use sol::pruv_elements as port;
-#[cfg(not(llvm))]
 use sol as port;
 
-#[cfg(llvm)]
-fn owned(value: String) -> sol::pruv_owned::PruvText {
-    sol::pruv_owned::PruvOwned::from_str(&value)
-}
-#[cfg(not(llvm))]
 fn owned(value: String) -> String { value }
 
-#[cfg(llvm)]
-fn optional(value: Option<String>) -> port::PruvOption<sol::pruv_owned::PruvText> {
-    match value {
-        Some(value) => port::PruvOption::Some(owned(value)),
-        None => port::PruvOption::None,
-    }
-}
-#[cfg(not(llvm))]
 fn optional(value: Option<String>) -> Option<String> { value }
 
-#[cfg(llvm)]
-fn records<T: sol::pruv_owned::PruvElement>(rows: Vec<T>) -> sol::pruv_owned::PruvOwned<T> {
-    let mut result = sol::pruv_owned::PruvOwned::with_capacity(rows.len());
-    for row in rows { result.push(row); }
-    result
-}
-#[cfg(not(llvm))]
 fn records<T>(rows: Vec<T>) -> Vec<T> { rows }
 
 fn decode(word: &str) -> String {
@@ -98,9 +75,6 @@ fn hand_site(value: hand::SiteCheck) -> String {
 fn port_site(value: port::SiteCheck) -> String {
     match value {
         port::SiteCheck::Good(site) => {
-            #[cfg(llvm)]
-            let bytes = site.as_slice();
-            #[cfg(not(llvm))]
             let bytes = site.as_bytes();
             format!("Good {}", encode(bytes))
         }
@@ -153,9 +127,6 @@ fn task(line: &str, use_port: bool) -> Task {
                     let result = black_box(sol::parse_sites(black_box(&items)));
                     if render {
                         let error = variant!(result.error, port, SiteErr, Good, Absent, NotList, Bad, TooMany);
-                        #[cfg(llvm)]
-                        let sites = result.sites.as_slice().iter().map(|s| encode(s.as_slice()));
-                        #[cfg(not(llvm))]
                         let sites = result.sites.iter().map(|s| encode(s.as_bytes()));
                         return render_sites(error, result.bad as usize, sites, &input, |s| port_site(sol::check_site(s)));
                     }

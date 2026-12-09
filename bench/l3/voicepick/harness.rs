@@ -69,39 +69,16 @@ fn encode(text: &str) -> String {
 }
 
 
-#[cfg(not(pruv_llvm))]
 fn port_index(value: Option<usize>) -> Option<usize> { value }
-#[cfg(pruv_llvm)]
-fn port_index(value: port::pruv_elements::PruvOption<usize>) -> Option<usize> {
-    match value { port::pruv_elements::PruvOption::Some(i) => Some(i), port::pruv_elements::PruvOption::None => None }
-}
 
-#[cfg(not(pruv_llvm))]
 type PortVoices = Vec<port::Voice>;
-#[cfg(pruv_llvm)]
-type PortVoices = port::pruv_owned::PruvOwned<port::pruv_elements::Voice>;
 
-#[cfg(not(pruv_llvm))]
 fn port_voices(voices: &[hand::Voice]) -> PortVoices {
     voices.iter().map(|v| port::Voice {
         uri: v.uri.clone(), name: v.name.clone(), lang: v.lang.clone(), default: v.default,
     }).collect()
 }
 
-#[cfg(pruv_llvm)]
-fn port_voices(voices: &[hand::Voice]) -> PortVoices {
-    use port::pruv_owned::PruvOwned;
-    let mut result = PruvOwned::with_capacity(voices.len());
-    for voice in voices {
-        result.push(port::pruv_elements::Voice {
-            uri: PruvOwned::from_str(&voice.uri),
-            name: PruvOwned::from_str(&voice.name),
-            lang: PruvOwned::from_str(&voice.lang),
-            default: voice.default,
-        });
-    }
-    result
-}
 
 fn parts(values: Vec<String>) -> String {
     values.iter().map(|value| encode(value)).collect::<Vec<_>>().join(",")
