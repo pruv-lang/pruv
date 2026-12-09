@@ -446,7 +446,7 @@ c2:
   ret i128 %rr
 }
 
-define internal void @keep_arrays__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
+define internal void @keep_arrays__pruv_body(ptr noundef nonnull dereferenceable(48) %out, ptr noundef noalias nonnull dereferenceable(48) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -547,7 +547,7 @@ entry:
   ret void
 }
 
-define internal void @keep_rows__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
+define internal void @keep_rows__pruv_body(ptr noundef nonnull dereferenceable(48) %out, ptr noundef noalias nonnull dereferenceable(48) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -764,7 +764,7 @@ entry:
   ret void
 }
 
-define internal i64 @read_rows__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @read_rows__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(48) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -906,7 +906,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @read_text__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @read_text__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(32) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -962,7 +962,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep_text__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
+define internal void @keep_text__pruv_body(ptr noundef nonnull dereferenceable(32) %out, ptr noundef noalias nonnull dereferenceable(32) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1050,7 +1050,7 @@ entry:
   ret void
 }
 
-define internal void @make_text__pruv_body(ptr %out) alwaysinline {
+define internal void @make_text__pruv_body(ptr noundef nonnull dereferenceable(32) %out) alwaysinline {
 entry:
   br label %start
 start:
@@ -1099,7 +1099,7 @@ entry:
   ret void
 }
 
-define internal i64 @read_pair__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @read_pair__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(48) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1158,7 +1158,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep_pair__pruv_body(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep_pair__pruv_body(ptr noundef nonnull dereferenceable(48) %out, ptr noundef noalias nonnull dereferenceable(48) %p.p, i1 %p.ok) alwaysinline {
 entry:
   br label %start
 start:
@@ -1169,7 +1169,7 @@ start:
   ret void
 }
 
-define internal void @keep_pair__pruv_entry(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep_pair__pruv_entry(ptr noundef %out, ptr noundef noalias %p.p, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -1277,7 +1277,7 @@ entry:
   ret void
 }
 
-define internal i64 @overlap__pruv_body(ptr noalias nocapture %p.b.a, i64 %p.b.n, ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @overlap__pruv_body(ptr noundef noalias nocapture %p.b.a, i64 noundef %p.b.n, ptr noundef noalias nocapture readonly nonnull dereferenceable(48) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1356,7 +1356,7 @@ len.ok.0:
   ret i64 %r
 }
 
-define internal i1 @read_flag__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i1 @read_flag__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(25) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1426,7 +1426,7 @@ enum.ok0:
   ret i64 %rz
 }
 
-define internal i64 @inspect__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @inspect__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(49) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1548,7 +1548,7 @@ enum.ok0:
   ret i64 %r
 }
 
-define internal void @make_mixed__pruv_body(ptr %out) alwaysinline {
+define internal void @make_mixed__pruv_body(ptr noundef nonnull dereferenceable(49) %out) alwaysinline {
 entry:
   br label %start
 start:
@@ -1626,7 +1626,7 @@ entry:
   ret void
 }
 
-define internal i64 @cross__pruv_body(ptr noalias %p.p, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @cross__pruv_body(ptr noundef noalias nonnull dereferenceable(48) %p.p, ptr noundef nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
 start:
@@ -1729,7 +1729,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @two_rows__pruv_body(ptr noalias %p.p) alwaysinline {
+define internal i64 @two_rows__pruv_body(ptr noundef noalias nonnull dereferenceable(48) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -2071,7 +2071,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @state_alias__pruv_body(ptr noalias nocapture %p.s, ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @state_alias__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(24) %p.s, ptr noundef noalias nocapture readonly nonnull dereferenceable(32) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -2170,7 +2170,7 @@ null.s.ok:
   ret i64 %r
 }
 
-define internal i64 @enum_alias__pruv_body(ptr noalias nocapture readonly %p.e, ptr noalias %p.p) alwaysinline {
+define internal i64 @enum_alias__pruv_body(ptr noundef noalias nocapture readonly %p.e, ptr noundef noalias nonnull dereferenceable(32) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -2285,7 +2285,7 @@ valid.e.ok:
   ret i64 %r
 }
 
-define internal void @keep_mixed__pruv_body(ptr %out, ptr noalias %p.p) alwaysinline {
+define internal void @keep_mixed__pruv_body(ptr noundef nonnull dereferenceable(49) %out, ptr noundef noalias nonnull dereferenceable(49) %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -2433,7 +2433,7 @@ enum.ok0:
   ret void
 }
 
-define internal i64 @separate__pruv_body(ptr noalias %p.a, ptr noalias %p.b) alwaysinline {
+define internal i64 @separate__pruv_body(ptr noundef noalias %p.a, ptr noundef noalias %p.b) alwaysinline {
 entry:
   br label %start
 start:

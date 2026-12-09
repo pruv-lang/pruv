@@ -193,7 +193,7 @@ entry:
   ret void
 }
 
-define internal { i1, i64 } @f1__pruv_body(i64 %p.a) alwaysinline {
+define internal { i1, i64 } @f1__pruv_body(i64 noundef %p.a) alwaysinline {
 entry:
   br label %start
 start:
@@ -209,7 +209,7 @@ endif.2:
   ret { i1, i64 } %t5
 }
 
-define internal { i1, i64 } @f1__pruv_entry(i64 %p.a) alwaysinline {
+define internal { i1, i64 } @f1__pruv_entry(i64 noundef %p.a) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -258,7 +258,7 @@ entry:
   ret void
 }
 
-define internal { i1, i64 } @f5__pruv_body(i64 %p.a, i64 %p.b, i64 %p.c, i64 %p.d, i64 %p.e) alwaysinline {
+define internal { i1, i64 } @f5__pruv_body(i64 noundef %p.a, i64 noundef %p.b, i64 noundef %p.c, i64 noundef %p.d, i64 noundef %p.e) alwaysinline {
 entry:
   %l0.s.a = alloca i64
   br label %start
@@ -282,7 +282,7 @@ endif.2:
   ret { i1, i64 } %t11
 }
 
-define internal { i1, i64 } @f5__pruv_entry(i64 %p.a, i64 %p.b, i64 %p.c, i64 %p.d, i64 %p.e) alwaysinline {
+define internal { i1, i64 } @f5__pruv_entry(i64 noundef %p.a, i64 noundef %p.b, i64 noundef %p.c, i64 noundef %p.d, i64 noundef %p.e) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

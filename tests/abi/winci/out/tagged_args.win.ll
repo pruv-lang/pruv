@@ -80,7 +80,7 @@ done:
   ret void
 }
 
-define internal i64 @unwrap_or__pruv_body({ i1, i64 } %p.o, i64 %p.d) alwaysinline {
+define internal i64 @unwrap_or__pruv_body({ i1, i64 } %p.o, i64 noundef %p.d) alwaysinline {
 entry:
   br label %start
 start:
@@ -93,7 +93,7 @@ armF.2:
   ret i64 %p.d
 }
 
-define internal i64 @unwrap_or__pruv_entry({ i1, i64 } %p.o, i64 %p.d) alwaysinline {
+define internal i64 @unwrap_or__pruv_entry({ i1, i64 } %p.o, i64 noundef %p.d) alwaysinline {
 entry:
   br label %start
 start:

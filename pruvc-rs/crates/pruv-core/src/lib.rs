@@ -36,7 +36,7 @@ pub mod foreign_shim;
 pub mod gtype;
 pub mod inline_policy;
 pub mod intwidth;
-mod llvm_inline;
+pub mod llvm_inline;
 pub mod lexer;
 pub mod llvmgen;
 pub mod manifest;

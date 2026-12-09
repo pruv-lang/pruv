@@ -15,8 +15,8 @@
     "pruv_abi_sequential"
   ],
   "ll_contains": [
-    "ptr noalias nocapture readonly %p.src.a",
-    "ptr noalias nocapture %p.a.a"
+    "ptr noundef noalias nocapture readonly %p.src.a",
+    "ptr noundef noalias nocapture %p.a.a"
   ],
   "ll_absent": [
     "ptr noalias nocapture readonly %p.a.a"

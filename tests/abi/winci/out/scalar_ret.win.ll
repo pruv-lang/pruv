@@ -145,7 +145,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i1 @is_pos__pruv_body(i64 %p.x) alwaysinline {
+define internal i1 @is_pos__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -153,7 +153,7 @@ start:
   ret i1 %t1
 }
 
-define internal i1 @is_pos__pruv_entry(i64 %p.x) alwaysinline {
+define internal i1 @is_pos__pruv_entry(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -175,7 +175,7 @@ entry:
   ret i64 %rz
 }
 
-define internal i64 @twice__pruv_body(i64 %p.x) alwaysinline {
+define internal i64 @twice__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -183,7 +183,7 @@ start:
   ret i64 %t1
 }
 
-define internal i64 @twice__pruv_entry(i64 %p.x) alwaysinline {
+define internal i64 @twice__pruv_entry(i64 noundef %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -218,14 +218,14 @@ entry:
   ret i64 %r
 }
 
-define internal void @noop__pruv_body(i64 %p.x) alwaysinline {
+define internal void @noop__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
   ret void
 }
 
-define internal void @noop__pruv_entry(i64 %p.x) alwaysinline {
+define internal void @noop__pruv_entry(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:

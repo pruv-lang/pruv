@@ -225,7 +225,7 @@ entry:
   ret void
 }
 
-define internal { i1, i1, i64 } @err_bool__pruv_body(i64 %p.c) alwaysinline {
+define internal { i1, i1, i64 } @err_bool__pruv_body(i64 noundef %p.c) alwaysinline {
 entry:
   br label %start
 start:
@@ -233,7 +233,7 @@ start:
   ret { i1, i1, i64 } %t1
 }
 
-define internal { i1, i1, i64 } @err_bool__pruv_entry(i64 %p.c) alwaysinline {
+define internal { i1, i1, i64 } @err_bool__pruv_entry(i64 noundef %p.c) alwaysinline {
 entry:
   br label %start
 start:

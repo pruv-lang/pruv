@@ -148,7 +148,7 @@ c2:
   ret i128 %rr
 }
 
-define internal { ptr, i64, i64 } @arr__pruv_body(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal { ptr, i64, i64 } @arr__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   %l0.c.a = alloca ptr
   %l0.c.b = alloca i64
@@ -175,7 +175,7 @@ start:
   ret { ptr, i64, i64 } %t10
 }
 
-define internal { ptr, i64, i64 } @arr__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal { ptr, i64, i64 } @arr__pruv_entry(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

@@ -369,7 +369,7 @@ done:
   ret void
 }
 
-define internal i64 @read__pruv_body(ptr noalias nocapture readonly %p.e) alwaysinline {
+define internal i64 @read__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(221) %p.e) alwaysinline {
 entry:
   br label %start
 start:
@@ -1073,7 +1073,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr noalias %p.e) alwaysinline {
+define internal void @keep__pruv_body(ptr noundef nonnull dereferenceable(221) %out, ptr noundef noalias nonnull dereferenceable(221) %p.e) alwaysinline {
 entry:
   br label %start
 start:
@@ -1787,7 +1787,7 @@ entry:
   ret void
 }
 
-define internal i64 @discard__pruv_body(ptr noalias %p.e) alwaysinline {
+define internal i64 @discard__pruv_body(ptr noundef noalias nonnull dereferenceable(221) %p.e) alwaysinline {
 entry:
   br label %start
 start:
@@ -2495,7 +2495,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @read_rows__pruv_body(ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @read_rows__pruv_body(ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -3272,7 +3272,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @rows__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
+define internal void @rows__pruv_body(ptr noundef %out, ptr noundef noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -4071,7 +4071,7 @@ entry:
   ret void
 }
 
-define internal i64 @overlap__pruv_body(ptr noalias nocapture %p.b.a, i64 %p.b.n, ptr noalias nocapture readonly %p.e) alwaysinline {
+define internal i64 @overlap__pruv_body(ptr noundef noalias nocapture %p.b.a, i64 noundef %p.b.n, ptr noundef noalias nocapture readonly nonnull dereferenceable(221) %p.e) alwaysinline {
 entry:
   br label %start
 start:
@@ -4794,7 +4794,7 @@ len.ok.0:
   ret i64 %r
 }
 
-define internal void @make__pruv_body(ptr %out) alwaysinline {
+define internal void @make__pruv_body(ptr noundef nonnull dereferenceable(221) %out) alwaysinline {
 entry:
   %g0 = alloca i64
   %sp1 = alloca { ptr, i64, i64 }

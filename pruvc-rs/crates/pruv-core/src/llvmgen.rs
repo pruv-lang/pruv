@@ -2538,6 +2538,12 @@ pub fn ir_params(f: &Function, tt: &TypeTable, resizes: &HashSet<(String, usize)
 /// Array and extended aggregate borrows are readonly unless marked inout.
 /// Owned array pointers and collection handles can escape through the function result.
 pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
+    sig_text_deref(params, f, &HashMap::new())
+}
+
+/// sig_text plus GAPLLVM1-A1 `nonnull dereferenceable(n)` on the pointer parameters in `deref` (always-present
+/// storage of a known size; see body_deref).
+pub fn sig_text_deref(params: &[(String, String)], f: Option<&Function>, deref: &HashMap<String, u64>) -> String {
     let mut_names: Vec<_> = f.into_iter().flat_map(|f| &f.params)
         .filter(|p| p.mode_pos.is_some())
         .flat_map(|p| {
@@ -2565,12 +2571,15 @@ pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
         .filter(|n| !n.contains('.'))
         .map(|n| format!("%p.{}.a", mangle(n)))
         .collect();
+    // GAPLLVM1-A1: scalar and pointer parameters always carry a defined value (no caller passes undef / poison;
+    // a null array pointer is a defined value), so they are `noundef`. Aggregates stay plain (inactive payloads).
+    // GAPFIX-14c2 audit: i1 stays plain: an `inout a[i]` of a [bool] loads the byte as i1, which LLVM does not
+    // define for a byte written as i8.
+    let scalar = |t: &str| t == "ptr" || t == "double" || (t.starts_with('i') && t != "i1" && t[1..].chars().all(|c| c.is_ascii_digit()));
     params
         .iter()
         .map(|(t, n)| {
-            format!(
-                "{} {}",
-                if t == "ptr" && take_slots.contains(n) {
+            let attrs = if t == "ptr" && take_slots.contains(n) {
                     // Moves provide distinct storage; raw ABI wrappers copy each taken slot before calling.
                     "ptr noalias"
                 } else if t == "ptr" && n != "%out" && !n.ends_with(".h") && !taken_buffers.contains(n) {
@@ -2586,12 +2595,101 @@ pub fn sig_text(params: &[(String, String)], f: Option<&Function>) -> String {
                     }
                 } else {
                     t.as_str()
-                },
-                n
-            )
+                };
+            let mut out = attrs.to_string();
+            if scalar(t) {
+                out.insert_str(t.len(), " noundef");
+            }
+            if let Some(size) = deref.get(n) {
+                out.push_str(&format!(" nonnull dereferenceable({size})"));
+            }
+            format!("{out} {n}")
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// A byte count that LLVM's default data layout and every target layout Pruv supports (64-bit pointers, target.rs)
+/// give an object of this IR type at least (the sum of the scalar store sizes, no padding), so `dereferenceable(N)`
+/// holds even when a `.ll` without `target datalayout` is read with the default layout (GAPFIX-14c2 audit: there
+/// `i64` aligns to 4). Named types resolve through `defs`. None for any type
+/// text it does not know (i128, packed or vector types) or a size past u64, so the caller adds no attribute.
+fn ir_min_size(ty: &str, defs: &HashMap<String, String>, depth: usize) -> Option<u64> {
+    let ty = ty.trim();
+    if depth > 64 {
+        return None;
+    }
+    match ty {
+        "i1" | "i8" => return Some(1),
+        "i16" => return Some(2),
+        "i32" => return Some(4),
+        "i64" | "double" | "ptr" => return Some(8),
+        _ => {}
+    }
+    if let Some(name) = ty.strip_prefix('%') {
+        return ir_min_size(defs.get(name)?, defs, depth + 1);
+    }
+    if let Some(inner) = ty.strip_prefix('[').and_then(|t| t.strip_suffix(']')) {
+        let (n, e) = inner.split_once(" x ")?;
+        return n.trim().parse::<u64>().ok()?.checked_mul(ir_min_size(e, defs, depth + 1)?);
+    }
+    let inner = ty.strip_prefix('{')?.strip_suffix('}')?.trim();
+    if inner.is_empty() {
+        return Some(0);
+    }
+    let mut level = 0i32;
+    let mut start = 0usize;
+    let mut parts: Vec<&str> = Vec::new();
+    for (i, &c) in inner.as_bytes().iter().enumerate() {
+        match c {
+            b'{' | b'[' | b'<' => level += 1,
+            b'}' | b']' | b'>' => level -= 1,
+            b',' if level == 0 => {
+                parts.push(&inner[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts.push(&inner[start..]);
+    parts.iter().try_fold(0u64, |sum, part| sum.checked_add(ir_min_size(part, defs, depth + 1)?))
+}
+
+/// GAPLLVM1-A1: the `__pruv_body` pointer parameters that always point to live storage of a known size: `%out` of a
+/// record or fixed-array result, a by-pointer struct record, a fixed array, and an inout scalar or struct slot.
+/// Option, enum, vector and string descriptors are left out (an `Option<Vec<T>>` None passes a null pointer).
+fn body_deref(f: &Function, tt: &TypeTable, params: &[(String, String)], defs: &HashMap<String, String>) -> HashMap<String, u64> {
+    let mut out = HashMap::new();
+    let structural = |t: &str| -> bool {
+        fixed_key(t).is_some()
+            || matches!(tt.decl(t), Some(TypeDecl::Struct(_)))
+    };
+    let mut add = |name: String, t: &str| {
+        if let Some(size) = ir_min_size(&lty(t), defs, 0).filter(|s| *s > 0) {
+            if params.iter().any(|(pt, pn)| pt == "ptr" && *pn == name) {
+                out.insert(name, size);
+            }
+        }
+    };
+    if structural(&f.ret) {
+        add("%out".to_string(), &f.ret);
+    }
+    for p in &f.params {
+        let slot_scalar = p.mode_pos.is_some()
+            && (crate::intwidth::of(&p.ty).is_some() || matches!(p.ty.as_str(), "bool" | "f64"));
+        if structural(&p.ty) || slot_scalar {
+            add(format!("%p.{}", mangle(&p.name)), &p.ty);
+        }
+    }
+    out
+}
+
+/// The named type bodies of `type_defs` (`pruv_t_X` -> `{ .. }`), for ir_min_size.
+fn type_def_map(defs: &str) -> HashMap<String, String> {
+    defs.lines()
+        .filter_map(|l| l.strip_prefix('%')?.split_once(" = type "))
+        .map(|(n, b)| (n.to_string(), b.to_string()))
+        .collect()
 }
 
 /// SD-LANG-20 end audit: the register operands of a failure stop, with their LLVM types (stored at the site, loaded
@@ -4537,8 +4635,7 @@ impl<'a> FnGen<'a> {
             let old = if a.ty.as_deref() == Some(ARRAY_F64) {
                 V::new(Kind::F64, self.op(format!("load double, ptr {g}"))?)
             } else if a.ty.as_deref() == Some(ARRAY_BOOL) {
-                let x8 = self.op(format!("load i8, ptr {}", g))?;
-                V::new(Kind::I1, self.op(format!("icmp ne i8 {}, 0", x8))?)
+                V::new(Kind::I1, self.bool_byte_load(&g)?)
             } else if buffer_layout(&a) != "i64" {
                 V::new(Kind::I64, self.narrow_load(&a, &g, "i64")?)
             } else if is_u8_ty(&a.ty) {
@@ -7301,6 +7398,14 @@ impl<'a> FnGen<'a> {
         format!(", !range !{}", n)
     }
 
+    /// A bool byte of a `[bool]` / fixed bool array as i1 (any nonzero byte is true). GAPFIX-14c2 audit: no `!range`
+    /// here: a raw C `f64` + `[bool]` entry passes bytes unchecked and `inout a[i]` aliases the byte as an i1 slot,
+    /// so the byte is not proven to be 0 or 1 on every path.
+    fn bool_byte_load(&mut self, g: &str) -> R<String> {
+        let x8 = self.op(format!("load i8, ptr {g}"))?;
+        self.op(format!("icmp ne i8 {}, 0", x8))
+    }
+
     fn narrow_load(&mut self, a: &V, ptr: &str, target: &str) -> R<String> {
         let ty = elem_ir(a);
         let layout = buffer_layout(a);
@@ -7477,9 +7582,7 @@ impl<'a> FnGen<'a> {
     /// P7-1: read the element at `g` as a value of the element type.
     fn fixed_load(&mut self, el: &crate::gtype::GType, g: &str) -> R<V> {
         if el.name == "bool" {
-            let x8 = self.op(format!("load i8, ptr {}", g))?;
-            let b = self.op(format!("icmp ne i8 {}, 0", x8))?;
-            return Ok(V::new(Kind::I1, b));
+            return Ok(V::new(Kind::I1, self.bool_byte_load(g)?));
         }
         if el.name == "str" {
             let pair = self.op(format!("load {STR_CELL}, ptr {g}"))?;
@@ -8124,9 +8227,7 @@ impl<'a> FnGen<'a> {
                 }
                 if a.ty.as_deref() == Some(ARRAY_BOOL) {
                     // G2 A5
-                    let x8 = self.op(format!("load i8, ptr {}", g))?;
-                    let r = self.op(format!("icmp ne i8 {}, 0", x8))?;
-                    return Ok(V::new(Kind::I1, r));
+                    return Ok(V::new(Kind::I1, self.bool_byte_load(&g)?));
                 }
                 if is_u8_ty(&a.ty) || is_strv(&a.ty) {
                     let x8 = self.op(format!("load i8, ptr {}", g))?;
@@ -11832,9 +11933,7 @@ impl<'a> FnGen<'a> {
                 if a.ty.as_deref() == Some(ARRAY_BOOL) {
                     // G2 A5
                     let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", a.a, ii))?;
-                    let x8 = self.op(format!("load i8, ptr {}", g))?;
-                    let b = self.op(format!("icmp ne i8 {}, 0", x8))?;
-                    return Ok(V::new(Kind::I1, b));
+                    return Ok(V::new(Kind::I1, self.bool_byte_load(&g)?));
                 }
                 if is_u8_ty(&a.ty) || is_strv(&a.ty) {
                     let g = self.op(format!("getelementptr inbounds i8, ptr {}, i64 {}", a.a, ii))?;
@@ -15664,6 +15763,7 @@ fn gen_llvm_body(
         chunks.push(cdivrem(&mut m, true));
         chunks.push(cdivrem(&mut m, false));
     }
+    let def_map = type_def_map(&type_defs(&tt));
     for (fi, f) in prog.functions.iter().enumerate() {
         if f.foreign.is_some() {
             // G6 A3: a trusted rust fn has no body; its calls go to the shim adapter
@@ -15680,7 +15780,7 @@ fn gen_llvm_body(
             "define internal {} @{}__pruv_body({})",
             ir_ret(&tt, f),
             mangle(&f.name),
-            sig_text(&params, Some(f))
+            sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map))
         ));
         if cost { chunks.push(entry_of(&mut m, &tt, &funcs, f, trust_callers, budget, true, false)?); }
         chunks.push(body);

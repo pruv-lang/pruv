@@ -148,7 +148,7 @@ c2:
   ret i128 %rr
 }
 
-define internal { i1, i64 } @mix__pruv_body(i64 %p.a, { i1, i64 } %p.o, i64 %p.b, i64 %p.c, i64 %p.d) alwaysinline {
+define internal { i1, i64 } @mix__pruv_body(i64 noundef %p.a, { i1, i64 } %p.o, i64 noundef %p.b, i64 noundef %p.c, i64 noundef %p.d) alwaysinline {
 entry:
   br label %start
 start:
@@ -168,7 +168,7 @@ armF.2:
   ret { i1, i64 } %t9
 }
 
-define internal { i1, i64 } @mix__pruv_entry(i64 %p.a, { i1, i64 } %p.o, i64 %p.b, i64 %p.c, i64 %p.d) alwaysinline {
+define internal { i1, i64 } @mix__pruv_entry(i64 noundef %p.a, { i1, i64 } %p.o, i64 noundef %p.b, i64 noundef %p.c, i64 noundef %p.d) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

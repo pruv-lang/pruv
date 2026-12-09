@@ -86,6 +86,12 @@ fn cmd_obj(o: Opts) {
     let target = resolve_target(&o);
     let input = &o.positional[0];
     let ir = std::fs::read(input).unwrap_or_else(|e| fail(Error::new("io", format!("{input}: {e}"))));
+    // LGD5-S1: a native object is never an LTO input, so raw and `__typed` entries share one entry body (IR text
+    // that is not UTF-8 goes to LLVM byte for byte, as before)
+    let ir = match String::from_utf8(ir) {
+        Ok(text) => pruv_core::llvm_inline::one_entry_body(text).into_bytes(),
+        Err(e) => e.into_bytes(),
+    };
     llvm::compile_ir_to_object(&ir, input, &target, &cpu, std::path::Path::new(&out), )
         .unwrap_or_else(|e| fail(e));
 }

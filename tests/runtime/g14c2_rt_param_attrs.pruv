@@ -1,0 +1,25 @@
+// GAPFIX-14c2 F5 (GAPLLVM1-A1): __pruv_body params are noundef, record / inout slot pointers nonnull dereferenceable
+// (byte size of the LLVM type), bool array bytes load with !range [0, 2)
+pub struct R { name: String, on: bool, n: i64 }
+pub struct P { a: i64, b: bool }
+
+fn pick(r: R, k: i64) -> i64 { if r.on { return r.n; } return k; }
+fn bump(inout x: i64, inout q: P) -> () { x = wrapping_add(x, q.a); q = P { a: wrapping_add(q.a, 1), b: !q.b }; }
+fn at(xs: [bool], i: i64) -> bool requires i >= 0 && i < len(xs) { return xs[i]; }
+
+pub fn first(on: bool, k: i64) -> i64 ! alloc {
+    let v: Vec<R> = vec_push::<R>(vec_new::<R>(), R { name: string_from("a"), on: on, n: 7 });
+    return pick(vec_get::<R>(v, 0), k);
+}
+
+pub fn step(x: i64, xs: [bool]) -> i64 {
+    let mut y: i64 = x;
+    let mut q: P = P { a: 3, b: false };
+    bump(inout y, inout q);
+    let mut c: i64 = 0;
+    for i in 0..len(xs) invariant c >= 0 && c <= i {
+        if at(xs, i) { c = c + 1; }
+    }
+    if q.b { return wrapping_add(wrapping_mul(y, 10), c); }
+    return y;
+}

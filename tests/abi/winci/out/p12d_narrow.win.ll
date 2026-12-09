@@ -250,7 +250,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i8 @id_u8__pruv_body(i8 %p.x) alwaysinline {
+define internal i8 @id_u8__pruv_body(i8 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -269,7 +269,7 @@ entry:
   ret i8 %r
 }
 
-define internal i16 @id_u16__pruv_body(i16 %p.x) alwaysinline {
+define internal i16 @id_u16__pruv_body(i16 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -288,7 +288,7 @@ entry:
   ret i16 %r
 }
 
-define internal i32 @id_u32__pruv_body(i32 %p.x) alwaysinline {
+define internal i32 @id_u32__pruv_body(i32 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -307,7 +307,7 @@ entry:
   ret i32 %r
 }
 
-define internal i64 @id_u64__pruv_body(i64 %p.x) alwaysinline {
+define internal i64 @id_u64__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -326,7 +326,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @id_usize__pruv_body(i64 %p.x) alwaysinline {
+define internal i64 @id_usize__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -345,7 +345,7 @@ entry:
   ret i64 %r
 }
 
-define internal i8 @id_i8__pruv_body(i8 %p.x) alwaysinline {
+define internal i8 @id_i8__pruv_body(i8 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -364,7 +364,7 @@ entry:
   ret i8 %r
 }
 
-define internal i16 @id_i16__pruv_body(i16 %p.x) alwaysinline {
+define internal i16 @id_i16__pruv_body(i16 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -383,7 +383,7 @@ entry:
   ret i16 %r
 }
 
-define internal i32 @id_i32__pruv_body(i32 %p.x) alwaysinline {
+define internal i32 @id_i32__pruv_body(i32 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -402,7 +402,7 @@ entry:
   ret i32 %r
 }
 
-define internal i64 @id_isize__pruv_body(i64 %p.x) alwaysinline {
+define internal i64 @id_isize__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -421,14 +421,14 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @positive__pruv_body(i64 %p.x) alwaysinline {
+define internal i64 @positive__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
   ret i64 %p.x
 }
 
-define internal i64 @positive__pruv_entry(i64 %p.x) alwaysinline {
+define internal i64 @positive__pruv_entry(i64 noundef %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -520,7 +520,7 @@ entry:
   ret void
 }
 
-define internal i64 @length__pruv_body(ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) alwaysinline {
+define internal i64 @length__pruv_body(ptr noundef noalias nocapture readonly %p.sid.a, i64 noundef %p.sid.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -551,7 +551,7 @@ len.ok.0:
   ret i64 %r
 }
 
-define internal { ptr, i64, i64 } @units__pruv_body(i8 %p.a, i16 %p.b, i64 %p.c, ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) alwaysinline {
+define internal { ptr, i64, i64 } @units__pruv_body(i8 noundef %p.a, i16 noundef %p.b, i64 noundef %p.c, ptr noundef noalias nocapture readonly %p.sid.a, i64 noundef %p.sid.n) alwaysinline {
 entry:
   %l0.result_buf.a = alloca { ptr, i64, i64 }
   br label %start
@@ -644,7 +644,7 @@ shr.same:
   ret void
 }
 
-define internal i64 @checked_length__pruv_body(ptr noalias nocapture %p.bytes.a, i64 %p.bytes.n, ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) alwaysinline {
+define internal i64 @checked_length__pruv_body(ptr noundef noalias nocapture %p.bytes.a, i64 noundef %p.bytes.n, ptr noundef noalias nocapture readonly %p.sid.a, i64 noundef %p.sid.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -652,7 +652,7 @@ start:
   ret i64 %p.bytes.n
 }
 
-define internal i64 @checked_length__pruv_entry(ptr noalias nocapture %p.bytes.a, i64 %p.bytes.n, ptr noalias nocapture readonly %p.sid.a, i64 %p.sid.n) alwaysinline {
+define internal i64 @checked_length__pruv_entry(ptr noundef noalias nocapture %p.bytes.a, i64 noundef %p.bytes.n, ptr noundef noalias nocapture readonly %p.sid.a, i64 noundef %p.sid.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

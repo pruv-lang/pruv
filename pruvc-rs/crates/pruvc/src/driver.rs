@@ -468,6 +468,8 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
         Kind::Obj => {
             let target = need_target(a)?;
             let (ir, bindings) = generate(a, &prog, g4.as_ref(), plan.as_ref())?;
+            // LGD5-S1: a native object is never an LTO input, so raw and `__typed` entries share one entry body
+            let ir = pruv_core::llvm_inline::one_entry_body(ir);
             // The object is built in a temporary folder and moved to -o only on success (an existing file is not touched on failure)
             let tmp = tempfile::tempdir().map_err(|e| Fail::Internal(format!("tempdir: {e}")))?;
             let obj = tmp.path().join("out.o");

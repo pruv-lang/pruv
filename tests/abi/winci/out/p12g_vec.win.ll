@@ -281,7 +281,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i64 @fold__pruv_body(ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @fold__pruv_body(ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   %l0.s.a = alloca i64
   %l1.__pruv_for_end_4294967299_5.a = alloca i64
@@ -339,7 +339,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @bits__pruv_body(ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @bits__pruv_body(ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   %l0.s.a = alloca i64
   %l1.__pruv_for_end_4294967304_5.a = alloca i64
@@ -411,7 +411,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
+define internal void @keep__pruv_body(ptr noundef %out, ptr noundef noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -448,7 +448,7 @@ entry:
   ret void
 }
 
-define internal i64 @checked__pruv_body(ptr noalias %p.a, ptr noalias %p.b) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noundef noalias %p.a, ptr noundef noalias %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -459,7 +459,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr noalias %p.a, ptr noalias %p.b) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noundef noalias %p.a, ptr noundef noalias %p.b) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -540,7 +540,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @made__pruv_body(ptr %out) alwaysinline {
+define internal void @made__pruv_body(ptr noundef %out) alwaysinline {
 entry:
   %g0 = alloca i64
   %sp1 = alloca { ptr, i64, i64 }
@@ -572,7 +572,7 @@ entry:
   ret void
 }
 
-define internal i64 @sum__pruv_body(ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @sum__pruv_body(ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   %l0.s.a = alloca i64
   %l1.__pruv_for_end_4294967319_5.a = alloca i64
@@ -629,7 +629,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep_bits__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
+define internal void @keep_bits__pruv_body(ptr noundef %out, ptr noundef noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -673,7 +673,7 @@ entry:
   ret void
 }
 
-define internal i64 @checked_bits__pruv_body(ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @checked_bits__pruv_body(ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -683,7 +683,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked_bits__pruv_entry(ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @checked_bits__pruv_entry(ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

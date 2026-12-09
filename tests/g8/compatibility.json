@@ -17,14 +17,14 @@
     "exit": 0,
     "stdout": "{\"ok\": true}\n",
     "stderr": "",
-    "output": "424240e283189313d1cbcf3eed405f7f9ee6dc473a7638e8c00b194ddc2e3a1a",
+    "output": "7bfbe04437aa9734750a81be53296e88081c24ae6ffaf40b9ec096a5de56e920",
     "bindings": "d0eb5a031ea4321bd24638ba93ea259c63d57b284bfcdb8c626ae78ef094b1e1"
   },
   "legacy/llvm/safe": {
     "exit": 0,
     "stdout": "{\"ok\": true}\n",
     "stderr": "",
-    "output": "424240e283189313d1cbcf3eed405f7f9ee6dc473a7638e8c00b194ddc2e3a1a",
+    "output": "7bfbe04437aa9734750a81be53296e88081c24ae6ffaf40b9ec096a5de56e920",
     "bindings": "d0eb5a031ea4321bd24638ba93ea259c63d57b284bfcdb8c626ae78ef094b1e1"
   },
   "modules/rust/default": {
@@ -45,14 +45,14 @@
     "exit": 0,
     "stdout": "{\"ok\": true}\n",
     "stderr": "",
-    "output": "3fd34546f7fbd4789c2f0e7b40bb91e9e283c64c6014e5a4ef81e9b7b3bc0e90",
+    "output": "a33471b2f412d38f3247cbefb433ba7381cc8a76f3f773843537247e6f00a3e1",
     "bindings": "d0eb5a031ea4321bd24638ba93ea259c63d57b284bfcdb8c626ae78ef094b1e1"
   },
   "modules/llvm/safe": {
     "exit": 0,
     "stdout": "{\"ok\": true}\n",
     "stderr": "",
-    "output": "3fd34546f7fbd4789c2f0e7b40bb91e9e283c64c6014e5a4ef81e9b7b3bc0e90",
+    "output": "a33471b2f412d38f3247cbefb433ba7381cc8a76f3f773843537247e6f00a3e1",
     "bindings": "d0eb5a031ea4321bd24638ba93ea259c63d57b284bfcdb8c626ae78ef094b1e1"
   },
   "diagnostic/rust/default": {

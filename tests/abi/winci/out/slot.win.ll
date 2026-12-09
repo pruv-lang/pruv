@@ -148,7 +148,7 @@ c2:
   ret i128 %rr
 }
 
-define internal %pruv_t_Slot @make_slot__pruv_body(i64 %p.x) alwaysinline {
+define internal %pruv_t_Slot @make_slot__pruv_body(i64 noundef %p.x) alwaysinline {
 entry:
   br label %start
 start:
@@ -168,7 +168,7 @@ endif.2:
   ret %pruv_t_Slot %t9
 }
 
-define internal %pruv_t_Slot @make_slot__pruv_entry(i64 %p.x) alwaysinline {
+define internal %pruv_t_Slot @make_slot__pruv_entry(i64 noundef %p.x) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

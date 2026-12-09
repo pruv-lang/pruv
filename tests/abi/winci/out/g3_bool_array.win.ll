@@ -207,7 +207,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i1 @pruv_g3_f_5_first_1_b__pruv_body(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal i1 @pruv_g3_f_5_first_1_b__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -217,7 +217,7 @@ start:
   ret i1 %t3
 }
 
-define internal i1 @pruv_g3_f_5_first_1_b__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) {
+define internal i1 @pruv_g3_f_5_first_1_b__pruv_entry(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -234,7 +234,7 @@ ok.1:
   ret i1 %t3
 }
 
-define internal i1 @first_bool__pruv_body(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal i1 @first_bool__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -242,7 +242,7 @@ start:
   ret i1 %t1
 }
 
-define internal i1 @first_bool__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal i1 @first_bool__pruv_entry(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -286,7 +286,7 @@ len.ok.0:
   ret i64 %rz
 }
 
-define internal { i1, i1 } @head_opt__pruv_body(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal { i1, i1 } @head_opt__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -303,7 +303,7 @@ endif.2:
   ret { i1, i1 } zeroinitializer
 }
 
-define internal { i1, i1 } @head_opt__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal { i1, i1 } @head_opt__pruv_entry(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -354,7 +354,7 @@ len.ok.0:
   ret void
 }
 
-define internal { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_body(i64 %p.n, i1 %p.v) alwaysinline {
+define internal { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_body(i64 noundef %p.n, i1 %p.v) alwaysinline {
 entry:
   %l0.out.a = alloca ptr
   %l0.out.b = alloca i64
@@ -402,7 +402,7 @@ wend.3:
   ret { ptr, i64, i64 } %t21
 }
 
-define internal { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_entry(i64 %p.n, i1 %p.v) {
+define internal { ptr, i64, i64 } @pruv_g3_f_4_fill_1_b__pruv_entry(i64 noundef %p.n, i1 %p.v) {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -425,7 +425,7 @@ ok.3:
   ret { ptr, i64, i64 } %t5
 }
 
-define internal { ptr, i64, i64 } @fill_bool__pruv_body(i64 %p.n, i1 %p.v) alwaysinline {
+define internal { ptr, i64, i64 } @fill_bool__pruv_body(i64 noundef %p.n, i1 %p.v) alwaysinline {
 entry:
   %l0.out.a = alloca ptr
   %l0.out.b = alloca i64
@@ -455,7 +455,7 @@ start:
   ret { ptr, i64, i64 } %t13
 }
 
-define internal { ptr, i64, i64 } @fill_bool__pruv_entry(i64 %p.n, i1 %p.v) alwaysinline {
+define internal { ptr, i64, i64 } @fill_bool__pruv_entry(i64 noundef %p.n, i1 %p.v) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
