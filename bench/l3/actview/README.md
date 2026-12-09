@@ -21,6 +21,12 @@ Pinned Lair commit `dc75b4738`, files `src/remote/phone-shapes.ts`, `src/shared/
 | `app_action_of` carries no `ensures len(result) >= 2` | Not provable through the `Wr` state; see NOTES. |
 | Counts are `usize` | `u32` counts are not available (LMAPWB-G1). Judged inputs stay within 2^53-1. |
 
+## Out of the judged range (hand and Pruv agree; Lair differs)
+
+- A count above `i64::MAX` writes no digits (`string_push_int` takes `i64`; LMAPWD-G2).
+- A text that must be clipped but is longer than 1e6 bytes writes `""` (`cut` domain).
+- `KD-TN1` is also tagged for a lone surrogate that is not cut (the judge normalises with `toWellFormed()`); the judge's `spec` lane is Lair after that normalisation.
+
 ## Known differences
 
 `KD-TN1`: `cut` counts UTF-16 units like Lair, but when the cut falls inside a surrogate pair Lair keeps a lone surrogate (`JSON.stringify` writes it as `\udXXX`) and Pruv writes U+FFFD. The judge's spec lane models Lair, and the cases that hit this are reported as known differences, not failures.

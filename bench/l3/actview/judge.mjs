@@ -94,7 +94,7 @@ const FROMS = {local: 'local', device: 'device'};
 const answeredCase = item => {
   const out = {};
   LAIR.putAnsweredBy(out, item);
-  return shaped(out, `b ${FROMS[item.answeredFrom] ?? '-'} ${OT(item.answeredBy)} ${OT(item.answeredDevice)}`);
+  return shaped(out, `b ${Object.hasOwn(FROMS, item.answeredFrom) ? FROMS[item.answeredFrom] : '-'} ${OT(item.answeredBy)} ${OT(item.answeredDevice)}`);
 };
 
 // ---- random inputs (xorshift, seeded) ----
