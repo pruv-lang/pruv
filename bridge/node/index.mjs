@@ -13,14 +13,27 @@ export const termState = native.termState;
 export const decodeBytes = native.decodeBytes;
 export const looksBinary = native.looksBinary;
 export const zipUncompressedTotal = native.zipUncompressedTotal;
-export const splitText = native.splitText;
+/** Lair splitText (src/documents/chunker.ts): pieces of at most max UTF-16 units. Pruv works on the
+ *  string's UTF-16 units (lone surrogates as they are) and returns unit ranges; slicing here keeps
+ *  the pieces as cheap views of `text`. */
+export function splitText(text, max) {
+  const b = native.splitTextBounds(text, max);
+  const out = [];
+  for (let i = 0; i < b.length; i += 2) out.push(text.slice(b[i], b[i + 1]));
+  return out;
+}
 export const groupTexts = native.groupTexts;
 export const jpegOrientation = native.jpegOrientation;
 export const shrinkPixels = native.shrinkPixels;
 export const numberRanges = native.numberRanges;
 export const csvName = native.csvName;
 export const joinRangeParts = native.joinRangeParts;
-export const cutCell = native.cutCell;
+/** The sheetWindow cell cut (native cutCell). Only the first 201 UTF-16 units decide the result, so only they
+ *  cross into Rust: the cost stays fixed however long the text is. A pair split at unit 200 by the slice
+ *  becomes U+FFFD at unit 200, which the cut drops (unit 200 is past the kept 200 units). */
+export function cutCell(text) {
+  return native.cutCell(typeof text === 'string' ? text.slice(0, 201) : text);
+}
 
 /** The window arithmetic of Lair sheetWindow (src/documents/preview.ts): [row, col, rowCount, colCount] for a
  *  sheet of totalRows x totalCols and request {row, col, rows, cols}; absent or null fields take the defaults
@@ -39,7 +52,12 @@ export const groupedNumber = native.groupedNumber;
 
 /** Lair under (src/documents/archive.ts): path === root, or path starts with root followed by this platform's
  *  separator (just root when it already ends with one). Well-formed strings; lone surrogates become U+FFFD. */
-export const under = native.under;
+/** Lair under (native under). Only the first root.length + 1 units of path decide the answer (equal to root, or
+ *  root then a separator), so only they cross into Rust. A pair split by the slice becomes U+FFFD at unit
+ *  root.length, which is compared only with the separator, as the full pair would be. */
+export function under(path, root) {
+  return native.under(typeof path === 'string' && typeof root === 'string' ? path.slice(0, root.length + 1) : path, root);
+}
 
 /** The cut of Lair capChars (src/documents/extract.ts): capKeep(lens, max) is how many chunks stay when their
  *  character counts (text.length) are added from the front and the first one whose running total goes over
@@ -84,12 +102,18 @@ export const extractVersionOf = native.extractVersionOf;
 
 /** Lair chunkPage (src/documents/chunker.ts): one page's text as { loc: { kind: 'page', page }, text, ocr? } drafts. */
 export function chunkPage(page, text, max, ocr) {
-  return native.chunkPagePieces(page, text, max).map(piece => ({ loc: { kind: 'page', page }, text: piece, ...(ocr ? { ocr } : {}) }));
+  const b = native.chunkPageBounds(page, text, max);
+  const out = [];
+  for (let i = 0; i < b.length; i += 3) out.push({ loc: { kind: 'page', page }, text: text.slice(b[i + 1], b[i + 2]), ...(ocr ? { ocr } : {}) });
+  return out;
 }
 
 /** Lair chunkImage (src/documents/chunker.ts): one OCR image text as { loc: { kind: 'image' }, text, ocr? } drafts. */
 export function chunkImage(text, max, ocr) {
-  return native.chunkImagePieces(text, max).map(piece => ({ loc: { kind: 'image' }, text: piece, ...(ocr ? { ocr } : {}) }));
+  const b = native.chunkImageBounds(text, max);
+  const out = [];
+  for (let i = 0; i < b.length; i += 2) out.push({ loc: { kind: 'image' }, text: text.slice(b[i], b[i + 1]), ...(ocr ? { ocr } : {}) });
+  return out;
 }
 export const imageCountText = native.imageCountText;
 
@@ -130,9 +154,22 @@ export const tomlString = native.tomlString;
  *  kept, everything up to the last `@` before the next whitespace or `/` dropped), from the verified Pruv
  *  strip_user_info (text at most 1e11 UTF-8 bytes, InvalidArg otherwise). */
 export const stripUserInfo = native.stripUserInfo;
-export const validThread = native.validThread;
-export const clipChars = native.clipChars;
-export const alignOffset = native.alignOffset;
+/** Lair validThread (native validThread). A text over 128 units fails the shape, so only the first 129 units
+ *  cross into Rust (a longer text still has 129 units there and fails). */
+export function validThread(text) {
+  return native.validThread(typeof text === 'string' ? text.slice(0, 129) : text);
+}
+/** Lair clipChars (native clipChars). Only the first chars + 1 UTF-16 units decide the cut, so only they cross
+ *  into Rust: the cost follows `chars`, not the text length. A pair split at unit `chars` by the slice becomes
+ *  U+FFFD there, past the cut either way. An invalid `chars` still reaches native validation (InvalidArg). */
+export function clipChars(text, chars) {
+  return native.clipChars(typeof text === 'string' && typeof chars === 'number' ? text.slice(0, chars + 1) : text, chars);
+}
+/** Lair alignOffset (native alignOffset). Only units offset - 1 and offset decide the answer, so only the first
+ *  offset + 1 units cross into Rust; a pair split by the slice at unit `offset` gives offset unchanged, as TS. */
+export function alignOffset(text, offset) {
+  return native.alignOffset(typeof text === 'string' && typeof offset === 'number' ? text.slice(0, offset + 1) : text, offset);
+}
 export const stamp = native.stamp;
 export const oneLine = native.oneLine;
 

@@ -16,10 +16,6 @@ macro_rules! unreachable { ($($t:tt)*) => { core::unreachable!($($t)*) } }
 #[allow(unused_macros)]
 macro_rules! vec { ($($t:tt)*) => { std::vec!($($t)*) } }
 #[allow(dead_code)]
-#[inline(always)]
-fn pruv_str_boundary(a: &str, i: i64) -> bool { i >= 0 && (i as u64) <= (a.len() as u64) && a.is_char_boundary(i as usize) }
-
-#[allow(dead_code)]
 #[cold]
 #[inline(never)]
 fn pruv_ud(what: &str) -> ! { panic!("pruv: requires undefined: {}", what) }
@@ -45,198 +41,79 @@ fn pruv_cdiv(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero i
 #[inline(always)]
 fn pruv_crem(a: i128, b: i128) -> i128 { if b == 0 { pruv_ud("division by zero in %") } if b == -1 { return 0 } a.checked_rem_euclid(b).unwrap_or_else(|| pruv_ud("i128 overflow in %")) }
 
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cidx_str(a: &str, i: i128) -> i128 { if i >= 0 && i < (a.len() as i128) { a.as_bytes()[i as usize] as i128 } else { pruv_ud("array index out of range") } }
-#[allow(dead_code)]
-#[inline(always)]
-fn pruv_cboundary(a: &str, i: i128) -> bool { i >= 0 && i <= (a.len() as i128) && a.is_char_boundary(i as usize) }
-
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-fn pruv_m_f_1_5_is_ws__pruv_body(s: &str, i: i64) -> bool {
-    let b: i64 = ((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64);
-    if (((9i64 <= b) && (b <= 13i64)) || (b == 32i64)) {
+#[inline(always)]
+fn pruv_m_f_1_5_is_ws(c: i64) -> bool {
+    if (((((9i64 <= c) && (c <= 13i64)) || (c == 32i64)) || (c == 160i64)) || (c == 5760i64)) {
         return true;
     }
-    if ((b == 194i64) && ((i + 1i64) < (s.len() as i64))) {
-        return (((unsafe { *s.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64) == 160i64);
+    if ((8192i64 <= c) && (c <= 8202i64)) {
+        return true;
     }
-    if ((i + 2i64) >= (s.len() as i64)) {
-        return false;
-    }
-    let c: i64 = ((unsafe { *s.as_bytes().get_unchecked(((i + 1i64)) as usize) }) as i64);
-    let d: i64 = ((unsafe { *s.as_bytes().get_unchecked(((i + 2i64)) as usize) }) as i64);
-    if (b == 225i64) {
-        return ((c == 154i64) && (d == 128i64));
-    }
-    if ((b == 226i64) && (c == 128i64)) {
-        return (((((128i64 <= d) && (d <= 138i64)) || (d == 168i64)) || (d == 169i64)) || (d == 175i64));
-    }
-    if ((b == 226i64) && (c == 129i64)) {
-        return (d == 159i64);
-    }
-    if (b == 227i64) {
-        return ((c == 128i64) && (d == 128i64));
-    }
-    if (b == 239i64) {
-        return ((c == 187i64) && (d == 191i64));
-    }
-    return false;
+    return ((((((c == 8232i64) || (c == 8233i64)) || (c == 8239i64)) || (c == 8287i64)) || (c == 12288i64)) || (c == 65279i64));
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
-fn pruv_m_f_1_5_width__pruv_body(s: &str, i: i64) -> i64 {
-    if (((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64) >= 240i64) {
-        return 2i64;
+fn pruv_m_f_1_7_last_of__pruv_body(s: &[u16], x: i64, lo: i64, hi: i64) -> i64 {
+    let mut j: i64 = hi;
+    while (j >= lo) {
+        if (((unsafe { *s.get_unchecked((j) as usize) }) as i64) == x) {
+            return j;
+        }
+        j = (j - 1i64);
     }
-    return 1i64;
+    return (-1i64);
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline(always)]
-fn pruv_m_f_1_4_next__pruv_body(s: &str, i: i64) -> i64 {
-    let mut j: i64 = (i + 1i64);
-    while ((j < (s.len() as i64)) && (!pruv_str_boundary(s, j))) {
-        j = (j + 1i64);
+fn split_bounds__pruv_body(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {
+    let mut out: ::std::vec::Vec<i64> = { let pruv_n: i64 = 0i64; let pruv_v: i64 = 0i64; vec![pruv_v; pruv_n as usize] };
+    let mut b: i64 = (s.len() as i64);
+    while ((b > 0i64) && pruv_m_f_1_5_is_ws(((unsafe { *s.get_unchecked(((b - 1i64)) as usize) }) as i64))) {
+        b = (b - 1i64);
     }
-    return j;
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
-fn pruv_m_f_1_4_prev__pruv_body(s: &str, j: i64) -> i64 {
-    let mut i: i64 = (j - 1i64);
-    while ((i > 0i64) && (!pruv_str_boundary(s, i))) {
-        i = (i - 1i64);
+    let mut a: i64 = 0i64;
+    while ((a < b) && pruv_m_f_1_5_is_ws(((unsafe { *s.get_unchecked((a) as usize) }) as i64))) {
+        a = (a + 1i64);
     }
-    return i;
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-fn pruv_m_f_1_10_trim_start__pruv_body(s: &str, a: i64, b: i64) -> i64 {
-    let mut i: i64 = a;
-    while ((i < b) && pruv_m_f_1_5_is_ws__pruv_body(s, i)) {
-        i = pruv_m_f_1_4_next__pruv_body(s, i);
-    }
-    return i;
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-fn pruv_m_f_1_8_trim_end__pruv_body(s: &str, a: i64, b: i64) -> i64 {
-    let mut j: i64 = b;
-    let mut go: i64 = 1i64;
-    while ((go == 1i64) && (j > a)) {
-        let p: i64 = pruv_m_f_1_4_prev__pruv_body(s, j);
-        if pruv_m_f_1_5_is_ws__pruv_body(s, p) {
-            j = p;
+    let lo: i64 = ((max + 1i64) / 2i64);
+    while ((b - a) > max) {
+        let mut c: i64 = max;
+        let nl: i64 = pruv_m_f_1_7_last_of__pruv_body(s, 10i64, (a + lo), (a + max));
+        if (nl >= 0i64) {
+            c = (nl - a);
         } else {
-            go = 0i64;
+            let sp: i64 = pruv_m_f_1_7_last_of__pruv_body(s, 32i64, (a + lo), (a + max));
+            if (sp >= 0i64) {
+                c = (sp - a);
+            }
         }
-    }
-    return j;
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-fn pruv_m_f_1_5_units__pruv_body(s: &str, a: i64, b: i64) -> i64 {
-    let mut i: i64 = a;
-    let mut u: i64 = 0i64;
-    while (i < b) {
-        u = (u + pruv_m_f_1_5_width__pruv_body(s, i));
-        i = pruv_m_f_1_4_next__pruv_body(s, i);
-    }
-    return u;
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
-fn pruv_m_f_1_3_cut__pruv_body(s: &str, a: i64, b: i64, max: i64) -> i64 {
-    let mut i: i64 = a;
-    let mut u: i64 = 0i64;
-    let mut nl: i64 = (-1i64);
-    let mut nlu: i64 = 0i64;
-    let mut sp: i64 = (-1i64);
-    let mut spu: i64 = 0i64;
-    let mut at: i64 = b;
-    let mut go: i64 = 1i64;
-    while ((go == 1i64) && (i < b)) {
-        let c: i64 = ((unsafe { *s.as_bytes().get_unchecked((i) as usize) }) as i64);
-        if ((i > a) && (c == 10i64)) {
-            nl = i;
-            nlu = u;
+        if (((c > 1i64) && (55296i64 <= ((unsafe { *s.get_unchecked((((a + c) - 1i64)) as usize) }) as i64))) && (((unsafe { *s.get_unchecked((((a + c) - 1i64)) as usize) }) as i64) <= 56319i64)) {
+            c = (c - 1i64);
         }
-        if ((i > a) && (c == 32i64)) {
-            sp = i;
-            spu = u;
+        let mut e: i64 = (a + c);
+        while ((e > a) && pruv_m_f_1_5_is_ws(((unsafe { *s.get_unchecked(((e - 1i64)) as usize) }) as i64))) {
+            e = (e - 1i64);
         }
-        let w: i64 = pruv_m_f_1_5_width__pruv_body(s, i);
-        if ((u + w) > max) {
-            at = i;
-            go = 0i64;
-        } else {
-            u = (u + w);
-            i = pruv_m_f_1_4_next__pruv_body(s, i);
-        }
-    }
-    if ((nl >= 0i64) && ((2i64 * nlu) >= max)) {
-        return nl;
-    }
-    if ((sp >= 0i64) && ((2i64 * spu) >= max)) {
-        return sp;
-    }
-    return at;
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline]
-fn pruv_m_f_1_10_split_into__pruv_body(s: &str, max: i64, out: &mut [i64]) -> i64 {
-    let b: i64 = pruv_m_f_1_8_trim_end__pruv_body(s, 0i64, (s.len() as i64));
-    let mut a: i64 = pruv_m_f_1_10_trim_start__pruv_body(s, 0i64, b);
-    let mut rest: i64 = pruv_m_f_1_5_units__pruv_body(s, a, b);
-    let mut k: i64 = 0i64;
-    while ((a < b) && (rest > max)) {
-        let c: i64 = pruv_m_f_1_3_cut__pruv_body(s, a, b, max);
-        let e: i64 = pruv_m_f_1_8_trim_end__pruv_body(s, a, c);
-        if (((2i64 * k) + 1i64) < (out.len() as i64)) {
-            { let pruv_i: i64 = (2i64 * k); let pruv_x: i64 = a; unsafe { *out.get_unchecked_mut(pruv_i as usize) = pruv_x; } }
-            { let pruv_i: i64 = ((2i64 * k) + 1i64); let pruv_x: i64 = e; unsafe { *out.get_unchecked_mut(pruv_i as usize) = pruv_x; } }
-        }
-        k = (k + 1i64);
-        let n: i64 = pruv_m_f_1_10_trim_start__pruv_body(s, c, b);
-        rest = (rest - pruv_m_f_1_5_units__pruv_body(s, a, n));
-        if (rest < 0i64) {
-            rest = 0i64;
+        { if out.len() > (1usize << 40) - 2 { panic!("pruv: arithmetic error: arr_push length exceeds 2^40") } out.extend_from_slice(&[a, e]) };
+        let mut n: i64 = (a + c);
+        while ((n < b) && pruv_m_f_1_5_is_ws(((unsafe { *s.get_unchecked((n) as usize) }) as i64))) {
+            n = (n + 1i64);
         }
         a = n;
     }
     if (a < b) {
-        if (((2i64 * k) + 1i64) < (out.len() as i64)) {
-            { let pruv_i: i64 = (2i64 * k); let pruv_x: i64 = a; unsafe { *out.get_unchecked_mut(pruv_i as usize) = pruv_x; } }
-            { let pruv_i: i64 = ((2i64 * k) + 1i64); let pruv_x: i64 = b; unsafe { *out.get_unchecked_mut(pruv_i as usize) = pruv_x; } }
-        }
-        k = (k + 1i64);
+        { if out.len() > (1usize << 40) - 2 { panic!("pruv: arithmetic error: arr_push length exceeds 2^40") } out.extend_from_slice(&[a, b]) };
     }
-    return k;
-}
-
-#[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
-#[inline(always)]
-fn split_bounds__pruv_body(s: &str, max: i64) -> ::std::vec::Vec<i64> {
-    let mut none: [i64; 0] = { let pruv_v: i64 = 0i64; [pruv_v; 0] };
-    let k: i64 = pruv_m_f_1_10_split_into__pruv_body(s, max, &mut none);
-    let mut out: ::std::vec::Vec<i64> = { let pruv_n: i64 = (2i64 * k); let pruv_v: i64 = 0i64; vec![pruv_v; pruv_n as usize] };
-    let filled: i64 = pruv_m_f_1_10_split_into__pruv_body(s, max, &mut out);
     return out;
 }
 
 #[allow(unused_mut, unused_variables, unused_parens, non_snake_case, non_camel_case_types, dead_code, unreachable_code, unreachable_patterns, unconditional_panic, arithmetic_overflow)]
 #[inline]
-pub fn split_bounds(s: &str, max: i64) -> ::std::vec::Vec<i64> {
-    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (str length)", s) } unreachable!() }
+pub fn split_bounds(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {
+    #[cold] #[inline(never)] fn pruv_len_slow(s: usize) -> ! { if (s as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", s) } unreachable!() }
     if ((s.len() as u64) > (1u64 << 40)) { pruv_len_slow(s.len()) }
     if !(((2i64 <= max) && (max <= 1099511627776i64))) { panic!("{}", "pruv: requires violated: crate::split_bounds: ((2 <= max) && (max <= 1099511627776))"); }
     if !(((s.len() as i128) <= 500000000000i128)) { panic!("{}", "pruv: requires violated: crate::split_bounds: (len(s) <= 500000000000)"); }

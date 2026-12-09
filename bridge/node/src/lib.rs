@@ -6,6 +6,7 @@
 //! Each wrapper checks the Pruv `requires` clause and throws a JS exception
 //! instead of letting the generated code panic.
 
+use napi::bindgen_prelude::Utf16String;
 use napi_derive::napi;
 
 #[path = "../gen/number_ranges_gen.rs"]
@@ -339,20 +340,20 @@ pub fn png_scanlines(
 
 /// Lair splitText: pieces of at most `max` UTF-16 code units, cut at the last newline, else the last
 /// space, at or after max / 2, else at max (never inside a surrogate pair), each trimmed of JS
-/// whitespace. Pruv returns the byte ranges; this slices them. `max` is an integer in 2..=2^40
-/// (TS can loop forever below 2).
-#[napi(js_name = "splitText")]
-pub fn split_text(text: String, max: f64) -> napi::Result<Vec<String>> {
+/// whitespace. The text crosses as its UTF-16 code units (one copy, no UTF-8 transcoding); Pruv returns
+/// the unit ranges [start0, end0, ...] and index.mjs slices the string with them. `max` is an integer
+/// in 2..=2^40 (TS can loop forever below 2).
+#[napi(js_name = "splitTextBounds")]
+pub fn split_text_bounds(text: Utf16String, max: f64) -> napi::Result<Vec<f64>> {
     if !max.is_finite() || max.fract() != 0.0 || !(2.0..=1_099_511_627_776.0).contains(&max) {
         return Err(napi::Error::new(napi::Status::InvalidArg,
             "splitText: max must be an integer in 2..=1099511627776"));
     }
     if text.len() as u64 > 500_000_000_000 {
         return Err(napi::Error::new(napi::Status::InvalidArg,
-            "splitText: text must be at most 500000000000 UTF-8 bytes"));
+            "splitText: text must be at most 500000000000 UTF-16 units"));
     }
-    let r = split_text_gen::split_bounds(&text, max as i64);
-    Ok(r.chunks(2).map(|p| text[p[0] as usize..p[1] as usize].to_string()).collect())
+    Ok(split_text_gen::split_bounds(&text, max as i64).into_iter().map(|x| x as f64).collect())
 }
 
 #[napi(object)]
@@ -729,10 +730,11 @@ pub fn extract_version_of(source_version: String, kind: String, variant: Option<
 }
 
 /// Lair chunkPage (src/documents/chunker.ts) without the draft objects: the splitText pieces of one PDF
-/// page. Pruv returns [page, start, end] records and proves each carries `page`; this slices them.
-/// `page` is a safe integer, `max` an integer in 2..=2^40, text at most 3e11 UTF-8 bytes.
-#[napi(js_name = "chunkPagePieces")]
-pub fn chunk_page_pieces(page: f64, text: String, max: f64) -> napi::Result<Vec<String>> {
+/// page. The text crosses as UTF-16 units; Pruv returns [page, start, end] records (unit ranges) and
+/// proves each carries `page`; index.mjs slices the string. `page` is a safe integer, `max` an integer
+/// in 2..=2^40, text at most 3e11 UTF-16 units.
+#[napi(js_name = "chunkPageBounds")]
+pub fn chunk_page_bounds(page: f64, text: Utf16String, max: f64) -> napi::Result<Vec<f64>> {
     if !page.is_finite() || page.fract() != 0.0 || page.abs() > 9_007_199_254_740_991.0 {
         return Err(napi::Error::new(napi::Status::InvalidArg,
             "chunkPage: page must be an integer in -9007199254740991..=9007199254740991"));
@@ -743,26 +745,25 @@ pub fn chunk_page_pieces(page: f64, text: String, max: f64) -> napi::Result<Vec<
     }
     if text.len() as u64 > 300_000_000_000 {
         return Err(napi::Error::new(napi::Status::InvalidArg,
-            "chunkPage: text must be at most 300000000000 UTF-8 bytes"));
+            "chunkPage: text must be at most 300000000000 UTF-16 units"));
     }
-    let r = chunk_page_gen::chunk_page(page as i64, &text, max as i64);
-    Ok(r.chunks(3).map(|p| text[p[1] as usize..p[2] as usize].to_string()).collect())
+    Ok(chunk_page_gen::chunk_page(page as i64, &text, max as i64).into_iter().map(|x| x as f64).collect())
 }
 
 /// Lair chunkImage (src/documents/chunker.ts) without the draft objects: the splitText pieces of one
-/// OCR image text. `max` is an integer in 2..=2^40, text at most 5e11 UTF-8 bytes.
-#[napi(js_name = "chunkImagePieces")]
-pub fn chunk_image_pieces(text: String, max: f64) -> napi::Result<Vec<String>> {
+/// OCR image text, as unit ranges like splitTextBounds. `max` is an integer in 2..=2^40, text at most
+/// 5e11 UTF-16 units.
+#[napi(js_name = "chunkImageBounds")]
+pub fn chunk_image_bounds(text: Utf16String, max: f64) -> napi::Result<Vec<f64>> {
     if !max.is_finite() || max.fract() != 0.0 || !(2.0..=1_099_511_627_776.0).contains(&max) {
         return Err(napi::Error::new(napi::Status::InvalidArg,
             "chunkImage: max must be an integer in 2..=1099511627776"));
     }
     if text.len() as u64 > 500_000_000_000 {
         return Err(napi::Error::new(napi::Status::InvalidArg,
-            "chunkImage: text must be at most 500000000000 UTF-8 bytes"));
+            "chunkImage: text must be at most 500000000000 UTF-16 units"));
     }
-    let r = chunk_page_gen::chunk_image(&text, max as i64);
-    Ok(r.chunks(2).map(|p| text[p[0] as usize..p[1] as usize].to_string()).collect())
+    Ok(chunk_page_gen::chunk_image(&text, max as i64).into_iter().map(|x| x as f64).collect())
 }
 
 /// Lair csvName: the file name after the last '/' or '\', without its extension; "표" if nothing is left.
