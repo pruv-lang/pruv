@@ -1,0 +1,1269 @@
+// LMAP-VY: Lair 9a9c5b848 src/backend/app-actions.ts RESULT_BYTES (201), shrinkPage (800-824), longValueText (836-844)
+// and src/backend/requests/ai-result.ts AI_RESULT_BYTES (5), largestFit (23-34), isHighSurrogate / isLowSurrogate (36-37),
+// alignOffset (39-41), fitSlice (68-77), ported from hand/pageshrink.rs with the same functions in the same order. The host
+// passes JSON.stringify text; texts are UTF-8 str and every offset is in UTF-16 units, as in JS. Copied unchanged from
+// jsonredact (LMAP-VX): the jsonkeep string writer and member walk, the keyredact search, redactValue. The hand's
+// closures (largestFit's `fits`, fitSlice's `build`) are not allowed in module mode (P13-2, GAPS LMAPVY-G1): the search
+// is a `Search` value its two callers drive, and fit_slice calls the longValueText page writer itself (README).
+mod json;
+mod lex;
+mod parse;
+
+const MAX_TEXT: i64 = 1073741824;
+
+// ---------------------------------------------------------------- jsonredact (LMAP-VX) copy of jsonkeep (LMAP-VP 026d65a7): JSON string writer
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// ---------------------------------------------------------------- keyredact (LMAP-AY): redactProviderKeys
+
+// REDACTED (l27)
+pub fn redacted() -> str ! alloc
+  ensures len(result) == 10
+{
+  return "<redacted>";
+}
+
+// out += t[a..b] (a and b are always char boundaries: the cuts are at ASCII bytes or run ends)
+fn push_span(take out: String, t: str, a: i64, b: i64) -> String ! alloc
+  requires len(out) <= MAX_TEXT * 8
+  ensures len(result) == len(out) || (0 <= a && a <= b && len(result) == len(out) + (b - a))
+  ensures len(result) == len(out) || len(result) <= MAX_TEXT
+{
+  let mut o: String = move out;
+  if 0 <= a && a <= b && b <= len(t) && is_char_boundary(t, a) && is_char_boundary(t, b) && len(o) + (b - a) <= MAX_TEXT {
+    o = string_push_str(move o, subview(t, a, b));
+  }
+  return move o;
+}
+
+// text.indexOf(form, from) over bytes (form not empty)
+fn index_of(text: str, form: str, from: i64) -> i64
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT && 0 <= from && from <= len(text)
+  ensures result == -1 || (from <= result && result + len(form) <= len(text))
+{
+  let first: i64 = form[0];
+  let mut i: i64 = from;
+  while i + len(form) <= len(text)
+    invariant from <= i && i <= len(text)
+    decreases len(text) - i
+  {
+    if text[i] == first {
+      let mut k: i64 = 1;
+      while k < len(form) && text[i + k] == form[k]
+        invariant 1 <= k && k <= len(form)
+        decreases len(form) - k
+      {
+        k = k + 1;
+      }
+      if k == len(form) {
+        return i;
+      }
+    }
+    i = i + 1;
+  }
+  return -1;
+}
+
+// failureTable (l321) over the bytes of the pattern; fail[i] is written in order, so a push per i
+pub fn failure_table(pattern: str) -> Vec<i64> ! alloc
+  requires len(pattern) <= MAX_TEXT
+  ensures len(result) == len(pattern)
+  ensures forall j in 0..len(result): 0 <= result[j] && result[j] <= j
+{
+  let mut fail: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout fail, len(pattern));
+  if len(pattern) > 0 {
+    fail = vec_push::<i64>(move fail, 0);
+  }
+  let mut k: i64 = 0;
+  let mut i: i64 = 1;
+  while i < len(pattern)
+    invariant 1 <= i && i <= len(pattern) || len(pattern) == 0
+    invariant len(pattern) > 0 ==> len(fail) == i
+    invariant len(pattern) == 0 ==> len(fail) == 0
+    invariant 0 <= k && k < i
+    invariant forall j in 0..len(fail): 0 <= fail[j] && fail[j] <= j
+    decreases len(pattern) - i
+  {
+    while k > 0 && pattern[i] != pattern[k]
+      invariant 0 <= k && k < i
+      decreases k
+    {
+      k = vec_get::<i64>(fail, k - 1);
+    }
+    if pattern[i] == pattern[k] {
+      k = k + 1;
+    }
+    fail = vec_push::<i64>(move fail, k);
+    i = i + 1;
+  }
+  return move fail;
+}
+
+// occurrenceRuns (l249): every occurrence (overlapping ones too) of form, touching / overlapping ones merged
+fn occurrence_runs(text: str, form: str) -> Vec<i64> ! alloc
+  requires 0 < len(form) && len(form) <= MAX_TEXT && len(text) <= MAX_TEXT
+  ensures len(result) % 2 == 0
+{
+  let mut runs: Vec<i64> = vec_new::<i64>();
+  let first: i64 = index_of(text, form, 0);
+  if first < 0 {
+    return move runs;
+  }
+  let mut i: i64 = first;
+  let fail: Vec<i64> = failure_table(form);
+  let mut q: i64 = 0;
+  let mut open: bool = false;
+  let mut begin: i64 = 0;
+  let mut end: i64 = 0;
+  while i < len(text)
+    invariant 0 <= i && i <= len(text) && 0 <= q && q < len(form) && q <= i
+    invariant len(runs) % 2 == 0 && len(fail) == len(form)
+    invariant open ==> 0 <= begin && begin < end && end <= i && len(runs) <= 2 * begin
+    invariant !open ==> len(runs) == 0
+    decreases len(text) - i
+  {
+    if q == 0 {
+      let next: i64 = index_of(text, form, i);
+      if next < 0 {
+        break;
+      }
+      i = next;
+    }
+    let c: i64 = text[i];
+    while q > 0 && form[q] != c
+      invariant 0 <= q && q < len(form) && q <= i
+      decreases q
+    {
+      q = vec_get::<i64>(fail, q - 1);
+    }
+    if form[q] == c {
+      q = q + 1;
+    }
+    i = i + 1;
+    if q == len(form) {
+      let start: i64 = i - len(form);
+      if open && end >= start {
+        end = i;
+      } else {
+        if open {
+          runs = vec_push::<i64>(move runs, begin);
+          runs = vec_push::<i64>(move runs, end);
+        }
+        open = true;
+        begin = start;
+        end = i;
+      }
+      q = vec_get::<i64>(fail, q - 1);
+    }
+  }
+  if open {
+    runs = vec_push::<i64>(move runs, begin);
+    runs = vec_push::<i64>(move runs, end);
+  }
+  return move runs;
+}
+
+// mergeRunLists (l277); a and b are even-length start-sorted run lists
+pub fn merge_run_lists(a: Vec<i64>, b: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(a) % 2 == 0 && len(b) % 2 == 0 && len(a) <= MAX_TEXT && len(b) <= MAX_TEXT
+  ensures len(result) % 2 == 0
+  ensures len(a) == 0 && len(b) == 0 ==> len(result) == 0
+{
+  let mut out: Vec<i64> = vec_new::<i64>();
+  let mut x: i64 = 0;
+  let mut y: i64 = 0;
+  let mut open: bool = false;
+  let mut lo: i64 = 0;
+  let mut hi: i64 = 0;
+  while x < len(a) || y < len(b)
+    invariant 0 <= x && x <= len(a) && x % 2 == 0 && 0 <= y && y <= len(b) && y % 2 == 0
+    invariant len(out) % 2 == 0 && open == (x + y > 0)
+    invariant open ==> len(out) + 2 <= x + y
+    invariant !open ==> len(out) == 0
+    decreases len(a) + len(b) - x - y
+  {
+    let mut start: i64 = 0;
+    let mut end: i64 = 0;
+    if y >= len(b) || (x < len(a) && vec_get::<i64>(a, x) <= vec_get::<i64>(b, y)) {
+      start = vec_get::<i64>(a, x);
+      end = vec_get::<i64>(a, x + 1);
+      x = x + 2;
+    } else {
+      start = vec_get::<i64>(b, y);
+      end = vec_get::<i64>(b, y + 1);
+      y = y + 2;
+    }
+    if open && start <= hi {
+      if end > hi {
+        hi = end;
+      }
+    } else {
+      if open {
+        out = vec_push::<i64>(move out, lo);
+        out = vec_push::<i64>(move out, hi);
+      }
+      open = true;
+      lo = start;
+      hi = end;
+    }
+  }
+  if open {
+    out = vec_push::<i64>(move out, lo);
+    out = vec_push::<i64>(move out, hi);
+  }
+  return move out;
+}
+
+// one step of the loop of redactFoundValues (l300..305): a non-empty form's runs merged into runs
+fn form_runs(text: str, form: str, take runs0: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
+  ensures len(result) % 2 == 0
+{
+  let mut runs: Vec<i64> = move runs0;
+  if len(form) > 0 && len(form) <= MAX_TEXT {
+    let next: Vec<i64> = occurrence_runs(text, form);
+    if len(next) > 0 {
+      if len(runs) > 0 && len(runs) <= MAX_TEXT && len(next) <= MAX_TEXT {
+        runs = merge_run_lists(runs, next);
+      } else {
+        runs = move next;
+      }
+    }
+  }
+  return move runs;
+}
+
+// the loop of redactFoundValues (l297): the runs of every form merged into runs
+fn runs_of(text: str, forms: Vec<String>, take runs0: Vec<i64>) -> Vec<i64> ! alloc
+  requires len(text) <= MAX_TEXT && len(runs0) % 2 == 0
+  ensures len(result) % 2 == 0
+{
+  let mut runs: Vec<i64> = move runs0;
+  let mut k: i64 = 0;
+  while k < len(forms)
+    invariant 0 <= k && k <= len(forms) && len(runs) % 2 == 0
+    decreases len(forms) - k
+  {
+    runs = form_runs(text, vec_get::<String>(forms, k), move runs);
+    k = k + 1;
+  }
+  return move runs;
+}
+
+// replaceRuns (l310)
+fn replace_runs(text: str, runs: Vec<i64>, mark: str) -> String ! alloc
+{
+  let mut out: String = string_with_capacity(len(text));
+  let mut last: i64 = 0;
+  let mut k: i64 = 0;
+  while k + 1 < len(runs)
+    invariant 0 <= k && k <= len(runs) && len(out) <= MAX_TEXT
+    decreases len(runs) - k
+  {
+    out = push_span(move out, text, last, vec_get::<i64>(runs, k));
+    if len(out) + len(mark) <= MAX_TEXT {
+      out = string_push_str(move out, mark);
+    }
+    last = vec_get::<i64>(runs, k + 1);
+    k = k + 2;
+  }
+  return push_span(move out, text, last, len(text));
+}
+
+// redactProviderKeys (l239): keys = everKeys, escaped = everKeysEscaped
+pub fn redact_provider_keys(text: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(text) <= MAX_TEXT
+{
+  if len(keys) == 0 || len(text) == 0 {
+    return string_from(text);
+  }
+  let runs: Vec<i64> = runs_of(text, keys, vec_new::<i64>());
+  let all: Vec<i64> = runs_of(text, escaped, move runs);
+  if len(all) == 0 {
+    return string_from(text);
+  }
+  let mark: str = redacted();
+  return replace_runs(text, all, mark);
+}
+
+// ---------------------------------------------------------------- jsonredact (LMAP-VX): string tokens, redactValue
+
+// The tape span s..e of a string or key token is a quoted token of `text` on char boundaries (always true for a parsed
+// str; the tape carries no byte facts, LMAPVP-G2). Pruv only: hand slices the borrowed `Node::raw`.
+fn quoted_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1))
+  ensures result ==> (is_char_boundary(text, e - 1) && is_char_boundary(text, e))
+{
+  return s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1) && is_char_boundary(text, e - 1)
+    && is_char_boundary(text, e);
+}
+
+// The tape span s..e of any token is on char boundaries of `text` (Pruv only, as quoted_ok).
+fn token_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (is_char_boundary(text, s) && is_char_boundary(text, e))
+{
+  return is_char_boundary(text, s) && is_char_boundary(text, e);
+}
+
+// pkgs/access members_end / member_at / member_next, kept here as in jsonkeep (LMAP-VP): pkgs/access pulls pkgs/jstr.
+fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && member_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn member_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> (doc.tape[6 * j] == 7 && doc.tape[6 * j + 4] == id);
+}
+fn member_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+  ensures j < result && result <= stop && member_at(doc, id, result, stop)
+  ensures j + 1 < len(doc.tape) / 6 && doc.tape[6 * j] == 7 && doc.tape[6 * (j + 1) + 4] == id && doc.tape[6 * (j + 1)] != 7
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * (j + 1) + 3];
+}
+
+// The array walk of the same tape facts: element `j` of array `id` is a child of `id`, the next one starts after its
+// subtree (hand: `Node::next`).
+fn elements_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 5
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && child_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn child_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> doc.tape[6 * j + 4] == id;
+}
+fn element_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+  ensures j < result && result <= stop && child_at(doc, id, result, stop)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * j + 3];
+}
+
+// The token body holds an escape, so it must be decoded before a text test.
+fn has_escape(body: str) -> bool
+{
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= k && k <= len(body)
+    decreases len(body) - k
+  {
+    if body[k] == 92 { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// The value of one hex digit byte, -1 when it is none (hand: `char::to_digit(16)`).
+fn hex_value(c: i64) -> i64
+  ensures -1 <= result && result <= 15
+{
+  if c >= 48 && c <= 57 { return c - 48; }
+  if c >= 97 && c <= 102 { return c - 87; }
+  if c >= 65 && c <= 70 { return c - 55; }
+  return -1;
+}
+
+// The value of the four hex digits at b[at..at + 4], -1 when there are none (hand: `Option<u32>`).
+fn hex4(b: str, at: i64) -> i64
+  requires 0 <= at && at <= len(b)
+  ensures -1 <= result && result <= 65535
+{
+  if at + 4 > len(b) { return -1; }
+  let d0: i64 = hex_value(b[at]);
+  let d1: i64 = hex_value(b[at + 1]);
+  let d2: i64 = hex_value(b[at + 2]);
+  let d3: i64 = hex_value(b[at + 3]);
+  if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 { return -1; }
+  return d0 * 4096 + d1 * 256 + d2 * 16 + d3;
+}
+
+// JSON.parse of a string token body with an escape: runs copied whole, escapes decoded; a surrogate pair is joined,
+// a lone surrogate (outside the domain, README KD-4) becomes U+FFFD. The decoded text is never longer than the body.
+fn decode(body: str) -> String ! alloc
+  requires len(body) <= 16777216
+  ensures len(result) <= len(body)
+{
+  let mut out: String = string_with_capacity(len(body));
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= run && run <= k && k <= len(body) && len(out) <= run
+    decreases len(body) - k
+  {
+    if body[k] != 92 {
+      k = k + 1;
+      continue;
+    }
+    if is_char_boundary(body, run) && is_char_boundary(body, k) {
+      out = string_push_str(move out, subview(body, run, k));
+    }
+    if k + 1 >= len(body) { return move out; }
+    let e: i64 = body[k + 1];
+    if e == 117 {
+      let hi: i64 = hex4(body, k + 2);
+      if hi < 0 { return move out; }
+      k = k + 6;
+      let mut cp: i64 = hi;
+      if hi >= 55296 && hi < 56320 && k + 1 < len(body) && body[k] == 92 && body[k + 1] == 117 {
+        let lo: i64 = hex4(body, k + 2);
+        if lo >= 56320 && lo < 57344 {
+          cp = 65536 + (hi - 55296) * 1024 + (lo - 56320);
+          k = k + 6;
+        }
+      }
+      if cp >= 55296 && cp < 57344 { cp = 65533; }
+      out = string_push_char(move out, cp);
+    } else {
+      let mut c: i64 = e;
+      if e == 98 { c = 8; }
+      else if e == 102 { c = 12; }
+      else if e == 110 { c = 10; }
+      else if e == 114 { c = 13; }
+      else if e == 116 { c = 9; }
+      out = string_push_char(move out, c);
+      k = k + 2;
+    }
+    run = k;
+  }
+  if is_char_boundary(body, run) {
+    out = string_push_str(move out, subview(body, run, len(body)));
+  }
+  return move out;
+}
+
+// Appends JSON.stringify(text): the quotes and the escaped body. The 2^40 check is Pruv only (push_escaped's proof
+// bound; the output of a 16 MiB input stays far below it).
+fn push_quoted(take out: String, text: str) -> String ! alloc
+{
+  let mut s: String = move out;
+  if len(s) + 6 * len(text) + 10 > 1099511627776 { return move s; }
+  s = string_push_str(move s, "\"");
+  s = push_escaped(move s, text);
+  s = string_push_str(move s, "\"");
+  return move s;
+}
+
+// Appends JSON.stringify(redact(text)) for the string token body `body` (decoded first when it holds an escape).
+fn push_redacted(take out: String, body: str, keys: Vec<String>, escaped: Vec<String>) -> String ! alloc
+  requires len(body) <= 16777216
+{
+  if has_escape(body) {
+    let dec: String = decode(body);
+    let red: String = redact_provider_keys(dec, keys, escaped);
+    return push_quoted(move out, red);
+  }
+  let red: String = redact_provider_keys(body, keys, escaped);
+  return push_quoted(move out, red);
+}
+
+// redactValue(value, redact, depth, redactKeys) written to `out` for tape record `id`.
+fn redact_node(take out0: String, text: str, doc: crate::json::JsonDocument, id: i64, keys: Vec<String>, escaped: Vec<String>,
+               redact_keys: bool, depth: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
+  requires 0 <= id && id < len(doc.tape) / 6 && 0 <= depth && depth <= 65
+  decreases 65 - depth
+{
+  let mut out: String = move out0;
+  if depth > 64 {
+    if len(out) + 5 <= 1099511627776 { out = string_push_str(move out, "\"…\""); }
+    return move out;
+  }
+  let kind: i64 = doc.tape[6 * id];
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  if kind == 4 {
+    if quoted_ok(text, s, e) { out = push_redacted(move out, subview(text, s + 1, e - 1), keys, escaped); }
+    return move out;
+  }
+  if kind == 5 {
+    let stop: i64 = elements_end(doc, id);
+    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "["); }
+    let mut j: i64 = id + 1;
+    while j < stop
+      invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+      invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+      decreases stop - j
+    {
+      if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
+      let next: i64 = element_next(doc, id, j, stop);
+      out = redact_node(move out, text, doc, j, keys, escaped, redact_keys, depth + 1);
+      j = next;
+    }
+    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "]"); }
+    return move out;
+  }
+  if kind == 6 {
+    let stop: i64 = members_end(doc, id);
+    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "{"); }
+    let mut j: i64 = id + 1;
+    while j < stop
+      invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+      invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+      decreases stop - j
+    {
+      if j > id + 1 { if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ","); } }
+      let next: i64 = member_next(doc, id, j, stop);
+      let ks: i64 = doc.tape[6 * j + 1];
+      let ke: i64 = doc.tape[6 * j + 2];
+      if redact_keys {
+        if quoted_ok(text, ks, ke) { out = push_redacted(move out, subview(text, ks + 1, ke - 1), keys, escaped); }
+      } else if token_ok(text, ks, ke) {
+        if len(out) + (ke - ks) <= 1099511627776 { out = string_push_str(move out, subview(text, ks, ke)); }
+      }
+      if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, ":"); }
+      out = redact_node(move out, text, doc, j + 1, keys, escaped, redact_keys, depth + 1);
+      j = next;
+    }
+    if len(out) + 1 <= 1099511627776 { out = string_push_str(move out, "}"); }
+    return move out;
+  }
+  if token_ok(text, s, e) { if len(out) + (e - s) <= 1099511627776 { out = string_push_str(move out, subview(text, s, e)); } }
+  return move out;
+}
+
+// JSON.stringify(redactValue(JSON.parse(text), redactProviderKeys, 0, redactKeys)) with everKeys = keys,
+// everKeysEscaped = escaped; None when the text is past the pkgs/json limits (README KD-3).
+pub fn redact_value(text: str, keys: Vec<String>, escaped: Vec<String>, redact_keys: bool) -> Option<String> ! alloc
+{
+  if len(text) > 16777216 { return None; }
+  match crate::parse::parse_json(str_bytes(text)) {
+    crate::json::JsonParse::Failed(e) => { return None; }
+    crate::json::JsonParse::Parsed(doc) => {
+      let out: String = string_with_capacity(len(text));
+      return Some(redact_node(move out, text, doc, 0, keys, escaped, redact_keys, 0));
+    }
+  }
+}
+
+
+// ---------------------------------------------------------------- new: ai-result fit helpers
+
+const AI_RESULT_BYTES: i64 = 3000;
+const STR_CAP: i64 = 1099511627776;
+
+// Appends t when the 2^40 String bound allows it (Pruv only: the proof bound of string_push_str; never reached).
+fn put(take out: String, t: str) -> String ! alloc
+{
+  let mut s: String = move out;
+  if len(s) + len(t) <= STR_CAP { s = string_push_str(move s, t); }
+  return move s;
+}
+
+// Appends the decimal text of x (as put).
+fn put_int(take out: String, x: i64) -> String ! alloc
+{
+  let mut s: String = move out;
+  if len(s) + 20 <= STR_CAP { s = string_push_int(move s, x); }
+  return move s;
+}
+
+// largestFit(max, fits, min) as a search its caller drives (hand: `largest_fit` with a `fits` closure; closures are
+// P13-2 in module mode, GAPS LMAPVY-G1): the caller tests `probe` and passes the answer to search_step until `done`;
+// the answer is then `low`. The probes are the hand's and JS's (max first, then ceil((low + high) / 2)), so a
+// non-monotone `fits` answers the same.
+struct Search { low: i64, high: i64, probe: i64, max: i64, first: i64, done: bool }
+
+pred fn search_ok(s: Search) -> bool {
+  return s.max <= 1099511627776 && 1 <= s.low && s.low <= s.max && s.high < s.max && s.low - 1 <= s.high && 1 <= s.probe && s.probe <= s.max
+    && (s.first == 0 || s.first == 1)
+    && (s.first == 1 ==> (s.high == s.max - 1 && s.probe == s.max && !s.done))
+    && ((s.first == 0 && !s.done) ==> (s.low < s.probe && s.probe <= s.high));
+}
+
+fn search_start(max: i64, min: i64) -> Search
+  requires 1 <= min && min <= max && max <= 1099511627776
+  ensures search_ok(result) && !result.done && result.max == max
+{
+  return Search { low: min, high: max - 1, probe: max, max: max, first: 1, done: false };
+}
+
+fn search_step(s: Search, ok: bool) -> Search
+  requires search_ok(s) && !s.done
+  ensures search_ok(result) && result.max == s.max
+  ensures 2 * (result.high - result.low) + result.first < 2 * (s.high - s.low) + s.first
+{
+  let mut low: i64 = s.low;
+  let mut high: i64 = s.high;
+  if s.first == 1 {
+    if ok { return Search { low: s.max, high: s.high, probe: s.max, max: s.max, first: 0, done: true }; }
+  } else if ok {
+    low = s.probe;
+  } else {
+    high = s.probe - 1;
+  }
+  if low < high {
+    return Search { low: low, high: high, probe: (low + high + 1) / 2, max: s.max, first: 0, done: false };
+  }
+  return Search { low: low, high: high, probe: low, max: s.max, first: 0, done: true };
+}
+
+// text.length: the UTF-16 units of text (a char from U+10000 counts two).
+fn units(text: str) -> i64
+  ensures 0 <= result && result <= 2 * len(text)
+{
+  let mut n: i64 = 0;
+  for c in text.chars()
+    invariant 0 <= n && n <= 2 * index(c)
+  {
+    n = n + 1;
+    if c >= '\u{10000}' { n = n + 1; }
+  }
+  return n;
+}
+
+// The byte position `count` UTF-16 units after the char boundary `at`, and whether the cut falls inside a surrogate
+// pair (the position is then that 4-byte char's start). `at` off a boundary (never: callers pass cut positions) cuts
+// nothing.
+struct Cut { pos: i64, inside: bool }
+
+fn unit_cut(text: str, at: i64, count: i64) -> Cut
+  requires 0 <= at && at <= len(text) && 0 <= count
+  ensures at <= result.pos && result.pos <= len(text)
+  ensures result.inside ==> result.pos + 4 <= len(text)
+{
+  if !is_char_boundary(text, at) { return Cut { pos: at, inside: false }; }
+  let r: Cut = cut_from(subview(text, at, len(text)), count);
+  return Cut { pos: at + r.pos, inside: r.inside };
+}
+
+// unit_cut over the rest of the text from `at` (hand: `text[at..].chars()`); the position is relative to `rest`.
+fn cut_from(rest: str, count: i64) -> Cut
+  requires 0 <= count
+  ensures 0 <= result.pos && result.pos <= len(rest)
+  ensures result.inside ==> result.pos + 4 <= len(rest)
+{
+  let mut pos: i64 = 0;
+  let mut left: i64 = count;
+  for c in rest.chars()
+    invariant 0 <= left && pos == index(c)
+  {
+    if left == 0 { break; }
+    let mut u: i64 = 1;
+    if c >= '\u{10000}' { u = 2; }
+    if u > left {
+      if pos + 4 <= len(rest) { return Cut { pos: pos, inside: true }; }
+      return Cut { pos: pos, inside: false };
+    }
+    left = left - u;
+    if c < '\u{80}' { pos = pos + 1; } else if c < '\u{800}' { pos = pos + 2; } else if c < '\u{10000}' { pos = pos + 3; } else { pos = pos + 4; }
+  }
+  return Cut { pos: pos, inside: false };
+}
+
+// The high surrogate of the 4-byte char at byte `at`.
+fn high_surrogate(text: str, at: i64) -> i64
+  requires 0 <= at && at + 4 <= len(text)
+{
+  let cp: i64 = (text[at] % 8) * 262144 + (text[at + 1] % 64) * 4096 + (text[at + 2] % 64) * 64 + text[at + 3] % 64;
+  if cp < 65536 { return 55296; }
+  return 55296 + (cp - 65536) / 1024;
+}
+
+// alignOffset(text, offset) with its byte position: an offset inside a surrogate pair moves one unit back.
+struct At { offset: i64, pos: i64 }
+
+fn align_offset(text: str, offset: i64) -> At
+  requires 0 <= offset
+  ensures 0 <= result.offset && result.offset <= offset && 0 <= result.pos && result.pos <= len(text)
+{
+  let cut: Cut = unit_cut(text, 0, offset);
+  if cut.inside && offset > 0 { return At { offset: offset - 1, pos: cut.pos }; }
+  return At { offset: offset, pos: cut.pos };
+}
+
+// fitSlice(text, offset, build) for longValueText's build (hand: a `build` closure, LMAPVY-G1): the end (in units) and
+// the body's end byte `cut` (body = text[at..cut]; hand returns the `&str`, K07) of the longest slice from `offset`
+// (byte `at`) whose text_page fits AI_RESULT_BYTES. A probe body cut inside a pair carries the lone high surrogate
+// (JS writes it `\udxxx`); the result never ends inside a pair.
+struct Slice { end: i64, cut: i64 }
+
+fn fit_slice(shown: str, doc: crate::json::JsonDocument, result: i64, field: i64, text: str, offset: i64, at: i64,
+             total: i64) -> Slice ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(shown) && len(shown) <= 16777216
+  requires 0 <= result && result < len(doc.tape) / 6 && doc.tape[6 * result] == 6
+  requires 0 <= offset && offset <= total && total <= 2 * len(text) && 0 <= at && at <= len(text) && len(text) <= 16777216
+  ensures at <= result.cut && result.cut <= len(text)
+{
+  if offset >= total { return Slice { end: total, cut: at }; }
+  let mut most: i64 = total - offset;
+  if most > AI_RESULT_BYTES { most = AI_RESULT_BYTES; }
+  let mut s: Search = search_start(most, 1);
+  while !s.done
+    invariant search_ok(s) && s.max == most
+    decreases 2 * (s.high - s.low) + s.first + 2
+  {
+    let cut: Cut = unit_cut(text, at, s.probe);
+    let mut lone: i64 = -1;
+    if cut.inside { lone = high_surrogate(text, cut.pos); }
+    let page: String = text_page(shown, doc, result, field, offset, offset + s.probe, total, text, at, cut.pos, lone);
+    s = search_step(s, len(page) <= AI_RESULT_BYTES);
+  }
+  let size: i64 = s.low;
+  let mut end: i64 = offset + size;
+  let cut: Cut = unit_cut(text, at, size);
+  let mut pos: i64 = cut.pos;
+  if cut.inside {
+    if end - 1 > offset { end = end - 1; } else { end = end + 1; pos = pos + 4; }
+  }
+  return Slice { end: end, cut: pos };
+}
+
+// ---------------------------------------------------------------- new: shrinkPage, longValueText
+
+const RESULT_BYTES: i64 = 4096;
+const SAFE_MAX: i64 = 9007199254740991;
+
+// The key token s..e of `text` names `name` (decoded first when it holds an escape).
+fn key_is(text: str, s: i64, e: i64, name: str) -> bool ! alloc
+  requires 0 <= s && s <= e && e <= len(text) && len(text) <= 16777216
+{
+  if !quoted_ok(text, s, e) { return false; }
+  return name_is(subview(text, s + 1, e - 1), name);
+}
+
+// The key token body `body` decodes to `name`.
+fn name_is(body: str, name: str) -> bool ! alloc
+  requires len(body) <= 16777216
+{
+  if has_escape(body) {
+    let dec: String = decode(body);
+    return string_eq(dec, name);
+  }
+  return string_eq(body, name);
+}
+
+// The value record of member `name` of the object record `id`, -1 when there is none.
+fn member(text: str, doc: crate::json::JsonDocument, id: i64, name: str) -> i64 ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
+  requires 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+  ensures result == -1 || (id < result && result < len(doc.tape) / 6 && doc.tape[6 * result] != 7)
+{
+  let stop: i64 = members_end(doc, id);
+  let mut j: i64 = id + 1;
+  while j < stop
+    invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = member_next(doc, id, j, stop);
+    if key_is(text, doc.tape[6 * j + 1], doc.tape[6 * j + 2], name) { return j + 1; }
+    j = next;
+  }
+  return -1;
+}
+
+// Number.isSafeInteger(value) of the canonical number record `id`: its value when it is one.
+fn safe_int(text: str, doc: crate::json::JsonDocument, id: i64) -> Option<i64>
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text)
+  requires 0 <= id && id < len(doc.tape) / 6
+{
+  if doc.tape[6 * id] != 3 { return None; }
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  if s < 0 || e > len(text) || s >= e { return None; }
+  let mut k: i64 = s;
+  let mut neg: bool = false;
+  if text[k] == 45 { neg = true; k = k + 1; }
+  if k >= e || e - k > 16 { return None; }
+  let mut v: i64 = 0;
+  while k < e
+    invariant s <= k && k <= e && e <= len(text) && 0 <= v && v < 10000000000000000
+    decreases e - k
+  {
+    let c: i64 = text[k];
+    if c < 48 || c > 57 { return None; }
+    if v >= 1000000000000000 { return None; }
+    v = v * 10 + (c - 48);
+    k = k + 1;
+  }
+  if v > SAFE_MAX { return None; }
+  if neg { return Some(0 - v); }
+  return Some(v);
+}
+
+// JSON.stringify(page) with page = { ...holder, [carrier]: slice(0, count), nextOffset: next, more: true } for the
+// object record `holder` (the carrier is the member whose key record is `carrier`; `more` only when it is a boolean).
+fn push_page(take out0: String, text: str, doc: crate::json::JsonDocument, holder: i64, carrier: i64, count: i64,
+             next: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
+  requires 0 <= holder && holder < len(doc.tape) / 6 && doc.tape[6 * holder] == 6
+{
+  let mut out: String = put(move out0, "{");
+  let mut seen_next: bool = false;
+  let stop: i64 = members_end(doc, holder);
+  let mut j: i64 = holder + 1;
+  while j < stop
+    invariant 0 <= holder && holder < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * holder + 3] && doc.tape[6 * holder] == 6 && member_at(doc, holder, j, stop)
+    decreases stop - j
+  {
+    if j > holder + 1 { out = put(move out, ","); }
+    let next_j: i64 = member_next(doc, holder, j, stop);
+    let ks: i64 = doc.tape[6 * j + 1];
+    let ke: i64 = doc.tape[6 * j + 2];
+    if token_ok(text, ks, ke) { out = put(move out, subview(text, ks, ke)); }
+    out = put(move out, ":");
+    let v: i64 = j + 1;
+    let vk: i64 = doc.tape[6 * v];
+    let vs: i64 = doc.tape[6 * v + 1];
+    let ve: i64 = doc.tape[6 * v + 2];
+    if key_is(text, ks, ke, "nextOffset") {
+      seen_next = true;
+      out = put_int(move out, next);
+    } else if j == carrier {
+      out = put(move out, "[");
+      if vk == 5 {
+        let estop: i64 = elements_end(doc, v);
+        let mut k: i64 = v + 1;
+        let mut i: i64 = 0;
+        while k < estop && i < count
+          invariant 0 <= v && v < k && k <= estop && estop <= len(doc.tape) / 6 && 0 <= i
+          invariant estop == doc.tape[6 * v + 3] && doc.tape[6 * v] == 5 && child_at(doc, v, k, estop)
+          decreases estop - k
+        {
+          if i > 0 { out = put(move out, ","); }
+          let kn: i64 = element_next(doc, v, k, estop);
+          let es: i64 = doc.tape[6 * k + 1];
+          let ee: i64 = doc.tape[6 * k + 2];
+          if token_ok(text, es, ee) { out = put(move out, subview(text, es, ee)); }
+          k = kn;
+          i = i + 1;
+        }
+      }
+      out = put(move out, "]");
+    } else if (vk == 1 || vk == 2) && key_is(text, ks, ke, "more") {
+      out = put(move out, "true");
+    } else if token_ok(text, vs, ve) {
+      out = put(move out, subview(text, vs, ve));
+    }
+    j = next_j;
+  }
+  if !seen_next {
+    out = put(move out, ",\"nextOffset\":");
+    out = put_int(move out, next);
+  }
+  return put(move out, "}");
+}
+
+// JSON.stringify({ ok: true, outcome, result: whole }) before redaction (`outcome` empty: undefined), `whole` the page
+// or, on the screen channel, the reply with its `data` member (value record `holder`) replaced by the page.
+fn page_text(reply: str, doc: crate::json::JsonDocument, screen: bool, outcome: str, holder: i64, carrier: i64,
+             count: i64, next: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(reply) && len(reply) <= 16777216
+  requires 0 <= holder && holder < len(doc.tape) / 6 && doc.tape[6 * holder] == 6 && len(doc.tape) / 6 >= 1
+  requires len(outcome) <= 16777216
+{
+  let mut out: String = string_with_capacity(len(reply) + len(outcome) + 48);
+  out = put(move out, "{\"ok\":true");
+  if len(outcome) > 0 {
+    out = put(move out, ",\"outcome\":");
+    out = put(move out, outcome);
+  }
+  out = put(move out, ",\"result\":");
+  if screen && doc.tape[0] == 6 {
+    out = put(move out, "{");
+    let stop: i64 = members_end(doc, 0);
+    let mut j: i64 = 1;
+    while j < stop
+      invariant 0 < j && j <= stop && stop <= len(doc.tape) / 6
+      invariant stop == doc.tape[3] && doc.tape[0] == 6 && member_at(doc, 0, j, stop)
+      decreases stop - j
+    {
+      if j > 1 { out = put(move out, ","); }
+      let next_j: i64 = member_next(doc, 0, j, stop);
+      let ks: i64 = doc.tape[6 * j + 1];
+      let ke: i64 = doc.tape[6 * j + 2];
+      if token_ok(reply, ks, ke) { out = put(move out, subview(reply, ks, ke)); }
+      out = put(move out, ":");
+      let vs: i64 = doc.tape[6 * (j + 1) + 1];
+      let ve: i64 = doc.tape[6 * (j + 1) + 2];
+      if j + 1 == holder {
+        out = push_page(move out, reply, doc, holder, carrier, count, next);
+      } else if token_ok(reply, vs, ve) {
+        out = put(move out, subview(reply, vs, ve));
+      }
+      j = next_j;
+    }
+    out = put(move out, "}");
+  } else {
+    out = push_page(move out, reply, doc, holder, carrier, count, next);
+  }
+  return put(move out, "}");
+}
+
+// The redacted page of `count` carrier items and its fit: redact_value of page_text (hand: shrinkPage's `build`).
+fn page_shown(reply: str, doc: crate::json::JsonDocument, screen: bool, outcome: str, holder: i64, carrier: i64,
+              count: i64, next: i64, keys: Vec<String>, escaped: Vec<String>) -> Option<String> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(reply) && len(reply) <= 16777216
+  requires 0 <= holder && holder < len(doc.tape) / 6 && doc.tape[6 * holder] == 6 && len(doc.tape) / 6 >= 1
+  requires len(outcome) <= 16777216
+{
+  let text: String = page_text(reply, doc, screen, outcome, holder, carrier, count, next);
+  return redact_value(text, keys, escaped, true);
+}
+
+fn shrink_doc(reply: str, doc: crate::json::JsonDocument, screen: bool, args_offset: Option<i64>, outcome: str,
+              keys: Vec<String>, escaped: Vec<String>) -> Option<String> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(reply) && len(reply) <= 16777216
+  requires len(outcome) <= 16777216
+{
+  if len(doc.tape) / 6 < 1 || doc.tape[0] != 6 { return None; }
+  let mut holder: i64 = 0;
+  if screen {
+    holder = member(reply, doc, 0, "data");
+    if holder < 0 { return None; }
+    if doc.tape[6 * holder] != 6 { return None; }
+  }
+  let mut start: i64 = 0;
+  let mut have_start: bool = false;
+  let off: i64 = member(reply, doc, holder, "offset");
+  if off >= 0 {
+    match safe_int(reply, doc, off) {
+      Some(v) => { start = v; have_start = true; }
+      None => {}
+    }
+  }
+  if !have_start {
+    match args_offset {
+      Some(v) => { if v >= 0 - SAFE_MAX && v <= SAFE_MAX { start = v; } }
+      None => {}
+    }
+  }
+  let mut end: i64 = 0;
+  let mut have_end: bool = false;
+  let nx: i64 = member(reply, doc, holder, "nextOffset");
+  if nx >= 0 {
+    match safe_int(reply, doc, nx) {
+      Some(v) => { end = v; have_end = true; }
+      None => {}
+    }
+  }
+  if !have_end {
+    let tt: i64 = member(reply, doc, holder, "total");
+    if tt >= 0 {
+      match safe_int(reply, doc, tt) {
+        Some(v) => { end = v; have_end = true; }
+        None => {}
+      }
+    }
+  }
+  if !have_end { return None; }
+  if start < 0 - SAFE_MAX || start > SAFE_MAX || end < 0 - SAFE_MAX || end > SAFE_MAX { return None; }
+  let want: i64 = end - start;
+  if want < 2 { return None; }
+  let mut carrier: i64 = -1;
+  let mut found: i64 = 0;
+  let stop: i64 = members_end(doc, holder);
+  let mut j: i64 = holder + 1;
+  while j < stop
+    invariant 0 <= holder && holder < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * holder + 3] && doc.tape[6 * holder] == 6 && member_at(doc, holder, j, stop)
+    decreases stop - j
+  {
+    let next_j: i64 = member_next(doc, holder, j, stop);
+    if doc.tape[6 * (j + 1)] == 5 && doc.tape[6 * (j + 1) + 5] == want {
+      carrier = j;
+      if found < 2 { found = found + 1; }
+    }
+    j = next_j;
+  }
+  if found != 1 { return None; }
+  if want > len(reply) { return None; }
+  let mut s: Search = search_start(want - 1, 1);
+  while !s.done
+    invariant search_ok(s) && s.max == want - 1
+    decreases 2 * (s.high - s.low) + s.first + 2
+  {
+    let mut ok: bool = false;
+    match page_shown(reply, doc, screen, outcome, holder, carrier, s.probe, start + s.probe, keys, escaped) {
+      Some(t) => { ok = len(t) <= RESULT_BYTES; }
+      None => {}
+    }
+    s = search_step(s, ok);
+  }
+  let count: i64 = s.low;
+  match page_shown(reply, doc, screen, outcome, holder, carrier, count, start + count, keys, escaped) {
+    Some(t) => {
+      if len(t) <= RESULT_BYTES { return Some(t); }
+      return None;
+    }
+    None => { return None; }
+  }
+}
+
+// shrinkPage(replyResult, screen, args, outcome, redactProviderKeys) as the JSON.stringify text of its `shown` (None
+// for undefined). `reply` is JSON.stringify(replyResult) (empty: undefined), `args_offset` is args.offset when it is a
+// safe integer, `outcome` is JSON.stringify(outcome) (empty: undefined).
+pub fn shrink_page(reply: str, screen: bool, args_offset: Option<i64>, outcome: str, keys: Vec<String>,
+                   escaped: Vec<String>) -> Option<String> ! alloc
+{
+  if len(reply) > 16777216 || len(outcome) > 16777216 { return None; }
+  match crate::parse::parse_json(str_bytes(reply)) {
+    crate::json::JsonParse::Failed(e) => { return None; }
+    crate::json::JsonParse::Parsed(doc) => { return shrink_doc(reply, doc, screen, args_offset, outcome, keys, escaped); }
+  }
+}
+
+// Appends JSON.stringify(body) for body = text[at..cut] that may end in the lone high surrogate `lone` (-1: none).
+fn push_body(take out0: String, text: str, at: i64, cut: i64, lone: i64) -> String ! alloc
+  requires 0 <= at && at <= cut && cut <= len(text)
+{
+  let mut out: String = move out0;
+  if len(out) + 6 * (cut - at) + 20 > STR_CAP { return move out; }
+  out = string_push_str(move out, "\"");
+  if is_char_boundary(text, at) && is_char_boundary(text, cut) { out = push_escaped(move out, subview(text, at, cut)); }
+  if lone >= 0 {
+    out = put(move out, "\\u");
+    if len(out) + 16 <= STR_CAP {
+      out = string_push_char(move out, hex_digit(u8((lone / 4096) % 16)));
+      out = string_push_char(move out, hex_digit(u8((lone / 256) % 16)));
+      out = string_push_char(move out, hex_digit(u8((lone / 16) % 16)));
+      out = string_push_char(move out, hex_digit(u8(lone % 16)));
+    }
+  }
+  return put(move out, "\"");
+}
+
+// JSON.stringify({ ...head, offset, end, textTotal, nextOffset (end < total), text: body }) for the members of the
+// object record `result` but the one whose key record is `field`: the named members are replaced where they stand (an
+// old nextOffset stays when end == total), the missing ones are added in that order.
+fn push_text_page(take out0: String, shown: str, doc: crate::json::JsonDocument, result: i64, field: i64, from: i64,
+                  end: i64, total: i64, text: str, at: i64, cut: i64, lone: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(shown) && len(shown) <= 16777216
+  requires 0 <= result && result < len(doc.tape) / 6 && doc.tape[6 * result] == 6
+  requires 0 <= at && at <= cut && cut <= len(text)
+{
+  let mut out: String = put(move out0, "{");
+  let mut first: bool = true;
+  let mut seen_offset: bool = false;
+  let mut seen_end: bool = false;
+  let mut seen_total: bool = false;
+  let mut seen_next: bool = false;
+  let mut seen_text: bool = false;
+  let stop: i64 = members_end(doc, result);
+  let mut j: i64 = result + 1;
+  while j < stop
+    invariant 0 <= result && result < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * result + 3] && doc.tape[6 * result] == 6 && member_at(doc, result, j, stop)
+    decreases stop - j
+  {
+    let next_j: i64 = member_next(doc, result, j, stop);
+    if j != field {
+      if !first { out = put(move out, ","); }
+      first = false;
+      let ks: i64 = doc.tape[6 * j + 1];
+      let ke: i64 = doc.tape[6 * j + 2];
+      let vs: i64 = doc.tape[6 * (j + 1) + 1];
+      let ve: i64 = doc.tape[6 * (j + 1) + 2];
+      if token_ok(shown, ks, ke) { out = put(move out, subview(shown, ks, ke)); }
+      out = put(move out, ":");
+      if key_is(shown, ks, ke, "offset") {
+        seen_offset = true;
+        out = put_int(move out, from);
+      } else if key_is(shown, ks, ke, "end") {
+        seen_end = true;
+        out = put_int(move out, end);
+      } else if key_is(shown, ks, ke, "textTotal") {
+        seen_total = true;
+        out = put_int(move out, total);
+      } else if key_is(shown, ks, ke, "nextOffset") {
+        seen_next = true;
+        if end < total { out = put_int(move out, end); }
+        else if token_ok(shown, vs, ve) { out = put(move out, subview(shown, vs, ve)); }
+      } else if key_is(shown, ks, ke, "text") {
+        seen_text = true;
+        out = push_body(move out, text, at, cut, lone);
+      } else if token_ok(shown, vs, ve) {
+        out = put(move out, subview(shown, vs, ve));
+      }
+    }
+    j = next_j;
+  }
+  if !seen_offset {
+    if !first { out = put(move out, ","); }
+    first = false;
+    out = put(move out, "\"offset\":");
+    out = put_int(move out, from);
+  }
+  if !seen_end {
+    if !first { out = put(move out, ","); }
+    first = false;
+    out = put(move out, "\"end\":");
+    out = put_int(move out, end);
+  }
+  if !seen_total {
+    if !first { out = put(move out, ","); }
+    first = false;
+    out = put(move out, "\"textTotal\":");
+    out = put_int(move out, total);
+  }
+  if !seen_next && end < total {
+    if !first { out = put(move out, ","); }
+    first = false;
+    out = put(move out, "\"nextOffset\":");
+    out = put_int(move out, end);
+  }
+  if !seen_text {
+    if !first { out = put(move out, ","); }
+    out = put(move out, "\"text\":");
+    out = push_body(move out, text, at, cut, lone);
+  }
+  return put(move out, "}");
+}
+
+// JSON.stringify(build(body, end)) of longValueText: `shown` with its `result` member (value record `result`) replaced
+// by push_text_page (hand: longValueText's `build` closure).
+fn text_page(shown: str, doc: crate::json::JsonDocument, result: i64, field: i64, from: i64, end: i64, total: i64,
+             text: str, at: i64, cut: i64, lone: i64) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(shown) && len(shown) <= 16777216
+  requires 0 <= result && result < len(doc.tape) / 6 && doc.tape[6 * result] == 6
+  requires 0 <= at && at <= cut && cut <= len(text)
+{
+  let mut cap: i64 = len(shown);
+  if cap > 2 * AI_RESULT_BYTES { cap = 2 * AI_RESULT_BYTES; }
+  let mut out: String = string_with_capacity(cap + 64);
+  out = put(move out, "{");
+  if len(doc.tape) / 6 >= 1 && doc.tape[0] == 6 {
+    let stop: i64 = members_end(doc, 0);
+    let mut j: i64 = 1;
+    while j < stop
+      invariant 0 < j && j <= stop && stop <= len(doc.tape) / 6
+      invariant stop == doc.tape[3] && doc.tape[0] == 6 && member_at(doc, 0, j, stop)
+      decreases stop - j
+    {
+      if j > 1 { out = put(move out, ","); }
+      let next_j: i64 = member_next(doc, 0, j, stop);
+      let ks: i64 = doc.tape[6 * j + 1];
+      let ke: i64 = doc.tape[6 * j + 2];
+      if token_ok(shown, ks, ke) { out = put(move out, subview(shown, ks, ke)); }
+      out = put(move out, ":");
+      let vs: i64 = doc.tape[6 * (j + 1) + 1];
+      let ve: i64 = doc.tape[6 * (j + 1) + 2];
+      if j + 1 == result {
+        out = push_text_page(move out, shown, doc, result, field, from, end, total, text, at, cut, lone);
+      } else if token_ok(shown, vs, ve) {
+        out = put(move out, subview(shown, vs, ve));
+      }
+      j = next_j;
+    }
+  }
+  return put(move out, "}");
+}
+
+// The longValueText answer for the long value's text `text` (the decoded string or the value's JSON text).
+fn long_page(shown: str, doc: crate::json::JsonDocument, result: i64, field: i64, text: str, offset: Option<i64>)
+  -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(shown) && len(shown) <= 16777216
+  requires 0 <= result && result < len(doc.tape) / 6 && doc.tape[6 * result] == 6
+  requires len(text) <= 16777216
+{
+  let total: i64 = units(text);
+  let mut asked: i64 = 0;
+  match offset {
+    Some(o) => { if o > 0 { asked = o; if asked > total { asked = total; } } }
+    None => {}
+  }
+  let at: At = align_offset(text, asked);
+  let sl: Slice = fit_slice(shown, doc, result, field, text, at.offset, at.pos, total);
+  return text_page(shown, doc, result, field, at.offset, sl.end, total, text, at.pos, sl.cut, -1);
+}
+
+// long_page for a string long value with token body `body` (decoded first when it holds an escape).
+fn long_string(shown: str, doc: crate::json::JsonDocument, result: i64, field: i64, body: str, offset: Option<i64>)
+  -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(shown) && len(shown) <= 16777216
+  requires 0 <= result && result < len(doc.tape) / 6 && doc.tape[6 * result] == 6
+  requires len(body) <= 16777216
+{
+  if has_escape(body) {
+    let dec: String = decode(body);
+    return long_page(shown, doc, result, field, dec, offset);
+  }
+  return long_page(shown, doc, result, field, body, offset);
+}
+
+fn long_doc(shown: str, doc: crate::json::JsonDocument, offset: Option<i64>, key: str) -> Option<String> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(shown) && len(shown) <= 16777216
+{
+  if len(doc.tape) / 6 < 1 || doc.tape[0] != 6 { return None; }
+  let result: i64 = member(shown, doc, 0, "result");
+  if result < 0 { return None; }
+  if doc.tape[6 * result] != 6 { return None; }
+  let v: i64 = member(shown, doc, result, key);
+  if v < 0 { return None; }
+  let vs: i64 = doc.tape[6 * v + 1];
+  let ve: i64 = doc.tape[6 * v + 2];
+  if doc.tape[6 * v] == 4 {
+    if !quoted_ok(shown, vs, ve) { return None; }
+    return Some(long_string(shown, doc, result, v - 1, subview(shown, vs + 1, ve - 1), offset));
+  }
+  if !token_ok(shown, vs, ve) { return None; }
+  return Some(long_page(shown, doc, result, v - 1, subview(shown, vs, ve), offset));
+}
+
+// longValueText(shown, offset, key): `shown` is JSON.stringify(shown), `offset` the offset argument when it is a safe
+// integer. None when shown.result is not an object or has no member `key`.
+pub fn long_value_text(shown: str, offset: Option<i64>, key: str) -> Option<String> ! alloc
+{
+  if len(shown) > 16777216 { return None; }
+  match crate::parse::parse_json(str_bytes(shown)) {
+    crate::json::JsonParse::Failed(e) => { return None; }
+    crate::json::JsonParse::Parsed(doc) => { return long_doc(shown, doc, offset, key); }
+  }
+}
