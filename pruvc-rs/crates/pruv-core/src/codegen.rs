@@ -3891,7 +3891,8 @@ impl<'a> Gen<'a> {
                             _ => format!("&({})[..]", self.carr(v)?),
                         });
                     }
-                    let call = format!("{}({})", self.callee(n), xs.join(", "));
+                    // GAPFIX-14b3 audit: `self::` so a parameter named like F does not shadow the fn item
+            let call = format!("self::{}({})", self.callee(n), xs.join(", "));
                     return Ok(if f.ret == "bool" { call } else { format!("(({}) as i128)", call) });
                 }
                 if f64_method(n, &[]).is_some() {

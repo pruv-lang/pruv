@@ -545,7 +545,7 @@ struct Checker {
     /// R-6-2h (GAPFIX-14b S5): functions a contract applies as their ensures-symbol (loop or recursive bodies)
     x_sym: HashSet<String>,
     /// R-6-2h: (caller, F, line, col) of each ensures-symbol application
-    x_sym_apps: Vec<(String, String, i64, i64)>,
+    x_sym_apps: Vec<(String, String, i64, i64, HashSet<String>)>,
     /// R-6-2h: off while x_auto builds code-call facts, so an ensures symbol never makes an unrelated caller's fact
     x_sym_off: bool,
     /// R-6-2h: one graph over code calls (trusted ones too), contract expansions and ensures-symbol applications
@@ -2069,8 +2069,26 @@ impl Checker {
         if self.x_sym_apps.is_empty() {
             return Ok(());
         }
+        // GAPFIX-14b3 audit: a generic trait call reaches its stub; the stub reaches every impl of that method
+        let last = |n: &str| n.rsplit("::").next().unwrap_or(n).to_string();
+        let mut stub_edges: Vec<(String, String)> = Vec::new();
+        for st in prog.functions.iter() {
+            let Some((tr, m)) = crate::traits::stub_parts(&st.name) else { continue };
+            for (itr, ty, _, _) in &prog.traits.impls {
+                if last(itr) != last(tr) {
+                    continue;
+                }
+                let ty = last(ty);
+                let want = [format!("{ty}__{m}"), format!("{ty}__pruv_tc_{}__{m}", last(tr))];
+                for f in prog.functions.iter() {
+                    if want.contains(&last(&f.name)) {
+                        stub_edges.push((st.name.clone(), f.name.clone()));
+                    }
+                }
+            }
+        }
         let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
-        for (a, b) in &self.x_edges {
+        for (a, b) in self.x_edges.iter().chain(&stub_edges) {
             adj.entry(a.as_str()).or_default().push(b.as_str());
         }
         let trusted: HashSet<&str> = prog.functions.iter().filter(|f| f.trusted()).map(|f| f.name.as_str()).collect();
@@ -2087,7 +2105,17 @@ impl Checker {
             seen
         };
         let mut applied: HashSet<String> = HashSet::new();
-        for (caller, n, line, col) in &self.x_sym_apps {
+        let reqs: HashMap<&str, &Vec<Expr>> = prog.functions.iter().map(|f| (f.name.as_str(), &f.requires)).collect();
+        for (caller, n, line, col, names) in &self.x_sym_apps {
+            // GAPFIX-14b3 audit: the run-time requires copy F's requires with the arguments in place, so an argument
+            // must not use a name that F's requires binds
+            for req in reqs.get(n.as_str()).into_iter().flat_map(|v| v.iter()) {
+                if let Some((var, kind)) = x_opq_captured(req, names, &self.x_memo) {
+                    return Err(terr(*line, *col, "call_in_contract",
+                        format!("function {} cannot be applied in a contract: an argument uses the name {} that its requires binds in {}", n, var, kind),
+                        format!("rename {} in the argument or in the requires of {}", var, n)));
+                }
+            }
             let r = reach(n);
             if r.contains(caller) {
                 return Err(terr(*line, *col, "call_in_contract",
@@ -11607,10 +11635,23 @@ impl Checker {
                 return Ok(substitute(&f.ret, &m));
             }
             if self.x_sym.contains(&n) && !self.x_sym_off {
+                // GAPFIX-14b3 audit: the argument names go to x_sym_check (run-time requires copy F's requires
+                // with the arguments in place)
+                let mut names = HashSet::new();
+                for arg in &e.args {
+                    x_names(arg, &mut names);
+                }
                 // R-6-2h (GAPFIX-14b S5): a loop or recursive function without effects is applied as its
                 // ensures-symbol; its requires and parameter ranges are the application's contract domain
                 self.x_edge(&n);
-                self.x_sym_apps.push((self.cur_name.clone(), n.clone(), line, col));
+                // GAPFIX-14b3 audit: a template being built (x_busy) is memoized and reused by later callers, so the
+                // application is also recorded against each function whose body is being expanded
+                let mut busy: Vec<String> = self.x_busy.iter().cloned().collect();
+                busy.sort();
+                for b in busy {
+                    self.x_sym_apps.push((b, n.clone(), line, col, names.clone()));
+                }
+                self.x_sym_apps.push((self.cur_name.clone(), n.clone(), line, col, names));
                 e.opaque_c = true;
                 e.ens_c = true;
                 return Ok(substitute(&f.ret, &m));
@@ -12289,10 +12330,9 @@ fn x_sym_runtime(c: &Call, f: &Function, args: &[Expr]) -> Expr {
     let bin = |op: &str, l: Expr, r: Expr, ty: &str| Expr::Binary(Binary { line, col, op: op.into(), left: Box::new(l), right: Box::new(r), ty: Some(ty.into()) });
     let mut guard: Vec<Expr> = Vec::new();
     for (p, a) in f.params.iter().zip(args) {
+        // GAPFIX-14b3 audit: every integer argument is range-checked (a quantifier binder of the parameter's type
+        // ranges over i128 at run time)
         let Some(w) = crate::intwidth::of(&p.ty) else { continue };
-        if matches!(a, Expr::Var(v) if v.ty.as_deref() == Some(p.ty.as_str())) {
-            continue;
-        }
         guard.push(bin("<=", int(w.min.to_string()), a.clone(), "bool"));
         guard.push(bin("<=", a.clone(), int(w.max.to_string()), "bool"));
     }
@@ -12318,6 +12358,42 @@ fn x_sym_runtime(c: &Call, f: &Function, args: &[Expr]) -> Expr {
 
 type InlineDefs = HashMap<String, (Vec<String>, Option<Expr>, Option<Function>)>;
 
+/// GAPFIX-14b3 audit: an opaque call left in a run-time guard (an opaque pred has no template) calls the function
+fn x_plain_calls(e: &mut Expr) {
+    match e {
+        Expr::Call(x) => {
+            x.opaque_c = false;
+            x.args.iter_mut().for_each(x_plain_calls);
+        }
+        Expr::InoutArg(x) => x_plain_calls(&mut x.expr),
+        Expr::Unary(x) => x_plain_calls(&mut x.operand),
+        Expr::Binary(x) => {
+            x_plain_calls(&mut x.left);
+            x_plain_calls(&mut x.right);
+        }
+        Expr::Index(x) => {
+            x_plain_calls(&mut x.array);
+            x_plain_calls(&mut x.index);
+        }
+        Expr::Ctor(x) => {
+            if let Some(a) = x.arg.as_mut() {
+                x_plain_calls(a);
+            }
+        }
+        Expr::Quant(x) => {
+            x_plain_calls(&mut x.lo);
+            x_plain_calls(&mut x.hi);
+            x_plain_calls(&mut x.body);
+        }
+        Expr::StructLit(x) => x.fields.iter_mut().for_each(|f| x_plain_calls(&mut f.value)),
+        Expr::EnumCtor(x) => x.args.iter_mut().for_each(x_plain_calls),
+        Expr::FieldAccess(x) => x_plain_calls(&mut x.base),
+        Expr::IsVariant(x) => x_plain_calls(&mut x.value),
+        Expr::VariantField(x) => x_plain_calls(&mut x.value),
+        Expr::Spent(_) | Expr::Move(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) => {}
+    }
+}
+
 fn opaque_inline_bodies(prog: &mut Program) {
     let defs: InlineDefs = prog
         .functions
@@ -12335,6 +12411,15 @@ fn opaque_inline_bodies(prog: &mut Program) {
                         ex(a, d);
                     }
                     *e = x_sym_runtime(c, f, &args);
+                    // GAPFIX-14b3 audit: F's copied requires may apply opaque preds or other ensures symbols; they
+                    // need the same rewrite (their own guards, inlined bodies)
+                    if let Expr::Call(vc) = e {
+                        if vc.args.len() == 3 {
+                            ex(&mut vc.args[0], d);
+                            // an opaque pred without a template stays a plain call of the function
+                            x_plain_calls(&mut vc.args[0]);
+                        }
+                    }
                     return;
                 }
                 if let Some((pn, Some(tpl), _)) = d.get(&c.name) {

@@ -585,6 +585,10 @@ must_reject|tests/must_reject/g14a_mr1_field_view_write_live.pruv	1 case: obl=0 
 must_reject|tests/must_reject/g14a_mr2_elem_field_view_push_live.pruv	1 case: obl=0 1	default=d57b16ff6f3e
 must_reject|tests/must_reject/g14a_mr3_push_self_field.pruv	1 case: obl=0 1	default=5df563229afd
 must_reject|tests/must_reject/g14b2_1d_enum_ctor_size.pruv	1 case: obl=0 1	default=e2c085491a2b
+must_reject|tests/must_reject/g14b3_sym_arg_captured.pruv	1 case: obl=0 1	default=b46316776374
+must_reject|tests/must_reject/g14b3_sym_memo_cycle.pruv	1 case: obl=0 1	default=841eefd10e07
+must_reject|tests/must_reject/g14b3_sym_trait_cycle.pruv	1 case: obl=0 1	default=f6a110923946
+must_reject|tests/must_reject/g14b3_sym_trait_trusted.pruv	1 case: obl=0 1	default=cbbdd8db3bfd
 must_reject|tests/must_reject/g14b_1f_cast_unbounded.pruv	1 case: obl=2 1	default=80bd41fb2d77
 must_reject|tests/must_reject/g14b_5_loop_fn_arg_range.pruv	1 case: obl=4 1	default=ce5fcd6820a0
 must_reject|tests/must_reject/g14b_5_loop_fn_assert_cycle.pruv	1 case: obl=0 1	default=36f6d85f11a9
@@ -2478,6 +2482,7 @@ runtime|tests/runtime/g14a_2b_entry_u16_view.pruv	1 case: obl=2 1	default=14059d
 runtime|tests/runtime/g14a_2c_entry_ref_record.pruv	1 case: obl=6 1	default=f3c5944592eb
 runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: obl=47 1	default=7b5bf23e3329
 runtime|tests/runtime/g14b2_rt_some_val_byte_msg.pruv	1 case: obl=5 1	default=e142f0733a74
+runtime|tests/runtime/g14b3_rt_audit_sym_guards.pruv	1 case: obl=35 1	default=78030d22d38e
 runtime|tests/runtime/g14b3_rt_cost_ref_param.pruv	1 case: obl=3 1	default=c0d97bb6fcbb
 runtime|tests/runtime/g14b_rt_callee_requires.pruv	1 case: obl=2 1	default=8d8a380ddb93
 runtime|tests/runtime/g14b_rt_contract_calls.pruv	1 case: obl=21 1	default=f558eace456c
