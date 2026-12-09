@@ -91,9 +91,19 @@ compiler's exit code is returned and the bridge must not be built.
 ## Build and test
 
 ```
-node bridge/node/build.mjs   # cargo build --release, copies to bridge/node/pruv_bridge.node
+node bridge/node/build.mjs   # cargo build --release, copies to pruv_bridge-<platform>-<arch>.node and pruv_bridge.node
 node bridge/node/test.mjs [--cases N] [--seed S]
+electron bridge/node/electron_test.mjs [--cases N] [--seed S]   # same test in the Electron main process
 ```
+
+`index.mjs` loads `pruv_bridge-<process.platform>-<process.arch>.node` first, then `pruv_bridge.node`, and throws an
+error naming both when neither exists. The module uses Node-API (napi4), so one build per OS/arch loads in both Node
+and Electron without a rebuild.
+
+The `node-bridge` workflow builds darwin-arm64, darwin-x64, win32-x64, win32-arm64, linux-x64 (glibc) and
+linux-arm64 (glibc) on native runners, runs `test.mjs` under Node 22 and `electron_test.mjs` under Lair's Electron
+version (Linux under `xvfb-run --no-sandbox`), and uploads each module as the artifact `pruv_bridge-<tag>.node`.
+Run it on any branch with `gh workflow run node-bridge.yml --ref <branch>`.
 
 `CARGO_TARGET_DIR` is respected. The test compares the native functions with
 independent JS oracles (must be 0 mismatches) and reports, informationally,

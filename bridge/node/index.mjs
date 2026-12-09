@@ -3,7 +3,22 @@ import { crc32, deflateSync } from 'node:zlib';
 import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 const require = createRequire(import.meta.url);
-const native = require('./pruv_bridge.node');
+// Prebuilt per-platform module first (CI artifact pruv_bridge-<platform>-<arch>.node, also written by build.mjs),
+// then a local pruv_bridge.node from an older build.mjs.
+const native = loadNative();
+function loadNative() {
+  const tag = `${process.platform}-${process.arch}`;
+  const names = [`./pruv_bridge-${tag}.node`, './pruv_bridge.node'];
+  for (const name of names) {
+    try {
+      return require(name);
+    } catch (e) {
+      if (e.code !== 'MODULE_NOT_FOUND' || !String(e.message).includes(name.slice(2))) throw e;
+    }
+  }
+  throw new Error(`pruv bridge: no native module for ${tag}; looked for ${names.join(', ')} next to index.mjs. ` +
+    `Build one with node bridge/node/build.mjs or download the pruv_bridge-${tag}.node CI artifact.`);
+}
 export const clipBytes = native.clipBytes;
 export const hostWithin = native.hostWithin;
 export const versionAtLeast = native.versionAtLeast;
