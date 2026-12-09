@@ -1,0 +1,239 @@
+// LMAP-VO: colorOf (:278-280), roleOf (:283-290), needEdit (:292-297), the peerOf same-source check (:300-308),
+// nameOf (:310-313), nameWire (:316-320), peersOf (:323-328), behind (:566-571) and the scopeRole cache decision
+// (:737-755) of Lair b62841135 src/backend/coedit.ts. Same structure as hand/coedpeer.rs. Host keeps: sha256 (passes
+// the first digest byte), Date.now, deps.scope / deps.projectRegistered answers, the peers / scope cache Maps,
+// WireError text, lastSeen.
+
+pub enum Kind { Owner, Participant }
+pub enum Role { Owner, Editor, Viewer }
+pub enum Access { Editor, Viewer }
+pub enum Actor { Owner(key: String, place: String, read_only: bool), Participant(key: String, person_id: String, name: String) }
+// GAP LMAPPLAN108-G1: `Option<Wire>` with `OwnerAt(place: String)` is refused (type_argument); the key is a fieldless
+// enum and `place` is a separate field that is empty unless the key is OwnerAt (harness converts to hand's Wire).
+pub enum WireKey { Owner, OwnerWindow, OwnerAt }
+pub struct Wire { key: WireKey, place: String }
+pub struct Peer { client_id: String, actor: Actor, hash0: u8, role: Role, anchor: Option<usize>, head: Option<usize>, version: Option<usize> }
+// GAP LMAPPLAN108-G1 (as Wire): `name_i18n` is the struct Wire, not hand's payload enum.
+pub struct PeerOut { client_id: String, name: String, name_i18n: Option<Wire>, role: Role, color: u8, anchor: Option<usize>, head: Option<usize>, version: Option<usize> }
+pub struct Scope { owner: bool, role: Option<Access> }
+pub enum Refuse { SharedProjectOnly, ViewOnlyDevice, NoEditPermission, MixedLineEndings }
+pub struct RoleOf { role: Role, can_edit: bool }
+pub enum Behind { Updates(from: usize), Same, Reset }
+pub enum ScopeStep { NotShared, Lookup, Hit, Fetch, Stale, Retry, Store }
+
+// shared/comments-types.ts:19 COEDIT_COLORS = 8; coedit.ts:23 SCOPE_CACHE_MS = 3000; :751 prune over 500 entries.
+fn coedit_colors() -> u8 ensures result == 8 { return 8; }
+fn scope_cache_ms() -> i64 ensures result == 3000 { return 3000; }
+fn scope_cache_max() -> usize ensures result == 500 { return 500; }
+
+fn kind_of(actor: Actor) -> Kind {
+  match actor {
+    Actor::Owner(key, place, read_only) => { return Kind::Owner; }
+    Actor::Participant(key, person_id, name) => { return Kind::Participant; }
+  }
+}
+
+pub fn color_of(kind: Kind, hash0: u8) -> u8
+  ensures kind == Kind::Owner ==> result == 0
+  ensures kind == Kind::Participant ==> result >= 1 && result <= 7
+{
+  match kind {
+    Kind::Owner => { return 0; }
+    Kind::Participant => { return hash0 % (coedit_colors() - 1) + 1; }
+  }
+}
+
+pub fn role_of(registered: bool, actor: Actor, scope: Scope) -> Result<RoleOf, Refuse>
+  ensures !registered ==> !is_ok(result)
+{
+  if !registered {
+    return Err(Refuse::SharedProjectOnly);
+  }
+  if scope.owner {
+    let mut read_only: bool = false;
+    match actor {
+      Actor::Owner(key, place, ro) => { read_only = ro; }
+      Actor::Participant(key, person_id, name) => { }
+    }
+    return Ok(RoleOf { role: Role::Owner, can_edit: !read_only });
+  }
+  match scope.role {
+    None => { return Err(Refuse::SharedProjectOnly); }
+    Some(a) => {
+      if a == Access::Editor {
+        return Ok(RoleOf { role: Role::Editor, can_edit: true });
+      }
+      return Ok(RoleOf { role: Role::Viewer, can_edit: false });
+    }
+  }
+}
+
+pub fn need_edit(registered: bool, actor: Actor, scope: Scope, mixed: bool) -> Result<Role, Refuse>
+  ensures !registered ==> !is_ok(result)
+{
+  let got: Result<RoleOf, Refuse> = role_of(registered, actor, scope);
+  match got {
+    Err(e) => { return Err(e); }
+    Ok(r) => {
+      if !r.can_edit {
+        match actor {
+          Actor::Owner(key, place, read_only) => { return Err(Refuse::ViewOnlyDevice); }
+          Actor::Participant(key, person_id, name) => { return Err(Refuse::NoEditPermission); }
+        }
+      }
+      if mixed {
+        return Err(Refuse::MixedLineEndings);
+      }
+      return Ok(r.role);
+    }
+  }
+}
+
+pub fn same_peer(peer: Actor, actor: Actor) -> bool {
+  match peer {
+    Actor::Owner(a, pa, ra) => {
+      match actor {
+        Actor::Owner(b, pb, rb) => { return string_eq(a, b); }
+        Actor::Participant(b, q, nb) => { return false; }
+      }
+    }
+    Actor::Participant(a, p, na) => {
+      match actor {
+        Actor::Owner(b, pb, rb) => { return false; }
+        Actor::Participant(b, q, nb) => { return string_eq(a, b) && string_eq(p, q); }
+      }
+    }
+  }
+}
+
+pub fn name_of(actor: Actor, for_participants: bool) -> String ! alloc {
+  match actor {
+    Actor::Participant(key, person_id, name) => { return string_from(name); }
+    Actor::Owner(key, place, read_only) => {
+      if for_participants {
+        return string_from("소유자");
+      }
+      // GAP LMAPTO-G3 (2^40 text cap): a guard the hand push does not need; no str reaches it.
+      if len(place) > 1099511627000 {
+        return string_from("소유자");
+      }
+      let prefix: str = "소유자 · ";
+      let mut out: String = string_with_capacity(len(prefix) + len(place));
+      out = string_push_str(move out, prefix);
+      out = string_push_str(move out, place);
+      return move out;
+    }
+  }
+}
+
+pub fn name_wire(actor: Actor, for_participants: bool) -> Option<Wire> ! alloc {
+  match actor {
+    Actor::Participant(key, person_id, name) => { return None; }
+    Actor::Owner(key, place, read_only) => {
+      if for_participants {
+        return Some(Wire { key: WireKey::Owner, place: string_from("") });
+      }
+      if string_eq(key, "window") {
+        return Some(Wire { key: WireKey::OwnerWindow, place: string_from("") });
+      } else {
+        return Some(Wire { key: WireKey::OwnerAt, place: string_from(place) });
+      }
+    }
+  }
+}
+
+pub fn peers_of(peers: Vec<Peer>, for_participants: bool) -> Vec<PeerOut> ! alloc
+  ensures len(result) == len(peers)
+{
+  let n: usize = usize(len(peers));
+  let mut out: Vec<PeerOut> = vec_new::<PeerOut>();
+  vec_reserve::<PeerOut>(inout out, i64(n));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(peers)) && len(out) == i64(i)
+    decreases n - i
+  {
+    let peer: ref Peer = vec_get::<Peer>(peers, i);
+    out = vec_push::<PeerOut>(move out, PeerOut { client_id: string_from(peer.client_id), name: name_of(peer.actor, for_participants),
+      name_i18n: name_wire(peer.actor, for_participants), role: peer.role, color: color_of(kind_of(peer.actor), peer.hash0),
+      anchor: peer.anchor, head: peer.head, version: peer.version });
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn behind(version: usize, buf_version: usize, history_base: usize) -> Behind
+  ensures version == buf_version ==> result == Behind::Same
+  ensures version != buf_version && (version > buf_version || version < history_base) ==> result == Behind::Reset
+{
+  if version < buf_version && version >= history_base {
+    return Behind::Updates(version - history_base);
+  }
+  if version == buf_version {
+    return Behind::Same;
+  }
+  return Behind::Reset;
+}
+
+pub fn scope_begin(registered: bool) -> ScopeStep
+  ensures result == ScopeStep::Lookup || result == ScopeStep::NotShared
+  ensures (result == ScopeStep::Lookup) == registered
+{
+  if registered { return ScopeStep::Lookup; } else { return ScopeStep::NotShared; }
+}
+
+pub fn scope_lookup(attempt: usize, cached_at: Option<i64>, now: i64) -> ScopeStep
+  requires now >= -9007199254740991 && now <= 9007199254740991
+  ensures attempt >= 2 ==> result == ScopeStep::Stale
+  ensures attempt < 2 && !is_some(cached_at) ==> result == ScopeStep::Fetch
+  ensures attempt < 2 && is_some(cached_at) ==> ((result == ScopeStep::Hit) == (some_val(cached_at) >= now - 3000))
+{
+  if attempt >= 2 {
+    return ScopeStep::Stale;
+  }
+  match cached_at {
+    None => { return ScopeStep::Fetch; }
+    Some(at) => {
+      // `now - at <= 3000` as a compare against `now - 3000` (no subtraction on the host value)
+      if at >= now - scope_cache_ms() { return ScopeStep::Hit; }
+      return ScopeStep::Fetch;
+    }
+  }
+}
+
+pub fn scope_fetched(fetched: bool, gen_before: u64, gen_now: u64, registered: bool) -> ScopeStep
+  ensures !fetched ==> result == ScopeStep::NotShared
+  ensures fetched && gen_before != gen_now ==> result == ScopeStep::Retry
+  ensures (result == ScopeStep::Store) == (fetched && gen_before == gen_now && registered)
+{
+  if !fetched {
+    return ScopeStep::NotShared;
+  }
+  if gen_before != gen_now {
+    return ScopeStep::Retry;
+  }
+  if !registered {
+    return ScopeStep::NotShared;
+  }
+  return ScopeStep::Store;
+}
+
+pub fn scope_prune(ats: [i64], now: i64) -> Vec<usize> ! alloc
+  requires now >= -9007199254740991 && now <= 9007199254740991
+  requires len(ats) <= 1048576
+  ensures len(ats) <= 500 ==> len(result) == 0
+  ensures len(result) <= len(ats)
+{
+  let mut drop: Vec<usize> = vec_new::<usize>();
+  if usize(len(ats)) <= scope_cache_max() {
+    return move drop;
+  }
+  for (i, at) in ats.iter().enumerate()
+    invariant len(drop) <= index(at)
+  {
+    if at < now - scope_cache_ms() {
+      drop = vec_push::<usize>(move drop, usize(i));
+    }
+  }
+  return move drop;
+}
