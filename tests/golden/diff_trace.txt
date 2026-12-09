@@ -2478,6 +2478,7 @@ runtime|tests/runtime/g14a_2b_entry_u16_view.pruv	1 case: obl=2 1	default=14059d
 runtime|tests/runtime/g14a_2c_entry_ref_record.pruv	1 case: obl=6 1	default=f3c5944592eb
 runtime|tests/runtime/g14a_2d_audit2.pruv	1 case: obl=47 1	default=7b5bf23e3329
 runtime|tests/runtime/g14b2_rt_some_val_byte_msg.pruv	1 case: obl=5 1	default=e142f0733a74
+runtime|tests/runtime/g14b3_rt_cost_ref_param.pruv	1 case: obl=3 1	default=c0d97bb6fcbb
 runtime|tests/runtime/g14b_rt_callee_requires.pruv	1 case: obl=2 1	default=8d8a380ddb93
 runtime|tests/runtime/g14b_rt_contract_calls.pruv	1 case: obl=21 1	default=f558eace456c
 runtime|tests/runtime/g14b_rt_entry_i64_checks.pruv	1 case: obl=1 1	default=61fab6d9f823

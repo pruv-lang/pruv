@@ -2655,6 +2655,9 @@ impl<'a> Gen<'a> {
                     || p.take && key_is_collection_owner(&p.ty)
                 {
                     format!("&{}", p.name)
+                } else if p.by_ref && p.mode_pos.is_none() && !self.is_ext(Some(&p.ty)) {
+                    // GAPFIX14B-C3: the cost helper takes a `ref S` parameter by value (its body reads it as a value)
+                    format!("({}).clone()", p.name)
                 } else {
                     p.name.clone()
                 }
@@ -2700,11 +2703,14 @@ impl<'a> Gen<'a> {
             for line in &conversions {
                 self.emit(1, line);
             }
-            self.emit(1, &format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget)));
+            // GAPFIX14B-C3 (C5b): the budget only where a check spends it (a quantifier or aggregate)
+            let code = self.c(f.cost.as_ref().unwrap())?;
+            if conversions.iter().chain(&checks).chain(std::iter::once(&code)).any(|l| l.contains("pruv_budget")) {
+                self.emit(1, &format!("let mut pruv_budget: i64 = {};", fmt_underscore(self.budget)));
+            }
             for line in &checks {
                 self.emit(1, line);
             }
-            let code = self.c(f.cost.as_ref().unwrap())?;
             self.emit(1, &code);
             self.emit(0, "}");
             self.emit(0, "");
@@ -2780,6 +2786,8 @@ impl<'a> Gen<'a> {
                 || self.is_ext(Some(&p.ty)))
             {
                 format!("&{arg}")
+            } else if p.by_ref && p.mode_pos.is_none() && !self.is_ext(Some(&p.ty)) {
+                format!("({arg}).clone()") // GAPFIX14B-C3: as in the callee's own cost call
             } else {
                 arg.clone()
             }
