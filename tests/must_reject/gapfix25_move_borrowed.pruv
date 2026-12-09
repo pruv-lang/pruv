@@ -1,0 +1,3 @@
+// GAPFIX-25 (inout String): s = f(move s) needs a take first parameter
+fn dup(s: String) -> String ! alloc { return string_from(s); }
+fn edit(inout s: String) -> () ! alloc { s = dup(move s); }

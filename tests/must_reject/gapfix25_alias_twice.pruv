@@ -1,0 +1,16 @@
+// GAPFIX-25 (inout String): the same String passed inout twice
+fn put(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 1000 && len(t) < 100
+{
+  s = string_push_str(move s, t);
+}
+fn two(inout a: String, inout b: String) -> () ! alloc
+  requires len(a) < 1000
+{
+  a = string_push_str(move a, "x");
+}
+pub fn f() -> i64 ! alloc {
+  let mut s: String = string_from("a");
+  two(inout s, inout s);
+  return len(s);
+}

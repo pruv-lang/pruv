@@ -9095,7 +9095,7 @@ impl<'a> FnVerifier<'a> {
             .filter(|p| {
                 let ty = GType::from_key(&p.ty);
                 p.mode_pos.is_some() && (ty.is_array() || ty.is_fixed() || ty.is_vector()
-                    || intwidth::of(&p.ty).is_some() || p.ty == "bool"
+                    || intwidth::of(&p.ty).is_some() || p.ty == "bool" || p.ty == "string" // GAPFIX-25
                     || matches!(self.inv_decls.get(&p.ty), Some(ast::TypeDecl::Struct(s)) if s.tparams.is_empty()))
             })
             .map(|p| (p.name.clone(), env.get(&p.name).clone()))

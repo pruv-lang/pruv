@@ -1,0 +1,11 @@
+// GAPFIX-25 (inout String): a host entry with an inout String parameter
+fn put(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 1000 && len(t) < 100
+{
+  s = string_push_str(move s, t);
+}
+pub fn g(inout s: String) -> () ! alloc
+  requires len(s) < 100
+{
+  put(inout s, "x");
+}

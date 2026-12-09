@@ -1,0 +1,7 @@
+// GAPFIX-25 (inout String): the caller keeps no length across a call that replaces the String
+fn reset(inout s: String) -> () ! alloc { s = string_from("xyz"); }
+pub fn f() -> i64 ! alloc ensures result == 1 {
+  let mut s: String = string_from("x");
+  reset(inout s);
+  return len(s);
+}

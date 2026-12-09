@@ -1,0 +1,2 @@
+// GAPFIX-25 (inout String): old of a local alias of an inout String
+fn f(inout s: String) -> () { let x = inout s; assert len(old(x)) == len(x); }

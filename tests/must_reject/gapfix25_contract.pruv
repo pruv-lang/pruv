@@ -1,0 +1,13 @@
+// GAPFIX-25 (inout String): a call with an inout String inside a contract
+fn put(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 1000 && len(t) < 100
+{
+  s = string_push_str(move s, t);
+}
+fn plen(inout s: String) -> i64 {
+  return len(s);
+}
+fn g(inout s: String) -> ()
+  requires plen(inout s) == 0
+{
+}

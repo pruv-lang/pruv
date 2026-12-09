@@ -1,0 +1,4 @@
+// GAPFIX-25 (inout String): the other arguments of s = f(move s, ..) cannot index s
+fn edit(inout s: String) -> () ! alloc requires 0 < len(s) && len(s) < 100 {
+  s = string_push_int(move s, s[0]);
+}
