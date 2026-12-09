@@ -33,26 +33,10 @@ macro_rules! state {
     };
 }
 
-#[cfg(not(pruv_llvm))]
 fn sol_entries(entries: &[hand::Entry]) -> Vec<sol::Entry> {
     entries.iter().map(|e| sol::Entry {
         state: state!(sol, e.state as u8), received: e.received, total: e.total,
     }).collect()
-}
-
-// rs/llvm takes the record Vec as PruvOwned and the narrow Option field as PruvOption.
-#[cfg(pruv_llvm)]
-fn sol_entries(entries: &[hand::Entry]) -> sol::pruv_owned::PruvOwned<sol::pruv_elements::Entry> {
-    use sol::pruv_elements as elements;
-    let mut out = sol::pruv_owned::PruvOwned::with_capacity(entries.len());
-    for e in entries {
-        out.push(elements::Entry {
-            state: state!(elements, e.state as u8),
-            received: e.received,
-            total: match e.total { Some(t) => elements::PruvOption::Some(t), None => elements::PruvOption::None },
-        });
-    }
-    out
 }
 
 fn states(tokens: &mut SplitWhitespace<'_>) -> Vec<hand::State> {

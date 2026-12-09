@@ -1,51 +1,7 @@
 #[path = "@HAND@"]
 mod hand;
 #[path = "@SOL@"]
-mod generated;
-#[cfg(not(pruv_llvm))]
-use generated as sol;
-#[cfg(pruv_llvm)]
-mod sol {
-    pub use super::generated::{candidate_groups, contains_ci, suggest_groups};
-    pub use super::generated::pruv_elements::*;
-}
-
-#[cfg(pruv_llvm)]
-use generated::pruv_owned::{PruvOwned, PruvText};
-
-#[cfg(pruv_llvm)]
-fn sol_input<T: generated::pruv_owned::PruvElement>(items: impl Iterator<Item = T>) -> PruvOwned<T> {
-    let mut out = PruvOwned::with_capacity(items.size_hint().0);
-    for item in items { out.push(item); }
-    out
-}
-
-#[cfg(not(pruv_llvm))]
-fn sol_input<T>(items: impl Iterator<Item = T>) -> Vec<T> { items.collect() }
-
-#[cfg(pruv_llvm)]
-fn sol_text(text: String) -> PruvText { PruvOwned::from_str(&text) }
-
-#[cfg(not(pruv_llvm))]
-fn sol_text(text: String) -> String { text }
-
-macro_rules! input {
-    (hand, $items:expr) => { $items.collect::<Vec<_>>() };
-    (sol, $items:expr) => { sol_input($items) };
-}
-
-macro_rules! input_text {
-    (hand, $p:ident) => { $p.text() };
-    (sol, $p:ident) => { sol_text($p.text()) };
-}
-
-trait UrlText { fn text(&self) -> &str; }
-impl UrlText for String { fn text(&self) -> &str { self } }
-#[cfg(pruv_llvm)]
-impl UrlText for PruvText {
-    fn text(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
-}
-
+mod sol;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write;
 use std::hint::black_box;
@@ -107,15 +63,15 @@ fn hex(s: &str) -> String {
 
 macro_rules! candidates {
     ($m:ident, $p:ident) => {
-        input!($m, (0..$p.count()).map(|i| $m::CandList {
+        (0..$p.count()).map(|i| $m::CandList {
             kind: match i {
                 0 => $m::CandKind::Detected,
                 1 => $m::CandKind::Ports,
                 2 => $m::CandKind::Recent,
                 _ => unreachable!(),
             },
-            urls: input!($m, (0..$p.count()).map(|_| input_text!($m, $p))),
-        }))
+            urls: (0..$p.count()).map(|_| $p.text()).collect(),
+        }).collect::<Vec<_>>()
     };
 }
 
@@ -133,26 +89,26 @@ macro_rules! lane {
             "G" => {
                 let local = candidates!($m, p);
                 measure($rounds, || $m::candidate_groups(black_box(&local), black_box(&typed)),
-                    |groups| groups.as_slice().iter().map(|group| {
+                    |groups| groups.iter().map(|group| {
                         let kind = match group.kind {
                             $m::CandKind::Detected => 0,
                             $m::CandKind::Ports => 1,
                             $m::CandKind::Recent => 2,
                         };
-                        format!("{kind}:{}", group.urls.as_slice().iter().map(|url| hex(url.text())).collect::<Vec<_>>().join(","))
+                        format!("{kind}:{}", group.urls.iter().map(|url| hex(url)).collect::<Vec<_>>().join(","))
                     }).collect::<Vec<_>>().join(";"),
-                    |groups| groups.as_slice().iter().map(|group| group.urls.len() as u64).sum())
+                    |groups| groups.iter().map(|group| group.urls.len() as u64).sum())
             }
             "S" => {
-                let tabs = input!($m, (0..p.count()).map(|_| $m::TabFacts {
-                    shown: p.get() == "1", title: input_text!($m, p), url: input_text!($m, p),
-                }));
-                let marks = input!($m, (0..p.count()).map(|_| $m::Mark { title: input_text!($m, p), url: input_text!($m, p) }));
-                let history = input!($m, (0..p.count()).map(|_| $m::Mark { title: input_text!($m, p), url: input_text!($m, p) }));
+                let tabs = (0..p.count()).map(|_| $m::TabFacts {
+                    shown: p.get() == "1", title: p.text(), url: p.text(),
+                }).collect::<Vec<_>>();
+                let marks = (0..p.count()).map(|_| $m::Mark { title: p.text(), url: p.text() }).collect::<Vec<_>>();
+                let history = (0..p.count()).map(|_| $m::Mark { title: p.text(), url: p.text() }).collect::<Vec<_>>();
                 let local = candidates!($m, p);
                 measure($rounds, || $m::suggest_groups(
                             black_box(&typed), black_box(&tabs), black_box(&marks), black_box(&history), black_box(&local)),
-                    |rows| rows.as_slice().iter().map(|row| {
+                    |rows| rows.iter().map(|row| {
                         let kind = match row.kind {
                             $m::SuggestKind::Tab => 0,
                             $m::SuggestKind::Bookmark => 1,
@@ -161,7 +117,7 @@ macro_rules! lane {
                         };
                         format!("{kind}:{}", row.source)
                     }).collect::<Vec<_>>().join(","),
-                    |rows| rows.as_slice().iter().map(|row| u64::from(row.source) + 1).sum())
+                    |rows| rows.iter().map(|row| u64::from(row.source) + 1).sum())
             }
             _ => panic!("unknown operation {op}"),
         }

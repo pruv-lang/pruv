@@ -11,16 +11,6 @@ use std::time::Instant;
 
 use sol::{CardFacts, Effect, Grade, Lang, Mode, Outcome};
 
-// rs/rust and hand use the crate-level records; rs/llvm records (Detail, DupArgs) are pruv_elements types with owned ABI text.
-#[cfg(lane_llvm)]
-mod ty {
-    pub use super::sol::pruv_elements::{Detail, DupArgs, PruvOption};
-    pub use super::sol::pruv_owned::PruvText;
-    pub type Text = PruvText;
-    pub type OptText = PruvOption<PruvText>;
-    pub fn ot(o: &Option<String>) -> OptText { match o { Some(s) => PruvOption::Some(PruvText::from(s.as_str())), None => PruvOption::None } }
-}
-#[cfg(not(lane_llvm))]
 mod ty {
     pub use super::sol::{Detail, DupArgs};
     pub type Text = String;
@@ -28,6 +18,8 @@ mod ty {
     pub fn ot(o: &Option<String>) -> OptText { o.clone() }
 }
 use ty::*;
+#[cfg(lane_llvm)]
+use sol::pruv_owned::PruvText;
 
 #[cfg(lane_llvm)]
 fn owned_text(p: PruvText) -> String { p.as_str().to_string() }

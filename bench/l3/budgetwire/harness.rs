@@ -30,42 +30,7 @@ mod identity {
     pub fn slot<T>(row: T) -> T { row }
     pub fn rows<T>(rows: Vec<T>) -> Vec<T> { rows }
 }
-#[cfg(not(llvm))]
 use identity as abi;
-
-#[cfg(llvm)]
-mod abi {
-    use super::port::{self, pruv_elements as e, pruv_owned::{PruvElement, PruvOwned, PruvText}};
-    fn string(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-    fn optional(s: Option<String>) -> e::PruvOption<PruvText> {
-        match s { Some(s) => e::PruvOption::Some(string(&s)), None => e::PruvOption::None }
-    }
-    pub fn row(q: port::QItem) -> e::QItem {
-        e::QItem { session: string(&q.session), state: match q.state {
-            port::QState::Pending => e::QState::Pending,
-            port::QState::Waiting => e::QState::Waiting,
-            port::QState::Held => e::QState::Held,
-            port::QState::Done => e::QState::Done,
-        }, budget_id: optional(q.budget_id) }
-    }
-    pub fn prep(p: port::Prep) -> e::Prep {
-        e::Prep { session: string(&p.session), budget_id: optional(p.budget_id) }
-    }
-    pub fn slot(s: port::SizeSlot) -> e::SizeSlot {
-        e::SizeSlot { set: s.set, size: match s.size {
-            port::Size::One => e::Size::One,
-            port::Size::Two => e::Size::Two,
-            port::Size::Four => e::Size::Four,
-            port::Size::Eight => e::Size::Eight,
-            port::Size::Unlimited => e::Size::Unlimited,
-        } }
-    }
-    pub fn rows<T: PruvElement>(rows: Vec<T>) -> PruvOwned<T> {
-        let mut owned = PruvOwned::with_capacity(rows.len());
-        for row in rows { owned.push(row); }
-        owned
-    }
-}
 
 macro_rules! read_enum {
     ($w:ident, $ty:ident, $($variant:ident),+) => {

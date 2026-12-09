@@ -25,46 +25,35 @@ fn bits(s: &[bool]) -> String {
 }
 fn strings(w: &mut SplitWhitespace<'_>) -> Vec<String> { w.map(|s| text(&s[1..])).collect() }
 
-macro_rules! borrowed {
-    (llvm, $v:expr) => { &$v };
-    ($mode:ident, $v:expr) => { $v };
-}
-macro_rules! owned {
-    (llvm, $v:expr) => {{
-        let v = $v;
-        let mut out = sol::pruv_owned::PruvOwned::with_capacity(v.len());
-        for row in v { out.push(row); }
-        out
-    }};
-    ($mode:ident, $v:expr) => { $v };
-}
 macro_rules! account {
     (hand, $e:expr, $id:expr, $a:expr, $engine:ident) => {
         hand::AcctPick { engine: $e, account: $id, account_engine: $a }
     };
-    (rust, $e:expr, $id:expr, $a:expr, $engine:ident) => {{
+    (port, $e:expr, $id:expr, $a:expr, $engine:ident) => {{
         let id: Option<String> = $id;
         let a = $a;
         sol::AcctPick { engine: $e, is_null: id.is_none(), account: id.unwrap_or_default(),
                        known: a.is_some(), account_engine: a.unwrap_or_else(|| $engine(0)) }
     }};
-    (llvm, $e:expr, $id:expr, $a:expr, $engine:ident) => {{
-        let id: Option<String> = $id;
-        let a = $a;
-        sol::pruv_elements::AcctPick { engine: $e, is_null: id.is_none(),
-            account: sol::pruv_owned::PruvOwned::from_str(id.as_deref().unwrap_or_default()),
-            known: a.is_some(), account_engine: a.unwrap_or_else(|| $engine(0)) }
-    }};
 }
-macro_rules! option_value {
-    (llvm, $v:expr) => {
-        match $v { sol::pruv_elements::PruvOption::Some(x) => Some(x),
-                   sol::pruv_elements::PruvOption::None => None }
-    };
-    ($mode:ident, $v:expr) => { $v };
+macro_rules! bools {
+    (port, $v:expr) => {{
+        #[cfg(llvm)]
+        let values = sol::pruv_owned::PruvOwned::<bool>::from_slice(&$v);
+        #[cfg(not(llvm))]
+        let values = $v;
+        values
+    }};
+    (hand, $v:expr) => { $v };
 }
 macro_rules! bytes {
-    (llvm, $v:expr) => { $v.as_slice() };
+    (port, $v:expr) => {{
+        #[cfg(llvm)]
+        let bytes = $v.as_slice();
+        #[cfg(not(llvm))]
+        let bytes = $v.as_bytes();
+        bytes
+    }};
     ($mode:ident, $v:expr) => { $v.as_bytes() };
 }
 macro_rules! lane {
@@ -108,21 +97,18 @@ macro_rules! lane {
                         while let Some(e) = opt(&mut w) {
                             saved.push(EngineFlag { engine: engine(e), on: flag(&mut w) });
                         }
-                        let saved = owned!($mode, saved);
                         bits($m::engine_enabled_map(&saved).as_slice())
                     }
                     "pick" => {
                         let saved = opt(&mut w).map(scalar_engine);
-                        let on = w.next().unwrap().bytes().map(|b| b == b'1').collect::<Vec<_>>();
-                        let on = owned!($mode, on);
+                        let on = bools!($mode, w.next().unwrap().bytes().map(|b| b == b'1').collect::<Vec<_>>());
                         let p = $m::new_chat_engine(saved, &on);
                         format!("{} {}", p.engine as u8, p.saved as u8)
                     }
                     "enable" => {
                         let e = scalar_engine(num(&mut w));
                         let enabled = flag(&mut w);
-                        let on = w.next().unwrap().bytes().map(|b| b == b'1').collect::<Vec<_>>();
-                        let on = owned!($mode, on);
+                        let on = bools!($mode, w.next().unwrap().bytes().map(|b| b == b'1').collect::<Vec<_>>());
                         ($m::set_engine_enabled(&on, e, enabled) as u8).to_string()
                     }
                     "accounts" => {
@@ -135,7 +121,6 @@ macro_rules! lane {
                             let a = opt(&mut w).map(engine);
                             rows.push(account!($mode, e, id, a, engine));
                         }
-                        let rows = owned!($mode, rows);
                         bits($m::kept_accounts(&rows).as_slice())
                     }
                     "auto" => {
@@ -143,13 +128,12 @@ macro_rules! lane {
                         let on = opt(&mut w);
                         let e = opt(&mut w);
                         let enabled = opt(&mut w);
-                        let row = w.next().unwrap().bytes().map(|b| b == b'1').collect::<Vec<_>>();
-                        let row = owned!($mode, row);
+                        let row = bools!($mode, w.next().unwrap().bytes().map(|b| b == b'1').collect::<Vec<_>>());
                         let input = AutoIn { cur_on, has_on: on.is_some(), on: on == Some(1),
                             has_engine: e.is_some(), engine: engine(e.unwrap_or(0)),
                             has_enabled: enabled.is_some(), enabled: enabled == Some(1) };
-                        let p = $m::auto_update(borrowed!($mode, input), &row);
-                        let off = $m::auto_update_off(borrowed!($mode, input), &row);
+                        let p = $m::auto_update(input, &row);
+                        let off = $m::auto_update_off(input, &row);
                         format!("{} {} {} {}", p.noop as u8, p.delete as u8, p.on as u8, bits(off.as_slice()))
                     }
                     "approval" => {
@@ -175,7 +159,6 @@ macro_rules! lane {
                                 .into_iter().nth(n.parse().unwrap()).unwrap();
                             $m::$rows::HiddenRow { kind }
                         }).collect();
-                        let rows = owned!($mode, rows);
                         let p = $m::view_options_of(input, &rows);
                         let kinds: String = p.hidden.as_slice().iter().map(|r| kind_code(&r.kind)).collect();
                         format!("{} {} {}", p.change_marks as u8, p.empty_pane_open as u8, kinds)
@@ -189,7 +172,6 @@ macro_rules! lane {
                         while let Some(e) = opt(&mut w) {
                             saved.push(EngineFlag { engine: engine(e), on: flag(&mut w) });
                         }
-                        let saved = owned!($mode, saved);
                         let p = $m::app_setting_views(input, tokens, off, &saved, &paths[0], &paths[1], &paths[2]);
                         let show = |o: Option<i64>| o.map_or("-".into(), |x| x.to_string());
                         format!("{} {} {} {} {} {} {} {} {}", p.view.change_marks as u8, p.view.empty_pane_open as u8,
@@ -202,7 +184,7 @@ macro_rules! lane {
                         let p = $m::view_options(input, opt(&mut w), flag(&mut w));
                         let show = |o: Option<i64>| o.map_or("-".into(), |x| x.to_string());
                         format!("{} {} {} {} {}", p.change_marks as u8, p.empty_pane_open as u8,
-                            show(option_value!($mode, p.auto_compact)), show(option_value!($mode, p.phone)),
+                            show(p.auto_compact), show(p.phone),
                             p.output_folder_off as u8)
                     }
                     "chat" => {
@@ -211,7 +193,7 @@ macro_rules! lane {
                             account_pickable: flag(&mut w), account_matches: flag(&mut w), account_nonempty: flag(&mut w),
                             had_account: flag(&mut w), removed_login: flag(&mut w),
                             keep_effort: flag(&mut w), keep_speed: flag(&mut w) };
-                        let p = $m::set_new_chat_default(borrowed!($mode, input));
+                        let p = $m::set_new_chat_default(input);
                         format!("{} {} {} {}", p.verdict as u8, p.account as u8, p.effort as u8, p.speed as u8)
                     }
                     "seen" => {
@@ -229,14 +211,13 @@ macro_rules! lane {
 
             pub fn perf(rounds: usize) {
                 use std::hint::black_box as bb;
-                let saved = owned!($mode, vec![EngineFlag { engine: engine(0), on: false },
-                                               EngineFlag { engine: engine(9), on: true }]);
+                let saved = vec![EngineFlag { engine: engine(0), on: false },
+                                               EngineFlag { engine: engine(9), on: true }];
                 super::measure(stringify!($name), "engine_map", rounds, 100_000,
                     || $m::engine_enabled_map(bb(&saved)).as_slice().len());
                 for count in [0, 32, 2000] {
                     let rows = (0..count).map(|i| account!($mode, engine(i % 10),
                         Some(format!("acct{i}")), Some(engine(i % 10)), engine)).collect::<Vec<_>>();
-                    let rows = owned!($mode, rows);
                     super::measure(stringify!($name), &format!("accounts_{count}"), rounds, 5_000,
                         || $m::kept_accounts(bb(&rows)).as_slice().len());
                 }
@@ -254,18 +235,18 @@ macro_rules! lane {
                     || $m::consent_plan(bb(true), bb(true), bb(Some(Approval::Ask)), bb(true)) as usize);
                 super::measure(stringify!($name), "release", rounds, 1_000_000,
                     || $m::set_release_notes_after_update(bb(true), bb(false)).record as usize);
-                let row = owned!($mode, vec![true; 10]);
+                let row = bools!($mode, vec![true; 10]);
                 super::measure(stringify!($name), "enable", rounds, 1_000_000,
                     || $m::set_engine_enabled(bb(&row), bb(scalar_engine(9)), bb(false)) as usize);
                 let auto = AutoIn { cur_on: false, has_on: true, on: true, has_engine: true,
                     engine: engine(2), has_enabled: true, enabled: false };
                 super::measure(stringify!($name), "auto_update", rounds, 1_000_000,
-                    || $m::auto_update(bb(borrowed!($mode, auto)), bb(&row)).noop as usize);
+                    || $m::auto_update(bb(auto), bb(&row)).noop as usize);
                 let chat = ChatIn { engine_on: true, account_edit: AccountEdit::Keep,
                     account_pickable: true, account_matches: true, account_nonempty: false,
                     had_account: true, removed_login: false, keep_effort: true, keep_speed: false };
                 super::measure(stringify!($name), "new_chat_default", rounds, 1_000_000,
-                    || $m::set_new_chat_default(bb(borrowed!($mode, chat))).speed as usize);
+                    || $m::set_new_chat_default(bb(chat)).speed as usize);
             }
         }
     };
@@ -274,12 +255,10 @@ macro_rules! lane {
 pub mod hand_rows { pub use crate::hand::*; }
 mod hand_api { pub use crate::hand::*; pub use crate::hand_rows as rows; }
 lane!(reference, hand_api, hand, rows);
-#[cfg(all(not(hand_only), not(llvm)))]
+#[cfg(not(hand_only))]
 mod rust_api { pub use crate::sol::*; pub use crate::sol as rows; }
-#[cfg(all(not(hand_only), not(llvm)))]
-lane!(port, rust_api, rust, rows);
-#[cfg(all(not(hand_only), llvm))]
-lane!(port, sol, llvm, pruv_elements);
+#[cfg(not(hand_only))]
+lane!(port, rust_api, port, rows);
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};

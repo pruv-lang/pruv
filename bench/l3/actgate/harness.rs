@@ -12,8 +12,8 @@ use std::time::Instant;
 use sol::{Act, Chain, Deny, Instruct, Key, Origin, Problem, Relation};
 
 // Host records (what the Lair caller has after the schema / args / host.session lookups). Each lane turns them into its
-// own records once, outside the timed runs: hand Rust takes slices and Option<&str>, rs/rust takes &Vec and
-// &Option<String> (K07), rs/llvm takes owned ABI records (pruv_elements) for the Vec<Struct> entries.
+// own records once, outside the timed runs: hand Rust takes slices and Option<&str>, rs/rust and rs/llvm take &Vec and
+// &Option<String> (K07): both back ends declare the same hand types.
 #[derive(Clone)]
 pub struct HProp { field: String, types: Vec<String>, declared: String, values: String }
 #[derive(Clone)]
@@ -85,7 +85,7 @@ mod ty {
     pub fn lines_len(lines: &Vec<Line>) -> usize { lines.iter().map(|l| l.label.len() + l.parts.iter().map(|p| p.text.len() + 1).sum::<usize>()).sum() }
 }
 
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::*;
     use super::sol::{Arg, ArgKind, Id, Kind, Line, Prop, Val, Variant};
@@ -119,54 +119,6 @@ mod ty {
         }).collect::<Vec<_>>().join(";")
     }
     pub fn lines_len(lines: &Vec<Line>) -> usize { lines.iter().map(|l| l.label.len() + l.parts.iter().map(|p| p.text.len() + 1).sum::<usize>()).sum() }
-}
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::*;
-    use super::sol::pruv_elements::{Arg, ArgKind, Id, Kind, Line, Prop, PruvOption, Val, Variant};
-    use super::sol::pruv_owned::{PruvElement, PruvOwned, PruvText};
-    pub struct P { required: Vec<String>, variants: PruvOwned<Variant>, props: PruvOwned<Prop>, args: PruvOwned<ArgKind>, skip: Vec<String>, ko: bool }
-    pub type D = PruvOwned<Arg>;
-    fn owned<T: PruvElement>(xs: impl ExactSizeIterator<Item = T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(xs.len());
-        for x in xs { out.push(x); }
-        out
-    }
-    fn text(s: &str) -> PruvText { PruvText::from(s) }
-    fn texts(v: &[String]) -> PruvOwned<PruvText> { owned(v.iter().map(|s| text(s))) }
-    fn otext(o: &Option<String>) -> PruvOption<PruvText> { match o { Some(s) => PruvOption::Some(text(s)), None => PruvOption::None } }
-    fn onum(o: Option<usize>) -> PruvOption<usize> { match o { Some(v) => PruvOption::Some(v), None => PruvOption::None } }
-    pub fn kind(n: usize) -> Kind { [Kind::Null, Kind::Array, Kind::Integer, Kind::Number, Kind::Text, Kind::Boolean, Kind::Object, Kind::Absent][n] }
-    pub fn prep_p(p: &PIn) -> P {
-        P { required: p.required.clone(), variants: owned(p.variants.iter().map(|v| Variant { matches: v.matches, required: texts(&v.required) })),
-            props: owned(p.props.iter().map(|q| Prop { field: text(&q.field), types: texts(&q.types), declared: text(&q.declared), values: text(&q.values) })),
-            args: owned(p.args.iter().map(|(f, k)| ArgKind { field: text(f), kind: kind(*k) })), skip: p.skip.clone(), ko: p.ko }
-    }
-    pub fn param(p: &P) -> Option<Problem> { sol::param_problem(&p.required, &p.variants, &p.props, &p.args, &p.skip, p.ko) }
-    pub fn relation(act: Act, me: &str, given: bool, parent: &Option<String>, session: &Option<String>, owner: &Option<String>) -> Relation {
-        sol::child_relation(act, me, given, parent, session, owner)
-    }
-    pub fn step(stored: Option<usize>, ai: bool, n: usize, limit: Option<usize>, auto: bool, target: bool, after: bool) -> Chain {
-        sol::chain_step(&onum(stored), ai, n, &onum(limit), auto, target, after)
-    }
-    fn val(n: usize) -> Val { [Val::Absent, Val::Text, Val::Array, Val::Other][n] }
-    pub fn prep_d(args: &[HArg]) -> D {
-        owned(args.iter().map(|a| Arg { key: text(&a.key), label_key: otext(&a.label), val: val(a.val), text: text(&a.text),
-            ids: owned(a.ids.iter().map(|(id, title)| Id { id: text(id), title: otext(title) })), expiry: otext(&a.expiry) }))
-    }
-    pub fn describe(d: &D, me: &str, skip: &Vec<String>) -> PruvOwned<Line> { sol::describe_args(d, me, skip) }
-    pub fn show_lines(lines: &PruvOwned<Line>) -> String {
-        if lines.len() == 0 { return "~".to_string(); }
-        lines.as_slice().iter().map(|l| {
-            let label = if l.label_is_key { format!("k:{}", l.label.as_str()) } else { hex(l.label.as_str()) };
-            let parts: Vec<String> = l.parts.as_slice().iter().map(|p| if p.this_chat { "@".to_string() } else { hex(p.text.as_str()) }).collect();
-            format!("{}={}", label, parts.join(","))
-        }).collect::<Vec<_>>().join(";")
-    }
-    pub fn lines_len(lines: &PruvOwned<Line>) -> usize {
-        lines.as_slice().iter().map(|l| l.label.len() + l.parts.as_slice().iter().map(|p| p.text.len() + 1).sum::<usize>()).sum()
-    }
 }
 
 struct Tokens<'a>(std::str::SplitWhitespace<'a>);

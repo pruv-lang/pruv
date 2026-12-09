@@ -3,7 +3,6 @@ mod hand;
 #[path = "@SOL@"]
 mod sol;
 
-#[cfg(not(pruv_llvm))]
 mod port {
     pub use super::sol::{AgentRun, Clock, NowFacts, OpFacts, TabFacts, clock, done_op, now_op, op_label_for};
     use super::sol;
@@ -21,37 +20,6 @@ mod port {
         });
         let out = sol::agent_work(tab, previous, has_prev, now);
         (out.run, out.start, out.steps)
-    }
-}
-
-#[cfg(pruv_llvm)]
-mod port {
-    pub use super::sol::{Clock, clock, done_op, now_op, op_label_for};
-    pub use super::sol::pruv_elements::{AgentRun, NowFacts, OpFacts, TabFacts};
-    use super::sol::{self, pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvText}};
-
-    pub fn opt<T>(value: Option<T>) -> PruvOption<T> {
-        match value {
-            Some(value) => PruvOption::Some(value),
-            None => PruvOption::None,
-        }
-    }
-    pub fn text(value: &str) -> PruvText { PruvOwned::from_str(value) }
-    pub fn run_id(run: &AgentRun) -> &str { std::str::from_utf8(run.turn_id.as_slice()).unwrap() }
-
-    pub fn agent_work(tab: TabFacts, prev: Option<AgentRun>, now: i64)
-        -> (Option<AgentRun>, i64, u32)
-    {
-        let has_prev = prev.is_some();
-        let previous = prev.unwrap_or_else(|| AgentRun {
-            turn_id: PruvOwned::from_str(""), start: 0, seqs: PruvOwned::from_slice(&[]),
-        });
-        let out = sol::agent_work(tab, previous, has_prev, now);
-        let run = match out.run {
-            PruvOption::Some(run) => Some(run),
-            PruvOption::None => None,
-        };
-        (run, out.start, out.steps)
     }
 }
 
