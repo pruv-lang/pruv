@@ -1,0 +1,325 @@
+// LMAP-WW: Lair dc75b4738 src/backend/app-actions.ts claim trail (1574-1581, 1585), stepTitle (2339-2351), engineTitle (2380-2382,
+// SAID.registerProject 287) and the blocked-plan reason lines (2415-2417). Hand Rust (hand/chaintrail.rs) has the same types, fns and loops.
+// Callees copied unchanged from bench/l3/actionpick (LMAP-UW): clip (298: UTF-16 cut, KD-clip) and the JS trim set (space_width..trim_end).
+pub enum Lang { Ko, En }
+pub enum MergeAct { Merge, SyncBase, Clean, Recheck }
+pub struct EngTitle { same_lang: bool, title: String, title_ko: String, title_en: String, add_project_evidence: bool }
+pub struct Prob { n: usize, card_title_ko: String, card_title_en: String, merge: Option<MergeAct>, text_ko: String, text_en: String, has_i18n: bool }
+pub struct Reasons { ko: String, en: String }
+
+
+// ---- JS String.prototype.trim set, UTF-16 unit counts and control checks (copied from bench/l3/actionpick; Lair
+// 8abc683d7 does not change these lines). `wide` is false everywhere in this piece.
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+
+// ---- clip (:298), copied from bench/l3/actionpick
+fn push_clipped(take out: String, value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000 && len(out) <= 100000000
+  ensures len(result) <= len(out) + len(value) + 3
+{
+  let n: usize = usize(len(value));
+  if units_over(value, 0, n, max) {
+    let mut cut: usize = 0;
+    if max > 0 { cut = max - 1; }
+    let p: usize = units_prefix(value, cut);
+    let mut done: String = string_push_str(move out, subview(value, 0, p));
+    done = string_push_char(move done, 8230);
+    return move done;
+  }
+  return string_push_str(move out, value);
+}
+
+pub fn clip(value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000
+{
+  return push_clipped(string_new(), value, max);
+}
+
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+
+// ---- UTF-16 prefix cut : the largest char boundary whose prefix
+// fits `cap` UTF-16 units. KD: when `cap` falls inside an astral pair JS keeps the lone high surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// A borrowed view of a text field.
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+// ---- chain trail (claim 1574-1581, 1585). CHAIN_PATH_MAX = 8.
+// The last name kept in `trail` differs from `s` (an empty trail differs from everything).
+fn last_differs(trail: Vec<String>, s: str) -> bool
+{
+  let n: usize = usize(len(trail));
+  if n == 0 { return true; }
+  return !string_eq(vec_get::<String>(trail, i64(n - 1)), s);
+}
+
+// `names = prev ?? (ai title ? [clip(title, 60)] : [])`; `here = clip(trim(title) || id, 60)`; push `here` and
+// `there = clip(target, 60)` when the last name differs; keep the last 8. The host stores the result.
+pub fn chain_trail(prev: Option<Vec<String>>, from_ai_title: Option<String>, session_title: str, session_id: str, target_title: str) -> Vec<String> ! alloc
+  requires len(session_title) <= 100000000 && len(session_id) <= 100000000 && len(target_title) <= 100000000
+{
+  let mut trail: Vec<String> = vec_new::<String>();
+  match prev {
+    Some(v) => {
+      let m: usize = usize(len(v));
+      let mut j: usize = 0;
+      while j < m
+        invariant j <= m && m == usize(len(v))
+        decreases m - j
+      {
+        if len(trail) < 1000000 { trail = vec_push::<String>(move trail, own(vec_get::<String>(v, i64(j)))); }
+        j = j + 1;
+      }
+    },
+    None => {
+      match from_ai_title {
+        Some(t) => { if len(t) <= 100000000 { trail = vec_push::<String>(move trail, clip(t, 60)); } },
+        None => {},
+      }
+    },
+  }
+  let n: usize = usize(len(session_title));
+  let start: usize = trim_start(session_title, 0, n, false);
+  let end: usize = trim_end(session_title, start, n, false);
+  let mut here: String = clip(session_id, 60);
+  if start < end { here = clip(subview(session_title, start, end), 60); }
+  if last_differs(trail, here) && len(trail) < 1000000 { trail = vec_push::<String>(move trail, move here); }
+  let there: String = clip(target_title, 60);
+  if last_differs(trail, there) && len(trail) < 1000000 { trail = vec_push::<String>(move trail, move there); }
+  let count: usize = usize(len(trail));
+  if count > 8 { vec_drain::<String>(inout trail, 0, i64(count - 8)); }
+  return move trail;
+}
+
+// `sentFrom.sessionTitle: clip(session.title, 120)`.
+pub fn sent_title(title: str) -> String ! alloc
+  requires len(title) <= 100000000
+{
+  return clip(title, 120);
+}
+
+// ---- stepTitle (2339-2351): the merge action's own name, else the catalog card title clipped to 60.
+fn push_step_title(take out: String, card_title: str, merge: Option<MergeAct>, lang: Lang) -> String ! alloc
+  requires len(card_title) <= 100000000 && len(out) <= 100000000
+  ensures len(result) <= len(out) + len(card_title) + 80
+{
+  match merge {
+    Some(act) => {
+      match act {
+        MergeAct::Merge => { match lang { Lang::Ko => { return string_push_str(move out, "작업트리 합치기"); }, Lang::En => { return string_push_str(move out, "Merge worktree"); }, } },
+        MergeAct::SyncBase => { match lang { Lang::Ko => { return string_push_str(move out, "기준 받기"); }, Lang::En => { return string_push_str(move out, "Pull base"); }, } },
+        MergeAct::Clean => { match lang { Lang::Ko => { return string_push_str(move out, "작업트리 정리"); }, Lang::En => { return string_push_str(move out, "Clean up worktree"); }, } },
+        MergeAct::Recheck => { match lang { Lang::Ko => { return string_push_str(move out, "합치기 복구 다시 확인"); }, Lang::En => { return string_push_str(move out, "Recheck merge recovery"); }, } },
+      }
+    },
+    None => {},
+  }
+  return push_clipped(move out, card_title, 60);
+}
+
+pub fn step_title(card_title: str, merge: Option<MergeAct>, lang: Lang) -> String ! alloc
+  requires len(card_title) <= 100000000
+{
+  return push_step_title(string_new(), card_title, merge, lang);
+}
+
+// ---- engineTitle (2380-2382): the card's own title for the same language, "Register project" / "프로젝트 등록" for an
+// add-project step with evidence, else the step's title in the model's language.
+pub fn engine_title(t: EngTitle, lang: Lang) -> String ! alloc
+{
+  if t.same_lang { return own(t.title); }
+  if t.add_project_evidence {
+    match lang {
+      Lang::Ko => { return string_from("프로젝트 등록"); },
+      Lang::En => { return string_from("Register project"); },
+    }
+  }
+  match lang {
+    Lang::Ko => { return own(t.title_ko); },
+    Lang::En => { return own(t.title_en); },
+  }
+}
+
+// ---- blocked-plan reasons (2415-2417): `${n}. ${stepTitle}: ${clip(text, 160)}` joined by " / ", the whole clipped to 300.
+fn reasons_line(take out: String, ps: Vec<Prob>, lang: Lang) -> String ! alloc
+  requires len(out) <= 100000000
+  ensures len(result) <= 100000000
+{
+  let mut o: String = move out;
+  let count: usize = usize(len(ps));
+  let mut k: usize = 0;
+  while k < count
+    invariant k <= count && count == usize(len(ps)) && len(o) <= 100000000
+    decreases count - k
+  {
+    let p: ref Prob = vec_get::<Prob>(ps, i64(k));
+    if k > 0 && len(o) + 3 <= 100000000 { o = string_push_str(move o, " / "); }
+    if len(o) + 20 <= 100000000 && p.n <= 9223372036854775807 { o = string_push_int(move o, i64(p.n)); }
+    if len(o) + 2 <= 100000000 { o = string_push_str(move o, ". "); }
+    match lang {
+      Lang::Ko => {
+        if len(o) + len(p.card_title_ko) + 80 <= 100000000 { o = push_step_title(move o, p.card_title_ko, p.merge, lang); }
+        if len(o) + 2 <= 100000000 { o = string_push_str(move o, ": "); }
+        if len(o) + len(p.text_ko) + 3 <= 100000000 { o = push_clipped(move o, p.text_ko, 160); }
+      },
+      Lang::En => {
+        if len(o) + len(p.card_title_en) + 80 <= 100000000 { o = push_step_title(move o, p.card_title_en, p.merge, lang); }
+        if len(o) + 2 <= 100000000 { o = string_push_str(move o, ": "); }
+        if len(o) + len(p.text_en) + 3 <= 100000000 { o = push_clipped(move o, p.text_en, 160); }
+      },
+    }
+    k = k + 1;
+  }
+  return move o;
+}
+
+fn all_i18n(ps: Vec<Prob>) -> bool
+{
+  let count: usize = usize(len(ps));
+  let mut k: usize = 0;
+  while k < count
+    invariant k <= count && count == usize(len(ps))
+    decreases count - k
+  {
+    let p: ref Prob = vec_get::<Prob>(ps, i64(k));
+    if !p.has_i18n { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `Some` only when there are problems and every one kept its i18n; the two lines are built only then.
+pub fn blocked_reasons(ps: Vec<Prob>) -> Option<Reasons> ! alloc
+{
+  if len(ps) == 0 || !all_i18n(ps) { return None; }
+  let ko_all: String = reasons_line(string_new(), ps, Lang::Ko);
+  let en_all: String = reasons_line(string_new(), ps, Lang::En);
+  let ko: String = clip(view(ko_all), 300);
+  let en: String = clip(view(en_all), 300);
+  return Some(Reasons { ko: move ko, en: move en });
+}
