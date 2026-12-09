@@ -3870,6 +3870,22 @@ impl<'a> Gen<'a> {
             Expr::Call(x) => {
                 let n = x.name.as_str();
                 let a = &x.args;
+                if let Some(f) = self.fmap.get(n).copied().filter(|f| f.ens_sym) {
+                    // R-6-2h (GAPFIX-14b S5): an ensures-symbol application runs F's verified body; opaque_inline put
+                    // the argument ranges and F's requires in front of it as the undefined guard
+                    let mut xs = Vec::new();
+                    for (p, v) in f.params.iter().zip(a) {
+                        xs.push(match p.ty.as_str() {
+                            "bool" => self.c(v)?,
+                            "str" => self.ctext_operand(v, false)?,
+                            t if crate::intwidth::of(t).is_some() => format!("(({}) as {})", self.c(v)?, t),
+                            "vec<string>" => format!("&({})", self.carr(v)?),
+                            _ => format!("&({})[..]", self.carr(v)?),
+                        });
+                    }
+                    let call = format!("{}({})", self.callee(n), xs.join(", "));
+                    return Ok(if f.ret == "bool" { call } else { format!("(({}) as i128)", call) });
+                }
                 if f64_method(n, &[]).is_some() {
                     let mut xs = Vec::new();
                     for s in a {
@@ -9460,7 +9476,7 @@ mod tests {
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
     }
@@ -9512,7 +9528,7 @@ mod tests {
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         Program { traits: Default::default(), functions: vec![f], types: vec![], refined: false, g9: None, explicit: None, uses_inout: None, contract_vec_slice: None, raw_entries: None, pkg_name: None, consts: Vec::new(), aliases: Vec::new(), methods: Vec::new(), impls: Vec::new(), closures: Default::default() }
     }
@@ -9729,7 +9745,7 @@ mod tests {
     }
 
     fn call(name: &str, args: Vec<Expr>, ty: &str) -> Expr {
-        Expr::Call(Call { line: 1, col: 1, name: name.into(), args, ty: Some(ty.into()), targs: None, inst: None, old: None, opaque_c: false })
+        Expr::Call(Call { line: 1, col: 1, name: name.into(), args, ty: Some(ty.into()), targs: None, inst: None, old: None, opaque_c: false, ens_c: false })
     }
 
     fn small_func(name: &str, ret: &str, ensures: Vec<Expr>, body: Vec<Stmt>) -> Function {
@@ -9748,7 +9764,7 @@ mod tests {
             foreign: None,
             cost: None,
             decreases: None,
-            small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         }
     }
 

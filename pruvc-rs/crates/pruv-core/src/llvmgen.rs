@@ -7156,7 +7156,7 @@ impl<'a> FnGen<'a> {
                             && matches!(self.lookup(&var.name), Ok(Bind::Ssa(_))) => {
                             copied = Expr::Call(Call {
                                 line: var.line, col: var.col, name: "copy".to_string(), args: vec![val0.clone()],
-                                ty: Some(STR.to_string()), targs: None, inst: None, old: None, opaque_c: false,
+                                ty: Some(STR.to_string()), targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
                             });
                             &copied
                         }
@@ -12018,6 +12018,34 @@ impl<'a> FnGen<'a> {
                 let pi = flattened_payload_index(tt, &bty, &x.variant, i)?;
                 self.get(&b, &bty, pi, &fd.ty, true)
             }
+            Expr::Call(x) if self.funcs.get(x.name.as_str()).is_some_and(|f| f.ens_sym) => {
+                // R-6-2h (GAPFIX-14b S5): an ensures-symbol application calls F's verified body; opaque_inline put the
+                // argument ranges and F's requires in front of it as the undefined guard
+                let f: &Function = self.funcs[x.name.as_str()];
+                let params = ir_params(f, self.tt, &self.m.resize_params);
+                let mut vals: Vec<String> = Vec::new();
+                for (p, v) in f.params.iter().zip(&x.args) {
+                    if is_ext_t(self.tt, &p.ty) || is_collection(&p.ty) {
+                        vals.push(self.cx(v)?);
+                    } else if is_arr_name(&p.ty) {
+                        let (d, l) = self.ctext(v)?;
+                        vals.push(d);
+                        vals.push(l);
+                    } else if let Some(width) = crate::intwidth::of(&p.ty) {
+                        let c = self.cev(v)?;
+                        vals.push(if width.bits == 128 { c.a } else { self.op(format!("trunc i128 {} to {}", c.a, width.llvm()))? });
+                    } else {
+                        vals.push(self.cev(v)?.a);
+                    }
+                }
+                if vals.len() != params.len() {
+                    return Err(format!("llvmgen: unsupported expression in requires: {:?}", e));
+                }
+                let args = params.iter().zip(&vals).map(|((t, _), v)| format!("{} {}", t, v)).collect::<Vec<_>>().join(", ");
+                let rt = ir_ret(self.tt, f);
+                let r = self.op(format!("call {} @{}__pruv_body({})", rt, mangle(&f.name), args))?;
+                self.to_c(&V::new(Kind::I1, r), &f.ret)
+            }
             Expr::Call(x) => {
                 let n = x.name.as_str();
                 let a = &x.args;
@@ -13086,7 +13114,7 @@ fn dummy_fn() -> Function {
         ret_refine: None,
         tparams: vec![],
         foreign: None,
-        cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+        cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
     }
 }
 
@@ -16062,7 +16090,7 @@ mod tests {
             ret_refine: None,
             tparams: vec![],
             foreign: None,
-            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         };
         let mut m = Mod::new();
         let mut g = FnGen::new(&mut m, &tt, &funcs, &f, false);
@@ -16089,7 +16117,7 @@ mod tests {
                 ret_refine: None,
                 tparams: vec![],
                 foreign: None,
-                cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+                cost: None, decreases: None, small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
             }],
             refined: false,
             g9: None,

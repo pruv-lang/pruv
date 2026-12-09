@@ -542,6 +542,14 @@ struct Checker {
     x_busy: HashSet<String>,
     /// set by `call` on a contract call: the expansion that replaces the Call node
     x_pending: Option<Expr>,
+    /// R-6-2h (GAPFIX-14b S5): functions a contract applies as their ensures-symbol (loop or recursive bodies)
+    x_sym: HashSet<String>,
+    /// R-6-2h: (caller, F, line, col) of each ensures-symbol application
+    x_sym_apps: Vec<(String, String, i64, i64)>,
+    /// R-6-2h: off while x_auto builds code-call facts, so an ensures symbol never makes an unrelated caller's fact
+    x_sym_off: bool,
+    /// R-6-2h: one graph over code calls (trusted ones too), contract expansions and ensures-symbol applications
+    x_edges: Vec<(String, String)>,
     contract_vec_slice: Option<(i64, i64)>,
     /// G5: identity of the call allowed at the statement boundary of the statement being checked
     boundary: Option<usize>,
@@ -1785,7 +1793,7 @@ impl Checker {
         let inner = value.clone();
         *value = Expr::Call(Call {
             line, col, name: want.to_key(), args: vec![inner],
-            ty: None, targs: None, inst: None, old: None, opaque_c: false,
+            ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
         });
     }
 }
@@ -1934,6 +1942,10 @@ impl Checker {
             x_memo: HashMap::new(),
             x_busy: HashSet::new(),
             x_pending: None,
+            x_sym: HashSet::new(),
+            x_sym_apps: Vec::new(),
+            x_sym_off: false,
+            x_edges: Vec::new(),
             contract_vec_slice: None,
         })
     }
@@ -2046,6 +2058,54 @@ impl Checker {
         self.check_eq_targs()?; // P7-1 R1: after cost clauses, which may compare type parameters too
         self.record_g9(prog);
         self.x_auto(prog)?; // P07: code calls of an expandable function know its body (result == expansion)
+        self.x_sym_check(prog)?; // R-6-2h: ensures-symbol applications close no cycle and reach no trusted fn
+        Ok(())
+    }
+
+    /// R-6-2h (GAPFIX-14b S5, review B2/B5): an application of F by its ensures-symbol in the proof of G is refused
+    /// when F reaches G through code calls, expansions or applications (F's meaning would rest on itself), and when F
+    /// reaches a trusted function (its determinism is not stated). The applied functions are marked `ens_sym`.
+    fn x_sym_check(&mut self, prog: &mut Program) -> Res<()> {
+        if self.x_sym_apps.is_empty() {
+            return Ok(());
+        }
+        let mut adj: HashMap<&str, Vec<&str>> = HashMap::new();
+        for (a, b) in &self.x_edges {
+            adj.entry(a.as_str()).or_default().push(b.as_str());
+        }
+        let trusted: HashSet<&str> = prog.functions.iter().filter(|f| f.trusted()).map(|f| f.name.as_str()).collect();
+        let reach = |from: &str| -> HashSet<String> {
+            let mut seen: HashSet<String> = HashSet::new();
+            let mut stack = vec![from.to_string()];
+            while let Some(n) = stack.pop() {
+                if seen.insert(n.clone()) {
+                    for m in adj.get(n.as_str()).into_iter().flatten() {
+                        stack.push(m.to_string());
+                    }
+                }
+            }
+            seen
+        };
+        let mut applied: HashSet<String> = HashSet::new();
+        for (caller, n, line, col) in &self.x_sym_apps {
+            let r = reach(n);
+            if r.contains(caller) {
+                return Err(terr(*line, *col, "call_in_contract",
+                    format!("function {} cannot be applied in a contract of {}: its own proof reaches this application (a cycle)", n, caller),
+                    "state the property without applying the function to itself, or split the function"));
+            }
+            let mut bad: Vec<&String> = r.iter().filter(|m| trusted.contains(m.as_str())).collect();
+            bad.sort();
+            if let Some(t) = bad.first() {
+                return Err(terr(*line, *col, "call_in_contract",
+                    format!("function {} cannot be applied in a contract: it calls the trusted function {}", n, t),
+                    "state the property with ensures of a function that calls only verified functions"));
+            }
+            applied.insert(n.clone());
+        }
+        for f in prog.functions.iter_mut() {
+            f.ens_sym = applied.contains(&f.name);
+        }
         Ok(())
     }
 
@@ -2066,7 +2126,10 @@ impl Checker {
                 self.cur_name = f.name.clone();
                 self.enter(&fn_owner(&f.name), &f.tparams);
                 self.ckind = "ensures";
-                match self.x_template(f.line, f.col, &f.name, &fi) {
+                self.x_sym_off = !f.opaque;
+                let built = self.x_template(f.line, f.col, &f.name, &fi);
+                self.x_sym_off = false;
+                match built {
                     Ok(xa) => {
                         // GAPFIX-14b audit A-04: a code call proves the callee's `requires` first, so its fact is the
                         // body without the x_guarded choice (a quantified `requires` no longer hides the body fact).
@@ -5906,7 +5969,7 @@ impl Checker {
                             let (line, col) = match &*v { Expr::Var(x) => (x.line, x.col), _ => unreachable!() };
                             *v = Expr::Call(Call {
                                 line, col, name: "copy".to_string(), args: vec![v.clone()],
-                                ty: Some("str".to_string()), targs: None, inst: None, old: None, opaque_c: false,
+                                ty: Some("str".to_string()), targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
                             });
                         }
                     }
@@ -6757,7 +6820,7 @@ impl Checker {
         let s = &m.scrutinee;
         let int = |v: usize| Expr::IntLit(IntLit { line, col, value: v.to_string(), ty: None, kind: LitKind::Int });
         let call = |name: &str, args: Vec<Expr>| Expr::Call(Call { line, col, name: name.into(), args, ty: None,
-            targs: None, inst: None, old: None, opaque_c: false });
+            targs: None, inst: None, old: None, opaque_c: false, ens_c: false });
         let len = || call("len", vec![s.clone()]);
         let arm_block = |a: &MatchArm| {
             let mut out = Vec::new();
@@ -7375,7 +7438,7 @@ impl Checker {
             let Expr::Index(i) = std::mem::replace(&mut l.value, Expr::BoolLit(BoolLit { line, col, value: true, ty: None }))
                 else { unreachable!() };
             l.value = Expr::Call(Call { line: i.line, col: i.col, name: "vec_get".into(), args: vec![*i.array, *i.index],
-                ty: None, targs: Some(vec![elem.clone()]), inst: None, old: None, opaque_c: false });
+                ty: None, targs: Some(vec![elem.clone()]), inst: None, old: None, opaque_c: false, ens_c: false });
             elem
         } else if base.is_vector() {
             return Err(terr(line, col, "for_iterable",
@@ -7781,7 +7844,7 @@ impl Checker {
             if lit.empty {
                 let (line, col) = (lit.line, lit.col);
                 *e = Expr::Call(Call { line, col, name: crate::ast::ARRAY_LIST.to_string(), args: Vec::new(), ty: None,
-                    targs: None, inst: None, old: None, opaque_c: false });
+                    targs: None, inst: None, old: None, opaque_c: false, ens_c: false });
             }
         }
         if let (Expr::Call(call), Some((el, _))) = (&mut *e, ty.fixed_shape()) {
@@ -8850,7 +8913,7 @@ impl Checker {
         let t = self.match_scrutinee(&mut probe, scope)?;
         let int = |v: usize| Expr::IntLit(IntLit { line, col, value: v.to_string(), ty: None, kind: LitKind::Int });
         let call_of = |name: &str, args: Vec<Expr>| Expr::Call(Call { line, col, name: name.into(), args, ty: None,
-            targs: None, inst: None, old: None, opaque_c: false });
+            targs: None, inst: None, old: None, opaque_c: false, ens_c: false });
         if tuple {
             let a = &varms[0];
             let Some(Some(TuplePat::Tuple(_, _, ps))) = a.pats.first() else {
@@ -10230,6 +10293,15 @@ impl Checker {
     }
 
     // ---- P06: expanding user functions in contracts (docs/L3_RESTRUCTURE_SPEC.md appendix P06) ----
+    /// R-6-2h: a contract use of n by the function being checked, and by every template being built (a memoized
+    /// template is not walked again, so its applications are edges of its own function)
+    fn x_edge(&mut self, n: &str) {
+        self.x_edges.push((self.cur_name.clone(), n.to_string()));
+        for b in &self.x_busy {
+            self.x_edges.push((b.clone(), n.to_string()));
+        }
+    }
+
     /// The reason each function cannot be expanded in a contract, or a raw copy of its body when its signature and
     /// statements allow it (checked before any body is typed, so every template starts from source).
     fn x_prepare(&mut self, prog: &Program) -> Res<()> {
@@ -10266,6 +10338,10 @@ impl Checker {
                     format!("opaque function {} {}", f.name, why),
                     format!("keep `opaque` for a bool predicate that a contract may expand ({})", X_FIX),
                 ));
+            }
+            if r.is_some() && !f.opaque && !f.pred && !f.lemma && f.foreign.is_none() && !f.body.is_empty()
+                && x_sym_sig(f) {
+                self.x_sym.insert(f.name.clone());
             }
             self.x_raw.insert(f.name.clone(), match r {
                 Some(r) => Err(r),
@@ -11526,10 +11602,21 @@ impl Checker {
                 }
                 // P13o: an opaque call stays a call; the verifier applies its uninterpreted symbol (code generation
                 // inlines it: opaque_inline)
+                self.x_edge(&n);
                 e.opaque_c = true;
                 return Ok(substitute(&f.ret, &m));
             }
+            if self.x_sym.contains(&n) && !self.x_sym_off {
+                // R-6-2h (GAPFIX-14b S5): a loop or recursive function without effects is applied as its
+                // ensures-symbol; its requires and parameter ranges are the application's contract domain
+                self.x_edge(&n);
+                self.x_sym_apps.push((self.cur_name.clone(), n.clone(), line, col));
+                e.opaque_c = true;
+                e.ens_c = true;
+                return Ok(substitute(&f.ret, &m));
+            }
             // P06: expand the call (docs/L3_RESTRUCTURE_SPEC.md appendix P06)
+            self.x_edge(&n);
             let tpl = self.x_template(line, col, &n, &f)?;
             if x_has_quant(&tpl) {
                 let mut names = HashSet::new();
@@ -11569,6 +11656,7 @@ impl Checker {
             return Ok(substitute(&f.ret, &m));
         }
         self.used_effects.extend(f.effects.iter().cloned());
+        self.x_edges.push((self.cur_name.clone(), n.clone()));
         if !f.foreign {
             // G9 A0: foreign calls are leaves of the call graph
             self.call_log.push((self.cur_name.clone(), line, col, targs.clone(), n.clone()));
@@ -11816,6 +11904,20 @@ fn x_sig_reason(f: &Function, decls: &HashMap<String, TypeDecl>) -> Option<Strin
     None
 }
 
+/// R-6-2h (GAPFIX-14b S5): the signature of a function a contract may apply as its ensures-symbol: not generic, values
+/// in (no inout or take), scalar, array, str or Vec<String> parameters, a bool or integer result, no cost clause.
+fn x_sym_sig(f: &Function) -> bool {
+    let ok = [i64t(), boolt(), GType::from_key("usize"), GType::array(), GType::array_u8(), GType::array_u16(),
+        GType::array_bool(), strt(), GType::from_key("vec<string>")];
+    let ret = GType::from_key(&f.ret);
+    f.tparams.is_empty() && f.cost.is_none()
+        && f.params.iter().all(|p| p.mode_pos.is_none() && !p.take && {
+            let ty = GType::from_key(&p.ty);
+            ok.contains(&ty) || ty.int_width().is_some_and(|w| !w.is_char())
+        })
+        && (ret == i64t() || ret == boolt() || ret.int_width().is_some_and(|w| !w.is_char() && w.bits <= 64))
+}
+
 /// R-6-2e (GAPFIX-14b S1c): the body of a function with `requires` R expands as `if R { body } else { return U; }`,
 /// U an expression whose domain is false (`1 / 0`), so every application proves R on its own path
 /// (`verify/contract_domain`) and a run-time `requires` that reaches it with R false stops as undefined. A
@@ -11990,7 +12092,7 @@ fn x_subst(e: &Expr, env: &HashMap<String, Expr>) -> Expr {
         }),
         Expr::Call(c) => Expr::Call(Call {
             line: c.line, col: c.col, name: c.name.clone(), args: c.args.iter().map(|a| x_subst(a, env)).collect(),
-            ty: c.ty.clone(), targs: c.targs.clone(), inst: c.inst.clone(), old: c.old.clone(), opaque_c: c.opaque_c,
+            ty: c.ty.clone(), targs: c.targs.clone(), inst: c.inst.clone(), old: c.old.clone(), opaque_c: c.opaque_c, ens_c: c.ens_c,
         }),
         Expr::IsVariant(x) => Expr::IsVariant(IsVariant { value: Box::new(x_subst(&x.value, env)), ..x.clone() }),
         Expr::VariantField(x) => Expr::VariantField(VariantField { value: Box::new(x_subst(&x.value, env)), ..x.clone() }),
@@ -12066,7 +12168,7 @@ fn x_instantiate(tpl: &Expr, pnames: &[String], args: &[Expr], line: i64, col: i
         }),
         Expr::Call(c) => Expr::Call(Call {
             line, col, name: c.name.clone(), args: c.args.iter().map(|a| x_instantiate(a, pnames, args, line, col)).collect(),
-            ty: c.ty.clone(), targs: c.targs.clone(), inst: c.inst.clone(), old: c.old.clone(), opaque_c: c.opaque_c,
+            ty: c.ty.clone(), targs: c.targs.clone(), inst: c.inst.clone(), old: c.old.clone(), opaque_c: c.opaque_c, ens_c: c.ens_c,
         }),
         // R-6-2g (GAPFIX-14b S1d): the tag tests and payload reads of a folded `match` name the scrutinee too
         Expr::IsVariant(x) => Expr::IsVariant(IsVariant {
@@ -12090,7 +12192,7 @@ pub fn opaque_inline(prog: &mut Program, mut g4: Option<&mut crate::modules::G4>
         strip_lemmas(prog, g4.as_deref_mut());
     }
     strip_ghosts(prog);
-    if !prog.functions.iter().any(|f| f.opaque) {
+    if !prog.functions.iter().any(|f| f.opaque || f.ens_sym) {
         return;
     }
     opaque_inline_bodies(prog);
@@ -12178,17 +12280,64 @@ fn strip_ghosts(prog: &mut Program) {
     }
 }
 
+/// R-6-2h (GAPFIX-14b S5): the run-time form of an ensures-symbol application `F(args)`: `if G { F(args) } else { U }`,
+/// G the argument ranges and F's requires over the arguments (the contract domain the proof discharged), U the
+/// undefined value of x_guarded; the call is then a plain call of F's verified body (`opaque_c` cleared, idempotent).
+fn x_sym_runtime(c: &Call, f: &Function, args: &[Expr]) -> Expr {
+    let (line, col) = (c.line, c.col);
+    let int = |v: String| Expr::IntLit(crate::ast::IntLit { line, col, value: v, ty: Some("i64".into()), kind: Default::default() });
+    let bin = |op: &str, l: Expr, r: Expr, ty: &str| Expr::Binary(Binary { line, col, op: op.into(), left: Box::new(l), right: Box::new(r), ty: Some(ty.into()) });
+    let mut guard: Vec<Expr> = Vec::new();
+    for (p, a) in f.params.iter().zip(args) {
+        let Some(w) = crate::intwidth::of(&p.ty) else { continue };
+        if matches!(a, Expr::Var(v) if v.ty.as_deref() == Some(p.ty.as_str())) {
+            continue;
+        }
+        guard.push(bin("<=", int(w.min.to_string()), a.clone(), "bool"));
+        guard.push(bin("<=", a.clone(), int(w.max.to_string()), "bool"));
+    }
+    let env: HashMap<String, Expr> = f.params.iter().map(|p| p.name.clone()).zip(args.iter().cloned()).collect();
+    guard.extend(f.requires.iter().map(|r| x_subst(r, &env)));
+    let mut call = c.clone();
+    call.args = args.to_vec();
+    call.opaque_c = false;
+    call.ens_c = false;
+    let call = Expr::Call(call);
+    let Some(first) = guard.first().cloned() else { return call };
+    let cond = guard[1..].iter().fold(first, |a, b| bin("&&", a, b.clone(), "bool"));
+    let mut undef = bin("/", int("1".into()), int("0".into()), "i64");
+    if f.ret == "bool" {
+        undef = bin("==", undef, int("0".into()), "bool");
+    }
+    let mut v = crate::ast::ValueIf::expr(line, col, cond, call, undef);
+    if let Expr::Call(vc) = &mut v {
+        vc.ty = Some(if f.ret == "bool" { "bool".into() } else { "i64".into() });
+    }
+    v
+}
+
+type InlineDefs = HashMap<String, (Vec<String>, Option<Expr>, Option<Function>)>;
+
 fn opaque_inline_bodies(prog: &mut Program) {
-    let defs: HashMap<String, (Vec<String>, Option<Expr>)> = prog
+    let defs: InlineDefs = prog
         .functions
         .iter()
-        .filter(|f| f.opaque)
-        .map(|f| (f.name.clone(), (f.params.iter().map(|p| p.name.clone()).collect(), f.x_auto.clone())))
+        .filter(|f| f.opaque || f.ens_sym)
+        .map(|f| (f.name.clone(), (f.params.iter().map(|p| p.name.clone()).collect(), f.x_auto.clone(),
+            f.ens_sym.then(|| Function { body: Vec::new(), ..f.clone() }))))
         .collect();
-    fn ex(e: &mut Expr, d: &HashMap<String, (Vec<String>, Option<Expr>)>) {
+    fn ex(e: &mut Expr, d: &InlineDefs) {
         if let Expr::Call(c) = e {
             if c.opaque_c {
-                if let Some((pn, Some(tpl))) = d.get(&c.name) {
+                if let Some((_, _, Some(f))) = d.get(&c.name) {
+                    let mut args = c.args.clone();
+                    for a in args.iter_mut() {
+                        ex(a, d);
+                    }
+                    *e = x_sym_runtime(c, f, &args);
+                    return;
+                }
+                if let Some((pn, Some(tpl), _)) = d.get(&c.name) {
                     for a in c.args.iter_mut() {
                         ex(a, d);
                     }
@@ -12236,7 +12385,7 @@ fn opaque_inline_bodies(prog: &mut Program) {
             Expr::Spent(_) | Expr::Move(_) | Expr::IntLit(_) | Expr::BoolLit(_) | Expr::StrLit(_) | Expr::Var(_) => {}
         }
     }
-    fn st(ss: &mut [Stmt], d: &HashMap<String, (Vec<String>, Option<Expr>)>) {
+    fn st(ss: &mut [Stmt], d: &InlineDefs) {
         for s in ss.iter_mut() {
             match s {
                 Stmt::Par(x) => x.calls.iter_mut().for_each(|a| ex(a, d)),
@@ -12748,7 +12897,7 @@ fn subst_rest(e: &mut Expr, rest: &str, s: &Expr, k: usize) {
             let i = (*x.index).clone();
             let bin = |op: &str, l: Expr, r: Expr| Expr::Binary(Binary { line, col, op: op.into(), left: Box::new(l), right: Box::new(r), ty: None });
             let len = || Expr::Call(Call { line, col, name: "len".into(), args: vec![s.clone()], ty: None, targs: None,
-                inst: None, old: None, opaque_c: false });
+                inst: None, old: None, opaque_c: false, ens_c: false });
             let zero = Expr::IntLit(IntLit { line, col, value: "0".into(), ty: None, kind: LitKind::Int });
             let cond = bin("&&", bin("<=", zero, i.clone()), bin("<", i.clone(), bin("-", len(), int())));
             let read = Expr::Index(Index { line, col, array: Box::new(s.clone()), index: Box::new(bin("+", int(), i)), ty: None });

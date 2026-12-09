@@ -1,0 +1,13 @@
+// GAPFIX-14b S5: a fn with an inout param stays out of contracts (a contract cannot pass inout: type/inout_argument)
+fn bump(inout a: [i64]) -> i64
+  requires len(a) > 0
+{
+  a[0] = 1;
+  return 1;
+}
+fn f(a: [i64]) -> bool
+  requires len(a) > 0
+  ensures result == (bump(a) == 1)
+{
+  return true;
+}

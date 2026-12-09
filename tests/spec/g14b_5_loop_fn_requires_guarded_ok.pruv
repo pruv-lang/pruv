@@ -1,0 +1,17 @@
+// spec: R-6-2h accept
+// GAPFIX-14b S5 (review B4): the loop fn call behind a false antecedent is never reached
+fn sum_to(a: [i64], n: i64) -> i64
+  requires 0 <= n && n <= len(a) && len(a) <= 1000
+  requires forall k in 0..len(a): 0 <= a[k] && a[k] <= 1000
+  ensures result >= 0
+{
+  let mut t: i64 = 0;
+  for i in 0..n invariant t >= 0 && t <= i * 1000 { t = t + a[i]; }
+  return t;
+}
+fn f(a: [i64], n: i64) -> bool
+  requires len(a) <= 1000 && (forall k in 0..len(a): 0 <= a[k] && a[k] <= 1000)
+  ensures result ==> sum_to(a, n) >= 0
+{
+  return false;
+}

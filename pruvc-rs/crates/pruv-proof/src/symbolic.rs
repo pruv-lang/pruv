@@ -325,7 +325,7 @@ fn partial_here(e: &Expr, kind: PKind) -> bool {
         Expr::Call(c) => {
             is_tag_fn(&c.name) || c.name == "file_byte" || is_bit_z3(&c.name) || matches!(c.name.as_str(), "load_be" | "load_le") || is_proc_dom(&c.name)
                 || is_net_dom(&c.name) || is_async_dom(&c.name) || matches!(c.name.as_str(), "f64" | "f64_clamp" | "div_euclid" | "rem_euclid" | "eq_range")
-                || contract_narrowing(c).is_some()
+                || contract_narrowing(c).is_some() || c.ens_c
         }
         Expr::Quant(q) => q.kind == "max" || q.kind == "min",
         _ => false,
@@ -1257,6 +1257,8 @@ pub struct FnVerifier<'a> {
     pub qstack: Vec<Ast>,
     /// P13o: opaque function name -> its uninterpreted symbol `opq!F`.
     pub(crate) opq_fns: HashMap<String, FuncDecl>,
+    /// R-6-2h (GAPFIX-14b S5): loop or recursive function name -> its ensures-symbol `ens!F`.
+    ens_fns: HashMap<String, FuncDecl>,
     sort_keys: HashSet<String>,
     sort_key_fns: HashMap<String, FuncDecl>,
     /// L-gaps 24 (R-6o-5): the opaque functions whose revealed body (an equation pushed by `opq_occ`) reads an
@@ -1397,7 +1399,7 @@ fn inv_place(base: &str, base_ty: &str, elem_ty: Option<&str>, path: &[Invariant
     }
     let call = |name: &str, value, ty: String| Expr::Call(ast::Call {
         line, col, name: name.to_string(), args: vec![value], ty: Some(ty),
-        targs: None, inst: None, old: None, opaque_c: false,
+        targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
     });
     for step in path {
         place = match step {
@@ -1578,7 +1580,7 @@ pub(crate) fn inv_type_clauses(
                     })),
                     hi: Box::new(Expr::Call(ast::Call {
                         line, col, name: "len".into(), args: vec![arg], ty: Some("i64".into()),
-                        targs: None, inst: None, old: None, opaque_c: false,
+                        targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
                     })),
                     body: Box::new(expr), ty: Some("bool".into()), triggers: Vec::new(),
                 });
@@ -1842,6 +1844,7 @@ impl<'a> FnVerifier<'a> {
             seen: HashSet::new(),
             qstack: Vec::new(),
             opq_fns: HashMap::new(),
+            ens_fns: HashMap::new(),
             sort_keys: HashSet::new(),
             sort_key_fns: HashMap::new(),
             opq_agg: HashSet::new(),
@@ -5123,6 +5126,10 @@ impl<'a> FnVerifier<'a> {
             // P13o: a contract application of an opaque function is its symbol
             return Ok(Val::Bool(self.opq(f, &args, st, g)?));
         }
+        if x.opaque_c && !code {
+            // R-6-2h (GAPFIX-14b S5): a contract application of a loop or recursive function is its ensures-symbol
+            return self.ens_app(f, &args, st, g, true);
+        }
         let mut cenv = Env::default();
         for (p, a) in f.params.iter().zip(args.iter()) {
             cenv.set(&p.name, a.clone());
@@ -5223,6 +5230,66 @@ impl<'a> FnVerifier<'a> {
             }
         }
         Ok(())
+    }
+
+    /// R-6-2h (GAPFIX-14b S5): the application `ens!F(args)` of a function a contract may not expand (loops, mutable
+    /// lets, recursion). With `fact`, the ground fact `ranges(args) && requires_F(args) ==> range(app) && ensures_F(args,
+    /// app)` is pushed once per application on the path (quantified over the open binders when an argument names one).
+    /// F's verified, terminating, effect-free body is the witness that the fact holds for every such argument.
+    fn ens_app(&mut self, f: &'a ast::Function, args: &[Val], st: &mut State, g: &[Ast], fact: bool) -> R<Val> {
+        let parts = opq_parts(args)?;
+        let boolr = f.ret == "bool";
+        if !self.ens_fns.contains_key(&f.name) {
+            let dom: Vec<Sort> = parts.iter().map(|t| t.sort()).collect();
+            let rs = if boolr { self.z.bool_sort() } else { self.z.int_sort() };
+            let fd = self.z.func_decl(&format!("ens!{}", f.name), &dom, &rs);
+            self.ens_fns.insert(f.name.clone(), fd);
+        }
+        let app = self.ens_fns[&f.name].apply(&parts);
+        let res = if boolr { Val::Bool(app.clone()) } else { Val::Int(app.clone()) };
+        let key = (app.id(), vec![u32::MAX]);
+        if !fact || st.app_ids.contains(&key) {
+            return Ok(res);
+        }
+        std::rc::Rc::make_mut(&mut st.app_ids).insert(key);
+        let mut cenv = Env::default();
+        for (p, a) in f.params.iter().zip(args.iter()) {
+            cenv.set(&p.name, a.clone());
+        }
+        let mut ant = self.ens_ranges(f, args);
+        for r in &f.requires {
+            ant.push(self.ev_ast(r, st, g, false, &cenv)?);
+        }
+        cenv.set("result", res.clone());
+        let mut cons = Vec::new();
+        if !boolr {
+            cons.push(in_int_range(&self.z, &app, expr_int_width(Some(&f.ret))));
+        }
+        for en in &f.ensures {
+            cons.push(self.ev_ast(en, st, g, false, &cenv)?);
+        }
+        if cons.is_empty() {
+            return Ok(res);
+        }
+        let c = self.z.and(&cons);
+        let fact = if ant.is_empty() { c } else { self.z.and(&ant).implies(&c) };
+        if parts.iter().any(|t| self.qstack.iter().any(|q| t.occurs(q))) {
+            st.pc.push(self.z.forall(&self.qstack, &fact, &[]));
+        } else {
+            st.pc.push(fact);
+        }
+        Ok(res)
+    }
+
+    /// R-6-2h (review B1): every integer argument of an ensures-symbol application lies in its parameter's range.
+    fn ens_ranges(&self, f: &ast::Function, args: &[Val]) -> Vec<Ast> {
+        let mut out = Vec::new();
+        for (p, a) in f.params.iter().zip(args.iter()) {
+            if let (Some(w), Val::Int(v)) = (intwidth::of(&p.ty), a) {
+                out.push(in_int_range(&self.z, v, w));
+            }
+        }
+        out
     }
 
     /// P13o: the body of the opaque f over the argument values (its contract template; opaque calls in it stay
@@ -5452,6 +5519,13 @@ impl<'a> FnVerifier<'a> {
         }
         if let Some(v) = xv {
             let eq = res.try_ast()?.eq(&v);
+            self.assume(st, g, eq);
+        }
+        if code && f.ens_sym {
+            // R-6-2h (GAPFIX-14b S5): F is deterministic (no effects, values in), so a code call is the symbol a
+            // contract application of F denotes
+            let app = self.ens_app(f, &args_of(&cenv, f), st, g, false)?;
+            let eq = res.try_ast()?.eq(app.try_ast()?);
             self.assume(st, g, eq);
         }
         if !ios.is_empty() {
@@ -7485,6 +7559,24 @@ impl<'a> FnVerifier<'a> {
                 if let (true, Some(target)) = (wo, contract_narrowing(x)) {
                     let v = self.ev_ast(&x.args[0], st, g, false, env)?;
                     parts.push(Some(in_int_range(&self.z, &v, target)));
+                }
+                if wo && x.opaque_c {
+                    // R-6-2h (GAPFIX-14b S5, review B1): an ensures-symbol application needs its arguments in their
+                    // parameter ranges and the function's requires, left to right
+                    if let Some(f) = self.funcs.get(x.name.as_str()).copied().filter(|f| !f.opaque) {
+                        let mut args = Vec::new();
+                        for a in &x.args {
+                            args.push(self.ev(a, st, g, false, env)?);
+                        }
+                        parts.extend(self.ens_ranges(f, &args).into_iter().map(Some));
+                        let mut cenv = Env::default();
+                        for (p, a) in f.params.iter().zip(args.iter()) {
+                            cenv.set(&p.name, a.clone());
+                        }
+                        for r in &f.requires {
+                            parts.push(Some(self.ev_ast(r, st, g, false, &cenv)?));
+                        }
+                    }
                 }
                 if wo && matches!(x.name.as_str(), "div_euclid" | "rem_euclid") && x.args.len() == 2 {
                     // R-6-2e (GAPFIX-14b S1c): a contract Euclidean operation is exact, its one domain is divisor != 0

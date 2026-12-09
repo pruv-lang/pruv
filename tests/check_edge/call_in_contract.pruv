@@ -1,4 +1,5 @@
 // call_in_contract: a user function with a mutable local cannot be expanded in a contract (P06; a requires alone
-// expands since GAPFIX-14b, R-6-2e)
-fn g(x: i64) -> i64 requires x > 0 { let mut y: i64 = x; y = y + 0; return y; }
-fn f(x: i64) -> i64 requires g(x) > 0 { return x; }
+// expands since GAPFIX-14b, R-6-2e; a struct parameter keeps it out of the R-6-2h ensures symbols, GAPFIX-14b3)
+struct W { x: i64 }
+fn g(w: W) -> i64 requires w.x > 0 { let mut y: i64 = w.x; y = y + 0; return y; }
+fn f(w: W) -> i64 requires g(w) > 0 { return w.x; }

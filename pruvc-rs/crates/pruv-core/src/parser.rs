@@ -2264,7 +2264,7 @@ impl Parser<'_> {
                     }
                     let args = self.call_args()?;
                     return Ok(Expr::Call(Call { line, col, name: format!("{}::{}", path, vt.val), args, ty: None,
-                        targs: Some(targs), inst: None, old: None, opaque_c: false }));
+                        targs: Some(targs), inst: None, old: None, opaque_c: false, ens_c: false }));
                 }
                 let mut args = Vec::new();
                 if self.at("(", 0) {
@@ -2285,11 +2285,11 @@ impl Parser<'_> {
                 return Ok(Expr::StructLit(StructLit { line, col, name: path, fields, ty: None, targs: Some(targs), inst: None }));
             }
             let args = self.call_args()?;
-            return Ok(Expr::Call(Call { line, col, name: path, args, ty: None, targs: Some(targs), inst: None, old: None, opaque_c: false }));
+            return Ok(Expr::Call(Call { line, col, name: path, args, ty: None, targs: Some(targs), inst: None, old: None, opaque_c: false, ens_c: false }));
         }
         if self.at("(", 0) {
             let args = self.call_args()?;
-            return Ok(Expr::Call(Call { line, col, name: path, args, ty: None, targs: None, inst: None, old: None, opaque_c: false }));
+            return Ok(Expr::Call(Call { line, col, name: path, args, ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false }));
         }
         if self.at("{", 0) && last_upper && (!const_path || (self.at("}", 1) && !self.in_head) || self.at(":", 2)) {
             let fields = self.struct_inits()?;
@@ -3153,7 +3153,7 @@ impl Parser<'_> {
             foreign: info,
             decreases,
             cost,
-            small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, attribute: None,
+            small_bound: None, x_auto: None, opaque: false, pred: false, lemma: false, ens_sym: false, attribute: None,
         })
     }
 
@@ -3701,7 +3701,7 @@ impl Parser<'_> {
                     let (gl, gc) = (g.line(), g.col());
                     body.insert(0, Stmt::ExprStmt(ExprStmt { line: gl, col: gc, expr: Expr::Call(Call { line: gl, col: gc,
                         name: crate::ast::ARM_GUARD.into(), args: vec![g], ty: None, targs: None, inst: None, old: None,
-                        opaque_c: false }) }));
+                        opaque_c: false, ens_c: false }) }));
                 }
                 for mut arm in alts {
                     arm.body = body.clone();
@@ -3929,7 +3929,7 @@ impl Parser<'_> {
                 let counter = format!("__pruv_for_i_{l}_{c}");
                 let len = Expr::Call(Call {
                     line: l, col: c, name: "len".to_string(), args: vec![first.clone()], ty: None,
-                    targs: None, inst: None, old: None, opaque_c: false,
+                    targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
                 });
                 len_inv = Some(bin("==", len.clone(), var_(&end_name)));
                 lets.push(let_(&end_name, false, len, l, c));
@@ -4125,7 +4125,7 @@ impl Parser<'_> {
         });
         let len = |e: &Expr| Expr::Call(Call {
             line: l, col: c, name: "len".to_string(), args: vec![e.clone()], ty: None,
-            targs: None, inst: None, old: None, opaque_c: false,
+            targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
         });
         let index = |a: &Expr, i: Expr| Expr::Index(Index { line: l, col: c, array: Box::new(a.clone()), index: Box::new(i), ty: None });
         let counter = format!("__pruv_for_i_{l}_{c}");
@@ -4255,7 +4255,7 @@ impl Parser<'_> {
             borrowed: false, line, col, name: name.to_string(), mutable, ty: ty.to_string(), value, refine: None,
         });
         let call = |name: &str, args: Vec<Expr>| Expr::Call(Call {
-            line: l, col: c, name: name.to_string(), args, ty: None, targs: None, inst: None, old: None, opaque_c: false,
+            line: l, col: c, name: name.to_string(), args, ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
         });
         let counter = format!("__pruv_for_i_{l}_{c}");
         let end = format!("__pruv_for_end_{l}_{c}");
@@ -4347,7 +4347,7 @@ impl Parser<'_> {
             borrowed: false, line, col, name: name.to_string(), mutable, ty: ty.to_string(), value, refine: None,
         });
         let call = |name: &str, args: Vec<Expr>| Expr::Call(Call {
-            line: l, col: c, name: name.to_string(), args, ty: None, targs: None, inst: None, old: None, opaque_c: false,
+            line: l, col: c, name: name.to_string(), args, ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false,
         });
         let assign = |name: &str, value: Expr| Stmt::Assign(Assign { line: l, col: c, name: name.to_string(), value, deref: false });
         let if_ = |cond: Expr, then: Vec<Stmt>, els: Vec<Stmt>| Stmt::If(If { line: l, col: c, cond, then, els });
@@ -4684,7 +4684,7 @@ impl Parser<'_> {
             // P9a-7: a guarded arm value is `@arm_guard(g, e)`
             let e = match guard {
                 Some(g) => Expr::Call(Call { line: g.line(), col: g.col(), name: crate::ast::ARM_GUARD.into(),
-                    args: vec![g, e], ty: None, targs: None, inst: None, old: None, opaque_c: false }),
+                    args: vec![g, e], ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false }),
                 None => e,
             };
             for arm in alts {
@@ -4743,7 +4743,7 @@ impl Parser<'_> {
                     let mut args = vec![e];
                     args.extend(self.call_args()?);
                     e = Expr::Call(Call { line: f.line, col: f.col, name: format!("{}{}", METHOD_CALL, f.val), args, ty: None,
-                        targs, inst: None, old: None, opaque_c: false });
+                        targs, inst: None, old: None, opaque_c: false, ens_c: false });
                     self.enter(1)?;
                     chain += 1;
                     continue;
@@ -4909,7 +4909,7 @@ impl Parser<'_> {
                 self.expect("]")?;
                 return Ok(Expr::Call(Call { line, col, name: n.const_value().map_or_else(|| crate::ast::SYMBOLIC_REPEAT.to_string(),
                     |k| format!("{}{}", crate::ast::ARRAY_REPEAT, k)), args: vec![first],
-                    ty: None, targs: n.owner.is_some().then(|| vec![n]), inst: None, old: None, opaque_c: false }));
+                    ty: None, targs: n.owner.is_some().then(|| vec![n]), inst: None, old: None, opaque_c: false, ens_c: false }));
             }
             let mut args = vec![first];
             while self.at(",", 0) {
@@ -4921,7 +4921,7 @@ impl Parser<'_> {
             }
             self.expect("]")?;
             return Ok(Expr::Call(Call { line, col, name: crate::ast::ARRAY_LIST.to_string(), args,
-                ty: None, targs: None, inst: None, old: None, opaque_c: false }));
+                ty: None, targs: None, inst: None, old: None, opaque_c: false, ens_c: false }));
         }
         if t.kind == Kind::Move {
             // Parse the full field path so the checker can enforce where a field move is legal.
@@ -5113,7 +5113,7 @@ impl Parser<'_> {
                 }
                 let args = self.call_args()?;
                 return Ok(Expr::Call(Call { line, col, name: format!("{}__{}", t.val, ft.val), args, ty: None, targs,
-                    inst: None, old: None, opaque_c: false }));
+                    inst: None, old: None, opaque_c: false, ens_c: false }));
             }
             if self.at("::", 0) {
                 self.bump();
@@ -5166,7 +5166,7 @@ impl Parser<'_> {
                     }
                 }
                 self.expect(")")?;
-                return Ok(Expr::Call(Call { line, col, name: t.val.clone(), args, ty: None, targs, inst: None, old: None, opaque_c: false }));
+                return Ok(Expr::Call(Call { line, col, name: t.val.clone(), args, ty: None, targs, inst: None, old: None, opaque_c: false, ens_c: false }));
             }
             return Ok(Expr::Var(Var { line, col, name: t.val, ty: None }));
         }

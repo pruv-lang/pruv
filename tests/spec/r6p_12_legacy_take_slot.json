@@ -1,7 +1,7 @@
 {
   "backend": "llvm",
   "gen_contains": [
-    "@legacy__pruv_entry(ptr noalias %p.v)",
+    "@legacy__pruv_entry(ptr noundef noalias %p.v)",
     "%take.slot.v = alloca { ptr, i64, i64 }",
     "call i64 @legacy__pruv_entry(ptr %take.slot.v)",
     "call i64 @legacy__pruv_entry(ptr %a.v)"

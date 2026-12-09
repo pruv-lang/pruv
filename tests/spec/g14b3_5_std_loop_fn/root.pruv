@@ -1,0 +1,4 @@
+// spec: R-6-2h accept
+// GAPFIX-14b3 S5: a std loop fn (is_sorted_i64) is an ensures symbol in a pub requires (was must_reject/g8_contract)
+mod std;
+pub fn f(a: [i64]) -> i64 requires crate::std::is_sorted_i64(a) { return 0; }

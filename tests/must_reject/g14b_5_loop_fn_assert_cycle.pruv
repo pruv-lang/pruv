@@ -1,0 +1,8 @@
+// GAPFIX-14b S5 (review B2): a fn must not use its own ensures (false) inside its own assert
+fn bad(n: i64) -> i64
+  ensures false
+{
+  let mut x: i64 = n;
+  assert bad(n) == 0;
+  return x;
+}

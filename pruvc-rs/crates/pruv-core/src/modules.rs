@@ -1500,7 +1500,7 @@ impl<'a> Rs<'a> {
                         // P13o: the revealed name resolves like a call
                         let mut ce = Expr::Call(Call {
                             line: l, col: c, name: n.clone(), args: vec![], ty: None, targs: None, inst: None,
-                            old: None, opaque_c: false,
+                            old: None, opaque_c: false, ens_c: false,
                         });
                         self.rexpr(&mut ce)?;
                         let n2 = if let Expr::Call(cc) = &ce { cc.name.clone() } else { n };
