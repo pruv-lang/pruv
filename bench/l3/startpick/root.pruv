@@ -1,0 +1,1070 @@
+// LMAP-VH: Lair afb593333 src/logic/start-pick.ts, limit-scope.ts, listed-model.ts (family tail, engineListedModel),
+// start-engine-pick.ts. Same fns, same order as hand/startpick.rs. Shape gaps at the entry (README, GAPS):
+// `used` is the order key of the f64 usedPercent (LMAPPLAN109-G1), `Option<Vec<_>>` fields are `has_*` + Vec
+// (GAPFIX7-C / GAPFIX11-D1), `pick_available_start_account` returns `Avail` (LMAPPLAN109-G2).
+pub enum State { Ready, Checking, UsageLimit, Other }
+pub enum Reason { NoModel, Limit, ModelLimit }
+pub enum Eng { Codex, Claude, Grok, Agy, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum Tier { Cheap, Mid, Strong }
+pub enum StepPick { Missing, Blocked, Open }
+
+pub struct Win { id: String, used: i64, minutes: Option<i64>, resets_at: Option<i64>, resets_given: bool, checked_at: Option<i64>, scope: Option<String> }
+pub struct Model { id: String, label: String, named: Option<String>, efforts: Vec<String>, has_efforts: bool, speeds: Vec<String>, has_speeds: bool }
+pub struct Cand { account: Option<String>, state: State, limit_resets_at: Option<i64>, windows: Vec<Win>, models: Vec<Model>, has_models: bool,
+  credits: bool, credit_use: bool, metered: bool, preferred: bool, unusable: bool }
+pub struct Switched { from: Option<String>, reason: Reason, scope: Option<String>, credit: bool }
+pub struct By { reason: Reason, scope: Option<String> }
+pub struct Pick { account: Option<String>, switched: Option<Switched>, credit: bool, blocked: bool, reset_at: Option<i64>, blocked_by: Option<By> }
+pub struct Avail { some: bool, pick: Pick }
+pub struct Step { engine: Eng, model: String }
+
+// A block and its reset; `scope` is the index of the first full window (its scope text).
+struct Block { reason: Reason, scope: Option<usize>, reset_at: Option<i64> }
+struct Rated { excluded: bool, no_model: bool, block: Option<Block>, credit: bool, unknown: bool, max_used: i64 }
+
+fn limit_stale_ms() -> i64 { return 1800000; }
+// order key of 100.0 (f64 bits 0x4059000000000000)
+fn full_key() -> i64 { return 4636737291354636288; }
+// evidence minutes beyond this cannot change `checked + minutes * 60000 > now` for JS times (KD-minutes)
+fn minutes_cap() -> i64 { return 300000000000; }
+
+// ---------------------------------------------------------------- copied: limitmerge
+fn request_only_count() -> i64
+  ensures result == 1
+{
+  return 1;
+}
+
+fn request_only_id(k: i64) -> str ! alloc
+  ensures k == 0 ==> len(result) == 9
+{
+  if k == 0 {
+    return "grok-free";
+  }
+  return "";
+}
+
+fn is_request_only(id: str) -> bool ! alloc
+{
+  let mut k: i64 = 0;
+  while k < request_only_count()
+    invariant 0 <= k
+    decreases request_only_count() - k
+  {
+    if string_eq(id, request_only_id(k)) {
+      return true;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+// evidence_alive with the parse on the host: the end `checked + minutes * 60000` (None when either is unknown)
+fn evidence_end(w: ref Win) -> Option<i64> {
+  match w.minutes {
+    None => { return None; },
+    Some(m) => {
+      match w.checked_at {
+        None => { return None; },
+        Some(checked) => {
+          if checked < 0 - 8640000000000000 || checked > 8640000000000000 { return None; }
+          let mut mm: i64 = m;
+          if mm > minutes_cap() { mm = minutes_cap(); }
+          if mm < 0 - minutes_cap() { mm = 0 - minutes_cap(); }
+          return Some(checked + mm * 60000);
+        },
+      }
+    },
+  }
+}
+
+fn evidence_alive(w: ref Win, now: i64) -> bool ! alloc {
+  match evidence_end(w) {
+    Some(end) => { return end > now; },
+    None => { return false; },
+  }
+}
+
+fn is_usage_limit(s: State) -> bool {
+  match s {
+    State::UsageLimit => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn is_checking(s: State) -> bool {
+  match s {
+    State::Checking => { return true; },
+    _ => { return false; },
+  }
+}
+
+// isLimitedNow (limit-now.ts:47-54)
+fn is_limited_now(c: ref Cand, now: i64) -> bool ! alloc {
+  let mut k: usize = 0;
+  while k < len(c.windows)
+    invariant k <= len(c.windows)
+    decreases len(c.windows) - k
+  {
+    let w: ref Win = vec_get::<Win>(c.windows, k);
+    if is_request_only(w.id) && w.used >= full_key() && evidence_alive(w, now) {
+      return true;
+    }
+    k = k + 1;
+  }
+  if !is_usage_limit(c.state) {
+    return false;
+  }
+  match c.limit_resets_at {
+    Some(resets) => { return resets > now; },
+    None => {},
+  }
+  let mut any: bool = false;
+  let mut j: usize = 0;
+  while j < len(c.windows)
+    invariant j <= len(c.windows)
+    decreases len(c.windows) - j
+  {
+    let w: ref Win = vec_get::<Win>(c.windows, j);
+    if is_request_only(w.id) {
+      if evidence_alive(w, now) {
+        return true;
+      }
+      any = true;
+    }
+    j = j + 1;
+  }
+  return !any;
+}
+
+// ---------------------------------------------------------------- copied: rolepick
+fn cheap() -> i64 { return 0; }
+fn mid() -> i64 { return 1; }
+fn strong() -> i64 { return 2; }
+
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures !(b >= 65 && b <= 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// t.toLowerCase().includes(pat), byte-wise on UTF-8 (a code point match is a byte match)
+fn contains_fold(t: str, pat: str) -> bool
+  ensures len(pat) == 0 ==> result
+  ensures len(pat) > len(t) ==> !result
+{
+  if len(pat) > len(t) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i <= len(t) - len(pat)
+    invariant 0 <= i && i <= len(t) - len(pat) + 1
+    invariant len(pat) == 0 ==> i == 0
+    decreases len(t) - i
+  {
+    let mut j: i64 = 0;
+    while j < len(pat) && lower(t[i + j]) == pat[j]
+      invariant 0 <= j && j <= len(pat)
+      decreases len(pat) - j
+    {
+      j = j + 1;
+    }
+    if j == len(pat) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn tier_of(model: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures len(model) < 3 ==> result == mid()
+{
+  let cheap_words: [str; 8] = ["haiku", "luna", "mini", "flash", "fast", "terra", "small", "lite"];
+  let strong_words: [str; 5] = ["opus", "fable", "astra", "ultra", "max"];
+  let mut k: i64 = 0;
+  while k < 8
+    invariant 0 <= k && k <= 8
+    decreases 8 - k
+  {
+    if contains_fold(model, cheap_words[k]) {
+      return cheap();
+    }
+    k = k + 1;
+  }
+  k = 0;
+  while k < 5
+    invariant 0 <= k && k <= 5
+    decreases 5 - k
+  {
+    if contains_fold(model, strong_words[k]) {
+      return strong();
+    }
+    k = k + 1;
+  }
+  return mid();
+}
+
+// ---------------------------------------------------------------- limit-scope.ts
+// `a.toLowerCase() === b.toLowerCase()` over ASCII for a[0..an] and b (KD-case)
+fn eq_fold(a: str, an: usize, b: str) -> bool
+  requires an <= usize(len(a))
+  ensures result ==> an == usize(len(b))
+  ensures (an == 0 && len(b) == 0) ==> result
+{
+  let x: ref [u8] = str_bytes(a);
+  let y: ref [u8] = str_bytes(b);
+  if an != usize(len(y)) {
+    return false;
+  }
+  let mut i: usize = 0;
+  while i < an
+    invariant i <= an && an == usize(len(y)) && an <= usize(len(x))
+    decreases an - i
+  {
+    let p: u8 = x[i];
+    let q: u8 = y[i];
+    if lower(i64(p)) != lower(i64(q)) {
+      return false;
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+// end of `id` after `.replace(/\[[^\]]*\]$/, '')`: the first '[' after the last inner ']' when id ends in ']'
+fn strip_end(id: str) -> usize
+  ensures result <= usize(len(id))
+{
+  let b: ref [u8] = str_bytes(id);
+  let n: usize = usize(len(b));
+  if n == 0 {
+    return n;
+  }
+  if b[n - 1] != 93 {
+    return n;
+  }
+  let mut from: usize = 0;
+  let mut i: usize = 0;
+  while i + 1 < n
+    invariant i <= n && from <= n
+    decreases n - i
+  {
+    if b[i] == 93 {
+      from = i + 1;
+    }
+    i = i + 1;
+  }
+  let mut j: usize = from;
+  while j + 1 < n
+    invariant j <= n
+    decreases n - j
+  {
+    if b[j] == 91 {
+      return j;
+    }
+    j = j + 1;
+  }
+  return n;
+}
+
+fn id_matches(scope: str, id: str) -> bool
+  ensures result ==> len(scope) <= len(id)
+{
+  return eq_fold(id, strip_end(id), scope);
+}
+
+// `label.toLowerCase().startsWith(scope.toLowerCase())`
+fn label_starts(label: str, scope: str) -> bool
+  ensures len(scope) > len(label) ==> !result
+  ensures len(scope) == 0 ==> result
+{
+  if len(scope) > len(label) {
+    return false;
+  }
+  return eq_fold(label, usize(len(scope)), scope);
+}
+
+pub fn scope_matches_model(scope: str, id: str, label: Option<String>) -> bool
+  ensures (len(scope) == 0 && is_some(label)) ==> result
+  ensures (len(id) == 0 && len(scope) > 0 && !is_some(label)) ==> !result
+{
+  if id_matches(scope, id) {
+    return true;
+  }
+  match label {
+    Some(l) => { return label_starts(l, scope); },
+    None => { return false; },
+  }
+}
+
+fn is_default(id: str) -> bool {
+  return string_eq(id, "default");
+}
+
+// windowAppliesToModel with the model rate() builds: the listed entry's label (or its default-named name when the
+// requested id is 'default'), else no label for 'default', else the requested label.
+fn applies(w: ref Win, model_id: Option<String>, models: Vec<Model>, entry: Option<usize>, model_label: Option<String>) -> bool ! alloc {
+  match w.scope {
+    None => { return true; },
+    Some(scope) => {
+      match model_id {
+        None => { return false; },
+        Some(id) => {
+          if id_matches(scope, id) {
+            return true;
+          }
+          match entry {
+            Some(k) => {
+              if k >= len(models) { return false; }
+              let e: ref Model = vec_get::<Model>(models, k);
+              if is_default(id) {
+                match e.named {
+                  Some(name) => { return label_starts(name, scope); },
+                  None => {},
+                }
+              }
+              return label_starts(e.label, scope);
+            },
+            None => {
+              if is_default(id) {
+                return false;
+              }
+              match model_label {
+                Some(l) => { return label_starts(l, scope); },
+                None => { return false; },
+              }
+            },
+          }
+        },
+      }
+    },
+  }
+}
+
+// ---------------------------------------------------------------- listed-model.ts
+fn exact_index(models: Vec<Model>, id: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(models)
+{
+  let mut i: usize = 0;
+  while i < len(models)
+    invariant i <= len(models)
+    decreases len(models) - i
+  {
+    if string_eq(vec_get::<Model>(models, i).id, id) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+fn digit(c: u8) -> bool {
+  return 48 <= c && c <= 57;
+}
+
+// id[7..7 + len(word)] == word
+fn word_at(id: str, word: str) -> bool {
+  let x: ref [u8] = str_bytes(id);
+  let y: ref [u8] = str_bytes(word);
+  let m: usize = usize(len(y));
+  if usize(len(x)) < 7 + m {
+    return false;
+  }
+  let mut q: usize = 0;
+  while q < m
+    invariant q <= m && 7 + m <= usize(len(x)) && m == usize(len(y))
+    decreases m - q
+  {
+    let p: u8 = x[7 + q];
+    let r: u8 = y[q];
+    if p != r { return false; }
+    q = q + 1;
+  }
+  return true;
+}
+
+// `^claude-(opus|sonnet|haiku)-\d+(?:-\d+)*$`: the family word (0 opus, 1 sonnet, 2 haiku)
+fn family(id: str) -> Option<i64>
+  ensures is_some(result) ==> (0 <= some_val(result) && some_val(result) <= 2)
+{
+  let b: ref [u8] = str_bytes(id);
+  let n: usize = usize(len(b));
+  let words: [str; 3] = ["opus", "sonnet", "haiku"];
+  if n < 7 {
+    return None;
+  }
+  if !(b[0] == 99 && b[1] == 108 && b[2] == 97 && b[3] == 117 && b[4] == 100 && b[5] == 101 && b[6] == 45) {
+    return None;
+  }
+  let mut k: i64 = 0;
+  while k < 3
+    invariant 0 <= k && k <= 3 && n == usize(len(b))
+    decreases 3 - k
+  {
+    let at: usize = 7 + usize(len(words[k]));
+    if n > at && b[at] == 45 {
+      let same: bool = word_at(id, words[k]);
+      if same {
+        // one or more digit runs joined by single '-'
+        let mut i: usize = at + 1;
+        let mut run: usize = 0;
+        while i < n
+          invariant i <= n && run <= i
+          decreases n - i
+        {
+          let c: u8 = b[i];
+          if digit(c) {
+            run = run + 1;
+          } else {
+            if c == 45 && run > 0 {
+              run = 0;
+            } else {
+              return None;
+            }
+          }
+          i = i + 1;
+        }
+        if run > 0 { return Some(k); }
+        return None;
+      }
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+fn family_word(k: i64) -> str ! alloc {
+  if k == 0 { return "opus"; }
+  if k == 1 { return "sonnet"; }
+  return "haiku";
+}
+
+fn listed_model(models: Vec<Model>, id: str) -> Option<usize> ! alloc
+  ensures is_some(result) ==> some_val(result) < len(models)
+{
+  match exact_index(models, id) {
+    Some(i) => { return Some(i); },
+    None => {},
+  }
+  if string_eq(id, "claude-sonnet-5-5") {
+    match exact_index(models, "sonnet") {
+      Some(i) => { return Some(i); },
+      None => {},
+    }
+  }
+  match family(id) {
+    Some(k) => { return exact_index(models, family_word(k)); },
+    None => { return None; },
+  }
+}
+
+// `/\[1m\]$/i`
+fn ends_1m(id: str) -> bool
+  ensures result ==> (len(id) >= 4 && is_char_boundary(id, len(id) - 4))
+{
+  let b: ref [u8] = str_bytes(id);
+  let n: usize = usize(len(b));
+  // '[' is one byte, so the cut before it is a character boundary
+  return n >= 4 && b[n - 4] == 91 && b[n - 3] == 49 && (b[n - 2] == 109 || b[n - 2] == 77) && b[n - 1] == 93
+    && is_char_boundary(id, i64(n - 4));
+}
+
+pub fn engine_listed_model(claude: bool, models: Vec<Model>, id: str) -> Option<usize> ! alloc
+  ensures is_some(result) ==> some_val(result) < len(models)
+  ensures len(models) == 0 ==> !is_some(result)
+{
+  let found: Option<usize> = listed_model(models, id);
+  match found {
+    Some(i) => { return Some(i); },
+    None => {},
+  }
+  if !claude || !ends_1m(id) {
+    return None;
+  }
+  return listed_model(models, subview(id, 0, usize(len(id)) - 4));
+}
+
+// ---------------------------------------------------------------- start-pick.ts
+fn live_window(w: ref Win, now: i64) -> bool
+  requires 0 - 8640000000000000 <= now && now <= 8640000000000000
+  ensures (w.resets_given && !is_some(w.resets_at)) ==> !result
+  ensures (!w.resets_given && !is_some(w.checked_at)) ==> !result
+{
+  if w.resets_given {
+    match w.resets_at {
+      Some(resets) => { return resets > now; },
+      None => { return false; },
+    }
+  }
+  match w.checked_at {
+    Some(checked) => {
+      if checked < 0 - 8640000000000000 || checked > 8640000000000000 { return false; }
+      return now - checked <= limit_stale_ms();
+    },
+    None => { return false; },
+  }
+}
+
+fn has_value(list: Vec<String>, want: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(list)
+    invariant i <= len(list)
+    decreases len(list) - i
+  {
+    if string_eq(vec_get::<String>(list, i), want) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn lacks_model(c: ref Cand, model_id: Option<String>, effort: Option<String>, speed: Option<String>, entry: Option<usize>) -> bool {
+  match model_id {
+    None => { return false; },
+    Some(id) => {},
+  }
+  if !c.has_models {
+    return false;
+  }
+  match entry {
+    None => { return true; },
+    Some(k) => {
+      if k >= len(c.models) { return true; }
+      let e: ref Model = vec_get::<Model>(c.models, k);
+      match effort {
+        Some(want) => {
+          if e.has_efforts && !has_value(e.efforts, want) { return true; }
+        },
+        None => {},
+      }
+      match speed {
+        Some(want) => {
+          if e.has_speeds && !has_value(e.speeds, want) { return true; }
+        },
+        None => {},
+      }
+      return false;
+    },
+  }
+}
+
+fn later(t: Option<i64>, x: i64) -> Option<i64> {
+  match t {
+    Some(v) => {
+      if v > x { return Some(v); }
+      return Some(x);
+    },
+    None => { return Some(x); },
+  }
+}
+
+// rate() and blockOf() for one candidate: one walk over the windows for the applied / full ones, then the account block.
+fn rate(claude: bool, model_id: Option<String>, model_label: Option<String>, effort: Option<String>, speed: Option<String>,
+    c: ref Cand, credits_allowed: bool, now: i64) -> Rated ! alloc
+  requires 0 - 8640000000000000 <= now && now <= 8640000000000000
+{
+  let mut entry: Option<usize> = None;
+  match model_id {
+    Some(id) => {
+      if c.has_models {
+        entry = engine_listed_model(claude, c.models, id);
+      }
+    },
+    None => {},
+  }
+  let mut applied: usize = 0;
+  let mut max_used: i64 = 0 - 9223372036854775807;
+  let mut first_full: Option<usize> = None;
+  let mut full_scoped: bool = true;
+  let mut time: Option<i64> = None;
+  let mut unknown_time: bool = false;
+  let mut k: usize = 0;
+  while k < len(c.windows)
+    invariant k <= len(c.windows) && applied <= k
+    decreases len(c.windows) - k
+  {
+    let w: ref Win = vec_get::<Win>(c.windows, k);
+    if !is_request_only(w.id) && applies(w, model_id, c.models, entry, model_label) && live_window(w, now) {
+      applied = applied + 1;
+      if w.used > max_used {
+        max_used = w.used;
+      }
+      if w.used >= full_key() {
+        match first_full {
+          None => { first_full = Some(k); },
+          Some(f) => {},
+        }
+        match w.scope {
+          None => { full_scoped = false; },
+          Some(s) => {},
+        }
+        match w.resets_at {
+          Some(resets) => { time = later(time, resets); },
+          None => { unknown_time = true; },
+        }
+      }
+    }
+    k = k + 1;
+  }
+  let account_blocked: bool = is_limited_now(c, now);
+  let mut blocked: bool = account_blocked;
+  match first_full {
+    Some(f) => { blocked = true; },
+    None => {},
+  }
+  let mut block: Option<Block> = None;
+  if blocked {
+    if account_blocked {
+      let mut pushed: bool = false;
+      if is_usage_limit(c.state) {
+        match c.limit_resets_at {
+          Some(resets) => {
+            if resets > now {
+              time = later(time, resets);
+              pushed = true;
+            }
+          },
+          None => {},
+        }
+      }
+      let mut j: usize = 0;
+      while j < len(c.windows)
+        invariant j <= len(c.windows)
+        decreases len(c.windows) - j
+      {
+        let w: ref Win = vec_get::<Win>(c.windows, j);
+        if is_request_only(w.id) && w.used >= full_key() {
+          match evidence_end(w) {
+            Some(end) => {
+              if end > now {
+                time = later(time, end);
+                pushed = true;
+              }
+            },
+            None => {},
+          }
+        }
+        j = j + 1;
+      }
+      if !pushed {
+        unknown_time = true;
+      }
+    }
+    let scoped: bool = !account_blocked && full_scoped;
+    let mut reset_at: Option<i64> = time;
+    if unknown_time { reset_at = None; }
+    if scoped {
+      block = Some(Block { reason: Reason::ModelLimit, scope: first_full, reset_at: reset_at });
+    } else {
+      block = Some(Block { reason: Reason::Limit, scope: None, reset_at: reset_at });
+    }
+  }
+  let no_model: bool = lacks_model(c, model_id, effort, speed, entry);
+  let unknown: bool = !blocked && (is_checking(c.state) || applied == 0);
+  return Rated {
+    excluded: c.unusable || no_model || (c.metered && !c.preferred),
+    no_model: no_model,
+    block: block,
+    credit: blocked && credits_allowed && c.credit_use && c.credits,
+    unknown: unknown,
+    max_used: max_used,
+  };
+}
+
+fn account_of(c: ref Cand) -> Option<String> ! alloc {
+  match c.account {
+    Some(a) => { return Some(string_from(a)); },
+    None => { return None; },
+  }
+}
+
+fn has_account(c: ref Cand) -> bool {
+  match c.account {
+    Some(a) => { return true; },
+    None => { return false; },
+  }
+}
+
+fn scope_of(c: ref Cand, scope: Option<usize>) -> Option<String> ! alloc {
+  match scope {
+    Some(k) => {
+      if k >= len(c.windows) { return None; }
+      let w: ref Win = vec_get::<Win>(c.windows, k);
+      match w.scope {
+        Some(s) => { return Some(string_from(s)); },
+        None => { return None; },
+      }
+    },
+    None => { return None; },
+  }
+}
+
+fn only_account(take account: Option<String>) -> Pick {
+  return Pick { account: move account, switched: None, credit: false, blocked: false, reset_at: None, blocked_by: None };
+}
+
+// loginFirst tie: the engine login (no account) before an account
+fn login_before(cands: Vec<Cand>, i: usize, b: usize) -> bool {
+  if i >= len(cands) || b >= len(cands) { return false; }
+  return !has_account(vec_get::<Cand>(cands, i)) && has_account(vec_get::<Cand>(cands, b));
+}
+
+fn select(claude: bool, model_id: Option<String>, model_label: Option<String>, effort: Option<String>, speed: Option<String>,
+    cands: Vec<Cand>, check_single: bool, credits_allowed: bool, now: i64, require_available: bool) -> Option<Pick> ! alloc
+  requires 0 - 8640000000000000 <= now && now <= 8640000000000000
+{
+  let n: usize = len(cands);
+  if !require_available && !check_single && n <= 1 {
+    if n == 1 {
+      return Some(only_account(account_of(vec_get::<Cand>(cands, 0))));
+    }
+    return Some(only_account(None));
+  }
+  let mut preferred: Option<usize> = None;
+  let mut p: usize = 0;
+  while p < n
+    invariant p <= n && n == len(cands)
+    decreases n - p
+  {
+    let c: ref Cand = vec_get::<Cand>(cands, p);
+    if c.preferred && (!require_available || !c.unusable) {
+      preferred = Some(p);
+      p = n;
+    } else {
+      p = p + 1;
+    }
+  }
+  match preferred {
+    Some(q) => {
+      if q < n {
+        let c: ref Cand = vec_get::<Cand>(cands, q);
+        if c.unusable {
+          return Some(only_account(account_of(c)));
+        }
+      }
+    },
+    None => {},
+  }
+  // One walk instead of rate() + three sorted lists: only order[0] is read.
+  let mut mine_seen: bool = false;
+  let mut mine_no_model: bool = false;
+  let mut mine_credit_raw: bool = false;
+  let mut mine_block: Option<Block> = None;
+  let mut first_block: Option<Block> = None;
+  let mut best_room: Option<usize> = None;
+  let mut best_max: i64 = 0;
+  let mut first_credit: Option<usize> = None;
+  let mut best_unknown: Option<usize> = None;
+  let mut any_blocked: bool = false;
+  let mut all_known: bool = true;
+  let mut min_reset: i64 = 9223372036854775807;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == len(cands)
+    decreases n - i
+  {
+    let c: ref Cand = vec_get::<Cand>(cands, i);
+    let r: Rated = rate(claude, model_id, model_label, effort, speed, c, credits_allowed, now);
+    let mut is_blocked: bool = false;
+    match r.block {
+      Some(b) => {
+        is_blocked = true;
+        if i == 0 { first_block = Some(Block { reason: b.reason, scope: b.scope, reset_at: b.reset_at }); }
+        if !r.excluded {
+          any_blocked = true;
+          match b.reset_at {
+            Some(t) => { if t < min_reset { min_reset = t; } },
+            None => { all_known = false; },
+          }
+        }
+        match preferred {
+          Some(q) => {
+            if q == i { mine_block = Some(Block { reason: b.reason, scope: b.scope, reset_at: b.reset_at }); }
+          },
+          None => {},
+        }
+      },
+      None => {},
+    }
+    let mut is_mine: bool = false;
+    match preferred {
+      Some(q) => { is_mine = q == i; },
+      None => {},
+    }
+    if is_mine {
+      mine_seen = true;
+      mine_no_model = r.no_model;
+      mine_credit_raw = r.credit;
+    } else {
+      if !r.excluded {
+        if is_blocked {
+          if r.credit {
+            match first_credit {
+              None => { first_credit = Some(i); },
+              Some(f) => {},
+            }
+          }
+        } else {
+          if r.unknown {
+            // loginFirst: the engine login (no account) first, then input order
+            match best_unknown {
+              None => { best_unknown = Some(i); },
+              Some(b) => { if login_before(cands, i, b) { best_unknown = Some(i); } },
+            }
+          } else {
+            // room desc (max used asc), then loginFirst
+            match best_room {
+              None => { best_room = Some(i); best_max = r.max_used; },
+              Some(b) => {
+                if r.max_used < best_max || (r.max_used == best_max && login_before(cands, i, b)) {
+                  best_room = Some(i);
+                  best_max = r.max_used;
+                }
+              },
+            }
+          }
+        }
+      }
+    }
+    i = i + 1;
+  }
+  let mut mine_at: usize = 0;
+  match preferred {
+    Some(q) => { mine_at = q; },
+    None => {},
+  }
+  if mine_seen && mine_at < n {
+    let mut mine_free: bool = !mine_no_model;
+    match mine_block {
+      Some(b) => { mine_free = false; },
+      None => {},
+    }
+    if mine_free {
+      return Some(only_account(account_of(vec_get::<Cand>(cands, mine_at))));
+    }
+  }
+  let mine_credit: bool = mine_seen && mine_credit_raw && !mine_no_model;
+  let mut chosen: Option<usize> = best_room;
+  let mut on_credit: bool = false;
+  match best_room {
+    Some(b) => {},
+    None => {
+      if !mine_credit {
+        match first_credit {
+          Some(f) => { chosen = first_credit; on_credit = true; },
+          None => { chosen = best_unknown; },
+        }
+      }
+    },
+  }
+  match chosen {
+    None => {
+      if mine_credit && mine_at < n {
+        return Some(only_account(account_of(vec_get::<Cand>(cands, mine_at))));
+      }
+      // blockedResult(rated, mine ?? rated[0])
+      let mut at: usize = 0;
+      let mut fallback: Option<Block> = first_block;
+      if mine_seen {
+        at = mine_at;
+        fallback = mine_block;
+      }
+      let mut account: Option<String> = None;
+      if at < n {
+        account = account_of(vec_get::<Cand>(cands, at));
+      }
+      if !any_blocked {
+        if require_available { return None; }
+        return Some(only_account(move account));
+      }
+      let mut reset_at: Option<i64> = None;
+      if all_known { reset_at = Some(min_reset); }
+      let mut blocked_by: Option<By> = None;
+      match fallback {
+        Some(b) => {
+          if at < n {
+            blocked_by = Some(By { reason: b.reason, scope: scope_of(vec_get::<Cand>(cands, at), b.scope) });
+          }
+        },
+        None => {},
+      }
+      return Some(Pick { account: move account, switched: None, credit: false, blocked: true, reset_at: reset_at, blocked_by: move blocked_by });
+    },
+    Some(ci) => {
+      if ci >= n {
+        return Some(only_account(None));
+      }
+      let account: Option<String> = account_of(vec_get::<Cand>(cands, ci));
+      if !mine_seen || mine_at >= n {
+        return Some(Pick { account: move account, switched: None, credit: on_credit, blocked: false, reset_at: None, blocked_by: None });
+      }
+      let mine: ref Cand = vec_get::<Cand>(cands, mine_at);
+      let mut reason: Reason = Reason::NoModel;
+      let mut scope: Option<String> = None;
+      if !mine_no_model {
+        match mine_block {
+          Some(b) => {
+            reason = b.reason;
+            scope = scope_of(mine, b.scope);
+          },
+          None => {},
+        }
+      }
+      let switched: Switched = Switched { from: account_of(mine), reason: reason, scope: move scope, credit: on_credit };
+      return Some(Pick { account: move account, switched: Some(move switched), credit: false, blocked: false, reset_at: None, blocked_by: None });
+    },
+  }
+}
+
+pub fn pick_start_account(claude: bool, model_id: Option<String>, model_label: Option<String>, effort: Option<String>, speed: Option<String>,
+    cands: Vec<Cand>, check_single: bool, credits_allowed: bool, now: i64) -> Pick ! alloc
+  requires 0 - 8640000000000000 <= now && now <= 8640000000000000
+{
+  match select(claude, model_id, model_label, effort, speed, cands, check_single, credits_allowed, now, false) {
+    Some(p) => { return p; },
+    None => { return only_account(None); },
+  }
+}
+
+pub fn pick_available_start_account(claude: bool, model_id: Option<String>, model_label: Option<String>, effort: Option<String>,
+    speed: Option<String>, cands: Vec<Cand>, credits_allowed: bool, now: i64) -> Avail ! alloc
+  requires 0 - 8640000000000000 <= now && now <= 8640000000000000
+{
+  // LMAPPLAN109-G2: an `Option<Pick>` entry result is refused; the harness turns Avail back into Option<Pick>.
+  match select(claude, model_id, model_label, effort, speed, cands, false, credits_allowed, now, true) {
+    Some(p) => { return Avail { some: true, pick: p }; },
+    None => { return Avail { some: false, pick: only_account(None) }; },
+  }
+}
+
+// ---------------------------------------------------------------- start-engine-pick.ts
+fn eng_code(e: Eng) -> i64 {
+  match e {
+    Eng::Codex => { return 0; },
+    Eng::Claude => { return 1; },
+    Eng::Grok => { return 2; },
+    Eng::Agy => { return 3; },
+    Eng::Opencode => { return 4; },
+    Eng::Kiro => { return 5; },
+    Eng::Qwen => { return 6; },
+    Eng::Gemini => { return 7; },
+    Eng::Copilot => { return 8; },
+    Eng::Cursor => { return 9; },
+  }
+}
+
+fn is_open(p: StepPick) -> bool {
+  match p {
+    StepPick::Open => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn in_tried(tried: Vec<Eng>, code: i64) -> bool {
+  let mut t: usize = 0;
+  while t < len(tried)
+    invariant t <= len(tried)
+    decreases len(tried) - t
+  {
+    if eng_code(vec_get::<Eng>(tried, t)) == code { return true; }
+    t = t + 1;
+  }
+  return false;
+}
+
+fn seen_before(order: Vec<Step>, i: usize, code: i64) -> bool
+  requires i <= len(order)
+{
+  let mut s: usize = 0;
+  while s < i
+    invariant s <= i && i <= len(order)
+    decreases i - s
+  {
+    if eng_code(vec_get::<Step>(order, s).engine) == code { return true; }
+    s = s + 1;
+  }
+  return false;
+}
+
+// The host passes the pickAccount answer of every line; the walk stops at the first open one and reads no later answer.
+pub fn pick_start_engine(engine: Eng, order: Vec<Step>, picks: Vec<StepPick>, tried: Vec<Eng>) -> Option<usize>
+  ensures is_some(result) ==> (some_val(result) < len(order) && some_val(result) < len(picks))
+  ensures (len(order) == 0 || len(picks) == 0) ==> !is_some(result)
+{
+  let own: i64 = eng_code(engine);
+  let mut i: usize = 0;
+  while i < len(order) && i < len(picks)
+    invariant i <= len(order)
+    decreases len(order) - i
+  {
+    let e: i64 = eng_code(vec_get::<Step>(order, i).engine);
+    let seen: bool = e == own || in_tried(tried, e) || seen_before(order, i, e);
+    if !seen && is_open(vec_get::<StepPick>(picks, i)) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+fn copy_text(s: str) -> String ! alloc {
+  return string_from(s);
+}
+
+fn tier_code(tier: Tier) -> i64 {
+  match tier {
+    Tier::Cheap => { return cheap(); },
+    Tier::Mid => { return mid(); },
+    Tier::Strong => { return strong(); },
+  }
+}
+
+pub fn tier_models(tier: Tier, default_model: str, ids: Vec<String>) -> Vec<String> ! alloc
+  requires len(ids) < 1099511627775
+  ensures len(ids) == 0 ==> len(result) <= 1
+  ensures len(result) <= len(ids) + 1
+{
+  let want: i64 = tier_code(tier);
+  let lead: bool = tier_of(default_model) == want;
+  let mut out: Vec<String> = vec_new::<String>();
+  if len(ids) < 1000000 { vec_reserve::<String>(inout out, i64(len(ids)) + 1); }
+  if lead {
+    out = vec_push::<String>(move out, string_from(default_model));
+  }
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(out) <= i + 1
+    decreases len(ids) - i
+  {
+    if tier_of(vec_get::<String>(ids, i)) == want && !(lead && string_eq(vec_get::<String>(ids, i), default_model)) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(ids, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn pick_tier_model(tier: Tier, default_model: str, ids: Vec<String>) -> Option<String> ! alloc {
+  let want: i64 = tier_code(tier);
+  if tier_of(default_model) == want {
+    return Some(string_from(default_model));
+  }
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids)
+    decreases len(ids) - i
+  {
+    if tier_of(vec_get::<String>(ids, i)) == want {
+      return Some(copy_text(vec_get::<String>(ids, i)));
+    }
+    i = i + 1;
+  }
+  return None;
+}
