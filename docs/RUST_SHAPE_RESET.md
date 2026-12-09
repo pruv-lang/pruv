@@ -790,3 +790,4 @@ e131 gate: GAPFIX-14b part 1
 - e146 (2026-12-09): LMAP-VT/VU + GAPFIX-16 gate.
 - e147 (2026-12-09): LMAP-VZ/WA gate.
 - e148 (2026-12-09): LMAP-VX/VY gate.
+- e149 (2026-12-09): LMAP-WB/WC gate.
