@@ -655,7 +655,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     }
     // GAPFIX-14c G: the sidecar files must not overwrite the --manifest input or the <out>.foreign.json a later build
     // removes as stale
-    for (label, side) in [("--owned-header", &r.owned_header), ("--abi-manifest", &r.abi_manifest)] {
+    for (label, side) in [("--owned-header", &r.owned_header), ("--abi-manifest", &r.abi_manifest), ("--wasm-glue", &r.wasm_glue)] {
         let Some(side) = side else { continue };
         if r.manifest.as_deref().is_some_and(|m| same_path(side, m)) || same_path(side, &format!("{out}.foreign.json")) {
             return Err(format!("{label} path must differ from the --manifest path and <out>.foreign.json"));
@@ -730,6 +730,7 @@ mod tests {
         assert!(p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.js"]).is_err());
         assert!(p(&["a.pruv", "-o", "x.mjs", "--wasm-glue", "x.mjs"]).is_err());
         assert!(p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.mjs", "--also-llvm", "y.ll", "y.rs"]).is_err());
+        assert!(p(&["a.pruv", "-o", "x.rs", "--manifest", "m.mjs", "--wasm-glue", "m.mjs"]).is_err());
     }
 
     #[test]

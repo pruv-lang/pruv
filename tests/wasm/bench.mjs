@@ -29,7 +29,7 @@ function median(f, runs) {
   const t = [];
   for (let i = 0; i < runs; i++) { const s = performance.now(); f(); t.push(performance.now() - s); }
   t.sort((a, b) => a - b);
-  return t[runs >> 1];
+  return runs % 2 ? t[runs >> 1] : (t[runs / 2 - 1] + t[runs / 2]) / 2;
 }
 const readme = readFileSync(path.join(root, 'README.md'), 'utf8').repeat(20);
 const rows = [];

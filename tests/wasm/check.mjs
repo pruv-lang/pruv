@@ -6,6 +6,8 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { createRequire } from 'node:module';
+import vm from 'node:vm';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const out = path.resolve(process.argv[2] ?? path.join(root, 'bridge/wasm/out'));
@@ -20,6 +22,7 @@ const cs = await load('cell_str');
 const su = await load('strip_user_info');
 const db = await load('decode_bytes');
 const native = await import(pathToFileURL(path.join(root, 'bridge/node/index.mjs')).href);
+const addon = createRequire(import.meta.url)(path.join(root, 'bridge/node/pruv_bridge.node'));
 const { splitText: tsSplitText } = await import(pathToFileURL(path.join(root, 'bench/l0/split_text.mjs')).href);
 const { shrinkDecoded } = await import(pathToFileURL(path.join(root, 'bench/l0/image_shrink.mjs')).href);
 
@@ -48,6 +51,8 @@ const texts = [readme, '한글 텍스트 '.repeat(3000), 'a'.repeat(9000), '😀
 for (const [ti, t] of texts.entries()) {
   for (const m of [2, 7, 100, 4000]) {
     const w = wasmSplitText(t, m);
+    // the raw unit ranges too (slice would hide an end past the text)
+    same(`split_bounds text ${ti} max ${m} wasm==native`, Array.from(st.split_bounds(t, m), Number), Array.from(addon.splitTextBounds(t, m)));
     same(`splitText text ${ti} max ${m} wasm==native`, w, native.splitText(t, m));
     // the TS original never ends on a lone high surrogate before the cut (cut becomes 0), so only the probe texts
     if (ti < 5) same(`splitText text ${ti} max ${m} wasm==ts`, w, tsSplitText(t, m));
@@ -55,7 +60,7 @@ for (const [ti, t] of texts.entries()) {
 }
 // a Uint16Array crosses as is
 same('split_bounds Uint16Array', Array.from(st.split_bounds(Uint16Array.from('ab cd ef', c => c.charCodeAt(0)), 4n), Number),
-  Array.from(st.split_bounds('ab cd ef', 4), Number));
+  Array.from(addon.splitTextBounds('ab cd ef', 4)));
 
 // ---- shrinkPixels: the probe image (4000 x 3000, orientation 6) and small images in every orientation ----
 const image = (w, h, seed) => {
@@ -78,7 +83,12 @@ for (const [w, h, o] of shrinkCases) {
   }
   sameBytes(`${what} wasm==native`, got, nat.data);
   sameBytes(`${what} wasm==ts`, got, ts.data);
-  same(`${what} size`, [Number(sh.shrink_width(w, h)), Number(sh.shrink_height(w, h))].sort(), [nat.width, nat.height].sort());
+  // shrink_width / shrink_height are before orientation; 5..8 turn the image a quarter
+  const sw = Number(sh.shrink_width(w, h));
+  const shh = Number(sh.shrink_height(w, h));
+  const dims = o >= 5 ? [shh, sw] : [sw, shh];
+  same(`${what} size wasm==native`, dims, [nat.width, nat.height]);
+  same(`${what} size wasm==ts`, dims, [ts.width, ts.height]);
 }
 
 // ---- str (UTF-8 in and out) and bytes round trips ----
@@ -88,9 +98,12 @@ for (const s of ['', 'plain', '=1+2', '  lead', 'tab\there', '한글 😀', '\ud
 for (const s of ['https://user:pw@host/x', 'git@github.com:a/b', 'ssh://u@h:22/p https://a:b@c', '']) {
   same(`strip_user_info ${s}`, su.strip_user_info(s), native.stripUserInfo(s));
 }
+// decode_kind index as bridge/node/src/lib.rs maps it
+const ENCODINGS = ['utf-8', 'utf-16le', 'utf-16be', 'utf-8', 'cp949'];
 for (const b of [new Uint8Array(), new TextEncoder().encode('héllo'), Uint8Array.of(0xef, 0xbb, 0xbf, 0x41), Uint8Array.of(0xff, 0xfe, 0x41, 0),
-  Uint8Array.of(0xb0, 0xa1, 0xb0, 0xa2), Uint8Array.of(0, 1, 2, 3, 0x80)]) {
+  Uint8Array.of(0xfe, 0xff, 0, 0x41, 0xd5, 0x5c), Uint8Array.of(0xb0, 0xa1, 0xb0, 0xa2), Uint8Array.of(0, 1, 2, 3, 0x80)]) {
   const n = native.decodeBytes(b);
+  same(`decode_kind ${Array.from(b)}`, ENCODINGS[Number(db.decode_kind(b))], n.encoding);
   same(`decode_text ${Array.from(b)}`, db.decode_text(b), n.text);
   same(`looks_binary ${Array.from(b)}`, db.looks_binary(b), native.looksBinary(b));
 }
@@ -108,6 +121,28 @@ checks++;
 try { st.split_bounds('ab', 2.5); fail('a non-integer i64 argument did not throw'); } catch (e) { if (!(e instanceof RangeError)) fail('RangeError', String(e)); }
 checks++;
 try { sh.shrink_pixels([1, 2, 3], 1, 1, 1); fail('a non-Uint8Array did not throw'); } catch (e) { if (!(e instanceof TypeError)) fail('TypeError', String(e)); }
+
+// ---- typed arrays from another realm and buffers pass; a detached view is refused before the call ----
+const small = image(5, 3, 1);
+const want = Array.from(sh.shrink_pixels(small, 5, 3, 1));
+same('shrink_pixels other-realm Uint8Array', Array.from(sh.shrink_pixels(vm.runInNewContext('new Uint8Array(60)').fill(0).map((_, i) => small[i]), 5, 3, 1)), want);
+same('shrink_pixels ArrayBuffer', Array.from(sh.shrink_pixels(small.slice().buffer, 5, 3, 1)), want);
+same('shrink_pixels SharedArrayBuffer view', Array.from(sh.shrink_pixels((() => { const v = new Uint8Array(new SharedArrayBuffer(60)); v.set(small); return v; })(), 5, 3, 1)), want);
+same('split_bounds other-realm Uint16Array', Array.from(st.split_bounds(vm.runInNewContext('Uint16Array.of(97, 32, 98)'), 2), Number), [0, 1, 2, 3]);
+{
+  const d = small.slice();
+  structuredClone(d.buffer, { transfer: [d.buffer] });
+  const mem = sh.memoryBytes();
+  checks++;
+  try { sh.shrink_pixels(d, 5, 3, 1); fail('a detached Uint8Array did not throw'); } catch (e) { if (!(e instanceof TypeError)) fail('detached: TypeError', String(e)); }
+  same('instance kept after a refused argument', [sh.memoryBytes(), Array.from(sh.shrink_pixels(small, 5, 3, 1))], [mem, want]);
+}
+// i64 and f64 scalars at their edges
+checks++;
+try { st.split_bounds('ab', 2n ** 63n); fail('an out-of-range bigint did not throw'); } catch (e) { if (!(e instanceof RangeError)) fail('i64 range', String(e)); }
+checks++;
+try { st.split_bounds('ab', 2 ** 53); fail('an unsafe integer did not throw'); } catch (e) { if (!(e instanceof RangeError)) fail('safe integer', String(e)); }
+same('split_bounds max 2^40 (i64 edge of the requires)', Array.from(st.split_bounds('ab cd', 2n ** 40n), Number), [0, 5]);
 
 // ---- no growth per call: memory stays the same over many calls after a warm-up ----
 const big = readme.slice(0, 50000);

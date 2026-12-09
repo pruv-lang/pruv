@@ -12,6 +12,18 @@ on:
       - "bridge/node/**"
       - "bridge/wasm/**"
       - "tests/wasm/**"
+      # inputs the wasm check reads (README.md), the compiler links (stdlib, runtime), regen loads, and the native
+      # test imports
+      - "README.md"
+      - "stdlib/**"
+      - "pruvc/runtime.c"
+      - "pruvc/utf8_valid.ll"
+      - "tests/llvm_lto.py"
+      - "examples/wasm-mv3/**"
+      - "bench/l0/col_letters.mjs"
+      - "bench/l0/extract_version.mjs"
+      - "bench/l0/term_plain.mjs"
+      - "bench/l0/version_at_least.mjs"
       # The compiler regen.py proves and generates with, and the scripts it loads (bench/l0/run.py, bench/g2/run.py):
       # a compiler change can make the committed gen/*_gen.rs stale, so regen --check must run on it.
       - "pruvc-rs/crates/**"
@@ -152,7 +164,11 @@ jobs:
           node-version: 22
       - name: Build the wasm modules
         run: |
+          # the pinned toolchain of pruvc-rs/rust-toolchain.toml, also for the wasm build run from the repository root
+          cd pruvc-rs
           rustup target add wasm32-unknown-unknown
+          export RUSTC="$(rustup which rustc)" CARGO="$(rustup which cargo)"
+          cd ..
           python bridge/wasm/build.py
       - name: Build the native bridge
         run: node bridge/node/build.mjs

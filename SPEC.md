@@ -7700,7 +7700,11 @@ next to it (or the URL, Response, bytes or `WebAssembly.Module` given), `initSyn
 form, and `memoryBytes()` reports the linear memory size.
 
 Exported: every host entry (explicit mode: a root `pub fn`; legacy: every public function) whose generated Rust
-signature uses only these types, under its Pruv name; others are listed as "Not exported" in the glue header.
+signature uses only these types, under its Pruv name (`ref` included); others are listed as "Not exported" in the
+glue header. An entry named `init`, `initSync`, `memoryBytes` or `then` (a module with a `then` export is awaited as
+a thenable by `import()`) is a build error, and so is a host entry with no public Rust function (manifest
+`raw_entries: "crate"`). Typed arrays and buffers are recognized by their built-in type, so ones from another realm
+(an iframe) are accepted; the glue reads each length once and uses it for the copy, the call and the free.
 
 | Pruv type | JS argument | JS result | crosses as |
 |---|---|---|---|
@@ -7716,10 +7720,13 @@ signature uses only these types, under its Pruv name; others are listed as "Not 
 Borrowed and `take` (owned) parameters and owned or borrowed results all cross; every argument is checked in JS
 before any wasm allocation (TypeError / RangeError), copied once into wasm memory, and freed after the call (an owned
 argument is moved into Rust); a vector or string result is copied out and freed. A failed call (a violated runtime
-`requires`, an arithmetic stop, out of memory) traps; the glue throws an `Error` with the Pruv panic message and
-replaces the instance, so no allocation of the failed call survives. The wasm exports (`pruv_alloc`, `pruv_free`,
+`requires`, an arithmetic stop, out of memory) traps; the glue throws an `Error` with the Pruv panic message (the
+engine's trap message when none was recorded, as for an allocation failure) and replaces the instance, so no allocation of the failed call survives. The wasm exports (`pruv_alloc`, `pruv_free`,
 `pruv_w_<name>`, ...) trust their caller and are meant for the glue only. Generated length stops compare in `u64`, so
-the 2^40 limits are the same on a 32-bit `usize` target. Tests: tests/wasm/check.mjs (results equal the Node-API
+the 2^40 limits are the same on a 32-bit `usize` target. Known limit: other generated conversions still assume a
+64-bit `usize` (`alloc` / `resize` / `reserve` / `truncate` lengths, `floor_char_boundary` offsets, Pruv
+`usize`/`isize` values, event-loop slots), so on wasm32 a length, offset or slot of 2^32 or more gives a wrong result
+instead of a stop; programs whose sizes stay below 2^32 are unaffected. Tests: tests/wasm/check.mjs (results equal the Node-API
 bridge and the TS ports), examples/wasm-mv3 (a Chrome MV3 extension page; its CSP needs `'wasm-unsafe-eval'`).
 
 ## 7a. Refinement types (STAGE 1, bundle A)
