@@ -3871,10 +3871,7 @@ impl Checker {
                     line,
                     col,
                     "type_argument",
-                    format!(
-                        "{} cannot be a type argument or an Option/Result payload: it is recursive or holds an array/str",
-                        tn(ty)
-                    ),
+                    format!("{} cannot be a type argument or an Option/Result payload: {}", tn(ty), self.element_refusal(ty)),
                     "use a dedicated non-generic enum instead",
                 ));
             }
@@ -4086,6 +4083,12 @@ impl Checker {
         if let Some(v) = self.view_field_path(ty, &mut HashSet::new()) {
             return v;
         }
+        // GAPFIX-17 (GAPFIX16-S6): an enum with owned payloads is an Option payload only directly (`Option<E>`)
+        // (GAPFIX-17 audit: only when a payload field really owns storage; an f64-only enum keeps the general cause)
+        if self.plain_owned_enum(ty) && matches!(self.decls.get(&ty.name), Some(TypeDecl::Enum(d))
+            if d.variants.iter().flat_map(|v| &v.fields).any(|f| crate::gtype::key_is_owned_field(&f.ty, &self.tt))) {
+            return "it is an enum with an owned payload, which is a direct Option<E> payload or a record field only".to_string();
+        }
         "it is recursive or holds an array/str".to_string()
     }
 
@@ -4247,12 +4250,15 @@ impl Checker {
             let u16_option = |p: &crate::ast::Param| p.mode_pos.is_none() && !p.take && read_option_param(&p.ty);
             // R-6f-17: a host map's value was vetted by host_map (record fields included)
             let native_record = |ty: &str| crate::llvmgen::host_record_result(&self.tt, ty).is_some()
-                || crate::llvmgen::host_vec_struct(&self.tt, ty).is_some_and(crate::llvmgen::expanded_host_record);
+                || crate::llvmgen::host_vec_struct(&self.tt, ty).is_some_and(crate::llvmgen::expanded_host_record)
+                // GAPFIX-17 (LMAPPLAN108-G1 jt): a native enum lays out its payload records' Option fields natively
+                || crate::llvmgen::host_enum(&self.tt, ty).is_some();
             // GAPFIX-16 (LMAPPLAN109-G2): an `Option<R>` result of a native owning record (GAPFIX-7b out form), with the
             // record's own nested Option fields laid out natively like `-> R`
             let native_option_result = crate::llvmgen::owning_record_option(&self.tt, &f.ret);
             let owned_option = f.params.iter().enumerate()
-                .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
+                .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty)
+                    && crate::llvmgen::host_record_param(&self.tt, p).is_none_or(|s| !crate::llvmgen::expanded_host_record(s)) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
                     .filter(|_| !string_result && !native_record(&f.ret) && !native_option_result && !self.is_result_record(record) && !host_map(&f.ret)))
@@ -4292,7 +4298,7 @@ impl Checker {
                 }
             }
             // R-6f-12 (LG-27): a bare owned `Vec<String>` result moves to the Rust host by value.
-            if f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
+            if f.ret != "result<vec<i64>>" && f.ret != "string" && f.ret != "vec<string>" && !string_result && !host_vector(&f.ret) && !host_map(&f.ret) && !self.is_result_record(record) && !self.is_result_enum(&ret) && !native_option_result && (crate::llvmgen::host_enum(&self.tt, &f.ret).is_none() && crate::llvmgen::host_tuple(&self.tt, &f.ret).is_none()) {
                 sig.push(("the result".to_string(), f.ret.as_str()));
             }
             for (what, key) in sig {

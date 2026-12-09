@@ -1,0 +1,35 @@
+// GAPFIX-17: GAPFIX16-S4 (an enum whose only payload is f64, `ArgVal { Null, Num(f64) }`, and an i64 + f64 one) as an
+// entry result, parameter, record field and Vec element record field; GAPFIX16-S3 (an f64 two records deep beside an
+// `Option<String>` and a value enum; a value enum beside a nested owning record); a String + value-only record + value
+// enum result keeps its word ABI (`word`).
+pub enum ArgVal { Null, Num(n: f64) }
+pub enum Mix { I(x: i64), F(y: f64) }
+pub struct Arg { key: String, v: ArgVal }
+pub enum V { Off, On(n: i64) }
+pub struct L { x: f64 }
+pub struct M { l: L }
+pub struct Deep { m: M, text: Option<String>, v: V }
+pub struct Lt { x: i64, t: String }
+pub struct Mt { l: Lt }
+pub struct Own { m: Mt, v: V }
+pub struct E { n: i64 }
+pub struct Word { key: String, e: E, v: V }
+pub fn num(x: f64) -> ArgVal { if x == 0.0 { return ArgVal::Null; } return ArgVal::Num(x); }
+pub fn mix(i: i64) -> Mix { if i < 0 { return Mix::F(0.5); } return Mix::I(i); }
+pub fn is_num(a: ArgVal) -> i64 { match a { ArgVal::Num(n) => { if n > 1.0 { return 2; } return 1; }, ArgVal::Null => { return 0; } } }
+pub fn arg(a: Arg) -> i64 requires len(a.key) <= 100 { return len(a.key) * 10 + is_num(a.v); }
+pub fn nums(v: Vec<Arg>) -> i64 requires len(v) <= 100 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) && 0 <= t && t <= i decreases len(v) - i {
+    let a: ref Arg = vec_get::<Arg>(v, i);
+    match a.v { ArgVal::Num(n) => { t = t + 1; }, ArgVal::Null => {} }
+    i = i + 1;
+  }
+  return t;
+}
+pub fn deep(x: f64) -> Deep ! alloc { return Deep { m: M { l: L { x: x } }, text: Some(string_from("dt")), v: V::On(4) }; }
+pub fn deep_x(d: Deep) -> f64 { return d.m.l.x; }
+pub fn own(x: i64) -> Own ! alloc { return Own { m: Mt { l: Lt { x: x, t: string_from("ow") } }, v: V::On(x) }; }
+pub fn own_v(o: Own) -> i64 { match o.v { V::On(n) => { return n; }, V::Off => { return -1; } } }
+pub fn word() -> Word ! alloc { return Word { key: string_from("wd"), e: E { n: 6 }, v: V::On(8) }; }

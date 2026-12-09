@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 4, "col": 25, "message": "crate::E cannot be a Vec or HashMap element: it is an enum with an owned payload, which is a direct Option<E> payload or a record field only"}

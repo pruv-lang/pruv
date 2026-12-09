@@ -1,0 +1,7 @@
+// GAPFIX-17 audit: an Option<R> word result whose R holds Option<E> with a String payload is refused
+pub enum E { N, P(s: String) }
+pub struct K { t: Option<String> }
+pub struct R { o: Option<E>, k: Option<K> }
+pub fn f() -> Option<R> {
+    return Some::<R>(R { o: None::<E>, k: None::<K> });
+}

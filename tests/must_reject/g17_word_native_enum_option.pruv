@@ -1,0 +1,4 @@
+// GAPFIX-17 audit: an Option<R> word result whose R holds an f64 enum is refused
+pub enum F { N(x: f64) }
+pub struct R { f: F }
+pub fn make() -> Option<R> { return Some(R { f: F::N(2.5) }); }

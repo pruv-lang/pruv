@@ -1334,7 +1334,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         .filter(|(i, _)| prog.explicit.as_ref().is_some_and(|m| m.fns[*i].host_entry))
         .flat_map(|(_, f)| host_records(f, &tt).map(|s| s.name.as_str()).chain(
             std::iter::once(f.ret.as_str()).chain(f.params.iter().map(|p| p.ty.as_str()))
-                .filter(|t| wide_option(t) || crate::llvmgen::host_vec_enum(&tt, t).is_some() || crate::llvmgen::host_enum(&tt, t).is_some())))
+                .filter_map(|t| if wide_option(t) || crate::llvmgen::host_vec_enum(&tt, t).is_some() || crate::llvmgen::host_enum(&tt, t).is_some() { Some(t) }
+                    // GAPFIX-17 audit: an `Option<E>` entry parameter roots its payload enum's field types too
+                    else { crate::llvmgen::host_option_payload(t).filter(|e| crate::llvmgen::host_enum(&tt, e).is_some()
+                        && crate::llvmgen::owning_record_option(&tt, t)) })))
         .collect();
     let record_order = abi_type_order(&tt, record_roots.iter().copied());
     let records: std::collections::BTreeSet<_> = record_order.iter().copied()
@@ -1406,7 +1409,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     };
     let enums: std::collections::BTreeMap<_,_> = prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
         .filter(|(_,mark)| mark.host_entry).flat_map(|(f,_)| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)))
-        .filter_map(|ty| crate::llvmgen::host_enum(&tt,ty))
+        // GAPFIX-17 (GAPFIX16-S1): the payload enum of an `Option<E>` entry parameter
+        .filter_map(|ty| crate::llvmgen::host_enum(&tt,ty).or_else(|| crate::llvmgen::host_option_payload(ty)
+            .filter(|_| crate::llvmgen::owning_record_option(&tt, ty)).and_then(|t| crate::llvmgen::host_enum(&tt, t))))
         .chain(record_order.iter().filter_map(|ty| crate::llvmgen::host_field_enum(&tt, ty)))
         .map(|e|(&e.name,e)).collect();
     if !records.is_empty() || !enums.is_empty() || record_roots.iter().any(|t| wide_option(t)) {

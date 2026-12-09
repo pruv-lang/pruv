@@ -1,0 +1,4 @@
+// GAPFIX16-S6 (GAPFIX-17): Vec<Option<E>> of a String-payload enum names the cause (owned-payload enum), not
+// "recursive or holds an array/str".
+pub enum E { A, B(s: String) }
+fn f() -> i64 ! alloc { let v: Vec<Option<E>> = vec_new::<Option<E>>(); return 0; }

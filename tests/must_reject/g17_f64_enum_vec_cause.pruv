@@ -1,0 +1,4 @@
+// GAPFIX-17 audit: an f64-only enum as a Vec element names the general cause, never an owned payload
+pub enum E { A, B(n: f64) }
+pub struct W { xs: Vec<E> }
+pub fn f() -> i64 { return 0; }

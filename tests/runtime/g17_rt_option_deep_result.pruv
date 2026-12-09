@@ -1,0 +1,10 @@
+// GAPFIX16-S5 (GAPFIX-17): `-> Option<Pk>` where Pk's only owning field is `sw: Option<Sw { text: Option<String> }>`
+// (was refused on llvm; hand Rust `fn pick(n: i64) -> Option<Pk>`), both back ends.
+pub struct Sw { text: Option<String> }
+pub struct Pk { sw: Option<Sw>, n: i64 }
+pub fn pick(n: i64) -> Option<Pk> ! alloc {
+  if n == 0 { return None::<Pk>; }
+  if n == 1 { return Some::<Pk>(Pk { sw: Some::<Sw>(Sw { text: Some::<String>(string_from("on")) }), n: 1 }); }
+  if n == 2 { return Some::<Pk>(Pk { sw: Some::<Sw>(Sw { text: None::<String> }), n: 2 }); }
+  return Some::<Pk>(Pk { sw: None::<Sw>, n: 3 });
+}

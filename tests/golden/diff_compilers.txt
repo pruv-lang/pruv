@@ -314,9 +314,9 @@ g4|g4/g4_r09_cross_file_recursion [default]	2 cases: exit 2	llvm=82f814f57d1c	ru
 g4|g4/g4_r09_pub_trusted	2 cases: exit 2	llvm=c1d7ce99df5d	rust=c1d7ce99df5d
 g4|g4/g4_r10_entry_signature	2 cases: exit 2	llvm=1a1b859ba830	rust=1a1b859ba830
 g4|g4/g4_r10_visibility	2 cases: exit 2	llvm=9aa301747d29	rust=75f0ca79b3f0
-g4|g4/g4_r11_entry_type_closure [--no-verify]	2 cases: exit 2	llvm=61a4bc45e069	rust=70c7c2ee11c1
-g4|g4/g4_r11_entry_type_closure [--trust-callers]	2 cases: exit 2	llvm=a73b3cfb7f83	rust=f4b9c8d14518
-g4|g4/g4_r11_entry_type_closure [default]	2 cases: exit 2	llvm=d027c8816228	rust=a1d6b554a4d1
+g4|g4/g4_r11_entry_type_closure [--no-verify]	2 cases: exit 2	llvm=1ff56f967b87	rust=70c7c2ee11c1
+g4|g4/g4_r11_entry_type_closure [--trust-callers]	2 cases: exit 2	llvm=afc48979764d	rust=f4b9c8d14518
+g4|g4/g4_r11_entry_type_closure [default]	2 cases: exit 2	llvm=fa4e63cc7a34	rust=a1d6b554a4d1
 g4|g4/g4_r11_reserved_name_kept	2 cases: exit 2	llvm=31aeb99639c2	rust=31aeb99639c2
 g4|g4/g4_r12_entry_main	2 cases: exit 2	llvm=03174e90be9b	rust=03174e90be9b
 g4|g4/g4_r12_raw_validation [--no-verify --trust-callers]	2 cases: exit 2	llvm=833cf97ca2e4	rust=e14815d7134b
@@ -693,6 +693,14 @@ must_reject|must_reject/g15_entry_optvec_not_f64.pruv	2 cases: exit 2	llvm=96287
 must_reject|must_reject/g16_elem_nested_view_cause.pruv	2 cases: exit 2	llvm=ec0c252a593d	rust=ec0c252a593d
 must_reject|must_reject/g16_option_enum_double_move.pruv	2 cases: exit 2	llvm=bc9eec69e2e1	rust=bc9eec69e2e1
 must_reject|must_reject/g16_result_elem_view_cause.pruv	2 cases: exit 2	llvm=f2dbce3a4874	rust=f2dbce3a4874
+must_reject|must_reject/g17_f64_enum_vec_cause.pruv	2 cases: exit 2	llvm=c1862a1900d2	rust=c1862a1900d2
+must_reject|must_reject/g17_option_enum_contract.pruv	2 cases: exit 2	llvm=a65e5f5ad391	rust=51073d7c585a
+must_reject|must_reject/g17_option_option_enum_cause.pruv	2 cases: exit 2	llvm=195befb094b2	rust=195befb094b2
+must_reject|must_reject/g17_option_record_vec_result.pruv	2 cases: exit 2	llvm=681d0621a057	rust=fe8372e86e54
+must_reject|must_reject/g17_vec_option_enum_cause.pruv	2 cases: exit 2	llvm=ac7f8fe4feab	rust=ac7f8fe4feab
+must_reject|must_reject/g17_word_native_enum_nested.pruv	2 cases: exit 2	llvm=79d49bb3f530	rust=c3069529e45a
+must_reject|must_reject/g17_word_native_enum_option.pruv	2 cases: exit 2	llvm=949a267494f9	rust=3227e0a35ec9
+must_reject|must_reject/g17_word_native_enum_record.pruv	2 cases: exit 2	llvm=68c9bc014691	rust=9cacce3a55c6
 must_reject|must_reject/g1_array_of_struct.pruv	2 cases: exit 2	llvm=bb376e76aad2	rust=bb376e76aad2
 must_reject|must_reject/g1_bad_variant_contract.pruv	2 cases: exit 2	llvm=2e1b169d9d2c	rust=2e1b169d9d2c
 must_reject|must_reject/g1_call_requires.pruv	2 cases: exit 2	llvm=fccaaa4b9f6a	rust=fccaaa4b9f6a
@@ -1055,8 +1063,8 @@ must_reject|must_reject/g9_dec_tuple_paren.pruv	2 cases: exit 2	llvm=fbc5f39ef62
 must_reject|must_reject/g9_eq_buffer_struct.pruv	2 cases: exit 2	llvm=40b8b77a181d	rust=40b8b77a181d
 must_reject|must_reject/g9_ext_generic_arg.pruv	2 cases: exit 2	llvm=eb16ceb861ce	rust=eb16ceb861ce
 must_reject|must_reject/g9_ext_in_map.pruv	2 cases: exit 2	llvm=c41de3d5eb45	rust=c41de3d5eb45
-must_reject|must_reject/g9_ext_in_option.pruv	2 cases: exit 2	llvm=b6c83c095740	rust=b6c83c095740
-must_reject|must_reject/g9_ext_in_result.pruv	2 cases: exit 2	llvm=2a3a31c63a74	rust=2a3a31c63a74
+must_reject|must_reject/g9_ext_in_option.pruv	2 cases: exit 2	llvm=fb13784d5992	rust=fb13784d5992
+must_reject|must_reject/g9_ext_in_result.pruv	2 cases: exit 2	llvm=2c905ae7748b	rust=2c905ae7748b
 must_reject|must_reject/g9_ext_in_vec.pruv	2 cases: exit 2	llvm=4f9d8f078f0d	rust=4f9d8f078f0d
 must_reject|must_reject/g9_generic_array_field.pruv	2 cases: exit 2	llvm=741b167159ba	rust=741b167159ba
 must_reject|must_reject/g9_generic_ext_field.pruv	2 cases: exit 2	llvm=95369b5e2c22	rust=95369b5e2c22
@@ -2884,6 +2892,18 @@ runtime|runtime/g16_rt_vec_payload_enum [--no-verify]	2 cases: exit 2	llvm=8c98d
 runtime|runtime/g16_rt_vec_payload_enum [default]	2 cases: exit 2	llvm=5a2b75e472f9	rust=2145b3a80f01
 runtime|runtime/g16_rt_word_value_enum_record [--no-verify]	2 cases: exit 2	llvm=6866d497cbbb	rust=b762fadd5785
 runtime|runtime/g16_rt_word_value_enum_record [default]	2 cases: exit 2	llvm=6866d497cbbb	rust=e1d0b77745ef
+runtime|runtime/g17_rt_audit_shapes [--no-verify]	2 cases: exit 2	llvm=88fc50fb09c7	rust=b906f21f6faa
+runtime|runtime/g17_rt_audit_shapes [default]	2 cases: exit 2	llvm=d30822385791	rust=18f39f3be285
+runtime|runtime/g17_rt_f64_value_shapes [--no-verify]	2 cases: exit 2	llvm=4de63e3e1546	rust=452569fcbd30
+runtime|runtime/g17_rt_f64_value_shapes [default]	2 cases: exit 2	llvm=3e955e8dc439	rust=1bd8b7ab7eeb
+runtime|runtime/g17_rt_option_deep_result [--no-verify]	2 cases: exit 2	llvm=fb8f20eab3d3	rust=a433acdfba28
+runtime|runtime/g17_rt_option_deep_result [default]	2 cases: exit 2	llvm=fb8f20eab3d3	rust=6d2a1aea4024
+runtime|runtime/g17_rt_option_enum_param [--no-verify]	2 cases: exit 2	llvm=595baad1b93b	rust=4227734783fd
+runtime|runtime/g17_rt_option_enum_param [default]	2 cases: exit 2	llvm=595baad1b93b	rust=21c5445687e0
+runtime|runtime/g17_rt_usize_payload_enum [--no-verify]	2 cases: exit 2	llvm=94726efac3b7	rust=dcb57d2be3b4
+runtime|runtime/g17_rt_usize_payload_enum [default]	2 cases: exit 2	llvm=deeb4e6a3f9b	rust=82161853891d
+runtime|runtime/g17_rt_value_child_records [--no-verify]	2 cases: exit 2	llvm=69979a420f3f	rust=41e1af4dab0c
+runtime|runtime/g17_rt_value_child_records [default]	2 cases: exit 2	llvm=17a81d1ca932	rust=12339a66b6dd
 runtime|runtime/g1_r01_copy [--no-verify --trust-callers]	2 cases: exit 2	llvm=78f4b94af836	rust=35e6db3da260
 runtime|runtime/g1_r01_copy [--no-verify]	2 cases: exit 2	llvm=78f4b94af836	rust=35e6db3da260
 runtime|runtime/g1_r01_copy [--trust-callers]	2 cases: exit 2	llvm=78f4b94af836	rust=f6bfa2583dce

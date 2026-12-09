@@ -1,0 +1,31 @@
+// LMAPPLAN114-G1 (GAPFIX-17): an entry record whose record field holds only plain values (`entry: Entry`) next to an
+// `Option<String>`: as a parameter (b1l), a Vec element (b1j) and a nested result field (no earlier host ABI). A
+// top-level result of such a record keeps its word ABI (`mk_word`).
+pub struct Entry { failures: usize, at: i64 }
+pub struct Pr { key: String, folder: Option<String>, entry: Entry }
+pub struct Plain { key: String, entry: Entry }
+pub struct Outer { pr: Plain, n: i64 }
+pub fn score(pr: Pr, now: i64) -> i64 requires len(pr.key) <= 100 && 0 <= now && now <= 1000
+    && 0 <= pr.entry.at && pr.entry.at <= 1000 && pr.entry.failures <= 100 {
+  let mut f: i64 = 0;
+  match pr.folder { Some(t) => { if len(t) <= 100 { f = len(t); } }, None => { f = 50; } }
+  return len(pr.key) * 1000 + f * 10 + i64(pr.entry.failures) + now - pr.entry.at;
+}
+pub fn failures(prs: Vec<Pr>) -> i64 requires len(prs) <= 100 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(prs) invariant 0 <= i && i <= len(prs) && 0 <= t && t <= i * 100 decreases len(prs) - i {
+    let p: ref Pr = vec_get::<Pr>(prs, i);
+    if p.entry.failures <= 100 { t = t + i64(p.entry.failures); }
+    i = i + 1;
+  }
+  return t;
+}
+pub fn mk_outer(n: i64) -> Outer ! alloc requires 0 <= n && n <= 1000 {
+  return Outer { pr: Plain { key: string_from("ok"), entry: Entry { failures: 3, at: n } }, n: n + 1 };
+}
+pub struct Tick { at: i64 }
+pub struct Word { key: String, tick: Tick }
+pub fn mk_word() -> Word ! alloc {
+  return Word { key: string_from("pl"), tick: Tick { at: 9 } };
+}

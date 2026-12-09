@@ -1,0 +1,1 @@
+{"stage": "codegen", "code": "unsupported_type", "line": 5, "col": 5, "message": "host entry crate::make has owned collections in its signature, which have no C ABI", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_g17_option_record_vec_result_bindings.rs"]}

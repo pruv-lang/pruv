@@ -1,0 +1,10 @@
+// GAPFIX-17 audit: a word result record reaching an enum with the native union layout is refused, never miscompiled
+pub struct C { x: bool }
+pub struct D { x: Option<bool> }
+pub enum E { N, V(d: D) }
+pub struct R { c: C, e: E, s: String }
+
+pub fn get(r: R) -> bool { return r.c.x; }
+pub fn make() -> R ! alloc {
+  return R { c: C { x: true }, e: E::V(D { x: Some(true) }), s: string_from("x") };
+}
