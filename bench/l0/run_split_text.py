@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Cross-check Lair splitText (src/documents/chunker.ts), the page-text splitter for document search.
 
-Each [text, max] goes to Pruv (split_text.pruv: UTF-8 bytes with UTF-16 unit counting, every read
-proved in bounds and every cut on a character boundary), to the TypeScript copy (split_text.mjs, run
+Each [text, max] goes to Pruv (split_text.pruv: the UTF-16 code units of the text, as the JS string holds
+them, every read proved in bounds), to the TypeScript copy (split_text.mjs, run
 in Lair's Electron when available) and to an independent oracle that works on a list of code points
-with their UTF-16 widths and an explicit JS whitespace table. Pruv returns byte ranges; the runner
-slices the UTF-8 text with them. Domain: integer max >= 2 (TS can loop forever below that).
+with their UTF-16 widths and an explicit JS whitespace table. Pruv returns unit ranges; the runner
+slices the UTF-16 text with them. Domain: integer max >= 2 (TS can loop forever below that).
 Inputs: every JS trim whitespace character and near misses (U+0085, U+180E, U+200B, ...), 4-byte
 characters at the cut, lines and spaces just below and at max / 2, max 2 and 3, long pages.
 """
@@ -27,7 +27,7 @@ fn main() {
     let line = line.unwrap(); let (max, hex) = line.split_once(' ').unwrap();
     let hex = &hex[1..];
     let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap()).collect();
-    let s = String::from_utf8(data).unwrap();
+    let s: Vec<u16> = String::from_utf8(data).unwrap().encode_utf16().collect();
     let r = sol::split_bounds(&s, max.parse().unwrap());
     let v: Vec<String> = r.iter().map(|x| x.to_string()).collect();
     writeln!(out, "x {}", v.join(" ")).unwrap();
@@ -154,7 +154,8 @@ def main():
         ts = [json.loads(x) for x in run(node + [HERE / (NAME+'.mjs')], ''.join(json.dumps([t, m])+'\n' for t, m in inputs)).split('\n')[:-1]]
         assert len(ts) == len(inputs)
         payload = ''.join('%d x%s\n' % (m, t.encode().hex()) for t, m in inputs)
-        for compiler in ('py', 'rs'):
+        # The frozen Python compiler has no [u16] arrays, so this piece builds with pruvc-rs only.
+        for compiler in ('rs',):
             for backend in ('rust', 'llvm'):
                 key = compiler+'/'+backend
                 row = summary['runs'][key] = dict(status='error')
@@ -179,8 +180,8 @@ def main():
                     pruv = []
                     for (t, m), line in zip(inputs, lines):
                         v = [int(x) for x in line[2:].split()]
-                        raw = t.encode()
-                        pruv.append([raw[v[k]:v[k+1]].decode() for k in range(0, len(v), 2)])
+                        raw = t.encode('utf-16-le')
+                        pruv.append([raw[2*v[k]:2*v[k+1]].decode('utf-16-le') for k in range(0, len(v), 2)])
                     for i, ((t, m), p, s, want) in enumerate(zip(inputs, pruv, ts, expected)):
                         if p != s or p != want:
                             differences.append(dict(compiler_backend=key, case_index=i, text=t, max=m,
@@ -188,7 +189,8 @@ def main():
                     row.update(cases=len(inputs), pruv_oracle_pass=sum(p == w for p, w in zip(pruv, expected)),
                                ts_oracle_pass=sum(t == w for t, w in zip(ts, expected)),
                                pruv_ts_pass=sum(p == t for p, t in zip(pruv, ts)))
-                    row['status'] = 'ok' if row['pruv_oracle_pass'] == len(inputs) else 'wrong'
+                    ok = row['pruv_oracle_pass'] == row['ts_oracle_pass'] == row['pruv_ts_pass'] == len(inputs)
+                    row['status'] = 'ok' if ok else 'wrong'
                     failed |= row['status'] != 'ok'
                     print(key+': '+json.dumps(row), flush=True)
                 except Exception as exc:

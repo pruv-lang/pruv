@@ -399,6 +399,44 @@ for (const [text, max, want] of splitRows) {
   }
   if (JSON.stringify(tsSplitText(text, max)) !== got) splitTsDiff++;
 }
+// The bridge splits the UTF-16 units themselves, so texts with lone surrogates match TS piece for piece.
+// max >= 3 here: with max 2, TS loops forever when the trimmed rest is longer than 2, starts with a lone high
+// surrogate and the chosen cut is 1; those inputs are checked against fixed expectations below.
+let splitLoneCases = 0;
+{
+  const units = ['a', ' ', '\n', '\t', '\u00a0', '\u3000', '한', '\ud83d', '\ude00', '\ud83d\ude00', '\udbff', '\udc00'];
+  const rnd = mulberry32(SEED ^ 0x5157);
+  const pick = n => Math.floor(rnd() * n);
+  for (let k = 0; k < 3000; k++) {
+    let text = '';
+    const len = pick(80);
+    for (let i = 0; i < len; i++) text += units[pick(units.length)];
+    const max = 3 + pick(20);
+    splitLoneCases++;
+    if (JSON.stringify(tsSplitText(text, max)) !== JSON.stringify(splitText(text, max))) {
+      splitTsDiff++;
+      if (splitTsDiff <= 5) console.error('split lone-surrogate TS difference', JSON.stringify({ text, max }));
+    }
+  }
+  const fixed = [
+    ['ab\ud800X', 3, ['ab', '\ud800X'], true],
+    ['\ud800\ud800 a\udc00', 3, null, true],
+    ['\ud800 a', 2, ['\ud800', 'a'], false],
+    ['\ud800\na', 2, ['\ud800', 'a'], false],
+    ['\ud800 \nx', 2, ['\ud800', 'x'], true],
+  ];
+  for (const [text, max, want, withTs] of fixed) {
+    splitLoneCases++;
+    const got = JSON.stringify(splitText(text, max));
+    const ok = (want === null || got === JSON.stringify(want)) && (!withTs || got === JSON.stringify(tsSplitText(text, max)));
+    const page = JSON.stringify(chunkPage(4, text, max).map(d => d.text)) === got && chunkPage(4, text, max).every(d => d.loc.kind === 'page' && d.loc.page === 4);
+    const image = JSON.stringify(chunkImage(text, max).map(d => d.text)) === got;
+    if (!ok || !page || !image) {
+      splitMismatches++;
+      console.error('split fixed lone-surrogate case', JSON.stringify({ text, max, got, want }));
+    }
+  }
+}
 mustThrow('splitText max 1', () => splitText('ab', 1));
 mustThrow('splitText max 0', () => splitText('ab', 0));
 mustThrow('splitText max 2.5', () => splitText('ab', 2.5));
@@ -1015,6 +1053,28 @@ for (const [text, chars, want] of clipCharsRows) {
   }
   if (tsClipChars(text, chars) !== got) clipCharsTsDiff++;
 }
+// Prefix wrappers (index.mjs passes only the units that decide the answer): edges where the slice cuts a
+// pair or the text holds lone surrogates.
+{
+  const checks = [
+    ['clipChars lone high', clipChars('\ud800x', 1), '\ufffd'],
+    ['clipChars pair at slice end', clipChars('a\u{1F600}', 1), 'a'],
+    ['alignOffset lone high 1', alignOffset('\ud800\u{1F600}', 1), 1],
+    ['alignOffset lone high 2', alignOffset('\ud800\u{1F600}', 2), 1],
+    ['alignOffset pair at slice end', alignOffset('a\u{1F600}', 1), 1],
+    ['cutCell lone high and pair at 200', cutCell('\ud800' + 'a'.repeat(199) + '\u{1F600}'), '\ufffd' + 'a'.repeat(199) + '\u2026'],
+    ['cutCell pair at 199', cutCell('a'.repeat(199) + '\u{1F600}'), 'a'.repeat(199) + '\ufffd\u2026'],
+    ['under pair after root', under('r\u{1F600}', 'r'), false],
+    ['under pair after root and sep', under('r' + pathSep + '\u{1F600}', 'r' + pathSep), true],
+    ['under lone surrogates', under('\udc00', '\ud800'), true],
+    ['validThread 128 then pair', validThread('a'.repeat(128) + '\u{1F600}'), false],
+    ['validThread 128', validThread('a'.repeat(128)), true],
+    ['validThread lone high', validThread('a\ud800'), false],
+  ];
+  for (const [name, got, want] of checks) {
+    if (got !== want) { console.error('prefix wrapper case failed', name, JSON.stringify({ got, want })); errorOk = false; }
+  }
+}
 mustThrow('clipChars negative chars', () => clipChars('a', -1));
 mustThrow('clipChars fractional chars', () => clipChars('a', 1.5));
 mustThrow('clipChars chars over 1e11', () => clipChars('a', 100000000001));
@@ -1334,6 +1394,7 @@ console.log(JSON.stringify({
   png_mismatches: pngMismatches,
   png_ts_differences: pngTsDiff,
   split_cases: splitRows.length,
+  split_lone_surrogate_cases: splitLoneCases,
   split_mismatches: splitMismatches,
   split_ts_differences: splitTsDiff,
   group_cases: groupRows.length,

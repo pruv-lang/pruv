@@ -2,10 +2,11 @@
 """Cross-check Lair chunkPage and chunkImage (src/documents/chunker.ts), the PDF page and OCR image chunkers.
 
 Each [kind, page, text, max, ocr] goes to Pruv (chunk_page.pruv: chunk_page returns [page, start, end]
-records and proves every record carries the page, chunk_image returns byte ranges), to the TypeScript
+records and proves every record carries the page, chunk_image returns unit ranges; both work on the
+UTF-16 code units of the text), to the TypeScript
 copy (chunk_page.mjs, run in Lair's Electron when available) and to an independent oracle: the code point
 splitter of run_split_text.py (written from the description, not from the TS) plus the draft shape
-{loc, text, ocr?} built here. The runner slices the UTF-8 text with the Pruv ranges and attaches the OCR
+{loc, text, ocr?} built here. The runner slices the UTF-16 text with the Pruv ranges and attaches the OCR
 info the same way the bridge does. Drafts are compared as parsed JSON.
 Domain: integer max >= 2, page a safe integer, ocr undefined (null in the JSON line) or
 {confidence, blurry}. Inputs: the split_text edge texts and random texts (seed 12345), each with a
@@ -33,7 +34,7 @@ fn main() {
     let kind = it.next().unwrap(); let page: i64 = it.next().unwrap().parse().unwrap();
     let max: i64 = it.next().unwrap().parse().unwrap(); let hex = &it.next().unwrap()[1..];
     let data: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i+2], 16).unwrap()).collect();
-    let s = String::from_utf8(data).unwrap();
+    let s: Vec<u16> = String::from_utf8(data).unwrap().encode_utf16().collect();
     let r = if kind == "p" { sol::chunk_page(page, &s, max) } else { sol::chunk_image(&s, max) };
     let v: Vec<String> = r.iter().map(|x| x.to_string()).collect();
     writeln!(out, "x {}", v.join(" ")).unwrap();
@@ -113,7 +114,8 @@ def main():
         ts = [json.loads(x) for x in run(node + [HERE / (NAME+'.mjs')], ''.join(json.dumps(list(row))+'\n' for row in inputs)).split('\n')[:-1]]
         assert len(ts) == len(inputs)
         payload = ''.join('%s %d %d x%s\n' % (k[0], p, m, t.encode().hex()) for k, p, t, m, o in inputs)
-        for compiler in ('py', 'rs'):
+        # The frozen Python compiler has no [u16] arrays, so this piece builds with pruvc-rs only.
+        for compiler in ('rs',):
             for backend in ('rust', 'llvm'):
                 key = compiler+'/'+backend
                 row = summary['runs'][key] = dict(status='error')
@@ -138,13 +140,13 @@ def main():
                     pruv = []
                     for (kind, page, t, m, ocr), line in zip(inputs, lines):
                         v = [int(x) for x in line[2:].split()]
-                        raw = t.encode()
+                        raw = t.encode('utf-16-le')
                         step = 3 if kind == 'page' else 2
                         drafts = []
                         for k in range(0, len(v), step):
                             a, b = v[k + step - 2], v[k + step - 1]
                             loc = {'kind': 'page', 'page': v[k]} if kind == 'page' else {'kind': 'image'}
-                            d = {'loc': loc, 'text': raw[a:b].decode()}
+                            d = {'loc': loc, 'text': raw[2*a:2*b].decode('utf-16-le')}
                             if ocr is not None:
                                 d['ocr'] = ocr
                             drafts.append(d)
