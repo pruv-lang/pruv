@@ -1,0 +1,19 @@
+// GAPFIX-20 (GAPFIX19-S1): a record with a payload value enum beside a String and a narrow (`usize`, `u8`) field has
+// no word ABI form for the narrow field, so it takes the native layout as an entry result and parameter on rs/llvm
+pub enum ExitCode { Absent, Code(n: i64) }
+pub struct D { id: String, e: ExitCode, k: usize, b: u8 }
+// a value-only record keeps its word ABI (one word per narrow field)
+pub struct V { e: ExitCode, a: u8, b: u8 }
+
+pub fn make_d(id: str, code: i64, k: i64) -> D ! alloc requires len(id) <= 100 && 0 <= k && k < 200 {
+  let mut e: ExitCode = ExitCode::Absent;
+  if code >= 0 { e = ExitCode::Code(code); }
+  return D { id: string_from(id), e: e, k: usize(k), b: u8(k) };
+}
+pub fn score_d(d: D) -> i64 requires len(d.id) <= 100 && d.k < 1000 {
+  let mut t: i64 = len(d.id) * 100000 + i64(d.k) * 100 + i64(d.b);
+  match d.e { ExitCode::Code(n) => { if 0 <= n && n <= 9 { t = t + n * 10000000; } }, ExitCode::Absent => { t = -t; } }
+  return t;
+}
+pub fn take_k(take d: D) -> i64 requires d.k < 1000 { return i64(d.k); }
+pub fn make_v(x: i64) -> V requires 0 <= x && x < 200 { return V { e: ExitCode::Code(x), a: u8(x), b: 7 }; }

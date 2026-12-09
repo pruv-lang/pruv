@@ -2654,7 +2654,8 @@ impl Checker {
             return Err(Self::bad_place(v.line, v.col, format!("{} is not a `let mut` local or an inout parameter", v.name)));
         }
         // R-6q-2: a place binding (`let d = inout P[..]`) writes P through `d`, so it is held like a direct write
-        self.check_iteration_borrow(v.line, v.col, &v.name, &path)?;
+        // (GAPFIX-20 audit: also against an active match that reads P in place, as `check_borrow` does for a write)
+        self.check_borrow(v.line, v.col, &v.name, &path)?;
         self.expr(e, scope, false)?;
         Ok(matches!(e, Expr::FieldAccess(f) if self.is_borrowed_field(&f.base, &f.field)))
     }
@@ -7132,10 +7133,12 @@ impl Checker {
         // local is matched in place too; the Some binder borrows the payload (Rust `a.f.as_ref()`)
         let record_payload_ok = t.owner.is_none() && t.name == "option"
             && t.args.first().is_some_and(|a| a.owner.is_none() && self.is_extended(a));
+        // GAPFIX-20 (LMAPWM-G1b): the same field of a `vec_get` element is borrowed too (Rust `v[i].f.as_ref()`);
+        // the element stays in the vector, so the binder may not move out of it
         m.borrow = m.borrow || record_payload_ok && matches!(m.scrutinee, Expr::FieldAccess(_) | Expr::Var(_))
             && !field_place(&m.scrutinee).1.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
-            && matches!(field_place(&m.scrutinee).0, Expr::Var(_))
-            && place_root(&m.scrutinee).and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local"));
+            && (elem_read.is_some() || matches!(field_place(&m.scrutinee).0, Expr::Var(_))
+                && place_root(&m.scrutinee).and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local")));
         let root = if m.borrow {
             elem_read.or_else(|| place_root(&m.scrutinee).map(str::to_string))
         } else if let Some(mut call) = vec_read {

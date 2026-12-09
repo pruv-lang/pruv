@@ -2029,7 +2029,13 @@ fn tree_count(t: Tree) -> i64
   `Option<String>` field is viewed as well (R-6e-31h). Returning or binding the binder as an owned value copies it
   (`! alloc`), as for a read parameter; a value-form match (`return match h.o { .. }`) of a read parameter's field and
   a field of an `inout` record stay `type/foreign_borrow` ([must_reject](tests/must_reject/sdl11_opt_readparam_field_match.pruv))
-  ([runtime](tests/runtime/g18_rt_borrowed_option_field.pruv)). The enum payload ban holds at
+  ([runtime](tests/runtime/g18_rt_borrowed_option_field.pruv)). GAPFIX-20 (LMAPWM-G1b): the same field path of a
+  `vec_get::<S>(v, i)` element (`let Some(w) = vec_get::<S>(v, i).f else`, `match vec_get::<S>(v, i).a.f`, `if let`)
+  is a borrowed read by the same rule: a place reached through a borrowed element binds by reference, never by move
+  (Rust `v[i].f.as_ref()`, LLVM the payload slot of the element), and the vector is unchanged: while the match
+  is active, a write, an `inout` pass or a place binding (`let a = inout v`) of the vector is `type/recursive_borrow`
+  ([must_reject](tests/must_reject/g20_vec_elem_borrow_inout_alias.pruv))
+  ([runtime](tests/runtime/g20_rt_vec_elem_option_field.pruv)). The enum payload ban holds at
   any depth (`Option<W>` with `struct W { p: P }` is `type/foreign_owned_type`). This ban is a design limit, not a
   Rust rule (SD-LANG-13 decision): the ownership pass tracks partial moves only through struct fields and locals, not
   through enum payload fields. A payload of a record type that holds an `Option<P>` field (Pruv `enum E { A(h: H) }`,
@@ -5594,7 +5600,9 @@ read by the checker, the verifier and both backends.
   results. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
   beside a String (`e: ExitCode` with `Code(n: i64)`) and also has an owned `Option` field (`Option<String>`): the word
   ABI carries such a field only in a result, so as a read or take parameter the record is native
-  ([runtime](tests/runtime/g19_rt_value_enum_option_param.pruv)). `Vec<S>` of an owned-payload enum, `Vec<Option<W>>` of
+  ([runtime](tests/runtime/g19_rt_value_enum_option_param.pruv)). GAPFIX-20 (GAPFIX19-S1): the word ABI has no form
+  for a narrow integer field (`usize`, `u8`, ...) of a record that owns storage, so such a record with a payload
+  value enum is native in every position, as a result too (a value-only record keeps one word per narrow field) ([runtime](tests/runtime/g20_rt_value_enum_usize_record.pruv)). `Vec<S>` of an owned-payload enum, `Vec<Option<W>>` of
   an owning record, and an `Option` parameter of a record with a `Vec<String>` field stay `type/foreign_owned_type`
   ([enum](tests/must_reject/g19_vec_owning_enum_field.pruv), [option](tests/must_reject/g19_vec_option_record_field.pruv),
   [param](tests/must_reject/g19_option_record_vecstr_param.pruv)). Adding support for enum options and direct record fields preserves the ABI of value-only records.

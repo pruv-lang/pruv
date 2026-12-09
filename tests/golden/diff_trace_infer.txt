@@ -661,6 +661,8 @@ must_reject|tests/must_reject/g1_v05_contract_value_range.pruv	1 case: obl=1 1	-
 must_reject|tests/must_reject/g1_v06_nested_havoc.pruv	1 case: obl=36 1	--infer=b8d63eef6ac8
 must_reject|tests/must_reject/g1_v07_invariant_dom.pruv	1 case: obl=19 1	--infer=a85cec87b5cd
 must_reject|tests/must_reject/g1_v08_decreases_dom.pruv	1 case: obl=19 1	--infer=d8a0942dd6e6
+must_reject|tests/must_reject/g20_vec_elem_borrow_inout_alias.pruv	1 case: obl=0 1	--infer=20a73dd63ea0
+must_reject|tests/must_reject/g20_vec_elem_str_borrow_inout_alias.pruv	1 case: obl=0 1	--infer=14f5e8c34094
 must_reject|tests/must_reject/g2a_alias.pruv	1 case: obl=0 1	--infer=d2dc13ac486c
 must_reject|tests/must_reject/g2a_alloc_argument.pruv	1 case: obl=0 1	--infer=9c6c0e414805
 must_reject|tests/must_reject/g2a_alloc_copy_nested.pruv	1 case: obl=0 1	--infer=98cd16cf7447
@@ -2603,6 +2605,8 @@ runtime|tests/runtime/g1_r12_contract_int.pruv	1 case: obl=0 1	--infer=a887fdcb7
 runtime|tests/runtime/g1_r13_empty.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g1_r14_internal_entry.pruv	1 case: obl=1 1	--infer=b2da2189db03
 runtime|tests/runtime/g1_r15_quant_domain.pruv	1 case: obl=2 1	--infer=44b7c26d4a53
+runtime|tests/runtime/g20_rt_value_enum_usize_record.pruv	1 case: obl=16 1	--infer=5d4ac5c78182
+runtime|tests/runtime/g20_rt_vec_elem_option_field.pruv	1 case: obl=23 1	--infer=62b081bed661
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: obl=2 1	--infer=14423065a12a
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: obl=2 1	--infer=df739aa90a35
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: obl=5 1	--infer=28b205ca6ae3

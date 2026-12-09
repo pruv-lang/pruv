@@ -1,0 +1,1 @@
+{"sig_equal": true, "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["abc code3 17 17", "\"\" absent 150 150", "30301717 -15150", "90600155 999", "17 150", "code42 42 7"]}
