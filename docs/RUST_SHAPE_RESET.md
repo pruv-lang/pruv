@@ -783,3 +783,4 @@ e131 gate: GAPFIX-14b part 1
 - e139 (2026-12-09): GAPFIX-14c3 + GATE-FLAKE-1 fixture timeout gate.
 - e140 (2026-12-09): LMAP-VJ/VK gate.
 - e141 (2026-12-09): GAPFIX-14c4 gate.
+- e142 (2026-12-09): LMAP-VN/VO gate.
