@@ -1,0 +1,554 @@
+// LMAP-VK: web search / source records from engine web events and the source lookup by key, from Lair afb593333
+// src/shared/web-sources.ts (COLLECT_MAX + clip 140-145, collectWebRecords 154-225, findSourceByKey 229-231).
+// Same fns, same order as hand/webcollect.rs. Sources are found by index through a borrowed-key map over the event keys.
+pub enum Act { Search, Open, Find }
+pub enum St { Done, Empty, Failed, Unknown }
+pub enum Open { Done, Failed, Unknown }
+
+// One search result; `key` / `host` are the host's webKey / webHost of `url` (None when it does not parse).
+pub struct Res { url: String, key: Option<String>, host: Option<String>, title: Option<String>, snippet: Option<String> }
+// One engine web event (WebEngineEvent) with the host's webKey / webHost of url and webKey of finalUrl.
+pub struct Ev { item_id: String, act: Act, query: Option<String>, url: Option<String>, url_key: Option<String>, url_host: Option<String>, final_url: Option<String>, final_key: Option<String>, results: Vec<Res>, status: St, code: Option<i64>, error: Option<String> }
+pub struct Search { i: usize, q: String, status: St, error: Option<String> }
+// An alias url with its key (the keys of known urls are always defined).
+pub struct Alias { url: String, key: String }
+// WebSourceRecord; `key` is webKey(url) (the TS `ownKey`), not part of the record.
+pub struct Source { n: usize, url: String, host: String, key: String, title: Option<String>, snippet: Option<String>, from: Vec<usize>, open: Option<Open>, code: Option<i64>, error: Option<String>, alias: Vec<Alias>, out_of_scope: bool }
+pub struct Web { searches: Vec<Search>, sources: Vec<Source>, trimmed: bool }
+// A stored source for the lookup: webKey(url) (None when it does not parse) and the defined webKeys of its aliases.
+pub struct Src { key: Option<String>, alias: Vec<String> }
+
+// COLLECT_MAX (:140) and WEB_EVIDENCE_LIMITS (src/shared/evidence-types.ts:55) as fns.
+fn searches_max() -> usize ensures result == 200 { return 200; }
+fn sources_max() -> usize ensures result == 500 { return 500; }
+fn title_max() -> usize ensures result == 200 { return 200; }
+fn snippet_max() -> usize ensures result == 200 { return 200; }
+fn query_max() -> usize ensures result == 300 { return 300; }
+fn error_max() -> usize ensures result == 200 { return 200; }
+
+// ---------------------------------------------------------------- hostWithin (copied from bench/l3/langhint, LMAP-S)
+fn is_upper(b: i64) -> bool
+  ensures result == (b >= 65 && b <= 90)
+{
+  return b >= 65 && b <= 90;
+}
+
+// lower(a) == b
+fn lower_is(a: i64, b: i64) -> bool
+  ensures result == ((a >= 65 && a <= 90 && b == a + 32) || (!(a >= 65 && a <= 90) && b == a))
+{
+  return (is_upper(a) && b == a + 32) || (!is_upper(a) && b == a);
+}
+
+// lower(h[i + k]) == s[j + k] for k < n
+fn eq_lower(h: str, i: i64, s: str, j: i64, n: i64) -> bool
+  requires 0 <= n && 0 <= i && i + n <= len(h) && 0 <= j && j + n <= len(s)
+  ensures result == (forall q in 0..n: lower_is(h[i + q], s[j + q]))
+{
+  let mut k: i64 = 0;
+  while k < n
+    invariant 0 <= k && k <= n
+    invariant forall q in 0..k: lower_is(h[i + q], s[j + q])
+    decreases n - k
+  {
+    if !lower_is(h[i + k], s[j + k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// h === site || h.endsWith(`.${site}`) with h = host.toLowerCase()
+fn site_hit(host: str, site: str) -> bool
+  ensures result == ((len(host) == len(site) && (forall q in 0..len(site): lower_is(host[q], site[q])))
+    || (len(host) > len(site) && host[len(host) - len(site) - 1] == 46
+        && (forall q in 0..len(site): lower_is(host[len(host) - len(site) + q], site[q]))))
+{
+  let n: i64 = len(host);
+  let m: i64 = len(site);
+  if n == m && eq_lower(host, 0, site, 0, m) {
+    return true;
+  }
+  return n > m && host[n - m - 1] == 46 && eq_lower(host, n - m, site, 0, m);
+}
+
+pub fn host_within(host: str, sites: Vec<String>) -> bool
+  requires len(sites) <= 1048576
+  ensures !result || len(sites) > 0
+{
+  let mut i: i64 = 0;
+  while i < len(sites)
+    invariant 0 <= i && i <= len(sites)
+    decreases len(sites) - i
+  {
+    if site_hit(host, vec_get::<String>(sites, i)) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------- clip (:141-145)
+// UTF-16 units of text[lo..hi] exceed cap (copied from bench/l3/actgate, which copied actionpick).
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// UTF-16 prefix cut (copied from bench/l3/actgate). KD-clip: when `cap` falls inside an astral pair JS keeps the lone
+// high surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(b));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(text)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let mut w: usize = 1;
+      if c >= 240 { w = 2; }
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// t.length > max ? t.slice(0, max) : t
+fn clip(text: str, max: usize) -> String ! alloc
+  requires max <= 1000000
+  ensures len(result) <= len(text)
+{
+  let n: usize = usize(len(text));
+  if units_over(text, 0, n, max) {
+    return string_from(subview(text, 0, i64(units_prefix(text, max))));
+  }
+  return string_from(text);
+}
+
+// clip(..) when it is truthy (`if (error) record.error = error`; an empty text stays empty).
+fn clip_set(text: Option<String>, max: usize) -> Option<String> ! alloc
+  requires max <= 1000000
+{
+  match text {
+    Some(t) => {
+      if len(t) == 0 { return None; }
+      return Some(clip(t, max));
+    },
+    None => { return None; },
+  }
+}
+
+// ---------------------------------------------------------------- collectWebRecords (:154-225)
+// add (:166-184) after the caller's byKey lookup (`found`): a new source takes the next number unless the 500 cap is
+// hit (then trimmed), and is out of scope when sites are given and the host is not within them.
+fn add_source(inout sources: Vec<Source>, inout trimmed: bool, found: Option<usize>, url: str, host: str, key: str, sites: Vec<String>) -> Option<usize> ! alloc
+  requires len(sites) <= 1048576
+  ensures len(sources) <= len(old(sources)) + 1
+  ensures !is_some(found) && is_some(result) ==> some_val(result) < len(sources)
+{
+  match found {
+    Some(s) => { return Some(s); },
+    None => {},
+  }
+  if usize(len(sources)) >= sources_max() {
+    trimmed = true;
+    return None;
+  }
+  let n: usize = usize(len(sources));
+  let out: bool = len(sites) > 0 && !host_within(host, sites);
+  sources = vec_push::<Source>(move sources, Source { n: n + 1, url: string_from(url), host: string_from(host), key: string_from(key), title: None, snippet: None, from: vec_new::<usize>(), open: None, code: None, error: None, alias: vec_new::<Alias>(), out_of_scope: out });
+  return Some(n);
+}
+
+// None (a field of an inout source is read through a call; matching it in place is an owned alias).
+fn unset(text: Option<String>) -> bool {
+  match text {
+    Some(_) => { return false; },
+    None => { return true; },
+  }
+}
+
+// title: first truthy clip wins.
+fn fill_title(inout source: Source, title: Option<String>) -> () ! alloc {
+  match title {
+    Some(t) => {
+      if len(t) > 0 {
+        if unset(source.title) { source.title = Some(clip(t, title_max())); }
+      }
+    },
+    None => {},
+  }
+}
+
+// `from` push under the 2^40 vector cap (Pruv's push proof bound); hand pushes directly, no input reaches the cap.
+fn push_from(take from: Vec<usize>, i: usize) -> Vec<usize> ! alloc {
+  if len(from) >= 1099511627775 { return move from; }
+  return vec_push::<usize>(move from, i);
+}
+
+// The rest of add (:178-182): title / snippet first wins, `from` once.
+fn fill(inout source: Source, r: ref Res, from: Option<usize>) -> () ! alloc {
+  fill_title(inout source, r.title);
+  match r.snippet {
+    Some(t) => {
+      if len(t) > 0 {
+        if unset(source.snippet) { source.snippet = Some(clip(t, snippet_max())); }
+      }
+    },
+    None => {},
+  }
+  match from {
+    Some(i) => {
+      let mut k: usize = 0;
+      while k < usize(len(source.from))
+        decreases usize(len(source.from)) - k
+      {
+        if vec_get::<usize>(source.from, k) == i { return; }
+        k = k + 1;
+      }
+      source.from = push_from(move source.from, i);
+    },
+    None => {},
+  }
+}
+
+// A known url of an open (:207-213) becomes an alias unless it is the source's own key, two aliases exist already, or
+// an alias has that key.
+fn alias_add(inout source: Source, known: str, known_key: str) -> () ! alloc {
+  if string_eq(known_key, source.key) || len(source.alias) >= 2 {
+    return;
+  }
+  let mut i: usize = 0;
+  while i < usize(len(source.alias))
+    decreases usize(len(source.alias)) - i
+  {
+    let a: ref Alias = vec_get::<Alias>(source.alias, i);
+    if string_eq(a.key, known_key) { return; }
+    i = i + 1;
+  }
+  source.alias = vec_push::<Alias>(move source.alias, Alias { url: string_from(known), key: string_from(known_key) });
+}
+
+fn open_of(status: St) -> Open {
+  match status {
+    St::Done => { return Open::Done; },
+    St::Failed => { return Open::Failed; },
+    St::Empty => { return Open::Unknown; },
+    St::Unknown => { return Open::Unknown; },
+  }
+}
+
+// Some(nonempty url) (`if (!event.url)`, `event.finalUrl ? ..`).
+fn given(url: Option<String>) -> bool {
+  match url {
+    Some(u) => { return len(u) > 0; },
+    None => { return false; },
+  }
+}
+
+// An open sets the open state, code and error (:200-203), then each known url (url, then finalUrl) becomes an alias
+// (:205-213); the caller points their keys at the source.
+fn mark_open(inout source: Source, ev: ref Ev) -> () ! alloc {
+  source.open = Some(open_of(ev.status));
+  source.code = ev.code;
+  source.error = clip_set(ev.error, error_max());
+  match ev.url {
+    Some(u) => {
+      match ev.url_key {
+        Some(k) => { alias_add(inout source, u, k); },
+        None => {},
+      }
+    },
+    None => {},
+  }
+  if given(ev.final_url) {
+    match ev.final_url {
+      Some(f) => {
+        match ev.final_key {
+          Some(k) => { alias_add(inout source, f, k); },
+          None => {},
+        }
+      },
+      None => {},
+    }
+  }
+}
+
+// sources[s] edits: the index comes from the byKey map, whose values the verifier cannot bound, so the cast to the
+// vec_at_mut index is guarded here (hand indexes `sources[s]` directly).
+fn fill_at(inout sources: Vec<Source>, s: usize, r: ref Res, from: Option<usize>) -> () ! alloc {
+  if s < usize(len(sources)) {
+    match vec_at_mut::<Source>(inout sources, i64(s)) {
+      Some(src) => { fill(inout src, r, from); },
+      None => {},
+    }
+  }
+}
+
+fn title_at(inout sources: Vec<Source>, s: usize, title: Option<String>) -> () ! alloc {
+  if s < usize(len(sources)) {
+    match vec_at_mut::<Source>(inout sources, i64(s)) {
+      Some(src) => { fill_title(inout src, title); },
+      None => {},
+    }
+  }
+}
+
+fn open_at(inout sources: Vec<Source>, s: usize, ev: ref Ev) -> () ! alloc {
+  if s < usize(len(sources)) {
+    match vec_at_mut::<Source>(inout sources, i64(s)) {
+      Some(src) => { mark_open(inout src, ev); },
+      None => {},
+    }
+  }
+}
+
+pub fn collect_web_records(events: Vec<Ev>, sites: Vec<String>) -> Web ! alloc
+  requires len(events) <= 1048576 && len(sites) <= 1048576
+  ensures len(result.searches) <= 200
+{
+  // latest (:155-156): one slot per item id in first-seen order holding the last event (Map.set keeps the place).
+  let mut slot_of: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut order: Vec<usize> = vec_new::<usize>();
+  let mut e: usize = 0;
+  while e < usize(len(events))
+    invariant e <= usize(len(events)) && len(order) <= i64(e) && len(slot_of) <= i64(e)
+    invariant forall j in 0..len(order): order[j] < usize(len(events))
+    decreases usize(len(events)) - e
+  {
+    let ev: ref Ev = vec_get::<Ev>(events, e);
+    match map_get::<ref str, usize>(slot_of, ev.item_id) {
+      Some(s) => {
+        if s < usize(len(order)) {
+          let old: usize = replace(inout order[s], e);
+        }
+      },
+      None => {
+        slot_of = map_insert::<ref str, usize>(move slot_of, ev.item_id, usize(len(order)));
+        order = vec_push::<usize>(move order, e);
+      },
+    }
+    e = e + 1;
+  }
+  let mut searches: Vec<Search> = vec_new::<Search>();
+  let mut sources: Vec<Source> = vec_new::<Source>();
+  let mut by_key: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut trimmed: bool = false;
+  let mut o: usize = 0;
+  while o < usize(len(order))
+    invariant o <= usize(len(order)) && len(searches) <= 200
+    invariant forall j in 0..len(order): order[j] < usize(len(events))
+    decreases usize(len(order)) - o
+  {
+    let ev: ref Ev = vec_get::<Ev>(events, vec_get::<usize>(order, o));
+    o = o + 1;
+    if ev.act == Act::Search {
+      if usize(len(searches)) >= searches_max() {
+        trimmed = true;
+        continue;
+      }
+      let i: usize = usize(len(searches)) + 1;
+      let mut q: String = string_new();
+      match ev.query {
+        Some(t) => { q = clip(t, query_max()); },
+        None => {},
+      }
+      searches = vec_push::<Search>(move searches, Search { i: i, q: move q, status: ev.status, error: clip_set(ev.error, error_max()) });
+      let mut r: usize = 0;
+      while r < usize(len(ev.results))
+        invariant len(searches) <= 200
+        decreases usize(len(ev.results)) - r
+      {
+        let res: ref Res = vec_get::<Res>(ev.results, r);
+        r = r + 1;
+        let rk: Option<ref str> = res.key;
+        match rk {
+          Some(k) => {
+            match res.host {
+              Some(h) => {
+                let found: Option<usize> = map_get::<ref str, usize>(by_key, k);
+                match add_source(inout sources, inout trimmed, found, res.url, h, k, sites) {
+                  Some(s) => {
+                    match found {
+                      None => { if len(by_key) < 1099511627775 { by_key = map_insert::<ref str, usize>(move by_key, k, s); } },
+                      Some(_) => {},
+                    }
+                    fill_at(inout sources, s, res, Some(i));
+                  },
+                  None => {},
+                }
+              },
+              None => {},
+            }
+          },
+          None => {},
+        }
+      }
+      continue;
+    }
+    // open / find: find(url) ?? (finalUrl ? find(finalUrl)) ?? add(url, {})
+    if !given(ev.url) {
+      continue;
+    }
+    let mut at: Option<usize> = None;
+    let uk: Option<ref str> = ev.url_key;
+    let fk: Option<ref str> = ev.final_key;
+    match uk {
+      Some(k) => { at = map_get::<ref str, usize>(by_key, k); },
+      None => {},
+    }
+    match at {
+      Some(_) => {},
+      None => {
+        if given(ev.final_url) {
+          match fk {
+            Some(k) => { at = map_get::<ref str, usize>(by_key, k); },
+            None => {},
+          }
+        }
+      },
+    }
+    match at {
+      Some(_) => {},
+      None => {
+        match ev.url {
+          Some(u) => {
+            match uk {
+              Some(k) => {
+                match ev.url_host {
+                  Some(h) => {
+                    at = add_source(inout sources, inout trimmed, None, u, h, k, sites);
+                    match at {
+                      Some(s) => { if len(by_key) < 1099511627775 { by_key = map_insert::<ref str, usize>(move by_key, k, s); } },
+                      None => {},
+                    }
+                  },
+                  None => {},
+                }
+              },
+              None => {},
+            }
+          },
+          None => {},
+        }
+      },
+    }
+    let mut s: usize = 0;
+    match at {
+      Some(x) => { s = x; },
+      None => { continue; },
+    }
+    open_at(inout sources, s, ev);
+    // known urls (:205-213): each key now points at this source.
+    match uk {
+      Some(k) => { if len(by_key) < 1099511627775 { by_key = map_insert::<ref str, usize>(move by_key, k, s); } },
+      None => {},
+    }
+    if given(ev.final_url) {
+      match fk {
+        Some(k) => { if len(by_key) < 1099511627775 { by_key = map_insert::<ref str, usize>(move by_key, k, s); } },
+        None => {},
+      }
+    }
+    // results (:216-223): the same source fills its title, another url is added like a search result (no from).
+    let mut r: usize = 0;
+    while r < usize(len(ev.results))
+      invariant len(searches) <= 200
+      decreases usize(len(ev.results)) - r
+    {
+      let res: ref Res = vec_get::<Res>(ev.results, r);
+      r = r + 1;
+      let mut same: bool = false;
+      let rk: Option<ref str> = res.key;
+      match rk {
+        Some(k) => {
+          match map_get::<ref str, usize>(by_key, k) {
+            Some(t) => { same = t == s; },
+            None => {},
+          }
+        },
+        None => {},
+      }
+      if same {
+        title_at(inout sources, s, res.title);
+      } else {
+        match rk {
+          Some(k) => {
+            match res.host {
+              Some(h) => {
+                let found: Option<usize> = map_get::<ref str, usize>(by_key, k);
+                match add_source(inout sources, inout trimmed, found, res.url, h, k, sites) {
+                  Some(t) => {
+                    match found {
+                      None => { if len(by_key) < 1099511627775 { by_key = map_insert::<ref str, usize>(move by_key, k, t); } },
+                      Some(_) => {},
+                    }
+                    fill_at(inout sources, t, res, None);
+                  },
+                  None => {},
+                }
+              },
+              None => {},
+            }
+          },
+          None => {},
+        }
+      }
+    }
+  }
+  return Web { searches: move searches, sources: move sources, trimmed: trimmed };
+}
+
+// ---------------------------------------------------------------- findSourceByKey (:229-231)
+pub fn find_source_by_key(sources: Vec<Src>, key: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(sources)
+{
+  let mut i: usize = 0;
+  while i < usize(len(sources))
+    decreases usize(len(sources)) - i
+  {
+    let s: ref Src = vec_get::<Src>(sources, i);
+    match s.key {
+      Some(k) => {
+        if string_eq(k, key) { return Some(i); }
+      },
+      None => {},
+    }
+    let mut a: usize = 0;
+    while a < usize(len(s.alias))
+      decreases usize(len(s.alias)) - a
+    {
+      if string_eq(vec_get::<String>(s.alias, a), key) { return Some(i); }
+      a = a + 1;
+    }
+    i = i + 1;
+  }
+  return None;
+}

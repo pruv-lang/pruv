@@ -1,0 +1,701 @@
+// LMAP-VJ: app action arg type check, child-chat relation, instruction refusal order, chain count / limit step and
+// approval-card arg lines from Lair afb593333 src/backend/app-actions.ts. Same fns, same order as hand/actgate.rs.
+// Shape gap at the entry (README, GAPS): `Option<String>` ids where hand takes `Option<&str>` (K07).
+pub enum Kind { Null, Array, Integer, Number, Text, Boolean, Object, Absent }
+pub enum Key { RequiredArgsField, RequiredArgsFieldValues, FieldType }
+pub struct Prop { field: String, types: Vec<String>, declared: String, values: String }
+pub struct Variant { matches: bool, required: Vec<String> }
+pub struct ArgKind { field: String, kind: Kind }
+pub struct Problem { field: String, expected: String, message: String, key: Key, values: String }
+
+pub enum Act { CreateSession, SetParent, DetachParent, Children, Other }
+pub enum Deny { ParentOnlyThis, AttachOnlyFree, DetachOnlyOwn, ChildrenOnlyOwn }
+pub struct Relation { deny: Option<Deny>, parent_by_ai: bool }
+
+pub enum Origin { Unknown, User, Ai }
+pub enum Instruct { Skip, NotFound, Closed, OriginUnknown, SendAi, SendTurn }
+pub enum Chain { Go(count: usize), Ask(count: usize, limit: usize), Refuse(limit: usize) }
+
+pub enum Val { Absent, Text, Array, Other }
+// One chat id of sessionId / sessionIds and its title (host.session(id)?.title; None when no chat or no title).
+pub struct Id { id: String, title: Option<String> }
+pub struct Arg { key: String, label_key: Option<String>, val: Val, text: String, ids: Vec<Id>, expiry: Option<String> }
+pub struct Part { this_chat: bool, text: String }
+pub struct Line { label: String, label_is_key: bool, parts: Vec<Part> }
+
+// out + t unless that would cross the 2^40-byte text cap (Pruv's push proof bound; contintext push_text, LMAPTO-G3).
+// Hand Rust pushes directly; no input reaches the cap.
+fn push_text(take out: String, t: str) -> String ! alloc
+  ensures len(result) >= len(out)
+  ensures len(t) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(t)
+{
+  if len(t) > 1099511627776 - len(out) { return move out; }
+  return string_push_str(move out, t);
+}
+
+// ---- paramProblem (:1464-1502)
+// STRIPPED_ARGS (:218)
+fn stripped(field: str) -> bool {
+  let table: [str; 17] = [
+    "participant", "by", "byDevice", "byFrom", "remote", "actor", "sentFrom", "kind", "appAction", "tempVisible",
+    "noApprovalMode", "noRequestMode", "noElicitation", "allowParent", "planStepToken", "budgetSize", "omitMissingFolders"
+  ];
+  let mut i: usize = 0;
+  while i < 17
+    invariant i <= 17
+    decreases 17 - i
+  {
+    if string_eq(field, table[i]) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn listed(list: Vec<String>, field: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(list)
+    invariant i <= len(list)
+    decreases len(list) - i
+  {
+    if string_eq(vec_get::<String>(list, i), field) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// The schema property of `field` (properties[field]; inherited names are not own entries, so the host never lists them).
+fn prop_of(props: Vec<Prop>, field: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(props)
+{
+  let mut i: usize = 0;
+  while i < len(props)
+    invariant i <= len(props)
+    decreases len(props) - i
+  {
+    if string_eq(vec_get::<Prop>(props, i).field, field) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+
+// args[field] === undefined: absent from the entries or present with an undefined value.
+fn arg_absent(args: Vec<ArgKind>, field: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(args)
+    invariant i <= len(args)
+    decreases len(args) - i
+  {
+    let a: ref ArgKind = vec_get::<ArgKind>(args, i);
+    if string_eq(a.field, field) {
+      match a.kind {
+        Kind::Absent => { return true; },
+        _ => { return false; },
+      }
+    }
+    i = i + 1;
+  }
+  return true;
+}
+
+fn missing(props: Vec<Prop>, field: str, ko: bool) -> Problem ! alloc
+{
+  match prop_of(props, field) {
+    Some(p) => {
+      let e: ref Prop = vec_get::<Prop>(props, p);
+      return missing_text(field, e.declared, e.values, ko);
+    },
+    None => { return missing_text(field, "required", "", ko); },
+  }
+}
+
+fn missing_text(field: str, declared: str, values: str, ko: bool) -> Problem ! alloc
+{
+  let mut message: String = string_new();
+  if len(values) > 0 {
+    if ko {
+      message = push_text(move message, "필수 칸 args.");
+      message = push_text(move message, field);
+      message = push_text(move message, " 이(가) 없습니다. 단계의 action(동작 이름)이 아니라 이 동작의 args 안에 ");
+      message = push_text(move message, field);
+      message = push_text(move message, " 를 넣으세요(");
+      message = push_text(move message, values);
+      message = push_text(move message, " 중 하나).");
+    } else {
+      message = push_text(move message, "The required field args.");
+      message = push_text(move message, field);
+      message = push_text(move message, " is missing. It goes inside this action's args, not the step's action name (one of ");
+      message = push_text(move message, values);
+      message = push_text(move message, ").");
+    }
+  } else if ko {
+    message = push_text(move message, "필수 칸 args.");
+    message = push_text(move message, field);
+    message = push_text(move message, " 이(가) 없습니다. 단계의 action(동작 이름)이 아니라 이 동작의 args 안에 넣으세요.");
+  } else {
+    message = push_text(move message, "The required field args.");
+    message = push_text(move message, field);
+    message = push_text(move message, " is missing. Put it inside this action's args, not in the step's action name.");
+  }
+  if len(values) == 0 {
+    return Problem { field: string_from(field), expected: string_from(declared), message: move message, key: Key::RequiredArgsField, values: string_from(values) };
+  }
+  return Problem { field: string_from(field), expected: string_from(declared), message: move message, key: Key::RequiredArgsFieldValues, values: string_from(values) };
+}
+
+// The first required field (not app-filled, not stripped) whose arg is undefined.
+fn first_missing(required: Vec<String>, skip: Vec<String>, args: Vec<ArgKind>) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(required)
+{
+  let mut i: usize = 0;
+  while i < len(required)
+    invariant i <= len(required)
+    decreases len(required) - i
+  {
+    if !listed(skip, vec_get::<String>(required, i)) && !stripped(vec_get::<String>(required, i)) && arg_absent(args, vec_get::<String>(required, i)) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+// The kind's JS type name equals `t`.
+fn kind_named(kind: Kind, t: str) -> bool {
+  match kind {
+    Kind::Null => { return string_eq(t, "null"); },
+    Kind::Array => { return string_eq(t, "array"); },
+    Kind::Integer => { return string_eq(t, "integer"); },
+    Kind::Number => { return string_eq(t, "number"); },
+    Kind::Text => { return string_eq(t, "string"); },
+    Kind::Boolean => { return string_eq(t, "boolean"); },
+    Kind::Object => { return string_eq(t, "object"); },
+    Kind::Absent => { return string_eq(t, "undefined"); },
+  }
+}
+
+fn is_integer(kind: Kind) -> bool {
+  match kind {
+    Kind::Integer => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn known_type(name: str) -> bool {
+  return string_eq(name, "string") || string_eq(name, "number") || string_eq(name, "integer") || string_eq(name, "boolean")
+    || string_eq(name, "object") || string_eq(name, "array") || string_eq(name, "null");
+}
+
+// The type list allows the value (integer also counts as number), or names a type outside the known seven.
+fn type_ok(types: Vec<String>, kind: Kind) -> bool {
+  let mut all_known: bool = true;
+  let mut i: usize = 0;
+  while i < len(types)
+    invariant i <= len(types)
+    decreases len(types) - i
+  {
+    if kind_named(kind, vec_get::<String>(types, i)) || (is_integer(kind) && string_eq(vec_get::<String>(types, i), "number")) { return true; }
+    if !known_type(vec_get::<String>(types, i)) { all_known = false; }
+    i = i + 1;
+  }
+  return !all_known;
+}
+
+fn joined_types(types: Vec<String>) -> String ! alloc
+{
+  let mut out: String = string_new();
+  let mut i: usize = 0;
+  while i < len(types)
+    invariant i <= len(types)
+    decreases len(types) - i
+  {
+    if i > 0 { out = push_text(move out, "|"); }
+    let t: ref str = vec_get::<String>(types, i);
+    out = push_text(move out, t);
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn wrong_type(field: str, types: Vec<String>, ko: bool) -> Problem ! alloc
+{
+  let expected: String = joined_types(types);
+  let mut message: String = string_new();
+  message = push_text(move message, field);
+  if ko {
+    message = push_text(move message, " 의 형식이 올바르지 않습니다(");
+    message = push_text(move message, expected);
+    message = push_text(move message, " 이어야 합니다).");
+  } else {
+    message = push_text(move message, " has the wrong type (expected ");
+    message = push_text(move message, expected);
+    message = push_text(move message, ").");
+  }
+  return Problem { field: string_from(field), expected: move expected, message: move message, key: Key::FieldType, values: string_new() };
+}
+
+pub fn param_problem(required: Vec<String>, variants: Vec<Variant>, props: Vec<Prop>, args: Vec<ArgKind>, skip: Vec<String>, ko: bool) -> Option<Problem> ! alloc
+  ensures len(required) == 0 && len(variants) == 0 && len(args) == 0 ==> !is_some(result)
+{
+  match first_missing(required, skip, args) {
+    Some(i) => { return Some(missing(props, vec_get::<String>(required, i), ko)); },
+    None => {},
+  }
+  let mut v: usize = 0;
+  while v < len(variants)
+    invariant v <= len(variants)
+    decreases len(variants) - v
+  {
+    let w: ref Variant = vec_get::<Variant>(variants, v);
+    if w.matches {
+      match first_missing(w.required, skip, args) {
+        Some(i) => { return Some(missing(props, vec_get::<String>(w.required, i), ko)); },
+        None => {},
+      }
+      break;
+    }
+    v = v + 1;
+  }
+  let mut a: usize = 0;
+  while a < len(args)
+    invariant a <= len(args)
+    decreases len(args) - a
+  {
+    let arg: ref ArgKind = vec_get::<ArgKind>(args, a);
+    match arg.kind {
+      Kind::Absent => {},
+      _ => {
+        match prop_of(props, arg.field) {
+          Some(p) => {
+            let e: ref Prop = vec_get::<Prop>(props, p);
+            if len(e.types) > 0 && !type_ok(e.types, arg.kind) { return Some(wrong_type(arg.field, e.types, ko)); }
+          },
+          None => {},
+        }
+      },
+    }
+    a = a + 1;
+  }
+  return None;
+}
+
+// ---- childRelation (:1444-1458)
+fn same(a: Option<String>, b: str) -> bool {
+  match a {
+    Some(s) => { return string_eq(s, b); },
+    None => { return false; },
+  }
+}
+
+
+pub fn child_relation(act: Act, self_id: str, parent_given: bool, parent_id: Option<String>, session_id: Option<String>, owner: Option<String>) -> Relation
+  ensures act == Act::Other ==> !is_some(result.deny) && !result.parent_by_ai
+  ensures result.parent_by_ai ==> act == Act::CreateSession && parent_given && !is_some(result.deny)
+{
+  let parent_is_self: bool = same(parent_id, self_id);
+  let mut parent_by_ai: bool = false;
+  if act == Act::CreateSession && parent_given {
+    if !parent_is_self { return Relation { deny: Some(Deny::ParentOnlyThis), parent_by_ai: false }; }
+    parent_by_ai = true;
+  }
+  if act == Act::SetParent {
+    if !parent_is_self { return Relation { deny: Some(Deny::ParentOnlyThis), parent_by_ai: parent_by_ai }; }
+    // owner is None when args.sessionId is not a string (host lookup skipped).
+    match owner {
+      Some(o) => {
+        if !string_eq(o, self_id) { return Relation { deny: Some(Deny::AttachOnlyFree), parent_by_ai: parent_by_ai }; }
+      },
+      None => {},
+    }
+  }
+  let mut foreign: bool = false;
+  match session_id {
+    Some(s) => { foreign = !string_eq(s, self_id) && !same(owner, self_id); },
+    None => {},
+  }
+  if foreign && act == Act::DetachParent { return Relation { deny: Some(Deny::DetachOnlyOwn), parent_by_ai: parent_by_ai }; }
+  if foreign && act == Act::Children { return Relation { deny: Some(Deny::ChildrenOnlyOwn), parent_by_ai: parent_by_ai }; }
+  return Relation { deny: None, parent_by_ai: parent_by_ai };
+}
+
+// ---- instructInfo (:1508-1534) refusal order; branchStartsRun (:907-910) on host record flags.
+fn instructing(name: str) -> bool {
+  let table: [str; 8] = [
+    "request.send", "request.prepare-send", "request.repeat-turn", "request.approve-plan",
+    "request.queue-send", "request.queue-resume", "request.queue-edit", "request.branch-create"
+  ];
+  let mut i: usize = 0;
+  while i < 8
+    invariant i <= 8
+    decreases 8 - i
+  {
+    if string_eq(name, table[i]) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+
+pub fn instruct_refusal(name: str, input_record: bool, send_record: bool, remote: bool, target_found: bool, temporary: bool, run_as: bool, origin: Origin) -> Instruct
+  ensures (is_variant(result, Instruct::SendAi) || is_variant(result, Instruct::SendTurn)) ==> (remote || (target_found && !temporary && !run_as))
+{
+  if !(instructing(name) && (!string_eq(name, "request.branch-create") || (input_record && send_record))) { return Instruct::Skip; }
+  if !remote && !target_found { return Instruct::NotFound; }
+  if !remote && (temporary || run_as) { return Instruct::Closed; }
+  match origin {
+    Origin::Unknown => { return Instruct::OriginUnknown; },
+    Origin::Ai => { return Instruct::SendAi; },
+    Origin::User => { return Instruct::SendTurn; },
+  }
+}
+
+// ---- chainCountOf (:1537-1539) and the chain step of claim (:1555-1571)
+// APP_ACTION_CHAIN_LIMIT (src/shared/app-action-wire.ts:165)
+pub fn chain_limit_default() -> usize
+  ensures result == 100
+{
+  return 100;
+}
+
+pub fn chain_count_of(stored: Option<usize>, from_ai: bool, from_count: usize) -> usize
+  ensures from_ai ==> result >= from_count
+  ensures is_some(stored) ==> result >= some_val(stored)
+  ensures !from_ai && !is_some(stored) ==> result == 0
+  ensures (from_ai && result == from_count) || (is_some(stored) && result == some_val(stored)) || result == 0
+{
+  let mut kept: usize = 0;
+  match stored {
+    Some(n) => { kept = n; },
+    None => {},
+  }
+  let mut sent: usize = 0;
+  if from_ai { sent = from_count; }
+  if kept >= sent { return kept; }
+  return sent;
+}
+
+
+// `limit` is this.limits.get(chainId); after an accepted ask the host calls again with `after_ask` and the limit it read
+// then (`?? limit`: the limit of the first call when the map has none).
+pub fn chain_step(stored: Option<usize>, from_ai: bool, from_count: usize, limit: Option<usize>, auto: bool, has_target: bool, after_ask: bool) -> Chain
+  requires from_count <= 1000000000000 && (is_some(stored) ==> some_val(stored) <= 1000000000000)
+  ensures auto && !after_ask ==> is_variant(result, Chain::Go)
+  ensures !from_ai && !is_some(stored) && !after_ask && (!is_some(limit) || some_val(limit) >= 1) ==> is_variant(result, Chain::Go)
+{
+  let mut lim: usize = chain_limit_default();
+  match limit {
+    Some(l) => { lim = l; },
+    None => {},
+  }
+  let count: usize = chain_count_of(stored, from_ai, from_count) + 1;
+  if count > lim {
+    if after_ask { return Chain::Refuse(lim); }
+    if !auto {
+      if !has_target { return Chain::Refuse(lim); }
+      return Chain::Ask(count - 1, lim);
+    }
+  }
+  return Chain::Go(count);
+}
+
+// ---- describeArgs (:878-901)
+// UTF-16 length of text[lo..hi] from UTF-8 bytes (4-byte sequences are two units), stopping once past `cap`.
+// (copied from bench/l3/actionpick, LMAP-UW)
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// UTF-16 prefix cut (copied from actionpick). KD: when `cap` falls inside an astral pair JS keeps the lone high
+// surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// clip (:298) into `out` (copied from actionpick).
+fn push_clipped(take out: String, value: str, max: usize) -> String ! alloc
+  requires max <= 1000000
+  ensures len(result) >= len(out)
+{
+  let n: usize = usize(len(value));
+  if units_over(value, 0, n, max) {
+    let mut cut: usize = 0;
+    if max > 0 { cut = max - 1; }
+    let p: usize = units_prefix(value, cut);
+    let mut done: String = push_text(move out, subview(value, 0, p));
+    done = push_text(move done, "…");
+    return move done;
+  }
+  return push_text(move out, value);
+}
+
+// JS String.prototype.trim set (copied from bench/l3/actionpick, LMAP-UW, which copied schedpick; `wide` is false here).
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+// fold(c) == lit at b[at..] for an ASCII lowercase literal.
+fn fold_at(b: [u8], at: usize, lit: str) -> bool
+  requires at <= usize(len(b))
+{
+  let l: ref [u8] = str_bytes(lit);
+  if usize(len(b)) - at < usize(len(l)) { return false; }
+  let mut k: usize = 0;
+  while k < usize(len(l))
+    invariant k <= usize(len(l)) && at + usize(len(l)) <= usize(len(b))
+    decreases usize(len(l)) - k
+  {
+    let mut c: u8 = b[at + k];
+    if 65 <= c && c <= 90 { c = c + 32; }
+    let d: u8 = l[k];
+    if c != d { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// SECRET_KEY (:238): /token|secret|password|apikey|(?<!tab|set|pane)key|auth|credential/i. Without the `u` flag the
+// case fold maps no non-ASCII letter to ASCII, so an ASCII fold is exact.
+fn secret_key(key: str) -> bool {
+  let b: ref [u8] = str_bytes(key);
+  let mut at: usize = 0;
+  while at < usize(len(b))
+    invariant at <= usize(len(b))
+    decreases usize(len(b)) - at
+  {
+    if fold_at(b, at, "token") || fold_at(b, at, "secret") || fold_at(b, at, "password") || fold_at(b, at, "apikey")
+      || fold_at(b, at, "auth") || fold_at(b, at, "credential") { return true; }
+    if fold_at(b, at, "key") {
+      let after_word: bool = (at >= 3 && (fold_at(b, at - 3, "tab") || fold_at(b, at - 3, "set"))) || (at >= 4 && fold_at(b, at - 4, "pane"));
+      if !after_word { return true; }
+    }
+    at = at + 1;
+  }
+  return false;
+}
+
+// parts + p unless the list is at the 2^40 length cap (vec_push proof bound, as push_text; hand pushes directly).
+fn push_part(take parts: Vec<Part>, this_chat: bool, take text: String) -> Vec<Part> ! alloc
+  ensures len(result) >= len(parts)
+{
+  if len(parts) >= 1099511627775 { return move parts; }
+  return vec_push::<Part>(move parts, Part { this_chat: this_chat, text: move text });
+}
+
+// titleOf(id)?.trim() || id, pushed into `out` (clipped to 300 UTF-16 units when `clipped`).
+fn push_shown(take out: String, e: ref Id, clipped: bool) -> String ! alloc {
+  match e.title {
+    Some(t) => {
+      let n: usize = usize(len(t));
+      let start: usize = trim_start(t, 0, n, false);
+      let end: usize = trim_end(t, start, n, false);
+      if end > start {
+        if clipped { return push_clipped(move out, subview(t, start, end), 300); }
+        return push_text(move out, subview(t, start, end));
+      }
+    },
+    None => {},
+  }
+  if clipped { return push_clipped(move out, e.id, 300); }
+  return push_text(move out, e.id);
+}
+
+fn listed_self(ids: Vec<Id>, self_id: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids)
+    decreases len(ids) - i
+  {
+    if string_eq(vec_get::<Id>(ids, i).id, self_id) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn id_parts(ids: Vec<Id>, self_id: str) -> Vec<Part> ! alloc
+{
+  let mut parts: Vec<Part> = vec_new::<Part>();
+  if listed_self(ids, self_id) {
+    let mut i: usize = 0;
+    while i < len(ids)
+      invariant i <= len(ids)
+      decreases len(ids) - i
+    {
+      if i > 0 { parts = push_part(move parts, false, string_from(", ")); }
+      let e: ref Id = vec_get::<Id>(ids, i);
+      if string_eq(e.id, self_id) {
+        parts = push_part(move parts, true, string_new());
+      } else {
+        parts = push_part(move parts, false, push_shown(string_new(), e, true));
+      }
+      i = i + 1;
+    }
+    return move parts;
+  }
+  let mut joined: String = string_new();
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids)
+    decreases len(ids) - i
+  {
+    if i > 0 { joined = push_text(move joined, ", "); }
+    joined = push_shown(move joined, vec_get::<Id>(ids, i), false);
+    i = i + 1;
+  }
+  parts = vec_push::<Part>(move parts, Part { this_chat: false, text: push_clipped(string_new(), joined, 300) });
+  return move parts;
+}
+
+// The value parts of one arg line: masked, chat ids, local expiry text, or the clipped JSON text.
+fn arg_parts(arg: ref Arg, self_id: str) -> Vec<Part> ! alloc
+{
+  let mut parts: Vec<Part> = vec_new::<Part>();
+  if secret_key(arg.key) {
+    parts = vec_push::<Part>(move parts, Part { this_chat: false, text: string_from("***") });
+    return move parts;
+  }
+  if (string_eq(arg.key, "sessionId") || string_eq(arg.key, "sessionIds")) && (arg.val == Val::Text || arg.val == Val::Array) {
+    return id_parts(arg.ids, self_id);
+  }
+  if string_eq(arg.key, "expiresAt") && arg.val == Val::Text {
+    match arg.expiry {
+      Some(e) => {
+        parts = vec_push::<Part>(move parts, Part { this_chat: false, text: string_from(e) });
+        return move parts;
+      },
+      None => {},
+    }
+  }
+  parts = vec_push::<Part>(move parts, Part { this_chat: false, text: push_clipped(string_new(), arg.text, 300) });
+  return move parts;
+}
+
+pub fn describe_args(args: Vec<Arg>, self_id: str, skip: Vec<String>) -> Vec<Line> ! alloc
+  ensures len(result) <= len(args)
+  ensures len(args) == 0 ==> len(result) == 0
+{
+  let mut lines: Vec<Line> = vec_new::<Line>();
+  let mut a: usize = 0;
+  while a < len(args)
+    invariant a <= len(args) && len(lines) <= a
+    decreases len(args) - a
+  {
+    let arg: ref Arg = vec_get::<Arg>(args, a);
+    a = a + 1;
+    if listed(skip, arg.key) || arg.val == Val::Absent { continue; }
+    let mut label: String = string_new();
+    let mut label_is_key: bool = false;
+    match arg.label_key {
+      Some(k) => { label = string_from(k); label_is_key = true; },
+      None => { label = push_clipped(move label, arg.key, 60); },
+    }
+    let parts: Vec<Part> = arg_parts(arg, self_id);
+    lines = vec_push::<Line>(move lines, Line { label: move label, label_is_key: label_is_key, parts: move parts });
+  }
+  return move lines;
+}
