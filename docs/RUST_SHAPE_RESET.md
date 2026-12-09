@@ -796,3 +796,4 @@ e131 gate: GAPFIX-14b part 1
 - e152 (2026-12-09): STRFAST, NODEALL gate.
 - e153 (2026-12-09): WASMOUT gate.
 - e154 (2026-12-09): GAPFIX-18 gate (PC_CAP on).
+- e155 (2026-12-09): REPORT-VQ ghdraft re-port gate.
