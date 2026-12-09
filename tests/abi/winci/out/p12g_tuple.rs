@@ -547,7 +547,7 @@ pub fn state_alias(s: &mut State, p: &(pruv_owned::PruvText, i64)) -> i64 {
 pub fn enum_alias(e: &Payload, p: (pruv_owned::PruvText, i64)) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Payload(e, &mut *k) } });
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Payload((*pruv__a), &mut *k) } });
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = p.1;

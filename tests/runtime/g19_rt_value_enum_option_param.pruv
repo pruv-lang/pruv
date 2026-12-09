@@ -1,0 +1,26 @@
+// LMAPPLAN116-G1 (GAPFIX-19): a record with a payload value enum (`ExitCode::Code(n)`) beside a String keeps its word
+// result ABI, but an owned `Option<String>` field has no word parameter form, so as a read or take parameter the
+// record takes the native layout (j1g). The result keeps working with the same record.
+pub enum ExitCode { Absent, Code(n: i64) }
+pub enum Mode { Run, Check }
+pub struct D { id: String, s: Option<String>, e: ExitCode, m: Mode, k: i64 }
+
+pub fn make_d(id: str, note: str, code: i64, has: bool) -> D ! alloc requires len(id) <= 100 && len(note) <= 100 {
+  let mut s: Option<String> = None::<String>;
+  if has { s = Some::<String>(string_from(note)); }
+  let mut e: ExitCode = ExitCode::Absent;
+  if code >= 0 { e = ExitCode::Code(code); }
+  return D { id: string_from(id), s: move s, e: e, m: Mode::Check, k: 4 };
+}
+
+pub fn score_d(d: D) -> i64 requires len(d.id) <= 100 && 0 <= d.k && d.k <= 100 {
+  let mut t: i64 = len(d.id) * 1000 + d.k;
+  match d.s { Some(x) => { if len(x) <= 100 { t = t + len(x) * 10; } }, None => { t = t + 900; } }
+  match d.e { ExitCode::Code(n) => { if 0 <= n && n <= 9 { t = t + n * 100000; } }, ExitCode::Absent => { t = t - 1; } }
+  match d.m { Mode::Check => { t = t + 50000; }, Mode::Run => {} }
+  return t;
+}
+
+pub fn take_d(take d: D) -> i64 requires 0 <= d.k && d.k <= 100 {
+  match d.s { Some(x) => { if len(x) <= 100 { return len(x) + d.k; } return -2; }, None => { return -1; } }
+}

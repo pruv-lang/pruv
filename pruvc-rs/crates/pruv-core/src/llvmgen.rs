@@ -270,7 +270,15 @@ fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>, for
 
 pub(crate) fn host_record_param<'a>(tt: &'a TypeTable, p: &Param) -> Option<&'a StructDecl> {
     if p.mode_pos.is_some() { return None; }
-    host_record_any(tt, &p.ty).filter(|s| native_record_result(tt, s) || flat_owned_param_record(s))
+    host_record_any(tt, &p.ty).filter(|s| native_record_result(tt, s) || flat_owned_param_record(s) || owned_option_word_record(tt, s))
+}
+
+/// GAPFIX-19 (LMAPPLAN116-G1): a word-ABI value-enum record (`word_value_enum_record`) keeps that ABI as a result,
+/// which carries its own owned `Option` fields (R-6f-16), but the word ABI has no parameter form for them, so such a
+/// record takes the native layout as a parameter (as `flat_owned_param_record` does).
+fn owned_option_word_record(tt: &TypeTable, s: &StructDecl) -> bool {
+    word_value_enum_record(tt, s)
+        && s.fields.iter().any(|f| host_option_payload(&f.ty).is_some_and(|t| f.ty != "option" && field_owns_storage(tt, t)))
 }
 
 // Flat text and byte records use native parameter storage and retain word results.

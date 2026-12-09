@@ -1,0 +1,4 @@
+pub struct A { labels: Vec<String> }
+pub struct B { a: A, n: Option<usize> }
+pub struct C { b: B, own: Vec<String> }
+pub fn probe(c: C) -> i64 { return len(c.own); }

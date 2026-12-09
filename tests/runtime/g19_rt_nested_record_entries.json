@@ -1,0 +1,1 @@
+{"sig_equal": true, "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "alloc_balance": true, "stdout_lines": ["start", "abc [\"x\", \"yz\"] Some(3) 3213", "None 1219", "5327 3", "2", "Some(5) [\"pq\", \"r\"] 2205", "1009", "[\"a\", \"b\"] key None 219", "122", "live 0 bad 0"], "alloc_adopted": 13, "alloc_taken": 5}

@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 3, "col": 16, "message": "a record with nested collection fields cannot be a direct field"}

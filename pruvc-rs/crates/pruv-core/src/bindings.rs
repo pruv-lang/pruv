@@ -1938,7 +1938,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 // GAPFIX-14c5 A1-core: a non-owning mirror view of the host value (never dropped)
                 let t = g_arg(&p.ty);
                 let v = conv_view(&tt, &shared_records, t, "pruv_v");
-                pre.push(format!("let pruv__o_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; match &{0} {{ ::std::option::Option::Some(pruv_v) => pruv_elements::PruvRecordOption::Some({1}), ::std::option::Option::None => pruv_elements::PruvRecordOption::None }} }});", p.name, conv_expr_path(&v)));
+                // GAPFIX-19 (audit): bind the argument before the `k` keep alias, which would shadow a parameter `k`
+                pre.push(format!("let pruv__o_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; match &(*pruv__a) {{ ::std::option::Option::Some(pruv_v) => pruv_elements::PruvRecordOption::Some({1}), ::std::option::Option::None => pruv_elements::PruvRecordOption::None }} }});", p.name, conv_expr_path(&v)));
                 args.push(format!("(&*pruv__o_{} as *const pruv_elements::PruvRecordOption<pruv_elements::{}>).cast()", p.name, t));
                 uses_keep = true;
             } else if wide_option(&p.ty) {
@@ -1950,9 +1951,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     pre.push(format!("let mut pruv__take_{0} = ::std::mem::ManuallyDrop::new({1});", p.name, conv_expr_path(&m)));
                     args.push(format!("(&mut *pruv__take_{} as *mut pruv_elements::{}).cast()",p.name,p.ty));
                 } else {
-                    let x = if plain_ty(&tt, &p.ty, 0) && !p.by_ref { format!("(&{})", p.name) } else { p.name.clone() };
+                    let x = if plain_ty(&tt, &p.ty, 0) && !p.by_ref { "(&(*pruv__a))".to_string() } else { "(*pruv__a)".to_string() };
                     let v = conv_view(&tt, &shared_records, &p.ty, &x);
-                    pre.push(format!("let pruv__v_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
+                    pre.push(format!("let pruv__v_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
                     args.push(format!("(&*pruv__v_{} as *const pruv_elements::{}).cast()",p.name,p.ty));
                     uses_keep = true;
                 }
@@ -1963,8 +1964,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     pre.push(format!("let mut pruv__d_{0} = {{ let mut v = {1}.into_raw(); if v.cap == 0 {{ v = pruv_owned::PruvOwned::<pruv_elements::{2}>::with_capacity(1).into_raw(); }} v }};", p.name, conv_expr_path(&m), elem));
                     args.push(format!("&mut pruv__d_{}", p.name));
                 } else {
-                    let v = conv_view(&tt, &shared_records, &p.ty, &p.name);
-                    pre.push(format!("let pruv__d_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
+                    let v = conv_view(&tt, &shared_records, &p.ty, "(*pruv__a)");
+                    pre.push(format!("let pruv__d_{0} = ::std::mem::ManuallyDrop::new({{ let pruv__a = &{0}; let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
                     args.push(format!("pruv__d_{}.as_raw()", p.name));
                     uses_keep = true;
                 }

@@ -388,7 +388,7 @@ pub fn records(st: &mut State, v: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
         let mut pruv__s_st = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(st)));
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
         let pruv__ret = { pruv_abi_records__typed((&mut *pruv__s_st as *mut pruv_elements::State).cast(), pruv__d_v.as_raw()) };
         ::std::ptr::write(st, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_st); State { tag: pruv__r.tag, delta: pruv__r.delta, count: pruv__r.count, ready: pruv__r.ready, n: pruv__r.n, title: pruv__r.title.into_string(), bytes: { let raw = pruv__r.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } } });
         pruv__ret

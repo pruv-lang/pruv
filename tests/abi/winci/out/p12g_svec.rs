@@ -331,7 +331,7 @@ extern "C" {
 pub fn length(v: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
         pruv_abi_length__typed(pruv__d_v.as_raw())
     }
 }
@@ -340,7 +340,7 @@ pub fn length(v: &::std::vec::Vec<Item>) -> i64 {
 pub fn number(v: &::std::vec::Vec<Item>, i: i64) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
         pruv_abi_number__typed(pruv__d_v.as_raw(), i)
     }
 }
@@ -349,7 +349,7 @@ pub fn number(v: &::std::vec::Vec<Item>, i: i64) -> i64 {
 pub fn flagged(v: &::std::vec::Vec<Item>, i: i64) -> bool {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
         pruv_abi_flagged__typed(pruv__d_v.as_raw(), i) != 0
     }
 }
@@ -358,7 +358,7 @@ pub fn flagged(v: &::std::vec::Vec<Item>, i: i64) -> bool {
 pub fn first_title(v: &::std::vec::Vec<Item>, i: i64) -> bool {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
         pruv_abi_first_title__typed(pruv__d_v.as_raw(), i) != 0
     }
 }
@@ -367,7 +367,7 @@ pub fn first_title(v: &::std::vec::Vec<Item>, i: i64) -> bool {
 pub fn byte_at(v: &::std::vec::Vec<Item>, i: i64) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
         pruv_abi_byte_at__typed(pruv__d_v.as_raw(), i)
     }
 }
@@ -387,7 +387,7 @@ pub fn checked(v: ::std::vec::Vec<Item>, other: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
         let mut pruv__d_v = { let mut v = { use pruv_conv::*; use pruv_elements as pe; vec_in(v.into_iter().map(|e| move_Item(e)).collect::<::std::vec::Vec<_>>()) }.into_raw(); if v.cap == 0 { v = pruv_owned::PruvOwned::<pruv_elements::Item>::with_capacity(1).into_raw(); } v };
-        let pruv__d_other = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = other.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_other = ::std::mem::ManuallyDrop::new({ let pruv__a = &other; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
         pruv_abi_checked__typed(&mut pruv__d_v, pruv__d_other.as_raw())
     }
 }

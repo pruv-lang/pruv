@@ -1323,7 +1323,8 @@ fn tree_count(t: Tree) -> i64
   collection element or value in the program. Such an aggregate can be an element of
   `Vec<S>` or a value of `HashMap<i64, S>` or `HashMap<String, S>` in the positions of R-6e-3.
   A non-generic *holder record* may have direct fields of such a nested-collection record type
-  besides scalar, plain-value, R-6e-1 owned and `[u8]`, `[u16]` or `[i64]` fields. A holder record is itself an owned
+  besides scalar, plain-value, R-6e-1 owned and `[u8]`, `[u16]` or `[i64]` fields (and, GAPFIX-19, beside any field form
+  of an R-6p-21 native entry record). A holder record is itself an owned
   aggregate with nested collections: it may be an element or value in the positions above, a
   `HashMap<String, H>` value of a root state field, a local, a `take` parameter or a result. It is
   constructed without a copy from a call result or `move x` per field (R-6e-12); a plain binding as a
@@ -5582,9 +5583,21 @@ read by the checker, the verifier and both backends.
   `{ tag byte, payload }` layout (`pruv_elements::PruvOption<T>`), which the Rust binding returns as `Option<T>`
   ([test](tests/runtime/g18_rt_option_nested_result.pruv), [enum](tests/runtime/g18_rt_option_enum_result.pruv)). Narrow integer fields of a native record parameter have
   their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
-  R-6e-6 declaration restrictions still apply.
+  R-6e-6 declaration restrictions still apply, except that (GAPFIX-19, LMAPPLAN117-G1) a record this rule lays out
+  natively may hold an R-6e-6 nested-collection record (`A { labels: Vec<String> }`) as a direct field beside any field
+  form above, such as `Option<usize>` in the parent or the child, or a `Vec<R>` in the parent, not only beside the
+  holder-record field set ([runtime](tests/runtime/g19_rt_nested_record_entries.pruv)). Such a parent is then a holder
+  record under every R-6e-6 holder rule: it may not be a direct field of another record or an `Option` / `Result`
+  payload ([field](tests/must_reject/g19_native_holder_in_record.pruv),
+  [option](tests/must_reject/g19_native_holder_option_result.pruv)).
   A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word
-  results. Adding support for enum options and direct record fields preserves the ABI of value-only records.
+  results. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
+  beside a String (`e: ExitCode` with `Code(n: i64)`) and also has an owned `Option` field (`Option<String>`): the word
+  ABI carries such a field only in a result, so as a read or take parameter the record is native
+  ([runtime](tests/runtime/g19_rt_value_enum_option_param.pruv)). `Vec<S>` of an owned-payload enum, `Vec<Option<W>>` of
+  an owning record, and an `Option` parameter of a record with a `Vec<String>` field stay `type/foreign_owned_type`
+  ([enum](tests/must_reject/g19_vec_owning_enum_field.pruv), [option](tests/must_reject/g19_vec_option_record_field.pruv),
+  [param](tests/must_reject/g19_option_record_vecstr_param.pruv)). Adding support for enum options and direct record fields preserves the ABI of value-only records.
   LLVM lays out fields in declaration order with natural alignment.
   A fieldless enum is its zero-based i64 tag. An owned enum aligns the variant union to eight
   bytes after that tag. An option has a one-byte tag (0 None, 1 Some), the payload at the payload's natural alignment
