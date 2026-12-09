@@ -1,0 +1,559 @@
+// LMAP-XH: the display text of one request, Lair dc75b4738 src/logic/narration.ts 127-239 (narrationOn, FOLD_LINES /
+// FOLD_CHARS, the asking titles, foldsAsProgress, asksUser, turnDisplay, displayText), ported from hand/turndisp.rs with
+// the same shape. `narrationOn` is the `narration` field (the host reads turn.rules?.app?.narration).
+// `trim()` is ASCII 9..13 and 32 (KD-1). narration.pruv / replyblocks.pruv are copies (see README).
+mod narration;
+mod replyblocks;
+
+const MAX_TEXT: i64 = 1073741824;
+
+pub enum TStatus { Running, WaitingApproval, Stopping, Completed, Failed, Interrupted, Unknown }
+pub enum AKind { Note, Reasoning, Plan, Command, FileChange, Tool, WebSearch, Image, Agent, Notice }
+pub enum PKind { Question, Elicitation, OtherKind }
+pub struct Act { id: String, kind: AKind, title: String, detail: Option<String>, truncated: bool, progress_only: bool, note_id: Option<String>, asks_user: Option<bool> }
+pub struct Appr { item_id: String, kind: PKind }
+pub struct Turn { narration: bool, reply: Option<String>, status: TStatus, activity: Vec<Act>, approvals: Vec<Appr> }
+pub struct Note { id: String, text: String, truncated: bool }
+pub struct Display { body: String, notes: Vec<Note>, live: Option<String>, last: Option<String>, reply_progress: Vec<String> }
+
+fn is_ws(b: u8) -> bool
+  ensures result == (b == 32 || (b >= 9 && b <= 13))
+{
+  return b == 32 || (b >= 9 && b <= 13);
+}
+
+// `s.trim()`
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let mut lo: usize = 0;
+  while lo < len(t) && is_ws(t[lo])
+    invariant lo <= len(t)
+    decreases len(t) - lo
+  {
+    lo = lo + 1;
+  }
+  let mut hi: usize = len(t);
+  while hi > lo && is_ws(t[hi - 1])
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    hi = hi - 1;
+  }
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// the index of the next '\n' at or after `from`, else len(t)
+fn line_end(t: str, from: usize) -> usize
+  requires from <= len(t)
+  ensures from <= result && result <= len(t)
+{
+  let mut i: usize = from;
+  while i < len(t) && t[i] != 10
+    invariant from <= i && i <= len(t)
+    decreases len(t) - i
+  {
+    i = i + 1;
+  }
+  return i;
+}
+
+// `text.split('\n').length > FOLD_LINES`
+fn too_many_lines(t: str) -> bool {
+  let mut breaks: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && breaks <= i && breaks < 4
+    decreases len(t) - i
+  {
+    if t[i] == 10 {
+      breaks = breaks + 1;
+      if breaks >= 4 {
+        return true;
+      }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `splitProgress(text, false).progress`
+fn progress_lines(text: str) -> Vec<String> ! alloc {
+  if len(text) > MAX_TEXT {
+    return vec_new::<String>();
+  }
+  let items: Vec<crate::narration::Item> = crate::narration::scan(text, false);
+  return crate::narration::progress_of(text, items);
+}
+
+// ASKING_TITLE: `^(?:질문 ·|새로 시작 예약 ·)(?: |$)|^(?:질문|새로 시작 예약) 준비 중$`
+fn asking_prefix(title: str, prefix: str) -> bool {
+  if len(prefix) > len(title) {
+    return false;
+  }
+  let mut k: usize = 0;
+  while k < len(prefix)
+    invariant k <= len(prefix) && len(prefix) <= len(title)
+    decreases len(prefix) - k
+  {
+    if title[k] != prefix[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return len(title) == len(prefix) || title[len(prefix)] == 32;
+}
+
+fn asking_title(title: str) -> bool {
+  return asking_prefix(title, "질문 ·") || asking_prefix(title, "새로 시작 예약 ·") || string_eq(title, "질문 준비 중") || string_eq(title, "새로 시작 예약 준비 중");
+}
+
+fn plan_handoff(title: str) -> bool {
+  return string_eq(title, "계획을 앱에 넘겼어") || string_eq(title, "계획 넘김 준비 중");
+}
+
+fn is_plan(k: AKind) -> bool {
+  match k {
+    AKind::Plan => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn is_note(k: AKind) -> bool {
+  match k {
+    AKind::Note => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn asks_kind(k: PKind) -> bool {
+  match k {
+    PKind::Question => { return true; },
+    PKind::Elicitation => { return true; },
+    PKind::OtherKind => { return false; },
+  }
+}
+
+fn asks_user(t: ref Turn, tool: ref Act) -> bool {
+  match tool.asks_user {
+    Some(asks) => {
+      if asks {
+        return true;
+      }
+    },
+    None => {
+      if asking_title(tool.title) || (is_plan(tool.kind) && plan_handoff(tool.title)) {
+        return true;
+      }
+    },
+  }
+  let mut i: usize = 0;
+  while i < len(t.approvals)
+    invariant i <= len(t.approvals)
+    decreases len(t.approvals) - i
+  {
+    let p: ref Appr = vec_get::<Appr>(t.approvals, i);
+    if string_eq(p.item_id, tool.id) && asks_kind(p.kind) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// a tool of the note's group: `item.noteId === note.id`
+fn same_note(tool: ref Act, id: str) -> bool {
+  match tool.note_id {
+    Some(n) => { return string_eq(n, id); },
+    None => { return false; },
+  }
+}
+
+// `!item.noteId`
+fn no_note(tool: ref Act) -> bool {
+  match tool.note_id {
+    Some(n) => { return len(n) == 0; },
+    None => { return true; },
+  }
+}
+
+fn is_tool(kind: AKind) -> bool {
+  match kind {
+    AKind::Reasoning => { return false; },
+    AKind::Notice => { return false; },
+    _ => { return true; },
+  }
+}
+
+pub fn folds_as_progress(t: ref Turn, at: usize) -> bool ! alloc
+  ensures result ==> at < len(t.activity)
+{
+  if at >= len(t.activity) {
+    return false;
+  }
+  let note: ref Act = vec_get::<Act>(t.activity, at);
+  if !is_note(note.kind) || note.progress_only || note.truncated {
+    return false;
+  }
+  // `(note.detail || note.title)`: a view cannot be returned from a record read param (LMAPXH-G1), so each reader of
+  // the note text matches `detail` and hands the `str` on.
+  match note.detail {
+    Some(d) => {
+      if len(d) > 0 {
+        return folds_text(t, at, d);
+      }
+    },
+    None => {},
+  }
+  return folds_text(t, at, note.title);
+}
+
+fn folds_text(t: ref Turn, at: usize, source: str) -> bool ! alloc
+  requires at < len(t.activity)
+{
+  let note: ref Act = vec_get::<Act>(t.activity, at);
+  let text: ref str = trimmed(source);
+  if len(text) == 0 || len(text) > MAX_TEXT {
+    return false;
+  }
+  if crate::replyblocks::units(text, 0, i64(len(text))) > 400 || too_many_lines(text) {
+    return false;
+  }
+  let marked: Vec<String> = progress_lines(text);
+  if len(marked) > 0 {
+    return false;
+  }
+  let mut end: usize = at + 1;
+  let mut grouped: bool = false;
+  while end < len(t.activity) && !is_note(vec_get::<Act>(t.activity, end).kind)
+    invariant at < end && end <= len(t.activity)
+    decreases len(t.activity) - end
+  {
+    let tool: ref Act = vec_get::<Act>(t.activity, end);
+    if is_tool(tool.kind) && same_note(tool, note.id) {
+      grouped = true;
+    }
+    end = end + 1;
+  }
+  let mut following: bool = false;
+  let mut i: usize = at + 1;
+  while i < end
+    invariant at < i && i <= end && end <= len(t.activity)
+    decreases end - i
+  {
+    let tool: ref Act = vec_get::<Act>(t.activity, i);
+    if is_tool(tool.kind) {
+      let mut mine: bool = false;
+      if grouped {
+        mine = same_note(tool, note.id);
+      } else {
+        mine = no_note(tool);
+      }
+      if mine {
+        if asks_user(t, tool) {
+          return false;
+        }
+        following = true;
+      }
+    }
+    i = i + 1;
+  }
+  return following;
+}
+
+// the first line that is not empty after `trim()`; `marked` drops a leading "› " first
+fn first_line(text: str, marked: bool) -> Option<String> ! alloc {
+  let mut a: usize = 0;
+  let mut done: bool = false;
+  while !done
+    invariant a <= len(text)
+    decreases i64(len(text)) - i64(a) + (if done { 0 } else { 1 })
+  {
+    let b: usize = line_end(text, a);
+    let mut s: usize = a;
+    if marked && b - a >= 4 && text[a] == 226 && text[a + 1] == 128 && text[a + 2] == 186 && text[a + 3] == 32 {
+      s = a + 4;
+    }
+    if is_char_boundary(text, i64(s)) && is_char_boundary(text, i64(b)) {
+      let cut: ref str = trimmed(subview(text, i64(s), i64(b)));
+      if len(cut) > 0 {
+        return Some(string_from(cut));
+      }
+    }
+    if b == len(text) {
+      done = true;
+    } else {
+      a = b + 1;
+    }
+  }
+  return None;
+}
+
+// `recent(full)`: the latest progress text
+fn recent(t: ref Turn, folded: HashSet<ref str>, last_note: Option<usize>, progress: Vec<String>, ends: bool, full: bool) -> Option<String> ! alloc {
+  if ends && len(progress) > 0 {
+    let p: ref str = vec_get::<String>(progress, len(progress) - 1);
+    return Some(string_from(p));
+  }
+  match last_note {
+    Some(at) => {
+      if at >= len(t.activity) {
+        return None;
+      }
+      let note: ref Act = vec_get::<Act>(t.activity, at);
+      let is_folded: bool = set_contains::<ref str>(folded, note.id);
+      match note.detail {
+        Some(d) => {
+          if len(d) > 0 {
+            return recent_text(d, is_folded, note.progress_only, full);
+          }
+        },
+        None => {},
+      }
+      return recent_text(note.title, is_folded, note.progress_only, full);
+    },
+    None => { return None; },
+  }
+}
+
+fn recent_text(text: str, is_folded: bool, progress_only: bool, full: bool) -> Option<String> ! alloc {
+      if is_folded {
+        let mut lines: Vec<String> = progress_lines(text);
+        match vec_pop::<String>(inout lines) {
+          Some(p) => { return Some(move p); },
+          None => {},
+        }
+        if full {
+          return Some(string_from(trimmed(text)));
+        }
+        return first_line(text, false);
+      }
+      if progress_only {
+        return first_line(text, true);
+      }
+      let mut lines: Vec<String> = progress_lines(text);
+      return vec_pop::<String>(inout lines);
+}
+
+fn non_empty(take v: Option<String>) -> Option<String> {
+  match v {
+    Some(s) => {
+      if len(s) > 0 {
+        return Some(move s);
+      }
+      return None;
+    },
+    None => { return None; },
+  }
+}
+
+// the public note of one activity item, when it has one
+fn push_note(take notes: Vec<Note>, item: ref Act, reply_raw: str) -> Vec<Note> ! alloc
+  requires len(notes) <= MAX_TEXT
+  ensures len(result) >= len(notes) && len(result) <= len(notes) + 1
+{
+  match item.detail {
+    Some(d) => {
+      if len(d) > 0 {
+        return push_text(move notes, item, d, reply_raw);
+      }
+    },
+    None => {},
+  }
+  return push_text(move notes, item, item.title, reply_raw);
+}
+
+fn push_text(take notes: Vec<Note>, item: ref Act, source: str, reply_raw: str) -> Vec<Note> ! alloc
+  requires len(notes) <= MAX_TEXT
+  ensures len(result) >= len(notes) && len(result) <= len(notes) + 1
+{
+  if len(source) > MAX_TEXT {
+    return move notes;
+  }
+  let shown: String = crate::replyblocks::split_reply_body(source);
+  if len(shown) > MAX_TEXT {
+    return move notes;
+  }
+  let items: Vec<crate::narration::Item> = crate::narration::scan(shown, false);
+  let text: String = crate::narration::body_of(shown, items);
+  if len(trimmed(text)) == 0 || (!item.truncated && string_eq(trimmed(source), reply_raw)) {
+    return move notes;
+  }
+  let mut out: Vec<Note> = move notes;
+  out = vec_push::<Note>(move out, Note { id: string_from(item.id), text: move text, truncated: item.truncated });
+  return move out;
+}
+
+fn plain(take body: String) -> Display ! alloc
+  ensures len(result.notes) == 0 && len(result.reply_progress) == 0
+{
+  return Display { body: move body, notes: vec_new::<Note>(), live: None, last: None, reply_progress: vec_new::<String>() };
+}
+
+pub fn turn_display(t: ref Turn, growing: bool) -> Display ! alloc
+  ensures len(result.notes) <= len(t.activity)
+  ensures !t.narration ==> len(result.notes) == 0 && len(result.reply_progress) == 0
+{
+  match t.reply {
+    Some(r) => { return display_of(t, r, growing); },
+    None => { return display_of(t, "", growing); },
+  }
+}
+
+// the body of `turn_display` over `turn.reply ?? ''`
+fn display_of(t: ref Turn, raw: str, growing: bool) -> Display ! alloc
+  ensures len(result.notes) <= len(t.activity)
+  ensures !t.narration ==> len(result.notes) == 0 && len(result.reply_progress) == 0
+{
+  if len(raw) > MAX_TEXT || len(t.activity) > MAX_TEXT {
+    return plain(string_from(""));
+  }
+  let reply: String = crate::replyblocks::visible_reply(raw, growing);
+  if !t.narration {
+    return plain(move reply);
+  }
+  if len(reply) > MAX_TEXT {
+    return plain(move reply);
+  }
+  let items: Vec<crate::narration::Item> = crate::narration::scan(reply, growing);
+  let body: String = crate::narration::body_of(reply, items);
+  let progress: Vec<String> = crate::narration::progress_of(reply, items);
+  let ends: bool = crate::narration::ends_of(reply, items);
+  let reply_raw: ref str = trimmed(raw);
+  let mut folded: HashSet<ref str> = set_new::<ref str>();
+  let mut last_note: Option<usize> = None;
+  let mut i: usize = 0;
+  while i < len(t.activity)
+    invariant i <= len(t.activity) && len(folded) <= i && len(t.activity) <= MAX_TEXT
+    decreases len(t.activity) - i
+  {
+    let item: ref Act = vec_get::<Act>(t.activity, i);
+    if is_note(item.kind) {
+      last_note = Some(i);
+      if folds_as_progress(t, i) {
+        let _added: bool = set_insert::<ref str>(inout folded, item.id);
+      }
+    }
+    i = i + 1;
+  }
+  let mut notes: Vec<Note> = vec_new::<Note>();
+  let mut j: usize = 0;
+  while j < len(t.activity)
+    invariant j <= len(t.activity) && len(notes) <= j && len(t.activity) <= MAX_TEXT
+    decreases len(t.activity) - j
+  {
+    let item: ref Act = vec_get::<Act>(t.activity, j);
+    if is_note(item.kind) && !item.progress_only && !set_contains::<ref str>(folded, item.id) {
+      notes = push_note(move notes, item, reply_raw);
+    }
+    j = j + 1;
+  }
+  let mut repeated: bool = false;
+  let mut reply_folded: bool = false;
+  match last_note {
+    Some(at) => {
+      if at < len(t.activity) {
+        let note: ref Act = vec_get::<Act>(t.activity, at);
+        repeated = !note.truncated && text_is(note, reply_raw);
+        reply_folded = repeated && (growing || !is_completed(t.status)) && set_contains::<ref str>(folded, note.id);
+      }
+    },
+    None => {},
+  }
+  let mut shown: String = move body;
+  if reply_folded {
+    shown = string_from("");
+  }
+  let blank: bool = len(trimmed(shown)) == 0;
+  let mut live: Option<String> = None;
+  if growing && (ends || blank) {
+    live = non_empty(recent(t, folded, last_note, progress, ends, true));
+  }
+  let mut last: Option<String> = None;
+  if !growing && blank && len(notes) == 0 {
+    let mut found: Option<String> = None;
+    if !reply_folded && len(progress) > 0 {
+      let p: ref str = vec_get::<String>(progress, len(progress) - 1);
+      found = Some(string_from(p));
+    } else {
+      found = recent(t, folded, last_note, progress, ends, false);
+    }
+    last = non_empty(move found);
+  }
+  let mut reply_progress: Vec<String> = move progress;
+  if reply_folded || repeated {
+    reply_progress = vec_new::<String>();
+  }
+  return Display { body: move shown, notes: move notes, live: move live, last: move last, reply_progress: move reply_progress };
+}
+
+// `noteText(note).trim() === replyRaw`
+fn text_is(a: ref Act, reply_raw: str) -> bool {
+  match a.detail {
+    Some(d) => {
+      if len(d) > 0 {
+        return string_eq(trimmed(d), reply_raw);
+      }
+    },
+    None => {},
+  }
+  return string_eq(trimmed(a.title), reply_raw);
+}
+
+fn is_completed(s: TStatus) -> bool {
+  match s {
+    TStatus::Completed => { return true; },
+    _ => { return false; },
+  }
+}
+
+// one part of the joined text: skipped when it trims to nothing, else after a blank line
+fn push_part(take out: String, part: str) -> String ! alloc {
+  if len(trimmed(part)) == 0 || len(part) > MAX_TEXT || len(out) > MAX_TEXT * 512 {
+    return move out;
+  }
+  let mut o: String = move out;
+  if len(o) > 0 {
+    o = string_push_str(move o, "\n\n");
+  }
+  o = string_push_str(move o, part);
+  return move o;
+}
+
+pub fn display_text(v: ref Display) -> String ! alloc {
+  let mut total: usize = len(v.body);
+  let mut i: usize = 0;
+  while i < len(v.notes)
+    invariant i <= len(v.notes)
+    decreases len(v.notes) - i
+  {
+    let n: ref Note = vec_get::<Note>(v.notes, i);
+    if total <= 1099511627776 && len(n.text) <= 1099511627776 {
+      total = total + len(n.text) + 2;
+    }
+    i = i + 1;
+  }
+  let mut cap: usize = total;
+  if cap > 1099511627776 {
+    cap = 0;
+  }
+  let mut out: String = string_with_capacity(i64(cap));
+  let mut j: usize = 0;
+  while j < len(v.notes)
+    invariant j <= len(v.notes)
+    decreases len(v.notes) - j
+  {
+    let n: ref Note = vec_get::<Note>(v.notes, j);
+    out = push_part(move out, n.text);
+    j = j + 1;
+  }
+  out = push_part(move out, v.body);
+  if len(out) == 0 {
+    match v.last {
+      Some(l) => { out = string_push_str(move out, l); },
+      None => {},
+    }
+  }
+  return move out;
+}
