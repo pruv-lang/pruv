@@ -869,9 +869,13 @@ fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
   let mut items: Vec<String> = vec_new::<String>();
   let mut end: i64 = from;
   let mut k: i64 = from;
+  let mut bulleted: bool = false;
+  let mut gap: bool = false;
+  let mut count: i64 = 0;
   while k < to
     invariant from <= k && k <= to && from <= end && end <= k
     invariant len(items) <= k - from
+    invariant 0 <= count && count <= k - from
     invariant len(items) > 0 ==> end > from
     decreases to - k
   {
@@ -879,11 +883,18 @@ fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
     let hi: i64 = trim_hi(t, lo, lines[2 * k + 1]);
     if lo == hi {
       if len(items) > 0 {
-        break;
+        if !bulleted || count >= 3 {
+          break;
+        }
+        gap = true;
       }
       k = k + 1;
       continue;
     }
+    if gap && chip_bullet_end(t, lo, hi) == lo {
+      break;
+    }
+    gap = false;
     let raw: String = without_br(t, lo, hi);
     if len(raw) > MAX_TEXT {
       break;
@@ -899,6 +910,9 @@ fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
       continue;
     }
     let p: i64 = chip_bullet_end(raw, rl, rh);
+    if len(items) == 0 {
+      bulleted = p > rl;
+    }
     let mut ql: i64 = p + open_quote_len(raw, p, rh);
     let mut qh: i64 = rh;
     let c: i64 = close_quote_len(raw, p, rh);
@@ -910,6 +924,7 @@ fn chip_block(t: str, lines: [i64], from: i64, to: i64) -> Chips ! alloc
     if ql == qh || units(raw, ql, qh) > 60 || has_byte(raw, ql, qh, 96) || is_heading(raw, ql, qh) {
       break;
     }
+    count = count + 1;
     if !has_item(items, raw, ql, qh) {
       items = vec_push::<String>(move items, sub_string(raw, ql, qh));
     }

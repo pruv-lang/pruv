@@ -1,0 +1,155 @@
+// LMAP-XK: the auto-approvals that show no tool row (Lair src/logic/approval-rows.ts, commit dc75b4738).
+pub enum AKind { Note, Reasoning, Plan, Command, FileChange, Tool, WebSearch, Image, Agent, Notice }
+
+pub struct Act { id: String, kind: AKind }
+
+pub enum AStatus { Pending, Accepted, Declined, Expired }
+
+// `item_id` is empty when the approval has none (Lair only tests it for truthiness).
+pub struct Appr { item_id: String, auto: bool, status: AStatus }
+
+// Activity kinds that the progress log draws as a tool row.
+pub fn is_tool_kind(kind: AKind) -> bool
+  ensures result == (kind == AKind::Command || kind == AKind::FileChange || kind == AKind::Tool || kind == AKind::WebSearch || kind == AKind::Image || kind == AKind::Agent)
+{
+  match kind {
+    AKind::Command => { return true; }
+    AKind::FileChange => { return true; }
+    AKind::Tool => { return true; }
+    AKind::WebSearch => { return true; }
+    AKind::Image => { return true; }
+    AKind::Agent => { return true; }
+    AKind::Note => { return false; }
+    AKind::Reasoning => { return false; }
+    AKind::Plan => { return false; }
+    AKind::Notice => { return false; }
+  }
+}
+
+fn is_candidate(approvals: Vec<Appr>, at: usize) -> bool
+  requires at < len(approvals)
+  ensures result == (approvals[at].auto && approvals[at].status == AStatus::Accepted)
+{
+  match vec_get::<Appr>(approvals, at).status {
+    AStatus::Accepted => { return vec_get::<Appr>(approvals, at).auto; }
+    AStatus::Pending => { return false; }
+    AStatus::Declined => { return false; }
+    AStatus::Expired => { return false; }
+  }
+}
+
+// The approval shows in a tool row when that row exists and this is the last approval of its item.
+fn shown_in_row(tools: HashSet<ref str>, last: HashMap<ref str, usize>, approvals: Vec<Appr>, at: usize) -> bool
+  requires at < len(approvals)
+  ensures len(approvals[at].item_id) == 0 ==> !result
+{
+  let id: ref str = vec_get::<Appr>(approvals, at).item_id;
+  if len(id) == 0 {
+    return false;
+  }
+  if !set_contains::<ref str>(tools, id) {
+    return false;
+  }
+  match map_get::<ref str, usize>(last, id) {
+    Some(k) => { return k == at; }
+    None => { return false; }
+  }
+}
+
+// Positions of the accepted auto-approvals that no tool row shows, in order.
+pub fn unlisted_auto_approvals(activity: Vec<Act>, approvals: Vec<Appr>) -> Vec<usize> ! alloc
+  ensures len(result) <= len(approvals)
+  ensures forall k in 0..len(result): result[k] < len(approvals)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+  ensures len(approvals) > 0 && approvals[len(approvals) - 1].auto && approvals[len(approvals) - 1].status == AStatus::Accepted && len(approvals[len(approvals) - 1].item_id) == 0 ==> len(result) > 0 && result[len(result) - 1] == len(approvals) - 1
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let mut first: usize = 0;
+  while first < len(approvals) && !is_candidate(approvals, first)
+    invariant first <= len(approvals)
+    invariant forall n in 0..len(approvals): n < first ==> !(approvals[n].auto && approvals[n].status == AStatus::Accepted)
+    decreases len(approvals) - first
+  {
+    first = first + 1;
+  }
+  // Most requests have no auto-approval: build no tables for them.
+  if first == len(approvals) {
+    return move out;
+  }
+  let mut tools: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(activity)
+    invariant i <= len(activity) && len(tools) <= i
+    decreases len(activity) - i
+  {
+    if is_tool_kind(vec_get::<Act>(activity, i).kind) {
+      let _new: bool = set_insert::<ref str>(inout tools, vec_get::<Act>(activity, i).id);
+    }
+    i = i + 1;
+  }
+  let mut last: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut j: usize = 0;
+  while j < len(approvals)
+    invariant j <= len(approvals) && len(last) <= j
+    decreases len(approvals) - j
+  {
+    if len(vec_get::<Appr>(approvals, j).item_id) > 0 {
+      last = map_insert::<ref str, usize>(move last, vec_get::<Appr>(approvals, j).item_id, j);
+    }
+    j = j + 1;
+  }
+  let mut k: usize = first;
+  while k < len(approvals)
+    invariant first <= k && k <= len(approvals) && len(out) <= k
+    invariant forall n in 0..len(out): out[n] < k
+    invariant forall n in 1..len(out): out[n - 1] < out[n]
+    invariant k > 0 && approvals[k - 1].auto && approvals[k - 1].status == AStatus::Accepted && len(approvals[k - 1].item_id) == 0 ==> len(out) > 0 && out[len(out) - 1] == k - 1
+    decreases len(approvals) - k
+  {
+    if is_candidate(approvals, k) && !shown_in_row(tools, last, approvals, k) {
+      out = vec_push::<usize>(move out, k);
+    }
+    k = k + 1;
+  }
+  return move out;
+}
+
+// One flag per approval: does a tool row show it. The tables are built once.
+pub fn approvals_shown_in_rows(activity: Vec<Act>, approvals: Vec<Appr>) -> Vec<bool> ! alloc
+  ensures len(result) == len(approvals)
+  ensures forall n in 0..len(result): len(approvals[n].item_id) == 0 ==> !result[n]
+{
+  let mut tools: HashSet<ref str> = set_new::<ref str>();
+  let mut i: usize = 0;
+  while i < len(activity)
+    invariant i <= len(activity) && len(tools) <= i
+    decreases len(activity) - i
+  {
+    if is_tool_kind(vec_get::<Act>(activity, i).kind) {
+      let _new: bool = set_insert::<ref str>(inout tools, vec_get::<Act>(activity, i).id);
+    }
+    i = i + 1;
+  }
+  let mut last: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut j: usize = 0;
+  while j < len(approvals)
+    invariant j <= len(approvals) && len(last) <= j
+    decreases len(approvals) - j
+  {
+    if len(vec_get::<Appr>(approvals, j).item_id) > 0 {
+      last = map_insert::<ref str, usize>(move last, vec_get::<Appr>(approvals, j).item_id, j);
+    }
+    j = j + 1;
+  }
+  let mut out: Vec<bool> = vec_new::<bool>();
+  let mut k: usize = 0;
+  while k < len(approvals)
+    invariant k <= len(approvals) && len(out) == k
+    invariant forall n in 0..len(out): len(approvals[n].item_id) == 0 ==> !out[n]
+    decreases len(approvals) - k
+  {
+    out = vec_push::<bool>(move out, shown_in_row(tools, last, approvals, k));
+    k = k + 1;
+  }
+  return move out;
+}
