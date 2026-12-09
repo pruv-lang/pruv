@@ -1,0 +1,621 @@
+// LMAP-WH: Lair f049c81ab src/backend/github.ts `ISSUE_SEARCH_CHARS` / `ISSUE_BODY_CHARS` (1229-1230), `positive` (1232), the
+// pure part of `readIssues` (query clip 1242, list walk 1245-1253 after ghJson's JSON.parse) and of `readIssue` (1261,
+// 1265-1268), with `text` (420), ported from hand/ghissues.rs with the same functions in the same order. Texts are
+// UTF-8 str, clip counts UTF-16 units as in JS. Copied unchanged: the jsonkeep string-token helpers and member walk (via
+// ghreview LMAP-WF / pageshrink LMAP-VY), ghwatch (LMAP-VB) JS whitespace `space_width` / `trim_start` / `units_over` /
+// `units_prefix`. Tape positions are i64 records of pkgs/json (LMAPVP-G2); the hand walks its own `Node` tape.
+mod json;
+mod lex;
+mod parse;
+
+const MAX_TEXT: i64 = 16777216;
+
+// ---------------------------------------------------------------- jsonkeep (LMAP-VP) via ghreview (LMAP-WF): token bodies and member walk
+
+// The tape span s..e of a string or key token is a quoted token of `text` on char boundaries (always true for a parsed
+// str; the tape carries no byte facts, LMAPVP-G2). Pruv only: hand slices the borrowed `Node::raw`.
+fn quoted_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1))
+  ensures result ==> (is_char_boundary(text, e - 1) && is_char_boundary(text, e))
+{
+  return s + 2 <= e && is_char_boundary(text, s) && is_char_boundary(text, s + 1) && is_char_boundary(text, e - 1)
+    && is_char_boundary(text, e);
+}
+
+// The tape span s..e of any token is on char boundaries of `text` (Pruv only, as quoted_ok).
+fn token_ok(text: str, s: i64, e: i64) -> bool
+  requires 0 <= s && s <= e && e <= len(text)
+  ensures result ==> (is_char_boundary(text, s) && is_char_boundary(text, e))
+{
+  return is_char_boundary(text, s) && is_char_boundary(text, e);
+}
+
+// pkgs/access members_end / member_at / member_next, kept here as in jsonkeep (LMAP-VP): pkgs/access pulls pkgs/jstr.
+fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && member_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn member_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> (doc.tape[6 * j] == 7 && doc.tape[6 * j + 4] == id);
+}
+fn member_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+  ensures j < result && result <= stop && member_at(doc, id, result, stop)
+  ensures j + 1 < len(doc.tape) / 6 && doc.tape[6 * j] == 7 && doc.tape[6 * (j + 1) + 4] == id && doc.tape[6 * (j + 1)] != 7
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * (j + 1) + 3];
+}
+
+// The array walk of the same tape facts: element `j` of array `id` is a child of `id`, the next one starts after its
+// subtree (hand: `Node::next`).
+fn elements_end(doc: crate::json::JsonDocument, id: i64) -> i64
+  requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 5
+  ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && child_at(doc, id, id + 1, result)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * id + 3];
+}
+pred fn child_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+  return j < stop ==> doc.tape[6 * j + 4] == id;
+}
+fn element_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+  requires crate::json::doc_members(doc)
+  requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+  requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 5 && child_at(doc, id, j, stop)
+  ensures j < result && result <= stop && child_at(doc, id, result, stop)
+{
+  reveal crate::json::doc_members;
+  return doc.tape[6 * j + 3];
+}
+
+// The token body holds an escape, so it must be decoded before a text test.
+fn has_escape(body: str) -> bool
+{
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= k && k <= len(body)
+    decreases len(body) - k
+  {
+    if body[k] == 92 { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+// The value of one hex digit byte, -1 when it is none (hand: `char::to_digit(16)`).
+fn hex_value(c: i64) -> i64
+  ensures -1 <= result && result <= 15
+{
+  if c >= 48 && c <= 57 { return c - 48; }
+  if c >= 97 && c <= 102 { return c - 87; }
+  if c >= 65 && c <= 70 { return c - 55; }
+  return -1;
+}
+
+// The value of the four hex digits at b[at..at + 4], -1 when there are none (hand: `Option<u32>`).
+fn hex4(b: str, at: i64) -> i64
+  requires 0 <= at && at <= len(b)
+  ensures -1 <= result && result <= 65535
+{
+  if at + 4 > len(b) { return -1; }
+  let d0: i64 = hex_value(b[at]);
+  let d1: i64 = hex_value(b[at + 1]);
+  let d2: i64 = hex_value(b[at + 2]);
+  let d3: i64 = hex_value(b[at + 3]);
+  if d0 < 0 || d1 < 0 || d2 < 0 || d3 < 0 { return -1; }
+  return d0 * 4096 + d1 * 256 + d2 * 16 + d3;
+}
+
+// JSON.parse of a string token body with an escape: runs copied whole, escapes decoded; a surrogate pair is joined,
+// a lone surrogate (outside the domain, README KD-4) becomes U+FFFD. The decoded text is never longer than the body.
+fn decode(body: str) -> String ! alloc
+  requires len(body) <= 16777216
+  ensures len(result) <= len(body)
+{
+  let mut out: String = string_with_capacity(len(body));
+  let mut run: i64 = 0;
+  let mut k: i64 = 0;
+  while k < len(body)
+    invariant 0 <= run && run <= k && k <= len(body) && len(out) <= run
+    decreases len(body) - k
+  {
+    if body[k] != 92 {
+      k = k + 1;
+      continue;
+    }
+    if is_char_boundary(body, run) && is_char_boundary(body, k) {
+      out = string_push_str(move out, subview(body, run, k));
+    }
+    if k + 1 >= len(body) { return move out; }
+    let e: i64 = body[k + 1];
+    if e == 117 {
+      let hi: i64 = hex4(body, k + 2);
+      if hi < 0 { return move out; }
+      k = k + 6;
+      let mut cp: i64 = hi;
+      if hi >= 55296 && hi < 56320 && k + 1 < len(body) && body[k] == 92 && body[k + 1] == 117 {
+        let lo: i64 = hex4(body, k + 2);
+        if lo >= 56320 && lo < 57344 {
+          cp = 65536 + (hi - 55296) * 1024 + (lo - 56320);
+          k = k + 6;
+        }
+      }
+      if cp >= 55296 && cp < 57344 { cp = 65533; }
+      out = string_push_char(move out, cp);
+    } else {
+      let mut c: i64 = e;
+      if e == 98 { c = 8; }
+      else if e == 102 { c = 12; }
+      else if e == 110 { c = 10; }
+      else if e == 114 { c = 13; }
+      else if e == 116 { c = 9; }
+      out = string_push_char(move out, c);
+      k = k + 2;
+    }
+    run = k;
+  }
+  if is_char_boundary(body, run) {
+    out = string_push_str(move out, subview(body, run, len(body)));
+  }
+  return move out;
+}
+
+// The key token s..e of `text` names `name` (decoded first when it holds an escape).
+fn key_is(text: str, s: i64, e: i64, name: str) -> bool ! alloc
+  requires 0 <= s && s <= e && e <= len(text) && len(text) <= 16777216
+{
+  if !quoted_ok(text, s, e) { return false; }
+  return name_is(subview(text, s + 1, e - 1), name);
+}
+
+// The key token body `body` decodes to `name`.
+fn name_is(body: str, name: str) -> bool ! alloc
+  requires len(body) <= 16777216
+{
+  if has_escape(body) {
+    let dec: String = decode(body);
+    return string_eq(dec, name);
+  }
+  return string_eq(body, name);
+}
+
+const SAFE_MAX: i64 = 9007199254740991;
+
+// Number.isSafeInteger(value) of the canonical number record `id`: its value when it is one.
+fn safe_int(text: str, doc: crate::json::JsonDocument, id: i64) -> Option<i64>
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text)
+  requires 0 <= id && id < len(doc.tape) / 6
+{
+  if doc.tape[6 * id] != 3 { return None; }
+  let s: i64 = doc.tape[6 * id + 1];
+  let e: i64 = doc.tape[6 * id + 2];
+  if s < 0 || e > len(text) || s >= e { return None; }
+  let mut k: i64 = s;
+  let mut neg: bool = false;
+  if text[k] == 45 { neg = true; k = k + 1; }
+  if k >= e || e - k > 16 { return None; }
+  let mut v: i64 = 0;
+  while k < e
+    invariant s <= k && k <= e && e <= len(text) && 0 <= v && v < 10000000000000000
+    decreases e - k
+  {
+    let c: i64 = text[k];
+    if c < 48 || c > 57 { return None; }
+    if v >= 1000000000000000 { return None; }
+    v = v * 10 + (c - 48);
+    k = k + 1;
+  }
+  if v > SAFE_MAX { return None; }
+  if neg { return Some(0 - v); }
+  return Some(v);
+}
+
+// ---------------------------------------------------------------- ghwatch (LMAP-VB): JS whitespace, UTF-16 counts
+
+// ---- JS whitespace (String.prototype.trim), copied from bench/l3/actionpick (schedtext) with wide = false.
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+// UTF-16 units of text[lo..hi] above cap (copied from bench/l3/actionpick).
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+// Byte length of the longest whole-char prefix of at most cap UTF-16 units (copied from bench/l3/actionpick).
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// ---------------------------------------------------------------- new: constants, trim end, text / cut / positive
+
+struct Cut { body: String, truncated: bool }
+struct At { offset: i64, pos: i64 }
+
+// Width of the JS whitespace char that ends at `end` (the mirror of `space_width`), 0 when there is none.
+fn space_width_back(text: str, end: usize) -> usize
+    requires 0 < end && end <= usize(len(text)) && is_char_boundary(text, i64(end))
+    ensures result <= 3 && result <= end
+    ensures result > 0 ==> is_char_boundary(text, i64(end - result))
+{
+    let b: ref [u8] = str_bytes(text);
+    let last: u8 = b[end - 1];
+    if (9 <= last && last <= 13) || last == 32 { return 1; }
+    if end >= 2 && b[end - 2] == 194 && last == 160 { return 2; }
+    if end >= 3 {
+        let a: u8 = b[end - 3];
+        let middle: u8 = b[end - 2];
+        if (a == 225 && middle == 154 && last == 128)
+            || (a == 226 && middle == 128 && ((128 <= last && last <= 138) || last == 168 || last == 169 || last == 175))
+            || (a == 226 && middle == 129 && last == 159)
+            || (a == 227 && middle == 128 && last == 128)
+            || (a == 239 && middle == 187 && last == 191) { return 3; }
+    }
+    return 0;
+}
+// The end of text[lo..hi] after trimEnd.
+fn trim_end(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_width_back(text, end);
+        if width == 0 || width > end - lo { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+// readIssues' query (1242): search.trim().slice(0, 200).trim(); None when there is no --search (no text or an empty
+// clip). The first trim()'s end is dropped: the last trim() removes the same trailing whitespace of the cut (README,
+// Step 0). The cut never splits a surrogate pair (README KD-5).
+pub fn issue_query(search: Option<String>) -> Option<String> ! alloc
+{
+  match search {
+    None => { return None; },
+    Some(text) => {
+      let n: usize = usize(len(text));
+      let lo: usize = trim_start(text, 0, n);
+      return clip_query(subview(text, i64(lo), i64(n)));
+    },
+  }
+}
+
+// .slice(0, 200).trim() of the already trimmed query: None when nothing is left.
+fn clip_query(view: str) -> Option<String> ! alloc
+{
+  let cut: usize = units_prefix(view, 200);
+  let end: usize = trim_end(view, 0, cut);
+  if end == 0 { return None; }
+  return Some(string_from(subview(view, 0, i64(end))));
+}
+
+// body.slice(0, ISSUE_BODY_CHARS) and body.length > ISSUE_BODY_CHARS (1267) of one string.
+fn cut_value(value: str) -> Cut ! alloc
+  requires len(value) <= 100000000
+{
+  let n: usize = usize(len(value));
+  if !units_over(value, 0, n, 10000) { return Cut { body: string_from(value), truncated: false }; }
+  let p: usize = units_prefix(value, 10000);
+  return Cut { body: string_from(subview(value, 0, i64(p))), truncated: true };
+}
+
+// ---------------------------------------------------------------- new: node reads, readIssues list walk (1245-1253), readIssue (1261-1268)
+
+// The value record of the last member `name` of the object record `at` (JSON.parse keeps the last of repeated keys);
+// None when `at` is not an object or has no such member.
+fn get(text: str, doc: crate::json::JsonDocument, at: Option<i64>, name: str) -> Option<i64> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+{
+  match at {
+    None => { return None; },
+    Some(id) => {
+      if id < 0 || id >= len(doc.tape) / 6 { return None; }
+      if doc.tape[6 * id] != 6 { return None; }
+      let stop: i64 = members_end(doc, id);
+      let mut found: Option<i64> = None;
+      let mut j: i64 = id + 1;
+      while j < stop
+        invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+        invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+        decreases stop - j
+      {
+        let next: i64 = member_next(doc, id, j, stop);
+        if key_is(text, doc.tape[6 * j + 1], doc.tape[6 * j + 2], name) { found = Some(j + 1); }
+        j = next;
+      }
+      return found;
+    },
+  }
+}
+
+// The token body of the string record `at`, when it is one (hand: `body(raw)` of a Text node).
+fn string_span(text: str, doc: crate::json::JsonDocument, at: Option<i64>) -> Option<At>
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text)
+{
+  match at {
+    None => { return None; },
+    Some(v) => {
+      if v < 0 || v >= len(doc.tape) / 6 { return None; }
+      if doc.tape[6 * v] != 4 { return None; }
+      let s: i64 = doc.tape[6 * v + 1];
+      let e: i64 = doc.tape[6 * v + 2];
+      if s < 0 || s > e || e > len(text) { return None; }
+      if !quoted_ok(text, s, e) { return None; }
+      return Some(At { offset: s + 1, pos: e - 1 });
+    },
+  }
+}
+
+// text(value): the string value, or ''.
+fn text_of(text: str, doc: crate::json::JsonDocument, at: Option<i64>) -> String ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+{
+  match string_span(text, doc, at) {
+    None => { return string_from(""); },
+    Some(sp) => {
+      if sp.offset < 0 || sp.offset > sp.pos || sp.pos > len(text) { return string_from(""); }
+      if !is_char_boundary(text, sp.offset) || !is_char_boundary(text, sp.pos) { return string_from(""); }
+      return body_text(subview(text, sp.offset, sp.pos));
+    },
+  }
+}
+
+// The text of a string token body (decoded when it holds an escape).
+fn body_text(b: str) -> String ! alloc
+  requires len(b) <= MAX_TEXT
+{
+  if has_escape(b) { return decode(b); }
+  return string_from(b);
+}
+
+// text(value) of the issue body cut to 10000 UTF-16 units.
+fn cut_of(text: str, doc: crate::json::JsonDocument, at: Option<i64>) -> Cut ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+{
+  match string_span(text, doc, at) {
+    None => { return Cut { body: string_from(""), truncated: false }; },
+    Some(sp) => {
+      if sp.offset < 0 || sp.offset > sp.pos || sp.pos > len(text) { return Cut { body: string_from(""), truncated: false }; }
+      if !is_char_boundary(text, sp.offset) || !is_char_boundary(text, sp.pos) { return Cut { body: string_from(""), truncated: false }; }
+      return body_cut(subview(text, sp.offset, sp.pos));
+    },
+  }
+}
+
+// cut_value of a string token body (decoded first when it holds an escape).
+fn body_cut(b: str) -> Cut ! alloc
+  requires len(b) <= MAX_TEXT
+{
+  if has_escape(b) {
+    let dec: String = decode(b);
+    return cut_value(dec);
+  }
+  return cut_value(b);
+}
+
+// positive(value) (1232): an integer token in 1..=2147483647 (README KD-2); 0 when it is not (hand: Option, here the
+// sentinel keeps the usize conversion below provable).
+fn positive(text: str, doc: crate::json::JsonDocument, at: Option<i64>) -> i64
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text)
+  ensures 0 <= result && result <= 2147483647
+{
+  match at {
+    None => { return 0; },
+    Some(v) => {
+      if v < 0 || v >= len(doc.tape) / 6 { return 0; }
+      match safe_int(text, doc, v) {
+        None => { return 0; },
+        Some(x) => {
+          if x > 0 && x <= 2147483647 { return x; }
+          return 0;
+        },
+      }
+    },
+  }
+}
+
+// (list ?? []).map(x => text(x?.key)).filter(Boolean) (1250-1251): the non-empty texts of the `key` member of every
+// element of the array record `at`; anything but an array is empty (README KD-3).
+fn names(text: str, doc: crate::json::JsonDocument, at: Option<i64>, key: str) -> Vec<String> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+{
+  let mut out: Vec<String> = vec_new::<String>();
+  match at {
+    None => { return move out; },
+    Some(l) => {
+      if l < 0 || l >= len(doc.tape) / 6 { return move out; }
+      if doc.tape[6 * l] != 5 { return move out; }
+      let stop: i64 = elements_end(doc, l);
+      let mut j: i64 = l + 1;
+      while j < stop
+        invariant 0 <= l && l < j && j <= stop && stop <= len(doc.tape) / 6
+        invariant stop == doc.tape[6 * l + 3] && doc.tape[6 * l] == 5 && child_at(doc, l, j, stop)
+        decreases stop - j
+      {
+        let next: i64 = element_next(doc, l, j, stop);
+        let name: String = text_of(text, doc, get(text, doc, Some(j), key));
+        if len(name) > 0 && len(out) + 1 < 1099511627776 { out = vec_push::<String>(move out, move name); }
+        j = next;
+      }
+      return move out;
+    },
+  }
+}
+
+pub struct IssueSummary { number: usize, title: String, labels: Vec<String>, assignees: Vec<String>, author: String,
+  updated_at: String, url: String }
+// How far the list read got: the text is not JSON (JSON.parse throws), it is not an array, or the issues.
+pub enum ListRead { Unparsed, NotArray, Issues }
+pub struct IssuesRead { read: ListRead, issues: Vec<IssueSummary> }
+
+// One list item with its positive `number` (an item without one is skipped, 1249; hand: `Option<IssueSummary>`, which
+// pruvc refuses for a record that owns a Vec).
+fn summary_of(text: str, doc: crate::json::JsonDocument, at: i64, number: i64) -> IssueSummary ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 1 <= number && number <= 2147483647
+{
+  let item: Option<i64> = Some(at);
+  let title: String = text_of(text, doc, get(text, doc, item, "title"));
+  let labels: Vec<String> = names(text, doc, get(text, doc, item, "labels"), "name");
+  let assignees: Vec<String> = names(text, doc, get(text, doc, item, "assignees"), "login");
+  let author: String = text_of(text, doc, get(text, doc, get(text, doc, item, "author"), "login"));
+  let updated: String = text_of(text, doc, get(text, doc, item, "updatedAt"));
+  let url: String = text_of(text, doc, get(text, doc, item, "url"));
+  return IssueSummary { number: usize(number), title: move title, labels: move labels, assignees: move assignees,
+    author: move author, updated_at: move updated, url: move url };
+}
+
+// The issues of the array record `l`: one per item with a positive number.
+fn issue_list(text: str, doc: crate::json::JsonDocument, l: i64) -> Vec<IssueSummary> ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 0 <= l && l < len(doc.tape) / 6 && doc.tape[6 * l] == 5
+{
+  let mut issues: Vec<IssueSummary> = vec_new::<IssueSummary>();
+  let stop: i64 = elements_end(doc, l);
+  let mut j: i64 = l + 1;
+  while j < stop
+    invariant 0 <= l && l < j && j <= stop && stop <= len(doc.tape) / 6
+    invariant stop == doc.tape[6 * l + 3] && doc.tape[6 * l] == 5 && child_at(doc, l, j, stop)
+    decreases stop - j
+  {
+    let next: i64 = element_next(doc, l, j, stop);
+    let number: i64 = positive(text, doc, get(text, doc, Some(j), "number"));
+    if number > 0 && len(issues) + 1 < 1099511627776 {
+      issues = vec_push::<IssueSummary>(move issues, summary_of(text, doc, j, number));
+    }
+    j = next;
+  }
+  return move issues;
+}
+
+// readIssues after ghJson (1245-1253): JSON.parse(stdout), Array.isArray, and the walk over the items.
+pub fn read_issues(stdout: str) -> IssuesRead ! alloc
+{
+  if len(stdout) > MAX_TEXT { return IssuesRead { read: ListRead::Unparsed, issues: vec_new::<IssueSummary>() }; }
+  match crate::parse::parse_json(str_bytes(stdout)) {
+    crate::json::JsonParse::Failed(e) => {
+      return IssuesRead { read: ListRead::Unparsed, issues: vec_new::<IssueSummary>() };
+    }
+    crate::json::JsonParse::Parsed(doc) => {
+      if len(doc.tape) < 6 || doc.tape[0] != 5 {
+        return IssuesRead { read: ListRead::NotArray, issues: vec_new::<IssueSummary>() };
+      }
+      return IssuesRead { read: ListRead::Issues, issues: issue_list(stdout, doc, 0) };
+    }
+  }
+}
+
+pub struct IssueDetail { number: usize, title: String, body: String, truncated: bool, author: String, url: String,
+  state: String }
+// The readIssue verdicts: the issue, the output is not that issue (1265), the number is not positive (1261), or the
+// text is not JSON (ghJson's JSON.parse throws).
+pub enum IssueRead { Found(detail: IssueDetail), NotIssue, BadNumber, Unparsed }
+
+fn issue_doc(text: str, doc: crate::json::JsonDocument, number: i64) -> IssueRead ! alloc
+  requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= MAX_TEXT
+  requires 1 <= number && number <= 2147483647
+{
+  let root: Option<i64> = Some(0);
+  if positive(text, doc, get(text, doc, root, "number")) != number { return IssueRead::NotIssue; }
+  let mut c: Cut = cut_of(text, doc, get(text, doc, root, "body"));
+  let body: String = move c.body;
+  c.body = string_from("");
+  let title: String = text_of(text, doc, get(text, doc, root, "title"));
+  let author: String = text_of(text, doc, get(text, doc, get(text, doc, root, "author"), "login"));
+  let url: String = text_of(text, doc, get(text, doc, root, "url"));
+  let state: String = text_of(text, doc, get(text, doc, root, "state"));
+  return IssueRead::Found(IssueDetail { number: usize(number), title: move title, body: move body, truncated: c.truncated,
+    author: move author, url: move url, state: move state });
+}
+
+// readIssue after githubStatus (1261, 1265-1268): positive(number), JSON.parse(stdout), raw.number !== number and the
+// detail record with the body cut to 10000 units.
+pub fn read_issue(stdout: str, number: i64) -> IssueRead ! alloc
+{
+  if number < 1 || number > 2147483647 { return IssueRead::BadNumber; }
+  if len(stdout) > MAX_TEXT { return IssueRead::Unparsed; }
+  match crate::parse::parse_json(str_bytes(stdout)) {
+    crate::json::JsonParse::Failed(e) => { return IssueRead::Unparsed; }
+    crate::json::JsonParse::Parsed(doc) => { return issue_doc(stdout, doc, number); }
+  }
+}
