@@ -663,6 +663,12 @@ start:
 
 define i64 @pruv_abi_overlap(ptr %a.b.a, i64 %a.b.n, ptr %a.p) {
 entry:
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.7)
+  unreachable
+len.ok.0:
   %tag.p = load i64, ptr %a.p
   %valid.p = icmp ult i64 %tag.p, 8
   br i1 %valid.p, label %valid.p.ok, label %valid.p.bad
@@ -706,12 +712,6 @@ valid.p.ok:
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
-  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
-len.bad.0:
-  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.7)
-  unreachable
-len.ok.0:
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
@@ -817,6 +817,12 @@ ovl.ok:
 
 define i64 @pruv_abi_overlap__typed(ptr %a.b.a, i64 %a.b.n, ptr %a.p) alwaysinline {
 entry:
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.7)
+  unreachable
+len.ok.0:
   %tag.p = load i64, ptr %a.p
   %valid.p = icmp ult i64 %tag.p, 8
   br i1 %valid.p, label %valid.p.ok, label %valid.p.bad
@@ -860,12 +866,6 @@ valid.p.ok:
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
-  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
-len.bad.0:
-  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.7)
-  unreachable
-len.ok.0:
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0

@@ -1,0 +1,3 @@
+// GAPFIX-14c4 audit: a slice length is checked before the descriptor of a `Vec<i64>`, as in the f64 entries, so a C
+// caller passing len > cap for `v` and a negative length for `a` gets "array length" first (exit 101).
+pub fn f(v: Vec<i64>, a: [i64]) -> i64 { return len(v) + len(a); }

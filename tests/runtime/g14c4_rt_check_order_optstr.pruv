@@ -1,0 +1,5 @@
+// GAPFIX-14c4 audit: the length of an `Option<String>` argument is checked with the other lengths, before the UTF-8 of
+// an earlier `str`, so a C caller passing bad UTF-8 and a negative Some length gets "str length" first (exit 101).
+pub fn f(s: str, t: Option<String>) -> i64 {
+  match t { Some(u) => { return len(s) + len(u); } None => { return len(s); } }
+}

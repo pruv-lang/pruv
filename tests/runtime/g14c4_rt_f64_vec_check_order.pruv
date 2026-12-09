@@ -1,0 +1,6 @@
+// GAPFIX14C3-B1: a raw C f64 entry checks every array length before any descriptor, so a bad owned Vec<f64>
+// descriptor together with a bad length of a later [f64] reports the length (exit 101, "array length").
+pub fn f(x: f64, v: Vec<f64>, a: [f64]) -> f64 {
+  if len(v) > 0 && len(a) > 0 { return vec_get::<f64>(v, 0) + a[0] + x; }
+  return x;
+}

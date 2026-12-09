@@ -493,6 +493,10 @@ define i64 @pruv_abi_checked(ptr %a.a, ptr %a.b) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.a, i64 8, i64 8)
   call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
+  %v.b = load { ptr, i64, i64 }, ptr %a.b
+  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
+  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
+  call void @pruv_check_bool(ptr %d.b, i64 %n.b)
   %buf.a = load ptr, ptr %a.a
   %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
   %cap.a = load i64, ptr %cap.ptr.a
@@ -505,10 +509,6 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
   unreachable
 ovl.ok:
-  %v.b = load { ptr, i64, i64 }, ptr %a.b
-  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
-  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
-  call void @pruv_check_bool(ptr %d.b, i64 %n.b)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.a = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 8)
@@ -527,15 +527,15 @@ ovl.ok:
 
 define i64 @pruv_abi_checked__typed(ptr %a.a, ptr %a.b) alwaysinline {
 entry:
+  %v.b = load { ptr, i64, i64 }, ptr %a.b
+  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
+  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
   %buf.a = load ptr, ptr %a.a
   %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
   %cap.a = load i64, ptr %cap.ptr.a
   %buf.b = load ptr, ptr %a.b
   %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
   %cap.b = load i64, ptr %cap.ptr.b
-  %v.b = load { ptr, i64, i64 }, ptr %a.b
-  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
-  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
   %r = call i64 @checked__pruv_entry(ptr %a.a, ptr %a.b)
   ret i64 %r
 }

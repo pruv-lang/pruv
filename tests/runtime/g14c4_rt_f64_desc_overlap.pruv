@@ -1,0 +1,8 @@
+// GAPFIX-14c4 audit: an f64 entry checks the inout record against the `Vec<f64>` descriptor storage too, so an empty
+// vector whose descriptor is the record's storage stops before the body writes (exit 101, `crate::f`).
+pub struct R { x: f64, y: f64, z: f64 }
+pub fn f(inout r: R, v: Vec<f64>) -> f64 {
+  r.x = 1.0;
+  if len(v) > 0 { return vec_get::<f64>(v, 0); }
+  return 0.0;
+}

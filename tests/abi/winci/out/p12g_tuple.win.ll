@@ -1288,6 +1288,12 @@ start:
 
 define i64 @pruv_abi_overlap(ptr %a.b.a, i64 %a.b.n, ptr %a.p) {
 entry:
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.13)
+  unreachable
+len.ok.0:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
   call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
@@ -1298,12 +1304,6 @@ entry:
   %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
   %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
   %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
-  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
-len.bad.0:
-  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.13)
-  unreachable
-len.ok.0:
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load { ptr, i64, i64 }, ptr %w.1
   %w.3 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
@@ -1328,6 +1328,12 @@ ovl.ok:
 
 define i64 @pruv_abi_overlap__typed(ptr %a.b.a, i64 %a.b.n, ptr %a.p) alwaysinline {
 entry:
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.13)
+  unreachable
+len.ok.0:
   %a.tuple$002ep$002e0 = getelementptr i64, ptr %a.p, i64 0
   %a.tuple$002ep$002e3 = getelementptr i64, ptr %a.p, i64 3
   call void @pruv_owned_check_v1(ptr %a.tuple$002ep$002e0, i64 1, i64 1)
@@ -1338,12 +1344,6 @@ entry:
   %owned.tuple$002ep$002e3 = load { ptr, i64, i64 }, ptr %a.tuple$002ep$002e3
   %owned.tuple$002ep$002e3.data = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 0
   %owned.tuple$002ep$002e3.cap = extractvalue { ptr, i64, i64 } %owned.tuple$002ep$002e3, 2
-  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
-len.bad.0:
-  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.13)
-  unreachable
-len.ok.0:
   %w.1 = getelementptr inbounds i64, ptr %a.p, i64 0
   %w.2 = load { ptr, i64, i64 }, ptr %w.1
   %w.3 = insertvalue %pruv_t_Pruv__tup_9_array__u8_10_vec_li64_r zeroinitializer, { ptr, i64, i64 } %w.2, 0
@@ -2451,6 +2451,14 @@ define i64 @pruv_abi_separate(ptr %a.a, ptr %a.b) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.a, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
+  %v.a = load { ptr, i64, i64 }, ptr %a.a
+  %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
+  %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
+  call void @pruv_check_utf8(ptr %d.a, i64 %n.a)
+  %v.b = load { ptr, i64, i64 }, ptr %a.b
+  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
+  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
+  call void @pruv_check_utf8(ptr %d.b, i64 %n.b)
   %buf.a = load ptr, ptr %a.a
   %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
   %cap.a = load i64, ptr %cap.ptr.a
@@ -2463,14 +2471,6 @@ ovl.bad:
   call void @pruv_panic_requires(ptr @.str.23, ptr @.str.5)
   unreachable
 ovl.ok:
-  %v.a = load { ptr, i64, i64 }, ptr %a.a
-  %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
-  %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
-  call void @pruv_check_utf8(ptr %d.a, i64 %n.a)
-  %v.b = load { ptr, i64, i64 }, ptr %a.b
-  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
-  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
-  call void @pruv_check_utf8(ptr %d.b, i64 %n.b)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.a = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 1)
@@ -2491,18 +2491,18 @@ define i64 @pruv_abi_separate__typed(ptr %a.a, ptr %a.b) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.a, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
-  %buf.a = load ptr, ptr %a.a
-  %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
-  %cap.a = load i64, ptr %cap.ptr.a
-  %buf.b = load ptr, ptr %a.b
-  %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
-  %cap.b = load i64, ptr %cap.ptr.b
   %v.a = load { ptr, i64, i64 }, ptr %a.a
   %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
   %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
   %v.b = load { ptr, i64, i64 }, ptr %a.b
   %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
   %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
+  %buf.a = load ptr, ptr %a.a
+  %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
+  %cap.a = load i64, ptr %cap.ptr.a
+  %buf.b = load ptr, ptr %a.b
+  %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
+  %cap.b = load i64, ptr %cap.ptr.b
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.a = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 1)

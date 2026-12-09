@@ -26,6 +26,8 @@ PROGRAMS = [
     ("records", RECORDS, [], {"pruv_abi_total", "pruv_abi_total__typed", "pruv_abi_first", "pruv_abi_first__typed",
                               "pruv_abi_bump", "pruv_abi_bump__typed", "pruv_abi_k", "pruv_abi_k__typed"}),
     ("floats", FLOATS, [], {"pruv_abi_avg", "pruv_abi_head", "pruv_abi_k", "pruv_abi_k__typed"}),
+    # GAPFIX14C3-B2: the raw C ABI excludes sealed records (SPEC R-6f-20): their entries have only the `__typed` twin
+    ("sealed records", ROOT / "tests/spec/r6f_20_sealed_basic.pruv", [], {"pruv_abi_mk__typed", "pruv_abi_remaining__typed"}),
     ("f64 + [bool] raw c package", ROOT / "tests/runtime/g14c3_rt_f64_bool_bytes.pruv",
      ["--manifest", str(ROOT / "tests/runtime/g14c3_rt_f64_bool_bytes.manifest")], {"fbool__pruv_abi_mix"}),
 ]
