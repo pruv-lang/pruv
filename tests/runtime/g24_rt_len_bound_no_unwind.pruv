@@ -1,0 +1,11 @@
+// GAPFIX-24 (confirm audit 1): an rs/llvm entry's own vector parameter above the 2^40 length bound stops the process
+// (exit 101) without unwinding, so a host `catch_unwind` around the call cannot resume past it.
+pub fn count_on(v: Vec<bool>) -> i64 {
+  let mut n: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) && 0 <= n && n <= i decreases len(v) - i {
+    if vec_get::<bool>(v, i) { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}

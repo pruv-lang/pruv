@@ -81,7 +81,34 @@ mod pruv_conv {
             }
         }
     }
+    /// GAPFIX-24 (GAPFIX23-B, LMAPWXWY-C1): every view builder checks the 2^40 length bound the proofs assume (the
+    /// typed LLVM entries take these views unchecked). No unwinding: a panic would drop the views built so far and free
+    /// the host's buffers, so the process stops at once (exit 101, as a Rust panic).
+    #[inline(always)]
+    pub fn pruv_ck(n: usize) { if (n as u64) > (1u64 << 40) { too_long(n) } }
+    #[cold]
+    #[inline(never)]
+    fn too_long(n: usize) -> ! {
+        // a failed stderr write must not panic (unwinding) either
+        let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("pruv: invalid representation: {} (len of owned buffer)\n", n));
+        ::std::process::exit(101)
+    }
+    /// GAPFIX-24 (GAPFIX23-P1): a host-view shim checks the element's direct buffers at once (one branch: an OR of
+    /// the lengths is above 2^40 whenever one length is; the exact check then names the first) and views them unchecked.
+    #[inline(always)]
+    pub fn pruv_ck_or<const N: usize>(ns: [usize; N]) { let mut m = 0usize; for n in ns { m |= n; } if (m as u64) > (1u64 << 40) { for n in ns { pruv_ck(n) } } }
+    #[inline(always)]
+    pub fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    #[inline(always)]
+    pub fn view_str_u(s: &str) -> PruvText {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvText::from_pruv(raw) }
+    }
     pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+        pruv_ck(a.len());
         let mut a = ::std::mem::ManuallyDrop::new(a);
         let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_mut_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
         let bytes = a.capacity() * ::std::mem::size_of::<T>();
@@ -93,10 +120,12 @@ mod pruv_conv {
         unsafe { PruvOwned::from_pruv(raw) }
     }
     pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+        pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
     pub fn view_str(s: &str) -> PruvText {
+        pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
     }
@@ -107,6 +136,7 @@ mod pruv_conv {
     pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
     /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
     pub fn vec_in<T>(v: ::std::vec::Vec<T>) -> PruvOwned<T> {
+        pruv_ck(v.len());
         let mut v = ::std::mem::ManuallyDrop::new(v);
         if v.capacity() == 0 || ::std::mem::size_of::<T>() == 0 {
             return unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) };
@@ -122,6 +152,7 @@ mod pruv_conv {
     pub fn view_State(x: &super::State, k: &mut Keep) -> pe::State { pe::State { text: view_str((&x.text)) } }
     pub fn move_State(x: super::State) -> pe::State { let super::State { text } = x; pe::State { text: text_in(text) } }
     pub fn view_Payload(x: &super::Payload, k: &mut Keep) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(view_str(v0)) } }
+    pub fn blank_Payload(x: &super::Payload, k: &mut Keep) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(view_str("")) } }
     pub fn move_Payload(x: super::Payload) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(text_in(v0)) } }
 }
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]

@@ -2609,6 +2609,16 @@ runtime|tests/runtime/g20_rt_value_enum_usize_record.pruv	1 case: obl=16 1	--inf
 runtime|tests/runtime/g20_rt_vec_elem_option_field.pruv	1 case: obl=23 1	--infer=62b081bed661
 runtime|tests/runtime/g21_rt_vec_record_entry_touch.pruv	1 case: obl=102 1	--infer=98cb97a789ef
 runtime|tests/runtime/g23_rt_vec_record_hostview.pruv	1 case: obl=106 1	--infer=c1fc5809337c
+runtime|tests/runtime/g24_rt_hostview_enum_unread.pruv	1 case: obl=1 1	--infer=b662cc20f8dd
+runtime|tests/runtime/g24_rt_hostview_forwarder.pruv	1 case: obl=8 1	--infer=ebafc435f0c0
+runtime|tests/runtime/g24_rt_hostview_rlib.pruv	1 case: obl=106 1	--infer=19eaa97b7995
+runtime|tests/runtime/g24_rt_len_bound_hostview.pruv	1 case: obl=1 1	--infer=af614e5fbc3a
+runtime|tests/runtime/g24_rt_len_bound_hostview_field.pruv	1 case: obl=2 1	--infer=ef9e88cfd2c6
+runtime|tests/runtime/g24_rt_len_bound_no_unwind.pruv	1 case: obl=39 1	--infer=fb6178b06c43
+runtime|tests/runtime/g24_rt_len_bound_record.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/g24_rt_len_bound_record_opt.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/g24_rt_param_named_ck.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
+runtime|tests/runtime/g24_rt_vec_record_inout.pruv	1 case: obl=56 1	--infer=37a49b0aa190
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: obl=2 1	--infer=14423065a12a
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: obl=2 1	--infer=df739aa90a35
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: obl=5 1	--infer=28b205ca6ae3

@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["ab [1, 2]", "2", "3"]}

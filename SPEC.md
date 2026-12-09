@@ -2838,6 +2838,31 @@ pub fn bounded(x: i64) -> i64                requires 0 <= x && x <= 10
   GAPFIX-21 mirror conversion. Under cross-language LTO the shims inline; without LTO they are real calls (same
   results, slower). Test: [host view](tests/runtime/g23_rt_vec_record_hostview.pruv) (both back ends, `--no-verify`
   too, the host changes the vector between calls).
+  GAPFIX-24 (2026-12-10), how the shim is reached and what it checks. The `__hostview` entry takes, before the view
+  keep, the binding's constant shim table (one private Rust fn per host-view parameter, in parameter order). The
+  body calls the shim symbol directly; the binding defines it strong (`#[no_mangle]`, a call of the table's fn), and
+  the LLVM module defines it weak as a forwarder through the table slot (no trap stub). So a C-only link, an rlib /
+  static archive whose member with the strong symbol is not extracted, and a link without LTO all reach a working
+  shim; when the strong symbol is linked it prevails and can inline under (Thin)LTO (an optimizer decision, not a
+  guarantee). Two bindings with the same symbol prefix in one link clash on the strong shims, as on other entries. Length bound: every view builder of
+  the binding's `pruv_conv` (`view_str`, `view_slice`, `keep`, `vec_in`, so every `view_<T>`; the helpers are named `pruv_ck*`, so a
+  parameter name cannot shadow them) checks the 2^40 bound; a host-view shim checks the element's direct `String` / `Vec` fields
+  that are viewed before its first nested conversion with one combined test up front (later fields and nested buffers
+  keep their own checks, in conversion order). The entry's own vector parameters (host-view, scalar, `Option<Vec<_>>`,
+  each text of an `Option<Vec<String>>`) are checked before any conversion; a moved vector is checked before its
+  elements are converted. An unread enum part is blanked (tag kept,
+  payload buffers empty), so unread parts are neither viewed nor checked, as on rs/rust. rs/rust checks the (read) buffers of a
+  record or enum passed directly too (`Option<String>` fields included). Failure prints `pruv: invalid representation: <len> ...` and exits 101 at
+  once on rs/llvm (no unwinding: a panic would drop borrowed views and free the host's buffers); rs/rust panics as
+  for its other entry checks. The check per element read is the main remaining cost of a host view
+  (bench/l3/stopsum M). Tests: [length, record](tests/runtime/g24_rt_len_bound_record.pruv),
+  [length, element enum](tests/runtime/g24_rt_len_bound_hostview.pruv),
+  [length, element fields](tests/runtime/g24_rt_len_bound_hostview_field.pruv),
+  [inout state with a host view](tests/runtime/g24_rt_vec_record_inout.pruv),
+  [length, record option](tests/runtime/g24_rt_len_bound_record_opt.pruv),
+  [unread enum](tests/runtime/g24_rt_hostview_enum_unread.pruv),
+  [binding as an rlib](tests/runtime/g24_rt_hostview_rlib.pruv) (LLVM; without LTO the module object comes from a
+  static archive), [weak forwarders](tests/runtime/g24_rt_hostview_forwarder.pruv) (LLVM, strong shims left out).
 - R-6f-11 **`Option<[u16]>` entry parameters (LGAP-ENTRY LG-10, 2026-12-04).** In explicit mode a Rust host entry may
   take a read `o: Option<[u16]>`. It keeps the R-6e-31d Rust form of a read option parameter,
   `&::std::option::Option<::std::vec::Vec<u16>>` (not `Option<&[u16]>`), and the body matches it as a borrowed view

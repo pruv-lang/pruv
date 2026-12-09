@@ -1,0 +1,7 @@
+// GAPFIX-24 (LMAPWXWY-C1): a record passed directly to a public entry is checked against the 2^40 length bound the
+// proofs assume, on both back ends (rs/llvm: the binding's view builders; rs/rust: the entry guard).
+pub struct Rec { s: String, n: i64 }
+pub fn f(r: Rec) -> i64 {
+  if len(r.s) > 3 { return r.n; }
+  return 0;
+}

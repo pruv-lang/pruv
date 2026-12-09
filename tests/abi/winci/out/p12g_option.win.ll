@@ -2504,7 +2504,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @read_rows__hv__pruv_body(ptr noundef nocapture readonly %p.v, ptr %hv.k) alwaysinline {
+define internal i64 @read_rows__hv__pruv_body(ptr noundef nocapture readonly %p.v, ptr %hv.t, ptr %hv.k) alwaysinline {
 entry:
   br label %start
 start:
@@ -2513,9 +2513,11 @@ start:
   ret i64 %t2
 }
 
-define weak void @pruv_hl_9read_rows_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
-  call void @llvm.trap()
-  unreachable
+define weak void @pruv_hl_9read_rows_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+  %p = getelementptr inbounds ptr, ptr %t, i64 0
+  %f = load ptr, ptr %p, align 8, !invariant.load !{}
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  ret void
 }
 define i64 @pruv_abi_read_rows(ptr %a.v) {
 entry:
@@ -3270,9 +3272,9 @@ record.466.ok:
   ret i64 %r
 }
 
-define i64 @pruv_abi_read_rows__hostview(ptr %a.v, ptr %hv.k) alwaysinline {
+define i64 @pruv_abi_read_rows__hostview(ptr %a.v, ptr %hv.t, ptr %hv.k) alwaysinline {
 entry:
-  %r = call i64 @read_rows__hv__pruv_body(ptr %a.v, ptr %hv.k)
+  %r = call i64 @read_rows__hv__pruv_body(ptr %a.v, ptr %hv.t, ptr %hv.k)
   ret i64 %r
 }
 
@@ -4871,7 +4873,6 @@ entry:
   ret void
 }
 
-declare void @llvm.trap() cold noreturn nounwind
 define internal void @pruv_drop__EventKind(ptr %v) {
 entry:
   br label %start
