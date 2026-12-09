@@ -1668,7 +1668,8 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
                             if l.startswith("pub fn ") or (top_impl and l.lstrip().startswith("pub fn ")):
                                 # a method keeps its `impl` header, so moving it to another type is a difference
                                 head = top_impl + " :: " if top_impl and not l.startswith("pub fn ") else ""
-                                out.append(head + re.sub(r"\s*\{.*$", "", l.strip()))
+                                # GAPFIX-14c5: a `mut` binding pattern is not part of the signature
+                                out.append(head + re.sub(r"([(,] *)mut ", r"\1", re.sub(r"\s*\{.*$", "", l.strip())))
                         return sorted(out)
                     want, got = sigs(open(rs_out).read()), sigs(open(gen).read())
                     if want != got:

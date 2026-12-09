@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["Warn true", "3 4", "cap 42", "2 y"], "bindings_absent": ["pub fn first_code(v: &pruv_owned", "pub fn count_args(o: &pruv_elements", "pub fn bump(c: &mut pruv_elements", "-> pruv_owned::PruvOwned<pruv_elements::MemIn>"], "sig_equal": true}
