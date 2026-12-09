@@ -6,7 +6,7 @@ use std::path::{Component, Path, PathBuf};
 
 // The usage line on stdout is kept the same as Python pruvc.py (except for the executable name) (audit must-fix 3). New options are reported on stderr.
 pub const USAGE: &str = "usage: pruvc in.pruv -o OUT [--no-verify] [--trust-callers] [--proven-entries] [--backend rust|llvm] [--rust-bindings PATH] [--infer [--show-inferred]] [--rust-extern NAME=PATH] [--rust-search PATH] [--lib DIR] [--proof-cache DIR] [--module-cache DIR] [--foreign-checks requires|all|off]";
-pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs] [--target TRIPLE] [-mcpu=CPU]";
+pub const USAGE_MORE: &str = "       [--emit exe|obj|ll|rs] [--target TRIPLE] [-mcpu=CPU] [--wasm-glue PATH.mjs]";
 
 /// Internal output kind (the result of the backend x emit decision table).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -58,6 +58,9 @@ pub struct Args {
     pub proof_cache: Option<String>,
     /// PR1: --module-cache DIR (the last one wins)
     pub module_cache: Option<String>,
+    /// WASMOUT: --wasm-glue PATH.mjs (Rust source output only): wasm32 extern "C" wrappers are appended to the Rust
+    /// output and the JS glue module is written to PATH (it loads PATH with the extension replaced by .wasm).
+    pub wasm_glue: Option<String>,
     /// G6: --foreign-checks requires|all|off (default requires).
     pub foreign_checks: String,
     pub budget: u64,
@@ -82,7 +85,7 @@ pub fn usage_error(msg: &str) -> i32 {
 }
 
 // Option names and the number of values they take. The declaration order is also the order of argparse's abbreviation-ambiguity message.
-static OPTS: [(&str, usize); 22] = [
+static OPTS: [(&str, usize); 23] = [
     ("-o", 1),
     ("--no-verify", 0),
     ("--trust-callers", 0),
@@ -105,6 +108,7 @@ static OPTS: [(&str, usize); 22] = [
     ("--trust-report", 1),
     ("--proof-cache", 1),
     ("--module-cache", 1),
+    ("--wasm-glue", 1),
 ];
 
 #[derive(Default)]
@@ -131,6 +135,7 @@ struct Raw {
     /// G4b-3: --proof-cache DIR (the last one wins)
     proof_cache: Option<String>,
     module_cache: Option<String>,
+    wasm_glue: Option<String>,
     foreign_checks: Option<&'static str>,
     budget: Option<i128>,
     also_llvm: Option<(String, String)>,
@@ -307,6 +312,7 @@ fn parse_raw(argv: &[String]) -> Result<Raw, String> {
             "--trust-report" => r.trust_report = vals.pop(),
             "--proof-cache" => r.proof_cache = vals.pop(),
             "--module-cache" => r.module_cache = vals.pop(),
+            "--wasm-glue" => r.wasm_glue = vals.pop(),
             "--foreign-checks" => {
                 let v = vals.pop().unwrap_or_default();
                 r.foreign_checks = Some(match v.as_str() {
@@ -619,6 +625,13 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         outs.push(("--also-llvm LL", ll.as_str()));
         outs.push(("--also-llvm RS", rs.as_str()));
     }
+    if let Some(g) = &r.wasm_glue {
+        if kind != Kind::Rs { return Err("--wasm-glue requires Rust source output (--backend rust)".into()); }
+        if r.also_llvm.is_some() { return Err("--wasm-glue cannot be combined with --also-llvm".into()); }
+        if !g.ends_with(".mjs") || g.len() <= 4 { return Err("--wasm-glue path must end in .mjs".into()); }
+        if outs.iter().any(|(_, p)| same_path(g, p)) { return Err("--wasm-glue requires a distinct output path".into()); }
+        outs.push(("--wasm-glue", g));
+    }
     if let Some(h) = &r.owned_header {
         if !matches!(kind, Kind::Ll | Kind::Obj) { return Err("--owned-header requires LLVM ll or obj output".into()); }
         if outs.iter().any(|(_, p)| same_path(h, p)) { return Err("--owned-header requires a distinct output path".into()); }
@@ -642,7 +655,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
     }
     // GAPFIX-14c G: the sidecar files must not overwrite the --manifest input or the <out>.foreign.json a later build
     // removes as stale
-    for (label, side) in [("--owned-header", &r.owned_header), ("--abi-manifest", &r.abi_manifest)] {
+    for (label, side) in [("--owned-header", &r.owned_header), ("--abi-manifest", &r.abi_manifest), ("--wasm-glue", &r.wasm_glue)] {
         let Some(side) = side else { continue };
         if r.manifest.as_deref().is_some_and(|m| same_path(side, m)) || same_path(side, &format!("{out}.foreign.json")) {
             return Err(format!("{label} path must differ from the --manifest path and <out>.foreign.json"));
@@ -673,6 +686,7 @@ pub fn parse(argv: &[String]) -> Result<Args, String> {
         trust_report: r.trust_report,
         proof_cache: r.proof_cache,
         module_cache: r.module_cache,
+        wasm_glue: r.wasm_glue,
         foreign_checks: foreign_checks.to_string(),
         budget,
         bindings,
@@ -706,6 +720,17 @@ mod tests {
         assert_eq!(p(&["a.pruv", "-o", "x.ll", "--backend", "llvm"]).unwrap().kind, Kind::Ll);
         assert!(p(&["a.pruv", "-o", "x", "--backend", "rust", "--emit", "ll"]).is_err());
         assert!(p(&["a.pruv", "-o", "x", "--backend", "llvm", "--emit", "rs"]).is_err());
+    }
+
+    #[test]
+    fn wasm_glue_rules() {
+        let ok = p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.mjs"]).unwrap();
+        assert_eq!(ok.wasm_glue.as_deref(), Some("g.mjs"));
+        assert!(p(&["a.pruv", "-o", "x.ll", "--backend", "llvm", "--wasm-glue", "g.mjs"]).is_err());
+        assert!(p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.js"]).is_err());
+        assert!(p(&["a.pruv", "-o", "x.mjs", "--wasm-glue", "x.mjs"]).is_err());
+        assert!(p(&["a.pruv", "-o", "x.rs", "--wasm-glue", "g.mjs", "--also-llvm", "y.ll", "y.rs"]).is_err());
+        assert!(p(&["a.pruv", "-o", "x.rs", "--manifest", "m.mjs", "--wasm-glue", "m.mjs"]).is_err());
     }
 
     #[test]

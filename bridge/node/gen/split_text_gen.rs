@@ -97,7 +97,7 @@ fn split_bounds__pruv_body(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {
         while ((e > a) && pruv_m_f_1_5_is_ws(((unsafe { *s.get_unchecked(((e - 1i64)) as usize) }) as i64))) {
             e = (e - 1i64);
         }
-        { if out.len() > (1usize << 40) - 2 { panic!("pruv: arithmetic error: arr_push length exceeds 2^40") } out.extend_from_slice(&[a, e]) };
+        { if (out.len() as u64) > (1u64 << 40) - 2 { panic!("pruv: arithmetic error: arr_push length exceeds 2^40") } out.extend_from_slice(&[a, e]) };
         let mut n: i64 = (a + c);
         while ((n < b) && pruv_m_f_1_5_is_ws(((unsafe { *s.get_unchecked((n) as usize) }) as i64))) {
             n = (n + 1i64);
@@ -105,7 +105,7 @@ fn split_bounds__pruv_body(s: &[u16], max: i64) -> ::std::vec::Vec<i64> {
         a = n;
     }
     if (a < b) {
-        { if out.len() > (1usize << 40) - 2 { panic!("pruv: arithmetic error: arr_push length exceeds 2^40") } out.extend_from_slice(&[a, b]) };
+        { if (out.len() as u64) > (1u64 << 40) - 2 { panic!("pruv: arithmetic error: arr_push length exceeds 2^40") } out.extend_from_slice(&[a, b]) };
     }
     return out;
 }

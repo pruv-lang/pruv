@@ -7642,7 +7642,8 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     let elem = if layout == "i64" || vty == "bool" { "pruv_v".into() } else { format!("pruv_v as {layout}") };
                     if a.len() > 2 {   // LB6 SX (R-6g5-5): k values in one step, from a stack array as hand Rust does
                         if self.verified {
-                            // R-6g4-2a: the 2^40 length stop stays in verified code (hand capacity overflow stop);
+                            // WASMOUT: compared in u64, so the stop is 2^40 on a 32-bit usize target (wasm32) too
+                    // R-6g4-2a: the 2^40 length stop stays in verified code (hand capacity overflow stop);
                             // values that may call are evaluated first (arguments before the call, as unverified
                             // code and LLVM); call-free values stay inline as in hand Rust `extend_from_slice(&[..])`
                             let srcs = a[1..].iter().map(|v| self.e(v)).collect::<Result<Vec<_>, _>>()?;
@@ -7656,23 +7657,24 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                                 }
                                 (0..k).map(|i| elem.replace("pruv_v", &format!("pruv_v{i}"))).collect()
                             };
-                            return Ok(format!("{{ {head}if {place}.len() > (1usize << 40) - {k} {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} {place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
+                            return Ok(format!("{{ {head}if ({place}.len() as u64) > (1u64 << 40) - {k} {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} {place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
                         }
                         let mut head = String::new();
                         for (i, v) in a[1..].iter().enumerate() {
                             head.push_str(&format!("let pruv_v{i}: {vty} = {}; ", self.e(v)?));
                         }
                         let k = a.len() - 1;
-                        let mut check = format!("if {place}.len() > (1usize << 40) - {k} {{ pruv_ovf(\"arr_push length exceeds 2^40\") }} ");
+                        let mut check = format!("if ({place}.len() as u64) > (1u64 << 40) - {k} {{ pruv_ovf(\"arr_push length exceeds 2^40\") }} ");
                         for i in 0..k {
                             check.push_str(&buffer_elem_check(declared, &format!("pruv_v{i}")));
                         }
                         let vals: Vec<String> = (0..k).map(|i| elem.replace("pruv_v", &format!("pruv_v{i}"))).collect();
                         return Ok(format!("{{ {head}{check}{place}.extend_from_slice(&[{}]) }}", vals.join(", ")));
                     }
+                    // WASMOUT: compared in u64, so the stop is 2^40 on a 32-bit usize target (wasm32) too
                     // R-6g4-2a: the 2^40 length stop is emitted in verified code too (hand capacity overflow stop)
                     // (the verified prelude has no pruv_ovf, so the stop is the same panic text inline)
-                    let mut check = format!("if {place}.len() >= (1usize << 40) {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} ");
+                    let mut check = format!("if ({place}.len() as u64) >= (1u64 << 40) {{ panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }} ");
                     if !self.verified {
                         check.push_str(&buffer_elem_check(declared, "pruv_v"));
                     }
