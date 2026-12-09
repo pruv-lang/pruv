@@ -2607,6 +2607,7 @@ runtime|tests/runtime/g1_r14_internal_entry.pruv	1 case: obl=1 1	--infer=b2da218
 runtime|tests/runtime/g1_r15_quant_domain.pruv	1 case: obl=2 1	--infer=44b7c26d4a53
 runtime|tests/runtime/g20_rt_value_enum_usize_record.pruv	1 case: obl=16 1	--infer=5d4ac5c78182
 runtime|tests/runtime/g20_rt_vec_elem_option_field.pruv	1 case: obl=23 1	--infer=62b081bed661
+runtime|tests/runtime/g21_rt_vec_record_entry_touch.pruv	1 case: obl=102 1	--infer=98cb97a789ef
 runtime|tests/runtime/g2a_rt_alloc_len_first.pruv	1 case: obl=2 1	--infer=14423065a12a
 runtime|tests/runtime/g2a_rt_alloc_zero_len.pruv	1 case: obl=2 1	--infer=df739aa90a35
 runtime|tests/runtime/g2a_rt_bool_copy_indep.pruv	1 case: obl=5 1	--infer=28b205ca6ae3
