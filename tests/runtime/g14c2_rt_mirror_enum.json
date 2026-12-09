@@ -1,1 +1,1 @@
-{"backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["true true"], "llvm": {"bindings_contains": ["#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[repr(i64)]\npub enum Mode {"]}}
+{"sig_equal": true, "backends": ["rust", "llvm"], "exit": 0, "stdout_lines": ["true true"], "llvm": {"bindings_contains": ["#[derive(Clone, Copy, Debug, PartialEq, Eq)]\n#[repr(i64)]\npub enum Mode {"]}}

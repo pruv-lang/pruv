@@ -1,1 +1,1 @@
-{"backend": "llvm", "run": {"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "stdout_lines": ["L 1 [Drop, Keep, Ask]"]}}
+{"backend": "llvm", "run": {"sig_equal":true,"backends": ["rust", "llvm"], "exit": 0, "alloc_balance": true, "llvm": {"alloc_adopted": 3}, "stdout_lines": ["L 1 [Drop, Keep, Ask]"]}}

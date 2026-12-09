@@ -1,0 +1,25 @@
+// GAPFIX-14c6 (GAPFIX-14c review 1.3 / 1.9 / 1.10): one hand driver on both back ends. View arrays of 31 / 32 / 33
+// records with ragged inner Vec<i64> and None / Some("") / Some(text) fields; take of a Vec<R> with cap > len and of an
+// empty Vec with reserved cap; a record with Some(String::new()) round-trips.
+pub struct Row { name: String, ids: Vec<i64>, note: Option<String> }
+pub fn weigh(v: Vec<Row>) -> i64 {
+  let mut acc: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) decreases len(v) - i {
+    let r: ref Row = vec_get::<Row>(v, i);
+    acc = wrapping_add(acc, wrapping_mul(len(r.name), 1000));
+    let mut j: i64 = 0;
+    while j < len(r.ids) invariant 0 <= j && j <= len(r.ids) decreases len(r.ids) - j {
+      acc = wrapping_add(acc, vec_get::<i64>(r.ids, j));
+      j = j + 1;
+    }
+    match r.note {
+      None => { acc = wrapping_add(acc, 1000000); }
+      Some(s) => { acc = wrapping_add(acc, wrapping_mul(len(s), 100000) + 7); }
+    }
+    i = i + 1;
+  }
+  return acc;
+}
+pub fn keep(take v: Vec<Row>) -> Vec<Row> { return move v; }
+pub fn keep_one(take r: Row) -> Row { return move r; }

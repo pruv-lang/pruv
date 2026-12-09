@@ -64,6 +64,7 @@ fn main() {
     let arrays = sol::keep_arrays((PruvOwned::from_slice(&[-1i64, 42]), PruvOwned::from_slice(&[65535u16])));
     assert_eq!(arrays.0.as_slice(), &[-1, 42]);
     assert_eq!(arrays.1.as_slice(), &[65535]);
+    // The tuple entry still exposes the C mirror for its record-vector field.
     let mut rows = PruvOwned::with_capacity(1);
     rows.push(sol::pruv_elements::Row { valid: true, label: PruvOwned::from_str("row") });
     let data = (rows, PruvOwned::from_slice(&[true, false]));

@@ -1,1 +1,1 @@
-{"backend":"llvm","run":{"backends":["rust","llvm"],"exit":0,"alloc_balance":true,"stdout_lines":["true true true false"]}}
+{"backend":"llvm","run":{"sig_equal":true,"backends":["rust","llvm"],"exit":0,"alloc_balance":true,"stdout_lines":["true true true false"]}}

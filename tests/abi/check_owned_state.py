@@ -18,29 +18,30 @@ def check_rust(work, ll, exe, flag):
                     "-c", CALLER, "-o", work / "watch.o"], check=True)
     main = work / "main.rs"
     main.write_text("""mod sol;
-use sol::{pruv_elements::State, pruv_owned::{PruvOwned, PruvOwnedRaw}};
-extern "C" { fn watch_failure(st: *const State, taken: *const PruvOwnedRaw); }
+use sol::{pruv_owned::PruvOwned, State};
 fn main() {
     let mut st = State { tag: 1, delta: 2, count: 3, n: 3, ready: true,
-        title: PruvOwned::from_str("x"), bytes: PruvOwned::from_slice(&[173]) };
+        title: "x".to_string(), bytes: vec![173] };
     if std::env::args().nth(1).is_some() {
+        // The C driver checks the mirror state and free hooks on failure.
         let taken = PruvOwned::from_str("z");
-        unsafe { watch_failure(&st, taken.as_raw()); }
         sol::checked(&mut st, taken, &[]);
         panic!("expected requires failure");
     }
     assert_eq!(sol::update(&mut st), 19);
     assert_eq!((st.tag, st.delta, st.count, st.ready, st.n), (241, -2049, 305419896, false, 19));
-    assert_eq!(st.title.as_slice(), b"longer title");
+    assert_eq!(st.title, "longer title");
     assert_eq!(st.bytes.as_slice(), &[173]);
 }
 """)
     subprocess.run([RUSTC, "--edition=2021", "-O", main, "-o", exe,
                     "-C", f"link-arg={work / 'str.o'}", "-C", f"link-arg={work / 'watch.o'}",
                     "-C", f"link-arg={work / 'rust_rt.o'}"], check=True)
-    check_process([exe], 0, "", "3 3")
+    # GAPFIX-14c6: update() allocates the new title (adopted back into st) and frees the old Rust "x" block
+    check_process([exe], 0, "", "1 1")
     if flag == "--no-verify":
-        check_process([exe, "requires"], 101, REQUIRES, "3 1")
+        # GAPFIX-14c6: st is Rust-owned now; only the taken "z" is a runtime block, freed on the failure path
+        check_process([exe, "requires"], 101, REQUIRES, "1 1")
 
 
 def check(work, compiler):

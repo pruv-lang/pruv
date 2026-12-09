@@ -1681,18 +1681,14 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 || crate::intwidth::of(&f.ty).is_some())
             && !prog.functions.iter().flat_map(|f| &f.params).any(|p|
                 p.ty == ty || crate::llvmgen::host_vec_struct(&tt, &p.ty).is_some_and(|s| s.name == ty)));
-    // R-6f-23: an `Option<Vec<T>>` result is adopted only at an explicit host entry (legacy fns get no wrapper)
-    let opt_vec_entry = prog.explicit.as_ref().is_some_and(|x| prog.functions.iter().zip(&x.fns)
-        .any(|(f, mk)| mk.host_entry && crate::llvmgen::host_opt_vec_ret(&f.ret)));
-    let adopts = opt_vec_entry || prog.functions.iter().any(|f| crate::llvmgen::host_owned_result_record(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() || crate::llvmgen::host_string_sum(&tt, &f.ret).is_some() && !crate::llvmgen::host_opt_vec_ret(&f.ret) || std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).filter_map(|t| crate::llvmgen::host_tuple(&tt,t)).any(|s| s.fields.iter().any(|f| f.ty == "string")) || f.ret == "string" || f.params.iter().any(|p| p.ty == "string" || p.take && crate::llvmgen::lg13_param(f, p)));
     if !records.is_empty() || !enums.is_empty() || prog.functions.iter().any(|f| crate::llvmgen::option_record_vec_element(&f.ret).is_some()) {
         o.push(ADOPT_VEC_DROP.into()); // GAPFIX-14c5: Vec<R> results (drop_unused_adopt removes it when unused)
     }
+    // GAPFIX-14c6: every adopt helper is printed and drop_unused_adopt keeps the called ones (a hand-typed result
+    // record with a Vec<String> field calls pruv__adopt_strings, which a per-kind list here once missed)
     o.push(ADOPT_VEC.to_string());
-    if adopts {
-        o.push(ADOPT.to_string());
-        o.push(ADOPT_STRINGS.to_string());
-    }
+    o.push(ADOPT.to_string());
+    o.push(ADOPT_STRINGS.to_string());
     if prog.functions.iter().any(|f| f.params.iter().any(|p| crate::llvmgen::lg13_param(f, p))) {
         o.push(STRINGS_VIEW.to_string());
     }
@@ -1848,7 +1844,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 } else if wide_option(&p.ty) {
                     format!("{}: {}", p.name, rty(&p.ty, false))
                 } else if crate::llvmgen::host_enum(&tt, &p.ty).is_some() || crate::llvmgen::host_record_param(&tt, p).is_some() {
-                    format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, p.ty)
+                    // GAPFIX-14c6: a plain (Copy) record or enum passes by value unless declared `ref`, as in the rs/rust output
+                    format!("{}: {}{}", p.name, if p.take || plain_ty(&tt, &p.ty, 0) && !p.by_ref { "" } else { "&" }, p.ty)
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) && mirror_vec_elem(&tt, &p.ty).is_some() {
                     format!("{}: {}{}", p.name, if p.take { "" } else { "&" }, rty(&p.ty, false))
                 } else if crate::llvmgen::host_descriptor(&tt, &p.ty) {
@@ -1948,7 +1945,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     pre.push(format!("let mut pruv__take_{0} = ::std::mem::ManuallyDrop::new({1});", p.name, conv_expr_path(&m)));
                     args.push(format!("(&mut *pruv__take_{} as *mut pruv_elements::{}).cast()",p.name,p.ty));
                 } else {
-                    let v = conv_view(&tt, &shared_records, &p.ty, &p.name);
+                    let x = if plain_ty(&tt, &p.ty, 0) && !p.by_ref { format!("(&{})", p.name) } else { p.name.clone() };
+                    let v = conv_view(&tt, &shared_records, &p.ty, &x);
                     pre.push(format!("let pruv__v_{0} = ::std::mem::ManuallyDrop::new({{ let k = &mut pruv__k; {1} }});", p.name, conv_expr_path(&v)));
                     args.push(format!("(&*pruv__v_{} as *const pruv_elements::{}).cast()",p.name,p.ty));
                     uses_keep = true;

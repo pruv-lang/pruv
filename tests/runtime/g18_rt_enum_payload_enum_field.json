@@ -1,1 +1,1 @@
-{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["202 -3 3 -1", "[-4, 104, 204, 304]", "11 5 5 7 31 1"]}
+{"sig_equal": true, "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["202 -3 3 -1", "[-4, 104, 204, 304]", "11 5 5 7 31 1"]}

@@ -65,6 +65,46 @@ impl super::pruv_owned::PruvElement for Payload {
 }
 const _: () = assert!(core::mem::size_of::<Payload>() == 32 && core::mem::align_of::<Payload>() == 8);
 }
+#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+mod pruv_conv {
+    use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
+    use super::pruv_elements as pe;
+    /// Arrays a view points into, kept until the entry call returns (their elements are views: never dropped).
+    pub struct Keep(::std::vec::Vec<::std::boxed::Box<dyn ::std::any::Any>>);
+    impl Keep { pub fn new() -> Self { Keep(::std::vec::Vec::new()) } }
+    pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
+        k.0.push(::std::boxed::Box::new(a));
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_str(s: &str) -> PruvText {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvText::from_pruv(raw) }
+    }
+    pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
+    /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
+    pub fn vec_in<T>(v: ::std::vec::Vec<T>) -> PruvOwned<T> {
+        let mut v = ::std::mem::ManuallyDrop::new(v);
+        if v.capacity() == 0 || ::std::mem::size_of::<T>() == 0 {
+            return unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) };
+        }
+        if v.capacity() as u64 > 1u64 << 40 { v.shrink_to_fit(); }
+        assert!(v.capacity() as u64 <= 1u64 << 40, "pruv: owned capacity above 2^40");
+        extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
+    }
+    pub fn view_Row(x: &super::Row, k: &mut Keep) -> pe::Row { pe::Row { valid: *(&x.valid), label: view_str((&x.label)) } }
+    pub fn move_Row(x: super::Row) -> pe::Row { let super::Row { valid, label } = x; pe::Row { valid: valid, label: text_in(label) } }
+    pub fn view_State(x: &super::State, k: &mut Keep) -> pe::State { pe::State { text: view_str((&x.text)) } }
+    pub fn move_State(x: super::State) -> pe::State { let super::State { text } = x; pe::State { text: text_in(text) } }
+    pub fn view_Payload(x: &super::Payload, k: &mut Keep) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(view_str(v0)) } }
+    pub fn move_Payload(x: super::Payload) -> pe::Payload { match x { super::Payload::Empty => pe::Payload::Empty, super::Payload::Text(v0) => pe::Payload::Text(text_in(v0)) } }
+}
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
 mod pruv_host {
 #[cfg(not(pruv_shared_host = ""))]
@@ -491,23 +531,28 @@ pub fn two_rows(p: (pruv_owned::PruvOwned<pruv_elements::Row>, pruv_owned::PruvO
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn state_alias(s: &mut pruv_elements::State, p: &(pruv_owned::PruvText, i64)) -> i64 {
+pub fn state_alias(s: &mut State, p: &(pruv_owned::PruvText, i64)) -> i64 {
     unsafe {
+        let mut pruv__s_s = ::std::mem::ManuallyDrop::new(pruv_conv::move_State(::std::ptr::read(s)));
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = p.1;
-        pruv_abi_state_alias__typed((s as *mut pruv_elements::State).cast(), pruv__w_p.as_ptr())
+        let pruv__ret = { pruv_abi_state_alias__typed((&mut *pruv__s_s as *mut pruv_elements::State).cast(), pruv__w_p.as_ptr()) };
+        ::std::ptr::write(s, { let pruv__r = ::std::mem::ManuallyDrop::into_inner(pruv__s_s); State { text: pruv__r.text.into_string() } });
+        pruv__ret
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn enum_alias(e: &pruv_elements::Payload, p: (pruv_owned::PruvText, i64)) -> i64 {
+pub fn enum_alias(e: &Payload, p: (pruv_owned::PruvText, i64)) -> i64 {
     unsafe {
+        let mut pruv__k = pruv_conv::Keep::new();
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Payload(e, &mut *k) } });
         let mut pruv__w_p = [0i64; 4];
         { let raw = p.0.as_raw(); pruv__w_p[0..0+3].copy_from_slice(&[raw.data as i64, raw.len, raw.cap]); }
         pruv__w_p[3] = p.1;
         ::std::mem::forget(p);
-        pruv_abi_enum_alias__typed((e as *const pruv_elements::Payload).cast(), pruv__w_p.as_mut_ptr())
+        pruv_abi_enum_alias__typed((&*pruv__v_e as *const pruv_elements::Payload).cast(), pruv__w_p.as_mut_ptr())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]

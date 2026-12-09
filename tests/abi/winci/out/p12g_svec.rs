@@ -31,6 +31,42 @@ impl super::pruv_owned::PruvElement for Item {
 }
 impl Item { pub const SIZE: usize = ::std::mem::size_of::<Self>(); pub const ALIGN: usize = ::std::mem::align_of::<Self>(); }
 }
+#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]
+mod pruv_conv {
+    use super::pruv_owned::{PruvOwned, PruvOwnedRaw, PruvText};
+    use super::pruv_elements as pe;
+    /// Arrays a view points into, kept until the entry call returns (their elements are views: never dropped).
+    pub struct Keep(::std::vec::Vec<::std::boxed::Box<dyn ::std::any::Any>>);
+    impl Keep { pub fn new() -> Self { Keep(::std::vec::Vec::new()) } }
+    pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
+        k.0.push(::std::boxed::Box::new(a));
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    pub fn view_str(s: &str) -> PruvText {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvText::from_pruv(raw) }
+    }
+    pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
+    /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
+    pub fn vec_in<T>(v: ::std::vec::Vec<T>) -> PruvOwned<T> {
+        let mut v = ::std::mem::ManuallyDrop::new(v);
+        if v.capacity() == 0 || ::std::mem::size_of::<T>() == 0 {
+            return unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) };
+        }
+        if v.capacity() as u64 > 1u64 << 40 { v.shrink_to_fit(); }
+        assert!(v.capacity() as u64 <= 1u64 << 40, "pruv: owned capacity above 2^40");
+        extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: v.as_mut_ptr() as *mut u8, len: v.len() as i64, cap: v.capacity() as i64 }) }
+    }
+    pub fn view_Item(x: &super::Item, k: &mut Keep) -> pe::Item { pe::Item { n: *(&x.n), flag: *(&x.flag), title: view_str((&x.title)), bytes: view_slice((&x.bytes)) } }
+    pub fn move_Item(x: super::Item) -> pe::Item { let super::Item { n, flag, title, bytes } = x; pe::Item { n: n, flag: flag, title: text_in(title), bytes: vec_in(bytes) } }
+}
 #[allow(dead_code, non_snake_case, unused, unexpected_cfgs)]
 mod pruv_host {
 #[cfg(not(pruv_shared_host = ""))]
@@ -261,6 +297,13 @@ pub mod pruv_owned {
         }
     }
 }
+#[allow(dead_code, non_snake_case)]
+unsafe fn pruv__adopt_vec_drop<R, T>(data: *mut R, len: i64, cap: i64, adopt: impl FnMut(R) -> T) -> Vec<T> {
+    extern "C" { fn pruv_runtime_rust_allocator_v2(); }
+    let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+    if cap == 0 { return Vec::new(); }
+    unsafe { Vec::from_raw_parts(data, len as usize, cap as usize) }.into_iter().map(adopt).collect()
+}
 #[allow(dead_code, non_snake_case, unused)]
 unsafe fn pruv__adopt_vec<T: ::core::marker::Copy>(data: *mut T, len: i64, cap: i64) -> ::std::vec::Vec<T> {
     extern "C" { fn pruv_runtime_rust_allocator_v2(); }
@@ -285,61 +328,75 @@ extern "C" {
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn length(v: &pruv_owned::PruvOwned<pruv_elements::Item>) -> i64 {
+pub fn length(v: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
-        pruv_abi_length__typed(v.as_raw())
+        let mut pruv__k = pruv_conv::Keep::new();
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        pruv_abi_length__typed(pruv__d_v.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn number(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> i64 {
+pub fn number(v: &::std::vec::Vec<Item>, i: i64) -> i64 {
     unsafe {
-        pruv_abi_number__typed(v.as_raw(), i)
+        let mut pruv__k = pruv_conv::Keep::new();
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        pruv_abi_number__typed(pruv__d_v.as_raw(), i)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn flagged(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> bool {
+pub fn flagged(v: &::std::vec::Vec<Item>, i: i64) -> bool {
     unsafe {
-        pruv_abi_flagged__typed(v.as_raw(), i) != 0
+        let mut pruv__k = pruv_conv::Keep::new();
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        pruv_abi_flagged__typed(pruv__d_v.as_raw(), i) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn first_title(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> bool {
+pub fn first_title(v: &::std::vec::Vec<Item>, i: i64) -> bool {
     unsafe {
-        pruv_abi_first_title__typed(v.as_raw(), i) != 0
+        let mut pruv__k = pruv_conv::Keep::new();
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        pruv_abi_first_title__typed(pruv__d_v.as_raw(), i) != 0
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn byte_at(v: &pruv_owned::PruvOwned<pruv_elements::Item>, i: i64) -> i64 {
+pub fn byte_at(v: &::std::vec::Vec<Item>, i: i64) -> i64 {
     unsafe {
-        pruv_abi_byte_at__typed(v.as_raw(), i)
+        let mut pruv__k = pruv_conv::Keep::new();
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        pruv_abi_byte_at__typed(pruv__d_v.as_raw(), i)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn keep(v: pruv_owned::PruvOwned<pruv_elements::Item>) -> pruv_owned::PruvOwned<pruv_elements::Item> {
+pub fn keep(v: ::std::vec::Vec<Item>) -> ::std::vec::Vec<Item> {
     unsafe {
+        let mut pruv__d_v = { let mut v = { use pruv_conv::*; use pruv_elements as pe; vec_in(v.into_iter().map(|e| move_Item(e)).collect::<::std::vec::Vec<_>>()) }.into_raw(); if v.cap == 0 { v = pruv_owned::PruvOwned::<pruv_elements::Item>::with_capacity(1).into_raw(); } v };
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_keep__typed(&mut v.into_raw(), &mut pruv__out);
-        pruv_owned::PruvOwned::from_pruv(pruv__out)
+        pruv_abi_keep__typed(&mut pruv__d_v, &mut pruv__out);
+        pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_elements::Item>(), pruv__out.len, pruv__out.cap, |v| Item { n: v.n, flag: v.flag, title: v.title.into_string(), bytes: { let raw = v.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } })
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn checked(v: pruv_owned::PruvOwned<pruv_elements::Item>, other: &pruv_owned::PruvOwned<pruv_elements::Item>) -> i64 {
+pub fn checked(v: ::std::vec::Vec<Item>, other: &::std::vec::Vec<Item>) -> i64 {
     unsafe {
-        pruv_abi_checked__typed(&mut v.into_raw(), other.as_raw())
+        let mut pruv__k = pruv_conv::Keep::new();
+        let mut pruv__d_v = { let mut v = { use pruv_conv::*; use pruv_elements as pe; vec_in(v.into_iter().map(|e| move_Item(e)).collect::<::std::vec::Vec<_>>()) }.into_raw(); if v.cap == 0 { v = pruv_owned::PruvOwned::<pruv_elements::Item>::with_capacity(1).into_raw(); } v };
+        let pruv__d_other = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = other.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Item(e, &mut *k))).collect(); keep(k, a) } } });
+        pruv_abi_checked__typed(&mut pruv__d_v, pruv__d_other.as_raw())
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn made() -> pruv_owned::PruvOwned<pruv_elements::Item> {
+pub fn made() -> ::std::vec::Vec<Item> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_made__typed(&mut pruv__out);
-        pruv_owned::PruvOwned::from_pruv(pruv__out)
+        pruv__adopt_vec_drop(pruv__out.data.cast::<pruv_elements::Item>(), pruv__out.len, pruv__out.cap, |v| Item { n: v.n, flag: v.flag, title: v.title.into_string(), bytes: { let raw = v.bytes.into_raw(); pruv__adopt_vec(raw.data, raw.len, raw.cap) } })
     }
 }

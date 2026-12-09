@@ -57,7 +57,8 @@ fn main() {
 """)
         run(RUSTC, "--edition=2021", "-O", main, "-o", exe, "-C", f"link-arg={work / 'enum.o'}",
             "-C", f"link-arg={work / 'runtime.o'}")
-        check_process([exe], 0, "", "7 7")
+        # GAPFIX-14c6: make()'s 7 buffers are adopted by the hand Packet and freed by Rust
+        check_process([exe], 0, "", "7 0")
     raw = work / "raw.pruv"
     raw.write_text("pub enum E { Text(s: String), Empty }\npub fn made() -> E { return E::Empty; }\n")
     manifest = work / "pruv.json"
