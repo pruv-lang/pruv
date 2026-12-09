@@ -1652,20 +1652,23 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             if spec.get("sig_equal"):   # GAPFIX-14c4 A: every `pub fn` line of the llvm bindings equals the rs/rust one
                 rs_out = os.path.join(work, key + "_sig.rs")
                 # the rust backend takes the same flags minus the llvm-only --abi-manifest pair
-                rflags = [x for k, x in enumerate(xflags) if x != "--abi-manifest" and (k == 0 or xflags[k - 1] != "--abi-manifest")]
-                rc = pruvc(src, rs_out, list(flags) + rflags, "rust")
+                allf = list(flags) + list(xflags)
+                rflags = [x for k, x in enumerate(allf) if x != "--abi-manifest" and (k == 0 or allf[k - 1] != "--abi-manifest")]
+                rc = pruvc(src, rs_out, rflags, "rust")
                 if rc.returncode != 0:
                     problems.append("sig_equal: rust backend: %s" % (rc.stdout + rc.stderr)[-300:])
                 else:
                     # every top-level `pub fn` line and the `pub fn` methods of top-level `impl` blocks (the helper
                     # modules' own impls are nested, so they stay out)
                     def sigs(text):
-                        out, top_impl = [], False
+                        out, top_impl = [], None
                         for l in text.splitlines():
                             if l[:1] not in ("", " ", "\t", "}"):
-                                top_impl = l.startswith("impl")
+                                top_impl = re.sub(r"\s*\{.*$", "", l.strip()) if l.startswith("impl") else None
                             if l.startswith("pub fn ") or (top_impl and l.lstrip().startswith("pub fn ")):
-                                out.append(re.sub(r"\s*\{.*$", "", l.strip()))
+                                # a method keeps its `impl` header, so moving it to another type is a difference
+                                head = top_impl + " :: " if top_impl and not l.startswith("pub fn ") else ""
+                                out.append(head + re.sub(r"\s*\{.*$", "", l.strip()))
                         return sorted(out)
                     want, got = sigs(open(rs_out).read()), sigs(open(gen).read())
                     if want != got:

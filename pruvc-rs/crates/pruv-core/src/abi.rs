@@ -1128,6 +1128,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut nested_descriptors = Vec::new();
     let mut state_regions = Vec::new();
     let mut nested_overlap = Vec::new();
+    // GAPFIX-14c4 (audit 2): descriptor buffer / capacity loads the overlap checks use (nested ones too), emitted
+    // before every overlap block; and the Option<Vec<T>> overlap lines, after all content checks
+    let mut ovl_loads: Vec<String> = Vec::new();
+    let mut optvec_overlap: Vec<String> = Vec::new();
     // Expand enum fields into the same descriptor checks used by direct inputs.
     // Inactive fields point to canonical empty storage, never to inactive payload bytes.
     let mut tags = Vec::new();
@@ -1421,16 +1425,6 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 for phase in [RecordCheck::Bool, RecordCheck::Utf8] {
                     scan.walk(vec_ty, &ptr, phase, &mut |_, _, _| {});
                 }
-                if let Some((out, bytes)) = out {
-                    m.overlap = true;
-                    let output = (out.into(), bytes.to_string(), 1);
-                    let failure = format!("call void @pruv_panic_requires(ptr {}, ptr {})",
-                        m.string(&crate::emit_common::type_disp(&f.name)), m.string("overlapping argument storage"));
-                    scan.lines.push(OVL_BEGIN.into());
-                    scan.overlap(&(ptr.clone(), "24".into(), 1), &output, None, &failure);
-                    scan.walk(vec_ty, &ptr, RecordCheck::Regions, &mut |s, _, r| s.overlap(&r, &output, None, &failure));
-                    scan.lines.push(OVL_END.into());
-                }
                 let desc = lty(vec_ty);
                 let payload = scan.op(format!("load {desc}, ptr {ptr}"));
                 let some = scan.op(format!("insertvalue {ty} zeroinitializer, i1 true, 0"));
@@ -1438,6 +1432,22 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 scan.line(format!("store {ty} {some}, ptr {slot}"));
             });
             optvec_contents.extend(scan.lines);
+            if let Some((out, bytes)) = out {
+                // GAPFIX-14c4 (audit 2): the output overlap after every parameter's contents (a later bad bool byte first)
+                let ovl_prefix = format!("optveco.{q}");
+                let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: &ovl_prefix, repr: m.string("descriptor pointer") };
+                m.overlap = true;
+                let output = (out.into(), bytes.to_string(), 1);
+                let failure = format!("call void @pruv_panic_requires(ptr {}, ptr {})",
+                    m.string(&crate::emit_common::type_disp(&f.name)), m.string("overlapping argument storage"));
+                scan.active(&tag, 1, |scan| {
+                    scan.lines.push(OVL_BEGIN.into());
+                    scan.overlap(&(ptr.clone(), "24".into(), 1), &output, None, &failure);
+                    scan.walk(vec_ty, &ptr, RecordCheck::Regions, &mut |s, _, r| s.overlap(&r, &output, None, &failure));
+                    scan.lines.push(OVL_END.into());
+                });
+                optvec_overlap.extend(scan.lines);
+            }
             args.push(format!("ptr {slot}"));
         } else if !field && crate::llvmgen::host_opt_string(f, p) {
             // LGOPTSTR-L1: (present flag, ptr, len) -> internal { i1, { ptr, i64, i64 } } (a read view: cap = len); an
@@ -1479,18 +1489,18 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             m.uses_repr = true;
             let st = crate::llvmgen::st(&p.ty, false);
             opt_lens.extend([
+                // select first (GAPFIX-14c4 audit 2): an absent value's len may be poison
                 format!("%c.{q}.t = icmp ne i64 %a.{q}.t, 0"),
-                format!("%c.{q}.big = icmp ugt i64 %a.{q}.n, {}", 1u64 << 40),
-                format!("%c.{q}.bad = and i1 %c.{q}.t, %c.{q}.big"),
+                format!("%c.{q}.p = select i1 %c.{q}.t, ptr %a.{q}.a, ptr null"),
+                format!("%c.{q}.l = select i1 %c.{q}.t, i64 %a.{q}.n, i64 0"),
+                format!("%c.{q}.bad = icmp ugt i64 %c.{q}.l, {}", 1u64 << 40),
                 format!("br i1 %c.{q}.bad, label %optlen.bad.{q}, label %optlen.ok.{q}"),
                 format!("optlen.bad.{q}:"),
-                format!("call void @pruv_panic_repr(i64 %a.{q}.n, ptr {msg})"),
+                format!("call void @pruv_panic_repr(i64 %c.{q}.l, ptr {msg})"),
                 "unreachable".into(),
                 format!("optlen.ok.{q}:"),
             ]);
             pre.extend([
-                format!("%c.{q}.p = select i1 %c.{q}.t, ptr %a.{q}.a, ptr null"),
-                format!("%c.{q}.l = select i1 %c.{q}.t, i64 %a.{q}.n, i64 0"),
                 format!("%c.{q}.v1 = insertvalue {st} zeroinitializer, i1 %c.{q}.t, 0"),
                 format!("%c.{q}.v2 = insertvalue {st} %c.{q}.v1, ptr %c.{q}.p, 1, 0"),
                 format!("%c.{q}.v = insertvalue {st} %c.{q}.v2, i64 %c.{q}.l, 1, 1"),
@@ -1744,9 +1754,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
                 if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
-                body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
-                body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
-                body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
+                ovl_loads.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
+                ovl_loads.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
+                ovl_loads.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 if take_bytes(p) { owned_bytes.insert(ptrs.len()); }
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
@@ -1764,9 +1774,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
         if crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes || any_bytes {
             for (q, size) in enum_regions.iter().filter(|_| !tuple_inputs) {
-                body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
-                body.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
-                body.push(format!("  %cap.{q} = load i64, ptr %cp.{q}"));
+                ovl_loads.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
+                ovl_loads.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
+                ovl_loads.push(format!("  %cap.{q} = load i64, ptr %cp.{q}"));
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), *size, false));
             }
             if let Some((out, bytes)) = output_region(tt, f, target)? {
@@ -1854,6 +1864,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // descriptor or element content, so a bad later length is reported first, as in the f64 entries
     body.extend(opt_lens.iter().map(|x| format!("  {x}")));
     body.extend(record_descriptors.into_iter().chain(tags).chain(descriptors).chain(region_loads).chain(nested_descriptors.into_iter().map(|x| format!("  {x}"))));
+    // the descriptor buffer / capacity words after the descriptor checks: element loops in `pre` use them too
+    body.extend(ovl_loads);
     body.extend(record_contents);
     body.extend(optvec_contents);
     body.extend(pre.iter().map(|x| format!("  {}", x)));
@@ -1867,6 +1879,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  unreachable".to_string());
         body.push(format!("enum.ok{}:", k));
     }
+    body.extend(optvec_overlap);
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
     body.extend(record_overlap);

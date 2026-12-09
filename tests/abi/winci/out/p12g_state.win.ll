@@ -694,6 +694,9 @@ null.st.ok:
   %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
   %state.st.6.cap = load i64, ptr %state.st.6.cp
   call void @pruv_owned_check_v1(ptr %a.v, i64 1, i64 1)
+  %buf.v = load ptr, ptr %a.v
+  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
+  %cap.v = load i64, ptr %cap.ptr.v
   call void @pruv_check_bool(ptr %state.st.3, i64 1)
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
@@ -703,9 +706,6 @@ null.st.ok:
   %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
   %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
   call void @pruv_check_utf8(ptr %d.v, i64 %n.v)
-  %buf.v = load ptr, ptr %a.v
-  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
-  %cap.v = load i64, ptr %cap.ptr.v
   %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
   %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
   %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.v, i64 24, i64 1)
@@ -771,6 +771,9 @@ null.st.ok:
   %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
   %state.st.6.cap = load i64, ptr %state.st.6.cp
   call void @pruv_owned_check_v1(ptr %a.v, i64 1, i64 1)
+  %buf.v = load ptr, ptr %a.v
+  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
+  %cap.v = load i64, ptr %cap.ptr.v
   call void @pruv_check_bool(ptr %state.st.3, i64 1)
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
@@ -778,9 +781,6 @@ null.st.ok:
   %v.v = load { ptr, i64, i64 }, ptr %a.v
   %d.v = extractvalue { ptr, i64, i64 } %v.v, 0
   %n.v = extractvalue { ptr, i64, i64 } %v.v, 1
-  %buf.v = load ptr, ptr %a.v
-  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
-  %cap.v = load i64, ptr %cap.ptr.v
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.v = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.v, ptr %a.v, i64 1)
@@ -818,6 +818,9 @@ null.st.ok:
   %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
   %state.st.6.cap = load i64, ptr %state.st.6.cp
   call void @pruv_owned_check_v1(ptr %a.v, i64 24, i64 8)
+  %buf.v = load ptr, ptr %a.v
+  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
+  %cap.v = load i64, ptr %cap.ptr.v
   call void @pruv_check_bool(ptr %state.st.3, i64 1)
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
@@ -881,9 +884,6 @@ null.st.ok:
   %next.overlap.v = add i64 %i.overlap.v, 1
   br label %scan.overlap.v
   done.overlap.v:
-  %buf.v = load ptr, ptr %a.v
-  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
-  %cap.v = load i64, ptr %cap.ptr.v
   %ov.0 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.5.buf, i64 %state.st.5.cap, i64 1)
   %ov.1 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %state.st.6.buf, i64 %state.st.6.cap, i64 1)
   %ov.2 = call i1 @pruv_overlap(ptr %a.st, i64 72, i64 1, ptr %a.v, i64 24, i64 1)
@@ -929,6 +929,9 @@ null.st.ok:
   %state.st.6.buf = load ptr, ptr %state.st.6
   %state.st.6.cp = getelementptr { ptr, i64, i64 }, ptr %state.st.6, i32 0, i32 2
   %state.st.6.cap = load i64, ptr %state.st.6.cp
+  %buf.v = load ptr, ptr %a.v
+  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
+  %cap.v = load i64, ptr %cap.ptr.v
   call void @pruv_check_bool(ptr %state.st.3, i64 1)
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
@@ -951,9 +954,6 @@ null.st.ok:
   %next.v = add i64 %i.v, 1
   br label %scan.v
   done.v:
-  %buf.v = load ptr, ptr %a.v
-  %cap.ptr.v = getelementptr { ptr, i64, i64 }, ptr %a.v, i32 0, i32 2
-  %cap.v = load i64, ptr %cap.ptr.v
   %r = call i64 @records__pruv_body(ptr %a.st, ptr %a.v)
   ret i64 %r
 }

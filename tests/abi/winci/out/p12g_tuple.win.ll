@@ -2451,6 +2451,12 @@ define i64 @pruv_abi_separate(ptr %a.a, ptr %a.b) {
 entry:
   call void @pruv_owned_check_v1(ptr %a.a, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
+  %buf.a = load ptr, ptr %a.a
+  %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
+  %cap.a = load i64, ptr %cap.ptr.a
+  %buf.b = load ptr, ptr %a.b
+  %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
+  %cap.b = load i64, ptr %cap.ptr.b
   %v.a = load { ptr, i64, i64 }, ptr %a.a
   %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
   %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
@@ -2459,12 +2465,6 @@ entry:
   %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
   %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
   call void @pruv_check_utf8(ptr %d.b, i64 %n.b)
-  %buf.a = load ptr, ptr %a.a
-  %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
-  %cap.a = load i64, ptr %cap.ptr.a
-  %buf.b = load ptr, ptr %a.b
-  %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
-  %cap.b = load i64, ptr %cap.ptr.b
   %ov.0 = call i1 @pruv_overlap(ptr %buf.a, i64 %cap.a, i64 1, ptr %buf.b, i64 %cap.b, i64 1)
   br i1 %ov.0, label %ovl.bad, label %ovl.ok
 ovl.bad:
@@ -2491,18 +2491,18 @@ define i64 @pruv_abi_separate__typed(ptr %a.a, ptr %a.b) alwaysinline {
 entry:
   call void @pruv_owned_check_v1(ptr %a.a, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.b, i64 1, i64 1)
-  %v.a = load { ptr, i64, i64 }, ptr %a.a
-  %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
-  %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
-  %v.b = load { ptr, i64, i64 }, ptr %a.b
-  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
-  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
   %buf.a = load ptr, ptr %a.a
   %cap.ptr.a = getelementptr { ptr, i64, i64 }, ptr %a.a, i32 0, i32 2
   %cap.a = load i64, ptr %cap.ptr.a
   %buf.b = load ptr, ptr %a.b
   %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
   %cap.b = load i64, ptr %cap.ptr.b
+  %v.a = load { ptr, i64, i64 }, ptr %a.a
+  %d.a = extractvalue { ptr, i64, i64 } %v.a, 0
+  %n.a = extractvalue { ptr, i64, i64 } %v.a, 1
+  %v.b = load { ptr, i64, i64 }, ptr %a.b
+  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
+  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.a = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 1)

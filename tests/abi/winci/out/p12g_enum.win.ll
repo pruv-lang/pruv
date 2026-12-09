@@ -712,6 +712,24 @@ valid.p.ok:
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
+  %buf.$0025field$002ep$002e1$002e0 = load ptr, ptr %a.$0025field$002ep$002e1$002e0
+  %cp.$0025field$002ep$002e1$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e1$002e0 = load i64, ptr %cp.$0025field$002ep$002e1$002e0
+  %buf.$0025field$002ep$002e2$002e0 = load ptr, ptr %a.$0025field$002ep$002e2$002e0
+  %cp.$0025field$002ep$002e2$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e2$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e2$002e0 = load i64, ptr %cp.$0025field$002ep$002e2$002e0
+  %buf.$0025field$002ep$002e3$002e0 = load ptr, ptr %a.$0025field$002ep$002e3$002e0
+  %cp.$0025field$002ep$002e3$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e3$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e3$002e0 = load i64, ptr %cp.$0025field$002ep$002e3$002e0
+  %buf.$0025field$002ep$002e4$002e0 = load ptr, ptr %a.$0025field$002ep$002e4$002e0
+  %cp.$0025field$002ep$002e4$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e4$002e0 = load i64, ptr %cp.$0025field$002ep$002e4$002e0
+  %buf.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %cp.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e5$002e0 = load i64, ptr %cp.$0025field$002ep$002e5$002e0
+  %buf.$0025field$002ep$002e6$002e0$002e1 = load ptr, ptr %a.$0025field$002ep$002e6$002e0$002e1
+  %cp.$0025field$002ep$002e6$002e0$002e1 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1, i32 0, i32 2
+  %cap.$0025field$002ep$002e6$002e0$002e1 = load i64, ptr %cp.$0025field$002ep$002e6$002e0$002e1
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
@@ -775,24 +793,6 @@ valid.p.ok:
   %next.overlap.$0025field$002ep$002e5$002e0 = add i64 %i.overlap.$0025field$002ep$002e5$002e0, 1
   br label %scan.overlap.$0025field$002ep$002e5$002e0
   done.overlap.$0025field$002ep$002e5$002e0:
-  %buf.$0025field$002ep$002e1$002e0 = load ptr, ptr %a.$0025field$002ep$002e1$002e0
-  %cp.$0025field$002ep$002e1$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e1$002e0 = load i64, ptr %cp.$0025field$002ep$002e1$002e0
-  %buf.$0025field$002ep$002e2$002e0 = load ptr, ptr %a.$0025field$002ep$002e2$002e0
-  %cp.$0025field$002ep$002e2$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e2$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e2$002e0 = load i64, ptr %cp.$0025field$002ep$002e2$002e0
-  %buf.$0025field$002ep$002e3$002e0 = load ptr, ptr %a.$0025field$002ep$002e3$002e0
-  %cp.$0025field$002ep$002e3$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e3$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e3$002e0 = load i64, ptr %cp.$0025field$002ep$002e3$002e0
-  %buf.$0025field$002ep$002e4$002e0 = load ptr, ptr %a.$0025field$002ep$002e4$002e0
-  %cp.$0025field$002ep$002e4$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e4$002e0 = load i64, ptr %cp.$0025field$002ep$002e4$002e0
-  %buf.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
-  %cp.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e5$002e0 = load i64, ptr %cp.$0025field$002ep$002e5$002e0
-  %buf.$0025field$002ep$002e6$002e0$002e1 = load ptr, ptr %a.$0025field$002ep$002e6$002e0$002e1
-  %cp.$0025field$002ep$002e6$002e0$002e1 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1, i32 0, i32 2
-  %cap.$0025field$002ep$002e6$002e0$002e1 = load i64, ptr %cp.$0025field$002ep$002e6$002e0$002e1
   %ov.0 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %a.p, i64 48, i64 1)
   %ov.1 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e1$002e0, i64 %cap.$0025field$002ep$002e1$002e0, i64 1)
   %ov.2 = call i1 @pruv_overlap(ptr %a.b.a, i64 %a.b.n, i64 1, ptr %buf.$0025field$002ep$002e2$002e0, i64 %cap.$0025field$002ep$002e2$002e0, i64 1)
@@ -866,6 +866,24 @@ valid.p.ok:
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e4$002e0, i64 1, i64 1)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e5$002e0, i64 40, i64 8)
   call void @pruv_owned_check_v1(ptr %a.$0025field$002ep$002e6$002e0$002e1, i64 1, i64 1)
+  %buf.$0025field$002ep$002e1$002e0 = load ptr, ptr %a.$0025field$002ep$002e1$002e0
+  %cp.$0025field$002ep$002e1$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e1$002e0 = load i64, ptr %cp.$0025field$002ep$002e1$002e0
+  %buf.$0025field$002ep$002e2$002e0 = load ptr, ptr %a.$0025field$002ep$002e2$002e0
+  %cp.$0025field$002ep$002e2$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e2$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e2$002e0 = load i64, ptr %cp.$0025field$002ep$002e2$002e0
+  %buf.$0025field$002ep$002e3$002e0 = load ptr, ptr %a.$0025field$002ep$002e3$002e0
+  %cp.$0025field$002ep$002e3$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e3$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e3$002e0 = load i64, ptr %cp.$0025field$002ep$002e3$002e0
+  %buf.$0025field$002ep$002e4$002e0 = load ptr, ptr %a.$0025field$002ep$002e4$002e0
+  %cp.$0025field$002ep$002e4$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e4$002e0 = load i64, ptr %cp.$0025field$002ep$002e4$002e0
+  %buf.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
+  %cp.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 2
+  %cap.$0025field$002ep$002e5$002e0 = load i64, ptr %cp.$0025field$002ep$002e5$002e0
+  %buf.$0025field$002ep$002e6$002e0$002e1 = load ptr, ptr %a.$0025field$002ep$002e6$002e0$002e1
+  %cp.$0025field$002ep$002e6$002e0$002e1 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1, i32 0, i32 2
+  %cap.$0025field$002ep$002e6$002e0$002e1 = load i64, ptr %cp.$0025field$002ep$002e6$002e0$002e1
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e6$002e0$002e0, i64 1)
   call void @pruv_check_bool(ptr %a.$0025field$002ep$002e7$002e1, i64 1)
   %v.$0025field$002ep$002e1$002e0 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0
@@ -899,24 +917,6 @@ valid.p.ok:
   %v.$0025field$002ep$002e6$002e0$002e1 = load { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1
   %d.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 0
   %n.$0025field$002ep$002e6$002e0$002e1 = extractvalue { ptr, i64, i64 } %v.$0025field$002ep$002e6$002e0$002e1, 1
-  %buf.$0025field$002ep$002e1$002e0 = load ptr, ptr %a.$0025field$002ep$002e1$002e0
-  %cp.$0025field$002ep$002e1$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e1$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e1$002e0 = load i64, ptr %cp.$0025field$002ep$002e1$002e0
-  %buf.$0025field$002ep$002e2$002e0 = load ptr, ptr %a.$0025field$002ep$002e2$002e0
-  %cp.$0025field$002ep$002e2$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e2$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e2$002e0 = load i64, ptr %cp.$0025field$002ep$002e2$002e0
-  %buf.$0025field$002ep$002e3$002e0 = load ptr, ptr %a.$0025field$002ep$002e3$002e0
-  %cp.$0025field$002ep$002e3$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e3$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e3$002e0 = load i64, ptr %cp.$0025field$002ep$002e3$002e0
-  %buf.$0025field$002ep$002e4$002e0 = load ptr, ptr %a.$0025field$002ep$002e4$002e0
-  %cp.$0025field$002ep$002e4$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e4$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e4$002e0 = load i64, ptr %cp.$0025field$002ep$002e4$002e0
-  %buf.$0025field$002ep$002e5$002e0 = load ptr, ptr %a.$0025field$002ep$002e5$002e0
-  %cp.$0025field$002ep$002e5$002e0 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e5$002e0, i32 0, i32 2
-  %cap.$0025field$002ep$002e5$002e0 = load i64, ptr %cp.$0025field$002ep$002e5$002e0
-  %buf.$0025field$002ep$002e6$002e0$002e1 = load ptr, ptr %a.$0025field$002ep$002e6$002e0$002e1
-  %cp.$0025field$002ep$002e6$002e0$002e1 = getelementptr { ptr, i64, i64 }, ptr %a.$0025field$002ep$002e6$002e0$002e1, i32 0, i32 2
-  %cap.$0025field$002ep$002e6$002e0$002e1 = load i64, ptr %cp.$0025field$002ep$002e6$002e0$002e1
   %r = call i64 @overlap__pruv_body(ptr %a.b.a, i64 %a.b.n, ptr %a.p)
   ret i64 %r
 }
