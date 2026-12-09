@@ -1,0 +1,9 @@
+// GAPFIX16-S1 (GAPFIX-17): an `Option<E>` entry parameter of a String-payload enum (vd1 `chat: Option<Chat>`, hand
+// Rust `&Option<Chat>`), both back ends.
+pub enum Chat { Fresh, Off, Same, SameId(id: String) }
+pub fn chat_len(chat: Option<Chat>) -> i64 {
+  match chat {
+    Some(c) => { match c { Chat::SameId(s) => { if len(s) <= 100 { return len(s); } return -2; }, Chat::Fresh => { return 10; }, Chat::Off => { return 11; }, Chat::Same => { return 12; } } },
+    None => { return -1; }
+  }
+}

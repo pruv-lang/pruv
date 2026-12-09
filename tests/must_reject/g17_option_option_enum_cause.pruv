@@ -1,0 +1,3 @@
+// GAPFIX16-S6 (GAPFIX-17): Option<Option<E>> of a String-payload enum names the cause (owned-payload enum).
+pub enum E { A, B(s: String) }
+fn f(x: Option<Option<E>>) -> i64 { return 0; }

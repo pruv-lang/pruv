@@ -1,0 +1,24 @@
+// LMAPPLAN114-G2 (GAPFIX-17): an entry enum with a `(String, usize)` payload (b3) as a result, a parameter, a
+// record field and a Vec element; u64 payloads take the same native form.
+pub enum Tail { Empty, Log(text: String, dropped: usize, mark: u64) }
+pub struct Job { name: String, tail: Tail }
+pub fn log_tail(stdout: str, cut: usize) -> Tail ! alloc requires len(stdout) <= 100 && cut <= 100 {
+  if len(stdout) == 0 { return Tail::Empty; }
+  return Tail::Log(string_from(stdout), cut, 7);
+}
+pub fn dropped(t: Tail) -> i64 requires true {
+  match t { Tail::Log(s, d, m) => { if d <= 100 && m <= 100 && len(s) <= 100 { return i64(d) * 100 + i64(m) * 10 + len(s); } return -2; }, Tail::Empty => { return -1; } }
+}
+pub fn job(name: str) -> Job ! alloc requires len(name) <= 100 {
+  return Job { name: string_from(name), tail: Tail::Log(string_from("t"), 5, 1) };
+}
+pub fn total(v: Vec<Job>) -> i64 requires len(v) <= 100 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) && 0 <= t && t <= i * 100 decreases len(v) - i {
+    let j: ref Job = vec_get::<Job>(v, i);
+    match j.tail { Tail::Log(s, d, m) => { if d <= 100 { t = t + i64(d); } }, Tail::Empty => {} }
+    i = i + 1;
+  }
+  return t;
+}

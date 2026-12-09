@@ -1406,7 +1406,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
     };
     let enums: std::collections::BTreeMap<_,_> = prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
         .filter(|(_,mark)| mark.host_entry).flat_map(|(f,_)| std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)))
-        .filter_map(|ty| crate::llvmgen::host_enum(&tt,ty))
+        // GAPFIX-17 (GAPFIX16-S1): the payload enum of an `Option<E>` entry parameter
+        .filter_map(|ty| crate::llvmgen::host_enum(&tt,ty).or_else(|| crate::llvmgen::host_option_payload(ty)
+            .filter(|_| crate::llvmgen::owning_record_option(&tt, ty)).and_then(|t| crate::llvmgen::host_enum(&tt, t))))
         .chain(record_order.iter().filter_map(|ty| crate::llvmgen::host_field_enum(&tt, ty)))
         .map(|e|(&e.name,e)).collect();
     if !records.is_empty() || !enums.is_empty() || record_roots.iter().any(|t| wide_option(t)) {

@@ -164,8 +164,10 @@ pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
 }
 
 pub(crate) fn owning_record_option(tt: &TypeTable, ty: &str) -> bool {
+    host_option_payload(ty).is_some_and(|t| host_enum(tt, t).is_some()) ||
     host_option_payload(ty).and_then(|t| host_record_any(tt, t))
-        .is_some_and(|s| !nested_owning_record(tt, &s.name) && field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s))
+        .is_some_and(|s| !nested_owning_record(tt, &s.name) && field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s)
+            && !legacy_value_child_record(tt, s))
 }
 
 pub(crate) fn wide_option(ty: &str) -> bool {
@@ -208,14 +210,11 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
         || !s.tparams.is_empty() || s.fields.is_empty() || !s.invariants.is_empty() || !path.insert(ty.into()) {
         return None;
     }
-    // a direct record field that owns storage puts the record on the native path; its value-only record siblings
-    // then share that layout (no earlier ABI to keep), while a record with only value-only ones keeps its old ABI
+    // a direct record field (GAPFIX-7b) takes the native layout; a top-level record whose record fields are all
+    // value-only keeps its old word result ABI through `legacy_value_child_record` (GAPFIX-17, LMAPPLAN114-G1)
     let direct = |f: &crate::ast::FieldDecl, path: &mut HashSet<String>| (entry_fields || forms == FieldForms::Elements)
         && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_)))
         && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some();
-    let f64_child = |ty: &str| tt.decl(ty).is_some_and(|d| d.all_fields().iter().any(|c| c.ty == "f64" || c.ty == "option<f64>"));
-    // GAPFIX-16: a child with an f64 field is on the native path too, so its value-only siblings share that layout
-    let owning_direct = s.fields.iter().any(|f| direct(f, path) && (field_owns_storage(tt, &f.ty) || f64_child(&f.ty)));
     // GAPFIX-16 (LMAPPLAN103-G1): an f64 field takes the native layout (8 bytes, alignment 8, as hand Rust
     // `#[repr(C)]`); a declaration-form record of plain scalars and f64 keeps its flat P18a word ABI
     let f64_ok = forms != FieldForms::Declaration || s.fields.iter().any(|f| f.ty != "f64" && !flat_record_field(&f.ty));
@@ -224,8 +223,7 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
         || host_option_payload(&f.ty).is_some_and(|t|
             matches!(t, "i64" | "bool" | "string") || t == "f64" && f64_ok || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path, forms).is_some()
                 || enum_options && enum_on_path(tt, t, path).is_some())
-        // GAPFIX-16: a value-only child with an f64 field has no earlier ABI either
-        || direct(f, path) && (owning_direct || field_owns_storage(tt, &f.ty) || f64_child(&f.ty))
+        || direct(f, path)
         || enum_on_path(tt, &f.ty, path).is_some()
         || value_enum(tt, &f.ty).is_some()));
     // GAPFIX-16 (LMAPPLAN111-G1): the word-ABI exception below binds the record itself as an entry argument, result
@@ -241,7 +239,10 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
 fn word_value_enum_record(tt: &TypeTable, s: &StructDecl) -> bool {
     s.fields.iter().any(|f| value_enum(tt, &f.ty).is_some_and(|e| e.variants.iter().any(|v| !v.fields.is_empty())))
         && !s.fields.iter().any(|f| host_vec_enum(tt, &f.ty).is_some()
-            || matches!(tt.decl(&f.ty), Some(TypeDecl::Enum(_))) && field_owns_storage(tt, &f.ty))
+            || matches!(tt.decl(&f.ty), Some(TypeDecl::Enum(_))) && field_owns_storage(tt, &f.ty)
+            // GAPFIX-17 (GAPFIX16-S3): a record field that owns storage or holds an f64 never had the word ABI
+            || matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_)))
+                && (field_owns_storage(tt, &f.ty) || holds_f64(tt, &f.ty, &mut HashSet::new())))
 }
 
 fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>, forms: FieldForms) -> bool {
@@ -269,7 +270,22 @@ fn field_owns_storage(tt: &TypeTable, ty: &str) -> bool {
 }
 
 pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
-    host_record_any(tt, ty).filter(|s| native_record_result(tt, s))
+    host_record_any(tt, ty).filter(|s| native_record_result(tt, s) && !legacy_value_child_record(tt, s))
+}
+
+/// GAPFIX-17 (LMAPPLAN114-G1): a record whose record fields all hold only plain values (no storage, no f64 at any
+/// depth) already has the word ABI as an entry result or `Option` result payload, so those keep it; as a parameter,
+/// a vector element or a nested field it had none and takes the native layout.
+fn legacy_value_child_record(tt: &TypeTable, s: &StructDecl) -> bool {
+    let child = |f: &crate::ast::FieldDecl| matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_)));
+    s.fields.iter().any(child) && !holds_f64(tt, &s.name, &mut HashSet::new())
+        && !s.fields.iter().any(|f| child(f) && field_owns_storage(tt, &f.ty))
+}
+
+/// an `f64` / `Option<f64>` at any depth of record and enum payload fields
+fn holds_f64(tt: &TypeTable, ty: &str, seen: &mut HashSet<String>) -> bool {
+    ty == "f64" || host_option_payload(ty) == Some("f64")
+        || seen.insert(ty.to_string()) && tt.decl(ty).is_some_and(|d| d.all_fields().iter().any(|f| holds_f64(tt, &f.ty, seen)))
 }
 
 fn native_record_result(tt: &TypeTable, s: &StructDecl) -> bool {
@@ -354,7 +370,11 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
             owned = true;
         } else if let Some(s) = record_on_path(tt, &f.ty, path, FieldForms::Declaration) {
             owned |= s.fields.iter().any(|f| f.ty != "bool" && crate::intwidth::of(&f.ty).is_none());
-        } else if !matches!(f.ty.as_str(), "i64" | "bool" | "f64") {
+        } else if f.ty == "f64" {
+            // GAPFIX-17 (GAPFIX16-S4): an f64 payload never had the P11 word ABI, so it selects the native form too
+            owned = true;
+        // GAPFIX-17 (LMAPPLAN114-G2): any integer width is a value payload (`dropped: usize`), laid out as in a record
+        } else if !(f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())) {
             return false;
         }
         true
@@ -2028,8 +2048,11 @@ pub(crate) fn host_owned_result_record(tt: &TypeTable, ty: &str) -> bool {
     if s.sealed { return true; }
     let owned = |t: &str| matches!(t, "array_u8" | "string" | "option<string>" | "vec<i64>" | "vec<bool>" | "vec<string>")
         || host_plain_record_vector(tt, t).is_some();
+    // GAPFIX-17 (GAPFIX16-S5): an `Option<R>` field whose record owns storage (`sw: Option<Sw { text: Option<String> }>`)
+    // also makes the record owning, as it does beside an `Option<String>` field
+    let owning_option = |t: &str| host_option_payload(t).and_then(|r| host_record_any(tt, r)).is_some_and(|r| field_owns_storage(tt, &r.name));
     !crate::gtype::is_tuple_name(ty) && s.tparams.is_empty()
-        && s.fields.iter().any(|f| owned(&f.ty))
+        && s.fields.iter().any(|f| owned(&f.ty) || owning_option(&f.ty))
         && s.fields.iter().all(|f| !f.borrowed && (owned(&f.ty) || !is_ext_t(tt, &f.ty)
             && !is_collection(&f.ty) && !is_array_name(&f.ty) && f.ty != "str"))
 }
