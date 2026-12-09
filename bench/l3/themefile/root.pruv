@@ -1,0 +1,1906 @@
+// LMAP-VU verified Pruv port of Lair ef6c8adb0 src/logic/theme-values.ts `themeToken` 14-15, `readValues` 273-283,
+// `readFonts` 309-323, `readIconsRef` 326-334, `parseThemeFile` 337-367 and src/logic/icon-pack.ts `checkIconSource`
+// 154-163 (see README.md). The file bytes are read with pkgs/parse `parse_json` onto the pkgs/json tape and walked with
+// pkgs/access (hand: serde_json into a `Value`, as LMAP-VT).
+mod json;
+mod access;
+mod parse;
+mod jstr;
+mod lex;
+
+// ---------------------------------------------------------------- copied callees (read-only)
+// Copied unchanged from bench/l3/themecheck/root.pruv (LMAP-VL): 1-338 (parse_color, push_text, UTF-16 counts, JS trim
+// set, fold_at), 339-341 (Pos), 346-455 (is_theme_id / is_font_id / is_image_name / is_font_name / clean_theme_name),
+// 513-610 (format_color, coerce_position_text), 673-968 (the f64 block: check_theme_value, check_font,
+// check_background_fields and their types).
+// LMAP-VL verified Pruv port of Lair b62841135 src/logic/theme-values.ts (see README.md).
+// Copied unchanged from bench/l3/themeapply/root.pruv:2-181 (parse_color and its private fns).
+pub struct Rgba { ok: bool, r: i64, g: i64, b: i64, a: i64 }
+struct Decimal { end: usize, micro: i64 }
+
+fn invalid() -> Rgba
+    ensures !result.ok && result.r == 0 && result.g == 0 && result.b == 0 && result.a == 0
+{
+    return Rgba { ok: false, r: 0, g: 0, b: 0, a: 0 };
+}
+
+fn ascii_space(byte: u8) -> bool {
+    return byte == 32 || (9 <= byte && byte <= 13);
+}
+
+fn skip_space(bytes: [u8], start: usize, end: usize) -> usize
+    requires start <= end && end <= usize(len(bytes))
+    ensures start <= result && result <= end
+{
+    let mut at: usize = start;
+    while at < end && ascii_space(u8(bytes[at]))
+        invariant start <= at && at <= end
+        decreases end - at
+    { at = at + 1; }
+    return at;
+}
+
+fn fold(byte: u8) -> u8
+    ensures (byte < 65 || byte > 90) ==> result == byte
+{
+    if 65 <= byte && byte <= 90 { return byte + 32; }
+    return byte;
+}
+
+fn hex_digit(byte: u8) -> i64
+    ensures -1 <= result && result <= 15
+    ensures byte == 48 ==> result == 0
+{
+    let lower: u8 = fold(byte);
+    if 48 <= lower && lower <= 57 { return i64(lower - 48); }
+    if 97 <= lower && lower <= 102 { return i64(lower - 87); }
+    return -1;
+}
+
+fn hex_color(bytes: [u8]) -> Rgba
+    ensures !result.ok ==> result.r == 0 && result.g == 0 && result.b == 0 && result.a == 0
+    ensures 0 <= result.r && result.r <= 255 && 0 <= result.g && result.g <= 255 &&
+        0 <= result.b && result.b <= 255 && 0 <= result.a && result.a <= 255
+    ensures len(bytes) == 4 && bytes[1] == 48 && bytes[2] == 48 && bytes[3] == 48 ==>
+        result.ok && result.r == 0 && result.g == 0 && result.b == 0 && result.a == 255
+{
+    let n: usize = usize(len(bytes));
+    if n != 4 && n != 5 && n != 7 && n != 9 { return invalid(); }
+    let mut channels: [i64; 4] = [0, 0, 0, 255];
+    let mut at: usize = 1;
+    let mut channel: usize = 0;
+    while at < n
+        invariant 1 <= at && at <= n && channel <= 4
+        invariant (n < 7 && at == 1 + channel) || (n >= 7 && at == 1 + 2 * channel)
+        invariant forall k in 0..4: 0 <= channels[k] && channels[k] <= 255
+        invariant len(bytes) == 4 && bytes[1] == 48 && bytes[2] == 48 && bytes[3] == 48 ==>
+            channels[0] == 0 && channels[1] == 0 && channels[2] == 0 && channels[3] == 255
+        decreases n - at
+    {
+        let hi: i64 = hex_digit(u8(bytes[at]));
+        if hi < 0 { return invalid(); }
+        at = at + 1;
+        let mut lo: i64 = hi;
+        if n >= 7 {
+            lo = hex_digit(u8(bytes[at]));
+            if lo < 0 { return invalid(); }
+            at = at + 1;
+        }
+        channels[channel] = hi * 16 + lo;
+        channel = channel + 1;
+    }
+    return Rgba { ok: true, r: channels[0], g: channels[1], b: channels[2], a: channels[3] };
+}
+
+fn decimal(bytes: [u8], start: usize, end: usize) -> Decimal
+    requires start <= end && end <= usize(len(bytes))
+    ensures start <= result.end && result.end <= end
+    ensures -1 <= result.micro && result.micro <= 999999999
+{
+    let mut at: usize = start;
+    let mut whole: i64 = 0;
+    while at < end && at - start < 3 && 48 <= bytes[at] && bytes[at] <= 57
+        invariant start <= at && at <= end && at - start <= 3
+        invariant 0 <= whole && (at - start == 0 ==> whole == 0) &&
+            (at - start == 1 ==> whole <= 9) && (at - start == 2 ==> whole <= 99) && whole <= 999
+        decreases end - at
+    {
+        whole = whole * 10 + i64(bytes[at] - 48);
+        at = at + 1;
+    }
+    let mut micro: i64 = whole * 1000000;
+    if at < end && bytes[at] == 46 {
+        at = at + 1;
+        let first: usize = at;
+        let mut weight: i64 = 100000;
+        while at < end && weight > 0 && 48 <= bytes[at] && bytes[at] <= 57
+            invariant first <= at && at <= end && 0 <= weight && weight <= 100000
+            invariant 0 <= micro && micro + 10 * weight <= 1000000000 && micro <= 999999999
+            decreases end - at
+        {
+            micro = micro + i64(bytes[at] - 48) * weight;
+            weight = weight / 10;
+            at = at + 1;
+        }
+        if at == first { return Decimal { end: at, micro: -1 }; }
+    }
+    if at == start { return Decimal { end: at, micro: -1 }; }
+    return Decimal { end: at, micro: micro };
+}
+
+pub fn parse_color(s: str) -> Rgba
+    ensures !result.ok ==> result.r == 0 && result.g == 0 && result.b == 0 && result.a == 0
+    ensures 0 <= result.r && result.r <= 255 && 0 <= result.g && result.g <= 255 &&
+        0 <= result.b && result.b <= 255 && 0 <= result.a && result.a <= 255
+    ensures len(s) == 0 ==> !result.ok
+    ensures len(s) == 4 && s[0] == 35 && s[1] == 48 && s[2] == 48 && s[3] == 48 ==> result.ok && result.r == 0 && result.g == 0 && result.b == 0 && result.a == 255
+{
+    let bytes: ref [u8] = str_bytes(s);
+    let n: usize = usize(len(bytes));
+    if n == 0 { return invalid(); }
+    if bytes[0] == 35 { return hex_color(bytes); }
+    let start: usize = skip_space(bytes, 0, n);
+    let mut end: usize = n;
+    while end > start && ascii_space(u8(bytes[end - 1]))
+        invariant start <= end && end <= n
+        decreases end - start
+    { end = end - 1; }
+    if end - start < 6 || end - start > 66 || bytes[end - 1] != 41 { return invalid(); }
+    if fold(u8(bytes[start])) != 114 || fold(u8(bytes[start + 1])) != 103 || fold(u8(bytes[start + 2])) != 98 {
+        return invalid();
+    }
+    let mut at: usize = start + 3;
+    if fold(u8(bytes[at])) == 97 { at = at + 1; }
+    end = end - 1;
+    if bytes[at] != 40 || end - at < 2 || end - at > 61 { return invalid(); }
+    at = skip_space(bytes, at + 1, end);
+    let mut channels: [i64; 4] = [0, 0, 0, 255];
+    let mut comma: bool = false;
+    let mut channel: usize = 0;
+    while channel < 3
+        invariant channel <= 3 && at <= end
+        invariant forall k in 0..4: 0 <= channels[k] && channels[k] <= 255
+        decreases 3 - channel
+    {
+        let number: Decimal = decimal(bytes, at, end);
+        if number.micro < 0 || number.micro > 255000000 { return invalid(); }
+        channels[channel] = (number.micro + 500000) / 1000000;
+        at = skip_space(bytes, number.end, end);
+        if channel == 0 { comma = at < end && bytes[at] == 44; }
+        if channel < 2 {
+            if comma {
+                if at == end || bytes[at] != 44 { return invalid(); }
+                at = skip_space(bytes, at + 1, end);
+            } else if at == number.end {
+                return invalid();
+            }
+        }
+        channel = channel + 1;
+    }
+    if at < end {
+        if (comma && bytes[at] != 44) || (!comma && bytes[at] != 47) { return invalid(); }
+        at = skip_space(bytes, at + 1, end);
+        let alpha: Decimal = decimal(bytes, at, end);
+        if alpha.micro < 0 { return invalid(); }
+        at = alpha.end;
+        let mut unit: i64 = 1000000;
+        if at < end && bytes[at] == 37 {
+            at = at + 1;
+            unit = 100000000;
+        }
+        if skip_space(bytes, at, end) != end { return invalid(); }
+        let mut micro: i64 = alpha.micro;
+        if micro > unit { micro = unit; }
+        channels[3] = (micro * 255 + unit / 2) / unit;
+    }
+    return Rgba { ok: true, r: channels[0], g: channels[1], b: channels[2], a: channels[3] };
+}
+
+// Copied unchanged from bench/l3/actgate/root.pruv:28-34, 400-449 and 467-560 (push_text, UTF-16 counts, JS trim set, fold_at).
+fn push_text(take out: String, t: str) -> String ! alloc
+  ensures len(result) >= len(out)
+  ensures len(t) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(t)
+{
+  if len(t) > 1099511627776 - len(out) { return move out; }
+  return string_push_str(move out, t);
+}
+
+// ---- describeArgs (:878-901)
+// UTF-16 length of text[lo..hi] from UTF-8 bytes (4-byte sequences are two units), stopping once past `cap`.
+// (copied from bench/l3/actionpick, LMAP-UW)
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// UTF-16 prefix cut (copied from actionpick). KD: when `cap` falls inside an astral pair JS keeps the lone high
+// surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+
+// JS String.prototype.trim set (copied from bench/l3/actionpick, LMAP-UW, which copied schedpick; `wide` is false here).
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+// fold(c) == lit at b[at..] for an ASCII lowercase literal.
+fn fold_at(b: [u8], at: usize, lit: str) -> bool
+  requires at <= usize(len(b))
+{
+  let l: ref [u8] = str_bytes(lit);
+  if usize(len(b)) - at < usize(len(l)) { return false; }
+  let mut k: usize = 0;
+  while k < usize(len(l))
+    invariant k <= usize(len(l)) && at + usize(len(l)) <= usize(len(b))
+    decreases usize(len(l)) - k
+  {
+    let mut c: u8 = b[at + k];
+    if 65 <= c && c <= 90 { c = c + 32; }
+    let d: u8 = l[k];
+    if c != d { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- LMAP-VL: Lair b62841135 src/logic/theme-values.ts
+
+pub enum Pos { Center, Top, Bottom, Left, Right }
+fn lower_hex(c: u8) -> bool {
+    return (48 <= c && c <= 57) || (97 <= c && c <= 102);
+}
+
+// text at b[at..] (exact bytes).
+fn ascii_at(b: [u8], at: usize, text: str) -> bool {
+    let t: ref [u8] = str_bytes(text);
+    let m: usize = usize(len(t));
+    if at > usize(len(b)) || usize(len(b)) - at < m { return false; }
+    let mut k: usize = 0;
+    while k < m
+        invariant k <= m && at + m <= usize(len(b))
+        decreases m - k
+    {
+        if b[at + k] != t[k] { return false; }
+        k = k + 1;
+    }
+    return true;
+}
+
+// ---- isThemeId / isHashName / isImageName / isFontName / isFontId (:18-23)
+pub fn is_theme_id(v: str) -> bool {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    if n != 14 || b[0] != 116 || b[1] != 45 { return false; }
+    let mut i: usize = 2;
+    while i < n
+        invariant i <= n && n == usize(len(b))
+        decreases n - i
+    {
+        let c: u8 = b[i];
+        if !((48 <= c && c <= 57) || (97 <= c && c <= 122)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn is_font_id(v: str) -> bool {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    if n != 16 { return false; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(b))
+        decreases n - i
+    {
+        if !lower_hex(u8(b[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The extension is exactly `text` after the 17-byte "<hash>." head.
+fn ext_is(b: [u8], text: str) -> bool {
+    return usize(len(b)) == 17 + usize(len(text)) && ascii_at(b, 17, text);
+}
+
+// `^[0-9a-f]{16}\.(?:ext|..)$`: the extension list is a fixed table.
+fn is_hash_name(v: str, font: bool) -> bool {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    if n < 18 || b[16] != 46 { return false; }
+    let mut i: usize = 0;
+    while i < 16
+        invariant i <= 16 && 16 < n && n == usize(len(b))
+        decreases 16 - i
+    {
+        if !lower_hex(u8(b[i])) { return false; }
+        i = i + 1;
+    }
+    if font { return ext_is(b, "ttf") || ext_is(b, "otf") || ext_is(b, "woff2"); }
+    return ext_is(b, "jpg") || ext_is(b, "png");
+}
+
+pub fn is_image_name(v: str) -> bool {
+    return is_hash_name(v, false);
+}
+
+pub fn is_font_name(v: str) -> bool {
+    return is_hash_name(v, true);
+}
+
+// ---- cleanThemeName (:30-35)
+// [\u0000-\u001f\u007f-\u009f  ] at byte i (a lead byte or an ASCII byte).
+fn control_at(b: [u8], i: usize) -> bool
+    requires i < usize(len(b))
+{
+    let c: u8 = b[i];
+    if c < 32 || c == 127 { return true; }
+    if c == 194 && i + 1 < usize(len(b)) && 128 <= b[i + 1] && b[i + 1] <= 159 { return true; }
+    return c == 226 && i + 2 < usize(len(b)) && b[i + 1] == 128 && (b[i + 2] == 168 || b[i + 2] == 169);
+}
+
+pub fn clean_theme_name(v: str) -> Option<String> ! alloc {
+    let n: usize = usize(len(v));
+    let start: usize = trim_start(v, 0, n, false);
+    let end: usize = trim_end(v, start, n, false);
+    if end == start || units_over(v, start, end, 40) { return None; }
+    let b: ref [u8] = str_bytes(v);
+    let mut i: usize = start;
+    while i < end
+        invariant start <= i && i <= end && end <= usize(len(b))
+        decreases end - i
+    {
+        if control_at(b, i) { return None; }
+        i = i + 1;
+    }
+    return Some(string_from(subview(v, i64(start), i64(end))));
+}
+
+// ---- formatColor / normalizeColor (:112-114) and rgbFunctionToHex (:54-84) over the copied parse_color.
+fn push_two(take out: String, n: i64) -> String ! alloc
+    requires 0 <= n && n <= 255 && len(out) <= 64
+    ensures len(result) == len(out) + 2
+{
+    let hi: i64 = n / 16;
+    let lo: i64 = n % 16;
+    let mut s: String = move out;
+    if hi < 10 { s = string_push_char(move s, 48 + hi); } else { s = string_push_char(move s, 87 + hi); }
+    if lo < 10 { s = string_push_char(move s, 48 + lo); } else { s = string_push_char(move s, 87 + lo); }
+    return move s;
+}
+
+fn format_color(c: Rgba) -> String ! alloc
+    requires 0 <= c.r && c.r <= 255 && 0 <= c.g && c.g <= 255 && 0 <= c.b && c.b <= 255 && 0 <= c.a && c.a <= 255
+{
+    let mut out: String = string_with_capacity(9);
+    out = string_push_char(move out, 35);
+    out = push_two(move out, c.r);
+    out = push_two(move out, c.g);
+    out = push_two(move out, c.b);
+    out = push_two(move out, c.a);
+    return move out;
+}
+
+pub fn normalize_color(v: str) -> Option<String> ! alloc {
+    let c: Rgba = parse_color(v);
+    if !c.ok { return None; }
+    return Some(format_color(c));
+}
+
+// parse_color takes the CSS function grammar for every text not starting with '#'; RGB_FN never matches a '#' text.
+pub fn rgb_function_to_hex(v: str) -> Option<String> ! alloc {
+    let b: ref [u8] = str_bytes(v);
+    if usize(len(b)) == 0 || b[0] == 35 { return None; }
+    return normalize_color(v);
+}
+
+// ---- coercePositionText (:93-98). None: the value stays as it is.
+fn position_word(b: [u8], lo: usize, hi: usize) -> Option<Pos>
+    requires lo <= hi && hi <= usize(len(b))
+    ensures is_some(result) ==> hi >= lo + 3
+{
+    let n: usize = hi - lo;
+    if n == 6 && fold_at(b, lo, "center") { return Some(Pos::Center); }
+    if n == 3 && fold_at(b, lo, "top") { return Some(Pos::Top); }
+    if n == 6 && fold_at(b, lo, "bottom") { return Some(Pos::Bottom); }
+    if n == 4 && fold_at(b, lo, "left") { return Some(Pos::Left); }
+    if n == 5 && fold_at(b, lo, "right") { return Some(Pos::Right); }
+    return None;
+}
+
+pub fn coerce_position_text(v: str) -> Option<Pos> {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    let mut at: usize = trim_start(v, 0, n, false);
+    let end: usize = trim_end(v, at, n, false);
+    let mut words: usize = 0;
+    let mut first_vertical: Option<Pos> = None;
+    let mut first_side: Option<Pos> = None;
+    while true
+        invariant at <= end && end <= n && n == usize(len(b)) && words <= at
+        invariant is_char_boundary(v, i64(at)) && is_char_boundary(v, i64(end))
+        decreases end - at + 1
+    {
+        let mut stop: usize = at;
+        while stop < end && space_width(v, stop, false) == 0
+            invariant at <= stop && stop <= end
+            decreases end - stop
+        { stop = stop + 1; }
+        let word: Option<Pos> = position_word(b, at, stop);
+        match word {
+            None => { return None; },
+            Some(p) => {
+                if p == Pos::Top || p == Pos::Bottom {
+                    match first_vertical { None => { first_vertical = Some(p); }, Some(_) => {}, }
+                }
+                if p == Pos::Left || p == Pos::Right {
+                    match first_side { None => { first_side = Some(p); }, Some(_) => {}, }
+                }
+            },
+        }
+        words = words + 1;
+        if stop == end { break; }
+        at = trim_start(v, stop, end, false);
+    }
+    if words < 2 { return None; }
+    match first_vertical {
+        Some(p) => { return Some(p); },
+        None => {},
+    }
+    match first_side {
+        Some(p) => { return Some(p); },
+        None => {},
+    }
+    return Some(Pos::Center);
+}
+
+// ---- f64 entries (rs/rust only: LMAPPLAN103-G1) ----
+
+pub enum Area { Window, Sidebar, Chat, Panel, Target }
+pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing }
+pub enum Kind { Color, Length, Number, Choice, Font }
+// The JS type of an unknown value. LMAPPLAN110-G3: an entry param enum cannot carry String / f64 payloads, so the
+// payloads ride next to it (`text`, `num`, `items`).
+pub enum Val { Absent, Text, Num, List, Other }
+pub enum FontKey { Local, File, Other }
+pub enum FontKind { Local, File }
+pub enum Fit { Cover, Contain, Tile, Center }
+pub enum BgField { Opacity, Fit, Position, Blur }
+pub struct Row { kind: Kind, min: Option<f64>, max: Option<f64>, step: Option<f64>, min_alpha: Option<f64>, options: Vec<String> }
+// One font list element: its single key (Other: not a one-key object), the key's string value ("" when it is not a
+// string; a local name is NFC-normalized by the host) and the host verdict that every non-ASCII code point of the name
+// is \p{L}, \p{N} or a JS whitespace char.
+pub struct FontItem { key: FontKey, name: String, letters: bool }
+pub struct FontEntry { kind: FontKind, name: String }
+// ThemeCheck. Hand Rust returns Result<Value, Reject>; a Result / Option payload cannot hold a String (p1/p2/p5), so
+// this is a record: `reject` set, or the value in `text` (color, enum), `num` (length, number) or `fonts` (font).
+pub struct Check { reject: Option<Reject>, text: String, num: f64, fonts: Vec<FontEntry> }
+pub struct Field { val: Val, text: String, num: f64 }
+// ThemeBackground without image / source: a record with Option<String> fields is refused at the entry (q3), the host
+// keeps those two.
+pub struct Bg { opacity: f64, fit: Fit, position: Pos, blur: f64 }
+pub struct BgBad { field: BgField, code: Reject }
+
+// JS Math.min / Math.max on non-NaN operands (f64_min / f64_max leave the zero sign unspecified).
+fn js_min(a: f64, b: f64) -> f64 {
+    if a < b || (a == b && 1.0 / a < 0.0) { return a; }
+    return b;
+}
+
+fn js_max(a: f64, b: f64) -> f64 {
+    if a > b || (a == b && !(1.0 / a < 0.0)) { return a; }
+    return b;
+}
+
+// ---- coerceNumberText (:86-91) on a string value. None: the value stays as it is.
+pub fn coerce_number_text(v: str, allow_px: bool) -> Option<f64> {
+    let n: usize = usize(len(v));
+    if units_over(v, 0, n, 24) { return None; }
+    let b: ref [u8] = str_bytes(v);
+    let start: usize = trim_start(v, 0, n, false);
+    let mut end: usize = trim_end(v, start, n, false);
+    if allow_px && end - start >= 2 && fold(u8(b[end - 2])) == 112 && fold(u8(b[end - 1])) == 120 {
+        end = trim_end(v, start, end - 2, false);
+    }
+    // /^-?\d+(?:\.\d+)?$/
+    let mut at: usize = start;
+    if at < end && b[at] == 45 { at = at + 1; }
+    let whole: usize = at;
+    while at < end && 48 <= b[at] && b[at] <= 57
+        invariant whole <= at && at <= end && end <= n && n == usize(len(b))
+        decreases end - at
+    { at = at + 1; }
+    if at == whole { return None; }
+    if at < end && b[at] == 46 {
+        at = at + 1;
+        let fraction: usize = at;
+        while at < end && 48 <= b[at] && b[at] <= 57
+            invariant fraction <= at && at <= end && end <= n && n == usize(len(b))
+            decreases end - at
+        { at = at + 1; }
+        if at == fraction { return None; }
+    }
+    if at != end { return None; }
+    return str_parse_f64(subview(v, i64(start), i64(end)));
+}
+
+// ---- bgOpacityMax / roundBgOpacity (:219-222)
+pub fn bg_opacity_max(area: Area) -> f64 {
+    if area == Area::Window { return 1.0; }
+    return 0.6;
+}
+
+pub fn round_bg_opacity(value: f64) -> f64 {
+    return f64_round(value * 100.0) / 100.0;
+}
+
+// ---- normalizeLocalFontName (:145, trim; NFC is the host's) / FONT_LOCAL / checkFont (:147-166)
+fn local_letters(name: str, start: usize, end: usize, letters: bool) -> bool
+    requires start <= end && end <= usize(len(name))
+{
+    let b: ref [u8] = str_bytes(name);
+    let mut i: usize = start;
+    while i < end
+        invariant start <= i && i <= end && end <= usize(len(b))
+        decreases end - i
+    {
+        let c: u8 = b[i];
+        if c < 128 {
+            if !((48 <= c && c <= 57) || (65 <= c && c <= 90) || (97 <= c && c <= 122) || c == 32 || c == 95 || c == 46 || c == 45) {
+                return false;
+            }
+        } else if space_width(name, i, false) > 0 {
+            return false;
+        }
+        i = i + 1;
+    }
+    return letters;
+}
+
+fn rejected(code: Reject) -> Check ! alloc {
+    return Check { reject: Some(code), text: string_new(), num: 0.0, fonts: vec_new::<FontEntry>() };
+}
+
+fn listed(list: Vec<String>, value: str) -> bool {
+    let n: usize = usize(len(list));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(list))
+        decreases n - i
+    {
+        if string_eq(vec_get::<String>(list, i), value) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// text[start..end] as a new String (a String field is lent to a Pruv `str` param, R-6d-3b, not to a catalog one).
+fn copy_part(text: str, start: usize, end: usize) -> String ! alloc
+    requires start <= end && end <= usize(len(text)) && is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end))
+{
+    return string_from(subview(text, i64(start), i64(end)));
+}
+
+fn check_font(items: Vec<FontItem>, font_ids: Vec<String>) -> Check ! alloc {
+    let n: usize = usize(len(items));
+    if n == 0 || n > 4 { return rejected(Reject::BadFormat); }
+    let mut out: Vec<FontEntry> = vec_new::<FontEntry>();
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(items)) && n <= 4 && len(out) <= i
+        decreases n - i
+    {
+        let key: FontKey = vec_get::<FontItem>(items, i).key;
+        if key == FontKey::Local {
+            let m: usize = usize(len(vec_get::<FontItem>(items, i).name));
+            let start: usize = trim_start(vec_get::<FontItem>(items, i).name, 0, m, false);
+            let end: usize = trim_end(vec_get::<FontItem>(items, i).name, start, m, false);
+            if end == start || units_over(vec_get::<FontItem>(items, i).name, start, end, 64)
+                || !local_letters(vec_get::<FontItem>(items, i).name, start, end, vec_get::<FontItem>(items, i).letters) {
+                return rejected(Reject::BadFormat);
+            }
+            let name: String = copy_part(vec_get::<FontItem>(items, i).name, start, end);
+            out = vec_push::<FontEntry>(move out, FontEntry { kind: FontKind::Local, name: move name });
+        } else if key == FontKey::File {
+            if !is_font_id(vec_get::<FontItem>(items, i).name) { return rejected(Reject::BadFormat); }
+            if !listed(font_ids, vec_get::<FontItem>(items, i).name) { return rejected(Reject::FontMissing); }
+            let name: String = copy_part(vec_get::<FontItem>(items, i).name, 0, usize(len(vec_get::<FontItem>(items, i).name)));
+            out = vec_push::<FontEntry>(move out, FontEntry { kind: FontKind::File, name: move name });
+        } else {
+            return rejected(Reject::BadFormat);
+        }
+        i = i + 1;
+    }
+    return Check { reject: None, text: string_new(), num: 0.0, fonts: move out };
+}
+
+// ---- checkThemeValue (:169-195)
+fn integer(x: f64) -> bool {
+    return f64_is_finite(x) && f64_fract(x) == 0.0;
+}
+
+fn number(num: f64) -> Check ! alloc {
+    return Check { reject: None, text: string_new(), num: num, fonts: vec_new::<FontEntry>() };
+}
+
+pub fn check_theme_value(row: Row, val: Val, text: str, num: f64, items: Vec<FontItem>, font_ids: Vec<String>) -> Check ! alloc {
+    if row.kind == Kind::Color {
+        if val != Val::Text { return rejected(Reject::BadFormat); }
+        let c: Rgba = parse_color(text);
+        if !c.ok { return rejected(Reject::BadFormat); }
+        match row.min_alpha {
+            Some(min_alpha) => {
+                if f64(c.a) / 255.0 < min_alpha - 0.000000001 { return rejected(Reject::ContrastLow); }
+            },
+            None => {},
+        }
+        return Check { reject: None, text: format_color(c), num: 0.0, fonts: vec_new::<FontEntry>() };
+    }
+    if row.kind == Kind::Length || row.kind == Kind::Number {
+        let length: bool = row.kind == Kind::Length;
+        let mut v: f64 = num;
+        if val == Val::Text {
+            match coerce_number_text(text, length) {
+                Some(x) => { v = x; },
+                None => { return rejected(Reject::BadFormat); },
+            }
+        } else if val != Val::Num {
+            return rejected(Reject::BadFormat);
+        }
+        let mut min: f64 = 0.0;
+        let mut max: f64 = 0.0;
+        match row.min { Some(x) => { min = x; }, None => {}, }
+        match row.max { Some(x) => { max = x; }, None => {}, }
+        if length {
+            if !integer(v) { return rejected(Reject::BadFormat); }
+            if v < min || v > max { return rejected(Reject::OutOfRange); }
+            return number(v);
+        }
+        if !f64_is_finite(v) { return rejected(Reject::BadFormat); }
+        if v < min - 0.000000001 || v > max + 0.000000001 { return rejected(Reject::OutOfRange); }
+        let mut step: f64 = 0.01;
+        match row.step { Some(x) => { step = x; }, None => {}, }
+        let snapped: f64 = f64_round(f64_round(v / step) * step * 1000000.0) / 1000000.0;
+        let mut low: f64 = snapped;
+        let mut high: f64 = snapped;
+        match row.min { Some(x) => { low = x; }, None => {}, }
+        match row.max { Some(x) => { high = x; }, None => {}, }
+        return number(js_min(high, js_max(low, snapped)));
+    }
+    if row.kind == Kind::Choice {
+        if val == Val::Text && listed(row.options, text) {
+            return Check { reject: None, text: string_from(text), num: 0.0, fonts: vec_new::<FontEntry>() };
+        }
+        return rejected(Reject::BadFormat);
+    }
+    if val != Val::List { return rejected(Reject::BadFormat); }
+    return check_font(items, font_ids);
+}
+
+// ---- checkBackgroundFields (:228-252)
+fn fit_of(t: str) -> Option<Fit> {
+    if string_eq(t, "cover") { return Some(Fit::Cover); }
+    if string_eq(t, "contain") { return Some(Fit::Contain); }
+    if string_eq(t, "tile") { return Some(Fit::Tile); }
+    if string_eq(t, "center") { return Some(Fit::Center); }
+    return None;
+}
+
+fn pos_of(t: str) -> Option<Pos> {
+    if string_eq(t, "center") { return Some(Pos::Center); }
+    if string_eq(t, "top") { return Some(Pos::Top); }
+    if string_eq(t, "bottom") { return Some(Pos::Bottom); }
+    if string_eq(t, "left") { return Some(Pos::Left); }
+    if string_eq(t, "right") { return Some(Pos::Right); }
+    return None;
+}
+
+fn bad(field: BgField, code: Reject) -> Result<Bg, BgBad> {
+    return Err(BgBad { field: field, code: code });
+}
+
+pub fn check_background_fields(opacity: Field, fit: Field, position: Field, blur: Field, area: Area, base: Bg) -> Result<Bg, BgBad> ! alloc {
+    let mut bg: Bg = base;
+    if opacity.val != Val::Absent {
+        let mut x: f64 = opacity.num;
+        if opacity.val == Val::Text {
+            match coerce_number_text(opacity.text, false) {
+                Some(y) => { x = y; },
+                None => { return bad(BgField::Opacity, Reject::BadFormat); },
+            }
+        } else if opacity.val != Val::Num {
+            return bad(BgField::Opacity, Reject::BadFormat);
+        }
+        if !f64_is_finite(x) { return bad(BgField::Opacity, Reject::BadFormat); }
+        if x < 0.05 - 0.000000001 || x > bg_opacity_max(area) + 0.000000001 { return bad(BgField::Opacity, Reject::OutOfRange); }
+        bg.opacity = round_bg_opacity(x);
+    }
+    if fit.val != Val::Absent {
+        if fit.val != Val::Text { return bad(BgField::Fit, Reject::BadFormat); }
+        match fit_of(fit.text) {
+            Some(f) => { bg.fit = f; },
+            None => { return bad(BgField::Fit, Reject::BadFormat); },
+        }
+    }
+    if position.val != Val::Absent {
+        if position.val != Val::Text { return bad(BgField::Position, Reject::BadFormat); }
+        match coerce_position_text(position.text) {
+            Some(p) => { bg.position = p; },
+            None => {
+                match pos_of(position.text) {
+                    Some(p) => { bg.position = p; },
+                    None => { return bad(BgField::Position, Reject::BadFormat); },
+                }
+            },
+        }
+    }
+    if blur.val != Val::Absent {
+        let mut x: f64 = blur.num;
+        if blur.val == Val::Text {
+            match coerce_number_text(blur.text, true) {
+                Some(y) => { x = y; },
+                None => { return bad(BgField::Blur, Reject::BadFormat); },
+            }
+        } else if blur.val != Val::Num {
+            return bad(BgField::Blur, Reject::BadFormat);
+        }
+        if !integer(x) { return bad(BgField::Blur, Reject::BadFormat); }
+        if x < 0.0 || x > 24.0 { return bad(BgField::Blur, Reject::OutOfRange); }
+        bg.blur = x;
+    }
+    return Ok(bg);
+}
+
+// Copied unchanged from bench/l3/themeread/root.pruv (LMAP-VT): 396-399 (Status), 410-456 (text_of, num_at, is_object,
+// version_of, upgrade), 648-649 (Range), 656-657 (Background), 662-801 (bg_default, field_of, channel, image_range,
+// warn, warn_field, image_name, source_name, read_background).
+// ---------------------------------------------------------------- LMAP-VT: Lair ef6c8adb0 src/logic/theme-values.ts
+// ThemeParse status. Hand: `ThemeParse<T> { Ready { value, warnings }, FormatNewer, LoadFailed }`; a generic entry enum
+// with payloads is not taken at the entry (LMAPPLAN108-G1 family), so the status rides next to the value here.
+pub enum Status { Ready, FormatNewer, LoadFailed }
+
+// The decoded text of string record id; None for another kind. KD: a lone surrogate escape became U+FFFD (JS keeps it).
+fn text_of(d: crate::json::JsonDocument, id: i64) -> Option<String> ! alloc {
+    if crate::access::kind(d, id) != 4 { return None; }
+    let t: crate::jstr::Text = crate::access::string_text_owned(d, id);
+    match t {
+        crate::jstr::Text::Decoded(x) => { return Some(str_into_string(move x)); }
+        crate::jstr::Text::InternalInvariant(e) => { return None; }
+    }
+}
+
+// The JS number of number record id: the token read with Rust's correctly rounded parse, as JSON.parse (1e400: +inf).
+fn num_at(d: crate::json::JsonDocument, id: i64) -> Option<f64> {
+    if crate::access::kind(d, id) != 3 { return None; }
+    let sp: crate::access::Span = crate::access::raw_span(d, id);
+    if sp.status != 0 { return None; }
+    let b: ref [u8] = subview(d.source, sp.start, sp.end);
+    if !utf8_valid(b) { return None; }
+    let t: ref str = subview(d.source, sp.start, sp.end);
+    return str_parse_f64(t);
+}
+
+// isObject (:256) is kind 6 on the tape (an array is kind 5, null kind 0).
+fn is_object(d: crate::json::JsonDocument, id: i64) -> bool {
+    return crate::access::kind(d, id) == 6;
+}
+
+// versionOf (:269-271): an object whose `formatVersion` is a number with Number.isInteger and >= 1.
+fn version_of(d: crate::json::JsonDocument, id: i64) -> Option<f64>
+    requires crate::json::doc_members(d)
+{
+    if !is_object(d, id) { return None; }
+    match num_at(d, crate::access::field(d, id, "formatVersion")) {
+        Some(x) => { if integer(x) && x >= 1.0 { return Some(x); } return None; },
+        None => { return None; },
+    }
+}
+
+// upgrade (:260-268): MIGRATIONS is empty. `for (v = from; v < THEME_FORMAT_VERSION; v++) if (!MIGRATIONS[v]) return
+// null` walks an empty table: below version 1 the first step is missing (null), from version 1 on nothing runs and the
+// record comes back unchanged. versionOf already requires >= 1, so this is true for every record that reaches it.
+fn upgrade(from: f64) -> bool {
+    let migrations: usize = 0;
+    if from < 1.0 && migrations == 0 { return false; }
+    return true;
+}
+
+// isImageRange: `[min, max]`, integers 0..=255, min <= max.
+pub struct Range { lo: u8, hi: u8 }
+// readBackground's record inside the port (not at the entry).
+struct Background { image: Option<String>, bg: Bg, range: Option<Range>, source: Option<String> }
+// THEME_BG_DEFAULT (theme-catalog.ts:174) without image / source.
+fn bg_default() -> Bg {
+    return Bg { opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0 };
+}
+
+fn field_of(d: crate::json::JsonDocument, obj: i64, key: str) -> Field ! alloc
+    requires crate::json::doc_members(d)
+{
+    let v: i64 = crate::access::field(d, obj, key);
+    if v < 0 { return Field { val: Val::Absent, text: string_new(), num: 0.0 }; }
+    match text_of(d, v) {
+        Some(t) => { return Field { val: Val::Text, text: move t, num: 0.0 }; },
+        None => {},
+    }
+    match num_at(d, v) {
+        Some(x) => { return Field { val: Val::Num, text: string_new(), num: x }; },
+        None => {},
+    }
+    return Field { val: Val::Other, text: string_new(), num: 0.0 };
+}
+
+// An integer channel 0..=255 (Option<u8> is not a type argument before P11, so the count rides in i64 until Range).
+fn channel(d: crate::json::JsonDocument, id: i64) -> Option<i64>
+    ensures is_some(result) ==> (0 <= some_val(result) && some_val(result) <= 255)
+{
+    match num_at(d, id) {
+        Some(x) => {
+            if !integer(x) || x < 0.0 || x > 255.0 { return None; }
+            let mut c: i64 = 0;
+            while f64(c) < x && c < 255
+                invariant 0 <= c && c <= 255
+                decreases 255 - c
+            { c = c + 1; }
+            return Some(c);
+        },
+        None => { return None; },
+    }
+}
+
+// isImageRange (:285-286): an array of exactly two integer channels, the first <= the second.
+fn image_range(d: crate::json::JsonDocument, id: i64) -> Option<Range>
+    requires crate::json::doc_local(d)
+{
+    if id < 0 || id >= len(d.tape) / 6 || crate::access::kind(d, id) != 5 { return None; }
+    let stop: i64 = d.tape[6 * id + 3];
+    let a: i64 = id + 1;
+    if a >= stop { return None; }
+    let b: i64 = d.tape[6 * a + 3];
+    if b >= stop || d.tape[6 * b + 3] != stop { return None; }
+    match channel(d, a) {
+        Some(lo) => {
+            match channel(d, b) {
+                Some(hi) => { if lo <= hi { return Some(Range { lo: u8(lo), hi: u8(hi) }); } return None; },
+                None => { return None; },
+            }
+        },
+        None => { return None; },
+    }
+}
+
+// `bad-value:<where>[.<field>]`.
+fn warn(inout warnings: Vec<String>, where_: str, field: str) -> () ! alloc {
+    let mut w: String = string_with_capacity(48);
+    w = push_text(move w, "bad-value:");
+    w = push_text(move w, where_);
+    if len(field) > 0 {
+        w = push_text(move w, ".");
+        w = push_text(move w, field);
+    }
+    if len(warnings) < 1099511627775 { warnings = vec_push::<String>(move warnings, move w); }
+}
+
+fn warn_field(inout warnings: Vec<String>, where_: str, f: BgField) -> () ! alloc {
+    if f == BgField::Opacity { warn(inout warnings, where_, "opacity"); }
+    else if f == BgField::Fit { warn(inout warnings, where_, "fit"); }
+    else if f == BgField::Position { warn(inout warnings, where_, "position"); }
+    else { warn(inout warnings, where_, "blur"); }
+}
+
+// The string at id when isImageName holds.
+fn image_name(d: crate::json::JsonDocument, id: i64) -> Option<String> ! alloc {
+    match text_of(d, id) {
+        Some(t) => { if is_image_name(t) { return Some(move t); } return None; },
+        None => { return None; },
+    }
+}
+
+// `image && blur > 0 && isImageName(source) && source !== image`: the unblurred copy name of a target background.
+fn source_name(d: crate::json::JsonDocument, id: i64, image: str, blur: f64) -> Option<String> ! alloc {
+    if !(blur > 0.0) { return None; }
+    match image_name(d, id) {
+        Some(t) => { if string_eq(t, image) { return None; } return Some(move t); },
+        None => { return None; },
+    }
+}
+
+// readBackground (:288-303).
+fn read_background(d: crate::json::JsonDocument, raw: i64, area: Area, inout warnings: Vec<String>, where_: str) -> Option<Background> ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    if raw < 0 || !is_object(d, raw) { return None; }
+    let at: i64 = crate::access::field(d, raw, "image");
+    let mut image: Option<String> = None;
+    if at >= 0 && crate::access::kind(d, at) != 0 {
+        match image_name(d, at) {
+            Some(t) => { image = Some(move t); },
+            None => { warn(inout warnings, where_, "image"); return None; },
+        }
+    }
+    let opacity: Field = field_of(d, raw, "opacity");
+    let fit: Field = field_of(d, raw, "fit");
+    let position: Field = field_of(d, raw, "position");
+    let blur: Field = field_of(d, raw, "blur");
+    match check_background_fields(opacity, fit, position, blur, area, bg_default()) {
+        Err(bad) => { warn_field(inout warnings, where_, bad.field); return None; },
+        Ok(bg) => {
+            let mut range: Option<Range> = None;
+            let mut source: Option<String> = None;
+            match image {
+                Some(name) => {
+                    range = image_range(d, crate::access::field(d, raw, "range"));
+                    if area == Area::Target {
+                        let s: i64 = crate::access::field(d, raw, "source");
+                        if s >= 0 {
+                            match source_name(d, s, name, bg.blur) {
+                                Some(t) => { source = Some(move t); },
+                                None => { warn(inout warnings, where_, "source"); },
+                            }
+                        }
+                    }
+                    return Some(Background { image: Some(move name), bg: bg, range: range, source: move source });
+                },
+                None => {
+                    if area == Area::Target && crate::access::field(d, raw, "source") >= 0 { warn(inout warnings, where_, "source"); }
+                    return Some(Background { image: None, bg: bg, range: None, source: None });
+                },
+            }
+        },
+    }
+}
+
+// ---------------------------------------------------------------- LMAP-VU: Lair ef6c8adb0 src/logic/theme-values.ts
+// THEME_TOKENS (theme-catalog.ts:40-126, 142 rows) as a fixed table. themeToken (:14-15): the row number of `key`.
+fn theme_token(key: str) -> Option<usize> {
+    if string_eq(key, "surface.frame") { return Some(0); }
+    if string_eq(key, "surface.paper") { return Some(1); }
+    if string_eq(key, "surface.pop") { return Some(2); }
+    if string_eq(key, "surface.hover") { return Some(3); }
+    if string_eq(key, "surface.sunken") { return Some(4); }
+    if string_eq(key, "bubble.user") { return Some(5); }
+    if string_eq(key, "area.sidebar.bg") { return Some(6); }
+    if string_eq(key, "area.header.bg") { return Some(7); }
+    if string_eq(key, "area.status.bg") { return Some(8); }
+    if string_eq(key, "area.chat.bg") { return Some(9); }
+    if string_eq(key, "area.input.bg") { return Some(10); }
+    if string_eq(key, "area.panel.bg") { return Some(11); }
+    if string_eq(key, "area.sidebar.border") { return Some(12); }
+    if string_eq(key, "area.header.border") { return Some(13); }
+    if string_eq(key, "area.status.border") { return Some(14); }
+    if string_eq(key, "area.input.border") { return Some(15); }
+    if string_eq(key, "area.panel.border") { return Some(16); }
+    if string_eq(key, "area.panelHead.bg") { return Some(17); }
+    if string_eq(key, "area.panelHead.border") { return Some(18); }
+    if string_eq(key, "text.primary") { return Some(19); }
+    if string_eq(key, "text.secondary") { return Some(20); }
+    if string_eq(key, "text.tertiary") { return Some(21); }
+    if string_eq(key, "text.onAccent") { return Some(22); }
+    if string_eq(key, "title.sidebar") { return Some(23); }
+    if string_eq(key, "title.pane") { return Some(24); }
+    if string_eq(key, "title.terminalPane") { return Some(25); }
+    if string_eq(key, "text.onSolid") { return Some(26); }
+    if string_eq(key, "accent.action") { return Some(27); }
+    if string_eq(key, "accent.pick") { return Some(28); }
+    if string_eq(key, "selection.bg") { return Some(29); }
+    if string_eq(key, "accent.brand") { return Some(30); }
+    if string_eq(key, "link") { return Some(31); }
+    if string_eq(key, "focus.ring") { return Some(32); }
+    if string_eq(key, "status.danger") { return Some(33); }
+    if string_eq(key, "status.success") { return Some(34); }
+    if string_eq(key, "status.warn") { return Some(35); }
+    if string_eq(key, "status.info") { return Some(36); }
+    if string_eq(key, "border.normal") { return Some(37); }
+    if string_eq(key, "border.strong") { return Some(38); }
+    if string_eq(key, "shadow.color") { return Some(39); }
+    if string_eq(key, "shadow.strength") { return Some(40); }
+    if string_eq(key, "shadow.softness") { return Some(41); }
+    if string_eq(key, "shadow.hard") { return Some(42); }
+    if string_eq(key, "control.bg") { return Some(43); }
+    if string_eq(key, "control.border") { return Some(44); }
+    if string_eq(key, "control.hover") { return Some(45); }
+    if string_eq(key, "control.press") { return Some(46); }
+    if string_eq(key, "control.lift") { return Some(47); }
+    if string_eq(key, "control.borderWidth") { return Some(48); }
+    if string_eq(key, "input.border") { return Some(49); }
+    if string_eq(key, "input.bg") { return Some(50); }
+    if string_eq(key, "switch.on") { return Some(51); }
+    if string_eq(key, "overlay.bg") { return Some(52); }
+    if string_eq(key, "overlay.fg") { return Some(53); }
+    if string_eq(key, "media.button") { return Some(54); }
+    if string_eq(key, "fileKind.video") { return Some(55); }
+    if string_eq(key, "fileKind.audio") { return Some(56); }
+    if string_eq(key, "fileKind.doc") { return Some(57); }
+    if string_eq(key, "fileKind.code") { return Some(58); }
+    if string_eq(key, "fileKind.broken") { return Some(59); }
+    if string_eq(key, "tag.red") { return Some(60); }
+    if string_eq(key, "tag.orange") { return Some(61); }
+    if string_eq(key, "tag.amber") { return Some(62); }
+    if string_eq(key, "tag.yellow") { return Some(63); }
+    if string_eq(key, "tag.lime") { return Some(64); }
+    if string_eq(key, "tag.green") { return Some(65); }
+    if string_eq(key, "tag.emerald") { return Some(66); }
+    if string_eq(key, "tag.teal") { return Some(67); }
+    if string_eq(key, "tag.sky") { return Some(68); }
+    if string_eq(key, "tag.blue") { return Some(69); }
+    if string_eq(key, "tag.indigo") { return Some(70); }
+    if string_eq(key, "tag.violet") { return Some(71); }
+    if string_eq(key, "tag.purple") { return Some(72); }
+    if string_eq(key, "tag.pink") { return Some(73); }
+    if string_eq(key, "tag.brown") { return Some(74); }
+    if string_eq(key, "tag.gray") { return Some(75); }
+    if string_eq(key, "tag.sand") { return Some(76); }
+    if string_eq(key, "tag.moss") { return Some(77); }
+    if string_eq(key, "tag.slate") { return Some(78); }
+    if string_eq(key, "tag.lavender") { return Some(79); }
+    if string_eq(key, "tag.rose") { return Some(80); }
+    if string_eq(key, "tag.stone") { return Some(81); }
+    if string_eq(key, "tag.clay") { return Some(82); }
+    if string_eq(key, "tag.olive") { return Some(83); }
+    if string_eq(key, "tag.plum") { return Some(84); }
+    if string_eq(key, "tag.radius") { return Some(85); }
+    if string_eq(key, "tag.border") { return Some(86); }
+    if string_eq(key, "tag.text") { return Some(87); }
+    if string_eq(key, "tab.border") { return Some(88); }
+    if string_eq(key, "tab.activeBg") { return Some(89); }
+    if string_eq(key, "radius.row") { return Some(90); }
+    if string_eq(key, "radius.control") { return Some(91); }
+    if string_eq(key, "radius.float") { return Some(92); }
+    if string_eq(key, "radius.modal") { return Some(93); }
+    if string_eq(key, "radius.chip") { return Some(94); }
+    if string_eq(key, "radius.round") { return Some(95); }
+    if string_eq(key, "font.ui") { return Some(96); }
+    if string_eq(key, "font.body") { return Some(97); }
+    if string_eq(key, "font.mono") { return Some(98); }
+    if string_eq(key, "font.terminal") { return Some(99); }
+    if string_eq(key, "text.scale") { return Some(100); }
+    if string_eq(key, "text.bodyScale") { return Some(101); }
+    if string_eq(key, "text.monoScale") { return Some(102); }
+    if string_eq(key, "terminal.ansi0") { return Some(103); }
+    if string_eq(key, "terminal.ansi1") { return Some(104); }
+    if string_eq(key, "terminal.ansi2") { return Some(105); }
+    if string_eq(key, "terminal.ansi3") { return Some(106); }
+    if string_eq(key, "terminal.ansi4") { return Some(107); }
+    if string_eq(key, "terminal.ansi5") { return Some(108); }
+    if string_eq(key, "terminal.ansi6") { return Some(109); }
+    if string_eq(key, "terminal.ansi7") { return Some(110); }
+    if string_eq(key, "terminal.ansi8") { return Some(111); }
+    if string_eq(key, "terminal.ansi9") { return Some(112); }
+    if string_eq(key, "terminal.ansi10") { return Some(113); }
+    if string_eq(key, "terminal.ansi11") { return Some(114); }
+    if string_eq(key, "terminal.ansi12") { return Some(115); }
+    if string_eq(key, "terminal.ansi13") { return Some(116); }
+    if string_eq(key, "terminal.ansi14") { return Some(117); }
+    if string_eq(key, "terminal.ansi15") { return Some(118); }
+    if string_eq(key, "terminal.selection") { return Some(119); }
+    if string_eq(key, "terminal.background") { return Some(120); }
+    if string_eq(key, "terminal.foreground") { return Some(121); }
+    if string_eq(key, "terminal.cursor") { return Some(122); }
+    if string_eq(key, "code.kw") { return Some(123); }
+    if string_eq(key, "code.str") { return Some(124); }
+    if string_eq(key, "code.com") { return Some(125); }
+    if string_eq(key, "code.num") { return Some(126); }
+    if string_eq(key, "code.fn") { return Some(127); }
+    if string_eq(key, "code.type") { return Some(128); }
+    if string_eq(key, "code.tag") { return Some(129); }
+    if string_eq(key, "code.bad") { return Some(130); }
+    if string_eq(key, "code.add") { return Some(131); }
+    if string_eq(key, "code.addText") { return Some(132); }
+    if string_eq(key, "code.del") { return Some(133); }
+    if string_eq(key, "code.delText") { return Some(134); }
+    if string_eq(key, "code.selection") { return Some(135); }
+    if string_eq(key, "code.activeLine") { return Some(136); }
+    if string_eq(key, "code.match") { return Some(137); }
+    if string_eq(key, "code.matchSelected") { return Some(138); }
+    if string_eq(key, "code.commentFlash") { return Some(139); }
+    if string_eq(key, "icons.set") { return Some(140); }
+    if string_eq(key, "icons.scale") { return Some(141); }
+    return None;
+}
+
+// The scheme of row i: colors are `per` (light / dark), the rest `both`.
+fn token_per(i: usize) -> bool {
+    return (0 <= i && i <= 39) || (43 <= i && i <= 47) || (49 <= i && i <= 84) || (86 <= i && i <= 89) || (103 <= i && i <= 139);
+}
+
+// Row i of THEME_TOKENS (kind, min, max, step, minAlpha, options).
+fn token_row(i: usize) -> Row ! alloc {
+    if i == 40 { return Row { kind: Kind::Number, min: Some(0.0), max: Some(2.0), step: Some(0.05), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 41 { return Row { kind: Kind::Number, min: Some(0.0), max: Some(2.0), step: Some(0.05), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 42 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(12.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 48 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(6.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 85 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(12.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 90 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(8.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 91 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(12.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 92 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(16.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 93 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(20.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 94 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(8.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 95 { return Row { kind: Kind::Length, min: Some(0.0), max: Some(12.0), step: Some(1.0), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 96 { return Row { kind: Kind::Font, min: None, max: None, step: None, min_alpha: None, options: vec_new::<String>() }; }
+    if i == 97 { return Row { kind: Kind::Font, min: None, max: None, step: None, min_alpha: None, options: vec_new::<String>() }; }
+    if i == 98 { return Row { kind: Kind::Font, min: None, max: None, step: None, min_alpha: None, options: vec_new::<String>() }; }
+    if i == 99 { return Row { kind: Kind::Font, min: None, max: None, step: None, min_alpha: None, options: vec_new::<String>() }; }
+    if i == 100 { return Row { kind: Kind::Number, min: Some(0.85), max: Some(1.25), step: Some(0.05), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 101 { return Row { kind: Kind::Number, min: Some(0.85), max: Some(1.4), step: Some(0.05), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 102 { return Row { kind: Kind::Number, min: Some(0.85), max: Some(1.25), step: Some(0.05), min_alpha: None, options: vec_new::<String>() }; }
+    if i == 140 {
+        let mut options: Vec<String> = vec_new::<String>();
+        options = vec_push::<String>(move options, string_from("regular"));
+        options = vec_push::<String>(move options, string_from("thin"));
+        options = vec_push::<String>(move options, string_from("light"));
+        options = vec_push::<String>(move options, string_from("bold"));
+        options = vec_push::<String>(move options, string_from("fill"));
+        options = vec_push::<String>(move options, string_from("duotone"));
+        return Row { kind: Kind::Choice, min: None, max: None, step: None, min_alpha: None, options: move options };
+    }
+    if i == 141 { return Row { kind: Kind::Number, min: Some(0.75), max: Some(1.75), step: Some(0.05), min_alpha: None, options: vec_new::<String>() }; }
+    let mut min_alpha: Option<f64> = None;
+    if i == 1 || i == 6 || i == 9 || i == 10 || i == 11 { min_alpha = Some(0.4); }
+    if i == 19 || i == 20 || i == 21 || i == 22 || i == 23 || i == 24 || i == 25 || i == 26 || i == 52 || i == 53 || i == 60 || i == 61 || i == 62 || i == 63 || i == 64 || i == 65 || i == 66 || i == 67 || i == 68 || i == 69 || i == 70 || i == 71 || i == 72 || i == 73 || i == 74 || i == 75 || i == 76 || i == 77 || i == 78 || i == 79 || i == 80 || i == 81 || i == 82 || i == 83 || i == 84 || i == 87 || i == 121 { min_alpha = Some(0.7); }
+    if i == 50 || i == 120 { min_alpha = Some(1.0); }
+    return Row { kind: Kind::Color, min: None, max: None, step: None, min_alpha: min_alpha, options: vec_new::<String>() };
+}
+
+// readValues' value. Hand: `(String, Value)` with `Value::Fonts(Vec<FontEntry>)`; a Vec inside a Vec element is not taken
+// at the entry (LMAPPLAN109-G1, the t2b shape of GAPFIX-15), so a font list is `font_count` rows of ThemeFile.font_refs
+// from `font_start`, and the payload rides next to `kind` (LMAPPLAN110-G3).
+pub enum ValKind { Text, Num, Fonts }
+pub struct Tok { key: String, kind: ValKind, text: String, num: f64, font_start: usize, font_count: usize }
+// ThemeFontFile.notice: absent, null or the font id in `notice_id` (an Option<String> field is refused at the entry, q3).
+pub enum Notice { Absent, Null, Id }
+pub struct FontFile { id: String, file: String, family: String, weight: f64, style: String, license: String, source: String, notice: Notice, notice_id: String }
+// One backgrounds row. `image` "" is null (a real image is a hash name, never empty); a file background has no source.
+pub struct AreaBg { area: Area, image: String, opacity: f64, fit: Fit, position: Pos, blur: f64, range: Option<Range> }
+// THEME_ICON_LICENSES (theme-catalog.ts:207).
+pub enum License { Mit, Isc, Apache2, Ofl11, Cc0, User, Own }
+// ThemeIconSource; `source` / `notice` "" are absent (both are non-empty when present).
+pub struct IconSource { license: License, source: String, notice: String }
+// ThemeParse<ThemeFile>: `status` with the record (LMAPVT-G1). `icons_file` "" is no icons (a pack name is never empty).
+pub struct ThemeFile {
+    status: Status, id: String, name: String, revision: f64, updated_at: String,
+    values: Vec<Tok>, light: Vec<Tok>, dark: Vec<Tok>, font_refs: Vec<FontEntry>, backgrounds: Vec<AreaBg>,
+    fonts: Vec<FontFile>, icons_file: String, icons_count: i64, icon_sources: Vec<IconSource>, warnings: Vec<String>
+}
+
+// A canonical array index key ("0", "17"; at most 4294967294) as its number, else -1.
+fn index_of(t: str) -> i64
+    ensures result >= -1
+{
+    let b: ref [u8] = str_bytes(t);
+    let n: usize = usize(len(b));
+    if n == 0 || n > 10 || (b[0] == 48 && n > 1) { return -1; }
+    let mut v: i64 = 0;
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(b)) && 0 <= v && v <= 9999999999
+        decreases n - i
+    {
+        let c: u8 = b[i];
+        if c < 48 || c > 57 || v > 999999999 { return -1; }
+        v = v * 10 + i64(c - 48);
+        i = i + 1;
+    }
+    if v > 4294967294 { return -1; }
+    return v;
+}
+
+// The decoded text of key record j (access::raw_span takes value records only; a key is kind 7). A plain key (no
+// backslash, tape slot 5 == 1) is copied once, as access::string_text_owned does for a string value.
+fn key_text(d: crate::json::JsonDocument, j: i64) -> String ! alloc {
+    if j < 0 || j >= len(d.tape) / 6 { return string_new(); }
+    let s: i64 = d.tape[6 * j + 1];
+    let e: i64 = d.tape[6 * j + 2];
+    if s < 0 || s > e || e > len(d.source) || e > 16777216 { return string_new(); }
+    let mut t: crate::jstr::Text = crate::jstr::Text::InternalInvariant(0);
+    if d.tape[6 * j + 5] == 1 { t = crate::jstr::string_text_plain_owned(d.source, s, e); }
+    else { t = crate::jstr::string_text_owned(d.source, s, e); }
+    match t {
+        crate::jstr::Text::Decoded(x) => { return str_into_string(move x); }
+        crate::jstr::Text::InternalInvariant(code) => { return string_new(); }
+    }
+}
+
+// Object.entries of object obj as JSON.parse builds it: a repeated key keeps its first place and takes the last value;
+// `order` lists the places with array index keys first (ascending), then the rest in place order.
+struct Members { keys: Vec<String>, vals: [i64], order: [i64] }
+
+fn members(d: crate::json::JsonDocument, obj: i64) -> Members ! alloc
+    requires crate::json::doc_members(d)
+    ensures len(result.keys) <= len(result.vals) && len(result.order) == len(result.keys)
+    ensures forall k in 0..len(result.order): 0 <= result.order[k] && result.order[k] < len(result.keys)
+{
+    let end: i64 = crate::access::members_end(d, obj);
+    if end < 0 { return Members { keys: vec_new::<String>(), vals: alloc(0, 0), order: alloc(0, 0) }; }
+    let mut n: i64 = 0;
+    let mut key: i64 = obj + 1;
+    while key < end
+        invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+        invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+        invariant crate::access::member_at(d, obj, key, end)
+        invariant 0 <= n && n < key - obj
+        decreases end - key
+    {
+        key = crate::access::member_next(d, obj, key, end);
+        n = n + 1;
+    }
+    let mut slot: HashMap<String, i64> = map_new::<String, i64>();
+    let mut keys: Vec<String> = vec_new::<String>();
+    let mut vals: [i64] = alloc(n, 0);
+    let mut used: i64 = 0;
+    key = obj + 1;
+    while key < end
+        invariant 0 <= obj && obj < key && key <= end && end <= len(d.tape) / 6
+        invariant end == d.tape[6 * obj + 3] && d.tape[6 * obj] == 6
+        invariant crate::access::member_at(d, obj, key, end)
+        invariant 0 <= used && used <= n && len(vals) == n && len(keys) == used
+        decreases end - key
+    {
+        let next: i64 = crate::access::member_next(d, obj, key, end);
+        let k: String = key_text(d, key);
+        let mut found: i64 = -1;
+        match map_get::<String, i64>(slot, k) {
+            Some(s) => { found = s; },
+            None => {},
+        }
+        if found >= 0 {
+            if found < used { vals[found] = key + 1; }
+        } else if used < n && len(slot) < 1099511627775 {
+            slot = map_insert::<String, i64>(move slot, string_from(k), used);
+            keys = vec_push::<String>(move keys, move k);
+            vals[used] = key + 1;
+            used = used + 1;
+        }
+        key = next;
+    }
+    let mut idx: [i64] = alloc(used, -1);
+    let mut q: i64 = 0;
+    while q < used
+        invariant 0 <= q && q <= used && len(idx) == used && len(keys) == used
+        decreases used - q
+    {
+        idx[q] = index_of(vec_get::<String>(keys, usize(q)));
+        q = q + 1;
+    }
+    let mut order: [i64] = alloc(used, 0);
+    let mut m: i64 = 0;
+    q = 0;
+    while q < used
+        invariant 0 <= m && m <= q && q <= used && len(order) == used && len(idx) == used
+        invariant forall k in 0..used: 0 <= order[k] && order[k] < used
+        decreases used - q
+    {
+        if idx[q] >= 0 {
+            let mut p: i64 = m;
+            while p > 0 && idx[order[p - 1]] > idx[q]
+                invariant 0 <= p && p <= m && m < used && len(order) == used && len(idx) == used
+                invariant forall k in 0..used: 0 <= order[k] && order[k] < used
+                decreases p
+            {
+                order[p] = order[p - 1];
+                p = p - 1;
+            }
+            order[p] = q;
+            m = m + 1;
+        }
+        q = q + 1;
+    }
+    q = 0;
+    while q < used
+        invariant 0 <= m && m <= used && 0 <= q && q <= used && len(order) == used && len(idx) == used
+        invariant forall k in 0..used: 0 <= order[k] && order[k] < used
+        decreases used - q
+    {
+        if idx[q] < 0 && m < used {
+            order[m] = q;
+            m = m + 1;
+        }
+        q = q + 1;
+    }
+    return Members { keys: move keys, vals: move vals, order: move order };
+}
+
+// A copy of t (a Vec element is lent to a Pruv `str` param, not to a catalog one, R-6d-3b).
+fn own_text(t: str) -> String ! alloc {
+    return string_from(t);
+}
+
+// `<kind><where>.<key>` (JS writes the dot for an empty key too).
+fn warn_key(inout warnings: Vec<String>, kind: str, where_: str, key: str) -> () ! alloc {
+    let mut w: String = string_with_capacity(48);
+    w = push_text(move w, kind);
+    w = push_text(move w, where_);
+    w = push_text(move w, ".");
+    w = push_text(move w, key);
+    if len(warnings) < 1099511627775 { warnings = vec_push::<String>(move warnings, move w); }
+}
+
+// KD-4: every code point past ASCII is a JS space (trim drops it at the ends; inside, check_font refuses it).
+fn plain_or_space(t: str) -> bool {
+    let b: ref [u8] = str_bytes(t);
+    let n: usize = usize(len(b));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(b))
+        decreases n - i
+    {
+        if b[i] >= 192 && space_width(t, i, false) == 0 { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// One font list element as checkFont sees it: its single key, that key's string value ("" for another type).
+fn font_item(d: crate::json::JsonDocument, e: i64) -> FontItem ! alloc
+    requires crate::json::doc_members(d)
+{
+    if !is_object(d, e) { return FontItem { key: FontKey::Other, name: string_new(), letters: false }; }
+    let ms: Members = members(d, e);
+    if len(ms.keys) != 1 { return FontItem { key: FontKey::Other, name: string_new(), letters: false }; }
+    let mut key: FontKey = FontKey::Other;
+    if string_eq(vec_get::<String>(ms.keys, 0), "local") { key = FontKey::Local; }
+    else if string_eq(vec_get::<String>(ms.keys, 0), "file") { key = FontKey::File; }
+    else { return FontItem { key: FontKey::Other, name: string_new(), letters: false }; }
+    let mut name: String = string_new();
+    match text_of(d, ms.vals[0]) {
+        Some(t) => { name = move t; },
+        None => {},
+    }
+    let letters: bool = plain_or_space(name);
+    return FontItem { key: key, name: move name, letters: letters };
+}
+
+// The first five elements of array arr (checkFont refuses more than fontListMax = 4 before it reads one).
+fn font_items(d: crate::json::JsonDocument, arr: i64) -> Vec<FontItem> ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    let mut out: Vec<FontItem> = vec_new::<FontItem>();
+    if arr < 0 || arr >= len(d.tape) / 6 || crate::access::kind(d, arr) != 5 { return move out; }
+    let stop: i64 = d.tape[6 * arr + 3];
+    let mut j: i64 = arr + 1;
+    while j < stop && len(out) < 5
+        invariant 0 < j && j <= len(d.tape) / 6
+        decreases len(d.tape) / 6 - j
+    {
+        out = vec_push::<FontItem>(move out, font_item(d, j));
+        j = d.tape[6 * j + 3];
+    }
+    return move out;
+}
+
+// readValues (:273-283). Font lists go to `refs`.
+fn read_values(d: crate::json::JsonDocument, raw: i64, per: bool, where_: str, font_ids: Vec<String>, inout warnings: Vec<String>, inout refs: Vec<FontEntry>) -> Vec<Tok> ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    let mut out: Vec<Tok> = vec_new::<Tok>();
+    if !is_object(d, raw) { return move out; }
+    let ms: Members = members(d, raw);
+    let n: i64 = len(ms.order);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ms.order) && len(ms.order) == len(ms.keys) && len(ms.keys) <= len(ms.vals)
+        invariant forall k in 0..len(ms.order): 0 <= ms.order[k] && ms.order[k] < len(ms.keys)
+        decreases n - i
+    {
+        let q: i64 = ms.order[i];
+        let mut at: i64 = -1;
+        match theme_token(vec_get::<String>(ms.keys, usize(q))) {
+            Some(t) => { if t <= 141 && token_per(t) == per { at = i64(t); } },
+            None => {},
+        }
+        if at < 0 {
+            warn_key(inout warnings, "unknown-key:", where_, vec_get::<String>(ms.keys, usize(q)));
+        } else {
+            let v: i64 = ms.vals[q];
+            let k: i64 = crate::access::kind(d, v);
+            let mut val: Val = Val::Other;
+            let mut text: String = string_new();
+            let mut num: f64 = 0.0;
+            let mut items: Vec<FontItem> = vec_new::<FontItem>();
+            if k == 4 {
+                match text_of(d, v) { Some(t) => { val = Val::Text; text = move t; }, None => {}, }
+            } else if k == 3 {
+                match num_at(d, v) { Some(x) => { val = Val::Num; num = x; }, None => {}, }
+            } else if k == 5 {
+                val = Val::List;
+                items = font_items(d, v);
+            }
+            let row: Row = token_row(usize(at));
+            let rk: Kind = row.kind;
+            let mut c: Check = check_theme_value(row, val, text, num, items, font_ids);
+            match c.reject {
+                Some(r) => { warn_key(inout warnings, "bad-value:", where_, vec_get::<String>(ms.keys, usize(q))); },
+                None => {
+                    let key: String = own_text(vec_get::<String>(ms.keys, usize(q)));
+                    if rk == Kind::Font {
+                        let start: usize = usize(len(refs));
+                        let m: usize = usize(len(c.fonts));
+                        let mut f: usize = 0;
+                        while f < m
+                            invariant f <= m && m == usize(len(c.fonts))
+                            decreases m - f
+                        {
+                            if len(refs) < 1099511627775 {
+                                refs = vec_push::<FontEntry>(move refs, FontEntry { kind: vec_get::<FontEntry>(c.fonts, f).kind, name: own_text(vec_get::<FontEntry>(c.fonts, f).name) });
+                            }
+                            f = f + 1;
+                        }
+                        if len(out) < 1099511627775 { out = vec_push::<Tok>(move out, Tok { key: move key, kind: ValKind::Fonts, text: string_new(), num: 0.0, font_start: start, font_count: m }); }
+                    } else if rk == Kind::Length || rk == Kind::Number {
+                        if len(out) < 1099511627775 { out = vec_push::<Tok>(move out, Tok { key: move key, kind: ValKind::Num, text: string_new(), num: c.num, font_start: 0, font_count: 0 }); }
+                    } else {
+                        let t: String = move c.text;
+                        c.text = string_new();
+                        if len(out) < 1099511627775 { out = vec_push::<Tok>(move out, Tok { key: move key, kind: ValKind::Text, text: move t, num: 0.0, font_start: 0, font_count: 0 }); }
+                    }
+                },
+            }
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+// `text.slice(0, cap)` (UTF-16 units; KD-3).
+fn cut(take t: String, cap: usize) -> String ! alloc
+    requires cap <= 1000000
+{
+    let at: usize = units_prefix(t, cap);
+    return string_truncate(move t, i64(at));
+}
+
+// One fonts row (:313-318), pushed; false when its asset reference cannot be trusted. (An Option of a record holding
+// Strings is not a call result the caller can push, LMAPVT-G6.)
+fn read_font(d: crate::json::JsonDocument, id: str, item: i64, inout fonts: Vec<FontFile>) -> bool ! alloc
+    requires crate::json::doc_members(d)
+{
+    if !is_font_id(id) || !is_object(d, item) { return false; }
+    let mut file: String = string_new();
+    match text_of(d, crate::access::field(d, item, "file")) {
+        Some(t) => { if !is_font_name(t) { return false; } file = move t; },
+        None => { return false; },
+    }
+    let mut notice: Notice = Notice::Absent;
+    let mut notice_id: String = string_new();
+    let at: i64 = crate::access::field(d, item, "notice");
+    if at >= 0 {
+        if crate::access::kind(d, at) == 0 {
+            notice = Notice::Null;
+        } else {
+            match text_of(d, at) {
+                Some(t) => { if !is_font_id(t) { return false; } notice = Notice::Id; notice_id = move t; },
+                None => { return false; },
+            }
+        }
+    }
+    let mut family: String = string_new();
+    let fa: i64 = crate::access::field(d, item, "family");
+    if fa < 0 {
+        family = string_from(id);
+    } else {
+        match text_of(d, fa) { Some(t) => { family = move t; }, None => { return false; }, }
+    }
+    let mut weight: f64 = 0.0;
+    match num_at(d, crate::access::field(d, item, "weight")) { Some(x) => { weight = x; }, None => { return false; }, }
+    let mut style: String = string_new();
+    match text_of(d, crate::access::field(d, item, "style")) { Some(t) => { style = move t; }, None => { return false; }, }
+    let mut license: String = string_new();
+    match text_of(d, crate::access::field(d, item, "license")) { Some(t) => { license = move t; }, None => { return false; }, }
+    let mut source: String = string_new();
+    match text_of(d, crate::access::field(d, item, "source")) { Some(t) => { source = move t; }, None => { return false; }, }
+    if len(fonts) < 1099511627775 {
+        fonts = vec_push::<FontFile>(move fonts, FontFile { id: string_from(id), file: move file, family: cut(move family, 120), weight: weight,
+            style: cut(move style, 20), license: cut(move license, 40), source: cut(move source, 512), notice: notice, notice_id: move notice_id });
+    }
+    return true;
+}
+
+// readFonts (:309-323). False: the whole file is load-failed.
+fn read_fonts(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>, inout fonts: Vec<FontFile>) -> bool ! alloc
+    requires crate::json::doc_members(d)
+{
+    if raw < 0 { return true; }
+    if !is_object(d, raw) { warn(inout warnings, "fonts", ""); return false; }
+    let ms: Members = members(d, raw);
+    let n: i64 = len(ms.order);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ms.order) && len(ms.order) == len(ms.keys) && len(ms.keys) <= len(ms.vals)
+        invariant forall k in 0..len(ms.order): 0 <= ms.order[k] && ms.order[k] < len(ms.keys)
+        decreases n - i
+    {
+        let q: i64 = ms.order[i];
+        let good: bool = read_font(d, vec_get::<String>(ms.keys, usize(q)), ms.vals[q], inout fonts);
+        if !good {
+            warn_key(inout warnings, "bad-value:", "fonts", vec_get::<String>(ms.keys, usize(q)));
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// `^[0-9a-f]{16}\.json$` (isIconPackName) / `\.txt$` (isIconNoticeName), icon-pack.ts:28-29.
+fn icon_name(v: str, pack: bool) -> bool {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    if n < 18 || b[16] != 46 { return false; }
+    let mut i: usize = 0;
+    while i < 16
+        invariant i <= 16 && 16 < n && n == usize(len(b))
+        decreases 16 - i
+    {
+        if !lower_hex(u8(b[i])) { return false; }
+        i = i + 1;
+    }
+    if pack { return ext_is(b, "json"); }
+    return ext_is(b, "txt");
+}
+
+// isIconLicense (icon-pack.ts:31).
+fn license_of(d: crate::json::JsonDocument, id: i64) -> Option<License> ! alloc {
+    match text_of(d, id) {
+        Some(t) => {
+            if string_eq(t, "MIT") { return Some(License::Mit); }
+            if string_eq(t, "ISC") { return Some(License::Isc); }
+            if string_eq(t, "Apache-2.0") { return Some(License::Apache2); }
+            if string_eq(t, "OFL-1.1") { return Some(License::Ofl11); }
+            if string_eq(t, "CC0-1.0") { return Some(License::Cc0); }
+            if string_eq(t, "user") { return Some(License::User); }
+            if string_eq(t, "own") { return Some(License::Own); }
+            return None;
+        },
+        None => { return None; },
+    }
+}
+
+// /[\u0000-\u001f\u007f]/.
+fn has_control(t: str) -> bool {
+    let b: ref [u8] = str_bytes(t);
+    let n: usize = usize(len(b));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(b))
+        decreases n - i
+    {
+        if b[i] < 32 || b[i] == 127 { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// checkIconSource (icon-pack.ts:154-163), pushed; false for null.
+fn check_icon_source(d: crate::json::JsonDocument, e: i64, inout sources: Vec<IconSource>) -> bool ! alloc
+    requires crate::json::doc_members(d)
+{
+    if !is_object(d, e) { return false; }
+    let mut license: License = License::Mit;
+    match license_of(d, crate::access::field(d, e, "license")) { Some(l) => { license = l; }, None => { return false; }, }
+    let mut source: String = string_new();
+    let s: i64 = crate::access::field(d, e, "source");
+    if s >= 0 {
+        match text_of(d, s) {
+            Some(t) => {
+                if len(t) == 0 || units_over(t, 0, usize(len(t)), 300) || has_control(t) { return false; }
+                source = move t;
+            },
+            None => { return false; },
+        }
+    }
+    let mut notice: String = string_new();
+    let at: i64 = crate::access::field(d, e, "notice");
+    if at >= 0 {
+        match text_of(d, at) {
+            Some(t) => { if !icon_name(t, false) { return false; } notice = move t; },
+            None => { return false; },
+        }
+    }
+    if len(sources) < 1099511627775 {
+        sources = vec_push::<IconSource>(move sources, IconSource { license: license, source: move source, notice: move notice });
+    }
+    return true;
+}
+
+// An integer 1..=ICON_NAMES.length (153).
+fn icon_count(d: crate::json::JsonDocument, id: i64) -> i64
+    ensures -1 <= result && result <= 153
+{
+    match num_at(d, id) {
+        Some(x) => {
+            if !integer(x) || x < 1.0 || x > 153.0 { return -1; }
+            let mut c: i64 = 1;
+            while f64(c) < x && c < 153
+                invariant 1 <= c && c <= 153
+                decreases 153 - c
+            { c = c + 1; }
+            return c;
+        },
+        None => { return -1; },
+    }
+}
+
+// readIconsRef (:326-334); `file` "" when absent or refused (an inout String is refused, so the three ride in a record).
+struct Icons { file: String, count: i64, sources: Vec<IconSource> }
+
+fn no_icons() -> Icons ! alloc {
+    return Icons { file: string_new(), count: 0, sources: vec_new::<IconSource>() };
+}
+
+fn read_icons_ref(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>) -> Icons ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    if raw < 0 { return no_icons(); }
+    let mut ok: bool = is_object(d, raw);
+    let mut list: Vec<IconSource> = vec_new::<IconSource>();
+    let mut name: String = string_new();
+    let mut c: i64 = -1;
+    if ok {
+        let s: i64 = crate::access::field(d, raw, "sources");
+        if s < 0 || s >= len(d.tape) / 6 || crate::access::kind(d, s) != 5 {
+            ok = false;
+        } else {
+            let stop: i64 = d.tape[6 * s + 3];
+            let mut j: i64 = s + 1;
+            let mut n: i64 = 0;
+            while j < stop && ok
+                invariant 0 < j && j <= len(d.tape) / 6 && 0 <= n && n <= 154 && (ok ==> n <= 153)
+                decreases len(d.tape) / 6 - j
+            {
+                n = n + 1;
+                if n > 153 {
+                    ok = false;
+                } else {
+                    let good: bool = check_icon_source(d, j, inout list);
+                    if !good { ok = false; }
+                }
+                j = d.tape[6 * j + 3];
+            }
+            if n == 0 { ok = false; }
+        }
+        match text_of(d, crate::access::field(d, raw, "file")) {
+            Some(t) => { if icon_name(t, true) { name = move t; } else { ok = false; } },
+            None => { ok = false; },
+        }
+        c = icon_count(d, crate::access::field(d, raw, "count"));
+        if c < 1 { ok = false; }
+    }
+    if !ok { warn(inout warnings, "icons", ""); return no_icons(); }
+    return Icons { file: move name, count: c, sources: move list };
+}
+
+// THEME_BG_AREAS (theme-catalog.ts:130).
+fn area_of(key: str) -> Option<Area> {
+    if string_eq(key, "window") { return Some(Area::Window); }
+    if string_eq(key, "sidebar") { return Some(Area::Sidebar); }
+    if string_eq(key, "chat") { return Some(Area::Chat); }
+    if string_eq(key, "panel") { return Some(Area::Panel); }
+    return None;
+}
+
+// The restore value of a moved-out Option<String> field (a restore must be a call or a move).
+fn no_text() -> Option<String> { return None; }
+
+// The backgrounds table, in Object.entries order.
+fn read_backgrounds(d: crate::json::JsonDocument, raw: i64, inout warnings: Vec<String>) -> Vec<AreaBg> ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    let mut out: Vec<AreaBg> = vec_new::<AreaBg>();
+    if !is_object(d, raw) { return move out; }
+    let ms: Members = members(d, raw);
+    let n: i64 = len(ms.order);
+    let mut i: i64 = 0;
+    while i < n
+        invariant 0 <= i && i <= n && n == len(ms.order) && len(ms.order) == len(ms.keys) && len(ms.keys) <= len(ms.vals)
+        invariant forall k in 0..len(ms.order): 0 <= ms.order[k] && ms.order[k] < len(ms.keys)
+        decreases n - i
+    {
+        let q: i64 = ms.order[i];
+        match area_of(vec_get::<String>(ms.keys, usize(q))) {
+            None => { warn_key(inout warnings, "unknown-key:", "backgrounds", vec_get::<String>(ms.keys, usize(q))); },
+            Some(area) => {
+                let mut where_: String = string_with_capacity(24);
+                where_ = push_text(move where_, "backgrounds.");
+                where_ = push_text(move where_, vec_get::<String>(ms.keys, usize(q)));
+                let got: Option<Background> = read_background(d, ms.vals[q], area, inout warnings, where_);
+                match got {
+                    Some(b) => {
+                        let mut whole: Background = move b;
+                        let bg: Bg = whole.bg;
+                        let image: Option<String> = move whole.image;
+                        whole.image = no_text();
+                        let mut name: String = string_new();
+                        match image { Some(t) => { name = move t; }, None => {}, }
+                        if len(out) < 1099511627775 {
+                            out = vec_push::<AreaBg>(move out, AreaBg { area: area, image: move name, opacity: bg.opacity, fit: bg.fit,
+                                position: bg.position, blur: bg.blur, range: whole.range });
+                        }
+                    },
+                    None => {},
+                }
+            },
+        }
+        i = i + 1;
+    }
+    return move out;
+}
+
+fn theme_file(status: Status) -> ThemeFile ! alloc {
+    return ThemeFile { status: status, id: string_new(), name: string_new(), revision: 0.0, updated_at: string_new(),
+        values: vec_new::<Tok>(), light: vec_new::<Tok>(), dark: vec_new::<Tok>(), font_refs: vec_new::<FontEntry>(),
+        backgrounds: vec_new::<AreaBg>(), fonts: vec_new::<FontFile>(), icons_file: string_new(), icons_count: 0,
+        icon_sources: vec_new::<IconSource>(), warnings: vec_new::<String>() };
+}
+
+// parseThemeFile (:337-367) on the file bytes. `expected_id` "" is absent (TS `expectedId &&`).
+pub fn parse_theme_file(input: [u8], expected_id: str) -> ThemeFile ! alloc {
+    match crate::parse::parse_json(input) {
+        crate::json::JsonParse::Failed(e) => { return theme_file(Status::LoadFailed); },
+        crate::json::JsonParse::Parsed(d) => {
+            let mut version: f64 = 0.0;
+            match version_of(d, 0) {
+                Some(v) => { version = v; },
+                None => { return theme_file(Status::LoadFailed); },
+            }
+            if crate::access::string_is(d, crate::access::field(d, 0, "format"), "lair-theme") != 1 { return theme_file(Status::LoadFailed); }
+            if version > 1.0 { return theme_file(Status::FormatNewer); }
+            if !upgrade(version) { return theme_file(Status::LoadFailed); }
+            let mut id: String = string_new();
+            match text_of(d, crate::access::field(d, 0, "id")) {
+                Some(t) => { if !is_theme_id(t) { return theme_file(Status::LoadFailed); } id = move t; },
+                None => { return theme_file(Status::LoadFailed); },
+            }
+            if len(expected_id) > 0 && !string_eq(id, expected_id) { return theme_file(Status::LoadFailed); }
+            let mut name: String = string_new();
+            match text_of(d, crate::access::field(d, 0, "name")) {
+                Some(t) => {
+                    match clean_theme_name(t) {
+                        Some(c) => { name = move c; },
+                        None => { return theme_file(Status::LoadFailed); },
+                    }
+                },
+                None => { return theme_file(Status::LoadFailed); },
+            }
+            let mut revision: f64 = 0.0;
+            match num_at(d, crate::access::field(d, 0, "revision")) {
+                Some(r) => { if !integer(r) || r < 0.0 { return theme_file(Status::LoadFailed); } revision = r; },
+                None => { return theme_file(Status::LoadFailed); },
+            }
+            let mut warnings: Vec<String> = vec_new::<String>();
+            let mut fonts: Vec<FontFile> = vec_new::<FontFile>();
+            let read: bool = read_fonts(d, crate::access::field(d, 0, "fonts"), inout warnings, inout fonts);
+            if !read { return theme_file(Status::LoadFailed); }
+            let mut font_ids: Vec<String> = vec_new::<String>();
+            let nf: usize = usize(len(fonts));
+            let mut f: usize = 0;
+            while f < nf
+                invariant f <= nf && nf == usize(len(fonts))
+                decreases nf - f
+            {
+                if len(font_ids) < 1099511627775 { font_ids = vec_push::<String>(move font_ids, own_text(vec_get::<FontFile>(fonts, f).id)); }
+                f = f + 1;
+            }
+            let backgrounds: Vec<AreaBg> = read_backgrounds(d, crate::access::field(d, 0, "backgrounds"), inout warnings);
+            let mut updated_at: String = string_new();
+            match text_of(d, crate::access::field(d, 0, "updatedAt")) { Some(t) => { updated_at = move t; }, None => {}, }
+            let mut refs: Vec<FontEntry> = vec_new::<FontEntry>();
+            let values: Vec<Tok> = read_values(d, crate::access::field(d, 0, "values"), false, "values", font_ids, inout warnings, inout refs);
+            let light: Vec<Tok> = read_values(d, crate::access::field(d, 0, "light"), true, "light", font_ids, inout warnings, inout refs);
+            let dark: Vec<Tok> = read_values(d, crate::access::field(d, 0, "dark"), true, "dark", font_ids, inout warnings, inout refs);
+            let mut icons: Icons = read_icons_ref(d, crate::access::field(d, 0, "icons"), inout warnings);
+            let icons_file: String = move icons.file;
+            icons.file = string_new();
+            let icon_sources: Vec<IconSource> = move icons.sources;
+            icons.sources = vec_new::<IconSource>();
+            return ThemeFile { status: Status::Ready, id: move id, name: move name, revision: revision, updated_at: move updated_at,
+                values: move values, light: move light, dark: move dark, font_refs: move refs, backgrounds: move backgrounds,
+                fonts: move fonts, icons_file: move icons_file, icons_count: icons.count, icon_sources: move icon_sources, warnings: move warnings };
+        },
+    }
+}
