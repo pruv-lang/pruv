@@ -1,0 +1,4 @@
+// GAPFIX15-2 audit: a user generic's f64 argument is no stored f64.
+pub struct G<T> { val: bool }
+pub struct R { x: G<f64>, s: str }
+pub fn f(v: Vec<R>) -> i64 { return 0; }

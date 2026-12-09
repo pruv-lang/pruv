@@ -1,0 +1,9 @@
+// GAPFIX15-1 (LMAPVO-G4): `len("lit")` is a compile-time byte count: no `! alloc`, no String on rs/rust.
+fn prefix_len() -> i64 { return len("소유자 · "); }
+fn room(n: i64) -> i64 requires 0 <= n && n < 1000 { return len("ab") + n; }
+pub fn run(n: i64) -> i64 requires 0 <= n && n < 1000 {
+  let a: i64 = prefix_len();
+  let b: i64 = room(n);
+  let c: str = "after";
+  return a * 1000 + b * 10 + len(c);
+}

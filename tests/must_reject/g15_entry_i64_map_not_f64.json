@@ -1,0 +1,1 @@
+{"stage": "type", "code": "entry_signature", "line": 3, "col": 5, "message": "host entry crate::f cannot have the type HashMap<i64, crate::R> in parameter m"}

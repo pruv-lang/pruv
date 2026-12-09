@@ -201,7 +201,7 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
     }
     // a direct record field that owns storage puts the record on the native path; its value-only record siblings
     // then share that layout (no earlier ABI to keep), while a record with only value-only ones keeps its old ABI
-    let direct = |f: &crate::ast::FieldDecl, path: &mut HashSet<String>| entry_fields
+    let direct = |f: &crate::ast::FieldDecl, path: &mut HashSet<String>| (entry_fields || forms == FieldForms::Elements)
         && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(child))
             if child.fields.iter().all(|field| !matches!(tt.decl(&field.ty), Some(TypeDecl::Struct(_)))))
         && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some();

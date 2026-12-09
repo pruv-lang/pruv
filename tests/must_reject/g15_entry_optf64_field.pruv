@@ -1,0 +1,3 @@
+// GAPFIX15-2 (LMAPPLAN110-G3 b): the refusal names the Option<f64> field, not the Option<String> sibling.
+pub struct Entry { key: String, text: Option<String>, num: Option<f64>, fonts: Vec<String> }
+pub fn n_entries(patch: Vec<Entry>) -> usize ! alloc { return 0; }

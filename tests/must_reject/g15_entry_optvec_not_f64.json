@@ -1,0 +1,1 @@
+{"stage": "type", "code": "entry_signature", "line": 3, "col": 5, "message": "host entry crate::f cannot have the type crate::R in parameter r: it holds an Option with an owned String, array or Vec payload"}
