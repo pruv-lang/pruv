@@ -1098,7 +1098,7 @@ fn abi_c_type(tt: &TypeTable, ty: &str) -> String {
     match ty {
         "bool" | "u8" => "uint8_t", "i8" => "int8_t", "u16" => "uint16_t", "i16" => "int16_t",
         "u32" => "uint32_t", "i32" => "int32_t", "u64" | "usize" => "uint64_t",
-        "i64" | "isize" => "int64_t", _ => "pruv_owned_v1",
+        "i64" | "isize" => "int64_t", "f64" => "double", _ => "pruv_owned_v1",
     }.into()
 }
 

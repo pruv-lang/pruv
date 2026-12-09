@@ -1,0 +1,15 @@
+// GAPFIX-16 (LMAPPLAN109-G2): `-> Option<Pk>` where Pk { account: Option<String>, switched: Option<Sw> } and
+// Sw { from: Option<String>, credit: bool } (hand Rust `fn pick(n: i64) -> Option<Pk>`), both back ends.
+pub struct Sw { from: Option<String>, credit: bool }
+pub struct Pk { account: Option<String>, switched: Option<Sw> }
+
+pub fn pick(n: i64) -> Option<Pk> ! alloc {
+  if n == 0 { return None::<Pk>; }
+  if n == 1 {
+    return Some::<Pk>(Pk { account: Some::<String>(string_from("acc")), switched: Some::<Sw>(Sw { from: Some::<String>(string_from("old")), credit: true }) });
+  }
+  if n == 2 {
+    return Some::<Pk>(Pk { account: None::<String>, switched: Some::<Sw>(Sw { from: None::<String>, credit: false }) });
+  }
+  return Some::<Pk>(Pk { account: Some::<String>(string_from("z")), switched: None::<Sw> });
+}

@@ -3401,7 +3401,7 @@ impl Checker {
                             f.line,
                             f.col,
                             "foreign_owned_type",
-                            format!("field {} cannot have the collection type {}", f.name, tn(&ft)),
+                            format!("field {} cannot have the collection type {}{}", f.name, tn(&ft), self.collection_cause(&ft)),
                             "only non-generic declarations may have Vec<i64>, Vec<bool> or String fields",
                         ));
                     }
@@ -3732,6 +3732,19 @@ impl Checker {
                 }))
     }
 
+    /// GAPFIX-16 (LMAPPLAN108-G1 `Option<E>` half): a plain non-generic, non-recursive enum whose payload fields are
+    /// owned-aggregate fields (`String`, ..) or plain values; like R-6e-31g it is an Option payload only directly.
+    fn plain_owned_enum(&self, ty: &GType) -> bool {
+        ty.owner.is_none() && ty.args.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
+            && matches!(self.decls.get(&ty.name), Some(TypeDecl::Enum(d)) if d.tparams.is_empty()
+                && d.variants.iter().flat_map(|v| &v.fields).all(|f| {
+                    let t = GType::from_key(&f.ty);
+                    !f.borrowed && (crate::gtype::key_is_owned_field(&f.ty, &self.tt)
+                        || !t.contains_collection() && !t.is_array() && t != strt() && !t.has_owned_value()
+                            && dependencies(&t).iter().all(|n| !self.extended.contains(n)))
+                }))
+    }
+
     fn record_map_field(&self, ty: &GType) -> bool {
         let Some(value) = ty.string_record_map_value() else { return false };
         matches!(self.decls.get(&value.name), Some(TypeDecl::Struct(d))
@@ -3870,7 +3883,7 @@ impl Checker {
         let next = if matches!(inside, Some("coll" | "coll_nested")) { "coll_nested" } else { "arg" };
         for a in &ty.args {
             // R-6e-31g: an Option payload may be a plain collection struct (owned fields only, no views)
-            if ty.name == "option" && inside.is_none() && self.plain_collection_struct(a) {
+            if ty.name == "option" && inside.is_none() && (self.plain_collection_struct(a) || self.plain_owned_enum(a)) {
                 continue;
             }
             self.ext_misuse(line, col, a, Some(next))?;
@@ -3903,7 +3916,7 @@ impl Checker {
                     && crate::llvmgen::host_record(&self.tt, d.name()).is_none()
                     && !crate::gtype::key_is_owned_field(&fd.ty, &self.tt) && !self.state_collection(&ft)
                 {
-                    return Err(terr(fd.line, fd.col, "foreign_owned_type", format!("field {} cannot have the collection type {}", fd.name, tn(&ft)), ""));
+                    return Err(terr(fd.line, fd.col, "foreign_owned_type", format!("field {} cannot have the collection type {}{}", fd.name, tn(&ft), self.collection_cause(&ft)), ""));
                 }
                 let entry_enum_option = crate::llvmgen::host_option_payload(&fd.ty)
                     .is_some_and(|t| crate::llvmgen::host_enum(&self.tt, t).is_some())
@@ -4069,17 +4082,39 @@ impl Checker {
         if self.type_sccs.iter().any(|s| s.contains(&ty.name)) {
             return "it is recursive".to_string();
         }
-        let view = self.decls.get(&ty.name).and_then(|d| decl_fields(d).into_iter().find(|(_, fd)| {
-            let ft = GType::from_key(&fd.ty);
-            (ft.is_array() || ft == strt()) && !matches!(fd.ty.as_str(), "array" | "array_u8" | "array_u16")
-        }).map(|(v, fd)| format!("field {} is the view type {}", field_label(&tn(ty), v, &fd.name), tn(&GType::from_key(&fd.ty)))));
-        if let Some(v) = view {
+        // GAPFIX-16: f64 fields are element fields now (native layout); the view field may sit in a nested record
+        if let Some(v) = self.view_field_path(ty, &mut HashSet::new()) {
             return v;
         }
-        if let Some(p) = self.f64_field_path(ty, &mut HashSet::new()) {
-            return format!("field {p} holds an f64, which a Vec element record cannot hold yet (LMAPPLAN103-G1)");
-        }
         "it is recursive or holds an array/str".to_string()
+    }
+
+    /// GAPFIX-16: the first field, at any depth of record or enum payload fields, whose type is a view an element
+    /// record cannot own (`str`, `[bool]`, ..), as `field Decl.field is the view type T`.
+    fn view_field_path(&self, ty: &GType, seen: &mut HashSet<String>) -> Option<String> {
+        if !ty.is_user_type() || !seen.insert(ty.name.clone()) {
+            return None;
+        }
+        decl_fields(self.decls.get(&ty.name)?).into_iter().find_map(|(v, fd)| {
+            let ft = GType::from_key(&fd.ty);
+            if (ft.is_array() || ft == strt()) && !matches!(fd.ty.as_str(), "array" | "array_u8" | "array_u16") {
+                Some(format!("field {} is the view type {}", field_label(&tn(ty), v, &fd.name), tn(&ft)))
+            } else {
+                self.view_field_path(&ft, seen)
+            }
+        })
+    }
+
+    /// GAPFIX15-S2 (GAPFIX-16): the cause a `Vec<R>` / `VecDeque<R>` field is refused, when its element record has one
+    /// that `element_refusal` names (recursion, a view field, f64), as `: element R: <cause>`; empty otherwise.
+    fn collection_cause(&self, ft: &GType) -> String {
+        match (ft.name.as_str(), ft.args.as_slice()) {
+            ("vec" | "vecdeque", [e]) if e.is_user_type() && e.args.is_empty() => {
+                let cause = self.element_refusal(e);
+                if cause == "it is recursive or holds an array/str" { String::new() } else { format!(": element {}: {cause}", tn(e)) }
+            }
+            _ => String::new(),
+        }
     }
 
     /// GAPFIX15-2: every owned-payload Option key reachable from `ty` is an `Option<String>` (the shape a native host
@@ -4213,13 +4248,16 @@ impl Checker {
             // R-6f-17: a host map's value was vetted by host_map (record fields included)
             let native_record = |ty: &str| crate::llvmgen::host_record_result(&self.tt, ty).is_some()
                 || crate::llvmgen::host_vec_struct(&self.tt, ty).is_some_and(crate::llvmgen::expanded_host_record);
+            // GAPFIX-16 (LMAPPLAN109-G2): an `Option<R>` result of a native owning record (GAPFIX-7b out form), with the
+            // record's own nested Option fields laid out natively like `-> R`
+            let native_option_result = crate::llvmgen::owning_record_option(&self.tt, &f.ret);
             let owned_option = f.params.iter().enumerate()
                 .filter(|(j, p)| !self.struct_decl(&p.ty).is_some_and(|s| s.sealed) && !state_first(*j, p) && !native_record(&p.ty) && !u16_option(p) && !(p.mode_pos.is_none() && !p.take && host_map(&p.ty)))
                 .map(|(_, p)| (format!("parameter {}", p.name), p.ty.as_str()))
                 .chain(std::iter::once(("the result".to_string(), f.ret.as_str()))
-                    .filter(|_| !string_result && !native_record(&f.ret) && !self.is_result_record(record) && !host_map(&f.ret)))
+                    .filter(|_| !string_result && !native_record(&f.ret) && !native_option_result && !self.is_result_record(record) && !host_map(&f.ret)))
                 // R-6f-16: a result record's own `Option<String>` fields are allowed; its other fields are still checked
-                .chain(self.decls.get(&record.name).filter(|_| !string_result && !native_record(&f.ret) && self.is_result_record(record))
+                .chain(self.decls.get(&record.name).filter(|_| !string_result && !native_record(&f.ret) && !native_option_result && self.is_result_record(record))
                     .into_iter().flat_map(|d| decl_fields(d)).map(|(_, fd)| fd.ty.as_str())
                     .filter(|k| *k != "option<string>").map(|k| ("the result".to_string(), k)))
                 .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
@@ -4661,6 +4699,8 @@ impl Checker {
         let aggregates = self.decls.keys().filter(|n| {
             let ty = GType::from_key(n);
             self.owned_aggregate(&ty) || self.recursive_vec_element(&ty) || self.plain_collection_struct(&ty)
+                // GAPFIX-16: `Some(e)` of a plain owned enum moves it (a later use is a use after move)
+                || self.is_extended(&ty) && self.plain_owned_enum(&ty)
                 || host && f.params.iter().any(|p| p.ty == **n) && (crate::llvmgen::host_enum(&self.tt,n).is_some() || crate::llvmgen::host_tuple(&self.tt,n).is_some())
         }).cloned().collect();
         // R-6e-31g: an Option over an owned aggregate or plain collection struct is an owned local too (an alias
@@ -4669,7 +4709,7 @@ impl Checker {
         let opts: Vec<String> = aggregates.iter()
             .filter(|n| { let t = GType::from_key(n);
                 // a Copy record (no extended field, e.g. only `[i64; 2]`) stays a plain value inside the option
-                self.is_extended(&t) && (self.owned_aggregate(&t) || self.plain_collection_struct(&t)) })
+                self.is_extended(&t) && (self.owned_aggregate(&t) || self.plain_collection_struct(&t) || self.plain_owned_enum(&t)) })
             .map(|n| mk_option(GType::from_key(n)).to_key()).collect();
         aggregates.extend(opts);
         if self.entry_owned_sum {

@@ -1,1 +1,0 @@
-{"stage": "type", "code": "entry_signature", "line": 3, "col": 5, "message": "host entry crate::coerce cannot have the type crate::Coerced in the result: field crate::Coerced::Num.n: f64 holds an f64, which a host entry record or enum cannot hold yet (LMAPPLAN103-G1)"}

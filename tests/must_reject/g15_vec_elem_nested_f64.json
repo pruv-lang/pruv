@@ -1,1 +1,0 @@
-{"stage": "type", "code": "foreign_owned_type", "line": 4, "col": 5, "message": "crate::C cannot be a Vec or HashMap element: field crate::W.used: f64 holds an f64, which a Vec element record cannot hold yet (LMAPPLAN103-G1)"}

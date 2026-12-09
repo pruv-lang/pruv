@@ -1,0 +1,6 @@
+// GAPFIX-16 audit: a Vec field whose element record holds f64 (accepted) and a nested record with a str view field;
+// the refusal names the nested view field, not the f64 field.
+pub struct V { text: str }
+pub struct E { n: f64, v: V }
+pub struct R { es: Vec<E> }
+pub fn run() -> i64 { return 0; }

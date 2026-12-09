@@ -1,0 +1,16 @@
+// GAPFIX15-T1: HashMap<String, Peer> with a nested record value (Pruv side). The LLVM back end has no record map
+// values yet (unsupported_type), so this test runs on the Rust back end.
+pub struct Actor { key: String, rank: i64 }
+pub struct Peer { id: String, actor: Actor }
+fn peer(id: str, key: str, rank: i64) -> Peer ! alloc {
+  return Peer { id: string_from(id), actor: Actor { key: string_from(key), rank: rank } };
+}
+pub fn run() -> i64 ! alloc {
+  let mut m: HashMap<String, Peer> = map_new::<String, Peer>();
+  m = map_insert::<String, Peer>(move m, string_from("x"), peer("x", "kx", 5));
+  m = map_insert::<String, Peer>(move m, string_from("y"), peer("y", "kyy", 6));
+  let mut r: i64 = 0;
+  match map_get::<String, Peer>(m, "y") { Some(q) => { if 0 <= q.actor.rank && q.actor.rank <= 9 && len(q.actor.key) <= 9 { r = q.actor.rank * 10 + len(q.actor.key); } }, None => {} }
+  match map_get::<String, Peer>(m, "z") { Some(q) => { r = 0; }, None => {} }
+  return r;
+}

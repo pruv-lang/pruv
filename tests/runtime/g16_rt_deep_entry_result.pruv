@@ -1,0 +1,10 @@
+// GAPFIX15-T1 (GAPFIX-16): a two-level nested entry result and parameter (was must_reject r6p_21_deep_entry).
+pub struct Inner { name: String, n: i64 }
+pub struct Middle { child: Inner, flag: bool }
+pub struct Outer { child: Middle, tail: String }
+pub fn make() -> Outer ! alloc {
+    return Outer { child: Middle { child: Inner { name: string_from("abc"), n: 7 }, flag: true }, tail: string_from("t") };
+}
+pub fn total(o: Outer) -> i64 requires len(o.child.child.name) <= 100 && len(o.tail) <= 100 && 0 <= o.child.child.n && o.child.child.n <= 100 {
+    return len(o.child.child.name) + len(o.tail) + o.child.child.n;
+}

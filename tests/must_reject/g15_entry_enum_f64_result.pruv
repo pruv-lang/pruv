@@ -1,3 +1,0 @@
-// GAPFIX15-2 (LMAPPLAN110-G3 a): an entry result enum refused for its f64 payload names that payload field.
-pub enum Coerced { Num(n: f64), Text(t: String), Keep }
-pub fn coerce(v: i64) -> Coerced ! alloc { return Coerced::Keep; }

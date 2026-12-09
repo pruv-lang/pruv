@@ -1,0 +1,15 @@
+pub enum Chat { Fresh, Off, SameId(id: String) }
+fn pick(n: i64) -> Option<Chat> ! alloc {
+  if n == 0 { return None; }
+  if n == 1 { return Some(Chat::Off); }
+  return Some(Chat::SameId(string_from("ab")));
+}
+fn code(c: Option<Chat>) -> i64 ensures result >= 0 && result <= 3 {
+  match c {
+    None => { return 0; }
+    Some(Chat::Fresh) => { return 1; }
+    Some(Chat::Off) => { return 2; }
+    Some(Chat::SameId(id)) => { return 3; }
+  }
+}
+pub fn run() -> i64 ! alloc { return code(pick(0)) * 100 + code(pick(1)) * 10 + code(pick(2)); }

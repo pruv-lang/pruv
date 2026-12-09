@@ -26,6 +26,16 @@ def check(work, compiler):
     for case, entry in [("gate_overlap", "gate_pair"), ("gate_out", "gate_keep")]:
         check_process([exe, case], 101, f"pruv: requires violated: {entry}: overlapping argument storage\n", "1 0")
 
+    # GAPFIX-16: f64 / Option<f64> record fields and f64 enum payloads are `double` in the owned header (8 bytes,
+    # alignment 8), so its layout asserts hold under a C compiler.
+    for name in ["g16_rt_f64_records", "g16_rt_f64_elements"]:
+        header = work / f"{name}.h"
+        subprocess.run([compiler, ROOT / f"tests/runtime/{name}.pruv", "--backend", "llvm", "--emit", "ll",
+                        "-o", work / f"{name}.ll", "--owned-header", header], check=True)
+        probe = work / f"{name}_probe.c"
+        probe.write_text(f'#include "{name}.h"\nint main(void) {{ return 0; }}\n')
+        subprocess.run(["clang", "-fsyntax-only", "-I", work, "-I", RUNTIME.parent, probe], check=True)
+
     obj, runtime = work / "fields.o", work / "runtime.o"
     subprocess.run(["clang", "-O2", "-c", ll, "-o", obj], check=True)
     subprocess.run(["clang", "-O2", "-DPRUV_RUST_ALLOCATOR", "-DPRUV_COUNT_ALLOCS",

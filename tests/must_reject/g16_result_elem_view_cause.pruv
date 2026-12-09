@@ -1,0 +1,4 @@
+// GAPFIX15-S2 (GAPFIX-16): a result record's Vec field refused for its element names the element's cause (PLAN-112 t2 path).
+pub struct Tok { key: String, num: f64, flags: [bool] }
+pub struct FP { n: i64, values: Vec<Tok>, name: String }
+pub fn p(x: i64) -> FP ! alloc { return FP { n: 0, values: vec_new::<Tok>(), name: string_new() }; }
