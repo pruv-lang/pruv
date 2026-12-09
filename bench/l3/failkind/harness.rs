@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-BK harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <class bytes> <models bytes>
 // <models lines>` times both lanes. The compiled Pruv module is the SOL path, the hand Rust the HAND path. The OUTIMPL
-// slot adds the rs/llvm types: `PruvText` text results and `SolInts`, the `Vec<i64>` input of `older`
-// (`Vec<i64>` on rs/rust, `PruvOwned<i64>` on rs/llvm), built once per case / before the timed loop.
+// slot supplies the vector builder for older and the rs/llvm PruvText implementation.
+// The input vector is built once per case or before the timed loop.
 // Texts are `<hex>*<count>` runs joined by `+` (`-` for empty); outputs as judge.mjs prints them.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

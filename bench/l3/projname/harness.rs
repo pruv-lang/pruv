@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports, unused_mut)]
 // LMAP-ET harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds>` times both lanes on rename_code
 // (L 100,000 names), project_name (L 100,000 paths) and ensure_pick (M 1,000 calls over 200 projects) over seeded inputs.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. `Vec<i64>` / `String` results are a `Vec` /
-// `String` on rs/rust and a `PruvOwned` on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impls.
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods. `Vec<i64>` results share the same type on both backends.
+// run.py fills OUTIMPL for rs/llvm text results, which use PruvText.
 // The glue per case is the host side of README "Host": trim view, refusal letters, people refs back to ids.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

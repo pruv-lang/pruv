@@ -26,11 +26,7 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-OUT_LLVM = ('impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }\n'
-            'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }\n'
-            'type SolInts = sol::pruv_owned::PruvOwned<i64>;\n'
-            'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }')
-OUT_RUST = 'type SolInts = Vec<i64>;\nfn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }'
+OUT_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 
 # The exact source lines judged (asserted once each): the fixed tables and the ported functions.
 SCHED_LINES = [
@@ -295,7 +291,7 @@ def build(backend, tag, src=SRC):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs'])
                        .replace('@HAND@', str(HERE / 'hand/browserrisk.rs'))
-                       .replace('@OUTIMPL@', OUT_LLVM if r.get('ll') else OUT_RUST))
+                       .replace('@OUTIMPL@', OUT_LLVM if r.get('ll') else ''))
     extra = []
     if r.get('ll'):
         extra, error = g.build_llvm_objects(r['ll'], tag, str(out))

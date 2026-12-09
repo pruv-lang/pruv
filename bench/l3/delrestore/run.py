@@ -322,7 +322,6 @@ def harness_line(cs):
     return ' '.join(['B', str(len(ds))] + [str(t) for d in ds for t in item_tokens(d, cs['files'], alive)])
 
 
-OUTIMPL = 'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):
@@ -340,7 +339,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+                       .replace('@OUTIMPL@', ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

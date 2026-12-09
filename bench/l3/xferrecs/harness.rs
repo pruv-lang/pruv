@@ -8,7 +8,7 @@
 //   D dk dm rk rm rtk rtm xk xm xtk xtm -> delegation_plan
 //   K run contract times (0/1 lists)    -> run_keep
 //   C                                   -> engine_count,worker_mode_count,table_count,field_count(-1..=16)
-// The picks return Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both are read through `as_slice()`.
+// The picks return Vec<i64> on both backends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

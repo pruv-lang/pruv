@@ -140,7 +140,7 @@ fn perf_cell<H, P>(name: &str, rounds: usize, hand: impl Fn() -> H, pruv: impl F
 fn perf(rounds: usize) {
     for (name, n, merges) in [("layout L", 100_000, false), ("layout M", 10_000, true)] {
         let (oids, parents, ends) = layout_cell(n, merges);
-        // rs/llvm takes slices and returns PruvOwned<i64>; &Vec<String> coerces, and the result is dropped outside the timer.
+        // Drop the returned vector outside the timer.
         macro_rules! run {
             ($m:ident) => {
                 $m::layout(black_box(&oids), black_box(&parents), black_box(&ends), black_box(&oids[0]), true, false)

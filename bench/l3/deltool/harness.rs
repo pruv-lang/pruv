@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-FM harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <calls> <file>` times both lanes
 // over the file's M, D and Q lines (every mode / kind / stamp mix of the generated cases, cycled to `calls`).
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. The `Vec<i64>` results (requested_mask,
-// delegation_minutes) are a `Vec` on rs/rust and a `PruvOwned<i64>` on rs/llvm, so run.py fills the OUTIMPL slot.
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -21,7 +20,6 @@ static A: Counting = Counting;
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

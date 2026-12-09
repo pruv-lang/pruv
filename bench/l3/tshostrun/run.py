@@ -34,7 +34,6 @@ Q_MUTANTS = (
      "if !seen && (i == 0 || value != to) { out = vec_push::<i64>(move out, value); }"),
     ("bindings_no_dedupe", "if tailscale_flags[j] != 0 && earlier == value { code = 0; }", "if tailscale_flags[j] != 0 && earlier == value { code = 1; }"),
 )
-OUTIMPL = "impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }"
 
 
 def command(args, **kwargs):
@@ -66,8 +65,7 @@ def build(compiler, backend, source, work):
         link.extend(llvm_lto.bench_link_args(clang, ir, REPO / "pruvc/runtime.c"))
     harness = work / "main.rs"
     harness.write_text((HERE / "harness.rs").read_text().replace("@SOL@", str(rs))
-                       .replace("@HAND@", str(HERE / "hand/tshostrun.rs"))
-                       .replace("@OUTIMPL@", OUTIMPL if backend == "llvm" else ""))
+                       .replace("@HAND@", str(HERE / "hand/tshostrun.rs")))
     exe = work / "runner"
     rustc = os.getenv("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
     checked([rustc, "-O", "--edition", "2021", harness, "-o", exe, *link])

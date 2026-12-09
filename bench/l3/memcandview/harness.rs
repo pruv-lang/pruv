@@ -8,7 +8,7 @@ mod api;
 
 use api::*;
 #[cfg(pruv_llvm)]
-use api::pruv_owned::{PruvOwned, PruvText};
+use api::pruv_owned::PruvText;
 type FieldOption<T> = Option<T>;
 
 use std::fmt::{Display, Write};
@@ -91,11 +91,6 @@ fn text_result(value: PruvText) -> String { text_out(value.as_str()) }
 #[cfg(not(pruv_llvm))]
 fn text_result(value: String) -> String { text_out(&value) }
 
-#[cfg(pruv_llvm)]
-fn positions_out(values: PruvOwned<u32>) -> String {
-    values.as_slice().iter().map(display).collect::<Vec<_>>().join(",")
-}
-#[cfg(not(pruv_llvm))]
 fn positions_out(values: Vec<u32>) -> String {
     values.iter().map(display).collect::<Vec<_>>().join(",")
 }

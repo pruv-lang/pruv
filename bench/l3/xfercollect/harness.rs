@@ -78,12 +78,7 @@ mod native {
 }
 mod abi {
     pub use super::native::{option, text, vec};
-    #[cfg(not(llvm))]
     pub use super::native::indices;
-    #[cfg(llvm)]
-    pub fn indices(values: Vec<usize>) -> crate::sol::pruv_owned::PruvOwned<usize> {
-        crate::sol::pruv_owned::PruvOwned::from_slice(&values)
-    }
 }
 
 

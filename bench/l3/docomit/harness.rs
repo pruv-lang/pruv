@@ -5,7 +5,7 @@ use std::io::{self, BufRead};
 use std::str::{FromStr, SplitWhitespace};
 
 #[cfg(llvm)]
-use sol::pruv_owned::{PruvOwned as Buffer, PruvText};
+use sol::pruv_owned::PruvText;
 use sol as elem;
 
 #[cfg(count_allocs)]
@@ -213,14 +213,8 @@ fn slot_str(s: &str) -> &str { s }
 
 fn slot_buffer(s: &str) -> String { s.to_owned() }
 
-#[cfg(llvm)]
-type ScalarBuffer = Buffer<i64>;
-#[cfg(not(llvm))]
 type ScalarBuffer = Vec<i64>;
 
-#[cfg(llvm)]
-fn buffer(values: &[i64]) -> ScalarBuffer { Buffer::from_slice(values) }
-#[cfg(not(llvm))]
 fn buffer(values: &[i64]) -> ScalarBuffer { values.to_vec() }
 
 fn heads(values: &[hand::Head]) -> Vec<elem::Head> { values.iter().map(head).collect() }

@@ -1,9 +1,8 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AU harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <prompt bytes> <servers>` times
 // both lanes. The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `Vec<bool>` entry param is
-// `&Vec<bool>` on rs/rust and `&PruvOwned<bool>` on rs/llvm and a `String` result is a `String` / `PruvText`, so
-// run.py fills the SOLGLUE slot with the builder and the OUTIMPL slot with the llvm result impl. `Vec<String>` params
-// and results are std on both backends.
+// `&Vec<bool>` on both back ends. run.py fills SOLGLUE with the shared builder and OUTIMPL with the llvm
+// `PruvText` result impl. `Vec<String>` parameters and results use std types on both back ends.
 // Line formats (texts hex UTF-8, `-` the empty text):
 //   C   P <prompt chunks>   F <description chunks>
 //   M <reference> <candidates: `-` or `<id>:<label>` joined by `/`> <all: `-` or `<id>:<label>:<slug>` joined by `/`>

@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports, unused_mut)]
 // LMAP-FD harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds>` times both lanes on usage_sum
 // (L 100,000 rows), cost_sum (L 100,000 rows) and group_slots (M 1,000 sessions of 200 turns) over seeded inputs.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. The `[i64]` / `Vec<i64>` results are a `Vec`
-// on rs/rust and a `PruvOwned<i64>` on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impl.
+// Both backends return integer lists as Vec<i64>.
 // The macros are the host glue (README "Host"): read the records into columns, flatten the executions in the TS order
 // (priors before the attempt / item flag), and print the result objects from the slot columns; the same glue runs on
 // both lanes, only the entries differ.
@@ -24,7 +23,6 @@ static A: Counting = Counting;
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

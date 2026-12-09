@@ -6,7 +6,6 @@ use std::{fmt::Write, hint::black_box, time::Instant};
 
 trait Codes { fn codes(&self) -> &[i64]; }
 impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self } }
-@OUTIMPL@
 
 fn unhex(s: &str) -> Vec<u8> {
     if s == "-" { return Vec::new(); }

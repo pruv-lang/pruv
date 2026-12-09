@@ -10,6 +10,7 @@ use std::hint::black_box;
 use std::str::FromStr;
 use std::time::Instant;
 
+fn sol_sizes(values: &[i64]) -> Vec<i64> { values.to_vec() }
 @ABI@
 
 macro_rules! lane {

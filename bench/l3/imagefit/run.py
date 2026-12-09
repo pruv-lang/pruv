@@ -170,10 +170,6 @@ def gen_cases():
     return cases
 
 
-OUT_LLVM = 'impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }'
-OUT_RUST = ''
-
-
 def manifest(root):
     root = Path(root)
     if root == ROOT:
@@ -197,8 +193,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUT_LLVM if sol['ll'] else OUT_RUST))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

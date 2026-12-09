@@ -40,10 +40,6 @@ impl Ints for Vec<i64> {
 impl Text for sol::pruv_owned::PruvText {
     fn utf8(&self) -> &str { std::str::from_utf8(self.as_slice()).unwrap() }
 }
-#[cfg(tabcopy_llvm)]
-impl Ints for sol::pruv_owned::PruvOwned<i64> {
-    fn ints(&self) -> &[i64] { self.as_slice() }
-}
 
 fn hex(s: &str) -> String {
     use std::fmt::Write;

@@ -3,7 +3,7 @@
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@. A B line is 11 list tokens (README.md "Entries"):
 // temporary host engine origin_engine origin_thread fork_end forks cli slot_end slot slot_thread; a list is `_` (empty)
 // or comma-joined, texts are `x` + UTF-8 hex. An E line is `E temporary host`. bound_session_of returns Vec<i64> on
-// rs/rust and PruvOwned<i64> on rs/llvm; both are read through `as_slice()`.
+// both back ends and is read through `as_slice()`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

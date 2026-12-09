@@ -14,7 +14,6 @@ const ENGINE_IDS: [&str; 10] = [
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn texts(field: &str) -> Vec<String> {
     if field == "-" {

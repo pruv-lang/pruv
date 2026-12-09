@@ -39,11 +39,6 @@ fn text_result(bytes: &[u8]) -> String {
 
 fn hand_kinds(kinds: Vec<i64>) -> Vec<i64> { kinds }
 
-#[cfg(llvm)]
-fn llvm_kinds(kinds: Vec<i64>) -> sol::pruv_owned::PruvOwned<i64> {
-    sol::pruv_owned::PruvOwned::from_slice(&kinds)
-}
-
 macro_rules! lane {
     ($module:ident, $case:ident, $bench:ident, $bytes:ident, $kinds:ident) => {
         fn $case(line: &str) -> String {
@@ -128,7 +123,7 @@ lane!(hand, hand_case, hand_bench, as_bytes, hand_kinds);
 #[cfg(not(llvm))]
 lane!(sol, pruv_case, pruv_bench, as_bytes, hand_kinds);
 #[cfg(llvm)]
-lane!(sol, pruv_case, pruv_bench, as_slice, llvm_kinds);
+lane!(sol, pruv_case, pruv_bench, as_slice, hand_kinds);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

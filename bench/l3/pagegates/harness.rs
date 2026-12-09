@@ -18,7 +18,7 @@ fn bytes(s: &str) -> Vec<u8> {
 fn string(s: &str) -> String { String::from_utf8(bytes(s)).unwrap() }
 
 macro_rules! harness {
-    ($module:ident, $api:ident, $llvm:tt) => {
+    ($module:ident, $api:ident) => {
         mod $module {
             use super::{black_box, bytes, string, Instant};
             use crate::{OwnerBytes, $api as api};
@@ -45,7 +45,7 @@ macro_rules! harness {
                                 api::PushedOwner { id: id.parse().unwrap(), count: count.parse().unwrap() }
                             }).collect()
                         };
-                        let result = push!($llvm, api, order, number(1));
+                        let result = api::push_owner(&order, number(1));
                         result.as_slice().iter().map(|row| format!("{}:{}", row.id, row.count)).collect::<Vec<_>>().join(",")
                     }
                     "uuid" => u8::from(api::uuid_ok(&string(tokens[1]))).to_string(),
@@ -122,7 +122,6 @@ macro_rules! harness {
                     }
                     "push_owner" => {
                         let order: Vec<_> = (0..32).map(|id| api::PushedOwner { id, count: id + 1 }).collect();
-                        let order = prepare!($llvm, api, order);
                         start = Instant::now();
                         for i in 0..2000000 {
                             black_box(api::push_owner(black_box(&order), black_box(i % 40)));
@@ -136,18 +135,6 @@ macro_rules! harness {
     };
 }
 
-macro_rules! prepare {
-    (false, $api:ident, $order:ident) => { $order };
-    (true, $api:ident, $order:ident) => { $api::pruv_owned::PruvOwned::from_slice(&$order) };
-}
-
-macro_rules! push {
-    ($llvm:tt, $api:ident, $order:ident, $owner:expr) => {{
-        let order = prepare!($llvm, $api, $order);
-        $api::push_owner(&order, $owner)
-    }};
-}
-
 trait OwnerBytes { fn as_slice_or_bytes(&self) -> &[u8]; }
 impl OwnerBytes for String { fn as_slice_or_bytes(&self) -> &[u8] { self.as_bytes() } }
 #[cfg(llvm)]
@@ -155,11 +142,8 @@ impl OwnerBytes for solution::pruv_owned::PruvText {
     fn as_slice_or_bytes(&self) -> &[u8] { self.as_slice() }
 }
 
-harness!(baseline, hand, false);
-#[cfg(llvm)]
-harness!(candidate, solution, true);
-#[cfg(not(llvm))]
-harness!(candidate, solution, false);
+harness!(baseline, hand);
+harness!(candidate, solution);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

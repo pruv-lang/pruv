@@ -53,11 +53,6 @@ impl Groups for Vec<i64> {
     fn groups(&self) -> &[i64] { self.as_slice() }
 }
 
-#[cfg(all(not(hand_only), llvm))]
-impl Groups for pruv::pruv_owned::PruvOwned<i64> {
-    fn groups(&self) -> &[i64] { self.as_slice() }
-}
-
 fn cases<T: Groups>(call: fn(&str) -> T) {
     for wire in io::stdin().lock().lines() {
         let wire = wire.unwrap();

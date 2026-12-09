@@ -419,8 +419,7 @@ def check_line(cs):
     return ' '.join(str(x) for x in out)
 
 
-OUTIMPL = ('impl Text for sol::pruv_owned::PruvText { fn s(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }\n'
-           'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn v(self) -> Vec<i64> { self.as_slice().to_vec() } }')
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn s(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'
 
 
 def build(backend, tag, root=None):

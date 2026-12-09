@@ -12,7 +12,6 @@ impl Output for Vec<i64> {
     fn values(&self) -> &[i64] { self }
 }
 
-@OUTIMPL@
 
 fn show(out: impl Output) -> String {
     let values = out.values().iter().map(i64::to_string).collect::<Vec<_>>().join(",");

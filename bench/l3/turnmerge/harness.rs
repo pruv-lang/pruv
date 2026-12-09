@@ -71,7 +71,7 @@ fn wire(values: &[i64]) -> String {
     values.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
 
-// Vec<i64> and the LLVM binding's PruvOwned<i64> both expose as_slice().
+// Both backends return Vec<i64>.
 macro_rules! lane {
     ($port:ident, $line:expr) => {{
         let mut words = $line.split_whitespace();

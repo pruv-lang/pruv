@@ -1,5 +1,5 @@
 """LMAP-UK runner: generated cases (boundaries + random) judged by Node on Lair src/backend/claude-cli.ts at e462eb0f9,
-hand Rust and Pruv compared on rs/rust (rs/llvm is off: see README); mutants of root.pruv; the fn structure against hand;
+hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; the fn structure against hand;
 a smoke perf cell (M/L trees) against hand.
 usage: run.py [--only cases|mutants|structure|perf] [--seed N] [--random N] [--rounds N] [--lair-copy DIR]"""
 import sys
@@ -211,16 +211,8 @@ def show_err(err):
 def run_cases(cases, expect):
     failed = False
     for backend in args.backends.split(','):
-        try:
-            exe, err = build_backend(backend)
-        except RuntimeError as e:
-            if backend != 'llvm':
-                raise
-            print('rs/llvm: compiles, but the harness does not link: records with Vec params are PruvOwned there (ArgOpts / MemIn); cells off, see README / GAPS'); continue
+        exe, err = build_backend(backend)
         if err:
-            if backend == 'llvm':
-                code = err[0].get('code') if isinstance(err, list) and err and isinstance(err[0], dict) else str(err)[:60]
-                print(f'rs/llvm: off (compile rejected: {code}); see README / GAPS'); show_err(err); continue
             print(f'rs/{backend}: compile/verify failed:'); failed = True; show_err(err); continue
         diffs, err = compare(exe, expect)
         if err:

@@ -264,9 +264,6 @@ mod rlane {
     use super::*;
     use crate::sol as s;
 
-    #[cfg(llvm)]
-    fn indices(v: s::pruv_owned::PruvOwned<usize>) -> Vec<usize> { v.as_slice().to_vec() }
-    #[cfg(not(llvm))]
     fn indices(v: Vec<usize>) -> Vec<usize> { v }
     fn budget(x: h::Budget) -> s::Budget { s::Budget { left: x.left, time_up: x.time_up, gate: x.gate } }
     fn budget_b(x: s::Budget) -> h::Budget { h::Budget { left: x.left, time_up: x.time_up, gate: x.gate } }

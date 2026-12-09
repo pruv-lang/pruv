@@ -434,9 +434,7 @@ def harness_line(cs):
     return ' '.join([cs['p']] + [str(cs[k]) for k in ORDER[cs['p']].split()])
 
 
-OUTIMPL = ('impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }\n'
-           'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }\n'
-           'impl FromInts for sol::pruv_owned::PruvOwned<i64> { fn from_ints(v: &[i64]) -> Self { Self::from_slice(v) } }')
+OUTIMPL = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
 def manifest(root):

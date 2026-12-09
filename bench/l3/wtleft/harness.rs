@@ -154,7 +154,7 @@ std_lane!(HandLane, hand, std::convert::identity, <[usize]>::to_vec);
 #[cfg(not(llvm))]
 std_lane!(SolLane, sol, std::convert::identity, <[usize]>::to_vec);
 #[cfg(llvm)]
-std_lane!(SolLane, sol, sol::pruv_owned::PruvText::into_string, sol::pruv_owned::PruvOwned::from_slice);
+std_lane!(SolLane, sol, sol::pruv_owned::PruvText::into_string, <[usize]>::to_vec);
 
 
 // ---- parsing

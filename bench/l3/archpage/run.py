@@ -15,7 +15,6 @@ HERE = Path(__file__).resolve().parent
 LAIR = Path('/Users/spica4345/Projects/lair')
 COMMIT = '0441a2dc'
 ARCHIVE = Path('src/backend/migrate/archive-db.ts')
-OUTIMPL = 'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }'
 MUTANTS = [
     ('page_more_at_equal', 'if next < total {', 'if next <= total {'),
     ('cut_ignore_newline', 'if bytes[k - 1] == 10 {', 'if bytes[k - 1] == 11 {'),
@@ -48,8 +47,7 @@ def build(g, backend, src, out):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text()
                        .replace('@SOL@', built['rs'])
-                       .replace('@HAND@', str(HERE / 'hand/archpage.rs'))
-                       .replace('@OUTIMPL@', OUTIMPL if built['ll'] else ''))
+                       .replace('@HAND@', str(HERE / 'hand/archpage.rs')))
     exe = out / 'runner'
     result = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra],
                             capture_output=True, text=True, timeout=120)

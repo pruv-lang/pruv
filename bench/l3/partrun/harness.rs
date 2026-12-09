@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-DD harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is the SOL path, the hand Rust the HAND path. The OUTIMPL slot below adds the back-end
-// policy list representation: `Vec<i64>` on rs/rust and `PruvOwned<i64>` on rs/llvm.
+// policy list builder, shared by both back ends.
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`), `n` is None; lists are `-` or comma joined.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports, unused_macros)]
 // LMAP-EC harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (cells: M = url_spans over 1 KiB, L = url_spans over 1 MiB, D = the input decision of 100,000 calls over a 20-step run).
-// The compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL adds the rs/llvm result types
-// (`PruvText`, `PruvOwned<i64>`). Encodings as judge.mjs: a text is `-` for '', else the hex of its UTF-8 bytes;
+// The compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL adds the rs/llvm text result type
+// (PruvText). Encodings as judge.mjs: a text is `-` for '', else the hex of its UTF-8 bytes;
 // lists are `,` joined, `-` when empty.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -24,7 +24,7 @@ static A: Counting = Counting;
 trait Bytes { fn utf8(&self) -> &[u8]; }
 impl Bytes for String { fn utf8(&self) -> &[u8] { self.as_bytes() } }
 impl Bytes for &str { fn utf8(&self) -> &[u8] { self.as_bytes() } }
-/// A list result: `Vec<i64>` (hand, rs/rust) or `PruvOwned<i64>` (rs/llvm).
+/// A list result: Vec<i64> on both backends.
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
 @OUTIMPL@

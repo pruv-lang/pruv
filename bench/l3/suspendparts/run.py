@@ -291,9 +291,6 @@ def manifest(root):
 
 GLUE_RUST = '''fn sol_i(v: &[i64]) -> Vec<i64> { v.to_vec() }
 fn sol_b(v: &[bool]) -> Vec<bool> { v.to_vec() }'''
-GLUE_LLVM = '''fn sol_i(v: &[i64]) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }
-fn sol_b(v: &[bool]) -> sol::pruv_owned::PruvOwned<bool> { sol::pruv_owned::PruvOwned::from_slice(v) }'''
-OUTIMPL = 'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(self) -> Vec<i64> { self.as_slice().to_vec() } }'
 
 
 def build(backend, tag, root=None):
@@ -311,8 +308,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@SOLGLUE@', GLUE_LLVM if sol['ll'] else GLUE_RUST)
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+                       .replace('@SOLGLUE@', GLUE_RUST))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

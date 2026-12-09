@@ -8,7 +8,6 @@ use std::time::Instant;
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 const PHASES: [&str; 10] = ["missing", "error", "needs-login", "needs-machine-auth",
     "stopped", "conflict", "on", "ready", "needs-approval", "denied"];

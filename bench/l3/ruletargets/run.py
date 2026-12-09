@@ -1,8 +1,6 @@
 """LMAP-AG runner: generated cases (boundaries + random) judged by Node on src/backend/migrate/rule-targets.ts at Lair
 657ef63e, hand Rust and Pruv compared on rs/rust and rs/llvm; mutants of root.pruv; a small perf cell (M/L) against hand.
-rs/llvm: root.pruv as written is refused (the `targets_for` entry takes and returns structs holding a Vec: LG-27 LLVM
-half); run.py checks that exact error, then builds the llvm copy with `targets_for` not an entry and runs it through the
-flat driver `targets_for_codes` (LMAPK-N2).
+Both back ends call the `targets_for` entry (structs holding a Vec as param and result) directly; LG-27 LLVM half is closed.
 usage: run.py [--only cases|mutants|perf|hand] [--seed N] [--random N] [--rounds N] [--sizes M,L] [--lair-copy DIR]"""
 import sys
 sys.dont_write_bytecode = True
@@ -31,10 +29,6 @@ WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 PROOFS = WORK / 'proofs'
 PROOFS.mkdir(exist_ok=True)
-
-# rs/llvm refusal of the unedited root (LG-27 LLVM half: owned collections in a host entry signature).
-LLVM_REFUSAL = 'host entry crate::targets_for has owned collections in its signature, which have no C ABI'
-LLVM_EDIT = ('pub fn targets_for(input: TargetInput) -> TargetPlan ! alloc', 'fn targets_for(input: TargetInput) -> TargetPlan ! alloc')
 
 
 # ---------------------------------------------------------------- the judge's Lair copy (LMAP-O form)
@@ -153,7 +147,7 @@ def short(err):
     return str(err)[-400:]
 
 
-SOL_T_RUST = '''fn sol_t(engines: &[i64], d: &[u8], x: &[bool; 3]) -> String {
+SOL_T = '''fn sol_t(engines: &[i64], d: &[u8], x: &[bool; 3]) -> String {
     let p = sol::targets_for(&sol::TargetInput { engines: engines.to_vec(), has: sol_facts(d), claude_above: x[0], linked: x[1],
         claude_changed: x[2] });
     let files: Vec<String> = p.files.iter().map(|f| file_line(f.rel, f.role, f.action,
@@ -171,18 +165,7 @@ fn hand_n(engines: &[i64], d: &[u8], x: &[bool; 3]) -> u64 {
         claude_changed: x[2] });
     (p.files.len() + p.notes.len()) as u64
 }'''
-SOL_T_LLVM = '''fn sol_t(engines: &[i64], d: &[u8], x: &[bool; 3]) -> String {
-    codes_line(&sol::targets_for_codes(engines, sol_facts(d), x[0], x[1], x[2]).v(), &|r| sol::link_line_of(r).b())
-}
-fn sol_n(engines: &[i64], d: &[u8], x: &[bool; 3]) -> u64 {
-    sol::targets_for_codes(engines, sol_facts(d), x[0], x[1], x[2]).n() as u64
-}
-fn hand_n(engines: &[i64], d: &[u8], x: &[bool; 3]) -> u64 {
-    hand::targets_for_codes(engines, hand_facts(d), x[0], x[1], x[2]).len() as u64
-}'''
-LLVM_IMPLS = ('impl Bytes for sol::pruv_owned::PruvText { fn b(&self) -> Vec<u8> { self.as_slice().to_vec() } }\n'
-              'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn v(&self) -> Vec<i64> { self.as_slice().to_vec() } '
-              'fn n(&self) -> usize { self.as_slice().len() } }')
+LLVM_IMPLS = 'impl Bytes for sol::pruv_owned::PruvText { fn b(&self) -> Vec<u8> { self.as_slice().to_vec() } }'
 STUB = '''#[derive(Clone, Copy)] pub struct Facts { pub agents: bool, pub override_md: bool, pub claude: bool, pub claude_nested: bool,
     pub qwen: bool, pub claude_local: bool, pub opencode_above: i64 }
 pub struct TargetInput { pub engines: Vec<i64>, pub has: Facts, pub claude_above: bool, pub linked: bool, pub claude_changed: bool }
@@ -202,17 +185,6 @@ def compile_root(backend, out, src):
     return g.compile_pruv('rs', str(src), str(out), backend, flags, wall=1800)
 
 
-def llvm_source(src, out):
-    """The llvm copy: `targets_for` stays a module fn, the driver is the entry."""
-    text = Path(src).read_text()
-    assert text.count(LLVM_EDIT[0]) == 1, 'llvm edit point moved'
-    dst = out / 'llvm_src'
-    dst.mkdir(exist_ok=True)
-    (dst / 'pruv.json').write_text((HERE / 'pruv.json').read_text())
-    (dst / 'root.pruv').write_text(text.replace(*LLVM_EDIT))
-    return dst / 'root.pruv'
-
-
 def build(backend, tag=None, src=None):
     """Compile root.pruv for one back end and link one runner. If the back end rejects the root, every Pruv cell
     waits and the reason is returned."""
@@ -223,14 +195,6 @@ def build(backend, tag=None, src=None):
     if args.only == 'hand':
         wait = 'hand only'
     else:
-        if backend == 'llvm':
-            if tag is None:
-                plain = compile_root('llvm', out, src)
-                msgs = [str(e.get('message', '')) for e in plain['errors']]
-                if plain['rc'] == 0 or not any(LLVM_REFUSAL in m for m in msgs):
-                    raise RuntimeError(f'rs/llvm: expected the LG-27 refusal of root.pruv, got rc={plain["rc"]} {short(plain["errors"])}')
-                print(f'rs/llvm: root.pruv refused as expected (LG-27 LLVM half): {short(plain["errors"])}', flush=True)
-            src = llvm_source(src, out)
         built = compile_root(backend, out, src)
         if built['rc']:
             wait = built['errors'] or built['stderr']
@@ -245,7 +209,7 @@ def build(backend, tag=None, src=None):
     stub.write_text(STUB)
     hsrc = ((HERE / 'harness.rs').read_text().replace('@SOL@', sol or str(stub))
             .replace('@HAVE@', 'true' if sol else 'false').replace('@HAND@', str(HERE / 'hand/targets.rs'))
-            .replace('@SOL_T@', SOL_T_LLVM if ll else SOL_T_RUST).replace('@LLVM_IMPLS@', LLVM_IMPLS if ll else ''))
+            .replace('@SOL_T@', SOL_T).replace('@LLVM_IMPLS@', LLVM_IMPLS if ll else ''))
     harness = out / 'main.rs'
     harness.write_text(hsrc)
     exe = out / 'runner'

@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AG harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // Compiled Pruv module: @SOL@ (root.pruv, or a stub that panics when the back end cannot build it: HAVE = false and
-// every line prints `wait`). Hand Rust: @HAND@. `targets_for` is called directly on rs/rust; on rs/llvm (struct holding
-// a Vec has no C ABI, LG-27 LLVM half) it goes through the flat driver `targets_for_codes` (run.py fills sol_t).
+// every line prints `wait`). Hand Rust: @HAND@. `targets_for` is called directly on both back ends (run.py fills sol_t).
 // Case lines: `T <engines csv | ~> <7 fact digits> <claudeAbove linked changed>`, `L|B|C <7 fact digits>`, `N <rel>`,
 // `K <hex text | ~> <hex declaringRel | ~>`. Canonical output as judge.mjs prints it.
 #[path = "@SOL@"] mod sol;
@@ -23,7 +22,7 @@ static A: Counting = Counting;
 
 const HAVE: bool = @HAVE@;
 
-// Pruv String / Vec results: std on rs/rust, `PruvOwned<T>` on rs/llvm (run.py adds those impls there).
+// Both back ends return Vec<i64> for code lists. run.py adds the PruvText impl for rs/llvm.
 trait Bytes { fn b(&self) -> Vec<u8>; }
 impl Bytes for String { fn b(&self) -> Vec<u8> { self.as_bytes().to_vec() } }
 trait Ints { fn v(&self) -> Vec<i64>; fn n(&self) -> usize; }

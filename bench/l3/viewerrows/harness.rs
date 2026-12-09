@@ -150,21 +150,7 @@ fn line(output: Option<i64>) -> String {
 
 // Adapt the host buffer to each generated binding before timing the call.
 macro_rules! tab_buffer {
-    (hand, $items:expr) => { $items.collect::<Vec<_>>() };
-    (sol, $items:expr) => {{
-        let items = $items;
-        #[cfg(not(pruv_llvm))]
-        let tabs = items.collect::<Vec<_>>();
-        #[cfg(pruv_llvm)]
-        let tabs = {
-            let mut tabs = sol::pruv_owned::PruvOwned::with_capacity(items.len());
-            for item in items {
-                tabs.push(item);
-            }
-            tabs
-        };
-        tabs
-    }};
+    ($lane:ident, $items:expr) => { $items.collect::<Vec<_>>() };
 }
 
 macro_rules! case {

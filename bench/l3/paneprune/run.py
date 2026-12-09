@@ -68,7 +68,6 @@ def rustc():
 def build(dest, backend=None, g2=None, root=ROOT):
     dest.mkdir()
     extra = []
-    output = ''
     solution = 'use hand as sol;'
     if backend:
         compiled = g2.compile_pruv('rs', str(root), str(dest), backend,
@@ -80,12 +79,10 @@ def build(dest, backend=None, g2=None, root=ROOT):
             extra, error = g2.build_llvm_objects(compiled['ll'], 'paneprune', str(dest))
             if error:
                 raise RuntimeError(error)
-            output = ('impl Output for sol::pruv_owned::PruvOwned<i64> {'
-                      ' fn values(&self) -> &[i64] { self.as_slice() } }')
     harness = (HERE / 'harness.rs').read_text(encoding='utf-8')
     main = dest / 'main.rs'
     main.write_text(harness.replace('"@HAND@"', json.dumps(str(HAND), ensure_ascii=False))
-                    .replace('@SOLUTION@', solution).replace('@OUTIMPL@', output), encoding='utf-8')
+                    .replace('@SOLUTION@', solution), encoding='utf-8')
     exe = dest / 'runner'
     command([rustc(), '-O', '--edition', '2021', main, '-o', exe, *extra])
     return exe, None

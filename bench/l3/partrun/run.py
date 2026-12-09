@@ -25,9 +25,7 @@ args = ap.parse_args()
 WORK.mkdir(exist_ok=True)
 g, run = c.configure(WORK)
 SRC, MANIFEST = HERE / 'root.pruv', HERE / 'pruv.json'
-OUT_LLVM = ('type SolInts = sol::pruv_owned::PruvOwned<i64>;\n'
-            'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }')
-OUT_RUST = ('type SolInts = Vec<i64>;\n'
+OUTIMPL = ('type SolInts = Vec<i64>;\n'
             'fn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }')
 
 # The judged source lines: (file, first line, last line, sha256 prefix of the joined lines, first words).
@@ -234,7 +232,7 @@ def build(backend, tag, src=SRC):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', r['rs'])
                        .replace('@HAND@', str(HERE / 'hand/partrun.rs'))
-                       .replace('@OUTIMPL@', OUT_LLVM if r.get('ll') else OUT_RUST))
+                       .replace('@OUTIMPL@', OUTIMPL))
     extra = []
     if r.get('ll'):
         extra, error = g.build_llvm_objects(r['ll'], tag, str(out))

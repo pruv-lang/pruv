@@ -126,17 +126,10 @@ def harness(backend="rust"):
         '"hand/resetfacts.rs"', json.dumps(str(HERE / "hand/resetfacts.rs"), ensure_ascii=False)
     )
     if backend == "llvm":
-        source = source.replace("// @SOL_INTS@", """
-fn sol_ints(values: &[i64]) -> sol::pruv_owned::PruvOwned<i64> {
-    sol::pruv_owned::PruvOwned::from_slice(values)
-}""")
         source = source.replace("// @LLVM_TEXT_BYTES@", """
 impl TextBytes for sol::pruv_owned::PruvText {
     fn text_bytes(&self) -> &[u8] { self.as_slice() }
 }""")
-    else:
-        source = source.replace("// @SOL_INTS@",
-                                "fn sol_ints(values: &[i64]) -> Vec<i64> { values.to_vec() }")
     return source
 
 

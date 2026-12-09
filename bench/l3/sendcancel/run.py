@@ -266,13 +266,10 @@ def gen_cases():
     return cases
 
 
-OUT_LLVM = ('impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }\n'
-            'impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }')
+OUT_LLVM = 'impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 OUT_RUST = ''
 GLUE_RUST = ('pub fn i(v: &[i64]) -> Vec<i64> { v.to_vec() }\n'
              'pub fn b(v: &[bool]) -> Vec<bool> { v.to_vec() }')
-GLUE_LLVM = ('pub fn i(v: &[i64]) -> crate::sol::pruv_owned::PruvOwned<i64> { crate::sol::pruv_owned::PruvOwned::from_slice(v) }\n'
-             'pub fn b(v: &[bool]) -> crate::sol::pruv_owned::PruvOwned<bool> { crate::sol::pruv_owned::PruvOwned::from_slice(v) }')
 
 
 def manifest(root):
@@ -300,7 +297,7 @@ def build(backend, tag, root=None):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
                        .replace('@OUTIMPL@', OUT_LLVM if sol['ll'] else OUT_RUST)
-                       .replace('@SOLGLUE@', GLUE_LLVM if sol['ll'] else GLUE_RUST))
+                       .replace('@SOLGLUE@', GLUE_RUST))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

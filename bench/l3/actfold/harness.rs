@@ -9,8 +9,7 @@
 // makes a detail at the first event of a slot (tool = tool ?? title cut at tool_max, target / outputTail when non-empty
 // cut at target_max / output_max, exitCode, outputTruncated) and merges the later events of the slot (tool / target /
 // outputTail when non-empty, exitCode, outputTruncated), last-wins; kind / state come from the fold. `progress` is
-// absent when no event and no drop made a run. The fold returns Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both
-// are read through `as_slice()`.
+// absent when no event and no drop made a run. Both back ends return Vec<i64>, read through `as_slice()`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

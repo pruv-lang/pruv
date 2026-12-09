@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports, clippy::too_many_arguments)]
 // LMAP-EU harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@. Texts are `x` + UTF-8 hex, lists `_` (empty) or
-// comma-joined, flags 0 / 1. A `String` result is `PruvText` on rs/llvm (run.py fills @OUTIMPL@), a `Vec<i64>`
-// result `PruvOwned<i64>`; both are read through `as_slice()`. Judged kinds (judge.mjs prints the same strings):
+// comma-joined, flags 0 / 1. run.py fills @OUTIMPL@ for rs/llvm text results, which use PruvText. Both backends
+// return Vec<i64> for lists. Judged kinds (judge.mjs prints the same strings):
 //   S path archive -> 1/0          U name -> from:to / -1      V id -> 1/0      F dir -> text      X name -> kind:stamp / -1
 //   J job format names is_dir has_manifest kinds created created_str updates update_str -> index / -1
 //   R at_is_str ok_true outcome -> null / ok:outcome          T is_object has_key kind_is_str -> tagged:defined

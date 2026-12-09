@@ -10,7 +10,7 @@
 //                                     cur,id,answer,kind; media items joined by '.', '-' for none
 // The host keeps the store rows, once marks, generations, queues (in Map order), prompt ids and callbacks, and asks
 // the module for every decision (settle_plan, dismiss_plan, invalidate_plan, request_code, answer_code, once_key_drop).
-// Vec results are Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both read via as_slice().
+// Both back ends return Vec<i64>, read through as_slice().
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

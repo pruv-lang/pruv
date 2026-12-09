@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-BB harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <rows>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. On rs/llvm a `Vec<i64>` / `Vec<bool>` / `String`
-// result is a `PruvOwned<_>`, so run.py fills the OUTIMPL slot with those `Plain` impls.
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods. Both back ends return standard vectors.
+// run.py fills OUTIMPL with the llvm Plain implementation for text results.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

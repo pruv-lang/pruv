@@ -5,7 +5,7 @@
 //   S start has_edge op...          -> the host loop below (one per lane) over fold_stamps; op = k,now,closed,nk,text
 // The host keeps the timer (pending instant, last instant), answers arm requests with closed / next, logs edge calls in
 // judge.mjs's format and refolds the op prefix after each op (fold_stamps is online: the prefix output is a prefix of
-// the whole output). fold_stamps returns Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both read via as_slice().
+// the whole output). Both backends return Vec<i64> from fold_stamps, read via as_slice().
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

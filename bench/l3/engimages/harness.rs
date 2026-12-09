@@ -2,7 +2,7 @@
 // LMAP-EI harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (takes_image on 100,000 names (L); acp_pick: 1,000 (M) / 100,000 (L) calls over 12 attachments; attachment_notice:
 // 10,000 calls over 8 attachments (L)). The compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL
-// adds the rs/llvm result types (`PruvText`, `PruvOwned<i64>`). The host half of acpImageBlocks is here
+// adds the rs/llvm `PruvText` result impl. The host half of acpImageBlocks is here
 // (`blocks!`): per attachment acp_step, then for a copy take it, for a file skip when open fails, read
 // min(avail, min(stat, max_bytes) + 1) bytes and ask acp_after_read. Case encodings as judge.mjs.
 #[path = "@SOL@"] mod sol;
@@ -24,7 +24,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm); an int list: `Vec<i64>` or `PruvOwned<i64>`.
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm); an int list: `Vec<i64>` on both back ends.
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 trait Codes { fn codes(&self) -> &[i64]; }

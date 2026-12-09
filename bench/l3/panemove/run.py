@@ -88,11 +88,10 @@ def build(dest, g2, backend=None, root=ROOT):
             extra, error = g2.build_llvm_objects(str(llvm), 'panemove', str(dest))
             if error:
                 raise RuntimeError(error)
-    llvm_owned = backend == 'llvm'
     harness = (HERE / 'harness.rs').read_text(encoding='utf-8')
     harness = harness.replace('@SOLUTION@', f'#[path = {json.dumps(str(source), ensure_ascii=False)}]\nmod sol;')
-    harness = harness.replace('@COLUMN@', 'sol::pruv_owned::PruvOwned<i64>' if llvm_owned else 'Vec<i64>')
-    harness = harness.replace('@CONVERT@', 'Column::from_slice(&values)' if llvm_owned else 'values')
+    harness = harness.replace('@COLUMN@', 'Vec<i64>')
+    harness = harness.replace('@CONVERT@', 'values')
     main = dest / 'main.rs'
     main.write_text(harness, encoding='utf-8')
     exe = dest / 'runner'

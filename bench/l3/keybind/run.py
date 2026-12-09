@@ -29,7 +29,7 @@ type PruvText = String;
 fn words_slice(value: &PruvWords) -> &[i64] { value.as_slice() }
 fn string_slice(value: &PruvText) -> &str { value.as_str() }
 """,
-    "llvm": """type PruvWords = sol::pruv_owned::PruvOwned<i64>;
+    "llvm": """type PruvWords = Vec<i64>;
 type PruvText = sol::pruv_owned::PruvText;
 fn words_slice(value: &PruvWords) -> &[i64] { value.as_slice() }
 fn string_slice(value: &PruvText) -> &str { str::from_utf8(value.as_slice()).unwrap() }

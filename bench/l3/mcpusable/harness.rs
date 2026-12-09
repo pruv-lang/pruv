@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-CB harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <servers> <values>` times both
 // lanes, hand and Pruv alternating round by round. The compiled Pruv module and the hand Rust are the two `#[path]` mods.
-// A `Vec<i64>` result is a `Vec<i64>` on rs/rust and a `PruvOwned<i64>` on rs/llvm, a `String` result a `String` /
-// `PruvText`, so run.py fills the OUTIMPL slot with the llvm result impls. `&Vec<..>` passes as both params.
+// Both backends return `Vec<i64>` for index lists. OUTIMPL adds the rs/llvm PruvText result impl.
 // Line formats (texts hex UTF-8, `-` the empty text):
 //   C   E <is_string> <value>   L <has_last> <status> <has_mode> <mode>
 //   U <engine> <has project> <project> <servers>

@@ -1,9 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AW harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `Vec<i64>` / `Vec<bool>` entry param is
-// `&Vec<_>` on rs/rust and `&PruvOwned<_>` on rs/llvm (and the `Vec<i64>` result likewise), so run.py fills the SOLGLUE
-// slot with the builders and the OUTIMPL slot with the llvm result impl. `Vec<String>` params and results are
-// `&Vec<String>` / `Vec<String>` on both.
+// SOLGLUE supplies the shared vector builders and the result adapter for project counts.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

@@ -53,8 +53,7 @@ def run(cmd, env, payload=None, check=True, cwd=HERE):
     return result
 
 
-INTS_RUST = 'fn sol_ints(v: &Vec<i64>) -> Vec<i64> { v.clone() }'
-INTS_LLVM = 'fn sol_ints(v: &Vec<i64>) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }'
+INTSIMPL = 'fn sol_ints(v: &Vec<i64>) -> Vec<i64> { v.clone() }'
 OUTIMPL = 'impl IntoText for sol::pruv_owned::PruvText { fn into_text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'
 
 
@@ -98,7 +97,7 @@ def build(compiler, backend, source, out, env, verify=True):
     harness = (HERE / 'harness.rs').read_text(encoding='utf-8')
     main.write_text(harness.replace('@SOL@', str(binding)).replace('@HAND@', str(HERE / 'hand/blockwire.rs'))
                     .replace('@OUTIMPL@', OUTIMPL if llvm else '')
-                    .replace('@INTSIMPL@', INTS_LLVM if llvm else INTS_RUST),
+                    .replace('@INTSIMPL@', INTSIMPL),
                     encoding='utf-8')
     exe = out / 'runner'
     run([tool('rustc'), '--edition=2021', '-O', '--cfg', 'pruv', main, '-o', exe, *link], env)

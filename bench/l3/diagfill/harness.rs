@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-CJ harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes (cell M
-// or L). The compiled Pruv module and hand Rust are the SOL / HAND path slots. A Pruv `String` / `Vec<i64>` result is a
-// std type on rs/rust and a PruvOwned on rs/llvm, read through `Bytes` / `Ints` (run.py fills the OUTIMPL slot on rs/llvm).
+// or L). The compiled Pruv module and hand Rust are the SOL / HAND path slots. Both back ends return standard vectors.
+// run.py fills OUTIMPL with the llvm implementation for text results.
 // Encodings as judge.mjs: a text is the hex of its UTF-8 bytes (`-` empty); F steps are `<hex stage>:<hex step JSON>`
 // joined by `,` (`-` empty).
 #[path = "@SOL@"] mod sol;

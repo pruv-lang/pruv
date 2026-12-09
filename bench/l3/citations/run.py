@@ -146,8 +146,7 @@ def harness_line(cs):
 
 
 OUTIMPL = ('impl Out for sol::pruv_owned::PruvText '
-           '{ fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }\n'
-           'impl<T> Seq<T> for sol::pruv_owned::PruvOwned<T> { fn items(&self) -> &[T] { self.as_slice() } }')
+           '{ fn text(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }')
 
 
 def build(backend, src, tag, no_key=False):

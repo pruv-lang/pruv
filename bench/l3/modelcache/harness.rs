@@ -10,7 +10,7 @@
 //   F keys account                        -> forget_plan indices
 //   Q before after                        -> same_list 1/0
 //   A engine models_len showing           -> `<ai_source>|<saved_accounts hex>`
-// load_plan / forget_plan return Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both are read through `as_slice()`.
+// load_plan / forget_plan return Vec<i64> on both backends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

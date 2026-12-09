@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-DP harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes, hand and
 // Pruv alternating round by round. The compiled Pruv module and the hand Rust are the two `#[path]` mods.
-// A `Vec<i64>` result is a `Vec<i64>` on rs/rust and a `PruvOwned<i64>` on rs/llvm, so run.py fills the OUTIMPL slot with
-// the llvm result impl. `&Vec<..>` passes as both params.
+// Both back ends take `&Vec<..>` parameters and return `Vec<i64>` results.
 // Line formats (texts hex UTF-8, `-` the empty text; <flags> the 10 enabled flags in ENGINE_IDS order):
 //   T <flags>
 //   W <flags> <model> <model rows> <account model rows>          rows: `-` or `<engine>:<id>` joined by `/`
@@ -29,7 +28,6 @@ static A: Counting = Counting;
 // lane results as slices
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

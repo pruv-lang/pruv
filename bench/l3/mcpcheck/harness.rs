@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-BE harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell M|L>` times both lanes.
 // The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `Vec<bool>` entry param is `&Vec<bool>` on
-// rs/rust and `&PruvOwned<bool>` on rs/llvm and a `String` result is a `String` / `PruvText`, so run.py fills
+// both back ends. A `String` result is a `String` / `PruvText`, so run.py fills
 // the SOLGLUE slot with the builder and the OUTIMPL slot with the llvm result impl. `Vec<String>` params and results
 // are std on both backends.
 // Line formats (every text a chunk recipe: `-` or `<hex>*<count>` joined by `,`; flags 0|1):

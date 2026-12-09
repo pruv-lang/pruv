@@ -2,7 +2,7 @@
 // LMAP-DE harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv String result is read through @SB@ (`.as_bytes()` on
 // rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns). The `Vec<bool>` turn_has_version param goes
-// through bv() (a Vec on rs/rust, a PruvOwned<bool> on rs/llvm, `--cfg llvm`).
+// through bv() on both backends.
 // Line formats (text `x<hex>`, so the empty text is `x`; an optional text is `-` or a text):
 //   L <has_binding> <last_turn_id> <turns>
 //   N <delivery> <has_binding> <thread_id> <last_turn_id> <turns>
@@ -26,13 +26,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-#[cfg(llvm)]
-type Bools = sol::pruv_owned::PruvOwned<bool>;
-#[cfg(llvm)]
-fn bv(v: &Vec<bool>) -> Bools { sol::pruv_owned::PruvOwned::from_slice(v) }
-#[cfg(not(llvm))]
 type Bools = Vec<bool>;
-#[cfg(not(llvm))]
 fn bv(v: &Vec<bool>) -> Bools { v.clone() }
 
 fn unhex(h: &str) -> String {

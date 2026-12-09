@@ -2,7 +2,7 @@
 // LMAP-FK harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (diff_sent on 100,000 turns vs 100,000 known and known_ok on 1,000 entries x 1,000 calls (L); snapshot_sent on 5,000
 // sessions vs 5,000 known sigs x 200 calls (M)). The compiled Pruv module and hand Rust are the SOL / HAND path slots;
-// OUTIMPL adds the rs/llvm result type (`PruvOwned<i64>`). The host halves are here: turnSignature (the stub's: an
+// The host halves are here: turnSignature (the stub's: an
 // item's `sig` cut to turn_diff_sig_length, the order sig `O` + the ids joined by `/`), the shape / typeof checks (as
 // the kind tokens run.py writes), the result assembly (`dpart!`, `snap!`). Case encodings as run.py / judge.mjs.
 #[path = "@SOL@"] mod sol;
@@ -24,12 +24,12 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// An int list result: `Vec<i64>` (hand, rs/rust) or `PruvOwned<i64>` (rs/llvm).
+/// An int list result is a Vec<i64>.
 trait Codes { fn codes(&self) -> &[i64]; }
 impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }
 @OUTIMPL@
 
-/// The Pruv module's int / bool list argument: `Vec` on rs/rust, `PruvOwned` on rs/llvm (OUTIMPL's `sol_iv` / `sol_bv`).
+/// OUTIMPL supplies the shared int and bool vector builders.
 macro_rules! iv { (hand, $v:expr) => { ($v).clone() }; (sol, $v:expr) => { sol_iv(&$v) }; }
 macro_rules! bv { (hand, $v:expr) => { ($v).clone() }; (sol, $v:expr) => { sol_bv(&$v) }; }
 

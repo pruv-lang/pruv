@@ -131,7 +131,6 @@ def judge(work, args):
 def build(g, dest, backend=None, root=ROOT, hand_path=HAND):
     dest.mkdir()
     extra = []
-    outimpl = ''
     solution = 'use hand as sol;'
     if backend:
         compiled = g.compile_pruv('rs', str(root), str(dest), backend,
@@ -143,10 +142,9 @@ def build(g, dest, backend=None, root=ROOT, hand_path=HAND):
             extra, error = g.build_llvm_objects(compiled['ll'], 'followline', str(dest))
             if error:
                 raise RuntimeError(error)
-            outimpl = 'impl<T: Copy> Output<T> for sol::pruv_owned::PruvOwned<T> { fn values(&self) -> &[T] { self.as_slice() } }'
     harness = (HERE / 'harness.rs').read_text(encoding='utf-8')
     harness = (harness.replace('"@HAND@"', json.dumps(str(hand_path), ensure_ascii=False))
-              .replace('@SOLUTION@', solution).replace('@OUTIMPL@', outimpl))
+              .replace('@SOLUTION@', solution))
     main = dest / 'main.rs'
     main.write_text(harness, encoding='utf-8')
     exe = dest / 'runner'

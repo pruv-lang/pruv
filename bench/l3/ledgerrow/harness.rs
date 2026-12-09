@@ -73,7 +73,7 @@ fn perf(rounds: usize) {
     for (name, size, reps) in [("latest M", 16_000, 40), ("latest L", 256_000, 8)] {
         let ids: Vec<i64> = (0..size).map(|i| (i % (size / 2)) * -104729).collect();
         cell!(name, reps, hand::latest_per_ref(black_box(ids.as_slice())),
-            sol::latest_per_ref(black_box(ids.as_slice())),
+            sol::latest_per_ref(black_box(&ids)),
             |a: Vec<i64>, b| a.as_slice() == vector_slice(&b));
     }
     cell!("chunk M", 1000, hand::chunk_plan(black_box(256_001)), sol::chunk_plan(black_box(256_001)),
@@ -84,11 +84,8 @@ fn perf(rounds: usize) {
         |a, b| a == b);
 }
 
-#[cfg(all(pruv, not(pruv_llvm), not(target_os = "macos")))]
+#[cfg(all(pruv, not(target_os = "macos")))]
 fn vector_slice(value: &Vec<i64>) -> &[i64] { value.as_slice() }
-
-#[cfg(all(pruv_llvm, not(target_os = "macos")))]
-fn vector_slice(value: &sol::pruv_owned::PruvOwned<i64>) -> &[i64] { value.as_slice() }
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

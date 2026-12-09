@@ -9,10 +9,8 @@ use std::fs;
 #[cfg(not(hand_only))]
 use std::{hint::black_box, time::Instant};
 
-#[cfg(all(not(hand_only), not(llvm)))]
+#[cfg(not(hand_only))]
 type PortInts = Vec<i64>;
-#[cfg(llvm)]
-type PortInts = sol::pruv_owned::PruvOwned<i64>;
 
 trait IntColumn {
     fn from_vec(values: Vec<i64>) -> Self;
@@ -20,11 +18,6 @@ trait IntColumn {
 
 impl IntColumn for Vec<i64> {
     fn from_vec(values: Vec<i64>) -> Self { values }
-}
-
-#[cfg(llvm)]
-impl IntColumn for PortInts {
-    fn from_vec(values: Vec<i64>) -> Self { Self::from_slice(&values) }
 }
 
 struct Wire<'a>(std::str::SplitWhitespace<'a>);

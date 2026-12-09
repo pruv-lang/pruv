@@ -77,13 +77,8 @@ mod native {
 
 #[cfg(llvm)]
 mod llvm_scalar {
-    use crate::sol::pruv_owned::{PruvOwned, PruvText};
+    use crate::sol::pruv_owned::PruvText;
 
-    pub fn slots(values: Vec<usize>) -> PruvOwned<usize> {
-        let mut out = PruvOwned::with_capacity(values.len());
-        for value in values { out.push(value); }
-        out
-    }
     pub fn output(s: PruvText) -> String { s.into_string() }
 }
 
@@ -152,7 +147,7 @@ macro_rules! lane {
                 "append" => {
                     let add = num(&mut p);
                     let slots = rows(&mut p, num);
-                    run!(n, $api::with_result($conv::slots(slots.clone()), add), |v| indices(v.as_slice()))
+                    run!(n, $api::with_result(native::slots(slots.clone()), add), |v| indices(v.as_slice()))
                 }
                 "drop" => {
                     let ids = rows(&mut p, s);

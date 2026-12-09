@@ -129,10 +129,7 @@ mod ty {
     }
     pub fn found(r: &Rec) -> bool { r.found }
     pub fn record_checks(r: &Rec) -> usize { r.checks.len() }
-    #[cfg(not(lane_llvm))]
     pub fn mine(prs: &Heads, repo: &str, branch: &str) -> Vec<usize> { sol::mine_order(prs, repo, branch) }
-    #[cfg(lane_llvm)]
-    pub fn mine(prs: &Heads, repo: &str, branch: &str) -> Vec<usize> { sol::mine_order(prs, repo, branch).as_slice().to_vec() }
     pub fn pending_of(r: &Rec) -> bool { r.found && sol::is_pending(&r.checks) }
     pub fn jobs_of(r: &Rec) -> usize { if r.found { sol::job_ids(&r.checks).len() } else { 0 } }
     pub fn out(r: Rec) -> Option<RecOut> {

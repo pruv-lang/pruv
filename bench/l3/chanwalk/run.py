@@ -220,11 +220,6 @@ def build(g, backend, tag, root=ROOT):
         extra, err = g.build_llvm_objects(sol['ll'], 'chanwalk', str(out))
         if err:
             raise RuntimeError(err)
-        owned = 'sol::pruv_owned::PruvOwned<i64>'
-        binding = binding.replace('@OUTIMPL@', f'impl Ints for {owned} {{ fn ints(&self) -> &[i64] {{ self.as_slice() }} }}')
-        binding = binding.replace('@PRESENT@', f'&<super::{owned}>::from_slice(present)')
-        binding = binding.replace('@ARRAYS@', f'&<super::{owned}>::from_slice(arrays)')
-    binding = binding.replace('@OUTIMPL@', '').replace('@PRESENT@', 'present').replace('@ARRAYS@', 'arrays')
     harness = out / 'main.rs'
     harness.write_text(binding)
     exe = out / 'runner'

@@ -37,13 +37,7 @@ macro_rules! account {
     }};
 }
 macro_rules! bools {
-    (port, $v:expr) => {{
-        #[cfg(llvm)]
-        let values = sol::pruv_owned::PruvOwned::<bool>::from_slice(&$v);
-        #[cfg(not(llvm))]
-        let values = $v;
-        values
-    }};
+    (port, $v:expr) => { $v };
     (hand, $v:expr) => { $v };
 }
 macro_rules! bytes {

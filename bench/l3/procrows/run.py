@@ -345,9 +345,7 @@ def manifest(root):
     return m
 
 
-OUTIMPL = '''impl Plain<Vec<i64>> for sol::pruv_owned::PruvOwned<i64> { fn plain(self) -> Vec<i64> { self.as_slice().to_vec() } }
-impl Plain<Vec<bool>> for sol::pruv_owned::PruvOwned<bool> { fn plain(self) -> Vec<bool> { self.as_slice().to_vec() } }
-impl Plain<String> for sol::pruv_owned::PruvText { fn plain(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'''
+OUTIMPL = '''impl Plain<String> for sol::pruv_owned::PruvText { fn plain(self) -> String { String::from_utf8(self.as_slice().to_vec()).unwrap() } }'''
 
 
 def build(backend, tag, root=None):

@@ -25,14 +25,7 @@ impl Input<'_> {
     fn ints(&mut self) -> Vec<i64> { (0..self.int()).map(|_| self.int()).collect() }
 }
 
-// The LLVM binding takes an owned ABI buffer for Vec<i64>. Prepare it on
-// the host before timing the port.
-#[cfg(llvm)]
-fn solution_roles(roles: Vec<i64>) -> solution::pruv_owned::PruvOwned<i64> {
-    solution::pruv_owned::PruvOwned::from_slice(&roles)
-}
-
-#[cfg(not(any(llvm, hand_only)))]
+#[cfg(not(hand_only))]
 use std::convert::identity as solution_roles;
 
 macro_rules! call {

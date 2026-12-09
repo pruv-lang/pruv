@@ -40,9 +40,6 @@ fn case(line: &str) {
             let ok: Vec<_> = ints(fields[1]).into_iter().map(|value| value != 0).collect();
             let ids = texts(fields[2]);
             let prints = texts(fields[3]);
-            #[cfg(llvm_backend)]
-            let sol_ok = sol::pruv_owned::PruvOwned::from_slice(&ok);
-            #[cfg(not(llvm_backend))]
             let sol_ok = &ok;
             (hand::migrate_plan(&ok, &ids, &prints), sol::migrate_plan(&sol_ok, &ids, &prints))
         }
@@ -121,9 +118,6 @@ fn perf(rounds: usize, width: usize) {
     let ok = vec![true; MIGRATE];
     let ids: Vec<_> = (0..MIGRATE).map(|i| (i % (MIGRATE / 2)).to_string()).collect();
     let texts: Vec<_> = ids.iter().map(|id| format!("{{\"id\":\"{id}\",\"v\":\"{}\"}}", "x".repeat(width))).collect();
-    #[cfg(llvm_backend)]
-    let sol_ok = sol::pruv_owned::PruvOwned::from_slice(&ok);
-    #[cfg(not(llvm_backend))]
     let sol_ok = &ok;
     measure(rounds, "migrate", || {
         black_box(hand::migrate_plan(black_box(&ok), &ids, &texts));

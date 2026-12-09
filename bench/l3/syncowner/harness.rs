@@ -12,10 +12,9 @@ fn ints(value: &str) -> Vec<i64> {
     if value == "-" { return Vec::new(); }
     value.split(',').map(|x| x.parse().unwrap()).collect()
 }
-// The batch result is a Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both are read as a slice.
+// Both backends return integer lists as Vec<i64>.
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 fn show(list: &[i64]) -> String { list.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
 
 fn case(line: &str) -> String {

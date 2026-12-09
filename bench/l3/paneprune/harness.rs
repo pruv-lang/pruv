@@ -12,7 +12,6 @@ impl Output for Vec<i64> {
     fn values(&self) -> &[i64] { self }
 }
 
-@OUTIMPL@
 
 struct Tree {
     kind: Vec<i64>,

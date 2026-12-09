@@ -398,10 +398,7 @@ def gen_cases():
     return cases
 
 
-OUT_LLVM = '''impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }
-fn sol_iv(v: &[i64]) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }
-fn sol_bv(v: &[bool]) -> sol::pruv_owned::PruvOwned<bool> { sol::pruv_owned::PruvOwned::from_slice(v) }'''
-OUT_RUST = '''fn sol_iv(v: &[i64]) -> Vec<i64> { v.to_vec() }
+OUTIMPL = '''fn sol_iv(v: &[i64]) -> Vec<i64> { v.to_vec() }
 fn sol_bv(v: &[bool]) -> Vec<bool> { v.to_vec() }'''
 
 
@@ -429,7 +426,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUT_LLVM if sol['ll'] else OUT_RUST))
+                       .replace('@OUTIMPL@', OUTIMPL))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

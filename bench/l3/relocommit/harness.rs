@@ -78,15 +78,7 @@ mod native {
     pub fn picked(s: Vec<usize>) -> Vec<usize> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
 }
-#[cfg(not(llvm))]
 use native as abi;
-#[cfg(llvm)]
-mod abi {
-    pub use super::native::{opt_text, option, text, texts, vec};
-    use crate::sol::pruv_owned::PruvOwned;
-    pub fn picked(s: Vec<usize>) -> PruvOwned<usize> { PruvOwned::from_slice(&s) }
-}
-
 
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }

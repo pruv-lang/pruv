@@ -79,10 +79,8 @@ def build(piece, work, env, args, source=None, backend="rust", verify=True):
             runtime = work / "runtime.o"
             link = llvm_lto.bench_link_args(args.clang, ir, HERE.parents[2] / "pruvc/runtime.c")
     harness = work / "main.rs"
-    outimpl = ("impl Ints for sol::pruv_owned::PruvOwned<i64> { fn i64s(&self) -> &[i64] { self.as_slice() } }"
-               if backend == "llvm" and source is not None else "")
     hand = HERE / piece / f"hand/{piece}.rs"
-    harness.write_text((HERE / "harness.rs").read_text().replace("@OUTIMPL@", outimpl)
+    harness.write_text((HERE / "harness.rs").read_text()
                        .replace("@HAND@", str(hand)).replace("@SOL@", str(bindings)))
     exe = work / "runner"
     extra = ["--cfg", f"piece_{piece}"] + (["--cfg", "hand_only"] if source is None else [])

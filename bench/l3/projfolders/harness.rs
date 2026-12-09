@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-FA harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust hand/{form,projfolders}.rs. A Pruv `String` result is a std String on
-// rs/rust and a PruvText on rs/llvm, read through the `Bytes` trait; Vec<i64> results through `Ints` (run.py fills
-// the OUTIMPL slot below with the llvm impls).
+// rs/rust and a PruvText on rs/llvm, read through the `Bytes` trait (run.py fills OUTIMPL with the llvm impl).
+// Both back ends read Vec<i64> results through `Ints`.
 // The host steps (realpathSync of the base, validateOutsideProject per folder, the wire texts) run here on the case's
 // world, the same world judge.mjs gives the TS; the decisions are the module's.
 #[path = "@SOL@"] mod sol;
@@ -30,7 +30,7 @@ trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-// Vec<i64> arguments: a Vec<i64> for the hand Rust and rs/rust, a PruvOwned<i64> on rs/llvm (`&ints_in(&v)`).
+// Both back ends and hand Rust take Vec<i64> arguments built by `ints_in`.
 trait FromInts { fn from_ints(v: &[i64]) -> Self; }
 impl FromInts for Vec<i64> { fn from_ints(v: &[i64]) -> Self { v.to_vec() } }
 fn ints_in<T: FromInts>(v: &[i64]) -> T { T::from_ints(v) }
@@ -242,7 +242,7 @@ fn perf(rounds: usize, cell: &str) {
                 let r = next();
                 (base, set, (0..4).map(|k| if (r >> k) % 4 == 0 { 1 } else { 0 }).collect())
             }).collect();
-            // The kinds column is converted per back end before timing (a PruvOwned<i64> on rs/llvm).
+            // Build the kinds column before timing.
             macro_rules! check_lane {
                 ($m:ident, $lane:expr) => {{
                     let ys: Vec<(&String, &Vec<String>, _)> = xs.iter().map(|(b, s, k)| (b, s, ints_in(k))).collect();

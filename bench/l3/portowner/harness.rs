@@ -68,8 +68,8 @@ impl Values<u8> for String {
 }
 
 #[cfg(llvm)]
-impl<T: Copy> Values<T> for pruv::pruv_owned::PruvOwned<T> {
-    fn values(&self) -> &[T] { self.as_slice() }
+impl Values<u8> for pruv::pruv_owned::PruvText {
+    fn values(&self) -> &[u8] { self.as_slice() }
 }
 
 type Parser<R> = fn(&str) -> R;
