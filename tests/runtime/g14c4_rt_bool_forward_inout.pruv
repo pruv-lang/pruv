@@ -1,0 +1,27 @@
+// GAPFIX14C3-L1: a bool array element place forwarded to an inout bool parameter. The element is a byte and the
+// callee's inout bool is an i1 slot, so llvm passes an i1 copy and writes it back to the byte after the call.
+fn flip(inout b: bool) -> () { b = !b; }
+fn set_true(inout b: bool) -> () { b = true; }
+fn toggle(inout a: [bool], i: i64) -> () requires 0 <= i && i < len(a) {
+  let d = inout a[i];
+  flip(inout d);
+}
+fn force(inout a: [bool], i: i64) -> bool requires 0 <= i && i < len(a) {
+  let d = inout a[i];
+  set_true(inout d);
+  flip(inout d);
+  flip(inout d);
+  return d;
+}
+pub fn run(xs: [bool]) -> i64 ! alloc requires len(xs) == 3 {
+  let mut a: [bool] = copy(xs);
+  toggle(inout a, 0);
+  toggle(inout a, 1);
+  let r: bool = force(inout a, 2);
+  let mut s: i64 = 0;
+  if a[0] { s = s + 1; }
+  if a[1] { s = s + 10; }
+  if a[2] { s = s + 100; }
+  if r { s = s + 1000; }
+  return s;
+}

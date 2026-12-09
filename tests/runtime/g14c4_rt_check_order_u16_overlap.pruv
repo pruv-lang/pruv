@@ -1,0 +1,5 @@
+// GAPFIX-14c4 audit: with a `[u16]` parameter the inout overlap check still runs after the descriptor checks, so a C
+// caller passing an inout slice that overlaps `v` and a `v` descriptor with len > cap gets the descriptor failure.
+pub fn f(inout a: [i64], v: Vec<i64>, u: [u16]) -> () {
+  if len(a) > 0 { a[0] = len(v) + len(u); }
+}

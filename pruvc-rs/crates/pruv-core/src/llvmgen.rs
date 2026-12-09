@@ -2664,17 +2664,6 @@ fn ir_min_size(ty: &str, defs: &HashMap<String, String>, depth: usize) -> Option
 
 /// GAPFIX-14c3: whether a bool place is an array element (byte storage) on every branch: Some(true) for `a[i]`,
 /// Some(false) for a variable / field path, None when `inout if` mixes the two.
-fn bool_byte_place(e: &Expr) -> Option<bool> {
-    match e {
-        Expr::Index(_) => Some(true),
-        Expr::Call(c) if crate::ast::PlaceIf::matches(c) => {
-            let (a, b) = (bool_byte_place(&c.args[1])?, bool_byte_place(&c.args[2])?);
-            (a == b).then_some(a)
-        }
-        _ => Some(false),
-    }
-}
-
 /// GAPLLVM1-A1: the `__pruv_body` pointer parameters that always point to live storage of a known size: `%out` of a
 /// record or fixed-array result, a by-pointer struct record, a fixed array, and an inout scalar or struct slot.
 /// Option, enum, vector and string descriptors are left out (an `Option<Vec<T>>` None passes a null pointer).
@@ -2819,6 +2808,8 @@ pub struct FnGen<'a> {
     cost_bound: String,
     lines: Vec<String>,
     allocas: Vec<String>,
+    /// GAPFIX14C3-L1: (i1 temporary, byte slot) pairs of the user call being emitted, written back after the call
+    byte_bool_out: Vec<(String, Slot)>,
     nt: usize,
     nl: usize,
     nslot: usize,
@@ -2898,6 +2889,7 @@ impl<'a> FnGen<'a> {
             cost_bound: String::new(),
             lines: Vec::new(),
             allocas: Vec::new(),
+            byte_bool_out: Vec::new(),
             nt: 0,
             nl: 0,
             nslot: 0,
@@ -3350,6 +3342,21 @@ impl<'a> FnGen<'a> {
     pub fn load(&mut self, sl: &Slot) -> R<V> {
         match sl.k {
             Kind::I1 if sl.layout == "i8" => Ok(V::new(Kind::I1, self.bool_byte_load(&sl.a)?)),
+            Kind::I1 if sl.layout == "dyn" => {
+                // GAPFIX14C3-L1: a byte or an i1, as the place `if` chose
+                let (byte, bit, end) = (self.label("dynbyte"), self.label("dynbit"), self.label("dynend"));
+                self.condbr(&sl.b, &byte, &bit)?;
+                self.place(&byte);
+                let x = self.bool_byte_load(&sl.a)?;
+                let pa = self.cur.clone();
+                self.br(&end)?;
+                self.place(&bit);
+                let y = self.op(format!("load i1, ptr {}", sl.a))?;
+                let pb = self.cur.clone();
+                self.br(&end)?;
+                self.place(&end);
+                Ok(V::new(Kind::I1, self.op(format!("phi i1 [ {x}, %{pa} ], [ {y}, %{pb} ]"))?))
+            }
             Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 => {
                 let r = self.op(format!("load {}, ptr {}", sl.k.name(), sl.a))?;
                 Ok(V::new(sl.k, r))
@@ -3389,6 +3396,20 @@ impl<'a> FnGen<'a> {
             Kind::I1 if sl.layout == "i8" => {
                 let z = self.op(format!("zext i1 {} to i8", v.a))?;
                 self.ins(format!("store i8 {z}, ptr {}", sl.a))
+            }
+            Kind::I1 if sl.layout == "dyn" => {
+                // GAPFIX14C3-L1: a byte or an i1, as the place `if` chose
+                let (byte, bit, end) = (self.label("dynbyte"), self.label("dynbit"), self.label("dynend"));
+                self.condbr(&sl.b, &byte, &bit)?;
+                self.place(&byte);
+                let z = self.op(format!("zext i1 {} to i8", v.a))?;
+                self.ins(format!("store i8 {z}, ptr {}", sl.a))?;
+                self.br(&end)?;
+                self.place(&bit);
+                self.ins(format!("store i1 {}, ptr {}", v.a, sl.a))?;
+                self.br(&end)?;
+                self.place(&end);
+                Ok(())
             }
             Kind::F64 | Kind::I64 | Kind::Narrow(_) | Kind::I1 => self.ins(format!("store {} {}, ptr {}", sl.k.name(), v.a, sl.a)),
             Kind::Agg => {
@@ -4706,11 +4727,24 @@ impl<'a> FnGen<'a> {
         self.fresh(old, owned) // a borrowed use drops the old value with the statement's temporaries
     }
 
+    /// GAPFIX14C3-L1: the slot of a variable bound to a bool place that is not an i1 slot (an array element byte, or
+    /// a place `if` choosing between a byte and an i1 field), if `e` is one
+    fn byte_bool_slot(&mut self, e: &Expr) -> R<Option<Slot>> {
+        if let Expr::Var(x) = e {
+            if let Bind::Slot(s) = self.lookup(&x.name)? {
+                if s.k == Kind::I1 && matches!(s.layout, "i8" | "dyn") {
+                    return Ok(Some(s));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     fn inout_place_ptr(&mut self, e: &Expr) -> R<String> {
         match e {
             Expr::Var(x) => match self.lookup(&x.name)? {
                 // GAPFIX-14c3: an inout bool parameter is an i1 slot; a byte-backed bool element binding is not one
-                Bind::Slot(s) if s.k == Kind::I1 && s.layout == "i8" => Err(e2_diag(x.line, x.col,
+                Bind::Slot(s) if s.k == Kind::I1 && matches!(s.layout, "i8" | "dyn") => Err(e2_diag(x.line, x.col,
                     "forwarding a bool array element place to an inout bool parameter needs the Rust backend")),
                 Bind::Slot(s) => Ok(s.a),
                 Bind::Ssa(v) if v.k == Kind::Arr => Err(e2_diag(x.line, x.col,
@@ -6557,6 +6591,12 @@ impl<'a> FnGen<'a> {
     }
 
     fn place_ptr(&mut self, place: &Expr) -> R<String> {
+        Ok(self.place_ptr_byte(place)?.0)
+    }
+
+    /// The address of a place and (GAPFIX14C3-L1) an i1 that is true when the storage there is a bool byte (an array
+    /// element) rather than an i1 (a field or variable): the constant `true` / `false` when both arms agree
+    fn place_ptr_byte(&mut self, place: &Expr) -> R<(String, String)> {
         if let Expr::Call(c) = place {
             if crate::ast::PlaceIf::matches(c) {
                 let cond = self.ev(&c.args[0], false)?;
@@ -6566,18 +6606,20 @@ impl<'a> FnGen<'a> {
                 self.condbr(&cond.a, &then, &els)?;
                 self.place(&then);
                 self.begin_temps();
-                let a = self.place_ptr(&c.args[1])?;
+                let (a, fa) = self.place_ptr_byte(&c.args[1])?;
                 self.end_temps()?;
                 let pa = self.cur.clone();
                 self.br(&end)?;
                 self.place(&els);
                 self.begin_temps();
-                let b = self.place_ptr(&c.args[2])?;
+                let (b, fb) = self.place_ptr_byte(&c.args[2])?;
                 self.end_temps()?;
                 let pb = self.cur.clone();
                 self.br(&end)?;
                 self.place(&end);
-                return self.op(format!("phi ptr [ {a}, %{pa} ], [ {b}, %{pb} ]"));
+                let p = self.op(format!("phi ptr [ {a}, %{pa} ], [ {b}, %{pb} ]"))?;
+                let f = if fa == fb { fa } else { self.op(format!("phi i1 [ {fa}, %{pa} ], [ {fb}, %{pb} ]"))? };
+                return Ok((p, f));
             }
         }
         let base = if let Expr::Index(i) = place { i.array.as_ref() } else { place };
@@ -6601,12 +6643,20 @@ impl<'a> FnGen<'a> {
                 return Err(format!("llvmgen: place binding into a narrowed array {}", root.name));
             }
             let index = self.ev(&i.index, false)?;
-            return self.index_ptr(&arr, &index);
+            return Ok((self.index_ptr(&arr, &index)?, "true".into()));
         }
         let Bind::Slot(slot) = binding else {
             return Err(format!("llvmgen: place binding of non-slot {}", root.name));
         };
-        if path.is_empty() { Ok(slot.a) } else { Ok(self.field_ptr_ty(&slot, &path)?.0) }
+        if !path.is_empty() {
+            return Ok((self.field_ptr_ty(&slot, &path)?.0, "false".into()));
+        }
+        let byte = match slot.layout {
+            "i8" if slot.k == Kind::I1 => "true".to_string(),
+            "dyn" => slot.b.clone(),
+            _ => "false".to_string(),
+        };
+        Ok((slot.a, byte))
     }
 
     pub fn stmt(&mut self, st: &Stmt) -> R<()> {
@@ -6738,15 +6788,23 @@ impl<'a> FnGen<'a> {
                         &format!("a place binding of type {} needs the Rust backend", ty.name)));
                 }
                 // GAPFIX-14c3 (GAPLLVM1-A1): a bool element of an array is a byte; its place binding reads and writes
-                // the byte (load i8 / zext store), never an i1 load of storage written as i8
-                let byte = kind == Kind::I1 && bool_byte_place(&arg.expr).ok_or_else(|| e2_diag(x.line, x.col,
-                    "a place binding that is a bool array element on one branch and a bool variable on the other needs the Rust backend"))?;
+                // the byte (load i8 / zext store), never an i1 load of storage written as i8. GAPFIX14C3-L1: a place
+                // `if` choosing a byte on one branch and an i1 field on the other carries the choice ("dyn" layout)
                 self.begin_temps();
-                let ptr = self.place_ptr(&arg.expr)?;
+                let (ptr, byte) = self.place_ptr_byte(&arg.expr)?;
                 self.end_temps()?;
                 let mut slot = Slot::new(kind, ptr);
                 slot.ty = Some(x.ty.clone());
-                if byte { slot.layout = "i8"; }
+                if kind == Kind::I1 {
+                    match byte.as_str() {
+                        "true" => slot.layout = "i8",
+                        "false" => {}
+                        _ => {
+                            slot.layout = "dyn";
+                            slot.b = byte;
+                        }
+                    }
+                }
                 self.scopes.last_mut().ok_or_else(|| IDX_ERR.to_string())?
                     .names.insert(x.name.clone(), Bind::Slot(slot));
                 Ok(())
@@ -8628,7 +8686,15 @@ impl<'a> FnGen<'a> {
     }
 
     pub fn ev_call(&mut self, e: &Call, owned: bool, layout: &'static str, rng: Option<(i128, i128)>) -> R<V> {
-        let result = self.ev_call_inner(e, owned, layout, rng)?;
+        let outer = std::mem::take(&mut self.byte_bool_out);
+        let result = self.ev_call_inner(e, owned, layout, rng);
+        // GAPFIX14C3-L1: copy-out of a byte-backed bool place lent to an inout bool parameter (the callee writes i1)
+        let outs = std::mem::replace(&mut self.byte_bool_out, outer);
+        let result = result?;
+        for (tmp, sl) in outs {
+            let b = self.op(format!("load i1, ptr {}", tmp))?;
+            self.store(&sl, &V::new(Kind::I1, b))?;
+        }
         if self.cost && matches!(e.name.as_str(), "alloc" | "copy" | "truncate" | "resize") {
             let length = self.op(format!("zext i64 {} to i128", result.b))?;
             let units = self.op(format!("add i128 {}, 1", length))?;
@@ -9495,7 +9561,17 @@ impl<'a> FnGen<'a> {
                 continue;
             }
             if let Expr::InoutArg(ix) = x {
-                if self.is_ext(&prm.ty) || inout_slot_param(prm, self.m.resize_params.contains(&(f.name.clone(), i))) {
+                if let Some(sl) = self.byte_bool_slot(&ix.expr)? {
+                    // GAPFIX14C3-L1: a bool array element binding is a byte; the callee's inout bool is an i1 slot, so
+                    // the call gets an i1 copy (copy-in here, copy-out after the call in `ev_call`)
+                    let tmp = format!("%bb{}", self.nslot);
+                    self.nslot += 1;
+                    self.allocas.push(format!("{} = alloca i1", tmp));
+                    let c = self.load(&sl)?;
+                    self.ins(format!("store i1 {}, ptr {}", c.a, tmp))?;
+                    self.byte_bool_out.push((tmp.clone(), sl));
+                    args.push(format!("ptr {}", tmp));
+                } else if self.is_ext(&prm.ty) || inout_slot_param(prm, self.m.resize_params.contains(&(f.name.clone(), i))) {
                     let p = self.inout_place_ptr(&ix.expr)?;
                     args.push(format!("ptr {}", p));
                 } else if let Some(n) = expr_ty(&ix.expr).as_deref().filter(|t| crate::gtype::key_is_fixed_borrow(t, &prm.ty))
@@ -15004,6 +15080,9 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
     // GAPFIX-14c3 audit: a C caller's records are checked (bool field bytes, inout overlap) before they are read
     let mut record_loads = String::new();
     let mut bool_checks = String::new();
+    // GAPFIX14C3-B1 / B3: after every length check, in the R-6p-21 phase order: descriptors, bool bytes, UTF-8
+    let mut desc_checks = String::new();
+    let mut utf8_checks = String::new();
     let mut handoffs = String::new();
     let mut vec_loads = String::new();
     let mut regions: Vec<(String, String, String, bool)> = Vec::new(); // (ptr, len, element size, inout)
@@ -15063,9 +15142,11 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             } else {
                 internal.push(format!("ptr %v{i}"));
             }
-            body.push_str(&format!("  call void @pruv_owned_check_v1(ptr %v{i}, i64 8, i64 8)\n"));
+            desc_checks.push_str(&format!("  call void @pruv_owned_check_v1(ptr %v{i}, i64 8, i64 8)\n"));
             vec_loads.push_str(&format!("  %vd{i} = load ptr, ptr %v{i}\n  %vlp{i} = getelementptr inbounds i8, ptr %v{i}, i64 8\n  %vn{i} = load i64, ptr %vlp{i}\n"));
             regions.push((format!("%vd{i}"), format!("%vn{i}"), "8".into(), false));
+            // GAPFIX-14c4 (audit): the 24-byte descriptor itself is storage an inout argument must not overlap
+            regions.push((format!("%v{i}"), "1".into(), "24".into(), false));
             if p.take {
                 // (after the record / bool / overlap checks below: a stop there leaves the buffer to the caller)
                 handoffs.push_str(&format!("  %handoff{i} = alloca %pruv.handoff\n  call void @pruv_handoff_begin(ptr %handoff{i}, ptr %v{i}, i64 8)\n"));
@@ -15098,6 +15179,10 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
             if p.ty == "array_bool" {
                 bool_checks.push_str(&format!("  call void @pruv_check_bool(ptr %a{i}, i64 %n{i})\n"));
             }
+            // GAPFIX14C3-B3: a C caller's `str` bytes are UTF-8 before the body reads them as text (exit 101 otherwise)
+            if p.ty == "str" {
+                utf8_checks.push_str(&format!("  call void @pruv_check_utf8(ptr %a{i}, i64 %n{i})\n"));
+            }
             {
                 let size = if matches!(p.ty.as_str(), ARRAY_F64 | "array") { "8" } else { "1" };
                 regions.push((format!("%a{i}"), format!("%n{i}"), size.into(), p.mode_pos.is_some()));
@@ -15122,12 +15207,16 @@ fn float_entry(f: &Function, tt: &TypeTable, m: &mut Mod, callee: &str, target: 
     }
     // GAPFIX-14c3 audit (SPEC section 7): an inout array or record of a C caller shares no byte with another argument
     // (exit 101 before the body writes), as the other raw entries check; safe Rust callers pass this in O(1)
+    body.push_str(&desc_checks);
     body.push_str(&bool_checks);
+    body.push_str(&utf8_checks);
     if regions.iter().any(|r| r.3) {
         body.push_str(&vec_loads);
         m.overlap = true;
         m.uses_repr = true;
-        let name = m.string(&crate::emit_common::type_disp(&f.name));
+        // GAPFIX14C3-B3: the function identity the other raw entries print (`crate::f`)
+        let disp = m.fn_disp.get(&f.name).cloned().unwrap_or_else(|| f.name.clone());
+        let name = m.string(&disp);
         let msg = m.string("inout argument overlaps another argument");
         let mut k = 0;
         for (x, a) in regions.iter().enumerate() {

@@ -1117,6 +1117,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let n = mangle(&f.name);
     let mut ext: Vec<String> = Vec::new();
     let mut pre: Vec<String> = Vec::new();
+    // GAPFIX-14c4 (audit): Option<str> / Option<[u16]> length checks, placed with the other lengths
+    let mut opt_lens: Vec<String> = Vec::new();
+    // GAPFIX-14c4 (audit): the bool bytes and the payload copy of `Option<Vec<T>>`, after every shape check
+    let mut optvec_contents: Vec<String> = Vec::new();
     let mut args: Vec<String> = Vec::new();
     let mut tuple_slots = Vec::new();
     let mut w = Words::new(tt);
@@ -1124,6 +1128,10 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let mut nested_descriptors = Vec::new();
     let mut state_regions = Vec::new();
     let mut nested_overlap = Vec::new();
+    // GAPFIX-14c4 (audit 2): descriptor buffer / capacity loads the overlap checks use (nested ones too), emitted
+    // before every overlap block; and the Option<Vec<T>> overlap lines, after all content checks
+    let mut ovl_loads: Vec<String> = Vec::new();
+    let mut optvec_overlap: Vec<String> = Vec::new();
     // Expand enum fields into the same descriptor checks used by direct inputs.
     // Inactive fields point to canonical empty storage, never to inactive payload bytes.
     let mut tags = Vec::new();
@@ -1405,16 +1413,17 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let out = output_region(tt, f, target)?;
             scan.active(&tag, 1, |scan| {
                 scan.aligned_pointer(&ptr, 8);
-                scan.walk(vec_ty, &ptr, RecordCheck::Argument, &mut |_, _, _| {});
-                if let Some((out, bytes)) = out {
-                    m.overlap = true;
-                    let output = (out.into(), bytes.to_string(), 1);
-                    let failure = format!("call void @pruv_panic_requires(ptr {}, ptr {})",
-                        m.string(&crate::emit_common::type_disp(&f.name)), m.string("overlapping argument storage"));
-                    scan.lines.push(OVL_BEGIN.into());
-                    scan.overlap(&(ptr.clone(), "24".into(), 1), &output, None, &failure);
-                    scan.walk(vec_ty, &ptr, RecordCheck::Regions, &mut |s, _, r| s.overlap(&r, &output, None, &failure));
-                    scan.lines.push(OVL_END.into());
+                // GAPFIX-14c4 (audit): the shape here; the bool bytes with the other contents (`optvec_contents`)
+                for phase in [RecordCheck::Tags, RecordCheck::Descriptors, RecordCheck::Elements] {
+                    scan.walk(vec_ty, &ptr, phase, &mut |_, _, _| {});
+                }
+            });
+            tags.extend(std::mem::take(&mut scan.lines));
+            let content_prefix = format!("optvecc.{q}");
+            let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: &content_prefix, repr: m.string("descriptor pointer") };
+            scan.active(&tag, 1, |scan| {
+                for phase in [RecordCheck::Bool, RecordCheck::Utf8] {
+                    scan.walk(vec_ty, &ptr, phase, &mut |_, _, _| {});
                 }
                 let desc = lty(vec_ty);
                 let payload = scan.op(format!("load {desc}, ptr {ptr}"));
@@ -1422,7 +1431,23 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 let some = scan.op(format!("insertvalue {ty} {some}, {desc} {payload}, 1"));
                 scan.line(format!("store {ty} {some}, ptr {slot}"));
             });
-            tags.extend(scan.lines);
+            optvec_contents.extend(scan.lines);
+            if let Some((out, bytes)) = out {
+                // GAPFIX-14c4 (audit 2): the output overlap after every parameter's contents (a later bad bool byte first)
+                let ovl_prefix = format!("optveco.{q}");
+                let mut scan = RecordScan { tt, lines: Vec::new(), next: 0, prefix: &ovl_prefix, repr: m.string("descriptor pointer") };
+                m.overlap = true;
+                let output = (out.into(), bytes.to_string(), 1);
+                let failure = format!("call void @pruv_panic_requires(ptr {}, ptr {})",
+                    m.string(&crate::emit_common::type_disp(&f.name)), m.string("overlapping argument storage"));
+                scan.active(&tag, 1, |scan| {
+                    scan.lines.push(OVL_BEGIN.into());
+                    scan.overlap(&(ptr.clone(), "24".into(), 1), &output, None, &failure);
+                    scan.walk(vec_ty, &ptr, RecordCheck::Regions, &mut |s, _, r| s.overlap(&r, &output, None, &failure));
+                    scan.lines.push(OVL_END.into());
+                });
+                optvec_overlap.extend(scan.lines);
+            }
             args.push(format!("ptr {slot}"));
         } else if !field && crate::llvmgen::host_opt_string(f, p) {
             // LGOPTSTR-L1: (present flag, ptr, len) -> internal { i1, { ptr, i64, i64 } } (a read view: cap = len); an
@@ -1433,7 +1458,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let msg = m.string("str length");
             m.uses_repr = true;
             let st = crate::llvmgen::st(&p.ty, false);
-            pre.extend([
+            opt_lens.extend([
                 // select first: an absent value's len may be poison, so only the selected len reaches the branch
                 format!("%c.{q}.t = icmp ne i64 %a.{q}.t, 0"),
                 format!("%a.{q}.s = select i1 %c.{q}.t, ptr %a.{q}.a, ptr null"),
@@ -1444,6 +1469,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 format!("call void @pruv_panic_repr(i64 %a.{q}.l, ptr {msg})"),
                 "unreachable".into(),
                 format!("optlen.ok.{q}:"),
+            ]);
+            pre.extend([
                 format!("call void @pruv_check_utf8(ptr %a.{q}.s, i64 %a.{q}.l)"),
                 format!("%c.{q}.v1 = insertvalue {st} zeroinitializer, i1 %c.{q}.t, 0"),
                 format!("%c.{q}.v2 = insertvalue {st} %c.{q}.v1, ptr %a.{q}.s, 1, 0"),
@@ -1461,17 +1488,19 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
             let msg = m.string("array length");
             m.uses_repr = true;
             let st = crate::llvmgen::st(&p.ty, false);
-            pre.extend([
+            opt_lens.extend([
+                // select first (GAPFIX-14c4 audit 2): an absent value's len may be poison
                 format!("%c.{q}.t = icmp ne i64 %a.{q}.t, 0"),
-                format!("%c.{q}.big = icmp ugt i64 %a.{q}.n, {}", 1u64 << 40),
-                format!("%c.{q}.bad = and i1 %c.{q}.t, %c.{q}.big"),
-                format!("br i1 %c.{q}.bad, label %optlen.bad.{q}, label %optlen.ok.{q}"),
-                format!("optlen.bad.{q}:"),
-                format!("call void @pruv_panic_repr(i64 %a.{q}.n, ptr {msg})"),
-                "unreachable".into(),
-                format!("optlen.ok.{q}:"),
                 format!("%c.{q}.p = select i1 %c.{q}.t, ptr %a.{q}.a, ptr null"),
                 format!("%c.{q}.l = select i1 %c.{q}.t, i64 %a.{q}.n, i64 0"),
+                format!("%c.{q}.bad = icmp ugt i64 %c.{q}.l, {}", 1u64 << 40),
+                format!("br i1 %c.{q}.bad, label %optlen.bad.{q}, label %optlen.ok.{q}"),
+                format!("optlen.bad.{q}:"),
+                format!("call void @pruv_panic_repr(i64 %c.{q}.l, ptr {msg})"),
+                "unreachable".into(),
+                format!("optlen.ok.{q}:"),
+            ]);
+            pre.extend([
                 format!("%c.{q}.v1 = insertvalue {st} zeroinitializer, i1 %c.{q}.t, 0"),
                 format!("%c.{q}.v2 = insertvalue {st} %c.{q}.v1, ptr %c.{q}.p, 1, 0"),
                 format!("%c.{q}.v = insertvalue {st} %c.{q}.v2, i64 %c.{q}.l, 1, 1"),
@@ -1725,9 +1754,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
                 ptrs.push((format!("%a.{q}"), "24".into(), 1, false));
                 if tuple_inputs { continue; }
                 let sz = owned_layout(&p.ty, tt).0;
-                body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
-                body.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
-                body.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
+                ovl_loads.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
+                ovl_loads.push(format!("  %cap.ptr.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
+                ovl_loads.push(format!("  %cap.{q} = load i64, ptr %cap.ptr.{q}"));
                 if multiple_takes && p.take { taken.insert(ptrs.len()); }
                 if take_bytes(p) { owned_bytes.insert(ptrs.len()); }
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), sz, false));
@@ -1745,9 +1774,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         }
         if crate::llvmgen::has_inout(f) || tuple_inputs || multiple_takes || any_bytes {
             for (q, size) in enum_regions.iter().filter(|_| !tuple_inputs) {
-                body.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
-                body.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
-                body.push(format!("  %cap.{q} = load i64, ptr %cp.{q}"));
+                ovl_loads.push(format!("  %buf.{q} = load ptr, ptr %a.{q}"));
+                ovl_loads.push(format!("  %cp.{q} = getelementptr {{ ptr, i64, i64 }}, ptr %a.{q}, i32 0, i32 2"));
+                ovl_loads.push(format!("  %cap.{q} = load i64, ptr %cp.{q}"));
                 ptrs.push((format!("%buf.{q}"), format!("%cap.{q}"), *size, false));
             }
             if let Some((out, bytes)) = output_region(tt, f, target)? {
@@ -1802,7 +1831,8 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     // one compare on the OR of the lengths (a negative length sets the top bit); only when it fails are the lengths
     // checked one by one, in parameter order, and a slow path that finds none above 2^40 (one is exactly 2^40) goes on.
     // `str length` keeps the old negative-length text.
-    let mut overlap = if !record_descriptors.is_empty() || !tags.is_empty() || !state_regions.is_empty() || crate::emit_common::has_u16_buffer_sig(f) { std::mem::take(&mut body) } else { Vec::new() };
+    // GAPFIX-14c4 (audit): the overlap check always runs after every length, shape and content check
+    let overlap = std::mem::take(&mut body);
     let lps: Vec<&Param> = f.params.iter().filter(|p| !take_bytes(p) && (is_array_name(&p.ty) || p.ty == "str")).collect();
     if lps.len() > 1 {
         let mut acc = format!("%a.{}.n", mangle(&lps[0].name));
@@ -1830,9 +1860,14 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  br label %len.ok".to_string());
         body.push("len.ok:".to_string());
     }
-    if record_descriptors.is_empty() && tags.is_empty() && state_regions.is_empty() { body.append(&mut overlap); }
-    body.splice(0..0, record_descriptors.into_iter().chain(tags).chain(descriptors).chain(region_loads).chain(nested_descriptors.into_iter().map(|x| format!("  {x}"))));
+    // GAPFIX14C3-B1: every array length (also an `Option<str>` / `Option<[u16]>` one) is checked before any tag,
+    // descriptor or element content, so a bad later length is reported first, as in the f64 entries
+    body.extend(opt_lens.iter().map(|x| format!("  {x}")));
+    body.extend(record_descriptors.into_iter().chain(tags).chain(descriptors).chain(region_loads).chain(nested_descriptors.into_iter().map(|x| format!("  {x}"))));
+    // the descriptor buffer / capacity words after the descriptor checks: element loops in `pre` use them too
+    body.extend(ovl_loads);
     body.extend(record_contents);
+    body.extend(optvec_contents);
     body.extend(pre.iter().map(|x| format!("  {}", x)));
     for (k, (okv, wv, message)) in w.checks.iter().enumerate() {
         // Reject invalid host words before requires and the body.
@@ -1844,6 +1879,7 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
         body.push("  unreachable".to_string());
         body.push(format!("enum.ok{}:", k));
     }
+    body.extend(optvec_overlap);
     body.extend(nested_overlap.iter().map(|x| format!("  {x}")));
     body.extend(overlap);
     body.extend(record_overlap);
@@ -2323,7 +2359,9 @@ pub fn abi_of_target(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut Mo
     let typed = format!("define {} @pruv_abi_{}__typed({}) alwaysinline {{\nentry:\n{}\n}}\n", ret, n, ext.join(", "), tb.join("\n"));
     // GAPFIX-1b: a relaxed Vec<String> signature (take next to other takes / arrays, read next to `inout` arrays) has no
     // raw C symbol: the raw entry checks no overlap of string element buffers, the typed one is called from safe Rust
-    if crate::llvmgen::vec_string_typed_only(f) || mixed && !mixed_raw_signature(tt, f) { return Ok(typed); }
+    // GAPFIX14C3-B2: the raw C ABI excludes sealed records (SPEC R-6f-20), so a sealed signature has only the twin
+    if crate::llvmgen::vec_string_typed_only(f) || mixed && !mixed_raw_signature(tt, f)
+        || crate::llvmgen::sealed_signature(f, tt) { return Ok(typed); }
     out.push_str(&format!("\n{typed}"));
     Ok(out)
 }

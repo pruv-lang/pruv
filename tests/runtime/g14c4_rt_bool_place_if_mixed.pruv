@@ -1,0 +1,29 @@
+// GAPFIX14C3-L1: a place `if` choosing a bool field on one branch and a bool array element of the same record on the
+// other: llvm carries which storage the binding names and reads and writes that layout (also when the binding is
+// forwarded to an inout bool parameter).
+struct S { flag: bool, bits: [bool] }
+fn flip(inout b: bool) -> () { b = !b; }
+fn twice(inout s: S, i: i64, c: bool) -> () requires 0 <= i && i < len(s.bits) {
+  let d = inout if c { s.flag } else { s.bits[i] };
+  flip(inout d);
+  flip(inout d);
+  flip(inout d);
+}
+fn pick(inout s: S, i: i64, c: bool) -> i64 requires 0 <= i && i < len(s.bits) {
+  let d = inout if c { s.bits[i] } else { s.flag };
+  d = !d;
+  let mut r: i64 = 0;
+  if d { r = r + 1; }
+  return r;
+}
+pub fn run(xs: [bool], c: bool) -> i64 ! alloc requires len(xs) == 2 {
+  let mut s: S = S { flag: false, bits: copy(xs) };
+  let r: i64 = pick(inout s, 1, c);
+  twice(inout s, 0, c);
+  let mut t: i64 = 0;
+  if r > 0 { t = t + 1000; }
+  if s.flag { t = t + 100; }
+  if s.bits[0] { t = t + 1; }
+  if s.bits[1] { t = t + 10; }
+  return t;
+}

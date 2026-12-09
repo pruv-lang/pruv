@@ -499,16 +499,16 @@ entry:
   %buf.b = load ptr, ptr %a.b
   %cap.ptr.b = getelementptr { ptr, i64, i64 }, ptr %a.b, i32 0, i32 2
   %cap.b = load i64, ptr %cap.ptr.b
+  %v.b = load { ptr, i64, i64 }, ptr %a.b
+  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
+  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
+  call void @pruv_check_bool(ptr %d.b, i64 %n.b)
   %ov.0 = call i1 @pruv_overlap(ptr %buf.a, i64 %cap.a, i64 8, ptr %buf.b, i64 %cap.b, i64 1)
   br i1 %ov.0, label %ovl.bad, label %ovl.ok
 ovl.bad:
   call void @pruv_panic_requires(ptr @.str.4, ptr @.str.6)
   unreachable
 ovl.ok:
-  %v.b = load { ptr, i64, i64 }, ptr %a.b
-  %d.b = extractvalue { ptr, i64, i64 } %v.b, 0
-  %n.b = extractvalue { ptr, i64, i64 } %v.b, 1
-  call void @pruv_check_bool(ptr %d.b, i64 %n.b)
   %handoff.prev = load ptr, ptr @pruv_handoffs
   %handoff.slot.a = alloca %pruv.handoff
   call void @pruv_handoff_begin(ptr %handoff.slot.a, ptr %a.a, i64 8)

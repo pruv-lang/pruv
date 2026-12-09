@@ -1,0 +1,19 @@
+// GAPFIX-14c4 A (`sig_equal`): an entry over a record of scalars, a fieldless enum and an i64 array has the same
+// `pub fn` line in the llvm bindings as in the rs/rust output, so one driver links against both back ends.
+pub struct P { x: i64, y: i64, on: bool }
+pub enum Dir { Up, Down }
+pub fn step(p: P, d: Dir, k: i64) -> P requires -1000 <= k && k <= 1000 && -1000 <= p.y && p.y <= 1000 {
+  match d {
+    Dir::Up => { return P { x: p.x, y: p.y + k, on: !p.on }; }
+    Dir::Down => { return P { x: p.x, y: p.y - k, on: p.on }; }
+  }
+}
+pub fn total(a: [i64]) -> i64 requires len(a) <= 100 && forall i in 0..len(a): -1000 <= a[i] && a[i] <= 1000 {
+  let mut s: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(a) invariant 0 <= i && i <= len(a) && -1000 * i <= s && s <= 1000 * i decreases len(a) - i {
+    s = s + a[i];
+    i = i + 1;
+  }
+  return s;
+}

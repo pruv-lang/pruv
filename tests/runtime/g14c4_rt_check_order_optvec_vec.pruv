@@ -1,0 +1,5 @@
+// GAPFIX-14c4 audit: an `Option<Vec<bool>>` byte check waits for the descriptor check of a later `Vec<i64>`, so a C caller
+// passing a bad bool byte and a later descriptor with len > cap gets the descriptor failure first (exit 101).
+pub fn f(x: Option<Vec<bool>>, y: Vec<i64>) -> i64 {
+  match x { Some(v) => { return len(v) + len(y); } None => { return len(y); } }
+}

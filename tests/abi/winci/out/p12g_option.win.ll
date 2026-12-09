@@ -4084,6 +4084,12 @@ start:
 
 define i64 @pruv_abi_overlap(ptr %a.b.a, i64 %a.b.n, ptr %a.e) {
 entry:
+  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
+  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
+len.bad.0:
+  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
+  unreachable
+len.ok.0:
   %record.1 = icmp ne ptr %a.e, null
   %record.2 = ptrtoint ptr %a.e to i64
   %record.3 = and i64 %record.2, 7
@@ -4387,12 +4393,6 @@ elemchk.record.187.latch:
   %elemchk.record.187.next = add i64 %elemchk.record.187.i, 1
   br label %elemchk.record.187.loop
 elemchk.record.187.done:
-  %ln.p0 = icmp ugt i64 %a.b.n, 1099511627776
-  br i1 %ln.p0, label %len.bad.0, label %len.ok.0
-len.bad.0:
-  call void @pruv_panic_repr(i64 %a.b.n, ptr @.str.10)
-  unreachable
-len.ok.0:
   %record.199 = getelementptr %pruv_t_Event, ptr %a.e, i32 0, i32 0
   %record.200 = load i64, ptr %record.199
   %record.202 = icmp eq i64 %record.200, 1

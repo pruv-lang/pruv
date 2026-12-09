@@ -1,0 +1,8 @@
+// GAPFIX14C3-B1: a raw C entry checks every array length before any element content, so a bad byte inside an
+// `Option<Vec<bool>>` together with a bad length of a later `[i64]` reports the length (exit 101, "array length").
+pub fn f(o: Option<Vec<bool>>, a: [i64]) -> i64 {
+  match o {
+    Some(v) => { return len(a) + len(v); }
+    None => { return len(a); }
+  }
+}

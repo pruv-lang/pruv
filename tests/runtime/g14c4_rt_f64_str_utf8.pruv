@@ -1,0 +1,6 @@
+// GAPFIX14C3-B3: a raw C f64 entry checks the UTF-8 of a `str` argument before the body reads it as text
+// (exit 101, "str UTF-8"); a valid text runs the body.
+pub fn f(x: f64, s: str) -> i64 {
+  if x > 0.0 { return len(s); }
+  return 0;
+}
