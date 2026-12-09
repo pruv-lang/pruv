@@ -34,6 +34,9 @@ if (!existsSync(src)) {
   console.error(`built library not found: ${src}`);
   process.exit(1);
 }
-const dest = path.join(dir, 'pruv_bridge.node');
-copyFileSync(src, dest);
-console.log(`wrote ${dest}`);
+// The per-platform name is what index.mjs loads first and what CI uploads; pruv_bridge.node is kept for older callers.
+for (const name of [`pruv_bridge-${process.platform}-${process.arch}.node`, 'pruv_bridge.node']) {
+  const dest = path.join(dir, name);
+  copyFileSync(src, dest);
+  console.log(`wrote ${dest}`);
+}

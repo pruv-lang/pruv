@@ -1,5 +1,5 @@
 # Node-API bridge (stage L1). Deliberately path-filtered and manual-dispatchable
-# only: it builds on four OS runners, so it runs just when the bridge, the L0
+# only: it builds on six OS/arch runners (Node and Electron tests, one artifact each), so it runs just when the bridge, the L0
 # Pruv sources it is generated from (with the decode adapter and oracle), the compiler pruvc-rs, or this file change. No schedule and no
 # pull_request trigger, to keep CI rare. ci.yml and windows-abi.yml are unchanged.
 name: node-bridge
@@ -147,11 +147,22 @@ jobs:
   build:
     needs: regen
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 40
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel, windows-latest, ubuntu-24.04]
+        # tag = <process.platform>-<process.arch>; index.mjs loads pruv_bridge-<tag>.node.
+        include:
+          - { os: macos-latest, tag: darwin-arm64 }
+          - { os: macos-15-intel, tag: darwin-x64 }
+          - { os: windows-latest, tag: win32-x64 }
+          - { os: windows-11-arm, tag: win32-arm64 }
+          - { os: ubuntu-24.04, tag: linux-x64 }
+          - { os: ubuntu-24.04-arm, tag: linux-arm64 }
+    env:
+      # Lair's Electron (package.json of the Lair app). napi4 Node-API, so the module is ABI-stable across Node and
+      # Electron and needs no electron-rebuild.
+      ELECTRON_VERSION: "44.12.1"
     defaults:
       run:
         shell: bash
@@ -160,8 +171,52 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 22
+      # The arm64 runner images may not ship Rust; install the host toolchain only when cargo is missing.
+      - name: Ensure Rust
+        run: |
+          if ! command -v cargo >/dev/null; then
+            if [ "$RUNNER_OS" = "Windows" ]; then
+              curl -sSfLo "$RUNNER_TEMP/rustup-init.exe" https://static.rust-lang.org/rustup/dist/aarch64-pc-windows-msvc/rustup-init.exe
+              "$RUNNER_TEMP/rustup-init.exe" -y --profile minimal
+              echo "$USERPROFILE/.cargo/bin" >> "$GITHUB_PATH"
+            else
+              curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+              echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+            fi
+          fi
       - run: |
           rustup show
           rustc -vV
+          node -p "process.platform + '-' + process.arch"
       - run: node bridge/node/build.mjs
-      - run: node bridge/node/test.mjs
+      # Fails if node's platform/arch differs from the matrix tag (e.g. an emulated x64 node on an arm runner).
+      - name: Check artifact name
+        run: test -f "bridge/node/pruv_bridge-${{ matrix.tag }}.node"
+      - name: Node test
+        run: node bridge/node/test.mjs
+      - name: Install Electron
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            sudo apt-get update -q
+            sudo apt-get install -y -q xvfb libnss3 libgtk-3-0t64 libgbm1 libasound2t64 libxss1
+          fi
+          mkdir -p "$RUNNER_TEMP/electron"
+          cd "$RUNNER_TEMP/electron"
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund "electron@$ELECTRON_VERSION"
+          # Recent electron packages may fetch the binary on first require and log to stdout: keep only the path line.
+          bin=$(node -p "require('electron')" | tail -n 1)
+          test -f "$bin"
+          echo "ELECTRON_BIN=$bin" >> "$GITHUB_ENV"
+      - name: Electron test
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            env -u ELECTRON_RUN_AS_NODE xvfb-run -a "$ELECTRON_BIN" --no-sandbox bridge/node/electron_test.mjs
+          else
+            env -u ELECTRON_RUN_AS_NODE "$ELECTRON_BIN" bridge/node/electron_test.mjs
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pruv_bridge-${{ matrix.tag }}.node
+          path: bridge/node/pruv_bridge-${{ matrix.tag }}.node
+          if-no-files-found: error
