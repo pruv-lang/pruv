@@ -202,7 +202,7 @@ def command(args, **kwargs):
 
 
 def harness_source(sol, llvm=False):
-    glue = (HERE / ("glue_llvm.rs" if llvm else "glue_rust.rs")).read_text() if sol else ""
+    glue = (HERE / "glue_rust.rs").read_text() if sol else ""
     return ((HERE / "harness.rs").read_text().replace("@HAND@", (HERE / "hand/delegprefill.rs").as_posix())
             .replace("@SOL@", str(sol or "unused.rs")).replace("@SOLGLUE@", glue))
 
