@@ -1,61 +1,74 @@
-# sessrow (LMAP-DR): the decision half of Lair `sessionSummary`
+# sessrow (LMAP-DR, re-ported by LMAP-XP): the decision half of Lair `sessionSummary`
 
-Port of Lair commit **74dc1179** `src/backend/session-summary.ts` `sessionSummary` (l27-79): the queue / compaction /
+Port of Lair commit **dc75b4738** `src/backend/session-summary.ts` `sessionSummary` (l29-83): the queue / compaction /
 delegation counts, `workingSince`, and the five optional flags (unread, asking, chatFolderPath, parentId, openQuestion).
 Not ported: the record assembly (id, title, spreads of other fields), `SummaryParts`, `WireText`. The host builds the
 record from these results and copies the winning `workingSince` stamp.
 
-Hand Rust first (`hand/sessrow.rs`), then `root.pruv` with the same fns in the same order (structure diff 0).
-`has_open_question` and the TurnStatus / DelegationStatus code numbering are copied unchanged from `bench/l3/subidle`
-(LMAP-CZ).
+LMAP-XP moved the pin from 74dc1179 to dc75b4738 and rewrote the folder in Rust shape. Lair added
+`autoCompactTokens`, `effectiveAutoCompactTokens` and `scheduled.onlyScheduled` (a third `canDeleteWithSchedule`
+parameter); all three are record assembly, so the ported outputs are unchanged.
 
-## Pieces
+Hand Rust first (`hand/sessrow.rs`), then `root.pruv` with the same types and fns in the same order.
+
+## Entries
 
 | entry | result | Lair lines |
 |---|---|---|
-| `row_counts(queue_held, comp_status, comp_kind, deleg_status, deleg_mode)` | `RowCounts { queued, held, compacting, summarizing, delegating, delegating_commands }` (ints/bools only, so rs/llvm takes it) | l29-32, l37-50 |
-| `working_since(last_status, last_created_at, comp_status, comp_created_at, deleg_status, deleg_created_at)` | -1 none, 0 the last turn, 1 + j compaction j, 1 + len(comp) + j delegation j (earliest stamp, first wins a tie) | l33-36, l39-52 |
-| `row_flags(attention_kind, attention_conflict, chat_folder_made, chat_folder_path, project_path, has_parent, parent_live, has_turn, async_questions, running)` | bits: unread 1, asking 2, chatFolderPath 4, parentId 8, openQuestion 16 | l61, l64-65, l67-68 |
+| `row_counts(queue_held: &[bool], comps: &Vec<Comp>, delegs: &Vec<Deleg>)` | `RowCounts { queued, held, compacting, summarizing, delegating, delegating_commands }` | l31-34, l39-54 |
+| `working_since(last: Option<TurnStatus>, last_created_at: &str, comps, delegs)` | `Option<Since { from: From, index: usize }>` (earliest stamp, first wins a tie) | l35-38, l41-54 |
+| `row_flags(attn: &Vec<Attn>, chat_folder_made, chat_folder_path, project_path, has_parent, parent_live, has_turn, async_questions: usize, running)` | `RowFlags { unread, asking, chat_folder, parent, open_question }` | l63, l66-69, l72 |
 
-Helpers: `stamp_before` (byte loop for JS `<` on stamps), `before_best`, `attention_bits` (one walk, stops when both
-bits are found), the code fns, `has_open_question` (copied).
+Helpers: `has_open_question`, `stamp_before` (JS `<` on stamps), `before_best`, `attention_marks` (one walk, stops when
+both marks are found).
 
-Host reads: absent arrays are `[]`; `queue_held[j]` is 1 for state 'held'; `last_status` is the last turn's code or
-`turn_idle()` 7 when there is no turn (`last_created_at` '' then); `chat_folder_path` is '' when absent;
-`attention_conflict[j]` is 1 for `sync === 'conflict'`; `async_questions` is the last turn's array length (0 absent).
+Host reads: absent arrays are empty; `queue_held[j]` is `state === 'held'`; `last` is `None` when there is no turn
+(`last_created_at` '' then; the TS 'idle'); `chat_folder_path` is '' when absent; `Attn.conflict` is
+`sync === 'conflict'`; `Comp.summary` is `kind === 'summary'`; `async_questions` is the last turn's array length (0
+absent). A stored status outside the union maps to `Unknown`; a delegation mode outside the union maps to any variant
+but `Command`.
 
-### Codes
+`has_open_question` was first copied from `bench/l3/subidle`; this copy now takes `usize` (subidle keeps `i64`).
 
-- TurnStatus (subidle): running 0, waiting-approval 1, stopping 2, completed 3, failed 4, interrupted 5, unknown 6; idle 7.
-- Compaction status (src/shared/handoff-record.ts): running 0, completed 1, failed 2, interrupted 3, unknown 4. Kind:
-  absent 0, summary 1.
-- DelegationStatus (subidle): running 0, completed 1, failed 2, timeout 3, stopped 4, interrupted 5, unknown 6.
-  DelegationMode: research 0, generate 1, command 2, write 3, check 4.
-- AttentionItem kind (src/shared/attention.ts l12): approval 0, question 1, failed 2, unknown 3, held 4, result 5,
-  delegation 6, plan 7, checks 8, schedule 9, sync 10, budget 11, browser-wait 12.
+## Shape (old -> new)
+
+| old (LMAP-DR) | new |
+|---|---|
+| status / kind / mode / attention `i64` codes and code fns | `TurnStatus`, `CompStatus`, `DelegStatus`, `DelegMode`, `AttnKind` |
+| code 7 for no turn | `Option<TurnStatus>` `None` |
+| column arrays (`comp_status`, `comp_kind`, `comp_created_at`, ...) | `Vec<Comp>`, `Vec<Deleg>`, `Vec<Attn>` |
+| `queue_held: [i64]` | `[bool]` |
+| `working_since -> i64` (-1 none, 0 turn, 1 + j, 1 + nc + j) | `Option<Since>` |
+| `row_flags -> i64` bit mask and `bit_*` fns, `attention_bits` | `RowFlags`, `attention_marks -> Marks` |
+| `i64` counts | `usize` |
+
+Structure differences between hand and Pruv: 0.
+
+`Since` would be `enum Since { LastTurn, Compaction(usize), Delegation(usize) }` in natural Rust. rs/llvm refuses a
+`usize` payload in a direct `Option<E>` result (LMAPPLAN132-G1), so both sides use the struct.
 
 ## How to run
 
 ```
 PRUVC_RS=<main checkout>/pruvc-rs/target/release/pruvc python3 bench/l3/sessrow/run.py            # cases, mutants, perf
 python3 bench/l3/sessrow/run.py --only cases|mutants|perf [--seed N] [--random N] [--rounds N] [--cells M,L]
-python3 bench/l3/sessrow/run.py --lair-copy DIR   # DIR/src/backend/{session-summary,sub-sessions}.ts at 74dc1179
+python3 bench/l3/sessrow/run.py --lair-copy DIR   # DIR/src/backend/{session-summary,sub-sessions}.ts at dc75b4738
 ```
 
-`run.py` asserts the judged lines (sub-sessions.ts l67-73, session-summary.ts l6-79) line by line against the Lair
+`run.py` asserts the judged lines (sub-sessions.ts l71-77, session-summary.ts l6-83) line by line against the Lair
 source, writes them to `work/lair/lair.ts`, and `judge.mjs` runs them in Node (types stripped). Each case is judged twice:
 as is (TS, UTF-16 order) and on stamps mapped to fixed-width hex code points (spec, code-point order). Hand and Pruv are
-compared to the spec line; a case where TS and spec differ is a KD-1 case (run.py checks only the stamp differs and the
-case holds a supplementary character).
+compared to the spec line, including which source `Since` names; a case where TS and spec differ is a KD-1 case (run.py
+checks only the stamp differs and the case holds a supplementary character).
 
 ## Behaviour sorted (intent / bug / accident)
 
-- Intent: 'held' queue items are held, every other state counts as queued (l30 comment); a waiting-approval turn is not
-  working (l34 comment); only running compactions / delegations count; a sync item counts as unread only on a conflict
-  (l63 comment); `chatFolder.path` '' counts as absent (truthy test); openQuestion only when nothing runs.
-- Accident: stamps are compared as text (l34 "ISO 문자열 그대로 비교"), in UTF-16 order (KD-1). Stamps in other formats
-  (offsets, no milliseconds) compare lexically, not by instant; Lair writes `toISOString()` stamps, so the port keeps
-  the text compare as is. A tie keeps the first source (strict `<`); the copied stamp is the same text either way.
+- Intent: 'held' queue items are held, every other state counts as queued; a waiting-approval turn is not working; only
+  running compactions / delegations count; a sync item counts as unread only on a conflict; `chatFolder.path` '' counts
+  as absent (truthy test); openQuestion only when nothing runs.
+- Accident: stamps are compared as text, in UTF-16 order (KD-1). Stamps in other formats (offsets, no milliseconds)
+  compare lexically, not by instant; Lair writes `toISOString()` stamps, so the port keeps the text compare. A tie keeps
+  the first source (strict `<`).
 - Bug: none found.
 
 ## Known differences
@@ -64,53 +77,45 @@ case holds a supplementary character).
 |---|---|---|---|
 | KD-1 | `at < current` compares UTF-16 code units | `stamp_before` compares UTF-8 bytes (= code-point order) | the same Lair lines on stamps mapped to 6-hex-digit code points; differs only for a supplementary character against U+E000..U+FFFF at the first differing position (not reachable with ASCII ISO stamps) |
 
-## Results (2026-12-05, Mac; the PC Linux lane was busy, exit 91)
-
-- Source: 81 judged lines in 2 excerpts match 74dc1179 line by line.
-- Cases: 4565 (boundary pins + 4000 random, seed 1), 18 of them KD-1. rs/rust: **0 unexplained differences**.
-  rs/llvm: **0 unexplained differences**.
-- Mutants (rs/rust): 10 of 10 killed: 8 rejected by the verifier (`ensures` / invariants: held flag, summary kind,
-  command mode, stopping turn, prefix order, sync conflict, empty chat folder path, running open question), 2 detected by
-  cases (stamp compare against the last turn swapped: 658 cases; compaction compare dropped: 373 cases).
-- Structure: 24 fns in root.pruv, 24 in hand, same names in the same order. Diff 0.
-
-### Perf (smoke, loaded; Mac, load average ~13-15; 5 rounds, median, hand and Pruv alternated; ratio = Pruv / hand)
-
-| cell | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
-|---|---|---|---|---|
-| `working_since` (M 1,000 / L 100,000 compactions + delegations, 2 of 3 running; M 1,000 calls, L 10) | 0.944 | 1.299 | 1.223 | 1.274 |
-| `row_flags` (M 1,000 / L 100,000 attention items, full walk; M 1,000 calls, L 10) | 1.319 | 0.994 | 1.256 | 1.367 |
-
-Allocations 0 on every lane. Every cell is under 1.5x: smoke only, counted in REMEAS-n.
+A lone surrogate in a stamp or path is not UTF-8: converting it is the host's job and no case makes one.
 
 ## Contracts
 
-- `row_counts`: `0 <= held <= len`, `queued == len - held`, held 0 / len iff no / every flag; compacting and summarizing
-  equal the `exists`; delegating bounds, 0 / len iff no / every running; `delegating_commands <= delegating`, 0 iff no
-  running command.
-- `working_since`: `-1 <= result < 1 + nc + nd`; `-1` iff nothing is live; a result names a live source (running /
-  stopping turn, running compaction, running delegation); with only a live turn the result is 0.
+- `row_counts`: `queued + held == len(queue_held)`, held 0 / len iff no / every flag; compacting and summarizing equal
+  the `exists`; `summarizing ==> compacting`; delegating bound, 0 / len iff no / every running;
+  `delegating_commands <= delegating`, 0 iff no running command.
+- `working_since`: `None` iff the last turn is not running / stopping and no compaction or delegation is running; a
+  `Some` names a live source and its `index` is in that list (0 for the last turn).
 - `stamp_before`: '' is before any non-empty stamp, nothing is before ''; a smaller / larger first byte decides.
-- `row_flags` / `attention_bits`: one biconditional per bit (the chat folder bit as length + per-byte equality).
+- `row_flags` / `attention_marks`: one equality per field (the chat folder as length + per-byte equality).
+- Not stated: that the `Since` source is the earliest one. It is pinned by cases and mutants.
+
+## Results (LMAP-XP, 2026-12-10, on main 72353c04)
+
+- Source: 85 judged lines in 2 excerpts match dc75b4738 line by line.
+- Cases (Mac): 4,800 = 565 boundary + 235 fixed (control characters, `"` `\` U+2028 U+2029, empty lists, flag-only
+  rows, equal stamps) + 4,000 random (seed 1); 18 KD-1. rs/rust 0 unexplained differences, rs/llvm 0.
+- Mutants (rs/rust, Mac): 15 of 15 killed: 13 rejected by the verifier, 2 detected by cases (compare against the last
+  turn swapped: 736 cases; compare against a compaction dropped: 507 cases).
+
+### Perf (smoke; Mac arm64, load 1.5, 9 rounds, median, hand and Pruv alternated; ratio = Pruv / hand; main 72353c04)
+
+The PC Linux lane was busy. M: 1,000 items, 1,000 calls; L: 100,000 items, 10 calls.
+
+| cell | rs/rust M | rs/rust L | rs/llvm M | rs/llvm L |
+|---|---|---|---|---|
+| `working_since` | 1.351 | 1.228 | 1.228 | 1.512 |
+| `row_flags` | 0.994 | 1.004 | 1.677 | 1.792 |
+| `row_counts` | 1.339 | 1.470 | 2.836 | 3.565 |
+
+Memory: rs/rust 0 allocations and 0 peak heap on every cell, like the hand. rs/llvm allocates one view per record Vec
+per call (2 for `working_since` and `row_counts`, 1 for `row_flags`; peak 16 kB-4 MB): the host binding converts
+`Vec<record>` entry params (GAPFIX20-E1), which is the cause of the rs/llvm cells at 1.5x and above.
+
+Before the re-shape (REMEAS-3, PC Linux, so not the same machine): since M / L rs/rust 1.54x / 1.38x, now
+1.35x / 1.23x; flags M / L rs/llvm 1.53x / 1.59x, now 1.68x / 1.79x (the old shape passed `i64` slices without a copy).
 
 ## Gaps
 
-- LMAPDR-G1: `stamp_before` calls `str_cmp` for UTF-8 byte order. Hand Rust uses a byte loop.
-- The "earliest" part of `working_since` is not in `ensures`: stamps are `Vec<String>` elements, which contracts cannot
-  read (LMAPDK-C1). It is pinned by cases and the two detected mutants.
-
-## Perf (PC Linux, REMEAS-3, K=5)
-
-Measured 2026-12-05 on tree b8655471, `run.py --only perf` with 15 rounds per run; WSL 1-min load 1.1-1.5 at run start. Ratio = Pruv / hand,
-median (min-max) of the per-run ratios. These counted numbers replace the earlier Mac and smoke numbers above.
-
-| back end | cell | ratio | verdict |
-|---|---|---|---|
-| rs/rust | since M calls 1000 | 1.538 (1.525-1.548) | over hand in every run |
-| rs/rust | flags M calls 1000 | 0.965 (0.948-0.972) | at or under hand |
-| rs/rust | since L calls 10 | 1.379 (1.357-1.395) | over hand in every run |
-| rs/rust | flags L calls 10 | 0.976 (0.954-0.986) | at or under hand |
-| rs/llvm | since M calls 1000 | 1.239 (1.228-1.242) | over hand in every run |
-| rs/llvm | flags M calls 1000 | 1.529 (1.511-1.563) | over hand in every run |
-| rs/llvm | since L calls 10 | 1.114 (1.102-1.121) | over hand in every run |
-| rs/llvm | flags L calls 10 | 1.590 (1.550-1.632) | over hand in every run |
+- LMAPPLAN132-G1: `Since` is a struct because rs/llvm refuses `Option<E>` results with `usize` payloads.
+- LMAPXP-P1..P11: every perf cell over 1.0x.
