@@ -191,6 +191,40 @@ for (const n of [0, 1, 3, 100, 190, 195, 196, 197, 198, 199, 200, 201, 250, 1000
 emit(rowCase(rowOver({title: '😀'.repeat(300), status: 'waiting-approval', asking: true})));
 // revs
 for (const rev of [{epoch: '', n: 0}, {epoch: 'e"x', n: 9007199254740991}, {epoch: '한글😀', n: 1}]) emit(rowCase(rowOver({}), undefined, rev));
+// ---- fixed cases random generators rarely make (GAPS LMAPWXWY-T1) ----
+const SPECIAL = [...Array.from({length: 32}, (_, i) => String.fromCharCode(i)), '"', '\\', ' ', ' '];
+for (const ch of SPECIAL) {
+  const v = `a${ch}b`;
+  for (const key of ['id', 'title', 'projectPath', 'model', 'updatedAt', 'preview', 'folderId', 'tagId', 'parentId', 'syncForeign', 'chatFolderPath', 'engine', 'account',
+    'createdAt', 'workingSince', 'lockedReason', 'effort']) emit(rowCase(rowOver({[key]: v})));
+  // names values, looked up by the origin id and by the project id
+  emit(rowCase(rowOver({worktreeOriginProjectId: v}), new Map([[v, v]])));
+  emit(rowCase(rowOver({worktreeOriginProjectId: 'proj-1'}), new Map([['proj-1', v]])));
+  emit(rowCase(rowOver({projectId: v}), new Map([[v, v]])));
+  emit(rowCase(rowOver({projectId: 'proj-1'}), new Map([['proj-1', v]])));
+  for (const key of ['id', 'name', 'nextAt']) emit(rowCase(rowOver({scheduleMarks: [{id: 'm', name: 'n', kind: 'same', nextAt: 't', [key]: v}]})));
+  for (const key of ['personId', 'name']) emit(rowCase(rowOver({runAs: {personId: 'p', name: 'n', [key]: v}})));
+  emit(rowCase(rowOver({branch: {rootId: v}})));
+  emit(rowCase(rowOver({terminal: {doneAt: v}})));
+  for (const w of [{key: v}, {key: 'k', args: {[v]: 'x'}}, {key: 'k', args: {a: v}}]) {
+    emit(rowCase(rowOver({previewI18n: w})));
+    emit(rowCase(rowOver({lockedReason: 'r', lockedReasonI18n: w})));
+  }
+  emit(rowCase(rowOver({}), undefined, {epoch: v, n: 1}));
+  // control character around the 200-unit summary cut
+  for (const n of [199, 200, 201]) emit(rowCase(rowOver({title: 'x'.repeat(n) + ch})));
+}
+// flag-only rows: empty lists with every flag true, then every flag false or absent with no optional text
+const FLAGS = ['pinned', 'unread', 'compacting', 'summarizing', 'asking', 'openQuestion', 'browserWait'];
+for (const status of STATUSES) {
+  const allTrue = Object.fromEntries(FLAGS.map(k => [k, true]));
+  const empty = {key: 'k', args: {}};
+  for (const names of [undefined, new Map()]) {
+    emit(rowCase(rowOver({...allTrue, status, scheduleMarks: [], previewI18n: empty, lockedReasonI18n: empty, terminal: {started: true}}), names, undefined, true));
+    emit(rowCase(rowOver({...Object.fromEntries(FLAGS.map(k => [k, false])), status, scheduleMarks: [], terminal: {started: false}}), names, undefined, false));
+    emit(rowCase(rowOver({status}), names, undefined, false));
+  }
+}
 // ---- random ----
 for (let i = 0, total = Number(values.random); i < total; i++) {
   const names = randomNames();

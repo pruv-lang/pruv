@@ -226,6 +226,32 @@ for (const lang_ of ['ko', 'en']) for (const action of ['merge', 'sync-base']) f
     base({lang: lang_, action, priorProblem, hasMessage: true, message: 'a'.repeat(4001), method: 'rebase'}),
     base({lang: lang_, action, priorProblem, basis: {...base().basis, problem: 'bad'}}), withPreview({error: 'e'}), base({lang: lang_, action, priorProblem, basis: {...base().basis, preview: {...base().basis.preview, error: 'e'}}}));
 }
+// Fixed cases random generators rarely make (GAPS LMAPWXWY-T1).
+for (const lang_ of ['ko', 'en']) {
+  // clean flags alone: with a basis, without one, and with a problem-only basis
+  const flagValues = [undefined, true, false, 'yes', 1];
+  for (const discard of flagValues) for (const deleteBranch of flagValues) {
+    for (const over of [{}, {basis: undefined}, {basis: {problem: 'bad', preview: undefined}}]) fixed.push(base({lang: lang_, action: 'clean', discard, deleteBranch, ...over}));
+  }
+  // no listed files with a large dropped count, up to the largest exact total
+  for (const [files, dropped] of [[[], 0], [[], 1], [[], 9007199254740991], [[1, 2], 9007199254740989]]) {
+    for (const action of ['merge', 'sync-base']) fixed.push({...withPreview({files, dropped}), lang: lang_, action});
+  }
+  // the 4000-unit and NUL tests run on the trimmed message
+  const full = 'a'.repeat(4000);
+  const messages = [' ', '\t', '　', '﻿'].flatMap(w => [w + full, full + w, w + full + w, w + full + 'a' + w]);
+  messages.push('a\0b', ' a\0', '\0a ', '\0', ' \0 ', ' \t　﻿ ');
+  for (const message of messages) for (const over of [{}, {method: 'rebase'}, {priorProblem: ''}]) fixed.push(base({lang: lang_, hasMessage: true, message, ...over}));
+}
+// every text field with each control character, quote, backslash and line separator, one field at a time
+const SPECIAL = [...Array.from({length: 32}, (_, i) => String.fromCharCode(i)), '"', '\\', ' ', ' '];
+SPECIAL.forEach((ch, i) => {
+  const lang_ = i % 2 ? 'en' : 'ko';
+  const value = `a${ch}b`;
+  fixed.push(base({lang: lang_, hasMessage: true, message: value}));
+  for (const key of ['dir', 'sourceRoot', 'branch', 'fingerprint', 'problem']) fixed.push(base({lang: lang_, basis: {...base().basis, [key]: value}}));
+  for (const key of ['base', 'head', 'sourceBranch', 'message', 'error']) fixed.push({...withPreview({[key]: value}), lang: lang_});
+});
 for (const c of fixed) {
   await add(aCase(c, true));
   if (c.basis) await add(lCase(c));
