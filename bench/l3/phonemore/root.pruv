@@ -1,0 +1,564 @@
+// LMAP-XB: Lair dc75b4738 src/remote/phone-chat-more.ts `put` (20-22), `respondFields` (78-85), `sendRequestId` (91-93), `nativeAgentsOf` (100-110),
+// `autoApprovalOf` (116-121), `chatRefsOf` (124-133), `syncViewOf` (136-143), `lastCanceledOf` (146-151), `budgetViewOf` (157-169).
+// Hand Rust (hand/phonemore.rs) has the same types, fns and loops. Each entry writes the `JSON.stringify` text of the Lair `Json` value in one pass into one
+// reserved `String` (keys in insertion order). Copied read-only: the budget parts (`shown_minutes` = budgetShownMinutes, the part rows of budgetDisplayParts) from
+// bench/l3/budgetvoice (src/logic/budget-display.ts 19-23, 30-50) with the kinds as an enum, over `mod isotime;` (bench/l3/lib, `Date.parse` -> `ms_from_iso`);
+// the JSON writer (`hex_digit` .. `put_or_null`) from bench/l3/phonerow.
+// Host (not ported): every async fn, NO_MORE, `syncViewOf`'s `if (!sync)`, the `base: Json` of `autoApprovalOf` (the host passes its six fields), and the choice
+// of the text in `sendRequestId` (`use_wait_id` returns the choice).
+mod isotime;
+
+pub const JS_TIME_MAX: i64 = 8640000000000000;
+
+pub enum AState { Starting, Running, Completed, Failed, Interrupted, Closed, Unconfirmed }
+pub struct Agent {
+  id: String, state: AState, started_at: String,
+  parent_thread_id: Option<String>, call_id: Option<String>, path: Option<String>, task: Option<String>,
+  requested_model: Option<String>, requested_effort: Option<String>, model: Option<String>,
+  configured_model: Option<String>, configured_effort: Option<String>, error: Option<String>, completed_at: Option<String>,
+  has_result: Option<bool>, result_present: bool, result_truncated: bool
+}
+pub enum Missing { NotFound, Temporary, SelfRef, OverLimit, NoRoom }
+pub struct ChatRef { id: String, title: String, read_at: String, excerpt: Option<String>, chars: Option<usize>, trimmed: bool, missing: Option<Missing> }
+pub struct Sync { owner: String, owner_name: String, origin_project_path: Option<String> }
+pub struct Canceled { id: String, at: String, title: String, files: usize, fresh_thread: bool, steer: bool }
+pub enum BState { Open, Halted, Closed }
+pub enum Counter { Time, Delegations, Commands, Reviews, Checks }
+pub struct Limits { time_minutes: usize, delegations: usize, commands: usize, reviews: usize, checks: usize }
+pub struct Used { active_ms: usize, delegations: usize, commands: usize, reviews: usize, checks: usize, tools: usize, failures: usize, retries: usize }
+pub struct Halt { reason: Counter, at: String }
+pub struct Auto { count: usize, stopped: bool }
+pub struct Budget {
+  id: String, opened_at: String, state: BState, limits: Limits, used: Used, unlimited: bool,
+  active_since: Option<String>, halt: Option<Halt>, auto_continue: Option<Auto>
+}
+pub struct Base { id: String, kind: String, cwd: String, created_at: String, summary: String, command: Option<String> }
+pub struct More { elicitation: bool, browser: bool }
+pub struct Respond { raise_to_full: bool, scope: Option<String>, handoff_agent: bool }
+pub enum PartKind { Time, Delegations, Commands, Reviews, Checks, Tools, Failures, Retries }
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+// A JSON boolean value.
+fn bool_val(take out: String, b: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  if b { return lit(move out, "true"); }
+  return lit(move out, "false");
+}
+
+// The key and a text value, or the key and `null`.
+fn put_or_null(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, key);
+  match v {
+    Some(t) => { o = text_val(move o, t); },
+    None => { o = lit(move o, "null"); },
+  }
+  return move o;
+}
+
+// A count as text (`uint_val` only writes counts up to i64::MAX: out of the judged range, LMAPWD-G2).
+
+fn push_astate(take out: String, s: AState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  match s {
+    AState::Starting => { return lit(move out, "starting"); },
+    AState::Running => { return lit(move out, "running"); },
+    AState::Completed => { return lit(move out, "completed"); },
+    AState::Failed => { return lit(move out, "failed"); },
+    AState::Interrupted => { return lit(move out, "interrupted"); },
+    AState::Closed => { return lit(move out, "closed"); },
+    AState::Unconfirmed => { return lit(move out, "unconfirmed"); },
+  }
+}
+
+// nativeAgentsOf (100-110): one object per agent, keys in the TS write order.
+fn push_agent(take out: String, a: ref Agent) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, a.id);
+  o = lit(move o, ",\"state\":\"");
+  o = push_astate(move o, a.state);
+  o = lit(move o, "\",\"startedAt\":");
+  o = text_val(move o, a.started_at);
+  o = put(move o, ",\"parentThreadId\":", a.parent_thread_id);
+  o = put(move o, ",\"callId\":", a.call_id);
+  o = put(move o, ",\"path\":", a.path);
+  o = put(move o, ",\"task\":", a.task);
+  o = put(move o, ",\"requestedModel\":", a.requested_model);
+  o = put(move o, ",\"requestedEffort\":", a.requested_effort);
+  o = put(move o, ",\"model\":", a.model);
+  o = put(move o, ",\"configuredModel\":", a.configured_model);
+  o = put(move o, ",\"configuredEffort\":", a.configured_effort);
+  o = put(move o, ",\"error\":", a.error);
+  o = put(move o, ",\"completedAt\":", a.completed_at);
+  match a.has_result {
+    Some(b) => {
+      o = lit(move o, ",\"hasResult\":");
+      o = bool_val(move o, b);
+    },
+    None => {
+      if a.result_present { o = lit(move o, ",\"hasResult\":true"); }
+    },
+  }
+  if a.result_truncated { o = lit(move o, ",\"resultTruncated\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+pub fn native_agents_of(agents: Vec<Agent>) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(1024);
+  o = lit(move o, "[");
+  for i in 0..len(agents)
+    invariant len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_agent(move o, vec_get::<Agent>(agents, i));
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// autoApprovalOf (116-121)
+pub fn auto_approval_of(base: ref Base, rowless: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(512);
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, base.id);
+  o = lit(move o, ",\"kind\":");
+  o = text_val(move o, base.kind);
+  o = lit(move o, ",\"cwd\":");
+  o = text_val(move o, base.cwd);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, base.created_at);
+  o = lit(move o, ",\"summary\":");
+  o = text_val(move o, base.summary);
+  o = put(move o, ",\"command\":", base.command);
+  if rowless { o = lit(move o, ",\"rowless\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_missing(take out: String, m: Missing) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  match m {
+    Missing::NotFound => { return lit(move out, "not-found"); },
+    Missing::Temporary => { return lit(move out, "temporary"); },
+    Missing::SelfRef => { return lit(move out, "self"); },
+    Missing::OverLimit => { return lit(move out, "over-limit"); },
+    Missing::NoRoom => { return lit(move out, "no-room"); },
+  }
+}
+
+// chatRefsOf (124-133)
+fn push_ref(take out: String, r: ref ChatRef) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, r.id);
+  o = lit(move o, ",\"title\":");
+  o = text_val(move o, r.title);
+  o = lit(move o, ",\"readAt\":");
+  o = text_val(move o, r.read_at);
+  o = put(move o, ",\"excerpt\":", r.excerpt);
+  match r.chars {
+    Some(n) => {
+      o = lit(move o, ",\"chars\":");
+      o = uint_val(move o, n);
+    },
+    None => { },
+  }
+  if r.trimmed { o = lit(move o, ",\"trimmed\":true"); }
+  match r.missing {
+    Some(m) => {
+      o = lit(move o, ",\"missing\":\"");
+      o = push_missing(move o, m);
+      o = lit(move o, "\"");
+    },
+    None => { },
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+pub fn chat_refs_of(refs: Vec<ChatRef>) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(1024);
+  o = lit(move o, "[");
+  for i in 0..len(refs)
+    invariant len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_ref(move o, vec_get::<ChatRef>(refs, i));
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// syncViewOf (136-143): the host keeps `if (!sync) return undefined` and passes `foreign = syncForeign !== undefined`.
+pub fn sync_view_of(sync: ref Sync, foreign: bool) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(256);
+  o = lit(move o, "{\"foreign\":");
+  o = bool_val(move o, foreign);
+  o = lit(move o, ",\"owner\":");
+  o = text_val(move o, sync.owner);
+  o = lit(move o, ",\"ownerName\":");
+  o = text_val(move o, sync.owner_name);
+  o = put(move o, ",\"originProjectPath\":", sync.origin_project_path);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// lastCanceledOf (146-151)
+pub fn last_canceled_of(item: ref Canceled) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(256);
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, item.id);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, item.at);
+  o = lit(move o, ",\"title\":");
+  o = text_val(move o, item.title);
+  o = lit(move o, ",\"files\":");
+  o = uint_val(move o, item.files);
+  if item.fresh_thread { o = lit(move o, ",\"freshThread\":true"); }
+  if item.steer { o = lit(move o, ",\"steer\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// budget-display.ts budgetShownMinutes (19-23): `running = activeSince ? Math.max(0, now - Date.parse(activeSince)) : 0` (NaN when the text does not
+// parse, then dropped), `Math.floor((used.activeMs + running) / 60000)`. With 0 <= activeMs <= 2^48 the sum is a JS safe integer and non-negative,
+// so the floor is the integer quotient (bench/l3/budgetvoice README KD-3).
+fn shown_minutes(active_ms: usize, active_since: Option<String>, now: i64) -> usize
+  requires active_ms <= 281474976710656
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  let mut running: i64 = 0;
+  match active_since {
+    None => { },
+    Some(s) => {
+      match crate::isotime::ms_from_iso(s) {
+        None => { },
+        Some(at) => {
+          if now - at > 0 {
+            running = now - at;
+          }
+        }
+      }
+    }
+  }
+  let sum: i64 = i64(active_ms) + running;
+  return usize(sum / 60000);
+}
+
+fn push_part_kind(take out: String, k: PartKind) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  match k {
+    PartKind::Time => { return lit(move out, "time"); },
+    PartKind::Delegations => { return lit(move out, "delegations"); },
+    PartKind::Commands => { return lit(move out, "commands"); },
+    PartKind::Reviews => { return lit(move out, "reviews"); },
+    PartKind::Checks => { return lit(move out, "checks"); },
+    PartKind::Tools => { return lit(move out, "tools"); },
+    PartKind::Failures => { return lit(move out, "failures"); },
+    PartKind::Retries => { return lit(move out, "retries"); },
+  }
+}
+
+// One `{kind, used[, limit]}` part (`limit` only when not undefined).
+fn push_part(take out: String, first: bool, kind: PartKind, used: usize, limit: Option<usize>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if !first { o = lit(move o, ","); }
+  o = lit(move o, "{\"kind\":\"");
+  o = push_part_kind(move o, kind);
+  o = lit(move o, "\",\"used\":");
+  o = uint_val(move o, used);
+  match limit {
+    Some(n) => {
+      o = lit(move o, ",\"limit\":");
+      o = uint_val(move o, n);
+    },
+    None => { },
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn limit_of(unlimited: bool, n: usize) -> Option<usize>
+{
+  if unlimited { return None; }
+  return Some(n);
+}
+
+fn push_counter(take out: String, c: Counter) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  match c {
+    Counter::Time => { return lit(move out, "time"); },
+    Counter::Delegations => { return lit(move out, "delegations"); },
+    Counter::Commands => { return lit(move out, "commands"); },
+    Counter::Reviews => { return lit(move out, "reviews"); },
+    Counter::Checks => { return lit(move out, "checks"); },
+  }
+}
+
+fn push_state(take out: String, s: BState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  match s {
+    BState::Open => { return lit(move out, "open"); },
+    BState::Halted => { return lit(move out, "halted"); },
+    BState::Closed => { return lit(move out, "closed"); },
+  }
+}
+
+// budgetDisplayParts(budget, full = halted, now).parts as the `parts` array: budget-display.ts 30-50.
+fn push_parts(take out: String, b: ref Budget, full: bool, now: i64) -> String ! alloc
+  requires len(out) <= 549755813888
+  requires b.used.active_ms <= 281474976710656
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"parts\":[");
+  o = push_part(move o, true, PartKind::Time, shown_minutes(b.used.active_ms, b.active_since, now), limit_of(b.unlimited, b.limits.time_minutes));
+  o = push_part(move o, false, PartKind::Delegations, b.used.delegations, limit_of(b.unlimited, b.limits.delegations));
+  o = push_part(move o, false, PartKind::Commands, b.used.commands, limit_of(b.unlimited, b.limits.commands));
+  o = push_part(move o, false, PartKind::Reviews, b.used.reviews, limit_of(b.unlimited, b.limits.reviews));
+  o = push_part(move o, false, PartKind::Checks, b.used.checks, limit_of(b.unlimited, b.limits.checks));
+  if full { o = push_part(move o, false, PartKind::Tools, b.used.tools, None); }
+  if b.used.failures > 0 { o = push_part(move o, false, PartKind::Failures, b.used.failures, None); }
+  if full && b.used.retries > 0 { o = push_part(move o, false, PartKind::Retries, b.used.retries, None); }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// budgetViewOf (157-169): a closed budget is `None` (the TS returns undefined).
+pub fn budget_view_of(b: ref Budget, now: i64) -> Option<String> ! alloc
+  requires b.used.active_ms <= 281474976710656
+  requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
+{
+  let mut full: bool = false;
+  match b.state {
+    BState::Closed => { return None; },
+    BState::Halted => { full = true; },
+    BState::Open => { },
+  }
+  let mut o: String = string_with_capacity(1024);
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, b.id);
+  o = lit(move o, ",\"openedAt\":");
+  o = text_val(move o, b.opened_at);
+  o = lit(move o, ",\"state\":\"");
+  o = push_state(move o, b.state);
+  o = lit(move o, "\",\"limits\":{\"timeMinutes\":");
+  o = uint_val(move o, b.limits.time_minutes);
+  o = lit(move o, ",\"delegations\":");
+  o = uint_val(move o, b.limits.delegations);
+  o = lit(move o, ",\"commands\":");
+  o = uint_val(move o, b.limits.commands);
+  o = lit(move o, ",\"reviews\":");
+  o = uint_val(move o, b.limits.reviews);
+  o = lit(move o, ",\"checks\":");
+  o = uint_val(move o, b.limits.checks);
+  o = lit(move o, "},\"used\":{\"activeMs\":");
+  o = uint_val(move o, b.used.active_ms);
+  o = lit(move o, ",\"delegations\":");
+  o = uint_val(move o, b.used.delegations);
+  o = lit(move o, ",\"commands\":");
+  o = uint_val(move o, b.used.commands);
+  o = lit(move o, ",\"reviews\":");
+  o = uint_val(move o, b.used.reviews);
+  o = lit(move o, ",\"checks\":");
+  o = uint_val(move o, b.used.checks);
+  o = lit(move o, ",\"tools\":");
+  o = uint_val(move o, b.used.tools);
+  o = lit(move o, ",\"failures\":");
+  o = uint_val(move o, b.used.failures);
+  o = lit(move o, ",\"retries\":");
+  o = uint_val(move o, b.used.retries);
+  o = lit(move o, "}");
+  if b.unlimited { o = lit(move o, ",\"unlimited\":true"); }
+  o = put(move o, ",\"activeSince\":", b.active_since);
+  match b.halt {
+    Some(h) => {
+      o = lit(move o, ",\"halt\":{\"reason\":\"");
+      o = push_counter(move o, h.reason);
+      o = lit(move o, "\",\"at\":");
+      o = text_val(move o, h.at);
+      o = lit(move o, "}");
+    },
+    None => { },
+  }
+  match b.auto_continue {
+    Some(a) => {
+      o = lit(move o, ",\"autoContinue\":{\"count\":");
+      o = uint_val(move o, a.count);
+      if a.stopped { o = lit(move o, ",\"stopped\":true"); }
+      o = lit(move o, "}");
+    },
+    None => { },
+  }
+  o = push_parts(move o, b, full, now);
+  o = lit(move o, "}");
+  return Some(move o);
+}
+
+// respondFields (78-85): four spreads in order; all absent -> `{}`.
+pub fn respond_fields(args: ref Respond, more: ref More) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(128);
+  let mut n: usize = 0;
+  o = lit(move o, "{");
+  if args.raise_to_full {
+    o = lit(move o, "\"raiseToFull\":true");
+    n = n + 1;
+  }
+  if more.browser {
+    match args.scope {
+      Some(s) => {
+        if len(s) > 0 {
+          if n > 0 { o = lit(move o, ","); }
+          o = lit(move o, "\"scope\":");
+          o = text_val(move o, s);
+          n = n + 1;
+        }
+      },
+      None => { },
+    }
+  }
+  if more.browser && args.handoff_agent {
+    if n > 0 { o = lit(move o, ","); }
+    o = lit(move o, "\"handoff\":\"agent\"");
+    n = n + 1;
+  }
+  if !more.elicitation {
+    if n > 0 { o = lit(move o, ","); }
+    o = lit(move o, "\"noElicitation\":true");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// sendRequestId (91-93): `more.browser && waitId ? waitId : requestId`; `has_wait` is `waitId` truthy (a `''` waitId falls back); the host picks the text.
+pub fn use_wait_id(has_wait: bool, more: ref More) -> bool
+  ensures result == (more.browser && has_wait)
+{
+  return more.browser && has_wait;
+}
