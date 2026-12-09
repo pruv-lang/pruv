@@ -6,45 +6,24 @@ mod api;
 #[path = "@SOL@"]
 mod api;
 
-#[cfg(pruv_llvm)]
-use api::{FocusState, pruv_elements::*, pruv_owned::PruvOwned as Native};
-#[cfg(not(pruv_llvm))]
 use api::*;
-#[cfg(not(pruv_llvm))]
 type Native<T> = Vec<T>;
 #[cfg(pruv_llvm)]
-type Text = api::pruv_owned::PruvText;
+type ModelText = api::pruv_owned::PruvText;
 #[cfg(not(pruv_llvm))]
-type Text = String;
-#[cfg(not(pruv_llvm))]
-type PruvOption<T> = Option<T>;
+type ModelText = String;
 
-#[cfg(pruv_llvm)]
-use api::pruv_owned::PruvElement as SolElement;
-#[cfg(not(pruv_llvm))]
-trait SolElement {}
-#[cfg(not(pruv_llvm))]
-impl<T> SolElement for T {}
 use std::{fmt::Write, hint::black_box, io::{self, BufRead}, time::Instant};
-
-#[cfg(pruv_llvm)]
-fn text(s: String) -> Text { Native::from_str(&s) }
-#[cfg(not(pruv_llvm))]
-fn text(s: String) -> Text { s }
-#[cfg(pruv_llvm)]
-fn bytes(s: &Text) -> &[u8] { s.as_slice() }
-#[cfg(not(pruv_llvm))]
-fn bytes(s: &Text) -> &[u8] { s.as_bytes() }
 
 fn hex(data: &[u8]) -> String {
     let mut out = String::from("s");
     for byte in data { write!(out, "{byte:02x}").unwrap(); }
     out
 }
-fn optional_text(value: &PruvOption<Text>) -> String {
+fn optional_text(value: &Option<String>) -> String {
     match value {
-        PruvOption::None => "-".into(),
-        PruvOption::Some(value) => hex(bytes(value)),
+        Option::None => "-".into(),
+        Option::Some(value) => hex(value.as_bytes()),
     }
 }
 fn flag(value: bool) -> String { u8::from(value).to_string() }
@@ -67,17 +46,14 @@ impl<'a> Tokens<'a> {
         let token = self.next();
         (token != "-").then(|| Self::decode(token))
     }
-    fn opt_text(&mut self) -> PruvOption<Text> {
-        match self.opt() {
-            Some(s) => PruvOption::Some(text(s)),
-            None => PruvOption::None,
-        }
+    fn opt_text(&mut self) -> Option<String> {
+        self.opt()
     }
     fn list<T>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Vec<T> {
         let count = self.number();
         (0..count).map(|_| item(self)).collect()
     }
-    fn native<T: SolElement>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
+    fn native<T>(&mut self, mut item: impl FnMut(&mut Self) -> T) -> Native<T> {
         let count = self.number();
         let mut result = Native::with_capacity((count as usize).max(1));
         for _ in 0..count { result.push(item(self)); }
@@ -112,19 +88,19 @@ impl<'a> Tokens<'a> {
     }
     fn engine(&mut self) -> EngineFacts {
         EngineFacts {
-            id: text(self.string()), present: self.flag(), install: self.flag(), wide: self.flag(),
+            id: self.string(), present: self.flag(), install: self.flag(), wide: self.flag(),
             available: self.flag(), ready_state: self.flag(), login_removed: self.flag(), on: self.flag(),
-            state: text(self.string()), chosen: self.opt_text(), accounts: self.native(|p| AccountFacts {
-                id: text(p.string()), ready_state: p.flag(), available: p.flag(), login: p.login(), auth_busy: p.flag(),
+            state: self.string(), chosen: self.opt_text(), accounts: self.native(|p| AccountFacts {
+                id: p.string(), ready_state: p.flag(), available: p.flag(), login: p.login(), auth_busy: p.flag(),
             }),
         }
     }
     fn view(&mut self) -> ViewFacts {
         ViewFacts {
-            auto: self.flag(), link_engine: text(self.string()), link: self.opt_text(), opt_link: self.flag(),
+            auto: self.flag(), link_engine: self.string(), link: self.opt_text(), opt_link: self.flag(),
             target_available: self.flag(), none: self.flag(), removed: self.flag(), block: self.reason(),
             finished: self.flag(), later: self.flag(), step: self.number(), saved: self.flag(),
-            default_engine: text(self.string()), default_account: self.opt_text(),
+            default_engine: self.string(), default_account: self.opt_text(),
         }
     }
 }
@@ -149,7 +125,7 @@ enum Case {
     Created(Native<IdName>, Vec<String>, String),
 }
 enum Output {
-    Flag(bool), Candidate(Candidate), Strings(Vec<String>), Model(Text),
+    Flag(bool), Candidate(Candidate), Strings(Vec<String>), Model(ModelText),
     View(ViewResult), Focus(FocusState), Connect(api::Reason, bool), Created(Option<String>),
 }
 impl Case {
@@ -172,7 +148,7 @@ impl Case {
             "focus_state" => Self::Focus(p.api_login(), p.flag()),
             "connect" => Self::Connect(p.api_reason(), p.flag(), p.flag()),
             "default_account_name" => Self::Name(p.string(), p.list(Tokens::string)),
-            "created_id" => Self::Created(p.native(|p| IdName { id: text(p.string()), name: text(p.string()) }),
+            "created_id" => Self::Created(p.native(|p| IdName { id: p.string(), name: p.string() }),
                 p.list(Tokens::string), p.string()),
             op => panic!("invalid operation {op}"),
         };
@@ -208,15 +184,18 @@ impl Output {
             Self::Candidate(c) => match c {
                 Candidate::Nothing => "nothing".into(),
                 Candidate::Cli => "cli".into(),
-                Candidate::App(id) => format!("app {}", hex(bytes(&id))),
+                Candidate::App(id) => format!("app {}", hex(id.as_bytes())),
             },
             Self::Strings(items) => items.iter().map(|s| hex(s.as_bytes())).collect::<Vec<_>>().join(" "),
-            Self::Model(s) => hex(bytes(&s)),
+            #[cfg(pruv_llvm)]
+            Self::Model(s) => hex(s.as_slice()),
+            #[cfg(not(pruv_llvm))]
+            Self::Model(s) => hex(s.as_bytes()),
             Self::View(v) => match v.kind {
                 ViewKind::Folded => "folded".into(),
                 ViewKind::Connect => "connect".into(),
                 ViewKind::Focus => format!("focus {}", optional_text(&v.account)),
-                ViewKind::Detected => format!("detected {} {}", hex(bytes(&v.engine)), optional_text(&v.account)),
+                ViewKind::Detected => format!("detected {} {}", hex(v.engine.as_bytes()), optional_text(&v.account)),
             },
             Self::Focus(s) => match s {
                 FocusState::Failed => "failed", FocusState::Login => "login",

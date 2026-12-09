@@ -12,7 +12,7 @@ use std::time::Instant;
 const SEP: char = '\u{1f}';
 
 // One lane (hand Rust or the Pruv port) behind the same calls, so one script runner and one set of perf cells serve both.
-// Packets live here only: op scripts, the kind code and the string conversion of the llvm owned buffers.
+// Packets live here only: op scripts, and the kind code.
 trait Lane {
     type S;
     type Live;
@@ -73,14 +73,26 @@ impl Lane for Hand {
 
 struct Sol;
 
-#[cfg(not(pruv_llvm))]
 mod lane {
     use super::*;
     pub type S = sol::Sources;
+    #[cfg(pruv_llvm)]
+    pub type Live = sol::pruv_owned::PruvOwned<sol::pruv_owned::PruvText>;
+    #[cfg(not(pruv_llvm))]
     pub type Live = Vec<String>;
     pub fn empty() -> S {
         sol::Sources { rows: Vec::new() }
     }
+    #[cfg(pruv_llvm)]
+    pub fn live(ids: &[String]) -> Live {
+        use sol::pruv_owned::PruvOwned;
+        let mut list = PruvOwned::with_capacity(ids.len());
+        for id in ids {
+            list.push(PruvOwned::from_str(id));
+        }
+        list
+    }
+    #[cfg(not(pruv_llvm))]
     pub fn live(ids: &[String]) -> Live {
         ids.to_vec()
     }
@@ -96,47 +108,13 @@ mod lane {
         (sol::Sources { rows: out.rows }, out.changed)
     }
     pub fn key(s: &S, session: &str, attachment: &str) -> String {
-        sol::source_key(s, session, attachment)
+        let key = sol::source_key(s, session, attachment);
+        #[cfg(pruv_llvm)]
+        let key = key.into_string();
+        key
     }
     pub fn rows(s: &S) -> Vec<(String, String)> {
         s.rows.iter().map(|r| (r.session.clone(), r.attachment.clone())).collect()
-    }
-}
-
-#[cfg(pruv_llvm)]
-mod lane {
-    use super::*;
-    use sol::pruv_elements as el;
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    pub type S = el::Sources;
-    pub type Live = PruvOwned<PruvText>;
-    pub fn empty() -> S {
-        el::Sources { rows: PruvOwned::with_capacity(0) }
-    }
-    pub fn live(ids: &[String]) -> Live {
-        let mut list = PruvOwned::with_capacity(ids.len());
-        for id in ids {
-            list.push(PruvOwned::from_str(id));
-        }
-        list
-    }
-    pub fn kind(k: u8) -> sol::SourceKind {
-        match k {
-            0 => sol::SourceKind::Tab,
-            1 => sol::SourceKind::Selection,
-            _ => sol::SourceKind::Pick,
-        }
-    }
-    pub fn tab(s: S, tab: &str, closed: bool, url: &str, title: &str) -> (S, bool) {
-        let out = sol::tab_change(s, tab, closed, url, title);
-        (el::Sources { rows: out.rows }, out.changed)
-    }
-    pub fn key(s: &S, session: &str, attachment: &str) -> String {
-        sol::source_key(s, session, attachment).into_string()
-    }
-    pub fn rows(s: &S) -> Vec<(String, String)> {
-        let text = |b: &PruvText| String::from_utf8(b.as_slice().to_vec()).unwrap();
-        s.rows.as_slice().iter().map(|r| (text(&r.session), text(&r.attachment))).collect()
     }
 }
 

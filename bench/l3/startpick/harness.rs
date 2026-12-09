@@ -88,7 +88,7 @@ mod ty {
     pub fn pick_tier(t: usize, d: &str, ids: &Ids) -> Option<String> { sol::pick_tier_model(tier(t), d, ids).map(str::to_string) }
 }
 
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::*;
     use super::sol::{Cand, Eng, Model, Pick, Reason, State, Step, StepPick, Tier, Win};
@@ -133,82 +133,6 @@ mod ty {
     pub fn scope(scope: &str, id: &str, label: &Option<String>) -> bool { sol::scope_matches_model(scope, id, label) }
     pub fn listed(claude: bool, m: &Models, id: &str) -> Option<usize> { sol::engine_listed_model(claude, m, id) }
     pub fn engine(e: usize, o: &Order, p: &Picks, t: &Tried) -> Option<usize> { sol::pick_start_engine(eng(e), o, p, t) }
-    pub fn tier_models(t: usize, d: &str, ids: &Ids) -> Vec<String> { sol::tier_models(tier(t), d, ids) }
-    pub fn tier_models_len(t: usize, d: &str, ids: &Ids) -> usize { sol::tier_models(tier(t), d, ids).len() }
-    pub fn pick_tier(t: usize, d: &str, ids: &Ids) -> Option<String> { sol::pick_tier_model(tier(t), d, ids) }
-}
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::*;
-    use super::sol::pruv_elements::{Cand, Model, Pick, PruvOption, Reason, State, Step, Win};
-    use super::sol::pruv_elements as el;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    use super::sol::{Eng, Tier};
-    pub type Cands = PruvOwned<Cand>;
-    pub type Models = PruvOwned<Model>;
-    pub type Order = PruvOwned<Step>;
-    pub type Picks = PruvOwned<el::StepPick>;
-    pub type Tried = PruvOwned<el::Eng>;
-    pub type Ids = Vec<String>;
-    fn owned<T: super::sol::pruv_owned::PruvElement>(xs: impl ExactSizeIterator<Item = T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(xs.len());
-        for x in xs { out.push(x); }
-        out
-    }
-    fn text(s: &str) -> PruvText { PruvText::from(s) }
-    fn otext(o: &Option<String>) -> PruvOption<PruvText> { match o { Some(s) => PruvOption::Some(text(s)), None => PruvOption::None } }
-    fn oint(o: Option<i64>) -> PruvOption<i64> { match o { Some(v) => PruvOption::Some(v), None => PruvOption::None } }
-    fn texts(o: &Option<Vec<String>>) -> PruvOwned<PruvText> { match o { Some(v) => owned(v.iter().map(|s| text(s))), None => PruvOwned::with_capacity(0) } }
-    fn state(n: usize) -> State { [State::Ready, State::Checking, State::UsageLimit, State::Other][n] }
-    pub fn eng(n: usize) -> Eng { [Eng::Codex, Eng::Claude, Eng::Grok, Eng::Agy, Eng::Opencode, Eng::Kiro, Eng::Qwen, Eng::Gemini, Eng::Copilot, Eng::Cursor][n] }
-    fn el_eng(n: usize) -> el::Eng {
-        [el::Eng::Codex, el::Eng::Claude, el::Eng::Grok, el::Eng::Agy, el::Eng::Opencode, el::Eng::Kiro, el::Eng::Qwen, el::Eng::Gemini, el::Eng::Copilot, el::Eng::Cursor][n]
-    }
-    pub fn tier(n: usize) -> Tier { [Tier::Cheap, Tier::Mid, Tier::Strong][n] }
-    fn win(w: &HWin) -> Win {
-        Win { id: text(&w.id), used: used_key(w.used), minutes: oint(w.minutes), resets_at: oint(w.resets_at), resets_given: w.resets_given,
-            checked_at: oint(w.checked_at), scope: otext(&w.scope) }
-    }
-    fn model(m: &HModel) -> Model {
-        Model { id: text(&m.id), label: text(&m.label), named: otext(&m.named), efforts: texts(&m.efforts), has_efforts: m.efforts.is_some(),
-            speeds: texts(&m.speeds), has_speeds: m.speeds.is_some() }
-    }
-    pub fn models(ms: &[HModel]) -> Models { owned(ms.iter().map(model)) }
-    pub fn cands(cs: &[HCand]) -> Cands {
-        owned(cs.iter().map(|c| Cand { account: otext(&c.account), state: state(c.state), limit_resets_at: oint(c.limit_resets_at),
-            windows: owned(c.windows.iter().map(win)), models: c.models.as_ref().map_or_else(|| PruvOwned::with_capacity(0), |ms| models(ms)),
-            has_models: c.models.is_some(), credits: c.credits, credit_use: c.credit_use, metered: c.metered, preferred: c.preferred, unusable: c.unusable }))
-    }
-    pub fn order(steps: &[(usize, String)]) -> Order { owned(steps.iter().map(|(e, m)| Step { engine: el_eng(*e), model: text(m) })) }
-    pub fn picks(ps: &[usize]) -> Picks { owned(ps.iter().map(|p| [el::StepPick::Missing, el::StepPick::Blocked, el::StepPick::Open][*p])) }
-    pub fn tried(ts: &[usize]) -> Tried { owned(ts.iter().map(|t| el_eng(*t))) }
-    pub fn ids(xs: &[String]) -> Ids { xs.to_vec() }
-    fn reason(r: Reason) -> usize { match r { Reason::NoModel => 0, Reason::Limit => 1, Reason::ModelLimit => 2 } }
-    fn ostr(o: &PruvOption<PruvText>) -> Option<&str> { match o { PruvOption::Some(t) => Some(t.as_str()), PruvOption::None => None } }
-    pub fn show(p: &Pick) -> String {
-        let sw = match &p.switched { PruvOption::Some(s) => Some((ostr(&s.from), reason(s.reason), ostr(&s.scope), s.credit)), PruvOption::None => None };
-        let by = match &p.blocked_by { PruvOption::Some(b) => Some((reason(b.reason), ostr(&b.scope))), PruvOption::None => None };
-        let reset = match p.reset_at { PruvOption::Some(t) => Some(t), PruvOption::None => None };
-        pick_line(ostr(&p.account), sw, p.credit, p.blocked, reset, by)
-    }
-    pub fn check(p: &Pick) -> usize {
-        ostr(&p.account).map_or(1, |a| a.len() + 2) + 7 * p.blocked as usize + 11 * matches!(p.switched, PruvOption::Some(_)) as usize
-    }
-    pub fn pick(q: &Req, c: &Cands) -> Pick {
-        sol::pick_start_account(q.claude, &q.model_id, &q.model_label, &q.effort, &q.speed, c, q.check_single, q.credits_allowed, q.now)
-    }
-    pub fn avail(q: &Req, c: &Cands) -> Option<Pick> {
-        let a = sol::pick_available_start_account(q.claude, &q.model_id, &q.model_label, &q.effort, &q.speed, c, q.credits_allowed, q.now);
-        if a.some { Some(a.pick) } else { None }
-    }
-    pub fn scope(scope: &str, id: &str, label: &Option<String>) -> bool { sol::scope_matches_model(scope, id, label) }
-    pub fn listed(claude: bool, m: &Models, id: &str) -> Option<usize> {
-        match sol::engine_listed_model(claude, m, id) { PruvOption::Some(i) => Some(i), PruvOption::None => None }
-    }
-    pub fn engine(e: usize, o: &Order, p: &Picks, t: &Tried) -> Option<usize> {
-        match sol::pick_start_engine(eng(e), o, p, t) { PruvOption::Some(i) => Some(i), PruvOption::None => None }
-    }
     pub fn tier_models(t: usize, d: &str, ids: &Ids) -> Vec<String> { sol::tier_models(tier(t), d, ids) }
     pub fn tier_models_len(t: usize, d: &str, ids: &Ids) -> usize { sol::tier_models(tier(t), d, ids).len() }
     pub fn pick_tier(t: usize, d: &str, ids: &Ids) -> Option<String> { sol::pick_tier_model(tier(t), d, ids) }

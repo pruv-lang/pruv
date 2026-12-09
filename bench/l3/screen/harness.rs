@@ -1,7 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-I harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@, the hand Rust is @HAND@. An inout record is `sol::Capture` on rs/rust and
-// `sol::pruv_elements::Capture` on rs/llvm (SPEC R-6p-15 bindings), so run.py fills @SOLCAP@.
+// run.py supplies the paths and the shared Capture type.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

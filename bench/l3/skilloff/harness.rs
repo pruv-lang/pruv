@@ -9,8 +9,7 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-// One record as the cases and cells give it; `lane` turns it into each lane's Rec (hand / rs/rust: plain Rust
-// structs, rs/llvm: PruvOwned elements with PruvText fields) outside the timed loop.
+// Convert case and benchmark records to the lane types outside the timed loop.
 #[derive(Clone)]
 struct HRec {
     id: String,
@@ -26,7 +25,6 @@ struct HRec {
     copies: Vec<(String, String)>,
 }
 
-#[cfg(not(lane_llvm))]
 mod lane {
     use super::{sol, HRec};
     pub type Recs = Vec<sol::Rec>;
@@ -60,48 +58,6 @@ mod lane {
     }
     pub fn keys_len(k: &Keys) -> usize { k.claude.len() * 65536 + k.codex.len() }
     pub fn keys_back(k: &Keys) -> (Vec<String>, Vec<String>) { (k.claude.clone(), k.codex.clone()) }
-}
-
-#[cfg(lane_llvm)]
-mod lane {
-    use super::{sol, HRec};
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    pub type Recs = PruvOwned<e::Rec>;
-    pub type Copies = PruvOwned<e::Copy>;
-    pub type Targets = PruvOwned<e::Target>;
-    pub type Keys = e::Keys;
-    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn os(x: &Option<String>) -> O<PruvText> { match x { Some(v) => O::Some(s(v)), None => O::None } }
-    pub fn build(v: &[HRec]) -> (Recs, Copies) {
-        let total: usize = v.iter().map(|r| r.copies.len()).sum();
-        let mut copies = PruvOwned::with_capacity(total.max(1));
-        let mut recs = PruvOwned::with_capacity(v.len().max(1));
-        for r in v {
-            let lo = copies.len();
-            for (a, d) in &r.copies { copies.push(e::Copy { account: s(a), dest: s(d) }); }
-            recs.push(e::Rec { id: s(&r.id), enabled: r.enabled, global: r.global, claude: os(&r.claude), codex: r.codex,
-                               project: os(&r.project), in_run: r.in_run, folder: s(&r.folder), claude_key: os(&r.key),
-                               codex_path: os(&r.cpath), copy_lo: lo, copy_hi: copies.len() });
-        }
-        (recs, copies)
-    }
-    pub fn engine(x: u8) -> Option<sol::Engine> { match x { 1 => Some(sol::Engine::Claude), 2 => Some(sol::Engine::Codex), _ => None } }
-    pub fn pending(r: &Recs, c: &Copies, a: &str, h: &Vec<String>) -> Vec<String> { sol::pending_copies(r, c, a, h) }
-    pub fn targets(r: &Recs, c: &Copies, scoped: bool, a: &Option<String>) -> Targets { sol::name_targets(r, c, scoped, a) }
-    pub fn targets_len(t: &Targets) -> usize { t.len() }
-    pub fn targets_back(t: &Targets) -> Vec<(String, String, String)> {
-        t.as_slice().iter().map(|x| (x.dest.as_str().to_string(), x.root.as_str().to_string(), x.folder.as_str().to_string())).collect()
-    }
-    pub fn keys(r: &Recs, c: &Copies, nd: &Vec<String>, nk: &Vec<String>, run: bool, x: u8, a: &Option<String>) -> Keys {
-        sol::disable_keys(r, c, nd, nk, run, engine(x), a)
-    }
-    pub fn keys_len(k: &Keys) -> usize { k.claude.len() * 65536 + k.codex.len() }
-    pub fn keys_back(k: &Keys) -> (Vec<String>, Vec<String>) {
-        (k.claude.as_slice().iter().map(|x| x.as_str().to_string()).collect(),
-         k.codex.as_slice().iter().map(|x| x.as_str().to_string()).collect())
-    }
 }
 
 struct Tokens<'a>(std::str::SplitWhitespace<'a>);
@@ -233,7 +189,6 @@ fn cell(name: &str, rounds: usize, mut run: impl FnMut() -> usize) {
     let (ns, allocs, heap) = samples[rounds / 2];
     println!("{{\"cell\":\"{name}\",\"ns\":{ns},\"allocs\":{allocs},\"heap\":{heap},\"check\":{expected}}}");
 }
-
 
 fn account(k: usize) -> String { format!("acc_{k:016x}") }
 

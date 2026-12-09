@@ -136,7 +136,7 @@ mod ty {
     }
 }
 
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::*;
     use super::sol::{Avail, Cand, Choice, Code, Eng, EngineTry, Picked, Reason, Start, Step, Tier, Way};
@@ -193,87 +193,6 @@ mod ty {
         p.refresh.len() * 13 + match p.way {
             Way::Auto => 1 + p.start.model.len() * 3 + p.start.remedies.len() * 7 + p.start.choice.as_ref().map_or(0, |c| 5 + c.all_blocked as usize),
             Way::Nothing => 0, Way::PinnedSame => 2, Way::PinnedInput => 3,
-        }
-    }
-}
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::*;
-    use super::sol::pruv_elements::{Avail, Cand, Choice, EngineTry, Picked, PruvOption, Start, Step};
-    use super::sol::pruv_elements as el;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    use super::sol::{Eng, Tier};
-    fn owned<T: super::sol::pruv_owned::PruvElement>(xs: impl ExactSizeIterator<Item = T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(xs.len());
-        for x in xs { out.push(x); }
-        out
-    }
-    fn text(s: &str) -> PruvText { PruvText::from(s) }
-    fn otext(o: &Option<String>) -> PruvOption<PruvText> { match o { Some(s) => PruvOption::Some(text(s)), None => PruvOption::None } }
-    fn oint(o: Option<i64>) -> PruvOption<i64> { match o { Some(v) => PruvOption::Some(v), None => PruvOption::None } }
-    fn ostr(o: &PruvOption<PruvText>) -> Option<String> { match o { PruvOption::Some(t) => Some(t.as_str().to_string()), PruvOption::None => None } }
-    fn oi(o: &PruvOption<i64>) -> Option<i64> { match o { PruvOption::Some(v) => Some(*v), PruvOption::None => None } }
-    pub fn eng(n: usize) -> Eng { [Eng::Codex, Eng::Claude, Eng::Grok, Eng::Agy, Eng::Opencode, Eng::Kiro, Eng::Qwen, Eng::Gemini, Eng::Copilot, Eng::Cursor][n] }
-    fn el_eng(n: usize) -> el::Eng {
-        [el::Eng::Codex, el::Eng::Claude, el::Eng::Grok, el::Eng::Agy, el::Eng::Opencode, el::Eng::Kiro, el::Eng::Qwen, el::Eng::Gemini, el::Eng::Copilot, el::Eng::Cursor][n]
-    }
-    fn eng_n(e: el::Eng) -> usize {
-        match e { el::Eng::Codex => 0, el::Eng::Claude => 1, el::Eng::Grok => 2, el::Eng::Agy => 3, el::Eng::Opencode => 4, el::Eng::Kiro => 5,
-            el::Eng::Qwen => 6, el::Eng::Gemini => 7, el::Eng::Copilot => 8, el::Eng::Cursor => 9 }
-    }
-    fn tier(n: usize) -> Tier { [Tier::Cheap, Tier::Mid, Tier::Strong][n] }
-    fn reason(n: usize) -> el::Reason { [el::Reason::NoModel, el::Reason::Limit, el::Reason::ModelLimit][n] }
-    fn reason_n(r: el::Reason) -> usize { match r { el::Reason::NoModel => 0, el::Reason::Limit => 1, el::Reason::ModelLimit => 2 } }
-    pub struct Prepared { order: PruvOwned<Step>, accounts: Vec<String>, has: PruvOwned<bool>, engines: PruvOwned<EngineTry> }
-    pub fn prepare(c: &HCase) -> Prepared {
-        Prepared {
-            order: owned(c.order.iter().map(|(e, m, _)| Step { engine: el_eng(*e), model: text(m) })),
-            accounts: c.order.iter().map(|(_, _, a)| a.clone().unwrap_or_default()).collect(),
-            has: owned(c.order.iter().map(|(_, _, a)| a.is_some())),
-            engines: owned(c.engines.iter().map(|e| EngineTry {
-                on: e.on, default_model: text(&e.default_model), preferred: otext(&e.preferred), models: owned(e.models.iter().map(|m| text(m))),
-                avail: owned(e.avail.iter().map(|a| Avail {
-                    model: text(&a.model), found: a.found, account: otext(&a.account), blocked: a.blocked, switched: a.switched.is_some(),
-                    sw_from: otext(&a.switched.as_ref().and_then(|s| s.0.clone())), sw_reason: reason(a.switched.as_ref().map_or(1, |s| s.1)),
-                    sw_scope: otext(&a.switched.as_ref().and_then(|s| s.2.clone())), by: a.by.is_some(), by_reason: reason(a.by.as_ref().map_or(1, |b| b.0)),
-                    by_scope: otext(&a.by.as_ref().and_then(|b| b.1.clone())), reset_at: oint(a.reset_at),
-                })),
-                cands: owned(e.cands.iter().map(|k| Cand {
-                    account: otext(&k.account), unusable: k.unusable, metered: k.metered, credits: k.credits, credit_use: k.credit_use,
-                    reset_offered: k.reset_offered, alone_pref: owned(k.alone_pref.iter().copied()), alone_other: owned(k.alone_other.iter().copied()),
-                })),
-            })),
-        }
-    }
-    pub fn run(c: &HCase, p: &Prepared) -> Picked {
-        let (has_target, t_has_engine, t_engine, t_model, t_effort, t_account) = match &c.target {
-            Some(t) => (true, t.engine.is_some(), eng(t.engine.unwrap_or(0)), t.model.as_str(), &t.effort, &t.account),
-            None => (false, false, Eng::Codex, "", &None, &None),
-        };
-        sol::pick_schedule_start(&p.engines, &p.order, &p.accounts, &p.has, eng(c.default_engine), c.schedule_engine.map(eng), c.start_fallback,
-            eng(c.in_engine), &c.in_model, &c.in_effort, &c.in_account, c.script, c.tier.is_some(), tier(c.tier.unwrap_or(0)), c.sf.is_some(),
-            c.sf.unwrap_or(false), has_target, t_has_engine, t_engine, t_model, t_effort, t_account)
-    }
-    fn choice(c: &Choice) -> OChoice {
-        OChoice { engine: eng_n(c.engine), to_engine: match c.to_engine { PruvOption::Some(e) => Some(eng_n(e)), PruvOption::None => None },
-            to_model: ostr(&c.to_model), from: if c.from_set { Some(ostr(&c.from)) } else { None }, to: if c.to_set { Some(ostr(&c.to)) } else { None },
-            reason: reason_n(c.reason), scope: ostr(&c.scope), all_blocked: c.all_blocked, reset_at: oi(&c.reset_at) }
-    }
-    fn start(s: &Start) -> OStart {
-        OStart { engine: eng_n(s.engine), model: s.model.as_str().to_string(), effort: ostr(&s.effort), account: ostr(&s.account),
-            choice: match &s.choice { PruvOption::Some(c) => Some(choice(c)), PruvOption::None => None },
-            remedies: s.remedies.as_slice().iter().map(|r| (eng_n(r.engine), ostr(&r.account), matches!(r.code, el::Code::ResetCredit) as usize)).collect() }
-    }
-    pub fn out(p: &Picked) -> OPicked {
-        let (way, s) = match p.way { el::Way::Nothing => (0, None), el::Way::Auto => (1, Some(start(&p.start))), el::Way::PinnedSame => (2, None), el::Way::PinnedInput => (3, None) };
-        OPicked { way, start: s, refresh: p.refresh.as_slice().iter().map(|r| (eng_n(r.engine), ostr(&r.account))).collect() }
-    }
-    pub fn check(p: &Picked) -> usize {
-        p.refresh.len() * 13 + match p.way {
-            el::Way::Auto => 1 + p.start.model.len() * 3 + p.start.remedies.len() * 7
-                + match &p.start.choice { PruvOption::Some(c) => 5 + c.all_blocked as usize, PruvOption::None => 0 },
-            el::Way::Nothing => 0, el::Way::PinnedSame => 2, el::Way::PinnedInput => 3,
         }
     }
 }

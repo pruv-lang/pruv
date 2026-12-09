@@ -11,27 +11,7 @@ use std::time::Instant;
 
 use sol::{ModelVerdict, NotifyIn, NotifyVerdict, SkipReason, Slot};
 
-// rs/rust and hand use the crate-level types; rs/llvm records use the pruv_elements types and owned ABI text / vectors.
-#[cfg(lane_llvm)]
-mod ty {
-    pub use super::sol::pruv_elements::{Arg, Event, EventInfo, Kind, Presence, PruvOption, Repeat, Source, Stop, StopKind, StopPart, Trigger,
-        TriggerBad, TriggerIn, WireText};
-    pub use super::sol::pruv_owned::{PruvOwned, PruvText};
-    pub type Text = PruvText;
-    pub type OptText = PruvOption<PruvText>;
-    pub type TextList = PruvOwned<PruvText>;
-    pub fn t(s: &str) -> Text { PruvText::from(s) }
-    pub fn ot(o: &Option<String>) -> OptText { match o { Some(s) => PruvOption::Some(PruvText::from(s.as_str())), None => PruvOption::None } }
-    pub fn oi<T: Copy>(o: Option<T>) -> PruvOption<T> { match o { Some(v) => PruvOption::Some(v), None => PruvOption::None } }
-    pub fn list(v: &[String]) -> TextList {
-        let mut out = PruvOwned::<PruvText>::with_capacity(v.len());
-        for s in v { out.push(PruvText::from(s.as_str())); }
-        out
-    }
-    pub fn s(x: &Text) -> &str { x.as_str() }
-    pub fn unopt(o: &OptText) -> Option<&str> { match o { PruvOption::Some(x) => Some(x.as_str()), PruvOption::None => None } }
-}
-#[cfg(not(lane_llvm))]
+// Both compiled back ends use the generated crate-level record types.
 mod ty {
     pub use super::sol::{Arg, Event, EventInfo, Kind, Presence, Repeat, Source, Stop, StopKind, StopPart, Trigger, TriggerBad, TriggerIn, WireText};
     pub type Text = String;
@@ -45,14 +25,10 @@ mod ty {
     pub fn unopt(o: &OptText) -> Option<&str> { o.as_deref() }
 }
 use ty::*;
+#[cfg(lane_llvm)]
+use sol::pruv_owned::PruvText;
 
-#[cfg(lane_llvm)]
-fn stop_parts(p: &PruvOwned<StopPart>) -> &[StopPart] { p.as_slice() }
-#[cfg(not(lane_llvm))]
 fn stop_parts(p: &Vec<StopPart>) -> &[StopPart] { p }
-#[cfg(lane_llvm)]
-fn wire_args(w: &WireText) -> &[Arg] { w.args.as_slice() }
-#[cfg(not(lane_llvm))]
 fn wire_args(w: &WireText) -> &[Arg] { &w.args }
 #[cfg(lane_llvm)]
 fn owned_text(p: PruvText) -> String { p.as_str().to_string() }
@@ -147,9 +123,6 @@ fn mk_trigger_in(shaped: bool, source: usize, sess: (usize, String), sched: (usi
         command_text: command.0, command: t(&command.1), cwd_slot: presence(cwd.0), cwd: t(&cwd.1), cwd_absolute: abs }
 }
 fn trigger_line(r: &Trigger) -> String {
-    #[cfg(lane_llvm)]
-    let bad = match &r.bad { PruvOption::Some(b) => Some(bad_name(b)), PruvOption::None => None };
-    #[cfg(not(lane_llvm))]
     let bad = r.bad.as_ref().map(bad_name);
     if let Some(b) = bad { return format!("bad={b}"); }
     format!("ok|{}|{}|{}|{}", source_name(&r.source), opt_hex(unopt(&r.id)), hex(s(&r.command)), opt_hex(unopt(&r.cwd)))
@@ -232,9 +205,6 @@ fn case(line: &str) -> String {
             let run_gen = t_.opt_unsigned();
             let item_gen = t_.unsigned();
             let done = t_.flag();
-            #[cfg(lane_llvm)]
-            let due = sol::stop_context_due(has_when, has_run, turn_same, &oi(run_gen), item_gen, done);
-            #[cfg(not(lane_llvm))]
             let due = sol::stop_context_due(has_when, has_run, turn_same, oi(run_gen), item_gen, done);
             due.to_string()
         }
@@ -388,9 +358,6 @@ fn smoke(rounds: usize) {
 }
 
 fn trigger_line_size(r: &Trigger) -> usize {
-    #[cfg(lane_llvm)]
-    let bad = matches!(&r.bad, PruvOption::Some(_));
-    #[cfg(not(lane_llvm))]
     let bad = r.bad.is_some();
     s(&r.command).len() + unopt(&r.id).map_or(0, |x| x.len()) + unopt(&r.cwd).map_or(0, |x| x.len()) + bad as usize
 }

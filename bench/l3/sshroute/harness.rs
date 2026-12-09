@@ -106,22 +106,9 @@ impl Encoded for sol::pruv_owned::PruvText {
     // Timed code must not pay a UTF-8 scan on this lane only; the hand lane's String is not scanned and cases compare against hand output.
     fn as_text(&self) -> &str { unsafe { std::str::from_utf8_unchecked(self.as_slice()) } }
 }
-#[cfg(llvm)]
-use sol::pruv_elements as port;
-#[cfg(not(llvm))]
 use sol as port;
 
-#[cfg(llvm)]
-fn own(text: String) -> sol::pruv_owned::PruvText { sol::pruv_owned::PruvOwned::from_str(&text) }
-#[cfg(not(llvm))]
 fn own(text: String) -> String { text }
-#[cfg(llvm)]
-fn records<T: sol::pruv_owned::PruvElement>(rows: Vec<T>) -> sol::pruv_owned::PruvOwned<T> {
-    let mut result = sol::pruv_owned::PruvOwned::with_capacity(rows.len());
-    for row in rows { result.push(row); }
-    result
-}
-#[cfg(not(llvm))]
 fn records<T>(rows: Vec<T>) -> Vec<T> { rows }
 
 macro_rules! variant {
