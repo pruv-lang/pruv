@@ -1,0 +1,636 @@
+// LMAP-WU: Lair dc75b4738 src/backend/app-actions.ts `runPlan` finish block (2617-2661: the not-run rewrite, the counts, `summaryIn`, `overall`, `names` / `namesEn`,
+// `planEffect`, `titleArgs` / `planLine`, `planLineText`, the `note('plan', ..)` arguments), `smallSummary` (2670) and `completedSteps` (2680), with the callees
+// `tx` (282), `clip` (298), `planDefaultTitle` (1041), CREATE_SESSION (app-action-create-session.ts 13), wire.ts `wire` (31-34) and
+// `wireLocal` / `render` for `planAcceptedNote` only (161-173, 182-184), wire-work.ts ko 312-316 / 379 and en 2723-2727 / 2789 (the texts are written here).
+// Hand Rust (hand/planfinish.rs) has the same types, fns and loops. `plan_finish` writes one JSON object (the finish values) in one pass; the
+// host passes one `EndStep` per plan step (the plan length and the cards are the same length). `outcomes[i]` of a step never reached is `outcome: None`.
+// Copied read-only: `hex_digit`, `push_escaped`, `lit`, `text_val`, `uint_val` from bench/l3/updview (the same code as delegview); `width`, `units`,
+// `cut` (= Lair `clip`) from bench/l3/phonetext. Host (not ported): the step loop, `note` itself, `host.refresh`, the rows / answer build after 2662.
+pub enum Lang { Ko, En }
+pub enum SStatus { Pending, Running, Done, Failed, Skipped, NotRun }
+pub enum Outcome { Done, Accepted, Blocked, Conflict, Partial, Failed, Unknown }
+pub enum Effect { Read, View, Change }
+pub enum Stop { User, Failure, Aborted }
+pub struct EndStep { status: SStatus, outcome: Option<Outcome>, title_ko: String, title_en: String, title: String, effect: Effect }
+// `failed_at` is Lair's `failedAt >= 0 ? failedAt : none`; `stop` is `stopReason`; `plan_title` is the host's `planTitle`, `given_title` is `extra.givenTitle`.
+pub struct PlanEnd { stop: Option<Stop>, failed_at: Option<usize>, given_title: bool, plan_title: String, language: Lang, text_language: Lang }
+// The counts `summaryIn` reads; `failed_step` is `failedStep` (1-based).
+pub struct Counts { total: usize, done: usize, skipped: usize, accepted: usize, stop: Option<Stop>, failed_step: Option<usize> }
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+// text.length > max ? `${text.slice(0, max - 1)}…` : text. A cut inside a surrogate pair gives U+FFFD (KD-TN1).
+fn cut(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  if units(text) <= max { return string_from(text); }
+  let end: usize = max - 1;
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    if used == end { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == end { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+
+// `text.length > max` (the clip test of `fit`).
+fn over(text: str, max: usize) -> bool
+{
+  return units(text) > max;
+}
+
+// The (maybe clipped) text of `fit` as a JSON string; `clip` is `over(text, max)`. A text past the domain of `cut` (1e6 bytes) writes ""
+// (out of the judged range).
+fn fit_val(take out: String, text: str, max: usize, clip: bool) -> String ! alloc
+  requires len(out) <= 549755813888 && 1 <= max && max <= 1000000
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if !clip {
+    o = text_val(move o, text);
+  } else if len(text) <= 1000000 {
+    let c: String = cut(text, max);
+    o = text_val(move o, c);
+  } else {
+    o = lit(move o, "\"\"");
+  }
+  return move o;
+}
+
+
+// `planAcceptedNote` ({count} filled with String(count)) in the language `said`.
+fn accepted_note(take out: String, count: usize, said: Lang) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match said {
+    Lang::Ko => {
+      o = lit(move o, "완료로 센 단계 중 ");
+      o = uint_val(move o, count);
+      o = lit(move o, "개는 호출 접수(accepted)까지만 확인했습니다.");
+    },
+    Lang::En => {
+      o = uint_val(move o, count);
+      o = lit(move o, " of the steps counted as done were only confirmed as accepted (the call was received).");
+    },
+  }
+  return move o;
+}
+
+// `${failedStep}`: the number, or JS `undefined` when a failure carries no failed step.
+fn step_no(take out: String, failed_step: Option<usize>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match failed_step {
+    Some(n) => { o = uint_val(move o, n); },
+    None => { o = lit(move o, "undefined"); },
+  }
+  return move o;
+}
+
+fn failed_text(take out: String, failed_step: Option<usize>, done: usize, said: Lang) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match said {
+    Lang::Ko => {
+      o = step_no(move o, failed_step);
+      o = lit(move o, "번째 단계에서 멈췄습니다. ");
+      o = uint_val(move o, done);
+      o = lit(move o, "단계 완료, 나머지는 실행하지 않았습니다.");
+    },
+    Lang::En => {
+      o = lit(move o, "Stopped at step ");
+      o = step_no(move o, failed_step);
+      o = lit(move o, ". ");
+      o = uint_val(move o, done);
+      o = lit(move o, " step(s) done; the rest were not run.");
+    },
+  }
+  return move o;
+}
+
+// `summaryIn(said)`: the plain summary text.
+fn summary_text(total: usize, done: usize, skipped: usize, accepted: usize, stop: Option<Stop>, failed_step: Option<usize>, said: Lang) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(160);
+  let all_ok: bool = no_stop(stop) && no_step(failed_step);
+  if all_ok {
+    match said {
+      Lang::Ko => {
+        o = uint_val(move o, total);
+        o = lit(move o, "단계를 모두 마쳤습니다");
+        if skipped > 0 {
+          o = lit(move o, " (건너뜀 ");
+          o = uint_val(move o, skipped);
+          o = lit(move o, ")");
+        }
+        o = lit(move o, ".");
+      },
+      Lang::En => {
+        o = lit(move o, "All ");
+        o = uint_val(move o, total);
+        o = lit(move o, " steps finished");
+        if skipped > 0 {
+          o = lit(move o, " (");
+          o = uint_val(move o, skipped);
+          o = lit(move o, " skipped)");
+        }
+        o = lit(move o, ".");
+      },
+    }
+  } else {
+    match stop {
+      Some(s) => {
+        match s {
+          Stop::User => {
+            match said {
+              Lang::Ko => {
+                o = lit(move o, "멈추기를 눌러 ");
+                o = uint_val(move o, done);
+                o = lit(move o, "단계를 마치고 멈췄습니다. 남은 단계는 실행하지 않았습니다.");
+              },
+              Lang::En => {
+                o = lit(move o, "Stopped on request after ");
+                o = uint_val(move o, done);
+                o = lit(move o, " step(s). The remaining steps were not run.");
+              },
+            }
+          },
+          Stop::Aborted => {
+            match said {
+              Lang::Ko => {
+                o = lit(move o, "요청이 멈춰 ");
+                o = uint_val(move o, done);
+                o = lit(move o, "단계까지 실행했습니다.");
+              },
+              Lang::En => {
+                o = lit(move o, "The request stopped after ");
+                o = uint_val(move o, done);
+                o = lit(move o, " step(s).");
+              },
+            }
+          },
+          Stop::Failure => { o = failed_text(move o, failed_step, done, said); },
+        }
+      },
+      None => { o = failed_text(move o, failed_step, done, said); },
+    }
+  }
+  if accepted > 0 {
+    o = lit(move o, " ");
+    o = accepted_note(move o, accepted, said);
+  }
+  return move o;
+}
+
+fn no_stop(stop: Option<Stop>) -> bool
+{
+  match stop {
+    Some(s) => { return false; },
+    None => { return true; },
+  }
+}
+
+fn no_step(v: Option<usize>) -> bool
+{
+  match v {
+    Some(n) => { return false; },
+    None => { return true; },
+  }
+}
+
+pub fn summary_in(c: Counts, said: Lang) -> String ! alloc
+{
+  return summary_text(c.total, c.done, c.skipped, c.accepted, c.stop, c.failed_step, said);
+}
+
+// `smallSummary` (2670): the host passes `entry.name`, `follow !== undefined`, the plan length and `outcome?.result !== undefined`.
+pub fn small_summary(action: str, has_follow: bool, total: usize, has_result: bool) -> bool
+{
+  if !has_result { return false; }
+  if string_eq(action, "request.send") || string_eq(action, "request.stop") { return true; }
+  return string_eq(action, "request.create-session") && has_follow && total <= 6;
+}
+
+// The status after the not-run rewrite: pending and running become not-run.
+fn push_final_status(take out: String, v: SStatus) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    SStatus::Pending => { o = lit(move o, "\"not-run\""); },
+    SStatus::Running => { o = lit(move o, "\"not-run\""); },
+    SStatus::Done => { o = lit(move o, "\"done\""); },
+    SStatus::Failed => { o = lit(move o, "\"failed\""); },
+    SStatus::Skipped => { o = lit(move o, "\"skipped\""); },
+    SStatus::NotRun => { o = lit(move o, "\"not-run\""); },
+  }
+  return move o;
+}
+
+fn push_outcome(take out: String, v: Outcome) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Outcome::Done => { o = lit(move o, "\"done\""); },
+    Outcome::Accepted => { o = lit(move o, "\"accepted\""); },
+    Outcome::Blocked => { o = lit(move o, "\"blocked\""); },
+    Outcome::Conflict => { o = lit(move o, "\"conflict\""); },
+    Outcome::Partial => { o = lit(move o, "\"partial\""); },
+    Outcome::Failed => { o = lit(move o, "\"failed\""); },
+    Outcome::Unknown => { o = lit(move o, "\"unknown\""); },
+  }
+  return move o;
+}
+
+fn is_read(v: Effect) -> bool
+{
+  match v {
+    Effect::Read => { return true; },
+    Effect::View => { return false; },
+    Effect::Change => { return false; },
+  }
+}
+
+fn is_accepted(v: Option<Outcome>) -> bool
+{
+  match v {
+    Some(x) => {
+      match x {
+        Outcome::Accepted => { return true; },
+        _ => { return false; },
+      }
+    },
+    None => { return false; },
+  }
+}
+
+// `outcomes[at]?.outcome`; an index past the plan reads as absent.
+fn outcome_at(steps: Vec<EndStep>, at: usize) -> Option<Outcome>
+{
+  if at < len(steps) { return vec_get::<EndStep>(steps, at).outcome; }
+  return None;
+}
+
+// `overall` (2643-2645).
+fn push_overall(take out: String, steps: Vec<EndStep>, all_ok: bool, failed_at: Option<usize>, done: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if all_ok { return lit(move o, "\"done\""); }
+  match failed_at {
+    Some(at) => {
+      let found: Option<Outcome> = outcome_at(steps, at);
+      if done == 0 {
+        match found {
+          Some(x) => { o = push_outcome(move o, x); },
+          None => { o = lit(move o, "\"failed\""); },
+        }
+      } else {
+        match found {
+          Some(x) => {
+            match x {
+              Outcome::Unknown => { o = lit(move o, "\"unknown\""); },
+              _ => { o = lit(move o, "\"partial\""); },
+            }
+          },
+          None => { o = lit(move o, "\"partial\""); },
+        }
+      }
+    },
+    None => { o = lit(move o, "\"partial\""); },
+  }
+  return move o;
+}
+
+// `titleArgs`: the given title in both slots, or the app default pair.
+fn push_title_args(take out: String, given: bool, plan_title: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "\"title\":");
+  if given { o = text_val(move o, plan_title); } else { o = lit(move o, "\"앱 동작 계획\""); }
+  o = lit(move o, ",\"titleEn\":");
+  if given { o = text_val(move o, plan_title); } else { o = lit(move o, "\"App action plan\""); }
+  return move o;
+}
+
+// `planLine`: `{key, args}` as `wire` builds it.
+fn push_plan_line(take out: String, e: PlanEnd, all_ok: bool, total: usize, done: usize, skipped: usize, failed_step: Option<usize>, names: str, names_en: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if all_ok {
+    if skipped > 0 { o = lit(move o, "{\"key\":\"wireWork.appAction.planLineAllSkipped\",\"args\":{"); }
+    else { o = lit(move o, "{\"key\":\"wireWork.appAction.planLineAll\",\"args\":{"); }
+    o = push_title_args(move o, e.given_title, e.plan_title);
+    o = lit(move o, ",\"total\":");
+    o = uint_val(move o, total);
+    if skipped > 0 {
+      o = lit(move o, ",\"skipped\":");
+      o = uint_val(move o, skipped);
+    }
+    o = lit(move o, ",\"names\":");
+    o = text_val(move o, names);
+    o = lit(move o, ",\"namesEn\":");
+    o = text_val(move o, names_en);
+    o = lit(move o, "}}");
+    return move o;
+  }
+  match e.stop {
+    Some(s) => {
+      match s {
+        Stop::User => {
+          o = lit(move o, "{\"key\":\"wireWork.appAction.planLineUser\",\"args\":{");
+          o = push_title_args(move o, e.given_title, e.plan_title);
+          o = lit(move o, ",\"done\":");
+          o = uint_val(move o, done);
+          o = lit(move o, "}}");
+        },
+        Stop::Aborted => {
+          o = lit(move o, "{\"key\":\"wireWork.appAction.planLineAborted\",\"args\":{");
+          o = push_title_args(move o, e.given_title, e.plan_title);
+          o = lit(move o, ",\"done\":");
+          o = uint_val(move o, done);
+          o = lit(move o, "}}");
+        },
+        Stop::Failure => { o = push_stopped(move o, e, done, failed_step); },
+      }
+    },
+    None => { o = push_stopped(move o, e, done, failed_step); },
+  }
+  return move o;
+}
+
+// `planLineStopped`: `step: failedStep ?? 0`.
+fn push_stopped(take out: String, e: PlanEnd, done: usize, failed_step: Option<usize>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"key\":\"wireWork.appAction.planLineStopped\",\"args\":{");
+  o = push_title_args(move o, e.given_title, e.plan_title);
+  o = lit(move o, ",\"step\":");
+  match failed_step {
+    Some(n) => { o = uint_val(move o, n); },
+    None => { o = lit(move o, "0"); },
+  }
+  o = lit(move o, ",\"done\":");
+  o = uint_val(move o, done);
+  o = lit(move o, "}}");
+  return move o;
+}
+
+// The failed step number (`failedAt + 1`); an index past 2^40 stays as it is (out of the judged range).
+fn step_of(failed_at: Option<usize>) -> Option<usize>
+{
+  match failed_at {
+    Some(n) => {
+      if n < 1099511627776 { return Some(n + 1); }
+      return Some(n);
+    },
+    None => { return None; },
+  }
+}
+
+pub fn plan_finish(steps: Vec<EndStep>, e: PlanEnd) -> String ! alloc
+{
+  let total: usize = len(steps);
+  let all_ok: bool = no_stop(e.stop) && no_step(e.failed_at);
+  let mut done: usize = 0;
+  let mut skipped: usize = 0;
+  let mut accepted: usize = 0;
+  let mut all_read: bool = true;
+  let mut names: String = string_new();
+  let mut names_en: String = string_new();
+  let mut titles: String = string_new();
+  for i in 0..total
+    invariant len(names) <= 549755813888 && len(names_en) <= 549755813888 && len(titles) <= 549755813888
+    invariant done <= i && skipped <= i && accepted <= i
+  {
+    match vec_get::<EndStep>(steps, i).status {
+      SStatus::Done => { done = done + 1; },
+      SStatus::Skipped => { skipped = skipped + 1; },
+      _ => {},
+    }
+    if is_accepted(vec_get::<EndStep>(steps, i).outcome) { accepted = accepted + 1; }
+    if !is_read(vec_get::<EndStep>(steps, i).effect) { all_read = false; }
+    if all_ok {
+      if i > 0 {
+        names = lit(move names, ", ");
+        names_en = lit(move names_en, ", ");
+        titles = lit(move titles, ", ");
+      }
+      names = uint_val(move names, i + 1);
+      names = lit(move names, ". ");
+      names = lit(move names, vec_get::<EndStep>(steps, i).title_ko);
+      names_en = uint_val(move names_en, i + 1);
+      names_en = lit(move names_en, ". ");
+      names_en = lit(move names_en, vec_get::<EndStep>(steps, i).title_en);
+      titles = uint_val(move titles, i + 1);
+      titles = lit(move titles, ". ");
+      titles = lit(move titles, vec_get::<EndStep>(steps, i).title);
+    }
+  }
+  let failed_step: Option<usize> = step_of(e.failed_at);
+  let summary: String = summary_text(total, done, skipped, accepted, e.stop, failed_step, e.language);
+  let shown: String = summary_text(total, done, skipped, accepted, e.stop, failed_step, e.text_language);
+  let mut text: String = string_with_capacity(64);
+  text = lit(move text, e.plan_title);
+  text = lit(move text, " · ");
+  text = lit(move text, shown);
+  if all_ok {
+    text = lit(move text, " ");
+    text = lit(move text, titles);
+  }
+
+  let mut o: String = string_with_capacity(512);
+  o = lit(move o, "{\"statuses\":[");
+  for i in 0..total
+    invariant len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_final_status(move o, vec_get::<EndStep>(steps, i).status);
+  }
+  o = lit(move o, "],\"doneCount\":");
+  o = uint_val(move o, done);
+  o = lit(move o, ",\"skippedCount\":");
+  o = uint_val(move o, skipped);
+  o = lit(move o, ",\"acceptedCount\":");
+  o = uint_val(move o, accepted);
+  if all_ok { o = lit(move o, ",\"allOk\":true,\"state\":\"finished\""); }
+  else { o = lit(move o, ",\"allOk\":false,\"state\":\"stopped\""); }
+  match failed_step {
+    Some(n) => {
+      o = lit(move o, ",\"failedStep\":");
+      o = uint_val(move o, n);
+    },
+    None => {},
+  }
+  o = lit(move o, ",\"summary\":");
+  o = text_val(move o, summary);
+  o = lit(move o, ",\"shownSummary\":");
+  o = text_val(move o, shown);
+  o = lit(move o, ",\"liveSummary\":");
+  o = fit_val(move o, shown, 500, over(shown, 500));
+  o = lit(move o, ",\"overall\":");
+  o = push_overall(move o, steps, all_ok, e.failed_at, done);
+  if all_read { o = lit(move o, ",\"effect\":\"read\""); } else { o = lit(move o, ",\"effect\":\"change\""); }
+  o = lit(move o, ",\"planLine\":");
+  o = push_plan_line(move o, e, all_ok, total, done, skipped, failed_step, names, names_en);
+  o = lit(move o, ",\"planLineText\":");
+  o = text_val(move o, text);
+  o = lit(move o, ",\"detail\":");
+  o = fit_val(move o, text, 300, over(text, 300));
+  o = lit(move o, ",\"completedSteps\":[");
+  let mut first: bool = true;
+  for i in 0..total
+    invariant len(o) <= 549755813888
+  {
+    match vec_get::<EndStep>(steps, i).status {
+      SStatus::Done => {
+        if !first { o = lit(move o, ","); }
+        first = false;
+        o = uint_val(move o, i + 1);
+      },
+      _ => {},
+    }
+  }
+  o = lit(move o, "]}");
+  return move o;
+}
