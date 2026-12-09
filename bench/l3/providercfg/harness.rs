@@ -255,7 +255,7 @@ macro_rules! adapter_rs {
         mod $ad {
             use super::*;
             use super::$m as m;
-            pub fn txt(s: &String) -> &str { s }
+            pub fn txt(s: &str) -> &str { s }
             pub fn parts(f: &Option<Facts>) -> m::UrlParts {
                 match f {
                     Some(f) => m::UrlParts { parsed: true, protocol: f.protocol.clone(), has_user: f.user, has_password: f.pass,
@@ -303,87 +303,8 @@ macro_rules! adapter_rs {
 }
 
 adapter_rs!(ad_hand, hand);
-#[cfg(not(llvm))]
 adapter_rs!(ad_sol, sol);
 
-#[cfg(llvm)]
-mod ad_ll {
-    use super::*;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    pub fn txt(s: &PruvText) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
-    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn os(x: &Option<String>) -> O<PruvText> { match x { Some(x) => O::Some(s(x)), None => O::None } }
-    fn strs(v: &[String]) -> PruvOwned<PruvText> {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for x in v { out.push(s(x)); }
-        out
-    }
-    pub fn parts(f: &Option<Facts>) -> e::UrlParts {
-        match f {
-            Some(f) => e::UrlParts { parsed: true, protocol: s(&f.protocol), has_user: f.user, has_password: f.pass, has_search: f.search,
-                has_hash: f.hash, hostname: s(&f.hostname), host: s(&f.host), pathname: s(&f.pathname) },
-            None => e::UrlParts { parsed: false, protocol: s(""), has_user: false, has_password: false, has_search: false, has_hash: false,
-                hostname: s(""), host: s(""), pathname: s("") },
-        }
-    }
-    fn kind(k: NKind) -> e::Kind { match k { NKind::ApiKey => e::Kind::ApiKey, NKind::Custom => e::Kind::Custom, NKind::Local => e::Kind::Local } }
-    fn auth(a: Option<NAuth>) -> O<e::Auth> {
-        match a { None => O::None, Some(NAuth::Bearer) => O::Some(e::Auth::Bearer), Some(NAuth::XApiKey) => O::Some(e::Auth::XApiKey) }
-    }
-    fn api(a: Option<NApi>) -> O<e::Api> {
-        match a {
-            None => O::None, Some(NApi::ChatCompletions) => O::Some(e::Api::ChatCompletions),
-            Some(NApi::Responses) => O::Some(e::Api::Responses), Some(NApi::Messages) => O::Some(e::Api::Messages),
-        }
-    }
-    pub fn engine(t: &str) -> sol::Engine {
-        match t { "claude" => sol::Engine::Claude, "codex" => sol::Engine::Codex, "grok" => sol::Engine::Grok, "agy" => sol::Engine::Other, _ => panic!("engine {t}") }
-    }
-    pub fn cfg(c: &CfgN) -> e::CfgIn {
-        e::CfgIn { is_record: c.is_record, kind: match c.kind { Some(k) => O::Some(kind(k)), None => O::None }, models_ok: c.models_ok,
-            models_n: c.models_n, needs_key_shape: c.needs_key_shape, needs_key: c.needs_key, base_given: c.base_given,
-            address_bad: c.address_bad, base_url: os(&c.base_url), auth_set: c.auth_set, auth: auth(c.auth), api_set: c.api_set, api: api(c.api) }
-    }
-    pub fn conf(c: &ConfN) -> e::Config {
-        e::Config { kind: kind(c.kind), base_url: os(&c.base_url), models: strs(&c.models), needs_key: c.kind == NKind::ApiKey,
-            auth: auth(c.auth), api: api(c.api) }
-    }
-    pub fn link(l: &LinkN) -> e::Link {
-        e::Link { name: s(&l.name), kind: kind(l.kind), base_url: os(&l.base_url), models: strs(&l.models), auth: auth(l.auth), api: api(l.api),
-            key: os(&l.key), model: os(&l.model), context_model: os(&l.context_model),
-            context: match l.context { Some(c) => O::Some(c), None => O::None } }
-    }
-    pub fn head_line(h: &e::Head) -> String {
-        let kind = match h.kind { e::Kind::ApiKey => "api-key", e::Kind::Custom => "custom", e::Kind::Local => "local" };
-        let a = match &h.auth { O::None => "-", O::Some(e::Auth::Bearer) => "bearer", O::Some(e::Auth::XApiKey) => "x-api-key" };
-        let p = match &h.api {
-            O::None => "-", O::Some(e::Api::ChatCompletions) => "chat_completions", O::Some(e::Api::Responses) => "responses",
-            O::Some(e::Api::Messages) => "messages",
-        };
-        let base = match &h.base_url { O::None => "-", O::Some(b) => txt(b) };
-        format!("{kind}|{base}|{}|{a}|{p}|", h.needs_key)
-    }
-    pub fn rhead_line(h: &sol::Head) -> String {
-        let kind = match h.kind { sol::Kind::ApiKey => "api-key", sol::Kind::Custom => "custom", sol::Kind::Local => "local" };
-        let a = match h.auth { None => "-", Some(sol::Auth::Bearer) => "bearer", Some(sol::Auth::XApiKey) => "x-api-key" };
-        let p = match h.api {
-            None => "-", Some(sol::Api::ChatCompletions) => "chat_completions", Some(sol::Api::Responses) => "responses",
-            Some(sol::Api::Messages) => "messages",
-        };
-        format!("{kind}|{}|{}|{a}|{p}|", h.base_url.as_deref().unwrap_or("-"), h.needs_key)
-    }
-    pub fn env_line(env: &PruvOwned<e::EnvVar>) -> String {
-        env.as_slice().iter().map(|v| format!("{}={}", txt(&v.name), txt(&v.value))).collect::<Vec<_>>().join(SEP)
-    }
-    pub fn codex_line(c: &e::Codex) -> String {
-        let args: Vec<&str> = c.args.as_slice().iter().map(txt).collect();
-        let key = match &c.api_key { O::None => "-", O::Some(k) => txt(k) };
-        format!("{}{SEP}{SEP}{}{SEP}{SEP}{key}", args.join(SEP), env_line(&c.env))
-    }
-    pub fn grok_line(g: &e::Grok) -> String { format!("{}{SEP}{SEP}{}{SEP}{SEP}{}", txt(&g.toml), txt(&g.session), env_line(&g.env)) }
-}
 
 // ---------------------------------------------------------------- glue (Lair's TS composition), one copy per lane
 fn done<T>(render: bool, v: T, f: impl FnOnce(&T) -> String) -> String {
@@ -543,12 +464,7 @@ macro_rules! lane {
 }
 
 lane!(hand_lane, hand, hand, ad_hand, ad_hand::head_line);
-#[cfg(not(llvm))]
 lane!(sol_lane, sol, sol, ad_sol, ad_sol::head_line);
-#[cfg(llvm)]
-lane!(sol_lane, sol, sol_elements, ad_ll, ad_ll::rhead_line);
-#[cfg(llvm)]
-use sol::pruv_elements as sol_elements;
 
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(1 + 2 * value.len());

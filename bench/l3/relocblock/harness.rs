@@ -75,44 +75,16 @@ mod native {
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-}
-#[cfg(not(llvm))]
 use native as abi;
 
 
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }
-#[cfg(llvm)]
-impl Txt for crate::sol::pruv_owned::PruvText {
-    fn txt(&self) -> String { String::from_utf8_lossy(self.as_slice()).into_owned() }
-}
 trait OptTxt { fn opt_txt(&self) -> Option<String>; }
 impl OptTxt for Option<String> { fn opt_txt(&self) -> Option<String> { self.clone() } }
-#[cfg(llvm)]
-impl OptTxt for crate::sol::pruv_elements::PruvOption<crate::sol::pruv_owned::PruvText> {
-    fn opt_txt(&self) -> Option<String> {
-        match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(v.txt()) }
-    }
-}
 fn texts<T: Txt>(v: &[T]) -> Vec<String> { v.iter().map(|t| t.txt()).collect() }
 
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
 macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 
 const CODES: [&str; 15] = ["no-workspace", "restart-pending", "running", "terminal", "delegation", "apply", "restore", "worktree-busy",
@@ -217,7 +189,7 @@ macro_rules! lane {
                     let has_rename = flag(&mut p);
                     let (from_name, to_name) = (s(&mut p), s(&mut p));
                     run!(n, $api::plan_text(bb(&from), bb(&to), bb(&ids), black_box(counts), bb(&found), bb(&unknown), has_rename, bb(&from_name), bb(&to_name)),
-                        |v| hex(&v.txt()))
+                        |v| hex(&v))
                 }
                 "R" => {
                     let job = rec::JobIn {
@@ -249,10 +221,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native, disc_native, db_hand);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi, disc_abi, db_sol);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi, disc_abi, db_sol);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

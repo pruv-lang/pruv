@@ -177,81 +177,8 @@ macro_rules! stat_of_u8 {
     ($m:ident, $k:expr) => { match $k { 0 => $m::Stat::Folder, 1 => $m::Stat::File, 2 => $m::Stat::Missing, _ => $m::Stat::Unknown } };
 }
 std_lane!(HandLane, hand);
-#[cfg(not(llvm))]
 std_lane!(SolLane, sol);
 
-#[cfg(llvm)]
-mod sol_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    mod pe_element { pub trait Elem: crate::sol::pruv_owned::PruvElement {} impl<T: crate::sol::pruv_owned::PruvElement> Elem for T {} }
-    fn owned<T: pe_element::Elem>(v: Vec<T>) -> PruvOwned<T> { let mut o = PruvOwned::with_capacity(v.len()); for x in v { o.push(x); } o }
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-    fn ck(k: &pe::CrossKind) -> u8 { match k { pe::CrossKind::Both => 0, pe::CrossKind::Unsure => 1, pe::CrossKind::Command => 2, pe::CrossKind::Terminal => 3, pe::CrossKind::Temporary => 4 } }
-    fn cross_of(c: &NCross) -> pe::Cross {
-        pe::Cross {
-            session: ostr(&c.session),
-            turn: match &c.turn { Some(t) => pe::PruvOption::Some(ostr(t)), None => pe::PruvOption::None },
-            kind: match c.kind { 0 => pe::CrossKind::Both, 1 => pe::CrossKind::Unsure, 2 => pe::CrossKind::Command, 3 => pe::CrossKind::Terminal, _ => pe::CrossKind::Temporary },
-            title: ostr(&c.title),
-            paths: owned(c.paths.iter().map(|p| ostr(p)).collect()),
-            more: match c.more { Some(n) => pe::PruvOption::Some(n), None => pe::PruvOption::None },
-            temporary: c.temporary,
-        }
-    }
-    impl Lane for SolLane {
-        type B = PruvOwned<bool>;
-        type U = PruvOwned<usize>;
-        type CL = PruvOwned<pe::Cross>;
-        fn bools(v: &[bool]) -> PruvOwned<bool> { PruvOwned::from_slice(v) }
-        fn usizes(v: &[usize]) -> PruvOwned<usize> { PruvOwned::from_slice(v) }
-        fn crosses(v: &[NCross]) -> PruvOwned<pe::Cross> { owned(v.iter().map(cross_of).collect()) }
-        fn native(c: &PruvOwned<pe::Cross>) -> Vec<NCross> {
-            c.as_slice().iter().map(|x| NCross {
-                session: own(&x.session),
-                turn: match &x.turn { pe::PruvOption::Some(t) => Some(own(t)), pe::PruvOption::None => None },
-                kind: ck(&x.kind), title: own(&x.title),
-                paths: x.paths.as_slice().iter().map(own).collect(),
-                more: match &x.more { pe::PruvOption::Some(n) => Some(*n), pe::PruvOption::None => None },
-                temporary: x.temporary,
-            }).collect()
-        }
-        fn hold(h: &str, o: &str, p: i64) -> bool { sol::hold_above(h, o, p) }
-        fn mark(d: bool, c: bool, s: bool) -> u8 { sol::mark_delivered(d, c, s) as u8 }
-        fn child(d: bool) -> bool { sol::mark_child_delivered(d) }
-        fn extra(d: bool, c: bool, s: bool, a: bool) -> u8 {
-            match sol::attempt_extra(d, c, s, a) { None => 0, Some(sol::Extra::Correction) => 1, Some(sol::Extra::Apply) => 2 }
-        }
-        fn dropped(k: usize) -> usize { sol::attempts_dropped(k) }
-        fn ident(s: &str) -> bool { sol::identifier_ok(s) }
-        fn same_ids(a: &Vec<String>, b: &Vec<String>) -> bool { sol::same_ids(a, b) }
-        fn receipt(t: &Option<String>, ids: &Vec<String>, st: &str, sids: &Vec<String>) -> bool { sol::receipt_matches(t, ids, st, sids) }
-        fn received(ids: &Vec<String>, hm: &PruvOwned<bool>, mids: &Vec<String>, ml: &PruvOwned<usize>, id: &str) -> (u8, usize) {
-            match sol::received_request(ids, hm, mids, ml, id) { sol::Recv::Missing => (0, 0), sol::Recv::Part(k) => (1, k), sol::Recv::Turn(t) => (2, t) }
-        }
-        fn judge(f: [bool; 9]) -> u8 {
-            match sol::judge_send(sol::SendFacts { stored_live: f[0], stored_same: f[1], state_live: f[2], prepared_given: f[3], prepared_same: f[4],
-                prior_found: f[5], prior_same: f[6], queued_found: f[7], queued_same: f[8] }) {
-                sol::Verdict::Run => 0, sol::Verdict::Same => 1, sol::Verdict::OtherContent => 2, sol::Verdict::PreparedMismatch => 3 }
-        }
-        fn prune(ids: &Vec<String>, del: &Vec<String>, dr: &PruvOwned<bool>, keep: &str) -> Option<Vec<usize>> { sol::prune_child_results(ids, del, dr, keep) }
-        fn merge(m: PruvOwned<pe::Cross>, l: &PruvOwned<pe::Cross>) -> PruvOwned<pe::Cross> { sol::merge_cross_edits(m, l) }
-        fn lines(slot: &str, plat: i64, cn: bool, nf: bool, un: bool, mine: &Vec<String>, sess: &Vec<String>, hold: &Vec<String>, req: &PruvOwned<bool>,
-                 term: &PruvOwned<bool>, key: &Vec<String>, temp: &PruvOwned<bool>, ptemp: &PruvOwned<bool>, title: &Vec<String>, pok: &PruvOwned<bool>,
-                 theirs: &Vec<String>, tlen: &PruvOwned<usize>) -> PruvOwned<pe::Cross> {
-            sol::cross_lines(slot, plat, cn, nf, un, mine, sess, hold, req, term, key, temp, ptemp, title, pok, theirs, tlen)
-        }
-        fn shaped(p: &str, w: bool) -> bool { sol::path_shaped(p, w) }
-        fn ext(p: &str) -> bool { sol::has_extension(p) }
-        fn network(p: &str) -> bool { sol::is_network(p) }
-        fn keep(found: u8, ext: bool) -> bool { sol::keep_found(stat_of_u8!(sol, found), ext) }
-        fn decoded(found: u8) -> u8 { sol::decoded_verdict(stat_of_u8!(sol, found)) as u8 }
-        fn links(r: &str) -> Vec<String> { sol::link_paths(r) }
-        fn plains(r: &str) -> Vec<String> { sol::plain_paths(r) }
-        fn hangul(r: &str) -> Option<String> { sol::hangul_stripped(r) }
-    }
-}
 
 // ---- parsing
 struct Tok<'a> { w: Vec<&'a str>, i: usize }

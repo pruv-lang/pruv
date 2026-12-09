@@ -75,31 +75,17 @@ mod native {
     pub fn opt_text(s: Option<String>) -> Option<String> { s }
     pub fn texts(s: Vec<String>) -> Vec<String> { s }
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
+    pub fn picked(s: Vec<usize>) -> Vec<usize> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
-}
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn opt_text(s: Option<String>) -> PruvOption<PruvText> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(PruvOwned::from_str(&v)) }
-    }
-    pub fn texts(s: Vec<String>) -> PruvOwned<PruvText> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for t in s { out.push(PruvOwned::from_str(&t)); }
-        out
-    }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
 }
 #[cfg(not(llvm))]
 use native as abi;
+#[cfg(llvm)]
+mod abi {
+    pub use super::native::{opt_text, option, text, texts, vec};
+    use crate::sol::pruv_owned::PruvOwned;
+    pub fn picked(s: Vec<usize>) -> PruvOwned<usize> { PruvOwned::from_slice(&s) }
+}
 
 
 trait Txt { fn txt(&self) -> String; }
@@ -110,19 +96,9 @@ impl Txt for crate::sol::pruv_owned::PruvText {
 }
 trait OptTxt { fn opt_txt(&self) -> Option<String>; }
 impl OptTxt for Option<String> { fn opt_txt(&self) -> Option<String> { self.clone() } }
-#[cfg(llvm)]
-impl OptTxt for crate::sol::pruv_elements::PruvOption<crate::sol::pruv_owned::PruvText> {
-    fn opt_txt(&self) -> Option<String> {
-        match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(v.txt()) }
-    }
-}
 fn texts<T: Txt>(v: &[T]) -> Vec<String> { v.iter().map(|t| t.txt()).collect() }
 
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
 macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 
 
@@ -174,7 +150,7 @@ macro_rules! lane {
                 "W" => {
                     let (from, to) = (s(&mut p), s(&mut p));
                     let records = $conv::vec(rows(&mut p, |p| wt(p)));
-                    let picked = $conv::vec(rows(&mut p, |p| num(p)));
+                    let picked = $conv::picked(rows(&mut p, |p| num(p)));
                     run!(n, $api::map_worktrees(bb(&from), bb(&to), bb(&records), bb(&picked)), |v| {
                         v.as_slice().iter().map(|m| {
                             [hex(&m.source_root.txt()), hex(&m.dir.txt()), optx(m.prep_root.opt_txt()), optx(m.managed_dir.opt_txt()),
@@ -199,7 +175,7 @@ macro_rules! lane {
                 "G" => {
                     let (from, to) = (s(&mut p), s(&mut p));
                     let records = $conv::vec(rows(&mut p, |p| wt(p)));
-                    let picked = $conv::vec(rows(&mut p, |p| num(p)));
+                    let picked = $conv::picked(rows(&mut p, |p| num(p)));
                     let unmanaged = $conv::vec(rows(&mut p, |p| rec::Unman { root: $conv::text(s(p)), path: $conv::text(s(p)) }));
                     run!(n, $api::repair_groups(bb(&from), bb(&to), bb(&records), bb(&picked), bb(&unmanaged)), |v| {
                         let repos: Vec<String> = v.repos.as_slice().iter().map(|r| {
@@ -215,7 +191,7 @@ macro_rules! lane {
                 "S" => {
                     let plan_ids = rows(&mut p, |p| s(p));
                     let records = $conv::vec(rows(&mut p, |p| wt(p)));
-                    let picked = $conv::vec(rows(&mut p, |p| num(p)));
+                    let picked = $conv::picked(rows(&mut p, |p| num(p)));
                     run!(n, $api::session_union(bb(&plan_ids), bb(&records), bb(&picked)), |v| hexlist(&texts(&v)))
                 }
                 "D" => {
@@ -269,10 +245,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native, disc_native);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi, disc_abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi, disc_abi);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

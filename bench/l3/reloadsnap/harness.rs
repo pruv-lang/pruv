@@ -166,39 +166,16 @@ fn read_saved_pane(fields: &mut Fields<'_>) -> hand::SavedPane {
 
 #[cfg(not(hand_only))]
 mod compiled {
-    use super::{hand, sol};
-    #[cfg(llvm)]
-    pub(super) use super::sol::pruv_elements as abi;
-    #[cfg(not(llvm))]
+    use super::hand;
     pub(super) use super::sol as abi;
-    #[cfg(llvm)]
-    pub use sol::pruv_owned::PruvOwned as Native;
-    #[cfg(not(llvm))]
     pub type Native<T> = Vec<T>;
-    #[cfg(llvm)]
-    type NativeText = sol::pruv_owned::PruvText;
-    #[cfg(not(llvm))]
     type NativeText = String;
 
-    #[cfg(llvm)]
-    fn native_text(s: &str) -> NativeText { Native::from_str(s) }
-    #[cfg(not(llvm))]
     fn native_text(s: &str) -> NativeText { s.to_owned() }
 
-    #[cfg(llvm)]
-    fn native_option(s: Option<&str>) -> abi::PruvOption<NativeText> {
-        match s {
-            Some(s) => abi::PruvOption::Some(native_text(s)),
-            None => abi::PruvOption::None,
-        }
-    }
-    #[cfg(not(llvm))]
     fn native_option(s: Option<&str>) -> Option<NativeText> { s.map(native_text) }
 
-    #[cfg(llvm)]
-    pub fn view(s: &NativeText) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
-    #[cfg(not(llvm))]
-    pub fn view(s: &NativeText) -> &str { s }
+    pub fn view(s: &str) -> &str { s }
 
     pub fn pane_facts(rows: &[hand::PaneFacts]) -> Native<abi::PaneFacts> {
         let mut out = Native::with_capacity(rows.len());
