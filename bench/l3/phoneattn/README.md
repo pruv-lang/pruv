@@ -17,7 +17,7 @@ The host keeps the record field types of `src/shared/attention.ts`: text fields 
 | --- | --- |
 | `Item.count: Option<usize>`, `checks: Option<Checks>`, `approval: Option<Ap>` | Records of scalars and `String`s only; no `Vec` under an `Option` (GAPFIX11-D1). |
 | `WireText { has_args, args }` | `Option<Vec<_>>` in an entry record is refused (GAPFIX11-D1). Same in hand. |
-| `attention_differs` reads the approval through the by-value `app_action_item(vec_get::<Item>(items, i))` | A non-Copy `Option<record>` field read through `vec_get` emits E0507 on rs/rust (LMAPWM-G1b). Costs an `Item` copy per element: LMAPWN-P3. |
+| `attention_differs` reads the approval through `app_action_item(vec_get::<Item>(items, i))` | Same as hand (`app_action_item(&items[i])`): a read parameter is a borrow, so nothing is copied (rs/rust emits `&items[i]`, rs/llvm passes the element pointer). Since GAPFIX-20 the inline `match vec_get::<Item>(items, i).approval` also compiles and measures the same; the cost in LMAPWN-P3 is at the entry boundary, not here. |
 | Writes stop at 2^39 bytes (`lit`, `text_val`, …) | These guards prove the push bounds without per-element requires. The judged range never reaches them. Same in hand. |
 
 ## Known differences
