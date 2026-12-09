@@ -8,7 +8,9 @@ scalar helpers they call (`clean_name`, `input_kind`, `isolation`, `clear_preche
 `check_engine_account`, `check_engine_chat`, `check_chat`).
 The host does NFC of the name, `URL.parse` of the script url, the i18n / wire texts (each card line is a `Key` and up to two
 text args), and runs the already-ported callees whose inputs it reads (checkRepeat, checkLocalInput, checkPrecheck,
-checkScheduleStop, checkScriptTrigger: their verdicts come in as `*_bad` flags). `space_width` .. `units_over` are copied
+checkScheduleStop, checkScriptTrigger: their verdicts come in as `*_bad` flags), and on an edit fills the omitted fields from
+the stored schedule first (fillEditOmitted). The judge stubs that fill as the identity, so the edit rows do not test it:
+both lanes check the raw value as sent. `space_width` .. `units_over` are copied
 unchanged from `bench/l3/schedtext` (LMAP-UV); `clip_value` is copied from there with one added `ensures` (the length bound).
 
 Entry shapes: `&Raw` / `&Input` / `&Card` / `&Task` records with fieldless enums (`Has`, `Kind`, `Tier`, `Iso`, `ChatKind`,
@@ -38,8 +40,8 @@ Set `LAIR_REPO` for the pinned Git source or pass `--lair-copy DIR` (a directory
 `src/backend/schedules.ts`, `src/shared/{schedules,contracts,role-policy,input-limits}.ts`); set `PRUVC_RS` to the pruvc binary.
 Build output goes under `work/`. Perf is smoke only.
 
-- Cases: 4082 (seed 1) and 21082 (seed 7); rs/rust and rs/llvm: 0 unexplained differences
-- Known differences: KD-16 342 (seed 1), 2196 (seed 7)
+- Cases: 4088 (seed 1) and 21088 (seed 7); rs/rust and rs/llvm: 0 unexplained differences
+- Known differences: KD-16 325 (seed 1), 2092 (seed 7)
 - Mutants killed: 62/62 (all by cases)
 - Structure diff vs hand: 0 (16 public signatures)
 - Smoke: PC Linux, K=9: max 48.56x (rs/llvm import_lines_M; rs/rust 10.19x): the per-task entry (GAPS LMAPVD-G1) makes the

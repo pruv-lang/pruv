@@ -182,9 +182,10 @@ const linkRun = (L, c) => linesOut(L.scheduleLinkDetails(c.args, c.titles ? id =
 const importRun = (L, c) => {
   const parts = L.taskImportDetails(c.args);
   if (parts === undefined) return '0';
-  const lines = [[]];
-  for (const p of parts) { if (p === '\n') lines.push([]); else lines.at(-1).push(p); }
-  return [String(lines.length), ...lines.map(l => { if (l.length !== 1 || typeof l[0] !== 'string') throw new Error('bad import line'); return T(l[0]); })].join(' ');
+  // every import line is one string part, so the parts are line, '\n', line, ...: a name '\n' stays a line
+  if (parts.length % 2 !== 1 || parts.some((p, i) => typeof p !== 'string' || (i % 2 === 1 && p !== '\n'))) throw new Error('bad import line');
+  const lines = parts.filter((_, i) => i % 2 === 0);
+  return [String(lines.length), ...lines.map(T)].join(' ');
 };
 
 // ---- random ----
@@ -262,11 +263,13 @@ function make(kind, c, packet) {
   const tag = spec === lair ? '-' : 'KD-16';
   return {spec, lair, tag, packet: `${kind} ${packet}`};
 }
-const checkCase = (value = rawValue(), editing = chance(0.4), f = flags()) => {
+const checkCase = (...a) => {
+  const value = a.length > 0 ? a[0] : rawValue(), editing = a.length > 1 ? a[1] : chance(0.4), f = a.length > 2 ? a[2] : flags();
   Object.assign(S, f);
   return make('check', {value, editing, flags: f}, rawText(value, editing));
 };
-const saveCase = (value = rawValue(), editing = chance(0.6), f = flags(), ex = existing()) => {
+const saveCase = (...a) => {
+  const value = a.length > 0 ? a[0] : rawValue(), editing = a.length > 1 ? a[1] : chance(0.6), f = a.length > 2 ? a[2] : flags(), ex = a.length > 3 ? a[3] : existing();
   Object.assign(S, f);
   return make('save', {value, editing, flags: f, existing: ex}, `${rawText(value, editing)} ${savedText(ex)}`);
 };
@@ -315,12 +318,12 @@ function cardText(c) {
     i.engineAny?.tier ? i.engineAny.tier[0].toUpperCase() + i.engineAny.tier.slice(1) : '-', OT(i.account),
     i.isolation ? (i.isolation.kind === 'worktree' ? 'Worktree' : 'Copy') : '-', OT(i.precheck?.command), B(i.precheckClear === true), T(i.prompt),
     i.chat ? KINDW[i.chat.kind] : '-', OT(i.chat?.sessionId), typeof i.notifyParent === 'boolean' ? B(i.notifyParent) : '-',
-    OT(c.args.id), OT(str(c.args.command)), OT(title), OT(c.caller?.id), B(LAIR.sameChatUsable(c.caller, false))].join(' ');
+    OT(str(c.args.id)), OT(str(c.args.command)), OT(title), OT(c.caller?.id), B(LAIR.sameChatUsable(c.caller, false))].join(' ');
 }
 const titlesFor = () => pick([undefined, {}, {s1: 'Title one'}, {s1: edge(80), abcdefghij: '😀'.repeat(41)}]);
 function cardCase(input = cardInput()) {
   const args = {};
-  if (chance(0.5)) args.id = pick(['abcdefghij', 'short', '', edge(8), 'a😀b😀c😀d😀']);
+  if (chance(0.5)) args.id = pick(['abcdefghij', 'short', '', edge(8), 'a😀b😀c😀d😀', 5]);
   if (chance(0.4)) args.command = pick(['  ls -la  ', '', edge(2000), ' ' + edge(2000) + ' ']);
   const c = {input, args, titles: titlesFor(), caller: caller()};
   return make('card', c, cardText(c));
@@ -343,7 +346,7 @@ function importCase(n = pick([0, 1, 2, 5])) {
   const tasks = many(n, () => {
     if (chance(0.08)) return null;
     const t = {};
-    put(t, 'name', pick(['task', '', edge(300), 4, undefined]));
+    put(t, 'name', pick(['task', '', edge(300), 4, undefined, '\n']));
     if (chance(0.7)) t.action = {command: cmd()};
     if (chance(0.6)) t.definition = {local: chance(0.5) ? {command: cmd()} : undefined, precheck: chance(0.5) ? {command: cmd()} : undefined,
       script: chance(0.5) ? {on: {source: pick(['connector', 'task']), command: cmd()}} : undefined};
@@ -367,7 +370,7 @@ const okAi = (over = {}) => ({name: 'n', prompt: 'p', engine: 'codex', projectPa
 const NO = {repeatBad: false, precheck: 'none', stopBad: false, triggerBad: false, scriptLocalBad: false, localBad: false};
 for (const name of NAMES) emit(checkCase(okAi({name}), false, NO));
 for (const prompt of PROMPTS) emit(checkCase(okAi({prompt}), false, NO));
-for (const engine of ENGINES) emit(checkCase(okAi({engine}), false, NO));
+for (const engine of [...ENGINES, 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'copilot']) emit(checkCase(okAi({engine}), false, NO));
 for (const model of MODELS) emit(checkCase(okAi({model}), false, NO));
 for (const projectPath of PATHS) emit(checkCase(okAi({projectPath}), false, NO));
 for (const engineAny of ANYS) for (const account of ACCOUNTS) for (const editing of [false, true]) emit(checkCase(okAi({engineAny, account}), editing, NO));
