@@ -1,0 +1,3 @@
+// GAPFIX15-2 audit: the Option<[i64]> field is the cause, not the f64 sibling.
+pub struct R { x: f64, s: Option<[i64]> }
+pub fn f(r: R) -> i64 { return 0; }

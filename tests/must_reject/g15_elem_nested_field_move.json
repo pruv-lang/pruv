@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_borrow", "line": 5, "col": 40, "message": "an owned field of a borrowed element cannot be moved out"}

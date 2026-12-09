@@ -1,4 +1,8 @@
 // missing_effect: 코드의 리터럴이 alloc 효과를 쓰는데 ! alloc 선언이 없다
+// GAPFIX15-1: `len("x")` is a constant (no alloc); the later `let mut` literal still allocates, so the flag that
+// reads the `len` literal in place must not leak to it
 fn f() -> i64 {
-  return len("ab");
+  let n: i64 = len("x");
+  let mut s: str = "ab";
+  return n + len(s);
 }

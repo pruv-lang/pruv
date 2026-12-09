@@ -1,0 +1,15 @@
+// GAPFIX15-3 audit gaps: a nested record with an Option<String> field inside a Vec element record, two Vec<Peer>
+// parameters, and a `take Vec<Peer>` handed back unchanged (the nested strings keep their bytes).
+pub struct Actor { key: String, note: Option<String> }
+pub struct Peer { id: String, actor: Actor }
+pub fn notes(a: Vec<Peer>, b: Vec<Peer>) -> i64 requires len(a) <= 100 && len(b) <= 100 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(b) invariant 0 <= i && i <= len(b) && 0 <= t && t <= i * 100 decreases len(b) - i {
+    let p: ref Peer = vec_get::<Peer>(b, i);
+    match p.actor.note { Some(n) => { if len(n) <= 99 { t = t + len(n); } }, None => { t = t + 0; } }
+    i = i + 1;
+  }
+  return len(a) * 1000 + t;
+}
+pub fn keep(take v: Vec<Peer>) -> Vec<Peer> { return move v; }

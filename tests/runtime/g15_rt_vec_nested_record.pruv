@@ -1,0 +1,30 @@
+// GAPFIX15-3 (LMAPPLAN110-G1 / LMAPPLAN108-G1): a record with String fields nested as a field of a Vec element record
+// (hand `peers: &Vec<Peer>`, `Peer { client_id: String, actor: Actor }`), as an entry parameter and in an entry result.
+pub enum Kind { Owner, Participant }
+pub struct Actor { kind: Kind, key: String, name: String }
+pub struct Peer { client_id: String, actor: Actor }
+pub fn score(peers: Vec<Peer>) -> i64 requires len(peers) <= 100 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(peers) invariant 0 <= i && i <= len(peers) && 0 <= t && t <= i * 2000 decreases len(peers) - i {
+    let p: ref Peer = vec_get::<Peer>(peers, i);
+    let mut k: i64 = 0;
+    match p.actor.kind { Kind::Owner => { k = 1; } Kind::Participant => { k = 2; } }
+    if len(p.client_id) <= 99 && len(p.actor.name) <= 9 { t = t + len(p.client_id) * 10 + len(p.actor.name) * k; }
+    i = i + 1;
+  }
+  return t;
+}
+pub fn owners(peers: Vec<Peer>) -> Vec<Peer> ! alloc requires len(peers) <= 100 {
+  let mut out: Vec<Peer> = vec_new::<Peer>();
+  let mut i: i64 = 0;
+  while i < len(peers) invariant 0 <= i && i <= len(peers) && len(out) <= i decreases len(peers) - i {
+    let p: ref Peer = vec_get::<Peer>(peers, i);
+    match p.actor.kind {
+      Kind::Owner => { out = vec_push::<Peer>(move out, Peer { client_id: string_from(p.client_id), actor: Actor { kind: Kind::Owner, key: string_from(p.actor.key), name: string_from(p.actor.name) } }); }
+      Kind::Participant => {}
+    }
+    i = i + 1;
+  }
+  return move out;
+}

@@ -1,0 +1,3 @@
+// GAPFIX15-2 audit: recursion is the cause, not an f64 payload.
+pub enum Tree { End, Link(child: Tree), Num(x: f64) }
+fn f(v: Vec<Tree>) -> i64 { return 0; }

@@ -1,0 +1,10 @@
+// GAPFIX15-3 audit: a nested owned record field of a Vec element borrowed in place cannot move into Some (Rust E0507).
+pub struct Actor { name: String }
+pub struct Peer { client_id: String, actor: Actor }
+pub fn first(v: Vec<Peer>) -> i64 ! alloc requires len(v) > 0 {
+  let o: Option<Actor> = Some::<Actor>(vec_get::<Peer>(v, 0).actor);
+  match o {
+    Some(a) => { return len(a.name); }
+    None => { return 0; }
+  }
+}

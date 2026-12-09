@@ -1995,6 +1995,12 @@ impl<'a> Ownership<'a> {
                     st.set(&format!("{}.{}", v.name, fields.join(".")), V::Dead);
                     Ok(())
                 }
+                // GAPFIX15-3 audit: an owned field of an element borrowed in place (`Some(vec_get::<P>(v, i).actor)`)
+                // has no owning root to move it out of (Rust E0507)
+                None if matches!(e, Expr::FieldAccess(_)) && crate::check::expr_ty(e).as_deref().is_some_and(|t|
+                    self.aggregates.contains(t)) => Err(err(
+                    e.line(), e.col(), "foreign_borrow", "an owned field of a borrowed element cannot be moved out",
+                    "copy the field (`copy` / `string_from`) or build the value from its parts")),
                 _ => self.consume(e, st, "field"),
             },
         }

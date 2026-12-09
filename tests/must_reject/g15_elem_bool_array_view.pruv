@@ -1,0 +1,3 @@
+// GAPFIX15-2 audit: the [bool] field is the cause, not the allowed [u8].
+pub struct R { good: [u8], bad: [bool] }
+pub fn f(v: Vec<R>) -> i64 { return 0; }

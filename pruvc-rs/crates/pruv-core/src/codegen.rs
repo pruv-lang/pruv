@@ -7392,6 +7392,11 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     };
                 }
                 if n == "len" {
+                    if let Expr::StrLit(lit) = arg(a, 0)? {
+                        // GAPFIX15-1 (LMAPVO-G4): the byte length of a literal is a constant (no String)
+                        let k = lit.value.len();
+                        return Ok(if x.ty.as_deref() == Some("usize") { format!("{k}usize") } else { format!("{k}i64") });
+                    }
                     let value = match self.lit_call(arg(a, 0)?)? {
                         Some(s) => s,
                         None => self.e(arg(a, 0)?)?,

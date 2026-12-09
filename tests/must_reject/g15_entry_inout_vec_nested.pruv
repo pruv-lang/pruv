@@ -1,0 +1,4 @@
+// GAPFIX15-3: an inout Vec of a nested-record element stays off the host entry path (no inout Vec record ABI).
+pub struct Actor { key: String, name: String }
+pub struct Peer { id: String, actor: Actor }
+pub fn probe(inout v: Vec<Peer>) -> i64 { return len(v); }

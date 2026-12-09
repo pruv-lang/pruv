@@ -1,0 +1,3 @@
+// GAPFIX15-2 audit: an i64-keyed map is refused for the key, not the value's f64.
+pub struct R { x: f64 }
+pub fn f(m: HashMap<i64,R>) -> i64 { return 0; }

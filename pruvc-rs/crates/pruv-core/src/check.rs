@@ -3697,7 +3697,8 @@ impl Checker {
         ty.owner.is_none() && ty.args.is_empty()
             && (self.struct_decl(&ty.name).is_some_and(|s| s.sealed) || self.holder_records.contains(&ty.name)
                 || crate::llvmgen::host_record_result(&self.tt, &ty.name).is_some()
-                    && !crate::llvmgen::nested_owning_record(&self.tt, &ty.name)
+                    && (!crate::llvmgen::nested_owning_record(&self.tt, &ty.name)
+                        || crate::llvmgen::host_vec_struct(&self.tt, &format!("vec<{}>", ty.name)).is_some())
                 || matches!(self.decls.get(&ty.name), Some(TypeDecl::Struct(d))
                 if d.tparams.is_empty() && !self.type_sccs.iter().any(|s| s.contains(&ty.name))
                     && d.fields.iter().all(|f| {
@@ -3835,7 +3836,7 @@ impl Checker {
                     line,
                     col,
                     "foreign_owned_type",
-                    format!("{} cannot be a Vec or HashMap element: it is recursive or holds an array/str", tn(ty)),
+                    format!("{} cannot be a Vec or HashMap element: {}", tn(ty), self.element_refusal(ty)),
                     "keep extended values in their own bindings",
                 ));
             }
@@ -4041,6 +4042,56 @@ impl Checker {
                     .any(|(_, fd)| self.holds_owned_option(&GType::from_key(&fd.ty), seen)))
     }
 
+    /// GAPFIX15-2 (LMAPPLAN110-G1 / G3 b, LMAPPLAN109-G1): the first declaration field, at any depth of record, enum
+    /// payload, Option or Vec fields, whose type mentions f64, as `Decl.field: T` (`Decl::Variant.field: T`).
+    fn f64_field_path(&self, ty: &GType, seen: &mut HashSet<String>) -> Option<String> {
+        // builtin containers hold their arguments; a user generic's arguments are not storage by themselves
+        if !ty.is_user_type() {
+            return ty.args.iter().find_map(|a| self.f64_field_path(a, seen));
+        }
+        if !seen.insert(ty.name.clone()) {
+            return None;
+        }
+        let d = self.decls.get(&ty.name)?;
+        decl_fields(d).into_iter().find_map(|(v, fd)| {
+            let ft = GType::from_key(&fd.ty);
+            if is_f64(&ft) || !ft.is_user_type() && ft.args.iter().any(is_f64) {
+                Some(format!("{}: {}", field_label(&tn(ty), v, &fd.name), tn(&ft)))
+            } else {
+                self.f64_field_path(&ft, seen)
+            }
+        })
+    }
+
+    /// GAPFIX15-2: why the record or enum `ty` is no Vec / HashMap element: the recursion, a field holding a view
+    /// an element record cannot own (`str`, `[bool]`, ..), then the f64 field.
+    fn element_refusal(&self, ty: &GType) -> String {
+        if self.type_sccs.iter().any(|s| s.contains(&ty.name)) {
+            return "it is recursive".to_string();
+        }
+        let view = self.decls.get(&ty.name).and_then(|d| decl_fields(d).into_iter().find(|(_, fd)| {
+            let ft = GType::from_key(&fd.ty);
+            (ft.is_array() || ft == strt()) && !matches!(fd.ty.as_str(), "array" | "array_u8" | "array_u16")
+        }).map(|(v, fd)| format!("field {} is the view type {}", field_label(&tn(ty), v, &fd.name), tn(&GType::from_key(&fd.ty)))));
+        if let Some(v) = view {
+            return v;
+        }
+        if let Some(p) = self.f64_field_path(ty, &mut HashSet::new()) {
+            return format!("field {p} holds an f64, which a Vec element record cannot hold yet (LMAPPLAN103-G1)");
+        }
+        "it is recursive or holds an array/str".to_string()
+    }
+
+    /// GAPFIX15-2: every owned-payload Option key reachable from `ty` is an `Option<String>` (the shape a native host
+    /// record field allows), so the owned-Option refusal is not the cause of its own.
+    fn only_string_options(&self, ty: &GType, seen: &mut HashSet<String>) -> bool {
+        (!ty.has_owned_value() || ty.to_key() == "option<string>")
+            && ty.args.iter().all(|a| self.only_string_options(a, seen))
+            && (!ty.is_user_type() || !seen.insert(ty.name.clone())
+                || self.decls.get(&ty.name).is_none_or(|d| decl_fields(d).iter()
+                    .all(|(_, fd)| self.only_string_options(&GType::from_key(&fd.ty), seen))))
+    }
+
     /// Host entries allow plain signatures, scalar vectors and eligible record and enum results.
     fn check_entries(&self, prog: &Program) -> Res<()> {
         fn new_collection(ty: &GType) -> bool {
@@ -4173,8 +4224,22 @@ impl Checker {
                     .filter(|k| *k != "option<string>").map(|k| ("the result".to_string(), k)))
                 .find(|(_, key)| self.holds_owned_option(&GType::from_key(key), &mut seen));
             if let Some((what, key)) = owned_option {
+                // GAPFIX15-2 (LMAPPLAN110-G3 b): a record that is off the native host path only for an f64 field names
+                // that field, not the `Option<String>` siblings the legacy check then trips on
+                let kty = GType::from_key(key);
+                let vec_record = kty.name == "vec" && kty.args.first().is_some_and(|e| e.is_user_type())
+                    && f.params.iter().any(|p| p.ty == key && p.mode_pos.is_none() && !p.take);
+                let f64_cause = if vec_record && self.only_string_options(&kty, &mut HashSet::new()) {
+                    self.f64_field_path(&kty, &mut HashSet::new())
+                } else {
+                    None
+                };
+                let cause = match f64_cause {
+                    Some(p) => format!("field {p} holds an f64, which a host entry record field cannot hold yet (LMAPPLAN103-G1)"),
+                    None => "it holds an Option with an owned String, array or Vec payload".to_string(),
+                };
                 return Err(terr(f.line, f.col, "entry_signature",
-                    format!("host entry {} cannot have the type {} in {}: it holds an Option with an owned String, array or Vec payload", f.name, tn(&GType::from_key(key)), what),
+                    format!("host entry {} cannot have the type {} in {}: {}", f.name, tn(&GType::from_key(key)), what, cause),
                     "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root"));
             }
             if let Some(e) = ret.result_error().filter(|_| string_result) {
@@ -4199,7 +4264,11 @@ impl Checker {
                         f.line,
                         f.col,
                         "entry_signature",
-                        format!("host entry {} cannot have the type {} in {}", f.name, tn(&ty), what),
+                        match self.f64_field_path(&ty, &mut HashSet::new()).filter(|_| ty.is_user_type()) {
+                            // GAPFIX15-2 (LMAPPLAN110-G3 a): name the f64 field that keeps the type off the host path
+                            Some(p) => format!("host entry {} cannot have the type {} in {}: field {p} holds an f64, which a host entry record or enum cannot hold yet (LMAPPLAN103-G1)", f.name, tn(&ty), what),
+                            None => format!("host entry {} cannot have the type {} in {}", f.name, tn(&ty), what),
+                        },
                         "keep it Pruv-callable (child `pub` or private) and expose a scalar/value wrapper at the root",
                     ));
                 }
@@ -10811,6 +10880,10 @@ impl Checker {
         match n.as_str() {
             "len" => {
                 arity(1)?;
+                // GAPFIX15-1 (LMAPVO-G4): `len("lit")` is a compile-time constant; the literal is read in place
+                if !c && matches!(e.args[0], Expr::StrLit(_)) {
+                    self.static_lit = true;
+                }
                 let ty = self.text_expr(&mut e.args[0], scope, c)?;
                 if ty.is_fixed() {
                     return Ok(i64t()); // P7-1: len(a) is N

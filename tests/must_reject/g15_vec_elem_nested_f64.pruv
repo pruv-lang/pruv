@@ -1,0 +1,4 @@
+// GAPFIX15-2 (LMAPPLAN109-G1): a record whose nested Vec element record has an f64 field names that field.
+pub struct W { used: f64 }
+pub struct C { ws: Vec<W> }
+pub fn f(cs: Vec<C>) -> usize { return 0; }
