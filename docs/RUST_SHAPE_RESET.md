@@ -797,3 +797,4 @@ e131 gate: GAPFIX-14b part 1
 - e153 (2026-12-09): WASMOUT gate.
 - e154 (2026-12-09): GAPFIX-18 gate (PC_CAP on).
 - e155 (2026-12-09): REPORT-VQ ghdraft re-port gate.
+- e156 (2026-12-10): K14 stage A (GAPFIX-14c5/14c6/14c7): llvm --rust-bindings wrappers take and return the hand types; tests/ drivers and 127 bench/l3 harnesses use them on both back ends. Open: K14-G2 (top-level Vec<scalar> still PruvOwned on llvm).
