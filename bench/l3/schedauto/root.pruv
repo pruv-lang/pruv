@@ -1,0 +1,595 @@
+// LMAP-VM: Lair b62841135 src/backend/schedules.ts pickScheduleStart (806-817) and pickAutoStart (820-883), with
+// schedule-credit-stop.ts earliestScheduleReset / addScheduleLimitRemedies (60-83). Copied unchanged from startpick:
+// tierOf (role-policy-core), start-engine-pick.ts, tierModels. Same fns, same order as hand/schedauto.rs. The host
+// answers pickAvailableStartAccount per (engine, model) and the alone-candidate check (README, Step 0 in NOTES).
+pub enum Reason { NoModel, Limit, ModelLimit }
+pub enum Eng { Codex, Claude, Grok, Agy, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum Tier { Cheap, Mid, Strong }
+pub enum StepPick { Missing, Blocked, Open }
+
+pub struct Step { engine: Eng, model: String }
+
+// ---------------------------------------------------------------- copied: rolepick
+fn cheap() -> i64 { return 0; }
+fn mid() -> i64 { return 1; }
+fn strong() -> i64 { return 2; }
+
+fn lower(b: i64) -> i64
+  ensures (b >= 65 && b <= 90) ==> result == b + 32
+  ensures !(b >= 65 && b <= 90) ==> result == b
+{
+  if b >= 65 && b <= 90 {
+    return b + 32;
+  }
+  return b;
+}
+
+// t.toLowerCase().includes(pat), byte-wise on UTF-8 (a code point match is a byte match)
+fn contains_fold(t: str, pat: str) -> bool
+  ensures len(pat) == 0 ==> result
+  ensures len(pat) > len(t) ==> !result
+{
+  if len(pat) > len(t) {
+    return false;
+  }
+  let mut i: i64 = 0;
+  while i <= len(t) - len(pat)
+    invariant 0 <= i && i <= len(t) - len(pat) + 1
+    invariant len(pat) == 0 ==> i == 0
+    decreases len(t) - i
+  {
+    let mut j: i64 = 0;
+    while j < len(pat) && lower(t[i + j]) == pat[j]
+      invariant 0 <= j && j <= len(pat)
+      decreases len(pat) - j
+    {
+      j = j + 1;
+    }
+    if j == len(pat) {
+      return true;
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn tier_of(model: str) -> i64
+  ensures 0 <= result && result <= 2
+  ensures len(model) < 3 ==> result == mid()
+{
+  let cheap_words: [str; 8] = ["haiku", "luna", "mini", "flash", "fast", "terra", "small", "lite"];
+  let strong_words: [str; 5] = ["opus", "fable", "astra", "ultra", "max"];
+  let mut k: i64 = 0;
+  while k < 8
+    invariant 0 <= k && k <= 8
+    decreases 8 - k
+  {
+    if contains_fold(model, cheap_words[k]) {
+      return cheap();
+    }
+    k = k + 1;
+  }
+  k = 0;
+  while k < 5
+    invariant 0 <= k && k <= 5
+    decreases 5 - k
+  {
+    if contains_fold(model, strong_words[k]) {
+      return strong();
+    }
+    k = k + 1;
+  }
+  return mid();
+}
+
+
+// ---------------------------------------------------------------- start-engine-pick.ts
+fn eng_code(e: Eng) -> i64 {
+  match e {
+    Eng::Codex => { return 0; },
+    Eng::Claude => { return 1; },
+    Eng::Grok => { return 2; },
+    Eng::Agy => { return 3; },
+    Eng::Opencode => { return 4; },
+    Eng::Kiro => { return 5; },
+    Eng::Qwen => { return 6; },
+    Eng::Gemini => { return 7; },
+    Eng::Copilot => { return 8; },
+    Eng::Cursor => { return 9; },
+  }
+}
+
+fn is_open(p: StepPick) -> bool {
+  match p {
+    StepPick::Open => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn in_tried(tried: Vec<Eng>, code: i64) -> bool {
+  let mut t: usize = 0;
+  while t < len(tried)
+    invariant t <= len(tried)
+    decreases len(tried) - t
+  {
+    if eng_code(vec_get::<Eng>(tried, t)) == code { return true; }
+    t = t + 1;
+  }
+  return false;
+}
+
+fn seen_before(order: Vec<Step>, i: usize, code: i64) -> bool
+  requires i <= len(order)
+{
+  let mut s: usize = 0;
+  while s < i
+    invariant s <= i && i <= len(order)
+    decreases i - s
+  {
+    if eng_code(vec_get::<Step>(order, s).engine) == code { return true; }
+    s = s + 1;
+  }
+  return false;
+}
+
+// The host passes the pickAccount answer of every line; the walk stops at the first open one and reads no later answer.
+pub fn pick_start_engine(engine: Eng, order: Vec<Step>, picks: Vec<StepPick>, tried: Vec<Eng>) -> Option<usize>
+  ensures is_some(result) ==> (some_val(result) < len(order) && some_val(result) < len(picks))
+  ensures (len(order) == 0 || len(picks) == 0) ==> !is_some(result)
+{
+  let own: i64 = eng_code(engine);
+  let mut i: usize = 0;
+  while i < len(order) && i < len(picks)
+    invariant i <= len(order)
+    decreases len(order) - i
+  {
+    let e: i64 = eng_code(vec_get::<Step>(order, i).engine);
+    let seen: bool = e == own || in_tried(tried, e) || seen_before(order, i, e);
+    if !seen && is_open(vec_get::<StepPick>(picks, i)) {
+      return Some(i);
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+fn copy_text(s: str) -> String ! alloc {
+  return string_from(s);
+}
+
+fn tier_code(tier: Tier) -> i64 {
+  match tier {
+    Tier::Cheap => { return cheap(); },
+    Tier::Mid => { return mid(); },
+    Tier::Strong => { return strong(); },
+  }
+}
+
+pub fn tier_models(tier: Tier, default_model: str, ids: Vec<String>) -> Vec<String> ! alloc
+  requires len(ids) < 1099511627775
+  ensures len(ids) == 0 ==> len(result) <= 1
+  ensures len(result) <= len(ids) + 1
+{
+  let want: i64 = tier_code(tier);
+  let lead: bool = tier_of(default_model) == want;
+  let mut out: Vec<String> = vec_new::<String>();
+  if len(ids) < 1000000 { vec_reserve::<String>(inout out, i64(len(ids)) + 1); }
+  if lead {
+    out = vec_push::<String>(move out, string_from(default_model));
+  }
+  let mut i: usize = 0;
+  while i < len(ids)
+    invariant i <= len(ids) && len(out) <= i + 1
+    decreases len(ids) - i
+  {
+    if tier_of(vec_get::<String>(ids, i)) == want && !(lead && string_eq(vec_get::<String>(ids, i), default_model)) {
+      out = vec_push::<String>(move out, copy_text(vec_get::<String>(ids, i)));
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- host facts (hand/schedauto.rs; shape rows in README)
+// Avail flattens hand's Option<Switched> / Option<By> (a record with String fields nested in a Vec element record is
+// refused, LMAPPLAN110-G1).
+pub struct Avail { model: String, found: bool, account: Option<String>, blocked: bool, switched: bool, sw_from: Option<String>,
+  sw_reason: Reason, sw_scope: Option<String>, by: bool, by_reason: Reason, by_scope: Option<String>, reset_at: Option<i64> }
+pub struct Cand { account: Option<String>, unusable: bool, metered: bool, credits: bool, credit_use: bool, reset_offered: bool,
+  alone_pref: Vec<bool>, alone_other: Vec<bool> }
+pub struct EngineTry { on: bool, default_model: String, preferred: Option<String>, models: Vec<String>, avail: Vec<Avail>, cands: Vec<Cand> }
+
+pub enum Code { CreditUse, ResetCredit }
+pub struct Remedy { engine: Eng, account: Option<String>, code: Code }
+// from_set / to_set: the field is there; from / to None inside it is the engine login.
+pub struct Choice { engine: Eng, to_engine: Option<Eng>, to_model: Option<String>, from_set: bool, from: Option<String>,
+  to_set: bool, to: Option<String>, reason: Reason, scope: Option<String>, all_blocked: bool, reset_at: Option<i64> }
+pub struct Start { engine: Eng, model: String, effort: Option<String>, account: Option<String>, choice: Option<Choice>, remedies: Vec<Remedy> }
+pub struct Refresh { engine: Eng, account: Option<String> }
+pub enum Way { Nothing, Auto, PinnedSame, PinnedInput }
+// LMAPPLAN109-G2: hand returns Way::Auto(Start); here `start` is read only when way is Auto.
+pub struct Picked { way: Way, start: Start, refresh: Vec<Refresh> }
+
+// ---------------------------------------------------------------- pickAutoStart
+// Where the preferred account comes from (hand: a borrowed Option<&str>; LMAPIQ-G1 family): 0 the engine login,
+// 1 the same-chat account, 2 the engine's preferredAccount option, 3 the recovery line's account.
+fn src_login() -> i64 { return 0; }
+fn src_same() -> i64 { return 1; }
+fn src_engine() -> i64 { return 2; }
+fn src_step() -> i64 { return 3; }
+
+fn same_account(a: Option<String>, b: Option<String>) -> bool {
+  match a {
+    Some(x) => {
+      match b {
+        Some(y) => { return string_eq(x, y); },
+        None => { return false; },
+      }
+    },
+    None => {
+      match b {
+        Some(y) => { return false; },
+        None => { return true; },
+      }
+    },
+  }
+}
+
+fn is_login(a: Option<String>) -> bool {
+  match a {
+    Some(x) => { return false; },
+    None => { return true; },
+  }
+}
+
+fn copy_opt(a: Option<String>) -> Option<String> ! alloc {
+  match a {
+    Some(x) => { return Some(string_from(x)); },
+    None => { return None; },
+  }
+}
+
+fn is_preferred(c: ref Cand, src: i64, same: Option<String>, e: ref EngineTry, accounts: Vec<String>, has: Vec<bool>, s: usize) -> bool {
+  if src == src_same() { return same_account(c.account, same); }
+  if src == src_engine() { return same_account(c.account, e.preferred); }
+  if src == src_step() {
+    if s < len(accounts) && s < len(has) && vec_get::<bool>(has, s) {
+      match c.account {
+        Some(x) => { return string_eq(x, vec_get::<String>(accounts, s)); },
+        None => { return false; },
+      }
+    }
+  }
+  return is_login(c.account);
+}
+
+fn preferred_copy(src: i64, same: Option<String>, e: ref EngineTry) -> Option<String> ! alloc {
+  if src == src_same() { return copy_opt(same); }
+  if src == src_engine() { return copy_opt(e.preferred); }
+  // src_step only comes with a fixed account, and both callers run only when nothing is fixed (JS `fixed === undefined`).
+  return None;
+}
+
+fn kept(c: ref Cand, src: i64, same: Option<String>, e: ref EngineTry, accounts: Vec<String>, has: Vec<bool>, s: usize, fixed: bool) -> bool {
+  return !c.unusable && (!fixed || is_preferred(c, src, same, e, accounts, has, s));
+}
+
+fn avail_row(rows: Vec<Avail>, model: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(rows)
+{
+  let mut r: usize = 0;
+  while r < len(rows)
+    invariant r <= len(rows)
+    decreases len(rows) - r
+  {
+    if string_eq(vec_get::<Avail>(rows, r).model, model) { return Some(r); }
+    r = r + 1;
+  }
+  return None;
+}
+
+fn is_credit(c: Code) -> bool {
+  match c {
+    Code::CreditUse => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn has_remedy(list: Vec<Remedy>, account: Option<String>, credit: bool) -> bool {
+  let mut k: usize = 0;
+  while k < len(list)
+    invariant k <= len(list)
+    decreases len(list) - k
+  {
+    let r: ref Remedy = vec_get::<Remedy>(list, k);
+    if is_credit(r.code) == credit && same_account(r.account, account) { return true; }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn alone_at(flags: Vec<bool>, row: usize) -> bool {
+  if row >= len(flags) { return false; }
+  return vec_get::<bool>(flags, row);
+}
+
+// addScheduleLimitRemedies (schedule-credit-stop.ts 68-83) over the kept candidates.
+fn add_remedies(take list: Vec<Remedy>, engine: Eng, row: usize, e: ref EngineTry, src: i64, same: Option<String>,
+    accounts: Vec<String>, has: Vec<bool>, s: usize, fixed: bool) -> Vec<Remedy> ! alloc
+{
+  let mut out: Vec<Remedy> = move list;
+  if eng_code(engine) != 0 { return move out; }
+  let mut i: usize = 0;
+  while i < len(e.cands)
+    invariant i <= len(e.cands)
+    decreases len(e.cands) - i
+  {
+    let c: ref Cand = vec_get::<Cand>(e.cands, i);
+    if kept(c, src, same, e, accounts, has, s, fixed) && !c.unusable && !c.metered {
+      let credits: bool = !has_remedy(out, c.account, true) && c.credits && !c.credit_use;
+      let reset: bool = !has_remedy(out, c.account, false) && c.reset_offered;
+      let mut alone: bool = alone_at(c.alone_other, row);
+      if is_preferred(c, src, same, e, accounts, has, s) { alone = alone_at(c.alone_pref, row); }
+      if (credits || reset) && alone {
+        // len(out) < 2^40: vec_push's bound; a Remedy list never reaches it (one per candidate and code).
+        if credits && len(out) < 1099511627776 { out = vec_push::<Remedy>(move out, Remedy { engine: engine, account: copy_opt(c.account), code: Code::CreditUse }); }
+        if reset && len(out) < 1099511627776 { out = vec_push::<Remedy>(move out, Remedy { engine: engine, account: copy_opt(c.account), code: Code::ResetCredit }); }
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn empty_start(engine: Eng) -> Start ! alloc {
+  return Start { engine: engine, model: string_new(), effort: None, account: None, choice: None, remedies: vec_new::<Remedy>() };
+}
+
+// The blocked list as the end reads it (hand `Blocked`): the first blocked start, earliestScheduleReset as a running
+// minimum (KD-iso) and the remedies in first-seen order. The first start's all-blocked choice is kept flat beside it
+// (from_set / from / reason / scope): a borrowed `Option<Choice>` field cannot be matched (README shape row).
+pub struct Blocked { some: bool, first: Start, from_set: bool, from: Option<String>, reason: Reason, scope: Option<String>,
+  all_known: bool, earliest: Option<i64>, remedies: Vec<Remedy> }
+
+fn later_min(t: Option<i64>, x: i64) -> Option<i64> {
+  match t {
+    Some(m) => { if x < m { return Some(x); } return Some(m); },
+    None => { return Some(x); },
+  }
+}
+
+// pickEngine (schedules.ts 826-858). step_set: a recovery line `s`; else the first engine.
+// One model of pickEngine's loop (schedules.ts 836-858). `refresh_checked` is the loop's flag.
+fn try_model(e: ref EngineTry, model: str, engine: Eng, src: i64, same: Option<String>, accounts: Vec<String>, has: Vec<bool>,
+    s: usize, fixed: bool, plain: bool, base_effort: Option<String>, inout refresh_checked: bool, inout bl: Blocked,
+    inout rf: Vec<Refresh>) -> Option<Start> ! alloc
+{
+  match avail_row(e.avail, model) {
+    Some(row) => {
+      let a: ref Avail = vec_get::<Avail>(e.avail, row);
+      if !a.found { return None; }
+      if !refresh_checked && !fixed && len(rf) < 1099511627776 {
+        refresh_checked = true;
+        rf = vec_push::<Refresh>(move rf, Refresh { engine: engine, account: preferred_copy(src, same, e) });
+      }
+      let mut choice: Option<Choice> = None;
+      if !a.blocked {
+        if a.switched {
+          choice = Some(Choice { engine: engine, to_engine: None, to_model: None, from_set: true, from: copy_opt(a.sw_from), to_set: true,
+            to: copy_opt(a.account), reason: a.sw_reason, scope: copy_opt(a.sw_scope), all_blocked: false, reset_at: None });
+        }
+      }
+      let mut effort: Option<String> = None;
+      if plain { effort = copy_opt(base_effort); }
+      let start: Start = Start { engine: engine, model: copy_text(model), effort: move effort,
+        account: copy_opt(a.account), choice: move choice, remedies: vec_new::<Remedy>() };
+      if !a.blocked { return Some(start); }
+      match a.reset_at {
+        Some(t) => { bl.earliest = later_min(bl.earliest, t); },
+        None => { bl.all_known = false; },
+      }
+      bl.remedies = add_remedies(move bl.remedies, engine, row, e, src, same, accounts, has, s, fixed);
+      if !bl.some {
+        bl.some = true;
+        bl.first = start;
+        bl.from_set = !fixed;
+        if !fixed { bl.from = preferred_copy(src, same, e); }
+        bl.reason = Reason::Limit;
+        if a.by { bl.reason = a.by_reason; bl.scope = copy_opt(a.by_scope); }
+      }
+      return None;
+    },
+    None => { return None; },
+  }
+}
+
+// pickEngine (schedules.ts 826-860). The model list is walked in place instead of built: `tierModels` order (the copied
+// tier_models' filter) or the one step / base model.
+fn pick_engine(engines: Vec<EngineTry>, order: Vec<Step>, accounts: Vec<String>, has: Vec<bool>, has_tier: bool, tier: Tier,
+    has_same: bool, same: Option<String>, base_model: str, base_effort: Option<String>, engine: Eng, step_set: bool, s: usize,
+    inout bl: Blocked, inout rf: Vec<Refresh>) -> Option<Start> ! alloc
+{
+  let code: i64 = eng_code(engine);
+  if code >= i64(len(engines)) { return None; }
+  let e: ref EngineTry = vec_get::<EngineTry>(engines, usize(code));
+  if !e.on { return None; }
+  // fixed = tier ? undefined : step?.account
+  let fixed: bool = !has_tier && step_set && s < len(has) && s < len(accounts) && vec_get::<bool>(has, s);
+  let mut src: i64 = src_engine();
+  if has_tier || !step_set {
+    if has_same && !has_tier { src = src_same(); }
+  } else {
+    src = src_login();
+    if fixed && !string_eq(vec_get::<String>(accounts, s), "default") { src = src_step(); }
+  }
+  let mut any_kept: bool = false;
+  let mut c: usize = 0;
+  while c < len(e.cands) && !any_kept
+    invariant c <= len(e.cands)
+    decreases len(e.cands) - c
+  {
+    if kept(vec_get::<Cand>(e.cands, c), src, same, e, accounts, has, s, fixed) { any_kept = true; }
+    c = c + 1;
+  }
+  // No kept candidate: pickAvailableStartAccount answers nothing for every model.
+  if !any_kept { return None; }
+  let plain: bool = !has_tier && !step_set;
+  let mut refresh_checked: bool = false;
+  if !has_tier {
+    if step_set && s < len(order) {
+      return try_model(e, vec_get::<Step>(order, s).model, engine, src, same, accounts, has, s, fixed, plain, base_effort,
+        inout refresh_checked, inout bl, inout rf);
+    }
+    return try_model(e, base_model, engine, src, same, accounts, has, s, fixed, plain, base_effort,
+      inout refresh_checked, inout bl, inout rf);
+  }
+  let want: i64 = tier_code(tier);
+  let lead: bool = tier_of(e.default_model) == want;
+  if lead {
+    let got: Option<Start> = try_model(e, e.default_model, engine, src, same, accounts, has, s, fixed, plain, base_effort,
+      inout refresh_checked, inout bl, inout rf);
+    match got { Some(x) => { return Some(x); }, None => {} }
+  }
+  let mut i: usize = 0;
+  while i < len(e.models)
+    invariant i <= len(e.models)
+    decreases len(e.models) - i
+  {
+    if tier_of(vec_get::<String>(e.models, i)) == want && !(lead && string_eq(vec_get::<String>(e.models, i), e.default_model)) {
+      let got: Option<Start> = try_model(e, vec_get::<String>(e.models, i), engine, src, same, accounts, has, s, fixed, plain, base_effort,
+        inout refresh_checked, inout bl, inout rf);
+      match got { Some(x) => { return Some(x); }, None => {} }
+    }
+    i = i + 1;
+  }
+  return None;
+}
+
+fn pick_auto_start(engines: Vec<EngineTry>, order: Vec<Step>, accounts: Vec<String>, has: Vec<bool>, default_engine: Eng,
+    schedule_engine: Option<Eng>, start_fallback: bool, has_tier: bool, tier: Tier, has_sf: bool, sf: bool,
+    has_same: bool, same: Option<String>, base_engine: Eng, base_model: str, base_effort: Option<String>,
+    take refresh: Vec<Refresh>) -> Picked ! alloc
+{
+  let mut first: Eng = base_engine;
+  if has_tier {
+    first = default_engine;
+    match schedule_engine {
+      Some(e) => { first = e; },
+      None => {},
+    }
+  }
+  let mut bl: Blocked = Blocked { some: false, first: empty_start(first), from_set: false, from: None, reason: Reason::Limit, scope: None,
+    all_known: true, earliest: None, remedies: vec_new::<Remedy>() };
+  let mut rf: Vec<Refresh> = move refresh;
+  match pick_engine(engines, order, accounts, has, has_tier, tier, has_same, same, base_model, base_effort, first, false, 0, inout bl, inout rf) {
+    Some(primary) => { return Picked { way: Way::Auto, start: primary, refresh: move rf }; },
+    None => {},
+  }
+  // original = blocked[0]?.start.choice: the first blocked start always carries an all-blocked choice.
+  let original_blocked: bool = bl.some;
+  let mut fallback: bool = start_fallback;
+  if has_sf { fallback = sf; }
+  if has_tier || (original_blocked && fallback) {
+    // pickStartEngine with a lazy callback: ask for the next line, judge it, mark it missing when it gives nothing.
+    let mut picks: Vec<StepPick> = vec_new::<StepPick>();
+    if len(order) < 1000000 { vec_reserve::<StepPick>(inout picks, i64(len(order))); }
+    let mut p: usize = 0;
+    while p < len(order)
+      invariant p <= len(order) && len(picks) == p
+      decreases len(order) - p
+    {
+      picks = vec_push::<StepPick>(move picks, StepPick::Open);
+      p = p + 1;
+    }
+    let tried: Vec<Eng> = vec_new::<Eng>();
+    let mut going: bool = true;
+    let mut rounds: usize = 0;
+    // Each round marks one line missing or returns, so len(order) rounds reach the end of the order.
+    while going && rounds < len(order)
+      invariant len(picks) == len(order) && rounds <= len(order)
+      decreases len(order) - rounds
+    {
+      rounds = rounds + 1;
+      match pick_start_engine(first, order, picks, tried) {
+        Some(i) => {
+          match pick_engine(engines, order, accounts, has, has_tier, tier, has_same, same, base_model, base_effort,
+              vec_get::<Step>(order, i).engine, true, i, inout bl, inout rf) {
+            Some(found) => {
+              let mut next: Start = found;
+              if original_blocked {
+                next.choice = Some(Choice { engine: first, to_engine: Some(next.engine), to_model: Some(copy_text(next.model)),
+                  from_set: bl.from_set, from: copy_opt(bl.from), to_set: true, to: copy_opt(next.account),
+                  reason: bl.reason, scope: copy_opt(bl.scope), all_blocked: false, reset_at: None });
+              }
+              return Picked { way: Way::Auto, start: next, refresh: move rf };
+            },
+            None => {
+              let old: StepPick = replace(inout picks[i], StepPick::Missing);
+            },
+          }
+        },
+        None => { going = false; },
+      }
+    }
+  }
+  if !bl.some { return Picked { way: Way::Nothing, start: empty_start(first), refresh: move rf }; }
+  let mut start: Start = replace(inout bl.first, empty_start(first));
+  let mut reset: Option<i64> = None;
+  if bl.all_known { reset = bl.earliest; }
+  let from: Option<String> = replace(inout bl.from, None);
+  let scope: Option<String> = replace(inout bl.scope, None);
+  let remedies: Vec<Remedy> = replace(inout bl.remedies, vec_new::<Remedy>());
+  start.choice = Some(Choice { engine: start.engine, to_engine: None, to_model: None, from_set: bl.from_set, from: move from,
+    to_set: false, to: None, reason: bl.reason, scope: move scope, all_blocked: true, reset_at: reset });
+  start.remedies = move remedies;
+  return Picked { way: Way::Auto, start: start, refresh: move rf };
+}
+
+fn has_auto(account: Option<String>) -> bool {
+  match account {
+    Some(a) => { return string_eq(a, "auto"); },
+    None => { return false; },
+  }
+}
+
+// pickScheduleStart (schedules.ts 806-817). The target's engine is `t_engine` when `t_has_engine` (else 'codex').
+pub fn pick_schedule_start(engines: Vec<EngineTry>, order: Vec<Step>, accounts: Vec<String>, has: Vec<bool>, default_engine: Eng,
+    schedule_engine: Option<Eng>, start_fallback: bool, in_engine: Eng, in_model: str, in_effort: Option<String>,
+    in_account: Option<String>, script: bool, has_tier: bool, tier: Tier, has_sf: bool, sf: bool, has_target: bool,
+    t_has_engine: bool, t_engine: Eng, t_model: str, t_effort: Option<String>, t_account: Option<String>) -> Picked ! alloc
+{
+  let refresh: Vec<Refresh> = vec_new::<Refresh>();
+  let has_same: bool = has_target && !script;
+  if !has_auto(in_account) {
+    if has_same { return Picked { way: Way::PinnedSame, start: empty_start(in_engine), refresh: move refresh }; }
+    return Picked { way: Way::PinnedInput, start: empty_start(in_engine), refresh: move refresh };
+  }
+  if !has_same {
+    return pick_auto_start(engines, order, accounts, has, default_engine, schedule_engine, start_fallback, has_tier, tier, has_sf, sf,
+      false, None, in_engine, in_model, in_effort, move refresh);
+  }
+  let mut same_engine: Eng = Eng::Codex;
+  if t_has_engine { same_engine = t_engine; }
+  let code: i64 = eng_code(same_engine);
+  let mut usable: bool = false;
+  if code < i64(len(engines)) {
+    let e: ref EngineTry = vec_get::<EngineTry>(engines, usize(code));
+    let mut c: usize = 0;
+    while c < len(e.cands) && !usable
+      invariant c <= len(e.cands)
+      decreases len(e.cands) - c
+    {
+      let k: ref Cand = vec_get::<Cand>(e.cands, c);
+      if same_account(k.account, t_account) && !k.unusable { usable = true; }
+      c = c + 1;
+    }
+  }
+  if !usable { return Picked { way: Way::PinnedSame, start: empty_start(same_engine), refresh: move refresh }; }
+  let mut got: Picked = pick_auto_start(engines, order, accounts, has, default_engine, schedule_engine, start_fallback, has_tier, tier,
+    has_sf, sf, true, t_account, same_engine, t_model, t_effort, move refresh);
+  match got.way {
+    Way::Nothing => { got.way = Way::PinnedSame; },
+    _ => {},
+  }
+  return got;
+}
