@@ -777,3 +777,4 @@ e131 gate: GAPFIX-14b part 1
 - e133 (2026-12-09): LMAP-VB ghwatch + LMAP-VC installfail gate.
 - e134 (2026-12-09): LMAP-UZ gitpull + LMAP-VA restorerun gate.
 - e135 (2026-12-09): GAPFIX-14c2 gate (F2 one entry body in native objects, F5 noundef/dereferenceable params, LLVMSLOW-C5).
+- e136 (2026-12-09): LMAP-VF/VG (mediahead, skilloff) gate.
