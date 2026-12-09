@@ -621,6 +621,8 @@ must_reject|tests/must_reject/g17_vec_option_enum_cause.pruv	1 case: obl=0 1	def
 must_reject|tests/must_reject/g17_word_native_enum_nested.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g17_word_native_enum_option.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g17_word_native_enum_record.pruv	1 case: obl=1 1	default=af1357c67b43
+must_reject|tests/must_reject/g18_option_enum_u32_result.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+must_reject|tests/must_reject/g18_option_record_contract.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 must_reject|tests/must_reject/g1_array_of_struct.pruv	1 case: obl=0 1	default=972eed6a8d83
 must_reject|tests/must_reject/g1_bad_variant_contract.pruv	1 case: obl=2 1	default=50e87401eefb
 must_reject|tests/must_reject/g1_call_requires.pruv	1 case: obl=2 1	default=422f325ceb0f
@@ -1922,7 +1924,6 @@ must_reject|tests/must_reject/r6p_21_fixed.pruv	1 case: obl=0 1	default=a8d7d97c
 must_reject|tests/must_reject/r6p_21_generic.pruv	1 case: obl=0 1	default=74c5103cdf56
 must_reject|tests/must_reject/r6p_21_illegal_holder.pruv	1 case: obl=0 1	default=e11b6341fc1c
 must_reject|tests/must_reject/r6p_21_inout.pruv	1 case: obl=0 1	default=c0f6163aeb7a
-must_reject|tests/must_reject/r6p_21_nested_option_result.pruv	1 case: obl=0 1	default=11a3f54f9450
 must_reject|tests/must_reject/r6p_21_nested_result_payload.pruv	1 case: obl=0 1	default=57480f40fb7f
 must_reject|tests/must_reject/r6p_21_recursive.pruv	1 case: obl=0 1	default=eaae0839a787
 must_reject|tests/must_reject/r6p_23_false_bound.pruv	1 case: obl=2 1	default=973b20a50459
@@ -2565,6 +2566,17 @@ runtime|tests/runtime/g17_rt_option_deep_result.pruv	1 case: obl=1 1	default=a7e
 runtime|tests/runtime/g17_rt_option_enum_param.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g17_rt_usize_payload_enum.pruv	1 case: obl=23 1	default=e94144da00f0
 runtime|tests/runtime/g17_rt_value_child_records.pruv	1 case: obl=35 1	default=3aa88466e517
+runtime|tests/runtime/g18_rt_borrowed_option_field.pruv	1 case: obl=28 1	default=7573c95e5b21
+runtime|tests/runtime/g18_rt_enum_payload_enum_field.pruv	1 case: obl=12 1	default=966cd30beebc
+runtime|tests/runtime/g18_rt_option_enum_result.pruv	1 case: obl=3 1	default=627562ba0a98
+runtime|tests/runtime/g18_rt_option_nested_result.pruv	1 case: obl=3 1	default=7582c383a620
+runtime|tests/runtime/g18_rt_raw_enum_inner_flag.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/g18_rt_raw_enum_inner_tag.pruv	1 case: obl=0 1	default=c0f6163aeb7a
+runtime|tests/runtime/g18_rt_ref_str_literal.pruv	1 case: obl=1 1	default=0663062d9766
+runtime|tests/runtime/g18_rt_requires_option_record.pruv	1 case: obl=3 1	default=ceb1975aba7e
+runtime|tests/runtime/g18_rt_string_push_uint.pruv	1 case: obl=11 1	default=1b36ee74fe32
+runtime|tests/runtime/g18_rt_vec_option_requires.pruv	1 case: obl=5 1	default=9680367d7b70
+runtime|tests/runtime/g18_rt_vec_option_usize.pruv	1 case: obl=1829 1	default=93e0a089a177
 runtime|tests/runtime/g1_r01_copy.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g1_r02_nested.pruv	1 case: obl=0 1	default=c0f6163aeb7a
 runtime|tests/runtime/g1_r03_variants.pruv	1 case: obl=0 1	default=c0f6163aeb7a
