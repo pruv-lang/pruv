@@ -2,7 +2,7 @@
   "backend": "llvm",
   "gen_contains": [
     "call i64 @update__pruv_body(ptr %a.st, ptr %a.rows, ptr %take.slot.extra)",
-    "call i64 @update__pruv_body(ptr %a.st, ptr %a.rows, ptr %a.extra)",
+    "call i64 @update__hv__pruv_body(ptr %a.st, ptr %a.rows, ptr %a.extra, ptr %hv.k)",
     "call void @row__pruv_body(ptr %result.buf, ptr %take.slot.r)",
     "call void @event__pruv_body(ptr %result.buf, ptr %take.slot.e)",
     "call void @tuple__pruv_body(ptr %result.buf, ptr %tuple.t)"
@@ -11,6 +11,6 @@
     "define i64 @pruv_abi_update\\([^}]*@pruv_owned_check_v1\\(ptr %a.rows"
   ],
   "gen_regex_absent": [
-    "define i64 @pruv_abi_update__typed\\([^\\n]*\\n(?:(?!^}).*\\n)*?[^\\n]*@pruv_owned_check_v1\\(ptr %a.rows"
+    "define i64 @pruv_abi_update__hostview\\([^\\n]*\\n(?:(?!^}).*\\n)*?[^\\n]*@pruv_owned_check_v1\\(ptr %a.rows"
   ]
 }
