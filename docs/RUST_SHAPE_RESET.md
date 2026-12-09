@@ -775,3 +775,4 @@ e131 gate: GAPFIX-14b part 1
 - e132 (2026-12-09): GAPFIX-14b2 gate.
 - e132 (2026-12-09): GAPFIX-14b2 gate (rerun: codex read_turns_oversize_child_alive timing flake, 165/165 alone).
 - e133 (2026-12-09): LMAP-VB ghwatch + LMAP-VC installfail gate.
+- e134 (2026-12-09): LMAP-UZ gitpull + LMAP-VA restorerun gate.
