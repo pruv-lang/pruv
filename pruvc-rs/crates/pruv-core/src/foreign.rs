@@ -1179,6 +1179,8 @@ struct Ownership<'a> {
     map_binders: Vec<String>,
     bor: HashSet<String>,
     inout_vecs: HashSet<String>,
+    /// GAPFIX-25: inout String parameters (the self-assigned builder move `s = f(move s, ..)`)
+    inout_strings: HashSet<String>,
     /// GAPFIX-14a S1: `Vec<ref str>` / `Vec<ref [u8]>` locals; a pushed String place is lent, not moved
     view_lists: HashSet<String>,
     /// binders of the user-enum match arms being checked (payload views; only owned collection fields are collections)
@@ -1228,6 +1230,8 @@ impl<'a> Ownership<'a> {
         self.bor = f.params.iter().filter(|p| !p.take && (crate::gtype::key_is_collection_owner(&p.ty) || self.aggregates.contains(&p.ty)))
             .map(|p| p.name.clone()).collect();
         self.inout_vecs = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty.starts_with("vec<"))
+            .map(|p| p.name.clone()).collect();
+        self.inout_strings = f.params.iter().filter(|p| p.mode_pos.is_some() && p.ty == "string")
             .map(|p| p.name.clone()).collect();
         self.view_lists.clear();
         self.proc = f
@@ -1394,6 +1398,29 @@ impl<'a> Ownership<'a> {
                         && self.inout_vecs.contains(&a.name) && !st.contains(&a.name)
                     {
                         self.consume(&call.args[1], &mut st, "argument")?;
+                        return Ok(Some(st));
+                    }
+                    // GAPFIX-25: `s = f(move s, ..)` on an inout String hands the caller's buffer to the call and
+                    // stores the result back in the same statement (Rust `s.push_str(..)` / `*s = f(take(s), ..)`)
+                    // The first parameter must take the buffer; otherwise `move s` is the ordinary borrowed-parameter error.
+                    let takes = self.takes(call);
+                    if self.inout_strings.contains(&a.name) && !st.contains(&a.name) && takes.first() == Some(&true)
+                        && matches!(call.args.first(), Some(Expr::Move(m)) if m.name == a.name && m.fields.is_empty())
+                    {
+                        let mut rest = call.clone();
+                        rest.args.remove(0);
+                        // no other argument may read the handed-over buffer (`s = string_push_int(move s, s[0])`)
+                        if let Some(e) = rest.args.iter().find(|e| mentions(e, &a.name)
+                            || matches!(e, Expr::Move(m) if m.name == a.name)) {
+                            return Err(err(e.line(), e.col(), "foreign_borrow",
+                                format!("{} is moved into this call and also read by another argument", a.name),
+                                format!("compute the value first, e.g. `let c: i64 = {}[0];`, then pass it", a.name)));
+                        }
+                        // the handed-over buffer cannot also be read by the other arguments (as for a local)
+                        self.track = Some(HashMap::from([(a.name.clone(), "move")]));
+                        let r = self.call_args(&rest, &mut st, takes.get(1..).unwrap_or(&[]));
+                        self.track = None;
+                        r?;
                         return Ok(Some(st));
                     }
                 }
@@ -1678,6 +1705,17 @@ impl<'a> Ownership<'a> {
     fn dead_stmt(&mut self, x: &Stmt) -> Res<()> {
         match x {
             Stmt::Let(l) => self.dead_expr(&l.value, true)?,
+            // GAPFIX-25: the inout String self-assign `s = f(move s, ..)` is checked as when reachable
+            Stmt::Assign(a) if self.inout_strings.contains(&a.name)
+                && matches!(&a.value, Expr::Call(c) if matches!(c.args.first(), Some(Expr::Move(m)) if m.name == a.name && m.fields.is_empty())) =>
+            {
+                // the handed-over `move s` is the store-back; the other arguments keep the unreachable-code rules
+                if let Expr::Call(c) = &a.value {
+                    for arg in &c.args[1..] {
+                        self.dead_expr(arg, true)?;
+                    }
+                }
+            }
             Stmt::Assign(a) => self.dead_expr(&a.value, true)?,
             Stmt::FieldAssign(a) => self.dead_expr(&a.value, true)?,
             Stmt::Break(_) | Stmt::Continue(_) => {}
@@ -1921,7 +1959,10 @@ impl<'a> Ownership<'a> {
                 col,
                 code,
                 "moving a borrowed parameter",
-                if self.value_bor.iter().any(|b| b == n) {
+                if self.inout_strings.contains(n) {
+                    // GAPFIX-25: the caller owns the buffer of an inout String
+                    format!("{} is an inout String; only `{} = f(move {}, ..)` hands its buffer to a call and stores the result back", n, n, n)
+                } else if self.value_bor.iter().any(|b| b == n) {
                     // P9a-6 remaining (R-6w-7): an arm value cannot move a value `match` binder
                     format!("{} is a binder of a value `match`, which cannot be moved; use `copy({})` or a `match` statement", n, n)
                 } else {
@@ -2376,7 +2417,7 @@ fn ctor_moves<'e>(e: &'e Expr, out: &mut Vec<&'e Move>) {
 pub fn check_ownership(f: &Function, funcs: &Takes, aggregates: &HashSet<String>, enums: &HashSet<String>,
                        variants: &HashMap<(String, String), Vec<String>>) -> Res<()> {
     Ownership {
-        funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
+        funcs, aggregates, enums, variants, map_binders: Vec::new(), bor: HashSet::new(), inout_vecs: HashSet::new(), inout_strings: HashSet::new(), view_lists: HashSet::new(), arm_bor: Vec::new(), value_bor: Vec::new(),
         string_error_binders: HashSet::new(), track: None,
         proc: HashMap::new(), borrowed_handles: HashMap::new(), decl: HashMap::new(), consumed_field: None, partial: false,
         loops: Vec::new(),

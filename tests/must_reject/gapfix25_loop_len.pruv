@@ -1,0 +1,8 @@
+// GAPFIX-25 (inout String): a loop that passes the String inout keeps no entry length
+fn reset(inout s: String) -> () ! alloc { s = string_from("xyz"); }
+fn once(inout s: String) -> () ! alloc ensures len(s) == len(old(s)) {
+  let mut i: i64 = 0;
+  while i < 1 invariant 0 <= i && i <= 1 decreases 1 - i {
+    reset(inout s); i = i + 1;
+  }
+}

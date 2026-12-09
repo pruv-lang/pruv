@@ -1,0 +1,9 @@
+// GAPFIX-25 (inout String): an inout String moved anywhere but its own builder assignment
+fn put(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 1000 && len(t) < 100
+{
+  s = string_push_str(move s, t);
+}
+fn g(inout s: String) -> String ! alloc {
+  return move s;
+}

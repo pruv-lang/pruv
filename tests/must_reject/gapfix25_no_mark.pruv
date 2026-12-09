@@ -1,0 +1,11 @@
+// GAPFIX-25 (inout String): a String passed to an inout parameter without the `inout` mark
+fn put(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 1000 && len(t) < 100
+{
+  s = string_push_str(move s, t);
+}
+pub fn f() -> i64 ! alloc {
+  let mut s: String = string_from("a");
+  put(s, "b");
+  return len(s);
+}

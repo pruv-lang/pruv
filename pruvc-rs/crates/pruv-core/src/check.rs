@@ -1343,7 +1343,14 @@ pub fn resize_params(prog: &Program) -> HashSet<(String, usize)> {
 
 /// Capacity-only changes do not affect length framing.
 pub fn length_changing_params(prog: &Program) -> HashSet<(String, usize)> {
-    resizing_params(prog, true)
+    let mut out = resizing_params(prog, true);
+    // GAPFIX-25: an inout String may change length through any builder op or whole assignment; the caller learns its
+    // length only from the callee's `ensures`, also across loops
+    for f in &prog.functions {
+        out.extend(f.params.iter().enumerate().filter(|(_, p)| p.mode_pos.is_some() && p.ty == "string")
+            .map(|(i, _)| (f.name.clone(), i)));
+    }
+    out
 }
 
 // Resizing through a whole-place binding changes the storage of its root.
@@ -3990,6 +3997,7 @@ impl Checker {
                         && pt.args.last().is_some_and(|payload| self.owned_aggregate(payload));
                     if pt.int_width().is_none() && pt != boolt() && !pt.is_array() && !pt.is_fixed()
                         && !pt.is_vector() && pt.name != "hashset" && !aggregate_collection
+                        && !(pt.owner.is_none() && pt.to_key() == "string")
                         && !(pt.args.is_empty() && matches!(self.decls.get(&pt.name), Some(TypeDecl::Struct(_)))) {
                         return Err(terr(
                             ml,
@@ -4000,7 +4008,7 @@ impl Checker {
                                 p.name,
                                 tn(&pt)
                             ),
-                            "use a scalar, an array, a non-generic struct, or a vector or a map of aggregate records, or remove inout",
+                            "use a scalar, an array, a String, a non-generic struct, or a vector or a map of aggregate records, or remove inout",
                         ));
                     }
                 }
@@ -4210,6 +4218,14 @@ impl Checker {
                 && (p.ty == "bool" || GType::from_key(&p.ty).int_width().is_some())) {
                 return Err(terr(f.line, f.col, "entry_signature",
                     format!("host entry {} cannot take scalar inout parameter {}", f.name, p.name), ""));
+            }
+            // GAPFIX-25: an inout String is a Pruv-internal buffer parameter; a host entry would have to adopt the
+            // host's String allocation on the LLVM back end, which the inout array binding path does not do
+            if let Some(p) = f.params.iter().find(|p| p.mode_pos.is_some() && p.ty == "string") {
+                let (line, col) = p.mode_pos.unwrap_or((f.line, f.col));
+                return Err(terr(line, col, "entry_signature",
+                    format!("host entry {} cannot take inout String parameter {}", f.name, p.name),
+                    "keep the inout String function internal and expose an entry that owns the String and returns it"));
             }
             for (j, p) in f.params.iter().enumerate() {
                 if GType::from_key(&p.ty).is_array() && resizes.contains(&(f.name.clone(), j)) {
@@ -5825,8 +5841,11 @@ impl Checker {
                 }
                 // IW: a struct inout parameter is the caller's storage, so `x = e` replaces it whole (Rust `*x = e`)
                 let struct_inout = v.kind == "inout" && !s.deref && self.is_struct(&v.ty);
+                // GAPFIX-25: an inout String is the caller's buffer; `s = e` stores into it (Rust `*s = e`), and the
+                // builder form `s = string_push_str(move s, t)` grows it in place
+                let string_inout = v.kind == "inout" && !s.deref && v.ty.owner.is_none() && v.ty.to_key() == "string";
                 let for_step = self.for_steps.iter().any(|(l, c, n)| (*l, *c) == (s.line, s.col) && *n == s.name);
-                if !(v.mutable || scalar_binder || record_binder || scalar_inout || array_inout || vec_inout || struct_inout || for_step) {
+                if !(v.mutable || scalar_binder || record_binder || scalar_inout || array_inout || vec_inout || struct_inout || string_inout || for_step) {
                     if self.for_steps.iter().any(|(_, _, n)| *n == s.name) {
                         return Err(terr(s.line, s.col, "immutable",
                             format!("the for loop variable {} cannot be assigned in the loop body", s.name),
@@ -10451,8 +10470,10 @@ impl Checker {
             // LB6 OS (R-6g5-4): a whole scalar inout also has an entry value
             let vector_param = x.ty.name == "vecdeque"
                 || x.ty.is_vector() && self.cur_params.contains(&root.name);
-            x.kind == "inout" && (!root_field && (x.ty.is_array() || x.ty.is_fixed() || vector_param)
-                || self.plain_struct(&x.ty).is_some()
+            // GAPFIX-25: an inout String has an entry value too (its text, `len(old(s))`, `old(s)[i]`)
+            let string_param = x.ty.owner.is_none() && x.ty.to_key() == "string" && self.cur_params.contains(&root.name);
+            x.kind == "inout" && (!root_field && (x.ty.is_array() || x.ty.is_fixed() || vector_param || string_param)
+                || self.plain_struct(&x.ty).is_some() && self.cur_params.contains(&root.name)
                 || whole && (x.ty.int_width().is_some() || x.ty == boolt()))
         }).ok_or_else(bad_operand)?;
         if bad_index {
@@ -10474,7 +10495,7 @@ impl Checker {
         let checked = self.expr(&mut lowered, scope, true);
         // Ordinary len also accepts strings and collections, which are excluded here.
         if let Expr::Call(c) = &lowered {
-            if len && expr_ty(&c.args[0]).as_deref().is_some_and(|ty| { let t = GType::from_key(ty); !t.is_array() && !t.is_fixed() && !t.is_vector() }) {
+            if len && expr_ty(&c.args[0]).as_deref().is_some_and(|ty| { let t = GType::from_key(ty); !t.is_array() && !t.is_fixed() && !t.is_vector() && ty != "string" }) {
                 return Err(bad_operand());
             }
         }

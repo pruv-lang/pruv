@@ -1005,7 +1005,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   or [field](tests/must_reject/lg1_2_b4_moved_field_part.pruv) is rejected; the contract sees the lent text
   ([runtime](tests/runtime/lg1_2_g2_contract.pruv), [wrong claim](tests/must_reject/lg1_2_g2_contract_wrong.pruv),
   [unproved requires](tests/must_reject/lg1_2_g2_requires_field.pruv)); String fields of an `inout` struct are
-  lent on both backends (an `inout` String parameter is `type/inout_type`) ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
+  lent on both backends (an `inout` String parameter is R-6g-14) ([runtime](tests/runtime/lg1_2_b5_inout_str.pruv)).
 - R-6d-3b **String places as Pruv `str` arguments (SD-LANG 1, 2026-11-30).** The R-6d-3 lending also applies to a
   `str` parameter of a Pruv function: a `String` local, parameter or field path, or a field path of a borrowed
   `Vec<S>` element (`vec_get::<S>(v, i).f`, R-6e-3), is lent for the call with no copy (Rust `s.as_str()` /
@@ -3071,7 +3071,7 @@ let mut w: [i64] = copy(a);
 set_at(inout w, 0, 7);
 ```
 - **Syntax and types.** `inout name: T` on a parameter, `T` one of `[i64]`, `[u8]`, `[bool]` or `[T]` with `T: Element`
-  (section 6c), `i64` or `bool` under R-6g-4, a non-generic struct under R-6g-2, a map under R-6e-7 and R-6e-14, or a vector under R-6e-10; any other type is `type/inout_type`. The mode is not part of the type. The caller must write `inout`
+  (section 6c), `i64` or `bool` under R-6g-4, `String` under R-6g-14, a non-generic struct under R-6g-2, a map under R-6e-7 and R-6e-14, or a vector under R-6e-10; any other type is `type/inout_type`. The mode is not part of the type. The caller must write `inout`
   at the call (`type/inout_argument` if missing or extra). The marked argument must name a mutable place of
   exactly the parameter's type (see R-6g-3 for field paths). Immutable locals, ordinary parameters,
   read-only `match` binders, elements and calls are rejected. `inout` is contextual, not a keyword;
@@ -3174,6 +3174,31 @@ set_at(inout w, 0, 7);
   The LLVM backend passes a pointer to the scalar (a load on read, a store on write), so both backends support
   scalar `inout`. A scalar `u8` does not exist. Tests: `tests/runtime/lg5_rt_scalar_inout.pruv`,
   `tests/must_reject/lg5_scalar_inout_ensures.pruv`.
+- R-6g-14 **String inout parameters (GAPFIX-25).** A non-entry Pruv function may declare `inout s: String`.
+  The caller marks an exactly matching mutable place: a `let mut` local, an `inout` String parameter (forwarded
+  `inout s`) or a String field path `inout x.f` under R-6g-3. A missing mark or an immutable place is
+  `type/inout_argument`; the exclusivity rules of R-6g-1 and R-6g-3 apply (`f(inout s, inout s)` and
+  `f(inout s, s)` are `type/inout_alias`). The callee may read `s` (`len`, `str` arguments, `string_eq`, ..), forward
+  it `inout`, replace it whole (`s = e;`, which drops the old buffer) and use the builder self-assign forms on it,
+  `s = string_push_str(move s, t)`, `string_push_char`, `string_prepend_char`, `string_push_int`, `string_truncate`
+  and any `s = f(move s, ..)` call whose first parameter is `take`: the call borrows the buffer and the result is
+  stored back into the caller's slot. No other argument of that call may mention `s` (`type/foreign_borrow`, e.g.
+  `s = string_push_int(move s, s[0])`); a non-`take` first parameter keeps the `type/foreign_move` of a moved borrow. Any other move of `s` (`let t = move s;`, `return move s;`, `move s` as a plain argument)
+  is `type/foreign_move`. In `ensures`, `invariant` and
+  `assert` the name is the final (current) value and `old(s)` / `len(old(s))` the entry value; the caller learns
+  only what the `ensures` state about the new length or contents: no length is kept across the call or across a loop
+  that passes `s` `inout` (every inout String is length-changing), also for a field path `inout d.f`. `old` of a
+  local alias (`let x = inout s;`, also `old(x.f)` through `let x = inout d;` of a record) is `type/old_argument`. A call with an `inout` String argument inside
+  `requires`, `ensures`, `invariant` or `assert` is `type/call_in_contract`, as for every `inout` call.
+  Code: Rust uses `s: &mut String` and passes `&mut s` (`s` when forwarding, `&mut x.f` for a field); in verified
+  code the builder forms become `s.push_str(t)`, `s.push(c)`, `s.truncate(n)` on the reference with no clone and
+  no `mem::take`; under `--no-verify` a take-function round trip is `*s = f(::std::mem::take(s), ..)`. LLVM passes a
+  `noalias nocapture` pointer to the caller's `{ptr, len, cap}` slot and grows the buffer in place (`realloc` through
+  the slot), the same code as for a `let mut` String local. A host entry (root `pub`) with an `inout String`
+  parameter is `type/entry_signature` (bindings do not map `&mut String` across the host ABI): keep the `inout`
+  function internal and expose an entry that owns the String and returns it.
+  Tests: `tests/spec/r6g_14_inout_string.pruv`, `tests/spec/r6g_14_inout_string_post.pruv`,
+  `tests/runtime/gapfix25_rt_inout_string.pruv` (and its `_nv` twin), `tests/must_reject/gapfix25_*.pruv`.
 - **Generics.** `fn swap<T: Element>(inout a: [T], ...)` works like any G3 function; `swap::<i64>(inout w, i, j)`
   (`examples/g5_generic_swap.pruv`). It is specialized per element type, also across modules.
 - **Loops.** A loop that passes an array as `inout` treats it as changed: an `inout` parameter or a local keeps its
@@ -3196,7 +3221,7 @@ set_at(inout w, 0, 7);
   `trusted rust fn` with `inout` is `type/foreign_signature`. Give the host an ordinary function that owns a
   `copy` of its input, calls the `inout` helpers on it and returns it.
 - **Not supported.** Elements as `inout` places,
-  `str`, collection types outside R-6e-7, or generic struct `inout` parameters (non-generic structs are R-6g-2), `old` of anything but a place chain (or its `len`) from an array or struct `inout` parameter, mutable host entries other than `inout` arrays and R-6f-2.
+  `str` (`String` is R-6g-14), collection types outside R-6e-7, or generic struct `inout` parameters (non-generic structs are R-6g-2), `old` of anything but a place chain (or its `len`) from an array or struct `inout` parameter, mutable host entries other than `inout` arrays and R-6f-2.
 - **New error codes:** `inout_syntax`, `inout_type`, `inout_argument`, `inout_alias`, `inout_context`, `old_context`,
   `old_argument`; reused: `immutable`, `array_alias`, `recursive_borrow`, `entry_signature`, `foreign_signature`,
   `reserved`, `refinement_assign`.
@@ -5296,7 +5321,7 @@ read by the checker, the verifier and both backends.
   once to the body on success and unwinds on failure. Descriptor handoff costs O(1) with zero copied bytes.
   Nested validation costs O(n) in the elements visited. Vector `inout`, invariant-bearing state or vector
   elements, scalar `inout`, and non-first state remain `type/entry_signature`; R-6p-21 admits record vector elements that hold `Vec` fields ([accept](tests/spec/r6p_8_reject_llvm.pruv)) while a `HashMap` field stays `codegen/unsupported_type` on LLVM ([reject](tests/spec/r6p_8_reject_map_element_llvm.pruv)); the state is a public
-  non-generic struct. `inout String` and `inout str` are `type/inout_type`, `take str` is `type/foreign_move`,
+  non-generic struct. `inout String` is `type/entry_signature` (R-6g-14), `inout str` is `type/inout_type`, `take str` is `type/foreign_move`,
   nested vectors (`Vec<Vec<i64>>`) are `type/foreign_owned_type`, and non-i64 integer vector elements
   (`Vec<u16>`) are `small_int_unsupported` (stage `type` since R-6p-5d; `Vec<u8>` stays stage `parse`). R-6p-12 admits direct scalar vectors on LLVM and R-6p-13 admits direct String. R-6p-14 admits eligible record vectors and R-6p-15 admits first inout flat state. Owned enum and tuple entries follow R-6p-16 and R-6p-17. Other newly admitted signatures have no LLVM, LLVM Rust bindings
   or raw C ABI (`codegen/unsupported_type`).

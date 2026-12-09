@@ -1,0 +1,8 @@
+// GAPFIX-25 (inout String): a String field passed inout keeps no length across the call
+struct D { title: String, n: i64 }
+fn reset(inout s: String) -> () ! alloc { s = string_from("xyz"); }
+pub fn f() -> i64 ! alloc ensures result == 1 {
+  let mut d: D = D { title: string_from("x"), n: 0 };
+  reset(inout d.title);
+  return len(d.title);
+}

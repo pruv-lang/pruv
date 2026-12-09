@@ -1,0 +1,85 @@
+// GAPFIX-25 (LG-15): --no-verify twin of gapfix25_rt_inout_string (checked wrappers, `*s = f(mem::take(s), ..)`):
+// `inout s: String` push chains, capacity growth, a loop, replace, truncate, a take round trip and a field path.
+struct Doc { title: String, n: i64 }
+fn put_tag(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 100000 && len(t) < 100
+  ensures len(s) == len(old(s)) + len(t) + 2
+{
+  s = string_push_str(move s, "<");
+  s = string_push_str(move s, t);
+  s = string_push_char(move s, '>');
+}
+fn put_two(inout s: String) -> () ! alloc
+  requires len(s) < 90000
+  ensures len(s) == len(old(s)) + 8
+{
+  put_tag(inout s, "ab");
+  put_tag(inout s, "cd");
+}
+fn put_many(inout s: String, n: i64) -> () ! alloc
+  requires len(s) < 10000 && 0 <= n && n <= 1000
+  ensures len(s) == len(old(s)) + 8 * n
+{
+  let mut i: i64 = 0;
+  while i < n invariant 0 <= i && i <= n && len(s) == len(old(s)) + 8 * i decreases n - i {
+    put_two(inout s);
+    i = i + 1;
+  }
+}
+fn shout(take s: String) -> String ! alloc
+  requires len(s) < 100000
+  ensures len(result) == len(s) + 1
+{
+  return string_push_char(move s, '!');
+}
+fn cut_and_shout(inout s: String, m: i64) -> () ! alloc
+  requires 0 <= m && m <= len(s) && is_char_boundary(s, m) && len(s) < 100000
+  ensures len(s) == m + 1
+{
+  s = string_truncate(move s, m);
+  s = shout(move s);
+}
+fn reset(inout s: String) -> () ! alloc
+  ensures len(s) == 3
+{
+  s = string_from("new");
+}
+pub fn chain(n: i64) -> String ! alloc
+  requires 0 <= n && n <= 1000
+{
+  let mut s: String = string_from("x");
+  put_many(inout s, n);
+  return move s;
+}
+pub fn chain_len(n: i64) -> i64 ! alloc
+  requires 0 <= n && n <= 1000
+  ensures result == 1 + 8 * n
+{
+  let mut s: String = string_from("x");
+  put_many(inout s, n);
+  return len(s);
+}
+pub fn edit() -> String ! alloc
+{
+  let mut s: String = string_from("hello world");
+  cut_and_shout(inout s, 5);
+  put_tag(inout s, "z");
+  let mut r: String = string_from("old");
+  reset(inout r);
+  s = string_push_str(move s, r);
+  return move s;
+}
+fn retitle(inout d: Doc) -> () ! alloc
+  requires len(d.title) < 1000
+  ensures len(d.title) == len(old(d.title)) + 5 && d.n == old(d.n)
+{
+  put_tag(inout d.title, "abc");
+}
+pub fn doc() -> String ! alloc
+{
+  let mut d: Doc = Doc { title: string_from("t"), n: 7 };
+  retitle(inout d);
+  put_tag(inout d.title, "");
+  d.title = string_push_char(move d.title, '#');
+  return move d.title;
+}

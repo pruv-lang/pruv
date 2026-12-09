@@ -1,0 +1,17 @@
+// spec: R-6g-14 accept
+// GAPFIX-25: an `inout s: String` callee grows the caller's buffer in place (Rust `&mut String`, no take/return chain).
+fn put_tag(inout s: String, t: str) -> () ! alloc
+  requires len(s) < 1000 && len(t) < 100
+  ensures len(s) == len(old(s)) + len(t) + 2
+{
+  s = string_push_char(move s, '<');
+  s = string_push_str(move s, t);
+  s = string_push_char(move s, '>');
+}
+
+pub fn tagged() -> i64 ! alloc {
+  let mut s: String = string_from("x");
+  put_tag(inout s, "ab");
+  put_tag(inout s, "cdef");
+  return len(s);
+}

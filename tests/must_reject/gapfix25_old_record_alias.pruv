@@ -1,0 +1,3 @@
+// GAPFIX-25 confirm: old of a field through a local alias of an inout record (String field)
+struct D { t: String }
+fn f(inout d: D) -> () { let x = inout d; assert len(old(x.t)) == len(x.t); }

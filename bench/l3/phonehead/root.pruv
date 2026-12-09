@@ -121,241 +121,225 @@ fn hex_digit(v: u8) -> i64
 }
 
 // Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
-fn push_escaped(take out: String, text: str) -> String ! alloc
+fn push_escaped(inout out: String, text: str) -> () ! alloc
     requires len(out) + 6 * len(text) + 8 <= 1099511627776
-    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+    ensures len(out) >= len(old(out)) + len(text) && len(out) <= len(old(out)) + 6 * len(text)
 {
-    let mut s: String = move out;
     let mut run: i64 = 0;
     let mut k: i64 = 0;
     while k < len(text)
         invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
-        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        invariant len(out) >= len(old(out)) + run && len(out) <= len(old(out)) + 6 * run
         decreases len(text) - k
     {
         let c: u8 = u8(text[k]);
         if c < 32 || c == 34 || c == 92 {
-            s = string_push_str(move s, subview(text, run, k));
-            if c == 34 { s = string_push_str(move s, "\\\""); }
-            else if c == 92 { s = string_push_str(move s, "\\\\"); }
-            else if c == 8 { s = string_push_str(move s, "\\b"); }
-            else if c == 9 { s = string_push_str(move s, "\\t"); }
-            else if c == 10 { s = string_push_str(move s, "\\n"); }
-            else if c == 12 { s = string_push_str(move s, "\\f"); }
-            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            out = string_push_str(move out, subview(text, run, k));
+            if c == 34 { out = string_push_str(move out, "\\\""); }
+            else if c == 92 { out = string_push_str(move out, "\\\\"); }
+            else if c == 8 { out = string_push_str(move out, "\\b"); }
+            else if c == 9 { out = string_push_str(move out, "\\t"); }
+            else if c == 10 { out = string_push_str(move out, "\\n"); }
+            else if c == 12 { out = string_push_str(move out, "\\f"); }
+            else if c == 13 { out = string_push_str(move out, "\\r"); }
             else {
-                s = string_push_str(move s, "\\u00");
-                s = string_push_char(move s, hex_digit(c / 16));
-                s = string_push_char(move s, hex_digit(c % 16));
+                out = string_push_str(move out, "\\u00");
+                out = string_push_char(move out, hex_digit(c / 16));
+                out = string_push_char(move out, hex_digit(c % 16));
             }
             run = k + 1;
         }
         k = k + 1;
     }
-    s = string_push_str(move s, subview(text, run, len(text)));
-    return move s;
+    out = string_push_str(move out, subview(text, run, len(text)));
 }
 
 // Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
-fn lit(take out: String, s: str) -> String ! alloc
+fn lit(inout out: String, s: str) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
-  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
+  ensures len(old(out)) + len(s) <= 549755813888 ==> len(out) == len(old(out)) + len(s)
 {
-  let mut o: String = move out;
-  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
-  return move o;
+  if len(out) + len(s) <= 549755813888 { out = string_push_str(move out, s); }
 }
 
 // A JSON string value: quotes and the JSON.stringify body.
-fn text_val(take out: String, v: str) -> String ! alloc
+fn text_val(inout out: String, v: str) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
-  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
+  ensures len(old(out)) + 6 * len(v) + 8 <= 549755813888 ==> len(out) >= len(old(out)) + len(v) + 2
 {
-  let mut o: String = move out;
-  if len(o) + 6 * len(v) + 8 <= 549755813888 {
-    o = string_push_str(move o, "\"");
-    o = push_escaped(move o, v);
-    o = string_push_str(move o, "\"");
+  if len(out) + 6 * len(v) + 8 <= 549755813888 {
+    out = string_push_str(move out, "\"");
+    push_escaped(inout out, v);
+    out = string_push_str(move out, "\"");
   }
-  return move o;
 }
 
 // Decimal digits of a count.
-fn uint_val(take out: String, n: usize) -> String ! alloc
+fn uint_val(inout out: String, n: usize) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
-  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
-  return move o;
+  if len(out) + 20 <= 549755813888 && n <= 9223372036854775807 { out = string_push_int(move out, i64(n)); }
 }
 
 // put: the key only when the value is there (undefined / null are None).
 
 // put: the key only when the value is there (undefined / null are None).
-fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+fn put(inout out: String, key: str, v: Option<String>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if let Some(t) = v {
-    o = lit(move o, key);
-    o = text_val(move o, t);
+    lit(inout out, key);
+    text_val(inout out, t);
   }
-  return move o;
 }
 
 // A JSON boolean value.
-fn bool_val(take out: String, b: bool) -> String ! alloc
+fn bool_val(inout out: String, b: bool) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  if b { return lit(move out, "true"); }
-  return lit(move out, "false");
+  if b { lit(inout out, "true"); return; }
+  lit(inout out, "false"); return;
 }
 
 // The key and a text value, or the key and `null`.
-fn put_or_null(take out: String, key: str, v: Option<String>) -> String ! alloc
+fn put_or_null(inout out: String, key: str, v: Option<String>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, key);
+  lit(inout out, key);
   match v {
-    Some(t) => { o = text_val(move o, t); },
-    None => { o = lit(move o, "null"); },
+    Some(t) => { text_val(inout out, t); },
+    None => { lit(inout out, "null"); },
   }
-  return move o;
 }
 
 // One RWireText arg: the name, a colon and the string or the number text.
-fn push_row_arg(take out: String, a: RWireArg) -> String ! alloc
+fn push_row_arg(inout out: String, a: RWireArg) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = text_val(move o, a.name);
-  o = lit(move o, ":");
+  text_val(inout out, a.name);
+  lit(inout out, ":");
   match a.value {
-    RArgVal::Str(t) => { o = text_val(move o, t); },
-    RArgVal::Num(t) => { o = lit(move o, t); },
+    RArgVal::Str(t) => { text_val(inout out, t); },
+    RArgVal::Num(t) => { lit(inout out, t); },
   }
-  return move o;
 }
 
 // putI18n(target, outKey, source, field): `key` is `,"<outKey>I18n":`.
-fn put_row_i18n(take out: String, key: str, v: Option<RWireText>) -> String ! alloc
+fn put_row_i18n(inout out: String, key: str, v: Option<RWireText>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  let Some(w) = v else { return move o; };
-  o = lit(move o, key);
-  o = lit(move o, "{\"key\":");
-  o = text_val(move o, w.key);
+  let Some(w) = v else { return; };
+  lit(inout out, key);
+  lit(inout out, "{\"key\":");
+  text_val(inout out, w.key);
   if w.has_args {
-    o = lit(move o, ",\"args\":{");
+    lit(inout out, ",\"args\":{");
     for i in 0..len(w.args)
-      invariant len(o) >= len(out) && len(o) <= 549755813888
+      invariant len(out) >= len(old(out)) && len(out) <= 549755813888
     {
-      if i > 0 { o = lit(move o, ","); }
-      o = push_row_arg(move o, vec_get::<RWireArg>(w.args, i));
+      if i > 0 { lit(inout out, ","); }
+      push_row_arg(inout out, vec_get::<RWireArg>(w.args, i));
     }
-    o = lit(move o, "}");
+    lit(inout out, "}");
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
 // ROW_STATUS (64-67) and statusText (177-180): a waiting-approval row that is `asking` says it waits for a question.
-fn push_row_status(take out: String, s: Status, asking: bool) -> String ! alloc
+fn push_row_status(inout out: String, s: Status, asking: bool) -> () ! alloc
   requires len(out) <= 1000000
-  ensures len(result) >= len(out) && len(result) <= len(out) + 24
+  ensures len(out) >= len(old(out)) && len(out) <= len(old(out)) + 24
 {
   match s {
-    Status::Idle => { return lit(move out, "쉬는 중"); },
-    Status::Running => { return lit(move out, "답하는 중"); },
+    Status::Idle => { lit(inout out, "쉬는 중"); return; },
+    Status::Running => { lit(inout out, "답하는 중"); return; },
     Status::WaitingApproval => {
-      if asking { return lit(move out, "질문 기다리는 중"); }
-      return lit(move out, "승인 기다리는 중");
+      if asking { lit(inout out, "질문 기다리는 중"); return; }
+      lit(inout out, "승인 기다리는 중"); return;
     },
-    Status::Stopping => { return lit(move out, "멈추는 중"); },
-    Status::Completed => { return lit(move out, "끝남"); },
-    Status::Failed => { return lit(move out, "실패"); },
-    Status::Interrupted => { return lit(move out, "중단됨"); },
-    Status::Unknown => { return lit(move out, "결과 불명"); },
+    Status::Stopping => { lit(inout out, "멈추는 중"); return; },
+    Status::Completed => { lit(inout out, "끝남"); return; },
+    Status::Failed => { lit(inout out, "실패"); return; },
+    Status::Interrupted => { lit(inout out, "중단됨"); return; },
+    Status::Unknown => { lit(inout out, "결과 불명"); return; },
   }
 }
 
-fn push_status_name(take out: String, s: Status) -> String ! alloc
+fn push_status_name(inout out: String, s: Status) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match s {
-    Status::Idle => { return lit(move out, "idle"); },
-    Status::Running => { return lit(move out, "running"); },
-    Status::WaitingApproval => { return lit(move out, "waiting-approval"); },
-    Status::Stopping => { return lit(move out, "stopping"); },
-    Status::Completed => { return lit(move out, "completed"); },
-    Status::Failed => { return lit(move out, "failed"); },
-    Status::Interrupted => { return lit(move out, "interrupted"); },
-    Status::Unknown => { return lit(move out, "unknown"); },
+    Status::Idle => { lit(inout out, "idle"); return; },
+    Status::Running => { lit(inout out, "running"); return; },
+    Status::WaitingApproval => { lit(inout out, "waiting-approval"); return; },
+    Status::Stopping => { lit(inout out, "stopping"); return; },
+    Status::Completed => { lit(inout out, "completed"); return; },
+    Status::Failed => { lit(inout out, "failed"); return; },
+    Status::Interrupted => { lit(inout out, "interrupted"); return; },
+    Status::Unknown => { lit(inout out, "unknown"); return; },
   }
 }
 
-fn push_mark_kind(take out: String, k: MarkKind) -> String ! alloc
+fn push_mark_kind(inout out: String, k: MarkKind) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match k {
-    MarkKind::Same => { return lit(move out, "same"); },
-    MarkKind::New => { return lit(move out, "new"); },
+    MarkKind::Same => { lit(inout out, "same"); return; },
+    MarkKind::New => { lit(inout out, "new"); return; },
   }
 }
 
-fn push_preview_kind(take out: String, k: PreviewKind) -> String ! alloc
+fn push_preview_kind(inout out: String, k: PreviewKind) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match k {
-    PreviewKind::Reply => { return lit(move out, "reply"); },
-    PreviewKind::Approval => { return lit(move out, "approval"); },
-    PreviewKind::Question => { return lit(move out, "question"); },
-    PreviewKind::Sub => { return lit(move out, "sub"); },
-    PreviewKind::Tool => { return lit(move out, "tool"); },
-    PreviewKind::Progress => { return lit(move out, "progress"); },
-    PreviewKind::Working => { return lit(move out, "working"); },
-    PreviewKind::Failed => { return lit(move out, "failed"); },
-    PreviewKind::Stopping => { return lit(move out, "stopping"); },
-    PreviewKind::Interrupted => { return lit(move out, "interrupted"); },
-    PreviewKind::Unknown => { return lit(move out, "unknown"); },
-    PreviewKind::Prompt => { return lit(move out, "prompt"); },
+    PreviewKind::Reply => { lit(inout out, "reply"); return; },
+    PreviewKind::Approval => { lit(inout out, "approval"); return; },
+    PreviewKind::Question => { lit(inout out, "question"); return; },
+    PreviewKind::Sub => { lit(inout out, "sub"); return; },
+    PreviewKind::Tool => { lit(inout out, "tool"); return; },
+    PreviewKind::Progress => { lit(inout out, "progress"); return; },
+    PreviewKind::Working => { lit(inout out, "working"); return; },
+    PreviewKind::Failed => { lit(inout out, "failed"); return; },
+    PreviewKind::Stopping => { lit(inout out, "stopping"); return; },
+    PreviewKind::Interrupted => { lit(inout out, "interrupted"); return; },
+    PreviewKind::Unknown => { lit(inout out, "unknown"); return; },
+    PreviewKind::Prompt => { lit(inout out, "prompt"); return; },
   }
 }
 
-fn push_approval(take out: String, a: Approval) -> String ! alloc
+fn push_approval(inout out: String, a: Approval) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match a {
-    Approval::Ask => { return lit(move out, "ask"); },
-    Approval::Workspace => { return lit(move out, "workspace"); },
-    Approval::Full => { return lit(move out, "full"); },
+    Approval::Ask => { lit(inout out, "ask"); return; },
+    Approval::Workspace => { lit(inout out, "workspace"); return; },
+    Approval::Full => { lit(inout out, "full"); return; },
   }
 }
 
-fn push_term_state(take out: String, s: TermState) -> String ! alloc
+fn push_term_state(inout out: String, s: TermState) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match s {
-    TermState::Working => { return lit(move out, "working"); },
-    TermState::Waiting => { return lit(move out, "waiting"); },
-    TermState::Asking => { return lit(move out, "asking"); },
-    TermState::Ended => { return lit(move out, "ended"); },
+    TermState::Working => { lit(inout out, "working"); return; },
+    TermState::Waiting => { lit(inout out, "waiting"); return; },
+    TermState::Asking => { lit(inout out, "asking"); return; },
+    TermState::Ended => { lit(inout out, "ended"); return; },
   }
 }
 
@@ -365,180 +349,172 @@ fn summary_text(title: str, s: Status, asking: bool) -> String ! alloc
   if len(title) > 999000 { return string_new(); }
   let mut line: String = string_from(title);
   line = string_push_str(move line, " · ");
-  line = push_row_status(move line, s, asking);
+  push_row_status(inout line, s, asking);
   return cut(line, 200);
 }
 
 // scheduleMarks (a ScheduleMark per member: nextAt when not undefined, paused when truthy).
-fn push_marks(take out: String, marks: Vec<Mark>) -> String ! alloc
+fn push_marks(inout out: String, marks: Vec<Mark>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"scheduleMarks\":[");
+  lit(inout out, ",\"scheduleMarks\":[");
   for i in 0..len(marks)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = lit(move o, "{\"id\":");
-    o = text_val(move o, vec_get::<Mark>(marks, i).id);
-    o = lit(move o, ",\"name\":");
-    o = text_val(move o, vec_get::<Mark>(marks, i).name);
-    o = lit(move o, ",\"kind\":\"");
-    o = push_mark_kind(move o, vec_get::<Mark>(marks, i).kind);
-    o = lit(move o, "\"");
-    o = put(move o, ",\"nextAt\":", vec_get::<Mark>(marks, i).next_at);
-    if vec_get::<Mark>(marks, i).paused { o = lit(move o, ",\"paused\":true"); }
-    o = lit(move o, "}");
+    if i > 0 { lit(inout out, ","); }
+    lit(inout out, "{\"id\":");
+    text_val(inout out, vec_get::<Mark>(marks, i).id);
+    lit(inout out, ",\"name\":");
+    text_val(inout out, vec_get::<Mark>(marks, i).name);
+    lit(inout out, ",\"kind\":\"");
+    push_mark_kind(inout out, vec_get::<Mark>(marks, i).kind);
+    lit(inout out, "\"");
+    put(inout out, ",\"nextAt\":", vec_get::<Mark>(marks, i).next_at);
+    if vec_get::<Mark>(marks, i).paused { lit(inout out, ",\"paused\":true"); }
+    lit(inout out, "}");
   }
-  o = lit(move o, "]");
-  return move o;
+  lit(inout out, "]");
 }
 
 // worktree: absent -> null, null origin -> {"projectId":null}, id -> {"projectId", "projectName"?}.
-fn push_worktree(take out: String, origin: Origin, name: Option<String>) -> String ! alloc
+fn push_worktree(inout out: String, origin: Origin, name: Option<String>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"worktree\":");
+  lit(inout out, ",\"worktree\":");
   match origin {
-    Origin::NotWorktree => { o = lit(move o, "null"); },
-    Origin::Unregistered => { o = lit(move o, "{\"projectId\":null}"); },
+    Origin::NotWorktree => { lit(inout out, "null"); },
+    Origin::Unregistered => { lit(inout out, "{\"projectId\":null}"); },
     Origin::Project(id) => {
-      o = lit(move o, "{\"projectId\":");
-      o = text_val(move o, id);
-      o = put(move o, ",\"projectName\":", name);
-      o = lit(move o, "}");
+      lit(inout out, "{\"projectId\":");
+      text_val(inout out, id);
+      put(inout out, ",\"projectName\":", name);
+      lit(inout out, "}");
     },
   }
-  return move o;
 }
 
 // projectId / projectName: a non-empty id that is listed (or when no list arrived yet) is written; otherwise `cleared` writes both as null.
-fn push_project(take out: String, id: Option<String>, listed: Listed, cleared: bool) -> String ! alloc
+fn push_project(inout out: String, id: Option<String>, listed: Listed, cleared: bool) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   let mut written: bool = false;
   if let Some(p) = id {
     if len(p) > 0 {
       match listed {
         Listed::NoNames => {
-          o = lit(move o, ",\"projectId\":");
-          o = text_val(move o, p);
+          lit(inout out, ",\"projectId\":");
+          text_val(inout out, p);
           written = true;
         },
         Listed::Missing => {},
         Listed::Known(name) => {
-          o = lit(move o, ",\"projectId\":");
-          o = text_val(move o, p);
-          o = lit(move o, ",\"projectName\":");
-          o = text_val(move o, name);
+          lit(inout out, ",\"projectId\":");
+          text_val(inout out, p);
+          lit(inout out, ",\"projectName\":");
+          text_val(inout out, name);
           written = true;
         },
       }
     }
   }
-  if !written && cleared { o = lit(move o, ",\"projectId\":null,\"projectName\":null"); }
-  return move o;
+  if !written && cleared { lit(inout out, ",\"projectId\":null,\"projectName\":null"); }
 }
 
 
 // One list row (6.2): the `JSON.stringify` text of the Lair `rowOf` object.
-fn push_row(take buf: String, row: ref Row, rev: ref Rev, cleared: bool, created: str) -> String ! alloc
+fn push_row(inout buf: String, row: ref Row, rev: ref Rev, cleared: bool, created: str) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut o: String = move buf;
-  o = lit(move o, "\"id\":");
-  o = text_val(move o, row.id);
-  o = lit(move o, ",\"title\":");
-  o = text_val(move o, row.title);
-  o = lit(move o, ",\"pinned\":");
-  o = bool_val(move o, row.pinned);
-  o = lit(move o, ",\"projectPath\":");
-  o = text_val(move o, row.project_path);
-  o = lit(move o, ",\"model\":");
-  o = text_val(move o, row.model);
-  o = lit(move o, ",\"updatedAt\":");
-  o = text_val(move o, row.updated_at);
-  o = lit(move o, ",\"status\":\"");
-  o = push_status_name(move o, row.status);
-  o = lit(move o, "\",\"unread\":");
-  o = bool_val(move o, row.unread);
-  o = lit(move o, ",\"queued\":");
-  o = uint_val(move o, row.queued);
-  o = lit(move o, ",\"held\":");
-  o = uint_val(move o, row.held);
-  o = lit(move o, ",\"compacting\":");
-  o = bool_val(move o, row.compacting);
-  o = lit(move o, ",\"summarizing\":");
-  o = bool_val(move o, row.summarizing);
-  o = lit(move o, ",\"asking\":");
-  o = bool_val(move o, row.asking);
-  o = lit(move o, ",\"delegating\":");
-  o = uint_val(move o, row.delegating);
-  o = lit(move o, ",\"preview\":");
-  o = text_val(move o, row.preview);
-  o = lit(move o, ",\"rev\":{\"epoch\":");
-  o = text_val(move o, rev.epoch);
-  o = lit(move o, ",\"n\":");
-  o = uint_val(move o, rev.n);
-  o = lit(move o, "},\"summary\":");
+  lit(inout buf, "\"id\":");
+  text_val(inout buf, row.id);
+  lit(inout buf, ",\"title\":");
+  text_val(inout buf, row.title);
+  lit(inout buf, ",\"pinned\":");
+  bool_val(inout buf, row.pinned);
+  lit(inout buf, ",\"projectPath\":");
+  text_val(inout buf, row.project_path);
+  lit(inout buf, ",\"model\":");
+  text_val(inout buf, row.model);
+  lit(inout buf, ",\"updatedAt\":");
+  text_val(inout buf, row.updated_at);
+  lit(inout buf, ",\"status\":\"");
+  push_status_name(inout buf, row.status);
+  lit(inout buf, "\",\"unread\":");
+  bool_val(inout buf, row.unread);
+  lit(inout buf, ",\"queued\":");
+  uint_val(inout buf, row.queued);
+  lit(inout buf, ",\"held\":");
+  uint_val(inout buf, row.held);
+  lit(inout buf, ",\"compacting\":");
+  bool_val(inout buf, row.compacting);
+  lit(inout buf, ",\"summarizing\":");
+  bool_val(inout buf, row.summarizing);
+  lit(inout buf, ",\"asking\":");
+  bool_val(inout buf, row.asking);
+  lit(inout buf, ",\"delegating\":");
+  uint_val(inout buf, row.delegating);
+  lit(inout buf, ",\"preview\":");
+  text_val(inout buf, row.preview);
+  lit(inout buf, ",\"rev\":{\"epoch\":");
+  text_val(inout buf, rev.epoch);
+  lit(inout buf, ",\"n\":");
+  uint_val(inout buf, rev.n);
+  lit(inout buf, "},\"summary\":");
   let summary: String = summary_text(row.title, row.status, row.asking);
-  o = text_val(move o, summary);
-  o = put(move o, ",\"folderId\":", row.folder_id);
-  o = put_or_null(move o, ",\"tagId\":", row.tag_id);
-  o = put_or_null(move o, ",\"parentId\":", row.parent_id);
-  o = lit(move o, ",\"openQuestion\":");
-  o = bool_val(move o, row.open_question);
-  o = lit(move o, ",\"browserWait\":");
-  o = bool_val(move o, row.browser_wait);
-  o = lit(move o, ",\"commentCount\":");
-  o = uint_val(move o, row.comment_count);
-  o = put_or_null(move o, ",\"syncForeign\":", row.sync_foreign);
-  o = lit(move o, ",\"delegatingCommands\":");
-  o = uint_val(move o, row.delegating_commands);
-  o = put_or_null(move o, ",\"chatFolderPath\":", row.chat_folder_path);
-  o = push_marks(move o, row.marks);
-  o = lit(move o, ",\"runAs\":");
+  text_val(inout buf, summary);
+  put(inout buf, ",\"folderId\":", row.folder_id);
+  put_or_null(inout buf, ",\"tagId\":", row.tag_id);
+  put_or_null(inout buf, ",\"parentId\":", row.parent_id);
+  lit(inout buf, ",\"openQuestion\":");
+  bool_val(inout buf, row.open_question);
+  lit(inout buf, ",\"browserWait\":");
+  bool_val(inout buf, row.browser_wait);
+  lit(inout buf, ",\"commentCount\":");
+  uint_val(inout buf, row.comment_count);
+  put_or_null(inout buf, ",\"syncForeign\":", row.sync_foreign);
+  lit(inout buf, ",\"delegatingCommands\":");
+  uint_val(inout buf, row.delegating_commands);
+  put_or_null(inout buf, ",\"chatFolderPath\":", row.chat_folder_path);
+  push_marks(inout buf, row.marks);
+  lit(inout buf, ",\"runAs\":");
   match row.run_as {
     Some(r) => {
-      o = lit(move o, "{\"personId\":");
-      o = text_val(move o, r.person_id);
-      o = lit(move o, ",\"name\":");
-      o = text_val(move o, r.name);
-      o = lit(move o, "}");
+      lit(inout buf, "{\"personId\":");
+      text_val(inout buf, r.person_id);
+      lit(inout buf, ",\"name\":");
+      text_val(inout buf, r.name);
+      lit(inout buf, "}");
     },
-    None => { o = lit(move o, "null"); },
+    None => { lit(inout buf, "null"); },
   }
-  o = put_or_null(move o, ",\"branchRootId\":", row.branch_root);
-  o = push_worktree(move o, row.origin, row.origin_name);
-  o = push_project(move o, row.project_id, row.project, cleared);
-  o = put(move o, ",\"engine\":", row.engine);
-  o = put(move o, ",\"account\":", row.account);
+  put_or_null(inout buf, ",\"branchRootId\":", row.branch_root);
+  push_worktree(inout buf, row.origin, row.origin_name);
+  push_project(inout buf, row.project_id, row.project, cleared);
+  put(inout buf, ",\"engine\":", row.engine);
+  put(inout buf, ",\"account\":", row.account);
   if let Some(own) = row.created_at {
-    o = lit(move o, ",\"createdAt\":");
-    o = text_val(move o, created);
+    lit(inout buf, ",\"createdAt\":");
+    text_val(inout buf, created);
   }
-  o = put(move o, ",\"workingSince\":", row.working_since);
+  put(inout buf, ",\"workingSince\":", row.working_since);
   if let Some(k) = row.preview_kind {
-    o = lit(move o, ",\"previewKind\":\"");
-    o = push_preview_kind(move o, k);
-    o = lit(move o, "\"");
+    lit(inout buf, ",\"previewKind\":\"");
+    push_preview_kind(inout buf, k);
+    lit(inout buf, "\"");
   }
-  o = put_row_i18n(move o, ",\"previewI18n\":", row.preview_i18n);
+  put_row_i18n(inout buf, ",\"previewI18n\":", row.preview_i18n);
   if let Some(a) = row.approval {
-    o = lit(move o, ",\"approval\":\"");
-    o = push_approval(move o, a);
-    o = lit(move o, "\"");
+    lit(inout buf, ",\"approval\":\"");
+    push_approval(inout buf, a);
+    lit(inout buf, "\"");
   }
-  o = put_or_null(move o, ",\"effort\":", row.effort);
-  o = put(move o, ",\"lockedReason\":", row.locked_reason);
-  if let Some(reason) = row.locked_reason { o = put_row_i18n(move o, ",\"lockedReasonI18n\":", row.locked_reason_i18n); }
-  return move o;
+  put_or_null(inout buf, ",\"effort\":", row.effort);
+  put(inout buf, ",\"lockedReason\":", row.locked_reason);
+  if let Some(reason) = row.locked_reason { put_row_i18n(inout buf, ",\"lockedReasonI18n\":", row.locked_reason_i18n); }
 }
 
 // ---- copied from bench/l3/phonequeue ----
@@ -822,60 +798,50 @@ pub fn wait_kind(prep: bool, children: bool, engine_update: bool, admin: bool) -
 
 // ---------------------------------------------------------------- copied from jsonkeep (LMAP-VP)
 
-fn int_val(take out: String, n: i64) -> String ! alloc
+fn int_val(inout out: String, n: i64) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  if len(o) + 20 <= 549755813888 { o = string_push_int(move o, n); }
-  return move o;
+  if len(out) + 20 <= 549755813888 { out = string_push_int(move out, n); }
 }
 
-fn put_int(take out: String, key: str, v: Option<i64>) -> String ! alloc
+fn put_int(inout out: String, key: str, v: Option<i64>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if let Some(n) = v {
-    o = lit(move o, key);
-    o = int_val(move o, n);
+    lit(inout out, key);
+    int_val(inout out, n);
   }
-  return move o;
 }
 
-fn put_bool(take out: String, key: str, v: Option<bool>) -> String ! alloc
+fn put_bool(inout out: String, key: str, v: Option<bool>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if let Some(b) = v {
-    o = lit(move o, key);
-    if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
+    lit(inout out, key);
+    if b { lit(inout out, "true"); } else { lit(inout out, "false"); }
   }
-  return move o;
 }
 
 // Summary builder: a push that would pass 1e6 bytes (the domain of `cut`) is dropped (out of the judged range).
-fn spush(take s: String, t: str) -> String ! alloc
+fn spush(inout s: String, t: str) -> () ! alloc
   requires len(s) <= 1000000
-  ensures len(result) >= len(s) && len(result) <= 1000000
+  ensures len(s) >= len(old(s)) && len(s) <= 1000000
 {
-  let mut o: String = move s;
-  if len(o) + len(t) <= 1000000 { o = string_push_str(move o, t); }
-  return move o;
+  if len(s) + len(t) <= 1000000 { s = string_push_str(move s, t); }
 }
 
 // firstLine(t, max) pushed to a summary; a `t` past the domain of `first_line` (1e6 bytes) pushes nothing.
-fn push_first(take s: String, t: str, max: usize) -> String ! alloc
+fn push_first(inout s: String, t: str, max: usize) -> () ! alloc
   requires len(s) <= 1000000 && 1 <= max && max <= 1000000
-  ensures len(result) >= len(s) && len(result) <= 1000000
+  ensures len(s) >= len(old(s)) && len(s) <= 1000000
 {
-  let mut o: String = move s;
   if len(t) <= 1000000 {
     let line: String = first_line(t, max);
-    o = spush(move o, line);
+    spush(inout s, line);
   }
-  return move o;
 }
 
 // ---------------------------------------------------------------- isWireText / putI18n
@@ -902,162 +868,144 @@ fn is_wire_text(w: WireText) -> bool
   return true;
 }
 
-fn push_arg(take out: String, a: WireArg) -> String ! alloc
+fn push_arg(inout out: String, a: WireArg) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = text_val(move o, a.name);
-  o = lit(move o, ":");
+  text_val(inout out, a.name);
+  lit(inout out, ":");
   match a.value {
-    ArgVal::Str(t) => { o = text_val(move o, t); },
-    ArgVal::Num(t) => { o = lit(move o, t); },
+    ArgVal::Str(t) => { text_val(inout out, t); },
+    ArgVal::Num(t) => { lit(inout out, t); },
     ArgVal::Other => {},
   }
-  return move o;
 }
 
 // putI18n(target, outKey, source, field) without scrubbing: `key` is `,"<outKey>I18n":`.
-fn put_i18n(take out: String, key: str, v: Option<WireText>) -> String ! alloc
+fn put_i18n(inout out: String, key: str, v: Option<WireText>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  let Some(w) = v else { return move o; };
-  if !is_wire_text(w) { return move o; }
-  o = lit(move o, key);
-  o = lit(move o, "{\"key\":");
-  o = text_val(move o, w.key);
+  let Some(w) = v else { return; };
+  if !is_wire_text(w) { return; }
+  lit(inout out, key);
+  lit(inout out, "{\"key\":");
+  text_val(inout out, w.key);
   if w.has_args {
-    o = lit(move o, ",\"args\":{");
+    lit(inout out, ",\"args\":{");
     for i in 0..len(w.args)
-      invariant len(o) >= len(out) && len(o) <= 549755813888
+      invariant len(out) >= len(old(out)) && len(out) <= 549755813888
     {
-      if i > 0 { o = lit(move o, ","); }
-      o = push_arg(move o, vec_get::<WireArg>(w.args, i));
+      if i > 0 { lit(inout out, ","); }
+      push_arg(inout out, vec_get::<WireArg>(w.args, i));
     }
-    o = lit(move o, "}");
+    lit(inout out, "}");
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
 // ---------------------------------------------------------------- attachmentOf
 
-fn push_mode(take out: String, m: AttMode) -> String ! alloc
+fn push_mode(inout out: String, m: AttMode) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match m {
-    AttMode::Reference => { o = lit(move o, "reference"); },
-    AttMode::Copy => { o = lit(move o, "copy"); },
+    AttMode::Reference => { lit(inout out, "reference"); },
+    AttMode::Copy => { lit(inout out, "copy"); },
   }
-  return move o;
 }
 
-fn push_scene_kind(take out: String, k: SceneKind) -> String ! alloc
+fn push_scene_kind(inout out: String, k: SceneKind) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match k {
-    SceneKind::Start => { o = lit(move o, "start"); },
-    SceneKind::Change => { o = lit(move o, "change"); },
-    SceneKind::Interval => { o = lit(move o, "interval"); },
-    SceneKind::End => { o = lit(move o, "end"); },
+    SceneKind::Start => { lit(inout out, "start"); },
+    SceneKind::Change => { lit(inout out, "change"); },
+    SceneKind::Interval => { lit(inout out, "interval"); },
+    SceneKind::End => { lit(inout out, "end"); },
   }
-  return move o;
 }
 
 // An option of a record is read through a parameter: a borrowed record's Option<record> field cannot be matched (LMAPVZ-G1).
-fn push_scene(take out: String, v: Option<Scene>) -> String ! alloc
+fn push_scene(inout out: String, v: Option<Scene>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  let Some(sc) = v else { return move o; };
-  o = lit(move o, ",\"scene\":{\"clipId\":");
-  o = text_val(move o, sc.clip_id);
-  o = lit(move o, ",\"ms\":");
-  o = int_val(move o, sc.ms);
-  o = lit(move o, ",\"kind\":\"");
-  o = push_scene_kind(move o, sc.kind);
-  o = lit(move o, "\",\"durationMs\":");
-  o = int_val(move o, sc.duration_ms);
-  o = lit(move o, "}");
-  return move o;
+  let Some(sc) = v else { return; };
+  lit(inout out, ",\"scene\":{\"clipId\":");
+  text_val(inout out, sc.clip_id);
+  lit(inout out, ",\"ms\":");
+  int_val(inout out, sc.ms);
+  lit(inout out, ",\"kind\":\"");
+  push_scene_kind(inout out, sc.kind);
+  lit(inout out, "\",\"durationMs\":");
+  int_val(inout out, sc.duration_ms);
+  lit(inout out, "}");
 }
 
-fn push_attachment(take out: String, a: Attachment) -> String ! alloc
+fn push_attachment(inout out: String, a: Attachment) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
-  ensures len(out) + 6 * len(a.id) + 14 <= 549755813888 ==> len(result) >= len(out) + len(a.id) + 8
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
+  ensures len(old(out)) + 6 * len(a.id) + 14 <= 549755813888 ==> len(out) >= len(old(out)) + len(a.id) + 8
 {
-  let mut o: String = move out;
-  o = lit(move o, "{\"id\":");
-  o = text_val(move o, a.id);
-  o = lit(move o, ",\"name\":");
-  o = text_val(move o, a.name);
-  o = lit(move o, ",\"path\":");
-  o = text_val(move o, a.path);
-  o = lit(move o, ",\"size\":");
-  o = int_val(move o, a.size);
-  o = lit(move o, ",\"mode\":\"");
-  o = push_mode(move o, a.mode);
-  o = lit(move o, "\",\"createdAt\":");
-  o = text_val(move o, a.created_at);
-  o = push_scene(move o, a.scene);
-  o = put_int(move o, ",\"durationMs\":", a.duration_ms);
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "{\"id\":");
+  text_val(inout out, a.id);
+  lit(inout out, ",\"name\":");
+  text_val(inout out, a.name);
+  lit(inout out, ",\"path\":");
+  text_val(inout out, a.path);
+  lit(inout out, ",\"size\":");
+  int_val(inout out, a.size);
+  lit(inout out, ",\"mode\":\"");
+  push_mode(inout out, a.mode);
+  lit(inout out, "\",\"createdAt\":");
+  text_val(inout out, a.created_at);
+  push_scene(inout out, a.scene);
+  put_int(inout out, ",\"durationMs\":", a.duration_ms);
+  lit(inout out, "}");
 }
 
 
 // ---------------------------------------------------------------- queueOf
 
 // TASK_WAIT_WORD and the other words of waitKindOf.
-fn push_wait_word(take s: String, k: WaitKind) -> String ! alloc
+fn push_wait_word(inout s: String, k: WaitKind) -> () ! alloc
   requires len(s) <= 1000000
-  ensures len(result) >= len(s) && len(result) <= 1000000
+  ensures len(s) >= len(old(s)) && len(s) <= 1000000
 {
-  let mut o: String = move s;
   match k {
-    WaitKind::Prep => { o = spush(move o, "준비 대기"); },
-    WaitKind::Children => { o = spush(move o, "작업 대기"); },
-    WaitKind::EngineUpdate => { o = spush(move o, "작업 대기"); },
-    WaitKind::Admin => { o = spush(move o, "작업 대기"); },
-    WaitKind::Folder => { o = spush(move o, "폴더 대기"); },
+    WaitKind::Prep => { spush(inout s, "준비 대기"); },
+    WaitKind::Children => { spush(inout s, "작업 대기"); },
+    WaitKind::EngineUpdate => { spush(inout s, "작업 대기"); },
+    WaitKind::Admin => { spush(inout s, "작업 대기"); },
+    WaitKind::Folder => { spush(inout s, "폴더 대기"); },
   }
-  return move o;
 }
 
-fn push_kind_name(take out: String, k: WaitKind) -> String ! alloc
+fn push_kind_name(inout out: String, k: WaitKind) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match k {
-    WaitKind::Folder => { o = lit(move o, "folder"); },
-    WaitKind::Prep => { o = lit(move o, "prep"); },
-    WaitKind::Admin => { o = lit(move o, "admin"); },
-    WaitKind::EngineUpdate => { o = lit(move o, "engine-update"); },
-    WaitKind::Children => { o = lit(move o, "children"); },
+    WaitKind::Folder => { lit(inout out, "folder"); },
+    WaitKind::Prep => { lit(inout out, "prep"); },
+    WaitKind::Admin => { lit(inout out, "admin"); },
+    WaitKind::EngineUpdate => { lit(inout out, "engine-update"); },
+    WaitKind::Children => { lit(inout out, "children"); },
   }
-  return move o;
 }
 
-fn push_qstate(take out: String, st: QState) -> String ! alloc
+fn push_qstate(inout out: String, st: QState) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match st {
-    QState::Pending => { o = lit(move o, "pending"); },
-    QState::Held => { o = lit(move o, "held"); },
-    QState::Waiting => { o = lit(move o, "waiting"); },
+    QState::Pending => { lit(inout out, "pending"); },
+    QState::Held => { lit(inout out, "held"); },
+    QState::Waiting => { lit(inout out, "waiting"); },
   }
-  return move o;
 }
 
 // waitKindOf(waitingFor).kind; `admin` counts when it is a non-empty text.
@@ -1069,27 +1017,25 @@ fn kind_of(w: WaitingFor) -> WaitKind
 }
 
 // firstLine(stuck || title, 60).
-fn push_wait_line(take s: String, stuck: Option<String>, title: str) -> String ! alloc
+fn push_wait_line(inout s: String, stuck: Option<String>, title: str) -> () ! alloc
   requires len(s) <= 1000000
-  ensures len(result) >= len(s) && len(result) <= 1000000
+  ensures len(s) >= len(old(s)) && len(s) <= 1000000
 {
   if let Some(t) = stuck {
-    if len(t) > 0 { return push_first(move s, t, 60); }
+    if len(t) > 0 { push_first(inout s, t, 60); return; }
   }
-  return push_first(move s, title, 60);
+  push_first(inout s, title, 60); return;
 }
 
 // (wait?.word ?? '폴더 대기') + (waitingFor ? ': ' + firstLine(stuck || title, 60) : '').
-fn push_wait_text(take s: String, v: Option<WaitingFor>) -> String ! alloc
+fn push_wait_text(inout s: String, v: Option<WaitingFor>) -> () ! alloc
   requires len(s) <= 1000000
-  ensures len(result) >= len(s) && len(result) <= 1000000
+  ensures len(s) >= len(old(s)) && len(s) <= 1000000
 {
-  let mut o: String = move s;
-  let Some(w) = v else { return spush(move o, "폴더 대기"); };
-  o = push_wait_word(move o, kind_of(w));
-  o = spush(move o, ": ");
-  o = push_wait_line(move o, w.stuck, w.title);
-  return move o;
+  let Some(w) = v else { spush(inout s, "폴더 대기"); return; };
+  push_wait_word(inout s, kind_of(w));
+  spush(inout s, ": ");
+  push_wait_line(inout s, w.stuck, w.title);
 }
 
 // The `summary` template of queueOf before its cut.
@@ -1099,29 +1045,29 @@ fn queue_summary(item: Queued) -> String ! alloc
   let mut s: String = string_new();
   let delivery: bool = item.has_delivery && len(item.delivery) > 0;
   if delivery {
-    s = spush(move s, "위임 결과 전달 ");
+    spush(inout s, "위임 결과 전달 ");
     if len(s) + 20 <= 1000000 { s = string_push_int(move s, len(item.delivery)); }
-    s = spush(move s, "개");
+    spush(inout s, "개");
   } else {
-    s = spush(move s, "대기 요청: ");
+    spush(inout s, "대기 요청: ");
     let before: i64 = len(s);
-    s = push_first(move s, item.text, 150);
-    if len(s) == before { s = spush(move s, "(글 없음)"); }
+    push_first(inout s, item.text, 150);
+    if len(s) == before { spush(inout s, "(글 없음)"); }
   }
   match item.state {
     QState::Held => {
-      s = spush(move s, " · 멈춤");
+      spush(inout s, " · 멈춤");
       if let Some(h) = item.held_reason {
         if len(h) > 0 {
-          s = spush(move s, ": ");
-          s = push_first(move s, h, 60);
+          spush(inout s, ": ");
+          push_first(inout s, h, 60);
         }
       }
     },
     QState::Waiting => {
       if !delivery {
-        s = spush(move s, " · ");
-        s = push_wait_text(move s, item.waiting_for);
+        spush(inout s, " · ");
+        push_wait_text(inout s, item.waiting_for);
       }
     },
     QState::Pending => {},
@@ -1130,156 +1076,144 @@ fn queue_summary(item: Queued) -> String ! alloc
 }
 
 // waitingFor.id: admin || sessionId when that is not empty.
-fn push_wait_id(take out: String, w: WaitingFor) -> String ! alloc
+fn push_wait_id(inout out: String, w: WaitingFor) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if let Some(a) = w.admin {
     if len(a) > 0 {
-      o = lit(move o, ",\"id\":");
-      return text_val(move o, a);
+      lit(inout out, ",\"id\":");
+      text_val(inout out, a); return;
     }
   }
   if len(w.session_id) > 0 {
-    o = lit(move o, ",\"id\":");
-    o = text_val(move o, w.session_id);
+    lit(inout out, ",\"id\":");
+    text_val(inout out, w.session_id);
   }
-  return move o;
 }
 
 // The keys a waiting item with a waitingFor adds.
-fn push_wait(take out: String, v: Option<WaitingFor>) -> String ! alloc
+fn push_wait(inout out: String, v: Option<WaitingFor>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  let Some(w) = v else { return move o; };
+  let Some(w) = v else { return; };
   let kind: WaitKind = kind_of(w);
-  o = lit(move o, ",\"waitKind\":\"");
-  o = push_kind_name(move o, kind);
-  o = lit(move o, "\",\"waitingFor\":{\"kind\":\"");
-  o = push_kind_name(move o, kind);
-  o = lit(move o, "\"");
-  o = push_wait_id(move o, w);
-  o = lit(move o, "},\"waitTitle\":");
-  o = text_val(move o, w.title);
-  o = put_i18n(move o, ",\"waitTitleI18n\":", w.title_i18n);
-  o = put(move o, ",\"waitStuck\":", w.stuck);
-  o = put_i18n(move o, ",\"waitStuckI18n\":", w.stuck_i18n);
-  return move o;
+  lit(inout out, ",\"waitKind\":\"");
+  push_kind_name(inout out, kind);
+  lit(inout out, "\",\"waitingFor\":{\"kind\":\"");
+  push_kind_name(inout out, kind);
+  lit(inout out, "\"");
+  push_wait_id(inout out, w);
+  lit(inout out, "},\"waitTitle\":");
+  text_val(inout out, w.title);
+  put_i18n(inout out, ",\"waitTitleI18n\":", w.title_i18n);
+  put(inout out, ",\"waitStuck\":", w.stuck);
+  put_i18n(inout out, ",\"waitStuckI18n\":", w.stuck_i18n);
 }
 
-fn push_queue(take buf: String, item: Queued) -> String ! alloc
+fn push_queue(inout buf: String, item: Queued) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut out: String = move buf;
-  out = lit(move out, "{\"id\":");
-  out = text_val(move out, item.id);
-  out = lit(move out, ",\"text\":");
-  out = text_val(move out, item.text);
-  out = lit(move out, ",\"createdAt\":");
-  out = text_val(move out, item.created_at);
-  out = lit(move out, ",\"state\":\"");
-  out = push_qstate(move out, item.state);
-  out = lit(move out, "\",\"summary\":");
+  lit(inout buf, "{\"id\":");
+  text_val(inout buf, item.id);
+  lit(inout buf, ",\"text\":");
+  text_val(inout buf, item.text);
+  lit(inout buf, ",\"createdAt\":");
+  text_val(inout buf, item.created_at);
+  lit(inout buf, ",\"state\":\"");
+  push_qstate(inout buf, item.state);
+  lit(inout buf, "\",\"summary\":");
   let raw: String = queue_summary(item);
   let summary: String = cut(raw, 200);
-  out = text_val(move out, summary);
+  text_val(inout buf, summary);
   if len(item.attachments) > 0 {
-    out = lit(move out, ",\"attachments\":[");
+    lit(inout buf, ",\"attachments\":[");
     for i in 0..len(item.attachments)
-      invariant len(out) >= len(buf) && len(out) <= 549755813888
+      invariant len(buf) >= len(old(buf)) && len(buf) <= 549755813888
     {
-      if i > 0 { out = lit(move out, ","); }
-      out = push_attachment(move out, vec_get::<Attachment>(item.attachments, i));
+      if i > 0 { lit(inout buf, ","); }
+      push_attachment(inout buf, vec_get::<Attachment>(item.attachments, i));
     }
-    out = lit(move out, "]");
+    lit(inout buf, "]");
   }
-  out = put(move out, ",\"heldReason\":", item.held_reason);
-  out = put_i18n(move out, ",\"heldReasonI18n\":", item.held_reason_i18n);
+  put(inout buf, ",\"heldReason\":", item.held_reason);
+  put_i18n(inout buf, ",\"heldReasonI18n\":", item.held_reason_i18n);
   if item.has_delivery {
-    out = lit(move out, ",\"delivery\":[");
+    lit(inout buf, ",\"delivery\":[");
     for i in 0..len(item.delivery)
-      invariant len(out) >= len(buf) && len(out) <= 549755813888
+      invariant len(buf) >= len(old(buf)) && len(buf) <= 549755813888
     {
-      if i > 0 { out = lit(move out, ","); }
-      out = text_val(move out, vec_get::<String>(item.delivery, i));
+      if i > 0 { lit(inout buf, ","); }
+      text_val(inout buf, vec_get::<String>(item.delivery, i));
     }
-    out = lit(move out, "]");
+    lit(inout buf, "]");
   }
-  out = put(move out, ",\"continuation\":", item.continuation);
+  put(inout buf, ",\"continuation\":", item.continuation);
   match item.state {
     QState::Waiting => {
-      out = push_wait(move out, item.waiting_for);
+      push_wait(inout buf, item.waiting_for);
     },
     _ => {},
   }
-  out = lit(move out, "}");
-  return move out;
+  lit(inout buf, "}");
 }
 
 // ---------------------------------------------------------------- compactionOf
 
-fn push_run_status(take out: String, st: RunStatus) -> String ! alloc
+fn push_run_status(inout out: String, st: RunStatus) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match st {
-    RunStatus::Running => { o = lit(move o, "\"running\""); },
-    RunStatus::Completed => { o = lit(move o, "\"completed\""); },
-    RunStatus::Failed => { o = lit(move o, "\"failed\""); },
-    RunStatus::Interrupted => { o = lit(move o, "\"interrupted\""); },
-    RunStatus::Unknown => { o = lit(move o, "\"unknown\""); },
-    RunStatus::Timeout => { o = lit(move o, "\"timeout\""); },
-    RunStatus::Stopped => { o = lit(move o, "\"stopped\""); },
-    RunStatus::Other(raw) => { o = text_val(move o, raw); },
+    RunStatus::Running => { lit(inout out, "\"running\""); },
+    RunStatus::Completed => { lit(inout out, "\"completed\""); },
+    RunStatus::Failed => { lit(inout out, "\"failed\""); },
+    RunStatus::Interrupted => { lit(inout out, "\"interrupted\""); },
+    RunStatus::Unknown => { lit(inout out, "\"unknown\""); },
+    RunStatus::Timeout => { lit(inout out, "\"timeout\""); },
+    RunStatus::Stopped => { lit(inout out, "\"stopped\""); },
+    RunStatus::Other(raw) => { text_val(inout out, raw); },
   }
-  return move o;
 }
 
 // RUN_STATUS[status] ?? status.
-fn push_status_label(take s: String, st: RunStatus) -> String ! alloc
+fn push_status_label(inout s: String, st: RunStatus) -> () ! alloc
   requires len(s) <= 1000000
-  ensures len(result) >= len(s) && len(result) <= 1000000
+  ensures len(s) >= len(old(s)) && len(s) <= 1000000
 {
-  let mut o: String = move s;
   match st {
-    RunStatus::Running => { o = spush(move o, "도는 중"); },
-    RunStatus::Completed => { o = spush(move o, "끝남"); },
-    RunStatus::Failed => { o = spush(move o, "실패"); },
-    RunStatus::Interrupted => { o = spush(move o, "중단됨"); },
-    RunStatus::Unknown => { o = spush(move o, "결과 불명"); },
-    RunStatus::Timeout => { o = spush(move o, "시간 초과"); },
-    RunStatus::Stopped => { o = spush(move o, "멈춤"); },
-    RunStatus::Other(raw) => { o = spush(move o, raw); },
+    RunStatus::Running => { spush(inout s, "도는 중"); },
+    RunStatus::Completed => { spush(inout s, "끝남"); },
+    RunStatus::Failed => { spush(inout s, "실패"); },
+    RunStatus::Interrupted => { spush(inout s, "중단됨"); },
+    RunStatus::Unknown => { spush(inout s, "결과 불명"); },
+    RunStatus::Timeout => { spush(inout s, "시간 초과"); },
+    RunStatus::Stopped => { spush(inout s, "멈춤"); },
+    RunStatus::Other(raw) => { spush(inout s, raw); },
   }
-  return move o;
 }
 
-fn push_doc_source(take out: String, src: DocSource) -> String ! alloc
+fn push_doc_source(inout out: String, src: DocSource) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match src {
-    DocSource::Attachment => { o = lit(move o, "attachment"); },
-    DocSource::Result => { o = lit(move o, "result"); },
-    DocSource::Project => { o = lit(move o, "project"); },
+    DocSource::Attachment => { lit(inout out, "attachment"); },
+    DocSource::Result => { lit(inout out, "result"); },
+    DocSource::Project => { lit(inout out, "project"); },
   }
-  return move o;
 }
 
 // restart ? '여기서 새로 시작' : kind === 'summary' ? '넘길 요약' : 'context 압축'.
-fn push_what(take s: String, r: Option<Restart>, k: Option<CKind>) -> String ! alloc
+fn push_what(inout s: String, r: Option<Restart>, k: Option<CKind>) -> () ! alloc
   requires len(s) <= 1000000
-  ensures len(result) >= len(s) && len(result) <= 1000000
+  ensures len(s) >= len(old(s)) && len(s) <= 1000000
 {
-  if let Some(x) = r { return spush(move s, "여기서 새로 시작"); }
-  if let Some(x) = k { return spush(move s, "넘길 요약"); }
-  return spush(move s, "context 압축");
+  if let Some(x) = r { spush(inout s, "여기서 새로 시작"); return; }
+  if let Some(x) = k { spush(inout s, "넘길 요약"); return; }
+  spush(inout s, "context 압축"); return;
 }
 
 // The `summary` template of compactionOf before its cut.
@@ -1287,119 +1221,111 @@ fn compaction_summary(item: Compaction) -> String ! alloc
   ensures len(result) <= 1000000
 {
   let mut s: String = string_new();
-  s = push_what(move s, item.restart, item.kind);
-  s = spush(move s, " · ");
-  s = push_status_label(move s, item.status);
+  push_what(inout s, item.restart, item.kind);
+  spush(inout s, " · ");
+  push_status_label(inout s, item.status);
   if let Some(e) = item.error {
     if len(e) > 0 {
-      s = spush(move s, " · ");
-      s = push_first(move s, e, 80);
+      spush(inout s, " · ");
+      push_first(inout s, e, 80);
     }
   }
   return move s;
 }
 
-fn push_doc(take out: String, d: Doc) -> String ! alloc
+fn push_doc(inout out: String, d: Doc) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, "{\"name\":");
-  o = text_val(move o, d.name);
-  o = lit(move o, ",\"path\":");
-  o = text_val(move o, d.path);
-  o = lit(move o, ",\"source\":\"");
-  o = push_doc_source(move o, d.source);
-  o = lit(move o, "\"");
+  lit(inout out, "{\"name\":");
+  text_val(inout out, d.name);
+  lit(inout out, ",\"path\":");
+  text_val(inout out, d.path);
+  lit(inout out, ",\"source\":\"");
+  push_doc_source(inout out, d.source);
+  lit(inout out, "\"");
   if let Some(m) = d.mode {
-    o = lit(move o, ",\"mode\":\"");
-    o = push_mode(move o, m);
-    o = lit(move o, "\"");
+    lit(inout out, ",\"mode\":\"");
+    push_mode(inout out, m);
+    lit(inout out, "\"");
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
-fn push_restart(take out: String, v: Option<Restart>) -> String ! alloc
+fn push_restart(inout out: String, v: Option<Restart>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  let Some(r) = v else { return move o; };
-  o = lit(move o, ",\"restart\":{\"documents\":[");
+  let Some(r) = v else { return; };
+  lit(inout out, ",\"restart\":{\"documents\":[");
   for i in 0..len(r.documents)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = push_doc(move o, vec_get::<Doc>(r.documents, i));
+    if i > 0 { lit(inout out, ","); }
+    push_doc(inout out, vec_get::<Doc>(r.documents, i));
   }
-  o = lit(move o, "]");
-  o = put_bool(move o, ",\"auto\":", r.auto);
-  o = put(move o, ",\"reason\":", r.reason);
-  if r.new_work { o = lit(move o, ",\"newWork\":true"); }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "]");
+  put_bool(inout out, ",\"auto\":", r.auto);
+  put(inout out, ",\"reason\":", r.reason);
+  if r.new_work { lit(inout out, ",\"newWork\":true"); }
+  lit(inout out, "}");
 }
 
-fn push_compaction(take buf: String, item: Compaction) -> String ! alloc
+fn push_compaction(inout buf: String, item: Compaction) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut out: String = move buf;
-  out = lit(move out, "{\"id\":");
-  out = text_val(move out, item.id);
-  out = lit(move out, ",\"engine\":");
-  out = text_val(move out, item.engine);
-  out = lit(move out, ",\"model\":");
-  out = text_val(move out, item.model);
-  out = lit(move out, ",\"status\":");
-  out = push_run_status(move out, item.status);
-  out = lit(move out, ",\"createdAt\":");
-  out = text_val(move out, item.created_at);
-  out = lit(move out, ",\"summary\":");
+  lit(inout buf, "{\"id\":");
+  text_val(inout buf, item.id);
+  lit(inout buf, ",\"engine\":");
+  text_val(inout buf, item.engine);
+  lit(inout buf, ",\"model\":");
+  text_val(inout buf, item.model);
+  lit(inout buf, ",\"status\":");
+  push_run_status(inout buf, item.status);
+  lit(inout buf, ",\"createdAt\":");
+  text_val(inout buf, item.created_at);
+  lit(inout buf, ",\"summary\":");
   let raw: String = compaction_summary(item);
   let summary: String = cut(raw, 200);
-  out = text_val(move out, summary);
-  if let Some(t) = item.trigger { out = lit(move out, ",\"trigger\":\"auto\""); }
-  if let Some(k) = item.kind { out = lit(move out, ",\"kind\":\"summary\""); }
+  text_val(inout buf, summary);
+  if let Some(t) = item.trigger { lit(inout buf, ",\"trigger\":\"auto\""); }
+  if let Some(k) = item.kind { lit(inout buf, ",\"kind\":\"summary\""); }
   match item.source {
-    Some(CSource::Thread) => { out = lit(move out, ",\"source\":\"thread\""); },
-    Some(CSource::Record) => { out = lit(move out, ",\"source\":\"record\""); },
+    Some(CSource::Thread) => { lit(inout buf, ",\"source\":\"thread\""); },
+    Some(CSource::Record) => { lit(inout buf, ",\"source\":\"record\""); },
     None => {},
   }
-  out = put(move out, ",\"completedAt\":", item.completed_at);
-  out = put_int(move out, ",\"preTokens\":", item.pre_tokens);
-  out = put_int(move out, ",\"postTokens\":", item.post_tokens);
-  out = put_bool(move out, ",\"hasSummary\":", item.has_summary);
-  out = put_int(move out, ",\"summaryChars\":", item.summary_chars);
-  out = put(move out, ",\"error\":", item.error);
-  out = put(move out, ",\"afterTurnId\":", item.after_turn_id);
-  out = put_int(move out, ",\"durationMs\":", item.duration_ms);
-  out = put_i18n(move out, ",\"errorI18n\":", item.error_i18n);
-  out = push_restart(move out, item.restart);
-  out = lit(move out, "}");
-  return move out;
+  put(inout buf, ",\"completedAt\":", item.completed_at);
+  put_int(inout buf, ",\"preTokens\":", item.pre_tokens);
+  put_int(inout buf, ",\"postTokens\":", item.post_tokens);
+  put_bool(inout buf, ",\"hasSummary\":", item.has_summary);
+  put_int(inout buf, ",\"summaryChars\":", item.summary_chars);
+  put(inout buf, ",\"error\":", item.error);
+  put(inout buf, ",\"afterTurnId\":", item.after_turn_id);
+  put_int(inout buf, ",\"durationMs\":", item.duration_ms);
+  put_i18n(inout buf, ",\"errorI18n\":", item.error_i18n);
+  push_restart(inout buf, item.restart);
+  lit(inout buf, "}");
 }
 
 // ---------------------------------------------------------------- relocationOf
 
-fn push_relocation(take buf: String, item: Relocation) -> String ! alloc
+fn push_relocation(inout buf: String, item: Relocation) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut out: String = move buf;
-  out = lit(move out, "{\"id\":");
-  out = text_val(move out, item.id);
-  out = lit(move out, ",\"from\":");
-  out = text_val(move out, item.from);
-  out = lit(move out, ",\"to\":");
-  out = text_val(move out, item.to);
-  out = lit(move out, ",\"at\":");
-  out = text_val(move out, item.at);
-  out = put(move out, ",\"afterTurnId\":", item.after_turn_id);
-  out = put(move out, ",\"deliveredTurnId\":", item.delivered_turn_id);
-  out = lit(move out, "}");
-  return move out;
+  lit(inout buf, "{\"id\":");
+  text_val(inout buf, item.id);
+  lit(inout buf, ",\"from\":");
+  text_val(inout buf, item.from);
+  lit(inout buf, ",\"to\":");
+  text_val(inout buf, item.to);
+  lit(inout buf, ",\"at\":");
+  text_val(inout buf, item.at);
+  put(inout buf, ",\"afterTurnId\":", item.after_turn_id);
+  put(inout buf, ",\"deliveredTurnId\":", item.delivered_turn_id);
+  lit(inout buf, "}");
 }
 
 // ---- copied from bench/l3/phonemore ----
@@ -1430,40 +1356,36 @@ pub struct Budget {
 pub enum PartKind { Time, Delegations, Commands, Reviews, Checks, Tools, Failures, Retries }
 
 // syncViewOf (136-143): the host keeps `if (!sync) return undefined` and passes `foreign = syncForeign !== undefined`.
-fn push_sync(take buf: String, sync: ref Sync, foreign: bool) -> String ! alloc
+fn push_sync(inout buf: String, sync: ref Sync, foreign: bool) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut o: String = move buf;
-  o = lit(move o, "{\"foreign\":");
-  o = bool_val(move o, foreign);
-  o = lit(move o, ",\"owner\":");
-  o = text_val(move o, sync.owner);
-  o = lit(move o, ",\"ownerName\":");
-  o = text_val(move o, sync.owner_name);
-  o = put(move o, ",\"originProjectPath\":", sync.origin_project_path);
-  o = lit(move o, "}");
-  return move o;
+  lit(inout buf, "{\"foreign\":");
+  bool_val(inout buf, foreign);
+  lit(inout buf, ",\"owner\":");
+  text_val(inout buf, sync.owner);
+  lit(inout buf, ",\"ownerName\":");
+  text_val(inout buf, sync.owner_name);
+  put(inout buf, ",\"originProjectPath\":", sync.origin_project_path);
+  lit(inout buf, "}");
 }
 
 // lastCanceledOf (146-151)
-fn push_canceled(take buf: String, item: ref Canceled) -> String ! alloc
+fn push_canceled(inout buf: String, item: ref Canceled) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut o: String = move buf;
-  o = lit(move o, "{\"id\":");
-  o = text_val(move o, item.id);
-  o = lit(move o, ",\"at\":");
-  o = text_val(move o, item.at);
-  o = lit(move o, ",\"title\":");
-  o = text_val(move o, item.title);
-  o = lit(move o, ",\"files\":");
-  o = uint_val(move o, item.files);
-  if item.fresh_thread { o = lit(move o, ",\"freshThread\":true"); }
-  if item.steer { o = lit(move o, ",\"steer\":true"); }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout buf, "{\"id\":");
+  text_val(inout buf, item.id);
+  lit(inout buf, ",\"at\":");
+  text_val(inout buf, item.at);
+  lit(inout buf, ",\"title\":");
+  text_val(inout buf, item.title);
+  lit(inout buf, ",\"files\":");
+  uint_val(inout buf, item.files);
+  if item.fresh_thread { lit(inout buf, ",\"freshThread\":true"); }
+  if item.steer { lit(inout buf, ",\"steer\":true"); }
+  lit(inout buf, "}");
 }
 
 // budget-display.ts budgetShownMinutes (19-23): `running = activeSince ? Math.max(0, now - Date.parse(activeSince)) : 0` (NaN when the text does not
@@ -1491,42 +1413,40 @@ fn shown_minutes(active_ms: usize, active_since: Option<String>, now: i64) -> us
   return usize(sum / 60000);
 }
 
-fn push_part_kind(take out: String, k: PartKind) -> String ! alloc
+fn push_part_kind(inout out: String, k: PartKind) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match k {
-    PartKind::Time => { return lit(move out, "time"); },
-    PartKind::Delegations => { return lit(move out, "delegations"); },
-    PartKind::Commands => { return lit(move out, "commands"); },
-    PartKind::Reviews => { return lit(move out, "reviews"); },
-    PartKind::Checks => { return lit(move out, "checks"); },
-    PartKind::Tools => { return lit(move out, "tools"); },
-    PartKind::Failures => { return lit(move out, "failures"); },
-    PartKind::Retries => { return lit(move out, "retries"); },
+    PartKind::Time => { lit(inout out, "time"); return; },
+    PartKind::Delegations => { lit(inout out, "delegations"); return; },
+    PartKind::Commands => { lit(inout out, "commands"); return; },
+    PartKind::Reviews => { lit(inout out, "reviews"); return; },
+    PartKind::Checks => { lit(inout out, "checks"); return; },
+    PartKind::Tools => { lit(inout out, "tools"); return; },
+    PartKind::Failures => { lit(inout out, "failures"); return; },
+    PartKind::Retries => { lit(inout out, "retries"); return; },
   }
 }
 
 // One `{kind, used[, limit]}` part (`limit` only when not undefined).
-fn push_part(take out: String, first: bool, kind: PartKind, used: usize, limit: Option<usize>) -> String ! alloc
+fn push_part(inout out: String, first: bool, kind: PartKind, used: usize, limit: Option<usize>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  if !first { o = lit(move o, ","); }
-  o = lit(move o, "{\"kind\":\"");
-  o = push_part_kind(move o, kind);
-  o = lit(move o, "\",\"used\":");
-  o = uint_val(move o, used);
+  if !first { lit(inout out, ","); }
+  lit(inout out, "{\"kind\":\"");
+  push_part_kind(inout out, kind);
+  lit(inout out, "\",\"used\":");
+  uint_val(inout out, used);
   match limit {
     Some(n) => {
-      o = lit(move o, ",\"limit\":");
-      o = uint_val(move o, n);
+      lit(inout out, ",\"limit\":");
+      uint_val(inout out, n);
     },
     None => { },
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
 fn limit_of(unlimited: bool, n: usize) -> Option<usize>
@@ -1535,55 +1455,53 @@ fn limit_of(unlimited: bool, n: usize) -> Option<usize>
   return Some(n);
 }
 
-fn push_counter(take out: String, c: Counter) -> String ! alloc
+fn push_counter(inout out: String, c: Counter) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match c {
-    Counter::Time => { return lit(move out, "time"); },
-    Counter::Delegations => { return lit(move out, "delegations"); },
-    Counter::Commands => { return lit(move out, "commands"); },
-    Counter::Reviews => { return lit(move out, "reviews"); },
-    Counter::Checks => { return lit(move out, "checks"); },
+    Counter::Time => { lit(inout out, "time"); return; },
+    Counter::Delegations => { lit(inout out, "delegations"); return; },
+    Counter::Commands => { lit(inout out, "commands"); return; },
+    Counter::Reviews => { lit(inout out, "reviews"); return; },
+    Counter::Checks => { lit(inout out, "checks"); return; },
   }
 }
 
-fn push_bstate(take out: String, s: BState) -> String ! alloc
+fn push_bstate(inout out: String, s: BState) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
   match s {
-    BState::Open => { return lit(move out, "open"); },
-    BState::Halted => { return lit(move out, "halted"); },
-    BState::Closed => { return lit(move out, "closed"); },
+    BState::Open => { lit(inout out, "open"); return; },
+    BState::Halted => { lit(inout out, "halted"); return; },
+    BState::Closed => { lit(inout out, "closed"); return; },
   }
 }
 
 // budgetDisplayParts(budget, full = halted, now).parts as the `parts` array: budget-display.ts 30-50.
-fn push_parts(take out: String, b: ref Budget, full: bool, now: i64) -> String ! alloc
+fn push_parts(inout out: String, b: ref Budget, full: bool, now: i64) -> () ! alloc
   requires len(out) <= 549755813888
   requires b.used.active_ms <= 281474976710656
   requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"parts\":[");
-  o = push_part(move o, true, PartKind::Time, shown_minutes(b.used.active_ms, b.active_since, now), limit_of(b.unlimited, b.limits.time_minutes));
-  o = push_part(move o, false, PartKind::Delegations, b.used.delegations, limit_of(b.unlimited, b.limits.delegations));
-  o = push_part(move o, false, PartKind::Commands, b.used.commands, limit_of(b.unlimited, b.limits.commands));
-  o = push_part(move o, false, PartKind::Reviews, b.used.reviews, limit_of(b.unlimited, b.limits.reviews));
-  o = push_part(move o, false, PartKind::Checks, b.used.checks, limit_of(b.unlimited, b.limits.checks));
-  if full { o = push_part(move o, false, PartKind::Tools, b.used.tools, None); }
-  if b.used.failures > 0 { o = push_part(move o, false, PartKind::Failures, b.used.failures, None); }
-  if full && b.used.retries > 0 { o = push_part(move o, false, PartKind::Retries, b.used.retries, None); }
-  o = lit(move o, "]");
-  return move o;
+  lit(inout out, ",\"parts\":[");
+  push_part(inout out, true, PartKind::Time, shown_minutes(b.used.active_ms, b.active_since, now), limit_of(b.unlimited, b.limits.time_minutes));
+  push_part(inout out, false, PartKind::Delegations, b.used.delegations, limit_of(b.unlimited, b.limits.delegations));
+  push_part(inout out, false, PartKind::Commands, b.used.commands, limit_of(b.unlimited, b.limits.commands));
+  push_part(inout out, false, PartKind::Reviews, b.used.reviews, limit_of(b.unlimited, b.limits.reviews));
+  push_part(inout out, false, PartKind::Checks, b.used.checks, limit_of(b.unlimited, b.limits.checks));
+  if full { push_part(inout out, false, PartKind::Tools, b.used.tools, None); }
+  if b.used.failures > 0 { push_part(inout out, false, PartKind::Failures, b.used.failures, None); }
+  if full && b.used.retries > 0 { push_part(inout out, false, PartKind::Retries, b.used.retries, None); }
+  lit(inout out, "]");
 }
 
 // budgetViewOf (157-169): a closed budget is `None` (the TS returns undefined).
-fn push_budget(take buf: String, b: ref Budget, now: i64) -> String ! alloc
+fn push_budget(inout buf: String, b: ref Budget, now: i64) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
   requires b.used.active_ms <= 281474976710656
   requires 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX
 {
@@ -1593,64 +1511,62 @@ fn push_budget(take buf: String, b: ref Budget, now: i64) -> String ! alloc
     BState::Halted => { full = true; },
     BState::Open => { },
   }
-  let mut o: String = move buf;
-  o = lit(move o, "{\"id\":");
-  o = text_val(move o, b.id);
-  o = lit(move o, ",\"openedAt\":");
-  o = text_val(move o, b.opened_at);
-  o = lit(move o, ",\"state\":\"");
-  o = push_bstate(move o, b.state);
-  o = lit(move o, "\",\"limits\":{\"timeMinutes\":");
-  o = uint_val(move o, b.limits.time_minutes);
-  o = lit(move o, ",\"delegations\":");
-  o = uint_val(move o, b.limits.delegations);
-  o = lit(move o, ",\"commands\":");
-  o = uint_val(move o, b.limits.commands);
-  o = lit(move o, ",\"reviews\":");
-  o = uint_val(move o, b.limits.reviews);
-  o = lit(move o, ",\"checks\":");
-  o = uint_val(move o, b.limits.checks);
-  o = lit(move o, "},\"used\":{\"activeMs\":");
-  o = uint_val(move o, b.used.active_ms);
-  o = lit(move o, ",\"delegations\":");
-  o = uint_val(move o, b.used.delegations);
-  o = lit(move o, ",\"commands\":");
-  o = uint_val(move o, b.used.commands);
-  o = lit(move o, ",\"reviews\":");
-  o = uint_val(move o, b.used.reviews);
-  o = lit(move o, ",\"checks\":");
-  o = uint_val(move o, b.used.checks);
-  o = lit(move o, ",\"tools\":");
-  o = uint_val(move o, b.used.tools);
-  o = lit(move o, ",\"failures\":");
-  o = uint_val(move o, b.used.failures);
-  o = lit(move o, ",\"retries\":");
-  o = uint_val(move o, b.used.retries);
-  o = lit(move o, "}");
-  if b.unlimited { o = lit(move o, ",\"unlimited\":true"); }
-  o = put(move o, ",\"activeSince\":", b.active_since);
+  lit(inout buf, "{\"id\":");
+  text_val(inout buf, b.id);
+  lit(inout buf, ",\"openedAt\":");
+  text_val(inout buf, b.opened_at);
+  lit(inout buf, ",\"state\":\"");
+  push_bstate(inout buf, b.state);
+  lit(inout buf, "\",\"limits\":{\"timeMinutes\":");
+  uint_val(inout buf, b.limits.time_minutes);
+  lit(inout buf, ",\"delegations\":");
+  uint_val(inout buf, b.limits.delegations);
+  lit(inout buf, ",\"commands\":");
+  uint_val(inout buf, b.limits.commands);
+  lit(inout buf, ",\"reviews\":");
+  uint_val(inout buf, b.limits.reviews);
+  lit(inout buf, ",\"checks\":");
+  uint_val(inout buf, b.limits.checks);
+  lit(inout buf, "},\"used\":{\"activeMs\":");
+  uint_val(inout buf, b.used.active_ms);
+  lit(inout buf, ",\"delegations\":");
+  uint_val(inout buf, b.used.delegations);
+  lit(inout buf, ",\"commands\":");
+  uint_val(inout buf, b.used.commands);
+  lit(inout buf, ",\"reviews\":");
+  uint_val(inout buf, b.used.reviews);
+  lit(inout buf, ",\"checks\":");
+  uint_val(inout buf, b.used.checks);
+  lit(inout buf, ",\"tools\":");
+  uint_val(inout buf, b.used.tools);
+  lit(inout buf, ",\"failures\":");
+  uint_val(inout buf, b.used.failures);
+  lit(inout buf, ",\"retries\":");
+  uint_val(inout buf, b.used.retries);
+  lit(inout buf, "}");
+  if b.unlimited { lit(inout buf, ",\"unlimited\":true"); }
+  put(inout buf, ",\"activeSince\":", b.active_since);
   match b.halt {
     Some(h) => {
-      o = lit(move o, ",\"halt\":{\"reason\":\"");
-      o = push_counter(move o, h.reason);
-      o = lit(move o, "\",\"at\":");
-      o = text_val(move o, h.at);
-      o = lit(move o, "}");
+      lit(inout buf, ",\"halt\":{\"reason\":\"");
+      push_counter(inout buf, h.reason);
+      lit(inout buf, "\",\"at\":");
+      text_val(inout buf, h.at);
+      lit(inout buf, "}");
     },
     None => { },
   }
   match b.auto_continue {
     Some(a) => {
-      o = lit(move o, ",\"autoContinue\":{\"count\":");
-      o = uint_val(move o, a.count);
-      if a.stopped { o = lit(move o, ",\"stopped\":true"); }
-      o = lit(move o, "}");
+      lit(inout buf, ",\"autoContinue\":{\"count\":");
+      uint_val(inout buf, a.count);
+      if a.stopped { lit(inout buf, ",\"stopped\":true"); }
+      lit(inout buf, "}");
     },
     None => { },
   }
-  o = push_parts(move o, b, full, now);
-  o = lit(move o, "}");
-  return move o;
+  push_parts(inout buf, b, full, now);
+  lit(inout buf, "}");
 }
 
 // ---- copied from bench/l3/phonesteer ----
@@ -1671,119 +1587,105 @@ pub struct FolderStatus { missing: bool, branch: Option<String>, commit: Option<
 
 // ---------------------------------------------------------------- copied from phonetext (LMAP-TN)
 
-fn put_uint(take out: String, key: str, v: Option<usize>) -> String ! alloc
+fn put_uint(inout out: String, key: str, v: Option<usize>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if let Some(n) = v {
-    o = lit(move o, key);
-    o = uint_val(move o, n);
+    lit(inout out, key);
+    uint_val(inout out, n);
   }
-  return move o;
 }
 
-fn push_rkind(take out: String, k: RKind) -> String ! alloc
+fn push_rkind(inout out: String, k: RKind) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match k {
-    RKind::Rewind => { o = lit(move o, "rewind"); },
-    RKind::Undo => { o = lit(move o, "undo"); },
-    RKind::Apply => { o = lit(move o, "apply"); },
+    RKind::Rewind => { lit(inout out, "rewind"); },
+    RKind::Undo => { lit(inout out, "undo"); },
+    RKind::Apply => { lit(inout out, "apply"); },
   }
-  return move o;
 }
 
-fn push_rstage(take out: String, s: RStage) -> String ! alloc
+fn push_rstage(inout out: String, s: RStage) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match s {
-    RStage::Planned => { o = lit(move o, "planned"); },
-    RStage::Writing => { o = lit(move o, "writing"); },
-    RStage::Done => { o = lit(move o, "done"); },
-    RStage::Failed => { o = lit(move o, "failed"); },
-    RStage::Interrupted => { o = lit(move o, "interrupted"); },
+    RStage::Planned => { lit(inout out, "planned"); },
+    RStage::Writing => { lit(inout out, "writing"); },
+    RStage::Done => { lit(inout out, "done"); },
+    RStage::Failed => { lit(inout out, "failed"); },
+    RStage::Interrupted => { lit(inout out, "interrupted"); },
   }
-  return move o;
 }
 
-fn push_resolved(take out: String, r: Resolved) -> String ! alloc
+fn push_resolved(inout out: String, r: Resolved) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match r {
-    Resolved::Undone => { o = lit(move o, "undone"); },
-    Resolved::Redone => { o = lit(move o, "redone"); },
+    Resolved::Undone => { lit(inout out, "undone"); },
+    Resolved::Redone => { lit(inout out, "redone"); },
   }
-  return move o;
 }
 
 // ---------------------------------------------------------------- steerOf
 
 // An option of a borrowed record is read through a parameter (LMAPVZ-G1).
-fn put_resolved(take out: String, v: Option<Resolved>) -> String ! alloc
+fn put_resolved(inout out: String, v: Option<Resolved>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if let Some(r) = v {
-    o = lit(move o, ",\"resolved\":\"");
-    o = push_resolved(move o, r);
-    o = lit(move o, "\"");
+    lit(inout out, ",\"resolved\":\"");
+    push_resolved(inout out, r);
+    lit(inout out, "\"");
   }
-  return move o;
 }
 
-fn push_restore(take buf: String, mark: RestoreMark) -> String ! alloc
+fn push_restore(inout buf: String, mark: RestoreMark) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut out: String = move buf;
-  out = lit(move out, "{\"opId\":");
-  out = text_val(move out, mark.id);
-  out = lit(move out, ",\"kind\":\"");
-  out = push_rkind(move out, mark.kind);
-  out = lit(move out, "\",\"stage\":\"");
-  out = push_rstage(move out, mark.stage);
-  out = lit(move out, "\",\"wrote\":");
-  out = uint_val(move out, mark.wrote);
-  out = lit(move out, ",\"trashed\":");
-  out = uint_val(move out, mark.trashed);
-  out = lit(move out, ",\"skipped\":");
-  out = uint_val(move out, mark.skipped);
-  out = lit(move out, ",\"at\":");
-  out = text_val(move out, mark.at);
-  out = put(move out, ",\"turnId\":", mark.target_turn_id);
-  out = put_uint(move out, ",\"unknown\":", mark.unknown);
-  out = put_resolved(move out, mark.resolved);
-  out = lit(move out, "}");
-  return move out;
+  lit(inout buf, "{\"opId\":");
+  text_val(inout buf, mark.id);
+  lit(inout buf, ",\"kind\":\"");
+  push_rkind(inout buf, mark.kind);
+  lit(inout buf, "\",\"stage\":\"");
+  push_rstage(inout buf, mark.stage);
+  lit(inout buf, "\",\"wrote\":");
+  uint_val(inout buf, mark.wrote);
+  lit(inout buf, ",\"trashed\":");
+  uint_val(inout buf, mark.trashed);
+  lit(inout buf, ",\"skipped\":");
+  uint_val(inout buf, mark.skipped);
+  lit(inout buf, ",\"at\":");
+  text_val(inout buf, mark.at);
+  put(inout buf, ",\"turnId\":", mark.target_turn_id);
+  put_uint(inout buf, ",\"unknown\":", mark.unknown);
+  put_resolved(inout buf, mark.resolved);
+  lit(inout buf, "}");
 }
 
 // ---------------------------------------------------------------- folderStatusOf
 
 
-fn push_folder(take buf: String, st: FolderStatus) -> String ! alloc
+fn push_folder(inout buf: String, st: FolderStatus) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut out: String = move buf;
-  out = lit(move out, "{");
-  let start: usize = len(out);
-  if st.missing { out = lit(move out, "\"missing\":true"); }
-  out = put_next(move out, "\"branch\":", st.branch, start);
-  out = put_next(move out, "\"commit\":", st.commit, start);
+  lit(inout buf, "{");
+  let start: usize = len(buf);
+  if st.missing { lit(inout buf, "\"missing\":true"); }
+  put_next(inout buf, "\"branch\":", st.branch, start);
+  put_next(inout buf, "\"commit\":", st.commit, start);
   if st.worktree {
-    if len(out) > start { out = lit(move out, ","); }
-    out = lit(move out, "\"worktree\":true");
+    if len(buf) > start { lit(inout buf, ","); }
+    lit(inout buf, "\"worktree\":true");
   }
-  out = lit(move out, "}");
-  return move out;
+  lit(inout buf, "}");
 }
 
 // ---- copied from bench/l3/turnside ----
@@ -1977,247 +1879,223 @@ fn scrub(text: str) -> String ! alloc
 }
 
 // A scrubbed JSON string value; a text past the domain of `scrub` (1e6 bytes) writes "" (out of the judged range).
-fn scrubbed_val(take out: String, t: str) -> String ! alloc
+fn scrubbed_val(inout out: String, t: str) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if len(t) <= 1000000 {
     let s: String = scrub(t);
-    o = text_val(move o, s);
-  } else { o = lit(move o, "\"\""); }
-  return move o;
+    text_val(inout out, s);
+  } else { lit(inout out, "\"\""); }
 }
 
 // A boolean member.
-fn put_flag(take out: String, key: str, b: bool) -> String ! alloc
+fn put_flag(inout out: String, key: str, b: bool) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, key);
-  if b { o = lit(move o, "true"); } else { o = lit(move o, "false"); }
-  return move o;
+  lit(inout out, key);
+  if b { lit(inout out, "true"); } else { lit(inout out, "false"); }
 }
 
 // A SettingValue: a JSON string or a boolean.
-fn put_sval(take out: String, key: str, v: Option<SVal>) -> String ! alloc
+fn put_sval(inout out: String, key: str, v: Option<SVal>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match v {
     Some(x) => {
       match x {
         SVal::Text(t) => {
-          o = lit(move o, key);
-          o = text_val(move o, t);
+          lit(inout out, key);
+          text_val(inout out, t);
         },
-        SVal::Flag(b) => { o = put_flag(move o, key, b); },
+        SVal::Flag(b) => { put_flag(inout out, key, b); },
       }
     },
     None => {},
   }
-  return move o;
 }
 
-fn push_risk(take out: String, v: Risk) -> String ! alloc
+fn push_risk(inout out: String, v: Risk) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match v {
-    Risk::Normal => { o = lit(move o, "\"normal\""); },
-    Risk::Caution => { o = lit(move o, "\"caution\""); },
+    Risk::Normal => { lit(inout out, "\"normal\""); },
+    Risk::Caution => { lit(inout out, "\"caution\""); },
   }
-  return move o;
 }
 
-fn push_istate(take out: String, v: IState) -> String ! alloc
+fn push_istate(inout out: String, v: IState) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match v {
-    IState::Pending => { o = lit(move o, "\"pending\""); },
-    IState::Applied => { o = lit(move o, "\"applied\""); },
-    IState::Failed => { o = lit(move o, "\"failed\""); },
-    IState::Declined => { o = lit(move o, "\"declined\""); },
-    IState::Reverted => { o = lit(move o, "\"reverted\""); },
-    IState::Stale => { o = lit(move o, "\"stale\""); },
+    IState::Pending => { lit(inout out, "\"pending\""); },
+    IState::Applied => { lit(inout out, "\"applied\""); },
+    IState::Failed => { lit(inout out, "\"failed\""); },
+    IState::Declined => { lit(inout out, "\"declined\""); },
+    IState::Reverted => { lit(inout out, "\"reverted\""); },
+    IState::Stale => { lit(inout out, "\"stale\""); },
   }
-  return move o;
 }
 
-fn push_problem(take out: String, v: Problem) -> String ! alloc
+fn push_problem(inout out: String, v: Problem) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match v {
-    Problem::Changed => { o = lit(move o, "\"changed\""); },
-    Problem::Rejected => { o = lit(move o, "\"rejected\""); },
-    Problem::Mismatch => { o = lit(move o, "\"mismatch\""); },
-    Problem::Target => { o = lit(move o, "\"target\""); },
-    Problem::Unavailable => { o = lit(move o, "\"unavailable\""); },
+    Problem::Changed => { lit(inout out, "\"changed\""); },
+    Problem::Rejected => { lit(inout out, "\"rejected\""); },
+    Problem::Mismatch => { lit(inout out, "\"mismatch\""); },
+    Problem::Target => { lit(inout out, "\"target\""); },
+    Problem::Unavailable => { lit(inout out, "\"unavailable\""); },
   }
-  return move o;
 }
 
 // The `open` member of an `open` entry: page and, when the catalog names one, the row.
-fn push_open(take out: String, d: Def) -> String ! alloc
+fn push_open(inout out: String, d: Def) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"open\":{\"page\":");
-  o = text_val(move o, d.page);
+  lit(inout out, ",\"open\":{\"page\":");
+  text_val(inout out, d.page);
   match d.row {
     Some(r) => {
       if len(r) > 0 {
-        o = lit(move o, ",\"row\":");
-        o = text_val(move o, r);
+        lit(inout out, ",\"row\":");
+        text_val(inout out, r);
       }
     },
     None => {},
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
 // `apply` and `open`: a missing catalog entry is `open` with no `open` member.
-fn push_apply(take out: String, def: Option<Def>) -> String ! alloc
+fn push_apply(inout out: String, def: Option<Def>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"apply\":");
+  lit(inout out, ",\"apply\":");
   match def {
     Some(d) => {
       match d.apply {
-        Apply::Request => { o = lit(move o, "\"request\""); },
+        Apply::Request => { lit(inout out, "\"request\""); },
         Apply::Open => {
-          o = lit(move o, "\"open\"");
-          o = push_open(move o, d);
+          lit(inout out, "\"open\"");
+          push_open(inout out, d);
         },
       }
     },
-    None => { o = lit(move o, "\"open\""); },
+    None => { lit(inout out, "\"open\""); },
   }
-  return move o;
 }
 
-fn push_target(take out: String, t: Target) -> String ! alloc
+fn push_target(inout out: String, t: Target) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"target\":{");
+  lit(inout out, ",\"target\":{");
   let mut first: bool = true;
   match t.session_id {
     Some(s) => {
-      o = lit(move o, "\"sessionId\":");
-      o = text_val(move o, s);
+      lit(inout out, "\"sessionId\":");
+      text_val(inout out, s);
       first = false;
     },
     None => {},
   }
   match t.project_id {
     Some(p) => {
-      if !first { o = lit(move o, ","); }
-      o = lit(move o, "\"projectId\":");
-      o = text_val(move o, p);
+      if !first { lit(inout out, ","); }
+      lit(inout out, "\"projectId\":");
+      text_val(inout out, p);
     },
     None => {},
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
-fn push_item(take out: String, it: Item) -> String ! alloc
+fn push_item(inout out: String, it: Item) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, "{\"id\":");
-  o = text_val(move o, it.id);
-  o = lit(move o, ",\"risk\":");
-  o = push_risk(move o, it.risk);
-  o = lit(move o, ",\"reason\":");
-  o = text_val(move o, it.reason);
-  o = lit(move o, ",\"state\":");
-  o = push_istate(move o, it.state);
-  o = push_apply(move o, it.def);
+  lit(inout out, "{\"id\":");
+  text_val(inout out, it.id);
+  lit(inout out, ",\"risk\":");
+  push_risk(inout out, it.risk);
+  lit(inout out, ",\"reason\":");
+  text_val(inout out, it.reason);
+  lit(inout out, ",\"state\":");
+  push_istate(inout out, it.state);
+  push_apply(inout out, it.def);
   match it.target {
-    Some(t) => { o = push_target(move o, t); },
+    Some(t) => { push_target(inout out, t); },
     None => {},
   }
-  o = put_sval(move o, ",\"from\":", it.from);
-  o = put_sval(move o, ",\"to\":", it.to);
-  o = put_sval(move o, ",\"actual\":", it.actual);
+  put_sval(inout out, ",\"from\":", it.from);
+  put_sval(inout out, ",\"to\":", it.to);
+  put_sval(inout out, ",\"actual\":", it.actual);
   match it.needs {
     Some(n) => {
       match n {
-        Needs::RecoveryOrder => { o = lit(move o, ",\"needs\":\"recovery-order\""); },
+        Needs::RecoveryOrder => { lit(inout out, ",\"needs\":\"recovery-order\""); },
       }
     },
     None => {},
   }
   match it.problem {
     Some(p) => {
-      o = lit(move o, ",\"problem\":");
-      o = push_problem(move o, p);
+      lit(inout out, ",\"problem\":");
+      push_problem(inout out, p);
     },
     None => {},
   }
-  o = put(move o, ",\"at\":", it.at);
+  put(inout out, ",\"at\":", it.at);
   match it.detail {
     Some(d) => {
       if len(d) > 0 {
-        o = lit(move o, ",\"detail\":");
-        o = scrubbed_val(move o, d);
+        lit(inout out, ",\"detail\":");
+        scrubbed_val(inout out, d);
       }
     },
     None => {},
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
-fn push_items(take out: String, items: Vec<Item>) -> String ! alloc
+fn push_items(inout out: String, items: Vec<Item>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, "[");
+  lit(inout out, "[");
   for i in 0..len(items)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = push_item(move o, vec_get::<Item>(items, i));
+    if i > 0 { lit(inout out, ","); }
+    push_item(inout out, vec_get::<Item>(items, i));
   }
-  o = lit(move o, "]");
-  return move o;
+  lit(inout out, "]");
 }
 
-fn push_proposal(take buf: String, p: Proposal) -> String ! alloc
+fn push_proposal(inout buf: String, p: Proposal) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut o: String = move buf;
-  o = lit(move o, "{\"id\":");
-  o = text_val(move o, p.id);
-  o = lit(move o, ",\"turnId\":");
-  o = text_val(move o, p.turn_id);
-  o = lit(move o, ",\"createdAt\":");
-  o = text_val(move o, p.created_at);
-  o = lit(move o, ",\"items\":");
-  o = push_items(move o, p.items);
-  o = put(move o, ",\"note\":", p.note);
-  o = put(move o, ",\"topic\":", p.topic);
-  o = put(move o, ",\"revertedAt\":", p.reverted_at);
-  o = lit(move o, "}");
-  return move o;
+  lit(inout buf, "{\"id\":");
+  text_val(inout buf, p.id);
+  lit(inout buf, ",\"turnId\":");
+  text_val(inout buf, p.turn_id);
+  lit(inout buf, ",\"createdAt\":");
+  text_val(inout buf, p.created_at);
+  lit(inout buf, ",\"items\":");
+  push_items(inout buf, p.items);
+  put(inout buf, ",\"note\":", p.note);
+  put(inout buf, ",\"topic\":", p.topic);
+  put(inout buf, ",\"revertedAt\":", p.reverted_at);
+  lit(inout buf, "}");
 }
 
 // ---- copied from bench/l3/cardver ----
@@ -2231,48 +2109,42 @@ pub struct Targets { confirmed: usize, candidate: usize, unknown: usize, note: O
 pub struct Verify { label: String, status: VStatus }
 
 // An array of strings: `[` `"a","b"` `]`.
-fn push_strings(take out: String, items: Vec<String>) -> String ! alloc
+fn push_strings(inout out: String, items: Vec<String>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, "[");
+  lit(inout out, "[");
   for i in 0..len(items)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = text_val(move o, vec_get::<String>(items, i));
+    if i > 0 { lit(inout out, ","); }
+    text_val(inout out, vec_get::<String>(items, i));
   }
-  o = lit(move o, "]");
-  return move o;
+  lit(inout out, "]");
 }
 
 // ---- enum names ----
-fn push_vstatus(take out: String, v: VStatus) -> String ! alloc
+fn push_vstatus(inout out: String, v: VStatus) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match v {
-    VStatus::Planned => { o = lit(move o, "\"planned\""); },
-    VStatus::Done => { o = lit(move o, "\"done\""); },
-    VStatus::Skipped => { o = lit(move o, "\"skipped\""); },
+    VStatus::Planned => { lit(inout out, "\"planned\""); },
+    VStatus::Done => { lit(inout out, "\"done\""); },
+    VStatus::Skipped => { lit(inout out, "\"skipped\""); },
   }
-  return move o;
 }
 
-fn push_cstate(take out: String, v: CState) -> String ! alloc
+fn push_cstate(inout out: String, v: CState) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match v {
-    CState::Working => { o = lit(move o, "\"working\""); },
-    CState::Done => { o = lit(move o, "\"done\""); },
-    CState::WaitingUser => { o = lit(move o, "\"waiting-user\""); },
-    CState::Blocked => { o = lit(move o, "\"blocked\""); },
+    CState::Working => { lit(inout out, "\"working\""); },
+    CState::Done => { lit(inout out, "\"done\""); },
+    CState::WaitingUser => { lit(inout out, "\"waiting-user\""); },
+    CState::Blocked => { lit(inout out, "\"blocked\""); },
   }
-  return move o;
 }
 
 // ---- workCardOf ----
@@ -2298,76 +2170,70 @@ fn pending_of(targets: Option<Targets>, verify: Vec<Verify>) -> usize
 }
 
 // pickSet(card.targets, ['confirmed', 'candidate', 'unknown', 'note']).
-fn push_targets(take out: String, t: Targets) -> String ! alloc
+fn push_targets(inout out: String, t: Targets) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"targets\":{\"confirmed\":");
-  o = uint_val(move o, t.confirmed);
-  o = lit(move o, ",\"candidate\":");
-  o = uint_val(move o, t.candidate);
-  o = lit(move o, ",\"unknown\":");
-  o = uint_val(move o, t.unknown);
-  o = put(move o, ",\"note\":", t.note);
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, ",\"targets\":{\"confirmed\":");
+  uint_val(inout out, t.confirmed);
+  lit(inout out, ",\"candidate\":");
+  uint_val(inout out, t.candidate);
+  lit(inout out, ",\"unknown\":");
+  uint_val(inout out, t.unknown);
+  put(inout out, ",\"note\":", t.note);
+  lit(inout out, "}");
 }
 
-fn push_verify(take out: String, v: Vec<Verify>) -> String ! alloc
+fn push_verify(inout out: String, v: Vec<Verify>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"verify\":[");
+  lit(inout out, ",\"verify\":[");
   for i in 0..len(v)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = lit(move o, "{\"label\":");
-    o = text_val(move o, vec_get::<Verify>(v, i).label);
-    o = lit(move o, ",\"status\":");
-    o = push_vstatus(move o, vec_get::<Verify>(v, i).status);
-    o = lit(move o, "}");
+    if i > 0 { lit(inout out, ","); }
+    lit(inout out, "{\"label\":");
+    text_val(inout out, vec_get::<Verify>(v, i).label);
+    lit(inout out, ",\"status\":");
+    push_vstatus(inout out, vec_get::<Verify>(v, i).status);
+    lit(inout out, "}");
   }
-  o = lit(move o, "]");
-  return move o;
+  lit(inout out, "]");
 }
 
 // workCardOf(card, halted, autoContinue): the JSON text of the work card the phone gets.
-fn push_card(take buf: String, v: ref View) -> String ! alloc
+fn push_card(inout buf: String, v: ref View) -> () ! alloc
   requires len(buf) <= 549755813888
-  ensures len(result) >= len(buf) && len(result) <= 549755813888
+  ensures len(buf) >= len(old(buf)) && len(buf) <= 549755813888
 {
-  let mut o: String = move buf;
-  o = lit(move o, "{\"deliverable\":");
-  o = text_val(move o, v.card_deliverable);
-  o = lit(move o, ",\"done\":");
-  o = push_strings(move o, v.card_done);
-  o = lit(move o, ",\"updatedAt\":");
-  o = text_val(move o, v.card_updated_at);
-  o = lit(move o, ",\"pending\":");
-  o = uint_val(move o, pending_of(v.card_targets, v.card_verify));
-  if let Some(t) = v.card_targets { o = push_targets(move o, t); }
-  if v.card_has_verify { o = push_verify(move o, v.card_verify); }
+  lit(inout buf, "{\"deliverable\":");
+  text_val(inout buf, v.card_deliverable);
+  lit(inout buf, ",\"done\":");
+  push_strings(inout buf, v.card_done);
+  lit(inout buf, ",\"updatedAt\":");
+  text_val(inout buf, v.card_updated_at);
+  lit(inout buf, ",\"pending\":");
+  uint_val(inout buf, pending_of(v.card_targets, v.card_verify));
+  if let Some(t) = v.card_targets { push_targets(inout buf, t); }
+  if v.card_has_verify { push_verify(inout buf, v.card_verify); }
   if v.card_has_conflicts {
-    o = lit(move o, ",\"conflicts\":");
-    o = push_strings(move o, v.card_conflicts);
+    lit(inout buf, ",\"conflicts\":");
+    push_strings(inout buf, v.card_conflicts);
   }
   if let Some(s) = v.card_state {
-    o = lit(move o, ",\"state\":");
-    o = push_cstate(move o, s);
+    lit(inout buf, ",\"state\":");
+    push_cstate(inout buf, s);
   }
-  if v.card_halted { o = lit(move o, ",\"halted\":true"); }
-  o = put(move o, ",\"turnId\":", v.card_by_turn);
+  if v.card_halted { lit(inout buf, ",\"halted\":true"); }
+  put(inout buf, ",\"turnId\":", v.card_by_turn);
   if let Some(a) = v.card_auto {
-    o = lit(move o, ",\"autoContinue\":{\"count\":");
-    o = uint_val(move o, a.count);
-    if a.stopped { o = lit(move o, ",\"stopped\":true"); }
-    o = lit(move o, "}");
+    lit(inout buf, ",\"autoContinue\":{\"count\":");
+    uint_val(inout buf, a.count);
+    if a.stopped { lit(inout buf, ",\"stopped\":true"); }
+    lit(inout buf, "}");
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout buf, "}");
 }
 
 // ---- copied from bench/l3/settopics ----
@@ -2498,161 +2364,151 @@ pub struct View {
   older_files: bool
 }
 
-fn push_attachments(take out: String, items: Vec<Attachment>) -> String ! alloc
+fn push_attachments(inout out: String, items: Vec<Attachment>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, "[");
+  lit(inout out, "[");
   for i in 0..len(items)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = push_attachment(move o, vec_get::<Attachment>(items, i));
+    if i > 0 { lit(inout out, ","); }
+    push_attachment(inout out, vec_get::<Attachment>(items, i));
   }
-  o = lit(move o, "]");
-  return move o;
+  lit(inout out, "]");
 }
 
-fn push_handoff(take out: String, h: Handoff) -> String ! alloc
+fn push_handoff(inout out: String, h: Handoff) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"handoffPlan\":{\"to\":");
-  o = text_val(move o, h.to);
-  o = lit(move o, ",\"by\":");
-  o = text_val(move o, h.by);
-  o = lit(move o, ",\"omitted\":");
-  o = uint_val(move o, h.omitted);
-  o = lit(move o, ",\"covered\":");
-  o = uint_val(move o, h.covered);
+  lit(inout out, ",\"handoffPlan\":{\"to\":");
+  text_val(inout out, h.to);
+  lit(inout out, ",\"by\":");
+  text_val(inout out, h.by);
+  lit(inout out, ",\"omitted\":");
+  uint_val(inout out, h.omitted);
+  lit(inout out, ",\"covered\":");
+  uint_val(inout out, h.covered);
   match h.source {
-    CSource::Thread => { o = lit(move o, ",\"source\":\"thread\"}"); },
-    CSource::Record => { o = lit(move o, ",\"source\":\"record\"}"); },
+    CSource::Thread => { lit(inout out, ",\"source\":\"thread\"}"); },
+    CSource::Record => { lit(inout out, ",\"source\":\"record\"}"); },
   }
-  return move o;
 }
 
 // The head: row keys, session keys, draft, attachments, approval, speed and the take-over / cancel / budget views.
-fn push_head(take out: String, v: ref View, rev: ref Rev) -> String ! alloc
+fn push_head(inout out: String, v: ref View, rev: ref Rev) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = push_row(move o, v.row, rev, false, v.created_at);
+  push_row(inout out, v.row, rev, false, v.created_at);
   if let Some(b) = v.custom_title {
-    o = lit(move o, ",\"customTitle\":");
-    o = bool_val(move o, b);
+    lit(inout out, ",\"customTitle\":");
+    bool_val(inout out, b);
   }
   match v.row.created_at {
     Some(own) => { },
     None => {
-      o = lit(move o, ",\"createdAt\":");
-      o = text_val(move o, v.created_at);
+      lit(inout out, ",\"createdAt\":");
+      text_val(inout out, v.created_at);
     },
   }
-  o = put(move o, ",\"seenAt\":", v.seen_at);
-  o = put(move o, ",\"lockReason\":", v.lock_reason);
-  o = lit(move o, ",\"relocatable\":");
-  o = bool_val(move o, v.relocatable);
-  o = lit(move o, ",\"steerable\":");
-  o = bool_val(move o, v.steerable);
-  if let Some(h) = v.handoff { o = push_handoff(move o, h); }
-  o = lit(move o, ",\"draft\":{\"text\":");
+  put(inout out, ",\"seenAt\":", v.seen_at);
+  put(inout out, ",\"lockReason\":", v.lock_reason);
+  lit(inout out, ",\"relocatable\":");
+  bool_val(inout out, v.relocatable);
+  lit(inout out, ",\"steerable\":");
+  bool_val(inout out, v.steerable);
+  if let Some(h) = v.handoff { push_handoff(inout out, h); }
+  lit(inout out, ",\"draft\":{\"text\":");
   match v.draft {
     Some(d) => {
-      o = text_val(move o, d.text);
-      o = lit(move o, ",\"revision\":");
-      o = uint_val(move o, d.revision);
+      text_val(inout out, d.text);
+      lit(inout out, ",\"revision\":");
+      uint_val(inout out, d.revision);
     },
-    None => { o = lit(move o, "\"\",\"revision\":0"); },
+    None => { lit(inout out, "\"\",\"revision\":0"); },
   }
-  o = lit(move o, "},\"pendingAttachments\":");
-  o = push_attachments(move o, v.pending);
+  lit(inout out, "},\"pendingAttachments\":");
+  push_attachments(inout out, v.pending);
   if len(v.excluded) > 0 {
-    o = lit(move o, ",\"excludedScenes\":");
-    o = push_attachments(move o, v.excluded);
+    lit(inout out, ",\"excludedScenes\":");
+    push_attachments(inout out, v.excluded);
   }
   match v.approval_override {
     Some(a) => {
-      o = lit(move o, ",\"approvalOverride\":\"");
-      o = push_approval(move o, a);
-      o = lit(move o, "\"");
+      lit(inout out, ",\"approvalOverride\":\"");
+      push_approval(inout out, a);
+      lit(inout out, "\"");
     },
-    None => { o = lit(move o, ",\"approvalOverride\":null"); },
+    None => { lit(inout out, ",\"approvalOverride\":null"); },
   }
-  o = lit(move o, ",\"approvalFixed\":");
-  o = bool_val(move o, !raise_to_full_allowed("command", v.settings_assistant, v.run_as, "ask"));
-  o = put_or_null(move o, ",\"speed\":", v.speed);
-  o = lit(move o, ",\"mcpOff\":");
-  o = push_strings(move o, v.mcp_off);
+  lit(inout out, ",\"approvalFixed\":");
+  bool_val(inout out, !raise_to_full_allowed("command", v.settings_assistant, v.run_as, "ask"));
+  put_or_null(inout out, ",\"speed\":", v.speed);
+  lit(inout out, ",\"mcpOff\":");
+  push_strings(inout out, v.mcp_off);
   if let Some(s) = v.sync {
-    o = lit(move o, ",\"sync\":");
-    o = push_sync(move o, s, v.foreign);
+    lit(inout out, ",\"sync\":");
+    push_sync(inout out, s, v.foreign);
   }
   if let Some(c) = v.last_canceled {
-    o = lit(move o, ",\"lastCanceled\":");
-    o = push_canceled(move o, c);
+    lit(inout out, ",\"lastCanceled\":");
+    push_canceled(inout out, c);
   }
-  if let Some(b) = v.budget { o = push_budget_key(move o, b, v.now); }
-  return move o;
+  if let Some(b) = v.budget { push_budget_key(inout out, b, v.now); }
 }
 
 // budgetViewOf gives nothing for a closed budget; active_ms and now outside the judged range write nothing too.
-fn push_budget_key(take out: String, b: Budget, now: i64) -> String ! alloc
+fn push_budget_key(inout out: String, b: Budget, now: i64) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match b.state {
     BState::Closed => { },
     BState::Halted => {
       if b.used.active_ms <= 281474976710656 && 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX {
-        o = lit(move o, ",\"budget\":");
-        o = push_budget(move o, b, now);
+        lit(inout out, ",\"budget\":");
+        push_budget(inout out, b, now);
       }
     },
     BState::Open => {
       if b.used.active_ms <= 281474976710656 && 0 - JS_TIME_MAX <= now && now <= JS_TIME_MAX {
-        o = lit(move o, ",\"budget\":");
-        o = push_budget(move o, b, now);
+        lit(inout out, ",\"budget\":");
+        push_budget(inout out, b, now);
       }
     },
   }
-  return move o;
 }
 
 // queue, compactions, relocations and the host's delegations text.
-fn push_records(take out: String, v: ref View) -> String ! alloc
+fn push_records(inout out: String, v: ref View) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"queue\":[");
+  lit(inout out, ",\"queue\":[");
   for i in 0..len(v.queue)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = push_queue(move o, vec_get::<Queued>(v.queue, i));
+    if i > 0 { lit(inout out, ","); }
+    push_queue(inout out, vec_get::<Queued>(v.queue, i));
   }
-  o = lit(move o, "],\"compactions\":[");
+  lit(inout out, "],\"compactions\":[");
   for i in 0..len(v.compactions)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = push_compaction(move o, vec_get::<Compaction>(v.compactions, i));
+    if i > 0 { lit(inout out, ","); }
+    push_compaction(inout out, vec_get::<Compaction>(v.compactions, i));
   }
-  o = lit(move o, "],\"relocations\":[");
+  lit(inout out, "],\"relocations\":[");
   for i in 0..len(v.relocations)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = push_relocation(move o, vec_get::<Relocation>(v.relocations, i));
+    if i > 0 { lit(inout out, ","); }
+    push_relocation(inout out, vec_get::<Relocation>(v.relocations, i));
   }
-  o = lit(move o, "],\"delegations\":");
-  o = lit(move o, v.delegations_json);
-  return move o;
+  lit(inout out, "],\"delegations\":");
+  lit(inout out, v.delegations_json);
 }
 
 fn seen_before(items: Vec<Progress>, i: usize, id: str) -> bool
@@ -2680,168 +2536,152 @@ fn last_same(items: Vec<Progress>, i: usize, id: str) -> usize
   return found;
 }
 
-fn push_progress_value(take out: String, p: Progress) -> String ! alloc
+fn push_progress_value(inout out: String, p: Progress) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ":{\"tools\":");
-  o = uint_val(move o, p.tools);
-  o = put(move o, ",\"last\":", p.last);
-  o = lit(move o, ",\"at\":");
-  o = text_val(move o, p.at);
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, ":{\"tools\":");
+  uint_val(inout out, p.tools);
+  put(inout out, ",\"last\":", p.last);
+  lit(inout out, ",\"at\":");
+  text_val(inout out, p.at);
+  lit(inout out, "}");
 }
 
 // delegationProgress: one key per id, at the place of its first row, with the value of its last row.
-fn push_progress(take out: String, items: Vec<Progress>) -> String ! alloc
+fn push_progress(inout out: String, items: Vec<Progress>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"delegationProgress\":{");
+  lit(inout out, ",\"delegationProgress\":{");
   for i in 0..usize(len(items))
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
     let p: ref Progress = vec_get::<Progress>(items, i);
     if !seen_before(items, i, p.id) {
-      if i > 0 { o = lit(move o, ","); }
-      o = text_val(move o, p.id);
+      if i > 0 { lit(inout out, ","); }
+      text_val(inout out, p.id);
       let k: usize = last_same(items, i, p.id);
-      o = push_progress_value(move o, vec_get::<Progress>(items, k));
+      push_progress_value(inout out, vec_get::<Progress>(items, k));
     }
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
 // A member of an object that began at `start`: a comma unless it is the first one.
-fn put_next(take out: String, key: str, v: Option<String>, start: usize) -> String ! alloc
+fn put_next(inout out: String, key: str, v: Option<String>, start: usize) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   if let Some(t) = v {
-    if len(o) > start { o = lit(move o, ","); }
-    o = lit(move o, key);
-    o = text_val(move o, t);
+    if len(out) > start { lit(inout out, ","); }
+    lit(inout out, key);
+    text_val(inout out, t);
   }
-  return move o;
 }
 
-fn push_sterm(take out: String, t: STerm) -> String ! alloc
+fn push_sterm(inout out: String, t: STerm) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"terminal\":{");
-  let start: usize = len(o);
+  lit(inout out, ",\"terminal\":{");
+  let start: usize = len(out);
   if let Some(s) = t.state {
-    o = lit(move o, "\"state\":\"");
-    o = push_term_state(move o, s);
-    o = lit(move o, "\"");
+    lit(inout out, "\"state\":\"");
+    push_term_state(inout out, s);
+    lit(inout out, "\"");
   }
   if let Some(b) = t.started {
-    if len(o) > start { o = lit(move o, ","); }
-    o = lit(move o, "\"started\":");
-    o = bool_val(move o, b);
+    if len(out) > start { lit(inout out, ","); }
+    lit(inout out, "\"started\":");
+    bool_val(inout out, b);
   }
-  o = put_next(move o, "\"stateAt\":", t.state_at, start);
-  o = put_next(move o, "\"lastPrompt\":", t.last_prompt, start);
-  o = put_next(move o, "\"doneAt\":", t.done_at, start);
-  o = put_next(move o, "\"launchedAt\":", t.launched_at, start);
-  o = lit(move o, "}");
-  return move o;
+  put_next(inout out, "\"stateAt\":", t.state_at, start);
+  put_next(inout out, "\"lastPrompt\":", t.last_prompt, start);
+  put_next(inout out, "\"doneAt\":", t.done_at, start);
+  put_next(inout out, "\"launchedAt\":", t.launched_at, start);
+  lit(inout out, "}");
 }
 
-fn push_web(take out: String, v: ref View) -> String ! alloc
+fn push_web(inout out: String, v: ref View) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"web\":{");
-  if v.web_off { o = lit(move o, "\"off\":true"); }
+  lit(inout out, ",\"web\":{");
+  if v.web_off { lit(inout out, "\"off\":true"); }
   if v.has_sites {
-    if v.web_off { o = lit(move o, ","); }
-    o = lit(move o, "\"sites\":");
-    o = push_strings(move o, v.sites);
+    if v.web_off { lit(inout out, ","); }
+    lit(inout out, "\"sites\":");
+    push_strings(inout out, v.sites);
   }
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "}");
 }
 
 // delegationProgress, workCard, recordScope, terminal, usage, folderStatus and the document / web / memory settings.
-fn push_state_keys(take out: String, v: ref View, contract: usize) -> String ! alloc
+fn push_state_keys(inout out: String, v: ref View, contract: usize) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  if contract >= 2 && len(v.progress) > 0 { o = push_progress(move o, v.progress); }
+  if contract >= 2 && len(v.progress) > 0 { push_progress(inout out, v.progress); }
   if v.has_card {
-    o = lit(move o, ",\"workCard\":");
-    o = push_card(move o, v);
+    lit(inout out, ",\"workCard\":");
+    push_card(inout out, v);
   }
   if let Some(s) = v.scope {
-    o = lit(move o, ",\"recordScope\":{\"delegations\":");
-    o = uint_val(move o, s.delegations);
-    o = lit(move o, ",\"compactions\":");
-    o = uint_val(move o, s.compactions);
-    o = lit(move o, "}");
+    lit(inout out, ",\"recordScope\":{\"delegations\":");
+    uint_val(inout out, s.delegations);
+    lit(inout out, ",\"compactions\":");
+    uint_val(inout out, s.compactions);
+    lit(inout out, "}");
   }
-  if let Some(t) = v.terminal { o = push_sterm(move o, t); }
+  if let Some(t) = v.terminal { push_sterm(inout out, t); }
   if let Some(u) = v.usage_json {
-    o = lit(move o, ",\"usage\":");
-    o = lit(move o, u);
+    lit(inout out, ",\"usage\":");
+    lit(inout out, u);
   }
   if let Some(f) = v.folder {
-    o = lit(move o, ",\"folderStatus\":");
-    o = push_folder(move o, f);
+    lit(inout out, ",\"folderStatus\":");
+    push_folder(inout out, f);
   }
-  if v.sources_off { o = lit(move o, ",\"sourcesOff\":true"); }
-  if v.has_web { o = push_web(move o, v); }
-  if v.memory_off { o = lit(move o, ",\"memoryOff\":true"); }
-  return move o;
+  if v.sources_off { lit(inout out, ",\"sourcesOff\":true"); }
+  if v.has_web { push_web(inout out, v); }
+  if v.memory_off { lit(inout out, ",\"memoryOff\":true"); }
 }
 
-fn push_mode_key(take out: String, m: Option<RMode>) -> String ! alloc
+fn push_mode_key(inout out: String, m: Option<RMode>) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
   match m {
     Some(k) => {
       match k {
-        RMode::Research => { o = lit(move o, ",\"mode\":\"research\""); },
-        RMode::Plan => { o = lit(move o, ",\"mode\":\"plan\""); },
-        RMode::Execute => { o = lit(move o, ",\"mode\":\"execute\""); },
+        RMode::Research => { lit(inout out, ",\"mode\":\"research\""); },
+        RMode::Plan => { lit(inout out, ",\"mode\":\"plan\""); },
+        RMode::Execute => { lit(inout out, ",\"mode\":\"execute\""); },
       }
     },
-    None => { o = lit(move o, ",\"mode\":\"execute\""); },
+    None => { lit(inout out, ",\"mode\":\"execute\""); },
   }
-  return move o;
 }
 
-fn push_branch(take out: String, b: Branch) -> String ! alloc
+fn push_branch(inout out: String, b: Branch) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"branch\":{\"rootId\":");
-  o = text_val(move o, b.root_id);
-  o = lit(move o, ",\"fromSessionId\":");
-  o = text_val(move o, b.from_session_id);
-  o = lit(move o, ",\"atTurnId\":");
-  o = text_val(move o, b.at_turn_id);
+  lit(inout out, ",\"branch\":{\"rootId\":");
+  text_val(inout out, b.root_id);
+  lit(inout out, ",\"fromSessionId\":");
+  text_val(inout out, b.from_session_id);
+  lit(inout out, ",\"atTurnId\":");
+  text_val(inout out, b.at_turn_id);
   match b.kind {
-    BranchKind::Rewind => { o = lit(move o, ",\"kind\":\"rewind\""); },
-    BranchKind::Edit => { o = lit(move o, ",\"kind\":\"edit\""); },
-    BranchKind::Regenerate => { o = lit(move o, ",\"kind\":\"regenerate\""); },
-    BranchKind::Compare => { o = lit(move o, ",\"kind\":\"compare\""); },
+    BranchKind::Rewind => { lit(inout out, ",\"kind\":\"rewind\""); },
+    BranchKind::Edit => { lit(inout out, ",\"kind\":\"edit\""); },
+    BranchKind::Regenerate => { lit(inout out, ",\"kind\":\"regenerate\""); },
+    BranchKind::Compare => { lit(inout out, ",\"kind\":\"compare\""); },
   }
-  o = put(move o, ",\"startOp\":", b.start_op);
-  o = lit(move o, "}");
-  return move o;
+  put(inout out, ",\"startOp\":", b.start_op);
+  lit(inout out, "}");
 }
 
 fn busy_of(v: ref View) -> bool
@@ -2901,137 +2741,129 @@ fn show_end(v: ref View, busy: bool) -> bool
   return review(topic_of_turn(v.topic_turn_ids, v.turn_topics, last_id));
 }
 
-fn push_topic_id(take out: String, code: i64) -> String ! alloc
+fn push_topic_id(inout out: String, code: i64) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  if code == 0 { o = lit(move o, "{\"id\":\"check\""); }
-  else if code == 1 { o = lit(move o, "{\"id\":\"approval\""); }
-  else if code == 2 { o = lit(move o, "{\"id\":\"engine\""); }
-  else if code == 3 { o = lit(move o, "{\"id\":\"delegation\""); }
-  else if code == 4 { o = lit(move o, "{\"id\":\"comfort\""); }
-  else { o = lit(move o, "{\"id\":\"session\""); }
-  return move o;
+  if code == 0 { lit(inout out, "{\"id\":\"check\""); }
+  else if code == 1 { lit(inout out, "{\"id\":\"approval\""); }
+  else if code == 2 { lit(inout out, "{\"id\":\"engine\""); }
+  else if code == 3 { lit(inout out, "{\"id\":\"delegation\""); }
+  else if code == 4 { lit(inout out, "{\"id\":\"comfort\""); }
+  else { lit(inout out, "{\"id\":\"session\""); }
 }
 
 // settingsTopics: { items: [{ id, done, current }], showEnd }. Turn columns that do not match write nothing.
-fn push_topics(take out: String, v: ref View) -> String ! alloc
+fn push_topics(inout out: String, v: ref View) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  if len(v.topic_turn_ids) != len(v.turn_topics) || len(v.topic_turn_ids) >= 1000000000 { return move o; }
+  if len(v.topic_turn_ids) != len(v.turn_topics) || len(v.topic_turn_ids) >= 1000000000 { return; }
   let busy: bool = busy_of(v);
   let mut current: i64 = -1;
   if len(v.topic_turn_ids) > 0 && v.last_status == 1 {
     current = topic_of_turn(v.topic_turn_ids, v.turn_topics, vec_get::<String>(v.topic_turn_ids, len(v.topic_turn_ids) - 1));
   }
-  o = lit(move o, ",\"settingsTopics\":{\"items\":[");
+  lit(inout out, ",\"settingsTopics\":{\"items\":[");
   let mut first: bool = true;
   for code in 0..6
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
     let topic: i64 = code;
     if !session_only(topic) || v.from_session {
-      if !first { o = lit(move o, ","); }
+      if !first { lit(inout out, ","); }
       first = false;
-      o = push_topic_id(move o, topic);
-      o = lit(move o, ",\"done\":");
-      o = bool_val(move o, listed(v.done_topics, topic));
-      o = lit(move o, ",\"current\":");
-      o = bool_val(move o, current == topic);
-      o = lit(move o, "}");
+      push_topic_id(inout out, topic);
+      lit(inout out, ",\"done\":");
+      bool_val(inout out, listed(v.done_topics, topic));
+      lit(inout out, ",\"current\":");
+      bool_val(inout out, current == topic);
+      lit(inout out, "}");
     }
   }
-  o = lit(move o, "],\"showEnd\":");
-  o = bool_val(move o, show_end(v, busy));
-  o = lit(move o, "}");
-  return move o;
+  lit(inout out, "],\"showEnd\":");
+  bool_val(inout out, show_end(v, busy));
+  lit(inout out, "}");
 }
 
 // mode, restores (the last 20), startChoice, branch, settingsProposals and settingsTopics.
-fn push_tail(take out: String, v: ref View) -> String ! alloc
+fn push_tail(inout out: String, v: ref View) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = push_mode_key(move o, v.mode);
+  push_mode_key(inout out, v.mode);
   if len(v.restores) > 0 {
     let mut from: usize = 0;
     if len(v.restores) > 20 { from = usize(len(v.restores)) - 20; }
-    o = lit(move o, ",\"restores\":[");
+    lit(inout out, ",\"restores\":[");
     for i in from..usize(len(v.restores))
-      invariant len(o) >= len(out) && len(o) <= 549755813888
+      invariant len(out) >= len(old(out)) && len(out) <= 549755813888
     {
-      if i > from { o = lit(move o, ","); }
-      o = push_restore(move o, vec_get::<RestoreMark>(v.restores, i));
+      if i > from { lit(inout out, ","); }
+      push_restore(inout out, vec_get::<RestoreMark>(v.restores, i));
     }
-    o = lit(move o, "]");
+    lit(inout out, "]");
   }
   if let Some(s) = v.start_choice_json {
-    o = lit(move o, ",\"startChoice\":");
-    o = lit(move o, s);
+    lit(inout out, ",\"startChoice\":");
+    lit(inout out, s);
   }
-  if let Some(b) = v.branch { o = push_branch(move o, b); }
+  if let Some(b) = v.branch { push_branch(inout out, b); }
   if len(v.proposals) > 0 {
-    o = lit(move o, ",\"settingsProposals\":[");
+    lit(inout out, ",\"settingsProposals\":[");
     for i in 0..len(v.proposals)
-      invariant len(o) >= len(out) && len(o) <= 549755813888
+      invariant len(out) >= len(old(out)) && len(out) <= 549755813888
     {
-      if i > 0 { o = lit(move o, ","); }
-      o = push_proposal(move o, vec_get::<Proposal>(v.proposals, i));
+      if i > 0 { lit(inout out, ","); }
+      push_proposal(inout out, vec_get::<Proposal>(v.proposals, i));
     }
-    o = lit(move o, "]");
+    lit(inout out, "]");
   }
-  if v.settings_assistant { o = push_topics(move o, v); }
-  return move o;
+  if v.settings_assistant { push_topics(inout out, v); }
 }
 
 // turns, then olderTurnIds (the older ids plus every read turn that is not shown) and olderHasFiles.
-fn push_turns(take out: String, v: ref View) -> String ! alloc
+fn push_turns(inout out: String, v: ref View) -> () ! alloc
   requires len(out) <= 549755813888
-  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) >= len(old(out)) && len(out) <= 549755813888
 {
-  let mut o: String = move out;
-  o = lit(move o, ",\"turns\":[");
+  lit(inout out, ",\"turns\":[");
   for i in 0..len(v.turns_json)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if i > 0 { o = lit(move o, ","); }
-    o = lit(move o, vec_get::<String>(v.turns_json, i));
+    if i > 0 { lit(inout out, ","); }
+    lit(inout out, vec_get::<String>(v.turns_json, i));
   }
-  o = lit(move o, "],\"olderTurnIds\":[");
+  lit(inout out, "],\"olderTurnIds\":[");
   let mut shown: HashSet<ref str> = set_new::<ref str>();
   for i in 0..len(v.shown_ids)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
     invariant len(shown) <= i
   {
     let added: bool = set_insert::<ref str>(inout shown, vec_get::<String>(v.shown_ids, i));
   }
   let mut first: bool = true;
   for i in 0..len(v.older_ids)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
-    if !first { o = lit(move o, ","); }
+    if !first { lit(inout out, ","); }
     first = false;
-    o = text_val(move o, vec_get::<String>(v.older_ids, i));
+    text_val(inout out, vec_get::<String>(v.older_ids, i));
   }
   let mut files: bool = v.older_files;
   for i in 0..len(v.session_turns)
-    invariant len(o) >= len(out) && len(o) <= 549755813888
+    invariant len(out) >= len(old(out)) && len(out) <= 549755813888
   {
     let t: ref TurnLine = vec_get::<TurnLine>(v.session_turns, i);
     if !set_contains::<ref str>(shown, t.id) {
-      if !first { o = lit(move o, ","); }
+      if !first { lit(inout out, ","); }
       first = false;
-      o = text_val(move o, t.id);
+      text_val(inout out, t.id);
       if t.attachments > 0 || t.result_files > 0 { files = true; }
     }
   }
-  o = lit(move o, "],\"olderHasFiles\":");
-  o = bool_val(move o, files);
-  return move o;
+  lit(inout out, "],\"olderHasFiles\":");
+  bool_val(inout out, files);
 }
 
 // The head of an opened chat (6.3): the `JSON.stringify` text of the Lair `viewOf` object.
@@ -3039,12 +2871,12 @@ pub fn view_of(v: ref View, rev: ref Rev, contract: usize) -> String ! alloc
   ensures len(result) >= 1
 {
   let mut o: String = string_with_capacity(4096);
-  o = lit(move o, "{");
-  o = push_head(move o, v, rev);
-  o = push_records(move o, v);
-  o = push_state_keys(move o, v, contract);
-  o = push_tail(move o, v);
-  o = push_turns(move o, v);
-  o = lit(move o, "}");
+  lit(inout o, "{");
+  push_head(inout o, v, rev);
+  push_records(inout o, v);
+  push_state_keys(inout o, v, contract);
+  push_tail(inout o, v);
+  push_turns(inout o, v);
+  lit(inout o, "}");
   return move o;
 }
