@@ -1,0 +1,675 @@
+// LMAP-VE: doc-ref strip, capture card line, card line split, path card lines and the screen argument check from
+// Lair afb593333 src/backend/app-actions.ts. Hand Rust first (hand/cardargs.rs), same shape.
+pub struct Part { wire: bool, text: String }
+
+pub enum Target { Window, Area, Whole }
+pub enum Edge { Top, Bottom, Left, Right }
+pub enum CapKey { Window, StripDisplay, StripPrimary, AreaDisplay, AreaPrimary, WholeDisplay, WholePrimary }
+// Math.round of each finite rect number, rounded by the host (hand takes the raw f64: LMAPPLAN103-G1); None when not a finite number.
+pub struct Rect { x: Option<i64>, y: Option<i64>, width: Option<i64>, height: Option<i64> }
+pub struct Capture { key: CapKey, edge: Option<Edge>, id: String, x: String, y: String, width: String, height: String, record_limit: bool }
+
+pub enum Action {
+  SaveCapture, SaveFileCopy, SaveVersionCopy, ExportSession, NoteExport, DelegationExport, SaveDiagnostics, BoardAddImage, ProviderKeyClear,
+  McpSecretClear, BrowserPrint, BrowserPdf, RecordsBackup, RecordsImportInspect, RecordsImport, Other
+}
+pub enum PathKey { BackupFolder, SaveTo, SourceHead, Picture, ImportFolder, UploadsFolder, BrowserTab, AccountClear, SecretClear }
+pub enum LabelKey {
+  CaptureId, Turn, WorkspaceFile, ResultFile, GeneratedImage, ReplyImage, ReplyFile, ProjectSource, AttachmentId, Conversation, SourcePath,
+  Version, Folder, NoteId, DelegationId, DiagnosticsId
+}
+pub struct Label { key: LabelKey, value: String }
+pub struct PathLine { key: PathKey, value: String, labels: Vec<Label> }
+// The string fields of args and of args.target (`t_*`, all None when target is not a record); None when not a string.
+pub struct Args {
+  destination: Option<String>, path: Option<String>, folder: Option<String>, uploads: Option<String>, tab_id: Option<String>,
+  account_id: Option<String>, key: Option<String>, capture_id: Option<String>, turn_id: Option<String>, version_id: Option<String>,
+  session_id: Option<String>, id: Option<String>, delegation_id: Option<String>, t_workspace_path: Option<String>,
+  t_result_path: Option<String>, t_generated_path: Option<String>, t_reply_image: Option<String>, t_reply_path: Option<String>,
+  t_source_id: Option<String>, t_attachment_id: Option<String>, t_session_id: Option<String>
+}
+
+pub enum Ty { Str, Num, Bool, Obj, Other }
+pub enum Why { Reserved, Required, Unknown, TypeNumber, Type, TooLong, Value, TooLarge }
+// A record property spec. `max_len` is floor(maxLength) (None for NaN / +Infinity / not a number: never too long);
+// `choices` with `has_choices` is the string `enum` (hand Option<Vec<String>>, GAPFIX7-C); `low` / `high` integer bounds
+// (hand f64: LMAPPLAN103-G1; a fractional bound is KD-3).
+pub struct Spec { key: String, ty: Ty, max_len: Option<i64>, choices: Vec<String>, has_choices: bool, low: Option<i64>, high: Option<i64> }
+// One defined argument in Object.entries order. `num` is floor(value) of a finite number (saturating), `frac` whether it
+// had a fractional part (hand Option<f64>); None for a non-finite number or a non-number.
+pub struct Arg { key: String, ty: Ty, text: String, num: Option<i64>, frac: bool }
+pub struct Problem { why: Why, field: String, allowed: String }
+
+// ---- JS String.prototype.trim set and UTF-16 unit counts (copied from bench/l3/actionpick, LMAP-UW, itself from
+// bench/l3/schedpick LMAP-TG). `wide` is false everywhere in this piece.
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// ---- UTF-16 prefix cut: the largest char boundary whose prefix fits `cap` UTF-16 units. KD: when `cap` falls inside an
+// astral pair JS keeps the lone high surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// ---- clip (:297), copied unchanged from bench/l3/actionpick (LMAP-UW).
+fn push_clipped(take out: String, value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000 && len(out) <= 100000000
+  ensures len(result) <= len(out) + len(value) + 3
+{
+  let n: usize = usize(len(value));
+  if units_over(value, 0, n, max) {
+    let mut cut: usize = 0;
+    if max > 0 { cut = max - 1; }
+    let p: usize = units_prefix(value, cut);
+    let mut done: String = string_push_str(move out, subview(value, 0, p));
+    done = string_push_char(move done, 8230);
+    return move done;
+  }
+  return string_push_str(move out, value);
+}
+
+pub fn clip(value: str, max: usize) -> String ! alloc
+  requires max <= 1000000 && len(value) <= 100000000
+{
+  return push_clipped(string_new(), value, max);
+}
+
+// ---- withoutDocRefs (:493-495)
+// Width of `(` or `（` at i, else 0.
+fn open_width(text: str, i: usize) -> usize
+  requires i < usize(len(text))
+  ensures result <= usize(len(text)) - i
+{
+  let b: ref [u8] = str_bytes(text);
+  if b[i] == 40 { return 1; }
+  if usize(len(b)) - i >= 3 && b[i] == 239 && b[i + 1] == 188 && b[i + 2] == 136 { return 3; }
+  return 0;
+}
+
+// Width of `)` or `）` at i, else 0.
+fn close_width(text: str, i: usize) -> usize
+  requires i < usize(len(text))
+  ensures result <= usize(len(text)) - i
+{
+  let b: ref [u8] = str_bytes(text);
+  if b[i] == 41 { return 1; }
+  if usize(len(b)) - i >= 3 && b[i] == 239 && b[i + 1] == 188 && b[i + 2] == 137 { return 3; }
+  return 0;
+}
+
+fn starts_at(text: str, i: usize, lit: str) -> bool
+  requires i <= usize(len(text))
+  ensures result ==> i + usize(len(lit)) <= usize(len(text))
+{
+  let x: ref [u8] = str_bytes(text);
+  let y: ref [u8] = str_bytes(lit);
+  let m: usize = usize(len(y));
+  if usize(len(x)) - i < m { return false; }
+  let mut k: usize = 0;
+  while k < m
+    invariant k <= m && m == usize(len(y)) && i + m <= usize(len(x))
+    decreases m - k
+  {
+    if x[i + k] != y[k] { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+// First closing paren at or after `from` (the length when there is none).
+fn next_close(text: str, from: usize) -> usize
+  requires from <= usize(len(text))
+  ensures from <= result && result <= usize(len(text))
+{
+  let n: usize = usize(len(text));
+  let mut i: usize = from;
+  while i < n
+    invariant from <= i && i <= n
+    decreases n - i
+  {
+    if close_width(text, i) > 0 { return i; }
+    i = i + 1;
+  }
+  return n;
+}
+
+// Pass 1: drop each `\s*[（(]\s*(?:같은 문서|docs\/)[^）)]*[）)]`. A match starts at the first space of a run (or at the
+// paren); `close` caches the next closing paren, so once none is left the rest is copied as is.
+fn strip_refs(text: str) -> String ! alloc
+  requires len(text) <= 100000000
+  ensures len(result) <= len(text)
+{
+  let n: usize = usize(len(text));
+  let mut out: String = string_with_capacity(len(text));
+  let mut copied: usize = 0;
+  let mut close: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(text)) && copied <= i && is_char_boundary(text, i64(copied)) && close <= n && len(out) <= i64(copied)
+    decreases n - i
+  {
+    let mut open: usize = i;
+    if is_char_boundary(text, i64(i)) { open = trim_start(text, i, n, false); }
+    let mut w: usize = 0;
+    if open < n { w = open_width(text, open); }
+    if w > 0 && is_char_boundary(text, i64(i)) {
+      let mut inner: usize = open + w;
+      if is_char_boundary(text, i64(inner)) { inner = trim_start(text, inner, n, false); }
+      let mut lit: usize = 0;
+      if starts_at(text, inner, "docs/") { lit = 5; } else if starts_at(text, inner, "같은 문서") { lit = 13; }
+      if lit > 0 {
+        let from: usize = inner + lit;
+        if close < from { close = next_close(text, from); }
+        if close == n { break; }
+        let next: usize = close + close_width(text, close);
+        if !is_char_boundary(text, i64(next)) { break; }
+        out = string_push_str(move out, subview(text, copied, i));
+        i = next;
+        copied = next;
+        continue;
+      }
+    }
+    if open > i { i = open; } else { i = i + 1; }
+  }
+  return string_push_str(move out, subview(text, copied, n));
+}
+
+// Pass 2: `.replace(/\s{2,}/g, ' ').trim()`: trim, then each inner run of two or more spaces becomes one ' '.
+fn squeeze_runs(text: str) -> String ! alloc
+  requires len(text) <= 100000000
+{
+  let n: usize = usize(len(text));
+  let start: usize = trim_start(text, 0, n, false);
+  let end: usize = trim_end(text, start, n, false);
+  let mut out: String = string_with_capacity(i64(end - start));
+  let mut copied: usize = start;
+  let mut i: usize = start;
+  while i < end
+    invariant start <= copied && copied <= i && i <= end && end <= n && n == usize(len(text)) && is_char_boundary(text, i64(copied)) && is_char_boundary(text, i64(end)) && len(out) <= i64(copied - start)
+    decreases end - i
+  {
+    let w: usize = space_width(text, i, false);
+    if w == 0 { i = i + 1; continue; }
+    let run: usize = trim_start(text, i, end, false);
+    if run <= i { i = i + 1; continue; }
+    if run - i > w {
+      out = string_push_str(move out, subview(text, copied, i));
+      out = string_push_char(move out, 32);
+      copied = run;
+    }
+    i = run;
+  }
+  return string_push_str(move out, subview(text, copied, end));
+}
+
+pub fn without_doc_refs(text: str) -> String ! alloc
+  requires len(text) <= 100000000
+{
+  let mid: String = strip_refs(text);
+  return squeeze_runs(string_to_str(mid));
+}
+
+// ---- splitCardLines (:559-566): the index of the first part of each line ('\n' string parts end a line).
+pub fn split_lines(parts: Vec<Part>) -> Vec<usize> ! alloc
+  requires len(parts) <= 100000000
+{
+  let mut starts: Vec<usize> = vec_new::<usize>();
+  starts = vec_push::<usize>(move starts, 0);
+  let mut i: usize = 0;
+  while i < len(parts)
+    invariant i <= len(parts) && len(starts) <= i + 1
+    decreases len(parts) - i
+  {
+    let p: ref Part = vec_get::<Part>(parts, i);
+    if !p.wire && string_eq(p.text, "\n") { starts = vec_push::<usize>(move starts, i + 1); }
+    i = i + 1;
+  }
+  return move starts;
+}
+
+// ---- captureCardDetails (:525-547)
+fn id_text(value: Option<String>) -> String ! alloc
+  requires !is_some(value) || len(some_val(value)) <= 100000000
+{
+  match value {
+    Some(v) => { if len(v) > 0 { return clip(v, 80); } },
+    None => {}
+  }
+  return string_new();
+}
+
+fn num_text(value: Option<i64>) -> String ! alloc {
+  match value {
+    Some(v) => { return string_push_int(string_new(), v); },
+    None => {}
+  }
+  return string_push_char(string_new(), 63);
+}
+
+fn capture(key: CapKey, edge: Option<Edge>, take id: String, record: bool) -> Capture ! alloc {
+  return Capture { key: key, edge: edge, id: move id, x: string_new(), y: string_new(), width: string_new(), height: string_new(), record_limit: record };
+}
+
+pub fn capture_line(target: Target, window_id: Option<String>, display: Option<String>, edge: Option<Edge>, rect: ref Rect, record: bool) -> Capture ! alloc
+  requires (!is_some(window_id) || len(some_val(window_id)) <= 100000000) && (!is_some(display) || len(some_val(display)) <= 100000000)
+{
+  match target {
+    Target::Window => { return capture(CapKey::Window, None, id_text(window_id), record); },
+    Target::Area => {
+      let shown: String = id_text(display);
+      let primary: bool = len(shown) == 0;
+      match edge {
+        Some(e) => {
+          if primary { return capture(CapKey::StripPrimary, Some(e), move shown, record); }
+          return capture(CapKey::StripDisplay, Some(e), move shown, record);
+        },
+        None => {}
+      }
+      let mut key: CapKey = CapKey::AreaDisplay;
+      if primary { key = CapKey::AreaPrimary; }
+      return Capture { key: key, edge: None, id: move shown, x: num_text(rect.x), y: num_text(rect.y), width: num_text(rect.width), height: num_text(rect.height), record_limit: record };
+    },
+    Target::Whole => {
+      let shown: String = id_text(display);
+      if len(shown) == 0 { return capture(CapKey::WholePrimary, None, move shown, record); }
+      return capture(CapKey::WholeDisplay, None, move shown, record);
+    }
+  }
+  return capture(CapKey::WholePrimary, None, string_new(), record);
+}
+
+// ---- pathCardDetails (:572-624)
+fn push_label(take labels: Vec<Label>, key: LabelKey, field: Option<String>) -> Vec<Label> ! alloc
+  requires len(labels) <= 1000000 && (!is_some(field) || len(some_val(field)) <= 100000000)
+  ensures len(result) <= len(labels) + 1
+{
+  match field {
+    Some(v) => { if len(v) > 0 { return vec_push::<Label>(move labels, Label { key: key, value: clip(v, 120) }); } },
+    None => {}
+  }
+  return move labels;
+}
+
+fn push_path(take out: Vec<PathLine>, key: PathKey, field: Option<String>) -> Vec<PathLine> ! alloc
+  requires len(out) <= 1000000 && (!is_some(field) || len(some_val(field)) <= 100000000)
+  ensures len(result) <= len(out) + 1
+{
+  match field {
+    Some(v) => { if len(v) > 0 { return vec_push::<PathLine>(move out, PathLine { key: key, value: clip(v, 300), labels: vec_new::<Label>() }); } },
+    None => {}
+  }
+  return move out;
+}
+
+fn given(field: Option<String>) -> bool {
+  match field {
+    Some(v) => { return len(v) > 0; },
+    None => {}
+  }
+  return false;
+}
+
+fn source_labels(action: Action, args: ref Args) -> Vec<Label> ! alloc
+  ensures len(result) <= 8
+  requires (!is_some(args.path) || len(some_val(args.path)) <= 100000000) && (!is_some(args.folder) || len(some_val(args.folder)) <= 100000000)
+  requires (!is_some(args.capture_id) || len(some_val(args.capture_id)) <= 100000000) && (!is_some(args.turn_id) || len(some_val(args.turn_id)) <= 100000000) && (!is_some(args.version_id) || len(some_val(args.version_id)) <= 100000000)
+  requires (!is_some(args.session_id) || len(some_val(args.session_id)) <= 100000000) && (!is_some(args.id) || len(some_val(args.id)) <= 100000000) && (!is_some(args.delegation_id) || len(some_val(args.delegation_id)) <= 100000000)
+  requires (!is_some(args.t_workspace_path) || len(some_val(args.t_workspace_path)) <= 100000000) && (!is_some(args.t_result_path) || len(some_val(args.t_result_path)) <= 100000000) && (!is_some(args.t_generated_path) || len(some_val(args.t_generated_path)) <= 100000000) && (!is_some(args.t_reply_image) || len(some_val(args.t_reply_image)) <= 100000000)
+  requires (!is_some(args.t_reply_path) || len(some_val(args.t_reply_path)) <= 100000000) && (!is_some(args.t_source_id) || len(some_val(args.t_source_id)) <= 100000000) && (!is_some(args.t_attachment_id) || len(some_val(args.t_attachment_id)) <= 100000000) && (!is_some(args.t_session_id) || len(some_val(args.t_session_id)) <= 100000000)
+{
+  let mut labels: Vec<Label> = vec_new::<Label>();
+  match action {
+    Action::SaveCapture => {
+      labels = push_label(move labels, LabelKey::CaptureId, args.capture_id);
+      labels = push_label(move labels, LabelKey::Turn, args.turn_id);
+    },
+    Action::SaveFileCopy => {
+      labels = push_label(move labels, LabelKey::WorkspaceFile, args.t_workspace_path);
+      labels = push_label(move labels, LabelKey::ResultFile, args.t_result_path);
+      labels = push_label(move labels, LabelKey::GeneratedImage, args.t_generated_path);
+      labels = push_label(move labels, LabelKey::ReplyImage, args.t_reply_image);
+      labels = push_label(move labels, LabelKey::ReplyFile, args.t_reply_path);
+      labels = push_label(move labels, LabelKey::ProjectSource, args.t_source_id);
+      labels = push_label(move labels, LabelKey::AttachmentId, args.t_attachment_id);
+      labels = push_label(move labels, LabelKey::Conversation, args.t_session_id);
+    },
+    Action::SaveVersionCopy => {
+      labels = push_label(move labels, LabelKey::SourcePath, args.path);
+      labels = push_label(move labels, LabelKey::Version, args.version_id);
+      labels = push_label(move labels, LabelKey::Folder, args.folder);
+    },
+    Action::ExportSession => { labels = push_label(move labels, LabelKey::Conversation, args.session_id); },
+    Action::NoteExport => { labels = push_label(move labels, LabelKey::NoteId, args.id); },
+    Action::DelegationExport => {
+      labels = push_label(move labels, LabelKey::DelegationId, args.delegation_id);
+      labels = push_label(move labels, LabelKey::Conversation, args.session_id);
+    },
+    Action::SaveDiagnostics => { labels = push_label(move labels, LabelKey::DiagnosticsId, args.id); },
+    _ => {}
+  }
+  return move labels;
+}
+
+pub fn path_card(action: Action, args: ref Args) -> Vec<PathLine> ! alloc
+  requires (!is_some(args.destination) || len(some_val(args.destination)) <= 100000000) && (!is_some(args.path) || len(some_val(args.path)) <= 100000000) && (!is_some(args.folder) || len(some_val(args.folder)) <= 100000000) && (!is_some(args.uploads) || len(some_val(args.uploads)) <= 100000000)
+  requires (!is_some(args.tab_id) || len(some_val(args.tab_id)) <= 100000000) && (!is_some(args.account_id) || len(some_val(args.account_id)) <= 100000000) && (!is_some(args.key) || len(some_val(args.key)) <= 100000000)
+  requires (!is_some(args.capture_id) || len(some_val(args.capture_id)) <= 100000000) && (!is_some(args.turn_id) || len(some_val(args.turn_id)) <= 100000000) && (!is_some(args.version_id) || len(some_val(args.version_id)) <= 100000000)
+  requires (!is_some(args.session_id) || len(some_val(args.session_id)) <= 100000000) && (!is_some(args.id) || len(some_val(args.id)) <= 100000000) && (!is_some(args.delegation_id) || len(some_val(args.delegation_id)) <= 100000000)
+  requires (!is_some(args.t_workspace_path) || len(some_val(args.t_workspace_path)) <= 100000000) && (!is_some(args.t_result_path) || len(some_val(args.t_result_path)) <= 100000000) && (!is_some(args.t_generated_path) || len(some_val(args.t_generated_path)) <= 100000000) && (!is_some(args.t_reply_image) || len(some_val(args.t_reply_image)) <= 100000000)
+  requires (!is_some(args.t_reply_path) || len(some_val(args.t_reply_path)) <= 100000000) && (!is_some(args.t_source_id) || len(some_val(args.t_source_id)) <= 100000000) && (!is_some(args.t_attachment_id) || len(some_val(args.t_attachment_id)) <= 100000000) && (!is_some(args.t_session_id) || len(some_val(args.t_session_id)) <= 100000000)
+{
+  let mut out: Vec<PathLine> = vec_new::<PathLine>();
+  let mut dest: PathKey = PathKey::SaveTo;
+  if action == Action::RecordsBackup { dest = PathKey::BackupFolder; }
+  out = push_path(move out, dest, args.destination);
+  let labels: Vec<Label> = source_labels(action, args);
+  if len(labels) > 0 { out = vec_push::<PathLine>(move out, PathLine { key: PathKey::SourceHead, value: string_new(), labels: move labels }); }
+  if action == Action::BoardAddImage { out = push_path(move out, PathKey::Picture, args.path); }
+  if action == Action::RecordsImport || action == Action::RecordsImportInspect {
+    if given(args.folder) {
+      out = push_path(move out, PathKey::ImportFolder, args.folder);
+      out = push_path(move out, PathKey::UploadsFolder, args.uploads);
+    }
+  }
+  if action == Action::BrowserPrint || action == Action::BrowserPdf { out = push_path(move out, PathKey::BrowserTab, args.tab_id); }
+  if action == Action::ProviderKeyClear { out = push_path(move out, PathKey::AccountClear, args.account_id); }
+  if action == Action::McpSecretClear { out = push_path(move out, PathKey::SecretClear, args.key); }
+  return move out;
+}
+
+// ---- screenArgProblem (:711-753)
+fn problem(why: Why, field: str, take allowed: String) -> Option<Problem> ! alloc {
+  return Some(Problem { why: why, field: string_from(field), allowed: move allowed });
+}
+
+// UTF-16 length of text over `max` (no cap on the count).
+fn units_above(text: str, max: usize) -> bool {
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(b));
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && units <= 2 * i
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > max { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// value.length > maxLength (a negative bound always).
+fn too_long(text: str, max: i64) -> bool {
+  if max < 0 { return true; }
+  if max >= len(text) { return false; }
+  return units_above(text, usize(max));
+}
+
+fn has_choice(choices: Vec<String>, text: str) -> bool {
+  let mut i: usize = 0;
+  while i < len(choices)
+    invariant i <= len(choices)
+    decreases len(choices) - i
+  {
+    if string_eq(vec_get::<String>(choices, i), text) { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+fn no_number(num: Option<i64>) -> bool {
+  match num {
+    Some(_v) => { return false; },
+    None => {}
+  }
+  return true;
+}
+
+fn outside(arg: ref Arg, spec: ref Spec) -> bool {
+  if spec.has_choices {
+    if !(arg.ty == Ty::Str && has_choice(spec.choices, arg.text)) { return true; }
+  }
+  if arg.ty != Ty::Num { return false; }
+  match arg.num {
+    Some(v) => {
+      match spec.low {
+        Some(low) => { if v < low { return true; } },
+        None => {}
+      }
+      match spec.high {
+        Some(high) => { if v > high || (v == high && arg.frac) { return true; } },
+        None => {}
+      }
+    },
+    None => {}
+  }
+  return false;
+}
+
+// K08: a Vec<String> element reaches string_push_str only through a user fn `str` param (R-6e-9). The length guard stands
+// in for a requires over Vec element fields (LMAPVD-G1); `sep` puts ", " first.
+fn push_text(take out: String, sep: bool, text: str) -> String ! alloc {
+  if len(out) > 100000000 || len(text) > 100000000 { return move out; }
+  let mut done: String = move out;
+  if sep { done = string_push_str(move done, ", "); }
+  return string_push_str(move done, text);
+}
+
+fn allowed_text(spec: ref Spec) -> String ! alloc {
+  let mut out: String = string_new();
+  if spec.has_choices {
+    let mut i: usize = 0;
+    while i < len(spec.choices)
+      invariant i <= len(spec.choices)
+      decreases len(spec.choices) - i
+    {
+      out = push_text(move out, i > 0, vec_get::<String>(spec.choices, i));
+      i = i + 1;
+    }
+    return move out;
+  }
+  match spec.low {
+    Some(low) => {
+      match spec.high {
+        Some(high) => {
+          out = string_push_int(move out, low);
+          out = string_push_str(move out, "..");
+          return string_push_int(move out, high);
+        },
+        None => {}
+      }
+      out = string_push_str(move out, ">= ");
+      return string_push_int(move out, low);
+    },
+    None => {}
+  }
+  match spec.high {
+    Some(high) => {
+      out = string_push_str(move out, "<= ");
+      return string_push_int(move out, high);
+    },
+    None => {}
+  }
+  return string_push_str(move out, "<= undefined");
+}
+
+pub fn screen_arg_problem(preview_sent: bool, required: Vec<String>, args: Vec<Arg>, specs: Vec<Spec>, args_bytes: usize) -> Option<Problem> ! alloc
+  requires len(specs) <= 100000000
+{
+  if preview_sent { return problem(Why::Reserved, "preview", string_new()); }
+  let mut r: usize = 0;
+  while r < len(required)
+    invariant r <= len(required)
+    decreases len(required) - r
+  {
+    let key: ref str = vec_get::<String>(required, r);
+    let mut found: bool = false;
+    let mut a: usize = 0;
+    while a < len(args)
+      invariant a <= len(args)
+      decreases len(args) - a
+    {
+      if string_eq(vec_get::<Arg>(args, a).key, key) { found = true; break; }
+      a = a + 1;
+    }
+    if !found { return problem(Why::Required, key, string_new()); }
+    r = r + 1;
+  }
+  let mut by_key: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  let mut s: usize = 0;
+  while s < len(specs)
+    invariant s <= len(specs) && len(by_key) <= s
+    decreases len(specs) - s
+  {
+    by_key = map_insert::<ref str, usize>(move by_key, vec_get::<Spec>(specs, s).key, s);
+    s = s + 1;
+  }
+  let mut i: usize = 0;
+  while i < len(args)
+    invariant i <= len(args)
+    decreases len(args) - i
+  {
+    let arg: ref Arg = vec_get::<Arg>(args, i);
+    match map_get::<ref str, usize>(by_key, arg.key) {
+      Some(k) => {
+        if k < len(specs) {
+          let spec: ref Spec = vec_get::<Spec>(specs, k);
+          if arg.ty != spec.ty || (arg.ty == Ty::Num && no_number(arg.num)) {
+            if spec.ty == Ty::Num { return problem(Why::TypeNumber, arg.key, string_new()); }
+            return problem(Why::Type, arg.key, string_new());
+          }
+          if arg.ty == Ty::Str {
+            match spec.max_len {
+              Some(m) => { if too_long(arg.text, m) { return problem(Why::TooLong, arg.key, string_new()); } },
+              None => {}
+            }
+          }
+          if outside(arg, spec) { return problem(Why::Value, arg.key, allowed_text(spec)); }
+        }
+      },
+      None => {
+        if len(arg.key) > 100000000 { return problem(Why::Unknown, "", string_new()); }
+        return Some(Problem { why: Why::Unknown, field: clip(arg.key, 40), allowed: string_new() });
+      }
+    }
+    i = i + 1;
+  }
+  if args_bytes > 4096 { return problem(Why::TooLarge, "", string_new()); }
+  return None;
+}
