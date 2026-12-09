@@ -1,0 +1,254 @@
+// LMAP-VQ: Lair src/backend/github.ts (edf5b7659) baseCandidates 978-984, positive 1232, draftIssue 1293-1301,
+// draftExtIssue 1304-1311 and the `text` callee 420, ported from hand/ghdraft.rs with the same structure (README.md has
+// the piece table). Host work, not ported: branchOnRemote (asked only when `needs_remote_check` holds), the session
+// store reads (one Option-field record per session, in `issueSessions` order) and the `typeof` / `Number.isInteger` reads.
+
+// ---------------------------------------------------------------- JS String.prototype.trim on UTF-8 bytes
+// Copied from bench/l3/actionpick (<- schedpick, LMAP-TG); the `wide` flag is dropped: it is false everywhere here.
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+fn trimmed(text: str) -> ref str from(text)
+    ensures len(result) <= len(text)
+{
+    let n: usize = usize(len(text));
+    let lo: usize = trim_start(text, 0, n);
+    let hi: usize = trim_end(text, lo, n);
+    return subview(text, i64(lo), i64(hi));
+}
+
+// ---------------------------------------------------------------- baseCandidates (978-984)
+// `wanted_raw` is `deps.worktreeBaseRef` untrimmed, "" when absent (K07: no `Option<&str>` entry params). `on_remote` is
+// the host's branchOnRemote answer, asked only when needs_remote_check holds (else false).
+pub struct Bases { base_branches: Vec<String>, default_base: String }
+
+pub fn needs_remote_check(default_branch: str, wanted_raw: str) -> bool
+    ensures result ==> len(wanted_raw) > 0
+{
+    let wanted: ref str = trimmed(wanted_raw);
+    return len(wanted) > 0 && !string_eq(wanted, default_branch);
+}
+
+pub fn base_candidates(default_branch: str, wanted_raw: str, on_remote: bool) -> Bases ! alloc
+    ensures len(result.base_branches) <= 2
+    ensures !on_remote ==> string_eq(result.default_base, default_branch)
+    ensures !on_remote ==> len(result.base_branches) == (if len(default_branch) > 0 { 1 } else { 0 })
+    ensures len(result.base_branches) == 2 ==> len(default_branch) > 0 && on_remote
+    ensures !string_eq(result.default_base, default_branch) ==> on_remote && len(result.default_base) > 0
+{
+    let mut branches: Vec<String> = vec_new::<String>();
+    if len(default_branch) > 0 { branches = vec_push::<String>(move branches, string_from(default_branch)); }
+    if on_remote {
+        let wanted: ref str = trimmed(wanted_raw);
+        if len(wanted) > 0 && !string_eq(wanted, default_branch) {
+            branches = vec_push::<String>(move branches, string_from(wanted));
+            return Bases { base_branches: move branches, default_base: string_from(wanted) };
+        }
+    }
+    return Bases { base_branches: move branches, default_base: string_from(default_branch) };
+}
+
+// ---------------------------------------------------------------- positive (1232), text (420)
+// The host passes `Some(n)` only for an integer number (`Number.isInteger`, within 2^53).
+fn positive(n: i64) -> bool
+    ensures result == (n > 0 && n <= 2147483647)
+{
+    return n > 0 && n <= 2147483647;
+}
+
+// `text` on a host-read field. A `ref Option<String>` param is refused (parse/syntax "`ref` takes an array, str or struct
+// type", LMAPVQ-G1), so `text(link.x)` is one helper per field, each taking the record by `ref S` (hand: text(&link.x)).
+fn title_text(link: ref Link) -> String ! alloc {
+    match link.title { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
+}
+fn url_text(link: ref Link) -> String ! alloc {
+    match link.url { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
+}
+fn ext_title_text(link: ref ExtLink) -> String ! alloc {
+    match link.title { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
+}
+fn ext_url_text(link: ref ExtLink) -> String ! alloc {
+    match link.url { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
+}
+fn ext_origin_text(link: ref ExtLink) -> String ! alloc {
+    match link.origin { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
+}
+fn ext_at_text(link: ref ExtLink) -> String ! alloc {
+    match link.at { Some(t) => { return string_from(t); }, None => { return string_from(""); } }
+}
+
+// `a.toLowerCase() === b.toLowerCase()` with an ASCII fold (KD-1: JS folds all of Unicode). fold / fold_eq are copied
+// from bench/l3/ghprrec (LMAP-VN), whole-text form.
+fn fold(b: u8) -> u8
+    ensures b >= 65 && b <= 90 ==> result == b + 32
+    ensures !(b >= 65 && b <= 90) ==> result == b
+{
+    if b >= 65 && b <= 90 { return b + 32; }
+    return b;
+}
+
+fn fold_eq(a: str, b: str) -> bool
+    ensures result ==> len(a) == len(b)
+{
+    let n: usize = usize(len(a));
+    if n != usize(len(b)) { return false; }
+    let mut j: usize = 0;
+    while j < n
+        invariant j <= n && n == usize(len(a)) && n == usize(len(b))
+        decreases n - j
+    {
+        if fold(u8(a[j])) != fold(u8(b[j])) { return false; }
+        j = j + 1;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------- draftIssue (1293-1301)
+pub struct Link { host: Option<String>, repo: Option<String>, number: Option<i64>, title: Option<String>, url: Option<String> }
+pub struct Draft { host: String, repo: String, number: i64, title: String, url: String, same_repo: bool }
+
+pub fn draft_issue(links: Vec<Link>, host: str, base_repo: str) -> Option<Draft> ! alloc
+    ensures is_some(result) ==> some_val(result).number > 0 && some_val(result).number <= 2147483647
+    ensures is_some(result) ==> len(links) > 0
+    ensures is_some(result) && some_val(result).same_repo ==> len(some_val(result).host) == len(host) && len(some_val(result).repo) == len(base_repo)
+{
+    let n: usize = usize(len(links));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(links))
+        decreases n - i
+    {
+        let link: ref Link = vec_get::<Link>(links, i);
+        match link.number {
+            Some(number) => {
+                if positive(number) {
+                    match link.host {
+                        Some(h) => {
+                            match link.repo {
+                                Some(r) => {
+                                    return Some(Draft { host: string_from(h), repo: string_from(r), number: number,
+                                        title: title_text(link), url: url_text(link), same_repo: fold_eq(h, host) && fold_eq(r, base_repo) });
+                                },
+                                None => {}
+                            }
+                        },
+                        None => {}
+                    }
+                }
+            },
+            None => {}
+        }
+        i = i + 1;
+    }
+    return None;
+}
+
+// ---------------------------------------------------------------- draftExtIssue (1304-1311)
+pub enum Source { Linear, Jira }
+pub struct ExtLink {
+    source: Option<String>, key: Option<String>, title: Option<String>, url: Option<String>, origin: Option<String>, at: Option<String>
+}
+pub struct ExtDraft { source: Source, key: String, title: String, url: String, origin: String, at: String }
+
+fn source_of(link: ref ExtLink) -> Option<Source> {
+    match link.source {
+        Some(s) => {
+            if string_eq(s, "linear") { return Some(Source::Linear); }
+            if string_eq(s, "jira") { return Some(Source::Jira); }
+        },
+        None => {}
+    }
+    return None;
+}
+
+pub fn draft_ext_issue(links: Vec<ExtLink>) -> Option<ExtDraft> ! alloc
+    ensures is_some(result) ==> len(some_val(result).key) > 0
+    ensures is_some(result) ==> len(links) > 0
+{
+    let n: usize = usize(len(links));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(links))
+        decreases n - i
+    {
+        let link: ref ExtLink = vec_get::<ExtLink>(links, i);
+        match source_of(link) {
+            Some(source) => {
+                match link.key {
+                    Some(k) => {
+                        if len(k) > 0 {
+                            return Some(ExtDraft { source: source, key: string_from(k), title: ext_title_text(link), url: ext_url_text(link),
+                                origin: ext_origin_text(link), at: ext_at_text(link) });
+                        }
+                    },
+                    None => {}
+                }
+            },
+            None => {}
+        }
+        i = i + 1;
+    }
+    return None;
+}

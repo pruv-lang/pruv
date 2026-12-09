@@ -1,0 +1,350 @@
+// LMAP-VP: Lair edf5b7659 src/backend/app-actions.ts clipBytes (756-760), limited (766-777), keepResult (994-1002),
+// KEY_FIELD (1005) and keyFields (1017-1028), ported from hand/jsonkeep.rs with the same functions in the same order.
+// The host passes JSON.stringify text; keyFields reads it with pkgs/json (parse_json tape, the hand's Vec<Node>) and
+// copies raw key / number / string tokens (README KD-2). README.md has the structure table and the known differences.
+mod json;
+mod lex;
+mod parse;
+
+// What keepResult hands back (hand `Kept`); an `undefined` result stays on the host.
+pub enum Kept { Absent, Same, Keys(text: String), Truncated(text: String) }
+
+// ---------------------------------------------------------------- clipBytes
+
+// U+FFFD (EF BF BD) ends at byte `end` of `text`.
+fn replacement_before(text: str, end: usize) -> bool
+    requires end <= usize(len(text))
+    ensures result ==> end >= 3 && text[end - 3] == 239
+{
+    return end >= 3 && u8(text[end - 3]) == 239 && u8(text[end - 2]) == 191 && u8(text[end - 1]) == 189;
+}
+
+// Where clipBytes cuts `text` (len > bytes): the last character end within `bytes`, moved before every trailing
+// U+FFFD (Node decodes a cut tail to U+FFFD and the regex strips all of them, real ones too: README KD-1).
+fn clip_end(text: str, bytes: usize) -> usize
+    requires bytes < usize(len(text))
+    ensures result <= bytes && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = bytes;
+    while !is_char_boundary(text, i64(end))
+        invariant end <= bytes
+        decreases end
+    { end = end - 1; }
+    while replacement_before(text, end)
+        invariant end <= bytes && is_char_boundary(text, i64(end))
+        decreases end
+    { end = end - 3; }
+    return end;
+}
+
+// clipBytes: `text` if it fits in `bytes`, else its prefix up to clip_end.
+pub fn clip_bytes(text: str, bytes: usize) -> ref str from(text)
+    ensures usize(len(result)) <= bytes || (usize(len(text)) <= bytes && len(result) == len(text))
+{
+    if usize(len(text)) <= bytes { return text; }
+    let end: usize = clip_end(text, bytes);
+    return subview(text, 0, i64(end));
+}
+
+// ---------------------------------------------------------------- JSON string writer
+
+// Bytes JSON.stringify writes for the body of string `text` (without the quotes).
+fn escaped_len(text: str) -> usize
+    requires usize(len(text)) <= 1099511627776
+    ensures result >= usize(len(text)) && result <= 6 * usize(len(text))
+{
+    let mut n: usize = 0;
+    let mut k: usize = 0;
+    while k < usize(len(text))
+        invariant k <= usize(len(text)) && n >= k && n <= 6 * k
+        decreases usize(len(text)) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c == 34 || c == 92 || c == 8 || c == 9 || c == 10 || c == 12 || c == 13 { n = n + 2; }
+        else if c < 32 { n = n + 6; }
+        else { n = n + 1; }
+        k = k + 1;
+    }
+    return n;
+}
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// ---------------------------------------------------------------- limited
+
+// Math.floor(b * 0.8) for b <= 2^40 (README "Integer budget").
+fn four_fifths(b: usize) -> usize
+    requires b <= 1099511627776
+    ensures result <= b && (b > 0 ==> result < b)
+{
+    return b * 4 / 5;
+}
+
+// limited: `text` if it fits in `bytes`; else {"ok":true,<extra>,"truncated":true,"preview":...} with the largest
+// budget of the 0.8 steps that fits, or no preview once the budget is 0. `extra` is the members text of the host's
+// extra object ("k":v,..., may be empty).
+pub fn limited(text: str, bytes: usize, extra: str) -> String ! alloc
+    requires bytes <= 1099511627776 && usize(len(text)) <= 68719476736 && usize(len(extra)) <= 68719476736
+    ensures usize(len(text)) <= bytes ==> len(result) == len(text)
+{
+    if usize(len(text)) <= bytes { return string_from(text); }
+    let mut head: usize = 27;
+    if len(extra) > 0 { head = head + usize(len(extra)) + 1; }
+    let mut budget: usize = four_fifths(bytes);
+    if budget > 40 { budget = budget - 40; } else { budget = 0; }
+    let mut end: usize = 0;
+    let mut size: usize = head + 1;
+    while budget > 0
+        invariant (budget == 0 || budget < bytes) && end < usize(len(text)) && is_char_boundary(text, i64(end))
+        decreases budget
+    {
+        end = clip_end(text, budget);
+        size = head + 12 + escaped_len(subview(text, 0, i64(end))) + 2;
+        if size <= bytes { break; }
+        budget = four_fifths(budget);
+    }
+    if budget == 0 { size = head + 1; }
+    let mut out: String = string_with_capacity(i64(size));
+    out = string_push_str(move out, "{\"ok\":true,");
+    if len(extra) > 0 {
+        out = string_push_str(move out, extra);
+        out = string_push_str(move out, ",");
+    }
+    out = string_push_str(move out, "\"truncated\":true");
+    if budget == 0 {
+        out = string_push_str(move out, "}");
+        return move out;
+    }
+    out = string_push_str(move out, ",\"preview\":\"");
+    out = push_escaped(move out, subview(text, 0, i64(end)));
+    out = string_push_str(move out, "\"}");
+    return move out;
+}
+
+// ---------------------------------------------------------------- KEY_FIELD / keyFields
+
+// `name` ends with the ASCII `tail`.
+fn ends_with(name: str, tail: str) -> bool
+{
+    return len(name) >= len(tail) && eq_range(name, len(name) - len(tail), tail, 0, len(tail));
+}
+
+// KEY_FIELD.test(key) on the decoded key; `name` is the key token between its quotes (the names hold no escapable
+// character, so the raw and decoded tests agree: README KD-2).
+fn key_field(name: str) -> bool
+{
+    return string_eq(name, "id") || string_eq(name, "kind") || string_eq(name, "path") || string_eq(name, "from")
+        || string_eq(name, "to") || string_eq(name, "name") || string_eq(name, "version") || string_eq(name, "revision")
+        || string_eq(name, "outcome") || string_eq(name, "status") || string_eq(name, "accepted")
+        || string_eq(name, "conflict") || string_eq(name, "failed") || string_eq(name, "moved") || string_eq(name, "count")
+        || string_eq(name, "total") || string_eq(name, "workFolder") || string_eq(name, "workFolderPending")
+        || ends_with(name, "Id") || ends_with(name, "Version") || ends_with(name, "Revision") || ends_with(name, "Count")
+        || ends_with(name, "Lines");
+}
+
+// The UTF-16 length of the string token text[lo..hi] (quotes included) is at most 300.
+fn short_text(text: str, lo: i64, hi: i64) -> bool
+    requires 0 <= lo && lo + 2 <= hi && hi <= len(text)
+{
+    let end: i64 = hi - 1;
+    let mut units: i64 = 0;
+    let mut k: i64 = lo + 1;
+    while k < end
+        invariant lo + 1 <= k && units >= 0 && units <= 300
+        decreases end - k
+    {
+        let c: u8 = u8(text[k]);
+        if c == 92 {
+            units = units + 1;
+            if k + 1 < end && u8(text[k + 1]) == 117 { k = k + 6; } else { k = k + 2; }
+        } else {
+            if c >= 240 { units = units + 2; } else if c < 128 || c >= 192 { units = units + 1; }
+            k = k + 1;
+        }
+        if units > 300 { return false; }
+    }
+    return true;
+}
+
+// The tape spans of member key `j` and its value are char boundaries of `text` (always true for a parsed str; the
+// tape carries no byte facts, LMAPVP-G2).
+fn spans_ok(text: str, ks: i64, ke: i64, vs: i64, ve: i64) -> bool
+    requires 0 <= ks && ks <= ke && ke <= len(text) && 0 <= vs && ve <= len(text)
+    ensures result ==> (ks + 2 <= ke && vs <= ve && is_char_boundary(text, ks) && is_char_boundary(text, ks + 1))
+    ensures result ==> (is_char_boundary(text, ke - 1) && is_char_boundary(text, ke) && is_char_boundary(text, vs) && is_char_boundary(text, ve))
+{
+    return ks + 2 <= ke && is_char_boundary(text, ks) && is_char_boundary(text, ks + 1) && is_char_boundary(text, ke - 1)
+        && is_char_boundary(text, ke) && vs <= ve && is_char_boundary(text, vs) && is_char_boundary(text, ve);
+}
+
+// pkgs/access members_end / member_at / member_next, kept here: pkgs/access pulls pkgs/jstr, which needs the
+// pruv_str adapter crate on both lanes (LMAPVP NOTES); the bodies are the same.
+fn members_end(doc: crate::json::JsonDocument, id: i64) -> i64
+    requires crate::json::doc_members(doc) && 0 <= id && id < len(doc.tape) / 6 && doc.tape[6 * id] == 6
+    ensures id < result && result <= len(doc.tape) / 6 && result == doc.tape[6 * id + 3] && member_at(doc, id, id + 1, result)
+{
+    reveal crate::json::doc_members;
+    return doc.tape[6 * id + 3];
+}
+pred fn member_at(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> bool {
+    return j < stop ==> (doc.tape[6 * j] == 7 && doc.tape[6 * j + 4] == id);
+}
+fn member_next(doc: crate::json::JsonDocument, id: i64, j: i64, stop: i64) -> i64
+    requires crate::json::doc_members(doc)
+    requires 0 <= id && id < j && j < stop && stop <= len(doc.tape) / 6
+    requires stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+    ensures j < result && result <= stop && member_at(doc, id, result, stop)
+    ensures j + 1 < len(doc.tape) / 6 && doc.tape[6 * j] == 7 && doc.tape[6 * (j + 1) + 4] == id && doc.tape[6 * (j + 1)] != 7
+{
+    reveal crate::json::doc_members;
+    return doc.tape[6 * (j + 1) + 3];
+}
+
+// keyFields on record `id`: the kept members as JSON text, or None (not a record, too deep, nothing kept).
+fn record_keys(text: str, doc: crate::json::JsonDocument, id: i64, bytes: usize, depth: i64) -> Option<String> ! alloc
+    requires crate::json::doc_members(doc) && len(doc.source) == len(text) && len(text) <= 16777216
+    requires 0 <= id && id < len(doc.tape) / 6 && 0 <= depth && depth <= 4 && bytes <= 16777216
+    ensures is_some(result) ==> usize(len(some_val(result))) <= bytes
+    decreases 4 - depth
+{
+    if doc.tape[6 * id] != 6 || depth > 3 { return None; }
+    let stop: i64 = members_end(doc, id);
+    let mut out: String = string_new();
+    let mut j: i64 = id + 1;
+    while j < stop
+        invariant 0 <= id && id < j && j <= stop && stop <= len(doc.tape) / 6
+        invariant stop == doc.tape[6 * id + 3] && doc.tape[6 * id] == 6 && member_at(doc, id, j, stop)
+        invariant len(out) == 0 || usize(len(out)) + 1 <= bytes
+        decreases stop - j
+    {
+        let next: i64 = member_next(doc, id, j, stop);
+        let v: i64 = j + 1;
+        let ks: i64 = doc.tape[6 * j + 1];
+        let ke: i64 = doc.tape[6 * j + 2];
+        let vs: i64 = doc.tape[6 * v + 1];
+        let ve: i64 = doc.tape[6 * v + 2];
+        let kind: i64 = doc.tape[6 * v];
+        j = next;
+        if !spans_ok(text, ks, ke, vs, ve) { continue; }
+        let key: ref str = subview(text, ks, ke);
+        if kind == 6 {
+            match record_keys(text, doc, v, bytes, depth + 1) {
+                None => { continue; }
+                Some(kept) => {
+                    // JSON.stringify(out) after out[key] = kept: the open brace or comma, the member and the close brace.
+                    if usize(len(out)) + usize(len(key)) + usize(len(kept)) + 3 > bytes { break; }
+                    if len(out) == 0 { out = string_push_str(move out, "{"); } else { out = string_push_str(move out, ","); }
+                    out = string_push_str(move out, key);
+                    out = string_push_str(move out, ":");
+                    out = string_push_str(move out, kept);
+                }
+            }
+        } else {
+            let name: ref str = subview(text, ks + 1, ke - 1);
+            if (kind == 1 || kind == 2 || kind == 3 || (kind == 4 && vs + 2 <= ve && short_text(text, vs, ve))) && key_field(name) {
+                let raw: ref str = subview(text, vs, ve);
+                if usize(len(out)) + usize(len(key)) + usize(len(raw)) + 3 > bytes { break; }
+                if len(out) == 0 { out = string_push_str(move out, "{"); } else { out = string_push_str(move out, ","); }
+                out = string_push_str(move out, key);
+                out = string_push_str(move out, ":");
+                out = string_push_str(move out, raw);
+            }
+        }
+    }
+    if len(out) == 0 { return None; }
+    out = string_push_str(move out, "}");
+    return Some(move out);
+}
+
+// keyFields(JSON.parse(text), bytes) as JSON text; None is undefined.
+pub fn key_fields(text: str, bytes: usize) -> Option<String> ! alloc
+    requires usize(len(text)) <= 16777216 && bytes <= 16777216
+    ensures is_some(result) ==> usize(len(some_val(result))) <= bytes
+{
+    match crate::parse::parse_json(str_bytes(text)) {
+        crate::json::JsonParse::Failed(e) => { return None; }
+        crate::json::JsonParse::Parsed(doc) => { return record_keys(text, doc, 0, bytes, 0); }
+    }
+}
+
+// ---------------------------------------------------------------- keepResult
+
+// keepResult(result, bytes, keyBytes) for a defined result whose JSON.stringify is `text`.
+pub fn keep_result(text: str, bytes: i64, key_bytes: usize) -> Kept ! alloc
+    requires usize(len(text)) <= 16777216 && key_bytes <= 16777216
+{
+    if bytes <= 0 {
+        match key_fields(text, key_bytes) {
+            Some(keys) => { return Kept::Keys(move keys); }
+            None => { return Kept::Absent; }
+        }
+    }
+    let limit: usize = usize(bytes);
+    if usize(len(text)) <= limit { return Kept::Same; }
+    let keys: Option<String> = key_fields(text, key_bytes);
+    let end: usize = clip_end(text, limit);
+    let clip: ref str = subview(text, 0, i64(end));
+    let mut size: usize = escaped_len(clip);
+    size = size + 31;
+    let mut out: String = string_new();
+    match keys {
+        Some(k) => {
+            size = size + 7 + usize(len(k)) + 1;
+            out = string_with_capacity(i64(size));
+            out = string_push_str(move out, "{\"truncated\":true,");
+            out = string_push_str(move out, "\"keys\":");
+            out = string_push_str(move out, k);
+            out = string_push_str(move out, ",");
+        }
+        None => {
+            out = string_with_capacity(i64(size));
+            out = string_push_str(move out, "{\"truncated\":true,");
+        }
+    }
+    out = string_push_str(move out, "\"preview\":\"");
+    out = push_escaped(move out, clip);
+    out = string_push_str(move out, "\"}");
+    return Kept::Truncated(move out);
+}
