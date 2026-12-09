@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["box 0.5 Some(0.75) 3 | num 2.5 | text px | keep | 7 1.5 9 -0.25", "Some(0.25) None 1.5 0 0.25 t (1.25, Some(2.5), 1)"]}

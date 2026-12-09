@@ -1,0 +1,54 @@
+// GAPFIX-16 (LMAPPLAN110-G3 b / 108-G1 ve4b / 109-G1 vh5): Option<f64> next to Option<String> in a Vec element
+// record, an f64 enum payload in a Vec element record field, and an f64 record in a Vec field of a Vec element
+// record (the shapes GAPFIX-15 refused with the f64 cause, tests/must_reject/g15_* before this bundle).
+pub struct Entry { key: String, text: Option<String>, num: Option<f64>, fonts: Vec<String> }
+pub enum Val { Text(text: String), Num(num: f64), Flag(flag: bool), Other }
+pub struct Arg { key: String, value: Val }
+pub struct W { used: f64 }
+pub struct C { name: String, ws: Vec<W> }
+
+pub fn num_sum(patch: Vec<Entry>) -> f64 requires len(patch) <= 100 {
+  let mut t: f64 = 0.0;
+  let mut i: i64 = 0;
+  while i < len(patch) invariant 0 <= i && i <= len(patch) decreases len(patch) - i {
+    let e: ref Entry = vec_get::<Entry>(patch, i);
+    match e.num {
+      Some(x) => { t = t + x; }
+      None => {}
+    }
+    i = i + 1;
+  }
+  return t;
+}
+
+pub fn arg_nums(args: Vec<Arg>) -> Vec<Arg> ! alloc requires len(args) <= 100 {
+  let mut out: Vec<Arg> = vec_new::<Arg>();
+  let mut i: i64 = 0;
+  while i < len(args) invariant 0 <= i && i <= len(args) && len(out) <= i decreases len(args) - i {
+    let a: ref Arg = vec_get::<Arg>(args, i);
+    match a.value {
+      Val::Num(x) => { out = vec_push::<Arg>(move out, Arg { key: string_from(a.key), value: Val::Num(x + 1.0) }); }
+      Val::Text(t) => {}
+      Val::Flag(b) => {}
+      Val::Other => {}
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn max_used(cs: Vec<C>) -> f64 requires len(cs) <= 100 {
+  let mut m: f64 = -1.0;
+  let mut i: i64 = 0;
+  while i < len(cs) invariant 0 <= i && i <= len(cs) decreases len(cs) - i {
+    let c: ref C = vec_get::<C>(cs, i);
+    let mut j: i64 = 0;
+    while j < len(c.ws) invariant 0 <= j && j <= len(c.ws) decreases len(c.ws) - j {
+      let w: ref W = vec_get::<W>(c.ws, j);
+      if w.used > m { m = w.used; }
+      j = j + 1;
+    }
+    i = i + 1;
+  }
+  return m;
+}

@@ -1,0 +1,51 @@
+// GAPFIX-16 (LMAPPLAN111-G1): a payload enum field in a Vec element record (`Answer { Gone, Stale, Has(role: Role) }`,
+// `Role` fieldless; also an i64 payload), as an entry parameter and in an entry result, both back ends.
+// Hand Rust shape (coedit.ts recheck): `fn recheck(peers: &Vec<Peer>)`, `Peer { client_id: String, answer: Answer }`.
+pub enum Role { Editor, Viewer }
+pub enum Answer { Gone, Stale, Has(role: Role) }
+pub enum Hint { Unset, Rank(r: i64) }
+pub struct Peer { client_id: String, participant: bool, answer: Answer, hint: Hint }
+
+pub fn editors(peers: Vec<Peer>) -> i64 requires len(peers) <= 100 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(peers) invariant 0 <= i && i <= len(peers) && 0 <= t && t <= i * 1000 decreases len(peers) - i {
+    let p: ref Peer = vec_get::<Peer>(peers, i);
+    match p.answer {
+      Answer::Has(r) => { match r { Role::Editor => { t = t + 1; } Role::Viewer => {} } }
+      Answer::Gone => {}
+      Answer::Stale => {}
+    }
+    match p.hint {
+      Hint::Rank(k) => { if 0 <= k && k <= 99 { t = t + k * 10; } }
+      Hint::Unset => {}
+    }
+    i = i + 1;
+  }
+  return t;
+}
+
+pub fn promote(peers: Vec<Peer>) -> Vec<Peer> ! alloc requires len(peers) <= 100 {
+  let mut out: Vec<Peer> = vec_new::<Peer>();
+  let mut i: i64 = 0;
+  while i < len(peers) invariant 0 <= i && i <= len(peers) && len(out) <= i decreases len(peers) - i {
+    let p: ref Peer = vec_get::<Peer>(peers, i);
+    match p.answer {
+      Answer::Stale => {}
+      Answer::Gone => {}
+      Answer::Has(r) => { out = vec_push::<Peer>(move out, Peer { client_id: string_from(p.client_id), participant: p.participant, answer: Answer::Has(Role::Editor), hint: Hint::Rank(i) }); }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// GAPFIX-16 audit: vec_at_mut writes a payload enum into an existing element slot (in place, both back ends)
+pub fn change(take v: Vec<Peer>) -> Vec<Peer> {
+  let mut w: Vec<Peer> = move v;
+  match vec_at_mut::<Peer>(inout w, 3) {
+    Some(p) => { p.answer = Answer::Has(Role::Viewer); p.hint = Hint::Rank(9); }
+    None => {}
+  }
+  return move w;
+}

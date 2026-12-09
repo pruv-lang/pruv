@@ -133,7 +133,14 @@ pub(crate) fn value_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl
     let TypeDecl::Enum(e) = tt.decl(ty)? else { return None };
     (!e.borrowing && !ty.starts_with(G3_TYPE_PREFIX) && e.tparams.is_empty()
         && e.variants.iter().flat_map(|v| &v.fields).all(|f| !f.borrowed
-            && matches!(f.ty.as_str(), "i64" | "bool" | "u64" | "usize"))).then_some(e)
+            && (matches!(f.ty.as_str(), "i64" | "bool" | "u64" | "usize") || fieldless_enum(tt, &f.ty)))).then_some(e)
+}
+
+/// GAPFIX-16 (LMAPPLAN111-G1): a fieldless enum is a one-word value payload (`Has(role: Role)`), its tag word as
+/// in a record field
+fn fieldless_enum(tt: &TypeTable, ty: &str) -> bool {
+    matches!(tt.decl(ty), Some(TypeDecl::Enum(e)) if !e.borrowing && e.tparams.is_empty() && !ty.starts_with(G3_TYPE_PREFIX)
+        && e.variants.iter().all(|v| v.fields.is_empty()))
 }
 
 pub(crate) fn host_vec_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl> {
@@ -158,11 +165,12 @@ pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
 
 pub(crate) fn owning_record_option(tt: &TypeTable, ty: &str) -> bool {
     host_option_payload(ty).and_then(|t| host_record_any(tt, t))
-        .is_some_and(|s| !nested_owning_record(tt, &s.name) && field_owns_storage(tt, &s.name))
+        .is_some_and(|s| !nested_owning_record(tt, &s.name) && field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s))
 }
 
 pub(crate) fn wide_option(ty: &str) -> bool {
-    host_option_payload(ty).is_some_and(crate::intwidth::is_wide_arg)
+    // GAPFIX-16 (LMAPPLAN103-G1): `Option<f64>` takes the same native tag + slot form (`PruvOption<f64>`)
+    host_option_payload(ty).is_some_and(|t| crate::intwidth::is_wide_arg(t) || t == "f64")
 }
 
 // Shared by declaration legality, vector elements and inout state. Entry-only field forms
@@ -187,7 +195,8 @@ fn scalar_option_record(s: &StructDecl) -> bool {
 
 /// Which field forms `record_on_path` admits beyond the shared R-6p-21 set: declarations (legality, inout state, the
 /// legacy top-level exception) admit none; vector elements also admit `Option<E>`; entry records (top-level read /
-/// take params, results, their Option payloads) also admit one level of direct record fields (GAPFIX-7b).
+/// take params, results, their Option payloads) also admit direct record fields (GAPFIX-7b), nested to any depth
+/// along an acyclic path (GAPFIX-16, GAPFIX15-T1).
 #[derive(Clone, Copy, PartialEq)]
 enum FieldForms { Declaration, Elements, Entry }
 
@@ -202,26 +211,37 @@ fn record_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>, f
     // a direct record field that owns storage puts the record on the native path; its value-only record siblings
     // then share that layout (no earlier ABI to keep), while a record with only value-only ones keeps its old ABI
     let direct = |f: &crate::ast::FieldDecl, path: &mut HashSet<String>| (entry_fields || forms == FieldForms::Elements)
-        && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(child))
-            if child.fields.iter().all(|field| !matches!(tt.decl(&field.ty), Some(TypeDecl::Struct(_)))))
+        && matches!(tt.decl(&f.ty), Some(TypeDecl::Struct(_)))
         && record_on_path(tt, &f.ty, path, FieldForms::Entry).is_some();
-    let owning_direct = s.fields.iter().any(|f| direct(f, path) && field_owns_storage(tt, &f.ty));
-    let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty)
+    let f64_child = |ty: &str| tt.decl(ty).is_some_and(|d| d.all_fields().iter().any(|c| c.ty == "f64" || c.ty == "option<f64>"));
+    // GAPFIX-16: a child with an f64 field is on the native path too, so its value-only siblings share that layout
+    let owning_direct = s.fields.iter().any(|f| direct(f, path) && (field_owns_storage(tt, &f.ty) || f64_child(&f.ty)));
+    // GAPFIX-16 (LMAPPLAN103-G1): an f64 field takes the native layout (8 bytes, alignment 8, as hand Rust
+    // `#[repr(C)]`); a declaration-form record of plain scalars and f64 keeps its flat P18a word ABI
+    let f64_ok = forms != FieldForms::Declaration || s.fields.iter().any(|f| f.ty != "f64" && !flat_record_field(&f.ty));
+    let valid = s.fields.iter().all(|f| !f.borrowed && (flat_record_field(&f.ty) || f.ty == "f64" && f64_ok
         || host_vec_enum(tt, &f.ty).is_some() || record_vector_field(tt, &f.ty, path, forms)
         || host_option_payload(&f.ty).is_some_and(|t|
-            matches!(t, "i64" | "bool" | "string") || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path, forms).is_some()
+            matches!(t, "i64" | "bool" | "string") || t == "f64" && f64_ok || crate::intwidth::is_wide_arg(t) || record_on_path(tt, t, path, forms).is_some()
                 || enum_options && enum_on_path(tt, t, path).is_some())
-        || direct(f, path) && (owning_direct || field_owns_storage(tt, &f.ty))
+        // GAPFIX-16: a value-only child with an f64 field has no earlier ABI either
+        || direct(f, path) && (owning_direct || field_owns_storage(tt, &f.ty) || f64_child(&f.ty))
         || enum_on_path(tt, &f.ty, path).is_some()
         || value_enum(tt, &f.ty).is_some()));
-    // A value enum beside a String already has a word result ABI. Only an owning enum
-    // sibling (or a newly admitted enum vector) selects the native layout for this case.
-    let valid = valid && (!s.fields.iter().any(|f| value_enum(tt, &f.ty)
-        .is_some_and(|e| e.variants.iter().any(|v| !v.fields.is_empty())))
-        || s.fields.iter().any(|f| host_vec_enum(tt, &f.ty).is_some()
-            || matches!(tt.decl(&f.ty), Some(TypeDecl::Enum(_))) && field_owns_storage(tt, &f.ty)));
+    // GAPFIX-16 (LMAPPLAN111-G1): the word-ABI exception below binds the record itself as an entry argument, result
+    // or Option payload (native_record_result, owning_record_option); a vector element or a nested field has the
+    // native layout only, so the entry and element forms lay it out
+    let valid = valid && (forms != FieldForms::Declaration || !word_value_enum_record(tt, s));
     path.remove(ty);
     valid.then_some(s)
+}
+
+/// A value enum beside a String already has a word result ABI. Only an owning enum
+/// sibling (or a newly admitted enum vector) selects the native layout for this case.
+fn word_value_enum_record(tt: &TypeTable, s: &StructDecl) -> bool {
+    s.fields.iter().any(|f| value_enum(tt, &f.ty).is_some_and(|e| e.variants.iter().any(|v| !v.fields.is_empty())))
+        && !s.fields.iter().any(|f| host_vec_enum(tt, &f.ty).is_some()
+            || matches!(tt.decl(&f.ty), Some(TypeDecl::Enum(_))) && field_owns_storage(tt, &f.ty))
 }
 
 fn record_vector_field(tt: &TypeTable, ty: &str, path: &mut HashSet<String>, forms: FieldForms) -> bool {
@@ -253,7 +273,7 @@ pub(crate) fn host_record_result<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a 
 }
 
 fn native_record_result(tt: &TypeTable, s: &StructDecl) -> bool {
-    expanded_host_record(s) && !scalar_option_record(s)
+    expanded_host_record(s) && !scalar_option_record(s) && !word_value_enum_record(tt, s)
         && (s.fields.iter().any(|f| field_owns_storage(tt, &f.ty)) || host_record(tt, &s.name).is_some())
 }
 
@@ -334,7 +354,7 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
             owned = true;
         } else if let Some(s) = record_on_path(tt, &f.ty, path, FieldForms::Declaration) {
             owned |= s.fields.iter().any(|f| f.ty != "bool" && crate::intwidth::of(&f.ty).is_none());
-        } else if !matches!(f.ty.as_str(), "i64" | "bool") {
+        } else if !matches!(f.ty.as_str(), "i64" | "bool" | "f64") {
             return false;
         }
         true
@@ -14754,6 +14774,14 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
             }, |m| m.fns[i].host_entry);
             let scalar = |k: &str| matches!(k, "bool" | "f64") || crate::intwidth::of(k).is_some_and(|w| !w.is_char());
             let flat = |ty: &str| prog.types.iter().any(|d| d.name() == ty && crate::emit_common::flat_abi_record(d, &prog.types));
+            // GAPFIX-16 (LMAPPLAN103-G1): records, enums and Vec element records on the native layout carry f64 fields
+            // as `double` slots (hand Rust `#[repr(C)]`, alignment 8)
+            let tt = table.get_or_insert_with(|| new_tt(prog));
+            // the typed entry (float_signature off) takes every f64-holding type on the native layout and plain f64
+            // values; any other f64 form (slices, vectors, flat word records) keeps the float adapter's rules below
+            let typed = native_layout_type(tt, None, &f.ret) || f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty));
+            let native = |p: Option<&Param>, ty: &str| !holds(&crate::gtype::GType::from_key(ty), &records)
+                || native_layout_type(tt, p, ty) || ty == "f64" && p.map_or(true, |p| p.mode_pos.is_none() && !p.take);
             let supported = if f.foreign.is_some() {
                 // SD-LANG-37 R-6z1-7e: an Option / Result of scalars may be the result next to f64 arguments
                 (f.ret == "unit" || crate::foreign::trusted_value(&f.ret)
@@ -14764,8 +14792,10 @@ fn f64_llvm_error(prog: &Program) -> Option<crate::diagnostic::PruvError> {
                 (scalar(&f.ret) || f.ret == "unit") && f.params.iter().all(|p| !p.take && (
                     p.mode_pos.is_none() && scalar(&p.ty) || matches!(p.ty.as_str(), "array" | "array_u8" | "array_bool" | "str")
                 ))
+            } else if host && typed && !sealed_signature(f, tt) {
+                native(None, &f.ret) && f.params.iter().all(|p| native(Some(p), &p.ty))
             } else {
-                !host || sealed_signature(f, table.get_or_insert_with(|| new_tt(prog))) || (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
+                !host || sealed_signature(f, tt) || (matches!(f.ret.as_str(), "unit" | "vec<f64>") || scalar(&f.ret) || flat(&f.ret))
                     && f.params.iter().all(|p| {
                         if p.take { return p.ty == "vec<f64>" && p.mode_pos.is_none(); }
                         flat(&p.ty) || p.mode_pos.is_none() && (scalar(&p.ty)
@@ -15021,6 +15051,16 @@ fn is_coll_fn(f: &Function) -> bool {
 pub(crate) fn float_signature(f: &Function, tt: &TypeTable) -> bool {
     !sealed_signature(f, tt) && std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty|
         matches!(ty.as_str(), "f64" | ARRAY_F64 | "vec<f64>") || tt.decl(ty).is_some_and(|d| crate::emit_common::f64_map_record(d, &tt.decls)))
+        // GAPFIX-16: a signature with a native-layout type takes the typed entry, f64 scalars included
+        && !native_layout_type(tt, None, &f.ret) && !f.params.iter().any(|p| native_layout_type(tt, Some(p), &p.ty))
+}
+
+/// GAPFIX-16 (LMAPPLAN103-G1): an entry param / result type on the native record layout (records, payload enums,
+/// element-record vectors, `Option<f64>` and the other tag + slot options), which carries f64 as `double` slots.
+fn native_layout_type(tt: &TypeTable, p: Option<&Param>, ty: &str) -> bool {
+    wide_option(ty) || host_enum(tt, ty).is_some() || host_vec_struct(tt, ty).is_some_and(expanded_host_record)
+        || p.map_or_else(|| host_record_result(tt, ty).is_some(), |p| p.mode_pos.is_none() && host_record_param(tt, p).is_some())
+        || host_option_payload(ty).is_some_and(|t| host_record_any(tt, t).is_some_and(expanded_host_record))
 }
 
 pub(crate) fn float_return_type(f: &Function) -> &str {

@@ -1,0 +1,42 @@
+// GAPFIX15-T1: two-level nesting in a Vec element record (entry), Option<Peer> and a
+// vec_at_mut write-back of a nested field (Pruv-side shapes).
+pub struct Leaf { tag: String, n: i64 }
+pub struct Mid { leaf: Leaf, note: Option<String> }
+pub struct Outer { id: String, mid: Mid }
+pub struct Actor { key: String, rank: i64 }
+pub struct Peer { id: String, actor: Actor }
+pub fn deep(v: Vec<Outer>) -> i64 requires len(v) <= 100 {
+  let mut t: i64 = 0;
+  let mut i: i64 = 0;
+  while i < len(v) invariant 0 <= i && i <= len(v) && 0 <= t && t <= i * 200 decreases len(v) - i {
+    let o: ref Outer = vec_get::<Outer>(v, i);
+    if 0 <= o.mid.leaf.n && o.mid.leaf.n <= 99 { t = t + o.mid.leaf.n; }
+    if len(o.mid.leaf.tag) <= 99 { t = t + len(o.mid.leaf.tag); }
+    i = i + 1;
+  }
+  return t;
+}
+fn peer(id: str, key: str, rank: i64) -> Peer ! alloc {
+  return Peer { id: string_from(id), actor: Actor { key: string_from(key), rank: rank } };
+}
+fn rank_of(p: Option<Peer>) -> i64 {
+  match p { Some(q) => { return q.actor.rank; }, None => { return -1; } }
+}
+pub fn run() -> i64 ! alloc {
+  let mut v: Vec<Peer> = vec_new::<Peer>();
+  v = vec_push::<Peer>(move v, peer("a", "ka", 1));
+  v = vec_push::<Peer>(move v, peer("b", "kb", 2));
+  match vec_at_mut::<Peer>(inout v, 1) {
+    Some(p) => { p.actor.rank = 7; p.actor.key = string_from("kz"); }
+    None => {}
+  }
+  let b: ref Peer = vec_get::<Peer>(v, 1);
+  let mut k: i64 = 0;
+  if len(b.actor.key) <= 9 { k = len(b.actor.key); }
+  let got: i64 = rank_of(Some(peer("o", "ko", 3)));
+  let none: i64 = rank_of(None);
+  if 0 <= b.actor.rank && b.actor.rank <= 9 && 0 <= got && got <= 9 && none == -1 {
+    return b.actor.rank * 100 + k * 10 + got;
+  }
+  return 0;
+}

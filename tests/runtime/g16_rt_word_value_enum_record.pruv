@@ -1,0 +1,11 @@
+// GAPFIX-16 audit: a record whose only enum field is a value enum (`HostValue`) keeps its word entry ABI while the
+// payload-enum element layout (LMAPPLAN111-G1) is admitted; identity, field reads and a rebuilt value, both back ends.
+pub enum HostValue { Number(n: i64), Flag(b: bool) }
+pub struct HostRecord { value: HostValue, k: i64 }
+pub fn host_identity(x: HostRecord) -> HostRecord { return x; }
+pub fn flip(x: HostRecord) -> HostRecord {
+  match x.value {
+    HostValue::Number(n) => { return HostRecord { value: HostValue::Flag(n > 0), k: x.k }; }
+    HostValue::Flag(b) => { if b { return HostRecord { value: HostValue::Number(1), k: x.k }; } return HostRecord { value: HostValue::Number(0), k: x.k }; }
+  }
+}

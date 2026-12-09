@@ -1,4 +1,0 @@
-// GAPFIX15-2 (LMAPPLAN108-G1 ve4b): an f64 enum payload in a Vec element record field names the payload field.
-pub enum Val { Text(text: String), Num(num: f64), Flag(flag: bool), Other }
-pub struct Arg { key: String, value: Val }
-pub fn arg_count(args: Vec<Arg>) -> i64 { return 0; }

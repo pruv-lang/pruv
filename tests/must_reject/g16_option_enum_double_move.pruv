@@ -1,0 +1,8 @@
+// GAPFIX-16 audit: `Some(e)` of a plain owned enum moves e, so a second `Some(e)` is a use after move.
+pub enum E { Empty, Text(s: String) }
+pub fn run() -> i64 ! alloc {
+  let e: E = E::Text(string_from("abc"));
+  let a: Option<E> = Some(e);
+  let b: Option<E> = Some(e);
+  match b { Some(E::Text(t)) => { return len(t); } Some(E::Empty) => { return -1; } None => { return -2; } }
+}

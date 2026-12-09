@@ -1,0 +1,59 @@
+// GAPFIX-16 (LMAPPLAN103-G1 / 110-G3 a / 109-G1 / 111-G2): f64 and Option<f64> fields in host entry records
+// (param and result, inside Vec element records and nested records) and an f64 enum payload, both back ends.
+// Hand Rust shape: `fn summarize(s: &Summary) -> Pct` with `Summary { cpu: Option<f64>, gpus: Vec<Gpu> }`.
+pub struct Gpu { name: String, busy: Option<f64> }
+pub struct Mem { used: f64, total: f64 }
+pub struct Summary { cpu: Option<f64>, mem: Mem, label: String, gpus: Vec<Gpu> }
+pub struct Pct { label: String, cpu: f64, gpu: Option<f64>, n: i64 }
+pub enum Coerced { Num(n: f64), Text(t: String), Keep }
+pub struct W { id: i64, used: f64 }
+
+fn opt_or(o: Option<f64>, d: f64) -> f64 {
+  match o {
+    Some(x) => { return x; }
+    None => { return d; }
+  }
+}
+
+pub fn summarize(s: Summary) -> Pct ! alloc requires len(s.gpus) <= 100 {
+  let mut gpu: Option<f64> = None::<f64>;
+  let mut i: i64 = 0;
+  while i < len(s.gpus) invariant 0 <= i && i <= len(s.gpus) decreases len(s.gpus) - i {
+    let g: ref Gpu = vec_get::<Gpu>(s.gpus, i);
+    match g.busy {
+      Some(b) => { if opt_or(gpu, -1.0) < b { gpu = Some::<f64>(b); } }
+      None => {}
+    }
+    i = i + 1;
+  }
+  return Pct { label: string_from(s.label), cpu: opt_or(s.cpu, -1.0) + s.mem.used / s.mem.total, gpu: gpu, n: len(s.gpus) };
+}
+
+pub fn coerce(k: i64) -> Coerced ! alloc {
+  if k == 0 { return Coerced::Num(2.5); }
+  if k == 1 { return Coerced::Text(string_from("px")); }
+  return Coerced::Keep;
+}
+
+pub fn halve(ws: Vec<W>) -> Vec<W> ! alloc requires len(ws) <= 100 {
+  let mut out: Vec<W> = vec_new::<W>();
+  let mut i: i64 = 0;
+  while i < len(ws) invariant 0 <= i && i <= len(ws) && len(out) <= i decreases len(ws) - i {
+    let w: ref W = vec_get::<W>(ws, i);
+    out = vec_push::<W>(move out, W { id: w.id, used: w.used / 2.0 });
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn ratio(a: i64, b: i64) -> Option<f64> {
+  if b == 0 { return None::<f64>; }
+  return Some::<f64>(f64(a) / f64(b));
+}
+
+pub fn or_zero(o: Option<f64>) -> f64 { return opt_or(o, 0.0); }
+
+// an f64 scalar next to a native-layout record takes the typed entry on rs/llvm
+pub fn mem_ratio(s: Summary) -> f64 { return s.mem.used / s.mem.total; }
+
+pub fn tagged(x: f64) -> Pct ! alloc { return Pct { label: string_from("t"), cpu: x, gpu: Some::<f64>(x * 2.0), n: 1 }; }
