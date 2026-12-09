@@ -1,0 +1,1 @@
+{"stage": "type", "code": "foreign_owned_type", "line": 3, "col": 5, "message": "crate::B cannot be a type argument"}

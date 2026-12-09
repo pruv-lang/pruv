@@ -478,6 +478,7 @@ struct Checker {
     collection_records: std::cell::RefCell<HashSet<String>>,
     nested_records: HashSet<String>,
     holder_records: HashSet<String>,
+    native_holders: HashSet<String>,
     read_context: Option<usize>,
     statement_call: Option<usize>,
     borrowed_text: Option<usize>,
@@ -1905,6 +1906,7 @@ impl Checker {
             collection_records: Default::default(),
             nested_records: HashSet::new(),
             holder_records: HashSet::new(),
+            native_holders: HashSet::new(),
             read_context: None,
             statement_call: None,
             borrowed_text: None,
@@ -2001,6 +2003,7 @@ impl Checker {
             }
         }
         self.tt = TypeTable::new(&prog.types);
+        self.add_native_holders();
         self.resolve_types(prog)?;
         graph?;
         self.inhabitance(&prog.types)?; // G9 A0: every declaration needs a finite value
@@ -3373,10 +3376,9 @@ impl Checker {
                     // fields, GAPFIX-7b / 16) may hold a nested-collection record as a direct field beside any entry
                     // field form (`Option<usize>`, `Vec<R>`), not only beside the holder-record field set. Still one
                     // level, as for a holder: the parent has no nested collection of its own and the child is no holder.
-                    let native_holder_field = !self.nested_records.contains(d.name())
+                    let native_holder_field = self.native_holders.contains(d.name())
                         && ft.owner.is_none() && ft.args.is_empty()
-                        && self.nested_records.contains(&ft.name) && !self.holder_records.contains(&ft.name)
-                        && crate::llvmgen::host_record_any(&self.tt, d.name()).is_some();
+                        && self.nested_records.contains(&ft.name) && !self.holder_records.contains(&ft.name);
                     if crate::llvmgen::host_record(&self.tt, d.name()).is_none()
                         && crate::llvmgen::host_field_enum(&self.tt, d.name()).is_none() && !self.state_collection(&ft) && !holder_field && !native_holder_field && self.depends_on_nested_record(&ft) {
                         return Err(terr(f.line, f.col, "foreign_owned_type", "a record with nested collection fields cannot be a direct field", ""));
@@ -3790,6 +3792,25 @@ impl Checker {
                 })).then(|| name.clone())
         }).collect();
         self.nested_records.extend(self.holder_records.iter().cloned());
+    }
+
+    /// GAPFIX-19 (LMAPPLAN117-G1): a non-generic record without a nested collection of its own that holds a
+    /// nested-collection record (not a holder) as a direct field, and that the entry classifier lays out natively
+    /// (`host_record_any`: `Option<usize>`, `Vec<R>`, .. beside it), is a holder record like the R-6e-6 ones, so every
+    /// holder rule (no deeper nesting, no `Option` / `Result` payload, map keys) applies to it. Needs the type table.
+    fn add_native_holders(&mut self) {
+        self.native_holders = self.decls.iter().filter_map(|(name, decl)| {
+            let TypeDecl::Struct(d) = decl else { return None };
+            (d.tparams.is_empty() && !self.nested_records.contains(name)
+                && d.fields.iter().any(|f| {
+                    let ft = GType::from_key(&f.ty);
+                    ft.owner.is_none() && ft.args.is_empty()
+                        && self.nested_records.contains(&ft.name) && !self.holder_records.contains(&ft.name)
+                })
+                && crate::llvmgen::host_record_any(&self.tt, name).is_some()).then(|| name.clone())
+        }).collect();
+        self.holder_records.extend(self.native_holders.iter().cloned());
+        self.nested_records.extend(self.native_holders.iter().cloned());
     }
 
     fn nested_child_type(&self, ty: &GType) -> bool {

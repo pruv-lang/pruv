@@ -5586,7 +5586,10 @@ read by the checker, the verifier and both backends.
   R-6e-6 declaration restrictions still apply, except that (GAPFIX-19, LMAPPLAN117-G1) a record this rule lays out
   natively may hold an R-6e-6 nested-collection record (`A { labels: Vec<String> }`) as a direct field beside any field
   form above, such as `Option<usize>` in the parent or the child, or a `Vec<R>` in the parent, not only beside the
-  holder-record field set ([runtime](tests/runtime/g19_rt_nested_record_entries.pruv)).
+  holder-record field set ([runtime](tests/runtime/g19_rt_nested_record_entries.pruv)). Such a parent is then a holder
+  record under every R-6e-6 holder rule: it may not be a direct field of another record or an `Option` / `Result`
+  payload ([field](tests/must_reject/g19_native_holder_in_record.pruv),
+  [option](tests/must_reject/g19_native_holder_option_result.pruv)).
   A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word
   results. GAPFIX-19 (LMAPPLAN116-G1): so does a record that keeps the R-6f-16 word result ABI for a payload value enum
   beside a String (`e: ExitCode` with `Code(n: i64)`) and also has an owned `Option` field (`Option<String>`): the word

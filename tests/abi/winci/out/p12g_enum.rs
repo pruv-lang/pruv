@@ -357,7 +357,7 @@ extern "C" {
 pub fn read(p: &Packet) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Packet(p, &mut *k) } });
+        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let pruv__a = &p; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Packet((*pruv__a), &mut *k) } });
         pruv_abi_read__typed((&*pruv__v_p as *const pruv_elements::Packet).cast())
     }
 }
@@ -366,7 +366,7 @@ pub fn read(p: &Packet) -> i64 {
 pub fn overlap(b: &mut [u8], p: &Packet) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Packet(p, &mut *k) } });
+        let pruv__v_p = ::std::mem::ManuallyDrop::new({ let pruv__a = &p; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Packet((*pruv__a), &mut *k) } });
         pruv_abi_overlap__typed(b.as_mut_ptr(), b.len() as i64, (&*pruv__v_p as *const pruv_elements::Packet).cast())
     }
 }

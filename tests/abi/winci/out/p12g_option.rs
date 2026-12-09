@@ -423,7 +423,7 @@ extern "C" {
 pub fn read(e: &Event) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Event(e, &mut *k) } });
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
         pruv_abi_read__typed((&*pruv__v_e as *const pruv_elements::Event).cast())
     }
 }
@@ -450,7 +450,7 @@ pub fn discard(e: Event) -> i64 {
 pub fn read_rows(v: &::std::vec::Vec<Event>) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = v.iter().map(|e| ::std::mem::ManuallyDrop::new(view_Event(e, &mut *k))).collect(); keep(k, a) } } });
+        let pruv__d_v = ::std::mem::ManuallyDrop::new({ let pruv__a = &v; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; { let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = (*pruv__a).iter().map(|e| ::std::mem::ManuallyDrop::new(view_Event(e, &mut *k))).collect(); keep(k, a) } } });
         pruv_abi_read_rows__typed(pruv__d_v.as_raw())
     }
 }
@@ -469,7 +469,7 @@ pub fn rows(v: ::std::vec::Vec<Event>) -> ::std::vec::Vec<Event> {
 pub fn overlap(b: &mut [u8], e: &Event) -> i64 {
     unsafe {
         let mut pruv__k = pruv_conv::Keep::new();
-        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Event(e, &mut *k) } });
+        let pruv__v_e = ::std::mem::ManuallyDrop::new({ let pruv__a = &e; let k = &mut pruv__k; { use pruv_conv::*; use pruv_elements as pe; view_Event((*pruv__a), &mut *k) } });
         pruv_abi_overlap__typed(b.as_mut_ptr(), b.len() as i64, (&*pruv__v_e as *const pruv_elements::Event).cast())
     }
 }

@@ -36,9 +36,9 @@ pub fn make_b2(id: str, n: usize) -> B2 ! alloc requires len(id) <= 100 {
   return B2 { id: string_from(id), a: A2 { n: Some::<usize>(n), labels: labels2("pq", "r") } };
 }
 
-pub fn score_b2(b: B2) -> i64 requires len(b.id) <= 100 && len(b.a.labels) <= 100 {
-  let mut s: i64 = len(b.id) * 1000 + len(b.a.labels) * 100;
-  match b.a.n { Some(v) => { if v < 10 { s = s + i64(v); } }, None => { s = s + 9; } }
+pub fn score_b2(k: B2) -> i64 requires len(k.id) <= 100 && len(k.a.labels) <= 100 {
+  let mut s: i64 = len(k.id) * 1000 + len(k.a.labels) * 100;
+  match k.a.n { Some(v) => { if v < 10 { s = s + i64(v); } }, None => { s = s + 9; } }
   return s;
 }
 
