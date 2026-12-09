@@ -1,0 +1,390 @@
+// LMAP-VG: Lair src/backend/lair-custom-skills.ts (afb593333) pendingGlobalAccountCopies (534-536),
+// claudeNameTargets (604-631) and customSkillDisableKeys (633-664). The same fns in the same order as
+// hand/skilloff.rs. Texts are UTF-8 `str`. Host facts per record (not ported): `global` is the `isGlobalSkill` field
+// read, `project` the `projectPaths` value already `resolve()`d (None when not truthy), `in_run` the answer of
+// `withinPath(root, runReal, true) || samePath(root, runReal)` on resolved paths. The record's
+// `claudeAccountCopies` are the copies `copy_lo..copy_hi` of one flat list in `Object.values` order.
+
+pub enum Engine { Claude, Codex }
+
+pub struct Rec {
+  id: String,
+  enabled: bool,
+  global: bool,
+  claude: Option<String>,
+  codex: bool,
+  project: Option<String>,
+  in_run: bool,
+  folder: String,
+  claude_key: Option<String>,
+  codex_path: Option<String>,
+  copy_lo: usize,
+  copy_hi: usize,
+}
+
+pub struct Copy { account: String, dest: String }
+
+pub struct Keys { claude: Vec<String>, codex: Vec<String> }
+
+pub struct Target { dest: String, root: String, folder: String }
+
+// LMAP-CW acctname (bench/l3/acctname/root.pruv), copied unchanged: /^acc_[a-f\d]{16}$/.test(value).
+fn is_hex_lower(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 97 && c <= 102))
+{
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+}
+
+pub fn valid_account_id(value: str) -> bool
+  ensures result == (len(value) == 20 && value[0] == 97 && value[1] == 99 && value[2] == 99 && value[3] == 95
+    && (forall q in 4..20: (value[q] >= 48 && value[q] <= 57) || (value[q] >= 97 && value[q] <= 102)))
+{
+  if len(value) != 20 {
+    return false;
+  }
+  if value[0] != 97 || value[1] != 99 || value[2] != 99 || value[3] != 95 {
+    return false;
+  }
+  let mut k: i64 = 4;
+  while k < 20
+    invariant 4 <= k && k <= 20
+    invariant forall q in 4..k: (value[q] >= 48 && value[q] <= 57) || (value[q] >= 97 && value[q] <= 102)
+    decreases 20 - k
+  {
+    if !is_hex_lower(value[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// record.claudeAccountCopies?.[account]: index of the copy in the record's range, -1 if none.
+fn copy_of(r: ref Rec, copies: Vec<Copy>, account: str) -> i64
+  ensures result >= -1 && result < len(copies)
+{
+  let mut hi: usize = r.copy_hi;
+  if hi > len(copies) {
+    hi = len(copies);
+  }
+  let mut c: usize = r.copy_lo;
+  while c < hi
+    invariant hi <= len(copies)
+    decreases hi - c
+  {
+    let item: ref Copy = vec_get::<Copy>(copies, c);
+    if string_eq(item.account, account) {
+      return i64(c);
+    }
+    c = c + 1;
+  }
+  return -1;
+}
+
+// The run account's copy of a global record when the account id is valid (global && accountId && validAccountId).
+fn account_copy(r: ref Rec, copies: Vec<Copy>, account: Option<String>) -> i64
+  ensures result >= -1 && result < len(copies)
+{
+  if !r.global {
+    return -1;
+  }
+  match account {
+    Some(a) => {
+      if len(a) > 0 && valid_account_id(a) {
+        return copy_of(r, copies, a);
+      }
+    },
+    None => {}
+  }
+  return -1;
+}
+
+// pendingGlobalAccountCopies: global records with a Claude copy, no copy for `account` and no handled
+// `id|account` key (the module set is the host's `handled` list). The record ids in record order.
+pub fn pending_copies(records: Vec<Rec>, copies: Vec<Copy>, account: str, handled: Vec<String>) -> Vec<String> ! alloc
+  requires len(account) <= 1073741824
+  ensures len(result) <= len(records)
+{
+  let mut seen: HashSet<ref str> = set_new::<ref str>();
+  let mut h: usize = 0;
+  while h < len(handled)
+    invariant h <= len(handled) && len(seen) <= h
+    decreases len(handled) - h
+  {
+    let added: bool = set_insert::<ref str>(inout seen, vec_get::<String>(handled, h));
+    h = h + 1;
+  }
+  let mut out: Vec<String> = vec_new::<String>();
+  let mut key: String = string_new();
+  let mut i: usize = 0;
+  while i < len(records)
+    invariant i <= len(records) && len(out) <= i
+    decreases len(records) - i
+  {
+    let r: ref Rec = vec_get::<Rec>(records, i);
+    let mut has_claude: bool = false;
+    match r.claude {
+      Some(d) => { has_claude = true; },
+      None => {}
+    }
+    // len(r.id) bound: a Pruv-only guard for the key build, never false for a real record.
+    if r.global && has_claude && copy_of(r, copies, account) < 0 && len(r.id) <= 1073741824 {
+      key = string_truncate(move key, 0);
+      key = string_push_str(move key, r.id);
+      key = string_push_str(move key, "|");
+      key = string_push_str(move key, account);
+      if !set_contains::<ref str>(seen, key) {
+        out = vec_push::<String>(move out, string_from(r.id));
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// End of node posix dirname(p[..n]) as a prefix of p, or -1 for ".".
+fn dir_end(p: str, n: usize) -> i64
+  requires n <= len(p)
+  ensures result == -1 || (1 <= result && result <= n && result <= 2) || (1 <= result && result < n)
+{
+  if n == 0 {
+    return -1;
+  }
+  let z: usize = 0;
+  let first: u8 = p[z];
+  let root: bool = first == 47;
+  let mut matched: bool = true;
+  let mut end: usize = 0;
+  let mut i: usize = n - 1;
+  while i >= 1
+    invariant i < n
+    invariant end == 0 || (1 <= end && end < n)
+    decreases i
+  {
+    let c: u8 = p[i];
+    if c == 47 {
+      if !matched {
+        end = i;
+        break;
+      }
+    } else {
+      matched = false;
+    }
+    i = i - 1;
+  }
+  if end == 0 {
+    if root {
+      return 1;
+    }
+    return -1;
+  }
+  if root && end == 1 {
+    return 2;
+  }
+  return i64(end);
+}
+
+// dirname(dirname(dest)) (node posix rules, a byte walk; "." when a step has no directory part).
+fn grand_dir(dest: str) -> String ! alloc
+{
+  let e: i64 = dir_end(dest, len(dest));
+  if e < 0 {
+    return string_from(".");
+  }
+  let f: i64 = dir_end(dest, usize(e));
+  if f < 0 {
+    return string_from(".");
+  }
+  // f is at a '/' byte, always a char boundary (a Pruv-only guard: no per-byte UTF-8 facts on str, LMAPHA-G1).
+  if !is_char_boundary(dest, f) {
+    return string_from(".");
+  }
+  return string_from(subview(dest, 0, f));
+}
+
+// One target; the len(out) bound is a Pruv-only guard (a Vec holds under 2^40 items), never false here.
+fn push_target(take out: Vec<Target>, dest: str, global: bool, project: str, folder: str) -> Vec<Target> ! alloc
+{
+  let mut list: Vec<Target> = move out;
+  if len(list) >= 1099511627775 {
+    return move list;
+  }
+  if global {
+    list = vec_push::<Target>(move list, Target { dest: string_from(dest), root: grand_dir(dest), folder: string_from(folder) });
+  } else {
+    list = vec_push::<Target>(move list, Target { dest: string_from(dest), root: string_from(project), folder: string_from(folder) });
+  }
+  return move list;
+}
+
+// claudeNameTargets: copy spots of disabled Claude records in scope. `scoped` is scope !== undefined, `account`
+// is scope.accountId, a record's `in_run` already folds scope.runDir === undefined to false.
+pub fn name_targets(records: Vec<Rec>, copies: Vec<Copy>, scoped: bool, account: Option<String>) -> Vec<Target> ! alloc
+{
+  let mut out: Vec<Target> = vec_new::<Target>();
+  let mut i: usize = 0;
+  while i < len(records)
+    decreases len(records) - i
+  {
+    let r: ref Rec = vec_get::<Rec>(records, i);
+    let mut has_project: bool = false;
+    match r.project {
+      Some(p) => { has_project = true; },
+      None => {}
+    }
+    let keep: bool = !r.enabled && (r.global || (has_project && (!scoped || r.in_run)));
+    if keep {
+      match r.claude {
+        Some(dest) => {
+          match r.project {
+            Some(p) => { out = push_target(move out, dest, r.global, p, r.folder); },
+            None => { out = push_target(move out, dest, r.global, "", r.folder); }
+          }
+          if r.global {
+            if scoped {
+              let c: i64 = account_copy(r, copies, account);
+              if c >= 0 {
+                let item: ref Copy = vec_get::<Copy>(copies, usize(c));
+                out = push_target(move out, item.dest, true, "", r.folder);
+              }
+            } else {
+              let mut hi: usize = r.copy_hi;
+              if hi > len(copies) {
+                hi = len(copies);
+              }
+              let mut c: usize = r.copy_lo;
+              while c < hi
+                invariant hi <= len(copies)
+                decreases hi - c
+              {
+                let item: ref Copy = vec_get::<Copy>(copies, c);
+                out = push_target(move out, item.dest, true, "", r.folder);
+                c = c + 1;
+              }
+            }
+          }
+        },
+        None => {}
+      }
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// Push an owned copy of a borrowed text (a Vec<String> element is usable only as a direct fn arg, LMAPFA-G1).
+fn push_text(take list: Vec<String>, s: str) -> Vec<String> ! alloc
+  requires len(list) < 1099511627775
+  ensures len(result) == len(list) + 1
+{
+  return vec_push::<String>(move list, string_from(s));
+}
+
+// Push the current name read for `dest` unless empty or already in the list (claude.includes stays linear).
+fn push_name(take claude: Vec<String>, names: HashMap<ref str, i64>, name_key: Vec<String>, dest: str) -> Vec<String> ! alloc
+  requires len(claude) < 1099511627775
+  ensures len(result) <= len(claude) + 1
+{
+  let mut out: Vec<String> = move claude;
+  match map_get::<ref str, i64>(names, dest) {
+    Some(k) => {
+      if k >= 0 && k < len(name_key) && len(vec_get::<String>(name_key, usize(k))) > 0 {
+        let mut found: bool = false;
+        let mut j: usize = 0;
+        while j < len(out)
+          decreases len(out) - j
+        {
+          if string_eq(vec_get::<String>(out, j), vec_get::<String>(name_key, usize(k))) {
+            found = true;
+            break;
+          }
+          j = j + 1;
+        }
+        if !found {
+          out = push_text(move out, vec_get::<String>(name_key, usize(k)));
+        }
+      }
+    },
+    None => {}
+  }
+  return move out;
+}
+
+// customSkillDisableKeys. `run_set` is runProjectPath !== undefined; the names map is the pairs
+// name_dest[k] -> name_key[k] (a later pair wins, as Map.set); `account` is basename(options.claudeHome).
+pub fn disable_keys(records: Vec<Rec>, copies: Vec<Copy>, name_dest: Vec<String>, name_key: Vec<String>, run_set: bool,
+  engine: Option<Engine>, account: Option<String>) -> Keys ! alloc
+  requires len(records) <= 1073741824
+{
+  let mut names: HashMap<ref str, i64> = map_new::<ref str, i64>();
+  let mut n: usize = len(name_dest);
+  if len(name_key) < n {
+    n = len(name_key);
+  }
+  let mut k: usize = 0;
+  while k < n
+    invariant k <= n && n <= len(name_dest) && len(names) <= k
+    decreases n - k
+  {
+    names = map_insert::<ref str, i64>(move names, vec_get::<String>(name_dest, k), i64(k));
+    k = k + 1;
+  }
+  let mut want_claude: bool = true;
+  let mut want_codex: bool = true;
+  match engine {
+    Some(e) => {
+      if e == Engine::Codex { want_claude = false; }
+      if e == Engine::Claude { want_codex = false; }
+    },
+    None => {}
+  }
+  let mut claude: Vec<String> = vec_new::<String>();
+  let mut codex: Vec<String> = vec_new::<String>();
+  let mut i: usize = 0;
+  while i < len(records)
+    invariant i <= len(records) && len(claude) <= 3 * i && len(codex) <= i
+    decreases len(records) - i
+  {
+    let r: ref Rec = vec_get::<Rec>(records, i);
+    let mut has_project: bool = false;
+    match r.project {
+      Some(p) => { has_project = true; },
+      None => {}
+    }
+    let keep: bool = !r.enabled && (r.global || (run_set && has_project && r.in_run));
+    if keep {
+      if want_claude {
+        match r.claude {
+          Some(dest) => {
+            match r.claude_key {
+              Some(key) => {
+                if len(key) > 0 {
+                  claude = vec_push::<String>(move claude, string_from(key));
+                }
+              },
+              None => {}
+            }
+            claude = push_name(move claude, names, name_key, dest);
+            let c: i64 = account_copy(r, copies, account);
+            if c >= 0 {
+              claude = push_name(move claude, names, name_key, vec_get::<Copy>(copies, usize(c)).dest);
+            }
+          },
+          None => {}
+        }
+      }
+      if want_codex && r.codex {
+        match r.codex_path {
+          Some(p) => {
+            if len(p) > 0 {
+              codex = vec_push::<String>(move codex, string_from(p));
+            }
+          },
+          None => {}
+        }
+      }
+    }
+    i = i + 1;
+  }
+  return Keys { claude: move claude, codex: move codex };
+}
