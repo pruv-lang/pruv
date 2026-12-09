@@ -40,8 +40,8 @@ Entry: `parse_theme_file(input: [u8], expected_id: str) -> ThemeFile ! alloc` (r
   Option<String> }`; Pruv `icons_file` (`""` = none), `icons_count`, `icon_sources` with `""` = absent.
 - Font list items read `slice` / `trim` caps on UTF-16 units over UTF-8 (copied `units_prefix`; KD-3).
 - Pruv `read_font` / `check_icon_source` push their row themselves (an `Option` of a record holding Strings returned by a
-  call cannot be pushed by the caller, LMAPVT-G6). `read_icons_ref` returns an `Icons` record because an `inout String`
-  parameter is refused (LMAPVU-G6). Object keys are read from the tape directly: `access::raw_span` takes value records
+  call cannot be pushed by the caller, LMAPVT-G6). `read_icons_ref` returns an `Icons` record, as hand returns
+  `Option<IconsRef>` (LMAPVU-G6 closed by GAPFIX-25: `inout String` is allowed, but the record is the hand shape). Object keys are read from the tape directly: `access::raw_span` takes value records
   only (LMAPVU-G7).
 
 ## Entry shape gaps (harness boundary, GAPS rows)

@@ -1726,7 +1726,7 @@ fn icon_count(d: crate::json::JsonDocument, id: i64) -> i64
     }
 }
 
-// readIconsRef (:326-334); `file` "" when absent or refused (an inout String is refused, so the three ride in a record).
+// readIconsRef (:326-334); `file` "" when absent or refused (the three ride in a record, as hand `Option<IconsRef>`).
 struct Icons { file: String, count: i64, sources: Vec<IconSource> }
 
 fn no_icons() -> Icons ! alloc {
