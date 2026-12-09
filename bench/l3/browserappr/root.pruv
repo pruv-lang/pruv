@@ -1,0 +1,1119 @@
+// LMAP-WS: Lair dc75b4738 src/remote/phone-shapes.ts browserSummaryOf (774-783), browserActionOf (786-802), browserApprovalOf (808-820),
+// browserWaitsOf (823-832), put (44-46), cut (37), firstLine (38-42), scrub (1185-1213), the 11 browser.approval.* strings of
+// src/shared/i18n/browser.ts and BROWSER_ORIGIN_SCOPES (schedule-lists.ts 27).
+// Hand Rust (hand/browserappr.rs) has the same types, fns and loops. Each entry writes the `JSON.stringify` text of the Lair value in one pass into one
+// reserved `String` (keys in insertion order); `browser_summary_of` returns the replaced `summary` text on its own.
+// Copied read-only: `space_at`, `space_before`, `width`, `units`, `trim_lo`, `trim_hi`, `trimmed`, `cut`, `has_bold`, `unbold`, `md_prefix`, `stripped`,
+// `first_line` from bench/l3/phonetext (LMAP-TN); `behind_ok` .. `scrub` and the writer (`hex_digit`, `push_escaped`, `lit`, `text_val`, `uint_val`, `put`,
+// `scrubbed_val`, `put_scrubbed`) from bench/l3/updview (LMAP-WP) / engview (LMAP-WR).
+// Host (not ported): approvalBaseOf / approvalOf / turnOf and the `more.browser` tests; the host overwrites `summary` with the returned text and appends
+// the members of the parts object in order; `rect` arrives as `JSON.stringify` text.
+pub enum Lang { Ko, En }
+pub enum AKind { BrowserOrigin, BrowserHandoff, BrowserAction, OtherKind }
+pub enum AStatus { Pending, Accepted, Declined, Expired }
+pub enum Scope { Once, Project, ProjectAll }
+pub enum Risk { Payment, Delete, Send, Account, Submit, UnknownRisk, Credential, Upload }
+pub enum Op { Click, Press, Type, Dialog, FillLogin, FillCode, FillProfile, UploadOp }
+pub enum Part { Login, Code, Profile }
+pub enum ProfKind { Name, GivenName, FamilyName, Organization, Email, Tel, Country, PostalCode, AddressLevel1, AddressLevel2, AddressLine1, AddressLine2 }
+pub enum Section { Shipping, Billing, Named, NoSection }
+pub struct Target { role: String, name: String }
+pub struct Fill { part: Part, kinds: Vec<ProfKind>, count: usize, section: Option<Section>, index: Option<usize> }
+pub struct FileInfo { name: String, size: usize }
+// `files` is `Option<Files { items }>`, never `Option<Vec<_>>` (GAPFIX11-D1 / PLAN-120 b4): a present empty list still prints `"files":[]`.
+pub struct Files { items: Vec<FileInfo> }
+pub struct Image { id: String, width: usize, height: usize }
+// `rect_json` is the host's `JSON.stringify(rect)`, written in place as the last member.
+pub struct BAction {
+  risks: Vec<Risk>, op: Op, origin: String, url: String, target: Option<Target>, destination: Option<String>, text: Option<String>,
+  dialog: Option<String>, fill: Option<Fill>, insecure: bool, remember: bool, files: Option<Files>, image: Option<Image>, rect_json: Option<String>
+}
+// `handoff_agent` is `handoffNext === 'agent'` (the only value).
+pub struct BApproval {
+  kind: AKind, status: AStatus, origin: Option<String>, url: Option<String>, tab_id: Option<String>, handoff_agent: bool,
+  scope: Option<Scope>, reason: Option<String>, action: Option<BAction>
+}
+pub enum WKind { Handoff, Takeover }
+pub enum WState { Waiting, Returned, Closed }
+pub enum Auto { Idle, Untouched }
+pub struct Wait { id: String, kind: WKind, at: String, state: WState, reason: Option<String>, url: Option<String>, ended_at: Option<String>, auto: Option<Auto> }
+
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// UTF-8 width of the char whose lead byte is c, clipped to the bytes that remain.
+fn width(c: i64, room: usize) -> usize
+  requires room >= 1
+  ensures 1 <= result && result <= room && result <= 4
+{
+  let mut w: usize = 1;
+  if c >= 240 { w = 4; } else if c >= 224 { w = 3; } else if c >= 192 { w = 2; }
+  if w > room { w = room; }
+  return w;
+}
+
+// JS `.length`: UTF-16 units of a UTF-8 text.
+fn units(t: str) -> usize
+  ensures result <= 2 * len(t)
+{
+  let mut n: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && n <= 2 * i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if c < 128 || c >= 192 { n = n + 1; }
+    if c >= 240 { n = n + 1; }
+    i = i + 1;
+  }
+  return n;
+}
+
+fn trim_lo(t: str) -> usize
+  ensures result <= len(t)
+{
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t)
+    decreases len(t) - i
+  {
+    let w: usize = space_at(t, i);
+    if w == 0 { break; }
+    i = i + w;
+  }
+  return i;
+}
+
+fn trim_hi(t: str, lo: usize) -> usize
+  requires lo <= len(t)
+  ensures lo <= result && result <= len(t)
+{
+  let mut hi: usize = len(t);
+  while hi > lo
+    invariant lo <= hi && hi <= len(t)
+    decreases hi - lo
+  {
+    let w: usize = space_before(t, lo, hi);
+    if w == 0 { break; }
+    hi = hi - w;
+  }
+  return hi;
+}
+
+// JS `trim()`.
+fn trimmed(t: str) -> ref str from(t)
+  ensures len(result) <= len(t)
+{
+  let lo: usize = trim_lo(t);
+  let hi: usize = trim_hi(t, lo);
+  if is_char_boundary(t, i64(lo)) && is_char_boundary(t, i64(hi)) { return subview(t, i64(lo), i64(hi)); }
+  return subview(t, 0, 0);
+}
+
+// text.length > max ? `${text.slice(0, max - 1)}…` : text. A cut inside a surrogate pair gives U+FFFD (KD-TN1).
+fn cut(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  if units(text) <= max { return string_from(text); }
+  let end: usize = max - 1;
+  let mut used: usize = 0;
+  let mut off: usize = 0;
+  let mut split: bool = false;
+  while off < len(text)
+    invariant off <= len(text) && used <= off
+    decreases len(text) - off
+  {
+    if used == end { break; }
+    let w: usize = width(i64(text[off]), len(text) - off);
+    if w == 4 {
+      if used + 1 == end { split = true; break; }
+      used = used + 2;
+    } else { used = used + 1; }
+    off = off + w;
+  }
+  let mut out: String = string_new();
+  if is_char_boundary(text, i64(off)) { out = string_from(subview(text, 0, i64(off))); }
+  if split { out = string_push_str(move out, "�"); }
+  out = string_push_str(move out, "…");
+  return move out;
+}
+
+fn has_bold(t: str) -> bool
+{
+  let mut i: usize = 0;
+  while i + 1 < len(t)
+    invariant i < len(t) || i == 0
+    decreases len(t) - i
+  {
+    if t[i] == 42 && t[i + 1] == 42 { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// Copy of t without every non-overlapping `**` (left to right).
+fn unbold(t: str) -> String ! alloc
+  requires len(t) <= 1000000
+  ensures len(result) <= len(t)
+{
+  let mut out: String = string_new();
+  let mut run: usize = 0;
+  let mut i: usize = 0;
+  while i < len(t)
+    invariant i <= len(t) && run <= i && len(out) <= run
+    decreases len(t) - i
+  {
+    if i + 1 < len(t) && t[i] == 42 && t[i + 1] == 42 {
+      if is_char_boundary(t, i64(run)) && is_char_boundary(t, i64(i)) {
+        out = string_push_str(move out, subview(t, i64(run), i64(i)));
+      }
+      i = i + 2;
+      run = i;
+    } else { i = i + 1; }
+  }
+  if is_char_boundary(t, i64(run)) { out = string_push_str(move out, subview(t, i64(run), len(t))); }
+  return move out;
+}
+
+// Byte count of the markdown prefix `#{1,6}\s+`, `[-*>]\s+` or `\d+\.\s+` of a trimmed line, 0 if none.
+fn md_prefix(t: str) -> usize
+  ensures result <= len(t)
+{
+  let n: usize = len(t);
+  if n == 0 { return 0; }
+  let c: i64 = i64(t[0]);
+  let mut k: usize = 0;
+  if c == 35 {
+    while k < n && k < 7 && t[k] == 35
+      invariant k <= n && k <= 7
+      decreases n - k
+    { k = k + 1; }
+    if k > 6 { return 0; }
+  } else if c == 45 || c == 42 || c == 62 {
+    k = 1;
+  } else if c >= 48 && c <= 57 {
+    while k < n && t[k] >= 48 && t[k] <= 57
+      invariant k <= n
+      decreases n - k
+    { k = k + 1; }
+    if k >= n || t[k] != 46 { return 0; }
+    k = k + 1;
+  } else { return 0; }
+  if k >= n { return 0; }
+  if space_at(t, k) == 0 { return 0; }
+  while k < n
+    invariant k <= n
+    decreases n - k
+  {
+    let w: usize = space_at(t, k);
+    if w == 0 { break; }
+    k = k + w;
+  }
+  return k;
+}
+
+fn stripped(line: str) -> ref str from(line)
+  ensures len(result) <= len(line)
+{
+  let k: usize = md_prefix(line);
+  if is_char_boundary(line, i64(k)) { return subview(line, i64(k), len(line)); }
+  return line;
+}
+
+// firstLine: the first non-blank line without its markdown mark and `**`, cut to max units.
+fn first_line(text: str, max: usize) -> String ! alloc
+  requires 1 <= max && max <= 1000000 && len(text) <= 1000000
+  ensures len(result) <= len(text) + 6
+{
+  let n: usize = len(text);
+  let mut start: usize = 0;
+  while start <= n
+    invariant start <= n + 1
+    decreases n + 1 - start
+  {
+    let mut end: usize = start;
+    while end < n && text[end] != 10
+      invariant start <= end && end <= n
+      decreases n - end
+    { end = end + 1; }
+    if is_char_boundary(text, i64(start)) && is_char_boundary(text, i64(end)) {
+      let line: ref str = trimmed(subview(text, i64(start), i64(end)));
+      if len(line) > 0 {
+        let body: ref str = stripped(line);
+        if has_bold(body) {
+          let plain: String = unbold(body);
+          return cut(trimmed(plain), max);
+        }
+        return cut(trimmed(body), max);
+      }
+    }
+    start = end + 1;
+  }
+  return string_new();
+}
+
+// A borrowed view of a text field.
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+// PATH_START lookbehind: start of text or one of white space, " ' ( : = [ , right before p.
+fn behind_ok(t: str, p: usize) -> bool
+  requires p <= len(t)
+{
+  if p == 0 { return true; }
+  let c: i64 = i64(t[p - 1]);
+  if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { return true; }
+  return space_before(t, 0, p) > 0;
+}
+
+fn is_alpha(c: i64) -> bool
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// [A-Za-z][A-Za-z0-9+.-]*:// starting at p.
+fn scheme_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  if !is_alpha(i64(t[p])) { return false; }
+  let mut j: usize = p + 1;
+  while j < len(t) && (is_alpha(i64(t[j])) || (i64(t[j]) >= 48 && i64(t[j]) <= 57) || t[j] == 43 || t[j] == 46 || t[j] == 45)
+    invariant p < j && j <= len(t)
+    decreases len(t) - j
+  {
+    j = j + 1;
+  }
+  return j + 2 < len(t) && t[j] == 58 && t[j + 1] == 47 && t[j + 2] == 47;
+}
+
+// One of: scheme://, X:/ or X:\, two backslashes, ~/, or / followed by a non-space.
+fn path_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  let c: i64 = i64(t[p]);
+  if is_alpha(c) {
+    if scheme_at(t, p) { return true; }
+    return p + 2 < len(t) && t[p + 1] == 58 && (t[p + 2] == 47 || t[p + 2] == 92);
+  }
+  if c == 92 { return p + 1 < len(t) && t[p + 1] == 92; }
+  if c == 126 { return p + 1 < len(t) && t[p + 1] == 47; }
+  if c == 47 { return p + 1 < len(t) && space_at(t, p + 1) == 0; }
+  return false;
+}
+
+fn find_start(t: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut p: usize = 0;
+  while p < len(t)
+    invariant p <= len(t)
+    decreases len(t) - p
+  {
+    if behind_ok(t, p) && path_at(t, p) && is_char_boundary(t, i64(p)) { return Some(p); }
+    p = p + 1;
+  }
+  return None;
+}
+
+// Index of the closing char for a path that starts at p inside ( ) with nesting, or inside matching quotes.
+fn close_end(t: str, p: usize, q: i64) -> Option<usize>
+  requires p <= len(t)
+  ensures is_some(result) ==> p <= some_val(result) && some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut depth: usize = 0;
+  let mut i: usize = p;
+  while i < len(t)
+    invariant p <= i && i <= len(t) && depth <= i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if q == 41 {
+      if c == 40 { depth = depth + 1; }
+      else if c == 41 {
+        if depth == 0 && is_char_boundary(t, i64(i)) { return Some(i); }
+        depth = depth - 1;
+      }
+    } else if c == q && is_char_boundary(t, i64(i)) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+
+// head = text before p with trailing white space and " ' ( : = [ , removed.
+fn head_end(t: str, p: usize) -> usize
+  requires p <= len(t)
+  ensures result <= p
+{
+  let mut e: usize = p;
+  while e > 0
+    invariant e <= p
+    decreases e
+  {
+    let sb: usize = space_before(t, 0, e);
+    if sb > 0 { e = e - sb; }
+    else {
+      let c: i64 = i64(t[e - 1]);
+      if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { e = e - 1; }
+      else { return e; }
+    }
+  }
+  return e;
+}
+
+// scrub: cut paths and addresses out of free text (at most 20 passes).
+fn scrub(text: str) -> String ! alloc
+  requires len(text) <= 1000000
+{
+  let mut out: String = own(text);
+  let mut pass: usize = 0;
+  while pass < 20
+    invariant pass <= 20 && len(out) <= len(text) + 100 * pass
+    decreases 20 - pass
+  {
+    let r: ref str = view(out);
+    match find_start(r) {
+      None => { return move out; },
+      Some(p) => {
+        let mut q: i64 = 0;
+        if p > 0 {
+          let b: i64 = i64(r[p - 1]);
+          if b == 40 { q = 41; } else if b == 34 || b == 39 { q = b; }
+        }
+        let found: Option<usize> = if q == 0 { None } else { close_end(r, p, q) };
+        match found {
+          Some(end) => {
+            let mut next: String = own(subview(r, 0, p));
+            next = string_push_str(move next, "경로는 그 컴퓨터에서 확인");
+            next = string_push_str(move next, subview(r, end, len(r)));
+            out = move next;
+          },
+          None => {
+            let mut h: usize = head_end(r, p);
+            if !is_char_boundary(r, i64(h)) { h = p; }
+            let mut next: String = own(subview(r, 0, h));
+            if h > 0 { next = string_push_str(move next, " "); }
+            next = string_push_str(move next, "(경로·주소는 그 컴퓨터에서 확인해 줘)");
+            return move next;
+          },
+        }
+      },
+    }
+    pass = pass + 1;
+  }
+  return move out;
+}
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+// A scrubbed JSON string value; a text past the domain of `scrub` (1e6 bytes) writes "" (out of the judged range).
+fn scrubbed_val(take out: String, t: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(t) <= 1000000 {
+    let s: String = scrub(t);
+    o = text_val(move o, s);
+  } else { o = lit(move o, "\"\""); }
+  return move o;
+}
+
+// putScrubbed: a text value goes through `scrub` (the field type is Option<String>).
+fn put_scrubbed(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = scrubbed_val(move o, t);
+  }
+  return move o;
+}
+
+
+// ---- catalog: the 11 browser.approval.* strings (ko / en), written into the builder (a literal `-> ref str` result is refused: LMAPWS-G1) ----
+fn push_status_text(take out: String, lang: Lang, s: AStatus) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match lang {
+    Lang::Ko => {
+      match s {
+        AStatus::Pending => { o = lit(move o, "승인 대기"); },
+        AStatus::Accepted => { o = lit(move o, "허용함"); },
+        AStatus::Declined => { o = lit(move o, "거절함"); },
+        AStatus::Expired => { o = lit(move o, "만료됨"); },
+      }
+    },
+    Lang::En => {
+      match s {
+        AStatus::Pending => { o = lit(move o, "Awaiting approval"); },
+        AStatus::Accepted => { o = lit(move o, "Allowed"); },
+        AStatus::Declined => { o = lit(move o, "Declined"); },
+        AStatus::Expired => { o = lit(move o, "Expired"); },
+      }
+    },
+  }
+  return move o;
+}
+
+fn push_origin_title(take out: String, lang: Lang) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match lang {
+    Lang::Ko => { o = lit(move o, "에이전트가 바깥 주소를 열려고 합니다"); },
+    Lang::En => { o = lit(move o, "The agent wants to open an external address"); },
+  }
+  return move o;
+}
+
+// handoff.status.agent when the handoff was accepted with "AI continues", else handoff.status.<status>.
+fn push_handoff_status(take out: String, lang: Lang, s: AStatus, agent: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  let mut is_agent: bool = false;
+  match s {
+    AStatus::Accepted => { is_agent = agent; },
+    AStatus::Pending => {},
+    AStatus::Declined => {},
+    AStatus::Expired => {},
+  }
+  match lang {
+    Lang::Ko => {
+      if is_agent { o = lit(move o, "AI 에 맡김"); } else {
+        match s {
+          AStatus::Pending => { o = lit(move o, "넘겨받기 대기"); },
+          AStatus::Accepted => { o = lit(move o, "다 했음"); },
+          AStatus::Declined => { o = lit(move o, "그만둠"); },
+          AStatus::Expired => { o = lit(move o, "만료됨"); },
+        }
+      }
+    },
+    Lang::En => {
+      if is_agent { o = lit(move o, "Handed to AI"); } else {
+        match s {
+          AStatus::Pending => { o = lit(move o, "Waiting for you"); },
+          AStatus::Accepted => { o = lit(move o, "Done"); },
+          AStatus::Declined => { o = lit(move o, "Stopped"); },
+          AStatus::Expired => { o = lit(move o, "Expired"); },
+        }
+      }
+    },
+  }
+  return move o;
+}
+
+fn push_no_reason(take out: String, lang: Lang) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match lang {
+    Lang::Ko => { o = lit(move o, "(이유 없음)"); },
+    Lang::En => { o = lit(move o, "(no reason given)"); },
+  }
+  return move o;
+}
+
+// ---- summary ----
+// firstLine(text, 150) on a text inside the judged range (at most 1e6 bytes; a longer one writes nothing, out of range).
+fn line_of(t: str) -> String ! alloc
+  ensures len(result) <= 1000006
+{
+  if len(t) > 1000000 { return string_new(); }
+  return first_line(t, 150);
+}
+
+// firstLine(item.origin || item.url, 150): an empty origin falls through to the url, both missing is firstLine(undefined) = ''.
+fn address_line(origin: Option<String>, url: Option<String>) -> String ! alloc
+  ensures len(result) <= 1000006
+{
+  if let Some(t) = origin {
+    if len(t) > 0 { return line_of(t); }
+  }
+  if let Some(u) = url { return line_of(u); }
+  return string_new();
+}
+
+// firstLine(scrub(item.reason ?? ''), 150).
+fn reason_line(reason: Option<String>) -> String ! alloc
+  ensures len(result) <= 1000006
+{
+  if let Some(t) = reason {
+    if len(t) <= 1000000 {
+      let s: String = scrub(t);
+      return line_of(s);
+    }
+  }
+  return string_new();
+}
+
+// cut(text) with the default 200 units (the text is far inside 1e6 bytes in the judged range).
+fn cut_text(take s: String) -> String ! alloc
+{
+  if len(s) > 1000000 { return move s; }
+  return cut(s, 200);
+}
+
+fn origin_summary(a: BApproval, lang: Lang) -> String ! alloc
+{
+  let line: String = address_line(a.origin, a.url);
+  let mut o: String = string_with_capacity(256 + len(line));
+  o = push_origin_title(move o, lang);
+  o = lit(move o, ": ");
+  o = lit(move o, line);
+  o = lit(move o, " · ");
+  o = push_status_text(move o, lang, a.status);
+  return cut_text(move o);
+}
+
+fn handoff_summary(a: BApproval, lang: Lang) -> String ! alloc
+{
+  let line: String = reason_line(a.reason);
+  let mut o: String = string_with_capacity(256 + len(line));
+  o = push_handoff_status(move o, lang, a.status, a.handoff_agent);
+  o = lit(move o, ": ");
+  if len(line) > 0 { o = lit(move o, line); } else { o = push_no_reason(move o, lang); }
+  return cut_text(move o);
+}
+
+// browserSummaryOf: the browser-origin / browser-handoff summary (the host overwrites `summary` with it), None for any other kind.
+pub fn browser_summary_of(a: BApproval, lang: Lang) -> Option<String> ! alloc
+{
+  match a.kind {
+    AKind::BrowserOrigin => { return Some(origin_summary(a, lang)); },
+    AKind::BrowserHandoff => { return Some(handoff_summary(a, lang)); },
+    AKind::BrowserAction => { return None; },
+    AKind::OtherKind => { return None; },
+  }
+}
+
+// ---- parts ----
+fn push_scope(take out: String, v: Scope) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Scope::Once => { o = lit(move o, "\"once\""); },
+    Scope::Project => { o = lit(move o, "\"project\""); },
+    Scope::ProjectAll => { o = lit(move o, "\"project-all\""); },
+  }
+  return move o;
+}
+
+fn push_risk(take out: String, v: Risk) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Risk::Payment => { o = lit(move o, "\"payment\""); },
+    Risk::Delete => { o = lit(move o, "\"delete\""); },
+    Risk::Send => { o = lit(move o, "\"send\""); },
+    Risk::Account => { o = lit(move o, "\"account\""); },
+    Risk::Submit => { o = lit(move o, "\"submit\""); },
+    Risk::UnknownRisk => { o = lit(move o, "\"unknown\""); },
+    Risk::Credential => { o = lit(move o, "\"credential\""); },
+    Risk::Upload => { o = lit(move o, "\"upload\""); },
+  }
+  return move o;
+}
+
+fn push_op(take out: String, v: Op) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Op::Click => { o = lit(move o, "\"click\""); },
+    Op::Press => { o = lit(move o, "\"press\""); },
+    Op::Type => { o = lit(move o, "\"type\""); },
+    Op::Dialog => { o = lit(move o, "\"dialog\""); },
+    Op::FillLogin => { o = lit(move o, "\"fill-login\""); },
+    Op::FillCode => { o = lit(move o, "\"fill-code\""); },
+    Op::FillProfile => { o = lit(move o, "\"fill-profile\""); },
+    Op::UploadOp => { o = lit(move o, "\"upload\""); },
+  }
+  return move o;
+}
+
+fn push_part(take out: String, v: Part) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Part::Login => { o = lit(move o, "\"login\""); },
+    Part::Code => { o = lit(move o, "\"code\""); },
+    Part::Profile => { o = lit(move o, "\"profile\""); },
+  }
+  return move o;
+}
+
+fn push_prof_kind(take out: String, v: ProfKind) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    ProfKind::Name => { o = lit(move o, "\"name\""); },
+    ProfKind::GivenName => { o = lit(move o, "\"given-name\""); },
+    ProfKind::FamilyName => { o = lit(move o, "\"family-name\""); },
+    ProfKind::Organization => { o = lit(move o, "\"organization\""); },
+    ProfKind::Email => { o = lit(move o, "\"email\""); },
+    ProfKind::Tel => { o = lit(move o, "\"tel\""); },
+    ProfKind::Country => { o = lit(move o, "\"country\""); },
+    ProfKind::PostalCode => { o = lit(move o, "\"postal-code\""); },
+    ProfKind::AddressLevel1 => { o = lit(move o, "\"address-level1\""); },
+    ProfKind::AddressLevel2 => { o = lit(move o, "\"address-level2\""); },
+    ProfKind::AddressLine1 => { o = lit(move o, "\"address-line1\""); },
+    ProfKind::AddressLine2 => { o = lit(move o, "\"address-line2\""); },
+  }
+  return move o;
+}
+
+fn push_section(take out: String, v: Section) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Section::Shipping => { o = lit(move o, "\"shipping\""); },
+    Section::Billing => { o = lit(move o, "\"billing\""); },
+    Section::Named => { o = lit(move o, "\"named\""); },
+    Section::NoSection => { o = lit(move o, "\"none\""); },
+  }
+  return move o;
+}
+
+// `put(target, key, value)` for a member whose value is already JSON text (the host's `JSON.stringify(rect)`).
+fn put_raw(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = lit(move o, t);
+  }
+  return move o;
+}
+
+fn push_fill(take out: String, f: Fill) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"fill\":{\"part\":");
+  o = push_part(move o, f.part);
+  o = lit(move o, ",\"kinds\":[");
+  for i in 0..len(f.kinds)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_prof_kind(move o, vec_get::<ProfKind>(f.kinds, i));
+  }
+  o = lit(move o, "],\"count\":");
+  o = uint_val(move o, f.count);
+  if let Some(s) = f.section {
+    o = lit(move o, ",\"section\":");
+    o = push_section(move o, s);
+  }
+  if let Some(n) = f.index {
+    o = lit(move o, ",\"index\":");
+    o = uint_val(move o, n);
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_file(take out: String, f: FileInfo) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"name\":");
+  o = text_val(move o, f.name);
+  o = lit(move o, ",\"size\":");
+  o = uint_val(move o, f.size);
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_files(take out: String, fs: Files) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"files\":[");
+  for i in 0..len(fs.items)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_file(move o, vec_get::<FileInfo>(fs.items, i));
+  }
+  o = lit(move o, "]");
+  return move o;
+}
+
+// browserActionOf: the structure of a dangerous-action approval.
+fn push_action(take out: String, x: BAction) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"risks\":[");
+  for i in 0..len(x.risks)
+    invariant len(o) >= len(out) && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_risk(move o, vec_get::<Risk>(x.risks, i));
+  }
+  o = lit(move o, "],\"op\":");
+  o = push_op(move o, x.op);
+  o = lit(move o, ",\"origin\":");
+  o = text_val(move o, x.origin);
+  o = lit(move o, ",\"url\":");
+  o = text_val(move o, x.url);
+  if let Some(t) = x.target {
+    o = lit(move o, ",\"target\":{\"role\":");
+    o = text_val(move o, t.role);
+    o = lit(move o, ",\"name\":");
+    o = text_val(move o, t.name);
+    o = lit(move o, "}");
+  }
+  o = put(move o, ",\"destination\":", x.destination);
+  o = put(move o, ",\"text\":", x.text);
+  o = put(move o, ",\"dialog\":", x.dialog);
+  if let Some(f) = x.fill { o = push_fill(move o, f); }
+  if x.insecure { o = lit(move o, ",\"insecure\":true"); }
+  if x.remember { o = lit(move o, ",\"remember\":true"); }
+  if let Some(fs) = x.files { o = push_files(move o, fs); }
+  if let Some(im) = x.image {
+    o = lit(move o, ",\"image\":{\"id\":");
+    o = text_val(move o, im.id);
+    o = lit(move o, ",\"width\":");
+    o = uint_val(move o, im.width);
+    o = lit(move o, ",\"height\":");
+    o = uint_val(move o, im.height);
+    o = lit(move o, "}");
+  }
+  o = put_raw(move o, ",\"rect\":", x.rect_json);
+  o = lit(move o, "}");
+  return move o;
+}
+
+// A top-level member: a comma when `{` already has one (the object has no fixed first member).
+fn comma(take out: String) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(o) > 1 { o = lit(move o, ","); }
+  return move o;
+}
+
+fn put_top(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = comma(move o);
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+fn is_pending(s: AStatus) -> bool
+{
+  match s {
+    AStatus::Pending => { return true; },
+    AStatus::Accepted => { return false; },
+    AStatus::Declined => { return false; },
+    AStatus::Expired => { return false; },
+  }
+}
+
+// browserApprovalOf after `summary`: url, tabId, handoffNext, scope, browserAction, scopes as one object text; "" for any other kind.
+pub fn browser_approval_parts(a: BApproval) -> String ! alloc
+{
+  let mut o: String = string_with_capacity(512);
+  match a.kind {
+    AKind::OtherKind => { return move o; },
+    AKind::BrowserOrigin => {},
+    AKind::BrowserHandoff => {},
+    AKind::BrowserAction => {},
+  }
+  o = lit(move o, "{");
+  o = put_top(move o, "\"url\":", a.url);
+  o = put_top(move o, "\"tabId\":", a.tab_id);
+  if a.handoff_agent {
+    o = comma(move o);
+    o = lit(move o, "\"handoffNext\":\"agent\"");
+  }
+  if let Some(s) = a.scope {
+    o = comma(move o);
+    o = lit(move o, "\"scope\":");
+    o = push_scope(move o, s);
+  }
+  let mut remember: bool = false;
+  match a.kind {
+    AKind::BrowserAction => {
+      if let Some(x) = a.action {
+        remember = x.remember;
+        o = comma(move o);
+        o = lit(move o, "\"browserAction\":");
+        o = push_action(move o, x);
+      }
+    },
+    AKind::BrowserOrigin => {},
+    AKind::BrowserHandoff => {},
+    AKind::OtherKind => {},
+  }
+  if is_pending(a.status) {
+    match a.kind {
+      AKind::BrowserOrigin => {
+        o = comma(move o);
+        o = lit(move o, "\"scopes\":[\"once\",\"project\"]");
+      },
+      AKind::BrowserAction => {
+        o = comma(move o);
+        if remember { o = lit(move o, "\"scopes\":[\"once\",\"project\"]"); } else { o = lit(move o, "\"scopes\":[\"once\"]"); }
+      },
+      AKind::BrowserHandoff => {},
+      AKind::OtherKind => {},
+    }
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// ---- waits ----
+fn push_wkind(take out: String, v: WKind) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    WKind::Handoff => { o = lit(move o, "\"handoff\""); },
+    WKind::Takeover => { o = lit(move o, "\"takeover\""); },
+  }
+  return move o;
+}
+
+fn push_wstate(take out: String, v: WState) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    WState::Waiting => { o = lit(move o, "\"waiting\""); },
+    WState::Returned => { o = lit(move o, "\"returned\""); },
+    WState::Closed => { o = lit(move o, "\"closed\""); },
+  }
+  return move o;
+}
+
+fn push_auto(take out: String, v: Auto) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  match v {
+    Auto::Idle => { o = lit(move o, "\"idle\""); },
+    Auto::Untouched => { o = lit(move o, "\"untouched\""); },
+  }
+  return move o;
+}
+
+// One wait through a read-param helper (LMAPWM-G1b): reason is scrubbed (an empty string still prints), the tab id is never written.
+fn wait_json(take out: String, w: Wait) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, w.id);
+  o = lit(move o, ",\"kind\":");
+  o = push_wkind(move o, w.kind);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, w.at);
+  o = lit(move o, ",\"state\":");
+  o = push_wstate(move o, w.state);
+  o = put_scrubbed(move o, ",\"reason\":", w.reason);
+  o = put(move o, ",\"url\":", w.url);
+  o = put(move o, ",\"endedAt\":", w.ended_at);
+  if let Some(x) = w.auto {
+    o = lit(move o, ",\"auto\":");
+    o = push_auto(move o, x);
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// browserWaitsOf: the open handoff / takeover records as a JSON array text.
+pub fn browser_waits_of(ws: Vec<Wait>) -> String ! alloc
+  requires len(ws) <= 1000000
+  ensures len(result) >= 2
+{
+  let mut o: String = string_with_capacity(64 + 256 * len(ws));
+  o = lit(move o, "[");
+  for i in 0..len(ws)
+    invariant len(o) >= 1 && len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = wait_json(move o, vec_get::<Wait>(ws, i));
+  }
+  o = lit(move o, "]");
+  return move o;
+}
