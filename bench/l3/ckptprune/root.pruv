@@ -1,0 +1,462 @@
+// LMAP-VI: Lair afb593333 src/backend/checkpoints.ts — DEFAULT_EXCLUDES / isDefaultExcluded (48-53), the decision of
+// doomedEntries (1242-1328) over host facts, and the pure arithmetic of enforceLimit (1183-1233): the repo order by
+// latest at (1211-1212), the oldest-first order of a size round (1223) and the round count (1224).
+// Same fns in the same order as hand/ckptprune.rs. The keepTurn pairs are owned `session \0 turn` keys built in one
+// reused buffer (hand: a `(&str, &str)` tuple set; K12).
+
+pub enum Mode { Age, Size, Unreachable }
+
+pub struct Entry { id: String, key: String, session: String, turn: String, at: Option<i64> }
+
+pub struct KeyFact { key: String, outside: bool, gone: bool, rel: String, joined_same: bool, missing: bool, released: bool,
+  retained: Vec<String> }
+
+pub struct Recent { session: String, turns: Vec<String> }
+
+pub struct Group { ats: Vec<i64> }
+
+pub struct Ranked { at: i64, index: usize }
+
+// SIZE_RECENT_HOLD_MS (checkpoints.ts:32)
+fn size_recent_hold_ms() -> i64 { return 604800000; }
+// CHECKPOINT_KEEP_REQUESTS (write-undo.ts:4, bench/l3/ckptkeep)
+fn keep_requests() -> i64 { return 100; }
+
+fn is_age(mode: Mode) -> bool {
+  match mode {
+    Mode::Age => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn is_size(mode: Mode) -> bool {
+  match mode {
+    Mode::Size => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn is_unreachable(mode: Mode) -> bool {
+  match mode {
+    Mode::Unreachable => { return true; },
+    _ => { return false; },
+  }
+}
+
+fn has_at(b: [u8], at: usize, word: str) -> bool {
+  let w: ref [u8] = str_bytes(word);
+  let m: usize = usize(len(w));
+  if usize(len(b)) < m || at > usize(len(b)) - m {
+    return false;
+  }
+  let mut q: usize = 0;
+  while q < m
+    invariant q <= m && at + m <= usize(len(b)) && m == usize(len(w))
+    decreases m - q
+  {
+    let x: u8 = b[at + q];
+    let y: u8 = w[q];
+    if x != y {
+      return false;
+    }
+    q = q + 1;
+  }
+  return true;
+}
+
+// `${first}/` is a default exclude, or `/${item}` occurs in the path
+pub fn is_default_excluded(path: str) -> bool
+{
+  let excludes: [str; 6] = [".git", "node_modules", ".venv", "dist", "build", ".lair-worktrees"];
+  let b: ref [u8] = str_bytes(path);
+  let n: usize = usize(len(b));
+  let mut first: usize = 0;
+  while first < n
+    invariant first <= n
+    decreases n - first
+  {
+    let c: u8 = b[first];
+    if c == 47 {
+      break;
+    }
+    first = first + 1;
+  }
+  let mut k: i64 = 0;
+  while k < 6
+    invariant 0 <= k && k <= 6
+    decreases 6 - k
+  {
+    let m: usize = usize(len(excludes[k]));
+    if first == m && has_at(b, 0, excludes[k]) {
+      return true;
+    }
+    let mut i: usize = 0;
+    while i < n
+      invariant i <= n
+      decreases n - i
+    {
+      let c: u8 = b[i];
+      if c == 47 && has_at(b, i + 1, excludes[k]) && i + 1 + m < n {
+        let d: u8 = b[i + 1 + m];
+        if d == 47 {
+          return true;
+        }
+      }
+      i = i + 1;
+    }
+    k = k + 1;
+  }
+  return false;
+}
+
+fn is_hex(c: u8) -> bool {
+  return (c >= 48 && c <= 57) || (c >= 97 && c <= 102);
+}
+
+// /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/ over b[from..from + 36]
+fn is_uuid(b: [u8], from: usize) -> bool
+  requires from + 36 <= usize(len(b))
+{
+  let mut q: usize = 0;
+  while q < 36
+    invariant q <= 36 && from + 36 <= usize(len(b))
+    decreases 36 - q
+  {
+    let c: u8 = b[from + q];
+    if q == 8 || q == 13 || q == 18 || q == 23 {
+      if c != 45 {
+        return false;
+      }
+    } else {
+      if !is_hex(c) {
+        return false;
+      }
+    }
+    q = q + 1;
+  }
+  return true;
+}
+
+// rel.split(sep) has two parts and both are generator UUIDs
+fn two_uuids(rel: str) -> bool
+  ensures result ==> len(rel) == 73
+{
+  let b: ref [u8] = str_bytes(rel);
+  if usize(len(b)) != 73 {
+    return false;
+  }
+  let mid: u8 = b[36];
+  return mid == 47 && is_uuid(b, 0) && is_uuid(b, 37);
+}
+
+// `${session}\0${turn}` in the reused buffer
+fn pair_key(take buf: String, session: str, turn: str) -> String ! alloc {
+  let mut out: String = string_truncate(move buf, 0);
+  if len(session) >= 1000000000 || len(turn) >= 1000000000 {
+    return move out;
+  }
+  out = string_push_str(move out, session);
+  out = string_push_str(move out, "\0");
+  out = string_push_str(move out, turn);
+  return move out;
+}
+
+pub fn doomed_entries(mode: Mode, entries: Vec<Entry>, facts: Vec<KeyFact>, live: Vec<String>, protected_ids: Vec<String>,
+    recent: Vec<Recent>, cutoff: i64) -> Vec<usize> ! alloc
+  requires 0 - 8640000000000000 <= cutoff && cutoff <= 8640000000000000
+  requires len(entries) < 1000000000 && len(facts) < 1000000000 && len(live) < 1000000000
+  requires len(protected_ids) < 1000000000 && len(recent) < 1000000000
+  ensures len(result) <= len(entries)
+  ensures forall k in 0..len(result): result[k] < len(entries)
+  ensures forall k in 1..len(result): result[k - 1] < result[k]
+{
+  let mut added: bool = false;
+  let mut live_set: HashSet<ref str> = set_new::<ref str>();
+  let mut v: usize = 0;
+  while v < len(live)
+    invariant v <= len(live) && len(live_set) <= v
+    decreases len(live) - v
+  {
+    added = set_insert::<ref str>(inout live_set, vec_get::<String>(live, v));
+    v = v + 1;
+  }
+  // ownersOf: only whether some owner session is live is read
+  let mut alive_of: HashMap<ref str, bool> = map_new::<ref str, bool>();
+  let mut i: usize = 0;
+  while i < len(entries)
+    invariant i <= len(entries) && len(alive_of) <= i
+    decreases len(entries) - i
+  {
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    let alive: bool = set_contains::<ref str>(live_set, e.session);
+    let mut before: bool = false;
+    match map_get::<ref str, bool>(alive_of, e.key) {
+      Some(b) => { before = b; },
+      None => {},
+    }
+    alive_of = map_insert::<ref str, bool>(move alive_of, e.key, before || alive);
+    i = i + 1;
+  }
+  let mut retired: HashSet<ref str> = set_new::<ref str>();
+  let mut temporary: HashSet<ref str> = set_new::<ref str>();
+  let mut unreachable: HashSet<ref str> = set_new::<ref str>();
+  let mut protected: HashSet<ref str> = set_new::<ref str>();
+  let mut p: usize = 0;
+  while p < len(protected_ids)
+    invariant p <= len(protected_ids) && len(protected) <= p
+    decreases len(protected_ids) - p
+  {
+    added = set_insert::<ref str>(inout protected, vec_get::<String>(protected_ids, p));
+    p = p + 1;
+  }
+  let mut f: usize = 0;
+  while f < len(facts)
+    invariant f <= len(facts)
+    invariant len(retired) <= f && len(temporary) <= f && len(unreachable) <= f
+    decreases len(facts) - f
+  {
+    let fact: ref KeyFact = vec_get::<KeyFact>(facts, f);
+    match map_get::<ref str, bool>(alive_of, fact.key) {
+      None => {},
+      Some(alive) => {
+        if fact.outside {
+          if !(alive && is_age(mode)) {
+            if !alive && fact.gone {
+              added = set_insert::<ref str>(inout retired, fact.key);
+            }
+            if !is_age(mode) && (!alive || fact.gone) {
+              added = set_insert::<ref str>(inout unreachable, fact.key);
+            }
+          }
+        } else {
+          added = set_insert::<ref str>(inout temporary, fact.key);
+          if two_uuids(fact.rel) && fact.joined_same {
+            if !is_age(mode) && !alive {
+              added = set_insert::<ref str>(inout unreachable, fact.key);
+            }
+            if fact.missing {
+              if !is_age(mode) {
+                added = set_insert::<ref str>(inout unreachable, fact.key);
+              }
+              let mut r: usize = 0;
+              while r < len(fact.retained)
+                invariant r <= len(fact.retained)
+                decreases len(fact.retained) - r
+              {
+                if len(protected) < 1099511627775 {
+                  added = set_insert::<ref str>(inout protected, vec_get::<String>(fact.retained, r));
+                }
+                r = r + 1;
+              }
+              if fact.released {
+                added = set_insert::<ref str>(inout retired, fact.key);
+              }
+            }
+          }
+        }
+      },
+    }
+    f = f + 1;
+  }
+  // the last id of each key
+  let mut last_of: HashMap<ref str, usize> = map_new::<ref str, usize>();
+  i = 0;
+  while i < len(entries)
+    invariant i <= len(entries) && len(last_of) <= i
+    decreases len(entries) - i
+  {
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    last_of = map_insert::<ref str, usize>(move last_of, e.key, i);
+    i = i + 1;
+  }
+  let mut latest: HashSet<ref str> = set_new::<ref str>();
+  i = 0;
+  while i < len(entries)
+    invariant i <= len(entries) && len(latest) <= i
+    decreases len(entries) - i
+  {
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    match map_get::<ref str, usize>(last_of, e.key) {
+      Some(at) => {
+        if at == i {
+          added = set_insert::<ref str>(inout latest, e.id);
+        }
+      },
+      None => {},
+    }
+    i = i + 1;
+  }
+  // keepTurn: the store's recent list of a live session, else its last KEEP_REQUESTS turns by last use
+  let mut keep: HashSet<String> = set_new::<String>();
+  let mut buf: String = string_from("");
+  if is_age(mode) {
+    let mut given: HashSet<ref str> = set_new::<ref str>();
+    let mut g: usize = 0;
+    while g < len(recent)
+      invariant g <= len(recent) && len(given) <= g
+      decreases len(recent) - g
+    {
+      let rec: ref Recent = vec_get::<Recent>(recent, g);
+      if set_contains::<ref str>(live_set, rec.session) {
+        added = set_insert::<ref str>(inout given, rec.session);
+        let mut t: usize = 0;
+        while t < len(rec.turns)
+          invariant t <= len(rec.turns)
+          decreases len(rec.turns) - t
+        {
+          buf = pair_key(move buf, rec.session, vec_get::<String>(rec.turns, t));
+          if len(keep) < 1099511627775 {
+            added = set_insert::<String>(inout keep, buf);
+          }
+          t = t + 1;
+        }
+      }
+      g = g + 1;
+    }
+    // walking back, the first KEEP_REQUESTS distinct turns of a session are its last ones by use
+    let mut taken: HashMap<ref str, i64> = map_new::<ref str, i64>();
+    i = len(entries);
+    while i > 0
+      invariant i <= len(entries) && len(taken) <= len(entries) - i
+      decreases i
+    {
+      i = i - 1;
+      let e: ref Entry = vec_get::<Entry>(entries, i);
+      if set_contains::<ref str>(live_set, e.session) && !set_contains::<ref str>(given, e.session) {
+        buf = pair_key(move buf, e.session, e.turn);
+        if !set_contains::<String>(keep, buf) {
+          let mut count: i64 = 0;
+          match map_get::<ref str, i64>(taken, e.session) {
+            Some(c) => { count = c; },
+            None => {},
+          }
+          if count < keep_requests() {
+            if len(keep) < 1099511627775 {
+              added = set_insert::<String>(inout keep, buf);
+            }
+            taken = map_insert::<ref str, i64>(move taken, e.session, count + 1);
+          }
+        }
+      }
+    }
+  }
+  let size_cutoff: i64 = cutoff - size_recent_hold_ms();
+  let mut out: Vec<usize> = vec_new::<usize>();
+  i = 0;
+  while i < len(entries)
+    invariant i <= len(entries) && len(out) <= i
+    invariant forall k in 0..len(out): out[k] < i
+    invariant forall k in 1..len(out): out[k - 1] < out[k]
+    decreases len(entries) - i
+  {
+    let e: ref Entry = vec_get::<Entry>(entries, i);
+    match e.at {
+      None => {},
+      Some(at) => {
+        if at <= cutoff && !set_contains::<ref str>(protected, e.id) {
+          let mut doomed: bool = false;
+          if is_unreachable(mode) {
+            doomed = set_contains::<ref str>(retired, e.key) || set_contains::<ref str>(unreachable, e.key);
+          } else if set_contains::<ref str>(retired, e.key) {
+            doomed = true;
+          } else if set_contains::<ref str>(temporary, e.key) || set_contains::<ref str>(latest, e.id) {
+            doomed = false;
+          } else if is_size(mode) {
+            doomed = at <= size_cutoff;
+          } else {
+            buf = pair_key(move buf, e.session, e.turn);
+            doomed = !set_contains::<String>(keep, buf);
+          }
+          if doomed {
+            out = vec_push::<usize>(move out, i);
+          }
+        }
+      },
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+fn ranked_at(r: Ranked) -> i64 {
+  return r.at;
+}
+
+// Stable order of indices by at ascending (`old.sort((a, b) => at(a) - at(b))`)
+pub fn oldest_first(ats: Vec<i64>) -> Vec<usize> ! alloc
+  requires len(ats) < 1000000000
+  ensures len(result) == len(ats)
+{
+  let mut ranked: Vec<Ranked> = vec_new::<Ranked>();
+  vec_reserve::<Ranked>(inout ranked, len(ats));
+  let mut i: usize = 0;
+  while i < len(ats)
+    invariant i <= len(ats) && len(ranked) == i
+    decreases len(ats) - i
+  {
+    ranked = vec_push::<Ranked>(move ranked, Ranked { at: vec_get::<i64>(ats, i), index: i });
+    i = i + 1;
+  }
+  vec_sort_by_key::<Ranked>(inout ranked, ranked_at);
+  let mut out: Vec<usize> = vec_new::<usize>();
+  vec_reserve::<usize>(inout out, len(ranked));
+  let mut k: usize = 0;
+  while k < len(ranked)
+    invariant k <= len(ranked) && len(out) == k && len(ranked) == len(ats)
+    decreases len(ranked) - k
+  {
+    let r: ref Ranked = vec_get::<Ranked>(ranked, k);
+    out = vec_push::<usize>(move out, r.index);
+    k = k + 1;
+  }
+  return move out;
+}
+
+// Repos in first-sight order, sorted by their latest at (Math.max of the entries' at; none gives -Infinity)
+pub fn repo_order(groups: Vec<Group>) -> Vec<usize> ! alloc
+  requires len(groups) < 1000000000
+  ensures len(result) == len(groups)
+{
+  let mut latest: Vec<i64> = vec_new::<i64>();
+  vec_reserve::<i64>(inout latest, len(groups));
+  let mut g: usize = 0;
+  while g < len(groups)
+    invariant g <= len(groups) && len(latest) == g
+    decreases len(groups) - g
+  {
+    let group: ref Group = vec_get::<Group>(groups, g);
+    let mut top: i64 = 0 - 9223372036854775807 - 1;
+    let mut a: usize = 0;
+    while a < len(group.ats)
+      invariant a <= len(group.ats)
+      decreases len(group.ats) - a
+    {
+      let at: i64 = vec_get::<i64>(group.ats, a);
+      if at > top {
+        top = at;
+      }
+      a = a + 1;
+    }
+    latest = vec_push::<i64>(move latest, top);
+    g = g + 1;
+  }
+  return oldest_first(latest);
+}
+
+// max(1, ceil(n * min(1/4, (total - target) / total)))
+pub fn size_round_count(old: usize, total: i64, target: i64) -> usize
+  requires old < 1099511627776
+  requires 0 <= target && target < total && total <= 9007199254740992
+  ensures 1 <= result
+{
+  let over: f64 = (f64(total) - f64(target)) / f64(total);
+  let share: f64 = f64(i64(old)) * f64_min(0.25, over);
+  let count: f64 = -f64_floor(-share);
+  if !(count >= 1.0) {
+    return 1;
+  }
+  if !(count <= 1099511627776.0) {
+    return old;
+  }
+  return usize(i64(count));
+}
