@@ -391,6 +391,16 @@ pub(crate) fn prepare(prog: &mut Program, hosts: &[bool]) -> Res<()> {
             prepare_block(&mut f.body, true, &borrowing, &enums, &records)?;
             continue;
         }
+        // GAPFIX-18 (LMAPVZ-G2): `-> ref str` with no from list whose every return is a string literal borrows nothing:
+        // it is the R-6g9-19 static text fn (Rust `-> &'static str`), spelled with the view type
+        if permitted && f.ret == "@ref<str>" && f.borrow_from.is_none() && !f.effects.iter().any(|e| e == "alloc") {
+            f.ret = "str".into();
+            if crate::codegen::static_str_fn(f) {
+                prepare_block(&mut f.body, true, &borrowing, &enums, &records)?;
+                continue;
+            }
+            f.ret = "@ref<str>".into();
+        }
         if permitted && key_table_type(&f.ret).is_some() {
             f.ret = key_table_type(&f.ret).unwrap();
             f.borrowed_result = true;

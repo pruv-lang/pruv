@@ -1,0 +1,10 @@
+fn read(v: Vec<Option<bool>>, i: i64) -> i64
+  requires 0 <= i && i < len(v) && is_some(v[i])
+{
+  return i + 10;
+}
+pub fn f() -> i64 ! alloc {
+  let v: Vec<Option<bool>> =
+    vec_push::<Option<bool>>(vec_push::<Option<bool>>(vec_new::<Option<bool>>(), None::<bool>), Some::<bool>(true));
+  return read(v, 1);
+}

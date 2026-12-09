@@ -1,0 +1,1 @@
+{"backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["none every off same:t3", "none plain at:true:9:p2 num:-3 at:false:7:"]}

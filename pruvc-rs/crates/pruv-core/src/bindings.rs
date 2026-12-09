@@ -1017,7 +1017,7 @@ pub fn owned_collection_abi_error(
             }
             // L-LG11: a String in the Some / Ok slot of the result has a tagged C ABI (not as a parameter)
             // LG-27: a bare Vec<String> result is a descriptor of String descriptors (not under raw_entries "c")
-            let ret = Some(&f.ret).filter(|ty| prog.raw_entries.as_deref() == Some("c") || ty.as_str() != "result<vec<i64>>" && crate::llvmgen::host_record_result(&tt, ty).is_none() && !crate::llvmgen::host_owned_result_record(&tt, ty) && crate::llvmgen::host_string_sum(&tt, ty).is_none() && !crate::llvmgen::host_vec_string_ret(f) && crate::llvmgen::host_map_ret(f).is_none());
+            let ret = Some(&f.ret).filter(|ty| prog.raw_entries.as_deref() == Some("c") || ty.as_str() != "result<vec<i64>>" && crate::llvmgen::host_record_result(&tt, ty).is_none() && !crate::llvmgen::host_owned_result_record(&tt, ty) && !crate::llvmgen::native_option_result(&tt, ty) && crate::llvmgen::host_string_sum(&tt, ty).is_none() && !crate::llvmgen::host_vec_string_ret(f) && crate::llvmgen::host_map_ret(f).is_none());
             let mut work: Vec<_> = ret.into_iter().chain(f.params.iter().filter(|p| crate::llvmgen::host_state(&tt, p).is_none()
                 && (prog.raw_entries.as_deref() == Some("c") || crate::llvmgen::host_record_param(&tt, p).is_none())
                 // L-LG13: a sole Vec<String> parameter next to plain scalars has a descriptor C ABI
@@ -1068,6 +1068,8 @@ fn host_records<'a>(f: &'a Function, tt: &'a TypeTable) -> impl Iterator<Item=&'
         crate::llvmgen::host_vec_struct(tt, &p.ty).or_else(|| crate::llvmgen::host_state(tt, p)).or_else(|| crate::llvmgen::host_record_param(tt, p)))).flatten().chain(nested)
         .chain(f.params.iter().filter(|p| crate::llvmgen::owning_record_option(tt, &p.ty))
             .filter_map(|p| crate::llvmgen::host_record_any(tt, g_arg(&p.ty))))
+        .chain(std::iter::once(&f.ret).filter(|t| crate::llvmgen::native_option_result(tt, t))
+            .filter_map(|t| crate::llvmgen::host_record_any(tt, g_arg(t))))
         .chain(std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty))
             .filter_map(|t| crate::llvmgen::host_tuple(tt,t)).flat_map(|s| &s.fields)
             .filter_map(|f| crate::llvmgen::host_vec_struct(tt,&f.ty)))
@@ -1416,7 +1418,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         .map(|e|(&e.name,e)).collect();
     if !records.is_empty() || !enums.is_empty() || record_roots.iter().any(|t| wide_option(t)) {
         o.push("pub mod pruv_elements {".into());
-        if record_order.iter().any(|ty| crate::llvmgen::host_option_payload(ty).is_some()) {
+        if record_order.iter().any(|ty| crate::llvmgen::host_option_payload(ty).is_some())
+            || prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
+                .any(|(f, mark)| mark.host_entry && crate::llvmgen::native_option_result(&tt, &f.ret)) {
             o.push("#[repr(C, u8)]\npub enum PruvOption<T> { None, Some(T) }".into());
         }
         if prog.functions.iter().zip(prog.explicit.iter().flat_map(|m| &m.fns))
@@ -1624,7 +1628,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 ps.push("i64");
             }
         }
-        if wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { ps.push("*mut ::std::ffi::c_void"); } else if crate::llvmgen::host_descriptor(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() {
+        if wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() || crate::llvmgen::native_option_result(&tt, &f.ret) { ps.push("*mut ::std::ffi::c_void"); } else if crate::llvmgen::host_descriptor(&tt, &f.ret) || crate::llvmgen::host_vec_string_ret(f) || crate::llvmgen::host_map_ret(f).is_some() {
             ps.push("*mut pruv_owned::PruvOwnedRaw");
         } else if crate::llvmgen::host_string_sum(&tt, &f.ret).is_some() {
             ps.push("*mut i64");
@@ -1725,7 +1729,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
             })
             .collect();
         let ps = ps.join(", ");
-        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> pruv_elements::PruvOption<{}>", g_arg(&f.ret)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> pruv_elements::{}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
+        let ret = if f.ret == "result<vec<i64>>" { " -> ::std::result::Result<pruv_owned::PruvOwned<i64>, i64>".to_string() } else if crate::llvmgen::native_option_result(&tt, &f.ret) { format!(" -> ::core::option::Option<pruv_elements::{}>", g_arg(&f.ret)) } else if crate::llvmgen::host_vec_string_ret(f) { " -> ::std::vec::Vec<::std::string::String>".to_string() } else if let Some(kind) = crate::llvmgen::host_map_ret(f) { format!(" -> ::std::collections::HashMap<::std::string::String, {}>", if kind == "string" { "::std::string::String" } else { kind }) } else if let Some(s) = crate::llvmgen::host_tuple(&tt,&f.ret) { format!(" -> {}",tuple_rust_ty(&tt,s)) } else if wide_option(&f.ret) { format!(" -> pruv_elements::PruvOption<{}>", g_arg(&f.ret)) } else if legacy_text_record(&f.ret) { format!(" -> {}", f.ret) } else if crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() { format!(" -> pruv_elements::{}", f.ret) } else if crate::llvmgen::host_descriptor(&tt, &f.ret) { format!(" -> {}", descriptor_type(&f.ret)) } else if f.ret == "unit" { String::new() } else if crate::llvmgen::view_ret(f) {
             // GAPFIX-2: a view result borrows the `from` arguments (`&'a`), or is read-only static data (`&'static`)
             let base = match f.ret.as_str() { "str" => "str", "array_u16" => "[u16]", _ => "[u8]" }; // GAPFIX-14a S4d
             format!(" -> &'{} {base}", if f.borrowed_result { "a" } else { "static" })
@@ -1900,8 +1904,13 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut args_out = args.clone();
         args_out.push("&mut pruv__out".to_string());
         let callo = format!("{}pruv_abi_{}({})", sp, typed_abi_name(f), args_out.join(", "));
-        if wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some() {
-            let ty = abi_rust_field(&tt, &f.ret);
+        if wide_option(&f.ret) || crate::llvmgen::host_enum(&tt, &f.ret).is_some() || crate::llvmgen::host_record_result(&tt, &f.ret).is_some()
+            || crate::llvmgen::native_option_result(&tt, &f.ret) {
+            let ty = if crate::llvmgen::native_option_result(&tt, &f.ret) {
+                format!("PruvOption<pruv_elements::{}>", g_arg(&f.ret))
+            } else {
+                abi_rust_field(&tt, &f.ret)
+            };
             body.push(format!("let mut pruv__out = ::std::mem::MaybeUninit::<pruv_elements::{ty}>::uninit();"));
             args_out.pop();
             args_out.push("pruv__out.as_mut_ptr().cast()".into());
@@ -1920,6 +1929,9 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     fields.push(format!("{name}: {value}"));
                 }
                 body.push(format!("{} {{ {} }}", f.ret, fields.join(", ")));
+            } else if crate::llvmgen::native_option_result(&tt, &f.ret) {
+                // GAPFIX-18: the native tag byte + payload, moved into a host `Option<T>`
+                body.push("match pruv__out.assume_init() { pruv_elements::PruvOption::None => None, pruv_elements::PruvOption::Some(v) => Some(v) }".into());
             } else {
                 body.push("pruv__out.assume_init()".into());
             }

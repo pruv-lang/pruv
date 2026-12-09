@@ -1,0 +1,19 @@
+// GAPFIX-18 (LMAPWD-G2): string_push_uint appends the unsigned decimal text of a usize
+pub fn f(n: usize) -> String ! alloc {
+  let mut s: String = string_from("n=");
+  s = string_push_uint(move s, n);
+  return move s;
+}
+pub fn g(a: usize, b: usize) -> String ! alloc {
+  let s: String = string_from("[");
+  let t: String = string_push_uint(move s, a);
+  let u: String = string_push_char(move t, 44);
+  let w: String = string_push_uint(move u, b);
+  return string_push_char(move w, 93);
+}
+pub fn width(n: usize) -> i64 ! alloc
+  ensures result >= 1 && result <= 20 && (n >= 10000000000000000000 ==> result == 20)
+{
+  let s: String = string_push_uint(string_new(), n);
+  return len(s);
+}
