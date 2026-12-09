@@ -1,0 +1,952 @@
+// LMAP-VT verified Pruv port of Lair ef6c8adb0 src/logic/theme-values.ts `isObject` 256, `upgrade` 260-268,
+// `versionOf` 269-271, `isImageRange` 285-286, `readBackground` 288-303, `parseThemeState` 369-378,
+// `parseTargetsFile` 380-395 (see README.md). The file bytes are read with pkgs/parse `parse_json` onto the pkgs/json
+// tape and walked with pkgs/access (hand: `serde_json::from_slice::<Value>` and `&Value`).
+mod json;
+mod access;
+mod parse;
+mod jstr;
+mod lex;
+
+// ---------------------------------------------------------------- copied callees (read-only)
+// Copied unchanged from bench/l3/themecheck/root.pruv (LMAP-VL): fold 28-33, push_text / units_over / units_prefix
+// 184-241, space_width / space_before / trim_start / trim_end / fold_at 244-337, Pos 341, lower_hex / ascii_at /
+// is_theme_id / is_font_id / ext_is / is_hash_name / is_image_name / is_font_name 345-426, position_word /
+// coerce_position_text 551-609, the f64 type block 675-698 (Kind / Row / FontItem / FontEntry / Check left out),
+// coerce_number_text / bg_opacity_max / round_bg_opacity 711-751, integer 834-836, fit_of / pos_of / bad /
+// check_background_fields 896-968.
+fn fold(byte: u8) -> u8
+    ensures (byte < 65 || byte > 90) ==> result == byte
+{
+    if 65 <= byte && byte <= 90 { return byte + 32; }
+    return byte;
+}
+
+// Copied unchanged from bench/l3/actgate/root.pruv:28-34, 400-449 and 467-560 (push_text, UTF-16 counts, JS trim set, fold_at).
+fn push_text(take out: String, t: str) -> String ! alloc
+  ensures len(result) >= len(out)
+  ensures len(t) <= 1099511627776 - len(out) ==> len(result) == len(out) + len(t)
+{
+  if len(t) > 1099511627776 - len(out) { return move out; }
+  return string_push_str(move out, t);
+}
+
+// ---- describeArgs (:878-901)
+// UTF-16 length of text[lo..hi] from UTF-8 bytes (4-byte sequences are two units), stopping once past `cap`.
+// (copied from bench/l3/actionpick, LMAP-UW)
+fn units_over(text: str, lo: usize, hi: usize, cap: usize) -> bool
+  requires cap <= 1000000 && lo <= hi && hi <= usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let mut units: usize = 0;
+  let mut i: usize = lo;
+  while i < hi
+    invariant i <= hi && hi <= usize(len(b)) && units <= cap
+    decreases hi - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { units = units + 2; } else { units = units + 1; }
+      if units > cap { return true; }
+    }
+    i = i + 1;
+  }
+  return false;
+}
+
+// UTF-16 prefix cut (copied from actionpick). KD: when `cap` falls inside an astral pair JS keeps the lone high
+// surrogate, this drops the char.
+fn units_prefix(text: str, cap: usize) -> usize
+  requires cap <= 1000000
+  ensures result <= usize(len(text)) && is_char_boundary(text, i64(result))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(text));
+  let mut cut: usize = 0;
+  let mut units: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && cut <= i && is_char_boundary(text, i64(cut)) && units <= cap
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if is_char_boundary(text, i64(i)) { cut = i; }
+      let w: usize = if c >= 240 { 2 } else { 1 };
+      if units + w > cap { return cut; }
+      units = units + w;
+    }
+    i = i + 1;
+  }
+  return n;
+}
+
+// JS String.prototype.trim set (copied from bench/l3/actionpick, LMAP-UW, which copied schedpick; `wide` is false here).
+fn space_width(text: str, i: usize, wide: bool) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+    ensures !wide && text[i64(i)] == 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    // `wide` also takes the controls checkScheduleStop replaces with a space before it trims.
+    if wide {
+        if a < 32 || a == 127 { return 1; }
+        if a == 194 && usize(len(b)) - i >= 2 {
+            let n1: u8 = b[i + 1];
+            if 128 <= n1 && n1 <= 159 { return 2; }
+        }
+    }
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+
+fn space_before(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo < hi && hi <= usize(len(text)) && is_char_boundary(text, i64(hi))
+    ensures result <= 3 && result <= hi - lo
+    ensures result > 0 ==> is_char_boundary(text, i64(hi - result))
+{
+    if space_width(text, hi - 1, wide) == 1 { return 1; }
+    if hi - lo >= 2 && space_width(text, hi - 2, wide) == 2 { return 2; }
+    if hi - lo >= 3 && space_width(text, hi - 3, wide) == 3 { return 3; }
+    return 0;
+}
+
+fn trim_start(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start, wide);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+fn trim_end(text: str, lo: usize, hi: usize, wide: bool) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo)) && is_char_boundary(text, i64(hi))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut end: usize = hi;
+    while end > lo
+        invariant lo <= end && end <= hi && is_char_boundary(text, i64(end))
+        decreases end - lo
+    {
+        let width: usize = space_before(text, lo, end, wide);
+        if width == 0 { break; }
+        end = end - width;
+    }
+    return end;
+}
+
+// fold(c) == lit at b[at..] for an ASCII lowercase literal.
+fn fold_at(b: [u8], at: usize, lit: str) -> bool
+  requires at <= usize(len(b))
+{
+  let l: ref [u8] = str_bytes(lit);
+  if usize(len(b)) - at < usize(len(l)) { return false; }
+  let mut k: usize = 0;
+  while k < usize(len(l))
+    invariant k <= usize(len(l)) && at + usize(len(l)) <= usize(len(b))
+    decreases usize(len(l)) - k
+  {
+    let mut c: u8 = b[at + k];
+    if 65 <= c && c <= 90 { c = c + 32; }
+    let d: u8 = l[k];
+    if c != d { return false; }
+    k = k + 1;
+  }
+  return true;
+}
+
+pub enum Pos { Center, Top, Bottom, Left, Right }
+
+
+fn lower_hex(c: u8) -> bool {
+    return (48 <= c && c <= 57) || (97 <= c && c <= 102);
+}
+
+// text at b[at..] (exact bytes).
+fn ascii_at(b: [u8], at: usize, text: str) -> bool {
+    let t: ref [u8] = str_bytes(text);
+    let m: usize = usize(len(t));
+    if at > usize(len(b)) || usize(len(b)) - at < m { return false; }
+    let mut k: usize = 0;
+    while k < m
+        invariant k <= m && at + m <= usize(len(b))
+        decreases m - k
+    {
+        if b[at + k] != t[k] { return false; }
+        k = k + 1;
+    }
+    return true;
+}
+
+// ---- isThemeId / isHashName / isImageName / isFontName / isFontId (:18-23)
+pub fn is_theme_id(v: str) -> bool {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    if n != 14 || b[0] != 116 || b[1] != 45 { return false; }
+    let mut i: usize = 2;
+    while i < n
+        invariant i <= n && n == usize(len(b))
+        decreases n - i
+    {
+        let c: u8 = b[i];
+        if !((48 <= c && c <= 57) || (97 <= c && c <= 122)) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+pub fn is_font_id(v: str) -> bool {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    if n != 16 { return false; }
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(b))
+        decreases n - i
+    {
+        if !lower_hex(u8(b[i])) { return false; }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The extension is exactly `text` after the 17-byte "<hash>." head.
+fn ext_is(b: [u8], text: str) -> bool {
+    return usize(len(b)) == 17 + usize(len(text)) && ascii_at(b, 17, text);
+}
+
+// `^[0-9a-f]{16}\.(?:ext|..)$`: the extension list is a fixed table.
+fn is_hash_name(v: str, font: bool) -> bool {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    if n < 18 || b[16] != 46 { return false; }
+    let mut i: usize = 0;
+    while i < 16
+        invariant i <= 16 && 16 < n && n == usize(len(b))
+        decreases 16 - i
+    {
+        if !lower_hex(u8(b[i])) { return false; }
+        i = i + 1;
+    }
+    if font { return ext_is(b, "ttf") || ext_is(b, "otf") || ext_is(b, "woff2"); }
+    return ext_is(b, "jpg") || ext_is(b, "png");
+}
+
+pub fn is_image_name(v: str) -> bool {
+    return is_hash_name(v, false);
+}
+
+pub fn is_font_name(v: str) -> bool {
+    return is_hash_name(v, true);
+}
+
+// ---- coercePositionText (:93-98). None: the value stays as it is.
+fn position_word(b: [u8], lo: usize, hi: usize) -> Option<Pos>
+    requires lo <= hi && hi <= usize(len(b))
+    ensures is_some(result) ==> hi >= lo + 3
+{
+    let n: usize = hi - lo;
+    if n == 6 && fold_at(b, lo, "center") { return Some(Pos::Center); }
+    if n == 3 && fold_at(b, lo, "top") { return Some(Pos::Top); }
+    if n == 6 && fold_at(b, lo, "bottom") { return Some(Pos::Bottom); }
+    if n == 4 && fold_at(b, lo, "left") { return Some(Pos::Left); }
+    if n == 5 && fold_at(b, lo, "right") { return Some(Pos::Right); }
+    return None;
+}
+
+pub fn coerce_position_text(v: str) -> Option<Pos> {
+    let b: ref [u8] = str_bytes(v);
+    let n: usize = usize(len(b));
+    let mut at: usize = trim_start(v, 0, n, false);
+    let end: usize = trim_end(v, at, n, false);
+    let mut words: usize = 0;
+    let mut first_vertical: Option<Pos> = None;
+    let mut first_side: Option<Pos> = None;
+    while true
+        invariant at <= end && end <= n && n == usize(len(b)) && words <= at
+        invariant is_char_boundary(v, i64(at)) && is_char_boundary(v, i64(end))
+        decreases end - at + 1
+    {
+        let mut stop: usize = at;
+        while stop < end && space_width(v, stop, false) == 0
+            invariant at <= stop && stop <= end
+            decreases end - stop
+        { stop = stop + 1; }
+        let word: Option<Pos> = position_word(b, at, stop);
+        match word {
+            None => { return None; },
+            Some(p) => {
+                if p == Pos::Top || p == Pos::Bottom {
+                    match first_vertical { None => { first_vertical = Some(p); }, Some(_) => {}, }
+                }
+                if p == Pos::Left || p == Pos::Right {
+                    match first_side { None => { first_side = Some(p); }, Some(_) => {}, }
+                }
+            },
+        }
+        words = words + 1;
+        if stop == end { break; }
+        at = trim_start(v, stop, end, false);
+    }
+    if words < 2 { return None; }
+    match first_vertical {
+        Some(p) => { return Some(p); },
+        None => {},
+    }
+    match first_side {
+        Some(p) => { return Some(p); },
+        None => {},
+    }
+    return Some(Pos::Center);
+}
+
+// Copied unchanged from bench/l3/shared/root.pruv:15-33 and 205-254 (LMAP-H validRef: targets.ts HOST / TARGET_ID).
+fn same(a: str, b: str) -> bool
+  ensures result == (len(a) == len(b) && (forall k in 0..len(a): a[k] == b[k]))
+{
+  if len(a) != len(b) {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(a)
+    invariant 0 <= k && k <= len(a) && len(a) == len(b)
+    invariant forall q in 0..k: a[q] == b[q]
+    decreases len(a) - k
+  {
+    if a[k] != b[k] {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+fn id_byte(c: i64) -> bool
+  ensures result == ((c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45)
+{
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 95 || c == 45;
+}
+
+// `^(?:local|h-[0-9A-Za-z_-]{1,64})$`
+pub fn is_target_host(host: str) -> bool
+  ensures result == ((len(host) == 5 && host[0] == 108 && host[1] == 111 && host[2] == 99 && host[3] == 97 && host[4] == 108) || (len(host) >= 3 && len(host) <= 66 && host[0] == 104 && host[1] == 45 && (forall k in 2..len(host): ((host[k] >= 48 && host[k] <= 57) || (host[k] >= 65 && host[k] <= 90) || (host[k] >= 97 && host[k] <= 122) || host[k] == 95 || host[k] == 45))))
+{
+  if same(host, "local") {
+    return true;
+  }
+  if len(host) < 3 || len(host) > 66 || host[0] != 104 || host[1] != 45 {
+    return false;
+  }
+  let mut k: i64 = 2;
+  while k < len(host)
+    invariant 2 <= k && k <= len(host)
+    invariant forall q in 2..k: ((host[q] >= 48 && host[q] <= 57) || (host[q] >= 65 && host[q] <= 90) || (host[q] >= 97 && host[q] <= 122) || host[q] == 95 || host[q] == 45)
+    decreases len(host) - k
+  {
+    if !id_byte(host[k]) {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// `^[0-9A-Za-z_.:-]{1,128}$`
+pub fn is_target_ref(id: str) -> bool
+  ensures result == (len(id) >= 1 && len(id) <= 128 && (forall k in 0..len(id): ((id[k] >= 48 && id[k] <= 57) || (id[k] >= 65 && id[k] <= 90) || (id[k] >= 97 && id[k] <= 122) || id[k] == 95 || id[k] == 45) || id[k] == 46 || id[k] == 58))
+{
+  if len(id) < 1 || len(id) > 128 {
+    return false;
+  }
+  let mut k: i64 = 0;
+  while k < len(id)
+    invariant 0 <= k && k <= len(id)
+    invariant forall q in 0..k: ((id[q] >= 48 && id[q] <= 57) || (id[q] >= 65 && id[q] <= 90) || (id[q] >= 97 && id[q] <= 122) || id[q] == 95 || id[q] == 45) || id[q] == 46 || id[q] == 58
+    decreases len(id) - k
+  {
+    if !id_byte(id[k]) && id[k] != 46 && id[k] != 58 {
+      return false;
+    }
+    k = k + 1;
+  }
+  return true;
+}
+
+// ---------------------------------------------------------------- LMAP-VT: Lair ef6c8adb0 src/logic/theme-values.ts
+// ThemeParse status. Hand: `ThemeParse<T> { Ready { value, warnings }, FormatNewer, LoadFailed }`; a generic entry enum
+// with payloads is not taken at the entry (LMAPPLAN108-G1 family), so the status rides next to the value here.
+pub enum Status { Ready, FormatNewer, LoadFailed }
+pub struct StateParse { status: Status, active: Option<String>, order: Vec<String> }
+
+// THEME_LIMITS.maxThemes (theme-catalog.ts:164).
+fn max_themes() -> usize ensures result == 20 { return 20; }
+
+// Copied unchanged from bench/l3/themecheck/root.pruv:834-836 (Number.isInteger on a finite double).
+fn integer(x: f64) -> bool {
+    return f64_is_finite(x) && f64_fract(x) == 0.0;
+}
+
+
+// The decoded text of string record id; None for another kind. KD: a lone surrogate escape became U+FFFD (JS keeps it).
+fn text_of(d: crate::json::JsonDocument, id: i64) -> Option<String> ! alloc {
+    if crate::access::kind(d, id) != 4 { return None; }
+    let t: crate::jstr::Text = crate::access::string_text_owned(d, id);
+    match t {
+        crate::jstr::Text::Decoded(x) => { return Some(str_into_string(move x)); }
+        crate::jstr::Text::InternalInvariant(e) => { return None; }
+    }
+}
+
+// The JS number of number record id: the token read with Rust's correctly rounded parse, as JSON.parse (1e400: +inf).
+fn num_at(d: crate::json::JsonDocument, id: i64) -> Option<f64> {
+    if crate::access::kind(d, id) != 3 { return None; }
+    let sp: crate::access::Span = crate::access::raw_span(d, id);
+    if sp.status != 0 { return None; }
+    let b: ref [u8] = subview(d.source, sp.start, sp.end);
+    if !utf8_valid(b) { return None; }
+    let t: ref str = subview(d.source, sp.start, sp.end);
+    return str_parse_f64(t);
+}
+
+// isObject (:256) is kind 6 on the tape (an array is kind 5, null kind 0).
+fn is_object(d: crate::json::JsonDocument, id: i64) -> bool {
+    return crate::access::kind(d, id) == 6;
+}
+
+// versionOf (:269-271): an object whose `formatVersion` is a number with Number.isInteger and >= 1.
+fn version_of(d: crate::json::JsonDocument, id: i64) -> Option<f64>
+    requires crate::json::doc_members(d)
+{
+    if !is_object(d, id) { return None; }
+    match num_at(d, crate::access::field(d, id, "formatVersion")) {
+        Some(x) => { if integer(x) && x >= 1.0 { return Some(x); } return None; },
+        None => { return None; },
+    }
+}
+
+// upgrade (:260-268): MIGRATIONS is empty. `for (v = from; v < THEME_FORMAT_VERSION; v++) if (!MIGRATIONS[v]) return
+// null` walks an empty table: below version 1 the first step is missing (null), from version 1 on nothing runs and the
+// record comes back unchanged. versionOf already requires >= 1, so this is true for every record that reaches it.
+fn upgrade(from: f64) -> bool {
+    let migrations: usize = 0;
+    if from < 1.0 && migrations == 0 { return false; }
+    return true;
+}
+
+fn state(status: Status) -> StateParse ! alloc {
+    return StateParse { status: status, active: None, order: vec_new::<String>() };
+}
+
+// `list` holds `value`.
+fn listed(list: Vec<String>, value: str) -> bool {
+    let n: usize = usize(len(list));
+    let mut i: usize = 0;
+    while i < n
+        invariant i <= n && n == usize(len(list))
+        decreases n - i
+    {
+        if string_eq(vec_get::<String>(list, i), value) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// parseThemeState (:369-378).
+pub fn parse_theme_state(input: [u8]) -> StateParse ! alloc {
+    match crate::parse::parse_json(input) {
+        crate::json::JsonParse::Failed(e) => { return state(Status::LoadFailed); },
+        crate::json::JsonParse::Parsed(d) => {
+            let mut version: f64 = 0.0;
+            match version_of(d, 0) {
+                Some(v) => { version = v; },
+                None => { return state(Status::LoadFailed); },
+            }
+            if version > 1.0 { return state(Status::FormatNewer); }
+            if !upgrade(version) { return state(Status::LoadFailed); }
+            let list: i64 = crate::access::field(d, 0, "order");
+            if list < 0 || crate::access::kind(d, list) != 5 { return state(Status::LoadFailed); }
+            // [...new Set(order.filter(isThemeId))].slice(0, maxThemes): first-seen order, the walk stops at 20 kept.
+            let mut order: Vec<String> = vec_new::<String>();
+            let stop: i64 = d.tape[6 * list + 3];
+            let mut j: i64 = list + 1;
+            while j < stop && usize(len(order)) < max_themes()
+                invariant 0 < j && j <= len(d.tape) / 6
+                decreases len(d.tape) / 6 - j
+            {
+                match text_of(d, j) {
+                    Some(t) => { if is_theme_id(t) && !listed(order, t) { order = vec_push::<String>(move order, move t); } },
+                    None => {},
+                }
+                j = d.tape[6 * j + 3];
+            }
+            let mut active: Option<String> = None;
+            match text_of(d, crate::access::field(d, 0, "active")) {
+                Some(t) => { if is_theme_id(t) { active = Some(move t); } },
+                None => {},
+            }
+            return StateParse { status: Status::Ready, active: move active, order: move order };
+        },
+    }
+}
+
+// Below the marker: the targets file (f64 fields at the entry: rs/rust only, LMAPPLAN103-G1).
+// ---- f64 entries (rs/rust only: LMAPPLAN103-G1) ----
+
+pub enum Area { Window, Sidebar, Chat, Panel, Target }
+pub enum Reject { UnknownKey, BadFormat, OutOfRange, ContrastLow, FontMissing }
+// The JS type of an unknown value. LMAPPLAN110-G3: an entry param enum cannot carry String / f64 payloads, so the
+// payloads ride next to it (`text`, `num`, `items`).
+pub enum Val { Absent, Text, Num, List, Other }
+pub enum Fit { Cover, Contain, Tile, Center }
+pub enum BgField { Opacity, Fit, Position, Blur }
+pub struct Field { val: Val, text: String, num: f64 }
+// ThemeBackground without image / source: a record with Option<String> fields is refused at the entry (q3), the host
+// keeps those two.
+pub struct Bg { opacity: f64, fit: Fit, position: Pos, blur: f64 }
+pub struct BgBad { field: BgField, code: Reject }
+
+// ---- coerceNumberText (:86-91) on a string value. None: the value stays as it is.
+pub fn coerce_number_text(v: str, allow_px: bool) -> Option<f64> {
+    let n: usize = usize(len(v));
+    if units_over(v, 0, n, 24) { return None; }
+    let b: ref [u8] = str_bytes(v);
+    let start: usize = trim_start(v, 0, n, false);
+    let mut end: usize = trim_end(v, start, n, false);
+    if allow_px && end - start >= 2 && fold(u8(b[end - 2])) == 112 && fold(u8(b[end - 1])) == 120 {
+        end = trim_end(v, start, end - 2, false);
+    }
+    // /^-?\d+(?:\.\d+)?$/
+    let mut at: usize = start;
+    if at < end && b[at] == 45 { at = at + 1; }
+    let whole: usize = at;
+    while at < end && 48 <= b[at] && b[at] <= 57
+        invariant whole <= at && at <= end && end <= n && n == usize(len(b))
+        decreases end - at
+    { at = at + 1; }
+    if at == whole { return None; }
+    if at < end && b[at] == 46 {
+        at = at + 1;
+        let fraction: usize = at;
+        while at < end && 48 <= b[at] && b[at] <= 57
+            invariant fraction <= at && at <= end && end <= n && n == usize(len(b))
+            decreases end - at
+        { at = at + 1; }
+        if at == fraction { return None; }
+    }
+    if at != end { return None; }
+    return str_parse_f64(subview(v, i64(start), i64(end)));
+}
+
+// ---- bgOpacityMax / roundBgOpacity (:219-222)
+pub fn bg_opacity_max(area: Area) -> f64 {
+    if area == Area::Window { return 1.0; }
+    return 0.6;
+}
+
+pub fn round_bg_opacity(value: f64) -> f64 {
+    return f64_round(value * 100.0) / 100.0;
+}
+
+// ---- checkBackgroundFields (:228-252)
+fn fit_of(t: str) -> Option<Fit> {
+    if string_eq(t, "cover") { return Some(Fit::Cover); }
+    if string_eq(t, "contain") { return Some(Fit::Contain); }
+    if string_eq(t, "tile") { return Some(Fit::Tile); }
+    if string_eq(t, "center") { return Some(Fit::Center); }
+    return None;
+}
+
+fn pos_of(t: str) -> Option<Pos> {
+    if string_eq(t, "center") { return Some(Pos::Center); }
+    if string_eq(t, "top") { return Some(Pos::Top); }
+    if string_eq(t, "bottom") { return Some(Pos::Bottom); }
+    if string_eq(t, "left") { return Some(Pos::Left); }
+    if string_eq(t, "right") { return Some(Pos::Right); }
+    return None;
+}
+
+fn bad(field: BgField, code: Reject) -> Result<Bg, BgBad> {
+    return Err(BgBad { field: field, code: code });
+}
+
+pub fn check_background_fields(opacity: Field, fit: Field, position: Field, blur: Field, area: Area, base: Bg) -> Result<Bg, BgBad> ! alloc {
+    let mut bg: Bg = base;
+    if opacity.val != Val::Absent {
+        let mut x: f64 = opacity.num;
+        if opacity.val == Val::Text {
+            match coerce_number_text(opacity.text, false) {
+                Some(y) => { x = y; },
+                None => { return bad(BgField::Opacity, Reject::BadFormat); },
+            }
+        } else if opacity.val != Val::Num {
+            return bad(BgField::Opacity, Reject::BadFormat);
+        }
+        if !f64_is_finite(x) { return bad(BgField::Opacity, Reject::BadFormat); }
+        if x < 0.05 - 0.000000001 || x > bg_opacity_max(area) + 0.000000001 { return bad(BgField::Opacity, Reject::OutOfRange); }
+        bg.opacity = round_bg_opacity(x);
+    }
+    if fit.val != Val::Absent {
+        if fit.val != Val::Text { return bad(BgField::Fit, Reject::BadFormat); }
+        match fit_of(fit.text) {
+            Some(f) => { bg.fit = f; },
+            None => { return bad(BgField::Fit, Reject::BadFormat); },
+        }
+    }
+    if position.val != Val::Absent {
+        if position.val != Val::Text { return bad(BgField::Position, Reject::BadFormat); }
+        match coerce_position_text(position.text) {
+            Some(p) => { bg.position = p; },
+            None => {
+                match pos_of(position.text) {
+                    Some(p) => { bg.position = p; },
+                    None => { return bad(BgField::Position, Reject::BadFormat); },
+                }
+            },
+        }
+    }
+    if blur.val != Val::Absent {
+        let mut x: f64 = blur.num;
+        if blur.val == Val::Text {
+            match coerce_number_text(blur.text, true) {
+                Some(y) => { x = y; },
+                None => { return bad(BgField::Blur, Reject::BadFormat); },
+            }
+        } else if blur.val != Val::Num {
+            return bad(BgField::Blur, Reject::BadFormat);
+        }
+        if !integer(x) { return bad(BgField::Blur, Reject::BadFormat); }
+        if x < 0.0 || x > 24.0 { return bad(BgField::Blur, Reject::OutOfRange); }
+        bg.blur = x;
+    }
+    return Ok(bg);
+}
+
+// ---------------------------------------------------------------- LMAP-VT targets file
+// THEME_TARGET_KINDS (theme-catalog.ts:132).
+pub enum TargetKind { Set, Session }
+// isImageRange: `[min, max]`, integers 0..=255, min <= max.
+pub struct Range { lo: u8, hi: u8 }
+// ThemeTargetItem. Hand nests `bg: Background { bg: Bg, range }` and keeps `image` / `source` as Option<String>; a Vec
+// element record at the entry takes neither a nested record with f64 fields (LMAPPLAN110-G1 / GAPFIX-15) nor an
+// Option<String> field (q3), so the fields are flat: `image` is always set (an item without image is dropped) and
+// `source` is "" when absent (the GAPS row of LMAP-VT).
+pub struct Item { host: String, kind: TargetKind, id: String, image: String, opacity: f64, fit: Fit, position: Pos, blur: f64, range: Option<Range>, source: String, seen_at: String }
+pub struct Targets { status: Status, revision: f64, items: Vec<Item>, warnings: Vec<String> }
+// readBackground's record inside the port (not at the entry).
+struct Background { image: Option<String>, bg: Bg, range: Option<Range>, source: Option<String> }
+
+// THEME_LIMITS.targetItems (theme-catalog.ts:179).
+fn target_items() -> usize ensures result == 200 { return 200; }
+
+// THEME_BG_DEFAULT (theme-catalog.ts:174) without image / source.
+fn bg_default() -> Bg {
+    return Bg { opacity: 0.12, fit: Fit::Cover, position: Pos::Center, blur: 0.0 };
+}
+
+fn field_of(d: crate::json::JsonDocument, obj: i64, key: str) -> Field ! alloc
+    requires crate::json::doc_members(d)
+{
+    let v: i64 = crate::access::field(d, obj, key);
+    if v < 0 { return Field { val: Val::Absent, text: string_new(), num: 0.0 }; }
+    match text_of(d, v) {
+        Some(t) => { return Field { val: Val::Text, text: move t, num: 0.0 }; },
+        None => {},
+    }
+    match num_at(d, v) {
+        Some(x) => { return Field { val: Val::Num, text: string_new(), num: x }; },
+        None => {},
+    }
+    return Field { val: Val::Other, text: string_new(), num: 0.0 };
+}
+
+// An integer channel 0..=255 (Option<u8> is not a type argument before P11, so the count rides in i64 until Range).
+fn channel(d: crate::json::JsonDocument, id: i64) -> Option<i64>
+    ensures is_some(result) ==> (0 <= some_val(result) && some_val(result) <= 255)
+{
+    match num_at(d, id) {
+        Some(x) => {
+            if !integer(x) || x < 0.0 || x > 255.0 { return None; }
+            let mut c: i64 = 0;
+            while f64(c) < x && c < 255
+                invariant 0 <= c && c <= 255
+                decreases 255 - c
+            { c = c + 1; }
+            return Some(c);
+        },
+        None => { return None; },
+    }
+}
+
+// isImageRange (:285-286): an array of exactly two integer channels, the first <= the second.
+fn image_range(d: crate::json::JsonDocument, id: i64) -> Option<Range>
+    requires crate::json::doc_local(d)
+{
+    if id < 0 || id >= len(d.tape) / 6 || crate::access::kind(d, id) != 5 { return None; }
+    let stop: i64 = d.tape[6 * id + 3];
+    let a: i64 = id + 1;
+    if a >= stop { return None; }
+    let b: i64 = d.tape[6 * a + 3];
+    if b >= stop || d.tape[6 * b + 3] != stop { return None; }
+    match channel(d, a) {
+        Some(lo) => {
+            match channel(d, b) {
+                Some(hi) => { if lo <= hi { return Some(Range { lo: u8(lo), hi: u8(hi) }); } return None; },
+                None => { return None; },
+            }
+        },
+        None => { return None; },
+    }
+}
+
+// `bad-value:<where>[.<field>]`.
+fn warn(inout warnings: Vec<String>, where_: str, field: str) -> () ! alloc {
+    let mut w: String = string_with_capacity(48);
+    w = push_text(move w, "bad-value:");
+    w = push_text(move w, where_);
+    if len(field) > 0 {
+        w = push_text(move w, ".");
+        w = push_text(move w, field);
+    }
+    if len(warnings) < 1099511627775 { warnings = vec_push::<String>(move warnings, move w); }
+}
+
+fn warn_field(inout warnings: Vec<String>, where_: str, f: BgField) -> () ! alloc {
+    if f == BgField::Opacity { warn(inout warnings, where_, "opacity"); }
+    else if f == BgField::Fit { warn(inout warnings, where_, "fit"); }
+    else if f == BgField::Position { warn(inout warnings, where_, "position"); }
+    else { warn(inout warnings, where_, "blur"); }
+}
+
+// The string at id when isImageName holds.
+fn image_name(d: crate::json::JsonDocument, id: i64) -> Option<String> ! alloc {
+    match text_of(d, id) {
+        Some(t) => { if is_image_name(t) { return Some(move t); } return None; },
+        None => { return None; },
+    }
+}
+
+// `image && blur > 0 && isImageName(source) && source !== image`: the unblurred copy name of a target background.
+fn source_name(d: crate::json::JsonDocument, id: i64, image: str, blur: f64) -> Option<String> ! alloc {
+    if !(blur > 0.0) { return None; }
+    match image_name(d, id) {
+        Some(t) => { if string_eq(t, image) { return None; } return Some(move t); },
+        None => { return None; },
+    }
+}
+
+// readBackground (:288-303).
+fn read_background(d: crate::json::JsonDocument, raw: i64, area: Area, inout warnings: Vec<String>, where_: str) -> Option<Background> ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    if raw < 0 || !is_object(d, raw) { return None; }
+    let at: i64 = crate::access::field(d, raw, "image");
+    let mut image: Option<String> = None;
+    if at >= 0 && crate::access::kind(d, at) != 0 {
+        match image_name(d, at) {
+            Some(t) => { image = Some(move t); },
+            None => { warn(inout warnings, where_, "image"); return None; },
+        }
+    }
+    let opacity: Field = field_of(d, raw, "opacity");
+    let fit: Field = field_of(d, raw, "fit");
+    let position: Field = field_of(d, raw, "position");
+    let blur: Field = field_of(d, raw, "blur");
+    match check_background_fields(opacity, fit, position, blur, area, bg_default()) {
+        Err(bad) => { warn_field(inout warnings, where_, bad.field); return None; },
+        Ok(bg) => {
+            let mut range: Option<Range> = None;
+            let mut source: Option<String> = None;
+            match image {
+                Some(name) => {
+                    range = image_range(d, crate::access::field(d, raw, "range"));
+                    if area == Area::Target {
+                        let s: i64 = crate::access::field(d, raw, "source");
+                        if s >= 0 {
+                            match source_name(d, s, name, bg.blur) {
+                                Some(t) => { source = Some(move t); },
+                                None => { warn(inout warnings, where_, "source"); },
+                            }
+                        }
+                    }
+                    return Some(Background { image: Some(move name), bg: bg, range: range, source: move source });
+                },
+                None => {
+                    if area == Area::Target && crate::access::field(d, raw, "source") >= 0 { warn(inout warnings, where_, "source"); }
+                    return Some(Background { image: None, bg: bg, range: None, source: None });
+                },
+            }
+        },
+    }
+}
+
+fn targets(status: Status) -> Targets ! alloc {
+    return Targets { status: status, revision: 0.0, items: vec_new::<Item>(), warnings: vec_new::<String>() };
+}
+
+// `items.<index><tail>`.
+fn item_where(index: i64, tail: str) -> String ! alloc {
+    let mut w: String = string_with_capacity(32);
+    w = push_text(move w, "items.");
+    w = string_push_int(move w, index);
+    w = push_text(move w, tail);
+    return move w;
+}
+
+fn target_kind(d: crate::json::JsonDocument, id: i64) -> Option<TargetKind> ! alloc {
+    if crate::access::string_is(d, id, "set") == 1 { return Some(TargetKind::Set); }
+    if crate::access::string_is(d, id, "session") == 1 { return Some(TargetKind::Session); }
+    return None;
+}
+
+// The checked text of item field `key` (host or id); None when it is missing, not a string or not valid.
+fn ref_text(d: crate::json::JsonDocument, item: i64, key: str, host: bool) -> Option<String> ! alloc
+    requires crate::json::doc_members(d)
+{
+    match text_of(d, crate::access::field(d, item, key)) {
+        Some(t) => {
+            if (host && is_target_host(t)) || (!host && is_target_ref(t)) { return Some(move t); }
+            return None;
+        },
+        None => { return None; },
+    }
+}
+
+// `typeof seenAt === 'string' ? seenAt.slice(0, 40) : ''`.
+fn seen_at(d: crate::json::JsonDocument, item: i64) -> String ! alloc
+    requires crate::json::doc_members(d)
+{
+    match text_of(d, crate::access::field(d, item, "seenAt")) {
+        Some(t) => {
+            let cut: usize = units_prefix(t, 40);
+            return string_truncate(move t, i64(cut));
+        },
+        None => { return string_new(); },
+    }
+}
+
+// The restore value of a moved-out Option<String> field (a restore must be a call or a move).
+fn no_text() -> Option<String> { return None; }
+
+// One items[index] record, warnings in TS order. A good item is pushed while fewer than targetItems are kept
+// (items.slice(0, targetItems) after the walk). Hand returns Option<TargetItem>; an Option of a record holding Strings
+// is not a call result the caller can push (type/foreign_move), so the push sits here.
+fn read_item(d: crate::json::JsonDocument, j: i64, index: i64, inout warnings: Vec<String>, inout items: Vec<Item>) -> () ! alloc
+    requires crate::json::doc_local(d) && crate::json::doc_members(d)
+{
+    let mut host: String = string_new();
+    let mut id: String = string_new();
+    let mut kind: TargetKind = TargetKind::Set;
+    let mut head: bool = false;
+    if is_object(d, j) {
+        match ref_text(d, j, "host", true) {
+            Some(h) => {
+                match target_kind(d, crate::access::field(d, j, "kind")) {
+                    Some(k) => {
+                        match ref_text(d, j, "id", false) {
+                            Some(i) => { host = move h; kind = k; id = move i; head = true; },
+                            None => {},
+                        }
+                    },
+                    None => {},
+                }
+            },
+            None => {},
+        }
+    }
+    if !head {
+        let w: String = item_where(index, "");
+        warn(inout warnings, w, "");
+        return;
+    }
+    let place: String = item_where(index, ".bg");
+    let got: Option<Background> = read_background(d, crate::access::field(d, j, "bg"), Area::Target, inout warnings, place);
+    match got {
+        Some(b) => {
+            let mut whole: Background = move b;
+            let bg: Bg = whole.bg;
+            let range: Option<Range> = whole.range;
+            let image: Option<String> = move whole.image;
+            whole.image = no_text();
+            let kept: Option<String> = move whole.source;
+            whole.source = no_text();
+            match image {
+                Some(name) => {
+                    let mut source: String = string_new();
+                    match kept { Some(s) => { source = move s; }, None => {}, }
+                    if usize(len(items)) < target_items() {
+                        items = vec_push::<Item>(move items, Item { host: move host, kind: kind, id: move id, image: move name, opacity: bg.opacity,
+                            fit: bg.fit, position: bg.position, blur: bg.blur, range: range, source: move source, seen_at: seen_at(d, j) });
+                    }
+                    return;
+                },
+                None => {},
+            }
+        },
+        None => {},
+    }
+    warn(inout warnings, place, "");
+}
+
+// parseTargetsFile (:380-395).
+pub fn parse_targets_file(input: [u8]) -> Targets ! alloc {
+    match crate::parse::parse_json(input) {
+        crate::json::JsonParse::Failed(e) => { return targets(Status::LoadFailed); },
+        crate::json::JsonParse::Parsed(d) => {
+            let mut version: f64 = 0.0;
+            match version_of(d, 0) {
+                Some(v) => { version = v; },
+                None => { return targets(Status::LoadFailed); },
+            }
+            let mut revision: f64 = 0.0;
+            match num_at(d, crate::access::field(d, 0, "revision")) {
+                Some(r) => { revision = r; },
+                None => { return targets(Status::LoadFailed); },
+            }
+            let list: i64 = crate::access::field(d, 0, "items");
+            if crate::access::string_is(d, crate::access::field(d, 0, "format"), "lair-theme-targets") != 1
+                || list < 0 || crate::access::kind(d, list) != 5 {
+                return targets(Status::LoadFailed);
+            }
+            if version > 1.0 { return targets(Status::FormatNewer); }
+            if !upgrade(version) { return targets(Status::LoadFailed); }
+            let mut warnings: Vec<String> = vec_new::<String>();
+            let mut items: Vec<Item> = vec_new::<Item>();
+            let stop: i64 = d.tape[6 * list + 3];
+            let mut j: i64 = list + 1;
+            let mut index: i64 = 0;
+            while j < stop
+                invariant 0 < j && j <= len(d.tape) / 6 && 0 <= index && index < j
+                decreases len(d.tape) / 6 - j
+            {
+                read_item(d, j, index, inout warnings, inout items);
+                index = index + 1;
+                j = d.tape[6 * j + 3];
+            }
+            // Math.max(0, Math.trunc(revision)): +0 below 1 (also for -0 and negatives), floor above (+inf stays).
+            let mut kept: f64 = 0.0;
+            if revision >= 1.0 { kept = f64_floor(revision); }
+            return Targets { status: Status::Ready, revision: kept, items: move items, warnings: move warnings };
+        },
+    }
+}
