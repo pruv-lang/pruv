@@ -7,24 +7,11 @@ use std::hint::black_box;
 use std::io::{self, Read};
 use std::time::Instant;
 
-#[cfg(pruv_llvm)]
-use sol::pruv_owned::PruvElement;
-#[cfg(not(pruv_llvm))]
-trait PruvElement {}
-#[cfg(not(pruv_llvm))]
-impl<T> PruvElement for T {}
-
-#[cfg(pruv_llvm)]
-use sol::pruv_elements as abi;
-#[cfg(not(pruv_llvm))]
 use sol as abi;
 
-#[cfg(pruv_llvm)]
-type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
-#[cfg(not(pruv_llvm))]
 type PortVec<T> = Vec<T>;
 
-fn port_vec<T: PruvElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
+fn port_vec<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     let mut out = PortVec::with_capacity(values.len());
     for value in values {
         out.push(value);
@@ -32,23 +19,10 @@ fn port_vec<T: PruvElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec
     out
 }
 
-#[cfg(pruv_llvm)]
-fn port_input(text: &str) -> sol::pruv_owned::PruvText {
-    PortVec::from_str(text)
-}
-#[cfg(not(pruv_llvm))]
 fn port_input(text: &str) -> String {
     text.to_owned()
 }
 
-#[cfg(pruv_llvm)]
-fn port_optional(origin: &Option<String>) -> abi::PruvOption<sol::pruv_owned::PruvText> {
-    match origin {
-        Some(value) => abi::PruvOption::Some(port_input(value)),
-        None => abi::PruvOption::None,
-    }
-}
-#[cfg(not(pruv_llvm))]
 fn port_optional(origin: &Option<String>) -> Option<String> {
     origin.clone()
 }
@@ -114,115 +88,11 @@ fn debug_wire(value: impl std::fmt::Debug) -> String {
     hex(format!("{value:?}").as_bytes())
 }
 
-// The owned LLVM results use C-layout wrappers without Debug. Adapt their
-// fields to the same Debug representation used by hand and rs/rust.
-#[cfg(pruv_llvm)]
-fn unpack_kind(value: &abi::LabelKind) -> hand::LabelKind {
-    match value {
-        abi::LabelKind::Raw => hand::LabelKind::Raw,
-        abi::LabelKind::PersonName => hand::LabelKind::PersonName,
-        abi::LabelKind::PersonAnon => hand::LabelKind::PersonAnon,
-        abi::LabelKind::DeviceId => hand::LabelKind::DeviceId,
-        abi::LabelKind::DeviceAnon => hand::LabelKind::DeviceAnon,
-        abi::LabelKind::ProjectId => hand::LabelKind::ProjectId,
-        abi::LabelKind::ProjectAnon => hand::LabelKind::ProjectAnon,
-        abi::LabelKind::Editor => hand::LabelKind::Editor,
-        abi::LabelKind::Viewer => hand::LabelKind::Viewer,
-        abi::LabelKind::Yes => hand::LabelKind::Yes,
-        abi::LabelKind::No => hand::LabelKind::No,
-        abi::LabelKind::Whole => hand::LabelKind::Whole,
-        abi::LabelKind::KeyKnown => hand::LabelKind::KeyKnown,
-        abi::LabelKind::KeyUnknown => hand::LabelKind::KeyUnknown,
-    }
-}
 
-#[cfg(pruv_llvm)]
-fn unpack_result_kind(value: &abi::ResultKind) -> hand::ResultKind {
-    match value {
-        abi::ResultKind::Unrecognized => hand::ResultKind::Unrecognized,
-        abi::ResultKind::Completed => hand::ResultKind::Completed,
-        abi::ResultKind::Failed => hand::ResultKind::Failed,
-        abi::ResultKind::Stopped => hand::ResultKind::Stopped,
-        abi::ResultKind::Unknown => hand::ResultKind::Unknown,
-    }
-}
-
-#[cfg(pruv_llvm)]
-fn unpack_label(value: &abi::Label) -> hand::Label {
-    hand::Label { kind: unpack_kind(&value.kind), text: std::str::from_utf8(value.text.as_slice()).unwrap().to_owned() }
-}
-
-#[cfg(pruv_llvm)]
-fn actor_text_wire(value: abi::ActorText) -> String {
-    let decoded = match value {
-        abi::ActorText::Window => hand::ActorText::Window,
-        abi::ActorText::Name(name) => hand::ActorText::Name(port_output(name)),
-        abi::ActorText::DeviceId(id) => hand::ActorText::DeviceId(port_output(id)),
-        abi::ActorText::ParticipantId(id) => hand::ActorText::ParticipantId(port_output(id)),
-        abi::ActorText::App => hand::ActorText::App,
-        abi::ActorText::UnknownBrowser => hand::ActorText::UnknownBrowser,
-        abi::ActorText::UnknownDevice => hand::ActorText::UnknownDevice,
-    };
-    debug_wire(decoded)
-}
-
-#[cfg(not(pruv_llvm))]
 fn actor_text_wire(value: sol::ActorText) -> String { debug_wire(value) }
 
-#[cfg(pruv_llvm)]
-fn action_line_wire(value: abi::ActionLine) -> String {
-    let decoded = match value {
-        abi::ActionLine::RemoteEnable => hand::ActionLine::RemoteEnable,
-        abi::ActionLine::RemoteDisable => hand::ActionLine::RemoteDisable,
-        abi::ActionLine::DeviceRegister(device) => hand::ActionLine::DeviceRegister(unpack_label(&device)),
-        abi::ActionLine::DeviceRevoke(device) => hand::ActionLine::DeviceRevoke(unpack_label(&device)),
-        abi::ActionLine::DeviceRevokeAll => hand::ActionLine::DeviceRevokeAll,
-        abi::ActionLine::DeviceRename(device) => hand::ActionLine::DeviceRename(unpack_label(&device)),
-        abi::ActionLine::DevicePermission(device) => hand::ActionLine::DevicePermission(unpack_label(&device)),
-        abi::ActionLine::DeviceExpire(device) => hand::ActionLine::DeviceExpire(unpack_label(&device)),
-        abi::ActionLine::InviteDevice(person) => hand::ActionLine::InviteDevice(unpack_label(&person)),
-        abi::ActionLine::InviteProject(project) => hand::ActionLine::InviteProject(unpack_label(&project)),
-        abi::ActionLine::InviteRevoke => hand::ActionLine::InviteRevoke,
-        abi::ActionLine::InviteUse => hand::ActionLine::InviteUse,
-        abi::ActionLine::RoleChange(person, project, source, dest) => hand::ActionLine::RoleChange(unpack_label(&person), unpack_label(&project), unpack_label(&source), unpack_label(&dest)),
-        abi::ActionLine::RoleChangeShort(person, project) => hand::ActionLine::RoleChangeShort(unpack_label(&person), unpack_label(&project)),
-        abi::ActionLine::RunOn(person, project) => hand::ActionLine::RunOn(unpack_label(&person), unpack_label(&project)),
-        abi::ActionLine::RunOff(person, project) => hand::ActionLine::RunOff(unpack_label(&person), unpack_label(&project)),
-        abi::ActionLine::RunChanged(person, project) => hand::ActionLine::RunChanged(unpack_label(&person), unpack_label(&project)),
-        abi::ActionLine::PersonRemoveProject(person, project) => hand::ActionLine::PersonRemoveProject(unpack_label(&person), unpack_label(&project)),
-        abi::ActionLine::PersonRemove(person) => hand::ActionLine::PersonRemove(unpack_label(&person)),
-        abi::ActionLine::IdentityBind(person) => hand::ActionLine::IdentityBind(unpack_label(&person)),
-        abi::ActionLine::IdentityClear(person) => hand::ActionLine::IdentityClear(unpack_label(&person)),
-        abi::ActionLine::PolicyChangeWith(changed) => hand::ActionLine::PolicyChangeWith(port_output(changed)),
-        abi::ActionLine::PolicyChange => hand::ActionLine::PolicyChange,
-        abi::ActionLine::OidcConfigure => hand::ActionLine::OidcConfigure,
-        abi::ActionLine::OidcUpdate => hand::ActionLine::OidcUpdate,
-        abi::ActionLine::OidcRemove => hand::ActionLine::OidcRemove,
-        abi::ActionLine::SigninOk(person) => hand::ActionLine::SigninOk(unpack_label(&person)),
-        abi::ActionLine::SigninFailWith(reason) => hand::ActionLine::SigninFailWith(port_output(reason)),
-        abi::ActionLine::SigninFail => hand::ActionLine::SigninFail,
-        abi::ActionLine::RunStart(person, project) => hand::ActionLine::RunStart(unpack_label(&person), unpack_label(&project)),
-        abi::ActionLine::RunEndWith(person, project, result) => hand::ActionLine::RunEndWith(unpack_label(&person), unpack_label(&project), hand::ResultLabel { kind: unpack_result_kind(&result.kind) }),
-        abi::ActionLine::RunEnd(person, project) => hand::ActionLine::RunEnd(unpack_label(&person), unpack_label(&project)),
-        abi::ActionLine::ShareCreate => hand::ActionLine::ShareCreate,
-        abi::ActionLine::ShareRevoke => hand::ActionLine::ShareRevoke,
-        abi::ActionLine::ShareExpire => hand::ActionLine::ShareExpire,
-        abi::ActionLine::ShareRemove => hand::ActionLine::ShareRemove,
-        abi::ActionLine::Fallback(text) => hand::ActionLine::Fallback(port_output(text)),
-    };
-    debug_wire(decoded)
-}
-
-#[cfg(not(pruv_llvm))]
 fn action_line_wire(value: sol::ActionLine) -> String { debug_wire(value) }
 
-#[cfg(pruv_llvm)]
-fn detail_line_wire(value: sol::pruv_owned::PruvOwned<abi::Label>) -> String {
-    let decoded: Vec<hand::Label> = value.as_slice().iter().map(unpack_label).collect();
-    debug_wire(decoded)
-}
-
-#[cfg(not(pruv_llvm))]
 fn detail_line_wire(value: Vec<sol::Label>) -> String { debug_wire(value) }
 
 fn port_provider(r: &hand::ProviderIn) -> abi::ProviderIn {

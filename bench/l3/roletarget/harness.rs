@@ -9,43 +9,18 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-// One name per record/enum in both lanes: rs/rust uses the generated crate-level types, rs/llvm the pruv_elements ones.
-#[cfg(lane_llvm)]
-mod ty {
-    pub use super::sol::pruv_elements::{
-        Engine as EngineEl, Folder, InfoState, Matcher, PruvOption, Ready, ReadyIn, RootKey, Slot, TEntry, TKey,
-        TVal, TVerdict, TargetParse,
-    };
-    pub use super::sol::pruv_owned::{PruvOwned, PruvText};
-}
-#[cfg(not(lane_llvm))]
 mod ty {
     pub use super::sol::{
         Engine as EngineEl, Folder, InfoState, Matcher, Ready, ReadyIn, RootKey, Slot, TEntry, TKey, TVal, TVerdict,
-        TargetParse,
     };
 }
 use sol::{Engine, Mode, Role};
 use ty::*;
 
-#[cfg(lane_llvm)]
-type Rows<T> = PruvOwned<T>;
-#[cfg(not(lane_llvm))]
 type Rows<T> = Vec<T>;
 
-#[cfg(lane_llvm)]
-fn text_arg(s: String) -> PruvText { PruvOwned::from_str(&s) }
-#[cfg(not(lane_llvm))]
 fn text_arg(s: String) -> String { s }
 
-#[cfg(lane_llvm)]
-fn option_arg(o: Option<String>) -> PruvOption<PruvText> {
-    match o {
-        Some(x) => PruvOption::Some(text_arg(x)),
-        None => PruvOption::None,
-    }
-}
-#[cfg(not(lane_llvm))]
 fn option_arg(o: Option<String>) -> Option<String> { o }
 
 trait TextBytes {
@@ -54,20 +29,12 @@ trait TextBytes {
 impl TextBytes for String {
     fn text_bytes(&self) -> &[u8] { self.as_bytes() }
 }
-#[cfg(lane_llvm)]
-impl TextBytes for PruvText {
-    fn text_bytes(&self) -> &[u8] { self.as_slice() }
-}
 
 trait OptText {
     fn opt_hex(&self) -> String;
 }
 impl OptText for Option<String> {
     fn opt_hex(&self) -> String { match self { Some(s) => hex(s), None => "~".to_owned() } }
-}
-#[cfg(lane_llvm)]
-impl OptText for PruvOption<PruvText> {
-    fn opt_hex(&self) -> String { match self { PruvOption::Some(s) => hex(s), PruvOption::None => "~".to_owned() } }
 }
 
 fn hex(text: &impl TextBytes) -> String {
@@ -176,10 +143,7 @@ fn verdict_name(v: &TVerdict) -> &'static str {
 }
 
 fn parse_enabled(flags: Vec<bool>) -> Rows<bool> {
-    #[cfg(lane_llvm)]
-    { let mut rows = PruvOwned::with_capacity(flags.len()); for f in flags { rows.push(f); } rows }
-    #[cfg(not(lane_llvm))]
-    { flags }
+    flags
 }
 
 fn entries_of(t: &mut Tokens) -> Rows<TEntry> {
@@ -243,9 +207,6 @@ fn case(line: &str) -> String {
             let input = ReadyIn { state: t.state(), ..input };
             let effort_listed = t.flag();
             let has_effort = t.flag();
-            #[cfg(lane_llvm)]
-            let r = sol::target_readiness(&input, effort_listed, has_effort);
-            #[cfg(not(lane_llvm))]
             let r = sol::target_readiness(input, effort_listed, has_effort);
             write!(out, "{} {}", ready_name(&r.verdict), u8::from(r.keep_effort)).unwrap();
         }
@@ -264,8 +225,6 @@ fn case(line: &str) -> String {
             let first = t.number();
             let count = t.number();
             let r = sol::spread_role_targets(&slots, first, count);
-            #[cfg(lane_llvm)]
-            let r = r.as_slice();
             write!(out, "{}", r.len()).unwrap();
             for row in r { write!(out, " {}", row.at).unwrap(); }
         }
@@ -420,8 +379,6 @@ fn smoke(rounds: usize) {
             });
         }
         let r = black_box(sol::spread_role_targets(black_box(&rows), 0, 64));
-        #[cfg(lane_llvm)]
-        let r = r.as_slice();
         r.iter().map(|x| x.at).sum::<usize>() + r.len()
     });
 

@@ -60,30 +60,12 @@ fn hand_frames(packets: &[Packet]) -> Vec<hand::FrameFacts> {
         .collect()
 }
 
-// Entry param: `&Vec<FrameFacts>` on rs/rust, `&PruvOwned<FrameFacts>` on rs/llvm (run.py passes --cfg pruv_llvm).
-#[cfg(not(pruv_llvm))]
 use sol::FrameFacts as SolFacts;
-#[cfg(pruv_llvm)]
-use sol::pruv_elements::FrameFacts as SolFacts;
-#[cfg(not(pruv_llvm))]
 type SolFrames = Vec<SolFacts>;
-#[cfg(pruv_llvm)]
-type SolFrames = sol::pruv_owned::PruvOwned<SolFacts>;
 
-// rs/llvm returns the narrow Option as PruvOption.
-#[cfg(not(pruv_llvm))]
 fn port_index(index: Option<usize>) -> Option<usize> { index }
-#[cfg(pruv_llvm)]
-fn port_index(index: sol::pruv_elements::PruvOption<usize>) -> Option<usize> {
-    match index { sol::pruv_elements::PruvOption::Some(v) => Some(v), sol::pruv_elements::PruvOption::None => None }
-}
 
-#[cfg(not(pruv_llvm))]
 fn sol_parent(parent: Option<u32>) -> Option<u32> { parent }
-#[cfg(pruv_llvm)]
-fn sol_parent(parent: Option<u32>) -> sol::pruv_elements::PruvOption<u32> {
-    match parent { Some(v) => sol::pruv_elements::PruvOption::Some(v), None => sol::pruv_elements::PruvOption::None }
-}
 
 fn sol_frames(packets: &[Packet]) -> SolFrames {
     let facts = packets.iter().map(|p| SolFacts {
@@ -93,16 +75,7 @@ fn sol_frames(packets: &[Packet]) -> SolFrames {
         about_blank: p.about_blank,
         url_http: p.url_http,
     });
-    #[cfg(not(pruv_llvm))]
-    return facts.collect();
-    #[cfg(pruv_llvm)]
-    {
-        let mut owned = sol::pruv_owned::PruvOwned::with_capacity(packets.len());
-        for fact in facts {
-            owned.push(fact);
-        }
-        owned
-    }
+    facts.collect()
 }
 
 fn text_at(packets: &[Packet], index: Option<usize>) -> String {

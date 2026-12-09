@@ -283,98 +283,7 @@ macro_rules! adapter_rs {
 }
 
 adapter_rs!(ad_hand, hand);
-#[cfg(not(llvm))]
 adapter_rs!(ad_sol, sol);
-
-#[cfg(llvm)]
-mod ad_ll {
-    use super::*;
-    use super::sol as m;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-
-    thread_local! {
-        static ROWS: RefCell<Option<(usize, Vec<e::Row>)>> = RefCell::new(None);
-        static FOLDERS: RefCell<Option<(usize, PruvOwned<e::Folder>)>> = RefCell::new(None);
-        static BUMP: RefCell<Option<(usize, PruvOwned<e::Ver>)>> = RefCell::new(None);
-    }
-    fn txt(s: &PruvText) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
-    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn os(x: &Option<String>) -> O<PruvText> { match x { Some(v) => O::Some(s(v)), None => O::None } }
-    fn skind(k: usize) -> m::Kind { [m::Kind::Setting, m::Kind::Folder, m::Kind::Session][k] }
-    fn kind(k: usize) -> e::Kind { [e::Kind::Setting, e::Kind::Folder, e::Kind::Session].into_iter().nth(k).unwrap() }
-    fn mrow(r: &PRow, reconciling: bool) -> e::Row {
-        e::Row { kind: kind(r.kind), reconciling, vault_has: r.vault_has, present: r.present, current: os(&r.cur.as_ref().map(|c| c.0.clone())), hash: os(&r.hash) }
-    }
-    fn vers(v: &Vv) -> PruvOwned<e::Ver> {
-        let mut o = PruvOwned::with_capacity(v.len().max(1));
-        for (d, n) in v { o.push(e::Ver { device: s(d), n: *n }); }
-        o
-    }
-    fn vv_of(v: PruvOwned<e::Ver>) -> Vv { v.as_slice().iter().map(|x| (txt(&x.device), x.n)).collect() }
-
-    pub fn push(c: &PushCase, render: bool) -> String {
-        let out = push_loop!(c, m, skind, mrow, |r: &PRow| vers(&r.cur.as_ref().map(|x| x.1.clone()).unwrap_or_default()), vv_of, |a: &Vec<String>, b: &Vec<String>| m::excluded_same(a, b));
-        if render { out } else { black_box(&out); String::new() }
-    }
-    pub fn acts(rows: &Vec<PRow>, render: bool) -> String {
-        ROWS.with(|cell| {
-            let mut cell = cell.borrow_mut();
-            if render || cell.as_ref().map(|c| c.0) != Some(rows.as_ptr() as usize) {
-                *cell = Some((rows.as_ptr() as usize, rows.iter().map(|r| mrow(r, true)).collect()));
-            }
-            let prepared = &cell.as_ref().unwrap().1;
-            let mut count = [0usize; 4];
-            for row in prepared { count[m::push_act(row) as usize] += 1; }
-            done(render, count, |c| format!("{} {} {} {}", c[0], c[1], c[2], c[3]))
-        })
-    }
-    pub fn bump(vv: &Vv, me: &str, render: bool) -> String {
-        BUMP.with(|cell| {
-            let mut cell = cell.borrow_mut();
-            if render || cell.as_ref().map(|c| c.0) != Some(vv.as_ptr() as usize) { *cell = Some((vv.as_ptr() as usize, vers(vv))); }
-            let v = m::vv_bump(&cell.as_ref().unwrap().1, me);
-            done(render, v, |v| vv_text(&vv_of_ref(v)))
-        })
-    }
-    fn vv_of_ref(v: &PruvOwned<e::Ver>) -> Vv { v.as_slice().iter().map(|x| (txt(&x.device), x.n)).collect() }
-    pub fn pull(settings: bool, records: bool, devs: &Vec<Dev>, render: bool) -> String {
-        let (keys, cands) = gather(devs);
-        let order = m::pull_order(&keys, settings, records);
-        let mut ev: Vec<String> = Vec::new();
-        for k in order.as_slice() {
-            let id = txt(&k.id);
-            let ki = match k.kind { e::Kind::Setting => 0, e::Kind::Folder => 1, e::Kind::Session => 2 };
-            let key = format!("{}:{}", KIND_NAMES[ki], id);
-            let mut list = PruvOwned::with_capacity(cands.get(&key).map_or(0, |v| v.len()).max(1));
-            for d in cands.get(&key).map(|v| v.as_slice()).unwrap_or(&[]) { list.push(e::Cand { device: s(d), name: s("n") }); }
-            let sorted = m::sort_devices(list);
-            for cand in sorted.as_slice() { ev.push(format!("c:{}:{}@{}", KIND_NAMES[ki], encode(&id), encode(&txt(&cand.device)))); }
-        }
-        done(render, ev, |e| e.join(" "))
-    }
-    pub fn order(keys: &Vec<String>, settings: bool, records: bool, render: bool) -> String {
-        let v = m::pull_order(keys, settings, records);
-        done(render, v, |v| v.as_slice().iter().map(|k| format!("{}:{}", KIND_NAMES[match k.kind { e::Kind::Setting => 0, e::Kind::Folder => 1, e::Kind::Session => 2 }], encode(&txt(&k.id)))).collect::<Vec<_>>().join(" "))
-    }
-    pub fn folders(f: &Vec<FolderIn>, render: bool) -> String {
-        FOLDERS.with(|cell| {
-            let mut cell = cell.borrow_mut();
-            if render || cell.as_ref().map(|c| c.0) != Some(f.as_ptr() as usize) {
-                let mut o = PruvOwned::with_capacity(f.len().max(1));
-                for x in f { o.push(e::Folder { id: s(&x.id), name: s(&x.name), auto: x.auto }); }
-                *cell = Some((f.as_ptr() as usize, o));
-            }
-            let v = m::fix_folder_names(&cell.as_ref().unwrap().1);
-            done(render, v, |v| v.as_slice().iter().map(|r| format!("{}={}", encode(&txt(&r.id)), encode(&txt(&r.name)))).collect::<Vec<_>>().join(" "))
-        })
-    }
-    pub fn due(bumped: usize, stale: bool, has_mine: bool, name_same: bool, excl_same: bool, render: bool) -> String {
-        let v = m::manifest_due(bumped, stale, has_mine, name_same, excl_same);
-        done(render, v, |v| (*v as u8).to_string())
-    }
-}
 
 // ---------------------------------------------------------------- glue, one copy per lane
 macro_rules! lane {
@@ -399,10 +308,7 @@ macro_rules! lane {
 }
 
 lane!(hand_lane, ad_hand);
-#[cfg(not(llvm))]
 lane!(sol_lane, ad_sol);
-#[cfg(llvm)]
-lane!(sol_lane, ad_ll);
 
 // ---------------------------------------------------------------- perf cells (smoke)
 fn hash(i: usize) -> String { let a = (i as u64).wrapping_mul(0x9e3779b97f4a7c15); format!("{a:016x}{:016x}{:08x}", a.rotate_left(17), (a >> 7) as u32) }

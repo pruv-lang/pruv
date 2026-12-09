@@ -287,7 +287,7 @@ def build(backend, src, tag):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    solcap = 'sol::pruv_elements::Capture' if backend == 'llvm' else 'sol::Capture'
+    solcap = 'sol::Capture'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', built['rs'])
                        .replace('@HAND@', str(HERE / 'hand' / 'screen.rs')).replace('@SOLCAP@', solcap))
     exe = out / 'runner'

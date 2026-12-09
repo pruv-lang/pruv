@@ -2,7 +2,7 @@
 // LMAP-QS harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n> <hand|pruv>` times one lane.
 // Both lanes read the same parsed hand `Turn` trees (the host's job: JSON, existsSync, labels stay outside). The Pruv
 // lane gets them flattened into row Vecs plus one text pool (README "Shape", LMAPQS-G1, G3) through the glue run.py
-// pastes below (Vec<sol::T> on rs/rust, PruvOwned<sol::pruv_elements::T> on rs/llvm); flattening is outside the timing.
+// uses in both Pruv back ends; flattening is outside the timing.
 // Case text tokens are hex ('-' for empty). Strings parsed from a case line are leaked so the hand structs can borrow
 // them for the whole run (a test harness; the leak is a few MB at most).
 #[path = "@SOL@"] mod sol;

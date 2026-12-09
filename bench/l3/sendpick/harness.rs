@@ -7,49 +7,28 @@ mod sol;
 use hand::{Host, ListIn, Turn, TurnStatus};
 use std::{env, fs, hint::black_box, time::Instant};
 
-#[cfg(llvm)]
-use sol::{pruv_elements as abi, pruv_owned::PruvOwned as Owned};
-#[cfg(not(llvm))]
 use sol as abi;
 
-#[cfg(llvm)]
-type PortVec<T> = Owned<T>;
-#[cfg(not(llvm))]
 type PortVec<T> = Vec<T>;
-#[cfg(llvm)]
-type PortText = sol::pruv_owned::PruvText;
-#[cfg(not(llvm))]
 type PortText = String;
 
-#[cfg(llvm)]
-fn port_index(value: abi::PruvOption<usize>) -> Option<usize> {
-    match value { abi::PruvOption::Some(i) => Some(i), abi::PruvOption::None => None }
-}
-#[cfg(not(llvm))]
 fn port_index(value: Option<usize>) -> Option<usize> { value }
 
-#[cfg(llvm)]
-fn pack<T: sol::pruv_owned::PruvElement>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
-    let mut result = Owned::with_capacity(values.len());
-    for value in values { result.push(value); }
-    result
-}
-#[cfg(not(llvm))]
 fn pack<T>(values: impl ExactSizeIterator<Item = T>) -> PortVec<T> {
     values.collect()
 }
 fn text(s: &str) -> PortText {
-    #[cfg(llvm)]
-    { Owned::from_str(s) }
-    #[cfg(not(llvm))]
-    { s.to_owned() }
+    s.to_owned()
 }
 fn as_text(s: &PortText) -> &str {
-    #[cfg(llvm)]
-    { std::str::from_utf8(s.as_slice()).unwrap() }
-    #[cfg(not(llvm))]
-    { s }
+    s
 }
+#[cfg(llvm)]
+fn key_text(s: &sol::pruv_owned::PruvText) -> &str {
+    std::str::from_utf8(s.as_slice()).unwrap()
+}
+#[cfg(not(llvm))]
+use as_text as key_text;
 fn port_turn(t: &Turn) -> abi::Turn {
     let status = match t.status {
         TurnStatus::Running => abi::TurnStatus::Running,
@@ -68,21 +47,13 @@ fn port_host(h: &Host) -> abi::Host {
 fn port_hosts(hosts: &[Host]) -> PortVec<abi::Host> {
     pack(hosts.iter().map(port_host))
 }
-#[cfg(llvm)]
-fn port_option(s: Option<&str>) -> abi::PruvOption<PortText> {
-    match s { Some(t) => abi::PruvOption::Some(text(t)), None => abi::PruvOption::None }
-}
-#[cfg(not(llvm))]
 fn port_option(s: Option<&str>) -> Option<PortText> { s.map(text) }
 fn port_list(input: &ListIn) -> abi::ListIn {
     abi::ListIn { loading: input.loading, failed: input.failed, picked: port_option(input.picked.as_deref()),
         rows: pack(input.rows.iter().map(|s| text(s))), new_chat: input.new_chat }
 }
 fn port_pick(output: &abi::ListOut) -> Option<&str> {
-    #[cfg(llvm)]
-    { match &output.picked { abi::PruvOption::Some(t) => Some(as_text(t)), abi::PruvOption::None => None } }
-    #[cfg(not(llvm))]
-    { output.picked.as_deref() }
+    output.picked.as_deref()
 }
 
 fn hex(s: &str) -> String { s.bytes().map(|b| format!("{b:02x}")).collect() }
@@ -171,7 +142,7 @@ fn view_case(f: &[&str]) -> (String, String) {
         format!("{:?}", a.view), enc(a.picked.as_deref()), bit(a.new_chat),
     ];
     let mut port_fields = vec![
-        hex(as_text(&sol::target_key(&session, &host, picked))),
+        hex(key_text(&sol::target_key(&session, &host, picked))),
         bit(sol::locked(sending, unconfirmed)),
         bit(sol::send_disabled(busy, loading, picked.is_some(), new_chat, sending, unconfirmed)),
         bit(sol::submit_blocked(busy, loading, sending, unconfirmed)),

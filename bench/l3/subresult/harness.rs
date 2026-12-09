@@ -69,30 +69,23 @@ mod native {
     pub fn text(s: String) -> String { s }
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
+    pub fn slots(s: Vec<usize>) -> Vec<usize> { s }
     pub fn output(s: String) -> String { s }
     pub fn index(s: &Option<usize>) -> Option<usize> { *s }
     pub fn index_out(s: Option<usize>) -> Option<usize> { s }
 }
+
 #[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
+mod llvm_scalar {
+    use crate::sol::pruv_owned::{PruvOwned, PruvText};
+
+    pub fn slots(values: Vec<usize>) -> PruvOwned<usize> {
+        let mut out = PruvOwned::with_capacity(values.len());
+        for value in values { out.push(value); }
         out
     }
     pub fn output(s: PruvText) -> String { s.into_string() }
-    pub fn index(s: &PruvOption<usize>) -> &PruvOption<usize> { s }
-    pub fn index_out(s: PruvOption<usize>) -> Option<usize> {
-        match s { PruvOption::None => None, PruvOption::Some(v) => Some(v) }
-    }
 }
-#[cfg(not(llvm))]
-use native as abi;
 
 macro_rules! run {
     ($n:expr, $call:expr, |$v:ident $(: $ty:ty)?| $format:expr) => {{
@@ -107,14 +100,14 @@ macro_rules! lane {
             use $record as rec;
             let mut p = line.split_whitespace();
             macro_rules! read_worktrees {
-                () => { $conv::vec(rows(&mut p, |p| rec::Wt {
-                    dir: $conv::text(s(p)), source_root: $conv::text(s(p)),
-                    prep_root: $conv::option(opt(p).map($conv::text)), project_id: $conv::option(opt(p).map($conv::text)),
+                () => { native::vec(rows(&mut p, |p| rec::Wt {
+                    dir: native::text(s(p)), source_root: native::text(s(p)),
+                    prep_root: native::option(opt(p).map(native::text)), project_id: native::option(opt(p).map(native::text)),
                 })) };
             }
             macro_rules! read_results {
-                () => { $conv::vec(rows(&mut p, |p| rec::DeliveryRow {
-                    id: $conv::text(s(p)), open: flag(p), index: num(p), chain_count: num(p),
+                () => { native::vec(rows(&mut p, |p| rec::DeliveryRow {
+                    id: native::text(s(p)), open: flag(p), index: num(p), chain_count: num(p),
                     approval: match num(p) { 0 => rec::Approval::Ask, 1 => rec::Approval::Workspace, _ => rec::Approval::Full },
                 })) };
             }
@@ -125,13 +118,13 @@ macro_rules! lane {
                 "earlier" => {
                     let id = opt(&mut p);
                     let at = opt(&mut p);
-                    let turns = $conv::vec(rows(&mut p, |p| rec::TurnRow {
-                        id: $conv::text(s(p)),
+                    let turns = native::vec(rows(&mut p, |p| rec::TurnRow {
+                        id: native::text(s(p)),
                         status: match num(p) {
                             0 => rec::TStatus::Running, 1 => rec::TStatus::Completed,
                             2 => rec::TStatus::Failed, _ => rec::TStatus::Stopped,
                         },
-                        no_parent_report: flag(p), completed_at: $conv::option(opt(p).map($conv::text)),
+                        no_parent_report: flag(p), completed_at: native::option(opt(p).map(native::text)),
                     }));
                     run!(n, $api::unreported_earlier(black_box(&turns), black_box(&id), black_box(&at)),
                          |v| v.as_slice().iter().map(usize::to_string).collect::<Vec<_>>().join(","))
@@ -159,21 +152,21 @@ macro_rules! lane {
                 "append" => {
                     let add = num(&mut p);
                     let slots = rows(&mut p, num);
-                    run!(n, $api::with_result($conv::vec(slots.clone()), add), |v| indices(v.as_slice()))
+                    run!(n, $api::with_result($conv::slots(slots.clone()), add), |v| indices(v.as_slice()))
                 }
                 "drop" => {
                     let ids = rows(&mut p, s);
-                    let results = $conv::vec(rows(&mut p, |p| rec::CRow {
-                        id: $conv::text(s(p)), delivered: flag(p), dropped: flag(p),
+                    let results = native::vec(rows(&mut p, |p| rec::CRow {
+                        id: native::text(s(p)), delivered: flag(p), dropped: flag(p),
                     }));
                     run!(n, $api::drop_results(black_box(&results), black_box(&ids)),
                          |v| v.as_slice().iter().map(|&b| if b {'1'} else {'0'}).collect())
                 }
                 "hold" => {
                     let ids = rows(&mut p, s);
-                    let queue = $conv::vec(rows(&mut p, |p| rec::QRow {
-                        id: $conv::text(s(p)), state: rec::QState::Pending,
-                        delivery: $conv::vec(rows(p, |p| $conv::text(s(p)))),
+                    let queue = native::vec(rows(&mut p, |p| rec::QRow {
+                        id: native::text(s(p)), state: rec::QState::Pending,
+                        delivery: native::vec(rows(p, |p| native::text(s(p)))),
                     }));
                     run!(n, $api::hold_for_chain(black_box(&queue), black_box(&ids)),
                          |v| v.as_slice().iter().map(|&b| if b {'1'} else {'0'}).collect())
@@ -186,19 +179,19 @@ macro_rules! lane {
                 "place" => {
                     let req = rec::PlaceReq {
                         has_parent: flag(&mut p), parent_found: flag(&mut p),
-                        project_id: $conv::option(opt(&mut p).map($conv::text)),
-                        folder_id: $conv::option(opt(&mut p).map($conv::text)), worktree_iso: flag(&mut p),
+                        project_id: native::option(opt(&mut p).map(native::text)),
+                        folder_id: native::option(opt(&mut p).map(native::text)), worktree_iso: flag(&mut p),
                     };
                     let parent = rec::ParentRow {
-                        folder_id: $conv::option(opt(&mut p).map($conv::text)), folder_known: flag(&mut p),
-                        project_id: $conv::option(opt(&mut p).map($conv::text)), project_path: $conv::text(s(&mut p)),
+                        folder_id: native::option(opt(&mut p).map(native::text)), folder_known: flag(&mut p),
+                        project_id: native::option(opt(&mut p).map(native::text)), project_path: native::text(s(&mut p)),
                     };
                     let path = s(&mut p);
-                    let found = $conv::option(word(&mut p).parse().ok());
+                    let found = native::option(word(&mut p).parse().ok());
                     let wts = read_worktrees!();
-                    let projects = $conv::vec(rows(&mut p, |p| rec::Proj { id: $conv::text(s(p)), path: $conv::text(s(p)) }));
+                    let projects = native::vec(rows(&mut p, |p| rec::Proj { id: native::text(s(p)), path: native::text(s(p)) }));
                     run!(n, $api::inherited_place(black_box(&req), black_box(&parent), black_box(&path), black_box(&wts),
-                            black_box(&projects), black_box($conv::index(&found))),
+                            black_box(&projects), black_box(native::index(&found))),
                          |v: $api::Place| format!("{},{}", opt_hex(v.project_id), opt_hex(v.folder_id)))
                 }
                 "parent" => {
@@ -212,24 +205,24 @@ macro_rules! lane {
                     };
                     let changes = num(&mut p);
                     let earlier = flag(&mut p);
-                    let queue = $conv::vec(rows(&mut p, |p| rec::QRow {
-                        id: $conv::text(String::new()),
+                    let queue = native::vec(rows(&mut p, |p| rec::QRow {
+                        id: native::text(String::new()),
                         state: if flag(p) { rec::QState::Held } else { rec::QState::Pending },
-                        delivery: $conv::vec(Vec::new()),
+                        delivery: native::vec(Vec::new()),
                     }));
                     run!(n, $api::result_sections(asked, &queue, kind, changes, earlier), |v|
                         format!("{},{},{},{},{},{},{}", u8::from(v.user_asked), v.held,
-                            show_index($conv::index_out(v.first_held)), match v.body { rec::Kind::Done => 0, rec::Kind::Failed => 1, rec::Kind::Stopped => 2, rec::Kind::Unknown => 3 }, v.shown, v.more, u8::from(v.earlier)))
+                            show_index(native::index_out(v.first_held)), match v.body { rec::Kind::Done => 0, rec::Kind::Failed => 1, rec::Kind::Stopped => 2, rec::Kind::Unknown => 3 }, v.shown, v.more, u8::from(v.earlier)))
                 }
                 "delivery_origin" => {
                     let ids = rows(&mut p, s);
                     let results = read_results!();
                     run!(n, $api::delivery_origin(&results, &ids), |v|
-                        format!("{},{},{}", show_index($conv::index_out(v.index)), approval_label!(v.approval), v.chain_count))
+                        format!("{},{},{}", show_index(native::index_out(v.index)), approval_label!(v.approval), v.chain_count))
                 }
                 "delivery_start" => {
-                    let given = $conv::option(word(&mut p).parse().ok());
-                    let first = $conv::option(word(&mut p).parse().ok());
+                    let given = native::option(word(&mut p).parse().ok());
+                    let first = native::option(word(&mut p).parse().ok());
                     let unknown = flag(&mut p);
                     let approval = |p: &mut Words| match num(p) { 0 => $api::Approval::Ask, 1 => $api::Approval::Workspace, _ => $api::Approval::Full };
                     let base = approval(&mut p);
@@ -241,20 +234,20 @@ macro_rules! lane {
                     let consent = flag(&mut p);
                     let ids = rows(&mut p, s);
                     let results = read_results!();
-                    let sources = $conv::vec(rows(&mut p, |p| rec::SourceRow {
+                    let sources = native::vec(rows(&mut p, |p| rec::SourceRow {
                         has_source: flag(p), index: num(p), ai: flag(p), chain_count: num(p),
                         approval: match num(p) { 0 => rec::Approval::Ask, 1 => rec::Approval::Workspace, _ => rec::Approval::Full },
                     }));
-                    run!(n, $api::delivery_start($conv::index(&given), $conv::index(&first), unknown, &sources,
+                    run!(n, $api::delivery_start(native::index(&given), native::index(&first), unknown, &sources,
                             base, restart, session_approval, recorded, &results, &ids, held, limit, consent),
-                        |v| if v.hold { "hold".into() } else { format!("{},{}", show_index($conv::index_out(v.origin)), approval_label!(v.approval)) })
+                        |v| if v.hold { "hold".into() } else { format!("{},{}", show_index(native::index_out(v.origin)), approval_label!(v.approval)) })
                 }
                 "owners" => {
                     let ids = rows(&mut p, s);
-                    let delegations = $conv::vec(rows(&mut p, |p| rec::DelegationRow {
-                        id: $conv::text(s(p)), turn_id: $conv::text(s(p)), direct: flag(p), has_source: flag(p),
+                    let delegations = native::vec(rows(&mut p, |p| rec::DelegationRow {
+                        id: native::text(s(p)), turn_id: native::text(s(p)), direct: flag(p), has_source: flag(p),
                     }));
-                    let turns = $conv::vec(rows(&mut p, |p| rec::OwnerRow {id: $conv::text(s(p)), has_source: flag(p)}));
+                    let turns = native::vec(rows(&mut p, |p| rec::OwnerRow {id: native::text(s(p)), has_source: flag(p)}));
                     run!(n, $api::delegation_owners(&ids, &delegations, &turns), |v|
                         format!("{};{};{}", indices(v.owners.as_slice()), indices(v.directs.as_slice()), u8::from(v.unknown)))
                 }
@@ -265,9 +258,9 @@ macro_rules! lane {
 }
 lane!(hand_case, hand, crate::hand, native);
 #[cfg(not(llvm))]
-lane!(sol_case, sol, crate::sol, abi);
+lane!(sol_case, sol, crate::sol, native);
 #[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi);
+lane!(sol_case, sol, crate::sol, llvm_scalar);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

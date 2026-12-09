@@ -11,6 +11,7 @@ mod rust_storage {
 
 mod hand_lane {
     pub use super::{hand::*, rust_storage::*};
+    pub use super::rust_storage::vector as back_flags;
     pub fn raw_count(id: String, is_int: bool, n: i64) -> RawCount {
         RawCount { id, value: if is_int { CountVal::Int(n) } else { CountVal::Other } }
     }
@@ -25,7 +26,6 @@ mod hand_lane {
     }
 }
 
-#[cfg(not(llvm))]
 mod pruv_lane {
     pub use super::{rust_storage::*, sol::*};
     pub fn raw_count(id: String, is_int: bool, n: i64) -> RawCount {
@@ -34,53 +34,20 @@ mod pruv_lane {
     pub fn sessions(rows: &Vec<Sess>, current: Option<&str>) -> Vec<String> {
         session_picks(rows, current.is_some(), current.unwrap_or_default())
     }
-    pub fn select(back: &Vec<bool>, query: bool, state: &PState) -> Sel {
-        first_select(back, query, *state)
-    }
-    pub fn key(active: Option<usize>, length: usize, down: bool) -> Sel {
-        key_move(active.map(|i| i as i64), length, down)
-    }
-}
-
-#[cfg(llvm)]
-mod pruv_lane {
-    pub use super::sol::{
-        browse_counts, bump_count, key_move, legacy_filter, matching, read_counts,
-        read_recent, remember_recent, render_entries, session_picks, set_picks, top_entries,
-        Sel,
-    };
-    pub use super::sol::pruv_elements::{
-        Cmd, Count, Group, GroupCount, PState, RawCount, RawRecent, RenderIn, Scored, Section, Sess,
-        SetRow, TopIn, TopRow,
-    };
-    use super::sol::{pruv_elements::PruvOption, pruv_owned::{PruvElement, PruvOwned, PruvText}};
-
-    pub fn select(back: &PruvOwned<bool>, query: bool, state: &PState) -> Sel {
-        use super::sol::PState as EntryState;
-        let state = match state {
-            PState::Top => EntryState::Top,
-            PState::InGroup => EntryState::InGroup,
-            PState::Legacy => EntryState::Legacy,
-        };
-        super::sol::first_select(back, query, state)
-    }
-    pub fn text(value: String) -> PruvText { PruvOwned::from_str(&value) }
-    pub fn vector<T: PruvElement>(values: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(values.len());
+    #[cfg(not(llvm))]
+    pub use super::rust_storage::vector as back_flags;
+    #[cfg(llvm)]
+    pub fn back_flags(values: Vec<bool>) -> BackFlags {
+        let mut out = BackFlags::with_capacity(values.len());
         for value in values { out.push(value); }
         out
     }
-    pub fn score(value: Option<i64>) -> PruvOption<i64> {
-        match value {
-            Some(n) => PruvOption::Some(n),
-            None => PruvOption::None,
-        }
-    }
-    pub fn raw_count(id: String, is_int: bool, n: i64) -> RawCount {
-        RawCount { id: text(id), is_int, n }
-    }
-    pub fn sessions(rows: &PruvOwned<Sess>, current: Option<&str>) -> Vec<String> {
-        session_picks(rows, current.is_some(), current.unwrap_or_default())
+    #[cfg(not(llvm))]
+    type BackFlags = Vec<bool>;
+    #[cfg(llvm)]
+    type BackFlags = super::sol::pruv_owned::PruvOwned<bool>;
+    pub fn select(back: &BackFlags, query: bool, state: &PState) -> Sel {
+        first_select(back, query, *state)
     }
     pub fn key(active: Option<usize>, length: usize, down: bool) -> Sel {
         key_move(active.map(|i| i as i64), length, down)
@@ -150,11 +117,6 @@ trait Text {
 }
 impl Text for String {
     fn as_text(&self) -> &str { self }
-}
-#[cfg(llvm)]
-impl Text for sol::pruv_owned::PruvText {
-    // Timed code must not pay a UTF-8 scan on this lane only; the hand lane's String is not scanned and cases compare against hand output.
-    fn as_text(&self) -> &str { unsafe { std::str::from_utf8_unchecked(self.as_slice()) } }
 }
 
 trait Output {
@@ -262,12 +224,7 @@ macro_rules! row_types {
     };
 }
 row_types!(hand);
-#[cfg(not(llvm))]
 row_types!(sol);
-#[cfg(llvm)]
-use sol::pruv_elements as pruv_rows;
-#[cfg(llvm)]
-row_types!(pruv_rows);
 
 macro_rules! sel_output {
     ($lane:ident) => {
@@ -379,7 +336,7 @@ macro_rules! operation {
             "first" | "notice" => {
                 let state = state(p.word());
                 let query = p.bit();
-                let back = $lane::vector(p.rows(Packet::bit));
+                let back = $lane::back_flags(p.rows(Packet::bit));
                 if entry == "notice" {
                     Box::new(move || matches!($lane::select(black_box(&back), true, &state), $lane::Sel::Nothing).$method())
                 } else {

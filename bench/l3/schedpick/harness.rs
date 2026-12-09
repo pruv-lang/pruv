@@ -13,31 +13,19 @@ use sol::{
     DoneReason, Field, Flag, GhEvent, GithubCheck, LocalCheck, PrecheckCheck, Raw, RepeatCheck, RepeatKind, StopCheck,
 };
 
-// rs/rust uses the generated crate-level types; rs/llvm needs the pruv_elements records and owned vectors.
-#[cfg(lane_llvm)]
-mod ty {
-    pub use super::sol::pruv_elements::{Run, RunPick, Skip, SkipReason, Trigger};
-    pub use super::sol::pruv_owned::PruvOwned;
-}
-#[cfg(not(lane_llvm))]
+// Both compiled back ends use the generated crate-level types.
 mod ty {
     pub use super::sol::{Run, RunPick, Skip, SkipReason, Trigger};
 }
 use ty::*;
 
 #[cfg(lane_llvm)]
-type Rows<T> = PruvOwned<T>;
+fn due_rows(items: &[i64]) -> sol::pruv_owned::PruvOwned<i64> {
+    sol::pruv_owned::PruvOwned::from_slice(items)
+}
 #[cfg(not(lane_llvm))]
-type Rows<T> = Vec<T>;
+fn due_rows(items: &[i64]) -> Vec<i64> { items.to_vec() }
 
-#[cfg(lane_llvm)]
-fn rows_of<T: sol::pruv_owned::PruvElement + Copy>(items: &[T]) -> Rows<T> { PruvOwned::from_slice(items) }
-#[cfg(not(lane_llvm))]
-fn rows_of<T: Clone>(items: &[T]) -> Rows<T> { items.to_vec() }
-
-#[cfg(lane_llvm)]
-fn skips(p: &RunPick) -> &[Skip] { p.skipped.as_slice() }
-#[cfg(not(lane_llvm))]
 fn skips(p: &RunPick) -> &[Skip] { &p.skipped }
 
 struct Tokens<'a>(std::str::SplitWhitespace<'a>);
@@ -149,7 +137,7 @@ fn case(line: &str) -> String {
             let prev = t.opt_int();
             let boot = t.integer();
             let last = t.opt_int();
-            let p = sol::pick_run(&rows_of(&due), next_at, now, prev, boot, last);
+            let p = sol::pick_run(&due_rows(&due), next_at, now, prev, boot, last);
             pick_text(&p, &mut out);
         }
         "U" => {
@@ -233,11 +221,7 @@ fn case(line: &str) -> String {
         "T" => {
             let n = t.number();
             let runs: Vec<Run> = (0..n).map(|_| Run { id: t.integer(), live: t.flag() }).collect();
-            #[cfg(lane_llvm)]
-            let runs = PruvOwned::from_slice(&runs);
             let kept = sol::trim_runs(&runs);
-            #[cfg(lane_llvm)]
-            let kept = kept.as_slice();
             write!(out, "{}", kept.len()).unwrap();
             for run in kept.iter() { write!(out, " {}", run.id).unwrap(); }
         }
@@ -315,7 +299,7 @@ fn smoke(rounds: usize) {
         cell(name, rounds, || {
             let now: i64 = 1_800_000_000_000;
             let due: Vec<i64> = (0..n as i64).map(|i| now - 600_000 * (n as i64 - i)).collect();
-            let rows = rows_of(&due);
+            let rows = due_rows(&due);
             let r = black_box(sol::pick_run(black_box(&rows), due[0] - 60_000, now, Some(now - 1000), now - 3_000_000,
                 Some(now - 700_000_000)));
             let list = skips(&r);
@@ -375,10 +359,8 @@ fn smoke(rounds: usize) {
     });
     cell("trim_runs M", rounds, || {
         let runs: Vec<Run> = (0..400).map(|i| Run { id: i, live: i == 250 }).collect();
-        let rows = rows_of(&runs);
+        let rows = runs.to_vec();
         let kept = black_box(sol::trim_runs(black_box(&rows)));
-        #[cfg(lane_llvm)]
-        let kept = kept.as_slice();
         kept.iter().map(|r| r.id as usize).sum::<usize>() + kept.len()
     });
 }

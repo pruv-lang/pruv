@@ -84,18 +84,8 @@ fn suffixes(values: impl IntoIterator<Item = (bool, u32)>) -> String {
         .collect::<Vec<_>>().join(",")
 }
 
-#[cfg(not(pruv_llvm))]
 fn sol_servers(keys: &[usize]) -> Vec<sol::Server> {
     keys.iter().map(|&n| sol::Server { product: product!(sol::LocalProduct, Some, None, n) }).collect()
-}
-#[cfg(pruv_llvm)]
-fn sol_servers(keys: &[usize]) -> sol::pruv_owned::PruvOwned<sol::pruv_elements::Server> {
-    use sol::pruv_elements::{LocalProduct, PruvOption, Server};
-    let mut input = sol::pruv_owned::PruvOwned::with_capacity(keys.len());
-    for &n in keys {
-        input.push(Server { product: product!(LocalProduct, PruvOption::Some, PruvOption::None, n) });
-    }
-    input
 }
 
 fn hand_servers(keys: &[usize]) -> Vec<hand::Server> {
@@ -106,34 +96,18 @@ fn sol_suffixes(keys: &[usize]) -> String {
     suffixes(sol::name_suffixes(&sol_servers(keys)).as_slice().iter().map(|s| (s.numbered, s.n)))
 }
 
-#[cfg(not(pruv_llvm))]
 type SolRows = Vec<sol::AccountUrl>;
-#[cfg(pruv_llvm)]
-type SolRows = sol::pruv_owned::PruvOwned<sol::pruv_elements::AccountUrl>;
 
 fn sol_rows(rows: &[hand::AccountUrl]) -> SolRows {
-    #[cfg(not(pruv_llvm))]
-    {
-        rows.iter().map(|r| sol::AccountUrl { local: r.local, base_url: r.base_url.clone() }).collect()
-    }
-    #[cfg(pruv_llvm)]
-    {
-        let mut input = SolRows::with_capacity(rows.len());
-        for r in rows {
-            input.push(sol::pruv_elements::AccountUrl {
-                local: r.local,
-                base_url: sol::pruv_owned::PruvOwned::from_str(&r.base_url),
-            });
-        }
-        input
-    }
+    rows.iter().map(|r| sol::AccountUrl { local: r.local, base_url: r.base_url.clone() }).collect()
 }
 
 fn sol_toggle(text: &str, name: &str, on: bool) -> String {
     let out = sol::toggle_model_text(text, name, on);
     #[cfg(pruv_llvm)]
-    let out = out.into_string();
-    out
+    { out.into_string() }
+    #[cfg(not(pruv_llvm))]
+    { out }
 }
 
 fn check(line: &str) -> (String, String) {

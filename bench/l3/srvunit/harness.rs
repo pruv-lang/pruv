@@ -85,18 +85,18 @@ trait Lane {
 }
 
 macro_rules! native_lane {
-    ($lane:ident, $m:ident, $opt:ident, $vec:ident) => {
+    ($lane:ident, $m:ident, $opt:ident, $vec:ident, $text:ident) => {
         struct $lane;
         impl Lane for $lane {
             fn parse(v: &str) -> (bool, Vec<String>) { match $m::parse_exec_start(v) { Some(w) => (true, w), None => (false, Vec::new()) } }
             fn env(n: &str, v: &str) -> Option<String> { $m::serialize_environment(n, v) }
-            fn path(p: &str) -> String { $m::service_path_value(p) }
+            fn path(p: &str) -> String { $text!($m::service_path_value(p)) }
             fn render(words: &[String], dir: &str, path: &str) -> Option<String> { $m::render_unit($vec!(words), dir, path) }
             fn unit(text: &str) -> (bool, Option<String>, bool, Vec<String>) { let r = $m::read_unit_text(text); (r.present, r.data_dir, r.ok, r.words) }
             fn linger(code: i64, out: &str) -> u8 { match $m::read_linger(code, out) { $m::Linger::Yes => 0, $m::Linger::No => 1, $m::Linger::Unknown => 2 } }
             fn restarts(s: &str) -> Option<i64> { $m::restarts(s) }
-            fn trimmed(s: &str) -> String { $m::trimmed_or_unknown(s) }
-            fn linger_cmd(user: &str) -> String { $m::linger_command(user) }
+            fn trimmed(s: &str) -> String { $text!($m::trimmed_or_unknown(s)) }
+            fn linger_cmd(user: &str) -> String { $text!($m::linger_command(user)) }
             fn steps(info: bool, installed: bool, cur: &Option<String>, running: &str, sup: bool, present: bool, pointed: &Option<String>, enabled: &str, linger: u8, dir: &str) -> Vec<(u8, u8, u8)> {
                 let install = $m::InstallView { has_info: info, installed, current: cur.clone(), running: running.to_string() };
                 let linger = match linger { 0 => $m::Linger::Yes, 1 => $m::Linger::No, _ => $m::Linger::Unknown };
@@ -130,73 +130,13 @@ macro_rules! hand_opt { ($o:expr) => { $o.as_deref() }; }
 macro_rules! sol_opt { ($o:expr) => { $o }; }
 macro_rules! hand_vec { ($w:expr) => { $w }; }
 macro_rules! sol_vec { ($w:expr) => { $w.to_vec() }; }
-native_lane!(HandLane, hand, hand_opt, hand_vec);
+macro_rules! native_text { ($t:expr) => { $t }; }
+#[cfg(llvm)]
+macro_rules! sol_text { ($t:expr) => { $t.into_string() }; }
 #[cfg(not(llvm))]
-native_lane!(SolLane, sol, sol_opt, sol_vec);
-
-#[cfg(llvm)]
-struct SolLane;
-#[cfg(llvm)]
-mod llvm_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn pown(o: &pe::PruvOption<PruvText>) -> Option<String> { match o { pe::PruvOption::None => None, pe::PruvOption::Some(t) => Some(own(t)) } }
-    fn into_opt(o: &Option<String>) -> pe::PruvOption<PruvText> { match o { None => pe::PruvOption::None, Some(t) => pe::PruvOption::Some(PruvOwned::from_str(t)) } }
-    fn words(w: &PruvOwned<PruvText>) -> Vec<String> { w.as_slice().iter().map(own).collect() }
-    fn text(t: PruvText) -> String { t.into_string() }
-    impl Lane for SolLane {
-        fn parse(v: &str) -> (bool, Vec<String>) { match sol::parse_exec_start(v) { Some(w) => (true, w), None => (false, Vec::new()) } }
-        fn env(n: &str, v: &str) -> Option<String> { sol::serialize_environment(n, v) }
-        fn path(p: &str) -> String { text(sol::service_path_value(p)) }
-        fn render(words: &[String], dir: &str, path: &str) -> Option<String> { sol::render_unit(words.to_vec(), dir, path) }
-        fn unit(t: &str) -> (bool, Option<String>, bool, Vec<String>) { let r = sol::read_unit_text(t); (r.present, pown(&r.data_dir), r.ok, words(&r.words)) }
-        fn linger(code: i64, out: &str) -> u8 { match sol::read_linger(code, out) { sol::Linger::Yes => 0, sol::Linger::No => 1, sol::Linger::Unknown => 2 } }
-        fn restarts(s: &str) -> Option<i64> { sol::restarts(s) }
-        fn trimmed(s: &str) -> String { text(sol::trimmed_or_unknown(s)) }
-        fn linger_cmd(user: &str) -> String { text(sol::linger_command(user)) }
-        fn steps(info: bool, installed: bool, cur: &Option<String>, running: &str, sup: bool, present: bool, pointed: &Option<String>, enabled: &str, linger: u8, dir: &str) -> Vec<(u8, u8, u8)> {
-            let install = pe::InstallView { has_info: info, installed, current: into_opt(cur), running: PruvOwned::from_str(running) };
-            let linger = match linger { 0 => pe::Linger::Yes, 1 => pe::Linger::No, _ => pe::Linger::Unknown };
-            let svc = pe::SvcView { supported: sup, present, pointed: into_opt(pointed), enabled: PruvOwned::from_str(enabled), linger };
-            sol::setup_steps(&install, &svc, dir).as_slice().iter().map(|r| (step_n(&r.step), state_n(&r.state), why_n(&r.why))).collect()
-        }
-        fn plan(root: bool, replace: bool, no_start: bool, installed: bool, sup: bool, live_running: bool, live_service: &Option<String>, present: bool, same: bool, active: &str) -> (u8, bool, bool) {
-            let r = sol::install_plan(root, replace, no_start, installed, sup, live_running, live_service, present, same, active);
-            (stop_n(&r.stop), r.stop_old, r.replaced)
-        }
-        fn install_steps(stop_old: bool, stop: i64, reload: i64, enable: i64) -> u8 {
-            match sol::install_steps(stop_old, stop, reload, enable) { sol::InstallStep::StopFailed => 0, sol::InstallStep::ReloadFailed => 1, sol::InstallStep::EnableFailed => 2, sol::InstallStep::Done => 3 }
-        }
-        fn confirm(running: bool, pid: Option<i64>, main: Option<i64>) -> bool { sol::confirm_poll(running, pid, main) }
-        fn uninstall(sup: bool, present: bool, disable: i64, reload: i64) -> u8 {
-            match sol::uninstall_plan(sup, present, disable, reload) { sol::UninstallPlan::NoSystemd => 0, sol::UninstallPlan::NoUnit => 1, sol::UninstallPlan::DisableFailed => 2, sol::UninstallPlan::ReloadFailed => 3, sol::UninstallPlan::Removed => 4 }
-        }
-        fn sub(print: bool, s: &Option<String>) -> u8 {
-            match sol::service_sub(print, s) { sol::Sub::Print => 0, sol::Sub::Install => 1, sol::Sub::Status => 2, sol::Sub::Uninstall => 3, sol::Sub::Usage => 4 }
-        }
-        fn p_parse(v: &str) -> usize { sol::parse_exec_start(v).map_or(0, |w| w.iter().map(|w| w.len() + 1).sum::<usize>() + 1) }
-        fn p_render(words: &[String], dir: &str, path: &str) -> usize { sol::render_unit(words.to_vec(), dir, path).map_or(0, |t| t.len()) }
-        fn p_path(p: &str) -> usize { sol::service_path_value(p).len() }
-        fn p_unit(t: &str) -> usize { let r = sol::read_unit_text(t); r.words.len() + match &r.data_dir { pe::PruvOption::None => 0, pe::PruvOption::Some(d) => d.len() } }
-        fn p_steps(dir: &str) -> usize {
-            let install = pe::InstallView { has_info: true, installed: true, current: pe::PruvOption::Some(PruvOwned::from_str("v1")), running: PruvOwned::from_str("v1") };
-            let svc = pe::SvcView { supported: true, present: true, pointed: pe::PruvOption::Some(PruvOwned::from_str(dir)), enabled: PruvOwned::from_str("enabled"), linger: pe::Linger::No };
-            sol::setup_steps(&install, &svc, dir).len()
-        }
-        fn p_plan(active: &str) -> usize { stop_n(&sol::install_plan(false, true, false, true, true, true, &Some("systemd".to_string()), true, false, active).stop) as usize }
-    }
-    fn step_n(x: &pe::Step) -> u8 { match x { pe::Step::Install => 0, pe::Step::Service => 1, pe::Step::Linger => 2 } }
-    fn state_n(x: &pe::StepState) -> u8 { match x { pe::StepState::Done => 0, pe::StepState::Todo => 1, pe::StepState::Unknown => 2, pe::StepState::Na => 3 } }
-    fn why_n(x: &pe::StepWhy) -> u8 {
-        use pe::StepWhy::*;
-        match x { Repo => 0, Package => 1, OtherCurrent => 2, Installed => 3, NoSystemd => 4, NoUnit => 5, OtherFolder => 6, NotEnabled => 7, Running => 8, LingerOff => 9, LingerUnknown => 10, LingerOn => 11 }
-    }
-    fn stop_n(x: &pe::InstallStop) -> u8 {
-        use pe::InstallStop::*;
-        match x { Root => 0, NotInstalled => 1, NoSystemd => 2, LiveOutside => 3, OtherUnit => 4, NoStartWhileActive => 5, Go => 6 }
-    }
-}
+macro_rules! sol_text { ($t:expr) => { $t }; }
+native_lane!(HandLane, hand, hand_opt, hand_vec, native_text);
+native_lane!(SolLane, sol, sol_opt, sol_vec, sol_text);
 
 const STEPS: [&str; 3] = ["install", "service", "linger"];
 const STATES: [&str; 4] = ["ok", "todo", "unknown", "na"];

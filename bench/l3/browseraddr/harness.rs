@@ -56,10 +56,6 @@ type SolString = sol::pruv_owned::PruvText;
 #[cfg(not(llvm))]
 type SolString = String;
 
-#[cfg(llvm)]
-use sol::pruv_elements as sol_enums;
-#[cfg(not(llvm))]
-use sol as sol_enums;
 
 #[cfg(llvm)]
 fn sol_text(s: &SolString) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
@@ -172,6 +168,7 @@ impl Case {
 enum Answer<'a, T> {
     Host(bool),
     Literal(&'a str),
+    Inside(String),
     Owned(&'static str, T),
     InvalidHostFacts,
 }
@@ -182,6 +179,7 @@ impl<T> Answer<'_, T> {
             Self::Host(true) => ("", "T"),
             Self::Host(false) => ("", "F"),
             Self::Literal(s) => ("", s),
+            Self::Inside(path) => ("", path),
             Self::Owned(prefix, value) => (prefix, as_text(value)),
             Self::InvalidHostFacts => ("", "<invalid host facts>"),
         }
@@ -223,7 +221,7 @@ macro_rules! lane {
                 Finish::Refuse => refuse(),
                 Finish::Keep => Answer::Literal(&facts.keep),
                 Finish::Host(replacement) => {
-                    if facts.replacement.as_deref() == Some(($text)(&replacement)) {
+                    if facts.replacement.as_deref() == Some(replacement.as_str()) {
                         return Answer::Literal(&facts.final_url);
                     }
                     Answer::InvalidHostFacts
@@ -250,7 +248,7 @@ macro_rules! lane {
                     Open::Normalize => $normalize(url),
                     Open::Guest => Answer::Literal("E:localGuest"),
                     Open::Outside => Answer::Owned("E:localOutside:", $module::refuse_text(&url.input)),
-                    Open::Inside(path) => Answer::Owned("", path),
+                    Open::Inside(path) => Answer::Inside(path),
                 },
             }
         }
@@ -260,7 +258,7 @@ macro_rules! lane {
 fn hand_text(s: &String) -> &str { s }
 
 lane!(hand, hand, hand, hand_normalize, hand_case, hand_text, String);
-lane!(sol, sol, sol_enums, sol_normalize, sol_case, sol_text, SolString);
+lane!(sol, sol, sol, sol_normalize, sol_case, sol_text, SolString);
 
 fn encode((prefix, value): (&str, &str)) -> String {
     let mut out = String::with_capacity(1 + 2 * (prefix.len() + value.len()));

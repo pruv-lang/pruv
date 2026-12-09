@@ -30,19 +30,13 @@ unsafe impl GlobalAlloc for Counting {
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) { System.dealloc(ptr, layout) }
 }
 
-trait Bytes { fn bytes(&self) -> &[u8]; }
-impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
-#[cfg(llvm)]
-impl Bytes for sol::pruv_owned::PruvText {
-    fn bytes(&self) -> &[u8] { self.as_slice() }
-}
-fn text(s: &impl Bytes) -> String {
+fn text(s: &str) -> String {
     let mut out = String::from("s");
-    for b in s.bytes() { write!(out, "{b:02x}").unwrap(); }
+    for b in s.as_bytes() { write!(out, "{b:02x}").unwrap(); }
     out
 }
 fn option(value: Option<String>) -> String {
-    value.as_ref().map_or_else(|| "N".into(), text)
+    value.as_deref().map_or_else(|| "N".into(), text)
 }
 fn list(strings: &[String]) -> String {
     let mut out = strings.len().to_string();
@@ -82,25 +76,6 @@ mod standard {
     pub fn text(value: String) -> Text { value }
     pub fn optional_field(value: Option<String>) -> OptionalField { value }
 }
-#[cfg(llvm)]
-mod native {
-    use super::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvText}};
-    pub type Vector<T> = PruvOwned<T>;
-    pub type Text = PruvText;
-    pub type OptionalField = PruvOption<Text>;
-    pub fn vector<T: super::sol::pruv_owned::PruvElement>(values: Vec<T>) -> Vector<T> {
-        let mut out = PruvOwned::with_capacity(values.len().max(1));
-        for value in values { out.push(value); }
-        out
-    }
-    pub fn text(value: String) -> Text { PruvOwned::from_str(&value) }
-    pub fn optional_field(value: Option<String>) -> OptionalField {
-        match value {
-            Some(value) => PruvOption::Some(text(value)),
-            None => PruvOption::None,
-        }
-    }
-}
 
 macro_rules! lane {
     ($module:ident, $api:ident, $records:path, $storage:ident) => {
@@ -109,8 +84,6 @@ macro_rules! lane {
             use super::$storage as storage;
             use $records as records;
             use records::{Access, Invite, InviteState, Person, Role};
-            // The LLVM bindings keep value-only results in sol and use ABI
-            // record types (including their field enums) in pruv_elements.
             use super::$api::{Devices, DrawKind, ReachKind, Remain};
 
             fn role(p: &mut Tokens) -> Role {
@@ -251,10 +224,7 @@ macro_rules! lane {
 }
 
 lane!(manual, hand, crate::hand, standard);
-#[cfg(not(llvm))]
 lane!(compiled, sol, crate::sol, standard);
-#[cfg(llvm)]
-lane!(compiled, sol, crate::sol::pruv_elements, native);
 
 fn measure(rounds: usize, calls: usize, mut call: impl FnMut(usize) -> u64) {
     assert!(rounds > 0 && calls > 0);

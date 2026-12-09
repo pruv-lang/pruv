@@ -98,11 +98,10 @@ def build(g2, dest, backend=None, root=ROOT):
     source = (HERE / 'harness.rs').read_text(encoding='utf-8')
     hand = json.dumps(str(HERE / 'hand/voicegate.rs'), ensure_ascii=False)
     main = dest / 'main.rs'
-    gate = 'sol::pruv_elements::Gate' if backend == 'llvm' else 'sol::Gate'
     from_sol = ('impl FromParts for SolGate {\n    fn from_parts(at: usize, count: i64) -> Self {\n'
                 '        Self { at, count }\n    }\n}' if backend else '')
-    main.write_text(source.replace('"@HAND@"', hand).replace('@SOLUTION@', solution)
-                    .replace('@SOLGATE@;', gate + ';').replace('@FROMSOL@', from_sol), encoding='utf-8')
+    main.write_text(source.replace('"@HAND@"', hand).replace('#[path = "@SOL@"]\nmod sol;', solution)
+                    .replace('@FROMSOL@', from_sol), encoding='utf-8')
     exe = dest / 'runner'
     command([g2.RUSTC, '-O', '--edition', '2021', main, '-o', exe, *extra])
     return exe, None

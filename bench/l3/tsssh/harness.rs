@@ -127,34 +127,9 @@ impl<'a> Tokens<'a> {
     }
 }
 
-#[cfg(pruv_llvm)]
-type Served = api::pruv_elements::ServeState;
-#[cfg(not(pruv_llvm))]
 type Served = ServeState;
 
 fn served(phase: TsPhase, allowed: Option<bool>) -> Served {
-    #[cfg(pruv_llvm)]
-    {
-        use api::pruv_elements::PruvOption;
-        let https_allowed = match allowed {
-            Some(allowed) => PruvOption::Some(allowed),
-            None => PruvOption::None,
-        };
-        let phase = match phase {
-            TsPhase::Missing => api::pruv_elements::TsPhase::Missing,
-            TsPhase::Stopped => api::pruv_elements::TsPhase::Stopped,
-            TsPhase::NeedsLogin => api::pruv_elements::TsPhase::NeedsLogin,
-            TsPhase::NeedsMachineAuth => api::pruv_elements::TsPhase::NeedsMachineAuth,
-            TsPhase::NeedsApproval => api::pruv_elements::TsPhase::NeedsApproval,
-            TsPhase::Conflict => api::pruv_elements::TsPhase::Conflict,
-            TsPhase::Denied => api::pruv_elements::TsPhase::Denied,
-            TsPhase::Ready => api::pruv_elements::TsPhase::Ready,
-            TsPhase::On => api::pruv_elements::TsPhase::On,
-            TsPhase::Error => api::pruv_elements::TsPhase::Error,
-        };
-        Served { phase, https_allowed }
-    }
-    #[cfg(not(pruv_llvm))]
     Served { phase, https_allowed: allowed }
 }
 
@@ -212,9 +187,6 @@ impl Case {
             Self::Net(host) => Output::Flag(api::is_ts_net(host)),
             Self::Wait(wait) => Output::Key(api::wait_key(*wait)),
             Self::Kind(phase) => Output::Kind(api::kind_of_phase(*phase)),
-            #[cfg(pruv_llvm)]
-            Self::Settled(goal, state) => Output::Flag(api::settled_by(*goal, state)),
-            #[cfg(not(pruv_llvm))]
             Self::Settled(goal, state) => Output::Flag(api::settled_by(*goal, *state)),
             Self::Reopen(kind, opened) => Output::Reopen(api::reopen_of(*kind, *opened)),
             Self::Err(code) => Output::Err(api::ssh_err(code)),

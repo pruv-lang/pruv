@@ -58,29 +58,17 @@ const PATHS: [&str; 12] = ["", "/", "/a", "a", "C:\\", "C:\\a", "a/b/", "a\\b/c"
 macro_rules! shortcut {
     (hand, $row:expr) => { $row.shortcut };
     (rust, $row:expr) => { $row.has_shortcut.then_some($row.shortcut) };
-    (llvm, $row:expr) => { $row.has_shortcut.then(|| match &$row.shortcut {
-        elements::FileKey::OpenDefault => FileKey::OpenDefault,
-        elements::FileKey::Reveal => FileKey::Reveal,
-        elements::FileKey::CopyPath => FileKey::CopyPath,
-        elements::FileKey::CopyRelative => FileKey::CopyRelative,
-        elements::FileKey::Rename => FileKey::Rename,
-        elements::FileKey::Trash => FileKey::Trash,
-    }) };
 }
 macro_rules! slice {
-    (llvm, $value:expr) => { $value.as_slice() };
     ($mode:ident, $value:expr) => { &$value };
 }
 macro_rules! editor_text {
-    (llvm, $value:expr) => { sol::pruv_owned::PruvOwned::from_str(&($value)) };
     ($mode:ident, $value:expr) => { $value.to_owned() };
 }
 macro_rules! editor_str {
-    (llvm, $value:expr) => { std::str::from_utf8($value.as_slice()).unwrap() };
     ($mode:ident, $value:expr) => { $value.as_str() };
 }
 macro_rules! editor_vec {
-    (llvm, $len:expr) => { sol::pruv_owned::PruvOwned::with_capacity($len) };
     ($mode:ident, $len:expr) => { Vec::with_capacity($len) };
 }
 
@@ -256,12 +244,8 @@ macro_rules! lane {
 }
 
 lane!(reference, hand, hand, hand);
-#[cfg(all(not(hand_only), not(llvm)))]
+#[cfg(not(hand_only))]
 lane!(port, sol, sol, rust);
-#[cfg(all(not(hand_only), llvm))]
-use sol::pruv_elements as elements;
-#[cfg(all(not(hand_only), llvm))]
-lane!(port, sol, elements, llvm);
 
 fn measure(lane: &str, name: &str, rounds: usize, calls: usize, mut call: impl FnMut(usize) -> usize) {
     let mut timings = Vec::with_capacity(rounds);

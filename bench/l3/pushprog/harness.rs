@@ -135,7 +135,6 @@ mod ad_hand {
     }
 }
 
-#[cfg(not(llvm))]
 mod ad_sol {
     use super::*;
     answers!(super::sol);
@@ -155,30 +154,6 @@ mod ad_sol {
     }
 }
 
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    answers!(super::sol);
-    fn t(x: &str) -> PruvText { PruvText::from(x) }
-    pub type Turn = e::ProgressTurn;
-    pub fn turn(h: &HTurn) -> Turn {
-        let mut activity = PruvOwned::with_capacity(h.acts.len());
-        for (title, status) in &h.acts { activity.push(e::Activity { title: t(title), status: t(status) }); }
-        e::ProgressTurn { id: t(&h.id), status: t(&h.status), created_at: t(&h.created_at),
-            completed_at: match &h.completed_at { Some(v) => e::PruvOption::Some(t(v)), None => e::PruvOption::None },
-            has_list: h.has_list, activity, activity_dropped: h.dropped }
-    }
-    pub fn m_prog(x: &Turn, now: &str) -> Option<sol::Progress> { sol::progress_of(x, now) }
-    pub fn m_lang(raw: &str) -> Option<sol::Lang> { sol::clean_language(raw) }
-    pub fn exec(c: &Case) -> String {
-        match c {
-            Case::Prog(h, now) => prog_text(&m_prog(&turn(h), now)),
-            Case::Lang(raw) => lang_text(m_lang(raw)),
-        }
-    }
-}
 
 // ---------------------------------------------------------------- perf cells (smoke)
 // S: 8 activities, the running one in the middle; M: 2000 activities, the running one near the start (the backwards scan walks

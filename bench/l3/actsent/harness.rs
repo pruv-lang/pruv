@@ -22,10 +22,7 @@ pub struct TurnIn {
     attachment_count: usize, steers: Vec<usize>,
 }
 
-// hand: `Option<SentFrom>` (enum) converted to `Flat` here, the one place the hand enum is flattened (README
-// "Flattened"); rs/rust and rs/llvm: `Option<SentFlat>`. Turn: hand / rs/rust `&Turn` with `Vec`s; rs/llvm
-// `pruv_elements::Turn` with `PruvOwned` / `PruvText` (built outside the timed loop).
-#[cfg(not(lane_llvm))]
+// All lanes use the same Turn shape. The hand lane flattens SentFrom here,\n// and both compiler back ends return the generated SentFlat record.
 mod ty {
     use super::{Flat, TurnIn};
     use super::sol::{self, Activity, ActivityKind, Approval, ApprovalKind, ApprovalStatus, BrowserStep, LeanOut, NoImage, Steer};
@@ -102,69 +99,17 @@ mod ty {
         match sol::lean_result_of(text) { LeanOut::Same => 0, LeanOut::Lean(t) => t.len() }
     }
     pub fn merge(value: &str, bytes: usize, extra: &str, guide: &str, attach: bool) -> String {
-        sol::limited_with_merge_next_step(value, bytes, extra, guide, attach)
+        let result = sol::limited_with_merge_next_step(value, bytes, extra, guide, attach);
+        #[cfg(lane_llvm)]
+        { result.as_str().to_string() }
+        #[cfg(not(lane_llvm))]
+        result
     }
     pub fn merge_size(value: &str, bytes: usize, extra: &str, guide: &str, attach: bool) -> usize {
         sol::limited_with_merge_next_step(value, bytes, extra, guide, attach).len()
     }
     pub fn outcome(text: &str) -> Option<String> { sol::outcome_detail_i18n(text) }
 }
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::{Flat, TurnIn};
-    use super::sol::{self, Steer};
-    use sol::pruv_elements::{self as e, PruvOption};
-    use sol::pruv_owned::PruvOwned;
-    pub type Turn = e::Turn;
-    const AK: [e::ApprovalKind; 9] = [e::ApprovalKind::Command, e::ApprovalKind::FileChange, e::ApprovalKind::Question,
-        e::ApprovalKind::Elicitation, e::ApprovalKind::BrowserOrigin, e::ApprovalKind::BrowserHandoff, e::ApprovalKind::BrowserAction,
-        e::ApprovalKind::McpTool, e::ApprovalKind::AppAction];
-    const AS: [e::ApprovalStatus; 4] = [e::ApprovalStatus::Pending, e::ApprovalStatus::Accepted, e::ApprovalStatus::Declined,
-        e::ApprovalStatus::Expired];
-    const NI: [e::NoImage; 8] = [e::NoImage::External, e::NoImage::UserTab, e::NoImage::Human, e::NoImage::Limit, e::NoImage::Dialog,
-        e::NoImage::Closed, e::NoImage::Changed, e::NoImage::Failed];
-    const AC: [e::ActivityKind; 10] = [e::ActivityKind::Note, e::ActivityKind::Reasoning, e::ActivityKind::Plan, e::ActivityKind::Command,
-        e::ActivityKind::FileChange, e::ActivityKind::Tool, e::ActivityKind::WebSearch, e::ActivityKind::Image, e::ActivityKind::Agent,
-        e::ActivityKind::Notice];
-    pub fn turn(t: &TurnIn) -> Turn {
-        let mut approvals = PruvOwned::with_capacity(t.approvals.len());
-        for &(k, s) in &t.approvals { approvals.push(e::Approval { kind: AK[k], status: AS[s] }); }
-        let mut steps = PruvOwned::with_capacity(t.steps.len());
-        for s in &t.steps { steps.push(e::BrowserStep { no_image: match s { Some(i) => PruvOption::Some(NI[*i]), None => PruvOption::None } }); }
-        let mut activity = PruvOwned::with_capacity(t.activity.len());
-        for &k in &t.activity { activity.push(e::Activity { kind: AC[k] }); }
-        let mut steers = PruvOwned::with_capacity(t.steers.len());
-        for &n in &t.steers { steers.push(Steer { delivery_count: n }); }
-        e::Turn { approvals, steps, activity, has_delivery: t.has_delivery, prompt: PruvOwned::from_str(&t.prompt),
-            attachment_count: t.attachment_count, steers }
-    }
-    pub fn saw_external(t: &Turn) -> bool { sol::saw_external(t) }
-    pub fn unattended_screen(t: &Turn) -> bool { sol::unattended_screen(t) }
-    pub fn read_sent_from(text: &str) -> Option<Flat> { super::flat(sol::read_sent_from(text)?) }
-    pub fn sent_size(text: &str) -> usize {
-        match sol::read_sent_from(text) {
-            Some(f) => if f.via == sol::Via::Ai {
-                f.session_id.len() + f.session_title.map_or(0, |t| t.len()) + if f.root_via == sol::Via::Remote { f.device_id.len() } else { 1 }
-            } else { 2 },
-            None => 0,
-        }
-    }
-    pub fn lean(text: &str) -> Option<String> {
-        match sol::lean_result_of(text) { e::LeanOut::Same => None, e::LeanOut::Lean(t) => Some(t.as_str().to_string()) }
-    }
-    pub fn lean_size(text: &str) -> usize {
-        match sol::lean_result_of(text) { e::LeanOut::Same => 0, e::LeanOut::Lean(t) => t.len() }
-    }
-    pub fn merge(value: &str, bytes: usize, extra: &str, guide: &str, attach: bool) -> String {
-        sol::limited_with_merge_next_step(value, bytes, extra, guide, attach).as_str().to_string()
-    }
-    pub fn merge_size(value: &str, bytes: usize, extra: &str, guide: &str, attach: bool) -> usize {
-        sol::limited_with_merge_next_step(value, bytes, extra, guide, attach).len()
-    }
-    pub fn outcome(text: &str) -> Option<String> { sol::outcome_detail_i18n(text) }
-}
-
 #[cfg(not(lane_hand))]
 fn flat(f: sol::SentFlat) -> Option<Flat> {
     let via = |v: sol::Via| match v { sol::Via::Ai => 0, sol::Via::Local => 1, sol::Via::Remote => 2 };

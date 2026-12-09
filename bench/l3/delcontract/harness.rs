@@ -73,28 +73,14 @@ mod native {
     pub fn opt_out<T>(s: Option<T>) -> Option<T> { s }
     pub fn opt_map<T, R>(s: &Option<T>, f: impl Fn(&T) -> R) -> Option<R> { s.as_ref().map(f) }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn text_of(s: &PruvText) -> String { String::from_utf8(s.as_slice().to_vec()).unwrap() }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-    pub fn texts(s: Vec<String>) -> PruvOwned<PruvText> { vec(s.into_iter().map(text).collect()) }
-    pub fn output(s: PruvText) -> String { s.into_string() }
-    pub fn opt_out<T>(s: PruvOption<T>) -> Option<T> { match s { PruvOption::None => None, PruvOption::Some(v) => Some(v) } }
-    pub fn opt_map<T, R>(s: &PruvOption<T>, f: impl Fn(&T) -> R) -> Option<R> {
-        match s { PruvOption::None => None, PruvOption::Some(v) => Some(f(v)) }
-    }
-}
 #[cfg(not(llvm))]
 use native as abi;
+#[cfg(llvm)]
+mod abi {
+    pub use super::native::{opt_map, opt_out, option, text, text_of, texts, vec};
+
+    pub fn output(s: crate::sol::pruv_owned::PruvText) -> String { s.into_string() }
+}
 
 macro_rules! run {
     ($n:expr, $call:expr, |$v:ident $(: $ty:ty)?| $format:expr) => {{
@@ -218,10 +204,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

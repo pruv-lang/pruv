@@ -71,18 +71,6 @@ mod native {
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
     pub fn slice<T>(s: &Vec<T>) -> &[T] { s }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::pruv_owned::{PruvOwned, PruvElement, PruvText};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-    pub fn slice<T>(s: &PruvOwned<T>) -> &[T] { s.as_slice() }
-}
-#[cfg(not(llvm))]
 use native as abi;
 
 macro_rules! run {
@@ -239,10 +227,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

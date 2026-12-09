@@ -76,29 +76,6 @@ mod native {
     pub fn slice<T>(s: &Vec<T>) -> &[T] { s }
     pub fn text_out(s: Option<String>) -> Option<String> { s }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-    pub fn output(s: PruvText) -> String { s.into_string() }
-    pub fn index(s: &PruvOption<usize>) -> &PruvOption<usize> { s }
-    pub fn index_out(s: PruvOption<usize>) -> Option<usize> {
-        match s { PruvOption::None => None, PruvOption::Some(v) => Some(v) }
-    }
-    pub fn slice<T>(s: &PruvOwned<T>) -> &[T] { s.as_slice() }
-    pub fn text_out(s: PruvOption<PruvText>) -> Option<String> {
-        match s { PruvOption::None => None, PruvOption::Some(v) => Some(v.into_string()) }
-    }
-}
-#[cfg(not(llvm))]
 use native as abi;
 
 macro_rules! run {
@@ -137,7 +114,7 @@ macro_rules! lane {
                 "code" => {
                     let length = num(&mut p);
                     let bytes: Vec<u8> = rows(&mut p, |p| num(p) as u8);
-                    run!(n, $api::code_from_bytes(black_box(&bytes), black_box(length)), |v| hex(&$conv::output(v)))
+                    run!(n, $api::code_from_bytes(black_box(&bytes), black_box(length)), |v| hex(&v))
                 }
                 "disk_version" => {
                     let version: i64 = word(&mut p).parse().unwrap();
@@ -212,10 +189,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

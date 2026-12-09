@@ -11,14 +11,8 @@ use std::str::SplitWhitespace;
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-#[cfg(pruv_llvm)]
-use port::{pruv_elements::{Received, TargetItem}, pruv_owned::{PruvOwned, PruvText}};
-#[cfg(not(pruv_llvm))]
 use port::{Received, TargetItem};
 
-#[cfg(pruv_llvm)]
-type PortItems = PruvOwned<TargetItem>;
-#[cfg(not(pruv_llvm))]
 type PortItems = Vec<TargetItem>;
 
 #[derive(Clone, Copy)]
@@ -51,9 +45,6 @@ enum Case {
     Sets(Vec<String>, Vec<String>, Vec<String>),
 }
 
-#[cfg(pruv_llvm)]
-type PortIndices = PruvOwned<i64>;
-#[cfg(not(pruv_llvm))]
 type PortIndices = Vec<i64>;
 
 enum Answer {
@@ -92,19 +83,8 @@ fn flag(fields: &mut SplitWhitespace<'_>) -> bool {
     }
 }
 
-#[cfg(pruv_llvm)]
-fn item_text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-#[cfg(not(pruv_llvm))]
 fn item_text(s: &str) -> String { s.to_owned() }
 
-#[cfg(pruv_llvm)]
-fn item_kind(kind: Kind) -> port::pruv_elements::TargetKind {
-    match kind {
-        Kind::Set => port::pruv_elements::TargetKind::Set,
-        Kind::Session => port::pruv_elements::TargetKind::Session,
-    }
-}
-#[cfg(not(pruv_llvm))]
 fn item_kind(kind: Kind) -> port::TargetKind { kind.port() }
 
 impl Case {
@@ -162,8 +142,9 @@ impl Case {
             Self::Key(kind, id) => {
                 let key = port::target_key(kind.port(), id);
                 #[cfg(pruv_llvm)]
-                let key = key.into_string();
-                Answer::Key(key)
+                { Answer::Key(key.into_string()) }
+                #[cfg(not(pruv_llvm))]
+                { Answer::Key(key) }
             }
             Self::Has(id, image) => Answer::Has(port::has_background(id, *image)),
             Self::Receive { revision, kept, host, port, .. } => match port::receive(*revision, *kept, port, host) {

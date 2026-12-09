@@ -25,8 +25,8 @@ MUTANTS = (
      "if len(out) == 0 || command != direct"),
 )
 ABI = {"rust": "Vec<i64>", "llvm": "sol::pruv_owned::PruvOwned<i64>"}
-# The LLVM entry record carries its own Tables type (sol::pruv_elements::Tables).
-TABLES = {"rust": "sol::Tables", "llvm": "sol::pruv_elements::Tables"}
+# Both back ends declare the hand Tables type.
+TABLES = {"rust": "sol::Tables", "llvm": "sol::Tables"}
 
 
 def command(*args, allowed=(0,), **kwargs):

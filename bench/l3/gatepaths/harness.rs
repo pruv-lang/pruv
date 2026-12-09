@@ -93,7 +93,7 @@ macro_rules! v8 {
     ($m:ident, $v:expr) => { match $v { $m::Verdict::Pass => 0, $m::Verdict::Participant => 1, $m::Verdict::UnknownAction => 2, $m::Verdict::ViewOnly => 3, $m::Verdict::PcOnly => 4 } };
 }
 macro_rules! std_lane {
-    ($lane:ty, $m:ident) => {
+    ($lane:ty, $m:ident, $text:expr) => {
         impl Lane for $lane {
             fn kind(k: &str) -> u8 { g8!($m, $m::classify_app_request_kind(k)) }
             fn read(k: &str, p: bool) -> u8 { g8!($m, $m::read_action(k, p)) }
@@ -109,17 +109,17 @@ macro_rules! std_lane {
             }
             fn content(k: &str) -> bool { $m::content_key(k) }
             fn pathk(k: &str) -> bool { $m::path_key(k) }
-            fn vroot(id: &str, path: &str) -> String { $m::virtual_root(id, path) }
+            fn vroot(id: &str, path: &str) -> String { ($text)($m::virtual_root(id, path)) }
             fn roots(p: &[NProj]) -> Vec<(String, String)> {
                 let r = $m::hide_roots(&Self::projs(p));
                 r.iter().map(|x| (x.root.clone(), x.virt.clone())).collect()
             }
             fn hide(text: &str, key: &str, p: &[NProj]) -> String {
                 let roots = $m::hide_roots(&Self::projs(p));
-                if !key.is_empty() && $m::content_key(key) { text.to_string() } else { $m::hide_text(text, key, &roots) }
+                if !key.is_empty() && $m::content_key(key) { text.to_string() } else { ($text)($m::hide_text(text, key, &roots)) }
             }
             fn reveal(text: &str, key: &str, p: &[NProj]) -> String {
-                if !key.is_empty() && $m::content_key(key) { text.to_string() } else { $m::reveal_text(text, key, &Self::projs(p)) }
+                if !key.is_empty() && $m::content_key(key) { text.to_string() } else { ($text)($m::reveal_text(text, key, &Self::projs(p))) }
             }
             fn proot(p: &Option<String>) -> bool { $m::is_project_root(p) }
             fn clip(t: &Option<String>, max: usize) -> Option<String> { $m::clip_title(t, max) }
@@ -133,58 +133,12 @@ macro_rules! std_lane {
         }
     };
 }
-std_lane!(HandLane, hand);
+std_lane!(HandLane, hand, |text| text);
 #[cfg(not(llvm))]
-std_lane!(SolLane, sol);
-
+std_lane!(SolLane, sol, |text| text);
 #[cfg(llvm)]
-mod sol_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-    fn oopt(o: &Option<String>) -> pe::PruvOption<PruvText> { match o { Some(s) => pe::PruvOption::Some(ostr(s)), None => pe::PruvOption::None } }
-    fn args(a: &NArgs) -> pe::Args {
-        pe::Args { kind: oopt(&a.kind), action: oopt(&a.action), mode: oopt(&a.mode), raised: a.raised, changes_raised: a.changes_raised,
-            prevent_sleep_set: a.psleep, browser_view: a.bview }
-    }
-    fn projs(p: &[NProj]) -> PruvOwned<pe::Proj> {
-        let mut o = PruvOwned::with_capacity(p.len());
-        for x in p { o.push(pe::Proj { id: ostr(&x.id), path: ostr(&x.path), real_path: ostr(&x.real) }); }
-        o
-    }
-    fn g(x: sol::Group) -> u8 { g8!(sol, x) }
-    impl Lane for SolLane {
-        fn kind(k: &str) -> u8 { g(sol::classify_app_request_kind(k)) }
-        fn read(k: &str, p: bool) -> u8 { g(sol::read_action(k, p)) }
-        fn chan(c: &str, a: &NArgs) -> Option<u8> { sol::channel_group(c, &args(a)).map(g) }
-        fn registered(c: &str) -> bool { sol::is_registered(c) }
-        fn verdict(remote: bool, part: bool, full: bool, phone: bool, web: bool, c: &str, a: &NArgs) -> u8 {
-            v8!(sol, sol::app_action_verdict(remote, part, full, phone, web, c, &args(a)))
-        }
-        fn outside(full: bool, part: bool) -> bool { sol::outside_refused(full, part) }
-        fn pset(n: usize, t: &str) -> bool {
-            match n { 0 => sol::is_run_kind(t), 1 => sol::is_run_provider(t), 2 => sol::is_session_read(t), 3 => sol::is_file_target(t),
-                4 => sol::is_project_view_action(t), 5 => sol::is_project_edit_action(t), _ => sol::is_collab_channel(t) }
-        }
-        fn content(k: &str) -> bool { sol::content_key(k) }
-        fn pathk(k: &str) -> bool { sol::path_key(k) }
-        fn vroot(id: &str, path: &str) -> String { own(&sol::virtual_root(id, path)) }
-        fn roots(p: &[NProj]) -> Vec<(String, String)> {
-            let r = sol::hide_roots(&projs(p));
-            r.as_slice().iter().map(|x| (own(&x.root), own(&x.virt))).collect()
-        }
-        fn hide(text: &str, key: &str, p: &[NProj]) -> String {
-            let roots = sol::hide_roots(&projs(p));
-            if !key.is_empty() && sol::content_key(key) { text.to_string() } else { own(&sol::hide_text(text, key, &roots)) }
-        }
-        fn reveal(text: &str, key: &str, p: &[NProj]) -> String {
-            if !key.is_empty() && sol::content_key(key) { text.to_string() } else { own(&sol::reveal_text(text, key, &projs(p))) }
-        }
-        fn proot(p: &Option<String>) -> bool { sol::is_project_root(p) }
-        fn clip(t: &Option<String>, max: usize) -> Option<String> { sol::clip_title(t, max) }
-    }
-}
+std_lane!(SolLane, sol, sol::pruv_owned::PruvText::into_string);
+
 
 // ---- parsing
 struct Tok<'a> { w: Vec<&'a str>, i: usize }

@@ -13,58 +13,10 @@ mod hand_lane {
     pub use super::{hand::*, rust_storage::*};
 }
 
-#[cfg(not(llvm))]
 mod pruv_lane {
     pub use super::{rust_storage::*, sol::*};
 }
-
-#[cfg(llvm)]
-mod pruv_lane {
-    // Entry arguments like Option<String> and &[String] use Rust types.
-    // Owned fields within their ABI records use PruvOwned and PruvOption.
-    pub use super::sol::{
-        address, completion_active, completion_blocked_name, completion_mark, completion_open,
-        completion_shown, current_setting, disabled, discard_form, draft_dirty, form_of_setting,
-        load_disabled, model_list, provider_list, status_pick, usable_accounts, Format,
-    };
-    pub use super::sol::pruv_elements::{Account, DirtyIn, Engine, ModelsIn};
-    use super::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvText}};
-
-    pub fn text(value: String) -> PruvText {
-        PruvOwned::from_str(&value)
-    }
-
-    pub fn optional(value: Option<String>) -> PruvOption<PruvText> {
-        match value {
-            Some(value) => PruvOption::Some(text(value)),
-            None => PruvOption::None,
-        }
-    }
-
-    pub fn vector<T: super::sol::pruv_owned::PruvElement>(values: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(values.len());
-        for value in values {
-            out.push(value);
-        }
-        out
-    }
-
-    pub fn record_format(value: Format) -> super::sol::pruv_elements::Format {
-        use super::sol::pruv_elements::Format as Field;
-        match value {
-            Format::Suffix => Field::Suffix,
-            Format::Qwen => Field::Qwen,
-            Format::Codellama => Field::Codellama,
-            Format::Deepseek => Field::Deepseek,
-            Format::Starcoder => Field::Starcoder,
-        }
-    }
-}
-
-#[cfg(not(llvm))]
 use sol as pruv_output;
-#[cfg(llvm)]
-use sol::pruv_elements as pruv_output;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::fmt::Write as _;
@@ -166,13 +118,6 @@ macro_rules! text_option {
     };
 }
 
-#[cfg(llvm)]
-use sol::pruv_elements::PruvOption;
-#[cfg(llvm)]
-impl Output for PruvOption<sol::pruv_owned::PruvText> {
-    fn encode(&self) -> String { text_option!(self, PruvOption).map_or_else(|| "-".into(), hex) }
-    fn digest(&self) -> u64 { digest(text_option!(self, PruvOption)) }
-}
 
 impl Output for Vec<String> {
     fn encode(&self) -> String {
@@ -261,10 +206,7 @@ macro_rules! output_types {
     };
 }
 output_types!(hand, Option);
-#[cfg(not(llvm))]
 output_types!(pruv_output, Option);
-#[cfg(llvm)]
-output_types!(pruv_output, PruvOption);
 
 macro_rules! operation {
     ($lane:ident, $line:expr, $method:ident) => {{

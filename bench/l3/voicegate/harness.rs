@@ -1,9 +1,8 @@
 #[path = "@HAND@"]
 mod hand;
-@SOLUTION@
-// An inout record is `sol::Gate` on rs/rust and `sol::pruv_elements::Gate` on rs/llvm, while `new_gate` returns
-// `sol::Gate` on both (SPEC R-6p-15 bindings), so run.py fills @SOLGATE@ and both lanes copy the two fields.
-type SolGate = @SOLGATE@;
+#[path = "@SOL@"]
+mod sol;
+type SolGate = sol::Gate;
 
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::hint::black_box;

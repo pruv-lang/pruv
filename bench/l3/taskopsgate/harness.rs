@@ -62,19 +62,9 @@ fn optional<T: std::str::FromStr>(token: &str) -> Option<T> {
     })
 }
 
-// Narrow optional arguments (`Option<usize>`): by value on hand and rs/rust, `&PruvOption<usize>` on rs/llvm.
+// Narrow optional arguments use `Option<usize>` by value.
 macro_rules! hand_len { ($value:expr) => { $value } }
-#[cfg(not(pruv_llvm))]
 macro_rules! port_len { ($value:expr) => { $value } }
-#[cfg(pruv_llvm)]
-macro_rules! port_len { ($value:expr) => { &pruv_len($value) } }
-#[cfg(pruv_llvm)]
-fn pruv_len(value: Option<usize>) -> port::pruv_elements::PruvOption<usize> {
-    match value {
-        Some(n) => port::pruv_elements::PruvOption::Some(n),
-        None => port::pruv_elements::PruvOption::None,
-    }
-}
 
 macro_rules! operation {
     ($lane:ident, $len:ident, $op:expr, $fields:expr) => {{

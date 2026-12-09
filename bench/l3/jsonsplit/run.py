@@ -108,19 +108,9 @@ def cases(seed, random_count):
         yield case(f"random {index}", rng.choice((0, 1, 5, 12, LIMIT)), partition(data))
 
 
-def harness(backend):
+def harness():
     template = (HERE / "harness.rs").read_text()
-    replacements = {
-        "@SOL_SPLIT@": "sol::pruv_elements::Split" if backend == "llvm" else "sol::Split",
-        "@SOL_NEW@": ("copy_split!(SolSplit, sol::new_split())" if backend == "llvm"
-                      else "sol::new_split()"),
-        "@SOL_END@": ("sol::end_of_input(copy_split!(sol::Split, s))" if backend == "llvm"
-                      else "sol::end_of_input(s)"),
-    }
-    template = template.replace('"hand/jsonsplit.rs"', json.dumps(str(HERE / "hand/jsonsplit.rs")))
-    for before, after in replacements.items():
-        template = template.replace(before, after)
-    return template
+    return template.replace('"@HAND@"', json.dumps(str(HERE / "hand/jsonsplit.rs")))
 
 
 def compare(exe, fixture, directory, label, hand_only=False):
@@ -155,7 +145,7 @@ def mutate(common, compiler, compiler_run, work, fixture):
         shutil.copyfile(HERE / "pruv.json", manifest)
         try:
             exe = common.build(compiler, compiler_run, "rs", "rust", source, directory,
-                               harness("rust"), "jsonsplit", ["--manifest", str(manifest)])
+                               harness(), "jsonsplit", ["--manifest", str(manifest)])
         except RuntimeError as error:
             if "'stage': 'verify'" in str(error) and "timeout" not in str(error).lower():
                 print(f"mutant {name}: killed by verifier")
@@ -187,7 +177,7 @@ def main():
         fixture = prepare(work, args) if args.only != "perf" else None
         if args.hand_only:
             main_rs = work / "main.rs"
-            main_rs.write_text(harness("rust"))
+            main_rs.write_text(harness())
             exe = work / "runner"
             rustc = os.getenv("RUSTC") or shutil.which("rustc") or Path.home() / ".cargo/bin/rustc"
             run([rustc, "--edition", "2021", "-O", "--cfg", "hand_only", main_rs, "-o", exe])
@@ -205,7 +195,7 @@ def main():
             label = f"rs/{backend}"
             try:
                 exe = common.build(compiler, compiler_run, "rs", backend, HERE / "root.pruv",
-                                   directory, harness(backend), "jsonsplit", flags)
+                                   directory, harness(), "jsonsplit", flags)
                 if fixture:
                     clean = not any(compare(exe, fixture, directory, label))
                     failed |= not clean

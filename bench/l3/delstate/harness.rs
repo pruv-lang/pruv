@@ -63,53 +63,12 @@ mod native {
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-}
-#[cfg(not(llvm))]
-use native as abi;
-
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
-macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 macro_rules! optd_native { ($x:expr) => { match &$x { None => "-".to_string(), Some(v) => (*v as usize).to_string() } }; }
 macro_rules! optu_native { ($x:expr) => { match &$x { None => "-".to_string(), Some(v) => v.to_string() } }; }
-#[cfg(llvm)]
-macro_rules! optd_abi { ($x:expr) => { match &$x {
-    crate::sol::pruv_elements::PruvOption::None => "-".to_string(),
-    crate::sol::pruv_elements::PruvOption::Some(v) => disc_abi!(*v).to_string() } }; }
-#[cfg(llvm)]
-macro_rules! optu_abi { ($x:expr) => { match &$x {
-    crate::sol::pruv_elements::PruvOption::None => "-".to_string(),
-    crate::sol::pruv_elements::PruvOption::Some(v) => v.to_string() } }; }
-#[cfg(not(llvm))]
-macro_rules! optd_abi { ($x:expr) => { optd_native!($x) }; }
-#[cfg(not(llvm))]
-macro_rules! optu_abi { ($x:expr) => { optu_native!($x) }; }
 
 macro_rules! strs_native { ($x:expr) => { $x.iter().map(|s| s.as_str()).collect::<Vec<&str>>() }; }
 macro_rules! txt_native { ($x:expr) => { $x.as_str() }; }
-#[cfg(llvm)]
-macro_rules! strs_abi { ($x:expr) => { $x.as_slice().iter().map(|s| std::str::from_utf8(s.as_slice()).unwrap()).collect::<Vec<&str>>() }; }
-#[cfg(llvm)]
-macro_rules! txt_abi { ($x:expr) => { std::str::from_utf8($x.as_slice()).unwrap() }; }
-#[cfg(not(llvm))]
-macro_rules! strs_abi { ($x:expr) => { strs_native!($x) }; }
-#[cfg(not(llvm))]
-macro_rules! txt_abi { ($x:expr) => { txt_native!($x) }; }
 
 macro_rules! run {
     ($n:expr, $call:expr, |$v:ident $(: $ty:ty)?| $format:expr) => {{
@@ -229,10 +188,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native, disc_native, optd_native, optu_native, strs_native, txt_native);
-#[cfg(not(llvm))]
-lane!(sol_case, sol, crate::sol, abi, disc_abi, optd_abi, optu_abi, strs_native, txt_native);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi, disc_abi, optd_abi, optu_abi, strs_abi, txt_abi);
+lane!(sol_case, sol, crate::sol, native, disc_native, optd_native, optu_native, strs_native, txt_native);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

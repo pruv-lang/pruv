@@ -71,69 +71,37 @@ fn lst(v: Vec<String>) -> String { if v.is_empty() { "_".into() } else { v.join(
 fn hexlist(v: &[String]) -> String { lst(v.iter().map(|t| hex(t)).collect()) }
 
 mod native {
+    pub fn indices(values: Vec<usize>) -> Vec<usize> { values }
     pub fn text(s: String) -> String { s }
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
 }
-#[cfg(llvm)]
 mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
+    pub use super::native::{option, text, vec};
+    #[cfg(not(llvm))]
+    pub use super::native::indices;
+    #[cfg(llvm)]
+    pub fn indices(values: Vec<usize>) -> crate::sol::pruv_owned::PruvOwned<usize> {
+        crate::sol::pruv_owned::PruvOwned::from_slice(&values)
     }
 }
-#[cfg(not(llvm))]
-use native as abi;
 
 
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }
-#[cfg(llvm)]
-impl Txt for crate::sol::pruv_owned::PruvText {
-    fn txt(&self) -> String { String::from_utf8_lossy(self.as_slice()).into_owned() }
-}
 trait OptTxt { fn opt_txt(&self) -> Option<String>; }
 impl OptTxt for Option<String> { fn opt_txt(&self) -> Option<String> { self.clone() } }
-#[cfg(llvm)]
-impl OptTxt for crate::sol::pruv_elements::PruvOption<crate::sol::pruv_owned::PruvText> {
-    fn opt_txt(&self) -> Option<String> {
-        match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(v.txt()) }
-    }
-}
 fn texts<T: Txt>(v: &[T]) -> Vec<String> { v.iter().map(|t| t.txt()).collect() }
 
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
 macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 
 
 trait OptU { fn ou(&self) -> Option<usize>; }
 impl OptU for Option<usize> { fn ou(&self) -> Option<usize> { *self } }
-#[cfg(llvm)]
-impl OptU for crate::sol::pruv_elements::PruvOption<usize> {
-    fn ou(&self) -> Option<usize> {
-        match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(*v) }
-    }
-}
 // Option<enum> field -> Option<discriminant>
 macro_rules! optd_native { ($x:expr) => { $x.map(|e| e as usize) }; }
-#[cfg(llvm)]
-macro_rules! optd_abi { ($x:expr) => { match &$x {
-    crate::sol::pruv_elements::PruvOption::None => None,
-    crate::sol::pruv_elements::PruvOption::Some(v) => Some(unsafe { *(v as *const _ as *const i64) } as usize) } }; }
-#[cfg(not(llvm))]
 macro_rules! optd_abi { ($x:expr) => { $x.map(|e| e as usize) }; }
-
-
 
 fn ints(p: &mut Words) -> Vec<usize> { rows(p, |p| num(p)) }
 fn jstr(t: &str) -> String {
@@ -238,7 +206,7 @@ macro_rules! lane {
                 let ids: Vec<String> = turns.iter().map(|t| t.id.clone()).collect();
                 let del_ids: Vec<String> = dels.iter().map(|d| d.id.clone()).collect();
                 let refs = $conv::vec(turns.iter().map(|t| tref(t)).collect());
-                let picked = $conv::vec(pt.to_vec());
+                let picked = $conv::indices(pt.to_vec());
                 let maps = $api::turn_maps(bb(&ids), bb(&refs), bb(&picked));
                 let look = |o: Option<usize>| o.map_or("-".to_string(), |i| hex(&derived(local, "turn", &ids[i])));
                 // the index must be the FIRST source turn / delegation with that id (duplicates share one string, so the text alone cannot show it)
@@ -260,7 +228,7 @@ macro_rules! lane {
                     out_t.push([hex(&derived(local, "turn", &t.id)), mark(look(m.plan_of.ou()), first_in(&ids, m.plan_of.ou(), &t.plan)), mark(look(m.revise_of.ou()), first_in(&ids, m.revise_of.ou(), &t.revise)), auto, list(&t.deliv), list(&t.child)].join("^"));
                 }
                 let drefs = $conv::vec(dels.iter().map(|d| dref(d)).collect());
-                let picked_d = $conv::vec(pd.to_vec());
+                let picked_d = $conv::indices(pd.to_vec());
                 let dm = $api::delegation_maps(bb(&ids), bb(&del_ids), bb(&drefs), bb(&picked_d));
                 let mut out_d: Vec<String> = Vec::new();
                 for m in dm.as_slice() {
@@ -434,7 +402,7 @@ macro_rules! lane {
                             if let Some(f) = find(&r.1) { for t in &f.2 { live_row.push(si); live_ids.push(t.clone()); } }
                             for c in &r.2 { created_row.push(si); created_ids.push(c.clone()); }
                         }
-                        let blocked = $api::undo_blocked(bb(&gl), bb(&sl), bb(&$conv::vec(live_row)), bb(&live_ids), bb(&$conv::vec(created_row)), bb(&created_ids));
+                        let blocked = $api::undo_blocked(bb(&gl), bb(&sl), bb(&$conv::indices(live_row)), bb(&live_ids), bb(&$conv::indices(created_row)), bb(&created_ids));
                         if blocked { return "ERR:transfer-undo-blocked".to_string(); }
                         let mut ops: Vec<String> = Vec::new();
                         let mut changed: Vec<String> = Vec::new();
@@ -545,7 +513,7 @@ macro_rules! lane {
                     let picks = ints(&mut p);
                     let ids: Vec<String> = turns.iter().map(|t| t.id.clone()).collect();
                     let refs = $conv::vec(turns.iter().map(|t| tref(t)).collect());
-                    let picked = $conv::vec(picks);
+                    let picked = $conv::indices(picks);
                     run!(n, $api::turn_maps(bb(&ids), bb(&refs), bb(&picked)), |v| {
                         let sum: usize = v.as_slice().iter().map(|m| m.plan_of.ou().map_or(0, |a| a + 1) + 3 * m.revise_of.ou().map_or(0, |a| a + 1) + 5 * m.auto_of.ou().map_or(0, |a| a + 1) + m.drop_auto as usize).sum();
                         format!("{} {}", v.as_slice().len(), sum)
@@ -557,7 +525,7 @@ macro_rules! lane {
                     let picks = ints(&mut p);
                     let del_ids: Vec<String> = dels.iter().map(|d| d.id.clone()).collect();
                     let drefs = $conv::vec(dels.iter().map(|d| dref(d)).collect());
-                    let picked = $conv::vec(picks);
+                    let picked = $conv::indices(picks);
                     run!(n, $api::delegation_maps(bb(&turn_ids), bb(&del_ids), bb(&drefs), bb(&picked)), |v| {
                         let sum: usize = v.as_slice().iter().map(|m| m.at + m.delivered.ou().map_or(0, |a| a + 1) + 3 * m.corrected.ou().map_or(0, |a| a + 1)
                             + 5 * m.retry_of.ou().map_or(0, |a| a + 1) + 7 * m.followup_of.ou().map_or(0, |a| a + 1)).sum();
@@ -604,10 +572,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, crate::hand, native, disc_native, optd_native);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, crate::sol, abi, disc_abi, optd_abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, crate::sol, abi, disc_abi, optd_abi);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

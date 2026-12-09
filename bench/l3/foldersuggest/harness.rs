@@ -43,36 +43,19 @@ fn hex(text: &str) -> String {
 }
 
 
-#[cfg(not(pruv_llvm))]
 type SolVec<T> = Vec<T>;
-#[cfg(pruv_llvm)]
-type SolVec<T> = sol::pruv_owned::PruvOwned<T>;
 
-#[cfg(not(pruv_llvm))]
 use sol as elements;
-#[cfg(pruv_llvm)]
-use sol::pruv_elements as elements;
 
-#[cfg(not(pruv_llvm))]
 fn sol_text(value: &str) -> String {
     value.to_owned()
 }
 
-#[cfg(pruv_llvm)]
-fn sol_text(value: &str) -> sol::pruv_owned::PruvText {
-    SolVec::from_str(value)
-}
 
 fn sol_rows(rows: &[hand::SuggestRow]) -> SolVec<elements::SuggestRow> {
     let mut input = SolVec::with_capacity(rows.len());
     for row in rows {
-        #[cfg(not(pruv_llvm))]
         let stamp = row.stamp;
-        #[cfg(pruv_llvm)]
-        let stamp = match row.stamp {
-            Some(ms) => elements::PruvOption::Some(ms),
-            None => elements::PruvOption::None,
-        };
         input.push(elements::SuggestRow { folder: sol_text(&row.folder), stamp });
     }
     input

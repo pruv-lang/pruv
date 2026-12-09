@@ -71,66 +71,36 @@ fn lst(v: Vec<String>) -> String { if v.is_empty() { "_".into() } else { v.join(
 fn hexlist(v: &[String]) -> String { lst(v.iter().map(|t| hex(t)).collect()) }
 
 mod native {
+    pub fn indices(values: Vec<usize>) -> Vec<usize> { values }
     pub fn text(s: String) -> String { s }
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
 }
-#[cfg(llvm)]
 mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
+    pub use super::native::{option, text, vec};
+    #[cfg(not(llvm))]
+    pub use super::native::indices;
+    #[cfg(llvm)]
+    pub fn indices(values: Vec<usize>) -> crate::sol::pruv_owned::PruvOwned<usize> {
+        crate::sol::pruv_owned::PruvOwned::from_slice(&values)
     }
 }
-#[cfg(not(llvm))]
-use native as abi;
 
 
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }
-#[cfg(llvm)]
-impl Txt for crate::sol::pruv_owned::PruvText {
-    fn txt(&self) -> String { String::from_utf8_lossy(self.as_slice()).into_owned() }
-}
 trait OptTxt { fn opt_txt(&self) -> Option<String>; }
 impl OptTxt for Option<String> { fn opt_txt(&self) -> Option<String> { self.clone() } }
-#[cfg(llvm)]
-impl OptTxt for crate::sol::pruv_elements::PruvOption<crate::sol::pruv_owned::PruvText> {
-    fn opt_txt(&self) -> Option<String> {
-        match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(v.txt()) }
-    }
-}
 fn texts<T: Txt>(v: &[T]) -> Vec<String> { v.iter().map(|t| t.txt()).collect() }
 
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
 macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 
 
 trait OptU { fn ou(&self) -> Option<usize>; }
 impl OptU for Option<usize> { fn ou(&self) -> Option<usize> { *self } }
-#[cfg(llvm)]
-impl OptU for crate::sol::pruv_elements::PruvOption<usize> {
-    fn ou(&self) -> Option<usize> {
-        match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(*v) }
-    }
-}
 // Option<enum> field -> Option<discriminant>
 macro_rules! optd_native { ($x:expr) => { $x.map(|e| e as usize) }; }
-#[cfg(llvm)]
-macro_rules! optd_abi { ($x:expr) => { match &$x {
-    crate::sol::pruv_elements::PruvOption::None => None,
-    crate::sol::pruv_elements::PruvOption::Some(v) => Some(unsafe { *(v as *const _ as *const i64) } as usize) } }; }
-#[cfg(not(llvm))]
 macro_rules! optd_abi { ($x:expr) => { $x.map(|e| e as usize) }; }
 
 fn pj_hand(o: &Option<String>) -> Option<&str> { o.as_deref() }
@@ -211,7 +181,7 @@ macro_rules! lane {
                         }
                         let srows = $conv::vec(sessions.iter().map(|x| rec::SRow {
                             parent: $conv::option(x.parent.as_ref().and_then(|pid| at.get(pid.as_str()).copied())), temporary: x.temp }).collect());
-                        let picked = $conv::vec(picked);
+                        let picked = $conv::indices(picked);
                         let order = $api::collect_order(bb(&srows), bb(&picked), with_children);
                         if $optd!(order.missing).is_some() { return "ERR".to_string(); }
                         let placed = order.rows.as_slice();
@@ -342,7 +312,7 @@ macro_rules! lane {
                     let sess = rows(&mut p, |p| (optu(p), flag(p)));
                     let picks = rows(&mut p, |p| num(p));
                     let srows = $conv::vec(sess.iter().map(|&(parent, temporary)| rec::SRow { parent: $conv::option(parent), temporary }).collect());
-                    let picked = $conv::vec(picks);
+                    let picked = $conv::indices(picks);
                     run!(n, $api::collect_order(bb(&srows), bb(&picked), with_children), |v| {
                         let sum: usize = v.rows.as_slice().iter().map(|r| r.row * 3 + r.parent_at.ou().map_or(0, |a| a + 1)).sum();
                         format!("{} {} {}", v.rows.as_slice().len(), $optd!(v.missing).is_some(), sum)
@@ -380,10 +350,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native, disc_native, optd_native, pj_hand);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi, disc_abi, optd_abi, pj_sol);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi, disc_abi, optd_abi, pj_sol);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

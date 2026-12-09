@@ -493,114 +493,11 @@ fn sol_merge_list(v: &SolNeedsList) -> Needs { nd(sol::merge_needs(v)) }
 fn sol_poll_query(n: Needs) -> String { sol::poll_query(sn(&n)) }
 fn sol_repo_parts(r: &str) -> Option<RepoParts> { let p = sol::repo_parts(r); if p.ok { Some(RepoParts { host: p.host, owner: p.owner, name: p.name }) } else { None } }
 fn sol_draft_key(r: &str, n: i64) -> String { sol::draft_key(r, n) }'''
-GLUE_LLVM = '''use sol::pruv_owned::{PruvOwned, PruvText};
-use sol::pruv_elements as pe;
-type EvL = PruvOwned<pe::Event>; type PrL = PruvOwned<pe::PolledPr>; type LbL = PruvOwned<pe::PolledLabel>; type PmL = PruvOwned<pe::Perm>;
-type SnL = PruvOwned<pe::SeenEntry>; type I64L = PruvOwned<i64>;
-fn owned(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-fn back(o: &PruvText) -> String { String::from_utf8(o.as_slice().to_vec()).unwrap() }
-fn ek(k: EventKind) -> pe::EventKind { match k { EventKind::PrOpened => pe::EventKind::PrOpened, EventKind::ChecksFailed => pe::EventKind::ChecksFailed, EventKind::IssueLabeled => pe::EventKind::IssueLabeled } }
-fn ek_back(k: &pe::EventKind) -> EventKind { match k { pe::EventKind::PrOpened => EventKind::PrOpened, pe::EventKind::ChecksFailed => EventKind::ChecksFailed, pe::EventKind::IssueLabeled => EventKind::IssueLabeled } }
-fn vd(v: Verdict) -> pe::Verdict { match v { Verdict::Allow => pe::Verdict::Allow, Verdict::Deny => pe::Verdict::Deny, Verdict::Retry => pe::Verdict::Retry } }
-fn sk_back(s: &pe::Skip) -> Skip { match s { pe::Skip::TooOld => Skip::TooOld, pe::Skip::NoPermission => Skip::NoPermission, pe::Skip::TooMany => Skip::TooMany, pe::Skip::Partial => Skip::Partial } }
-fn om(o: Option<i64>) -> pe::PruvOption<i64> { match o { Some(v) => pe::PruvOption::Some(v), None => pe::PruvOption::None } }
-fn om_back(o: &pe::PruvOption<i64>) -> Option<i64> { match o { pe::PruvOption::Some(v) => Some(*v), pe::PruvOption::None => None } }
-fn strs(v: &[String]) -> PruvOwned<PruvText> {
-    let mut l = PruvOwned::with_capacity(v.len());
-    for s in v { l.push(owned(s)); }
-    l
-}
-fn ev_s(e: &Event) -> pe::Event {
-    pe::Event { kind: ek(e.kind), repo: owned(&e.repo), key: owned(&e.key), number: e.number, title: owned(&e.title), url: owned(&e.url),
-        actor: owned(&e.actor), at: owned(&e.at), at_ms: om(e.at_ms), base_branch: owned(&e.base_branch),
-        head_branch: owned(&e.head_branch), head_oid: owned(&e.head_oid), ready: e.ready, label: owned(&e.label) }
-}
-fn ev_h(e: &pe::Event) -> Event {
-    Event { kind: ek_back(&e.kind), repo: back(&e.repo), key: back(&e.key), number: e.number, title: back(&e.title),
-        url: back(&e.url), actor: back(&e.actor), at: back(&e.at), at_ms: om_back(&e.at_ms), base_branch: back(&e.base_branch),
-        head_branch: back(&e.head_branch), head_oid: back(&e.head_oid), ready: e.ready, label: back(&e.label) }
-}
-fn ev_l(v: &[Event]) -> EvL {
-    let mut l = PruvOwned::with_capacity(v.len());
-    for e in v { l.push(ev_s(e)); }
-    l
-}
-fn pr_l(v: &[PolledPr]) -> PrL {
-    let mut l = PruvOwned::with_capacity(v.len());
-    for p in v {
-        l.push(pe::PolledPr { number: p.number, title: owned(&p.title), url: owned(&p.url), is_draft: p.is_draft, created_at: owned(&p.created_at),
-            created_ms: om(p.created_ms), updated_ms: om(p.updated_ms), author: owned(&p.author), base_ref: owned(&p.base_ref),
-            head_ref: owned(&p.head_ref), head_oid: owned(&p.head_oid), rollup: owned(&p.rollup), rollup_oid: owned(&p.rollup_oid) });
-    }
-    l
-}
-fn lb_l(v: &[PolledLabel]) -> LbL {
-    let mut l = PruvOwned::with_capacity(v.len());
-    for x in v {
-        l.push(pe::PolledLabel { id: owned(&x.id), created_at: owned(&x.created_at), created_ms: om(x.created_ms),
-            label: owned(&x.label), actor: owned(&x.actor), number: x.number, title: owned(&x.title), url: owned(&x.url) });
-    }
-    l
-}
-fn pm_l(v: &[Perm]) -> PmL {
-    let mut l = PruvOwned::with_capacity(v.len());
-    for p in v { l.push(pe::Perm { login: owned(&p.login), verdict: vd(p.verdict) }); }
-    l
-}
-fn sn_l(v: &[SeenEntry]) -> SnL {
-    let mut l = PruvOwned::with_capacity(v.len());
-    for e in v { l.push(pe::SeenEntry { key: owned(&e.key), at: owned(&e.at), at_ms: om(e.at_ms) }); }
-    l
-}
-fn i64_l(v: &[i64]) -> I64L { PruvOwned::from_slice(v) }
-fn mk_repeat(i: &MatchInput) -> pe::Repeat {
-    pe::Repeat { event: ek(i.repeat.event), drafts: i.repeat.drafts, anyone: i.repeat.anyone, branch: owned(&i.repeat.branch),
-        authors: strs(&i.repeat.authors), labels: strs(&i.repeat.labels) }
-}
-fn mk_state(i: &MatchInput) -> pe::State {
-    pe::State { seen_keys: strs(&i.state.seen_keys), pending: ev_l(&i.state.pending),
-        latest: match &i.state.latest { Some(e) => pe::PruvOption::Some(ev_s(e)), None => pe::PruvOption::None },
-        partial: i.state.partial, armed: i.state.armed, primed: i.state.primed }
-}
-fn mk_poll(i: &MatchInput) -> pe::PollResult {
-    pe::PollResult { opened: pr_l(&i.poll.opened), updated: pr_l(&i.poll.updated), labels: lb_l(&i.poll.labels), issue_count: i.poll.issue_count,
-        issue_last_updated_ms: om(i.poll.issue_last_updated_ms), label_window_full_ms: i64_l(&i.poll.label_window_full_ms) }
-}
-fn ev_back(l: &EvL) -> Vec<Event> { l.as_slice().iter().map(ev_h).collect() }
-fn pk_back(k: sol::EventKind) -> EventKind { match k { sol::EventKind::PrOpened => EventKind::PrOpened, sol::EventKind::ChecksFailed => EventKind::ChecksFailed, sol::EventKind::IssueLabeled => EventKind::IssueLabeled } }
-fn latest_back(o: Option<sol::Event>) -> Option<Event> {
-    o.map(|e| Event { kind: pk_back(e.kind), repo: e.repo, key: e.key, number: e.number, title: e.title, url: e.url, actor: e.actor, at: e.at,
-        at_ms: e.at_ms, base_branch: e.base_branch, head_branch: e.head_branch, head_oid: e.head_oid, ready: e.ready, label: e.label })
-}
-fn sn_back(l: &SnL) -> Vec<SeenEntry> { l.as_slice().iter().map(|e| SeenEntry { key: back(&e.key), at: back(&e.at), at_ms: om_back(&e.at_ms) }).collect() }
-fn skl_back(l: &PruvOwned<pe::SkipLine>) -> Vec<SkipLine> {
-    l.as_slice().iter().map(|s| SkipLine { skip: sk_back(&s.skip), count: s.count,
-        event: match &s.event { pe::PruvOption::Some(e) => Some(ev_h(e)), pe::PruvOption::None => None } }).collect()
-}
-fn out_back(o: &pe::MatchOutput) -> MatchOutput {
-    MatchOutput { add: ev_back(&o.add), pending: ev_back(&o.pending), seen: o.seen.as_slice().iter().map(back).collect(), skipped: skl_back(&o.skipped),
-        partial: o.partial, latest: match &o.latest { pe::PruvOption::Some(e) => Some(ev_h(e)), pe::PruvOption::None => None },
-        need_permission: o.need_permission.as_slice().iter().map(back).collect() }
-}
-fn merged_back(m: &pe::MergedSeen) -> MergedSeen { MergedSeen { seen: sn_back(&m.seen), overflow: m.overflow } }
-fn sol_needs_of(e: EventKind, d: bool) -> Needs { nd(sol::needs_of(match e { EventKind::PrOpened => sol::EventKind::PrOpened, EventKind::ChecksFailed => sol::EventKind::ChecksFailed, EventKind::IssueLabeled => sol::EventKind::IssueLabeled }, d)) }
-fn sol_needs_k(k: usize, d: bool) -> Needs { sol_needs_of(kind_of((k % 3) as i64), d) }
-fn sol_merge_needs(l: &[Needs]) -> Needs {
-    let mut v = PruvOwned::with_capacity(l.len());
-    for n in l { v.push(sn(n)); }
-    nd(sol::merge_needs(&v))
-}
-// The perf cell converts the list once outside the timed closure (hand takes the borrowed slice; a per-call copy was lane-only cost).
-type SolNeedsList = PruvOwned<pe::Needs>;
-fn sol_needs_list(l: &[Needs]) -> SolNeedsList {
-    let mut v = PruvOwned::with_capacity(l.len());
-    for n in l { v.push(sn(n)); }
-    v
-}
-fn sol_merge_list(v: &SolNeedsList) -> Needs { nd(sol::merge_needs(v)) }
-fn sol_poll_query(n: Needs) -> String { back(&sol::poll_query(sn(&n))) }
-fn sol_repo_parts(r: &str) -> Option<RepoParts> { let p = sol::repo_parts(r); if p.ok { Some(RepoParts { host: p.host, owner: p.owner, name: p.name }) } else { None } }
-fn sol_draft_key(r: &str, n: i64) -> String { back(&sol::draft_key(r, n)) }'''
+GLUE_LLVM = GLUE_RUST.replace(
+    'sol::poll_query(sn(&n)) }', 'sol::poll_query(sn(&n)).into_string() }',
+).replace(
+    'sol::draft_key(r, n) }', 'sol::draft_key(r, n).into_string() }',
+)
 
 
 def build(backend, tag, root=None):

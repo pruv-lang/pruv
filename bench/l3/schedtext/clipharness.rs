@@ -8,14 +8,8 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-#[cfg(lane_llvm)]
-use sol::pruv_elements::{Clip, ClipMode};
-#[cfg(not(lane_llvm))]
 use sol::{Clip, ClipMode};
 
-#[cfg(lane_llvm)]
-fn text_of(p: &sol::pruv_owned::PruvText) -> &str { p.as_str() }
-#[cfg(not(lane_llvm))]
 fn text_of(p: &String) -> &str { p.as_str() }
 
 fn hex(text: &str) -> String {

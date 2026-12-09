@@ -7,45 +7,18 @@ use std::hint::black_box;
 use std::io::{self, BufRead, Write};
 use std::time::Instant;
 
-#[cfg(pruv_llvm)]
-use sol::pruv_elements as abi;
-#[cfg(not(pruv_llvm))]
 use sol as abi;
 
-#[cfg(pruv_llvm)]
-type PortVec<T> = sol::pruv_owned::PruvOwned<T>;
-#[cfg(not(pruv_llvm))]
 type PortVec<T> = Vec<T>;
 
-#[cfg(pruv_llvm)]
-fn port_input(text: &str) -> sol::pruv_owned::PruvText {
-    PortVec::from_str(text)
-}
-#[cfg(not(pruv_llvm))]
 fn port_input(text: &str) -> String {
     text.to_owned()
 }
 
-#[cfg(pruv_llvm)]
-fn port_origin(origin: &Option<String>) -> abi::PruvOption<sol::pruv_owned::PruvText> {
-    match origin {
-        Some(value) => abi::PruvOption::Some(port_input(value)),
-        None => abi::PruvOption::None,
-    }
-}
-#[cfg(not(pruv_llvm))]
 fn port_origin(origin: &Option<String>) -> Option<String> {
     origin.clone()
 }
 
-#[cfg(pruv_llvm)]
-fn port_opt<T>(value: Option<T>) -> abi::PruvOption<T> {
-    match value {
-        Some(v) => abi::PruvOption::Some(v),
-        None => abi::PruvOption::None,
-    }
-}
-#[cfg(not(pruv_llvm))]
 fn port_opt<T>(value: Option<T>) -> Option<T> {
     value
 }
@@ -217,8 +190,6 @@ fn parse(line: &str) -> Case {
     case
 }
 
-// LLVM's word ABI uses sol's value enums for standalone entries and pruv_elements
-// enums for fields of owned records. Keep the conversion explicit for both.
 macro_rules! convert {
     ($module:ident, $ty:ident, $value:expr, $($variant:ident),+ $(,)?) => {
         match $value {
@@ -261,10 +232,7 @@ fn port_run(run: hand::RunFacts) -> abi::RunFacts {
 
 fn port_plan(items: PortVec<abi::RunItem>, run: hand::RunFacts) -> abi::ResultPlan {
     let run = port_run(run);
-    #[cfg(pruv_llvm)]
-    return sol::result_plan(items, &run);
-    #[cfg(not(pruv_llvm))]
-    return sol::result_plan(items, run);
+    sol::result_plan(items, run)
 }
 
 fn hand_target_call(f: &hand::TargetFacts) -> hand::Target {
@@ -293,7 +261,7 @@ fn port_target_call(f: &hand::TargetFacts) -> abi::Target {
 
 fn port_target(f: &hand::TargetFacts) -> String {
     match port_target_call(f) {
-        abi::Target::Text(text) => hex(&port_output(text)),
+        abi::Target::Text(text) => hex(&text),
         abi::Target::CommonMarker => "common".into(),
         abi::Target::MemoryFallback => "memory".into(),
     }

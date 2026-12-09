@@ -18,12 +18,14 @@ pub struct HFact { key: String, outside: bool, gone: bool, rel: String, joined_s
 pub struct HRecent { session: String, turns: Vec<String> }
 pub struct World { mode: usize, cutoff: i64, entries: Vec<HEntry>, facts: Vec<HFact>, live: Vec<String>, protect: Vec<String>, recent: Vec<HRecent> }
 
-#[cfg(not(lane_llvm))]
 mod ty {
     use super::*;
     use super::sol::{Entry, Group, KeyFact, Mode, Recent};
     pub struct Input { mode: Mode, cutoff: i64, entries: Vec<Entry>, facts: Vec<KeyFact>, live: Vec<String>, protect: Vec<String>, recent: Vec<Recent> }
+    #[cfg(not(lane_llvm))]
     pub type Ats = Vec<i64>;
+    #[cfg(lane_llvm)]
+    pub type Ats = sol::pruv_owned::PruvOwned<i64>;
     pub type Groups = Vec<Group>;
     pub fn input(w: &World) -> Input {
         Input {
@@ -37,51 +39,34 @@ mod ty {
             recent: w.recent.iter().map(|r| Recent { session: r.session.clone(), turns: r.turns.clone() }).collect(),
         }
     }
-    pub fn doomed(i: &Input) -> Vec<usize> { sol::doomed_entries(i.mode, &i.entries, &i.facts, &i.live, &i.protect, &i.recent, i.cutoff) }
+    pub fn doomed(i: &Input) -> Vec<usize> { let out = sol::doomed_entries(i.mode, &i.entries, &i.facts, &i.live, &i.protect, &i.recent, i.cutoff);
+        #[cfg(not(lane_llvm))]
+        { out }
+        #[cfg(lane_llvm)]
+        { out.as_slice().to_vec() }
+    }
     pub fn doomed_len(i: &Input) -> usize { sol::doomed_entries(i.mode, &i.entries, &i.facts, &i.live, &i.protect, &i.recent, i.cutoff).len() }
+    #[cfg(not(lane_llvm))]
     pub fn ats(xs: &[i64]) -> Ats { xs.to_vec() }
-    pub fn groups(gs: &[Vec<i64>]) -> Groups { gs.iter().map(|g| Group { ats: g.clone() }).collect() }
-    pub fn oldest(a: &Ats) -> Vec<usize> { sol::oldest_first(a) }
-    pub fn repos(g: &Groups) -> Vec<usize> { sol::repo_order(g) }
-    pub fn repos_head(g: &Groups) -> usize { let o = sol::repo_order(g); o.len() + o[0] }
-}
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::*;
-    use super::sol::pruv_elements::{Entry, Group, KeyFact, PruvOption, Recent};
-    use super::sol::pruv_owned::{PruvElement, PruvOwned, PruvText};
-    use super::sol::Mode;
-    fn owned<T: PruvElement>(xs: impl ExactSizeIterator<Item = T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(xs.len());
-        for x in xs { out.push(x); }
+    #[cfg(lane_llvm)]
+    pub fn ats(xs: &[i64]) -> Ats {
+        let mut out = Ats::with_capacity(xs.len());
+        for &x in xs { out.push(x); }
         out
     }
-    fn text(s: &str) -> PruvText { PruvText::from(s) }
-    fn texts(v: &[String]) -> PruvOwned<PruvText> { owned(v.iter().map(|s| text(s))) }
-    fn list(o: PruvOwned<usize>) -> Vec<usize> { o.as_slice().to_vec() }
-    pub struct Input { mode: Mode, cutoff: i64, entries: PruvOwned<Entry>, facts: PruvOwned<KeyFact>, live: Vec<String>, protect: Vec<String>, recent: PruvOwned<Recent> }
-    pub type Ats = PruvOwned<i64>;
-    pub type Groups = PruvOwned<Group>;
-    pub fn input(w: &World) -> Input {
-        Input {
-            mode: [Mode::Age, Mode::Size, Mode::Unreachable][w.mode],
-            cutoff: w.cutoff,
-            entries: owned(w.entries.iter().map(|e| Entry { id: text(&e.id), key: text(&e.key), session: text(&e.session), turn: text(&e.turn),
-                at: match e.at { Some(t) => PruvOption::Some(t), None => PruvOption::None } })),
-            facts: owned(w.facts.iter().map(|f| KeyFact { key: text(&f.key), outside: f.outside, gone: f.gone, rel: text(&f.rel), joined_same: f.joined_same,
-                missing: f.missing, released: f.released, retained: texts(&f.retained) })),
-            live: w.live.clone(),
-            protect: w.protect.clone(),
-            recent: owned(w.recent.iter().map(|r| Recent { session: text(&r.session), turns: texts(&r.turns) })),
-        }
+    pub fn groups(gs: &[Vec<i64>]) -> Groups { gs.iter().map(|g| Group { ats: g.clone() }).collect() }
+    pub fn oldest(a: &Ats) -> Vec<usize> { let out = sol::oldest_first(a);
+        #[cfg(not(lane_llvm))]
+        { out }
+        #[cfg(lane_llvm)]
+        { out.as_slice().to_vec() }
     }
-    pub fn doomed(i: &Input) -> Vec<usize> { list(sol::doomed_entries(i.mode, &i.entries, &i.facts, &i.live, &i.protect, &i.recent, i.cutoff)) }
-    pub fn doomed_len(i: &Input) -> usize { sol::doomed_entries(i.mode, &i.entries, &i.facts, &i.live, &i.protect, &i.recent, i.cutoff).len() }
-    pub fn ats(xs: &[i64]) -> Ats { owned(xs.iter().copied()) }
-    pub fn groups(gs: &[Vec<i64>]) -> Groups { owned(gs.iter().map(|g| Group { ats: owned(g.iter().copied()) })) }
-    pub fn oldest(a: &Ats) -> Vec<usize> { list(sol::oldest_first(a)) }
-    pub fn repos(g: &Groups) -> Vec<usize> { list(sol::repo_order(g)) }
+    pub fn repos(g: &Groups) -> Vec<usize> { let out = sol::repo_order(g);
+        #[cfg(not(lane_llvm))]
+        { out }
+        #[cfg(lane_llvm)]
+        { out.as_slice().to_vec() }
+    }
     pub fn repos_head(g: &Groups) -> usize { let o = sol::repo_order(g); o.len() + o.as_slice()[0] }
 }
 

@@ -226,83 +226,7 @@ macro_rules! adapter_rs {
 }
 
 adapter_rs!(ad_hand, hand);
-#[cfg(not(llvm))]
 adapter_rs!(ad_sol, sol);
-
-#[cfg(llvm)]
-mod ad_ll {
-    use super::*;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    pub type Recs = PruvOwned<e::Rec>;
-    pub type Links = PruvOwned<e::Link>;
-    pub type Items = PruvOwned<e::Item>;
-    pub fn txt(s: &PruvText) -> &str { std::str::from_utf8(s.as_slice()).unwrap() }
-    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn os(x: &Option<String>) -> O<PruvText> { match x { Some(x) => O::Some(s(x)), None => O::None } }
-    fn strs(v: &[String]) -> PruvOwned<PruvText> {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for x in v { out.push(s(x)); }
-        out
-    }
-    pub fn rec(r: &RecN) -> e::Rec {
-        let mut changes = PruvOwned::with_capacity(r.changes.len());
-        for (p, d) in &r.changes { changes.push(e::Change { path: s(p), deleted: *d }); }
-        e::Rec { id: s(&r.id), prev: os(&r.prev),
-            owner: match r.owner { 0 => e::Owner::Request, 1 => e::Owner::Outside, _ => e::Owner::Op },
-            stage: match r.stage { 0 => e::Stage::Before, 1 => e::Stage::After, 2 => e::Stage::Op, _ => e::Stage::Judge },
-            session_id: s(&r.session_id), turn_id: s(&r.turn_id), op_id: os(&r.op_id), made_session: os(&r.made),
-            broken: r.broken, overflow: r.overflow, mixed: r.mixed, unconfirmed: r.unconfirmed, interleaved: r.interleaved,
-            peers_overflow: r.peers_overflow, slot_overflow: r.slot_overflow, changes, peers: strs(&r.peers), concurrent: strs(&r.concurrent) }
-    }
-    pub fn recs(v: &[RecN]) -> Recs {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for r in v { out.push(rec(r)); }
-        out
-    }
-    pub fn one_link(l: &LinkN) -> e::Link { e::Link { id: s(&l.id), prev: os(&l.prev), overflow: l.overflow, broken: l.broken } }
-    pub fn links(v: &[LinkN]) -> Links {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for l in v { out.push(one_link(l)); }
-        out
-    }
-    fn status(x: i64) -> O<e::Status> { match x { 0 => O::Some(e::Status::Added), 1 => O::Some(e::Status::Modified), 2 => O::Some(e::Status::Deleted), _ => O::None } }
-    pub fn facts(v: &[FactN]) -> PruvOwned<e::Fact> {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for x in v {
-            out.push(e::Fact { path: s(&x.path), host_abs: x.host_abs, status: status(x.status), present: x.present, wanted: x.wanted,
-                matches: x.matches, overlap: x.overlap, origin_path: x.origin_path });
-        }
-        out
-    }
-    pub fn ctx(c: &CtxN, unknown_all: bool) -> e::ApplyCtx {
-        let mut sessions = PruvOwned::with_capacity(c.sessions.len());
-        for x in &c.sessions { sessions.push(e::Sess { id: s(&x.id), title: s(&x.title), temporary: x.temporary }); }
-        e::ApplyCtx { origin_id: s(&c.origin_id), branch_id: s(&c.branch_id), origin_turn: s(&c.origin_turn), unknown_all, overlap_all: c.overlap_all,
-            judge_changed: strs(&c.judge_changed), target_excluded: strs(&c.target_excluded), branch_excluded: strs(&c.branch_excluded),
-            branch_truncated: c.branch_truncated, sessions }
-    }
-    fn reason(r: &e::Reason) -> usize {
-        match r { e::Reason::OtherSession => 0, e::Reason::Shared => 1, e::Reason::Later => 2, e::Reason::Mixed => 3, e::Reason::Unconfirmed => 4,
-            e::Reason::Outside => 5, e::Reason::Changed => 6, e::Reason::Overlap => 7, e::Reason::Broken => 8, e::Reason::BranchExcluded => 9,
-            e::Reason::Unknown => 10 }
-    }
-    pub fn items_text(items: &Items) -> String {
-        let mut out = String::new();
-        for (i, x) in items.as_slice().iter().enumerate() {
-            if i > 0 { out.push('\n'); }
-            let group = match x.group { e::Group::Restore => GROUPS[0], e::Group::Trash => GROUPS[1], e::Group::Protect => GROUPS[2] };
-            let would = match &x.would { O::None => "-", O::Some(e::Act::Write) => "write", O::Some(e::Act::Trash) => "trash" };
-            let why = match &x.reason { O::None => "-", O::Some(r) => REASONS[reason(r)] };
-            let title = match &x.title { O::None => "-", O::Some(t) => txt(t) };
-            let source = match &x.source { O::None => "-", O::Some(e::Source::Branch) => "branch", O::Some(e::Source::Origin) => "origin" };
-            let st = match &x.status { O::None => "-", O::Some(e::Status::Added) => STATUSES[0], O::Some(e::Status::Modified) => STATUSES[1], O::Some(e::Status::Deleted) => STATUSES[2] };
-            write!(out, "{}\t{group}\t{would}\t{why}\t{title}\t{}\t{source}\t{st}\t{}", txt(&x.path), x.temporary as u8, txt(&x.note)).unwrap();
-        }
-        out
-    }
-}
 
 // ---------------------------------------------------------------- glue, one copy per lane
 fn done<T>(render: bool, v: T, f: impl FnOnce(&T) -> String) -> String {
@@ -311,10 +235,6 @@ fn done<T>(render: bool, v: T, f: impl FnOnce(&T) -> String) -> String {
 
 trait OptU { fn get(&self) -> Option<usize>; }
 impl OptU for Option<usize> { fn get(&self) -> Option<usize> { *self } }
-#[cfg(llvm)]
-impl OptU for sol::pruv_elements::PruvOption<usize> {
-    fn get(&self) -> Option<usize> { match self { sol::pruv_elements::PruvOption::Some(n) => Some(*n), _ => None } }
-}
 
 macro_rules! lane {
     ($lane:ident, $m:ident, $ad:ident) => {
@@ -357,10 +277,7 @@ macro_rules! lane {
 }
 
 lane!(hand_lane, hand, ad_hand);
-#[cfg(not(llvm))]
 lane!(sol_lane, sol, ad_sol);
-#[cfg(llvm)]
-lane!(sol_lane, sol, ad_ll);
 
 fn encode(value: &str) -> String {
     let mut out = String::with_capacity(1 + 2 * value.len());

@@ -10,41 +10,14 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 
-// Lane modules. Both re-export the lane's entry module. The LLVM entry takes and returns its own
-// records (sol::pruv_elements::*: repr(C), no Copy/Debug, menu_state by reference) and takes the batch as a
-// PruvOwned, so the llvm lane maps the names onto those types; `items` builds the batch argument.
+// Each lane re-exports its entry module and collects batch inputs.
 mod hm {
     pub use super::hand::*;
     pub fn items<C: FromIterator<Item>>(iter: impl Iterator<Item = Item>) -> C { iter.collect() }
 }
-#[cfg(not(enginerow_llvm))]
 mod solm {
     pub use super::sol::*;
     pub fn items<C: FromIterator<Item>>(iter: impl Iterator<Item = Item>) -> C { iter.collect() }
-}
-#[cfg(enginerow_llvm)]
-mod solm {
-    pub use super::sol::pruv_elements::{CopyKind, Item, ItemState, MenuFacts, MenuState, UpdateBy};
-    pub use super::sol::*;
-    use super::sol::pruv_owned::PruvOwned;
-    pub fn items(iter: impl Iterator<Item = Item>) -> PruvOwned<Item> {
-        // Exact-size sources (the perf range) push straight into the buffer; the rest go through a Vec to get a capacity.
-        match iter.size_hint() {
-            (low, Some(high)) if low == high => {
-                let mut owned = PruvOwned::with_capacity(high);
-                for item in iter { owned.push(item); }
-                owned
-            }
-            _ => {
-                let items: Vec<Item> = iter.collect();
-                let mut owned = PruvOwned::with_capacity(items.len());
-                for item in items { owned.push(item); }
-                owned
-            }
-        }
-    }
-    #[inline(always)]
-    pub fn menu_state(facts: MenuFacts) -> MenuState { super::sol::menu_state(&facts) }
 }
 
 fn copy_kind_name(kind: usize) -> &'static str { ["NoCommand", "Guide", "App", "Manual"][kind] }

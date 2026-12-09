@@ -365,82 +365,8 @@ macro_rules! flows {
 }
 
 adapter_rs!(ad_hand, hand);
-#[cfg(not(llvm))]
 adapter_rs!(ad_sol, sol);
 
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol as m;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    pub type Items = PruvOwned<e::Item>;
-    pub type Rows = PruvOwned<e::FileResult>;
-    pub type Gots = PruvOwned<e::Got>;
-    pub type Marks = PruvOwned<e::Mark>;
-    pub type Bools = PruvOwned<bool>;
-    pub type Res = PruvOwned<e::Resolve>;
-    pub type LateOut = e::Late;
-    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn os(x: &Option<String>) -> O<PruvText> { match x { Some(v) => O::Some(s(v)), None => O::None } }
-    fn back(x: &O<PruvText>) -> Option<String> { match x { O::Some(v) => Some(v.as_str().to_string()), O::None => None } }
-    fn opt<T>(v: O<T>) -> Option<T> { match v { O::Some(x) => Some(x), O::None => None } }
-    fn owned<T: super::sol::pruv_owned::PruvElement, U>(v: &[U], f: impl Fn(&U) -> T) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(v.len().max(1));
-        for x in v { out.push(f(x)); }
-        out
-    }
-    fn kind(k: u8) -> m::Kind { [m::Kind::Rewind, m::Kind::Undo, m::Kind::Apply][k as usize] }
-    fn ekind(k: u8) -> e::Kind { match k { 0 => e::Kind::Rewind, 1 => e::Kind::Undo, _ => e::Kind::Apply } }
-    fn stage(x: u8) -> m::Stage { [m::Stage::Planned, m::Stage::Writing, m::Stage::Done, m::Stage::Failed, m::Stage::Interrupted][x as usize] }
-    fn estage(x: u8) -> e::Stage { match x { 0 => e::Stage::Planned, 1 => e::Stage::Writing, 2 => e::Stage::Done, 3 => e::Stage::Failed, _ => e::Stage::Interrupted } }
-    fn stage_code(x: m::Stage) -> u8 { match x { m::Stage::Planned => 0, m::Stage::Writing => 1, m::Stage::Done => 2, m::Stage::Failed => 3, m::Stage::Interrupted => 4 } }
-    fn action(a: u8) -> m::Action { if a == 0 { m::Action::Write } else { m::Action::Trash } }
-    fn eaction(a: u8) -> e::Action { if a == 0 { e::Action::Write } else { e::Action::Trash } }
-    fn eaction_code(a: &e::Action) -> u8 { match a { e::Action::Write => 0, e::Action::Trash => 1 } }
-    fn eoutcome(o: u8) -> e::Outcome { match o { 0 => e::Outcome::Written, 1 => e::Outcome::Trashed, 2 => e::Outcome::Skipped, 3 => e::Outcome::Pending, _ => e::Outcome::Unknown } }
-    fn eoutcome_code(o: &e::Outcome) -> u8 { match o { e::Outcome::Written => 0, e::Outcome::Trashed => 1, e::Outcome::Skipped => 2, e::Outcome::Pending => 3, e::Outcome::Unknown => 4 } }
-    fn egroup(g: u8) -> e::Group { match g { 0 => e::Group::Restore, 1 => e::Group::Trash, _ => e::Group::Protect } }
-    fn egroup_code(g: &e::Group) -> u8 { match g { e::Group::Restore => 0, e::Group::Trash => 1, e::Group::Protect => 2 } }
-    pub fn items(v: &[HItem]) -> Items {
-        owned(v, |i| e::Item { path: s(&i.path), group: egroup(i.group), would_do: match i.would_do { Some(a) => O::Some(eaction(a)), None => O::None } })
-    }
-    pub fn items_back(v: &Items) -> Vec<HItem> {
-        v.as_slice().iter().map(|i| HItem { path: i.path.as_str().to_string(), group: egroup_code(&i.group),
-                                            would_do: match &i.would_do { O::Some(a) => Some(eaction_code(a)), O::None => None } }).collect()
-    }
-    fn row_of(r: &HRow) -> e::FileResult { e::FileResult { path: s(&r.path), action: eaction(r.action), outcome: eoutcome(r.outcome), reason: os(&r.reason) } }
-    fn row_back(r: &e::FileResult) -> HRow { HRow { path: r.path.as_str().to_string(), action: eaction_code(&r.action), outcome: eoutcome_code(&r.outcome), reason: back(&r.reason) } }
-    pub fn rows(v: &[HRow]) -> Rows { owned(v, row_of) }
-    pub fn rows_back(v: &Rows) -> Vec<HRow> { v.as_slice().iter().map(row_back).collect() }
-    pub fn gots(v: &[HGot]) -> Gots { owned(v, |g| e::Got { path: s(&g.path), trashed: g.trashed, unknown: g.unknown, reason: os(&g.reason) }) }
-    pub fn marks(v: &[HMark]) -> Marks { owned(v, |x| e::Mark { id: s(&x.id), kind: ekind(x.kind), stage: estage(x.stage), target_turn: os(&x.target) }) }
-    pub fn bools(v: &[bool]) -> Bools { owned(v, |b| *b) }
-    pub fn reuse_ok(a: &str, ka: u8, b: &str, kb: u8) -> bool { m::reuse_ok(a, kind(ka), b, kind(kb)) }
-    pub fn plan_gate(ok: bool, hash: &str, plan: &str) -> u8 { match m::plan_gate(ok, hash, plan) { m::PlanGate::Refused => 0, m::PlanGate::Changed => 1, m::PlanGate::Go => 2 } }
-    pub fn run_work(i: &Items, kept: bool, ov: &Vec<String>) -> Items { m::run_work(i, kept, ov) }
-    pub fn action_of(i: &Items, k: usize) -> u8 { match m::action_of(&i.as_slice()[k]) { m::Action::Write => 0, m::Action::Trash => 1 } }
-    pub fn pending_rows(i: &Items) -> Rows { m::pending_rows(i) }
-    pub fn rel_outside(rel: &str) -> bool { m::rel_outside(rel) }
-    pub fn outside_skip(path: &str, a: u8) -> HRow { row_back(&m::outside_skip(path, action(a))) }
-    pub fn settle(r: &Rows, rels: &Vec<String>, g: &Gots, ch: &Vec<String>, t: bool) -> Rows { m::settle(r, rels, g, ch, t) }
-    pub fn late(r: &Rows, rels: &Vec<String>, g: &Gots) -> LateOut { m::late(r, rels, g) }
-    pub fn late_back(l: LateOut) -> (Vec<HRow>, bool, bool, Vec<String>) {
-        (rows_back(&l.results), l.moved, l.touched, l.confirmed.as_slice().iter().map(|p| p.as_str().to_string()).collect())
-    }
-    pub fn late_paths(old: &Vec<String>, conf: &Vec<String>, del: &Bools) -> Vec<String> { m::late_paths(old, conf, del) }
-    pub fn view_counts(r: &Rows) -> [usize; 4] { let c = m::view_counts(r); [c.wrote, c.trashed, c.skipped, c.unknown] }
-    pub fn resolve_marks(mk: &Marks, st: u8, undo: &Option<String>, k: u8, target: &Option<String>, op: &str) -> Res { m::resolve_marks(mk, stage(st), undo, kind(k), target, op) }
-    pub fn res_back(r: &Res) -> Vec<u8> { r.as_slice().iter().map(|x| match x { e::Resolve::Keep => 0, e::Resolve::Undone => 1, e::Resolve::Redone => 2 }).collect() }
-    pub fn find_mark(mk: &Marks, op: &str) -> Option<usize> { opt(m::find_mark(mk, op)) }
-    pub fn after_turn(t: &Vec<String>, b: &Option<String>) -> Option<usize> { opt(m::after_turn(t, b)) }
-    pub fn mark_title(t: &str) -> &str { m::mark_title(t) }
-    pub fn keep_marks(mk: Marks) -> Marks { m::keep_marks(mk) }
-    pub fn marks_len(mk: &Marks) -> usize { mk.len() }
-    pub fn recover_stage(x: u8) -> u8 { stage_code(m::recover_stage(stage(x))) }
-    flows!();
-}
 
 // ---------------------------------------------------------------- perf cells (smoke): each cell times one port entry on lane values built outside the loop
 fn cell_items(n: usize) -> (Vec<HItem>, Vec<String>) {

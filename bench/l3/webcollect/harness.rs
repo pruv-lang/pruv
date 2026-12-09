@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
 // Host records (what the Lair caller has after webKey / webHost of each url). Each lane turns them into its own records
-// once, outside the timed runs: hand Rust and rs/rust take the same Vec / Option<String> records (hand as slices),
-// rs/llvm takes owned ABI records (pruv_elements).
+// once, outside the timed runs. Both generated lanes use the same record types.
 #[derive(Clone)]
 pub struct HRes { url: String, key: Option<String>, host: Option<String>, title: Option<String>, snippet: Option<String> }
 #[derive(Clone)]
@@ -24,7 +23,6 @@ pub struct HSrc { key: Option<String>, alias: Vec<String> }
 
 const STATUS: [&str; 4] = ["ok", "empty", "failed", "unknown"];
 
-#[cfg(not(lane_llvm))]
 mod ty {
     use super::*;
     use super::sol::{Act, Ev, Open, Res, Src, St, Web};
@@ -64,54 +62,6 @@ mod ty {
     }
 }
 
-#[cfg(lane_llvm)]
-mod ty {
-    use super::*;
-    use super::sol::pruv_elements::{Act, Ev, Open, PruvOption, Res, Src, St, Web};
-    use super::sol::pruv_owned::{PruvElement, PruvOwned, PruvText};
-    pub type E = PruvOwned<Ev>;
-    pub type S = PruvOwned<Src>;
-    pub type W = Web;
-    fn owned<T: PruvElement>(xs: impl ExactSizeIterator<Item = T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(xs.len());
-        for x in xs { out.push(x); }
-        out
-    }
-    fn text(s: &str) -> PruvText { PruvText::from(s) }
-    fn otext(o: &Option<String>) -> PruvOption<PruvText> { match o { Some(s) => PruvOption::Some(text(s)), None => PruvOption::None } }
-    fn st(n: usize) -> St { [St::Done, St::Empty, St::Failed, St::Unknown][n] }
-    fn st_name(s: St) -> &'static str { STATUS[s as usize] }
-    pub fn prep_e(events: &[HEv]) -> E {
-        owned(events.iter().map(|e| Ev {
-            item_id: text(&e.item_id), act: [Act::Search, Act::Open, Act::Find][e.act], query: otext(&e.query), url: otext(&e.url),
-            url_key: otext(&e.url_key), url_host: otext(&e.url_host), final_url: otext(&e.final_url), final_key: otext(&e.final_key),
-            results: owned(e.results.iter().map(|r| Res { url: text(&r.url), key: otext(&r.key), host: otext(&r.host), title: otext(&r.title), snippet: otext(&r.snippet) })),
-            status: st(e.status), code: match e.code { Some(c) => PruvOption::Some(c), None => PruvOption::None }, error: otext(&e.error),
-        }))
-    }
-    pub fn prep_s(sources: &[HSrc]) -> S { owned(sources.iter().map(|s| Src { key: otext(&s.key), alias: owned(s.alias.iter().map(|a| text(a))) })) }
-    pub fn collect(e: &E, sites: &Vec<String>) -> W { sol::collect_web_records(e, sites) }
-    pub fn find(s: &S, key: &str) -> Option<usize> { match sol::find_source_by_key(s, key) { PruvOption::Some(i) => Some(i), PruvOption::None => None } }
-    fn opt(o: &PruvOption<PruvText>) -> String { match o { PruvOption::Some(t) => hex(t.as_str()), PruvOption::None => "~".to_string() } }
-    fn has(o: &PruvOption<PruvText>) -> usize { match o { PruvOption::Some(t) => t.len(), PruvOption::None => 0 } }
-    pub fn show(w: &W) -> String {
-        let searches: Vec<String> = w.searches.as_slice().iter().map(|s| format!("{}:{}:{}:{}", s.i, hex(s.q.as_str()), st_name(s.status), opt(&s.error))).collect();
-        let sources: Vec<String> = w.sources.as_slice().iter().map(|s| {
-            let from: Vec<String> = s.from.as_slice().iter().map(|f| f.to_string()).collect();
-            let open = match s.open { PruvOption::Some(Open::Done) => "ok", PruvOption::Some(Open::Failed) => "failed", PruvOption::Some(Open::Unknown) => "unknown", PruvOption::None => "~" };
-            let code = match s.code { PruvOption::Some(c) => c.to_string(), PruvOption::None => "~".to_string() };
-            let alias: Vec<String> = s.alias.as_slice().iter().map(|a| hex(a.url.as_str())).collect();
-            format!("{}:{}:{}:{}:{}:{}:{}:{}:{}:{}:{}", s.n, hex(s.url.as_str()), hex(s.host.as_str()), opt(&s.title), opt(&s.snippet),
-                if from.is_empty() { "-".to_string() } else { from.join(".") }, open, code, opt(&s.error),
-                if alias.is_empty() { "-".to_string() } else { alias.join(".") }, s.out_of_scope as u8)
-        }).collect();
-        format!("S={};R={};T={}", if searches.is_empty() { "-".to_string() } else { searches.join(",") },
-            if sources.is_empty() { "-".to_string() } else { sources.join(",") }, w.trimmed as u8)
-    }
-    pub fn size(w: &W) -> usize {
-        w.searches.len() * 7 + w.sources.as_slice().iter().map(|s| s.n + s.from.len() + s.alias.len() * 3 + has(&s.title) + s.out_of_scope as usize).sum::<usize>() + w.trimmed as usize
-    }
-}
 
 struct Tokens<'a>(std::str::SplitWhitespace<'a>);
 impl Tokens<'_> {

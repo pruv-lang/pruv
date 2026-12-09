@@ -19,9 +19,7 @@ pub struct ExtD {
     pub origin: Option<String>, pub at: Option<String>,
 }
 
-// hand: slices of crate records; rs/rust: the crate records behind `&Vec`; rs/llvm: pruv_elements records in PruvOwned,
-// Bases with owned ABI text. Draft / ExtDraft come back as plain Rust records on every lane.
-#[cfg(not(lane_llvm))]
+// Hand takes slices. Both Pruv back ends use record vectors.
 mod ty {
     use super::{sol, ExtD, LinkD};
     pub type Links = Vec<sol::Link>;
@@ -37,43 +35,6 @@ mod ty {
     pub fn bases(default_branch: &str, wanted: &str, on_remote: bool) -> (Vec<String>, String) {
         let b = sol::base_candidates(default_branch, wanted, on_remote);
         (b.base_branches, b.default_base)
-    }
-    pub fn bases_len(default_branch: &str, wanted: &str, on_remote: bool) -> usize {
-        let b = sol::base_candidates(default_branch, wanted, on_remote);
-        b.base_branches.len() + b.default_base.len()
-    }
-    pub fn draft(links: &Links, host: &str, base_repo: &str) -> Option<sol::Draft> { sol::draft_issue(links, host, base_repo) }
-    pub fn ext(links: &Exts) -> Option<sol::ExtDraft> { sol::draft_ext_issue(links) }
-    pub fn linear(s: &sol::Source) -> bool { matches!(s, sol::Source::Linear) }
-}
-#[cfg(lane_llvm)]
-mod ty {
-    use super::{sol, ExtD, LinkD};
-    use sol::pruv_elements::{self as e, PruvOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    pub type Links = PruvOwned<e::Link>;
-    pub type Exts = PruvOwned<e::ExtLink>;
-    fn opt(s: &Option<String>) -> PruvOption<PruvText> { match s { Some(v) => PruvOption::Some(PruvOwned::from_str(v)), None => PruvOption::None } }
-    pub fn links(list: &[LinkD]) -> Links {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for l in list {
-            out.push(e::Link { host: opt(&l.host), repo: opt(&l.repo),
-                number: match l.number { Some(n) => PruvOption::Some(n), None => PruvOption::None }, title: opt(&l.title), url: opt(&l.url) });
-        }
-        out
-    }
-    pub fn exts(list: &[ExtD]) -> Exts {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for l in list {
-            out.push(e::ExtLink { source: opt(&l.source), key: opt(&l.key), title: opt(&l.title), url: opt(&l.url),
-                origin: opt(&l.origin), at: opt(&l.at) });
-        }
-        out
-    }
-    pub fn needs(default_branch: &str, wanted: &str) -> bool { sol::needs_remote_check(default_branch, wanted) }
-    pub fn bases(default_branch: &str, wanted: &str, on_remote: bool) -> (Vec<String>, String) {
-        let b = sol::base_candidates(default_branch, wanted, on_remote);
-        (b.base_branches.as_slice().iter().map(|t| t.as_str().to_string()).collect(), b.default_base.as_str().to_string())
     }
     pub fn bases_len(default_branch: &str, wanted: &str, on_remote: bool) -> usize {
         let b = sol::base_candidates(default_branch, wanted, on_remote);

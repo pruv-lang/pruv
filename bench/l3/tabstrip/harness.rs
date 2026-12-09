@@ -72,22 +72,6 @@ mod regular {
     pub fn optional(value: Option<String>) -> Option<String> { value }
     pub fn tabs<T>(values: Vec<T>) -> Vec<T> { values }
 }
-#[cfg(llvm)]
-mod abi {
-    use super::sol::{pruv_elements::{PruvOption, Tab}, pruv_owned::{PruvOwned, PruvText}};
-    pub fn text(value: String) -> PruvText { PruvOwned::from_str(&value) }
-    pub fn optional(value: Option<String>) -> PruvOption<PruvText> {
-        match value {
-            Some(value) => PruvOption::Some(text(value)),
-            None => PruvOption::None,
-        }
-    }
-    pub fn tabs(values: Vec<Tab>) -> PruvOwned<Tab> {
-        let mut out = PruvOwned::with_capacity(values.len());
-        for value in values { out.push(value); }
-        out
-    }
-}
 
 macro_rules! lane {
     ($module:ident, $api:ident, $types:ident, $storage:ident, $active:ident, $who:ident, $rows:ident, $bytes:ident) => {
@@ -224,21 +208,13 @@ macro_rules! lane {
     }
 }
 macro_rules! borrow { ($value:ident) => { &$value }; }
-#[cfg(not(llvm))]
 macro_rules! value { ($value:ident) => { $value }; }
 macro_rules! deref { ($value:ident) => { $value.as_deref() }; }
 macro_rules! slice { ($value:ident) => { $value.as_slice() }; }
 macro_rules! native_bytes { ($value:expr) => { ($value).as_bytes() }; }
-#[cfg(llvm)]
-macro_rules! abi_bytes { ($value:expr) => { ($value).as_slice() }; }
 
 lane!(hand_lane, hand, hand, regular, deref, borrow, slice, native_bytes);
-#[cfg(not(llvm))]
 lane!(pruv_lane, sol, sol, regular, borrow, value, slice, native_bytes);
-#[cfg(llvm)]
-use sol::pruv_elements as elements;
-#[cfg(llvm)]
-lane!(pruv_lane, sol, elements, abi, borrow, borrow, slice, abi_bytes);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

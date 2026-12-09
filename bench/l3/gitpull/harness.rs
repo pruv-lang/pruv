@@ -226,29 +226,8 @@ macro_rules! adapter_rs {
 }
 
 adapter_rs!(ad_hand, hand);
-#[cfg(not(llvm))]
 adapter_rs!(ad_sol, sol);
 
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol as m;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-
-    pub struct In { pub entries: PruvOwned<e::Entry> }
-    fn s(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    pub fn prep(case: &Case) -> In {
-        let list = case_entries(case);
-        let mut entries = PruvOwned::with_capacity(list.len().max(1));
-        for x in list { entries.push(e::Entry { stage: x.stage, mode: s(&x.mode), sha: s(&x.sha) }); }
-        In { entries }
-    }
-    fn opt<T>(v: O<T>) -> Option<T> { match v { O::Some(x) => Some(x), O::None => None } }
-    fail_code!(m);
-    flows!(m, In, code, opt, opt);
-}
 
 // ---------------------------------------------------------------- perf cells (smoke): each cell is one host flow where the named entry dominates
 fn hash(i: usize) -> String { let a = (i as u64).wrapping_mul(0x9e3779b97f4a7c15); format!("{a:016x}{:016x}{:08x}", a.rotate_left(17), (a >> 7) as u32) }

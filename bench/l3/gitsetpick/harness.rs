@@ -177,82 +177,8 @@ macro_rules! native_lane {
     };
 }
 native_lane!(HandLane, hand);
-#[cfg(not(llvm))]
 native_lane!(SolLane, sol);
 
-#[cfg(llvm)]
-struct SolLane;
-#[cfg(llvm)]
-mod llvm_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn lx(c: hand::LinuxCmd) -> sol::LinuxCmd { conv!(c, hand, sol, LinuxCmd, Apt, Dnf, Pacman, Zypper) }
-    impl Lane for SolLane {
-        type Oks = PruvOwned<bool>; type Accts = PruvOwned<pe::AccountIn>;
-        fn oks(v: &[bool]) -> Self::Oks { PruvOwned::from_slice(v) }
-        fn accts(a: &[hand::AccountIn]) -> Self::Accts {
-            let mut o = PruvOwned::with_capacity(a.len());
-            for x in a { o.push(pe::AccountIn { login: PruvOwned::from_str(&x.login), active: x.active, token_source: PruvOwned::from_str(&x.token_source) }); }
-            o
-        }
-        fn config_value(code: i64, out: &str) -> Option<String> { sol::config_value(code, out) }
-        fn helper(v: &str) -> hand::Helper { conv!(sol::helper_kind(v), sol, hand, Helper, Osxkeychain, Manager, Libsecret, Store, Cache, Wincred, Other) }
-        fn https(code: i64, out: &str) -> hand::HttpsOut {
-            let r = sol::https_helpers(code, out);
-            hand::HttpsOut { helper: r.helper.map(|h| conv!(h, sol, hand, Helper, Osxkeychain, Manager, Libsecret, Store, Cache, Wincred, Other)), plaintext: r.plaintext }
-        }
-        fn ssh(found: bool, ok: bool, code: i64, out: &str) -> hand::SshOut {
-            let r = sol::ssh_state(found, ok, code, out);
-            hand::SshOut { agent: conv!(r.agent, pe, hand, Agent, Unknown, Keys, Empty, NoAgent), keys: r.keys as usize }
-        }
-        fn git_version(code: i64, out: &str) -> Option<String> { sol::git_version(code, out) }
-        fn author(nc: i64, no: &str, ec: i64, eo: &str) -> Option<hand::AuthorLocal> {
-            sol::author_local(nc, no, ec, eo).map(|a| hand::AuthorLocal { local_name: a.local_name, local_email: a.local_email })
-        }
-        fn host(raw: &str) -> Option<String> { sol::remote_host(raw) }
-        fn service(host: &str, gh: &Vec<String>) -> hand::Service { conv!(sol::service_of(host, gh), sol, hand, Service, Github, Gitlab, Bitbucket, Azure, GithubEnterprise, Other) }
-        fn counts(outs: &Vec<String>, ok: &Self::Oks) -> Vec<hand::HostCount> {
-            sol::remote_counts(outs, ok).as_slice().iter().map(|c| hand::HostCount { host: own(&c.host), count: c.count as usize }).collect()
-        }
-        fn gh(kind: hand::AuthKind, has: bool, ok: bool, a: &Self::Accts) -> hand::GhHost {
-            let r = sol::gh_host_state(conv!(kind, hand, sol, AuthKind, Fine, Missing, Old, Error), has, ok, a);
-            hand::GhHost {
-                state: conv!(r.state, pe, hand, GhState, Absent, Error, Login, Fine),
-                accounts: r.accounts.as_slice().iter().map(|x| hand::GhAccount { user: own(&x.user), active: x.active, source: conv!(x.source, pe, hand, Source, Env, Gh), plaintext: x.plaintext }).collect(),
-            }
-        }
-        fn is_gh(v: &str) -> bool { sol::is_gh_helper(v) }
-        fn transport(u: &str) -> hand::Transport { conv!(sol::transport_of(u), sol, hand, Transport, Https, Ssh) }
-        fn pick(outs: &Vec<String>, ok: &Self::Oks, host: &str) -> Option<hand::Pick> {
-            sol::pick_remote(outs, ok, host).map(|x| hand::Pick { folder_at: x.folder_at as usize, remote: x.remote, url: x.url })
-        }
-        fn classify(code: i64, err: &str, t: bool, o: bool) -> hand::Check {
-            conv!(sol::classify_check(code, err, t, o), sol, hand, Check, Fine, Timeout, HostkeyChanged, Hostkey, Auth, Network, Missing, Error)
-        }
-        fn linux(os: &str) -> Option<hand::LinuxCmd> { sol::linux_git_command(os).map(|c| conv!(c, sol, hand, LinuxCmd, Apt, Dnf, Pacman, Zypper)) }
-        fn install(p: hand::Platform, t: hand::Tool, brew: bool, winget: bool, linux: Option<hand::LinuxCmd>) -> hand::InstallPlan {
-            let r = sol::install_plan(conv!(p, hand, sol, Platform, Darwin, Win32, Linux), conv!(t, hand, sol, Tool, Git, Gh), brew, winget, linux.map(lx));
-            hand::InstallPlan { kind: conv!(r.kind, pe, hand, PlanKind, Xcode, Terminal, Page), text: own(&r.text) }
-        }
-        fn same(a: &Vec<String>, b: &Vec<String>) -> bool { sol::same_list(a, b) }
-        fn agent_keys(out: &str) -> Vec<String> { sol::agent_keys(out) }
-        fn pub_ok(name: &str) -> bool { sol::pub_name_ok(name) }
-        fn pubkey(is_file: bool, size: u64, text: &str) -> Option<String> { sol::public_key_line(is_file, size, text) }
-        fn p_https(out: &str) -> usize { let r = sol::https_helpers(0, out); r.plaintext as usize + r.helper.is_some() as usize * 2 }
-        fn p_counts(outs: &Vec<String>, ok: &Self::Oks) -> usize { sol::remote_counts(outs, ok).as_slice().iter().map(|c| c.host.len() + c.count as usize).sum() }
-        fn p_service(host: &str, gh: &Vec<String>) -> usize { sol::service_of(host, gh) as usize }
-        fn p_pick(outs: &Vec<String>, ok: &Self::Oks, host: &str) -> usize { sol::pick_remote(outs, ok, host).map_or(0, |x| x.folder_at as usize + x.url.len()) }
-        fn p_classify(err: &str) -> usize { sol::classify_check(128, err, false, false) as usize }
-        fn p_agent(out: &str) -> usize { sol::agent_keys(out).len() }
-        fn p_linux(os: &str) -> usize { sol::linux_git_command(os).map_or(9, |c| c as usize) }
-        fn p_install(git: bool) -> usize {
-            sol::install_plan(sol::Platform::Win32, if git { sol::Tool::Git } else { sol::Tool::Gh }, false, true, None).text.len()
-        }
-        fn p_pubkey(text: &str) -> usize { sol::public_key_line(true, text.len() as u64, text).map_or(0, |k| k.len()) }
-        fn p_gh(a: &Self::Accts) -> usize { sol::gh_host_state(sol::AuthKind::Fine, true, true, a).accounts.as_slice().iter().map(|x| x.plaintext as usize + x.user.len()).sum() }
-    }
-}
 
 macro_rules! run {
     ($n:expr, $body:expr) => {{ let (v, t, a, pk) = measure($n, || $body); (v.to_string(), t, a, pk) }};

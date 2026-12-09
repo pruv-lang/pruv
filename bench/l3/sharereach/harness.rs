@@ -83,10 +83,7 @@ fn main() {
         for line in std::fs::read_to_string(&args[2]).unwrap().lines() {
             let fields: Vec<_> = line.split('\t').collect();
             let hand = evaluate!(hand, hand::FirstLine, as_bytes, &fields);
-            #[cfg(not(llvm))]
             let pruv = evaluate!(sol, sol::FirstLine, as_bytes, &fields);
-            #[cfg(llvm)]
-            let pruv = evaluate!(sol, sol::pruv_elements::FirstLine, as_slice, &fields);
             println!("{hand}|{pruv}");
         }
     } else {

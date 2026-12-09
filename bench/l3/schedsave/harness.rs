@@ -169,8 +169,7 @@ fn encode(value: &str) -> String {
 }
 
 // ---------------------------------------------------------------- lane adapters
-// `$r` holds the record types a lane takes, `$m` its functions (the same module except on rs/llvm, whose records are the
-// pruv_elements ABI types). t / ot / oe build a lane's text, optional text and optional value.
+// t / ot / oe build a lane's text, optional text and optional values.
 macro_rules! records {
     ($r:path, $e:path) => {
         use $r as r;
@@ -295,7 +294,6 @@ mod ad_hand {
     perf_entries!();
 }
 
-#[cfg(not(llvm))]
 mod ad_sol {
     use super::*;
     fn t(x: &str) -> String { x.to_string() }
@@ -303,25 +301,6 @@ mod ad_sol {
     fn oe<T>(x: Option<T>) -> Option<T> { x }
     fn view<T>(v: &Vec<T>) -> &[T] { v }
     records!(super::sol, super::sol);
-    pub fn run_tasks(ts: &[r::Task]) -> Vec<String> {
-        let mut out: Vec<String> = Vec::with_capacity(ts.len() * 2);
-        for x in ts { out = sol::task_lines(out, x); }
-        out
-    }
-    flows!(super::sol);
-    perf_entries!();
-}
-
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    fn t(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn ot(x: &Option<String>) -> O<PruvText> { match x { Some(v) => O::Some(t(v)), None => O::None } }
-    fn oe<T>(x: Option<T>) -> O<T> { match x { Some(v) => O::Some(v), None => O::None } }
-    fn view<T>(v: &PruvOwned<T>) -> &[T] { v.as_slice() }
-    records!(super::sol::pruv_elements, super::sol::pruv_elements);
     pub fn run_tasks(ts: &[r::Task]) -> Vec<String> {
         let mut out: Vec<String> = Vec::with_capacity(ts.len() * 2);
         for x in ts { out = sol::task_lines(out, x); }

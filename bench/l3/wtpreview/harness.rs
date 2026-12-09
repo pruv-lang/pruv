@@ -65,38 +65,18 @@ mod native {
     pub fn texts(s: Vec<String>) -> Vec<String> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::pruv_owned::{PruvOwned, PruvElement, PruvText};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn texts(s: Vec<String>) -> PruvOwned<PruvText> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for t in s { out.push(PruvOwned::from_str(&t)); }
-        out
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-}
-#[cfg(not(llvm))]
 use native as abi;
 
 
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }
-#[cfg(llvm)]
+#[cfg(all(llvm))]
 impl Txt for crate::sol::pruv_owned::PruvText {
     fn txt(&self) -> String { String::from_utf8_lossy(self.as_slice()).into_owned() }
 }
 fn texts<T: Txt>(v: &[T]) -> Vec<String> { v.iter().map(|t| t.txt()).collect() }
 
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
 macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 
 fn b01(b: bool) -> &'static str { if b { "1" } else { "0" } }
@@ -206,15 +186,9 @@ macro_rules! lane {
         }
     }
 }
-#[cfg(not(llvm))]
-macro_rules! disc_gate { ($api:ident, $g:expr) => { $g as usize }; }
-#[cfg(llvm)]
 macro_rules! disc_gate { ($api:ident, $g:expr) => { $g as usize }; }
 lane!(hand_case, hand, crate::hand, native, disc_native);
-#[cfg(not(llvm))]
 lane!(sol_case, sol, crate::sol, abi, disc_abi);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi, disc_abi);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

@@ -29,29 +29,11 @@ fn hex(text: &str) -> String {
     out
 }
 
-#[cfg(llvm)]
-mod abi {
-    use super::port::{self, pruv_elements as e, pruv_owned::{PruvOwned, PruvText}};
-    fn string(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-    fn optional(s: &Option<String>) -> e::PruvOption<PruvText> {
-        match s { Some(s) => e::PruvOption::Some(string(s)), None => e::PruvOption::None }
-    }
-    pub fn runs(rows: Vec<port::Run>) -> PruvOwned<e::Run> {
-        let mut out = PruvOwned::with_capacity(rows.len()); for r in rows { out.push(e::Run { key: string(&r.key), waiting: r.waiting }); } out
-    }
-    pub fn verify(rows: Vec<port::Verify>) -> PruvOwned<e::Verify> {
-        let mut out = PruvOwned::with_capacity(rows.len()); for r in rows { out.push(e::Verify { label: string(&r.label), status: optional(&r.status) }); } out
-    }
-    pub fn targets(t: port::Targets) -> e::Targets {
-        e::Targets { present: t.present, confirmed: t.confirmed, candidate: t.candidate, unknown: t.unknown, note: optional(&t.note) }
-    }
-}
 mod identity {
     pub fn runs<T>(value: T) -> T { value }
     pub fn verify<T>(value: T) -> T { value }
     pub fn targets<T>(value: T) -> T { value }
 }
-#[cfg(not(llvm))]
 use identity as abi;
 
 macro_rules! lane {
@@ -155,7 +137,6 @@ macro_rules! lane {
                     "close" => {
                         let end = match w.word() { "quiet" => End::Quiet, "user-end" => End::UserEnd, "user-message" => End::UserMessage, x => panic!("{x}") };
                         let c = close(end, w.number());
-                        // LLVM's ABI enums for this record do not implement Debug.
                         format!("{} {} {}", c.state as i64, c.how as i64, c.at)
                     }
                     "note" => {

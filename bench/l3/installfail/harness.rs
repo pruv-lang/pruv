@@ -11,8 +11,7 @@ use std::time::Instant;
 
 use sol::{End, Kind, Manual, Phase, Why};
 
-// hand: slices and Option<&str>; rs/rust: the crate records behind `&Vec` / `&Option<String>`; rs/llvm: pruv_elements
-// records (PruvText, PruvOption) and PruvOwned<Pair>. Each lane's `ty` turns neutral data into its records before timing.
+// Each lane prepares its records before timing.
 #[cfg(lane_hand)]
 mod ty {
     use super::sol::{self, End, Kind, Why};
@@ -20,7 +19,6 @@ mod ty {
     pub type EndedT = sol::Ended;
     pub type OutT = sol::InstallOut;
     pub type Pairs = Vec<sol::Pair>;
-    pub type Text = String;
     pub fn detail(kind: Kind, tail: &str, raws: &Vec<String>, fallback: &Option<String>, manual: &str) -> DetailT {
         sol::detail_of(kind, tail, raws, fallback.as_deref(), manual)
     }
@@ -33,16 +31,14 @@ mod ty {
     pub fn pairs(list: &[(String, String)]) -> Pairs { list.iter().map(|(k, v)| sol::Pair { key: k.clone(), value: v.clone() }).collect() }
     pub fn pair_list(p: &Pairs) -> Vec<(&str, &str)> { p.iter().map(|x| (x.key.as_str(), x.value.as_str())).collect() }
     pub fn pair_count(p: &Pairs) -> usize { p.len() }
-    pub fn text_str(p: &Text) -> &str { p }
 }
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::sol::{self, End, Kind, Why};
     pub type DetailT = sol::Detail;
     pub type EndedT = sol::Ended;
     pub type OutT = sol::InstallOut;
     pub type Pairs = Vec<sol::Pair>;
-    pub type Text = String;
     pub fn detail(kind: Kind, tail: &str, raws: &Vec<String>, fallback: &Option<String>, manual: &str) -> DetailT {
         sol::detail_of(kind, tail, raws, fallback, manual)
     }
@@ -55,48 +51,6 @@ mod ty {
     pub fn pairs(list: &[(String, String)]) -> Pairs { list.iter().map(|(k, v)| sol::Pair { key: k.clone(), value: v.clone() }).collect() }
     pub fn pair_list(p: &Pairs) -> Vec<(&str, &str)> { p.iter().map(|x| (x.key.as_str(), x.value.as_str())).collect() }
     pub fn pair_count(p: &Pairs) -> usize { p.len() }
-    pub fn text_str(p: &Text) -> &str { p }
-}
-#[cfg(lane_llvm)]
-mod ty {
-    use super::sol::{self, End, Kind, Why};
-    use sol::pruv_elements::{self as e, PruvOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    pub type DetailT = e::Detail;
-    pub type EndedT = e::Ended;
-    pub type OutT = e::InstallOut;
-    pub type Pairs = PruvOwned<e::Pair>;
-    pub type Text = PruvText;
-    fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    pub fn detail(kind: Kind, tail: &str, raws: &Vec<String>, fallback: &Option<String>, manual: &str) -> DetailT {
-        sol::detail_of(kind, tail, raws, fallback, manual)
-    }
-    pub fn detail_parts(d: &DetailT) -> (&str, usize, &str, Option<&str>) {
-        let key = match d.key { e::Key::Plain => 0, e::Key::Cancel => 1, e::Key::CancelPolicy => 2, e::Key::Execute => 3,
-            e::Key::ExecutePolicy => 4, e::Key::Timeout => 5, e::Key::TimeoutPolicy => 6, e::Key::DownloadCurl => 7,
-            e::Key::DownloadCurlPolicy => 8, e::Key::Download => 9, e::Key::DownloadPolicy => 10 };
-        let command = match &d.command { PruvOption::Some(c) => Some(c.as_str()), PruvOption::None => None };
-        (d.detail.as_str(), key, d.lines.as_str(), command)
-    }
-    pub fn classify(ok: bool, kind: Kind, raw: &Option<String>, tail: &str, detail: &str) -> Why {
-        sol::classify_update(ok, kind, raw, tail, detail)
-    }
-    pub fn ended(why: End, code: Option<i64>, tail: &str) -> EndedT {
-        let why = match why { End::Fine => e::End::Fine, End::Cancel => e::End::Cancel, End::Timeout => e::End::Timeout, End::Error => e::End::Error };
-        e::Ended { why, code: match code { Some(c) => PruvOption::Some(c), None => PruvOption::None }, tail: text(tail) }
-    }
-    pub fn out_parts(o: &OutT) -> (bool, usize, &str, &str, bool) {
-        let kind = match o.kind { e::Kind::Fine => 0, e::Kind::Download => 1, e::Kind::Execute => 2, e::Kind::Timeout => 3, e::Kind::Cancel => 4 };
-        (o.ok, kind, o.detail.as_str(), o.lines.as_str(), o.raw)
-    }
-    pub fn pairs(list: &[(String, String)]) -> Pairs {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for (k, v) in list { out.push(e::Pair { key: text(k), value: text(v) }); }
-        out
-    }
-    pub fn pair_list(p: &Pairs) -> Vec<(&str, &str)> { p.as_slice().iter().map(|x| (x.key.as_str(), x.value.as_str())).collect() }
-    pub fn pair_count(p: &Pairs) -> usize { p.len() }
-    pub fn text_str(p: &Text) -> &str { p.as_str() }
 }
 use ty::*;
 
@@ -154,7 +108,7 @@ fn case(line: &str) -> String {
         }
         "S" => {
             let tail = t_.text();
-            hex(text_str(&sol::snap_tail(&tail, t_.flag())))
+            hex(sol::snap_tail(&tail, t_.flag()).as_str())
         }
         "D" => {
             let kind = kind_of(t_.number());
@@ -172,7 +126,7 @@ fn case(line: &str) -> String {
             let raws: Vec<String> = (0..n).map(|_| t_.text()).collect();
             format!("{} {}", sol::policy_hit(&raws) as u8, sol::exec_policy_hit(&raws) as u8)
         }
-        "Q" => hex(text_str(&sol::quote_win_arg(&t_.text()))),
+        "Q" => hex(sol::quote_win_arg(&t_.text()).as_str()),
         "F" => {
             let v: Vec<u64> = (0..6).map(|_| t_.token().parse().unwrap()).collect();
             sol::file_replaced(v[0], v[1], v[2], v[3], v[4], v[5]).to_string()
@@ -323,7 +277,7 @@ fn smoke(rounds: usize) {
     }).collect();
     cell("quote_win_arg M", rounds, || {
         let mut sum = 0usize;
-        for i in 0..100_000usize { sum += text_str(&black_box(sol::quote_win_arg(black_box(&args[i % 1024])))).len(); }
+        for i in 0..100_000usize { sum += black_box(sol::quote_win_arg(black_box(&args[i % 1024]))).len(); }
         sum
     });
     // classify_update M: 10000 calls x 10 results of 8 KB.

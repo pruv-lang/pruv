@@ -11,8 +11,7 @@ use std::time::Instant;
 
 const SEP: char = '\u{1f}';
 
-// Neutral (test-side) shapes of the entry inputs. Packets live here only: script lines, the u8 codes of the enums and the
-// string conversion of the llvm owned buffers.
+// Test inputs hold script lines and enum codes for conversion before timing.
 #[derive(Clone)]
 struct Item {
     completed: bool,
@@ -140,7 +139,6 @@ impl Lane for Hand {
 
 struct Sol;
 
-#[cfg(not(pruv_llvm))]
 mod lane {
     use super::*;
     pub type C = sol::Cache;
@@ -177,10 +175,18 @@ mod lane {
         items.iter().map(facts).collect()
     }
     pub fn auto_read(items: &Items) -> Vec<usize> {
-        sol::auto_read(items)
+        let out = sol::auto_read(items);
+        #[cfg(not(pruv_llvm))]
+        { out }
+        #[cfg(pruv_llvm)]
+        { out.as_slice().to_vec() }
     }
     pub fn display(text: &str) -> String {
-        sol::display_target(text)
+        let out = sol::display_target(text);
+        #[cfg(not(pruv_llvm))]
+        { out }
+        #[cfg(pruv_llvm)]
+        { out.into_string() }
     }
     pub fn acts(acts: &[Act]) -> Acts {
         acts.iter()
@@ -207,91 +213,6 @@ mod lane {
     pub fn group(acts: &Acts) -> Runs {
         let o = sol::group_activity(acts);
         (o.rows.iter().map(|r| (r.at, r.n)).collect(), o.counts, o.failed)
-    }
-    pub fn group_sum(acts: &Acts) -> u64 {
-        let o = sol::group_activity(acts);
-        o.rows.len() as u64 + u64::from(o.failed)
-    }
-}
-
-#[cfg(pruv_llvm)]
-mod lane {
-    use super::*;
-    use sol::pruv_elements as el;
-    use sol::pruv_owned::PruvOwned;
-    pub type C = el::Cache;
-    pub type Items = PruvOwned<el::DelegFacts>;
-    pub type Acts = PruvOwned<el::ActFacts>;
-    pub fn empty() -> C {
-        el::Cache { rows: PruvOwned::with_capacity(0), chars: 0 }
-    }
-    pub fn put(c: C, key: &str, chars: u32) -> (C, Vec<String>) {
-        let o = sol::cache_put(c, key, chars);
-        let evicted = o.evicted.as_slice().iter().map(|k| String::from_utf8(k.as_slice().to_vec()).unwrap()).collect();
-        (el::Cache { rows: o.rows, chars: o.chars }, evicted)
-    }
-    pub fn get(c: C, key: &str) -> (C, bool) {
-        let o = sol::cache_get(c, key);
-        (el::Cache { rows: o.rows, chars: o.chars }, o.hit)
-    }
-    pub fn rows(c: &C) -> (Vec<(String, u32)>, u64) {
-        (c.rows.as_slice().iter().map(|r| (String::from_utf8(r.key.as_slice().to_vec()).unwrap(), r.chars)).collect(), c.chars)
-    }
-    fn facts(i: &Item) -> el::DelegFacts {
-        let mode = match i.mode {
-            0 => el::DelegMode::Research,
-            1 => el::DelegMode::Generate,
-            2 => el::DelegMode::Command,
-            3 => el::DelegMode::Write,
-            _ => el::DelegMode::Check,
-        };
-        let at = match i.at {
-            Some(ms) => el::PruvOption::Some(ms),
-            None => el::PruvOption::None,
-        };
-        el::DelegFacts { completed: i.completed, has_result: i.has_result, completed_at_set: i.set, mode, at }
-    }
-    pub fn has_area(i: &Item) -> bool {
-        sol::has_result_area(&facts(i))
-    }
-    pub fn items(items: &[Item]) -> Items {
-        let mut list = PruvOwned::with_capacity(items.len());
-        for i in items {
-            list.push(facts(i));
-        }
-        list
-    }
-    pub fn auto_read(items: &Items) -> Vec<usize> {
-        sol::auto_read(items).as_slice().to_vec()
-    }
-    pub fn display(text: &str) -> String {
-        sol::display_target(text).into_string()
-    }
-    pub fn acts(acts: &[Act]) -> Acts {
-        let mut list = PruvOwned::with_capacity(acts.len());
-        for a in acts {
-            let kind = match a.kind {
-                0 => el::ActKind::Read,
-                1 => el::ActKind::Search,
-                2 => el::ActKind::List,
-                3 => el::ActKind::Command,
-                4 => el::ActKind::Web,
-                5 => el::ActKind::Edit,
-                _ => el::ActKind::Other,
-            };
-            let state = match a.state {
-                0 => el::ActState::Started,
-                1 => el::ActState::Done,
-                2 => el::ActState::Failed,
-                _ => el::ActState::Unknown,
-            };
-            list.push(el::ActFacts { kind, state, target: PruvOwned::from_str(&a.target), has_output: a.out, has_exit: a.exit });
-        }
-        list
-    }
-    pub fn group(acts: &Acts) -> Runs {
-        let o = sol::group_activity(acts);
-        (o.rows.as_slice().iter().map(|r| (r.at, r.n)).collect(), o.counts.as_slice().to_vec(), o.failed)
     }
     pub fn group_sum(acts: &Acts) -> u64 {
         let o = sol::group_activity(acts);
@@ -560,7 +481,7 @@ fn long_texts() -> Vec<String> {
 //   group_activity PRUV_N rows (runs of 4 with the same kind and target, some failed / with output), repeated
 //   is_long       8 texts (short, 1000 / 1199 ASCII, 11 lines, 64 KiB, 66,000 lines, 1000 CJK, 600 emoji), cycled
 fn perf_lane<L: Lane>(cell: &str, rounds: usize) {
-    // PRUV_N = list size (default 5000); rs/llvm may need a smaller list for the owned Vec<record> inputs (GAPS LMAPRV-P1).
+    // PRUV_N = list size (default 5000).
     let n: usize = std::env::var("PRUV_N").ok().map_or(5000, |v| v.parse().unwrap());
     match cell {
         "cache_put" => {

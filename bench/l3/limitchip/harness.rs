@@ -19,21 +19,11 @@ where T::Err: Debug {
 macro_rules! owned {
     (hand, $n:expr, $items:expr) => { $items.collect::<Vec<_>>() };
     (sol, $n:expr, $items:expr) => {{
-        #[cfg(pruv_llvm)]
-        {
-            let mut buffer = sol::pruv_owned::PruvOwned::with_capacity($n);
-            for value in $items {
-                buffer.push(value);
-            }
-            buffer
-        }
-        #[cfg(not(pruv_llvm))]
         $items.collect::<Vec<_>>()
     }};
 }
 
-// The rs/llvm entry records (sol::pruv_elements::*) carry their own enum copies without Debug, and base_status reads
-// its record by reference there: print enum fields by variant index and build the lane's own record.
+// Print enum fields by variant index to use the same labels in every lane.
 const EMPTY: [&str; 5] = ["Present", "Checking", "Failed", "Unknown", "Extra"];
 const LEVEL: [&str; 3] = ["Normal", "Warn", "Danger"];
 const CTX_NEXT: [&str; 5] = ["Cap", "Off", "Over", "OverNoCompact", "Normal"];
@@ -43,18 +33,6 @@ macro_rules! run_facts {
         hand::base_status(hand::RunFacts { status: $status, summarizing: $summarizing, compacting: $compacting, asking: $asking })
     };
     (sol, $status:expr, $summarizing:expr, $compacting:expr, $asking:expr) => {{
-        #[cfg(pruv_llvm)]
-        {
-            use sol::pruv_elements as pe;
-            let status = match $status {
-                sol::SessionStatus::Stopping => pe::SessionStatus::Stopping,
-                sol::SessionStatus::Running => pe::SessionStatus::Running,
-                sol::SessionStatus::WaitingApproval => pe::SessionStatus::WaitingApproval,
-                sol::SessionStatus::Other => pe::SessionStatus::Other,
-            };
-            sol::base_status(&pe::RunFacts { status, summarizing: $summarizing, compacting: $compacting, asking: $asking })
-        }
-        #[cfg(not(pruv_llvm))]
         {
             sol::base_status(sol::RunFacts { status: $status, summarizing: $summarizing, compacting: $compacting, asking: $asking })
         }

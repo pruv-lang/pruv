@@ -61,9 +61,6 @@ fn encode(text: &str) -> String {
     token
 }
 
-#[cfg(policydiff_llvm)]
-use port::pruv_elements as output_types;
-#[cfg(not(policydiff_llvm))]
 use port as output_types;
 
 #[cfg(policydiff_llvm)]
@@ -109,9 +106,9 @@ macro_rules! account_output {
 }
 fn identity(value: String) -> String { value }
 account_output!(hand_account, hand, AccountRef, identity, [Default], [Named]);
-account_output!(port_account, output_types, AccountRef, port_text, [Default], [Named]);
+account_output!(port_account, output_types, AccountRef, identity, [Default], [Named]);
 account_output!(hand_kind, hand, EmptyAccountKind, identity, [Main, Default, ChatDefault], [Rep, Chat]);
-account_output!(port_kind, output_types, EmptyAccountKind, port_text, [Main, Default, ChatDefault], [Rep, Chat]);
+account_output!(port_kind, output_types, EmptyAccountKind, identity, [Main, Default, ChatDefault], [Rep, Chat]);
 
 fn format_ids(ids: impl IntoIterator<Item = impl std::fmt::Debug>) -> String {
     ids.into_iter().map(|id| format!("{id:?}")).collect::<Vec<_>>().join(",")

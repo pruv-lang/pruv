@@ -6,11 +6,6 @@ mod api;
 #[path = "@SOL@"]
 mod api;
 
-#[cfg(pruv_llvm)]
-use api::pruv_elements::{Approval, PruvOption, TurnFacts, TurnStatus, WatchFacts, WatchLists};
-#[cfg(pruv_llvm)]
-use api::{pruv_owned::{PruvOwned, PruvText}, Block, MicState, Phase, TapAction, WatchStep};
-#[cfg(not(pruv_llvm))]
 use api::*;
 
 use std::hint::black_box;
@@ -46,25 +41,10 @@ mod allocation {
     }
 }
 
-#[cfg(pruv_llvm)]
-fn native_text(text: String) -> PruvText { PruvOwned::from_str(&text) }
-#[cfg(not(pruv_llvm))]
 fn native_text(text: String) -> String { text }
 
-#[cfg(pruv_llvm)]
-fn native_vec<T: api::pruv_owned::PruvElement>(values: Vec<T>) -> PruvOwned<T> {
-    let mut out = PruvOwned::with_capacity(values.len().max(1));
-    for value in values { out.push(value); }
-    out
-}
-#[cfg(not(pruv_llvm))]
 fn native_vec<T>(values: Vec<T>) -> Vec<T> { values }
 
-#[cfg(pruv_llvm)]
-fn native_option<T>(value: Option<T>) -> PruvOption<T> {
-    match value { Some(v) => PruvOption::Some(v), None => PruvOption::None }
-}
-#[cfg(not(pruv_llvm))]
 fn native_option<T>(value: Option<T>) -> Option<T> { value }
 
 fn text(token: &str) -> String {
@@ -187,9 +167,6 @@ fn parse(line: &str) -> Case {
             let noticed = native_vec(fields.map(|token| native_text(text(token))).collect());
             let lists = WatchLists { approvals, noticed };
             case(move || {
-                #[cfg(pruv_llvm)]
-                let facts_arg = &facts;
-                #[cfg(not(pruv_llvm))]
                 let facts_arg = facts;
                 api::watch_step(black_box(facts_arg), black_box(&lists))
             }, watch_out)

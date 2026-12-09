@@ -45,8 +45,8 @@ macro_rules! names_of {
     };
 }
 
-// hand: struct-variant Actor, &[Peer], Option<Wire> with OwnerAt { place }; rs/rust: the crate's tuple-variant Actor,
-// Peer behind &Vec, Wire as a struct {key, place} (LMAPPLAN108-G1); rs/llvm: pruv_elements records in PruvOwned.
+// The hand lane uses a struct-variant Actor, &[Peer], and Option<Wire> with OwnerAt { place }.
+// Both Pruv back ends use the tuple-variant Actor, &Vec<Peer>, and Wire { key, place } (LMAPPLAN108-G1).
 #[cfg(lane_hand)]
 mod ty {
     use super::{hash0_of, opt, sol, ActorD, PeerD, St};
@@ -93,7 +93,7 @@ mod ty {
     pub fn prune_len(ats: &[i64], now: i64) -> usize { sol::scope_prune(ats, now).len() }
 }
 
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::{hash0_of, opt, sol, ActorD, PeerD, St};
     names_of!(sol);
@@ -130,71 +130,13 @@ mod ty {
     pub fn behind(v: usize, bv: usize, hb: usize) -> (u8, usize) {
         match sol::behind(v, bv, hb) { sol::Behind::Updates(from) => (0, from), sol::Behind::Same => (1, 0), sol::Behind::Reset => (2, 0) }
     }
-    pub fn prune(ats: &[i64], now: i64) -> Vec<usize> { sol::scope_prune(ats, now) }
-    pub fn prune_len(ats: &[i64], now: i64) -> usize { sol::scope_prune(ats, now).len() }
-    pub fn role_of_lane(registered: bool, a: &A, owner: bool, role: &str) -> String {
-        match sol::role_of(registered, a, scope(owner, role)) { Ok(r) => format!("{},{}", role_name(r.role), r.can_edit as u8), Err(e) => refuse_name(e).to_string() }
+    pub fn prune(ats: &[i64], now: i64) -> Vec<usize> {
+        let out = sol::scope_prune(ats, now);
+        #[cfg(not(lane_llvm))]
+        { out }
+        #[cfg(lane_llvm)]
+        { out.as_slice().to_vec() }
     }
-    pub fn need_edit_lane(registered: bool, a: &A, owner: bool, role: &str, mixed: bool) -> String {
-        match sol::need_edit(registered, a, scope(owner, role), mixed) { Ok(r) => role_name(r).to_string(), Err(e) => refuse_name(e).to_string() }
-    }
-}
-
-#[cfg(lane_llvm)]
-mod ty {
-    use super::{hash0_of, opt, sol, ActorD, PeerD, St};
-    use sol::pruv_elements::{self as e, PruvOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    names_of!(sol);
-    fn erole_in(r: &str) -> e::Role { match r { "owner" => e::Role::Owner, "editor" => e::Role::Editor, _ => e::Role::Viewer } }
-    fn erole_name(r: e::Role) -> &'static str { match r { e::Role::Owner => "owner", e::Role::Editor => "editor", e::Role::Viewer => "viewer" } }
-    pub type A = e::Actor;
-    pub type Peers = PruvOwned<e::Peer>;
-    fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    fn po(v: Option<usize>) -> PruvOption<usize> { match v { Some(n) => PruvOption::Some(n), None => PruvOption::None } }
-    fn back(v: &PruvOption<usize>) -> Option<usize> { match v { PruvOption::Some(n) => Some(*n), PruvOption::None => None } }
-    fn scope(owner: bool, role: &str) -> sol::Scope { sol::Scope { owner, role: access_in(role) } }
-    pub fn actor(a: &ActorD) -> A {
-        match a {
-            ActorD::Owner { key, place, read_only } => e::Actor::Owner(text(key), text(place), *read_only),
-            ActorD::Participant { key, person_id, name, .. } => e::Actor::Participant(text(key), text(person_id), text(name)),
-        }
-    }
-    fn wire(key: Option<e::WireKey>, place: &str) -> String {
-        match key { None => "~".into(), Some(e::WireKey::Owner) => "owner".into(), Some(e::WireKey::OwnerWindow) => "window".into(),
-            Some(e::WireKey::OwnerAt) => format!("at:{}", super::hex(place)) }
-    }
-    fn wire_key(k: sol::WireKey) -> e::WireKey {
-        match k { sol::WireKey::Owner => e::WireKey::Owner, sol::WireKey::OwnerWindow => e::WireKey::OwnerWindow, sol::WireKey::OwnerAt => e::WireKey::OwnerAt }
-    }
-    pub fn names(a: &ActorD, fp: bool) -> String {
-        let x = actor(a);
-        let w = sol::name_wire(&x, fp);
-        format!("{}|{}", super::hex(sol::name_of(&x, fp).as_str()), match w { Some(w) => wire(Some(wire_key(w.key)), &w.place), None => wire(None, "") })
-    }
-    pub fn peers(list: &[PeerD]) -> Peers {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for p in list {
-            out.push(e::Peer { client_id: text(&p.client_id), actor: actor(&p.actor), hash0: hash0_of(&p.actor), role: erole_in(p.role),
-                anchor: po(p.anchor), head: po(p.head), version: po(p.version) });
-        }
-        out
-    }
-    pub fn peers_len(p: &Peers, fp: bool) -> usize {
-        let out = sol::peers_of(p, fp);
-        let s = out.as_slice();
-        s.len() + s.last().map_or(0, |o| o.name.len() + o.color as usize)
-    }
-    pub fn peers_out(p: &Peers, fp: bool) -> Vec<String> {
-        let out = sol::peers_of(p, fp);
-        out.as_slice().iter().map(|o| format!("{},{},{},{},{},{},{},{}", super::hex(o.client_id.as_str()), super::hex(o.name.as_str()),
-            match &o.name_i18n { PruvOption::Some(w) => wire(Some(w.key), w.place.as_str()), PruvOption::None => wire(None, "") },
-            erole_name(o.role), o.color, opt(back(&o.anchor)), opt(back(&o.head)), opt(back(&o.version)))).collect()
-    }
-    pub fn behind(v: usize, bv: usize, hb: usize) -> (u8, usize) {
-        match sol::behind(v, bv, hb) { sol::Behind::Updates(from) => (0, from), sol::Behind::Same => (1, 0), sol::Behind::Reset => (2, 0) }
-    }
-    pub fn prune(ats: &[i64], now: i64) -> Vec<usize> { sol::scope_prune(ats, now).as_slice().to_vec() }
     pub fn prune_len(ats: &[i64], now: i64) -> usize { sol::scope_prune(ats, now).len() }
     pub fn role_of_lane(registered: bool, a: &A, owner: bool, role: &str) -> String {
         match sol::role_of(registered, a, scope(owner, role)) { Ok(r) => format!("{},{}", role_name(r.role), r.can_edit as u8), Err(e) => refuse_name(e).to_string() }

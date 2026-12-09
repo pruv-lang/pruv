@@ -78,7 +78,7 @@ struct SolLane;
 macro_rules! by_ref { ($e:expr) => { &$e }; }
 macro_rules! by_val { ($e:expr) => { $e }; }
 macro_rules! std_lane {
-    ($lane:ty, $m:ident, $by:ident) => {
+    ($lane:ty, $m:ident, $by:ident, $text:path) => {
         impl Lane for $lane {
             type C = Vec<$m::Cand>;
             fn cands(c: &[CandIn]) -> Vec<$m::Cand> {
@@ -95,9 +95,9 @@ macro_rules! std_lane {
                 }
             }
             fn flags(has: bool, same: bool) -> (bool, bool) { let f = $m::include_flags(has, same); (f.approved, f.changed) }
-            fn digits(n: u64) -> String { $m::group_digits(n) }
+            fn digits(n: u64) -> String { $text($m::group_digits(n)) }
             fn otext(over: u8, count: u64, flimit: usize) -> String {
-                $m::over_text($by!(match over { 1 => $m::OverKind::Candidates, 2 => $m::OverKind::Files, _ => $m::OverKind::Bytes }), count, flimit)
+                $text($m::over_text($by!(match over { 1 => $m::OverKind::Candidates, 2 => $m::OverKind::Files, _ => $m::OverKind::Bytes }), count, flimit))
             }
             fn bchanges(names: &str, stats: &str, limit: usize) -> (usize, Vec<Ent>) {
                 let r = $m::base_changes(names, stats, limit);
@@ -115,62 +115,16 @@ macro_rules! std_lane {
                 match $m::pick_hidden(w(before), w(after)) { None => 0, Some($m::Why::TooLarge) => 1, Some($m::Why::NotText) => 2 }
             }
             fn undo(changed: &[String], planned: &[String]) -> Option<String> { $m::undo_outside(&changed.to_vec(), &planned.to_vec()) }
-            fn uwhy(files: &str) -> String { $m::undo_why(files) }
+            fn uwhy(files: &str) -> String { $text($m::undo_why(files)) }
         }
     };
 }
-std_lane!(HandLane, hand, by_ref);
+std_lane!(HandLane, hand, by_ref, std::convert::identity);
 #[cfg(not(llvm))]
-std_lane!(SolLane, sol, by_val);
-
+std_lane!(SolLane, sol, by_val, std::convert::identity);
 #[cfg(llvm)]
-mod sol_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-    impl Lane for SolLane {
-        type C = PruvOwned<pe::Cand>;
-        fn cands(c: &[CandIn]) -> PruvOwned<pe::Cand> {
-            let mut o = PruvOwned::with_capacity(c.len());
-            for x in c { o.push(pe::Cand { path: ostr(&x.path), ignored: x.ignored, link: x.link, file: x.file, readable: x.readable, size: x.size }); }
-            o
-        }
-        fn include(c: &PruvOwned<pe::Cand>, haspat: bool, killed: bool, climit: usize, flimit: usize, blimit: u64) -> Inc {
-            let r = sol::include_plan(c, haspat, killed, climit, flimit, blimit);
-            Inc {
-                files: r.files.as_slice().iter().map(|f| (own(&f.path), f.size)).collect(),
-                skipped: r.skipped.as_slice().iter().map(|s| (own(&s.path), match s.why { pe::SkipWhy::Nested => 0, pe::SkipWhy::Link => 1, pe::SkipWhy::NotFile => 2, pe::SkipWhy::Unreadable => 3 })).collect(),
-                bytes: r.bytes,
-                over: match r.over { pe::PruvOption::None => 0, pe::PruvOption::Some(pe::OverKind::Candidates) => 1, pe::PruvOption::Some(pe::OverKind::Files) => 2, pe::PruvOption::Some(pe::OverKind::Bytes) => 3 },
-                count: r.over_count,
-            }
-        }
-        fn flags(has: bool, same: bool) -> (bool, bool) { let f = sol::include_flags(has, same); (f.approved, f.changed) }
-        fn digits(n: u64) -> String { own(&sol::group_digits(n)) }
-        fn otext(over: u8, count: u64, flimit: usize) -> String {
-            own(&sol::over_text(match over { 1 => sol::OverKind::Candidates, 2 => sol::OverKind::Files, _ => sol::OverKind::Bytes }, count, flimit))
-        }
-        fn bchanges(names: &str, stats: &str, limit: usize) -> (usize, Vec<Ent>) {
-            let r = sol::base_changes(names, stats, limit);
-            let opt = |o: &pe::PruvOption<u64>| match o { pe::PruvOption::None => None, pe::PruvOption::Some(n) => Some(*n) };
-            (r.dropped, r.entries.as_slice().iter().map(|e| Ent { path: own(&e.path), kind: match e.kind { pe::Kind::Added => 1, pe::Kind::Deleted => 2, pe::Kind::Modified => 3 },
-                added: opt(&e.added), removed: opt(&e.removed), binary: e.binary }).collect())
-        }
-        fn pathok(p: &str) -> bool { sol::base_path_ok(p) }
-        fn bkind(ok: bool, out: &str) -> u8 { match sol::base_kind(ok, out) { None => 0, Some(sol::Kind::Added) => 1, Some(sol::Kind::Deleted) => 2, Some(sol::Kind::Modified) => 3 } }
-        fn sides(kind: u8) -> (bool, bool) {
-            let k = || match kind { 1 => sol::Kind::Added, 2 => sol::Kind::Deleted, _ => sol::Kind::Modified };
-            (sol::blob_before(k()), sol::blob_after(k()))
-        }
-        fn hidden(before: u8, after: u8) -> u8 {
-            let w = |n: u8| match n { 0 => None, 1 => Some(sol::Why::TooLarge), _ => Some(sol::Why::NotText) };
-            match sol::pick_hidden(w(before), w(after)) { None => 0, Some(sol::Why::TooLarge) => 1, Some(sol::Why::NotText) => 2 }
-        }
-        fn undo(changed: &[String], planned: &[String]) -> Option<String> { sol::undo_outside(changed, planned) }
-        fn uwhy(files: &str) -> String { own(&sol::undo_why(files)) }
-    }
-}
+std_lane!(SolLane, sol, by_val, sol::pruv_owned::PruvText::into_string);
+
 
 // ---- parsing
 struct Tok<'a> { w: Vec<&'a str>, i: usize }

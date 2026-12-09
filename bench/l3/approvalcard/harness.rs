@@ -46,7 +46,7 @@ macro_rules! remember {
 
 macro_rules! formatted_size {
     ($m:ident, $size:expr) => {{
-        // Unit by variant index: the rs/llvm result is the entry record sol::pruv_elements::Size with its own Unit copy.
+        // Encode the unit by its variant index.
         let size = $size;
         let value = size.value;
         match size.unit as usize {

@@ -99,7 +99,7 @@ struct HandLane;
 struct SolLane;
 
 macro_rules! std_lane {
-    ($lane:ty, $m:ident) => {
+    ($lane:ty, $m:ident, $title_out:expr) => {
         impl Lane for $lane {
             type V = Vec<$m::Ver>;
             type T = Vec<$m::TurnText>;
@@ -122,7 +122,7 @@ macro_rules! std_lane {
             fn needs(loser: &Vec<$m::TurnText>, hasw: bool, winner: &Vec<$m::TurnText>, tomb: &[String]) -> u8 {
                 match $m::needs_copy(loser, hasw, winner, &tomb.to_vec()) { None => 0, Some($m::CopyWhy::Diverged) => 1, Some($m::CopyWhy::DeletedElsewhere) => 2 }
             }
-            fn ctitle(title: &str, owner: &Option<String>) -> String { $m::copy_title(title, owner) }
+            fn ctitle(title: &str, owner: &Option<String>) -> String { ($title_out)($m::copy_title(title, owner)) }
             fn tkey(owner: &Option<String>) -> bool { matches!($m::title_key(owner), $m::TitleKey::Named) }
             fn setting(key: &str, id: &str, keys: &[String]) -> bool { $m::setting_key_ok(key, id, &keys.to_vec()) }
             fn recon(s: usize, d: usize, r: bool) -> bool { $m::reconcile_done(s, d, r) }
@@ -146,69 +146,11 @@ macro_rules! std_lane {
         }
     };
 }
-std_lane!(HandLane, hand);
+std_lane!(HandLane, hand, |s| s);
 #[cfg(not(llvm))]
-std_lane!(SolLane, sol);
-
+std_lane!(SolLane, sol, |s| s);
 #[cfg(llvm)]
-mod sol_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn ostr(s: &str) -> PruvText { PruvOwned::from_str(&s) }
-    fn oopt(o: &Option<String>) -> pe::PruvOption<PruvText> { match o { Some(s) => pe::PruvOption::Some(ostr(s)), None => pe::PruvOption::None } }
-    fn ovv(v: &PruvOwned<pe::Ver>) -> Vv { v.as_slice().iter().map(|x| (own(&x.device), x.n)).collect() }
-    impl Lane for SolLane {
-        type V = PruvOwned<pe::Ver>;
-        type T = PruvOwned<pe::TurnText>;
-        type Loc = pe::Local;
-        fn vv(v: &Vv) -> PruvOwned<pe::Ver> {
-            let mut o = PruvOwned::with_capacity(v.len());
-            for (k, n) in v { o.push(pe::Ver { device: ostr(k), n: *n }); }
-            o
-        }
-        fn turns(t: &[Turn]) -> PruvOwned<pe::TurnText> {
-            let mut o = PruvOwned::with_capacity(t.len());
-            for (i, p, r) in t { o.push(pe::TurnText { id: ostr(i), prompt: oopt(p), reply: oopt(r) }); }
-            o
-        }
-        fn loc(present: bool, deleted: bool, hash: &Option<String>, updated: &Option<String>) -> pe::Local { pe::Local { present, deleted, hash: oopt(hash), updated: oopt(updated) } }
-        fn consider(l: &PruvOwned<pe::Ver>, r: &PruvOwned<pe::Ver>, row: &Option<String>, sess: bool, ok: bool, busy: bool, local: &pe::Local, me: &str, rdel: bool, rupd: &str, ihash: &str)
-            -> (char, Vv, Vv) {
-            let p = sol::consider(l, r, row, sess, ok, busy, local, me, rdel, rupd, ihash);
-            let step = match p.step { pe::Step::Ignore => 'I', pe::Step::Skipped => 'S', pe::Step::Deferred => 'D', pe::Step::ApplyRemote => 'A', pe::Step::Join => 'J',
-                pe::Step::RemoteWins => 'R', pe::Step::LocalWins => 'L' };
-            (step, ovv(&p.vv), ovv(&p.loser_vv))
-        }
-        fn item_ok(kind: &str, ikind: &str, id: &str, iid: &str, devok: bool, ivv: &PruvOwned<pe::Ver>, evv: &PruvOwned<pe::Ver>, ihash: &str, ehash: &str, shape_ok: bool) -> bool {
-            sol::item_ok(kind, ikind, id, iid, devok, ivv, evv, ihash, ehash, shape_ok)
-        }
-        fn needs(loser: &PruvOwned<pe::TurnText>, hasw: bool, winner: &PruvOwned<pe::TurnText>, tomb: &[String]) -> u8 {
-            match sol::needs_copy(loser, hasw, winner, tomb) { None => 0, Some(sol::CopyWhy::Diverged) => 1, Some(sol::CopyWhy::DeletedElsewhere) => 2 }
-        }
-        fn ctitle(title: &str, owner: &Option<String>) -> String { own(&sol::copy_title(title, owner)) }
-        fn tkey(owner: &Option<String>) -> bool { matches!(sol::title_key(owner), sol::TitleKey::Named) }
-        fn setting(key: &str, id: &str, keys: &[String]) -> bool { sol::setting_key_ok(key, id, keys) }
-        fn recon(s: usize, d: usize, r: bool) -> bool { sol::reconcile_done(s, d, r) }
-        fn kinstr(lang: &Option<String>) -> bool { sol::keep_instruction(lang) }
-        fn ckeep(own: bool, acc: bool, thr: bool, restarts: bool, docs: bool) -> (bool, bool, bool) {
-            let k = sol::compaction_keep(own, acc, thr, restarts, docs); (k.account, k.thread_id, k.documents)
-        }
-        fn bkeep(oroot: &Option<String>, nroot: &Option<String>, oat: &Option<String>, nat: &Option<String>, so: bool, cp: bool) -> (bool, bool) {
-            let k = sol::branch_keep(oroot, nroot, oat, nat, so, cp); (k.start_op, k.compare)
-        }
-        fn dropf(is_text: bool, known: bool) -> bool { sol::drop_folder(is_text, known) }
-        fn ppath(me: bool, origin: &Option<String>, current: &Option<String>, existing: bool) -> Option<String> { sol::project_path(me, origin, current, existing) }
-        fn usepp(is_text: bool, absolute: bool) -> bool { sol::use_project_path(is_text, absolute) }
-        fn akept(has: bool, kmode: &str, rkind: &str, kname: &str, sname: &str, rsha: &Option<String>, ksha: &Option<String>) -> bool {
-            sol::attachment_kept(has, kmode, rkind, kname, sname, rsha, ksha)
-        }
-        fn execf(pk: &Option<String>, dir: &str, ap: &Option<String>, sb: &Option<String>) -> (String, String, String) {
-            let e = sol::exec_fields(pk, dir, ap, sb); (e.project_path, e.approval_policy, e.sandbox)
-        }
-        fn seen(conflict: bool, existing: bool, seen_text: bool, updated: &str) -> Option<String> { sol::seen_at(conflict, existing, seen_text, updated) }
-    }
-}
+std_lane!(SolLane, sol, |s: sol::pruv_owned::PruvText| s.as_str().to_owned());
 
 // ---- parsing
 struct Tok<'a> { w: Vec<&'a str>, i: usize }

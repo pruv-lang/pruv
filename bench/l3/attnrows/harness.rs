@@ -75,29 +75,9 @@ mod native {
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
     pub fn opt_usize(o: Option<usize>) -> Option<usize> { o }
 }
-#[cfg(llvm)]
-mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
-    }
-    pub fn opt_usize(o: PruvOption<usize>) -> Option<usize> { match o { PruvOption::None => None, PruvOption::Some(v) => Some(v) } }
-}
-#[cfg(not(llvm))]
 use native as abi;
 
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
-macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 
 macro_rules! run {
     ($n:expr, $call:expr, |$v:ident $(: $ty:ty)?| $format:expr) => {{
@@ -106,7 +86,7 @@ macro_rules! run {
     }};
 }
 
-// The three calling shapes of the by-value entries: hand borrows, the rs/rust back end takes owned Option<record>, rs/llvm borrows the element.
+// The hand implementation borrows these inputs. The Rust backend accepts owned records.
 macro_rules! call_rows_hand {
     ($api:ident, $term:expr, $checks:expr, $seen:expr, $last:expr, $lp:expr, $lr:expr, $apr:expr, $end:expr, $dels:expr, $comps:expr, $plans:expr, $budget:expr, $bd:expr, $queue:expr, $waits:expr) => {
         $api::attention_rows($term.as_ref(), $checks, $seen, $last.as_deref(), $lp, $lr, $apr.as_ref(), $end.as_ref(), $dels, $comps, $plans, $budget.as_deref(), $bd, $queue, $waits)
@@ -119,7 +99,6 @@ macro_rules! call_rows_sol {
 }
 macro_rules! call_app_hand { ($api:ident, $a:expr) => {{ let t = $api::approval_detail($a); (t.0 as usize, t.1 as usize) }}; }
 macro_rules! call_app_rust { ($api:ident, $a:expr) => {{ let t = $api::approval_detail($a.clone()); (t.detail as usize, t.i18n as usize) }}; }
-macro_rules! call_app_llvm { ($api:ident, $a:expr) => {{ let t = $api::approval_detail($a); (disc_abi!(t.detail), disc_abi!(t.i18n)) }}; }
 macro_rules! call_failed_hand { ($api:ident, $c:expr, $l:expr) => { $api::failed_restart($c, $l.as_deref()) }; }
 macro_rules! call_failed_sol { ($api:ident, $c:expr, $l:expr) => { $api::failed_restart($c, $l) }; }
 macro_rules! call_held_hand { ($api:ident, $q:expr, $b:expr) => { $api::held_pick($q, $b.as_deref()) }; }
@@ -262,10 +241,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, hand, crate::hand, native, disc_native, call_rows_hand, call_app_hand, call_failed_hand, call_held_hand, call_notice_hand);
-#[cfg(all(not(llvm)))]
-lane!(sol_case, sol, crate::sol, abi, disc_abi, call_rows_sol, call_app_rust, call_failed_sol, call_held_sol, call_notice_sol);
-#[cfg(llvm)]
-lane!(sol_case, sol, crate::sol::pruv_elements, abi, disc_abi, call_rows_sol, call_app_llvm, call_failed_sol, call_held_sol, call_notice_sol);
+lane!(sol_case, sol, crate::sol, abi, disc_native, call_rows_sol, call_app_rust, call_failed_sol, call_held_sol, call_notice_sol);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

@@ -148,8 +148,8 @@ fn encode(value: &str) -> String {
 }
 
 // ---------------------------------------------------------------- lane adapters
-// `$m` holds a lane's functions and plain enums, `$e` its records (the same module except on rs/llvm, whose records are the
-// pruv_elements ABI types). t / ot / list build a lane's text, optional text and list; rect / arg / spec build the number
+// `$m` holds a lane's functions and enums, and `$e` holds its records. t / ot / list build text, optional text and lists.
+// rect / arg / spec build the number
 // records, which differ by lane (hand: f64 like Lair; Pruv: host i64, LMAPPLAN103-G1).
 macro_rules! records {
     ($m:path, $e:path) => {
@@ -183,7 +183,7 @@ macro_rules! records {
         pub struct Screen { preview: bool, required: Vec<String>, args: Args, specs: Specs, bytes: usize }
 
         pub fn m_refs(x: &str) -> usize { m::without_doc_refs(x).len() }
-        pub fn m_split(x: &Parts) -> usize { view(&m::split_lines(x)).len() }
+        pub fn m_split(x: &Parts) -> usize { m::split_lines(x).len() }
         pub fn m_cap(x: &Cap) -> usize { m::capture_line(x.target, &x.window, &x.display, x.edge, &x.rect, x.record).id.len() }
         pub fn m_path(a: m::Action, x: &e::Args) -> usize { view(&m::path_card(a, x)).len() }
         pub fn m_screen(x: &Screen) -> bool { m::screen_arg_problem(x.preview, &x.required, &x.args, &x.specs, x.bytes).is_some() }
@@ -191,7 +191,7 @@ macro_rules! records {
         pub fn exec(case: &Case) -> String {
             match case {
                 Case::Refs(x) => encode(m::without_doc_refs(x).as_str()),
-                Case::Split(x) => view(&m::split_lines(&parts(x))).iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" "),
+                Case::Split(x) => m::split_lines(&parts(x)).as_slice().iter().map(|n| n.to_string()).collect::<Vec<_>>().join(" "),
                 Case::Cap(h) => {
                     let x = cap(h);
                     let c = m::capture_line(x.target, &x.window, &x.display, x.edge, &x.rect, x.record);
@@ -258,7 +258,6 @@ macro_rules! pruv_numbers {
     };
 }
 
-#[cfg(not(llvm))]
 mod ad_sol {
     use super::*;
     type Parts = Vec<e::Part>;
@@ -272,28 +271,6 @@ mod ad_sol {
     fn view<T>(v: &Vec<T>) -> &[T] { v }
     pruv_numbers!();
     records!(super::sol, super::sol);
-}
-
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol::pruv_elements::PruvOption as O;
-    use super::sol::pruv_owned::{PruvElement, PruvOwned, PruvText};
-    type Parts = PruvOwned<e::Part>;
-    type Args = PruvOwned<e::Arg>;
-    type Specs = PruvOwned<e::Spec>;
-    fn t(x: &str) -> PruvText { PruvOwned::from_str(x) }
-    fn ot(x: &Option<String>) -> O<PruvText> { match x { Some(v) => O::Some(t(v)), None => O::None } }
-    fn oe<T>(x: O<T>) -> Option<T> { match x { O::Some(v) => Some(v), O::None => None } }
-    fn oe_in<T>(x: Option<T>) -> O<T> { match x { Some(v) => O::Some(v), None => O::None } }
-    fn list<T: PruvElement>(v: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for x in v { out.push(x); }
-        out
-    }
-    fn view<T>(v: &PruvOwned<T>) -> &[T] { v.as_slice() }
-    pruv_numbers!();
-    records!(super::sol, super::sol::pruv_elements);
 }
 
 // ---------------------------------------------------------------- perf cells (smoke)

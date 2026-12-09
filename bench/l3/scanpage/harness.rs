@@ -259,11 +259,15 @@ impl Lane for HandLane {
     }
 }
 
-// ---------------------------------------------------------------- rs/rust lane (sol has its own copies of the types)
-#[cfg(not(llvm))]
+// ---------------------------------------------------------------- compiled lane
 mod rlane {
     use super::*;
     use crate::sol as s;
+
+    #[cfg(llvm)]
+    fn indices(v: s::pruv_owned::PruvOwned<usize>) -> Vec<usize> { v.as_slice().to_vec() }
+    #[cfg(not(llvm))]
+    fn indices(v: Vec<usize>) -> Vec<usize> { v }
     fn budget(x: h::Budget) -> s::Budget { s::Budget { left: x.left, time_up: x.time_up, gate: x.gate } }
     fn budget_b(x: s::Budget) -> h::Budget { h::Budget { left: x.left, time_up: x.time_up, gate: x.gate } }
     fn opened_b(x: s::Opened) -> h::Opened { h::Opened { budget: budget_b(x.budget), woke: x.woke } }
@@ -329,7 +333,7 @@ mod rlane {
             [Used, Only, Shadowed, Unknown, Unread][s::verdict_of(&x.iter().map(state).collect()) as usize]
         }
         fn scope_dirs(w: h::Walk, c: usize, g: Option<usize>) -> usize { s::scope_dirs([s::Walk::Root, s::Walk::Git, s::Walk::Folder][w as usize], c, g) }
-        fn listed(p: &Vec<h::Entry>, u: &Vec<h::Entry>) -> Vec<usize> { s::listed(&p.iter().map(entry).collect(), &u.iter().map(entry).collect()) }
+        fn listed(p: &Vec<h::Entry>, u: &Vec<h::Entry>) -> Vec<usize> { indices(s::listed(&p.iter().map(entry).collect(), &u.iter().map(entry).collect())) }
         fn claude_rules_mode(st: h::Settings, p: &Vec<h::Plugin>) -> h::Mode {
             let files = [s::Files::Unset, s::Files::ManagedOnly, s::Files::Standard, s::Files::Changed];
             let v: Vec<s::Plugin> = p.iter().map(|x| s::Plugin { files: files[x.files as usize], disabled: x.disabled }).collect();
@@ -337,7 +341,7 @@ mod rlane {
         }
         fn extra_accounts(l: &Vec<h::Engine>, w: &Vec<h::Engine>, f: bool) -> Vec<usize> {
             let of = |v: &Vec<h::Engine>| v.iter().map(|e| s::EngineOf { engine: engine(*e) }).collect::<Vec<_>>();
-            s::extra_accounts(&of(l), &of(w), f)
+            indices(s::extra_accounts(&of(l), &of(w), f))
         }
         fn display_of(u: bool, home: &str, folder: &str, path: &str) -> h::Display { let d = s::display_of(u, home, folder, path); h::Display { text: d.text, above: d.above } }
         fn opencode_mcp(f: &Vec<h::McpFile>, e: &Vec<h::McpEntry>) -> h::McpLine {
@@ -345,7 +349,7 @@ mod rlane {
             let r = s::opencode_mcp(&f.iter().map(file).collect(), &es);
             h::McpLine { verdict: [h::McpVerdict::Unknown, h::McpVerdict::NoServers, h::McpVerdict::Used][r.verdict as usize], servers: r.servers }
         }
-        fn mcp_other_order(f: &Vec<h::McpFile>) -> Vec<usize> { s::mcp_other_order(&f.iter().map(file).collect()) }
+        fn mcp_other_order(f: &Vec<h::McpFile>) -> Vec<usize> { indices(s::mcp_other_order(&f.iter().map(file).collect())) }
         fn facts_of(e: &Vec<h::Entry>, f: &str, c: bool, cd: &Vec<String>, o: bool, od: &Vec<String>) -> h::Facts {
             let r = s::facts_of(&e.iter().map(entry).collect(), f, c, cd, o, od);
             h::Facts {
@@ -406,180 +410,7 @@ mod rlane {
         }
     }
 }
-#[cfg(not(llvm))]
 use rlane::SolLane;
-
-// ---------------------------------------------------------------- rs/llvm lane (records in Vecs cross as pruv_elements)
-#[cfg(llvm)]
-mod llane {
-    use super::*;
-    use crate::sol::{self as s, pruv_elements as pe, pruv_elements::PruvOption, pruv_owned::{PruvElement, PruvOwned, PruvText}};
-    fn text(t: &str) -> PruvText { PruvOwned::from_str(t) }
-    fn text_of(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn vec<T: PruvElement>(v: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for x in v { out.push(x); }
-        out
-    }
-    fn opt<T>(x: Option<T>) -> PruvOption<T> { match x { None => PruvOption::None, Some(v) => PruvOption::Some(v) } }
-    fn opt_b<T: Copy>(x: &PruvOption<T>) -> Option<T> { match x { PruvOption::None => None, PruvOption::Some(v) => Some(*v) } }
-    // the pe enums are fieldless #[repr(i64)]: the tag is the variant index
-    fn tag<T>(x: &T) -> usize { unsafe { *(x as *const T as *const i64) as usize } }
-    fn pe_engine(x: h::Engine) -> pe::Engine { unsafe { std::mem::transmute::<i64, pe::Engine>(x as i64) } }
-    fn pe_prob(x: h::Prob) -> pe::Prob { unsafe { std::mem::transmute::<i64, pe::Prob>(x as i64) } }
-    fn pe_fstate(x: h::FState) -> pe::FState { unsafe { std::mem::transmute::<i64, pe::FState>(x as i64) } }
-    fn pe_files(x: h::Files) -> pe::Files { unsafe { std::mem::transmute::<i64, pe::Files>(x as i64) } }
-    fn pe_kind(x: h::Kind) -> pe::Kind { unsafe { std::mem::transmute::<i64, pe::Kind>(x as i64) } }
-    fn other(x: h::Other) -> s::Other { [s::Other::Temporary, s::Other::Missing, s::Other::Automated, s::Other::Unknown][x as usize] }
-    fn other_b(x: s::Other) -> h::Other { h_other(x as usize) }
-    fn budget(x: h::Budget) -> s::Budget { s::Budget { left: x.left, time_up: x.time_up, gate: x.gate } }
-    fn budget_b(x: s::Budget) -> h::Budget { h::Budget { left: x.left, time_up: x.time_up, gate: x.gate } }
-    fn opened_b(x: s::Opened) -> h::Opened { h::Opened { budget: budget_b(x.budget), woke: x.woke } }
-    fn line(x: h::Line) -> pe::Line {
-        pe::Line {
-            engines: vec(x.engines.iter().map(|k| pe::Slot { engine: pe_engine(k.engine), count: k.count, approx: k.approx }).collect()),
-            lair: x.lair, human: x.human, last_ms: opt(x.last_ms),
-        }
-    }
-    fn line_b(x: &pe::Line) -> h::Line {
-        h::Line {
-            engines: x.engines.as_slice().iter().map(|k| h::Slot { engine: h_engine(tag(&k.engine)), count: k.count, approx: k.approx }).collect(),
-            lair: x.lair, human: x.human, last_ms: opt_b(&x.last_ms),
-        }
-    }
-    fn add(x: &h::Add) -> pe::Add { pe::Add { engine: pe_engine(x.engine), count: x.count, approx: x.approx, lair: x.lair, human: x.human, last_ms: opt(x.last_ms) } }
-    fn key(x: &h::MainKey) -> pe::MainKey { pe::MainKey { id: x.id, last_ms: opt(x.last_ms), inspected: x.inspected, other: x.other } }
-    fn found(x: &h::Found) -> pe::Found { pe::Found { link: x.link, size: opt(x.size), problem: opt(x.problem.map(pe_prob)), id: opt(x.id.as_deref().map(text)) } }
-    fn entry(x: &h::Entry) -> pe::Entry {
-        pe::Entry {
-            dir: text(&x.dir), folder: opt(x.folder.as_deref().map(text)), id: opt(x.id.as_deref().map(text)),
-            rels: vec(x.rels.iter().map(|r| text(r)).collect()), path: text(&x.path), link: x.link, size: opt(x.size), problem: opt(x.problem.map(pe_prob)),
-        }
-    }
-    fn entry_b(x: &pe::Entry) -> h::Entry {
-        let os = |t: &PruvOption<PruvText>| match t { PruvOption::None => None, PruvOption::Some(v) => Some(text_of(v)) };
-        h::Entry {
-            dir: text_of(&x.dir), folder: os(&x.folder), id: os(&x.id), rels: x.rels.as_slice().iter().map(text_of).collect(), path: text_of(&x.path),
-            link: x.link, size: opt_b(&x.size), problem: match &x.problem { PruvOption::None => None, PruvOption::Some(p) => Some(h_prob(tag(p))) },
-        }
-    }
-    fn entries(v: &Vec<h::Entry>) -> PruvOwned<pe::Entry> { vec(v.iter().map(entry).collect()) }
-    fn state(x: &h::EngineState) -> pe::EngineState { pe::EngineState { engine: pe_engine(x.engine), state: pe_fstate(x.state) } }
-    fn file(x: &h::McpFile) -> pe::McpFile { pe::McpFile { kind: pe_kind(x.kind), problem: x.problem, count: x.count } }
-    fn files(v: &Vec<h::McpFile>) -> PruvOwned<pe::McpFile> { vec(v.iter().map(file).collect()) }
-    fn engines(v: &Vec<h::Engine>) -> PruvOwned<pe::EngineOf> { vec(v.iter().map(|e| pe::EngineOf { engine: pe_engine(*e) }).collect()) }
-    fn merges(ops: &[(pe::Found, MergeOp)]) -> PruvOwned<pe::Entry> {
-        let mut v = PruvOwned::with_capacity(0);
-        for (f, op) in ops {
-            v = s::merge_entry(v, &op.dir, op.folder.is_some(), op.folder.as_deref().unwrap_or(""), &op.rel, &op.path, f);
-        }
-        v
-    }
-
-    pub struct SolLane;
-    impl Lane for SolLane {
-        fn spend(x: h::Budget, c: i64) -> h::Spend { let r = s::spend(budget(x), c); h::Spend { budget: budget_b(r.budget), wait: r.wait, pause: r.pause } }
-        fn renew(x: h::Budget) -> h::Opened { opened_b(s::renew(budget(x))) }
-        fn release(x: h::Budget) -> h::Opened { opened_b(s::release(budget(x))) }
-        fn inside_root(r: &str, p: &str) -> bool { s::inside_root(r, p) }
-        fn in_temp(r: &Vec<String>, p: &str) -> bool { s::in_temp(r, p) }
-        fn inspect_order(a: bool, t: bool, p: bool) -> Option<h::Other> { s::inspect_order(a, t, p).map(other_b) }
-        fn row_other(o: Option<h::Other>, l: u64, hu: u64) -> Option<h::Other> { s::row_other(o.map(other), l, hu).map(other_b) }
-        fn row_name(f: &str) -> String { s::row_name(f).to_string() }
-        fn add(l: h::Line, e: &h::Add) -> h::Line { line_b(&s::add(line(l), &add(e))) }
-        fn publish(o: Option<h::Other>, br: bool, at: Option<usize>, c: usize) -> h::Publish { let r = s::publish(o.map(other), br, &opt(at), c); h::Publish { remember: r.remember, append: r.append } }
-        fn page(n: usize, o: i64, c: usize) -> h::PageOut { let r = s::page(n, o, c); h::PageOut { at: r.at, next: r.next, more: r.more, consumed: r.consumed } }
-        fn main_order(r: &Vec<h::MainKey>) -> h::MainOrder {
-            let o = s::main_order(&vec(r.iter().map(key).collect()));
-            h::MainOrder { order: o.order.as_slice().to_vec(), folded: o.folded }
-        }
-        fn main_window(t: usize, o: i64) -> h::Window { let r = s::main_window(t, o); h::Window { at: r.at, next: r.next, more: r.more } }
-        fn add_to(list: Vec<String>, items: &Vec<String>) -> Vec<String> { s::add_to(&list, items) }
-        fn merges(ops: &[MergeOp]) -> Vec<h::Entry> {
-            let v: Vec<_> = ops.iter().map(|o| (found(&o.found), o.clone())).collect();
-            merges(&v).as_slice().iter().map(entry_b).collect()
-        }
-        fn verdict_of(x: &Vec<h::EngineState>) -> h::Verdict {
-            use h::Verdict::*;
-            [Used, Only, Shadowed, Unknown, Unread][s::verdict_of(&vec(x.iter().map(state).collect())) as usize]
-        }
-        fn scope_dirs(w: h::Walk, c: usize, g: Option<usize>) -> usize { s::scope_dirs([s::Walk::Root, s::Walk::Git, s::Walk::Folder][w as usize], c, &opt(g)) }
-        fn listed(p: &Vec<h::Entry>, u: &Vec<h::Entry>) -> Vec<usize> { s::listed(&entries(p), &entries(u)).as_slice().to_vec() }
-        fn claude_rules_mode(st: h::Settings, p: &Vec<h::Plugin>) -> h::Mode {
-            let v = vec(p.iter().map(|x| pe::Plugin { files: pe_files(x.files), disabled: x.disabled }).collect());
-            [h::Mode::Plain, h::Mode::Changed, h::Mode::AllUnknown][s::claude_rules_mode([s::Settings::Missing, s::Settings::Failed, s::Settings::Read][st as usize], &v) as usize]
-        }
-        fn extra_accounts(l: &Vec<h::Engine>, w: &Vec<h::Engine>, f: bool) -> Vec<usize> { s::extra_accounts(&engines(l), &engines(w), f).as_slice().to_vec() }
-        fn display_of(u: bool, home: &str, folder: &str, path: &str) -> h::Display { let d = s::display_of(u, home, folder, path); h::Display { text: d.text, above: d.above } }
-        fn opencode_mcp(f: &Vec<h::McpFile>, e: &Vec<h::McpEntry>) -> h::McpLine {
-            let es = vec(e.iter().map(|x| pe::McpEntry { file: x.file, name: text(&x.name), live: x.live }).collect());
-            let r = s::opencode_mcp(&files(f), &es);
-            h::McpLine { verdict: [h::McpVerdict::Unknown, h::McpVerdict::NoServers, h::McpVerdict::Used][tag(&r.verdict)], servers: r.servers }
-        }
-        fn mcp_other_order(f: &Vec<h::McpFile>) -> Vec<usize> { s::mcp_other_order(&files(f)).as_slice().to_vec() }
-        fn facts_of(e: &Vec<h::Entry>, f: &str, c: bool, cd: &Vec<String>, o: bool, od: &Vec<String>) -> h::Facts {
-            let r = s::facts_of(&entries(e), f, c, cd, o, od);
-            h::Facts {
-                agents: r.agents, overrides: r.overrides, claude: r.claude, claude_nested: r.claude_nested, claude_local: r.claude_local, qwen: r.qwen,
-                opencode_above: r.opencode_above.map(|a| [h::Above::Agents, h::Above::Claude][a as usize]), claude_above: r.claude_above,
-                codex_above: r.codex_above, agents_at: r.agents_at,
-            }
-        }
-        fn bench(cell: &str, m: usize) -> Box<dyn FnMut() -> usize> {
-            match cell {
-                "spend" => Box::new(move || {
-                    let mut bud = s::Budget { left: 200_000, time_up: false, gate: false };
-                    let mut sum = 0usize;
-                    for _ in 0..m {
-                        let r = s::spend(bud, 7);
-                        bud = if r.wait { s::renew(r.budget).budget } else { r.budget };
-                        sum += r.pause as usize;
-                    }
-                    sum + bud.left as usize
-                }),
-                "page" => Box::new(move || {
-                    let (mut c, mut off, mut sum) = (0usize, 0usize, 0usize);
-                    loop {
-                        let p = s::page(m, off as i64, c);
-                        c = p.consumed;
-                        sum += p.next - p.at;
-                        if !p.more { break; }
-                        off = p.next;
-                    }
-                    sum + c
-                }),
-                "inside" => { let v = smoke_paths(m); Box::new(move || v.iter().filter(|(r, p)| s::inside_root(r, p)).count()) }
-                "merge" => {
-                    let v: Vec<_> = smoke_merges(m).into_iter().map(|o| (found(&o.found), o)).collect();
-                    Box::new(move || merges(&v).as_slice().iter().map(|e| e.rels.len()).sum())
-                }
-                "verdict" => {
-                    let v: Vec<PruvOwned<pe::EngineState>> = smoke_states(m).iter().map(|x| vec(x.iter().map(state).collect())).collect();
-                    Box::new(move || v.iter().map(|x| s::verdict_of(x) as usize).sum())
-                }
-                "main_order" => {
-                    let v = vec(smoke_keys(m).iter().map(key).collect());
-                    Box::new(move || { let o = s::main_order(&v); o.order.len() + o.order.as_slice()[0] + o.folded })
-                }
-                "add" => {
-                    let adds: Vec<pe::Add> = smoke_adds(m).iter().map(add).collect();
-                    Box::new(move || {
-                        let mut l = pe::Line { engines: PruvOwned::with_capacity(0), lair: 0, human: 0, last_ms: PruvOption::None };
-                        for a in &adds { l = s::add(l, a); }
-                        l.engines.len() + l.lair as usize
-                    })
-                }
-                "display" => { let v = smoke_display(m); Box::new(move || v.iter().map(|p| s::display_of(true, "/home/me", "/home/me/work/p1", p).text.len()).sum()) }
-                "row_other" => Box::new(|| s::row_other(black_box(None), black_box(0), black_box(0)).map_or(9, |o| o as usize)),
-                "inspect" => Box::new(|| s::inspect_order(black_box(true), black_box(false), black_box(true)).map_or(9, |o| o as usize)),
-                _ => panic!("cell {cell}"),
-            }
-        }
-    }
-}
-#[cfg(llvm)]
-use llane::SolLane;
-
 // ---------------------------------------------------------------- cases
 fn case<L: Lane>(line: &str, n: usize) -> (String, u128, usize, usize) {
     let mut p = line.split_whitespace();

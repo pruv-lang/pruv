@@ -177,10 +177,8 @@ def harness_line(cs):
 CARDS = {
     'rust': 'type SolCards = Vec<sol::Card>;\n'
             'fn sol_cards(v: &[[i64; 4]]) -> SolCards { v.iter().map(|c| sol::Card { x: c[0], y: c[1], w: c[2], h: c[3] }).collect() }',
-    'llvm': 'type SolCards = sol::pruv_owned::PruvOwned<sol::pruv_elements::Card>;\n'
-            'fn sol_cards(v: &[[i64; 4]]) -> SolCards { let mut o = SolCards::with_capacity(v.len());\n'
-            '    for c in v { o.push(sol::pruv_elements::Card { x: c[0], y: c[1], w: c[2], h: c[3] }); } o }',
 }
+CARDS['llvm'] = CARDS['rust']  # both back ends take the hand Card type
 
 
 def build(backend, src, tag):

@@ -8,44 +8,16 @@ use std::io::{self, BufRead};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::time::Instant;
 
-#[cfg(lane_llvm)]
-use sol::{pruv_elements::{DocState, Marker, PruvOption, TabIn}, pruv_owned::{PruvOwned, PruvText}};
-#[cfg(not(lane_llvm))]
 use sol::{DocState, Marker, TabIn};
 
-#[cfg(lane_llvm)]
-type Tabs = PruvOwned<TabIn>;
-#[cfg(not(lane_llvm))]
 type Tabs = Vec<TabIn>;
 
-#[cfg(lane_llvm)]
-fn text_arg(s: String) -> PruvText { PruvOwned::from_str(&s) }
-#[cfg(not(lane_llvm))]
 fn text_arg(s: String) -> String { s }
 
-#[cfg(lane_llvm)]
-fn option_arg<T>(o: Option<T>) -> PruvOption<T> {
-    match o {
-        Some(x) => PruvOption::Some(x),
-        None => PruvOption::None,
-    }
-}
-#[cfg(not(lane_llvm))]
 fn option_arg<T>(o: Option<T>) -> Option<T> { o }
 
-trait TextBytes {
-    fn text_bytes(&self) -> &[u8];
-}
-impl TextBytes for String {
-    fn text_bytes(&self) -> &[u8] { self.as_bytes() }
-}
-#[cfg(lane_llvm)]
-impl TextBytes for PruvText {
-    fn text_bytes(&self) -> &[u8] { self.as_slice() }
-}
-
-fn hex(text: &impl TextBytes) -> String {
-    let bytes = text.text_bytes();
+fn hex(text: &str) -> String {
+    let bytes = text.as_bytes();
     if bytes.is_empty() { return "-".to_owned(); }
     let mut out = String::with_capacity(2 * bytes.len());
     for byte in bytes {

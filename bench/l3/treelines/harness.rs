@@ -69,9 +69,6 @@ fn node_key<'a>(frame: &'a str, session: &'a str, doc: u64, generation: u64, id:
 mod port {
     use super::{hand, sol};
 
-    #[cfg(llvm)]
-    use sol::{pruv_elements::{FieldFacts, Topology}, pruv_owned::PruvOwned};
-    #[cfg(not(llvm))]
     use sol::{FieldFacts, Topology};
 
     fn field(f: &hand::FieldFacts) -> FieldFacts {
@@ -79,36 +76,15 @@ mod port {
             one_time_code: f.one_time_code, inspected: f.inspected }
     }
 
-    #[cfg(llvm)]
-    pub fn fields(nodes: &[hand::FieldFacts]) -> impl Fn() -> PruvOwned<bool> {
-        let mut input = PruvOwned::with_capacity(nodes.len());
-        for f in nodes { input.push(field(f)); }
-        move || sol::protected_nodes(&input)
-    }
-
-    #[cfg(not(llvm))]
     pub fn fields(nodes: &[hand::FieldFacts]) -> impl Fn() -> Vec<bool> {
         let input: Vec<_> = nodes.iter().map(field).collect();
         move || sol::protected_nodes(&input)
     }
 
-    #[cfg(llvm)]
-    fn topology(t: &hand::Topology) -> Topology {
-        use sol::pruv_elements::PruvOption;
-        Topology { parent: match t.parent { Some(p) => PruvOption::Some(p), None => PruvOption::None } }
-    }
-    #[cfg(not(llvm))]
     fn topology(t: &hand::Topology) -> Topology {
         Topology { parent: t.parent }
     }
 
-    #[cfg(llvm)]
-    fn owned<T, U: sol::pruv_owned::PruvElement>(items: &[T], f: impl Fn(&T) -> U) -> PruvOwned<U> {
-        let mut out = PruvOwned::with_capacity(items.len());
-        for item in items { out.push(f(item)); }
-        out
-    }
-    #[cfg(not(llvm))]
     fn owned<T, U>(items: &[T], f: impl Fn(&T) -> U) -> Vec<U> {
         items.iter().map(f).collect()
     }
