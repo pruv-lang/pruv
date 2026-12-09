@@ -5,8 +5,7 @@ use std::io::{self, BufRead};
 use std::str::{FromStr, SplitWhitespace};
 
 #[cfg(llvm)]
-use sol::{pruv_elements as elem, pruv_owned::{PruvOwned as Buffer, PruvText}};
-#[cfg(not(llvm))]
+use sol::pruv_owned::{PruvOwned as Buffer, PruvText};
 use sol as elem;
 
 #[cfg(count_allocs)]
@@ -176,11 +175,6 @@ fn refs(w: &mut SplitWhitespace) -> Vec<hand::RefCandidate> {
     }).collect()
 }
 
-#[cfg(llvm)]
-fn port_option(value: Option<i64>) -> elem::PruvOption<i64> {
-    match value { Some(n) => elem::PruvOption::Some(n), None => elem::PruvOption::None }
-}
-#[cfg(not(llvm))]
 fn port_option(value: Option<i64>) -> Option<i64> { value }
 
 fn port_refs(rows: &[hand::RefCandidate]) -> RowBuffer<elem::RefCandidate> {
@@ -194,18 +188,8 @@ fn port_refs(rows: &[hand::RefCandidate]) -> RowBuffer<elem::RefCandidate> {
     }))
 }
 
-#[cfg(llvm)]
-type RowBuffer<T> = Buffer<T>;
-#[cfg(not(llvm))]
 type RowBuffer<T> = Vec<T>;
 
-#[cfg(llvm)]
-fn collect_rows<T: sol::pruv_owned::PruvElement>(rows: impl ExactSizeIterator<Item = T>) -> RowBuffer<T> {
-    let mut result = Buffer::with_capacity(rows.len());
-    for row in rows { result.push(row); }
-    result
-}
-#[cfg(not(llvm))]
 fn collect_rows<T>(rows: impl ExactSizeIterator<Item = T>) -> RowBuffer<T> {
     rows.collect()
 }
@@ -225,30 +209,20 @@ fn extent<T: std::fmt::Debug>(value: T) -> String {
 fn cell_summary<'a>(cells: impl Iterator<Item = &'a str>, more: impl std::fmt::Display) -> String {
     format!("{}:{}", encode(&cells.collect::<Vec<_>>().join(", ")), more)
 }
-#[cfg(llvm)]
-fn slot_str(s: &PruvText) -> &str { s.as_str() }
-#[cfg(not(llvm))]
 fn slot_str(s: &str) -> &str { s }
 
-#[cfg(llvm)]
-fn slot_buffer(s: &str) -> PruvText { Buffer::from_str(s) }
-#[cfg(not(llvm))]
 fn slot_buffer(s: &str) -> String { s.to_owned() }
 
 #[cfg(llvm)]
-fn buffer<T: Copy>(values: &[T]) -> Buffer<T> { Buffer::from_slice(values) }
-
+type ScalarBuffer = Buffer<i64>;
 #[cfg(not(llvm))]
-fn buffer<T: Copy>(values: &[T]) -> Vec<T> { values.to_vec() }
+type ScalarBuffer = Vec<i64>;
 
 #[cfg(llvm)]
-fn heads(values: &[hand::Head]) -> Buffer<elem::Head> {
-    let mut out = Buffer::with_capacity(values.len());
-    for value in values { out.push(head(value)); }
-    out
-}
-
+fn buffer(values: &[i64]) -> ScalarBuffer { Buffer::from_slice(values) }
 #[cfg(not(llvm))]
+fn buffer(values: &[i64]) -> ScalarBuffer { values.to_vec() }
+
 fn heads(values: &[hand::Head]) -> Vec<elem::Head> { values.iter().map(head).collect() }
 
 fn head(value: &hand::Head) -> elem::Head {
@@ -261,8 +235,7 @@ fn port_loc(loc: &hand::Loc) -> elem::Loc {
         hand::Loc::Block { from, to } => elem::Loc::Block(*from, *to),
         hand::Loc::Lines { from, to } => elem::Loc::Lines(*from, *to),
         hand::Loc::Cells { sheet, range } => {
-            #[cfg(llvm)] { elem::Loc::Cells(Buffer::from_str(sheet), Buffer::from_str(range)) }
-            #[cfg(not(llvm))] { elem::Loc::Cells(sheet.clone(), range.clone()) }
+            elem::Loc::Cells(sheet.clone(), range.clone())
         }
         hand::Loc::Image => elem::Loc::Image,
     }
@@ -361,7 +334,7 @@ fn evaluate(input: &Input, port: bool, calls: usize) -> (String, u128) {
         }
         (Input::Range(v, sep), false) => measure!(hand::range_text(black_box(v), black_box(sep)), |r: String| encode(&r)),
         (Input::Range(v, sep), true) => {
-            let v = buffer(&v.iter().map(|s| elem::Span { from: s.from, to: s.to }).collect::<Vec<_>>());
+            let v = v.iter().map(|s| elem::Span { from: s.from, to: s.to }).collect::<Vec<_>>();
             measure!(sol::range_text(black_box(&v), black_box(sep)), port_text)
         }
         (Input::Extent(a, b, c, s, i), false) => measure!(hand::extent_of(black_box(*a), *b, *c, *s, *i), extent),
@@ -411,7 +384,7 @@ fn evaluate(input: &Input, port: bool, calls: usize) -> (String, u128) {
                     hand::Origin::Unknown => elem::Origin::Unknown,
                 },
             }));
-            measure!(sol::normalize_skipped(&rows), |r: RowBuffer<i64>| indices(r.as_slice()))
+            measure!(sol::normalize_skipped(&rows), |r: ScalarBuffer| indices(r.as_slice()))
         }
         (Input::Trim(b, i, c, s, e, k, n, f), false) =>
             measure!(hand::trim_action(*b, *i, *c, *s, *e, *k, *n, *f), extent),
@@ -455,7 +428,7 @@ fn evaluate(input: &Input, port: bool, calls: usize) -> (String, u128) {
             let wanted = buffer(wanted);
             let windows = collect_rows(offsets.as_slice().iter().map(|&offset| {
                 let source = excerpt_window(windows, offset as usize);
-                elem::Window { offset, words: buffer(&source.words) }
+                elem::Window { offset, words: source.words.clone() }
             }));
             measure!(sol::pick_excerpt(&wanted, &windows), |n: i64| excerpt_text(chunk, *line, n as usize))
         }
@@ -463,13 +436,7 @@ fn evaluate(input: &Input, port: bool, calls: usize) -> (String, u128) {
     }
 }
 
-#[cfg(llvm)]
-type PortSpans = Buffer<elem::Span>;
-#[cfg(llvm)]
-type PortParts = Buffer<elem::Part>;
-#[cfg(not(llvm))]
 type PortSpans = Vec<elem::Span>;
-#[cfg(not(llvm))]
 type PortParts = Vec<elem::Part>;
 #[cfg(llvm)]
 fn port_text(r: PruvText) -> String { encode(r.as_str()) }

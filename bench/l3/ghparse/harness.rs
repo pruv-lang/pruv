@@ -6,10 +6,6 @@ mod sol;
 
 mod solution {
     use super::{hand, sol, WireCode};
-    // The LLVM entry record carries its own enum copy (sol::pruv_elements::SummaryKind).
-    #[cfg(llvm)]
-    use sol::pruv_elements as summary_abi;
-    #[cfg(not(llvm))]
     use sol as summary_abi;
 
     macro_rules! map_enum {

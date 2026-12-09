@@ -49,8 +49,7 @@ macro_rules! names_of {
     };
 }
 
-// hand: slices, Option<&[String]> names and Option<PrRecord>; rs/rust: the crate records behind `&Vec`, names as
-// Vec + known flag, a `found` record; rs/llvm: pruv_elements records in PruvOwned with owned ABI text.
+// Both Pruv back ends use record vectors, a names-known flag, and a found record.
 #[cfg(lane_hand)]
 mod ty {
     use super::{sol, CheckD, CheckOut, HeadD, PrD, RecOut};
@@ -97,7 +96,7 @@ mod ty {
             folder: r.folder, pending, jobs })
     }
 }
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::{sol, CheckD, CheckOut, HeadD, PrD, RecOut};
     use sol::{CheckKind, RawCheck, RawHead, RawPr};
@@ -130,7 +129,10 @@ mod ty {
     }
     pub fn found(r: &Rec) -> bool { r.found }
     pub fn record_checks(r: &Rec) -> usize { r.checks.len() }
+    #[cfg(not(lane_llvm))]
     pub fn mine(prs: &Heads, repo: &str, branch: &str) -> Vec<usize> { sol::mine_order(prs, repo, branch) }
+    #[cfg(lane_llvm)]
+    pub fn mine(prs: &Heads, repo: &str, branch: &str) -> Vec<usize> { sol::mine_order(prs, repo, branch).as_slice().to_vec() }
     pub fn pending_of(r: &Rec) -> bool { r.found && sol::is_pending(&r.checks) }
     pub fn jobs_of(r: &Rec) -> usize { if r.found { sol::job_ids(&r.checks).len() } else { 0 } }
     pub fn out(r: Rec) -> Option<RecOut> {
@@ -144,64 +146,6 @@ mod ty {
                 run_id: c.run_id, job_id: c.job_id, required: required_name(c.required), bucket: bucket_name(c.bucket) }).collect(),
             summary: summary_name(r.summary), counts: [r.pass, r.fail, r.pending, r.cancel, r.skip, r.unknown],
             folder: r.folder, pending, jobs })
-    }
-}
-#[cfg(lane_llvm)]
-mod ty {
-    use super::{sol, CheckOut, HeadD, PrD, RecOut};
-    use sol::pruv_elements::{self as e, PruvOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    mod n { pub use super::e::{Bucket, Required, State, SummaryKind}; }
-    names_of!(n);
-    pub type Pr = e::RawPr;
-    pub type Heads = PruvOwned<e::RawHead>;
-    pub type Names = Option<Vec<String>>;
-    pub type Rec = e::PrRecord;
-    fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    fn opt(s: &Option<String>) -> PruvOption<PruvText> { match s { Some(v) => PruvOption::Some(text(v)), None => PruvOption::None } }
-    fn back(s: &PruvOption<PruvText>) -> Option<String> { match s { PruvOption::Some(v) => Some(v.as_str().to_string()), PruvOption::None => None } }
-    pub fn pr(p: &PrD) -> Pr {
-        let mut checks = PruvOwned::with_capacity(p.checks.len());
-        for c in &p.checks {
-            checks.push(e::RawCheck { object: c.object, type_name: text(&c.type_name), name: text(&c.name), context: text(&c.context),
-                details_url: text(&c.details_url), target_url: text(&c.target_url), status: text(&c.status),
-                conclusion: text(&c.conclusion), state: text(&c.state) });
-        }
-        e::RawPr { number: match p.number { Some(n) => PruvOption::Some(n), None => PruvOption::None }, state: text(&p.state),
-            url: text(&p.url), title: text(&p.title), is_draft: p.is_draft, base_branch: text(&p.base_branch), head_oid: text(&p.head_oid),
-            review_decision: text(&p.review_decision), mergeable: text(&p.mergeable), merge_state_status: text(&p.merge_state_status),
-            merged_at: opt(&p.merged_at), closed_at: opt(&p.closed_at), updated_at: text(&p.updated_at), has_rollup: p.has_rollup, checks }
-    }
-    pub fn heads(list: &[HeadD]) -> Heads {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for h in list {
-            out.push(e::RawHead { owner: text(&h.owner), repo: text(&h.repo), head_ref: opt(&h.head_ref), state: text(&h.state),
-                updated_at: text(&h.updated_at) });
-        }
-        out
-    }
-    pub fn names(list: Option<&[String]>) -> Names { list.map(|l| l.to_vec()) }
-    pub fn record(p: &Pr, names: &Names, folder: &str) -> Rec {
-        match names { Some(n) => sol::pr_record(p, n, true, folder), None => sol::pr_record(p, &[], false, folder) }
-    }
-    pub fn found(r: &Rec) -> bool { r.found }
-    pub fn record_checks(r: &Rec) -> usize { r.checks.len() }
-    pub fn mine(prs: &Heads, repo: &str, branch: &str) -> Vec<usize> { sol::mine_order(prs, repo, branch).as_slice().to_vec() }
-    pub fn pending_of(r: &Rec) -> bool { r.found && sol::is_pending(&r.checks) }
-    pub fn jobs_of(r: &Rec) -> usize { if r.found { sol::job_ids(&r.checks).len() } else { 0 } }
-    pub fn out(r: Rec) -> Option<RecOut> {
-        if !r.found { return None; }
-        let pending = sol::is_pending(&r.checks);
-        let jobs = sol::job_ids(&r.checks);
-        let checks = r.checks.as_slice().iter().map(|c| CheckOut { item: c.item, run: matches!(c.kind, e::CheckKind::CheckRun),
-            name: c.name.as_str().to_string(), run_id: back(&c.run_id), job_id: back(&c.job_id), required: required_name(c.required),
-            bucket: bucket_name(c.bucket) }).collect();
-        Some(RecOut { number: r.number, state: state_name(r.state), url: r.url.as_str().to_string(), title: r.title.as_str().to_string(),
-            is_draft: r.is_draft, base_branch: r.base_branch.as_str().to_string(), head_oid: r.head_oid.as_str().to_string(),
-            review_decision: r.review_decision.as_str().to_string(), mergeable: r.mergeable.as_str().to_string(),
-            merge_state_status: r.merge_state_status.as_str().to_string(), merged_at: back(&r.merged_at), closed_at: back(&r.closed_at),
-            updated_at: r.updated_at.as_str().to_string(), checks, summary: summary_name(r.summary),
-            counts: [r.pass, r.fail, r.pending, r.cancel, r.skip, r.unknown], folder: back(&r.folder), pending, jobs })
     }
 }
 use ty::*;

@@ -70,49 +70,27 @@ mod native {
     pub fn text(s: String) -> String { s }
     pub fn option<T>(s: Option<T>) -> Option<T> { s }
     pub fn vec<T>(s: Vec<T>) -> Vec<T> { s }
+    pub fn bools(s: Vec<bool>) -> Vec<bool> { s }
     pub fn opt_usize(s: Option<usize>) -> Option<usize> { s }
 }
-#[cfg(llvm)]
 mod abi {
-    use crate::sol::{pruv_elements::PruvOption, pruv_owned::{PruvOwned, PruvElement, PruvText}};
-    pub fn text(s: String) -> PruvText { PruvOwned::from_str(&s) }
-    pub fn option<T>(s: Option<T>) -> PruvOption<T> {
-        match s { None => PruvOption::None, Some(v) => PruvOption::Some(v) }
-    }
-    pub fn opt_usize(s: PruvOption<usize>) -> Option<usize> {
-        match s { PruvOption::None => None, PruvOption::Some(v) => Some(v) }
-    }
-    pub fn vec<T: PruvElement>(s: Vec<T>) -> PruvOwned<T> {
-        let mut out = PruvOwned::with_capacity(s.len());
-        for row in s { out.push(row); }
-        out
+    pub use super::native::{opt_usize, option, text, vec};
+    #[cfg(not(llvm))]
+    pub use super::native::bools;
+    #[cfg(llvm)]
+    pub fn bools(s: Vec<bool>) -> crate::sol::pruv_owned::PruvOwned<bool> {
+        crate::sol::pruv_owned::PruvOwned::from_slice(&s)
     }
 }
-#[cfg(not(llvm))]
-use native as abi;
 
 
 trait Txt { fn txt(&self) -> String; }
 impl Txt for String { fn txt(&self) -> String { self.clone() } }
-#[cfg(llvm)]
-impl Txt for crate::sol::pruv_owned::PruvText {
-    fn txt(&self) -> String { String::from_utf8_lossy(self.as_slice()).into_owned() }
-}
 trait OptTxt { fn opt_txt(&self) -> Option<String>; }
 impl OptTxt for Option<String> { fn opt_txt(&self) -> Option<String> { self.clone() } }
-#[cfg(llvm)]
-impl OptTxt for crate::sol::pruv_elements::PruvOption<crate::sol::pruv_owned::PruvText> {
-    fn opt_txt(&self) -> Option<String> {
-        match self { crate::sol::pruv_elements::PruvOption::None => None, crate::sol::pruv_elements::PruvOption::Some(v) => Some(v.txt()) }
-    }
-}
 fn texts<T: Txt>(v: &[T]) -> Vec<String> { v.iter().map(|t| t.txt()).collect() }
 
-// rs/llvm element enums are #[repr(i64)] without Copy: read the discriminant in place
 macro_rules! disc_native { ($x:expr) => { $x as usize }; }
-#[cfg(llvm)]
-macro_rules! disc_abi { ($x:expr) => { unsafe { *(&$x as *const _ as *const i64) as usize } }; }
-#[cfg(not(llvm))]
 macro_rules! disc_abi { ($x:expr) => { $x as usize }; }
 
 
@@ -128,9 +106,6 @@ macro_rules! engine_fn {
 }
 engine_fn!(eng_hand, crate::hand::Engine);
 engine_fn!(eng_top, crate::sol::Engine);
-#[cfg(llvm)]
-engine_fn!(eng_rec, crate::sol::pruv_elements::Engine);
-#[cfg(not(llvm))]
 use eng_top as eng_rec;
 
 const GATES: [&str; 3] = ["0", "1", "2"];
@@ -304,7 +279,7 @@ macro_rules! lane {
                     let (win32, acp, command) = (flag(&mut p), flag(&mut p), s(&mut p));
                     let flags = word(&mut p);
                     let r = if !api::needs_node(win32, acp, &command) { "direct".to_string() } else {
-                        let present = $conv::vec(if flags == "-" { Vec::new() } else { flags.bytes().map(|b| b == b'1').collect::<Vec<bool>>() });
+                        let present = $conv::bools(if flags == "-" { Vec::new() } else { flags.bytes().map(|b| b == b'1').collect::<Vec<bool>>() });
                         match $conv::opt_usize(api::node_pick(&present)) { Some(i) => format!("node:{i}"), None => "missing".to_string() }
                     };
                     (r, 0, 0, 0)
@@ -344,7 +319,7 @@ macro_rules! lane {
                 }
                 "PN" => {
                     let (folders, reps) = (num(&mut p), num(&mut p));
-                    let present = $conv::vec((0..folders).map(|i| i + 1 == folders).collect::<Vec<bool>>());
+                    let present = $conv::bools((0..folders).map(|i| i + 1 == folders).collect::<Vec<bool>>());
                     run!(reps, $conv::opt_usize(api::node_pick(bb(&present))), |v| format!("{v:?}"))
                 }
                 other => panic!("unknown cell {other}"),
@@ -353,10 +328,7 @@ macro_rules! lane {
     }
 }
 lane!(hand_case, crate::hand, crate::hand, native, disc_native, db_hand, eng_hand, eng_hand);
-#[cfg(not(llvm))]
 lane!(sol_case, crate::sol, crate::sol, abi, disc_abi, db_sol, eng_rec, eng_top);
-#[cfg(llvm)]
-lane!(sol_case, crate::sol, crate::sol::pruv_elements, abi, disc_abi, db_sol, eng_rec, eng_top);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

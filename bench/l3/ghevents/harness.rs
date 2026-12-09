@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-QL harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n> <hand|pruv>` times one lane.
 // Both lanes read the same parsed hand structs (the host's job: JSON and Date.parse stay outside). The Pruv lane gets
-// them through the glue run.py pastes below (Vec<sol::T> on rs/rust, PruvOwned<sol::pruv_elements::T> on rs/llvm)
+// them through the glue run.py pastes below (record vectors on both Pruv back ends)
 // and its output is turned back into the hand types, so one `show_*` prints both lanes.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

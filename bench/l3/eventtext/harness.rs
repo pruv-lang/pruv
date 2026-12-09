@@ -139,7 +139,6 @@ mod ad_hand {
     pub fn m_pick(c: &hand::Conn, kind: &str, it: &Item) -> hand::Pick { hand::text_pick(c, kind, it) }
 }
 
-#[cfg(not(llvm))]
 mod ad_sol {
     use super::*;
     lane!(super::sol);
@@ -151,25 +150,6 @@ mod ad_sol {
     pub fn m_pick(c: &sol::Conn, kind: &str, it: &Item) -> sol::Pick { sol::text_pick(c, kind, it) }
 }
 
-#[cfg(llvm)]
-mod ad_sol {
-    use super::*;
-    use super::sol::pruv_elements as e;
-    use super::sol::pruv_owned::{PruvOwned, PruvText};
-    lane!(super::sol);
-    fn t(x: &str) -> PruvText { PruvText::from(x) }
-    fn ot(x: &Option<String>) -> e::PruvOption<PruvText> { match x { Some(v) => e::PruvOption::Some(t(v)), None => e::PruvOption::None } }
-    pub type List = PruvOwned<e::Raw>;
-    pub type Item = e::Texts;
-    pub fn list(v: &[(bool, String)]) -> List {
-        let mut out = PruvOwned::with_capacity(v.len());
-        for (b, s) in v { out.push(e::Raw { is_string: *b, text: t(s) }); }
-        out
-    }
-    pub fn item(h: &HItem) -> Item { e::Texts { text: t(&h.text), text1: ot(&h.text1), text_b: ot(&h.text_b), text_b1: ot(&h.text_b1) } }
-    pub fn m_dedupe(l: &List) -> Option<Vec<String>> { sol::dedupe_watch_ids(l) }
-    pub fn m_pick(c: &sol::Conn, kind: &str, it: &Item) -> sol::Pick { sol::text_pick(c, kind, it) }
-}
 
 // ---------------------------------------------------------------- perf cells (smoke)
 // dedupe M: 2000 ids, half duplicates (each id twice, shuffled); L: 20000 ids. text_pick S: one attention item per call.

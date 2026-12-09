@@ -11,11 +11,7 @@ use std::time::Instant;
 
 use sol::{Bucket, CheckKind, GhCheck, Read, Required, StoredPr};
 
-// hand and rs/rust: &[StoredPr] / &Vec<StoredPr> (rs/rust takes &Vec, LMAPUW-G1), &GhCheck, &str, usize, bool and
-// Option<i64> in; Option<usize>, String, ThreadsRead and Option<Vec<Review>> out. rs/llvm: pruv_elements records in
-// PruvOwned with owned ABI text (PruvText, PruvOption); `ty` converts at this boundary only (inputs outside the timed
-// loop; results are read in place in smoke).
-#[cfg(not(lane_llvm))]
+// Both Pruv back ends share record types. The log page returns backend-specific text.
 mod ty {
     use super::sol::{self, GhCheck, StoredPr, ThreadsRead};
     pub type Prs = Vec<StoredPr>;
@@ -27,7 +23,11 @@ mod ty {
         sol::check_log_page(check, masked, redactions, truncated, offset).len()
     }
     pub fn page_text(check: &Check, masked: &str, redactions: usize, truncated: bool, offset: Option<i64>) -> String {
-        sol::check_log_page(check, masked, redactions, truncated, offset)
+        let page = sol::check_log_page(check, masked, redactions, truncated, offset);
+        #[cfg(lane_llvm)]
+        { page.into_string() }
+        #[cfg(not(lane_llvm))]
+        { page }
     }
     pub fn threads(stdout: &str) -> ThreadsRead { sol::read_threads(stdout) }
     pub fn threads_sum(stdout: &str) -> usize {
@@ -36,64 +36,6 @@ mod ty {
     }
 }
 
-#[cfg(lane_llvm)]
-mod ty {
-    use super::sol::{self, Bucket, CheckKind, GhCheck, Read, Required, StoredPr, ThreadsRead};
-    use sol::pruv_elements::{self as e, PruvOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    pub type Prs = PruvOwned<e::StoredPr>;
-    pub type Check = e::GhCheck;
-    fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    fn opt(s: &Option<String>) -> PruvOption<PruvText> { match s { Some(v) => PruvOption::Some(text(v)), None => PruvOption::None } }
-    fn back(s: &PruvOption<PruvText>) -> Option<String> { match s { PruvOption::Some(v) => Some(v.as_str().to_string()), PruvOption::None => None } }
-    fn int(s: &PruvOption<i64>) -> Option<i64> { match s { PruvOption::Some(v) => Some(*v), PruvOption::None => None } }
-    pub fn prs(list: Vec<StoredPr>) -> Prs {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for p in &list { out.push(e::StoredPr { number: p.number, last_checked_at: opt(&p.last_checked_at) }); }
-        out
-    }
-    pub fn check(c: GhCheck) -> Check {
-        e::GhCheck {
-            kind: match c.kind { CheckKind::CheckRun => e::CheckKind::CheckRun, CheckKind::StatusContext => e::CheckKind::StatusContext },
-            name: text(&c.name), workflow: opt(&c.workflow), status: opt(&c.status), conclusion: opt(&c.conclusion),
-            state: opt(&c.state), url: opt(&c.url), started_at: opt(&c.started_at), completed_at: opt(&c.completed_at),
-            run_id: opt(&c.run_id), job_id: opt(&c.job_id), head_oid: opt(&c.head_oid),
-            required: match c.required { Required::Yes => e::Required::Yes, Required::No => e::Required::No, Required::Unknown => e::Required::Unknown },
-            bucket: match c.bucket {
-                Bucket::Pass => e::Bucket::Pass, Bucket::Fail => e::Bucket::Fail, Bucket::Pending => e::Bucket::Pending,
-                Bucket::Cancel => e::Bucket::Cancel, Bucket::Skip => e::Bucket::Skip, Bucket::Unknown => e::Bucket::Unknown,
-            },
-        }
-    }
-    pub fn stored_pr(prs: &Prs, number: i64) -> Option<usize> {
-        match sol::stored_pr(prs, number) { PruvOption::Some(i) => Some(i), PruvOption::None => None }
-    }
-    pub fn page(check: &Check, masked: &str, redactions: usize, truncated: bool, offset: Option<i64>) -> usize {
-        sol::check_log_page(check, masked, redactions, truncated, offset).len()
-    }
-    pub fn page_text(check: &Check, masked: &str, redactions: usize, truncated: bool, offset: Option<i64>) -> String {
-        sol::check_log_page(check, masked, redactions, truncated, offset).as_str().to_string()
-    }
-    pub fn threads(stdout: &str) -> ThreadsRead {
-        let r = sol::read_threads(stdout);
-        ThreadsRead {
-            read: match r.read { e::Read::Unparsed => Read::Unparsed, e::Read::NoNodes => Read::NoNodes, e::Read::Nodes => Read::Nodes },
-            first_error: back(&r.first_error),
-            threads: r.threads.as_slice().iter().map(|t| sol::Thread {
-                path: t.path.as_str().to_string(), line: int(&t.line), original_line: int(&t.original_line),
-                resolved: t.resolved, outdated: t.outdated,
-                comments: t.comments.as_slice().iter().map(|c| sol::Comment {
-                    author: c.author.as_str().to_string(), body: c.body.as_str().to_string(), truncated: c.truncated,
-                    url: c.url.as_str().to_string(), created_at: c.created_at.as_str().to_string(),
-                }).collect(),
-            }).collect(),
-        }
-    }
-    pub fn threads_sum(stdout: &str) -> usize {
-        let read = sol::read_threads(stdout);
-        read.threads.as_slice().iter().map(|t| t.comments.as_slice().iter().map(|c| c.body.len() + usize::from(c.truncated)).sum::<usize>()).sum()
-    }
-}
 
 struct Tokens<'a>(std::str::SplitWhitespace<'a>);
 impl Tokens<'_> {
