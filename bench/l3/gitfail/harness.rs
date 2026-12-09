@@ -167,17 +167,9 @@ fn sol_problem(code: i64, e: &str, a: &str) -> (String, usize) {
 }
 fn sol_encode(b: &[u8], t: &str) -> Vec<u8> { let r = sol::encode_like(b, t); bom_body(r.bom, r.body.as_bytes()) }
 // The Rust back end takes `&Vec<T>` for a Vec parameter: the copy is the harness boundary, outside the timed p_* form below
-#[cfg(not(llvm))]
 fn sol_paths(p: &[String]) -> Vec<usize> { sol::chunked_paths(&p.to_vec()) }
-#[cfg(llvm)]
-fn sol_paths(p: &[String]) -> Vec<usize> { sol::chunked_paths(p).as_slice().to_vec() }
 fn sol_p_paths(p: &Vec<String>) -> usize { sol::chunked_paths(p).len() }
-#[cfg(not(llvm))]
 fn sol_chunked(w: &[u64], size: usize, max: u64) -> Vec<usize> { sol::chunked(&w.to_vec(), size, max) }
-#[cfg(llvm)]
-fn sol_chunked(w: &[u64], size: usize, max: u64) -> Vec<usize> {
-    sol::chunked(&sol::pruv_owned::PruvOwned::from_slice(w), size, max).as_slice().to_vec()
-}
 fn sol_p_problem(e: &str) -> usize {
     match sol::git_problem(128, e, "저장소를 확인") { sol::Problem::Detail(line, message) => line.len() + message.len(), sol::Problem::ExitCode(message) => message.len(), _ => 1 }
 }

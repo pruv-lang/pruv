@@ -23,7 +23,7 @@ Known differences: `isAbsolute` is posix (leading `/`; the judge runs on Linux /
 `constructor` / `toString` / `__proto__` gives a function as kind): the spec judge uses an own-key lookup (KD-1); the 40-unit label never ends in half a
 surrogate pair (KD-2); `hostWithin` folds ASCII only (the langhint KD, non-ASCII upper case hosts are not generated); `compact_window` takes
 tokens >= 0 and <= 1e12; `read_context_usage` has `has_list` + `Vec<MemIn>` (GAPFIX11-D1, GAPS LMAPUK-G1) and `kind` as an i64 code (D3).
-rs/llvm: root.pruv compiles, the harness does not link (GAPS LMAPUK-G2): rs/rust only.
+rs/llvm: the harness links with the hand types since K14 stage A (GAPS LMAPUK-G2 closed 2026-12-10): 8932 cases, 0 differences on both back ends.
 
 Measured 2026-12-08: 8932 generated cases, hand = Pruv = spec (0 differences; Lair vs spec differ on 390 readContextUsage cases, KD-1/2 only).
 62 mutants: 62 killed or rejected by the verifier (5 rejected). Perf smoke (rs/rust, PC Linux WSL and Mac, 9 rounds): allocs equal; time 0.88x-1.06x (GAPS LMAPUK-P1).

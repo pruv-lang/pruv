@@ -51,11 +51,6 @@ macro_rules! keys {
     }
 }
 
-#[cfg(llvm)]
-fn llvm_kinds(rows: &Rows) -> sol::pruv_owned::PruvOwned<i64> {
-    sol::pruv_owned::PruvOwned::from_slice(&rows.kinds)
-}
-
 fn case(line: &str) {
     let mut words = line.split_whitespace();
     match words.next().unwrap() {
@@ -87,9 +82,6 @@ fn case(line: &str) {
                 rows.push(kind, std::array::from_fn(|_| unhex(words.next().unwrap())));
             }
             print!("{}", encode(keys!(hand, &rows.kinds, rows)));
-            #[cfg(llvm)]
-            let kinds = &llvm_kinds(&rows);
-            #[cfg(not(llvm))]
             let kinds = &rows.kinds;
             #[cfg(not(hand_only))]
             print!("|{}", encode(keys!(sol, kinds, rows)));
@@ -120,9 +112,6 @@ fn perf(rounds: usize, cell: &str) {
         rows.push(id % 5, [format!("s{id}"), format!("d{id}"), "provider".into(),
                            "http://localhost".into(), format!("model {id}")]);
     }
-    #[cfg(llvm)]
-    let kinds = &llvm_kinds(&rows);
-    #[cfg(not(llvm))]
     let kinds = &rows.kinds;
     assert_eq!(keys!(hand, &rows.kinds, rows), keys!(sol, kinds, rows));
     for round in 0..rounds {

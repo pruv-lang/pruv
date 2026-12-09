@@ -292,8 +292,7 @@ def harness_line(cs):
                      ints([int(s['id'] in cs['active']) for s in ss]), texts(cs['home'])])
 
 
-OUTIMPL = ('impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }\n'
-           'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }')
+OUTIMPL = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):

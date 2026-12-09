@@ -186,11 +186,7 @@ def gen_cases():
     return cases
 
 
-GLUE_LLVM = ('impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }\n'
-             'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }\n'
-             'type SolInts = sol::pruv_owned::PruvOwned<i64>;\n'
-             'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }')
-GLUE_RUST = 'type SolInts = Vec<i64>;\nfn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }'
+GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 
 
 def manifest(root):
@@ -217,7 +213,7 @@ def build(backend, tag, root=None):
             raise RuntimeError(err)
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', GLUE_LLVM if sol['ll'] else GLUE_RUST))
+                       .replace('@OUTIMPL@', GLUE_LLVM if sol['ll'] else ''))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

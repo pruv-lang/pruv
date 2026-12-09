@@ -68,10 +68,7 @@ mod ty {
     use sol::{Bucket, Check, Outcome, Pr, State};
     use std::collections::HashMap;
     pub type Prs = (Vec<Pr>, Vec<Check>);
-    #[cfg(not(lane_llvm))]
     pub type Ix = Vec<usize>;
-    #[cfg(lane_llvm)]
-    pub type Ix = sol::pruv_owned::PruvOwned<usize>;
     fn bucket(n: usize) -> Bucket { [Bucket::Pass, Bucket::Fail, Bucket::Pending, Bucket::Cancel, Bucket::Skip, Bucket::Unknown][n] }
     pub fn prs(list: &[PrD]) -> Prs {
         let mut checks = Vec::new();

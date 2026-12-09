@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AY harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <bytes>` times both lanes.
-// The compiled Pruv module and hand Rust are the SOL / HAND path slots. The OUTIMPL slot adds the rs/llvm types: results
-// (`PruvText`, `PruvOwned<i64>`) and `SolInts`, the `Vec<i64>` param form of `merge_run_lists` (`Vec<i64>` on
-// rs/rust, `PruvOwned<i64>` on rs/llvm). Encodings as judge.mjs: text hex (`-` empty), text list `L` + hex items,
+// OUTIMPL adds the PruvText adapter on rs/llvm. Both backends use Vec<i64> for integer lists.
+// Encodings as judge.mjs: text hex (empty is -), text list L + hex items,
 // int list `I` + decimals, bool 0 / 1. In case lines a text list is `-` or `k<hex>` items joined by `,`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -26,6 +25,8 @@ impl Text for &str { fn text(&self) -> &[u8] { self.as_bytes() } }
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self } }
 @OUTIMPL@
+type SolInts = Vec<i64>;
+fn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }
 
 fn unhex(h: &str) -> String {
     if h == "-" { return String::new(); }

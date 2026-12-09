@@ -27,11 +27,7 @@ MUTANTS = (
     ('ignore_approval_identity', 'return shown(true, true, last_index, index);',
      'return shown(true, true, index, index);'),
 )
-BOOL_INPUT = {
-    'rust': 'fn bool_input(v: &[bool]) -> Vec<bool> { v.to_vec() }',
-    'llvm': ('fn bool_input(v: &[bool]) -> sol::pruv_owned::PruvOwned<bool> '
-             '{ sol::pruv_owned::PruvOwned::from_slice(v) }'),
-}
+BOOL_INPUT = 'fn bool_input(v: &[bool]) -> Vec<bool> { v.to_vec() }'
 
 
 def structure():
@@ -75,7 +71,7 @@ def build(tools, backend, source, out):
     harness = out / 'main.rs'
     harness.write_text((HERE / 'harness.rs').read_text()
                        .replace('@SOL@', result['rs']).replace('@HAND@', str(HAND))
-                       .replace('@BOOL_INPUT@', BOOL_INPUT[backend]))
+                       .replace('@BOOL_INPUT@', BOOL_INPUT))
     binary = out / 'runner'
     subprocess.run([tools.RUSTC, '-O', '--edition', '2021', harness, '-o', binary, *link],
                    check=True, timeout=120)

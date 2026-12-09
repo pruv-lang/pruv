@@ -203,16 +203,13 @@ def build(g, run, work, backend, root):
     if res["rc"]:
         return None, res["errors"] or res["stderr"]
     extra = []
-    impl = ""
     if res["ll"]:
         extra, err = g.build_llvm_objects(res["ll"], "webmindex", str(work))
         if err:
             raise RuntimeError(err)
-        impl = "impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }"
     harness = work / "main.rs"
     harness.write_text((HERE / "harness.rs").read_text()
-                       .replace("@SOL@", res["rs"]).replace("@HAND@", str(HERE / "hand/webmindex.rs"))
-                       .replace("@OUTIMPL@", impl))
+                       .replace("@SOL@", res["rs"]).replace("@HAND@", str(HERE / "hand/webmindex.rs")))
     exe = work / "runner"
     run([g.RUSTC, "-O", "--edition", "2021", harness, "-o", exe, *extra])
     return exe, None

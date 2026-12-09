@@ -140,7 +140,6 @@ def build(g, dest, backend=None, root=ROOT):
             extra, error = g.build_llvm_objects(compiled['ll'], 'importsum', str(dest))
             if error:
                 raise RuntimeError(error)
-            outimpl = 'impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }'
     harness = (HERE / 'harness.rs').read_text(encoding='utf-8')
     harness = (harness.replace('"@HAND@"', json.dumps(str(HAND), ensure_ascii=False))
               .replace('@SOLUTION@', solution).replace('@OUTIMPL@', outimpl))

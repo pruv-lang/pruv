@@ -11,7 +11,7 @@
 //                                           -> outcome_code
 //   F query limit n (name text keys channel described)..
 //                                           -> find_order: indexes joined with ',' or '-'
-// find_order returns Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both are read through `as_slice()`.
+// find_order returns Vec<i64> on both back ends and is read through `as_slice()`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

@@ -3,7 +3,7 @@
 // <cell>` times both lanes (smoke): selection_range on 1,000-byte (M, 10,000 calls) / 100,000-byte (L, 1,000 calls)
 // selections of mixed Hangul / ASCII / emoji with a leading LF and trailing LF + U+3000; link_kept and web_url on
 // 1,000-byte (M) / 100,000-byte (L) links, 10,000 calls each. The compiled Pruv module and hand Rust are the SOL / HAND
-// path slots; OUTIMPL adds the rs/llvm `Vec<i64>` result type (`PruvOwned<i64>`). The host part is here: it composes
+// path slots. The host part composes
 // `pageMenuFacts` from the entries (has_image = media 'image', has_image_url = has_image && web_url(src)) and slices
 // the selection range once.
 #[path = "@SOL@"] mod sol;
@@ -25,10 +25,9 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// An item code list: `Vec<i64>` (hand, rs/rust) or `PruvOwned<i64>` (rs/llvm).
+/// An item code list is a Vec<i64>.
 trait Codes { fn codes(&self) -> &[i64]; }
 impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self } }
-@OUTIMPL@
 
 fn unhex(h: &str) -> String {
     let b: Vec<u8> = (0..h.len() / 2).map(|i| u8::from_str_radix(&h[2 * i..2 * i + 2], 16).unwrap()).collect();

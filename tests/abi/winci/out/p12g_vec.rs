@@ -254,67 +254,99 @@ extern "C" {
     fn pruv_abi_sum__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
     fn pruv_abi_keep_bits__typed(p0: *mut pruv_owned::PruvOwnedRaw, p1: *mut pruv_owned::PruvOwnedRaw);
     fn pruv_abi_checked_bits__typed(p0: *const pruv_owned::PruvOwnedRaw) -> i64;
+    fn pruv_runtime_rust_allocator_v2();
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn fold(v: &pruv_owned::PruvOwned<i64>) -> i64 {
+pub fn fold(v: &::std::vec::Vec<i64>) -> i64 {
     unsafe {
-        pruv_abi_fold__typed(v.as_raw())
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
+        let pruv__w_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
+        pruv_abi_fold__typed(&pruv__w_v)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn bits(v: &pruv_owned::PruvOwned<bool>) -> i64 {
+pub fn bits(v: &::std::vec::Vec<bool>) -> i64 {
     unsafe {
-        pruv_abi_bits__typed(v.as_raw())
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
+        let pruv__w_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
+        pruv_abi_bits__typed(&pruv__w_v)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn keep(v: pruv_owned::PruvOwned<i64>) -> pruv_owned::PruvOwned<i64> {
+pub fn keep(v: ::std::vec::Vec<i64>) -> ::std::vec::Vec<i64> {
     unsafe {
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
+        let mut pruv__w_v = ::std::mem::ManuallyDrop::new(v);
+        if pruv__w_v.capacity() > 1 << 40 { pruv__w_v.shrink_to_fit(); }
+        if pruv__w_v.capacity() == 0 { pruv__w_v.reserve_exact(1); }
+        let mut pruv__w_v = pruv_owned::PruvOwnedRaw { data: pruv__w_v.as_mut_ptr() as *mut u8, len: pruv__w_v.len() as i64, cap: pruv__w_v.capacity() as i64 };
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_keep__typed(&mut v.into_raw(), &mut pruv__out);
-        pruv_owned::PruvOwned::from_pruv(pruv__out)
+        pruv_abi_keep__typed(&mut pruv__w_v, &mut pruv__out);
+        pruv__adopt_vec(pruv__out.data.cast(), pruv__out.len, pruv__out.cap)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn checked(a: pruv_owned::PruvOwned<i64>, b: pruv_owned::PruvOwned<bool>) -> i64 {
+pub fn checked(a: ::std::vec::Vec<i64>, b: ::std::vec::Vec<bool>) -> i64 {
     unsafe {
-        pruv_abi_checked__typed(&mut a.into_raw(), &mut b.into_raw())
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        if (a.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", a.len()); }
+        if (b.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", b.len()); }
+        let mut pruv__w_a = ::std::mem::ManuallyDrop::new(a);
+        if pruv__w_a.capacity() > 1 << 40 { pruv__w_a.shrink_to_fit(); }
+        if pruv__w_a.capacity() == 0 { pruv__w_a.reserve_exact(1); }
+        let mut pruv__w_a = pruv_owned::PruvOwnedRaw { data: pruv__w_a.as_mut_ptr() as *mut u8, len: pruv__w_a.len() as i64, cap: pruv__w_a.capacity() as i64 };
+        let mut pruv__w_b = ::std::mem::ManuallyDrop::new(b);
+        if pruv__w_b.capacity() > 1 << 40 { pruv__w_b.shrink_to_fit(); }
+        if pruv__w_b.capacity() == 0 { pruv__w_b.reserve_exact(1); }
+        let mut pruv__w_b = pruv_owned::PruvOwnedRaw { data: pruv__w_b.as_mut_ptr() as *mut u8, len: pruv__w_b.len() as i64, cap: pruv__w_b.capacity() as i64 };
+        pruv_abi_checked__typed(&mut pruv__w_a, &mut pruv__w_b)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn made() -> pruv_owned::PruvOwned<i64> {
+pub fn made() -> ::std::vec::Vec<i64> {
     unsafe {
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
         pruv_abi_made__typed(&mut pruv__out);
-        pruv_owned::PruvOwned::from_pruv(pruv__out)
+        pruv__adopt_vec(pruv__out.data.cast(), pruv__out.len, pruv__out.cap)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn sum(v: &pruv_owned::PruvOwned<i64>) -> i64 {
+pub fn sum(v: &::std::vec::Vec<i64>) -> i64 {
     unsafe {
-        pruv_abi_sum__typed(v.as_raw())
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
+        let pruv__w_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
+        pruv_abi_sum__typed(&pruv__w_v)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn keep_bits(v: pruv_owned::PruvOwned<bool>) -> pruv_owned::PruvOwned<bool> {
+pub fn keep_bits(v: ::std::vec::Vec<bool>) -> ::std::vec::Vec<bool> {
     unsafe {
+        let _ = ::std::hint::black_box(pruv_runtime_rust_allocator_v2 as unsafe extern "C" fn());
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
+        let mut pruv__w_v = ::std::mem::ManuallyDrop::new(v);
+        if pruv__w_v.capacity() > 1 << 40 { pruv__w_v.shrink_to_fit(); }
+        if pruv__w_v.capacity() == 0 { pruv__w_v.reserve_exact(1); }
+        let mut pruv__w_v = pruv_owned::PruvOwnedRaw { data: pruv__w_v.as_mut_ptr() as *mut u8, len: pruv__w_v.len() as i64, cap: pruv__w_v.capacity() as i64 };
         let mut pruv__out = pruv_owned::PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 };
-        pruv_abi_keep_bits__typed(&mut v.into_raw(), &mut pruv__out);
-        pruv_owned::PruvOwned::from_pruv(pruv__out)
+        pruv_abi_keep_bits__typed(&mut pruv__w_v, &mut pruv__out);
+        pruv__adopt_vec(pruv__out.data.cast(), pruv__out.len, pruv__out.cap)
     }
 }
 #[allow(dead_code, non_snake_case, unused)]
 #[inline]
-pub fn checked_bits(v: &pruv_owned::PruvOwned<bool>) -> i64 {
+pub fn checked_bits(v: &::std::vec::Vec<bool>) -> i64 {
     unsafe {
         ::std::io::Write::flush(&mut ::std::io::stdout());
-        pruv_abi_checked_bits__typed(v.as_raw())
+        if (v.len() as u64) > (1u64 << 40) { panic!("pruv: invalid representation: {} (array length)", v.len()); }
+        let pruv__w_v = pruv_owned::PruvOwnedRaw { data: if v.is_empty() { ::std::ptr::null_mut() } else { v.as_ptr() as *mut u8 }, len: v.len() as i64, cap: v.len() as i64 };
+        pruv_abi_checked_bits__typed(&pruv__w_v)
     }
 }

@@ -1,8 +1,8 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-EX harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (env_keep on 100,000 keys (L); guard_name on 100,000 names (L); guard_plan 1,000 calls over 200 files (M)). The
-// compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL adds the rs/llvm result types
-// (`PruvText`, `PruvOwned<i64>`). The host halves are here: chooseShell's realpath / stat / exists reads and the
+// compiled Pruv module and hand Rust are the SOL / HAND path slots; OUTIMPL adds the rs/llvm text result type
+// (PruvText). The host halves are here: chooseShell's realpath / stat / exists reads and the
 // shell / label / args assembly (`shell!`), runCommand's fork / IPC / timers / settle-once loop (`command!`, driven by
 // the same events as judge.mjs), writeIfChanged's fs calls (`write!`) and prepareShellDelegationGuard's readdir / rm /
 // mkdir / write loop (`prepare!`). Case encodings as judge.mjs.
@@ -25,7 +25,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm); an int list: `Vec<i64>` or `PruvOwned<i64>`.
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm); an int list: Vec<i64> on both backends.
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 trait Codes { fn codes(&self) -> &[i64]; }

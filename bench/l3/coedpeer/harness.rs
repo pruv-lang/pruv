@@ -131,11 +131,7 @@ mod ty {
         match sol::behind(v, bv, hb) { sol::Behind::Updates(from) => (0, from), sol::Behind::Same => (1, 0), sol::Behind::Reset => (2, 0) }
     }
     pub fn prune(ats: &[i64], now: i64) -> Vec<usize> {
-        let out = sol::scope_prune(ats, now);
-        #[cfg(not(lane_llvm))]
-        { out }
-        #[cfg(lane_llvm)]
-        { out.as_slice().to_vec() }
+        sol::scope_prune(ats, now)
     }
     pub fn prune_len(ats: &[i64], now: i64) -> usize { sol::scope_prune(ats, now).len() }
     pub fn role_of_lane(registered: bool, a: &A, owner: bool, role: &str) -> String {

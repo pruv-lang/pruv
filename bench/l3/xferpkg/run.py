@@ -355,14 +355,9 @@ def gen_cases():
     return cases
 
 
-OUT_LLVM = ('impl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }\n'
-            'impl Codes for sol::pruv_owned::PruvOwned<i64> { fn codes(&self) -> &[i64] { self.as_slice() } }\n'
-            'type SolInts = sol::pruv_owned::PruvOwned<i64>;\n'
-            'fn sol_ints(v: &[i64]) -> SolInts { SolInts::from_slice(v) }\n'
-            'type SolBools = sol::pruv_owned::PruvOwned<bool>;\n'
-            'fn sol_bools(v: &[bool]) -> SolBools { SolBools::from_slice(v) }')
 OUT_RUST = ('type SolInts = Vec<i64>;\nfn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }\n'
             'type SolBools = Vec<bool>;\nfn sol_bools(v: &[bool]) -> SolBools { v.to_vec() }')
+OUT_LLVM = OUT_RUST + '\nimpl Bytes for sol::pruv_owned::PruvText { fn bytes(&self) -> &[u8] { self.as_slice() } }'
 
 
 def manifest(root):

@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports, unused_macros)]
 // LMAP-FH harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes in
-// alternating rounds. run.py fills in the paths of the compiled Pruv module and the hand Rust. Pruv takes `&Vec<i64>` /
-// `&Vec<bool>` on rs/rust and `&PruvOwned<i64>` / `&PruvOwned<bool>` on rs/llvm (`SolInts` / `SolBools`, filled in by
-// run.py); `Vec<String>` columns go as `&Vec<String>` to both. Case lines are judge.mjs's (texts `-` for '' else the
+// alternating rounds. run.py fills in the Pruv and hand Rust module paths. Both back ends take
+// `&Vec<i64>`, `&Vec<bool>`, and `&Vec<String>` columns. Case lines are judge.mjs's (texts `-` for '' else the
 // UTF-8 hex). The host flow below stands where the TS calls fs / valibot / sessionBlobName / Date.now, in the TS order;
 // the same driver (a macro) runs over both modules.
 #[path = "@SOL@"] mod sol;

@@ -22,10 +22,7 @@ MUTANTS = (
     ("ignore-descriptor-crc", "return u32_at(data, base) == crc && u32_at(data, base + 4) == compressed",
      "return u32_at(data, base + 4) == compressed"),
 )
-ABI = {
-    "rust": "fn result_slice(value: &Vec<i64>) -> &[i64] { value.as_slice() }",
-    "llvm": "fn result_slice(value: &sol::pruv_owned::PruvOwned<i64>) -> &[i64] { value.as_slice() }",
-}
+ABI = "fn result_slice(value: &Vec<i64>) -> &[i64] { value.as_slice() }"
 
 
 def command(*args, allowed=(0,), **kwargs):
@@ -80,7 +77,7 @@ def main():
 
         def build(backend, source, dest):
             return common.build(g2, run, "rs", backend, source, dest,
-                                harness.replace("@ABI@", ABI[backend]), "zipentries",
+                                harness.replace("@ABI@", ABI), "zipentries",
                                 ["--manifest", str(source.with_name("pruv.json")),
                                  "--proof-cache", str(session / "proofs")])
 

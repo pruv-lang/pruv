@@ -49,16 +49,8 @@ trait Numbers {
 impl Numbers for Vec<i64> {
     fn from_vec(value: Vec<i64>) -> Self { value }
 }
-#[cfg(llvm)]
-impl Numbers for pruv::pruv_owned::PruvOwned<i64> {
-    fn from_vec(value: Vec<i64>) -> Self { Self::from_slice(&value) }
-}
 
-#[cfg(llvm)]
-fn port_numbers(value: &Vec<i64>) -> pruv::pruv_owned::PruvOwned<i64> {
-    pruv::pruv_owned::PruvOwned::from_slice(value)
-}
-#[cfg(all(not(llvm), not(hand_only)))]
+#[cfg(not(hand_only))]
 fn port_numbers(value: &Vec<i64>) -> &Vec<i64> { value }
 
 struct Input<'a>(std::str::Split<'a, char>);

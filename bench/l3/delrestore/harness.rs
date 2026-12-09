@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports, unused_mut)]
 // LMAP-EE harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds>` times both lanes on notice_groups
 // (M 1,000 / L 100,000 delegations) and last_attempt_run (L 10,000 runs) over seeded inputs.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. The `Vec<i64>` results are a `Vec` on rs/rust
-// and a `PruvOwned<i64>` on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impl.
+// Both backends return `Vec<i64>`.
 // `boot!` is the host glue of recoverDelegationsAtBoot (README "Host"): it walks the records in the TS order and writes the
 // fields from what the entries return; the same glue runs on both lanes, only the entries differ.
 #[path = "@SOL@"] mod sol;

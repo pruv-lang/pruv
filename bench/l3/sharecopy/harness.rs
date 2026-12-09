@@ -79,9 +79,6 @@ fn flags(input: &mut Input<'_>) -> Vec<bool> {
 macro_rules! bools {
     (hand, $values:expr) => { $values };
     (solution, $values:expr) => {{
-        #[cfg(llvm)]
-        let values = solution::pruv_owned::PruvOwned::from_slice(&$values);
-        #[cfg(not(llvm))]
         let values = $values;
         values
     }};

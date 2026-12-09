@@ -75,12 +75,7 @@ mod native {
 }
 mod abi {
     pub use super::native::{opt_usize, option, text, vec};
-    #[cfg(not(llvm))]
     pub use super::native::bools;
-    #[cfg(llvm)]
-    pub fn bools(s: Vec<bool>) -> crate::sol::pruv_owned::PruvOwned<bool> {
-        crate::sol::pruv_owned::PruvOwned::from_slice(&s)
-    }
 }
 
 

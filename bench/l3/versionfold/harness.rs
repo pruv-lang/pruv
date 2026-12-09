@@ -38,10 +38,6 @@ type Content = [i64; 3];
 
 trait Values { fn slice(&self) -> &[i64]; }
 impl Values for Vec<i64> { fn slice(&self) -> &[i64] { self.as_slice() } }
-#[cfg(llvm)]
-impl Values for pruv::pruv_owned::PruvOwned<i64> {
-    fn slice(&self) -> &[i64] { self.as_slice() }
-}
 
 trait Lane {
     fn fold(c: &Columns, counted: i64) -> impl Values;

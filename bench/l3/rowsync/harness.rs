@@ -30,7 +30,7 @@ fn cases() -> io::Result<()> {
                 let sigs = &nums[4 + 2 * n + m..];
                 write!(out, "{}", i64::from(selected::menu_should_close(nums[2], nums[3], keys, sigs)))?;
                 let plan = selected::sync_plan(old_keys, old_sigs, keys, sigs);
-                // as_slice: the rs/llvm plan holds PruvOwned columns (no Index), the Vec columns have it too.
+                // The plan columns are Vec<i64> on both back ends.
                 let (op, a, b) = (plan.op.as_slice(), plan.a.as_slice(), plan.b.as_slice());
                 assert_eq!(op.len(), a.len());
                 assert_eq!(a.len(), b.len());

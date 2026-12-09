@@ -214,8 +214,7 @@ def gen_cases():
     return cases
 
 
-GLUE_LLVM = ('impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }\n'
-             'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }')
+GLUE_LLVM = 'impl Text for sol::pruv_owned::PruvText { fn text(&self) -> &[u8] { self.as_slice() } }'
 GLUE_RUST = ''
 
 

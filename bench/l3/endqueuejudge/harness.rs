@@ -30,13 +30,11 @@ fn indices(values: &[i64]) -> String {
     values.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
 
-// Vec<bool> and Vec<i64> params are PruvOwned on the rs/llvm Pruv entry, plain Vecs elsewhere.
+// Both backends take scalar lists as Vec<bool> or Vec<i64>.
 macro_rules! list {
     (hand, $value:expr) => { $value };
     (pruv, $value:expr) => {{
         let value = $value;
-        #[cfg(llvm_backend)]
-        let value = pruv::pruv_owned::PruvOwned::from_slice(&value);
         value
     }};
 }

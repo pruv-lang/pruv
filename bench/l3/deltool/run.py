@@ -364,7 +364,6 @@ def has_kd_stamp(cs):
     return any(s in json.dumps(cs, ensure_ascii=False) for s in (json.dumps(k, ensure_ascii=False) for k in KD_STAMPS))
 
 
-OUTIMPL = 'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }'
 
 
 def build(backend, tag, root=None):
@@ -381,8 +380,7 @@ def build(backend, tag, root=None):
         if err:
             raise RuntimeError(err)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND))
-                       .replace('@OUTIMPL@', OUTIMPL if sol['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', sol['rs']).replace('@HAND@', str(HAND)))
     exe = out / 'runner'
     p = subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(exe), *extra], capture_output=True, text=True)
     if p.returncode:

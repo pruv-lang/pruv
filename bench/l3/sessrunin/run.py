@@ -77,7 +77,6 @@ def shape(path):
     return result
 
 
-OUTIMPL = "impl Ints for compiled::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }"
 
 
 def rust_runner(gate, out, hand=HAND, compiled=None, extra=()):
@@ -87,7 +86,7 @@ def rust_runner(gate, out, hand=HAND, compiled=None, extra=()):
     if compiled:
         source = source.replace("@SOL@", str(compiled))
         flags = ["--cfg", "pruv"]
-    source = source.replace("@OUTIMPL@", OUTIMPL if extra else "")
+    source = source.replace("@OUTIMPL@", "")
     main = out / "main.rs"
     main.write_text(source)
     runner = out / "runner"

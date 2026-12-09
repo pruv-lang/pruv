@@ -10,7 +10,7 @@
 //   c_after c_has_after c_status c_kind c_restart c_present c_at c_covers c_has_covers
 // The host part of an R line runs once per lane with that lane's fns: `time_of` for each completedAt, `anchor_range`
 // for the anchor, the shown ids, and `pointed_ids` (queue ids + the pointer ids of the shown turns and of the anchor
-// range, pickDelegations' `shown` walk). The picks return Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both are
+// range, pickDelegations' `shown` walk). The picks return Vec<i64> on both back ends and are
 // read through `as_slice()`.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

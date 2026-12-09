@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AK harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is the SOL path, the hand Rust the HAND path. The OUTIMPL slot below adds the rs/llvm types:
-// results (`PruvOwned<i64>`, `PruvText`) and `SolInts`, the `Vec<i64>` input form of `grants_cover` (`Vec<i64>` on
-// rs/rust, `PruvOwned<i64>` on rs/llvm), built once per case / before the timed loop.
+// OUTIMPL adds the PruvText adapter on rs/llvm. Both backends use Vec<i64> for integer lists.
+// The grants_cover input lists are built once per case or before the timed loop.
 // Words are `x` + hex of their UTF-8 bytes (so the empty word is `x`); f64 values are `f` + 16 hex digits of the bits.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -20,13 +19,15 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A risk code list: `Vec<i64>` (hand, rs/rust) or `PruvOwned<i64>` (rs/llvm).
+/// A risk code list stored as Vec<i64>.
 trait Codes { fn codes(&self) -> &[i64]; }
 impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self } }
 /// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
 trait Text { fn text(&self) -> &[u8]; }
 impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
 @OUTIMPL@
+type SolInts = Vec<i64>;
+fn sol_ints(v: &[i64]) -> SolInts { v.to_vec() }
 
 fn sol_grants(origin: &str, risks: &SolInts, has: bool, grants: &Vec<String>, modes: &SolInts) -> bool { sol::grants_cover(origin, risks, has, grants, modes) }
 

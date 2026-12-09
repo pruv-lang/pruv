@@ -164,7 +164,6 @@ def build(g, dest, backend=None, root=ROOT, *, verify=True):
             extra, error = g.build_llvm_objects(compiled['ll'], 'panespec', str(dest))
             if error:
                 raise RuntimeError(error)
-            outimpl = 'impl Output for sol::pruv_owned::PruvOwned<i64> { fn values(&self) -> &[i64] { self.as_slice() } }'
     harness = (HERE / 'harness.rs').read_text(encoding='utf-8')
     harness = (harness.replace('"@HAND@"', json.dumps(str(HAND), ensure_ascii=False))
               .replace('@SOLUTION@', solution).replace('@OUTIMPL@', outimpl))

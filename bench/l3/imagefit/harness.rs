@@ -29,7 +29,6 @@ trait Codes {
 impl Codes for Vec<i64> {
     fn codes(&self) -> &[i64] { self }
 }
-@OUTIMPL@
 
 fn text(word: &str) -> String {
     if word == "-" { String::new() } else { unhex(word) }

@@ -11,7 +11,6 @@ trait Output<T> {
 impl<T> Output<T> for Vec<T> {
     fn values(&self) -> &[T] { self }
 }
-@OUTIMPL@
 
 #[derive(Default)]
 struct Case {

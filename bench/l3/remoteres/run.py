@@ -16,7 +16,6 @@ HAND = HERE / 'hand/remoteres.rs'
 LAIR = Path('/Users/spica4345/Projects/lair')
 COMMIT = 'ebf521df'
 SOURCE = 'src/backend/remote-result.ts'
-OUTIMPL = 'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }'
 ENGINE_IDS = ['codex', 'claude', 'agy', 'grok', 'opencode', 'kiro', 'qwen', 'gemini', 'copilot', 'cursor']
 
 # The two imports (2–3) are replaced by the runtime prelude. Node erases the types.
@@ -220,8 +219,7 @@ def build(g, compiler, backend, label, root=ROOT):
         if error:
             raise RuntimeError(error)
     harness = out / 'main.rs'
-    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', result['rs']).replace('@HAND@', str(HAND))
-                      .replace('@OUTIMPL@', OUTIMPL if result['ll'] else ''))
+    harness.write_text((HERE / 'harness.rs').read_text().replace('@SOL@', result['rs']).replace('@HAND@', str(HAND)))
     executable = out / 'runner'
     subprocess.run([g.RUSTC, '-O', '--edition', '2021', str(harness), '-o', str(executable), *extra], check=True)
     return executable

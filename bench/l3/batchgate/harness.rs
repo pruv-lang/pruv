@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports, unused_mut)]
 // LMAP-NW harness: `cases <file>` prints `<hand>\t<pruv>` per case line (judge.mjs encoding); `perf <rounds>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. `Vec<i64>` results are a `Vec` on rs/rust and a
-// `PruvOwned<i64>` on rs/llvm (run.py fills OUTIMPL). The host glue (the Session / Turn / Delegation objects, timers, the
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods. Both backends return Vec<i64>.
+// The host glue (the Session / Turn / Delegation objects, timers, the
 // microtask list and the callbacks) is the same code on both lanes: `lane!` expands it once per lane, only the entries differ.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
@@ -22,7 +22,6 @@ static A: Counting = Counting;
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 struct Toks<'a> { t: Vec<&'a str>, k: usize }
 impl<'a> Toks<'a> {

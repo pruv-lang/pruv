@@ -24,7 +24,7 @@ MUTANTS = (
     ("same-removal", "if (same == -1 || command != same) && (len(out) == 0 || command != direct)",
      "if len(out) == 0 || command != direct"),
 )
-ABI = {"rust": "Vec<i64>", "llvm": "sol::pruv_owned::PruvOwned<i64>"}
+ABI = "Vec<i64>"
 # Both back ends declare the hand Tables type.
 TABLES = {"rust": "sol::Tables", "llvm": "sol::Tables"}
 
@@ -85,7 +85,7 @@ def main():
     def build(backend, source, name):
         return common.build(
             g2, run, "rs", backend, source, WORK / backend / name,
-            harness.replace("@WORDS@", ABI[backend]).replace("@TABLES@", TABLES[backend]), "keymenu",
+            harness.replace("@WORDS@", ABI).replace("@TABLES@", TABLES[backend]), "keymenu",
             ["--manifest", str(source.with_name("pruv.json")), "--proof-cache", str(WORK / "proofs")],
         )
 

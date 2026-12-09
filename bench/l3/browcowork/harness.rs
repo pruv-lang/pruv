@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports, unused_macros)]
 // LMAP-FB harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// run.py fills in the paths of the compiled Pruv module and the hand Rust. Pruv takes `&Vec<i64>` / `&Vec<bool>` on
-// rs/rust and `&PruvOwned<i64>` / `&PruvOwned<bool>` on rs/llvm (`SolInts` / `SolBools`, filled in by run.py); results are read through
-// the `Codes` / `Text` traits. Case lines are the judge's host prep (judge.mjs); strings are `x<UTF-8 hex>`.
+// run.py fills in the Pruv and hand Rust module paths. Both back ends take `&Vec<i64>` / `&Vec<bool>`.
+// Results are read through the `Codes` / `Text` traits. Case lines are the judge's host prep (judge.mjs); strings are `x<UTF-8 hex>`.
 // The same driver (a macro) runs over both modules.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

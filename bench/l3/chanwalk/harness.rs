@@ -9,13 +9,12 @@ mod compiled {
     pub use super::sol::{entry_action, ext_is_code, file_text_hit, max_bytes, max_files, max_names,
         max_walk_up, mcp_pick_limit, plugin_id_ok, server_name_ok, word_picks};
     pub fn id_pick(ids: &Vec<String>, present: &Vec<i64>, arrays: &Vec<i64>, max: i64, have: i64) -> impl super::Ints {
-        super::sol::id_pick(ids, @PRESENT@, @ARRAYS@, max, have)
+        super::sol::id_pick(ids, present, arrays, max, have)
     }
 }
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

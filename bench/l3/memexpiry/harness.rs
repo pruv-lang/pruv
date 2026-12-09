@@ -21,7 +21,7 @@ impl<'a> Words<'a> {
 fn opt_s(x: Option<String>) -> String { x.unwrap_or_else(|| "-".into()) }
 fn opt_t(x: Option<String>) -> String { x.unwrap_or_else(|| "none".into()) }
 fn opt_i(x: Option<i64>) -> String { x.map(|v| v.to_string()).unwrap_or_else(|| "none".into()) }
-// local_parts returns Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both are read through `as_slice()`.
+// local_parts returns Vec<i64> on both backends.
 fn parts(v: &[i64]) -> String {
     if v.is_empty() { "none".into() } else { v.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(",") }
 }

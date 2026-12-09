@@ -40,11 +40,9 @@ class also admits.
 
 ## Gaps
 
-- **LG-27 (LLVM half)**: on rs/llvm the `targets_for` entry (a struct holding `Vec<i64>` / `Vec<TargetFile>` as param and
-  result) is refused: `host entry crate::targets_for has owned collections in its signature, which have no C ABI`.
-  run.py checks that exact error, then builds an llvm copy where `targets_for` is a module fn and the flat driver
-  `targets_for_codes` (`[n, (rel, role, action, has_line) * n, notes...]`, LMAPK-N2) is the entry. rs/rust calls
-  `targets_for` directly.
+- **LG-27 (LLVM half)**, closed 2026-12-10 (K14-G2 run): rs/llvm accepts the `targets_for` entry (a struct holding
+  `Vec<i64>` / `Vec<TargetFile>` as param and result) and both back ends call it directly. The flat driver
+  `targets_for_codes` (LMAPK-N2) stays in root.pruv and hand.
 - **LG-28** (R-6e-17): a `Vec` passed to a `[i64]` param is refused on rs/llvm, so the scans take `Vec<i64>` in both the
   port and the hand Rust (`&Vec<i64>`).
 - `vec_reserve::<TargetFile>` needs the Rust backend: `files` grows from empty in both (hand `Vec::new()`).

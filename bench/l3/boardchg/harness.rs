@@ -1,8 +1,6 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-DL harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <ids>` times both lanes, hand
 // and Pruv alternating round by round. The compiled Pruv module and the hand Rust are the two `#[path]` mods.
-// A `Vec<i64>` / `Vec<String>` result is the same type on rs/rust and a `PruvOwned<..>` on rs/llvm, so run.py fills the
-// OUTIMPL slot with the llvm result impls.
 // Line formats (texts hex UTF-8, `-` the empty text; a list `L` + items joined by `/`):
 //   K <is_string> <kind>                         -> `<board_kind or -1>,<is_id 0|1>`
 //   B <kind is_string> <kind> <board is> <board> <from is> <from> <to is> <to> <req is_array> <req list>
@@ -34,7 +32,6 @@ impl Texts for Vec<String> {
     fn texts(&self) -> Vec<String> { self.clone() }
     fn count(&self) -> usize { self.len() }
 }
-@OUTIMPL@
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

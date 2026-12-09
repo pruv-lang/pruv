@@ -1,7 +1,7 @@
 #![allow(dead_code, unused_imports, unused_macros)]
 // LMAP-EY harness: `cases <file>` prints `<hand>|<pruv>` per case line; `perf <rounds> <n>` times both lanes.
-// The compiled Pruv module is @SOL@, the hand Rust is @HAND@. The index list is Vec<i64> on rs/rust and PruvOwned<i64>
-// on rs/llvm; both are read through `as_slice()`. Case lines are the judge's host prep (judge.mjs); strings are
+// The compiled Pruv module is @SOL@, the hand Rust is @HAND@. The index list is Vec<i64> on both back ends
+// and is read through `as_slice()`. Case lines are the judge's host prep (judge.mjs); strings are
 // `x<UTF-8 hex>`. The same driver (a macro) runs over both modules.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;

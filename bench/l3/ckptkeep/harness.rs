@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-DI harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <calls> <file>` times both lanes
 // over the file's R and F lines (every status/stamp mix of the generated cases, cycled to `calls`).
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. The `Vec<i64>` result of undo_sources is a `Vec`
-// on rs/rust and a `PruvOwned<i64>` on rs/llvm, so run.py fills the OUTIMPL slot with the llvm impl.
+// Both backends return integer lists as Vec<i64>.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -22,7 +21,6 @@ static A: Counting = Counting;
 // The index list result on a lane.
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn unhex(t: &str) -> String {
     if t == "-" { return String::new(); }

@@ -34,18 +34,8 @@ mod pruv_lane {
     pub fn sessions(rows: &Vec<Sess>, current: Option<&str>) -> Vec<String> {
         session_picks(rows, current.is_some(), current.unwrap_or_default())
     }
-    #[cfg(not(llvm))]
     pub use super::rust_storage::vector as back_flags;
-    #[cfg(llvm)]
-    pub fn back_flags(values: Vec<bool>) -> BackFlags {
-        let mut out = BackFlags::with_capacity(values.len());
-        for value in values { out.push(value); }
-        out
-    }
-    #[cfg(not(llvm))]
     type BackFlags = Vec<bool>;
-    #[cfg(llvm)]
-    type BackFlags = super::sol::pruv_owned::PruvOwned<bool>;
     pub fn select(back: &BackFlags, query: bool, state: &PState) -> Sel {
         first_select(back, query, *state)
     }

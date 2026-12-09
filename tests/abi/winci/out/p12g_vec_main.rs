@@ -2,6 +2,6 @@
 #![allow(dead_code, unused_imports, unused_variables, unused_unsafe, non_snake_case)]
 #[path = "p12g_vec.rs"] mod sol;
 fn main() {
-    println!("{} = {:?}", "fold(&sol::pruv_owned::PruvOwned::from_slice(&[1, 2, 3]))", sol::fold(&sol::pruv_owned::PruvOwned::from_slice(&[1, 2, 3])));
-    println!("{} = {:?}", "bits(&sol::pruv_owned::PruvOwned::from_slice(&[true, false]))", sol::bits(&sol::pruv_owned::PruvOwned::from_slice(&[true, false])));
+    println!("{} = {:?}", "fold(&vec![1, 2, 3])", sol::fold(&vec![1, 2, 3]));
+    println!("{} = {:?}", "bits(&vec![true, false])", sol::bits(&vec![true, false]));
 }

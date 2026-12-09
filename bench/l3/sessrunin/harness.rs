@@ -49,7 +49,7 @@ enum Reply {
 }
 use Reply::{Indices, Verdict};
 
-// The indices are Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm; both are read through `ints()`.
+// Both backends return indices as Vec<i64>, read through `ints()`.
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
 @OUTIMPL@

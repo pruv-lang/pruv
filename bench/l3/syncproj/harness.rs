@@ -49,11 +49,6 @@ impl<'a> Input<'a> {
     fn flag(&mut self) -> bool { self.num() != 0 }
 }
 
-#[cfg(all(not(hand_only), llvm))]
-fn llvm_column<T: Copy>(values: Vec<T>) -> sol::pruv_owned::PruvOwned<T> {
-    sol::pruv_owned::PruvOwned::from_slice(&values)
-}
-
 macro_rules! lane {
     ($module:ident, $case:ident, $bench:ident, $bytes:ident, $column:path) => {
         fn $case(line: &str) -> String {
@@ -156,7 +151,7 @@ lane!(hand, hand_case, hand_bench, as_bytes, std::convert::identity);
 #[cfg(all(not(hand_only), not(llvm)))]
 lane!(sol, pruv_case, pruv_bench, as_bytes, std::convert::identity);
 #[cfg(all(not(hand_only), llvm))]
-lane!(sol, pruv_case, pruv_bench, as_slice, llvm_column);
+lane!(sol, pruv_case, pruv_bench, as_slice, std::convert::identity);
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();

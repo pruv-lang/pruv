@@ -8,10 +8,8 @@ mod sol;
 
 use std::{env, fs, hint::black_box, process::ExitCode, time::Instant};
 
-// Pruv Vec<i64> results are Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm (run.py fills @OUTIMPL@ for llvm).
 trait Ints { fn i64s(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn i64s(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn list<T: Ints>(value: T) -> String {
     let words: Vec<String> = value.i64s().iter().map(|v| v.to_string()).collect();

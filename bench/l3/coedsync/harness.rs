@@ -79,11 +79,7 @@ mod ty {
         r.removed.len() + r.role_set.len() + r.stale.len() + r.changed
     }
     pub fn sweep(last: &[i64], now: i64) -> Vec<usize> {
-        let out = sol::sweep(last, now);
-        #[cfg(not(lane_llvm))]
-        { out }
-        #[cfg(lane_llvm)]
-        { out.as_slice().to_vec() }
+        sol::sweep(last, now)
     }
     pub fn sweep_len(last: &[i64], now: i64) -> usize { sol::sweep(last, now).len() }
 }

@@ -9,7 +9,6 @@ use std::time::Instant;
 
 trait Ints { fn ints(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn ints(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn hex(s: &str) -> Vec<u8> {
     if s == "_" {

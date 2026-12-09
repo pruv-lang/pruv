@@ -16,10 +16,9 @@ fn decode(word: &str) -> String {
     String::from_utf8(bytes).unwrap()
 }
 
-// Pruv Vec<i64> results are Vec<i64> on rs/rust and PruvOwned<i64> on rs/llvm (run.py fills @OUTIMPL@ for llvm).
+// Both back ends return Vec<i64>.
 trait Ints { fn i64s(&self) -> &[i64]; }
 impl Ints for Vec<i64> { fn i64s(&self) -> &[i64] { self.as_slice() } }
-@OUTIMPL@
 
 fn list<T: Ints>(value: T) -> String {
     let words: Vec<String> = value.i64s().iter().map(|v| v.to_string()).collect();

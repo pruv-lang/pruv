@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-AS harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <tabs> <bytes>` times both lanes.
-// The compiled Pruv module and the hand Rust are the two `#[path]` mods. A `Vec<i64>` / `Vec<bool>` entry param is
-// `&Vec<_>` on rs/rust and `&PruvOwned<_>` on rs/llvm (and the `Vec<i64>` result likewise), so run.py fills the SOLGLUE slot
-// with the builders and the OUTIMPL slot with the llvm result impl.
+// The compiled Pruv module and the hand Rust are the two `#[path]` mods.
+// The SOLGLUE slot supplies the vector builders for both back ends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -22,7 +21,6 @@ static A: Counting = Counting;
 // The int list result on a lane, as a plain Vec.
 trait Ints { fn ints(self) -> Vec<i64>; }
 impl Ints for Vec<i64> { fn ints(self) -> Vec<i64> { self } }
-@OUTIMPL@
 
 // hand: the slices are built as Vecs and passed as `&[_]`
 fn hand_i(v: &[i64]) -> Vec<i64> { v.to_vec() }

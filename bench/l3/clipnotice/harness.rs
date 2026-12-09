@@ -2,7 +2,7 @@
 // LMAP-DK harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes
 // (clip_order on 1,000 (M) / 100,000 (L) attachments over 1-50 clips, scenes and sheets mixed; stamp on 10,000 (M) /
 // 1,000,000 (L) ms values over -10 h..10 h). The compiled Pruv module and hand Rust are the SOL / HAND path slots;
-// OUTIMPL adds the rs/llvm result types (`PruvText`, `PruvOwned<i64>`). The host half of clipNotice is here
+// OUTIMPL adds the rs/llvm text result implementation for `PruvText`. The host half of clipNotice is here
 // (`notice!`): it flattens the attachments into clip_id / is_scene / sort_key, walks the returned order and writes the
 // engineText lines with the marker texts of judge.mjs's stub; the Pruv / hand module supplies the order, the stamps,
 // the duration texts and the frame lines. Encodings as judge.mjs.
@@ -25,7 +25,7 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm); an int list: `Vec<i64>` or `PruvOwned<i64>`.
+/// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
 trait Bytes { fn bytes(&self) -> &[u8]; }
 impl Bytes for String { fn bytes(&self) -> &[u8] { self.as_bytes() } }
 trait Codes { fn codes(&self) -> &[i64]; }

@@ -138,10 +138,8 @@ macro_rules! lane {
     };
 }
 lane!(hand, case_hand, perf_hand, Vec::as_slice);
-#[cfg(all(not(hand_only), not(llvm_cells)))]
+#[cfg(not(hand_only))]
 lane!(pruv, case_pruv, perf_pruv, Vec::as_slice);
-#[cfg(all(not(hand_only), llvm_cells))]
-lane!(pruv, case_pruv, perf_pruv, pruv::pruv_owned::PruvOwned::as_slice);
 
 fn main() {
     let argv: Vec<String> = std::env::args().collect();

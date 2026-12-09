@@ -19,11 +19,6 @@ mod ty {
 }
 use ty::*;
 
-#[cfg(lane_llvm)]
-fn due_rows(items: &[i64]) -> sol::pruv_owned::PruvOwned<i64> {
-    sol::pruv_owned::PruvOwned::from_slice(items)
-}
-#[cfg(not(lane_llvm))]
 fn due_rows(items: &[i64]) -> Vec<i64> { items.to_vec() }
 
 fn skips(p: &RunPick) -> &[Skip] { &p.skipped }

@@ -22,7 +22,7 @@ static A: Counting = Counting;
 fn units(s: &str) -> Vec<u16> {
     (0..s.len() / 4).map(|i| u16::from_str_radix(&s[4 * i..4 * i + 4], 16).unwrap()).collect()
 }
-// A Pruv result vector: Vec<T> on rs/rust, PruvOwned<T> on rs/llvm (run.py adds those impls).
+// Access the items of a Pruv result vector.
 trait Seq<T> { fn items(&self) -> &[T]; }
 impl<T> Seq<T> for Vec<T> { fn items(&self) -> &[T] { self.as_slice() } }
 trait Out { fn text(self) -> String; }

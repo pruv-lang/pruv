@@ -27,7 +27,7 @@ fn unhex(t: &str) -> String {
     String::from_utf8(b).unwrap()
 }
 fn hex(s: &str) -> String { if s.is_empty() { "-".into() } else { s.bytes().map(|b| format!("{b:02x}")).collect() } }
-/// A text or list result: `String` / `Vec<i64>` (hand, rs/rust) or `PruvOwned<..>` (rs/llvm, run.py fills OUTIMPL).
+/// OUTIMPL adds support for the rs/llvm text result PruvText.
 trait Text { fn s(self) -> String; }
 impl Text for String { fn s(self) -> String { self } }
 trait Ints { fn v(self) -> Vec<i64>; }

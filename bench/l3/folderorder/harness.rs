@@ -2,8 +2,7 @@
 // LMAP-DO harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust is @HAND@. A case line is `C has_order order created_at ids
 // folder_ids`; a list is `_` (empty) or comma-joined, texts are `x` + UTF-8 hex. The output is
-// `<sorted>|<code>|<at>|<plan>|<changed>` as judge.mjs prints it. Vec<i64> results are Vec<i64> on rs/rust and
-// PruvOwned<i64> on rs/llvm; both are read through `as_slice()`.
+// `<sorted>|<code>|<at>|<plan>|<changed>` as judge.mjs prints it. Vec<i64> results are Vec<i64> on both backends.
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};

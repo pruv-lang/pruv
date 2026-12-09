@@ -1,9 +1,7 @@
 #![allow(dead_code, unused_imports, unused_variables)]
 // LMAP-AP harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <n>` times both lanes.
 // The compiled Pruv module is @SOL@, the hand Rust @HAND@. A Pruv String result is read through @SB@ (`.as_bytes()` on
-// rs/rust, `.as_slice()` of the PruvText an rs/llvm entry returns); a Vec<i64> param goes through iv() (a Vec on
-// rs/rust, a PruvOwned<i64> on rs/llvm, `--cfg llvm`). The fillSlot / fillPreset entries take Vec<String> next to
-// Vec<i64> params (and `&[String]` ones on rs/llvm); the Pruv calls pass the Vec<i64> params through iv().
+// rs/rust, `.as_slice()` on rs/llvm). Both backends pass Vec<i64> arguments through iv().
 // Line formats (texts are hex UTF-8, `-` is the empty text or an empty list):
 //   R|O|A|D <role>   I <engine>   T <model hex>   E <level> <efforts>
 //   S <tier> <level> <other 0|1> <example engine> <example pattern hex> <mode> <avoid> <models>
@@ -26,9 +24,6 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static A: Counting = Counting;
 
-#[cfg(llvm)]
-fn iv(v: &Vec<i64>) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }
-#[cfg(not(llvm))]
 fn iv(v: &Vec<i64>) -> Vec<i64> { v.clone() }
 
 fn unhex(h: &str) -> String {

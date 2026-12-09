@@ -26,7 +26,7 @@ impl TextBytes for String {
 }
 
 // @LLVM_TEXT_BYTES@
-// @SOL_INTS@
+fn sol_ints(values: &[i64]) -> Vec<i64> { values.to_vec() }
 
 fn encode(text: &impl TextBytes) -> String {
     let bytes = text.text_bytes();

@@ -22,10 +22,7 @@ mod ty {
     use super::*;
     use super::sol::{Entry, Group, KeyFact, Mode, Recent};
     pub struct Input { mode: Mode, cutoff: i64, entries: Vec<Entry>, facts: Vec<KeyFact>, live: Vec<String>, protect: Vec<String>, recent: Vec<Recent> }
-    #[cfg(not(lane_llvm))]
     pub type Ats = Vec<i64>;
-    #[cfg(lane_llvm)]
-    pub type Ats = sol::pruv_owned::PruvOwned<i64>;
     pub type Groups = Vec<Group>;
     pub fn input(w: &World) -> Input {
         Input {
@@ -40,32 +37,16 @@ mod ty {
         }
     }
     pub fn doomed(i: &Input) -> Vec<usize> { let out = sol::doomed_entries(i.mode, &i.entries, &i.facts, &i.live, &i.protect, &i.recent, i.cutoff);
-        #[cfg(not(lane_llvm))]
         { out }
-        #[cfg(lane_llvm)]
-        { out.as_slice().to_vec() }
     }
     pub fn doomed_len(i: &Input) -> usize { sol::doomed_entries(i.mode, &i.entries, &i.facts, &i.live, &i.protect, &i.recent, i.cutoff).len() }
-    #[cfg(not(lane_llvm))]
     pub fn ats(xs: &[i64]) -> Ats { xs.to_vec() }
-    #[cfg(lane_llvm)]
-    pub fn ats(xs: &[i64]) -> Ats {
-        let mut out = Ats::with_capacity(xs.len());
-        for &x in xs { out.push(x); }
-        out
-    }
     pub fn groups(gs: &[Vec<i64>]) -> Groups { gs.iter().map(|g| Group { ats: g.clone() }).collect() }
     pub fn oldest(a: &Ats) -> Vec<usize> { let out = sol::oldest_first(a);
-        #[cfg(not(lane_llvm))]
         { out }
-        #[cfg(lane_llvm)]
-        { out.as_slice().to_vec() }
     }
     pub fn repos(g: &Groups) -> Vec<usize> { let out = sol::repo_order(g);
-        #[cfg(not(lane_llvm))]
         { out }
-        #[cfg(lane_llvm)]
-        { out.as_slice().to_vec() }
     }
     pub fn repos_head(g: &Groups) -> usize { let o = sol::repo_order(g); o.len() + o.as_slice()[0] }
 }

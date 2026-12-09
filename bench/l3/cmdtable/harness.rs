@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-DG harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <M|L>` times both lanes.
-// The compiled Pruv module and hand Rust are the SOL / HAND path slots; the OUTIMPL slot adds the rs/llvm result types
-// (`PruvText`, `PruvOwned<i64>`). Encodings as judge.mjs: text hex (`-` empty), bool 0 / 1, an index list is the
-// indices joined by `,` (`-` empty).
+// The OUTIMPL slot adds the rs/llvm PruvText result impl. Encodings as judge.mjs: text hex
+// (`-` empty), bool 0 / 1, and comma-separated indices (`-` empty).
 #[path = "@SOL@"] mod sol;
 #[path = "@HAND@"] mod hand;
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -22,7 +21,7 @@ static A: Counting = Counting;
 /// A text result: `String` (hand, rs/rust) or `PruvText` (rs/llvm).
 trait Text { fn text(&self) -> &[u8]; }
 impl Text for String { fn text(&self) -> &[u8] { self.as_bytes() } }
-/// An index list: `Vec<i64>` (hand, rs/rust) or `PruvOwned<i64>` (rs/llvm).
+/// An index list: `Vec<i64>` on all lanes.
 trait Codes { fn codes(&self) -> &[i64]; }
 impl Codes for Vec<i64> { fn codes(&self) -> &[i64] { self } }
 @OUTIMPL@

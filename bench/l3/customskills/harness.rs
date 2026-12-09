@@ -186,9 +186,9 @@ lane!(hand, run_hand, perf_hand, Vec, matches, rust_text);
 #[cfg(all(not(hand_only), not(llvm)))]
 lane!(sol, run_sol, perf_sol, Vec, project_matches, rust_text);
 #[cfg(all(not(hand_only), llvm))]
-use sol::pruv_owned::{PruvOwned, PruvText};
+use sol::pruv_owned::PruvText;
 #[cfg(all(not(hand_only), llvm))]
-lane!(sol, run_sol, perf_sol, PruvOwned, project_matches, llvm_text);
+lane!(sol, run_sol, perf_sol, Vec, project_matches, llvm_text);
 
 fn main() {
     if let Some(cell) = std::env::args().nth(1) {

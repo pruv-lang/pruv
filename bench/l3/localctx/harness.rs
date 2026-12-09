@@ -35,15 +35,8 @@ fn csv(values: &[i64]) -> String {
     values.iter().map(i64::to_string).collect::<Vec<_>>().join(",")
 }
 
-#[cfg(not(llvm))]
 fn running_sol(names: &Vec<String>, models: &Vec<String>, contexts: &Vec<i64>, model: &str) -> i64 {
     sol::running_context(names, models, contexts, model)
-}
-
-#[cfg(llvm)]
-fn running_sol(names: &[String], models: &[String], contexts: &[i64], model: &str) -> i64 {
-    let contexts = sol::pruv_owned::PruvOwned::from_slice(contexts);
-    sol::running_context(names, models, &contexts, model)
 }
 
 macro_rules! evaluate {

@@ -1,8 +1,7 @@
 #![allow(dead_code, unused_imports)]
 // LMAP-FC harness: `cases <file>` prints `<hand>\t<pruv>` per case line; `perf <rounds> <cell>` times both lanes, hand
 // and Pruv alternating round by round (cell `L` speed_pick, `M` model_change). The compiled Pruv module and the hand
-// Rust are the two `#[path]` mods. `&Vec<..>` passes as both params (the hand takes slices). The Vec<i64> results are
-// PruvOwned<i64> on rs/llvm; both are read through `as_slice()`.
+// Rust are the two `#[path]` mods. `&Vec<..>` passes as both params (the hand takes slices). Both backends return Vec<i64>.
 // The harness is the host: it reads model_plan, picks the model list with account_list, calls model_change with the
 // dep answers of the case, and writes the fields from the returned codes, printing them as judge.mjs does.
 // Line formats (texts hex UTF-8, `-` the empty text; kind 0 undefined, 1 null, 2 text; has 0/1):
