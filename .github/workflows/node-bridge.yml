@@ -204,7 +204,10 @@ jobs:
           cd "$RUNNER_TEMP/electron"
           npm init -y >/dev/null
           npm install --no-audit --no-fund "electron@$ELECTRON_VERSION"
-          echo "ELECTRON_BIN=$(node -p "require('electron')")" >> "$GITHUB_ENV"
+          # Recent electron packages may fetch the binary on first require and log to stdout: keep only the path line.
+          bin=$(node -p "require('electron')" | tail -n 1)
+          test -f "$bin"
+          echo "ELECTRON_BIN=$bin" >> "$GITHUB_ENV"
       - name: Electron test
         run: |
           if [ "$RUNNER_OS" = "Linux" ]; then
