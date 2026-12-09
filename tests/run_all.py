@@ -155,7 +155,12 @@ tests/llvm_pending.txt (one repo-relative sample path per line, # comments): the
 runtime samples expect pruvc exit 1 with a codegen/unsupported_type diagnostic (nothing is linked or run).
 Optional runtime json field "alloc_adopted": N (with "alloc_balance", llvm rows): N runtime buffers move to the Rust
 host and are freed by Rust, so the balance check expects allocs == frees + N (LG-27). "alloc_taken": N (LG-LLVM-5): N
-buffers the Rust host allocated are taken by a `take [u8]` entry and freed by the runtime (allocs + N == frees)."""
+buffers the Rust host allocated are taken by a `take [u8]` entry and freed by the runtime (allocs + N == frees).
+Optional runtime json field "bindings_rlib": true (GAPFIX-24, llvm rows): the generated bindings are a separate rlib crate
+`sol` (16 codegen units, so items land in separate archive members) linked with --extern, and without LTO the LLVM
+object is linked from a static archive too: every link layout must resolve the host-view shims. "hv_strip_strong": true
+(llvm rows): the bindings lose their strong `#[no_mangle]` host-view shims, so the module's weak forwarders call the
+shims through the binding's shim table (a link that leaves the strong symbols out)."""
 import concurrent.futures, glob, json, os, platform, re, shutil, signal, subprocess, sys, tempfile, threading, time
 
 CPU_FLAG = "-mcpu=native" if platform.machine().lower() in ("arm64", "aarch64") else "-march=native"
@@ -385,6 +390,30 @@ def llvm_objects(ll, stem, work, count_allocs=False):
     if err:
         return [], err
     return ["-C", "link-arg=" + gen_o, "-C", "link-arg=" + rt_o], None
+
+
+def bindings_rlib(gen, key, work, link):
+    """GAPFIX-24 "bindings_rlib": the bindings as their own rlib crate `sol` (16 codegen units) and, without LTO, the
+    LLVM object (link-arg *_gen.o) inside a static archive. Returns (rustc link args, error or None)."""
+    lto = [a for a in link if a == "linker-plugin-lto"]
+    lib = os.path.join(work, "libsol_%s.rlib" % key)
+    r = subprocess.run([RUSTC, "-O", "--edition", "2021", "--crate-type", "rlib", "--crate-name", "sol",
+                        "-C", "codegen-units=16", gen, "-o", lib] + (["-C", "linker-plugin-lto"] if lto else []),
+                       capture_output=True, text=True, timeout=300)
+    if r.returncode != 0:
+        return [], "rustc (bindings rlib): " + r.stderr[-400:]
+    out = list(link)
+    if not lto and shutil.which("ar"):
+        for i, a in enumerate(out):
+            if a.startswith("link-arg=") and a.endswith("_gen.o"):
+                ar = os.path.join(work, "lib%s_gen.a" % key)
+                if os.path.exists(ar):
+                    os.remove(ar)
+                c = subprocess.run(["ar", "rcs", ar, a[len("link-arg="):]], capture_output=True, text=True)
+                if c.returncode != 0:
+                    return [], "ar: " + c.stderr[-400:]
+                out[i] = "link-arg=" + ar
+    return out + ["--extern", "sol=" + lib], None
 
 
 def rel_sample(p):
@@ -1564,8 +1593,24 @@ def runtime_job(j, t, spec, flags, name, suffix, llvm):
             if err:
                 return False, err
         main = os.path.join(work, key + "_main.rs")
+        if llvm and spec.get("hv_strip_strong"):
+            with open(gen) as fh:
+                text = fh.read()
+            stripped = re.sub(r'#\[no_mangle\]\n((?:#\[inline\(always\)\]\n)?pub unsafe extern "C" fn \w*pruv_hl_\w*\()', r'\1', text)
+            if stripped == text:
+                return False, "hv_strip_strong: no strong host-view shim in the bindings"
+            with open(gen, "w") as fh:
+                fh.write(stripped)
+        rlib = llvm and spec.get("bindings_rlib")
+        if rlib:
+            link, err = bindings_rlib(gen, key, work, link)
+            if err:
+                return False, err
         with open(main, "w") as fh:
-            fh.write('#![allow(dead_code, unused_imports)]\n#[path = "%s"] mod sol;\n' % gen.replace("\\", "/"))   # Windows: a #[path] string takes no backslash escapes
+            if rlib:
+                fh.write('#![allow(dead_code, unused_imports)]\n')
+            else:
+                fh.write('#![allow(dead_code, unused_imports)]\n#[path = "%s"] mod sol;\n' % gen.replace("\\", "/"))   # Windows: a #[path] string takes no backslash escapes
             fh.write(open(drv).read())
         exe = os.path.join(work, key + "_bin")
         r = subprocess.run([RUSTC, "-O", "--edition", "2021", main, "-o", exe] + link + xlink,

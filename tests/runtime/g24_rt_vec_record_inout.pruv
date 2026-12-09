@@ -1,0 +1,26 @@
+// GAPFIX-24: one public entry with a read host-view `Vec<record>` parameter (String / Option<record> / nested Vec
+// fields read through `vec_get`, an element passed whole) next to an inout state record whose String and integer fields
+// the body rewrites (an inout `Vec<record>` is rejected, R-6p-14). Same results on both back ends; the host changes the
+// vector between calls.
+pub struct Tag { name: String, w: i64 }
+pub struct Q { id: String, tags: Vec<Tag>, inner: Option<Tag> }
+pub struct Log { last: String, n: i64, w: i64 }
+fn inner_w(x: Q) -> i64 ensures result > -1000 && result < 1000 {
+  match x.inner { Some(t) => { if t.w > -1000 && t.w < 1000 { return t.w; } return 0; }, None => { return -1; } }
+}
+pub fn scan(inout log: Log, q: Vec<Q>) -> i64 ! alloc requires len(q) < 100 {
+  let mut i: usize = 0;
+  let mut s: i64 = 0;
+  while i < len(q) invariant i <= len(q) && 0 <= s && s <= 3000 * i decreases len(q) - i {
+    let n: usize = len(vec_get::<Q>(q, i).tags);
+    if n < 100 { s = s + i64(n) * 10; }
+    s = s + inner_w(vec_get::<Q>(q, i)) + 999;
+    if len(vec_get::<Q>(q, i).id) < 1000 && log.n < 1000000 && log.w < 1000000 {
+      log.w = log.w + i64(len(vec_get::<Q>(q, i).id));
+      log.last = string_from(vec_get::<Q>(q, i).id);
+      log.n = log.n + 1;
+    }
+    i = i + 1;
+  }
+  return s;
+}

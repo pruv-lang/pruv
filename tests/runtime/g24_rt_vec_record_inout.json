@@ -1,0 +1,1 @@
+{"sig_equal": true, "backends": ["rust", "llvm"], "flags_matrix": [[], ["--no-verify"]], "exit": 0, "stdout_lines": ["2022 2 3", "3021 5 10", "defg", "0"]}

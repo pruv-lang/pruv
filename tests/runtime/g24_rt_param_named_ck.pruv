@@ -1,0 +1,7 @@
+// GAPFIX-24 (confirm audit 3): parameters named like the binding's conversion helpers (`ck`, `ck_or`) still convert:
+// the length-check helpers are `pruv_ck*`, so a moved record, a taken vector of records and a read vector of strings
+// named this way type-check on both back ends.
+pub struct Row { name: String, ids: Vec<i64> }
+pub fn keep_one(take ck: Row) -> Row { return move ck; }
+pub fn keep_all(take ck_or: Vec<Row>) -> i64 { return len(ck_or); }
+pub fn count_words(ck: Vec<String>) -> i64 { return len(ck); }

@@ -1193,11 +1193,11 @@ fn conv_view(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str,
     }
     if ty == "string" { return format!("view_str({x})"); }
     if ty == "vec<string>" {
-        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect(); keep(k, a) }}");
+        return format!("{{ pruv_ck({x}.len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new(view_str(e))).collect(); keep(k, a) }}");
     }
     if let Some(elem) = mirror_vec_elem(tt, ty) {
         let inner = conv_view(tt, shared, elem, "e");
-        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new({inner})).collect(); keep(k, a) }}");
+        return format!("{{ pruv_ck({x}.len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new({inner})).collect(); keep(k, a) }}");
     }
     if ty == "array_u8" || ty.starts_with("vec<") { return format!("view_slice({x})"); }
     if crate::llvmgen::host_record_any(tt, ty).is_some() {
@@ -1241,7 +1241,7 @@ fn conv_view_touch(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty:
     }
     if let Some(elem) = mirror_vec_elem(tt, ty) {
         let inner = conv_view_touch(tt, shared, elem, "e", t);
-        return format!("{{ let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new({inner})).collect(); keep(k, a) }}");
+        return format!("{{ pruv_ck({x}.len()); let a: ::std::vec::Vec<::std::mem::ManuallyDrop<_>> = {x}.iter().map(|e| ::std::mem::ManuallyDrop::new({inner})).collect(); keep(k, a) }}");
     }
     match tt.decl(ty) {
         Some(TypeDecl::Struct(s)) if crate::llvmgen::host_record_any(tt, ty).is_some() && !shared.contains(ty) => {
@@ -1266,6 +1266,8 @@ fn conv_blank(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str
     if crate::llvmgen::host_option_payload(ty).is_some() { return "pe::PruvOption::None".into(); }
     if ty == "string" { return "view_str(\"\")".into(); }
     if ty == "array_u8" || ty.starts_with("vec<") { return "blank_owned()".into(); }
+    // GAPFIX-24 audit: an unread enum keeps its tag, its payload buffers are blank (not viewed, so not checked)
+    if crate::llvmgen::host_field_enum(tt, ty).is_some() && !shared.contains(ty) { return format!("blank_{ty}({x}, &mut *k)"); }
     match tt.decl(ty) {
         Some(TypeDecl::Struct(s)) if crate::llvmgen::host_record_any(tt, ty).is_some() && !shared.contains(ty) => {
             let fields: Vec<_> = s.fields.iter().map(|f| format!("{}: {}", f.name, conv_blank(tt, shared, &f.ty, &format!("(&{x}.{})", f.name)))).collect();
@@ -1284,11 +1286,11 @@ fn conv_move(tt: &TypeTable, shared: &std::collections::HashSet<&str>, ty: &str,
     }
     if ty == "string" { return format!("text_in({x})"); }
     if ty == "vec<string>" {
-        return format!("vec_in({x}.into_iter().map(text_in).collect::<::std::vec::Vec<PruvText>>())");
+        return format!("{{ let pruv_m = {x}; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(text_in).collect::<::std::vec::Vec<PruvText>>()) }}");
     }
     if let Some(elem) = mirror_vec_elem(tt, ty) {
         let inner = conv_move(tt, shared, elem, "e");
-        return format!("vec_in({x}.into_iter().map(|e| {inner}).collect::<::std::vec::Vec<_>>())");
+        return format!("{{ let pruv_m = {x}; pruv_ck(pruv_m.len()); vec_in(pruv_m.into_iter().map(|e| {inner}).collect::<::std::vec::Vec<_>>()) }}");
     }
     if ty == "array_u8" || ty.starts_with("vec<") { return format!("vec_in({x})"); }
     if crate::llvmgen::host_record_any(tt, ty).is_some() {
@@ -1312,7 +1314,34 @@ const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedR
             }
         }
     }
+    /// GAPFIX-24 (GAPFIX23-B, LMAPWXWY-C1): every view builder checks the 2^40 length bound the proofs assume (the
+    /// typed LLVM entries take these views unchecked). No unwinding: a panic would drop the views built so far and free
+    /// the host's buffers, so the process stops at once (exit 101, as a Rust panic).
+    #[inline(always)]
+    pub fn pruv_ck(n: usize) { if (n as u64) > (1u64 << 40) { too_long(n) } }
+    #[cold]
+    #[inline(never)]
+    fn too_long(n: usize) -> ! {
+        // a failed stderr write must not panic (unwinding) either
+        let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!("pruv: invalid representation: {} (len of owned buffer)\n", n));
+        ::std::process::exit(101)
+    }
+    /// GAPFIX-24 (GAPFIX23-P1): a host-view shim checks the element's direct buffers at once (one branch: an OR of
+    /// the lengths is above 2^40 whenever one length is; the exact check then names the first) and views them unchecked.
+    #[inline(always)]
+    pub fn pruv_ck_or<const N: usize>(ns: [usize; N]) { let mut m = 0usize; for n in ns { m |= n; } if (m as u64) > (1u64 << 40) { for n in ns { pruv_ck(n) } } }
+    #[inline(always)]
+    pub fn view_slice_u<T>(s: &[T]) -> PruvOwned<T> {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvOwned::from_pruv(raw) }
+    }
+    #[inline(always)]
+    pub fn view_str_u(s: &str) -> PruvText {
+        let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
+        unsafe { PruvText::from_pruv(raw) }
+    }
     pub fn keep<T: 'static>(k: &mut Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> {
+        pruv_ck(a.len());
         let mut a = ::std::mem::ManuallyDrop::new(a);
         let raw = PruvOwnedRaw { data: if a.is_empty() { ::std::ptr::null_mut() } else { a.as_mut_ptr() as *mut u8 }, len: a.len() as i64, cap: a.len() as i64 };
         let bytes = a.capacity() * ::std::mem::size_of::<T>();
@@ -1324,10 +1353,12 @@ const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedR
         unsafe { PruvOwned::from_pruv(raw) }
     }
     pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> {
+        pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvOwned::from_pruv(raw) }
     }
     pub fn view_str(s: &str) -> PruvText {
+        pruv_ck(s.len());
         let raw = PruvOwnedRaw { data: if s.is_empty() { ::std::ptr::null_mut() } else { s.as_ptr() as *mut u8 }, len: s.len() as i64, cap: s.len() as i64 };
         unsafe { PruvText::from_pruv(raw) }
     }
@@ -1338,6 +1369,7 @@ const CONV_HELPERS: &str = r##"    use super::pruv_owned::{PruvOwned, PruvOwnedR
     pub fn text_in(s: ::std::string::String) -> PruvText { PruvText::from(s) }
     /// The Vec's own block moves (PRUV_RUST_ALLOCATOR: a Pruv buffer is a std::alloc block of cap * size / align).
     pub fn vec_in<T>(v: ::std::vec::Vec<T>) -> PruvOwned<T> {
+        pruv_ck(v.len());
         let mut v = ::std::mem::ManuallyDrop::new(v);
         if v.capacity() == 0 || ::std::mem::size_of::<T>() == 0 {
             return unsafe { PruvOwned::from_pruv(PruvOwnedRaw { data: ::std::ptr::null_mut(), len: 0, cap: 0 }) };
@@ -1366,9 +1398,10 @@ fn conv_module(tt: &TypeTable, shared: &std::collections::HashSet<&str>, records
     }
     for e in enums {
         let name = &e.name;
-        let (mut va, mut ma) = (Vec::new(), Vec::new());
+        let (mut va, mut ma, mut ba) = (Vec::new(), Vec::new(), Vec::new());
         for v in &e.variants {
             if v.fields.is_empty() {
+                ba.push(format!("super::{name}::{0} => pe::{name}::{0}", v.name));
                 va.push(format!("super::{name}::{0} => pe::{name}::{0}", v.name));
                 ma.push(format!("super::{name}::{0} => pe::{name}::{0}", v.name));
                 continue;
@@ -1376,10 +1409,13 @@ fn conv_module(tt: &TypeTable, shared: &std::collections::HashSet<&str>, records
             let ns: Vec<_> = (0..v.fields.len()).map(|i| format!("v{i}")).collect();
             let vv: Vec<_> = v.fields.iter().zip(&ns).map(|(f, n)| conv_view(tt, shared, &f.ty, n)).collect();
             let mv: Vec<_> = v.fields.iter().zip(&ns).map(|(f, n)| conv_move(tt, shared, &f.ty, n)).collect();
+            let bv: Vec<_> = v.fields.iter().zip(&ns).map(|(f, n)| conv_blank(tt, shared, &f.ty, n)).collect();
+            ba.push(format!("super::{name}::{}({}) => pe::{name}::{}({})", v.name, ns.join(", "), v.name, bv.join(", ")));
             va.push(format!("super::{name}::{}({}) => pe::{name}::{}({})", v.name, ns.join(", "), v.name, vv.join(", ")));
             ma.push(format!("super::{name}::{}({}) => pe::{name}::{}({})", v.name, ns.join(", "), v.name, mv.join(", ")));
         }
         o.push_str(&format!("    pub fn view_{name}(x: &super::{name}, k: &mut Keep) -> pe::{name} {{ match x {{ {} }} }}\n", va.join(", ")));
+        o.push_str(&format!("    pub fn blank_{name}(x: &super::{name}, k: &mut Keep) -> pe::{name} {{ match x {{ {} }} }}\n", ba.join(", ")));
         o.push_str(&format!("    pub fn move_{name}(x: super::{name}) -> pe::{name} {{ match x {{ {} }} }}\n", ma.join(", ")));
     }
     o.push('}');
@@ -1900,8 +1936,8 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         };
         let plist: Vec<String> = ps.iter().enumerate().map(|(i, t)| format!("p{}: {}", i, t)).collect();
         if f.params.iter().any(|p| host_views.contains(&(f.name.clone(), p.name.clone()))) {
-            // GAPFIX-23: the `__hostview` entry takes the view keep last
-            decls.push(format!("    fn {}pruv_abi_{}__hostview({}, p{}: *mut ::std::ffi::c_void){};", sp, f.name, plist.join(", "), plist.len(), ret));
+            // GAPFIX-23: the `__hostview` entry takes the view keep last (GAPFIX-24: after the shim table)
+            decls.push(format!("    fn {}pruv_abi_{}__hostview({}, p{}: *const ::std::ffi::c_void, p{}: *mut ::std::ffi::c_void){};", sp, f.name, plist.join(", "), plist.len(), plist.len() + 1, ret));
             continue;
         }
         decls.push(format!("    fn {}pruv_abi_{}({}){};", sp, typed_abi_name(f), plist.join(", "), ret));
@@ -1993,6 +2029,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         let mut post: Vec<String> = Vec::new();
         let mut uses_keep = false;
         let mut hv_keep = false;
+        let mut hv_slots: Vec<String> = Vec::new();
         for p in &f.params {
             if p.take && p.ty == "array_u8" {
                 // LMAPAL-G3: the Vec's own block moves to the entry (no copy). Capacity >= 1: the take handoff finds its
@@ -2004,6 +2041,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 args.push(format!("&mut {w}"));
             } else if crate::llvmgen::host_opt_vec_param(p) {
                 let name = &p.name;
+                // GAPFIX-24 (GAPFIX23-B): the typed entry takes this view unchecked, so the vector (and each text)
+                // checks the 2^40 length bound here, ahead of every conversion
+                let each = if g_arg(&p.ty) == "vec<string>" { format!(" for pruv_s in pruv_v {{ {} }}", len_bound_stop("pruv_s")) } else { String::new() };
+                pre.insert(len_checks, format!("if let ::std::option::Option::Some(pruv_v) = {name}.as_ref() {{ {}{each} }}", len_bound_stop("pruv_v")));
+                len_checks += 1;
                 let view = if g_arg(&p.ty) == "vec<string>" {
                     pre.push(format!("let pruv__items_{name}: Option<Vec<_>> = {name}.as_ref().map(|v| v.iter().map(|s| pruv_owned::PruvOwnedRaw {{ data: if s.is_empty() {{ ::std::ptr::null_mut() }} else {{ s.as_ptr() as *mut u8 }}, len: s.len() as i64, cap: s.len() as i64 }}).collect());"));
                     format!("pruv__items_{name}.as_deref()")
@@ -2070,7 +2112,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 // GAPFIX-23 (design H): the hand buffer itself as `{data, len, len}` (no mirror array); each `vec_get` of
                 // the body fills a mirror view of one element (its touched parts) through this shim, inlined by LTO
                 let w = format!("pruv__h_{}", p.name);
-                pre.insert(len_checks, format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name));
+                pre.insert(len_checks, len_bound_stop(&p.name));
                 len_checks += 1;
                 pre.push(format!("let {w} = pruv_owned::PruvOwnedRaw {{ data: if {0}.is_empty() {{ ::std::ptr::null_mut() }} else {{ {0}.as_ptr() as *mut u8 }}, len: {0}.len() as i64, cap: {0}.len() as i64 }};", p.name));
                 args.push(format!("&{w}"));
@@ -2083,11 +2125,19 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 let keeps = view_keeps(&tt, &shared_records, &v, &mut Default::default());
                 hv_keep |= keeps;
                 let k = if keeps { "let k = &mut *(k as *mut pruv_conv::Keep);" } else { "let mut pruv__k = ::std::mem::ManuallyDrop::new(pruv_conv::Keep::new()); let k = &mut *pruv__k;" };
-                hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {}(base: *const {elem}, i: i64, out: *mut pruv_elements::{elem}, k: *mut ::std::ffi::c_void) {{\n    let e: &{elem} = &*base.add(i as usize);\n    {k}\n    out.write({});\n}}",
-                    crate::llvmgen::host_view_shim(&sp, &f.name, &p.name),
-                    // GAPFIX-23 audit: the element's buffers reach the body unchecked by the LLVM entry, so the view's
-                    // buffer builders check the 2^40 length bound the proofs assume (explicit imports beat the glob)
-                    conv_expr_path(&v).replacen("use pruv_conv::*;", "use pruv_conv::*; use pruv_hv_ck::{view_str, view_slice, keep};", 1)));
+                // GAPFIX-24 (GAPFIX23-A): the shim is a private fn in the entry's shim table (the module's weak
+                // forwarder calls it when the strong symbol below is not linked) and the strong `#[no_mangle]`
+                // symbol the body calls directly (`#[inline(always)]` is kept: rustc says it is ignored on exported fns, but the
+                // attribute still reaches LLVM and lets cross-language LTO inline the shim; without it rs/llvm
+                // attention_differs_M is 16.9x); the element's buffers reach the body unchecked
+                // by the LLVM entry, so the pruv_conv buffer builders check the 2^40 length bound the proofs assume
+                let sym = crate::llvmgen::host_view_shim(&sp, &f.name, &p.name);
+                let shim = format!("{sym}__t");
+                let (v, lens) = hv_hoist_checks(&v);
+                let ck = if lens.is_empty() { String::new() } else { format!("pruv_conv::pruv_ck_or([{}]);\n    ", lens.join(", ")) };
+                hv_shims.push(format!("#[allow(dead_code, non_snake_case, unused, unused_braces, clippy::all)]\n#[inline(always)]\nunsafe extern \"C\" fn {shim}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void) {{\n    let e: &{elem} = &*(base as *const {elem}).add(i as usize);\n    {ck}{k}\n    (out as *mut pruv_elements::{elem}).write({});\n}}\n#[allow(dead_code, non_snake_case, unused_attributes, clippy::all)]\n#[no_mangle]\n#[inline(always)]\npub unsafe extern \"C\" fn {sym}(base: *const ::std::ffi::c_void, i: i64, out: *mut ::std::ffi::c_void, k: *mut ::std::ffi::c_void, _t: *const ::std::ffi::c_void) {{\n    {shim}(base, i, out, k)\n}}",
+                    conv_expr_path(&v)));
+                hv_slots.push(shim);
             } else if let Some(elem) = mirror_vec_elem(&tt, &p.ty).filter(|_| crate::llvmgen::host_descriptor(&tt, &p.ty)) {
                 // GAPFIX-14c5 A1-core: read `&Vec<R>` -> an array of element views; take `Vec<R>` -> elements move
                 if p.take {
@@ -2111,7 +2161,7 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 // checked here with rs/rust's message, ahead of every conversion (a later stop leaves no taken block
                 // behind); a taken block above 2^40 capacity is shrunk to its length.
                 let w = format!("pruv__w_{}", p.name);
-                pre.insert(len_checks, format!("if ({0}.len() as u64) > (1u64 << 40) {{ panic!(\"pruv: invalid representation: {{}} (array length)\", {0}.len()); }}", p.name));
+                pre.insert(len_checks, len_bound_stop(&p.name));
                 len_checks += 1;
                 if p.take {
                     pre.push(format!("let mut {w} = ::std::mem::ManuallyDrop::new({});", p.name));
@@ -2400,6 +2450,10 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                 body.push("if pruv__out.tag != 0 { Ok(pruv__out.value) } else { Err(pruv__out.value) }".to_string());
             }
         }
+        if !hv_slots.is_empty() {
+            hv_shims.push(format!("#[allow(non_upper_case_globals)]\nstatic {}: [unsafe extern \"C\" fn(*const ::std::ffi::c_void, i64, *mut ::std::ffi::c_void, *mut ::std::ffi::c_void); {}] = [{}];",
+                hv_table_name(&f.name), hv_slots.len(), hv_slots.join(", ")));
+        }
         if f.params.iter().any(|p| host_views.contains(&(f.name.clone(), p.name.clone()))) {
             // GAPFIX-23: the `__hostview` entry, with the view keep as its last argument
             let typed = format!("{}pruv_abi_{}(", sp, typed_abi_name(f));
@@ -2410,7 +2464,11 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
                     let close = b[open..].char_indices().find(|&(_, c)| { depth += match c { '(' => 1, ')' => -1, _ => 0 }; depth == 0 }).map(|(j, _)| open + j);
                     if let Some(close) = close {
                         let k = if hv_keep { "&mut pruv__k as *mut pruv_conv::Keep as *mut ::std::ffi::c_void" } else { "::std::ptr::null_mut()" };
-                        *b = format!("{}{}pruv_abi_{}__hostview({}, {k}{}", &b[..at], sp, f.name, &b[open + 1..close], &b[close..]);
+                        // GAPFIX-24: the entry's constant shim table (slot order = host-view parameter order,
+                        // llvmgen::host_view_shim): the module's weak forwarders call through it when the strong
+                        // shim symbols are not linked
+                        let t = format!("{}.as_ptr() as *const ::std::ffi::c_void", hv_table_name(&f.name));
+                        *b = format!("{}{}pruv_abi_{}__hostview({}, {t}, {k}{}", &b[..at], sp, f.name, &b[open + 1..close], &b[close..]);
                     }
                 }
             }
@@ -2435,9 +2493,6 @@ pub fn gen_bindings_with(prog: &Program, shim: Option<&str>, verified: bool) -> 
         if raw.is_some() {
             raw_items.push((f.name.clone(), ps.clone(), ret.clone(), f.params.iter().map(|p| p.name.clone()).collect()));
         }
-    }
-    if !hv_shims.is_empty() {
-        o.push(HV_CK.to_string());
     }
     o.extend(hv_shims);
     if let Some(mode) = &raw {
@@ -3450,19 +3505,41 @@ fn sum_error_value(tt: &TypeTable, e: &str) -> String {
     }
 }
 
-/// GAPFIX-23: length-checked buffer builders for host-view shims (a host `String` / `Vec` longer than 2^40 is an
-/// invalid representation, as at every other entry).
-const HV_CK: &str = "#[allow(dead_code)]
-mod pruv_hv_ck {
-    use super::pruv_owned::{PruvOwned, PruvText};
-    use super::pruv_conv;
-    #[inline(always)]
-    // no unwinding (a panic would drop the borrowed views built so far and free the host's buffers): stop at once
-    fn ck(n: usize) { if (n as u64) > (1u64 << 40) { eprintln!(\"pruv: invalid representation: {} (len of owned buffer)\", n); ::std::process::exit(101); } }
-    #[inline(always)]
-    pub fn view_str(s: &str) -> PruvText { ck(s.len()); pruv_conv::view_str(s) }
-    #[inline(always)]
-    pub fn view_slice<T>(s: &[T]) -> PruvOwned<T> { ck(s.len()); pruv_conv::view_slice(s) }
-    #[inline(always)]
-    pub fn keep<T: 'static>(k: &mut pruv_conv::Keep, a: ::std::vec::Vec<::std::mem::ManuallyDrop<T>>) -> PruvOwned<T> { ck(a.len()); pruv_conv::keep(k, a) }
-}";
+/// GAPFIX-24 (GAPFIX23-B): an rs/llvm entry's array length bound (SPEC section 7 item 6) stops without unwinding,
+/// as the pruv_conv builders do: a host `catch_unwind` must not resume past a length the proofs exclude.
+fn len_bound_stop(e: &str) -> String {
+    format!("if ({0}.len() as u64) > (1u64 << 40) {{ let _ = ::std::io::Write::write_fmt(&mut ::std::io::stderr(), format_args!(\"pruv: invalid representation: {{}} (array length)\\n\", {0}.len())); ::std::process::exit(101) }}", e)
+}
+
+/// GAPFIX-24 (GAPFIX23-P1): the host-view shim's direct element buffers (`view_str((&e.f))` / `view_slice((&e.f))`)
+/// become unchecked views; returns the rewritten view and their lengths, which the shim checks first with one
+/// `pruv_ck_or` (nested buffers keep their own checks). Only text before the first `|e|` closure is rewritten: inside it
+/// `e` is a nested element, not the shim's.
+fn hv_hoist_checks(v: &str) -> (String, Vec<String>) {
+    let cut = v.find("|e|").unwrap_or(v.len());
+    let (mut out, mut lens, mut rest) = (String::new(), Vec::new(), &v[..cut]);
+    loop {
+        let hit = ["view_str((&e.", "view_slice((&e."].iter().filter_map(|p| rest.find(p).map(|at| (at, *p))).min();
+        let Some((at, pat)) = hit else { break };
+        let field_at = at + pat.len();
+        let n = rest[field_at..].find(|c: char| !(c.is_ascii_alphanumeric() || c == '_' || c == '#')).unwrap_or(rest.len() - field_at);
+        let field = &rest[field_at..field_at + n];
+        if n == 0 || !rest[field_at + n..].starts_with("))") {
+            out.push_str(&rest[..field_at]);
+            rest = &rest[field_at..];
+            continue;
+        }
+        let name = pat.split('(').next().unwrap_or(pat);
+        out.push_str(&format!("{}{name}_u((&e.{field}))", &rest[..at]));
+        lens.push(format!("e.{field}.len()"));
+        rest = &rest[field_at + n + 2..];
+    }
+    out.push_str(rest);
+    out.push_str(&v[cut..]);
+    (out, lens)
+}
+
+/// GAPFIX-24: the name of entry `f`'s constant host-view shim table in the Rust binding.
+fn hv_table_name(f: &str) -> String {
+    format!("pruv__hvt_{f}")
+}

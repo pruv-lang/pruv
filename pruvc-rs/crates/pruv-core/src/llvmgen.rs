@@ -9781,6 +9781,7 @@ impl<'a> FnGen<'a> {
             let map = roots.into_iter().map(|(k, r)| (f.params[k].name.clone(), r)).collect();
             self.m.hv_clones.entry(name.clone()).or_insert((f.name.clone(), map));
             callee = format!("@{name}");
+            args.push("ptr %hv.t".to_string());
             args.push("ptr %hv.k".to_string());
         }
         if fixed_key(&f.ret).is_some() {
@@ -10569,8 +10570,10 @@ impl<'a> FnGen<'a> {
                 };
                 if let Some((rf, rp)) = hv {
                     let out = self.new_out(elem);
+                    // GAPFIX-24 (GAPFIX23-A): a direct call of the shim symbol (the binding's strong shim, else this
+                    // module's weak forwarder through the binding's shim table `%hv.t`)
                     let shim = host_view_shim(&self.m.sym_pre, &rf, &rp);
-                    self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k)", vec.data, i.a))?;
+                    self.ins(format!("call void @{shim}(ptr {}, i64 {}, ptr {out}, ptr %hv.k, ptr %hv.t)", vec.data, i.a))?;
                     let value = self.op(format!("load {lt}, ptr {out}"))?;
                     // the site's own storage: only this site rewrites it (its next run), as the mirror slot was
                     return Ok(V::agg_p(value, elem, out));
@@ -16021,14 +16024,14 @@ fn drop_def(text: &str, def: &str) -> R<String> {
     Ok(format!("{}{}", &text[..start], text[end..].strip_prefix('\n').unwrap_or(&text[end..])))
 }
 
-/// GAPFIX-23: a copy of the definition of `def` named `to_def`, with a trailing `ptr %hv.k` parameter, whose calls of
-/// `callee` call `to` with `%hv.k` appended.
+/// GAPFIX-23: a copy of the definition of `def` named `to_def`, with trailing `ptr %hv.t, ptr %hv.k` parameters (the
+/// binding's shim table and the call's view keep, GAPFIX-24), whose calls of `callee` call `to` with both appended.
 fn hv_clone(text: &str, def: &str, to_def: &str, callee: &str, to: &str) -> R<String> {
     let (start, end) = def_span(text, def)?;
     let block = &text[start..end];
     let (head, rest) = block.split_once('\n').ok_or_else(|| "internal: empty definition".to_string())?;
     let close = head.rfind(')').ok_or_else(|| "internal: definition without parameters".to_string())?;
-    let head = format!("{}, ptr %hv.k{}", &head[..close], &head[close..]).replacen(def, to_def, 1);
+    let head = format!("{}, ptr %hv.t, ptr %hv.k{}", &head[..close], &head[close..]).replacen(def, to_def, 1);
     let mut out = format!("{head}\n");
     let mut n = 0;
     for line in rest.split_inclusive('\n') {
@@ -16036,7 +16039,7 @@ fn hv_clone(text: &str, def: &str, to_def: &str, callee: &str, to: &str) -> R<St
             Some(i) => {
                 let args_at = i + callee.len();
                 let close = line[args_at..].find(')').map(|j| args_at + j).ok_or_else(|| "internal: unterminated call".to_string())?;
-                out.push_str(&format!("{}{to}{}, ptr %hv.k{}", &line[..i], &line[args_at..close], &line[close..]));
+                out.push_str(&format!("{}{to}{}, ptr %hv.t, ptr %hv.k{}", &line[..i], &line[args_at..close], &line[close..]));
                 n += 1;
             }
             None => out.push_str(line),
@@ -16046,7 +16049,9 @@ fn hv_clone(text: &str, def: &str, to_def: &str, callee: &str, to: &str) -> R<St
     Ok(out + "\n")
 }
 
-/// GAPFIX-23: the shim symbol a host-view parameter's `vec_get` calls (defined by the Rust binding).
+/// GAPFIX-23: the shim symbol a host-view parameter's `vec_get` calls (GAPFIX-24: the binding's strong `#[no_mangle]`
+/// shim, else the module's weak forwarder through slot `j` of the shim table, `j` = the parameter's position among the
+/// entry's host-view parameters, in parameter order, as the binding builds the table).
 pub(crate) fn host_view_shim(sym_pre: &str, f: &str, p: &str) -> String {
     // length-prefixed (`a_b`+`c` and `a`+`b_c` must not meet; GAPFIX-23 audit)
     let (f, p) = (mangle(f), mangle(p));
@@ -16341,11 +16346,13 @@ fn gen_llvm_body(
                     g.body()?;
                     let params = ir_params(f, &tt, &g.m.resize_params);
                     let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
-                    chunks.push(g.render(&format!("define internal {} @{}__hv__pruv_body({}, ptr %hv.k)", ir_ret(&tt, f), mangle(&f.name), sig)));
-                    for q in &views {
-                        // weak trap stand-in: a C-only link (no Rust binding) still resolves the `__hostview` entry it never
-                        // calls; the binding's strong `#[no_mangle]` shim prevails when linked (and inlines under LTO)
-                        chunks.push(format!("define weak void @{}(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {{\n  call void @llvm.trap()\n  unreachable\n}}", host_view_shim(&m.sym_pre, &f.name, q)));
+                    chunks.push(g.render(&format!("define internal {} @{}__hv__pruv_body({}, ptr %hv.t, ptr %hv.k)", ir_ret(&tt, f), mangle(&f.name), sig)));
+                    for (j, q) in views.iter().enumerate() {
+                        // GAPFIX-24 (GAPFIX23-A): weak forwarder through slot `j` of the binding's shim table: a C-only
+                        // link resolves the symbol, and a link that leaves the binding's strong `#[no_mangle]` shim out
+                        // (an unextracted archive member) still reaches the shim. The strong one prevails when linked
+                        // and, being a direct call, inlines under (Thin)LTO.
+                        chunks.push(format!("define weak void @{}(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {{\n  %p = getelementptr inbounds ptr, ptr %t, i64 {j}\n  %f = load ptr, ptr %p, align 8, !invariant.load !{{}}\n  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)\n  ret void\n}}", host_view_shim(&m.sym_pre, &f.name, q)));
                     }
                     let (body, hv_body) = (format!("@{}__pruv_body(", mangle(&f.name)), format!("@{}__hv__pruv_body(", mangle(&f.name)));
                     let mut callee = body.clone();
@@ -16404,10 +16411,7 @@ fn gen_llvm_body(
         g.body()?;
         let params = ir_params(f, &tt, &g.m.resize_params);
         let sig = sig_text_deref(&params, Some(f), &body_deref(f, &tt, &params, &def_map), verified);
-        chunks.push(g.render(&format!("define internal {} @{name}({sig}, ptr %hv.k)", ir_ret(&tt, f))));
-    }
-    if chunks.iter().any(|c| c.contains("call void @llvm.trap()")) && !chunks.iter().any(|c| c.contains("declare void @llvm.trap()")) {
-        chunks.push("declare void @llvm.trap() cold noreturn nounwind".to_string());
+        chunks.push(g.render(&format!("define internal {} @{name}({sig}, ptr %hv.t, ptr %hv.k)", ir_ret(&tt, f))));
     }
     if !tt.g9_ext.is_empty() || !m.vec_elems.is_empty() || !m.need_size.is_empty() || !m.need_eq.is_empty() {
         // G9 A3: clone / drop / node helpers, then the contract helpers above

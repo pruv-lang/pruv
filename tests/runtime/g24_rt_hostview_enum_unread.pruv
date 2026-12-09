@@ -1,0 +1,7 @@
+// GAPFIX-24 audit: an enum field of a host-view element that the body does not read is blanked (tag kept, payload
+// buffers not viewed), so its oversized payload is neither viewed nor checked, as on rs/rust; the read field still is.
+pub enum Kind { Named(label: String), Plain }
+pub struct Q { id: String, kind: Kind }
+pub fn first_id(q: Vec<Q>) -> i64 requires len(q) > 0 {
+  return len(vec_get::<Q>(q, 0).id);
+}

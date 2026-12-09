@@ -9038,8 +9038,10 @@ fn owned_len_guards(f: &Function, g: &Gen) -> Vec<String> {
     // R-6f-15 (LMAPAS-G1): a read `Option<String>` one the `Some` string length.
     let read_option = |key: &str| GType::from_key(key) == GType::new("option", vec![GType::array_u16()])
         || key == "option<string>" || crate::llvmgen::host_opt_vec_ret(key) || crate::llvmgen::owning_record_option(&g.table, key);
+    // GAPFIX-24 (LMAPWXWY-C1): a record / enum passed directly checks its (touched) buffers too (any it reaches,
+    // `Option<String>` fields included)
     if !owned_boundary(&f.ret) && !f.params.iter().any(|p| owned_boundary(&p.ty) || read_option(&p.ty)
-        || p.mode_pos.is_some() && g.table.decl(&p.ty).is_some()) {
+        || g.table.decl(&p.ty).is_some() && (p.mode_pos.is_some() || crate::elem_touch::reaches_buffer(&g.table, &p.ty, &mut Default::default()))) {
         return Vec::new();
     }
     let mut helpers = std::collections::BTreeMap::new();

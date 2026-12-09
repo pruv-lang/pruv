@@ -1,0 +1,11 @@
+// GAPFIX-24 audit: the strong host-view shims are left out of the link (run_all "hv_strip_strong"), so each `vec_get`
+// reaches its shim through the module's weak forwarder and the binding's shim table. P and Q have the same layout and
+// the two slots read different fields, so a wrong slot shows in the result.
+pub struct P { a: String, s: String }
+pub struct Q { b: String, t: String }
+pub fn mix(p: Vec<P>, q: Vec<Q>) -> i64 requires len(p) > 0 && len(q) > 0 {
+  return len(vec_get::<P>(p, 0).s) * 1000 + len(vec_get::<Q>(q, 0).b);
+}
+pub fn swap(q: Vec<Q>, p: Vec<P>) -> i64 requires len(p) > 0 && len(q) > 0 {
+  return len(vec_get::<Q>(q, 0).t) * 1000 + len(vec_get::<P>(p, 0).a);
+}

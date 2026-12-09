@@ -798,7 +798,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @records__hv__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st, ptr noundef nocapture readonly %p.v, ptr %hv.k) alwaysinline {
+define internal i64 @records__hv__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st, ptr noundef nocapture readonly %p.v, ptr %hv.t, ptr %hv.k) alwaysinline {
 entry:
   br label %start
 start:
@@ -807,9 +807,11 @@ start:
   ret i64 %t2
 }
 
-define weak void @pruv_hl_7records_1v(ptr %b, i64 %i, ptr %o, ptr %k) cold noinline {
-  call void @llvm.trap()
-  unreachable
+define weak void @pruv_hl_7records_1v(ptr %b, i64 %i, ptr %o, ptr %k, ptr %t) {
+  %p = getelementptr inbounds ptr, ptr %t, i64 0
+  %f = load ptr, ptr %p, align 8, !invariant.load !{}
+  call void %f(ptr %b, i64 %i, ptr %o, ptr %k)
+  ret void
 }
 define i64 @pruv_abi_records(ptr %a.st, ptr %a.v) {
 entry:
@@ -923,7 +925,7 @@ ovl.ok:
   ret i64 %r
 }
 
-define i64 @pruv_abi_records__hostview(ptr %a.st, ptr %a.v, ptr %hv.k) alwaysinline {
+define i64 @pruv_abi_records__hostview(ptr %a.st, ptr %a.v, ptr %hv.t, ptr %hv.k) alwaysinline {
 entry:
   %null.st = icmp eq ptr %a.st, null
   br i1 %null.st, label %null.st.bad, label %null.st.ok
@@ -949,11 +951,10 @@ null.st.ok:
   %state.st.5.v = load { ptr, i64, i64 }, ptr %state.st.5
   %state.st.5.d = extractvalue { ptr, i64, i64 } %state.st.5.v, 0
   %state.st.5.n = extractvalue { ptr, i64, i64 } %state.st.5.v, 1
-  %r = call i64 @records__hv__pruv_body(ptr %a.st, ptr %a.v, ptr %hv.k)
+  %r = call i64 @records__hv__pruv_body(ptr %a.st, ptr %a.v, ptr %hv.t, ptr %hv.k)
   ret i64 %r
 }
 
-declare void @llvm.trap() cold noreturn nounwind
 define internal void @pruv_drop__State(ptr %v) {
 entry:
   br label %start

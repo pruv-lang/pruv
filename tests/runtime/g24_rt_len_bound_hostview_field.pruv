@@ -1,0 +1,8 @@
+// GAPFIX-24 (GAPFIX23-B / P1): direct String fields of a host-view `Vec<record>` element are checked against the 2^40
+// length bound together (rs/llvm: one `pruv_ck_or` in the shim), on both back ends.
+pub struct Q { id: String, tag: String }
+pub fn first_w(q: Vec<Q>) -> i64 requires len(q) > 0 {
+  if len(vec_get::<Q>(q, 0).id) > 0 { return 5; }
+  if len(vec_get::<Q>(q, 0).tag) > 3 { return 1; }
+  return 2;
+}
