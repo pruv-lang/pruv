@@ -349,7 +349,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i64 @update__pruv_body(ptr noalias nocapture %p.st) alwaysinline {
+define internal i64 @update__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st) alwaysinline {
 entry:
   br label %start
 start:
@@ -447,7 +447,7 @@ null.st.ok:
   ret i64 %r
 }
 
-define internal i64 @read__pruv_body(ptr noalias nocapture %p.st, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i64 @read__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st, ptr noundef noalias nocapture readonly %p.b.a, i64 noundef %p.b.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -537,7 +537,7 @@ len.ok.0:
   ret i64 %r
 }
 
-define internal i64 @other__pruv_body(ptr noalias nocapture %p.st, ptr noalias nocapture %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i64 @other__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st, ptr noundef noalias nocapture %p.b.a, i64 noundef %p.b.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -627,7 +627,7 @@ len.ok.0:
   ret i64 %r
 }
 
-define internal i64 @checked__pruv_body(ptr noalias nocapture %p.st, ptr noalias %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st, ptr noundef noalias %p.v, ptr noundef noalias nocapture readonly %p.b.a, i64 noundef %p.b.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -639,7 +639,7 @@ start:
   ret i64 %t3
 }
 
-define internal i64 @checked__pruv_entry(ptr noalias nocapture %p.st, ptr noalias %p.v, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noundef noalias nocapture %p.st, ptr noundef noalias %p.v, ptr noundef noalias nocapture readonly %p.b.a, i64 noundef %p.b.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -789,7 +789,7 @@ len.ok.0:
   ret i64 %r
 }
 
-define internal i64 @records__pruv_body(ptr noalias nocapture %p.st, ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @records__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(64) %p.st, ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   br label %start
 start:

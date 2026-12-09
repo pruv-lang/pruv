@@ -429,7 +429,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i64 @read__pruv_body(ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @read__pruv_body(ptr noundef noalias nocapture readonly %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -652,7 +652,7 @@ valid.p.ok:
   ret i64 %r
 }
 
-define internal i64 @overlap__pruv_body(ptr noalias nocapture %p.b.a, i64 %p.b.n, ptr noalias nocapture readonly %p.p) alwaysinline {
+define internal i64 @overlap__pruv_body(ptr noundef noalias nocapture %p.b.a, i64 noundef %p.b.n, ptr noundef noalias nocapture readonly %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -921,7 +921,7 @@ len.ok.0:
   ret i64 %r
 }
 
-define internal void @make__pruv_body(ptr %out, i64 %p.k) alwaysinline {
+define internal void @make__pruv_body(ptr noundef %out, i64 noundef %p.k) alwaysinline {
 entry:
   %o0 = alloca %pruv_t_Packet
   %l1.b.a = alloca ptr
@@ -1117,7 +1117,7 @@ entry:
   ret void
 }
 
-define internal i64 @discard__pruv_body(ptr noalias %p.p) alwaysinline {
+define internal i64 @discard__pruv_body(ptr noundef noalias %p.p) alwaysinline {
 entry:
   br label %start
 start:
@@ -1324,7 +1324,7 @@ valid.p.ok:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep__pruv_body(ptr noundef %out, ptr noundef noalias %p.p, i1 %p.ok) alwaysinline {
 entry:
   br label %start
 start:
@@ -1335,7 +1335,7 @@ start:
   ret void
 }
 
-define internal void @keep__pruv_entry(ptr %out, ptr noalias %p.p, i1 %p.ok) alwaysinline {
+define internal void @keep__pruv_entry(ptr noundef %out, ptr noundef noalias %p.p, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -1557,7 +1557,7 @@ valid.p.ok:
   ret void
 }
 
-define internal i64 @take_pair__pruv_body(ptr noalias %p.first, ptr noalias %p.second, i1 %p.ok) alwaysinline {
+define internal i64 @take_pair__pruv_body(ptr noundef noalias %p.first, ptr noundef noalias %p.second, i1 %p.ok) alwaysinline {
 entry:
   br label %start
 start:
@@ -1567,7 +1567,7 @@ start:
   ret i64 %t1
 }
 
-define internal i64 @take_pair__pruv_entry(ptr noalias %p.first, ptr noalias %p.second, i1 %p.ok) alwaysinline {
+define internal i64 @take_pair__pruv_entry(ptr noundef noalias %p.first, ptr noundef noalias %p.second, i1 %p.ok) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

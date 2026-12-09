@@ -382,7 +382,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i64 @length__pruv_body(ptr nocapture readonly %p.v) alwaysinline {
+define internal i64 @length__pruv_body(ptr noundef nocapture readonly %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -448,7 +448,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @number__pruv_body(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i64 @number__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   br label %start
 start:
@@ -462,7 +462,7 @@ start:
   ret i64 %t7
 }
 
-define internal i64 @number__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i64 @number__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -546,7 +546,7 @@ entry:
   ret i64 %r
 }
 
-define internal i1 @flagged__pruv_body(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i1 @flagged__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   br label %start
 start:
@@ -560,7 +560,7 @@ start:
   ret i1 %t7
 }
 
-define internal i1 @flagged__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i1 @flagged__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -646,7 +646,7 @@ entry:
   ret i64 %rz
 }
 
-define internal i1 @first_title__pruv_body(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i1 @first_title__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   br label %start
 start:
@@ -672,7 +672,7 @@ strdone.2:
   ret i1 %t15
 }
 
-define internal i1 @first_title__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i1 @first_title__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -758,7 +758,7 @@ entry:
   ret i64 %rz
 }
 
-define internal i64 @pruv_m_f_1_5_byte0__pruv_body(ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i64 @pruv_m_f_1_5_byte0__pruv_body(ptr noundef noalias nocapture readonly %p.b.a, i64 noundef %p.b.n) alwaysinline {
 entry:
   br label %start
 start:
@@ -773,7 +773,7 @@ endif.2:
   ret i64 %t4
 }
 
-define internal i64 @byte_at__pruv_body(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i64 @byte_at__pruv_body(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   br label %start
 start:
@@ -791,7 +791,7 @@ start:
   ret i64 %t11
 }
 
-define internal i64 @byte_at__pruv_entry(ptr nocapture readonly %p.v, i64 %p.i) alwaysinline {
+define internal i64 @byte_at__pruv_entry(ptr noundef nocapture readonly %p.v, i64 noundef %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
@@ -875,7 +875,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr noalias %p.v) alwaysinline {
+define internal void @keep__pruv_body(ptr noundef %out, ptr noundef noalias %p.v) alwaysinline {
 entry:
   br label %start
 start:
@@ -961,7 +961,7 @@ entry:
   ret void
 }
 
-define internal i64 @checked__pruv_body(ptr noalias %p.v, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noundef noalias %p.v, ptr noundef nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
 start:
@@ -971,7 +971,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr noalias %p.v, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noundef noalias %p.v, ptr noundef nocapture readonly %p.other) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr
@@ -1114,7 +1114,7 @@ entry:
   ret i64 %r
 }
 
-define internal void @made__pruv_body(ptr %out) alwaysinline {
+define internal void @made__pruv_body(ptr noundef %out) alwaysinline {
 entry:
   %l0.bytes.a = alloca ptr
   %l0.bytes.b = alloca i64

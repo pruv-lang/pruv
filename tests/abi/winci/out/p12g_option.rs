@@ -80,7 +80,7 @@ impl super::pruv_owned::PruvElement for EventKind {
     } }
 }
 const _: () = assert!(core::mem::size_of::<EventKind>() == 32 && core::mem::align_of::<EventKind>() == 8);
-#[derive(Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(i64)]
 pub enum Status {
     New,

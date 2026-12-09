@@ -2486,6 +2486,8 @@ runtime|tests/runtime/g14b_rt_guard_budget.pruv	1 case: obl=1 1	--infer=2dbe4fd6
 runtime|tests/runtime/g14b_rt_narrow_cast_requires.pruv	1 case: obl=1 1	--infer=ec020307db5e
 runtime|tests/runtime/g14b_rt_rem_euclid_min.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g14b_rt_value_if_requires.pruv	1 case: obl=1 1	--infer=1c3aaf521c52
+runtime|tests/runtime/g14c2_rt_mirror_enum.pruv	1 case: obl=1 1	--infer=1178a9d604f3
+runtime|tests/runtime/g14c2_rt_param_attrs.pruv	1 case: obl=29 1	--infer=a966e1d4aa28
 runtime|tests/runtime/g14c_rt_abi_manifest.pruv	1 case: obl=2 1	--infer=a159b9965e07
 runtime|tests/runtime/g14c_rt_abi_manifest_method.pruv	1 case: obl=0 1	--infer=a887fdcb74d6
 runtime|tests/runtime/g14c_rt_check_order_bool.pruv	1 case: obl=0 1	--infer=a887fdcb74d6

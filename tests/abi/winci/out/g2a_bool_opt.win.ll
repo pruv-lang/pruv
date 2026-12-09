@@ -202,7 +202,7 @@ c2:
   ret i128 %rr
 }
 
-define internal { i1, i64 } @count_opt__pruv_body(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal { i1, i64 } @count_opt__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   %l0.c.a = alloca i64
   %l1.i.a = alloca i64
@@ -246,7 +246,7 @@ endif.7:
   ret { i1, i64 } %t17
 }
 
-define internal { i1, i64 } @count_opt__pruv_entry(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n) alwaysinline {
+define internal { i1, i64 } @count_opt__pruv_entry(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

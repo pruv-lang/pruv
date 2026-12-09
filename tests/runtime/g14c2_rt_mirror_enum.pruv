@@ -1,0 +1,4 @@
+// GAPFIX-14c2 LLVMSLOW-C5: the pruv_elements mirror of a fieldless enum derives Clone, Copy, Debug, PartialEq, Eq
+pub enum Mode { Normal, Research, Plan }
+pub struct Opt { mode: Mode, n: i64 }
+pub fn positive(v: Vec<Opt>) -> bool requires len(v) > 0 { return vec_get::<Opt>(v, 0).n > 0; }

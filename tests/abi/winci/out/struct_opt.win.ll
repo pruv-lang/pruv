@@ -149,7 +149,7 @@ c2:
   ret i128 %rr
 }
 
-define internal %pruv_t_Cell @bump__pruv_body(%pruv_t_Cell %p.c, i64 %p.d) alwaysinline {
+define internal %pruv_t_Cell @bump__pruv_body(%pruv_t_Cell %p.c, i64 noundef %p.d) alwaysinline {
 entry:
   %l0.q.a = alloca %pruv_t_Cell
   br label %start
@@ -164,7 +164,7 @@ start:
   ret %pruv_t_Cell %t5
 }
 
-define internal %pruv_t_Cell @bump__pruv_entry(%pruv_t_Cell %p.c, i64 %p.d) alwaysinline {
+define internal %pruv_t_Cell @bump__pruv_entry(%pruv_t_Cell %p.c, i64 noundef %p.d) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start

@@ -171,7 +171,7 @@ declare void @pruv_g6_v1_pruv_m_f_1_3_add(i8, i8, ptr) nounwind
 declare void @pruv_g6_v1_pruv_m_f_1_3_sub(i32, i32, ptr) nounwind
 declare void @pruv_g6_v1_pruv_m_f_1_4_nest(ptr, ptr) nounwind
 
-define internal i8 @min_u8__pruv_body(i8 %p.a, i8 %p.b) alwaysinline {
+define internal i8 @min_u8__pruv_body(i8 noundef %p.a, i8 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -192,7 +192,7 @@ entry:
   ret i8 %r
 }
 
-define internal i8 @max_u8__pruv_body(i8 %p.a, i8 %p.b) alwaysinline {
+define internal i8 @max_u8__pruv_body(i8 noundef %p.a, i8 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -213,7 +213,7 @@ entry:
   ret i8 %r
 }
 
-define internal i16 @min_u16__pruv_body(i16 %p.a, i16 %p.b) alwaysinline {
+define internal i16 @min_u16__pruv_body(i16 noundef %p.a, i16 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -234,7 +234,7 @@ entry:
   ret i16 %r
 }
 
-define internal i16 @max_u16__pruv_body(i16 %p.a, i16 %p.b) alwaysinline {
+define internal i16 @max_u16__pruv_body(i16 noundef %p.a, i16 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -255,7 +255,7 @@ entry:
   ret i16 %r
 }
 
-define internal i32 @min_u32__pruv_body(i32 %p.a, i32 %p.b) alwaysinline {
+define internal i32 @min_u32__pruv_body(i32 noundef %p.a, i32 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -276,7 +276,7 @@ entry:
   ret i32 %r
 }
 
-define internal i32 @max_u32__pruv_body(i32 %p.a, i32 %p.b) alwaysinline {
+define internal i32 @max_u32__pruv_body(i32 noundef %p.a, i32 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -297,7 +297,7 @@ entry:
   ret i32 %r
 }
 
-define internal i64 @min_u64__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @min_u64__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -318,7 +318,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @max_u64__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @max_u64__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -339,7 +339,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @min_usize__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @min_usize__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -360,7 +360,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @max_usize__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @max_usize__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -381,7 +381,7 @@ entry:
   ret i64 %r
 }
 
-define internal i8 @min_i8__pruv_body(i8 %p.a, i8 %p.b) alwaysinline {
+define internal i8 @min_i8__pruv_body(i8 noundef %p.a, i8 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -402,7 +402,7 @@ entry:
   ret i8 %r
 }
 
-define internal i8 @max_i8__pruv_body(i8 %p.a, i8 %p.b) alwaysinline {
+define internal i8 @max_i8__pruv_body(i8 noundef %p.a, i8 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -423,7 +423,7 @@ entry:
   ret i8 %r
 }
 
-define internal i16 @min_i16__pruv_body(i16 %p.a, i16 %p.b) alwaysinline {
+define internal i16 @min_i16__pruv_body(i16 noundef %p.a, i16 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -444,7 +444,7 @@ entry:
   ret i16 %r
 }
 
-define internal i16 @max_i16__pruv_body(i16 %p.a, i16 %p.b) alwaysinline {
+define internal i16 @max_i16__pruv_body(i16 noundef %p.a, i16 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -465,7 +465,7 @@ entry:
   ret i16 %r
 }
 
-define internal i32 @min_i32__pruv_body(i32 %p.a, i32 %p.b) alwaysinline {
+define internal i32 @min_i32__pruv_body(i32 noundef %p.a, i32 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -486,7 +486,7 @@ entry:
   ret i32 %r
 }
 
-define internal i32 @max_i32__pruv_body(i32 %p.a, i32 %p.b) alwaysinline {
+define internal i32 @max_i32__pruv_body(i32 noundef %p.a, i32 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -507,7 +507,7 @@ entry:
   ret i32 %r
 }
 
-define internal i64 @min_isize__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @min_isize__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -528,7 +528,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @max_isize__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @max_isize__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -549,7 +549,7 @@ entry:
   ret i64 %r
 }
 
-define internal %pruv_t_Pruv__tup_2_u8_4_bool @add_pair__pruv_body(i8 %p.a, i8 %p.b) alwaysinline {
+define internal %pruv_t_Pruv__tup_2_u8_4_bool @add_pair__pruv_body(i8 noundef %p.a, i8 noundef %p.b) alwaysinline {
 entry:
   %g0 = alloca [2 x i64]
   br label %start
@@ -596,7 +596,7 @@ entry:
   ret void
 }
 
-define internal %pruv_t_Pruv__tup_3_i32_4_bool @sub_pair__pruv_body(i32 %p.a, i32 %p.b) alwaysinline {
+define internal %pruv_t_Pruv__tup_3_i32_4_bool @sub_pair__pruv_body(i32 noundef %p.a, i32 noundef %p.b) alwaysinline {
 entry:
   %g0 = alloca [2 x i64]
   br label %start
@@ -643,7 +643,7 @@ entry:
   ret void
 }
 
-define internal i64 @min_i64__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @min_i64__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -664,7 +664,7 @@ entry:
   ret i64 %r
 }
 
-define internal i64 @max_i64__pruv_body(i64 %p.a, i64 %p.b) alwaysinline {
+define internal i64 @max_i64__pruv_body(i64 noundef %p.a, i64 noundef %p.b) alwaysinline {
 entry:
   br label %start
 start:
@@ -793,7 +793,7 @@ enum.ok0:
   ret void
 }
 
-define internal i1 @same_units__pruv_body(ptr noalias nocapture readonly %p.a.a, i64 %p.a.n, ptr noalias nocapture readonly %p.b.a, i64 %p.b.n) alwaysinline {
+define internal i1 @same_units__pruv_body(ptr noundef noalias nocapture readonly %p.a.a, i64 noundef %p.a.n, ptr noundef noalias nocapture readonly %p.b.a, i64 noundef %p.b.n) alwaysinline {
 entry:
   br label %start
 start:

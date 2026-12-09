@@ -299,7 +299,7 @@ c2:
   ret i128 %rr
 }
 
-define internal i64 @length__pruv_body(ptr nocapture readonly %p.s) alwaysinline {
+define internal i64 @length__pruv_body(ptr noundef nocapture readonly %p.s) alwaysinline {
 entry:
   br label %start
 start:
@@ -329,7 +329,7 @@ entry:
   ret i64 %r
 }
 
-define internal i1 @matches_text__pruv_body(ptr nocapture readonly %p.s) alwaysinline {
+define internal i1 @matches_text__pruv_body(ptr noundef nocapture readonly %p.s) alwaysinline {
 entry:
   br label %start
 start:
@@ -371,7 +371,7 @@ entry:
   ret i64 %rz
 }
 
-define internal void @keep__pruv_body(ptr %out, ptr noalias %p.s) alwaysinline {
+define internal void @keep__pruv_body(ptr noundef %out, ptr noundef noalias %p.s) alwaysinline {
 entry:
   br label %start
 start:
@@ -420,7 +420,7 @@ entry:
   ret void
 }
 
-define internal void @made__pruv_body(ptr %out) alwaysinline {
+define internal void @made__pruv_body(ptr noundef %out) alwaysinline {
 entry:
   %sp0 = alloca { ptr, i64, i64 }
   br label %start
@@ -481,7 +481,7 @@ entry:
   ret void
 }
 
-define internal i64 @checked__pruv_body(ptr noalias %p.s, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_body(ptr noundef noalias %p.s, ptr noundef nocapture readonly %p.other) alwaysinline {
 entry:
   br label %start
 start:
@@ -491,7 +491,7 @@ start:
   ret i64 %t2
 }
 
-define internal i64 @checked__pruv_entry(ptr noalias %p.s, ptr nocapture readonly %p.other) alwaysinline {
+define internal i64 @checked__pruv_entry(ptr noundef noalias %p.s, ptr noundef nocapture readonly %p.other) alwaysinline {
 entry:
   %req.budget = alloca i64
   %fail.a0.ptr = alloca ptr

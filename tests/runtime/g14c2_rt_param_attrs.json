@@ -1,0 +1,5 @@
+{"flags_matrix": [[]], "exit": 0, "stdout_lines": ["7 5", "72 10"],
+ "llvm": {"ll_contains": ["_pick__pruv_body(ptr noundef noalias nocapture readonly nonnull dereferenceable(33) %p.r, i64 noundef %p.k)",
+   "_bump__pruv_body(ptr noundef noalias nocapture nonnull dereferenceable(8) %p.x, ptr noundef noalias nocapture nonnull dereferenceable(9) %p.q)",
+   "@step__pruv_body(i64 noundef %p.x, ptr noundef noalias nocapture readonly %p.xs.a, i64 noundef %p.xs.n)"],
+  "ll_absent": [" = !{i8 0, i8 2}", "i1 noundef"]}}

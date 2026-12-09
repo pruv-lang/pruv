@@ -207,7 +207,7 @@ c2:
   ret i128 %rr
 }
 
-define internal { ptr, i64, i64 } @cut__pruv_body(ptr noalias nocapture readonly %p.s.a, i64 %p.s.n, i64 %p.i) alwaysinline {
+define internal { ptr, i64, i64 } @cut__pruv_body(ptr noundef noalias nocapture readonly %p.s.a, i64 noundef %p.s.n, i64 noundef %p.i) alwaysinline {
 entry:
   %l0.c.a = alloca ptr
   %l0.c.b = alloca i64
@@ -250,7 +250,7 @@ start:
   ret { ptr, i64, i64 } %t19
 }
 
-define internal { ptr, i64, i64 } @cut__pruv_entry(ptr noalias nocapture readonly %p.s.a, i64 %p.s.n, i64 %p.i) alwaysinline {
+define internal { ptr, i64, i64 } @cut__pruv_entry(ptr noundef noalias nocapture readonly %p.s.a, i64 noundef %p.s.n, i64 noundef %p.i) alwaysinline {
 entry:
   %req.budget = alloca i64
   br label %start
