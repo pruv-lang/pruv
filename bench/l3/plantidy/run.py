@@ -312,11 +312,7 @@ GLUE_RUST = '''impl CountView for Vec<sol::ProjectCount> {
 }
 fn sol_i(v: &[i64]) -> Vec<i64> { v.to_vec() }
 fn sol_b(v: &[bool]) -> Vec<bool> { v.to_vec() }'''
-GLUE_LLVM = '''impl CountView for sol::pruv_owned::PruvOwned<sol::pruv_elements::ProjectCount> {
-    fn counts(&self) -> Vec<(String, i64)> { self.as_slice().iter().map(|p| (String::from_utf8(p.key.as_slice().to_vec()).unwrap(), p.count)).collect() }
-    fn stats(&self) -> (u64, u64) { let s = self.as_slice(); (s.len() as u64, s.iter().map(|p| p.count as u64).sum()) }
-}
-fn sol_i(v: &[i64]) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }
+GLUE_LLVM = GLUE_RUST.split('fn sol_i')[0] + '''fn sol_i(v: &[i64]) -> sol::pruv_owned::PruvOwned<i64> { sol::pruv_owned::PruvOwned::from_slice(v) }
 fn sol_b(v: &[bool]) -> sol::pruv_owned::PruvOwned<bool> { sol::pruv_owned::PruvOwned::from_slice(v) }'''
 OUTIMPL = 'impl Ints for sol::pruv_owned::PruvOwned<i64> { fn ints(self) -> Vec<i64> { self.as_slice().to_vec() } }'
 

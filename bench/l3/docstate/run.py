@@ -79,11 +79,10 @@ def oracle_file(out, lair_copy):
     return oracle
 
 
-# `portl`: the binding's root items. `portt`: the types of struct-param entries; on rs/llvm those are the C-layout
-# `pruv_elements` mirrors (DocState/StateLine/TitleFacts and the enums inside them), on rs/rust the same root types.
+# `portl`: the binding's root items. `portt`: the types of struct-param entries; both back ends declare the
+# same root types (hand types on rs/llvm too).
 PORT_LANE_RUST = "mod portl { pub use super::port::*; } mod portt { pub use super::port::*; }"
-PORT_LANE_LLVM = ("mod portl { pub use super::port::*; } "
-                  "mod portt { pub use super::port::pruv_elements::*; }")
+PORT_LANE_LLVM = PORT_LANE_RUST
 
 
 def build(root, backend, out):
