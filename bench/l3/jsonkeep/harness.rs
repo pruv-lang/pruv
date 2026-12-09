@@ -12,13 +12,17 @@ use std::time::Instant;
 // One answer read back from any lane (outside timed runs): None is `undefined`, Some(None) the same value, else text.
 pub enum Answer { Absent, Same, Keys(String), Truncated(String) }
 
-// hand and rs/rust share the API (&str in, String / Option<String> / Kept out); rs/llvm returns its owned ABI text and
-// its pruv_elements::Kept.
-#[cfg(not(lane_llvm))]
+// Both Pruv back ends use the same Kept enum.
 mod ty {
     use super::{sol, Answer};
     pub fn clip(text: &str, bytes: usize) -> &str { sol::clip_bytes(text, bytes) }
-    pub fn limit(text: &str, bytes: usize, extra: &str) -> String { sol::limited(text, bytes, extra) }
+    pub fn limit(text: &str, bytes: usize, extra: &str) -> String {
+        let out = sol::limited(text, bytes, extra);
+        #[cfg(lane_llvm)]
+        { out.as_str().to_string() }
+        #[cfg(not(lane_llvm))]
+        { out }
+    }
     pub fn limit_len(text: &str, bytes: usize, extra: &str) -> usize { sol::limited(text, bytes, extra).len() }
     pub fn keys(text: &str, bytes: usize) -> Option<String> { sol::key_fields(text, bytes) }
     pub fn keys_len(text: &str, bytes: usize) -> usize { sol::key_fields(text, bytes).map_or(0, |k| k.len()) }
@@ -26,22 +30,6 @@ mod ty {
         match sol::keep_result(text, bytes, key_bytes) {
             sol::Kept::Absent => Answer::Absent, sol::Kept::Same => Answer::Same,
             sol::Kept::Keys(k) => Answer::Keys(k), sol::Kept::Truncated(t) => Answer::Truncated(t),
-        }
-    }
-}
-#[cfg(lane_llvm)]
-mod ty {
-    use super::{sol, Answer};
-    use sol::pruv_elements::Kept;
-    pub fn clip(text: &str, bytes: usize) -> &str { sol::clip_bytes(text, bytes) }
-    pub fn limit(text: &str, bytes: usize, extra: &str) -> String { sol::limited(text, bytes, extra).as_str().to_string() }
-    pub fn limit_len(text: &str, bytes: usize, extra: &str) -> usize { sol::limited(text, bytes, extra).len() }
-    pub fn keys(text: &str, bytes: usize) -> Option<String> { sol::key_fields(text, bytes) }
-    pub fn keys_len(text: &str, bytes: usize) -> usize { sol::key_fields(text, bytes).map_or(0, |k| k.len()) }
-    pub fn keep(text: &str, bytes: i64, key_bytes: usize) -> Answer {
-        match sol::keep_result(text, bytes, key_bytes) {
-            Kept::Absent => Answer::Absent, Kept::Same => Answer::Same,
-            Kept::Keys(k) => Answer::Keys(k.as_str().to_string()), Kept::Truncated(t) => Answer::Truncated(t.as_str().to_string()),
         }
     }
 }

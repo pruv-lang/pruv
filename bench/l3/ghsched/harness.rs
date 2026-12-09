@@ -38,8 +38,7 @@ mod entry {
 #[cfg(any(lane_hand, not(piece_tail)))]
 use entry::*;
 
-// hand: nested `Pr { checks: Vec<Check>, entry: Entry }` behind slices; rs/rust: flat `Pr` with a check range into one
-// `Vec<Check>` (LMAPPLAN114-G1, LMAPVU-G2); rs/llvm: the same flat records as pruv_elements in PruvOwned.
+// Hand uses nested Pr records. Both Pruv back ends use flat Pr records with a check range into Vec<Check>.
 #[cfg(lane_hand)]
 mod ty {
     use super::{entry, sol, CheckD, PrD};
@@ -63,13 +62,16 @@ mod ty {
         match kind { 0 => Outcome::Done, 1 => Outcome::RateLimit { at }, _ => Outcome::Other }
     }
 }
-#[cfg(all(not(lane_hand), not(lane_llvm), not(piece_tail)))]
+#[cfg(all(not(lane_hand), not(piece_tail)))]
 mod ty {
     use super::{entry, sol, CheckD, PrD};
     use sol::{Bucket, Check, Outcome, Pr, State};
     use std::collections::HashMap;
     pub type Prs = (Vec<Pr>, Vec<Check>);
+    #[cfg(not(lane_llvm))]
     pub type Ix = Vec<usize>;
+    #[cfg(lane_llvm)]
+    pub type Ix = sol::pruv_owned::PruvOwned<usize>;
     fn bucket(n: usize) -> Bucket { [Bucket::Pass, Bucket::Fail, Bucket::Pending, Bucket::Cancel, Bucket::Skip, Bucket::Unknown][n] }
     pub fn prs(list: &[PrD]) -> Prs {
         let mut checks = Vec::new();
@@ -80,41 +82,6 @@ mod ty {
                 check_start: checks.len(), check_count: p.checks.len(), retry_at: e.retry_at, watch_until: e.watch_until, once: e.once,
                 failures: e.failures });
             for c in &p.checks { checks.push(Check { name: c.name.clone(), run_id: c.run.clone(), job_id: c.job.clone(), bucket: bucket(c.bucket) }); }
-        }
-        (out, checks)
-    }
-    pub fn due(p: &Prs, viewed: &HashMap<String, i64>, now: i64, paused: i64) -> Ix { sol::due(&p.0, &p.1, viewed, now, paused) }
-    pub fn sleep(p: &Prs, viewed: &HashMap<String, i64>, now: i64, paused: i64) -> Option<i64> { sol::sleep_ms(&p.0, &p.1, viewed, now, paused) }
-    pub fn kick(p: &Prs, folder: &str) -> Ix { sol::kick(&p.0, folder) }
-    pub fn ix(v: &Ix) -> &[usize] { v }
-    pub fn outcome(kind: usize, at: Option<i64>) -> Outcome {
-        match kind { 0 => Outcome::Done, 1 => Outcome::RateLimit(at), _ => Outcome::Other }
-    }
-}
-#[cfg(all(lane_llvm, not(piece_tail)))]
-mod ty {
-    use super::{entry, sol, CheckD, PrD};
-    use sol::pruv_elements::{self as e, PruvOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    use sol::Outcome;
-    use std::collections::HashMap;
-    pub type Prs = (PruvOwned<e::Pr>, PruvOwned<e::Check>);
-    pub type Ix = PruvOwned<usize>;
-    fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    fn opt(s: &Option<String>) -> PruvOption<PruvText> { match s { Some(v) => PruvOption::Some(text(v)), None => PruvOption::None } }
-    fn oint(v: Option<i64>) -> PruvOption<i64> { match v { Some(n) => PruvOption::Some(n), None => PruvOption::None } }
-    fn bucket(n: usize) -> e::Bucket {
-        match n { 0 => e::Bucket::Pass, 1 => e::Bucket::Fail, 2 => e::Bucket::Pending, 3 => e::Bucket::Cancel, 4 => e::Bucket::Skip, _ => e::Bucket::Unknown }
-    }
-    pub fn prs(list: &[PrD]) -> Prs {
-        let mut checks = PruvOwned::with_capacity(list.iter().map(|p| p.checks.len()).sum());
-        let mut out = PruvOwned::with_capacity(list.len());
-        for p in list {
-            let en = entry(p.entry);
-            let state = match p.state { 0 => e::State::Open, 1 => e::State::Closed, _ => e::State::Merged };
-            out.push(e::Pr { key: text(&p.key), state, folder: opt(&p.folder), last: p.last, check_start: checks.len(), check_count: p.checks.len(),
-                retry_at: oint(en.retry_at), watch_until: oint(en.watch_until), once: oint(en.once), failures: en.failures });
-            for c in &p.checks { checks.push(e::Check { name: text(&c.name), run_id: opt(&c.run), job_id: opt(&c.job), bucket: bucket(c.bucket) }); }
         }
         (out, checks)
     }

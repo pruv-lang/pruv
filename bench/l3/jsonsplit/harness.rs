@@ -1,24 +1,12 @@
 #![allow(dead_code)]
 #[cfg(not(hand_only))]
 #[path = "@SOL@"] mod sol;
-#[path = "hand/jsonsplit.rs"] mod hand;
+#[path = "@HAND@"] mod hand;
 
 use std::fmt::Write;
 use std::hint::black_box;
 use std::time::Instant;
 
-// LMAPGM-G2: LLVM uses the plain result record for new_split and
-// end_of_input, and pruv_elements::Split for feed's inout record.
-macro_rules! copy_split {
-    ($ty:path, $s:expr) => {{
-        let s = &$s;
-        $ty {
-            phase: s.phase, first: s.first, opened: s.opened, started: s.started,
-            after_comma: s.after_comma, depth: s.depth, in_string: s.in_string,
-            escape: s.escape, overflow: s.overflow, size: s.size,
-        }
-    }};
-}
 
 macro_rules! fields {
     ($s:expr) => {{
@@ -30,16 +18,16 @@ macro_rules! fields {
 }
 
 #[cfg(not(hand_only))]
-type SolSplit = @SOL_SPLIT@;
+type SolSplit = sol::Split;
 
 #[cfg(not(hand_only))]
 fn sol_new() -> SolSplit {
-    @SOL_NEW@
+    sol::new_split()
 }
 
 #[cfg(not(hand_only))]
 fn sol_end(s: SolSplit) -> i64 {
-    @SOL_END@
+    sol::end_of_input(s)
 }
 
 fn unhex(word: &str) -> Vec<u8> {

@@ -157,7 +157,6 @@ fn hand_fields(line: &str, count: usize) -> Vec<String> { hand::split_fields(lin
 fn hand_p_fields(line: &str) -> usize { hand::split_fields(line, 4).len() }
 native_lane!(HandLane, hand, hand_problem, hand::encode_like, hand_paths, hand_chunked, hand_p_paths, hand_p_problem, hand_fields, hand_p_fields);
 
-#[cfg(not(llvm))]
 fn sol_problem(code: i64, e: &str, a: &str) -> (String, usize) {
     match sol::git_problem(code, e, a) {
         sol::Problem::IndexLock => ("I".into(), 1),
@@ -166,16 +165,19 @@ fn sol_problem(code: i64, e: &str, a: &str) -> (String, usize) {
         sol::Problem::ExitCode(message) => (format!("N:{}", hex(&message)), message.len()),
     }
 }
-#[cfg(not(llvm))]
 fn sol_encode(b: &[u8], t: &str) -> Vec<u8> { let r = sol::encode_like(b, t); bom_body(r.bom, r.body.as_bytes()) }
-// rs/rust takes `&Vec<T>` for a Vec parameter: the copy is the harness boundary, outside the timed p_* form below
+// The Rust back end takes `&Vec<T>` for a Vec parameter: the copy is the harness boundary, outside the timed p_* form below
 #[cfg(not(llvm))]
 fn sol_paths(p: &[String]) -> Vec<usize> { sol::chunked_paths(&p.to_vec()) }
-#[cfg(not(llvm))]
+#[cfg(llvm)]
+fn sol_paths(p: &[String]) -> Vec<usize> { sol::chunked_paths(p).as_slice().to_vec() }
 fn sol_p_paths(p: &Vec<String>) -> usize { sol::chunked_paths(p).len() }
 #[cfg(not(llvm))]
 fn sol_chunked(w: &[u64], size: usize, max: u64) -> Vec<usize> { sol::chunked(&w.to_vec(), size, max) }
-#[cfg(not(llvm))]
+#[cfg(llvm)]
+fn sol_chunked(w: &[u64], size: usize, max: u64) -> Vec<usize> {
+    sol::chunked(&sol::pruv_owned::PruvOwned::from_slice(w), size, max).as_slice().to_vec()
+}
 fn sol_p_problem(e: &str) -> usize {
     match sol::git_problem(128, e, "저장소를 확인") { sol::Problem::Detail(line, message) => line.len() + message.len(), sol::Problem::ExitCode(message) => message.len(), _ => 1 }
 }
@@ -186,59 +188,10 @@ fn cut(line: &str, ends: &[usize]) -> Vec<String> {
     for &e in ends { out.push(line[start..e].to_string()); start = e + 1; }
     out
 }
-#[cfg(not(llvm))]
-fn sol_fields(line: &str, count: usize) -> Vec<String> { cut(line, &sol::split_fields(line, count)) }
-#[cfg(not(llvm))]
+fn sol_fields(line: &str, count: usize) -> Vec<String> { cut(line, sol::split_fields(line, count).as_slice()) }
 fn sol_p_fields(line: &str) -> usize { sol::split_fields(line, 4).len() }
-#[cfg(not(llvm))]
 native_lane!(SolLane, sol, sol_problem, sol_encode, sol_paths, sol_chunked, sol_p_paths, sol_p_problem, sol_fields, sol_p_fields);
 
-#[cfg(llvm)]
-struct SolLane;
-#[cfg(llvm)]
-mod llvm_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    impl Lane for SolLane {
-        fn commit(t: bool, e: &str) -> (u8, String) { let r = sol::commit_failure(t, e); (r.why as u8, own(&r.output)) }
-        fn push(t: bool, e: &str, c: &str) -> (u8, String, String) { let r = sol::push_failure(t, e, c); (r.why as u8, own(&r.output), own(&r.terminal)) }
-        fn remote(t: bool, e: &str) -> u8 { sol::remote_failure_code(t, e) as u8 }
-        fn failure(code: u8, e: &str) -> (u8, String) {
-            use sol::Code::*;
-            let all = [Auth, HostKey, Network, Timeout, RejectedNonFf, Dirty, Conflict, Diverged, NoUpstream, Detached, TargetChanged, OverwriteUntracked, Other];
-            let r = sol::git_failure(all[code as usize], e);
-            (r.code as u8, own(&r.output))
-        }
-        fn problem(code: i64, e: &str, a: &str) -> String {
-            match sol::git_problem(code, e, a) {
-                pe::Problem::IndexLock => "I".into(),
-                pe::Problem::Dubious => "D".into(),
-                pe::Problem::Detail(line, message) => format!("T:{}:{}", hex(&own(&line)), hex(&own(&message))),
-                pe::Problem::ExitCode(message) => format!("N:{}", hex(&own(&message))),
-            }
-        }
-        fn chunked(w: &[u64], size: usize, max: u64) -> Vec<usize> { sol::chunked(&PruvOwned::from_slice(w), size, max).as_slice().to_vec() }
-        fn paths(p: &[String]) -> Vec<usize> { sol::chunked_paths(p).as_slice().to_vec() }
-        fn eol(b: &[u8]) -> Option<u8> { sol::decode_eol(b).map(|e| e as u8) }
-        fn encode(before: &[u8], text: &str) -> Vec<u8> { let r = sol::encode_like(before, text); bom_body(r.bom, r.body.as_bytes()) }
-        fn lines(b: &[u8]) -> Option<usize> { match sol::text_lines(b) { pe::PruvOption::None => None, pe::PruvOption::Some(n) => Some(n) } }
-        fn fields(line: &str, count: usize) -> Vec<String> { super::cut(line, sol::split_fields(line, count).as_slice()) }
-        fn quick(code: i64, out: &str) -> Option<(String, String, Option<String>)> { sol::quick_repo(code, out).map(|q| (q.top, q.oid, q.branch)) }
-        fn target(p: &str, f: &str) -> u8 { sol::target_path(p, f) as u8 }
-        fn glance(raw: &str) -> Option<String> { sol::glance_branch(raw) }
-        fn p_commit(e: &str) -> usize { let r = sol::commit_failure(false, e); r.output.len() + r.why as usize }
-        fn p_push(e: &str) -> usize { let r = sol::push_failure(false, e, "git push origin main"); r.output.len() + r.terminal.len() + r.why as usize }
-        fn p_remote(e: &str) -> usize { sol::remote_failure_code(false, e) as usize }
-        fn p_failure(e: &str) -> usize { sol::git_failure(sol::Code::Other, e).output.len() }
-        fn p_problem(e: &str) -> usize {
-            match sol::git_problem(128, e, "저장소를 확인") { pe::Problem::Detail(l, m) => l.len() + m.len(), pe::Problem::ExitCode(m) => m.len(), _ => 1 }
-        }
-        fn p_paths(p: &Vec<String>) -> usize { sol::chunked_paths(p).len() }
-        fn p_eol(b: &[u8]) -> usize { sol::decode_eol(b).map_or(9, |e| e as usize) }
-        fn p_fields(lines: &[String]) -> usize { lines.iter().map(|l| sol::split_fields(l, 4).as_slice().len()).sum() }
-    }
-}
 
 macro_rules! run {
     ($n:expr, $body:expr) => {{ let (v, t, a, pk) = measure($n, || $body); (v.to_string(), t, a, pk) }};

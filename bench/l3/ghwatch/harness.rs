@@ -17,8 +17,7 @@ pub struct CheckD { pub name: String, pub run: Option<String>, pub job: Option<S
 #[derive(Clone)]
 pub struct SnapD { pub state: usize, pub summary: usize, pub head: String, pub draft: bool, pub review: String }
 
-// hand: slices, Option<&T> and Option<&str> entries; rs/rust: the crate records behind `&Vec` / `&Option<T>`;
-// rs/llvm: pruv_elements records in PruvOwned with owned ABI text (PruvText, PruvOption, PruvRecordOption).
+// Hand takes slices and optional references. Both Pruv back ends use the crate records.
 #[cfg(lane_hand)]
 mod ty {
     use super::{sol, CheckD, SnapD};
@@ -27,7 +26,6 @@ mod ty {
     pub type SnapT = Snap;
     pub type OptSnap = Option<Snap>;
     pub type Lines = Vec<Line>;
-    pub type Text = String;
     pub fn bucket(n: usize) -> Bucket { [Bucket::Pass, Bucket::Fail, Bucket::Pending, Bucket::Cancel, Bucket::Skip, Bucket::Unknown][n] }
     pub fn checks(list: &[CheckD]) -> Checks {
         list.iter().map(|c| Check { name: c.name.clone(), run_id: c.run.clone(), job_id: c.job.clone(), bucket: bucket(c.bucket) }).collect()
@@ -43,10 +41,8 @@ mod ty {
     pub fn create(title: &Option<String>, body: &Option<String>, draft_ok: bool, exists: Option<bool>) -> Result<String, sol::CreateBad> {
         sol::check_create(title.as_deref(), body.as_deref(), draft_ok, exists)
     }
-    pub fn text_len(p: &Text) -> usize { p.len() }
-    pub fn owned(p: Text) -> String { p }
 }
-#[cfg(all(not(lane_hand), not(lane_llvm)))]
+#[cfg(not(lane_hand))]
 mod ty {
     use super::{sol, CheckD, SnapD};
     use sol::{Bucket, Check, Line, Snap, State, Summary};
@@ -54,7 +50,6 @@ mod ty {
     pub type SnapT = Snap;
     pub type OptSnap = Option<Snap>;
     pub type Lines = Vec<Line>;
-    pub type Text = String;
     pub fn bucket(n: usize) -> Bucket { [Bucket::Pass, Bucket::Fail, Bucket::Pending, Bucket::Cancel, Bucket::Skip, Bucket::Unknown][n] }
     pub fn checks(list: &[CheckD]) -> Checks {
         list.iter().map(|c| Check { name: c.name.clone(), run_id: c.run.clone(), job_id: c.job.clone(), bucket: bucket(c.bucket) }).collect()
@@ -70,47 +65,6 @@ mod ty {
     pub fn create(title: &Option<String>, body: &Option<String>, draft_ok: bool, exists: Option<bool>) -> Result<String, sol::CreateBad> {
         sol::check_create(title, body, draft_ok, exists)
     }
-    pub fn text_len(p: &Text) -> usize { p.len() }
-    pub fn owned(p: Text) -> String { p }
-}
-#[cfg(lane_llvm)]
-mod ty {
-    use super::{sol, CheckD, SnapD};
-    use sol::pruv_elements::{self as e, PruvOption, PruvRecordOption};
-    use sol::pruv_owned::{PruvOwned, PruvText};
-    pub type Checks = PruvOwned<e::Check>;
-    pub type SnapT = e::Snap;
-    pub type OptSnap = PruvRecordOption<e::Snap>;
-    pub type Lines = PruvOwned<e::Line>;
-    pub type Text = PruvText;
-    fn text(s: &str) -> PruvText { PruvOwned::from_str(s) }
-    fn opt(s: &Option<String>) -> PruvOption<PruvText> { match s { Some(v) => PruvOption::Some(text(v)), None => PruvOption::None } }
-    pub fn bucket(n: usize) -> e::Bucket {
-        match n { 0 => e::Bucket::Pass, 1 => e::Bucket::Fail, 2 => e::Bucket::Pending, 3 => e::Bucket::Cancel, 4 => e::Bucket::Skip, _ => e::Bucket::Unknown }
-    }
-    pub fn checks(list: &[CheckD]) -> Checks {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for c in list { out.push(e::Check { name: text(&c.name), run_id: opt(&c.run), job_id: opt(&c.job), bucket: bucket(c.bucket) }); }
-        out
-    }
-    pub fn snap(s: &SnapD) -> SnapT {
-        let state = match s.state { 0 => e::State::Open, 1 => e::State::Closed, _ => e::State::Merged };
-        let summary = match s.summary { 0 => e::Summary::Unknown, 1 => e::Summary::Empty, 2 => e::Summary::Fail, 3 => e::Summary::Pending,
-            4 => e::Summary::Cancel, 5 => e::Summary::Pass, _ => e::Summary::SkipOnly };
-        e::Snap { state, summary, head_oid: text(&s.head), is_draft: s.draft, review: text(&s.review) }
-    }
-    pub fn opt_snap(s: Option<&SnapD>) -> OptSnap { match s { Some(v) => PruvRecordOption::Some(snap(v)), None => PruvRecordOption::None } }
-    pub fn lines(list: &[(String, bool)]) -> Lines {
-        let mut out = PruvOwned::with_capacity(list.len());
-        for (m, w) in list { out.push(e::Line { masked: text(m), whole: *w }); }
-        out
-    }
-    pub fn differs(before: &OptSnap, after: &SnapT) -> bool { sol::pr_differs(before, after) }
-    pub fn create(title: &Option<String>, body: &Option<String>, draft_ok: bool, exists: Option<bool>) -> Result<String, sol::CreateBad> {
-        sol::check_create(title, body, draft_ok, exists)
-    }
-    pub fn text_len(p: &Text) -> usize { p.as_str().len() }
-    pub fn owned(p: Text) -> String { p.as_str().to_string() }
 }
 use ty::*;
 
@@ -214,14 +168,14 @@ fn case(line: &str) -> String {
             let at = if stamp.is_some() { host } else { None };
             format!("{}|{}", opt_hex(stamp.as_deref()), sol::rate_limit_pause(at, now))
         }
-        "E" => hex(&owned(sol::event_parts(&checks(&t_.checks())))),
+        "E" => hex(sol::event_parts(&checks(&t_.checks())).as_str()),
         "L" => {
             let n = t_.number();
             let stamps: Vec<String> = (0..n).map(|_| t_.text()).collect();
             opt_hex(sol::latest(&stamps).as_deref())
         }
-        "B" => hex(&owned(sol::branch_title(&t_.text()))),
-        "X" => hex(&owned(sol::escape_re(&t_.text()))),
+        "B" => hex(sol::branch_title(&t_.text()).as_str()),
+        "X" => hex(sol::escape_re(&t_.text()).as_str()),
         "C" => {
             let title = t_.opt();
             let body = t_.opt();
@@ -313,13 +267,13 @@ fn smoke(rounds: usize) {
     let medium: Vec<Checks> = (0..20_000usize).map(|s| checks(&check_list(50, s))).collect();
     cell("event_parts M", rounds, || {
         let mut sum = 0usize;
-        for list in &medium { sum += text_len(&black_box(sol::event_parts(black_box(list)))); }
+        for list in &medium { sum += black_box(sol::event_parts(black_box(list))).len(); }
         sum
     });
     let large: Vec<Checks> = (0..100usize).map(|s| checks(&check_list(5000, s))).collect();
     cell("event_parts L", rounds, || {
         let mut sum = 0usize;
-        for list in &large { sum += text_len(&black_box(sol::event_parts(black_box(list)))); }
+        for list in &large { sum += black_box(sol::event_parts(black_box(list))).len(); }
         sum
     });
     // next_check / watch_note M: 1000000 calls over 64 check lists of 8.
@@ -372,13 +326,13 @@ fn smoke(rounds: usize) {
     let values: Vec<String> = (0..200_000usize).map(|i| format!("feature/ticket-{i}_fix (v{}.{}) [x]*?^$|\\", i % 10, i % 7)).collect();
     cell("escape_re M", rounds, || {
         let mut sum = 0usize;
-        for v in &values { sum += text_len(&black_box(sol::escape_re(black_box(v)))); }
+        for v in &values { sum += black_box(sol::escape_re(black_box(v))).len(); }
         sum
     });
     let branches: Vec<String> = (0..200_000usize).map(|i| format!("user/feature-team_{i}/add--new__widget-panel_{}-", i % 13)).collect();
     cell("branch_title M", rounds, || {
         let mut sum = 0usize;
-        for v in &branches { sum += text_len(&black_box(sol::branch_title(black_box(v)))); }
+        for v in &branches { sum += black_box(sol::branch_title(black_box(v))).len(); }
         sum
     });
     // mask_lines M: 10 logs of 100000 lines, one line in 50 masked.

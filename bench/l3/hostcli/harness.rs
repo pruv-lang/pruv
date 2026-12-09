@@ -112,7 +112,7 @@ trait Lane {
 }
 
 macro_rules! native_lane {
-    ($lane:ident, $m:ident) => {
+    ($lane:ident, $m:ident, $stop:expr) => {
         struct $lane;
         impl Lane for $lane {
             type Flags = Vec<$m::FlagRow>; type Tunnels = Vec<$m::TunnelRow>; type Bindings = Vec<$m::BindingRow>; type Cur = $m::Current; type Engines = Vec<$m::EngineIn>;
@@ -154,7 +154,7 @@ macro_rules! native_lane {
             fn opened(before: &Vec<String>, resolved: &Vec<String>, rb: usize, left: usize) -> Vec<hand::Opened> {
                 $m::newly_opened(before, resolved, rb, left).into_iter().map(|o| hand::Opened { origin: o.origin, reason: conv!(o.reason, $m, hand, OpenReason, LastBinding, Recomputed) }).collect()
             }
-            fn stop(origins: &Vec<String>) -> String { $m::newly_opened_stop(origins) }
+            fn stop(origins: &Vec<String>) -> String { ($stop)($m::newly_opened_stop(origins)) }
             fn dropped(origins: &Vec<String>, has: bool, bindings: &Vec<String>) -> hand::Dropped {
                 let r = $m::drop_bindings(origins, has, bindings);
                 hand::Dropped { action: conv!(r.action, $m, hand, DropAction, Untouched, Kept, Removed), kept: r.kept }
@@ -189,110 +189,12 @@ macro_rules! native_lane {
         }
     };
 }
-native_lane!(HandLane, hand);
+native_lane!(HandLane, hand, |out| out);
 #[cfg(not(llvm))]
-native_lane!(SolLane, sol);
+native_lane!(SolLane, sol, |out| out);
+#[cfg(llvm)]
+native_lane!(SolLane, sol, sol::pruv_owned::PruvText::into_string);
 
-#[cfg(llvm)]
-struct SolLane;
-#[cfg(llvm)]
-mod llvm_lane {
-    use super::*;
-    use crate::sol::{self, pruv_elements as pe, pruv_owned::{PruvOwned, PruvText}};
-    fn own(t: &PruvText) -> String { String::from_utf8(t.as_slice().to_vec()).unwrap() }
-    fn pown(o: &pe::PruvOption<PruvText>) -> Option<String> { match o { pe::PruvOption::None => None, pe::PruvOption::Some(t) => Some(own(t)) } }
-    fn list(w: &PruvOwned<PruvText>) -> Vec<String> { w.as_slice().iter().map(own).collect() }
-    fn plist(v: &[String]) -> PruvOwned<PruvText> { let mut o = PruvOwned::with_capacity(v.len()); for t in v { o.push(PruvOwned::from_str(t)); } o }
-    fn text(t: PruvText) -> String { t.into_string() }
-    fn tun(k: hand::Tunnel) -> pe::Tunnel { conv!(k, hand, pe, Tunnel, Tailscale, Cloudflare, Neither) }
-    fn pvia(v: &pe::PruvOption<pe::CfVia>) -> Option<hand::CfVia> { match v { pe::PruvOption::None => None, pe::PruvOption::Some(x) => Some(conv!(*x, pe, hand, CfVia, Cloudflare, Proxy)) } }
-    fn svia(v: Option<hand::CfVia>) -> Option<sol::CfVia> { v.map(|x| conv!(x, hand, sol, CfVia, Cloudflare, Proxy)) }
-    fn sop(op: hand::Op) -> sol::Op { conv!(op, hand, sol, Op, Add, Remove, Via) }
-    impl Lane for SolLane {
-        type Flags = PruvOwned<pe::FlagRow>; type Tunnels = PruvOwned<pe::TunnelRow>; type Bindings = PruvOwned<pe::BindingRow>; type Cur = pe::Current; type Engines = PruvOwned<pe::EngineIn>;
-        fn flags(r: &[hand::FlagRow]) -> Self::Flags {
-            let mut o = PruvOwned::with_capacity(r.len());
-            for f in r { o.push(pe::FlagRow { key: PruvOwned::from_str(&f.key), value: match &f.value { hand::FlagVal::On => pe::FlagVal::On, hand::FlagVal::Text(v) => pe::FlagVal::Text(PruvOwned::from_str(v)) } }); }
-            o
-        }
-        fn tunnels(t: &[hand::Tunnel]) -> Self::Tunnels { let mut o = PruvOwned::with_capacity(t.len()); for &k in t { o.push(pe::TunnelRow { kind: tun(k) }); } o }
-        fn bindings(b: &[hand::BindingRow]) -> Self::Bindings {
-            let mut o = PruvOwned::with_capacity(b.len());
-            for r in b { o.push(pe::BindingRow { origin: PruvOwned::from_str(&r.origin), tunnel: tun(r.tunnel) }); }
-            o
-        }
-        fn current(c: &hand::Current) -> Self::Cur {
-            let via = match c.via { None => pe::PruvOption::None, Some(v) => pe::PruvOption::Some(conv!(v, hand, pe, CfVia, Cloudflare, Proxy)) };
-            pe::Current { addresses: plist(&c.addresses), via, enabled: c.enabled, binding_origins: plist(&c.binding_origins), cf_origin: c.cf_origin }
-        }
-        fn engines(e: &[hand::EngineIn]) -> Self::Engines {
-            let mut o = PruvOwned::with_capacity(e.len());
-            for r in e {
-                let version = match &r.version { None => pe::PruvOption::None, Some(v) => pe::PruvOption::Some(PruvOwned::from_str(v)) };
-                o.push(pe::EngineIn { engine: PruvOwned::from_str(&r.engine), state: PruvOwned::from_str(&r.state), available: r.available, version, detail: PruvOwned::from_str(&r.detail) });
-            }
-            o
-        }
-        fn parse(argv: &Vec<String>) -> hand::Args {
-            let a = sol::parse_args(argv);
-            let flags = a.flags.as_slice().iter().map(|f| hand::FlagRow { key: own(&f.key), value: match &f.value { pe::FlagVal::On => hand::FlagVal::On, pe::FlagVal::Text(v) => hand::FlagVal::Text(own(v)) } }).collect();
-            hand::Args { positional: list(&a.positional), flags }
-        }
-        fn require(f: &Self::Flags, name: &str) -> Option<String> { sol::require_flag(f, name) }
-        fn addr(f: &Self::Flags) -> hand::AddrOut {
-            let r = sol::address_list(f);
-            hand::AddrOut { err: conv!(r.err, pe, hand, AddrErr, Fine, Usage, BadItem, TooMany), item: pown(&r.item), origins: list(&r.origins) }
-        }
-        fn via(f: &Self::Flags, t: &Self::Tunnels) -> hand::ViaOut {
-            let r = sol::check_via(f, t);
-            hand::ViaOut { err: conv!(r.err, sol, hand, ViaErr, Fine, Missing, Bad, NotExternal), via: r.via.map(|v| conv!(v, sol, hand, CfVia, Cloudflare, Proxy)) }
-        }
-        fn cf(t: &Self::Tunnels, b: &Self::Bindings) -> bool { sol::has_cloudflare_tunnel_origin(t, b) }
-        fn plan(c: &Self::Cur, op: hand::Op, given: &Vec<String>, via: Option<hand::CfVia>, init: bool) -> hand::Plan {
-            let r = sol::plan_addresses(c, sop(op), given, svia(via), init);
-            hand::Plan {
-                err: conv!(r.err, pe, hand, PlanErr, Fine, ViaUsage, ViaBlocked, TooMany, ViaMismatch), addresses: list(&r.addresses),
-                removed_addresses: list(&r.removed_addresses), removed_bindings: list(&r.removed_bindings), kept_bindings: list(&r.kept_bindings),
-                via: pvia(&r.via), enabled: r.enabled, changed: r.changed, notice: pown(&r.notice),
-            }
-        }
-        fn opened(before: &Vec<String>, resolved: &Vec<String>, rb: usize, left: usize) -> Vec<hand::Opened> {
-            sol::newly_opened(before, resolved, rb, left).as_slice().iter().map(|o| hand::Opened { origin: own(&o.origin), reason: conv!(o.reason, pe, hand, OpenReason, LastBinding, Recomputed) }).collect()
-        }
-        fn stop(origins: &Vec<String>) -> String { text(sol::newly_opened_stop(origins)) }
-        fn dropped(origins: &Vec<String>, has: bool, bindings: &Vec<String>) -> hand::Dropped {
-            let r = sol::drop_bindings(origins, has, bindings);
-            hand::Dropped { action: conv!(r.action, pe, hand, DropAction, Untouched, Kept, Removed), kept: list(&r.kept) }
-        }
-        fn configured(stored: &str, t: &Self::Tunnels, ok: bool, b: &Self::Bindings) -> hand::Configured {
-            let r = sol::configured(stored, t, ok, b);
-            hand::Configured { via: pvia(&r.via), origins: list(&r.origins) }
-        }
-        fn cleanup(revoked: bool, credential: bool, id_text: bool, origin: &str, saved: Option<i64>, now: Option<i64>) -> Option<hand::Reason> {
-            sol::cleanup_reason(revoked, credential, id_text, origin, saved, now).map(|r| conv!(r, sol, hand, Reason, NoRecord, NotValid, IdChanged))
-        }
-        fn not_running(e: &str) -> bool { sol::is_host_not_running(e) }
-        fn steps(have: bool, e: &Self::Engines, user: &str) -> Vec<hand::StepOut> {
-            sol::describe_engine_steps(have, e, user).as_slice().iter().map(|r| hand::StepOut { engine: own(&r.engine), ready: r.ready, state: own(&r.state), line: own(&r.line) }).collect()
-        }
-        fn backup(folder: &str, st: hand::StatFact, m: hand::FileFact, c: hand::ContentFact, why: &str) -> hand::BackupOut {
-            let r = sol::backup_verdict(folder, conv!(st, hand, sol, StatFact, Dir, NotDir, Absent, Failed), conv!(m, hand, sol, FileFact, Present, Absent, Failed), conv!(c, hand, sol, ContentFact, Good, Bad, Failed), why);
-            hand::BackupOut { kind: conv!(r.kind, pe, hand, BackupKind, Done, Failed, Unknown), error: pown(&r.error), detail: pown(&r.detail) }
-        }
-        fn p_parse(argv: &Vec<String>) -> usize { let a = sol::parse_args(argv); a.positional.len() * 1000 + a.flags.len() }
-        fn p_plan(c: &Self::Cur, op: hand::Op, given: &Vec<String>, via: Option<hand::CfVia>) -> usize {
-            let r = sol::plan_addresses(c, sop(op), given, svia(via), false);
-            r.addresses.len() + r.removed_bindings.len() * 100 + r.kept_bindings.len() * 10000 + r.changed as usize + match &r.notice { pe::PruvOption::None => 0, pe::PruvOption::Some(t) => t.len() }
-        }
-        fn p_opened(before: &Vec<String>, resolved: &Vec<String>) -> usize { sol::newly_opened(before, resolved, 1, 0).len() }
-        fn p_steps(e: &Self::Engines, user: &str) -> usize { sol::describe_engine_steps(true, e, user).as_slice().iter().map(|r| r.line.len()).sum() }
-        fn p_via(f: &Self::Flags, t: &Self::Tunnels) -> usize { sol::check_via(f, t).via.is_some() as usize }
-        fn p_cleanup(origin: &str, saved: Option<i64>, now: Option<i64>) -> usize { sol::cleanup_reason(false, true, true, origin, saved, now).is_some() as usize }
-        fn p_backup(folder: &str, why: &str) -> usize {
-            match sol::backup_verdict(folder, sol::StatFact::Dir, sol::FileFact::Present, sol::ContentFact::Failed, why).error { pe::PruvOption::None => 0, pe::PruvOption::Some(t) => t.len() }
-        }
-    }
-}
 
 macro_rules! run {
     ($n:expr, $body:expr) => {{ let (v, t, a, pk) = measure($n, || $body); (v.to_string(), t, a, pk) }};

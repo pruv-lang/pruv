@@ -534,13 +534,8 @@ type S = String;
 fn s(x: &str) -> S { x.to_string() }
 type L<T> = Vec<T>;
 fn lst<T>(v: Vec<T>) -> L<T> { v }'''
-GLUE_LLVM = '''use sol::pruv_elements as el;
-use sol::pruv_owned::{PruvOwned, PruvText};
-type S = PruvText;
-fn s(x: &str) -> S { PruvOwned::<u8>::from_str(x) }
-type L<T> = PruvOwned<T>;
-fn lst<T: sol::pruv_owned::PruvElement>(v: Vec<T>) -> L<T> { let mut l = PruvOwned::with_capacity(v.len()); for x in v { l.push(x); } l }
-impl Back for PruvText { fn back(self) -> String { self.into_string() } }'''
+GLUE_LLVM = GLUE_RUST + '''
+impl Back for sol::pruv_owned::PruvText { fn back(self) -> String { self.into_string() } }'''
 
 
 def labels_rust():
