@@ -1,0 +1,153 @@
+// LMAP-VR: the history window of `commit` (:516-528), `replacement` (:531-543), the `recheck` decision (:720-736) and
+// the `sweep` idle filter (:771) of Lair edf5b7659 src/backend/coedit.ts. Same structure as hand/coedsync.rs. Host
+// keeps: CodeMirror ChangeSet (toJSON / apply / ChangeSet.of), the history array, buf.doc.toString(), Date.now,
+// deps.scope answers (awaited per peer), deps.emit, the peers Map writes, deliverPeers, settle, timers.
+
+// shared/comments-types.ts:14 COEDIT_HISTORY_MAX = 2000; :17 COEDIT_PEER_TIMEOUT_MS = 45000.
+fn coedit_history_max() -> usize ensures result == 2000 { return 2000; }
+fn coedit_peer_timeout_ms() -> i64 ensures result == 45000 { return 45000; }
+
+pub struct Window { version: usize, drop: usize, history_base: usize }
+
+// `commit` after `history.push`: the new version, how many updates to drop from the front, the new base.
+pub fn window(history_len: usize, version: usize, history_base: usize) -> Window
+  requires history_len <= 9007199254740991 && version <= 9007199254740991 && history_base <= 9007199254740991
+  ensures result.version == version + 1
+  ensures history_len <= 2000 ==> result.drop == 0
+  ensures history_len > 2000 ==> result.drop == history_len - 2000
+  ensures result.history_base == history_base + result.drop
+{
+  let mut drop: usize = 0;
+  if history_len > coedit_history_max() {
+    drop = history_len - coedit_history_max();
+  }
+  return Window { version: version + 1, drop: drop, history_base: history_base + drop };
+}
+
+pub struct Change { from: usize, to: usize, insert: String }
+
+// A UTF-8 continuation byte (not the first byte of a character).
+fn tail(b: u8) -> bool { return b >= 128 && b < 192; }
+
+// UTF-16 units of `s` (`len_utf16` of each character).
+fn units(s: str) -> usize
+  ensures result <= len(s)
+{
+  let mut n: usize = 0;
+  for c in s.chars()
+    invariant n <= index(c)
+  {
+    if i64(c) >= 65536 { n = n + 2; } else { n = n + 1; }
+  }
+  return n;
+}
+
+// The middle replacement turning `old` into `next`. Positions are UTF-16 units, as CodeMirror counts them.
+pub fn replacement(old: str, next: str) -> Option<Change> ! alloc
+  ensures is_some(result) == !string_eq(old, next)
+{
+  if string_eq(old, next) {
+    return None;
+  }
+  let a: ref [u8] = str_bytes(old);
+  let b: ref [u8] = str_bytes(next);
+  let na: usize = usize(len(a));
+  let nb: usize = usize(len(b));
+  let mut limit: usize = na;
+  if nb < limit { limit = nb; }
+  let mut pre: usize = 0;
+  while pre < limit && a[pre] == b[pre]
+    invariant pre <= limit
+    decreases limit - pre
+  {
+    pre = pre + 1;
+  }
+  // Back to a character start (the same byte position starts a character in both texts): the TS prefix-- for a
+  // split surrogate pair.
+  while pre > 0 && (pre < na && tail(u8(a[pre])) || pre < nb && tail(u8(b[pre])))
+    invariant pre <= limit
+    decreases pre
+  {
+    pre = pre - 1;
+  }
+  // TS bounds the suffix with the prefix before that step back: when both first differing characters are outside
+  // the BMP with the same high surrogate, the suffix may not reach into that character either.
+  let half: bool = pre + 3 < na && pre + 3 < nb && a[pre] >= 240 && b[pre] >= 240
+    && a[pre] == b[pre] && a[pre + 1] == b[pre + 1] && a[pre + 2] >> 4 == b[pre + 2] >> 4;
+  let mut floor: usize = pre;
+  if half { floor = pre + 4; }
+  let mut room: usize = na - floor;
+  if nb - floor < room { room = nb - floor; }
+  let mut suf: usize = 0;
+  while suf < room && a[na - 1 - suf] == b[nb - 1 - suf]
+    invariant suf <= room
+    decreases room - suf
+  {
+    suf = suf + 1;
+  }
+  while suf > 0 && (tail(u8(a[na - suf])) || tail(u8(b[nb - suf])))
+    invariant suf <= room
+    decreases suf
+  {
+    suf = suf - 1;
+  }
+  let end: usize = na - suf;
+  let stop: usize = nb - suf;
+  let head: ref str = subview(old, pre, end);
+  let lead: ref str = subview(old, 0, pre);
+  let from: usize = units(lead);
+  let to: usize = from + units(head);
+  return Some(Change { from: from, to: to, insert: string_from(subview(next, pre, stop)) });
+}
+
+pub enum Kind { Owner, Participant }
+pub enum Role { Owner, Editor, Viewer }
+// The host's `scopeRole` answer for one participant: no role (out of scope), stale (generation moved twice), or a role.
+// GAP LMAPPLAN111-G1: `Has(role: Role)` in a Vec element record is refused on rs/llvm (codegen/unsupported_type), so
+// the answer is fieldless and its role is the separate field `answer_role` (read only for `Has`).
+pub enum Answer { Gone, Stale, Has }
+pub struct Peer { kind: Kind, role: Role, answer: Answer, answer_role: Role }
+pub struct RoleSet { at: usize, role: Role }
+pub struct Recheck { removed: Vec<usize>, role_set: Vec<RoleSet>, stale: Vec<usize>, changed: usize }
+
+// Which peers leave (each gets one `closed`), which change role, which are stale for this delivery; in map order.
+pub fn recheck(peers: Vec<Peer>) -> Recheck ! alloc
+  requires len(peers) <= 1048576
+  ensures result.changed == usize(len(result.removed) + len(result.role_set))
+  ensures len(result.removed) + len(result.role_set) + len(result.stale) <= len(peers)
+{
+  let mut out: Recheck = Recheck { removed: vec_new::<usize>(), role_set: vec_new::<RoleSet>(), stale: vec_new::<usize>(), changed: 0 };
+  for (i, p) in peers.iter().enumerate()
+    invariant len(out.removed) + len(out.role_set) + len(out.stale) <= index(p)
+    invariant out.changed == usize(len(out.removed) + len(out.role_set))
+  {
+    if p.kind != Kind::Participant { continue; }
+    if p.answer == Answer::Stale {
+      out.stale = vec_push::<usize>(move out.stale, usize(i));
+    } else if p.answer == Answer::Gone {
+      out.removed = vec_push::<usize>(move out.removed, usize(i));
+      out.changed = out.changed + 1;
+    } else if p.role != p.answer_role {
+      out.role_set = vec_push::<RoleSet>(move out.role_set, RoleSet { at: usize(i), role: p.answer_role });
+      out.changed = out.changed + 1;
+    }
+  }
+  return move out;
+}
+
+// Peers silent for longer than the timeout, in map order.
+pub fn sweep(last_seen: [i64], now: i64) -> Vec<usize> ! alloc
+  requires now >= -9007199254740991 && now <= 9007199254740991
+  requires len(last_seen) <= 1048576
+  ensures len(result) <= len(last_seen)
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  for (i, last) in last_seen.iter().enumerate()
+    invariant len(out) <= index(last)
+  {
+    if last < now - coedit_peer_timeout_ms() {
+      out = vec_push::<usize>(move out, usize(i));
+    }
+  }
+  return move out;
+}
