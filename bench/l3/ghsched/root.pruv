@@ -1,0 +1,307 @@
+// LMAP-WB: GitHub PR watch schedule (due PRs, next wake, retry after a failure, one check after a push) and the
+// failed-check log tail from Lair 9c8d6e0f8 src/backend/github.ts. Hand Rust first (hand/ghsched.rs), same shape.
+// `next_check`, `is_pending`, `rate_limit_pause`, `space_width`, `trim_start` are copied from bench/l3/ghwatch.
+pub enum State { Open, Closed, Merged }
+pub enum Bucket { Pass, Fail, Pending, Cancel, Skip, Unknown }
+pub struct Check { name: String, run_id: Option<String>, job_id: Option<String>, bucket: Bucket }
+// WatchEntry (618-627); a PR without an entry is `failures: 0` and `None`s (entryOf 643-647).
+pub struct Entry { retry_at: Option<i64>, watch_until: Option<i64>, once: Option<i64>, failures: usize }
+// GAP (LMAPPLAN114-G1, LMAPVU-G2): hand `Pr { key, state, folder, last, checks: Vec<Check>, entry: Entry }`; here the
+// entry fields are inlined and the checks are the range check_start .. check_start + check_count of one `checks` Vec.
+pub struct Pr { key: String, state: State, folder: Option<String>, last: i64, check_start: usize, check_count: usize,
+  retry_at: Option<i64>, watch_until: Option<i64>, once: Option<i64>, failures: usize }
+pub enum Outcome { Done, RateLimit(at: Option<i64>), Other }
+pub struct Step { entry: Entry, paused: i64 }
+
+// Millisecond stamps stay within the JS Date range (|t| <= 8.64e15), so every sum below is exact.
+
+// WATCH_BACKOFF_MS (614) as a fixed table.
+fn backoff(i: usize) -> i64
+  ensures result >= 60000 && result <= 600000
+{
+  if i == 0 { return 60000; }
+  if i == 1 { return 120000; }
+  if i == 2 { return 240000; }
+  if i == 3 { return 480000; }
+  return 600000;
+}
+
+// ---- isPending (:531-532), copied from ghwatch; the PR's checks are a range of `checks` (LMAPPLAN114-G1).
+fn is_pending(checks: Vec<Check>, start: usize, count: usize) -> bool {
+  let n: usize = usize(len(checks));
+  if start >= n { return false; }
+  let mut hi: usize = n;
+  if count < n - start { hi = start + count; }
+  let mut i: usize = start;
+  while i < hi
+    invariant start <= i && i <= hi && hi <= n && n == usize(len(checks))
+    decreases hi - i
+  {
+    if vec_get::<Check>(checks, i).bucket == Bucket::Pending { return true; }
+    i = i + 1;
+  }
+  return false;
+}
+
+// `pr.folder && viewedAt.get(pr.folder)` (:657): only a non-empty folder is looked up.
+fn viewed_of(pr: ref Pr, viewed: HashMap<String, i64>) -> Option<i64> {
+  match pr.folder {
+    Some(folder) => {
+      if len(folder) > 0 {
+        match map_get::<String, i64>(viewed, folder) {
+          Some(at) => { return Some(at); },
+          None => { return None; }
+        }
+      }
+      return None;
+    },
+    None => { return None; }
+  }
+}
+
+// ---- nextCheck (:650-662), copied from ghwatch `next_check`. Guard: a `last` outside the JS Date range (never sent
+// by the host, Date.parse gives |t| <= 8.64e15 or NaN -> 0) has no cadence.
+fn next_check(pr: ref Pr, checks: Vec<Check>, viewed_at: Option<i64>, now: i64, paused: i64) -> Option<i64>
+  requires -8640000000000000 <= now && now <= 8640000000000000
+{
+  if pr.state != State::Open { return None; }
+  let mut at: Option<i64> = None;
+  match pr.retry_at {
+    Some(retry) => { at = Some(retry); },
+    None => {
+      let last: i64 = pr.last;
+      let mut cadence: Option<i64> = None;
+      let mut watching: bool = false;
+      match pr.watch_until {
+        Some(until) => { watching = now < until; },
+        None => {}
+      }
+      if -8640000000000000 <= last && last <= 8640000000000000 {
+        if is_pending(checks, pr.check_start, pr.check_count) || watching {
+          cadence = Some(last + 60000);
+        } else {
+          match viewed_at {
+            Some(viewed) => {
+              if viewed > now - 300000 { cadence = Some(last + 180000); }
+            },
+            None => {}
+          }
+        }
+      }
+      match cadence {
+        Some(c) => {
+          match pr.once {
+            Some(o) => { if o < c { at = Some(o); } else { at = Some(c); } },
+            None => { at = Some(c); }
+          }
+        },
+        None => { at = pr.once; }
+      }
+    }
+  }
+  match at {
+    Some(a) => { if a > paused { return Some(a); } return Some(paused); },
+    None => { return None; }
+  }
+}
+
+// ---- watchRound due filter (:747-751): indices of the PRs to check now, in store order.
+pub fn due(prs: Vec<Pr>, checks: Vec<Check>, viewed: HashMap<String, i64>, now: i64, paused: i64) -> Vec<usize> ! alloc
+  requires -8640000000000000 <= now && now <= 8640000000000000
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let n: usize = usize(len(prs));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(prs)) && len(out) <= i64(i)
+    decreases n - i
+  {
+    let pr: ref Pr = vec_get::<Pr>(prs, i);
+    match next_check(pr, checks, viewed_of(pr, viewed), now, paused) {
+      Some(at) => { if at <= now { out = vec_push::<usize>(move out, i); } },
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// ---- watchArm (:698-705): the timer delay, None when no PR has a next check.
+pub fn sleep_ms(prs: Vec<Pr>, checks: Vec<Check>, viewed: HashMap<String, i64>, now: i64, paused: i64) -> Option<i64>
+  requires -8640000000000000 <= now && now <= 8640000000000000
+  ensures is_some(result) ==> 500 <= some_val(result) && some_val(result) <= 60000
+{
+  let mut earliest: Option<i64> = None;
+  let n: usize = usize(len(prs));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(prs))
+    decreases n - i
+  {
+    let pr: ref Pr = vec_get::<Pr>(prs, i);
+    match next_check(pr, checks, viewed_of(pr, viewed), now, paused) {
+      Some(at) => {
+        match earliest {
+          Some(e) => { if at < e { earliest = Some(at); } },
+          None => { earliest = Some(at); }
+        }
+      },
+      None => {}
+    }
+    i = i + 1;
+  }
+  match earliest {
+    Some(e) => {
+      if e >= now + 60000 { return Some(60000); }
+      if e <= now + 500 { return Some(500); }
+      return Some(e - now);
+    },
+    None => { return None; }
+  }
+}
+
+// ---- watchKick (:684-685): the PRs of this real folder; the host sets their `once` to `kick_at(now)`.
+pub fn kick(prs: Vec<Pr>, folder: str) -> Vec<usize> ! alloc {
+  let mut out: Vec<usize> = vec_new::<usize>();
+  let n: usize = usize(len(prs));
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(prs)) && len(out) <= i64(i)
+    decreases n - i
+  {
+    match vec_get::<Pr>(prs, i).folder {
+      Some(f) => { if string_eq(f, folder) { out = vec_push::<usize>(move out, i); } },
+      None => {}
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+pub fn kick_at(now: i64) -> i64
+  requires -8640000000000000 <= now && now <= 8640000000000000
+  ensures result == now + 15000
+{
+  return now + 15000;
+}
+
+// startGithubWatch (:789-790): `options.bootMs ?? WATCH_BOOT_MS`.
+pub fn boot_at(now: i64, boot_ms: Option<i64>) -> i64
+  requires -8640000000000000 <= now && now <= 8640000000000000
+  requires !is_some(boot_ms) || (-8640000000000000 <= some_val(boot_ms) && some_val(boot_ms) <= 8640000000000000)
+{
+  match boot_ms {
+    Some(ms) => { return now + ms; },
+    None => { return now + 2000; }
+  }
+}
+
+// ---- busy folder (:758): try again in 3 seconds.
+pub fn busy_skip(entry: Entry, now: i64) -> Entry
+  requires -8640000000000000 <= now && now <= 8640000000000000
+  ensures result.retry_at == Some(now + 3000) && result.failures == entry.failures
+{
+  return Entry { retry_at: Some(now + 3000), watch_until: entry.watch_until, once: entry.once, failures: entry.failures };
+}
+
+// ---- rateLimitPause (:710-714), copied from ghwatch. `at` is Date.parse of the stamp ghwatch `pause_stamp` found.
+fn rate_limit_pause(at: Option<i64>, now: i64) -> i64
+  requires -8640000000000000 <= now && now <= 8640000000000000
+  ensures result > now
+{
+  match at {
+    Some(a) => { if a > now { return a; } },
+    None => {}
+  }
+  return now + 600000;
+}
+
+// ---- watchRound result handling (:763-768) with pauseGithub (:160). `paused` is ghPausedUntil before.
+pub fn after_result(entry: Entry, outcome: Outcome, now: i64, paused: i64) -> Step
+  requires -8640000000000000 <= now && now <= 8640000000000000 && entry.failures <= 1000000000
+  ensures result.paused >= paused
+{
+  match outcome {
+    Outcome::Done => {
+      return Step { entry: Entry { retry_at: None, watch_until: entry.watch_until, once: None, failures: 0 }, paused: paused };
+    },
+    Outcome::RateLimit(at) => {
+      let until: i64 = rate_limit_pause(at, now);
+      let mut next: i64 = paused;
+      if until > paused { next = until; }
+      return Step { entry: Entry { retry_at: None, watch_until: entry.watch_until, once: Some(next), failures: entry.failures + 1 }, paused: next };
+    },
+    Outcome::Other => {
+      let failures: usize = entry.failures + 1;
+      let mut slot: usize = 4;
+      if failures - 1 < 4 { slot = failures - 1; }
+      return Step { entry: Entry { retry_at: Some(now + backoff(slot)), watch_until: entry.watch_until, once: entry.once, failures: failures }, paused: paused };
+    }
+  }
+}
+
+// ---- JS whitespace (String.prototype.trim), copied from ghwatch (wide = false).
+fn space_width(text: str, i: usize) -> usize
+    requires i < usize(len(text))
+    ensures result <= 3 && result <= usize(len(text)) - i
+    ensures result > 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i + result))
+    ensures text[i64(i)] >= 33 && text[i64(i)] <= 126 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let a: u8 = b[i];
+    if (9 <= a && a <= 13) || a == 32 { return 1; }
+    if usize(len(b)) - i >= 2 && a == 194 && b[i + 1] == 160 { return 2; }
+    if usize(len(b)) - i >= 3 {
+        let middle: u8 = b[i + 1];
+        let c: u8 = b[i + 2];
+        if (a == 225 && middle == 154 && c == 128)
+            || (a == 226 && middle == 128 && ((128 <= c && c <= 138) || c == 168 || c == 169 || c == 175))
+            || (a == 226 && middle == 129 && c == 159)
+            || (a == 227 && middle == 128 && c == 128)
+            || (a == 239 && middle == 187 && c == 191) { return 3; }
+    }
+    return 0;
+}
+fn trim_start(text: str, lo: usize, hi: usize) -> usize
+    requires lo <= hi && hi <= usize(len(text)) && is_char_boundary(text, i64(lo))
+    ensures lo <= result && result <= hi && is_char_boundary(text, i64(result))
+{
+    let mut start: usize = lo;
+    while start < hi
+        invariant lo <= start && start <= hi && is_char_boundary(text, i64(start))
+        decreases hi - start
+    {
+        let width: usize = space_width(text, start);
+        if width == 0 || width > hi - start { break; }
+        start = start + width;
+    }
+    return start;
+}
+
+// ---- readCheckLog (:1382-1383): CR LF -> LF; None when the log is blank after a JS trim (CR and LF are both
+// whitespace, so the blank test runs before the copy).
+pub fn log_text(stdout: str) -> Option<String> ! alloc
+  requires len(stdout) <= 1000000000000
+  ensures is_some(result) ==> len(some_val(result)) <= len(stdout)
+{
+  let b: ref [u8] = str_bytes(stdout);
+  let n: usize = usize(len(stdout));
+  if trim_start(stdout, 0, n) == n { return None; }
+  let mut out: String = string_with_capacity(i64(n));
+  let mut run: usize = 0;
+  let mut i: usize = 0;
+  while i + 1 < n
+    invariant run <= i && i <= n && n == usize(len(b)) && is_char_boundary(stdout, i64(run)) && len(out) <= i64(run)
+    decreases n - i
+  {
+    if b[i] == 13 && b[i + 1] == 10 {
+      out = string_push_str(move out, subview(stdout, i64(run), i64(i)));
+      run = i + 1;
+      i = i + 2;
+    } else {
+      i = i + 1;
+    }
+  }
+  out = string_push_str(move out, subview(stdout, i64(run), i64(n)));
+  return Some(move out);
+}

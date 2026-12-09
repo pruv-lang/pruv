@@ -1,0 +1,59 @@
+// LMAP-WB piece `tail`: readCheckLog's last LOG_TAIL_CHARS UTF-16 units (Lair 9c8d6e0f8 src/backend/github.ts
+// 1317, 1393-1395). Hand Rust: hand/ghsched.rs `log_tail`. A separate piece because rs/llvm refuses this result record
+// (LMAPWB-G1: a result record with a plain `String` and a `usize` field is codegen/small_int_unsupported); rs/rust only.
+pub struct LogTail { text: String, dropped: usize }
+
+// UTF-16 units of text (a 4-byte UTF-8 char is a surrogate pair).
+fn units(text: str) -> usize
+  requires len(text) <= 1000000000000
+  ensures result <= 2 * usize(len(text))
+{
+  let b: ref [u8] = str_bytes(text);
+  let n: usize = usize(len(b));
+  let mut count: usize = 0;
+  let mut i: usize = 0;
+  while i < n
+    invariant i <= n && n == usize(len(b)) && count <= 2 * i
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { count = count + 2; } else { count = count + 1; }
+    }
+    i = i + 1;
+  }
+  return count;
+}
+
+// ---- readCheckLog (:1393-1395): the last LOG_TAIL_CHARS UTF-16 units. KD-1: when the cut splits a surrogate pair
+// the port drops that whole character (JS starts with a lone low surrogate); `dropped` stays the JS count.
+pub fn log_tail(masked: str) -> LogTail ! alloc
+  requires len(masked) <= 1000000000000
+  ensures result.dropped == 0 ==> len(result.text) == len(masked)
+  ensures len(result.text) <= len(masked)
+{
+  let total: usize = units(masked);
+  if total <= 20000 { return LogTail { text: string_from(masked), dropped: 0 }; }
+  let dropped: usize = total - 20000;
+  let b: ref [u8] = str_bytes(masked);
+  let n: usize = usize(len(b));
+  let mut seen: usize = 0;
+  let mut i: usize = 0;
+  while i < n && seen < dropped
+    invariant i <= n && n == usize(len(b)) && seen <= 2 * i
+    decreases n - i
+  {
+    let c: u8 = b[i];
+    if c < 128 || c >= 192 {
+      if c >= 240 { seen = seen + 2; } else { seen = seen + 1; }
+    }
+    i = i + 1;
+  }
+  while i < n && b[i] >= 128 && b[i] < 192
+    invariant i <= n && n == usize(len(b))
+    decreases n - i
+  {
+    i = i + 1;
+  }
+  return LogTail { text: string_from(subview(masked, i64(i), i64(n))), dropped: dropped };
+}
