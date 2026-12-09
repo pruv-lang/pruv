@@ -7689,6 +7689,39 @@ output only, `-o`, `LL` and `RS` pairwise distinct) also writes the LLVM IR and 
 `--manifest PATH` names the program's own `pruv.json` (an existing file whose root is the input; not with `--lib`,
 docs/G4B_SPEC.md).
 
+### wasm32 output (`--wasm-glue`)
+`pruvc-rs in.pruv -o out.rs --wasm-glue glue.mjs` (Rust source output only; not with `--also-llvm`; the path ends in
+`.mjs` and differs from the other outputs) proves and generates the program as usual, then appends a module
+`pruv_wasm` to `out.rs` and writes the ES module `glue.mjs`. The module is compiled only for `target_arch = "wasm32"`,
+so the same file still builds natively. Build the wasm with
+`rustc --edition 2021 --crate-type cdylib --target wasm32-unknown-unknown -C opt-level=3 out.rs -o glue.wasm`
+(bridge/wasm/build.py does this for the bridge sources); `init()` loads the `.wasm` named after the glue file from
+next to it (or the URL, Response, bytes or `WebAssembly.Module` given), `initSync(bytes|module)` is the synchronous
+form, and `memoryBytes()` reports the linear memory size.
+
+Exported: every host entry (explicit mode: a root `pub fn`; legacy: every public function) whose generated Rust
+signature uses only these types, under its Pruv name; others are listed as "Not exported" in the glue header.
+
+| Pruv type | JS argument | JS result | crosses as |
+|---|---|---|---|
+| `i64` | bigint, or a safe-integer number | bigint | wasm i64 |
+| `f64` | number | number | wasm f64 |
+| `bool` | boolean | boolean | i32 |
+| `str` | string | string | UTF-8 (TextEncoder; a lone surrogate becomes U+FFFD) |
+| `[u8]` | Uint8Array, Uint8ClampedArray, ArrayBuffer | Uint8Array | bytes |
+| `[u16]` | string or Uint16Array | Uint16Array | the string's UTF-16 code units as they are (no transcoding) |
+| `[i64]` | BigInt64Array or array of integers | BigInt64Array | 8-byte words |
+| `[f64]` | Float64Array or array of numbers | Float64Array | 8-byte words |
+
+Borrowed and `take` (owned) parameters and owned or borrowed results all cross; every argument is checked in JS
+before any wasm allocation (TypeError / RangeError), copied once into wasm memory, and freed after the call (an owned
+argument is moved into Rust); a vector or string result is copied out and freed. A failed call (a violated runtime
+`requires`, an arithmetic stop, out of memory) traps; the glue throws an `Error` with the Pruv panic message and
+replaces the instance, so no allocation of the failed call survives. The wasm exports (`pruv_alloc`, `pruv_free`,
+`pruv_w_<name>`, ...) trust their caller and are meant for the glue only. Generated length stops compare in `u64`, so
+the 2^40 limits are the same on a 32-bit `usize` target. Tests: tests/wasm/check.mjs (results equal the Node-API
+bridge and the TS ports), examples/wasm-mv3 (a Chrome MV3 extension page; its CSP needs `'wasm-unsafe-eval'`).
+
 ## 7a. Refinement types (STAGE 1, bundle A)
 A refinement is an annotation on a type that the compiler expands into the contracts of section 6; it adds no new
 type. `Type` and ABI stay `i64` / `[i64]`, and a program without annotations is compiled byte for byte as before.

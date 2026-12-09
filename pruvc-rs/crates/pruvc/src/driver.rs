@@ -440,7 +440,24 @@ fn compile(a: &Args, graph: Option<&pruv_core::manifest::Graph>) -> Result<(), F
                 Some(_) => Some(generate(a, &prog, g4.as_ref(), plan.as_ref())?),
                 None => None,
             };
+            // WASMOUT: the wasm32 wrappers go after the generated source (cfg-gated, so the file still builds natively)
+            let mut rs_text = rs_text;
+            let glue = match &a.wasm_glue {
+                Some(path) => {
+                    let p = Path::new(path);
+                    let wasm_file = format!("{}.wasm", p.file_stem().and_then(|s| s.to_str()).unwrap_or("pruv"));
+                    let source = Path::new(&a.input).file_name().and_then(|s| s.to_str()).unwrap_or(&a.input).to_string();
+                    let (rs_more, js) = pruv_core::wasm::wasm_glue(&rs_text, gprog, &source, &wasm_file)
+                        .map_err(|m| Fail::Build(PruvError::new("codegen", 0, 0, "wasm_glue", m, ""), None))?;
+                    rs_text.push_str(&rs_more);
+                    Some((path, js))
+                }
+                None => None,
+            };
             write_text(&a.out, &rs_text)?;
+            if let Some((path, js)) = &glue {
+                write_text(path, js)?;
+            }
             if let Some(m) = &manifest {
                 // G6_SPEC 12.4: <out>.foreign.json, only for a program that uses G6
                 write_text(&format!("{}.foreign.json", a.out), m)?;

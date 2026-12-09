@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "Pruv wasm demo",
+  "version": "0.1.0",
+  "description": "Loads Pruv-verified splitText and shrinkPixels as wasm (pruvc --wasm-glue).",
+  "action": { "default_popup": "demo.html" },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  }
+}

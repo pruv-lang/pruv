@@ -57,6 +57,7 @@ pub mod stack;
 pub mod storage;
 pub mod traits;
 pub mod typeinfo;
+pub mod wasm;
 
 /// Public entry: parses a source string (including newline normalization).
 pub fn parse(src: &str) -> Result<ast::Program, diagnostic::PruvError> {

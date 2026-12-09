@@ -1,7 +1,7 @@
 {
   "gen_contains": [
-    "if v.len() >= (1usize << 40) { panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }",
-    "(1usize << 40) - 2 { panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }"
+    "if (v.len() as u64) >= (1u64 << 40) { panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }",
+    "(1u64 << 40) - 2 { panic!(\"pruv: arithmetic error: arr_push length exceeds 2^40\") }"
   ],
   "run": {
     "exit": 0,

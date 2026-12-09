@@ -10,6 +10,8 @@ on:
     branches: [main]
     paths:
       - "bridge/node/**"
+      - "bridge/wasm/**"
+      - "tests/wasm/**"
       # The compiler regen.py proves and generates with, and the scripts it loads (bench/l0/run.py, bench/g2/run.py):
       # a compiler change can make the committed gen/*_gen.rs stale, so regen --check must run on it.
       - "pruvc-rs/crates/**"
@@ -143,6 +145,19 @@ jobs:
         working-directory: pruvc-rs
         run: cargo build --release --locked
       - run: python bridge/node/regen.py --check
+      # WASMOUT: every bridge source through `pruvc --wasm-glue` to wasm32, then splitText / shrinkPixels (and str,
+      # bytes round trips) through the generated wasm + JS glue must equal the native bridge and the TS ports.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Build the wasm modules
+        run: |
+          rustup target add wasm32-unknown-unknown
+          python bridge/wasm/build.py
+      - name: Build the native bridge
+        run: node bridge/node/build.mjs
+      - name: wasm results match native and TS
+        run: node tests/wasm/check.mjs
 
   build:
     needs: regen

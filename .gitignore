@@ -9,3 +9,4 @@ target/
 bench/fuzz/out/
 tests/_diff_fail/
 bench/perf/work/
+bridge/wasm/out/
