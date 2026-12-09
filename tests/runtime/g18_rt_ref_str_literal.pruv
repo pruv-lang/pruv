@@ -1,0 +1,9 @@
+// GAPFIX-18 (LMAPVZ-G2): `-> ref str` with no from list that returns only literals is a static text fn
+pub enum AttMode { Reference, Copy, Off }
+fn mode_name(m: AttMode) -> ref str
+{
+  match m { AttMode::Reference => { return "reference"; }, AttMode::Copy => { return "copy"; }, AttMode::Off => { return ""; }, }
+}
+fn first_is_c(s: str) -> bool { if len(s) > 0 { return s[0] == 99; } return false; }
+pub fn mode_len(m: AttMode) -> i64 { let x: str = mode_name(m); return len(x); }
+pub fn mode_c(m: AttMode) -> bool { let x: str = mode_name(m); return first_is_c(x); }

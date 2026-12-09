@@ -1,0 +1,6 @@
+// GAPFIX-18 (GAPFIX-17 audit leftover): `f(a: E) -> Option<E>` with an Option<u32> payload was internal_error on
+// llvm; it is the structured small-int refusal now
+pub enum E { N, W(c: Option<u32>) }
+pub fn f(a: E) -> Option<E> {
+  match a { E::N => { return None; }, E::W(c) => { return Some(E::W(c)); } }
+}

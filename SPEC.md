@@ -975,7 +975,7 @@ fn push_two(take v: Vec<i64>, x: i64) -> Vec<i64> ! alloc
   PERF-14 S1: under the same conditions, and also without `--trust-callers` (host values then reach the body unchecked)
   and without manifest `raw_entries`, the Rust source catalog helpers drop the precondition checks that are pure
   range obligations proved at every call site: the `len + k <= 2^40` / `len < 2^40` growth bounds of `vec_push`,
-  `map_insert`, `string_from`, `string_push_str`, `string_push_char`, `string_prepend_char`, `string_push_int(_pad)`,
+  `map_insert`, `string_from`, `string_push_str`, `string_push_char`, `string_prepend_char`, `string_push_int(_pad)`, `string_push_uint`,
   `string_push_f64` and `str_into_string`, and the Unicode scalar check of `string_push_char` / `string_prepend_char`
   (whose conversion is already unchecked). Kept: representation checks (`repr(..)`, capacity, truncate boundary),
   index guards, the non-negative pad operand, file / process / network resource preconditions, the checked char
@@ -1749,7 +1749,13 @@ fn tree_count(t: Tree) -> i64
   `t.parse::<i64>().ok()`. A wrong argument type is `type/type_mismatch`. The LLVM backend (LG-25, 2026-12-04) writes
   the text with an internal helper `@pruv_i64_text(x, w, out) -> len` into a 20-byte stack buffer (`w` is the literal
   width, 0 for the plain form) and appends it once, as Rust `write!` does (the same growth, no other allocation; the
-  same `0 <= x` and `len(s) + 20 <= 2^40` checks); `str_parse_i64` is R-6e-28b. Tests cover
+  same `0 <= x` and `len(s) + 20 <= 2^40` checks); `str_parse_i64` is R-6e-28b.
+  GAPFIX-18 (LMAPWD-G2): `string_push_uint(take s: String, x: usize) -> String` (`! alloc`) appends the unsigned
+  decimal text of `x` (no sign; up to 20 digits) with the same `len(s) + 20 <= 2^40` obligation, the same kept prefix
+  and digit-byte facts, and a digit count of 20 from `10^19`; `string_push_int` keeps its `i64` parameter. Rust writes
+  the usize as `write!` does (the in-place statement form uses the same stack buffer); LLVM writes a value below
+  `2^63` with `@pruv_i64_text` and a larger one as the text of `x / 10` followed by the digit `x % 10`
+  ([runtime](tests/runtime/g18_rt_string_push_uint.pruv)). Tests cover
   [parse results](tests/spec/r6e_28_parse.pruv), [the builder at run time on both backends](tests/spec/r6e_28_text.pruv),
   [a narrow parse](tests/spec/r6e_28_narrow.pruv), [a str view](tests/spec/r6e_28_view.pruv),
   [result lengths](tests/spec/r6e_28_length.pruv), [a literal with no effect](tests/spec/r6e_28_parse_literal.pruv); rejected uses: [a variable width](tests/spec/r6e_28_width_var.pruv),
@@ -2015,7 +2021,14 @@ fn tree_count(t: Tree) -> i64
   `type/foreign_move`, also in a function without `! alloc`: the ownership reason is reported before a missing effect
   (SD-LANG-13, A10; [reason order](tests/spec/r6e_31g_some_read_no_alloc.pruv), [must_reject](tests/must_reject/sdl13_some_read_no_alloc.pruv)). The `Some(p)` binder of a consumed owned option owns the record, so `match p.inner { .. }` inside
   the arm moves `p.inner` and a later whole use of `p` is `type/foreign_move` (also for a `String` field). An owned option
-  in a tuple component (`match t.1`) cannot be moved out (`type/foreign_borrow`, R-6e-31). The enum payload ban holds at
+  in a tuple component (`match t.1`) cannot be moved out (`type/foreign_borrow`, R-6e-31). GAPFIX-18 (LMAPVZ-G1 =
+  LMAPWE-G1): a statement match on an `Option<R>` / `Option<E>` (R, E own storage) that is a read parameter, a `ref` local or a
+  field path of one is a borrowed read: the Some binder views the payload in place (Rust `a.f.as_ref()`, LLVM the
+  payload slot), nothing moves and the record stays usable; a binder of such a match is a borrowed root in turn, so its
+  `Option<String>` field is viewed as well (R-6e-31h). Returning or binding the binder as an owned value copies it
+  (`! alloc`), as for a read parameter; a value-form match (`return match h.o { .. }`) of a read parameter's field and
+  a field of an `inout` record stay `type/foreign_borrow` ([must_reject](tests/must_reject/sdl11_opt_readparam_field_match.pruv))
+  ([runtime](tests/runtime/g18_rt_borrowed_option_field.pruv)). The enum payload ban holds at
   any depth (`Option<W>` with `struct W { p: P }` is `type/foreign_owned_type`). This ban is a design limit, not a
   Rust rule (SD-LANG-13 decision): the ownership pass tracks partial moves only through struct fields and locals, not
   through enum payload fields. A payload of a record type that holds an `Option<P>` field (Pruv `enum E { A(h: H) }`,
@@ -4028,7 +4041,11 @@ borrowed value is live.
 
 - R-6g9-19 **Static text results (LG1-2 G1).** A user fn whose result is `str`, that declares no `alloc`, has no type
   parameters or `cost` clause, and whose every `return` is a string literal (including `""`) is a static text fn: Rust returns
-  the literal's `&'static str` (no copy, no allocation), and its literal returns charge no `alloc`. A call of a static
+  the literal's `&'static str` (no copy, no allocation), and its literal returns charge no `alloc`.
+  The view spelling `-> ref str` with no `from` list names the same fn when it declares no `alloc` and every return is a
+  string literal (GAPFIX-18, LMAPVZ-G2; [runtime](tests/runtime/g18_rt_ref_str_literal.pruv)), as an internal fn; a
+  root `pub` host entry keeps the R-6f-7 `from` rule, so its literal form is spelled `-> str`. Any other `-> ref str`
+  without a `from` list stays `type/borrow_signature`, and the owned form of a `-> ref str` static text fn is `-> str ! alloc`. A call of a static
   text fn may only be the whole value of an immutable `let x: str = name(..);` that R-6g9-3 makes a static text local
   (x is read only by borrowing: `len`, an index, a `str` parameter); Rust binds `let x: &'static str`. Any other use
   is `type/static_text` with the fix to add `! alloc`; with `! alloc` the fn keeps the owned `String` result of
@@ -5551,8 +5568,17 @@ read by the checker, the verifier and both backends.
   makes the record native this way; a record whose direct record fields are all value-only keeps its earlier ABI
   ([test](tests/spec/r6f_16_value_nested_result.pruv)), and value-only direct record fields next to an owning one are
   inlined the same way ([test](tests/spec/r6p_21_nested_mixed_fields.pruv)). A record with an owning direct record
-  field is native only as a direct parameter or result, not as an `Option` or `Result` payload
-  ([Option](tests/must_reject/r6p_21_nested_option_result.pruv), [Result](tests/must_reject/r6p_21_nested_result_payload.pruv)). Narrow integer fields of a native record parameter have
+  field is native as a direct parameter or result and, since GAPFIX-18, as the payload of a read `Option` parameter
+  or an `Option` result; it is not a `Result` payload ([Result](tests/must_reject/r6p_21_nested_result_payload.pruv)).
+  GAPFIX-18 (LMAPWD-G1): an R-6p-16 owned-payload enum may also have a payload field of a public fieldless enum
+  (`by: By`, one tag word as in a record field) or an `Option` of one (`by: Option<By>`, laid out as the record
+  field `Option<By>`), at any entry position the enum already takes (direct field, Option field, result)
+  ([runtime](tests/runtime/g18_rt_enum_payload_enum_field.pruv)). A raw C entry that receives such an enum checks the
+  option flag byte (0 or 1) and the tag word of an active `By` like the outer tag, stopping with `invalid representation`
+  ([tag](tests/runtime/g18_rt_raw_enum_inner_tag.pruv), [flag](tests/runtime/g18_rt_raw_enum_inner_flag.pruv)).
+  An `Option<R>` result of such a record, and an `Option<E>` result of a native host enum, keep the internal
+  `{ tag byte, payload }` layout (`pruv_elements::PruvOption<T>`), which the Rust binding returns as `Option<T>`
+  ([test](tests/runtime/g18_rt_option_nested_result.pruv), [enum](tests/runtime/g18_rt_option_enum_result.pruv)). Narrow integer fields of a native record parameter have
   their C layout and do not make the entry reject ([test](tests/spec/r6p_21_narrow_field_param.pruv)).
   R-6e-6 declaration restrictions still apply.
   A flat record owning only String or [u8] buffers uses native read and take parameters and R-6f-16 word
@@ -5621,8 +5647,14 @@ read by the checker, the verifier and both backends.
   `Option<w>` and `Vec<w>` with the Pruv spelling. Both backends admit locals, read parameters, results,
   struct fields, enum payload fields and tuple components (a tuple is a synthetic struct, as `Option<u16>` under
   R-6p-5d; at an LLVM root host entry an `Option` tuple component stays `codegen/tuple_host_unsupported` per R-6p-10),
-  and vectors can be taken. One two-level shape is admitted: `Option<Vec<w>>` (R-6f-23), in every internal position an `Option<Vec<i64>>` takes under R-6e-31 ([field](tests/spec/r6f_23_opt_wide_vec_field.pruv)); other nesting (`Vec<Option<w>>`, `Option<Option<w>>`) stays `small_int_unsupported` ([reject](tests/spec/r6p_23_nested.pruv)). These forms apply to internal functions
-  and root host entries. Existing restrictions on trusted foreign calls and other type arguments still apply.
+  and vectors can be taken. Two two-level shapes are admitted: `Option<Vec<w>>` (R-6f-23), in every internal position an `Option<Vec<i64>>` takes under R-6e-31 ([field](tests/spec/r6f_23_opt_wide_vec_field.pruv)); `Option<Option<w>>` stays `small_int_unsupported` ([reject](tests/spec/r6p_23_nested.pruv)).
+  The second, `Vec<Option<s>>` for a scalar `s` (`bool` or a wide `w`), is admitted in locals, internal parameters and results, with
+  `vec_push`, `vec_get` and `vec_at_mut`; the `vec_at_mut` binder is a scalar slot, so `*e = Some::<s>(x)`,
+  `*e = None::<s>` and a copy `match *e` are allowed (GAPFIX-18, LMAPWC-G1). LLVM stores the element as the
+  internal `{ i1, s }` option with no drop. A struct field of that type stays `type/foreign_owned_type`
+  ([reject](tests/spec/r6p_23_vec_option_field.pruv)) and a root host entry parameter or result stays
+  `type/entry_signature`. Tests: [push, get and vec_at_mut writes](tests/runtime/g18_rt_vec_option_usize.pruv), [an element read in a runtime requires](tests/runtime/g18_rt_vec_option_requires.pruv).
+  The other forms of this rule apply to internal functions and root host entries. Existing restrictions on trusted foreign calls and other type arguments still apply.
   `Some::<w>(x)`, `None::<w>` and their contextually typed forms construct the option.
   A Some binder, `some_val`, and an in-bounds vector element carry the range of `w`, including in a
   contract index, a for loop or iterator loop (R-6q-2, R-6q-4) and a `vec_at_mut` binder; a binder keeps its range

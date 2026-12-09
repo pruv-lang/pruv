@@ -1,0 +1,51 @@
+// GAPFIX-18 (LMAPVZ-G1 = LMAPWE-G1): an Option<record> / Option<enum> / Option<String> field of a borrowed record is
+// matched in place; the Some binder borrows the payload and the record is unchanged
+pub struct Scene { clip_id: String, ms: i64 }
+pub enum Tag { Plain, Named(label: String) }
+pub struct Att { id: String, scene: Option<Scene>, tag: Option<Tag> }
+pub struct Wait { title: String, stuck: Option<String> }
+pub struct Item { id: String, wait: Option<Wait> }
+fn scene_ms(a: Att) -> i64 {
+  if let Some(sc) = a.scene { if sc.ms >= 0 && sc.ms < 1000 && len(sc.clip_id) < 1000 { return sc.ms + len(sc.clip_id); } }
+  return 0;
+}
+fn tag_len(a: Att) -> i64 {
+  match a.tag {
+    Some(t) => { match t { Tag::Plain => { return 1; }, Tag::Named(label) => { return 10 + len(label); } } },
+    None => { return 0; }
+  }
+}
+fn line_len(v: Option<Wait>) -> i64 {
+  let Some(w) = v else { return 0; };
+  if let Some(t) = w.stuck { return len(t); }
+  return len(w.title);
+}
+pub fn total(k: i64) -> i64 ! alloc
+  requires k >= 0 && k < 100
+{
+  let a: Att = Att { id: string_from("a"), scene: Some::<Scene>(Scene { clip_id: string_from("clip"), ms: k }), tag: Some::<Tag>(Tag::Named(string_from("xy"))) };
+  let b: Att = Att { id: string_from("b"), scene: None::<Scene>, tag: Some::<Tag>(Tag::Plain) };
+  let x1: i64 = scene_ms(a);
+  let x2: i64 = scene_ms(a);
+  let t1: i64 = tag_len(a);
+  let t2: i64 = tag_len(b);
+  let i1: Item = Item { id: string_from("i"), wait: Some::<Wait>(Wait { title: string_from("ttl"), stuck: Some::<String>(string_from("stuck!")) }) };
+  let i2: Item = Item { id: string_from("j"), wait: Some::<Wait>(Wait { title: string_from("title"), stuck: None::<String> }) };
+  let l1: i64 = line_len(i1.wait);
+  let l2: i64 = line_len(i2.wait);
+  let l3: i64 = line_len(i1.wait);
+  if 0 <= x1 && x1 < 20 && 0 <= x2 && x2 < 20 && 0 <= t1 && t1 < 20 && 0 <= t2 && t2 < 10 && 0 <= l1 && l1 < 10 && 0 <= l2 && l2 < 10 && 0 <= l3 && l3 < 10 {
+    return x1 * 100000000 + x2 * 1000000 + t1 * 10000 + t2 * 1000 + l1 * 100 + l2 * 10 + l3 - 6;
+  }
+  return -1;
+}
+pub fn att_ms(a: Att) -> i64 { return scene_ms(a); }
+fn tag_copy(a: Att) -> Tag ! alloc { match a.tag { Some(t) => { return t; }, None => { return Tag::Plain; } } }
+pub fn copy_len(k: i64) -> i64 ! alloc {
+  let a: Att = Att { id: string_from("a"), scene: None::<Scene>, tag: Some::<Tag>(Tag::Named(string_from("xy"))) };
+  let c: Tag = tag_copy(a);
+  let n: i64 = match c { Tag::Plain => 0, Tag::Named(label) => len(label) };
+  let m: i64 = tag_len(a);
+  if n >= 0 && n < 10 && m >= 0 && m < 100 { return n * 100 + m; }
+  return -1;
+}

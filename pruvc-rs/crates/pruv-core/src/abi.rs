@@ -2,7 +2,7 @@
 //! docs/M2_G1_SPEC.md §5 W(T).
 
 use crate::ast::*;
-use crate::llvmgen::{wide_option, g_arg, g_error, is_agg, is_gopt, is_new_app, lty, mangle, st, words, Mod, R, OPT};
+use crate::llvmgen::{fieldless_enum, host_option_payload, wide_option, g_arg, g_error, is_agg, is_gopt, is_new_app, lty, mangle, st, words, Mod, R, OPT};
 use crate::typeinfo::{is_array_name, is_user_type, TypeTable};
 use std::collections::HashMap;
 
@@ -725,7 +725,7 @@ fn output_region(tt: &TypeTable, f: &Function, target: AbiTarget) -> R<Option<(&
     let rt = f.ret.as_str();
     let bytes = if let Some(e) = crate::llvmgen::host_enum(tt, rt) {
         enum_size(tt, e)
-    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() {
+    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() || crate::llvmgen::native_option_result(tt, rt) {
         field_layout(tt, rt).0
     } else if let Some(size) = crate::llvmgen::host_string_sum(tt, rt) {
         size
@@ -1036,7 +1036,7 @@ fn scan_entry_records(f: &Function, tt: &TypeTable, m: &mut Mod, mixed: bool) ->
             }
         }
     }
-    if wide_option(&f.ret) || crate::llvmgen::host_record_result(tt, &f.ret).is_some() {
+    if wide_option(&f.ret) || crate::llvmgen::host_record_result(tt, &f.ret).is_some() || crate::llvmgen::native_option_result(tt, &f.ret) {
         inouts.push(("%out".into(), field_layout(tt, &f.ret).0.to_string(), 1));
     } else if crate::llvmgen::host_record(tt, &f.ret).is_some_and(|record|
         !expanded_host_record(record) && record.fields.iter().any(|field| field.ty == "array_u8")) {
@@ -1231,6 +1231,43 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
                     input.ty = leaf.ty.clone();
                     let name = mangle(&input.name);
                     tags.push(format!("  %a.{name} = select i1 %active.{q}.{k}, ptr {ptr}, ptr %empty.{q}"));
+                    // GAPFIX-18 audit: a fieldless enum payload field (`x: B`) or `x: Option<B>` has its tag word (and
+                    // the option flag byte) checked like the outer tag; an inactive variant reads the zeroed slot
+                    let inner = host_option_payload(&leaf.ty).filter(|t| leaf.ty != "option" && fieldless_enum(tt, t));
+                    if let Some(bt) = inner.or(Some(leaf.ty.as_str()).filter(|t| fieldless_enum(tt, t))) {
+                        let n = match tt.decl(bt) { Some(TypeDecl::Enum(e)) => e.variants.len(), _ => 0 };
+                        let bmsg = m.string(&format!("enum {}", crate::emit_common::type_disp(bt)));
+                        let tag_ptr = if inner.is_some() {
+                            tags.extend([
+                                format!("  %oflag.{name} = load i8, ptr %a.{name}"),
+                                format!("  %oflag.{name}.ok = icmp ult i8 %oflag.{name}, 2"),
+                                format!("  br i1 %oflag.{name}.ok, label %oflag.{name}.good, label %oflag.{name}.bad"),
+                                format!("oflag.{name}.bad:"),
+                                format!("  %oflag.{name}.w = zext i8 %oflag.{name} to i64"),
+                                format!("  call void @pruv_panic_repr(i64 %oflag.{name}.w, ptr {bmsg})"),
+                                "  unreachable".into(), format!("oflag.{name}.good:"),
+                                format!("  %otag.{name} = getelementptr {{ i1, {} }}, ptr %a.{name}, i32 0, i32 1", lty(bt)),
+                            ]);
+                            format!("%otag.{name}")
+                        } else { format!("%a.{name}") };
+                        tags.extend([
+                            format!("  %btag.{name} = load i64, ptr {tag_ptr}"),
+                            format!("  %btag.{name}.in = icmp ult i64 %btag.{name}, {n}"),
+                        ]);
+                        let ok = if inner.is_some() {
+                            tags.extend([
+                                format!("  %btag.{name}.none = icmp eq i8 %oflag.{name}, 0"),
+                                format!("  %btag.{name}.ok = or i1 %btag.{name}.none, %btag.{name}.in"),
+                            ]);
+                            format!("%btag.{name}.ok")
+                        } else { format!("%btag.{name}.in") };
+                        tags.extend([
+                            format!("  br i1 {ok}, label %btag.{name}.good, label %btag.{name}.bad"),
+                            format!("btag.{name}.bad:"), format!("  call void @pruv_panic_repr(i64 %btag.{name}, ptr {bmsg})"),
+                            "  unreachable".into(), format!("btag.{name}.good:"),
+                        ]);
+                        continue;
+                    }
                     if leaf.ty == "bool" {
                         pre.push(format!("call void @pruv_check_bool(ptr %a.{name}, i64 1)"));
                     } else if leaf.ty == "array_u8" || crate::llvmgen::host_descriptor_any(tt, &leaf.ty) {
@@ -1999,7 +2036,8 @@ fn abi_of_target_words(f: &Function, tt: &TypeTable, target: AbiTarget, m: &mut 
             "  ret void".into(),
         ]);
         ret = "void";
-    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() || crate::llvmgen::host_enum(tt, rt).is_some() {
+    } else if wide_option(rt) || crate::llvmgen::host_record_result(tt, rt).is_some() || crate::llvmgen::host_enum(tt, rt).is_some()
+        || crate::llvmgen::native_option_result(tt, rt) {
         ext.push("ptr %out".into());
         let ty = lty(rt);
         if crate::llvmgen::is_ext_t(tt, rt) {

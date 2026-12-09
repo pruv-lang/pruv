@@ -1,0 +1,1 @@
+{"stage": "codegen", "code": "small_int_unsupported", "line": 4, "col": 5, "message": "unsupported host integer or buffer position (including take/inout [u16] and buffer fields); narrow payloads await P11", "flags": ["--backend", "llvm", "--emit", "ll", "--rust-bindings", "/tmp/pruv_g18_option_enum_u32_result_bindings.rs"]}

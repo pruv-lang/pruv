@@ -5795,7 +5795,9 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 let s = self.e(&x.scrutinee)?;
                 // R-6e-31h (SD-LANG-12): a borrowed read views the payload (`&str` / `&[T]`) and moves nothing
                 // (SD-LANG-14: an `Option<Vec<T>>` payload is viewed as `&Vec<T>`, `as_ref()`)
-                let vec_view = scrutinee_ty.as_ref().and_then(|t| t.args.first()).is_some_and(|a| a.owner.is_none() && a.name == "vec");
+                let vec_view = scrutinee_ty.as_ref().and_then(|t| t.args.first()).is_some_and(|a| a.owner.is_none() && a.name == "vec"
+                    // GAPFIX-18 (LMAPVZ-G1): an `Option<R>` / `Option<E>` field payload is viewed as `&R` / `&E`
+                    || !a.is_array() && a.name != "string" && !a.has_string_value());
                 let s = if x.borrow { format!("{}.{}()", s, if vec_view { "as_ref" } else { "as_deref" }) } else { s };
                 // P8: `if let` / `let ... else` print as written; arm 0 is the pattern, the other arms all carry a copy
                 // of the else block (check::expand_match_forms)
@@ -6791,7 +6793,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
             "string_push_str" => "push_str",
             "string_prepend_char" => "insert",
             "string_truncate" => "truncate",
-            "string_push_int" | "string_push_int_pad" => "int",
+            "string_push_int" | "string_push_int_pad" | "string_push_uint" => "int",
             _ => return Ok(false),
         };
         if self.fmap.contains_key(&call.name) || self.cost
@@ -6801,6 +6803,7 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                 matches!(method, "truncate" | "push_str")
                     || is_char_key(expr_ty(c).as_deref())
                     || matches!(expr_ty(c).as_deref(), Some("i64" | "u8"))
+                    || call.name == "string_push_uint"
             })
             || (!self.boxed.is_empty() && (1..=fields.len()).any(|i| self.path_boxed(name, &fields[..i])))
         {
@@ -6819,10 +6822,13 @@ pruv_a[(pruv_i as usize)..((pruv_i + pruv_n) as usize)] == pruv_b[(pruv_j as usi
                     format!("if pruv_k > {} {{ pruv_k = {}; }}", 20 - w, 20 - w)
                 }
                 Some(_) => return Ok(false),
+                None if call.name == "string_push_uint" => String::new(),
                 None => format!("if pruv_x < 0 {{ {place}.push('-'); }}"),
             };
+            // GAPFIX-18 (LMAPWD-G2): string_push_uint takes the usize as its own magnitude (no sign)
+            let (xty, mag) = if call.name == "string_push_uint" { ("usize", "pruv_x as u64") } else { ("i64", "pruv_x.unsigned_abs()") };
             self.emit(ind, &format!(
-                "{{ let pruv_x: i64 = {x}; let mut pruv_v: u64 = pruv_x.unsigned_abs(); let mut pruv_b: [u8; 20] = [b'0'; 20]; \
+                "{{ let pruv_x: {xty} = {x}; let mut pruv_v: u64 = {mag}; let mut pruv_b: [u8; 20] = [b'0'; 20]; \
                  let mut pruv_k: usize = 20; loop {{ pruv_k -= 1; pruv_b[pruv_k] = b'0' + (pruv_v % 10) as u8; pruv_v /= 10; \
                  if pruv_v == 0 {{ break; }} }} {tail} \
                  {place}.push_str(unsafe {{ ::std::str::from_utf8_unchecked(&pruv_b[pruv_k..]) }}); }}"

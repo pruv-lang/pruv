@@ -1,0 +1,42 @@
+// GAPFIX-18 (LMAPWD-G1): a String-payload enum whose payload holds a fieldless enum field (`by: By`), at the entry
+pub enum By { Main, User, Bot }
+pub enum WOutcome { Applied(at: String, attempt_id: String, op_id: String, by: By), Discarded(at: String) }
+pub struct Write { n: i64, outcome: WOutcome }
+pub struct Log { n: i64, outcome: Option<WOutcome> }
+fn by_code(b: By) -> i64 { match b { By::Main => { return 1; }, By::User => { return 2; }, By::Bot => { return 3; } } }
+pub fn write_code(w: Write) -> i64 {
+  match w.outcome {
+    WOutcome::Applied(at, attempt_id, op_id, by) => { if len(op_id) < 100 { return by_code(by) * 100 + len(op_id); } return 0; },
+    WOutcome::Discarded(at) => { if len(at) < 100 { return -len(at); } return 0; }
+  }
+}
+pub fn log_code(l: Log) -> i64 {
+  match l.outcome {
+    Some(o) => { match o { WOutcome::Applied(at, attempt_id, op_id, by) => { return by_code(by); }, WOutcome::Discarded(at) => { return 0; } } },
+    None => { return -1; }
+  }
+}
+pub fn make(k: i64) -> Write ! alloc {
+  if k == 0 { return Write { n: k, outcome: WOutcome::Discarded(string_from("gone")) }; }
+  let b: By = if k == 1 { By::Main } else if k == 2 { By::User } else { By::Bot };
+  return Write { n: k, outcome: WOutcome::Applied(string_from("t"), string_from("a"), string_from("op-x"), b) };
+}
+pub enum MOutcome { Applied(at: String, by: Option<By>), Discarded(at: String) }
+pub struct MWrite { n: i64, outcome: Option<MOutcome> }
+pub fn mwrite_code(w: MWrite) -> i64 {
+  match w.outcome {
+    Some(o) => { match o {
+      MOutcome::Applied(at, by) => { match by { Some(b) => { return by_code(b) * 10 + 1; }, None => { return 5; } } },
+      MOutcome::Discarded(at) => { return 7; } } },
+    None => { return -1; }
+  }
+}
+pub fn mmake(k: i64) -> MOutcome ! alloc {
+  if k == 0 { return MOutcome::Applied(string_from("at"), None::<By>); }
+  if k == 1 { return MOutcome::Discarded(string_from("d")); }
+  return MOutcome::Applied(string_from("at"), Some::<By>(By::Bot));
+}
+pub fn mround(k: i64) -> i64 ! alloc {
+  let w: MWrite = MWrite { n: k, outcome: Some::<MOutcome>(mmake(k)) };
+  return mwrite_code(w);
+}

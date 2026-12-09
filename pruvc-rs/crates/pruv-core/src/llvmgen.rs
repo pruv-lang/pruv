@@ -111,7 +111,14 @@ pub(crate) fn native_vec_elem(t: &str) -> Option<&str> {
     if t == "string" { return Some("u8"); }
     if t == "vec<string>" { return Some("string"); }
     let elem = t.strip_prefix("vec<").or_else(|| t.strip_prefix("vecdeque<"))?.strip_suffix('>')?;
-    ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)).then_some(elem)
+    ((crate::emit_common::is_user_key(elem) && !elem.contains('<')) || elem == VIEW_ELEM || crate::gtype::key_is_scalar_vec(t)
+        || scalar_option_elem(elem)).then_some(elem)
+}
+
+/// GAPFIX-18 (LMAPWC-G1): a `Vec<Option<s>>` element of a scalar `s` (i64, bool or a wide integer) has the native
+/// Option layout `{ i1, s }` and no drop (hand Rust `Vec<Option<usize>>`).
+pub(crate) fn scalar_option_elem(elem: &str) -> bool {
+    host_option_payload(elem).is_some_and(|t| elem != "option" && (matches!(t, "i64" | "bool") || crate::intwidth::is_wide_arg(t)))
 }
 
 pub(crate) fn host_vec_struct<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a StructDecl> {
@@ -138,7 +145,7 @@ pub(crate) fn value_enum<'a>(tt: &'a TypeTable, ty: &str) -> Option<&'a EnumDecl
 
 /// GAPFIX-16 (LMAPPLAN111-G1): a fieldless enum is a one-word value payload (`Has(role: Role)`), its tag word as
 /// in a record field
-fn fieldless_enum(tt: &TypeTable, ty: &str) -> bool {
+pub(crate) fn fieldless_enum(tt: &TypeTable, ty: &str) -> bool {
     matches!(tt.decl(ty), Some(TypeDecl::Enum(e)) if !e.borrowing && e.tparams.is_empty() && !ty.starts_with(G3_TYPE_PREFIX)
         && e.variants.iter().all(|v| v.fields.is_empty()))
 }
@@ -166,8 +173,15 @@ pub(crate) fn host_option_payload(ty: &str) -> Option<&str> {
 pub(crate) fn owning_record_option(tt: &TypeTable, ty: &str) -> bool {
     host_option_payload(ty).is_some_and(|t| host_enum(tt, t).is_some()) ||
     host_option_payload(ty).and_then(|t| host_record_any(tt, t))
-        .is_some_and(|s| !nested_owning_record(tt, &s.name) && field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s)
+        .is_some_and(|s| field_owns_storage(tt, &s.name) && !word_value_enum_record(tt, s)
             && !legacy_value_child_record(tt, s))
+}
+
+/// GAPFIX-18 (LMAPPLAN115-G1, GAPFIX16-S1): an `Option<E>` (native enum) or `Option<R>` (R with a nested owning record
+/// field) entry result keeps its internal `{ i1 tag, payload }` layout, which is `PruvOption<T>` (`repr(C, u8)`) on the
+/// host; the binding converts it to `Option<T>`. A flat `Option<R>` keeps its word result ABI.
+pub(crate) fn native_option_result(tt: &TypeTable, ty: &str) -> bool {
+    host_option_payload(ty).is_some_and(|t| host_enum(tt, t).is_some() || nested_owning_record(tt, t) && owning_record_option(tt, ty))
 }
 
 pub(crate) fn wide_option(ty: &str) -> bool {
@@ -376,7 +390,11 @@ fn enum_on_path<'a>(tt: &'a TypeTable, ty: &str, path: &mut HashSet<String>) -> 
             // GAPFIX-17 (GAPFIX16-S4): an f64 payload never had the P11 word ABI, so it selects the native form too
             owned = true;
         // GAPFIX-17 (LMAPPLAN114-G2): any integer width is a value payload (`dropped: usize`), laid out as in a record
-        } else if !(f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())) {
+        } else if !(f.ty == "bool" || crate::intwidth::of(&f.ty).is_some_and(|w| !w.is_char())
+            // GAPFIX-18 (LMAPWD-G1): a fieldless enum payload field (`by: By`) is a one-word value, as in a record
+            || fieldless_enum(tt, &f.ty)
+            // and an `Option` of one (`by: Option<By>`), laid out as the record field `Option<By>`
+            || host_option_payload(&f.ty).is_some_and(|t| f.ty != "option" && fieldless_enum(tt, t))) {
             return false;
         }
         true
@@ -648,7 +666,7 @@ pub(crate) fn recursive_vec_elements(prog: &Program) -> BTreeSet<String> {
             if let Some(elem) = native_vec_elem(g_arg(t)) { elems.insert(elem.into()); }
         }
         if let Some(elem) = native_vec_elem(t) {
-            if matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) {
+            if matches!(elem, "u8" | "string") || declared.contains(elem) || vec_scalar(elem) || scalar_option_elem(elem) {
                 elems.insert(elem.to_string());
             }
         }
@@ -3169,7 +3187,7 @@ impl<'a> FnGen<'a> {
     fn fail_tail(&mut self, f: &Fail) -> R<()> {
         if let Fail::VecPush { elem, deque, drop_element, .. } = f {
             let tag = native_vec_tag(*deque);
-            self.ins(format!("call void @pruv_{tag}drop__{elem}(ptr %v)"))?;
+            self.ins(format!("call void @pruv_{tag}drop__{esym}(ptr %v)", esym = mangle(elem)))?;
             if *drop_element {
                 self.drop_agg_slot(elem, "%x")?;
             }
@@ -3980,7 +3998,7 @@ impl<'a> FnGen<'a> {
         let sym = if let Some(elem) = native_vec_elem(&ty) {
             let deque = native_deque(&ty);
             self.m.vec_elems.insert((elem.to_string(), deque));
-            format!("pruv_{}clone__{elem}", native_vec_tag(deque))
+            format!("pruv_{}clone__{esym}", native_vec_tag(deque), esym = mangle(elem))
         } else {
             format!("pruv_clone__{ty}")
         };
@@ -4037,7 +4055,7 @@ impl<'a> FnGen<'a> {
         if let Some(elem) = native_vec_elem(ty) {
             let deque = native_deque(ty);
             self.m.vec_elems.insert((elem.to_string(), deque));
-            return self.ins(format!("call void @pruv_{}drop__{elem}(ptr {p})", native_vec_tag(deque)));
+            return self.ins(format!("call void @pruv_{}drop__{esym}(ptr {p})", native_vec_tag(deque), esym = mangle(elem)));
         }
         self.ins(format!("call void @pruv_drop__{ty}(ptr {p})"))
     }
@@ -9863,7 +9881,7 @@ impl<'a> FnGen<'a> {
         let n = e.name.as_str();
         if !matches!(n, "string_eq" | "str_cmp") { self.m.vec_elems.insert(("u8".into(), false)); }
         if n == "string_new" { return Ok(V::agg("zeroinitializer", "string")); }
-        let update = matches!(n, "string_push_f64" | "string_push_int" | "string_push_int_pad" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
+        let update = matches!(n, "string_push_f64" | "string_push_int" | "string_push_int_pad" | "string_push_uint" | "string_push_str" | "string_push_char" | "string_prepend_char" | "string_reserve" | "string_truncate");
         let x = if n == "string_from" {
             self.ev_text_view(arg(&e.args, 0)?)? // GAPFIX-14a S1: copy a String place's bytes
         } else {
@@ -10021,6 +10039,25 @@ impl<'a> FnGen<'a> {
             let bytes = self.g6_out("[400 x i8]");
             let count = self.op(format!("call i64 @pruv_f64_display(double {}, ptr {bytes})", y.a))?;
             (bytes, count)
+        } else if n == "string_push_uint" {
+            // GAPFIX-18 (LMAPWD-G2): a value below 2^63 is the i64 text; from 2^63 the text of x / 10 (19 digits)
+            // then the last digit x % 10, written at out[count] (out has 20 bytes; a dead store when not used)
+            self.m.int_text = true;
+            let ok = self.op(format!("icmp ule i64 {len}, 1099511627756"))?;
+            self.string_guard(&ok, n, "len(s) + 20 <= 2^40")?;
+            let bytes = self.g6_out("[20 x i8]");
+            let q = self.op(format!("udiv i64 {}, 10", y.a))?;
+            let r = self.op(format!("urem i64 {}, 10", y.a))?;
+            let big = self.op(format!("icmp slt i64 {}, 0", y.a))?;
+            let v = self.op(format!("select i1 {big}, i64 {q}, i64 {}", y.a))?;
+            let c = self.op(format!("call i64 @pruv_i64_text(i64 {v}, i64 0, ptr {bytes})"))?;
+            let p = self.op(format!("getelementptr inbounds i8, ptr {bytes}, i64 {c}"))?;
+            let d = self.op(format!("add i64 {r}, 48"))?;
+            let d8 = self.op(format!("trunc i64 {d} to i8"))?;
+            self.ins(format!("store i8 {d8}, ptr {p}"))?;
+            let b = self.op(format!("zext i1 {big} to i64"))?;
+            let count = self.op(format!("add i64 {c}, {b}"))?;
+            (bytes, count)
         } else if n == "string_push_int" || n == "string_push_int_pad" {
             // LG-25 (P17): the decimal text goes to a 20-byte stack buffer, then one append as Rust write!
             self.m.int_text = true;
@@ -10065,7 +10102,7 @@ impl<'a> FnGen<'a> {
         let required = self.op(format!("add i64 {len}, {add}"))?;
         // push_char / prepend_char / push_int / push_f64 checked `len(s) + width bound <= 2^40` above (add <= that
         // bound), which implies this one; the others (push_str, reserve, with_capacity) check it here
-        if !matches!(n, "string_push_char" | "string_prepend_char" | "string_push_int" | "string_push_f64") {
+        if !matches!(n, "string_push_char" | "string_prepend_char" | "string_push_int" | "string_push_uint" | "string_push_f64") {
             let ok = self.op(format!("icmp ule i64 {required}, 1099511627776"))?;
             self.string_guard(&ok, n, "len(s) + len(text) <= 2^40")?;
         }
@@ -10261,7 +10298,7 @@ impl<'a> FnGen<'a> {
                 let vp = self.spill(&v)?;
                 let ty = need_ty(&e.ty)?;
                 self.m.vec_elems.insert((elem.to_string(), deque));
-                self.ins(format!("call void @pruv_{tag}push__{elem}(ptr {vp}, ptr {xp})"))?;
+                self.ins(format!("call void @pruv_{tag}push__{esym}(ptr {vp}, ptr {xp})", esym = mangle(elem)))?;
                 let value = self.op(format!("load {header}, ptr {vp}"))?;
                 self.fresh(V::agg_p(value, ty, vp), owned)
             }
@@ -10392,7 +10429,7 @@ impl<'a> FnGen<'a> {
                 let Expr::InoutArg(place) = arg(&e.args, 0)? else { return Err(IDX_ERR.to_string()) };
                 let ptr = self.inout_place_ptr(&place.expr)?;
                 self.m.vec_elems.insert((elem.to_string(), deque));
-                self.ins(format!("call void @pruv_{tag}clear__{elem}(ptr {ptr})"))?;
+                self.ins(format!("call void @pruv_{tag}clear__{esym}(ptr {ptr})", esym = mangle(elem)))?;
                 Ok(V::unit())
             }
             "vec_drain" => {
@@ -11489,10 +11526,10 @@ impl<'a> FnGen<'a> {
                     p.name.clone(),
                     V { layout: "i64", rng: None, k: Kind::Coll, a: format!("%p.{}.h", n), b: "None".to_string(), ty: Some(p.ty.clone()), p: None, mv: None, c: None },
                 );
-            } else if !p.take && host_option_payload(&p.ty).is_some_and(|e| host_enum(self.tt, e).is_some())
-                && self.record_option(&p.ty) {
-                // GAPFIX-17 audit: a read `Option<E>` host parameter has no contract mirror; a contract that names it is
-                // refused where it is used (Expr::Var below), the other parameters keep their contract checks
+            } else if !p.take && self.record_option(&p.ty) {
+                // GAPFIX-17 audit / LMAPWC-G2: a read `Option<E>` or `Option<R>` (R owns storage) host parameter has no
+                // contract mirror; a contract that names it is refused where it is used (Expr::Var in cev), the other
+                // parameters keep their contract checks
             } else if p.take && self.record_option(&p.ty) {
                 // Contract selectors read the native Option layout through cx.
                 self.cenv.insert(p.name.clone(), V::agg(format!("%p.{n}"), &p.ty));
@@ -11570,7 +11607,7 @@ impl<'a> FnGen<'a> {
             }
             // LMAPM-G1: a Vec<record> element is addressed in place too (`v[i].x` in a runtime requires)
             Expr::Index(x) if expr_ty(&x.array).as_deref().is_some_and(|ty| native_deque(ty) || ty == "vec<f64>" || crate::gtype::key_is_owned_descriptor(ty)
-                || native_vec_elem(ty).is_some_and(|e| crate::emit_common::is_user_key(e))) => {
+                || native_vec_elem(ty).is_some_and(|e| crate::emit_common::is_user_key(e) || scalar_option_elem(e))) => {
                 let ty = need_ty(expr_ty(&x.array))?;
                 let elem = native_vec_elem(ty).ok_or_else(|| IDX_ERR.to_string())?;
                 let ptr = self.cx(&x.array)?;
@@ -11887,8 +11924,10 @@ impl<'a> FnGen<'a> {
             }
             Expr::Var(x) => match self.cenv.get(&x.name) {
                 Some(v) => Ok(v.clone()),
-                None if x.ty.as_deref().and_then(host_option_payload).is_some_and(|e| host_enum(self.tt, e).is_some()) =>
-                    Err(e2_diag(x.line, x.col, &format!("a contract that reads the Option<E> parameter {} has no LLVM lowering", x.name))),
+                None if x.ty.as_deref().is_some_and(|t| self.record_option(t)) => {
+                    let what = if x.ty.as_deref().and_then(host_option_payload).is_some_and(|e| host_enum(tt, e).is_some()) { "E" } else { "R" };
+                    Err(e2_diag(x.line, x.col, &format!("a contract that reads the Option<{what}> parameter {} has no LLVM lowering", x.name)))
+                }
                 None => Err(format!("llvmgen: unsupported variable in requires: {}", x.name)),
             },
             Expr::Unary(x) => {
@@ -13455,7 +13494,7 @@ fn g9_clone_text(m: &mut Mod, tt: &TypeTable, d: &TypeDecl) -> R<String> {
             } else if let Some(elem) = native_vec_elem(ft) {
                 let deque = native_deque(ft);
                 g.m.vec_elems.insert((elem.to_string(), deque));
-                g.ins(format!("call void @pruv_{}clone__{elem}(ptr {gs}, ptr {gd})", native_vec_tag(deque)))?;
+                g.ins(format!("call void @pruv_{}clone__{esym}(ptr {gs}, ptr {gd})", native_vec_tag(deque), esym = mangle(elem)))?;
             } else if is_collection(ft) {
                 let handle = g.op(format!("load ptr, ptr {gs}"))?;
                 let nn = g.op(format!("icmp ne ptr {handle}, null"))?;
@@ -13632,7 +13671,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let vec = NativeVec::unpack(&mut g, &value, deque)?;
         let (data, cap) = (&vec.data, &vec.cap);
         if deque || elem == "string" {
-            g.ins(format!("call void @pruv_{tag}clear__{elem}(ptr %v)"))?;
+            g.ins(format!("call void @pruv_{tag}clear__{esym}(ptr %v)", esym = mangle(elem)))?;
         } else if extended {
             g9_vec_each(&mut g, &vec.len, &mut |g, i| {
                 let p = vec.slot(g, &tl, i)?;
@@ -13658,7 +13697,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         // local's slot address, so the String / Vec local stays in memory (a store of ptr/len/cap and a zero fill per
         // `move` on every push) instead of in registers (xfernames cut_title).
         let attr = if deque || elem == "string" || extended { "" } else { " alwaysinline" };
-        out.push(g.render(&format!("define internal void @pruv_{tag}drop__{elem}(ptr %v){attr}")));
+        out.push(g.render(&format!("define internal void @pruv_{tag}drop__{esym}(ptr %v){attr}", esym = mangle(elem))));
     }
     if deque || elem == "string" {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
@@ -13680,7 +13719,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             g.ins(format!("call void @pruv_record_length(ptr {}, i64 0)", vec.data))?;
         }
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_{tag}clear__{elem}(ptr %v)")));
+        out.push(g.render(&format!("define internal void @pruv_{tag}clear__{esym}(ptr %v)", esym = mangle(elem))));
     }
     {
         let mut g = FnGen::new(m, tt, &funcs, &df, true);
@@ -13730,7 +13769,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
         let c = g.op(format!("insertvalue {header} {b}, i64 {len}, 2"))?;
         g.ins(format!("store {header} {c}, ptr %dst"))?;
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_{tag}clone__{elem}(ptr %src, ptr %dst)")));
+        out.push(g.render(&format!("define internal void @pruv_{tag}clone__{esym}(ptr %src, ptr %dst)", esym = mangle(elem))));
     }
     if elem == "u8" { return Ok(out); }
     {
@@ -13776,7 +13815,7 @@ fn g9_vec_texts(m: &mut Mod, tt: &TypeTable, elem: &str, deque: bool, budget: Op
             g.guard(&enough, fail(BUDGET_PANIC, false), false)?;
         }
         g.term("ret void".to_string())?;
-        out.push(g.render(&format!("define internal void @pruv_{tag}push__{elem}(ptr %v, ptr %x)")));
+        out.push(g.render(&format!("define internal void @pruv_{tag}push__{esym}(ptr %v, ptr %x)", esym = mangle(elem))));
     }
     Ok(out)
 }
@@ -15662,12 +15701,14 @@ pub fn gen_llvm_with_specializations(
                 || crate::gtype::key_is_collection(&f.ret) || f.params.iter().any(|p|
                 crate::gtype::key_is_collection(&p.ty)
                     || p.mode_pos.is_some() && !crate::gtype::GType::from_key(&p.ty).is_array()));
-        if public && f.foreign.is_none() && host && !owned_host && {
+        // GAPFIX-18: an owned host entry with an unsupported narrow position (e.g. `-> Option<E>` with an Option<u32>
+        // payload) gets the same structured refusal instead of the bindings' internal error
+        if public && f.foreign.is_none() && host && {
             let table = tt0.get_or_insert_with(|| crate::emit_common::make_type_table(prog));
             let extended = prog.g9.as_ref().is_some_and(|meta|
                 std::iter::once(&f.ret).chain(f.params.iter().map(|p| &p.ty)).any(|ty| meta.extended.contains(ty)));
             crate::emit_common::has_llvm_unsupported_int_sig(f, table)
-                || (extended || prog.raw_entries.as_deref() == Some("c")) && {
+                || !owned_host && (extended || prog.raw_entries.as_deref() == Some("c")) && {
                     // GAPFIX-7b audit: a native record param's own narrow fields have a C layout; other params still count
                     let mut rest = f.clone();
                     rest.params.retain(|p| host_record_param(table, p).is_none());

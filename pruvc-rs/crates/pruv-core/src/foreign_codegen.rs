@@ -690,7 +690,7 @@ impl ForeignGen {
                 body.push("s".to_string());
                 Ok(self.fn_text(name, &format!("mut s: {}, c: i64", STRING), Some(STRING), &body))
             }
-            "string_push_int" | "string_push_int_pad" => {
+            "string_push_int" | "string_push_int_pad" | "string_push_uint" => {
                 // P17 (R-6e-28): `write!(s, "{}", x)` / `write!(s, "{:0w$}", x)` as hand Rust writes it
                 let pad = op == "string_push_int_pad";
                 let mut body = Vec::new();
@@ -720,7 +720,8 @@ impl ForeignGen {
                     "result[len(s)..] is the decimal text of x",
                 ));
                 body.push("s".to_string());
-                let params = if pad { format!("mut s: {}, x: i64, w: i64", STRING) } else { format!("mut s: {}, x: i64", STRING) };
+                let xty = if op == "string_push_uint" { "usize" } else { "i64" };
+                let params = if pad { format!("mut s: {}, x: i64, w: i64", STRING) } else { format!("mut s: {}, x: {xty}", STRING) };
                 Ok(self.fn_text(name, &params, Some(STRING), &body))
             }
             "str_parse_i64" => {

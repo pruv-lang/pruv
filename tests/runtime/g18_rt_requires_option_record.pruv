@@ -1,0 +1,14 @@
+// LMAPWC-G2 (GAPFIX-18): a `requires` beside a read `Option<R>` param whose record owns a String (was internal_error
+// "'string'" on rs/llvm); the other params keep their contract, both back ends.
+pub struct Icons { file: String }
+pub struct D { y: i64 }
+pub fn f(n: i64, icons: Option<Icons>) -> i64
+  requires n < 549755813888
+{
+  match icons { Some(i) => { return n + len(i.file); }, None => { return n; } }
+}
+pub fn g(n: i64, c: Option<Icons>, d: Option<D>) -> i64
+  requires n > 0 && n < 1000 && is_some(d)
+{
+  match c { Some(i) => { return n + len(i.file); }, None => { return 0 - n; } }
+}

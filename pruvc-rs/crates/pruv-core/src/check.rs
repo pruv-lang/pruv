@@ -345,6 +345,11 @@ fn option_wide_vec(ty: &GType) -> bool {
     ty.owner.is_none() && ty.name == "option" && ty.args.len() == 1 && ty.args[0].name == "vec" && wide_int_wrapper(&ty.args[0])
 }
 
+/// GAPFIX-18 (LMAPWC-G1): `Vec<Option<w>>`, a vector of wide optional integers (hand Rust `Vec<Option<usize>>`).
+fn vec_wide_option(ty: &GType) -> bool {
+    ty.owner.is_none() && ty.name == "vec" && ty.args.len() == 1 && ty.args[0].name == "option" && wide_int_wrapper(&ty.args[0])
+}
+
 fn contains_unsupported_small_int_arg(ty: &GType) -> bool {
     if u16_option(ty) {
         return false;
@@ -375,7 +380,10 @@ struct Entry {
 }
 impl Entry {
     fn scalar_mut_binder(&self) -> bool {
-        self.kind == "map_inout" && (self.ty == i64t() || self.ty == boolt() || crate::intwidth::is_wide_arg(&self.ty.name))
+        self.kind == "map_inout" && (self.ty == i64t() || self.ty == boolt() || crate::intwidth::is_wide_arg(&self.ty.name)
+            // LMAPWC-G1: a `vec_at_mut` binder over `Vec<Option<bool|wide>>` is a Copy scalar slot too (`Option<i64>` is the
+            // legacy g6 element, outside this rule)
+            || crate::llvmgen::scalar_option_elem(&self.ty.to_key()))
     }
 }
 
@@ -2893,7 +2901,7 @@ impl Checker {
             return Err(f64_key(line, col));
         }
         let key_skip = usize::from(u16_key_map(ty)); // R-6e-5a: the key slot is checked by u16_key_map
-        if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && !option_wide_vec(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
+        if ty.view_base().is_none() && !u16_option(ty) && !wide_int_wrapper(ty) && !option_wide_vec(ty) && !vec_wide_option(ty) && ty.args[key_skip.min(ty.args.len())..].iter().any(contains_unsupported_small_int_arg) {
             return Err(small_int_unsupported(line, col, "non-i64 integer and [u16] type arguments require P11", "use i64"));
         }
         if ty.view_payload().is_some() {
@@ -2945,7 +2953,7 @@ impl Checker {
                 self.check_type_rec(line, col, a)?;
             }
             if ty.name == "vec" && ty.args.len() == 1 {
-                if ty.args[0].to_key() != "string" {
+                if ty.args[0].to_key() != "string" && !vec_wide_option(ty) {
                     self.collection_payload(line, col, &ty.args[0], "a Vec element")?;
                 }
             } else if ty.name == "vecdeque" && ty.args.len() == 1 {
@@ -7091,6 +7099,14 @@ impl Checker {
             && (t.has_string_value() || t.args.first().is_some_and(|a| a.owner.is_none() && (a.is_array() || a.name == "vec")));
         m.borrow = m.borrow || view_payload_ok && (elem_read.is_some() || place_root(&m.scrutinee)
             .and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local" | "map_view")));
+        // GAPFIX-18 (LMAPVZ-G1): an `Option<R>` / `Option<E>` field (R, E own storage) of a read parameter or a `ref`
+        // local is matched in place too; the Some binder borrows the payload (Rust `a.f.as_ref()`)
+        let record_payload_ok = t.owner.is_none() && t.name == "option"
+            && t.args.first().is_some_and(|a| a.owner.is_none() && self.is_extended(a));
+        m.borrow = m.borrow || record_payload_ok && matches!(m.scrutinee, Expr::FieldAccess(_) | Expr::Var(_))
+            && !field_place(&m.scrutinee).1.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
+            && matches!(field_place(&m.scrutinee).0, Expr::Var(_))
+            && place_root(&m.scrutinee).and_then(|r| scope.get(r)).is_some_and(|e| matches!(e.kind, "param" | "ref_local"));
         let root = if m.borrow {
             elem_read.or_else(|| place_root(&m.scrutinee).map(str::to_string))
         } else if let Some(mut call) = vec_read {
@@ -11579,7 +11595,9 @@ impl Checker {
         }
         if cat.is_some() && n == "vec_at_mut" {
             let elem = &targs.as_ref().unwrap()[0];
-            if !crate::intwidth::is_wide_arg(&elem.name) && !self.owned_aggregate(elem) && !self.recursive_vec_element(elem) {
+            // GAPFIX-18 (LMAPWC-G1): a `Vec<Option<s>>` element of a scalar `s` is written in place as well
+            if !crate::intwidth::is_wide_arg(&elem.name) && !self.owned_aggregate(elem) && !self.recursive_vec_element(elem)
+                && !crate::llvmgen::scalar_option_elem(&elem.to_key()) {
                 return Err(terr(line, col, "foreign_owned_type", "vec_at_mut requires an owned aggregate element", ""));
             }
         }

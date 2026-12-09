@@ -7034,7 +7034,7 @@ impl<'a> FnVerifier<'a> {
                 self.assume(st, g, z.forall(std::slice::from_ref(&k), &rng.implies(&keep), &[]));
                 Ok(Val::Arr(res))
             }
-            "string_push_int" | "string_push_int_pad" => {
+            "string_push_int" | "string_push_int_pad" | "string_push_uint" => {
                 // P17 (R-6e-28): append the decimal text of x; length and byte classes, digit values unmodelled
                 let pad = n == "string_push_int_pad";
                 let sv = argv(0)?.try_arr()?.clone();
@@ -7047,7 +7047,8 @@ impl<'a> FnVerifier<'a> {
                     self.prove_core(&st, g, &room, pos(e), "call_requires", &what, None);
                 }
                 let mag = z.ite(&x.lt_i(0), &x.neg(), &x);
-                let mut digits = z.int(19);
+                // GAPFIX-18: a usize (string_push_uint) reaches 20 digits from 10^19
+                let mut digits = z.ite(&mag.lt(&z.int_str("10000000000000000000")), &z.int(19), &z.int(20));
                 let mut bound: i64 = 1_000_000_000_000_000_000;
                 for d in (1..=18i64).rev() {
                     digits = z.ite(&mag.lt(&z.int(bound)), &z.int(d), &digits);

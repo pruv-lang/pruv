@@ -481,7 +481,7 @@ def must_reject_jobs():
                         continue
                     if isinstance(d, dict):
                         diags.append(d)
-                ok = any(all(d.get(k) == want.get(k) for k in ("stage", "code", "line", "col", "message") if k in want)
+                ok = any(all(d.get(k) == want.get(k) for k in ("stage", "code", "line", "col", "message", "fix") if k in want)
                          for d in diags)
                 detail = "expected stage=%s code=%s; got %s" % (
                     want.get("stage"), want.get("code"),

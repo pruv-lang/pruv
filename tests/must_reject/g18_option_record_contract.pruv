@@ -1,0 +1,5 @@
+// GAPFIX-18 (LMAPWC-G2): a contract that reads a read Option<R> host parameter (R owns a String) is refused on llvm
+pub struct Icons { file: String }
+pub fn f(n: i64, icons: Option<Icons>) -> i64
+    requires n > 0 && is_some(icons)
+{ return n; }

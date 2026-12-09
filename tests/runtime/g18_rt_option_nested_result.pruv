@@ -1,0 +1,11 @@
+// LMAPPLAN115-G1 (GAPFIX-18): `-> Option<Outer>` whose record has a nested owning record field (hand Rust
+// `fn read(n: i64) -> Option<Outer>`), also as a parameter, both back ends.
+pub struct Inner { id: String }
+pub struct Outer { name: String, inner: Inner, n: i64 }
+pub fn read(n: i64) -> Option<Outer> ! alloc {
+  if n == 0 { return None::<Outer>; }
+  return Some::<Outer>(Outer { name: string_from("nm"), inner: Inner { id: string_from("id7") }, n: n });
+}
+pub fn width(o: Option<Outer>) -> i64 {
+  match o { Some(x) => { return len(x.name) + len(x.inner.id); }, None => { return -1; } }
+}

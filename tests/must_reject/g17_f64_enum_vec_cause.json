@@ -1,1 +1,1 @@
-{"stage": "type", "code": "foreign_owned_type", "line": 3, "col": 16, "message": "field xs cannot have the collection type Vec<crate::E>"}
+{"stage": "type", "code": "foreign_owned_type", "line": 3, "col": 16, "message": "field xs cannot have the collection type Vec<crate::E>", "fix": "only non-generic declarations may have Vec<i64>, Vec<bool> or String fields"}

@@ -41,7 +41,7 @@ pub struct CatFn {
 }
 
 /// CATALOG_NAMES of foreign.py (insertion order).
-pub const CATALOG_NAMES: [&str; 139] = [
+pub const CATALOG_NAMES: [&str; 140] = [
     "vec_new",
     "vec_push",
     "vec_get",
@@ -72,6 +72,7 @@ pub const CATALOG_NAMES: [&str; 139] = [
     "string_push_str",
     "string_push_char",
     "string_push_int",
+    "string_push_uint",
     "string_push_int_pad",
     "str_parse_i64",
     "str_parse_f64",
@@ -439,6 +440,13 @@ pub fn catalog_fn(name: &str) -> Option<CatFn> {
         // P17 (R-6e-28): integer text
         "string_push_int" => CatFn { requires: vec![], ensures: vec![],
             params: vec![p("s", string_t(), true), p("x", GType::i64(), false)],
+            ret: string_t(),
+            effects: alloc(),
+            tparams: vec![],
+        },
+        // GAPFIX-18 (LMAPWD-G2): unsigned decimal text of a usize
+        "string_push_uint" => CatFn { requires: vec![], ensures: vec![],
+            params: vec![p("s", string_t(), true), p("x", GType::from_key("usize"), false)],
             ret: string_t(),
             effects: alloc(),
             tparams: vec![],
@@ -1519,7 +1527,10 @@ impl<'a> Ownership<'a> {
                 if owned_payload.is_some() {
                     tuple_component_borrow(&m.scrutinee)?;
                 }
-                self.borrowed_option_field(scrutinee_ty.as_ref(), &m.scrutinee, &st)?;
+                // GAPFIX-18 (LMAPVZ-G1): a borrowed read (`m.borrow`, set by the checker) views the payload in place
+                if !m.borrow {
+                    self.borrowed_option_field(scrutinee_ty.as_ref(), &m.scrutinee, &st)?;
+                }
                 // a tuple component (`match t.1`) stays a borrow (R-6e-31: its payload cannot be taken out)
                 let owned_field = field_root(&m.scrutinee).filter(|(v, fs)| owned_result
                     && !fs.iter().any(|f| f.starts_with(|c: char| c.is_ascii_digit()))
@@ -2931,7 +2942,7 @@ mod tests {
 
     #[test]
     fn catalog_shapes() {
-        assert_eq!(CATALOG_NAMES.len(), 139);
+        assert_eq!(CATALOG_NAMES.len(), 140);
         for n in CATALOG_NAMES.iter() {
             assert!(catalog_fn(n).is_some());
         }

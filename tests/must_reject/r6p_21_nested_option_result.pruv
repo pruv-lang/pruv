@@ -1,5 +1,0 @@
-// GAPFIX-7b stage C: a record with a direct record field that owns storage is native only as a direct entry
-// param or result, not as an Option / Result payload (both back ends reject).
-pub struct T { s: String }
-pub struct W { t: T }
-pub fn some() -> Option<W> { return None; }

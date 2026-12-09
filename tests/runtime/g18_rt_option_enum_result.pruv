@@ -1,0 +1,18 @@
+// GAPFIX16-S1 result half / LMAPPLAN108-G1 (GAPFIX-18): `-> Option<E>` with a String-payload enum on both back
+// ends (hand Rust `fn line(n: i64) -> Option<Line>`), also an enum whose payload holds a record. 
+pub enum Line { EveryNew, Off, Same(title: String) }
+pub struct C { x: bool, k: i64 }
+pub enum Mark { Plain, At(c: C, place: String), Num(k: i64) }
+pub fn line(n: i64) -> Option<Line> ! alloc {
+  if n == 0 { return None::<Line>; }
+  if n == 1 { return Some::<Line>(Line::EveryNew); }
+  if n == 2 { return Some::<Line>(Line::Off); }
+  return Some::<Line>(Line::Same(string_from("t3")));
+}
+pub fn mark(n: i64) -> Option<Mark> ! alloc {
+  if n == 0 { return None::<Mark>; }
+  if n == 1 { return Some::<Mark>(Mark::Plain); }
+  if n == 2 { return Some::<Mark>(Mark::At(C { x: true, k: 9 }, string_from("p2"))); }
+  if n == 3 { return Some::<Mark>(Mark::Num(-3)); }
+  return Some::<Mark>(Mark::At(C { x: false, k: n }, string_from("")));
+}
