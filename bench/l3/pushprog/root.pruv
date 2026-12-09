@@ -1,0 +1,199 @@
+// LMAP-VV: Lair src/remote/phone-push.ts at ef6c8adb0: PROGRESS_STATE (57-60), progressOf (188-198), cleanLanguage (252-254).
+// clip_chars and its helpers are copied unchanged from bench/l3/pushtext (TS `clip` line 74).
+pub enum State { Running, Done, Failed, Stopped }
+pub enum Lang { Ko, En }
+pub struct Activity { title: String, status: String }
+// has_list + activity in place of `activity: Option<Vec<Activity>>`: an Option<Vec> field in an entry param record is
+// refused (GAPFIX11-D1 / LG-11, repro work/lmapplan112/repro/v1_progress_record.pruv), so both take the flag and a Vec.
+// activity_dropped is the host's `activityDropped ?? 0`: a pub contract cannot read an Option<i64> field (LMAPVV-G1).
+pub struct ProgressTurn { id: String, status: String, created_at: String, completed_at: Option<String>, has_list: bool,
+  activity: Vec<Activity>, activity_dropped: i64 }
+pub struct Progress { turn_id: String, state: State, started_at: String, updated_at: String, steps: Option<i64>, step: Option<String> }
+
+fn space(text: str, i: usize) -> usize
+    requires i < len(text)
+    ensures result <= 3 && result <= len(text) - i64(i)
+    ensures result != 0 ==> is_char_boundary(text, i64(i)) && is_char_boundary(text, i64(i) + i64(result))
+    ensures 33 <= text[i64(i)] && text[i64(i)] <= 127 ==> result == 0
+{
+    let b: ref [u8] = str_bytes(text);
+    let x: u8 = b[i];
+    if (9 <= x && x <= 13) || x == 32 { return 1; }
+    if i + 1 >= usize(len(b)) { return 0; }
+    let y: u8 = b[i + 1];
+    if x == 194 && y == 160 { return 2; }
+    if i + 2 >= usize(len(b)) { return 0; }
+    let z: u8 = b[i + 2];
+    if x == 225 && y == 154 && z == 128 { return 3; }
+    if x == 226 && y == 128 && ((128 <= z && z <= 138) || z == 168 || z == 169 || z == 175) { return 3; }
+    if x == 226 && y == 129 && z == 159 { return 3; }
+    if x == 227 && y == 128 && z == 128 { return 3; }
+    if x == 239 && y == 187 && z == 191 { return 3; }
+    return 0;
+}
+
+fn skip_space(text: str, start: usize) -> usize
+    requires start <= len(text) && is_char_boundary(text, i64(start))
+    ensures start <= result && result <= len(text)
+    ensures is_char_boundary(text, i64(result))
+    ensures start < len(text) && 33 <= text[i64(start)] && text[i64(start)] <= 127 ==> result == start
+{
+    let mut i: usize = start;
+    while i < usize(len(text))
+        invariant start <= i && i <= len(text) && is_char_boundary(text, i64(i))
+        invariant start < len(text) && 33 <= text[i64(start)] && text[i64(start)] <= 127 ==> i == start
+        decreases len(text) - i64(i)
+    {
+        let width: usize = space(text, i);
+        if width == 0 { break; }
+        i = i + width;
+    }
+    return i;
+}
+
+fn cut_end(text: str, limit: usize, utf16: bool) -> usize
+    requires limit <= 80
+    ensures result <= len(text) && result <= 4 * i64(limit)
+    ensures is_char_boundary(text, i64(result))
+    ensures len(text) == 0 || limit == 0 ==> result == 0
+    ensures (forall k in 0..len(text): text[k] < 128) && len(text) <= limit ==> result == len(text)
+    ensures (forall k in 0..len(text): text[k] < 128) && len(text) >= limit ==> result == limit
+    ensures 2 * len(text) <= limit ==> result == len(text)
+{
+    let b: ref [u8] = str_bytes(text);
+    let mut i: usize = 0;
+    let mut left: usize = limit;
+    while i < usize(len(b))
+        invariant i <= len(b) && len(b) == len(text) && left <= limit
+        invariant is_char_boundary(text, i64(i))
+        invariant i64(i) <= 4 * (i64(limit) - i64(left))
+        invariant i64(limit) - i64(left) <= 2 * i64(i)
+        invariant (forall k in 0..len(text): text[k] < 128) ==> i == limit - left
+        decreases len(b) - i64(i)
+    {
+        let x: u8 = b[i];
+        let mut units: usize = 1;
+        if utf16 && x >= 240 { units = 2; }
+        if left < units { return i; }
+        left = left - units;
+        let mut width: usize = 1;
+        if x >= 240 { width = 4; }
+        else if x >= 224 { width = 3; }
+        else if x >= 192 { width = 2; }
+        i = i + width;
+    }
+    return i;
+}
+
+pub fn clip_chars(text: str) -> String ! alloc
+    requires len(text) <= 1099511627775
+    ensures len(result) <= len(text)
+    ensures len(result) <= 320
+    ensures len(text) == 1 && 33 <= text[0] && text[0] <= 127 ==> len(result) == 1
+{
+    let b: ref [u8] = str_bytes(text);
+    let start: usize = skip_space(text, 0);
+    let mut end: usize = start;
+    let mut i: usize = start;
+    while i < usize(len(b))
+        invariant start <= end && end <= i && i <= usize(len(b)) && len(b) == len(text)
+        invariant end == i || is_char_boundary(text, i64(end))
+        invariant len(text) == 1 && 33 <= text[0] && text[0] <= 127 ==> end == i
+        decreases len(b) - i64(i)
+    {
+        let width: usize = space(text, i);
+        if width != 0 {
+            i = i + width;
+        } else {
+            i = i + 1;
+            end = i;
+        }
+    }
+    let trimmed: ref str = subview(text, i64(start), i64(end));
+    let cut: usize = cut_end(trimmed, 80, false);
+    return string_from(subview(trimmed, i64(0), i64(cut)));
+}
+
+// PROGRESS_STATE: a turn status -> progress state; anything else has no progress.
+fn state_of(status: str) -> Option<State>
+    ensures string_eq(status, "running") || string_eq(status, "waiting-approval") || string_eq(status, "stopping") ==> result == Some(State::Running)
+    ensures string_eq(status, "completed") ==> result == Some(State::Done)
+    ensures string_eq(status, "failed") || string_eq(status, "unknown") ==> result == Some(State::Failed)
+    ensures string_eq(status, "interrupted") ==> result == Some(State::Stopped)
+    ensures !string_eq(status, "running") && !string_eq(status, "waiting-approval") && !string_eq(status, "stopping") && !string_eq(status, "completed") && !string_eq(status, "failed") && !string_eq(status, "unknown") && !string_eq(status, "interrupted") ==> result == None
+{
+  if string_eq(status, "running") || string_eq(status, "waiting-approval") || string_eq(status, "stopping") { return Some(State::Running); }
+  if string_eq(status, "completed") { return Some(State::Done); }
+  if string_eq(status, "failed") || string_eq(status, "unknown") { return Some(State::Failed); }
+  if string_eq(status, "interrupted") { return Some(State::Stopped); }
+  return None;
+}
+
+pub fn progress_of(turn: ref ProgressTurn, now: str) -> Option<Progress> ! alloc
+    requires len(turn.activity) <= 1099511627775
+    requires -4503599627370496 <= turn.activity_dropped && turn.activity_dropped <= 4503599627370496
+    ensures string_eq(turn.status, "completed") ==> is_some(result) && some_val(result).state == State::Done
+    ensures string_eq(turn.status, "interrupted") ==> is_some(result) && some_val(result).state == State::Stopped
+    ensures string_eq(turn.status, "running") ==> is_some(result) && some_val(result).state == State::Running && len(some_val(result).updated_at) == len(now)
+    ensures is_some(result) ==> len(some_val(result).turn_id) == len(turn.id) && len(some_val(result).started_at) == len(turn.created_at)
+    ensures is_some(result) ==> (turn.has_list == is_some(some_val(result).steps))
+    ensures is_some(result) && turn.has_list ==> some_val(some_val(result).steps) == i64(len(turn.activity)) + turn.activity_dropped
+    ensures len(turn.activity) == 0 && is_some(result) ==> !is_some(some_val(result).step)
+    ensures !string_eq(turn.status, "running") && !string_eq(turn.status, "waiting-approval") && !string_eq(turn.status, "stopping") && !string_eq(turn.status, "completed") && !string_eq(turn.status, "failed") && !string_eq(turn.status, "unknown") && !string_eq(turn.status, "interrupted") ==> !is_some(result)
+{
+  let mut state: State = State::Running;
+  match state_of(turn.status) {
+    Some(s) => { state = s; },
+    None => { return None; },
+  }
+  let n: usize = usize(len(turn.activity));
+  let mut current: Option<usize> = None;
+  if n > 0 { current = Some(n - 1); }
+  let mut at: usize = n;
+  while at > 0
+    invariant at <= n
+    decreases at
+  {
+    at = at - 1;
+    if string_eq(vec_get::<Activity>(turn.activity, at).status, "running") {
+      current = Some(at);
+      break;
+    }
+  }
+  let mut updated_at: String = string_new();
+  match turn.completed_at {
+    Some(c) => {
+      if state != State::Running { updated_at = string_from(c); } else { updated_at = string_from(now); }
+    },
+    None => { updated_at = string_from(now); },
+  }
+  let mut steps: Option<i64> = None;
+  if turn.has_list {
+    steps = Some(i64(n) + turn.activity_dropped);
+  }
+  let mut step: Option<String> = None;
+  match current {
+    Some(i) => {
+      if i < n {
+        let t: usize = usize(len(vec_get::<Activity>(turn.activity, i).title));
+        if t > 0 && t <= 1099511627775 {
+          step = Some(clip_chars(vec_get::<Activity>(turn.activity, i).title));
+        }
+      }
+    },
+    None => {},
+  }
+  return Some(Progress { turn_id: string_from(turn.id), state: state, started_at: string_from(turn.created_at),
+    updated_at: move updated_at, steps: steps, step: move step });
+}
+
+// cleanLanguage: PUSH_LANGUAGES (phone-contract.ts 508) is ['ko', 'en']; the host passes "" for a value that is not a string.
+pub fn clean_language(raw: str) -> Option<Lang>
+    ensures string_eq(raw, "ko") ==> result == Some(Lang::Ko)
+    ensures string_eq(raw, "en") ==> result == Some(Lang::En)
+    ensures !string_eq(raw, "ko") && !string_eq(raw, "en") ==> !is_some(result)
+{
+  if string_eq(raw, "ko") { return Some(Lang::Ko); }
+  if string_eq(raw, "en") { return Some(Lang::En); }
+  return None;
+}
