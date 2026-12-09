@@ -1,2 +1,2 @@
-fold(&sol::pruv_owned::PruvOwned::from_slice(&[1, 2, 3])) = 3
-bits(&sol::pruv_owned::PruvOwned::from_slice(&[true, false])) = 2
+fold(&vec![1, 2, 3]) = 3
+bits(&vec![true, false]) = 2

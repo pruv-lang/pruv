@@ -1,0 +1,674 @@
+// LMAP-XE: Lair dc75b4738 src/remote/phone-chat-more.ts, the pure result mappings of listCommandAllows (55-65),
+// multiSendTargets (189-196) and listSessionMcp (224-231), with src/logic/session-mcp-servers.ts and isRetiredEngine.
+// Hand Rust (hand/phonelists.rs) has the same types, fns and loops. See README.md for what is copied from where.
+pub enum Engine { Codex, Claude, Agy, Grok, Opencode, Kiro, Qwen, Gemini, Copilot, Cursor }
+pub enum Tool { Bash, Powershell, Exec }
+pub enum Origin { Local, Device }
+pub struct Allow { id: String, engine: Engine, tool: Tool, command: String, cwd: String, at: String, from: Option<Origin> }
+// A WireText arg value: the host tags `typeof` and writes a number as JS `String(n)` (GAPFIX16-S4: no f64 payload enum).
+pub enum ArgVal { Str(text: String), Num(text: String), Other }
+pub struct WireArg { name: String, value: ArgVal }
+// `args` would be `Option<Vec<WireArg>>`; an Option<Vec<_>> field in an entry record is refused (GAPFIX11-D1).
+pub struct WireText { key: String, has_args: bool, args: Vec<WireArg> }
+// `ok: true` rows read only `session_id` (`paths` is never written).
+pub struct SendRes { session_id: String, ok: bool, code: Option<String>, message: String, i18n: Option<WireText> }
+pub enum Auth { Absent, SignedIn, SigningIn, Other }
+// `engine_on` is `server.engines[engine]` read on the host; `scope_project` is '' when `scope_all`.
+pub struct Server { id: String, label: String, enabled: bool, engine_on: bool, scope_all: bool, scope_project: String, auth: Auth }
+// The server list and the session values `listSessionMcp` reads (one record: keeps `Vec<String>` out of the params, K14G2-S1).
+pub struct McpIn {
+  servers: Vec<Server>, off: Vec<String>, has_session: bool, temporary: bool, engine_is_string: bool, engine: String,
+  has_project: bool, project: String, has_last: bool, last_status: String, has_mode: bool, mode: String,
+}
+
+// ---------------------------------------------------------------- scrub (copied from phonesteer)
+
+// Byte length of a JS white space / line terminator char starting at k, 0 if none.
+fn space_at(t: str, k: usize) -> usize
+  requires k < len(t)
+  ensures result <= 3 && k + result <= len(t)
+{
+  let n: usize = len(t);
+  let c: i64 = i64(t[k]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if c == 194 && k + 1 < n && t[k + 1] == 160 { return 2; }
+  if k + 2 < n {
+    let d: i64 = i64(t[k + 1]);
+    let e: i64 = i64(t[k + 2]);
+    if (c == 225 && d == 154 && e == 128)
+      || (c == 226 && d == 128 && ((e >= 128 && e <= 138) || e == 168 || e == 169 || e == 175))
+      || (c == 226 && d == 129 && e == 159)
+      || (c == 227 && d == 128 && e == 128)
+      || (c == 239 && d == 187 && e == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// Byte length of a JS white space / line terminator char ending at hi (lo < hi), 0 if none.
+fn space_before(t: str, lo: usize, hi: usize) -> usize
+  requires lo < hi && hi <= len(t)
+  ensures result <= 3 && lo + result <= hi
+{
+  let c: i64 = i64(t[hi - 1]);
+  if c == 32 || (c >= 9 && c <= 13) { return 1; }
+  if hi - lo >= 2 && t[hi - 2] == 194 && c == 160 { return 2; }
+  if hi - lo >= 3 {
+    let a: i64 = i64(t[hi - 3]);
+    let d: i64 = i64(t[hi - 2]);
+    if (a == 225 && d == 154 && c == 128)
+      || (a == 226 && d == 128 && ((c >= 128 && c <= 138) || c == 168 || c == 169 || c == 175))
+      || (a == 226 && d == 129 && c == 159)
+      || (a == 227 && d == 128 && c == 128)
+      || (a == 239 && d == 187 && c == 191)
+    { return 3; }
+  }
+  return 0;
+}
+
+// A borrowed view of a text field.
+fn view(s: str) -> ref str from(s)
+  ensures len(result) == len(s)
+{ return s; }
+
+fn own(s: str) -> String ! alloc
+  ensures len(result) == len(s)
+{
+  let mut out: String = string_new();
+  out = string_push_str(move out, s);
+  return move out;
+}
+
+// PATH_START lookbehind: start of text or one of white space, " ' ( : = [ , right before p.
+fn behind_ok(t: str, p: usize) -> bool
+  requires p <= len(t)
+{
+  if p == 0 { return true; }
+  let c: i64 = i64(t[p - 1]);
+  if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { return true; }
+  return space_before(t, 0, p) > 0;
+}
+
+fn is_alpha(c: i64) -> bool
+{
+  return (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+}
+
+// [A-Za-z][A-Za-z0-9+.-]*:// starting at p.
+fn scheme_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  if !is_alpha(i64(t[p])) { return false; }
+  let mut j: usize = p + 1;
+  while j < len(t) && (is_alpha(i64(t[j])) || (i64(t[j]) >= 48 && i64(t[j]) <= 57) || t[j] == 43 || t[j] == 46 || t[j] == 45)
+    invariant p < j && j <= len(t)
+    decreases len(t) - j
+  {
+    j = j + 1;
+  }
+  return j + 2 < len(t) && t[j] == 58 && t[j + 1] == 47 && t[j + 2] == 47;
+}
+
+// One of: scheme://, X:/ or X:\, two backslashes, ~/, or / followed by a non-space.
+fn path_at(t: str, p: usize) -> bool
+  requires p < len(t)
+{
+  let c: i64 = i64(t[p]);
+  if is_alpha(c) {
+    if scheme_at(t, p) { return true; }
+    return p + 2 < len(t) && t[p + 1] == 58 && (t[p + 2] == 47 || t[p + 2] == 92);
+  }
+  if c == 92 { return p + 1 < len(t) && t[p + 1] == 92; }
+  if c == 126 { return p + 1 < len(t) && t[p + 1] == 47; }
+  if c == 47 { return p + 1 < len(t) && space_at(t, p + 1) == 0; }
+  return false;
+}
+
+fn find_start(t: str) -> Option<usize>
+  ensures is_some(result) ==> some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut p: usize = 0;
+  while p < len(t)
+    invariant p <= len(t)
+    decreases len(t) - p
+  {
+    if behind_ok(t, p) && path_at(t, p) && is_char_boundary(t, i64(p)) { return Some(p); }
+    p = p + 1;
+  }
+  return None;
+}
+
+// Index of the closing char for a path that starts at p inside ( ) with nesting, or inside matching quotes.
+fn close_end(t: str, p: usize, q: i64) -> Option<usize>
+  requires p <= len(t)
+  ensures is_some(result) ==> p <= some_val(result) && some_val(result) < len(t) && is_char_boundary(t, i64(some_val(result)))
+{
+  let mut depth: usize = 0;
+  let mut i: usize = p;
+  while i < len(t)
+    invariant p <= i && i <= len(t) && depth <= i
+    decreases len(t) - i
+  {
+    let c: i64 = i64(t[i]);
+    if q == 41 {
+      if c == 40 { depth = depth + 1; }
+      else if c == 41 {
+        if depth == 0 && is_char_boundary(t, i64(i)) { return Some(i); }
+        depth = depth - 1;
+      }
+    } else if c == q && is_char_boundary(t, i64(i)) { return Some(i); }
+    i = i + 1;
+  }
+  return None;
+}
+
+// head = text before p with trailing white space and " ' ( : = [ , removed.
+fn head_end(t: str, p: usize) -> usize
+  requires p <= len(t)
+  ensures result <= p
+{
+  let mut e: usize = p;
+  while e > 0
+    invariant e <= p
+    decreases e
+  {
+    let sb: usize = space_before(t, 0, e);
+    if sb > 0 { e = e - sb; }
+    else {
+      let c: i64 = i64(t[e - 1]);
+      if c == 34 || c == 39 || c == 40 || c == 58 || c == 61 || c == 91 || c == 44 { e = e - 1; }
+      else { return e; }
+    }
+  }
+  return e;
+}
+
+// scrub: cut paths and addresses out of free text (at most 20 passes).
+fn scrub(text: str) -> String ! alloc
+  requires len(text) <= 1000000
+{
+  let mut out: String = own(text);
+  let mut pass: usize = 0;
+  while pass < 20
+    invariant pass <= 20 && len(out) <= len(text) + 100 * pass
+    decreases 20 - pass
+  {
+    let r: ref str = view(out);
+    match find_start(r) {
+      None => { return move out; },
+      Some(p) => {
+        let mut q: i64 = 0;
+        if p > 0 {
+          let b: i64 = i64(r[p - 1]);
+          if b == 40 { q = 41; } else if b == 34 || b == 39 { q = b; }
+        }
+        let found: Option<usize> = if q == 0 { None } else { close_end(r, p, q) };
+        match found {
+          Some(end) => {
+            let mut next: String = own(subview(r, 0, p));
+            next = string_push_str(move next, "경로는 그 컴퓨터에서 확인");
+            next = string_push_str(move next, subview(r, end, len(r)));
+            out = move next;
+          },
+          None => {
+            let mut h: usize = head_end(r, p);
+            if !is_char_boundary(r, i64(h)) { h = p; }
+            let mut next: String = own(subview(r, 0, h));
+            if h > 0 { next = string_push_str(move next, " "); }
+            next = string_push_str(move next, "(경로·주소는 그 컴퓨터에서 확인해 줘)");
+            return move next;
+          },
+        }
+      },
+    }
+    pass = pass + 1;
+  }
+  return move out;
+}
+
+// ---------------------------------------------------------------- JSON writer (copied from phonesteer / phonemore)
+
+fn hex_digit(v: u8) -> i64
+    requires v < 16
+    ensures (result >= 48 && result <= 57) || (result >= 97 && result <= 102)
+{
+    if v < 10 { return 48 + i64(v); }
+    return 87 + i64(v);
+}
+
+// Appends the body of JSON.stringify(text): runs copied whole, `"` `\` and controls escaped.
+fn push_escaped(take out: String, text: str) -> String ! alloc
+    requires len(out) + 6 * len(text) + 8 <= 1099511627776
+    ensures len(result) >= len(out) + len(text) && len(result) <= len(out) + 6 * len(text)
+{
+    let mut s: String = move out;
+    let mut run: i64 = 0;
+    let mut k: i64 = 0;
+    while k < len(text)
+        invariant 0 <= run && run <= k && k <= len(text) && is_char_boundary(text, run)
+        invariant len(s) >= len(out) + run && len(s) <= len(out) + 6 * run
+        decreases len(text) - k
+    {
+        let c: u8 = u8(text[k]);
+        if c < 32 || c == 34 || c == 92 {
+            s = string_push_str(move s, subview(text, run, k));
+            if c == 34 { s = string_push_str(move s, "\\\""); }
+            else if c == 92 { s = string_push_str(move s, "\\\\"); }
+            else if c == 8 { s = string_push_str(move s, "\\b"); }
+            else if c == 9 { s = string_push_str(move s, "\\t"); }
+            else if c == 10 { s = string_push_str(move s, "\\n"); }
+            else if c == 12 { s = string_push_str(move s, "\\f"); }
+            else if c == 13 { s = string_push_str(move s, "\\r"); }
+            else {
+                s = string_push_str(move s, "\\u00");
+                s = string_push_char(move s, hex_digit(c / 16));
+                s = string_push_char(move s, hex_digit(c % 16));
+            }
+            run = k + 1;
+        }
+        k = k + 1;
+    }
+    s = string_push_str(move s, subview(text, run, len(text)));
+    return move s;
+}
+
+// Output bound CAP = 2^39 = 549755813888: a push that would pass it is dropped (out of the judged range).
+fn lit(take out: String, s: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + len(s) <= 549755813888 ==> len(result) == len(out) + len(s)
+{
+  let mut o: String = move out;
+  if len(o) + len(s) <= 549755813888 { o = string_push_str(move o, s); }
+  return move o;
+}
+
+// A JSON string value: quotes and the JSON.stringify body.
+fn text_val(take out: String, v: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+  ensures len(out) + 6 * len(v) + 8 <= 549755813888 ==> len(result) >= len(out) + len(v) + 2
+{
+  let mut o: String = move out;
+  if len(o) + 6 * len(v) + 8 <= 549755813888 {
+    o = string_push_str(move o, "\"");
+    o = push_escaped(move o, v);
+    o = string_push_str(move o, "\"");
+  }
+  return move o;
+}
+
+// Decimal digits of a count.
+fn uint_val(take out: String, n: usize) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  // string_push_int takes i64 only: a count past i64::MAX writes nothing (out of the judged range; LMAPWD-G2).
+  if len(o) + 20 <= 549755813888 && n <= 9223372036854775807 { o = string_push_int(move o, i64(n)); }
+  return move o;
+}
+
+// put: the key only when the value is there (undefined / null are None).
+fn put(take out: String, key: str, v: Option<String>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(t) = v {
+    o = lit(move o, key);
+    o = text_val(move o, t);
+  }
+  return move o;
+}
+
+// A JSON boolean value.
+fn bool_val(take out: String, b: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  if b { return lit(move out, "true"); }
+  return lit(move out, "false");
+}
+
+// A scrubbed JSON string value; a text past the domain of `scrub` (1e6 bytes) writes "" (out of the judged range).
+fn scrubbed_val(take out: String, t: str) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if len(t) <= 1000000 {
+    let s: String = scrub(t);
+    o = text_val(move o, s);
+  } else { o = lit(move o, "\"\""); }
+  return move o;
+}
+
+// Number.isFinite on the host's `String(n)` text.
+fn finite(t: str) -> bool
+{
+  return !string_eq(t, "NaN") && !string_eq(t, "Infinity") && !string_eq(t, "-Infinity");
+}
+
+// ---------------------------------------------------------------- listCommandAllows (55-65)
+
+fn push_engine(take out: String, e: Engine) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  match e {
+    Engine::Codex => { return lit(move out, "codex"); },
+    Engine::Claude => { return lit(move out, "claude"); },
+    Engine::Agy => { return lit(move out, "agy"); },
+    Engine::Grok => { return lit(move out, "grok"); },
+    Engine::Opencode => { return lit(move out, "opencode"); },
+    Engine::Kiro => { return lit(move out, "kiro"); },
+    Engine::Qwen => { return lit(move out, "qwen"); },
+    Engine::Gemini => { return lit(move out, "gemini"); },
+    Engine::Copilot => { return lit(move out, "copilot"); },
+    Engine::Cursor => { return lit(move out, "cursor"); },
+  }
+}
+
+fn push_tool(take out: String, t: Tool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  match t {
+    Tool::Bash => { return lit(move out, "bash"); },
+    Tool::Powershell => { return lit(move out, "powershell"); },
+    Tool::Exec => { return lit(move out, "exec"); },
+  }
+}
+
+fn put_origin(take out: String, v: Option<Origin>) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  if let Some(f) = v {
+    match f {
+      Origin::Local => { o = lit(move o, ",\"from\":\"local\""); },
+      Origin::Device => { o = lit(move o, ",\"from\":\"device\""); },
+    }
+  }
+  return move o;
+}
+
+fn push_allow(take out: String, a: ref Allow) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, a.id);
+  o = lit(move o, ",\"engine\":\"");
+  o = push_engine(move o, a.engine);
+  o = lit(move o, "\",\"tool\":\"");
+  o = push_tool(move o, a.tool);
+  o = lit(move o, "\",\"command\":");
+  o = text_val(move o, a.command);
+  o = lit(move o, ",\"cwd\":");
+  o = text_val(move o, a.cwd);
+  o = lit(move o, ",\"at\":");
+  o = text_val(move o, a.at);
+  o = put_origin(move o, a.from);
+  o = lit(move o, "}");
+  return move o;
+}
+
+pub fn command_allows_of(items: Vec<Allow>, total: usize, next_offset: Option<usize>) -> String ! alloc
+  ensures len(result) >= 0 && len(result) <= 549755813888
+{
+  let mut o: String = string_with_capacity(1024);
+  o = lit(move o, "{\"items\":[");
+  for i in 0..len(items)
+    invariant len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_allow(move o, vec_get::<Allow>(items, i));
+  }
+  o = lit(move o, "],\"total\":");
+  o = uint_val(move o, total);
+  if let Some(n) = next_offset {
+    o = lit(move o, ",\"nextOffset\":");
+    o = uint_val(move o, n);
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+// ---------------------------------------------------------------- multiSendTargets (189-196)
+
+// One arg of the failed row; a string goes through `scrub`, a number stays. `JSON.stringify` writes a non-finite
+// number as null; `Other` (outside the Lair type) writes null too.
+fn push_send_arg(take out: String, a: ref WireArg) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = text_val(move o, a.name);
+  o = lit(move o, ":");
+  match a.value {
+    ArgVal::Str(t) => { o = scrubbed_val(move o, t); },
+    ArgVal::Num(t) => { if finite(t) { o = lit(move o, t); } else { o = lit(move o, "null"); } },
+    ArgVal::Other => { o = lit(move o, "null"); },
+  }
+  return move o;
+}
+
+// `{ key, args? }`: no isWireText filter here (unlike putI18n); `args` is written whenever the object is there.
+fn push_send_i18n(take out: String, w: ref WireText) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, ",\"i18n\":{\"key\":");
+  o = text_val(move o, w.key);
+  if w.has_args {
+    o = lit(move o, ",\"args\":{");
+    for i in 0..len(w.args)
+      invariant len(o) >= len(out) && len(o) <= 549755813888
+    {
+      if i > 0 { o = lit(move o, ","); }
+      o = push_send_arg(move o, vec_get::<WireArg>(w.args, i));
+    }
+    o = lit(move o, "}");
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+fn push_send_res(take out: String, r: ref SendRes) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"sessionId\":");
+  o = text_val(move o, r.session_id);
+  if r.ok {
+    o = lit(move o, ",\"ok\":true}");
+    return move o;
+  }
+  o = lit(move o, ",\"ok\":false,\"message\":");
+  o = scrubbed_val(move o, r.message);
+  o = put(move o, ",\"code\":", r.code);
+  match r.i18n {
+    Some(w) => { o = push_send_i18n(move o, w); },
+    None => {},
+  }
+  o = lit(move o, "}");
+  return move o;
+}
+
+pub fn multi_send_of(results: Vec<SendRes>) -> String ! alloc
+  ensures len(result) >= 0 && len(result) <= 549755813888
+{
+  let mut o: String = string_with_capacity(1024);
+  o = lit(move o, "{\"results\":[");
+  for i in 0..len(results)
+    invariant len(o) <= 549755813888
+  {
+    if i > 0 { o = lit(move o, ","); }
+    o = push_send_res(move o, vec_get::<SendRes>(results, i));
+  }
+  o = lit(move o, "]}");
+  return move o;
+}
+
+// ---------------------------------------------------------------- engines.ts / session-mcp-servers.ts (from mcpusable)
+
+// the RETIRED_ENGINE_IDS position of value, None when not retired (the list is empty today; the walk stays)
+pub fn retired_index(is_string: bool, value: str) -> Option<usize>
+  ensures !is_some(result)
+{
+  let names: [str; 1] = ["none"];
+  if !is_string {
+    return None;
+  }
+  let mut k: usize = 0;
+  while k < 0
+    invariant k == 0
+    decreases 0 - k
+  {
+    if string_eq(value, names[k]) {
+      return Some(k);
+    }
+    k = k + 1;
+  }
+  return None;
+}
+
+// engineIdOf: a record without a known engine string is Codex.
+pub fn engine_id_of(is_string: bool, value: str) -> Engine
+{
+  if !is_string { return Engine::Codex; }
+  if string_eq(value, "claude") { return Engine::Claude; }
+  if string_eq(value, "agy") { return Engine::Agy; }
+  if string_eq(value, "grok") { return Engine::Grok; }
+  if string_eq(value, "opencode") { return Engine::Opencode; }
+  if string_eq(value, "kiro") { return Engine::Kiro; }
+  if string_eq(value, "qwen") { return Engine::Qwen; }
+  if string_eq(value, "gemini") { return Engine::Gemini; }
+  if string_eq(value, "copilot") { return Engine::Copilot; }
+  if string_eq(value, "cursor") { return Engine::Cursor; }
+  return Engine::Codex;
+}
+
+fn is_agy(e: Engine) -> bool
+{
+  match e {
+    Engine::Agy => { return true; },
+    Engine::Codex => { return false; },
+    Engine::Claude => { return false; },
+    Engine::Grok => { return false; },
+    Engine::Opencode => { return false; },
+    Engine::Kiro => { return false; },
+    Engine::Qwen => { return false; },
+    Engine::Gemini => { return false; },
+    Engine::Copilot => { return false; },
+    Engine::Cursor => { return false; },
+  }
+}
+
+// usableMcpServers: the usable indices in order. `Boolean(projectId)` is has_project and non-empty.
+pub fn usable_mcp_servers(servers: Vec<Server>, engine: Engine, has_project: bool, project: str) -> Vec<usize> ! alloc
+  ensures len(result) <= len(servers)
+{
+  let mut out: Vec<usize> = vec_new::<usize>();
+  if is_agy(engine) {
+    return move out;
+  }
+  let with_project: bool = has_project && len(project) > 0;
+  let mut i: usize = 0;
+  while i < len(servers)
+    invariant i <= len(servers) && len(out) <= i
+    decreases len(servers) - i
+  {
+    if vec_get::<Server>(servers, i).enabled && vec_get::<Server>(servers, i).engine_on
+      && (vec_get::<Server>(servers, i).scope_all || (with_project && string_eq(vec_get::<Server>(servers, i).scope_project, project))) {
+      out = vec_push::<usize>(move out, i);
+    }
+    i = i + 1;
+  }
+  return move out;
+}
+
+// sessionMcpServersOf
+pub fn session_mcp_servers_of(s: ref McpIn) -> Vec<usize> ! alloc
+  ensures (!s.has_session || s.temporary) ==> len(result) == 0
+  ensures len(result) <= len(s.servers)
+{
+  if !s.has_session || s.temporary {
+    return vec_new::<usize>();
+  }
+  return usable_mcp_servers(s.servers, engine_id_of(s.engine_is_string, s.engine), s.has_project, s.project);
+}
+
+// sessionMcpLocked
+pub fn session_mcp_locked(has_last: bool, status: str, has_mode: bool, mode: str) -> bool
+  ensures (!has_last && !has_mode) ==> !result
+  ensures (!has_last && has_mode && len(mode) != 4 && len(mode) != 8) ==> !result
+  ensures (has_mode && len(mode) == 4 && mode[0] == 112 && mode[1] == 108 && mode[2] == 97 && mode[3] == 110) ==> result
+  ensures (!has_mode && has_last && len(status) != 7 && len(status) != 8 && len(status) != 16) ==> !result
+{
+  let replying: bool = has_last && (string_eq(status, "running") || string_eq(status, "waiting-approval") || string_eq(status, "stopping"));
+  return (has_mode && (string_eq(mode, "research") || string_eq(mode, "plan"))) || replying;
+}
+
+// ---------------------------------------------------------------- listSessionMcp (224-231)
+
+// `server.auth && state !== 'signed-in' && state !== 'signing-in'`
+fn login_required(a: Auth) -> bool
+{
+  match a {
+    Auth::Absent => { return false; },
+    Auth::SignedIn => { return false; },
+    Auth::SigningIn => { return false; },
+    Auth::Other => { return true; },
+  }
+}
+
+fn push_server(take out: String, s: ref Server, off: bool) -> String ! alloc
+  requires len(out) <= 549755813888
+  ensures len(result) >= len(out) && len(result) <= 549755813888
+{
+  let mut o: String = move out;
+  o = lit(move o, "{\"id\":");
+  o = text_val(move o, s.id);
+  o = lit(move o, ",\"label\":");
+  o = text_val(move o, s.label);
+  o = lit(move o, ",\"off\":");
+  o = bool_val(move o, off);
+  if login_required(s.auth) { o = lit(move o, ",\"loginRequired\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
+
+pub fn session_mcp_of(s: ref McpIn) -> String ! alloc
+  ensures len(result) >= 0 && len(result) <= 549755813888
+{
+  let mut off: HashSet<ref str> = set_new::<ref str>();
+  for i in 0..len(s.off)
+    invariant len(off) <= i
+  {
+    let added: bool = set_insert::<ref str>(inout off, vec_get::<String>(s.off, i));
+  }
+  let picked: Vec<usize> = session_mcp_servers_of(s);
+  let mut o: String = string_with_capacity(1024);
+  o = lit(move o, "{\"servers\":[");
+  for k in 0..len(picked)
+    invariant len(o) <= 549755813888
+  {
+    if k > 0 { o = lit(move o, ","); }
+    let i: usize = vec_get::<usize>(picked, k);
+    if i < len(s.servers) {
+      let is_off: bool = set_contains::<ref str>(off, vec_get::<Server>(s.servers, i).id);
+      o = push_server(move o, vec_get::<Server>(s.servers, i), is_off);
+    }
+  }
+  o = lit(move o, "]");
+  if session_mcp_locked(s.has_last, s.last_status, s.has_mode, s.mode) { o = lit(move o, ",\"locked\":true"); }
+  o = lit(move o, "}");
+  return move o;
+}
